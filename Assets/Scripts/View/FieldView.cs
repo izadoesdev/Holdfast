@@ -641,13 +641,14 @@ namespace Siltline
 
         Figure Create(Profile unit,int side,int key,PersonalKit kit=default)
         {
-            string model=side<0 && !unit.Human ? unit.RivalModel : unit.Model;
+            var faction=(side>0 ? game.Own : game.Foe).Faction;
+            string model=unit.ModelFor(faction);
             var body = Make(model,side,out var parts);
             var f = new Figure { Body = body, ModelRole=unit.Family, Phase = MotionPhase(key),
                 Animation = body.GetComponentInChildren<Animation>(), Renderers = parts };
             if (f.Animation)
             {
-                if (side<0)
+                if (unit.RivalUniformFor(faction))
                 {
                     if (!rivalUniforms.TryGetValue(unit,out var outfit))
                         rivalUniforms.Add(unit,outfit=RivalUniform(unit));

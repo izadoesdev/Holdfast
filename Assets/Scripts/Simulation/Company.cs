@@ -33,6 +33,12 @@ namespace Siltline
             "Mole" => "Krot excavator",
             _ => Name
         };
+        // Each faction keeps its own vehicles, uniforms and names whichever
+        // side sees it. Frontier fields the Rival assets; foot soldiers share
+        // one rig and only Frontier swaps in the Rival uniform meshes.
+        internal string ModelFor(Faction faction) => faction==Faction.Frontier && !Human ? RivalModel : Model;
+        internal bool RivalUniformFor(Faction faction) => faction==Faction.Frontier && Human;
+        internal string NameFor(Faction faction) => faction==Faction.Frontier ? RivalName : Name;
         internal int OrderId => (int)Family;
         internal readonly int RelayRange;
         public readonly int Members, Cost, Personnel, Cargo;

@@ -1062,7 +1062,7 @@ namespace Siltline
                     Paint(tag,ink);
                     Icon(age<130?Insignia(contact.Shape):22,tag.x+3,tag.y+3,14,accent);
                     Code(Phrase("? {0}s",Mathf.Max(1,Mathf.RoundToInt(age*Skirmish.Step))),tag.x+21,tag.y+10,paper,11);
-                    if(tag.Contains(mouse)) hint=$"{contact.Stats.RivalName} / {contact.Source} / Last seen at {Clock(contact.At)}";
+                    if(tag.Contains(mouse)) hint=$"{ContactName(contact)} / {contact.Source} / Last seen at {Clock(contact.At)}";
                 }
                 opacity=1;
             }

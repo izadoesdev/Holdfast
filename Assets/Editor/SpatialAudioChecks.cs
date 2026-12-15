@@ -49,14 +49,18 @@ namespace Siltline.Editor
         static void Reports()
         {
             BattleBus.Sound Load(string name) => BattleBus.Decode(Resources.Load<AudioClip>("Field/Sounds/"+name));
-            string Rifle(int side,bool seen) => FieldAudio.Report(new Shot(Vector3.zero,Vector3.right,
-                side,20,false,seen,Weapon.Rifle,Strike.Ground));
-            string friendly=Rifle(1,true), opposing=Rifle(-1,true);
-            Check(friendly!=opposing && Rifle(-1,false)==Rifle(1,false) && Rifle(-1,false)=="Rifle",
-                "visible rifles need separate voices and hidden shots need the anonymous cue");
-            string Sniper(bool seen) => FieldAudio.Report(new Shot(Vector3.zero,Vector3.right,
-                -1,20,false,seen,Weapon.Marksman,Strike.Ground,sniper:true));
-            Check(Sniper(true)=="Sniper" && Sniper(false)==Rifle(-1,false),"hidden sniper cue");
+            string Rifle(int side,Faction faction,bool seen) => FieldAudio.Report(new Shot(Vector3.zero,Vector3.right,
+                side,20,false,seen,Weapon.Rifle,Strike.Ground),faction);
+            // The rifle voice belongs to the faction, whichever side fires it.
+            string union=Rifle(1,Faction.Union,true), frontier=Rifle(1,Faction.Frontier,true);
+            foreach (int side in new[]{1,-1})
+                Check(Rifle(side,Faction.Union,true)=="Rifle" && Rifle(side,Faction.Frontier,true)=="RifleAK" &&
+                    Rifle(side,Faction.Union,false)=="Rifle" && Rifle(side,Faction.Frontier,false)=="Rifle",
+                    "visible rifles need faction voices and hidden shots need the anonymous cue");
+            string Sniper(Faction faction,bool seen) => FieldAudio.Report(new Shot(Vector3.zero,Vector3.right,
+                -1,20,false,seen,Weapon.Marksman,Strike.Ground,sniper:true),faction);
+            Check(Sniper(Faction.Frontier,true)=="Sniper" && Sniper(Faction.Union,true)=="Sniper" &&
+                Sniper(Faction.Frontier,false)=="Rifle" && Sniper(Faction.Union,false)=="Rifle","hidden sniper cue");
             for (int i=0;i<3;i++)
             {
                 var sweep=Load("SniperPass"+i);
@@ -82,7 +86,7 @@ namespace Siltline.Editor
                     }
                 }
             }
-            foreach (string bank in new[]{friendly,opposing})
+            foreach (string bank in new[]{union,frontier})
             for (int take=0;take<rifleTakes;take++)
             {
                 var close=Load(bank+take);
@@ -92,7 +96,7 @@ namespace Siltline.Editor
             }
             // Start after a complete silent block. The next block must
             // contain the authored attack, even when the onset is delayed.
-            var rifle=Load(friendly+"0");
+            var rifle=Load(union+"0");
             var shot=new BattleBus.Voice { Sound=rifle, Gain=1, Playing=true, Delay=559 };
             var block=new float[512];
             shot.Mix(block,1,rifle.Rate);

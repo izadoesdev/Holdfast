@@ -157,6 +157,8 @@ namespace Siltline
         Color32 UnitTint(Group g) => !g.Ready || g.Wounded>0 ? accent :
             g.Party>=0 || g.Pending || g.Contact || g.Damaged ? amber : g.ActiveOrder ? calm : unitBlue;
 
+        string ProductionName(Production job) => job.Fleet ? job.Name : job.Stats.NameFor(Game.Own.Faction);
+
         // Rebuild from queue order, including while paused: cancelling a head
         // promotes the next order before the simulation updates its Waiting flag.
         float ProductionRows(float x,float top,float bottom)
@@ -210,19 +212,20 @@ namespace Siltline
                 var indices=orders[rowIndex];
                 int first=indices[0],depth=indices.Count;
                 var job=jobs[first];
+                string name=ProductionName(job);
                 bool blocked=job.Left<=0;
                 if (hot)
                 {
                     string status=blocked ? BlockReason(job) : "Click to locate";
                     string route=job.Outpost==null ? source.Name : Join(source.Name," to ",job.Outpost.Name);
-                    hint=Join(route," / ",job.Name,Join(Phrase(" / {0} ordered / ",depth),status));
+                    hint=Join(route," / ",name,Join(Phrase(" / {0} ordered / ",depth),status));
                 }
                 float progress=blocked ? Mathf.Clamp01(job.RefundIn(Game.Ticks)/(float)Production.RefundSeconds) :
                     Mathf.Clamp01(1-job.Left/(float)job.DurationTicks);
                 Block(row.x+2,row.yMax-2,(row.width-4)*progress,2,blocked?accent:calm);
                 if (columns==1)
                 {
-                    Text(job.Name,row.x+label,row.center.y,14,white,max:row.width-label-82-22*(depth-1));
+                    Text(name,row.x+label,row.center.y,14,white,max:row.width-label-82-22*(depth-1));
                     for (int slot=1;slot<depth;slot++)
                     {
                         int j=indices[slot];
@@ -259,7 +262,8 @@ namespace Siltline
 
         string RefundHint(Production job,bool waiting)
         {
-            var label=waiting?Join("Cancel waiting ",job.Name):Join("Cancel ",job.Name," at ",job.Source.Name);
+            string name=ProductionName(job);
+            var label=waiting?Join("Cancel waiting ",name):Join("Cancel ",name," at ",job.Source.Name);
             return Join(label,Phrase(" / Refund {0} supplies, ",job.Cost),Phrase("{0} people",job.Staff));
         }
 
@@ -719,7 +723,7 @@ namespace Siltline
             {
                 string purpose=fleet?"Convoy truck / Shortens the next delivery cycle":UnitDescription(unit);
                 hint=complete?Phrase("Fleet complete / {0}s deliveries",Game.Inbound.Interval):
-                    first!=null && first.Left<=0?Join(first.Name," / ",BlockReason(first)," / Right-click cancels last"):
+                    first!=null && first.Left<=0?Join(ProductionName(first)," / ",BlockReason(first)," / Right-click cancels last"):
                     Join(purpose,"  /  ",n>0?"Right-click cancels last":error??Join(Number(seconds),"s at ",source?.Name));
             }
             string note=complete?Phrase("{0}s cycle",Game.Inbound.Interval):first==null?Phrase("{0}s",seconds):waiting?Phrase("{0} waiting",n):
@@ -737,7 +741,7 @@ namespace Siltline
                 if (Outpost!=null && places<unit.Members) note="No space";
                 else if (full) note="No unit slots";
             }
-            Card(c,Picture(unit),fleet?"More deliveries":unit.Name,complete?"MAX":Number(price),
+            Card(c,Picture(unit),fleet?"More deliveries":unit.NameFor(f.Faction),complete?"MAX":Number(price),
                 complete?0:fleet?3:unit.Personnel,check.result.Missing,over,n>0,index,note,next.HasValue,bust:unit.Human);
         }
 
@@ -942,6 +946,13 @@ namespace Siltline
         static bool NamedByRole(Group g) => g.Call.StartsWith(g.Stats.Name,System.StringComparison.Ordinal) &&
             (g.Call.Length==g.Stats.Name.Length || g.Call[g.Stats.Name.Length]==' ');
 
+        // A call like "Tank 01" still needs the model name on a Frontier card.
+        string RoleLabel(Group g)
+        {
+            string name=g.Stats.NameFor(Game.Own.Faction);
+            return name==g.Stats.Name && NamedByRole(g) ? null : name;
+        }
+
         // The roster shares the order drawer. Selection stays in the field,
         // so selecting a specialist never steals rows or moves the page buttons.
         void Roster()
@@ -1016,7 +1027,7 @@ namespace Siltline
             string age=ReportLabel(g.ReportedAt);
             if (g.ReportedAt>=0 && g.ReceivedAt-g.ReportedAt>=20)
                 age=Join(age,Phrase(" ({0}s in transit)",(g.ReceivedAt-g.ReportedAt)/20));
-            string title=NamedByRole(g) ? g.Call : Join(g.Call,"  /  ",g.Stats.Name);
+            string title=RoleLabel(g) is string name ? Join(g.Call,"  /  ",name) : g.Call;
             return Join(title,"  /  ",state,Join("  /  ",age));
         }
 
@@ -1220,7 +1231,7 @@ namespace Siltline
             else if (g.Role is Role.Sniper or Role.AntiArmor)
             {
                 var issue=SpecialistStatus(g);
-                state=Join(issue ?? AmmoReadout(g) ?? g.Stats.Name,
+                state=Join(issue ?? AmmoReadout(g) ?? g.Stats.NameFor(Game.Own.Faction),
                     issue==null ? Phrase("  /  {0} m reach",Mathf.RoundToInt(team.People[0].Range)) : "",
                     report.HasValue ? "  /  Last reported target" : "  /  No reported target");
                 detail=report is Sighting focus ? ReportDetail(focus) : issue!=null ? "Select a team member for details." :
@@ -1280,7 +1291,9 @@ namespace Siltline
             Text(detail,r.x+8,r.y+30,14,paper,max:width);
         }
 
-        string ReportDetail(Sighting seen) => Join(seen.Stats.RivalName,"  /  ",GridName(seen.Position),
+        string ContactName(Sighting seen) => seen.Stats.NameFor(Game.Foe.Faction);
+
+        string ReportDetail(Sighting seen) => Join(ContactName(seen),"  /  ",GridName(seen.Position),
             Phrase("  /  Reported {0}s ago",ReportAge(seen.At)));
 
         int SecondsUntil(int tick) => (tick-Game.Ticks+Production.TicksPerSecond-1)/Production.TicksPerSecond;
@@ -1309,8 +1322,8 @@ namespace Siltline
             float nameEnd=cx-(capacity>0?146:10);
             Text(call,left+30,r.y+22,19,white,Type.Heavy,spacing:.6f,max:nameEnd-left-30);
             float nameX=left+38+Length(call,19,Type.Heavy,.6f);
-            if (!NamedByRole(g) && nameEnd-nameX>=Length(g.Stats.Name,12))
-                Text(g.Stats.Name,nameX,r.y+23,14,quiet,max:nameEnd-nameX);
+            if (RoleLabel(g) is string name && nameEnd-nameX>=Length(name,12))
+                Text(name,nameX,r.y+23,14,quiet,max:nameEnd-nameX);
             if (capacity>0)
             {
                 string alert=StockAlert(g);
@@ -1462,7 +1475,7 @@ namespace Siltline
             string job=member.Family switch
             {
                 Role.AntiArmor => "Launcher", Role.Guard => "Gunner", Role.Sniper => "Marksman",
-                Role.Line => "Rifleman", _ => member.Name
+                Role.Line => "Rifleman", _ => member.NameFor(Game.Own.Faction)
             };
             Text(job,left+352,r.y+23,14,quiet,max:120);
             Text(PersonLine(p),left,r.y+46,15,StatusTint(p),max:r.xMax-left-130);

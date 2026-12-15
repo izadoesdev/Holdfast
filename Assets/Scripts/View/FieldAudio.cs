@@ -148,11 +148,10 @@ namespace Siltline
             return (dice&0xffffff)/16777216f;
         }
 
-        // The original rifle bank is the player's M4. Unseen sources
-        // always use the same anonymous distant cue, regardless of side.
-        internal static string Report(in Shot shot,int viewer=1) => !shot.Seen ? "Rifle" : shot.Weapon switch
+        // Unseen sources always use the same anonymous distant cue.
+        internal static string Report(in Shot shot,Faction faction) => !shot.Seen ? "Rifle" : shot.Weapon switch
         {
-            Weapon.Rifle when shot.Side!=viewer => "RifleAK",
+            Weapon.Rifle when faction==Faction.Frontier => "RifleAK",
             Weapon.Marksman when shot.Sniper => "Sniper",
             Weapon.Marksman => "Marksman", Weapon.Machinegun => "Machinegun", Weapon.Cannon => "Cannon",
             Weapon.Autocannon => "Autocannon", Weapon.Launcher => "Launcher", _ => "Rifle"
@@ -244,7 +243,7 @@ namespace Siltline
         {
             var end = shot.Impact.Ground();
             var weapon = shot.Seen ? shot.Weapon : Weapon.Rifle;
-            string report = Report(shot,game.Viewer);
+            string report = Report(shot,game.Of(shot.Side).Faction);
             bool heavy = weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
             Vector2 closest = end;
             float travel = 0, along = .75f, separation=1;

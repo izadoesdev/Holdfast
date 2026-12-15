@@ -26,7 +26,7 @@ namespace Siltline
             while (slot<arrivals.Count && arrivals[slot].model!=model) ++slot;
             if (slot==arrivals.Count)
             {
-                var ghost=Translucent(model.Model);
+                var ghost=Translucent(model.ModelFor(game.Own.Faction));
                 foreach (var r in ghost.Parts)
                     if (!EmptyChassisPart(r.name)) r.enabled=false;
                 arrivals.Add((model,ghost));

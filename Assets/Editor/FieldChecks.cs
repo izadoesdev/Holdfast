@@ -67,7 +67,7 @@ namespace Siltline.Editor
             // Build has already prepared the player art. Standalone simulation
             // checks can use the imported layout without walking every model.
             if (!prepared && (full || Array.Exists(names,n=>n is "Art" or "Vehicles" or "ConstructionStages" or
-                "Crewing" or "Buildings" or "Infantry"))) FieldArt.Prepare();
+                "Crewing" or "Buildings" or "Infantry" or "Livery"))) FieldArt.Prepare();
             if (full) { Debug.Log(CheckArt()+" "+Verify()); return; }
             // Several names run in turn and all report: -check Soak,Edges.
             Exception failure=null;
@@ -338,6 +338,7 @@ namespace Siltline.Editor
             Vale vale=Vale.Load();
             SurveyIsolation();
             LanState(vale);
+            Livery(vale);
             Diagnostics(vale);
             Targeting(vale);
             Databuddy();
@@ -388,6 +389,31 @@ namespace Siltline.Editor
             string load=Load();
             return $"Alder passed: {camera}, quiet opening, research lab built by hand, purchases, comms, independent orders, rescue, {combat}, earthworks, {works}, {defences}, {buildings}, {movement}, {battle}; "+
                 $"edges: {edges}; {formation}; {bounding}; determinism {determinism}; {conquest}; {fortress}; {offensive}; {recovery}; {soak}; {load}.";
+        }
+
+        static void Livery(Vale vale)
+        {
+            foreach (var unit in Profile.Orders)
+                Require(Resources.Load<GameObject>("Field/Models/"+unit.RivalModel),"missing Frontier art: "+unit.RivalModel);
+
+            foreach (var (alder,unionSide) in new[]{ (Faction.Union,1),(Faction.Frontier,-1) })
+            {
+                var game=new Skirmish(vale,new MatchRules(BattleMode.Conquest,versus:true,alderFaction:alder));
+                foreach (int viewer in new[]{ 1,-1 })
+                {
+                    game.Viewer=viewer;
+                    var (union,frontier)=viewer==unionSide ? (game.Own.Faction,game.Foe.Faction) : (game.Foe.Faction,game.Own.Faction);
+                    Require(union==Faction.Union && frontier==Faction.Frontier,$"factions reversed for Alder {alder}, viewer {viewer}");
+                    foreach (var unit in Profile.Orders)
+                    {
+                        Require(unit.ModelFor(union)==unit.Model && !unit.RivalUniformFor(union) && unit.NameFor(union)==unit.Name,
+                            $"wrong Union livery for {unit.Family}, viewer {viewer}");
+                        Require(unit.ModelFor(frontier)==(unit.Human ? unit.Model : unit.RivalModel) &&
+                            unit.RivalUniformFor(frontier)==unit.Human && unit.NameFor(frontier)==unit.RivalName,
+                            $"wrong Frontier livery for {unit.Family}, viewer {viewer}");
+                    }
+                }
+            }
         }
 
         static void Difficulties(Vale vale)

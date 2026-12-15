@@ -556,8 +556,8 @@ namespace Siltline
                 else if (cluster.Count > 1)
                     for (int i = 0; i < pips; ++i) Block(p.x-row*.5f+i*6,p.y+16,4,4,accent);
                 if (hot && play.View.RevealEnemies)
-                    hint=Join(cluster.Count>1 ? Phrase("{0} enemies",cluster.Count) : c.Stats.RivalName,"  /  Live view");
-                else if (hot) hint = (cluster.Count > 1 ? Phrase("{0} enemy reports  /  ",cluster.Count) : c.Stats.RivalName+"  /  ")+c.Source+
+                    hint=Join(cluster.Count>1 ? Phrase("{0} enemies",cluster.Count) : ContactName(c),"  /  Live view");
+                else if (hot) hint = (cluster.Count > 1 ? Phrase("{0} enemy reports  /  ",cluster.Count) : ContactName(c)+"  /  ")+c.Source+
                     (cluster.InSight ? "  /  In sight" : "  /  Last seen at "+Clock(c.At));
             }
             opacity = 1;
