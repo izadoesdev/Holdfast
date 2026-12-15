@@ -311,7 +311,7 @@ namespace Siltline
         internal void Configure(District map,MatchRules rules)
         {
             if (!Hosting || !Lobby) return;
-            rules=new MatchRules(rules.Mode,rules.Minutes,rules.Supplies,rules.Rival,rules.TownTarget,Count(-1)>0);
+            rules=rules.With(versus:Count(-1)>0);
             if (Revision!=0 && Map==map && Rules.Equals(rules)) return;
             Setup(map,rules);
             Roster(true);
@@ -362,6 +362,7 @@ namespace Siltline
             w.Write(Revision);
             w.Write((byte)Map); w.Write((byte)Rules.Mode); w.Write((byte)Rules.Rival);
             w.Write(Rules.Minutes); w.Write(Rules.Supplies); w.Write(Rules.TownTarget); w.Write(Versus);
+            w.Write((byte)Rules.AlderFaction);
             foreach (var s in seats)
             {
                 w.Write(s.Name!=null);
@@ -378,7 +379,10 @@ namespace Siltline
             var mode=(BattleMode)r.ReadByte();
             var difficulty=(Difficulty)r.ReadByte();
             int minutes=r.ReadInt32(), supplies=r.ReadInt32(), target=r.ReadInt32();
-            var rules=new MatchRules(mode,minutes,supplies,difficulty,target,Bit(r));
+            bool versus=Bit(r);
+            var faction=(Faction)r.ReadByte();
+            Check(faction is Faction.Union or Faction.Frontier);
+            var rules=new MatchRules(mode,minutes,supplies,difficulty,target,versus,faction);
             Check(revision>0 && (Revision==0 || revision==Revision || Lobby && revision==Revision+1) &&
                 (uint)map<DistrictCount && mode<=BattleMode.TownControl && difficulty<=Difficulty.Veteran &&
                 minutes>=5 && minutes<=30 && supplies>=100 && supplies<=300 && rules.TownTarget==target);

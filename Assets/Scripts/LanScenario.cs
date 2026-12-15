@@ -88,6 +88,7 @@ namespace Siltline
                     yield return Until(Ready,"all seated and ready");
                     int revision=lan.Revision;
                     field.Act(Action.LanSettings);
+                    field.Act(Action.ChooseFaction,(int)Faction.Frontier);
                     field.Act(Action.District,(int)district);
                     field.Act(Action.ChangeMode,(int)mode);
                     field.Act(Action.Duration,10);
@@ -120,6 +121,8 @@ namespace Siltline
                 int side=versus && seat==1 ? -1 : 1;
                 Verify(lan.LocalSeat==seat && lan.Versus==versus && lan.LocalSide==side && match.Viewer==side,
                     "wrong side or viewer");
+                Verify(match.Own.Faction==(side>0 ? Faction.Frontier : Faction.Union) &&
+                    match.Own.Faction!=match.Foe.Faction,"factions lost in transit");
                 foreach (var unit in match.OwnGroups) Verify(unit.Side==lan.LocalSide,"another side in own groups");
                 Verify(match.Rules.Mode==mode && match.Rules.Minutes==10 && match.Rules.Equals(lan.Rules) &&
                     match.Map.Layout.Id==district && lan.Map==district,"settings differed");

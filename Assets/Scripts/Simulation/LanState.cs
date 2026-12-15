@@ -17,7 +17,7 @@ namespace Siltline
             var h=LanHash.Start;
             h.Add(Ticks); h.Add((int)Result); h.Add((int)Map.Layout.Id);
             h.Add((int)Rules.Mode); h.Add((int)Rules.Rival); h.Add(Rules.Minutes);
-            h.Add(Rules.Supplies); h.Add(Rules.TownTarget); h.Add(Rules.Versus);
+            h.Add(Rules.Supplies); h.Add(Rules.TownTarget); h.Add(Rules.Versus); h.Add((int)Rules.AlderFaction);
             h.Add(residentActive); h.Add(companyAI!=null);
             if (companyAI!=null)
             {

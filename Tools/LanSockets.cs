@@ -38,7 +38,7 @@ namespace Siltline
         internal Skirmish(LanSession lan)
         {
             hash=(uint)lan.Seed;
-            Mix(lan.Rules.Minutes); Mix(lan.Rules.Supplies); Mix(lan.Rules.Versus ? 1 : 0);
+            Mix(lan.Rules.Minutes); Mix(lan.Rules.Supplies); Mix(lan.Rules.Versus ? 1 : 0); Mix((int)lan.Rules.AlderFaction);
         }
         internal void Mix(int value) => hash=unchecked((hash^(uint)value)*16777619u);
         internal void Tick() { Mix(++Ticks); Mix(Computer); }
@@ -164,10 +164,11 @@ namespace Siltline
             Ready();
             int revision=Host.Revision;
             players[3].SetReady(true); // A response already in flight for the old settings.
-            Host.Configure(District.Frostmill,new MatchRules(BattleMode.TownControl,10,200,Difficulty.Regular,Town.Short));
+            Host.Configure(District.Frostmill,new MatchRules(BattleMode.TownControl,10,200,Difficulty.Regular,Town.Short,alderFaction:Faction.Frontier));
             Host.Start(false);
             Require(!Host.NeedsBuild && Host.Revision==revision+1 && Host.StartBlocker!=null,"blocked start");
             Until(()=>players.All(p=>p.Revision==Host.Revision && p.Seats.Skip(1).All(s=>!s.Ready)),"reset guests");
+            Require(players.All(p=>p.Rules.AlderFaction==Faction.Frontier),"faction propagation");
             Require(players.All(p=>p.Map==Host.Map && p.Rules.Equals(Host.Rules)),"settings");
             Ready();
             Host.Start(true);

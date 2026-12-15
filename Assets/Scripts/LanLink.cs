@@ -27,7 +27,7 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4;
         internal const int MaxControlPacket = 512;
-        internal const uint Protocol = 0x534C0006;
+        internal const uint Protocol = 0x534C0007;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

@@ -263,7 +263,8 @@ namespace Siltline
             Setup = new MatchRules((BattleMode)Mathf.Clamp(mode,0,(int)BattleMode.TownControl),
                 Mathf.Clamp(SavedOptions.Read("BattleMinutes",15),5,30),
                 Mathf.Clamp(SavedOptions.Read("BattleSupplies",100),100,300),(Difficulty)Prefs.Rival.Value,
-                SavedOptions.Read("TownTarget",Town.Standard));
+                SavedOptions.Read("TownTarget",Town.Standard),
+                alderFaction:SavedOptions.Read("AlderFaction",0)==(int)Faction.Frontier ? Faction.Frontier : Faction.Union);
             lens=Camera.main;
             if (!lens)
             {
@@ -2116,12 +2117,16 @@ namespace Siltline
                 case Action.Rival:
                     Prefs.Rival.Choose(id);
                     SavedOptions.Save();
-                    Setup=new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,(Difficulty)Prefs.Rival.Value,Setup.TownTarget,Setup.Versus);
+                    Setup=Setup.With(rival:(Difficulty)Prefs.Rival.Value);
                     break;
-                case Action.ChangeMode: Setup = new MatchRules((BattleMode)id,Setup.Minutes,Setup.Supplies,Setup.Rival,Setup.TownTarget,Setup.Versus); break;
-                case Action.Duration: Setup = new MatchRules(Setup.Mode,id,Setup.Supplies,Setup.Rival,Setup.TownTarget,Setup.Versus); break;
-                case Action.TownGoal: Setup = new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,Setup.Rival,id,Setup.Versus); break;
-                case Action.Stock: Setup = new MatchRules(Setup.Mode,Setup.Minutes,id,Setup.Rival,Setup.TownTarget,Setup.Versus); break;
+                case Action.ChooseFaction:
+                    if (Menu==Panel.Setup && (uint)id<=(uint)Faction.Frontier)
+                        Setup=Setup.With(alderFaction:(Faction)id);
+                    break;
+                case Action.ChangeMode: Setup=Setup.With(mode:(BattleMode)id); break;
+                case Action.Duration: Setup=Setup.With(minutes:id); break;
+                case Action.TownGoal: Setup=Setup.With(townTarget:id); break;
+                case Action.Stock: Setup=Setup.With(supplies:id); break;
                 case Action.District: SelectDistrict(id); break;
                 case Action.Deploy:
                     if (Lan.Hosting)
@@ -2137,6 +2142,7 @@ namespace Siltline
                     SavedOptions.Write("BattleMinutes",Setup.Minutes);
                     SavedOptions.Write("TownTarget",Setup.TownTarget);
                     SavedOptions.Write("BattleSupplies",Setup.Supplies);
+                    SavedOptions.Write("AlderFaction",(int)Setup.AlderFaction);
                     SavedOptions.Save();
                     if (Game.Ticks == 0 && Game.Rules.Equals(Setup) && Game.Map.Layout.Id==district)
                     {
