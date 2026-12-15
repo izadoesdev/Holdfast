@@ -29,7 +29,7 @@ namespace Siltline
     public sealed partial class Skirmish
     {
         internal System.Collections.Generic.List<Section> Drones => Picture(Viewer).Drones;
-        internal const float DroneRadius=96;
+        internal const float DroneRadius=144;
         const float DroneHeight=14, Orbit=42;
 
         // Compress the loop near a board edge instead of clipping a moving
