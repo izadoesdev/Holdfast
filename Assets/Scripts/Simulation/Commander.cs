@@ -433,6 +433,7 @@ namespace Siltline
             program=own.OpenCountry ? openProgram : this.towns.Count==0 ? baseProgram : townProgram;
             townPosts=new int[this.towns.Count];
             townSupport=new int[this.towns.Count];
+            townGuarded=new bool[this.towns.Count];
             luck=((uint)seed*2654435761u)^0x9e3779b9u;
             if (luck==0) luck=1;
             compareGroups=CompareGroups;
@@ -1952,6 +1953,8 @@ namespace Siltline
                 if (g.Role==Role.Medic && OnDuty(g)) continue;
                 bool casualties=NeedsRest(g);
                 bool low=g.LowAmmo;
+                if (casualties && !low && towns.Count>0 && TownSection(g.Role) &&
+                    !recovering.ContainsKey(g.Id) && AwaitRelief(g,reports)) continue;
                 // Give each replacement a muster and a roll call. Only a change
                 // in strength buys more time at the yard.
                 if (casualties && !low && recovering.TryGetValue(g.Id,out int due) && Covered(g.Position,false))
@@ -1988,7 +1991,7 @@ namespace Siltline
                     if (!runs.TryGetValue(g.Id,out var run) || !run.Active) armour.Add(g);
                     continue;
                 }
-                if (towns.Count==0 && lightDuty.Contains(g.Id) && g.Role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper)
+                if (towns.Count==0 && lightDuty.Contains(g.Id) && TownSection(g.Role))
                 {
                     if (!Engaged(g,tick)) Defend(g,tick,reports);
                     continue;

@@ -77,6 +77,8 @@ namespace Siltline.Editor
             Require(fresh.Attacks==1 && fresh.Orders.FindAll(d=>d.Reason=="Form up").Count==2 &&
                 !fresh.Orders.Exists(d=>d.Group>=2 && d.Reason=="Form up"),
                 "Small late roster stalled or reused unavailable groups");
+            Require(fresh.Orders.Exists(d=>d.Group==depleted.Id && d.Reason=="Hold the line"),
+                "Survivors still waiting for unavailable replacements instead of defending the base");
             MixedRoster(vale,field);
             ResponseCooldown(vale,field);
             ObjectiveArrival(vale,field,false);
