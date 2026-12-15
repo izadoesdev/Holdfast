@@ -56,6 +56,21 @@ Shader "Siltline/Glazed atlas"
                 // Reuse the swatch lookup for physical finishes. Offset the
                 // current gloss so rain and accumulated dust still affect it.
                 #if defined(_VILLAGE)
+                    // The same atlas is used by the intact and damaged shells.
+                    // Vary the finish by lot, keeping every face of a roof
+                    // and both levels of a house in the same colour family.
+                    float2 lot=TransformObjectToWorld(float3(0,0,0)).xz;
+                    half batch=frac(dot(lot,float2(.227,.319)));
+                    if (id==19 || id==33) // slate and fired clay
+                    {
+                        half3 slate=half3(.69,.84,.96);
+                        half3 clay=half3(1.38,.63,.36);
+                        half3 finish=lerp(slate,clay,smoothstep(.32,.62,batch));
+                        half value=dot(surface.albedo,half3(.32,.56,.12));
+                        surface.albedo=lerp(surface.albedo,value*finish,.78h)*(.81h+.49h*batch);
+                    }
+                    else if (id==32 || id==3) // limewash and brick
+                        surface.albedo*=lerp(half3(.68,.8,.84),half3(1.16,1.01,.81),batch);
                     bool metal=id==0 || id==21 || id==29; // alloy, steel, zinc
                     surface.metallic=metal ? .48h : 0;
                     surface.smoothness=saturate(surface.smoothness+(metal ? .19h : -.065h));

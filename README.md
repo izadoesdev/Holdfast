@@ -489,9 +489,17 @@ currently in view. **Find drone** centers the camera on the aircraft.
 the card. Moving the team recalls the drone. It launches again when the
 team stops outdoors.
 
-Select marksmen or an AT team to see their range and which contacts they
-favor. When a team reports a target, **Find report** shows where the team
-last saw it.
+Infantry pause to aim, then continue along their route. A **Run** order
+keeps them moving. Vehicle turrets can track contacts while driving.
+
+An AT team has one launcher, one gunner and one rifleman. In open ground
+the launcher operator kneels, takes one shot and moves back if there’s room.
+A hold order keeps them in place. A marksman works with a rifleman.
+A heavy squad has two gunners and three riflemen.
+
+Select a marksman or AT team to see the specialist’s range. The ring
+disappears if the specialist goes down or runs out of ammo. **Find report**
+shows where the team last saw a target.
 
 Visible rounds pan past the camera. A near pass, a report and an impact
 can come from different places. Unseen fire gives away no direction to its
@@ -525,8 +533,9 @@ spoken words appear under the objective. Open **L** for the dispatch log.
 Adjust **Audio → Radio voices** independently of the battlefield mix.
 **Interface → Radio popups** controls the captions.
 
-Rounds you can see fly as glowing tracers; machine guns and tank guns add a
-bright slug and a muzzle star. Tanks fire their main gun with a dust ring
+Rockets take the longest to cross the screen. Tank rounds have a bright
+leading edge and IFVs leave shorter, faster streaks. The flash and sound
+of impact follow the round’s arrival. Tanks fire their main gun with a dust ring
 round the muzzle and a rock of the hull; IFVs, armoured cars and carriers fire
 quicker, smaller autocannon bursts; anti-tank teams fire rockets
 with a backblast, a motor glow and a smoke trail. Armour that is hit sparks,

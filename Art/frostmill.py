@@ -1,5 +1,4 @@
 """Frostmill reservoir, rail villages and timber roads. Bake with ground.py."""
-from math import hypot
 from random import Random
 
 import numpy as np
@@ -7,7 +6,7 @@ from PIL import Image, ImageDraw, ImageFilter
 from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import distance_transform_edt
 
-from ground import W, H, NORTH, SPAN, OUT, export, landform, path, roadmask, saturate
+from ground import W, H, NORTH, SPAN, OUT, export, farmyards, frontages, landform, path, roadmask, saturate, town_streets
 from paint import noise, image
 
 HOME = (200,74)
@@ -47,26 +46,28 @@ ROADS = [
     (3.8,[(216,237),(246,273),(248,310)]),
     (3.1,[(296,260),(298,284),(325,295),(342,265)]),
     (3.2,[(325,295),(368,312),(405,368),(397,410),(420,451)]),
-    (4.6,[(94,433),(140,445),(212,406),(256,428),(283,436),(329,436),
+    (4.6,[(94,433),(140,445),(184,390),(212,406),(256,428),(283,436),(329,436),
           (377,444),(420,451),(483,451),(541,421),(582,425),(675,465)]),
     (4.3,[(450,452),(450,535)]),
-    (3.2,[(100,310),(126,346),(181,373),(212,406),(205,456),(237,533)]),
-    (2.6,[(140,445),(117,476),(129,536)]),
-    # Pass over the ridge to the ore works and the eastern road loop.
+    (3.2,[(100,310),(126,346),(181,373),(184,390)]),
+    (3.2,[(212,406),(205,456),(237,533)]),
+    # A horseshoe at the quarry, with a single climb up to the lift.
+    (4.1,[(355,73),(381,39),(431,43),(448,88),(424,108)]),
+    (3.3,[(448,88),(480,80),(516,59),(529,-24)]),
     (4.2,[(424,108),(411,168),(366,204),(342,265)]),
-    (3.8,[(355,73),(332,124),(345,161),(366,204),(428,234),(491,215),(547,96)]),
-    (3.3,[(478,119),(455,165),(491,215),(531,244),(591,281),(620,369),(582,425)]),
-    (4.3,[(428,234),(454,276),(485,351),(528,385),(541,421),(518,496),(534,541)]),
-    (3.2,[(541,335),(521,298),(531,244),(588,196),(670,195)]),
-    (3.9,[(426,330),(446,382),(483,451)]),
-    (3.1,[(547,96),(606,41),(622,-30)]),
-    (3.4,[(424,108),(443,58),(422,-30)]),
-    (2.9,[(355,73),(331,39),(341,-19)]),
-    (2.6,[(319,226),(359,235),(366,204)]),
+    (3.1,[(366,204),(335,223),(304,240),(296,260)]),
+    # Ironworks sits between two long terraces. Beyond the last row of
+    # sheds the road bends into the pass and follows the mountain east.
+    (3.9,[(426,330),(460,314),(488,319),(511,336),(541,335)]),
+    (3.4,[(488,319),(485,351),(507,387),(541,421)]),
+    (4.1,[(478,119),(487,193),(467,249),(460,314)]),
+    (3.5,[(366,204),(405,242),(467,249),(527,264),(591,281)]),
+    (3.3,[(547,96),(599,115),(622,195),(591,281),(586,362),(582,425)]),
+    (3.1,[(541,421),(518,496),(534,541)]),
 ]
 
 
-def snow_cover(heights,props,rnd,filename,roads,crossings):
+def snow_cover(heights,props,rnd,filename,roads,crossings,home=HOME):
     trees=Image.new("L",(SPAN*3,SPAN*3))
     stamp=ImageDraw.Draw(trees)
     for p in props:
@@ -83,15 +84,28 @@ def snow_cover(heights,props,rnd,filename,roads,crossings):
     windward=(east*.94-south*.34)*(n/SPAN)
     rng=np.random.default_rng(1971)
     breaks=noise(rng,n,n,117,154)*.64+noise(rng,n,n,585)*.41
-    drift=saturate(.49+.28*basin-.86*windward+.19*breaks+.15*noise(rng,n,n,45,94))
-    scree=saturate((slope-.39)*4.6+(1-drift)*.22+breaks*.61)
+    # Crosswind streaks gather into drifts behind stands and on lee slopes.
+    scud=noise(rng,n,n,18,63)+.46*noise(rng,n,n,47,223)
+    lee=np.asarray(trees.filter(ImageFilter.GaussianBlur(6)),dtype="f")/255
+    drift=saturate(.5+.34*basin-1.32*windward+.13*breaks+.28*scud+.48*np.roll(lee,12,axis=1))
+    scree=saturate((slope-.31)*4.6+(1-drift)*.28+breaks*.54-.18*scud)
     # Alpha is linear. Follow the same splines as the movement mask, keeping
     # the paired wheel tracks inside the packed lane even round tight bends.
-    lanes,ruts=roadmask(n*3,roads=roads,crossings=crossings,channel=river)
+    channel=river if crossings else None
+    lanes,ruts=roadmask(n*3,roads=roads,crossings=crossings,channel=channel)
+    yards,access=farmyards(props,n*3,home,roads,crossings,channel)
     def coverage(layer,blur):
         small=layer.resize(trees.size,Image.Resampling.BOX)
         return np.asarray(small.filter(ImageFilter.GaussianBlur(blur)),dtype="f")
-    road=coverage(lanes,.91)*.75+coverage(ruts,.45)*saturate(.48+breaks*.34)
+    packed=np.maximum(coverage(lanes,1.14),coverage(yards,1.5)*.89)
+    tracks=np.maximum(coverage(ruts,.37),coverage(access,.42))
+    # Blown powder occasionally crosses both wheel marks. Keep the road
+    # bed broad enough to read as one continuous lane at map scale.
+    road=packed*(.61+.13*breaks-.12*scud)+tracks*saturate(.39+breaks*.25-.2*scud)
+    if crossings:
+        paved,street,edge=town_streets(props,lanes.resize(trees.size,Image.Resampling.BOX))
+        # Compacted snow on footpaths, a pale ploughed lip and grey gutters.
+        road+=paved*(95+54*street-104*edge-.46*road+21*breaks)
     Image.merge("RGBA",(trees,image(255*drift**(1/2.2)),image(255*scree**(1/2.2)),image(road))).save(OUT/filename)
     return np.asarray(trees.crop((96,(NORTH-H)*3,(W+32)*3,NORTH*3)).resize((W,H)))/255
 
@@ -121,6 +135,10 @@ def bake():
             (462,204,10,50,31,-.55),(565,302,16,98,31,.37),(602,122,10,52,39,.6),
             (538,475,15,48,42,-.78),(302,44,9,38,17,-.64),(92,30,6,23,54,0)]:
         hills+=h*np.exp(-((x-a+lean*(z-b))/w)**2-((z-b)/l)**2)
+    # Snow gathers on a winding spine between the quarry and the valley.
+    spine=x-551-32*np.sin(z/62)
+    hills+=17*np.exp(-(spine/29)**2-((z-218)/115)**2)
+    hills+=9*np.exp(-((x-284+.44*(z-77))/31)**2-((z-77)/79)**2)
     hills*=np.clip((shore-4)/22,0,1)
     clear=(distance>5)&(shore>3)
     for a,b in BASES:
@@ -137,37 +155,25 @@ def bake():
         props.append(dict(model=model,x=a,z=b,yaw=yaw,radius=r,size=size))
     for b in BRIDGES:
         put("Bridge",float(bank(b)),b,0,-1)
-    # Each settlement fronts its own road. Cut level floors into the ridge
-    # and leave gaps at the junctions for vehicles.
+    towns=[(312,246,44,21),(448,88,45,24),(190,382,36,16),(479,339,49,27),
+           (135,211,32,9),(100,310,28,6),(591,281,31,8),(541,421,27,6),
+           (355,73,26,6),(467,249,30,7),(368,312,22,5),(140,445,25,5)]
+    def reserved(u,v):
+        return abs(v-170)<26 or (282<u<384 and abs(v-260)<13)
     lots=[]
-    for a,b,count in [(320,256,9),(424,108,12),(212,406,9),(485,351,13),
-            (137,212,4),(289,203,5),(100,310,5),(591,281,6),(541,421,7),
-            (246,273,6),(126,346,5),(355,73,4),(37,209,4),(491,215,8),
-            (368,312,6),(140,445,5),(547,96,6),(377,444,5),(181,373,3)]:
-        for i in range(count):
-            model=rnd.choice(["Farm","Farm","Mill","Barn","Hangar" if i==0 else "Farm"])
-            r={"Farm":3.7,"Mill":4,"Barn":4.2,"Hangar":5.6}[model]
-            for trial in range(250):
-                u,v=a+rnd.randint(-32,32),b+rnd.randint(-32,32)
-                if not (9<u<W-9 and 9<v<H-9 and clear[v,u]): continue
-                if min(hypot(u-j,v-k) for j,k in SITES)<11: continue
-                if abs(v-170)<26 or (287<u<381 and abs(v-260)<10): continue
-                if shore[v,u]<r+5 or not r+3<=distance[v,u]<r+10: continue
-                if hypot(u-a,v-b)>(19 if i<4 else 36): continue
-                if any(hypot(u-j,v-k)<r+s+2.5 for j,k,s in lots): continue
-                dz,dx=np.gradient(distance[v-1:v+2,u-1:u+2])
-                yaw=round(np.degrees(np.arctan2(dx[1,1],dz[1,1]))/5)*5
-                put(model,u,v,yaw,r)
-                lots.append((u,v,r))
-                d=np.hypot(x-u,z-v)
-                clear &= d>r+4
-                t=np.clip((r+5-d)/5,0,1)
-                heights+=(heights[v,u]-heights)*t*t*(3-2*t)
-                break
+    for model,u,v,yaw,r in frontages(ROADS,SITES,BASES,towns,props,BRIDGES,river,reserved):
+        put(model,u,v,yaw,r)
+        lots.append((u,v,r))
+        d=np.hypot(x-u,z-v)
+        clear &= d>r+4
+        t=np.clip((r+5-d)/5,0,1)
+        heights+=(heights[v,u]-heights)*t*t*(3-2*t)
     # Broken evergreen belts follow the folded slopes. Leave long sightlines
     # across the frozen meadows and clear the north and south supply roads.
     density=noise(rng,W+1,H+1,14)+.47*noise(rng,W+1,H+1,38)+.28*noise(rng,W+1,H+1,82)
-    clear &= (density+.04*hills>.19)
+    forest=np.exp(-((shore-21)/18)**2)
+    forest+=np.exp(-((abs(spine)-33)/21)**2-((z-237)/130)**2)
+    clear &= (density+.034*hills+.73*forest>.32) & (hills<16)
     clear &= ~((x>73)&(x<199)&(z>126)&(z<182))
     clear &= ~((x>289)&(x<376)&(abs(z-260)<7))
     for _ in range(22500):

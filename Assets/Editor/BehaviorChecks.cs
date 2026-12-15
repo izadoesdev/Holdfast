@@ -22,6 +22,8 @@ namespace Siltline.Editor
             SupportRoles(flat,start);
             SupportOrders(flat);
             MovingFire(flat,start);
+            TeamRoles(flat,start);
+            FlightTiming(flat,start);
             Priorities(flat,start);
             OpenGround(flat,start);
             HoldGround(flat,start);
@@ -320,24 +322,114 @@ namespace Siltline.Editor
         static void MovingFire(Vale flat,Vector2 at)
         {
             var game=new Skirmish(flat);
-            var actor=game.StageCheck(1,Role.Sniper,at).Leader;
-            var contact=game.StageCheck(-1,Role.Hauler,at+Vector2.right*38).Leader;
-            actor.NextCheck=0;
-            game.Tick();
-            Check(actor.Target==contact,"failed to establish contact before moving");
-            // Start on cooldown so the first event must occur after the turn.
-            // Otherwise the new initial response can finish this encounter first.
-            actor.NextRound=game.Ticks+12;
-            Check(actor.Accept(game.Map,at+new Vector2(-15,26),1),"failed to start movement");
-            for (int i=0;i<65;i++)
+            var team=game.StageCheck(1,Role.Sniper,at);
+            var actor=team.Leader;
+            StartLeg(game.Map,actor,at);
+            actor.Facing=Vector2.up;
+            team.RunOrder=team.LastOrder;
+            // Beyond the partner’s rifle range so the contact survives the run.
+            game.StageCheck(-1,Role.Hauler,at+Vector2.up*98);
+            for (int i=0;i<20;i++) game.Tick();
+            Check(actor.Target!=null && actor.Position.y>at.y+1 && actor.FireUntil==0,
+                "run order stopped for a shot or ignored the contact");
+            team.RunOrder=-1;
+            int settled=0;
+            for (int i=0;i<80 && actor.FireUntil==0;i++)
             {
                 game.Tick();
-                if (actor.FireUntil!=game.Ticks+Person.FireGestureTicks || actor.Velocity.sqrMagnitude<1) continue;
-                var aim=contact.Aperture-actor.Aperture;
-                Check(Vector2.Angle(actor.ShotFacing,aim)<.1f,"moving shot followed feet instead of contact");
-                if (Vector2.Angle(actor.Facing,aim)>105) return;
+                var motion=new Motion(actor,1,game.Ticks);
+                settled=motion.Speed<.22f && motion.Aiming ? settled+1 : 0;
             }
-            Check(false,"no moving shot after turning away from a visible contact");
+            Check(actor.FireUntil>0 && settled>=6 && actor.Walking,
+                $"marksman failed to stop and aim on the march ({settled} still ticks)");
+            var paused=actor.Position;
+            for (int i=0;i<38;i++) game.Tick();
+            Check(actor.Position.y>paused.y+1 && actor.Goal==actor.MarchGoal,"firing lost the route");
+        }
+
+        static void TeamRoles(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var squad=game.StageCheck(1,Role.AntiArmor,at);
+            var target=game.StageCheck(-1,Role.Tank,at+Vector2.right*42).Leader;
+            target.NextRound=int.MaxValue;
+            var launcher=squad.People[0];
+            int kneeling=0, launches=0;
+            bool withdrew=false;
+            for (int i=0;i<75;i++)
+            {
+                game.Tick();
+                var pose=new Motion(launcher,1,game.Ticks);
+                if (pose.Aiming && pose.Stance==Stance.Crouch && !pose.Firing) kneeling++;
+                foreach (var shot in game.Shots)
+                {
+                    if (shot.Side<0 || shot.Tick!=game.Ticks) continue;
+                    Check(shot.Weapon==Weapon.Launcher && kneeling>=8 && pose.Firing && pose.Speed<.22f,
+                        "team fired at armor before the launcher settled");
+                    var first=FieldEffects.RocketPoint(shot,.25f);
+                    var last=FieldEffects.RocketPoint(shot,.75f);
+                    Check(FieldEffects.RocketPoint(shot,0)==shot.Muzzle && FieldEffects.RocketPoint(shot,1)==shot.Impact &&
+                        first.y>Mathf.Lerp(shot.Muzzle.y,shot.Impact.y,.25f) &&
+                        Vector3.Distance(first,shot.Muzzle)<Vector3.Distance(last,shot.Impact),
+                        "visible flight must lift clear, accelerate and meet its impact");
+                    Check(new Motion(squad.People[1],0,game.Ticks).FlinchAge==0,
+                        "nearby escort ignored the launch");
+                    launches++;
+                }
+                withdrew|=launches>0 && launcher.Duty==Duty.SeekingShelter && pose.Speed>.2f;
+            }
+            Check(launches==1 && withdrew && squad.People[1].Ammo==Person.Pouch &&
+                squad.People[2].Ammo==Person.Pouch,$"AT launches {launches}, withdrew {withdrew}");
+
+            launcher.Wound(true,game.Ticks);
+            Check(squad.Leader!=launcher && squad.Leader.TargetScore(target,42*42,game.Ticks)==float.MaxValue,
+                "changing leaders created a spare launcher");
+
+            game=new Skirmish(flat);
+            squad=game.StageCheck(1,Role.AntiArmor,at);
+            var escort=game.StageCheck(-1,Role.Line,at+Vector2.right*28);
+            foreach (var p in escort.People) p.NextRound=int.MaxValue;
+            bool gun=false,rifle=false;
+            for (int i=0;i<50;i++)
+            {
+                game.Tick();
+                foreach (var shot in game.Shots)
+                    if (shot.Side>0)
+                    {
+                        gun|=shot.Weapon==Weapon.Machinegun;
+                        rifle|=shot.Weapon==Weapon.Rifle;
+                    }
+            }
+            Check(gun && rifle && squad.People[0].Ammo==Person.Pouch,"AT escorts did not cover the launcher");
+        }
+
+        static void FlightTiming(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var squad=game.StageCheck(1,Role.AntiArmor,at);
+            var launcher=squad.Leader;
+            var tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*40).Leader;
+            tank.NextRound=int.MaxValue;
+            for (int i=0;i<45 && launcher.FireUntil==0;i++) game.Tick();
+            Check(launcher.FireUntil>game.Ticks,"missing launch before redirect");
+            var here=launcher.Position;
+            squad.LastOrder=1;
+            Check(launcher.Accept(game.Map,here,1),"hold after launch rejected");
+            for (int i=0;i<16;i++) game.Tick();
+            Check((launcher.Position-here).sqrMagnitude<.1f && launcher.Duty!=Duty.SeekingShelter,
+                "automatic fallback overrode a newer hold");
+
+            game=new Skirmish(flat);
+            var source=game.StageCheck(1,Role.Tank,at).Leader;
+            tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*28).Leader;
+            source.NextRound=tank.NextRound=int.MaxValue;
+            Shot shot=default;
+            for (int i=0;i<64 && !shot.Hit;i++) shot=game.StageShot(source,tank);
+            Check(shot.Hit && shot.LandingTick>game.Ticks+2,"missing in-flight hit");
+            while (game.Ticks<shot.LandingTick-1) game.Tick();
+            Check(tank.Injuries==0,"target reacted before arrival");
+            game.Tick();
+            Check(tank.Injuries==1 && tank.DamageTick==shot.LandingTick,"hit did not resolve on arrival");
         }
 
         static void Priorities(Vale flat,Vector2 at)

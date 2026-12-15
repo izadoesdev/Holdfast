@@ -78,7 +78,7 @@ namespace Siltline
         // Wrecks burning now, for the crackle of their fires (FleetEffects.Wreck).
         public readonly List<Vector3> Burning = new List<Vector3>(6);
 
-        enum Kind : byte { Puff, Chip, Spark, Drop, Flame }
+        enum Kind : byte { Puff, Dust, Chip, Spark, Drop, Flame }
 
         // Born is a game tick, so the field's effects pause and speed up with
         // the battle; the rest are seconds, metres and metres per second.
@@ -94,12 +94,14 @@ namespace Siltline
 
         readonly LandingSurface impactSurface=new();
 
+        readonly Landscape landscape;
         readonly SnowSurface snow;
 
-        internal FieldEffects(Battlefield map,Transform parent,SnowSurface snow)
+        internal FieldEffects(Battlefield map,Transform parent,Landscape land)
         {
             this.map = map;
-            this.snow=snow;
+            landscape=land;
+            snow=land.Snow;
             dust = new Material(Resources.Load<Shader>("Field/Orders"));
             smoke = new Material(Resources.Load<Shader>("Field/Weather"));
             smoke.mainTexture = Resources.Load<Texture2D>("Field/Vapour");
@@ -276,7 +278,7 @@ namespace Siltline
             if (clearing) Clearing(camera,tick,time,right,up);
             if (collapses.Count!=0) Rubble(camera,tick);
             if (fleet.Count!=0) Fleet(camera,time,right,up);
-            if (tick<=quietAfter) Motes(tick,toward,pixel);
+            if (tick<=quietAfter) Motes(tick,toward,right,up,pixel);
             if (map.Smoke.Count!=0) GroundSmoke(camera,game,tick,pixel,field.RevealEnemies);
             if (pixel<.045f) field.SmokeBreaks(this,toward,pixel);
             if (game.Shots.Count!=0 || field.GrenadePoses.Count!=0 || game.Shells.Count!=0) Gunfire(camera,game,tick,toward,right,up,pixel,field);
@@ -956,20 +958,6 @@ namespace Siltline
             Jolt=Mathf.Max(Jolt,Mathf.Min(1,strength*falloff));
         }
 
-        static float Speed(Weapon weapon) => weapon switch
-        {
-            Weapon.Marksman => 230, Weapon.Cannon => 200, Weapon.Autocannon => 175, Weapon.Launcher => 90,
-            Weapon.Machinegun => 145, _ => 150
-        };
-
-        // Seconds a round's tracer takes to reach where it lands. Reactions
-        // begin on the event tick, so every round, rockets included, lands
-        // within two ticks: the same timing for hits and misses.
-        internal static float Flight(in Shot shot) =>
-            Mathf.Clamp(Vector3.Distance(shot.Muzzle,shot.Impact)/Speed(shot.Weapon),Skirmish.Step,2*Skirmish.Step);
-
-        internal static float LandingTick(in Shot shot) => shot.Tick+Flight(shot)/Skirmish.Step;
-
         // What happened since the last frame: rounds fired and landed, and
         // grenades gone off. Each happens once, at its own moment.
         void Spawn(Camera camera,Skirmish game,float tick,FieldView view)
@@ -986,13 +974,19 @@ namespace Siltline
             for (int i=0; i<shots.Count; ++i)
             {
                 var shot=shots[i];
-                float lands=LandingTick(shot);
+                float lands=shot.LandingTick;
                 bool fire=(shot.Seen || view.RevealEnemies) && shot.Tick>previous && shot.Tick<=game.Ticks;
                 bool land=lands>before && lands<=tick;
                 if (!fire && !land) continue;
-                if (shot.Vehicle>=0)
-                    shot=new Shot(view.LaunchPoint(shot),shot.Impact,shot.Side,shot.Tick,shot.Hit,shot.Seen,shot.Weapon,shot.Strike,shot.Vehicle,shot.Sniper,shot.WallId);
-                if (fire) Fired(camera,shot);
+                var rig=view.ShotRig(shot);
+                if (rig!=null)
+                    shot=new Shot(rig.Launch,shot.Impact,shot.Side,shot.Tick,shot.Hit,shot.Seen,shot.Weapon,shot.Strike,shot.Vehicle,shot.Sniper,shot.WallId);
+                if (fire)
+                {
+                    Fired(camera,shot);
+                    if (rig!=null && rig.Track>0 && InView(camera,rig.Turret.position))
+                        SettleDust(rig,shot.Tick,shot.Weapon==Weapon.Cannon);
+                }
                 if (land) Landed(camera,view,shot,lands);
             }
             var rounds=view.GrenadePoses;
@@ -1293,8 +1287,7 @@ namespace Siltline
                     Launch(shot,along,born);
                     if (InView(camera,shot.Muzzle))
                     {
-                        FireBurst(camera,shot.Muzzle-along*.45f,-along*3,born,.62f);
-                        Kick(shot.Muzzle,born,7,4,.31f,Soil(.52f));
+                        Kick(shot.Muzzle-along*1.7f,born,5,3,.21f,Soil(.34f));
                         Shake(camera,shot.Muzzle,.7f);
                     }
                     return;
@@ -1338,32 +1331,52 @@ namespace Siltline
         void Kick(Vector3 muzzle,float born,int count,float speed,float size,Color tint)
         {
             var foot=muzzle.Ground();
-            var ground=foot.World(map.Elevation(foot)+.3f);
+            landscape.Stir(foot,born,Mathf.Min(5,size*8));
+            if (map.Bridge(foot)) return;
+            var ground=foot.World(map.Elevation(foot));
+            if (InRiver(ground)) return;
+            ground.y+=.3f;
+            if (map.OnRoad(foot)) tint.a*=.36f;
+            else if (snow!=null && map.CutWeight(foot)<.1f) tint=new Color(.83f,.91f,1,tint.a);
             float turn=Noise()*6.2832f;
             for (int k=0; k<count; ++k)
             {
-                float a=turn+k*6.2832f/count;
+                float a=turn+(k+Noise()*.6f)*6.2832f/count;
                 var away=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
-                Cloud(ground+away*.8f,away*(speed+Noise()*speed*.5f)+Vector3.up*.25f,born,1.3f+Noise()*.5f,size,size*3.2f,3,tint);
+                float radius=size*(.66f+Noise()*.69f);
+                Cloud(ground+away*(.55f+Noise()*.68f),away*(speed+Noise()*speed*.5f)+Vector3.up*.25f,
+                    born+Noise(),.87f+Noise(),radius,radius*3.2f,3,tint);
             }
         }
 
-        // A rocket's launch: a flash and a backblast behind the tube, then a
-        // smoke trail laid along its path, each puff showing as it passes.
+        // Sample the tip and its wake on the same clock, with a little lift
+        // for the silhouette. Both must meet the original impact on its tick.
+        internal static Vector3 RocketPoint(in Shot shot,float t)
+        {
+            float progress=t*(.64f+.36f*t);
+            var point=Vector3.LerpUnclamped(shot.Muzzle,shot.Impact,progress);
+            float lift=Mathf.Min(1.65f,Vector3.Distance(shot.Muzzle,shot.Impact)*.06f);
+            point.y+=4*lift*t*(1-t);
+            return point;
+        }
+
         void Launch(in Shot shot,Vector3 along,float born)
         {
-            var tube=shot.Muzzle;
-            Cloud(tube-along*.5f,Vector3.zero,born,.09f,.2f,6,0,new Color(3.4f,2.1f,.8f,.9f));
-            for (int k=0; k<6; ++k)
-                Cloud(tube-along*(.8f+Noise()*.6f),-along*(3+Noise()*3)+Spread()*1.4f+Vector3.up*.4f,born,1.1f+Noise()*.6f,.22f,1.1f,3,
-                    new Color(.68f,.64f,.57f,.55f));
-            float length=Vector3.Distance(shot.Muzzle,shot.Impact), flight=Flight(shot);
-            int puffs=Mathf.Min(70,(int)(length/1.1f));
-            for (int k=1; k<=puffs; ++k)
+            var rear=shot.Muzzle-along*1.6f;
+            for (int k=0;k<5;k++)
+                Cloud(rear-along*Noise()*.52f,-along*(3+Noise()*3)+Spread()*1.4f+Vector3.up*.4f,
+                    born,.8f+Noise()*.6f,.17f,.85f,3,new Color(.68f,.64f,.57f,.36f));
+            float length=Vector3.Distance(shot.Muzzle,shot.Impact);
+            int count=Mathf.Min(78,Mathf.CeilToInt(length*2.25f));
+            for (int k=1;k<count;k++)
             {
-                float d=k*length/(puffs+1);
-                Cloud(tube+along*d+Scatter()*.05f,Vector3.up*.12f+Scatter()*.22f,born+d/length*flight/Skirmish.Step,
-                    1.55f+Noise(),.23f+Noise()*.17f,.46f,1.2f,new Color(.8f,.79f,.76f,.48f));
+                float t=(k+Noise()*.76f)/count;
+                if (length*t<2) continue;
+                float density=Noise();
+                var drift=Scatter()*.47f+Vector3.up*(.09f+.31f*density);
+                Cloud(RocketPoint(shot,t)+Scatter()*.09f,drift,born+t*shot.FlightTicks,
+                    .7f+1.45f*density,.32f+.26f*Noise(),.38f+.4f*Noise(),1+Noise(),
+                    new Color(.8f,.79f,.76f,.15f+.22f*density));
             }
         }
 
@@ -1570,6 +1583,7 @@ namespace Siltline
                     Clod(surface,Spread()*(1.2f+Noise()*2)+Vector3.up*(3+Noise()*4)*size,born,.03f,.035f,new Color(.85f,.94f,1,.9f),.05f);
                 return;
             }
+            if (center.y<floor+3) landscape.Stir(spot,born,Mathf.Min(6,size*6));
             FireBurst(camera,center+Vector3.up*.43f,Vector3.up*1.4f,born,size*1.49f);
             var ground=spot.World(floor+.15f);
             float turn=Noise()*6.2832f;
@@ -1687,11 +1701,11 @@ namespace Siltline
             var p=m.At+m.Velocity*travel;
             // Drag eases the initial velocity toward the wind. A new parcel
             // leaves at its source velocity instead of acquiring wind twice.
-            if (m.Kind is Kind.Puff or Kind.Flame) p+=Wind*(t-travel);
+            if (m.Kind is Kind.Puff or Kind.Dust or Kind.Flame) p+=Wind*(t-travel);
             return p;
         }
 
-        void Motes(float tick,Vector3 toward,float pixel)
+        void Motes(float tick,Vector3 toward,Vector3 right,Vector3 up,float pixel)
         {
             // Clods and sparks stay a pixel or so across however far out the view is.
             float speck=pixel*1.3f, thread=Mathf.Max(.012f,pixel*.9f), scale=Mathf.Clamp(pixel*24,1,3.5f);
@@ -1734,11 +1748,14 @@ namespace Siltline
                         if (c.a>.012f) Volume(p,radius,c,c,m.Turn,age);
                         break;
                     }
+                    case Kind.Dust:
                     case Kind.Puff:
                     {
                         float size=(m.Size+m.Grow*age)*scale;
                         c.a*=Mathf.Clamp01(age*14)*(1-k)*(1-.4f*k);
-                        Volume(p,size,c,c,m.Turn,age);
+                        if (m.Kind==Kind.Dust)
+                            Puff(p,right*(size*1.7f),up*(size*(.39f+.46f*k)),c);
+                        else Volume(p,size,c,c,m.Turn,age);
                         break;
                     }
                     case Kind.Drop:
@@ -1814,8 +1831,8 @@ namespace Siltline
             {
                 var shot=game.Shots[i];
                 float age=(tick-shot.Tick)*Skirmish.Step;
-                if (age<0 || age>.55f) continue;
-                float flight=Flight(shot);
+                if (age<0 || age>shot.Flight+.45f) continue;
+                float flight=shot.Flight;
                 // A visible impact can light its surroundings even when the
                 // source isn't known. Never light the hidden source itself.
                 if (age>=flight && age<flight+.21f && shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher)
@@ -1835,35 +1852,29 @@ namespace Siltline
                 var hot=Tracer(shot.Side);
                 if (age<flight)
                 {
-                    float travel=length*age/flight;
-                    var head=from+along*travel;
-                    if (rocket) Rocket(head,along,toward,right,up,stroke,scale);
+                    float t=age/flight;
+                    if (rocket)
+                    {
+                        var tip=RocketPoint(shot,t);
+                        var axis=(tip-RocketPoint(shot,Mathf.Max(0,t-.025f))).normalized;
+                        if (t>0) Rocket(tip,axis,toward,right,up,stroke,scale,Vector3.Distance(from,tip));
+                    }
                     else
                     {
-                        float tail=cannon ? 5.5f : auto ? 3.9f : gun ? 2.5f : marksman ? 3.2f : 1.8f;
-                        float width=stroke*(cannon ? 3 : auto ? 2.1f : gun ? 1.6f : marksman ? 1.1f : 1.35f);
-                        Round(head-along*Mathf.Min(travel,Mathf.Min(length*.32f,tail)),head,along,toward,width,
+                        float travel=length*t*(cannon || auto ? 1+.13f*(1-t) : 1);
+                        var head=from+along*travel;
+                        float tail=cannon ? 3.9f : auto ? 3.1f : gun ? 3.6f : marksman ? 4 : 2.6f;
+                        float width=stroke*(cannon ? 3.2f : auto ? 2.45f : gun ? 1.9f : 1.5f);
+                        if (cannon || auto)
+                        {
+                            tail*=(1.12f-.27f*t)*(.87f+.04f*(shot.Tick&7));
+                            float size=Mathf.Max(width*1.85f,cannon ? .16f : .1f);
+                            Puff(head,right*size,up*size,new Color(5,3.6f,1.3f,.94f));
+                            width=Mathf.Max(width,cannon ? .075f : .048f);
+                        }
+                        Round(head-along*Mathf.Min(travel,Mathf.Min(length*.38f,tail)),head,along,toward,width,
                             cannon ? 3.2f : auto ? 3.4f : gun ? 3.6f : 2.8f,hot,gun || cannon || auto);
                     }
-                }
-                // A narrow wake bridges the fresh parcels. It disappears
-                // before the individual wisps begin drifting in the wind.
-                if (rocket && age<flight+.44f)
-                {
-                    float progress=Mathf.Min(1,age/flight);
-                    float fade=1-Mathf.Max(0,age-flight)/.44f;
-                    var end=Vector3.Lerp(from,to,progress);
-                    var side=Vector3.Cross(along,toward).normalized;
-                    var smoke=new Color(.77f,.76f,.72f,.35f*fade);
-                    Vapour(from,side*(.15f+age*.61f),end,side*(.07f+age*.52f),smoke,smoke);
-                }
-                // A tank round leaves a hot line along its path for a moment.
-                if (cannon && age<flight+.35f)
-                {
-                    float fade=age<flight ? 1 : 1-(age-flight)/.35f;
-                    var end=age<flight ? from+along*(length*age/flight) : to;
-                    var glow=new Color(hot.r*1.2f,hot.g*1.1f,hot.b,.5f*fade*fade);
-                    Streak(from,end,toward,stroke*1.6f,new Color(glow.r,glow.g,glow.b,.08f*fade),glow);
                 }
                 // A marksman's round leaves a faint trail that lingers a moment.
                 if (marksman && age<flight+.45f)
@@ -1873,7 +1884,7 @@ namespace Siltline
                     var trail=new Color(1.3f,1.25f,1.15f,.14f*fade);
                     Streak(from,end,toward,stroke*.5f,new Color(trail.r,trail.g,trail.b,0),trail);
                 }
-                float flash=gun ? .065f : cannon ? .19f : auto ? .115f : rocket ? .15f : .076f;
+                float flash=gun ? .065f : cannon ? .19f : auto ? .115f : rocket ? .091f : .076f;
                 if (age<flash)
                 {
                     float fade=1-age/flash;
@@ -1882,10 +1893,11 @@ namespace Siltline
                         from=rig.Emitter.position;
                         along=-rig.Emitter.forward;
                     }
-                    float power=cannon ? 115 : auto ? 43 : rocket ? 38 : gun || marksman ? 7 : 5.5f;
+                    float power=cannon ? 115 : auto ? 43 : rocket ? 13 : gun || marksman ? 7 : 5.5f;
                     Illuminate(camera,from+along*(cannon ? .7f : .18f),power*fade*fade);
                     if (cannon || auto) Plume(from,along,right,up,fade,(cannon ? 1.08f : .54f)*Mathf.Sqrt(scale),shot.Tick);
-                    else Muzzle(from,along,toward,right,up,fade,scale*(rocket ? 2.2f : gun ? 1.15f : 1),shot.Tick);
+                    else if (rocket) Muzzle(from-along*1.6f,-along,toward,right,up,fade,1.15f,shot.Tick);
+                    else Muzzle(from,along,toward,right,up,fade,scale*(gun ? 1.15f : 1),shot.Tick);
                 }
             }
             var grenades=view.GrenadePoses;
@@ -1923,13 +1935,19 @@ namespace Siltline
 
         // A rocket in flight: a dark body ahead of its motor's flame and glow.
         // Its smoke trail is laid down as motes when it is fired (Launch).
-        void Rocket(Vector3 head,Vector3 along,Vector3 toward,Vector3 right,Vector3 up,float stroke,float scale)
+        void Rocket(Vector3 head,Vector3 along,Vector3 toward,Vector3 right,Vector3 up,float stroke,float scale,float travel)
         {
-            Streak(head-along*(.9f*scale),head,toward,stroke*1.6f,new Color(3,1,.2f,0),new Color(3.4f,1.9f,.6f,.95f));
-            float glow=.22f*scale;
-            Puff(head,right*glow,up*glow,new Color(3.6f,2.2f,.8f,.9f));
-            var body=new Color(.12f,.12f,.12f,1);
-            Streak(head,head+along*.5f,toward,stroke*.9f,body,body);
+            float length=Mathf.Min(travel,1.15f*scale);
+            var side=Vector3.Cross(along,toward).normalized;
+            float width=Mathf.Max(.07f,stroke*1.85f);
+            var tail=head-along*length;
+            Vapour(tail,side*width*2.2f,head,side*width,new Color(3.1f,.72f,.07f,.2f),new Color(4,2.3f,.8f,.95f));
+            Streak(head-along*(length*.63f),head,toward,width*.63f,new Color(3,.65f,.07f,0),new Color(5,3,.75f,.94f));
+            float glow=Mathf.Min(.26f*scale,travel*.5f);
+            Puff(head,right*glow,up*glow,new Color(4,2.25f,.58f,.85f));
+            var nose=head+along*(.46f*scale);
+            var edge=side*Mathf.Max(.05f,stroke*1.1f);
+            Quad(head-edge,head+edge,nose+edge*.4f,nose-edge*.4f,new Color(.07f,.06f,.05f,1),new Color(.28f,.25f,.18f,1));
         }
 
         // A round in flight: a hot core fading to its tail inside a soft glow,

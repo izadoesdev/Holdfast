@@ -281,12 +281,12 @@ namespace Siltline
                 CheckContact(field.Game.Map,lens,target,bodies[i],actors[i].Team.Role.ToString());
         }
 
-        // A straight approach to Alder and the climb east of the orchard.
+        // A straight approach to Alder and the climb above the lake road.
         // Compare identical squads after delivery, not after the click: the
         // two courses have very different radio delays. Keep every obstacle.
         // Start below the crest so both six-second samples traverse the
         // rising face of the hill on the expanded Alder survey.
-        static readonly Vector2 Ascent=new Vector2(159.5f,254.5f);
+        static readonly Vector2 Ascent=new Vector2(190.5f,379.5f);
 
         static void TerrainPace(Vale layout)
         {
@@ -793,7 +793,8 @@ namespace Siltline
             using var film=DetailFilm.Open(lens,target,"Pose");
             for (int frame=0;frame<300;frame++)
             {
-                bool moving=frame>=30 && frame<150;
+                // Pick up the contact on the move, then stop before the turn.
+                bool moving=frame>=30 && frame<120;
                 bool action=frame>=90 && frame<180;
                 if (frame%samples==0)
                 {
@@ -804,7 +805,7 @@ namespace Siltline
                     actor.Duty=moving ? Duty.Moving : Duty.Waiting;
                     actor.Facing=moving || frame<90 ? axis : -axis;
                     actor.Acquire(action ? other : null,game.Ticks);
-                    if (action && frame>=120 && (frame-120)%(9*samples)==0)
+                    if (action && frame>=150 && (frame-150)%(9*samples)==0)
                     {
                         actor.ShotFacing=actor.LookFacing;
                         actor.FireUntil=game.Ticks+12;
@@ -849,13 +850,17 @@ namespace Siltline
                 if (frame==119)
                 {
                     var pose=game.FriendlyMotion(group,0,1);
+                    Require(!pose.Aiming && !pose.Firing && pose.Speed>0 ? null : "Lost the walking pose before stopping");
+                }
+                if (frame==149)
+                {
+                    var pose=game.FriendlyMotion(group,0,1);
                     float reach=Vector2.Dot(((previous[1]+previous[2])*.5f-previous[0]).Ground(),-axis);
                     Require(pose.Aiming && !pose.Firing && reach>.03f ? null : $"Hands still facing away before action ({reach:F3} m)");
                 }
-                if (frame==149)
-                    alignment=Vector2.Dot(((previous[1]+previous[2])*.5f-previous[0]).Ground(),-axis);
                 if (frame==179)
                 {
+                    alignment=Vector2.Dot(((previous[1]+previous[2])*.5f-previous[0]).Ground(),-axis);
                     float lean=ForwardLean()-relaxed;
                     Debug.Log($"POSE Focus: head advanced {lean:F3} m relative to waist");
                     Require(lean>.075f ? null : "Held focus still has the relaxed silhouette");
@@ -868,7 +873,7 @@ namespace Siltline
                 }
                 string shot=frame switch
                 {
-                    29=>"Stand", 77=>"Move", 89=>"BeforeTurn", 90=>"TurnStart", 104=>"Turn", 119=>"Ready", 149=>"MovingAction", 179=>"Action",
+                    29=>"Stand", 77=>"Move", 119=>"BeforeTurn", 120=>"TurnStart", 134=>"Turn", 149=>"Ready", 179=>"Action",
                     188=>"Lower1", 196=>"Lower2", 204=>"Lower3", 239=>"Prone",
                     248=>"Rise1", 256=>"Rise2", 264=>"Rise3", 299=>"Upright", _=>null
                 };
@@ -880,11 +885,11 @@ namespace Siltline
             }
             travel.Report("poses");
             Debug.Log($"POSES head {upright:F2}/{low:F2}/{previous[0].y:F2}, intermediate frames down/up {lowering}/{rising}, "+
-                $"stride {stride:F2}, moving action hand projection {alignment:F2}, largest joint step {peak:F3} m ({joint}, frame {worst})");
+                $"stride {stride:F2}, held action hand projection {alignment:F2}, largest joint step {peak:F3} m ({joint}, frame {worst})");
             Require(upright>1 && low<.65f && Mathf.Abs(previous[0].y-upright)<.22f ? null : "Pose endpoints incorrect");
-            Require(stride>.15f && alignment>.03f ? null : "Missing stride or action facing opposite travel");
+            Require(stride>.15f && alignment>.03f ? null : "Missing stride or turn after stopping");
             Require(lowering>=3 && rising>=3 && peak<.38f ? null : $"Abrupt pose transition: {joint} at {worst}");
-            Debug.Log($"POSES planted {steps} steps ({turnSteps} reversing), peak slide {slip:F3} m at frame {slipFrame}, push-off {pushOff}");
+            Debug.Log($"POSES planted {steps} steps ({turnSteps} before the turn), peak slide {slip:F3} m at frame {slipFrame}, push-off {pushOff}");
             Require(steps>=3 && turnSteps>0 && pushOff ? null : "Missing push-off or foot contacts");
             Require(slip<.08f ? null : $"Planted foot slid {slip:F3} m by frame {slipFrame}");
             if (trench)

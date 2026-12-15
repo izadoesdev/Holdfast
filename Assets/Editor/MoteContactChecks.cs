@@ -12,6 +12,10 @@ namespace Siltline.Editor
 
         public static void Run()
         {
+            var near=Vector2.right;
+            Check(Landscape.Deflection(near,.13f,5).x>0 && Landscape.Deflection(near*4,.13f,5)==Vector2.zero &&
+                Landscape.Deflection(near,.44f,5).x<0 && Landscape.Deflection(near,.7f,5)==Vector2.zero,
+                "foliage must bend outwards, travel, spring back and settle");
             var layout=Vale.Load();
             layout.props=Array.Empty<Vale.Prop>();
             layout.bridges=new[]{108};

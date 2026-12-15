@@ -216,16 +216,16 @@ Shader "Siltline/Amber ground"
                     float2 wind=float2(dot(xy,float2(.94,.34)),dot(xy,float2(-.34,.94)));
                     half drift=SAMPLE_TEXTURE2D(_Loam,sampler_Pasture,wind/float2(23,9)).r;
                     half width=max(coverShade.a,i.dirtFog.z)+(grain-.24)*.24+(drift-.24)*.16;
-                    half lane=smoothstep(.27,.55,width);
+                    half lane=smoothstep(.22,.79,width);
                     half nearStreet=1-smoothstep(43,95,unity_OrthoParams.y);
-                    half rut=smoothstep(.8,.96,width)*nearStreet;
+                    half rut=smoothstep(.68,.97,width)*nearStreet;
                     half berm=(1-smoothstep(.04,.21,abs(width-.21)))*nearStreet;
                     half shelf=smoothstep(.015,.44,i.world.y+(drift-.24)*.45);
                     half depth=coverShade.g;
-                    half3 snow=lerp(half3(.467,.576,.724),half3(.672,.778,.89),depth)
+                    half3 snow=lerp(half3(.405,.516,.668),half3(.81,.858,.91),depth)
                               *(.76+.48*drift+.29*grain);
-                    half3 slush=half3(.175,.181,.192)*(.56+1.56*grain+.44*drift);
-                    slush*=1.16-.5*rut;
+                    half3 slush=half3(.231,.222,.217)*(.56+1.56*grain+.44*drift);
+                    slush*=1.12-.54*rut;
                     snow*=1+.14*berm;
                     half worn=smoothstep(.14,.88,i.dirtFog.w+(grain-.24)*.6);
                     half outcrop=smoothstep(.14,.91,coverShade.b+(grain-.24)*.54);

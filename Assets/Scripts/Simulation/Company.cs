@@ -45,6 +45,17 @@ namespace Siltline
         public readonly float Speed;
         public readonly Travel Travel;
         public bool Human => Travel == Travel.Foot;
+        // The section owns orders and reports. Equipment belongs to the slot,
+        // including when a replacement fills it or someone else takes command.
+        internal Profile Member(int slot) => Family switch
+        {
+            Role.AntiArmor when slot==1 => Roster[(int)Role.Guard],
+            Role.AntiArmor when slot==2 => Roster[(int)Role.Line],
+            Role.Guard when slot!=0 && slot!=3 => Roster[(int)Role.Line],
+            Role.Sniper when slot==1 => Roster[(int)Role.Line],
+            _ => this
+        };
+
         public static bool Armored(Role role) => role is Role.Warden or Role.Tank or Role.IFV or Role.AFV;
         public static int Durability(Role role) => role switch
         {
@@ -76,17 +87,17 @@ namespace Siltline
             new Profile("Scouts", "Small, mobile team.", Travel.Foot, 3, 60, 3.37f),
             new Profile("Medics", "Leave formation to assist people in distress.", Travel.Foot, 3, 65, 2.72f),
             new Profile("Engineers", "Build, convert and fortify buildings.", Travel.Foot, 4, 55, 2.46f),
-            new Profile("Gunners", "Five-person heavy infantry squad. Slower than a rifle squad.", Travel.Foot, 5, 105, 2.28f),
+            new Profile("Gunners", "Two gunners and three riflemen.", Travel.Foot, 5, 105, 2.28f),
             new Profile("Carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 140, 7.7f, 2),
             new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105, 3.35f),
             new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,6.8f,2,360),
             new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,8.4f,3),
             new Profile("Workshop", "Park beside builders. Does not stack.", Travel.Wheel,1,115,6.2f,2),
-            new Profile("AT team", "Prioritizes armored vehicles. Three people.", Travel.Foot,3,105,2.48f),
+            new Profile("AT team", "One launcher, one gunner and one rifleman.", Travel.Foot,3,105,2.48f),
             new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,4.6f,4),
             new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
             new Profile("Swift relay", "Fast mobile relay.", Travel.Wheel,1,160,8.1f,2,relay:35),
-            new Profile("Marksmen", "Slow-moving pair. Pins exposed infantry at long range, even on misses.", Travel.Foot,2,155,1.95f),
+            new Profile("Marksmen", "One marksman and a rifleman. Pins exposed infantry at long range.", Travel.Foot,2,155,1.95f),
             new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
             new Profile("Mortars", "Halts to fire on enemies reported 70 to 600 m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,120,2.3f),
@@ -432,13 +443,12 @@ namespace Siltline
             int stock=LatestReserve(people);
             if (!Stats.Human || people==null) return (stock,Stats.Cargo);
             int capacity=Stats.StockLimit(people.Length);
-            if (stock<0) return (-1,capacity+Stats.PersonalStores*people.Length);
             for (int i=0;i<people.Length;i++)
             {
                 ref readonly var p=ref people[i];
-                if (p.Recovered || p.Condition is Condition.Dead or Condition.Unable) continue;
-                stock+=p.Ammo;
-                capacity+=Stats.PersonalStores;
+                if (stock>=0 && (p.Recovered || p.Condition is Condition.Dead or Condition.Unable)) continue;
+                if (stock>=0) stock+=p.Ammo;
+                capacity+=Stats.Member(i).PersonalStores;
             }
             return (stock,capacity);
         }

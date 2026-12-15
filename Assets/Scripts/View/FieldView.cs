@@ -38,7 +38,7 @@ namespace Siltline
         readonly List<Figure> gesturing = new List<Figure>(32);
         readonly Dictionary<AnimationClip,Reach> reaches = new Dictionary<AnimationClip,Reach>();
         readonly List<Transform> joints = new List<Transform>(48);
-        float groundBlend, contactBlend;
+        float groundBlend, contactBlend, gestureBlend;
         float tickFraction;
         internal void SetDetail(float range,float foliage,int particles)
         {
@@ -342,7 +342,7 @@ namespace Siltline
             var district = new GameObject("Amber Vale").transform;
             district.SetParent(parent,false);
             land = new Landscape(game.Map,district,friendly);
-            effects = new FieldEffects(game.Map,root,land.Snow);
+            effects = new FieldEffects(game.Map,root,land);
             footing = new Footing(root);
             faded = Resources.Load<Material>("Field/Faded");
             roomLight.SetColor("_BaseColor",new Color(1.45f,1.42f,1.34f,1));
@@ -662,7 +662,7 @@ namespace Siltline
                 for (int i=0; i<figures.Length; ++i)
                 {
                     int key=g.Stats.Human && g.People!=null ? g.People[i].Key : g.Id*13+i;
-                    Figure f = figures[i] = Create(g.Stats,g.Party < 0 ? 1 : 0,key,g.People?[i].Kit??default);
+                    Figure f = figures[i] = Create(g.Stats.Member(i),g.Party < 0 ? 1 : 0,key,g.People?[i].Kit??default);
                     f.Body.name = $"{g.Call} {i+1}";
                     Show(f,false);
                 }
@@ -1124,6 +1124,9 @@ namespace Siltline
             }
             grounded.Clear();
             groundBlend=Mathf.Clamp01((PersonSize-camera.orthographicSize)/7);
+            // Keep the silhouette through the opening zoom. Only the fine
+            // skin needs the full joint pass, just as for foot placement.
+            gestureBlend=Mathf.SmoothStep(0,1,(PersonSize-camera.orthographicSize)/4);
             contactBlend=1-Mathf.SmoothStep(0,1,(camera.orthographicSize-9)/7);
             long t=Timings.Now;
             Levels(camera);
@@ -1186,7 +1189,7 @@ namespace Siltline
                         f.Placed=false;
                         continue;
                     }
-                    Animate(f,g.Role,pose,phase,dt,g.Pending && i==0);
+                    Animate(f,g.Stats.Member(i).Family,pose,phase,dt,g.Pending && i==0);
                     if (NeedsHelp(f,pose))
                     {
                         bool paired=game.FriendlyHelper(g,i,out int teamId,out int slot);
@@ -1338,7 +1341,7 @@ namespace Siltline
                 {
                     f.ActionUntil=pose.ActionUntil;
                     f.Pulse=1;
-                    f.Kick=role==Role.AntiArmor && pose.Firing ? 7.5f : 3;
+                    f.Kick=role==Role.AntiArmor && pose.Firing ? 5 : 3;
                 }
                 if (pose.ActionFacing.sqrMagnitude>.5f) f.ActionFacing=pose.ActionFacing;
                 else if (f.ReachWeight<=0 || !f.Placed) f.ActionFacing=forward;
@@ -1376,11 +1379,11 @@ namespace Siltline
                 float attention=reach ? Mathf.InverseLerp(-1.18f,.05f,Vector3.Dot(f.Bearing*Vector3.back,f.ActionFacing.World(0))) : 0;
                 f.ReachWeight=f.Helping || fallen || pose.Pose==Duty.Working || pose.Diving || LevelTake(f.ClipName) ? 0 :
                     f.Placed ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
-                f.Pulse=Mathf.MoveTowards(f.Pulse,0,dt*5);
+                f.Pulse=Mathf.MoveTowards(f.Pulse,0,dt*(role==Role.AntiArmor ? 3.6f : 5));
                 f.Contact.Sample(f,game.Map,contactBlend,building);
                 // Keep the one over-the-shoulder gesture legible even after
                 // ordinary close-up mannerisms fade with zoom.
-                f.MotionDetail.Sample(f,pose,style,phase,dt,pose.WatchSeconds>0 ? 1 : groundBlend);
+                f.MotionDetail.Sample(f,pose,style,phase,dt,pose.WatchSeconds>0 ? 1 : gestureBlend);
                 f.SmokeWeight=f.SmokeSeconds=f.SmokePull=0;
                 if (pose.SmokeSeconds>0 && !signal && !fallen && !f.Hit.Active &&
                     f.ClipName=="Stand" && f.MotionDetail.Detail>0 && f.ReachWeight==0)
@@ -1626,7 +1629,7 @@ namespace Siltline
                 Opacity(f,wrecked || RevealEnemies ? body : Mathf.Min(body,Mathf.MoveTowards(f.Opacity,1,elapsed*7)));
                 f.Missing=0;
                 f.SeenAt=Time.frameCount;
-                Animate(f,enemy.Role,enemy.Motion,phase,dt,false);
+                Animate(f,enemy.Stats.Family,enemy.Motion,phase,dt,false);
             }
             for (int i=activeContacts.Count-1;i>=0;--i)
             {
@@ -2232,7 +2235,8 @@ namespace Siltline
                 {
                     float w=Mathf.SmoothStep(0,1,f.ReachWeight);
                     var direction=f.Body.rotation*Quaternion.Euler(0,f.MotionDetail.AimYaw,0);
-                    direction*=Quaternion.Euler(f.MotionDetail.AimBreath+f.Kick*Mathf.Sin(f.Pulse*Mathf.PI),0,f.MotionDetail.AimRoll);
+                    float recoil=Stroke(1-f.Pulse,0,.21f,.24f,1);
+                    direction*=Quaternion.Euler(f.MotionDetail.AimBreath+f.Kick*recoil,0,f.MotionDetail.AimRoll);
                     for (int i=0;i<Bones.Length;i++)
                     {
                         var target=Quaternion.Slerp(Tall.Rotations[i],Flat.Rotations[i],f.Flat);

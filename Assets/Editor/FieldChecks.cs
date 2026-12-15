@@ -4101,7 +4101,8 @@ namespace Siltline.Editor
                 var s=game.StageCheck(1,role,vale.home+Vector2.right*90);
                 var group=game.Groups[s.Id];
                 int load=s.Stats.PersonalStores;
-                int total=load*s.People.Length+s.Capacity;
+                int total=s.Capacity;
+                foreach (var p in s.People) total+=s.Stats.Member(p.Slot).PersonalStores;
                 Require(group.ReportedSupply==(total,total),$"{role}: incomplete load at muster {group.ReportedSupply}");
                 // A delayed soldier's snapshot still carries yesterday's
                 // shared stock. Only the newest report owns that quantity.
@@ -4112,13 +4113,13 @@ namespace Siltline.Editor
                     $"{role}: shared reserve counted twice or live stock leaked into reports");
                 s.Reserve=s.Capacity;
                 foreach (var p in s.People)
-                    for (int i=0;i<load;i++) Require(p.SpendRound(),"ran out before personal load");
+                    for (int i=0;i<s.Stats.Member(p.Slot).PersonalStores;i++) Require(p.SpendRound(),"ran out before personal load");
                 Require(!s.Leader.SpendRound(),"spent a round below zero");
                 game.Distribute(game.Company);
                 int remaining=s.Reserve;
                 foreach (var p in s.People)
                 {
-                    Require(p.Ammo>0 && p.Ammo<=load,"refill missed a member");
+                    Require(p.Ammo>0 && p.Ammo<=s.Stats.Member(p.Slot).PersonalStores,"refill missed a member");
                     remaining+=p.Ammo;
                 }
                 Require(remaining==s.Capacity,"shared refill created or lost stores");

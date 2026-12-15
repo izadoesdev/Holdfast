@@ -15,27 +15,27 @@ namespace Siltline
         static readonly (string name,Vector2 point)[] Alder =
         {
             ("Ferry",new Vector2(114,266)),
-            ("Bellmarket",new Vector2(160,102)),
-            ("Crossroads",new Vector2(322,254)),
+            ("Bellmarket",new Vector2(158,102)),
+            ("Crossroads",new Vector2(322,252)),
             ("Granary",new Vector2(482,394)),
-            ("East Mill",new Vector2(518,236))
+            ("East Mill",new Vector2(514,230))
         };
         static readonly (string name,Vector2 point)[] Frostmill =
         {
             ("Station",new Vector2(156,162)),
             ("Quarry",new Vector2(448,88)),
             ("Ridge Pass",new Vector2(312,246)),
-            ("Narrows",new Vector2(190,382)),
+            ("Narrows",new Vector2(193.5f,381.5f)),
             ("Ironworks",new Vector2(479,339))
         };
         static readonly (string name,Vector2 point)[] DryHollow =
         {
-            ("Hayfield",new(162,172)), ("South Bluff",new(362,89)), ("The Saddle",new(320,256)),
-            ("North Bluff",new(278,423)), ("Windbreak",new(478,340))
+            ("Hayfield",new(162,172)), ("South Bluff",new(362,89)), ("The Saddle",new(318,256)),
+            ("North Bluff",new(280,419)), ("Windbreak",new(478,340))
         };
         static readonly (string name,Vector2 point)[] WhiteBasin =
         {
-            ("High Shelf",new(225,330)), ("West Spur",new(110,156)), ("Ice Pan",new(320,256)),
+            ("High Shelf",new(225,330)), ("West Spur",new(108,156)), ("Ice Pan",new(320,256)),
             ("East Spur",new(530,356)), ("Low Shelf",new(415,182))
         };
 

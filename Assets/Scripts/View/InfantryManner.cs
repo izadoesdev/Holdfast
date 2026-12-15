@@ -54,7 +54,7 @@ namespace Siltline
             public Habit Current;
             Habit previous;
             uint sequence;
-            bool holding;
+            bool holding, prone;
             float wait, age, duration, side, emphasis, moving, stopped;
 
             static Habit Signature(Disposition temper) => temper switch
@@ -69,6 +69,7 @@ namespace Siltline
 
             static Habit Choose(in Motion pose,Role role,float effort,float pick,bool halted)
             {
+                if (pose.Stance==Stance.Prone) return pick<.25f ? Habit.Recheck : Habit.Survey;
                 bool watch=pose.Pose==Duty.Holding || pose.Exposed;
                 if (pose.Speed>.45f || watch)
                 {
@@ -95,26 +96,29 @@ namespace Siltline
 
             public void Advance(in Motion pose,Individual person,BearingStyle style,float effort,bool free,float dt)
             {
-                // A new hold interrupts the traveller's gesture. Once
-                // settled, Choose allows quiet looks within that facing.
-                bool changed=holding!=(pose.Pose==Duty.Holding);
+                // On the elbows a short glance is possible even during an alert.
+                // Start it only after the landing or flinch has settled.
+                bool low=free && pose.Stance==Stance.Prone && pose.Speed<.22f && pose.FlinchAge>.76f;
+                bool changed=holding!=(pose.Pose==Duty.Holding) || low!=prone;
+                prone=low;
                 holding=pose.Pose==Duty.Holding;
                 // An action can change on a paused sample. Drop the old
                 // gesture immediately, but never advance the idle clock.
-                if (changed || !free || pose.Alert || pose.Ducked || pose.Aiming || pose.Throwing || pose.Diving ||
+                if (changed || !free || pose.Stance==Stance.Prone && !prone ||
+                    !prone && (pose.Alert || pose.Pose is Duty.Resting or Duty.Recovering) ||
+                    pose.Ducked || pose.Aiming || pose.Throwing || pose.Diving ||
                     pose.SmokeSeconds>0 || pose.Transferring || pose.Indoors ||
-                    pose.Pose is Duty.Carrying or Duty.Assisting or Duty.Working or Duty.SeekingShelter or
-                        Duty.Resting or Duty.Recovering)
+                    pose.Pose is Duty.Carrying or Duty.Assisting or Duty.Working or Duty.SeekingShelter)
                 {
                     Current=Habit.None;
                     moving=stopped=0;
-                    wait=Mathf.Max(wait,.68f+.31f*person.Bias);
+                    wait=prone ? .16f+.91f*MotionPhase(person.Key) : Mathf.Max(wait,.68f+.31f*person.Bias);
                     return;
                 }
                 if (dt<=0) return;
                 if (sequence==0)
                 {
-                    wait=style.Interval*(.16f+.72f*MotionPhase(person.Key));
+                    if (!prone) wait=style.Interval*(.16f+.72f*MotionPhase(person.Key));
                     sequence=1;
                 }
 
@@ -147,7 +151,7 @@ namespace Siltline
                 };
                 duration=Current==Habit.Signal ? 1.32f : seconds*(.87f+((bits>>16)&255)*(.29f/255)-.1f*style.Drive);
                 age=0;
-                wait=style.Interval*(.54f+(bits>>24)*(.88f/255))*(holding ? .68f : 1);
+                wait=style.Interval*(.54f+(bits>>24)*(.88f/255))*(prone ? .47f : holding ? .68f : 1);
             }
 
             // Eyes precede the shoulders. Chest is the parent of both arm
@@ -195,9 +199,19 @@ namespace Siltline
                             glance+=weight*(.49f*Envelope(t-.51f,.16f,.42f)-.52f*Envelope(t-.21f,.19f,.35f));
                             head.x-=9*follow;
                         }
-                        head.x+=style.Lift*glance;
-                        head.y+=side*style.Sweep*glance;
-                        torso.y+=side*style.Sweep*.26f*follow;
+                        if (prone)
+                        {
+                            // Look first, push up on one elbow, then let the
+                            // chest settle a little after the gaze returns.
+                            head+=new Vector3(7,side*(25+style.Sweep*.5f),side*5)*glance;
+                            torso+=new Vector3(12,side*15,-side*9)*follow;
+                        }
+                        else
+                        {
+                            head.x+=style.Lift*glance;
+                            head.y+=side*style.Sweep*glance;
+                            torso.y+=side*style.Sweep*.38f*follow;
+                        }
                         break;
                 }
                 return Vector3.zero;

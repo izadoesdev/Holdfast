@@ -136,6 +136,33 @@ namespace Siltline
             public bool Wet, Powder;
         }
 
+        // A parked chassis still loads the ground. Release the dust once,
+        // at the two contact strips, so it stays behind when the hull moves.
+        void SettleDust(FieldView.VehicleRig rig,float tick,bool heavy)
+        {
+            var body=rig.Turret.parent;
+            var side=body.right;
+            int count=heavy ? 5 : 2;
+            for (int s=-1;s<=1;s+=2)
+            for (int i=0;i<count;i++)
+            {
+                float z=Mathf.Lerp(rig.Front,rig.Rear,(i+Noise())/count);
+                var contact=body.TransformPoint(s*(rig.Track+rig.PrintWidth),0,z).Ground();
+                if (!Battlefield.Inside(contact) || map.Bridge(contact)) continue;
+                var at=contact.World(map.Elevation(contact));
+                bool wet=InRiver(at), road=map.OnRoad(contact);
+                bool powder=!wet && !road && snow!=null && map.CutWeight(contact)<.1f;
+                var tint=wet ? new Color(.69f,.82f,.86f,.48f) : powder ? new Color(.83f,.91f,1,.6f) : Soil(road ? .21f : .49f);
+                if (wet) at.y=0;
+                float weight=(heavy ? 1 : .61f)*(.74f+.46f*Noise());
+                var drift=side*(s*(1.8f+Noise()*2.3f)*weight)+Vector3.up*(wet ? 1.6f : .54f);
+                ref var m=ref Add(wet ? Kind.Puff : Kind.Dust,at+Vector3.up*.09f,drift,tick+.65f+Noise()*2.2f,
+                    (wet ? .43f : .85f+Noise()*.54f)*weight,.56f*weight,tint);
+                m.Grow=1.15f*weight;
+                m.Drag=2.5f;
+            }
+        }
+
         void RoadDust(in Wake v,float clock,float size,Vector3 right,Vector3 up,Vector3 side)
         {
             var rig=v.Rig;

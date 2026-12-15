@@ -261,7 +261,7 @@ namespace Siltline
             float near=1/(1+(closest-rig.Focus).sqrMagnitude/(width*width));
             bool trail = weapon == Weapon.Launcher;
             float onset = trail ? .045f : heavy ? .038f : sniper ? .065f : .023f;
-            float delay = Mathf.Max(0,Mathf.Min(along,.78f)*FieldEffects.Flight(shot)/speed-onset);
+            float delay = Mathf.Max(0,Mathf.Min(along,.78f)*shot.Flight/speed-onset);
             // Clip each side of the sweep independently: the sound doesn't
             // cross the ear if its visible path ends just short of it.
             Hear(rig,closest,trail ? "Trail" : heavy ? "Rush" : sniper ? "SniperPass" : "Snap",
@@ -329,9 +329,9 @@ namespace Siltline
             for (int i = shots.Count-1; i >= 0 && (tick>landedTo || now>heardTo); --i)
             {
                 var shot = shots[i];
-                if (shot.Tick+2 <= landedTo) break;
+                if (shot.Tick+Shot.MaxFlight <= landedTo) break;
                 if (shot.Tick > heardTo && shot.Tick<=now) Fired(rig,shot,speed);
-                float lands=FieldEffects.LandingTick(shot);
+                float lands=shot.LandingTick;
                 if (lands>landedTo && lands<=tick) Landed(rig,shot);
             }
             landedTo=tick;

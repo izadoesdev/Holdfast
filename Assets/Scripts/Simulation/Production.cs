@@ -435,8 +435,9 @@ namespace Siltline
                 for (int i=0;i<s.People.Length && s.Reserve>0;i++)
                 {
                     var p=s.People[(i+Ticks/10)%s.People.Length];
-                    if (p.Mobile && p.Ammo<=s.Stats.PersonalStores-Person.Refill && (p.Position-s.Position).sqrMagnitude<225)
-                        Transfer(ref s.Reserve,ref p.Ammo,s.Stats.PersonalStores,Person.Refill);
+                    int limit=s.Stats.Member(p.Slot).PersonalStores;
+                    if (p.Mobile && p.Ammo<=limit-Person.Refill && (p.Position-s.Position).sqrMagnitude<225)
+                        Transfer(ref s.Reserve,ref p.Ammo,limit,Person.Refill);
                 }
             }
         }

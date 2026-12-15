@@ -13,6 +13,11 @@ namespace Siltline
 
     public readonly struct Shot
     {
+        // One simulation clock for the travelling effect, sound and impact.
+        internal const int MaxFlight=14;
+        internal readonly int FlightTicks;
+        internal int LandingTick => Tick+FlightTicks;
+        internal float Flight => FlightTicks*Skirmish.Step;
         public readonly Vector3 Muzzle, Impact;
         public readonly int Side, Tick;
         public readonly bool Hit, Sniper;
@@ -32,6 +37,14 @@ namespace Siltline
             Vehicle=seen ? vehicle : -1;
             Sniper=sniper;
             WallId=wallId;
+            float span=Vector3.Distance(muzzle,impact);
+            FlightTicks=weapon switch
+            {
+                Weapon.Launcher => Mathf.Clamp(Mathf.RoundToInt(4+span*.15f),5,MaxFlight),
+                Weapon.Cannon => Mathf.Clamp(Mathf.RoundToInt(2+span*.075f),3,9),
+                Weapon.Autocannon => Mathf.Clamp(Mathf.RoundToInt(2+span*.036f),2,5),
+                _ => Mathf.Clamp(Mathf.RoundToInt(1+span*.03f),1,3)
+            };
         }
     }
 
@@ -59,12 +72,12 @@ namespace Siltline
         public readonly int Key;
         readonly int orderId;
         internal Profile Stats => Profile.Orders[orderId];
-        public Role Role => Stats.Family;
+        public readonly Role Role;
         public readonly Motion Motion;
 
         internal VisibleEnemy(Person p,float fraction,int tick)
         {
-            Key=p.Key; orderId=p.Team.Stats.OrderId; Motion=new Motion(p,fraction,tick);
+            Key=p.Key; Role=p.Team.Role; orderId=p.Team.Stats.Member(p.Slot).OrderId; Motion=new Motion(p,fraction,tick);
         }
     }
 
@@ -157,7 +170,7 @@ namespace Siltline
     {
         public Person NextInSector, Target, Witness;
         internal int DamageTick = -1;
-        internal int FlinchTick = -1000;
+        internal int FlinchTick = -1000, StartleTick = -1000;
         // Cosmetic directions sampled on a direct observation or a gesture.
         // Neither the renderer nor a missed observation follows a live actor.
         internal const int ContactInterval=12, ContactMemory=ContactInterval*2;
@@ -217,7 +230,7 @@ namespace Siltline
         // The longest shot each will take. Hits fall off steeply with distance
         // (see Shoot), so fire beyond close range mostly keeps heads down.
         internal const float AntiArmorRange=75;
-        public float Range => Team.Role switch
+        public float Range => MemberRole switch
         {
             Role.Line => 80, Role.Scout => 95, Role.Guard => 100,
             Role.Sniper => 130, Role.Specialist => 70,
@@ -227,10 +240,64 @@ namespace Siltline
             Role.Medic or Role.Engineer or Role.Mortar or Role.Drone => 40, _ => 0
         }+(Gunner ? 14 : 0);
         internal bool WatchingPost => AtPost && Duty is Duty.Holding or Duty.Working;
-        public bool CanShoot => Mobile && Target!=null && patient==null && Duty!=Duty.Working &&
+        internal bool Launcher => MemberRole==Role.AntiArmor && !Gunner;
+        public bool CanShoot => Target!=null && Mobile && !Team.Isolated && patient==null &&
+            !(Serving && Team.Mission!=null || Team.Flight>0 && Team.Leader==this) &&
+            Duty is not (Duty.Working or Duty.SeekingShelter or Duty.Returning or Duty.Carrying) &&
             (!Inside || AtPost && Duty==Duty.Holding) && Helper==null;
 
         int nextCover, alarmUntil, readyAt;
+        int steadyTicks, pauseUntil, moveUntil, fallBackAt;
+        const int KneelTicks=12;
+        bool MovingAway(int tick) => Walking && (Team.RunOrder==LastOrder || Withdrawing(tick));
+
+        // Keep the route intact. Walking members take a short turn at rest,
+        // then make progress even if contacts keep changing.
+        bool PauseToAim(int tick)
+        {
+            if (Duty!=Duty.Moving || !OnMarch || InPassage || pendingFoot ||
+                Team.Overwatch || MovingAway(tick) || TrenchDuty) return false;
+            if (tick<FireUntil || tick<ThrowUntil) return true;
+            if (!CanShoot || Ammo==0 || Pinned || tick+4<NextRound) return false;
+            if (tick<pauseUntil) return true;
+            if (tick<moveUntil) return false;
+            pauseUntil=tick+30;
+            moveUntil=pauseUntil+30+Key%9;
+            return true;
+        }
+
+        internal bool ReadyToFire(int tick)
+        {
+            if (!CanShoot || Ducked)
+            {
+                steadyTicks=0;
+                return false;
+            }
+            if (!Team.Stats.Human) return Ready(tick);
+            if (tick<DiveUntil || tick<ThrowUntil || MovingAway(tick) ||
+                Velocity.sqrMagnitude>.04f || (Position-Previous).sqrMagnitude>.0001f ||
+                Launcher && !Inside && Team.OrderedStance==null && Stance!=Stance.Crouch ||
+                Pinned && (Launcher || MemberRole==Role.Sniper))
+            {
+                steadyTicks=0;
+                return false;
+            }
+            ++steadyTicks;
+            int settle=Launcher ? KneelTicks : MemberRole==Role.Sniper ? 8 : Walking ? 3 : 1;
+            return steadyTicks>=settle && Ready(tick);
+        }
+
+        internal void Launched(int tick,Vector2 contact)
+        {
+            armorAt=contact;
+            fallBackAt=tick+5;
+            FireUntil=fallBackAt;
+            // A nearby teammate reacts without taking suppression or changing orders.
+            foreach (var other in Team.People)
+                if (other!=this && other.Building==Building && other.FloorHeight==FloorHeight &&
+                    (other.Position-Position).sqrMagnitude<16) other.StartleTick=tick;
+        }
+
         internal bool Ready(int tick) => tick>=readyAt && tick>=NextRound && tick>=ThrowUntil && tick>=DiveUntil;
         internal const float ArmorRadius=90;
         Vector2 armorAt;
@@ -277,12 +344,13 @@ namespace Siltline
             distanceSquared>=8*8 && distanceSquared<=24*24;
 
         internal bool NeedsGrenade(Person enemy) => Profile.Armored(enemy.Team.Role) &&
-            Team.Stats.Human && Team.Role!=Role.AntiArmor;
+            Team.Stats.Human && !Launcher;
 
         bool CanEngage(Person enemy,float distanceSquared,int tick)
         {
             float range=Range;
             if (range==0 || distanceSquared>range*range) return false;
+            if (Launcher) return Profile.Armored(enemy.Team.Role);
             if (NeedsGrenade(enemy)) return CanThrow(tick,distanceSquared);
             // Scouts watch and report at long range until drawn into a fight.
             return Team.Role!=Role.Scout || distanceSquared<=45*45 || Strain>=.1f || enemy==Target;
@@ -299,28 +367,28 @@ namespace Siltline
                 bool armor=Profile.Armored(role);
                 int rank=Team.Role switch
                 {
-                    Role.Tank => role==Role.Tank ? 0 : armor ? 1 : role==Role.AntiArmor ? 2 : 3,
-                    Role.IFV => role==Role.AntiArmor ? 0 : armor ? 1 : 2,
-                    Role.AFV => armor && role!=Role.Tank ? 0 : role==Role.AntiArmor || armor ? 1 : 2,
-                    _ => role==Role.AntiArmor || armor ? 0 : 1
+                    Role.Tank => role==Role.Tank ? 0 : armor ? 1 : p.Launcher ? 2 : 3,
+                    Role.IFV => p.Launcher ? 0 : armor ? 1 : 2,
+                    Role.AFV => armor && role!=Role.Tank ? 0 : p.Launcher || armor ? 1 : 2,
+                    _ => p.Launcher || armor ? 0 : 1
                 };
                 if (p.Team.Party>=0) rank=5;
                 else if (role==Role.Medic || !armor && !p.Team.Stats.Human) rank=4;
                 return rank*(Range*Range+1)+distance;
             }
-            if (Team.Role==Role.AntiArmor && Profile.Armored(p.Team.Role)) return distance;
+            if (Launcher) return distance;
             // Prefer an existing contact and spread the section's attention.
             // Engage the escort before the evacuees it is bringing home.
             float priority=p.Team.Party>=0 ? 6 : p.Team.Role==Role.Medic ? 2 : 1;
             if (p.Team.Party<0 && p.Team.Stats.Human)
             {
-                if (Team.Role==Role.Sniper && (p.Gunner || p.Spotter ||
-                    p.Team.Role is Role.Sniper or Role.Guard or Role.AntiArmor)) priority*=.35f;
-                else if ((Gunner || Team.Role==Role.Guard) && !p.Inside && !p.Sheltered &&
+                if (MemberRole==Role.Sniper && (p.Gunner || p.Spotter ||
+                    p.MemberRole is Role.Sniper or Role.Guard or Role.AntiArmor)) priority*=.35f;
+                else if ((Gunner || MemberRole==Role.Guard) && !p.Inside && !p.Sheltered &&
                     p.Velocity.sqrMagnitude>.25f) priority*=.45f;
             }
             float score=distance*priority*(p==Target ? 1 : 1+.09f*((p.Key*7+Key*3)%5));
-            return Team.Role==Role.AntiArmor ? Range*Range+1+score : score;
+            return score;
         }
 
         // The decorative window point can extend beyond a passing character.
@@ -359,7 +427,7 @@ namespace Siltline
                 }
                 else readyAt=Mathf.Min(readyAt,tick+delay);
             }
-            Burst=0;
+            steadyTicks=Burst=0;
             Target=target;
         }
 
@@ -603,6 +671,7 @@ namespace Siltline
         int indexed=-1, visibleAt=-1;
         readonly List<Person> visible=new List<Person>();
         readonly List<Shot> shots=new List<Shot>(512);
+        readonly List<(Shot shot,Person target,Structure wall,bool head)> travelling=new(32);
         readonly List<Grenade> grenades=new List<Grenade>(32);
         readonly List<(Grenade round,Structure building,bool shown)> live=new List<(Grenade,Structure,bool)>(32);
         public IReadOnlyList<Shot> Shots => shots;
@@ -745,8 +814,16 @@ namespace Siltline
         void CombatStep()
         {
             int expired=0;
-            while (expired<shots.Count && Ticks-shots[expired].Tick>17) ++expired;
+            while (expired<shots.Count && Ticks-shots[expired].Tick>Shot.MaxFlight+10) ++expired;
             if (expired>0) shots.RemoveRange(0,expired);
+            // Flights overlap. A later tracer can arrive ahead of a rocket.
+            for (int i=travelling.Count-1;i>=0;--i)
+            {
+                var round=travelling[i];
+                if (Ticks<round.shot.LandingTick) continue;
+                travelling.RemoveAt(i);
+                Impact(round.shot,round.target,round.wall,round.head);
+            }
             ExpireGrenades(grenades);
             ExpireGrenades(AllGrenades);
             for (int i=live.Count-1;i>=0;--i)
@@ -767,12 +844,11 @@ namespace Siltline
                 p.Track(Map,Ticks);
                 if (Profile.Armored(p.Team.Role) && !p.Traverse(Ticks)) continue;
                 // Cover already governs the time spent below the sill.
-                if (!p.CanShoot || !p.Ready(Ticks) || p.Ducked) continue;
+                if (!p.ReadyToFire(Ticks)) continue;
                 var enemy=p.Target;
                 float d=(p.Aperture-enemy.Aperture).sqrMagnitude;
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
-                if (!(p.Team.Role==Role.AntiArmor && Profile.Armored(enemy.Team.Role)) &&
-                    p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
+                if (p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
                 if (p.NeedsGrenade(enemy))
                 { p.DropContact(Ticks); continue; }
                 if (!p.SpendRound()) { p.NextRound=Ticks+10; continue; }
@@ -797,16 +873,18 @@ namespace Siltline
             bool heavy=Profile.Armored(p.Team.Role);
             // A tank's main gun fires one heavy round at a time, then reloads.
             bool tank=p.Team.Role==Role.Tank;
-            bool guard=p.Team.Role==Role.Guard || p.Gunner;
-            bool sniper=p.Team.Role==Role.Sniper;
+            bool launcher=p.Launcher;
+            bool guard=p.MemberRole==Role.Guard || p.Gunner;
+            bool sniper=p.MemberRole==Role.Sniper && !p.Gunner;
             bool scout=sniper || p.Team.Role==Role.Scout;
             // Machine gunners fire long bursts close in and short ones at range.
-            var cadence=Person.Cadence(p.Team.Role,guard,distance>45);
-            if (p.Burst==0) p.Burst=tank ? 1 : heavy ? 3 : cadence.burst;
+            var cadence=Person.Cadence(p.MemberRole,guard,distance>45);
+            if (p.Burst==0) p.Burst=tank || launcher ? 1 : heavy ? 3 : cadence.burst;
             // Each burst at a distant target is aimed, so it comes more slowly.
             int pause=Person.BurstPause(cadence.pause,distance,Roll());
-            p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : Person.BurstInterval) : tank ? 120+(int)(Roll()*40) : pause);
-            p.FireUntil=Ticks+Person.FireGestureTicks;
+            p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : Person.BurstInterval) : tank ? 120+(int)(Roll()*40) : launcher ? 100 : pause);
+            if (launcher) p.Launched(Ticks,enemy.Aperture);
+            else p.FireUntil=Ticks+Person.FireGestureTicks;
             float chance=tank ? .42f : heavy ? .22f : sniper && enemy.Team.Stats.Human ? .52f :
                 scout ? .28f : guard ? .055f : .116f;
             // Half the hits at `half` metres and a fifth at twice that: beyond close
@@ -857,18 +935,32 @@ namespace Siltline
             }
             var role=p.Team.Role;
             var weapon=heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
-                role==Role.AntiArmor && Profile.Armored(enemy.Team.Role) ? Weapon.Launcher :
+                launcher ? Weapon.Launcher :
                 guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
             var strike=hit ? (Profile.Armored(enemy.Team.Role) ? Strike.Armor : Strike.Person) : atWindow ? Strike.Wall : Strike.Ground;
             int vehicle=heavy ? (p.Team.Side>0 ? p.Team.Id : p.Key) : -1;
-            shots.Add(new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,vehicle,sniper,
-                strike==Strike.Wall ? enemy.Building.Id : -1));
+            var shot=new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,vehicle,sniper,
+                strike==Strike.Wall ? enemy.Building.Id : -1);
+            shots.Add(shot);
+            var wall=atWindow ? enemy.Building : null;
+            if (heavy || launcher) travelling.Add((shot,enemy,wall,head));
+            else Impact(shot,enemy,wall,head);
+        }
+
+        void Impact(in Shot shot,Person enemy,Structure wall,bool head)
+        {
+            bool tank=shot.Weapon==Weapon.Cannon, heavy=tank || shot.Weapon==Weapon.Autocannon;
+            bool guard=shot.Weapon==Weapon.Machinegun, sniper=shot.Sniper;
+            var impact=shot.Impact;
+            var from=shot.Muzzle.Ground();
+            var aim=(impact.Ground()-from).normalized;
+            bool hit=shot.Hit;
             // Ordinary wall strikes chip the shell. A direct hit on an
             // occupant does not also take a bite out of the structure.
-            if (atWindow && (heavy || !hit))
-                Damage(enemy.Building,tank ? .16f : heavy ? .049f : .0002f,impact.Ground());
+            if (wall!=null && (heavy || !hit))
+                Damage(wall,tank ? .16f : heavy ? .049f : .0002f,impact.Ground());
             float impactFloor=enemy.FloorHeight;
-            if (hit) enemy.ResolveInjury(Map,Roll()<(tank ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head,Of(p.Team.Side),blast:heavy);
+            if (hit && !enemy.Team.Isolated) enemy.ResolveInjury(Map,Roll()<(tank ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head,Of(shot.Side),blast:heavy);
             float pressure=tank ? .9f : heavy ? .47f : guard ? .21f : .116f;
             // A tank round bursts: it pins opponents within 7 m and may wound
             // the enemy within 3 m of where it lands, as well as its target.
@@ -876,26 +968,26 @@ namespace Siltline
             bool felt=false;
             // A pair can pin one exposed soldier, not the entire section.
             // Suppress still discounts cover and prone stance.
-            if (sniper) enemy.Suppress(p.Position,hit ? .8f : .46f,Ticks);
+            if (sniper) enemy.Suppress(from,hit ? .8f : .46f,Ticks);
             var area=Nearby(impact.Ground(),reach);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
             for (var q=sectors[y*Columns+x];q!=null;q=q.NextInSector)
             {
-                if (q.Team.Side==p.Team.Side || (sniper && q==enemy)) continue;
+                if (q.Team.Side==shot.Side || (sniper && q==enemy)) continue;
                 float d=DistanceSquared(q.Aperture,impact.Ground());
                 if (d>=reach*reach) continue;
                 // The sector grid is flat. A wall strike in one room should
                 // not pin the people upstairs or on their way through the hall.
                 if (!heavy && (q.Inside && !q.AtPost || Mathf.Abs(q.FloorHeight-impactFloor)>FloorTolerance)) continue;
-                q.Suppress(p.Position,pressure*(1-d/(reach*reach)),Ticks);
+                q.Suppress(from,pressure*(1-d/(reach*reach)),Ticks);
                 felt|=q==enemy;
                 if (tank && q!=enemy && d<9 && q.Mobile && q.Team.Stats.Human &&
                     !Profile.Armored(enemy.Team.Role) && Roll()<.35f*(1-d/9))
-                    q.ResolveInjury(Map,Roll()<.15f,Roll(),Ticks,(q.Aperture-impact.Ground()).normalized,false,Of(p.Team.Side),blast:true);
+                    q.ResolveInjury(Map,Roll()<.15f,Roll(),Ticks,(q.Aperture-impact.Ground()).normalized,false,Of(shot.Side),blast:true);
             }
             // A round that cracks past its target still keeps their head down.
-            if (!sniper && !felt && !hit) enemy.Suppress(p.Position,pressure*.5f,Ticks);
+            if (!sniper && !felt && !hit) enemy.Suppress(from,pressure*.5f,Ticks);
         }
 
         bool TryThrow(Person p,Person enemy)

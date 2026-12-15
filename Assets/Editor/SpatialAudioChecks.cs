@@ -223,8 +223,14 @@ namespace Siltline.Editor
                 FieldAudio.ListenerScale(1,.05f,false)==1,"camera transition lost event priority");
             var shortShot=new Shot(Vector3.zero,Vector3.right,1,20,false,true,Weapon.Rifle,Strike.Ground);
             var longShot=new Shot(Vector3.zero,Vector3.right*80,1,20,false,true,Weapon.Rifle,Strike.Ground);
-            Check(FieldEffects.LandingTick(shortShot)==21 && FieldEffects.LandingTick(longShot)==22,
-                "short and long impacts no longer share the visual clock");
+            Shot Across(Weapon weapon) => new Shot(Vector3.zero,Vector3.right*55,1,20,false,true,weapon,Strike.Ground);
+            var rocket=Across(Weapon.Launcher);
+            var cannon=Across(Weapon.Cannon);
+            var tracer=Across(Weapon.Autocannon);
+            Check(shortShot.LandingTick<longShot.LandingTick && tracer.Flight<cannon.Flight &&
+                cannon.Flight<rocket.Flight && rocket.Flight<1 &&
+                Mathf.Approximately(rocket.Flight,(rocket.LandingTick-rocket.Tick)*Skirmish.Step),
+                "projectiles lost distinct travel times or sound and landing clocks diverged");
 
             // Real rotated house layouts on level ground; no audio device,
             // frame clock or playback timing required.

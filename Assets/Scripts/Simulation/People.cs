@@ -66,6 +66,7 @@ namespace Siltline
         public readonly string Name, ReportName;
         public readonly int Key;
         public readonly int Slot;
+        internal readonly Role MemberRole;
         public readonly Disposition Temper;
         internal PersonalKit Kit { get; private set; }
         public int Experience, Injuries;
@@ -157,12 +158,14 @@ namespace Siltline
         {
             Name = name;
             Team = team;
-            Ammo=team.Stats.PersonalStores;
             ReportName = team.Stats.Human ? $"{team.Call} · {name}" : team.Call;
             Key = key;
             PersonalPace = .81f + .059f*((key*11)%7);
             Slot = slot;
-            Kit=PersonalKit.Issue(team.Role,key,slot,team.People.Length);
+            var member=team.Stats.Member(slot);
+            MemberRole=member.Family;
+            Ammo=member.PersonalStores;
+            Kit=PersonalKit.Issue(MemberRole,key,slot,team.People.Length);
             Temper = (Disposition)((key*3 + Mathf.Max(0,team.Id))%5);
             Experience = slot == 0 ? 38 + key%19 : 4+key*11%25;
             Previous = Position = Goal = destination = at;
@@ -205,6 +208,8 @@ namespace Siltline
                 retries = nextRegroup = catchUpUntil = 0;
                 exposedSince=-1;
                 committedUntil=nextCover=0;
+                steadyTicks=pauseUntil=moveUntil=fallBackAt=0;
+                if (Team.Stats.Human) FireUntil=0;
                 regrouped = false;
                 // A fresh instruction cancels an approach. Finish a carry
                 // before marching on, but put the patient down for a halt.
@@ -853,6 +858,20 @@ namespace Siltline
             else if (exposedSince<0) exposedSince=tick;
             if (Inside || patient != null || Helper != null || tick < DiveUntil ||
                 Building != null || Team.Party >= 0) return;
+            if (Launcher && !Pinned && Team.Work==null && !InPassage && !pendingFoot &&
+                Duty is Duty.Waiting or Duty.Moving or Duty.Resting && tick>=ThrowUntil)
+            {
+                if (tick==fallBackAt && !Sheltered && !HoldingStation && !TrenchDuty && LastOrder==Team.LastOrder)
+                {
+                    BreakAdvance(map,tick);
+                    return;
+                }
+                if (tick<fallBackAt || CanShoot && Ammo>0 && tick+KneelTicks>=NextRound && !MovingAway(tick))
+                {
+                    Stance=Stance.Crouch;
+                    return;
+                }
+            }
             if (Duty==Duty.SeekingShelter)
             {
                 if (!map.Routes.Free(destination,Travel.Foot) ||

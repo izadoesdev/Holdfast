@@ -1187,15 +1187,15 @@ namespace Siltline
             }
             else if (g.Role is Role.Sniper or Role.AntiArmor)
             {
-                state=Join(g.Role==Role.Sniper ? "Marksmen" : "AT team",
-                    Phrase("  /  {0} m reach",Mathf.RoundToInt(team.Leader.Range)),
+                var issue=SpecialistStatus(g);
+                state=Join(issue ?? g.Stats.Name,
+                    issue==null ? Phrase("  /  {0} m reach",Mathf.RoundToInt(team.People[0].Range)) : "",
                     report.HasValue ? "  /  Last reported target" : "  /  No reported target");
-                detail=report is Sighting focus ? ReportDetail(focus) :
-                    g.Role==Role.Sniper ? "Favors gunners, observers, marksmen and AT teams." :
-                    "Favors armored vehicles. Otherwise engages infantry.";
-                action=locate ? Action.FindReport : Action.MapLayer;
-                label=locate ? "Find report" : "Show range";
-                tip=locate ? "Go to the last reported target position" : "See the selected team’s range on the field map";
+                detail=report is Sighting focus ? ReportDetail(focus) : issue!=null ? "Select a team member for details." :
+                    g.Role==Role.Sniper ? "One marksman and one rifleman." : "The launcher targets armor. The others cover the team.";
+                action=locate ? Action.FindReport : issue==null ? Action.MapLayer : Action.Frame;
+                label=locate ? "Find report" : issue==null ? "Show range" : "Find team";
+                tip=locate ? "Go to the last reported target position" : issue==null ? "Show range on the map" : "Center on the team";
             }
             else
             {
@@ -1385,8 +1385,10 @@ namespace Siltline
                     if (p.Condition==Condition.Unable || p.AidPercent>0)
                         Block(cell.x,cell.yMax-2,cell.width*p.AidPercent*.01f,2,calm);
                     else if (p.Condition!=Condition.Dead && g.Stats.Human)
-                        Block(cell.x,cell.yMax-2,cell.width*p.Ammo/g.Stats.PersonalStores,2,
-                            Group.LowSupply(p.Ammo,g.Stats.PersonalStores)?amber:ice);
+                    {
+                        int limit=g.Stats.Member(i).PersonalStores;
+                        Block(cell.x,cell.yMax-2,cell.width*p.Ammo/limit,2,Group.LowSupply(p.Ammo,limit)?amber:ice);
+                    }
                     Code(Upper(p.Grade),cell.x+6,cell.center.y,quiet,9);
                     Text(p.Name,cell.x+(colW>150?40:36),cell.center.y,13,white,Type.Heavy,max:colW-(colW>150?96:84));
                     Text(Status(p),cell.xMax-4,cell.center.y,12,tint,align:Align.Right,max:52);
@@ -1405,7 +1407,8 @@ namespace Siltline
             Shade(frame,raised,slate,true);
             // Art/bake.py packs the heads in people.LIVERY order. Use the
             // reported identity, just like the name and rank on this card.
-            int slot=InfantryIndex(g.Role)*12+FieldView.Individual.Head(p.Key);
+            var member=g.Stats.Member(index);
+            int slot=InfantryIndex(member.Family)*12+FieldView.Individual.Head(p.Key);
             Paint(frame,Color.white,new Rect(4+slot%16*128,3204+slot/16*128,120,120));
             Block(frame.x,frame.yMax-3,frame.width,3,StatusTint(p));
             Hitbox(frame,Action.Frame,"Back to the unit   F");
@@ -1414,7 +1417,12 @@ namespace Siltline
             Text(Upper(p.Grade),left,r.y+22,20,white,Type.Heavy,spacing:.6f,max:54);
             Text(Upper(p.Name),left+60,r.y+22,20,white,Type.Heavy,spacing:.6f,max:176);
             Text(g.Call,left+250,r.y+23,14,quiet,max:94);
-            Text(g.Stats.Name,left+352,r.y+23,14,quiet,max:120);
+            string job=member.Family switch
+            {
+                Role.AntiArmor => "Launcher", Role.Guard => "Gunner", Role.Sniper => "Marksman",
+                Role.Line => "Rifleman", _ => member.Name
+            };
+            Text(job,left+352,r.y+23,14,quiet,max:120);
             Text(PersonLine(p),left,r.y+46,15,StatusTint(p),max:r.xMax-left-130);
             Code(ReportLabel(p.At),r.xMax-16,r.y+46,quiet,10,Align.Right);
             // Rank ladder and experience toward the next grade.

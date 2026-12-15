@@ -491,9 +491,10 @@ namespace Siltline
                 {
                     bool heavy=role==Role.Tank;
                     float t=since/(heavy ? .55f : .31f);
-                    float weight=heavy ? 5.1f : role==Role.IFV ? 2.35f : .85f;
-                    recoil=weight*Mathf.SmoothStep(0,1,t*10)*Mathf.Cos(t*7.4f)*
-                        Mathf.Exp(-t*3.1f)*(1-Mathf.SmoothStep(0,1,(t-.68f)/.32f));
+                    float weight=heavy ? 4.6f : role==Role.IFV ? 2.1f : .85f;
+                    // The chassis follows the first sharp impulse, then rocks back more slowly.
+                    recoil=weight*Mathf.Sin(t*8.4f)*Mathf.Exp(-t*3.4f)*
+                        (1-Mathf.SmoothStep(0,1,(t-.73f)/.27f));
                 }
             }
             // A broadside rocks the suspension sideways, not along the road.
@@ -502,6 +503,7 @@ namespace Siltline
             float bank=rig.Sway+sign*(4.2f*impact+shock*5)+kick.x;
             if (pose.Dead && age>=.68f) { pitch=-2; bank=sign*4.2f; }
             var rotation=f.GroundTilt*heading*Quaternion.Euler(pitch,0,bank);
+            height-=Mathf.Abs(recoil)*.019f;
             height+=Mathf.Abs(shock)*.046f-impact*(rig.Wheels.Length==0 ? .115f : .225f);
             RunningGear(f,pose,rotation,height,moved || rolling,impact);
             rig.Sunk=impact;

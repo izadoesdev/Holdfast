@@ -453,7 +453,7 @@ namespace Siltline
                     break;
                 }
             }
-            if (s.Role is not (Role.Line or Role.Guard)) return;
+            if (s.RunOrder==s.LastOrder || s.Role is not (Role.Line or Role.Guard)) return;
             int mobile=0, movingHalves=0, watching=0;
             bool alert=false;
             foreach (var p in s.People)

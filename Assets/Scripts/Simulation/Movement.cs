@@ -79,21 +79,28 @@ namespace Siltline
             Diving = mobile && tick < actor.DiveUntil;
             Throwing = mobile && !Diving && tick < actor.ThrowUntil;
             Firing = mobile && !Diving && !Throwing && tick < actor.FireUntil;
+            // Keep the knee planted through the first turn out of the gesture.
+            // A longer crawl, dive or explicit order still takes its own pose.
+            if (mobile && Stance==Stance.Prone && Pose==Duty.SeekingShelter && !Diving &&
+                actor.Team.OrderedStance==null && actor.Launcher && actor.FireUntil>0 &&
+                (tick-actor.FireUntil)*Skirmish.Step<.9f) Stance=Stance.Crouch;
             // A sustained sighting needn't hold everyone at full height.
             // Settle between actions after a nearby impact, leaving enough
             // time for the animated rise. Preserve explicit stance orders.
             Ducked=actor.Ducked || mobile && human && !Indoors && actor.Sheltered && !actor.Walking &&
                 !Firing && !Diving && !Throwing && Stance==Stance.Crouch && actor.Team.OrderedStance==null &&
                 FlinchAge<1.5f+(actor.Key&3)*.23f && actor.NextRound-tick>8;
+            if (mobile && human && actor.StartleTick>actor.FlinchTick)
+                FlinchAge=(tick-actor.StartleTick+fraction)*Skirmish.Step;
             // A sighting starts the turn before the action. No target, future
             // event time or continuously tracked position crosses into the view.
             Aiming=Firing || !Diving && !Throwing && tick<actor.LookUntil &&
-                actor.CanShoot && !Ducked && !actor.Pinned;
+                actor.CanShoot && !Ducked && !actor.Pinned && (!human || Speed<.22f);
             ActionUntil = Throwing ? actor.ThrowUntil : Firing ? actor.FireUntil : Aiming ? actor.LookUntil : 0;
             // Keep tracking through recoil, but preserve the last shot gesture
             // when the contact disappears. Throws stay committed to their arc.
             ActionFacing = Throwing ? actor.ShotFacing :
-                Aiming && tick<actor.LookUntil && actor.CanShoot ? actor.LookFacing :
+                Aiming && tick<actor.LookUntil && actor.Target!=null ? actor.LookFacing :
                 Firing ? actor.ShotFacing : Vector2.zero;
             // Only pass the visible gesture. Never rotate the route, change
             // observation, or expose information about another member.
@@ -1841,6 +1848,11 @@ namespace Siltline
             {
                 Velocity=Vector2.zero;
                 Turn*=.79f;
+                return;
+            }
+            if (mode==Travel.Foot && PauseToAim(tick))
+            {
+                Brace(nav,Target==null ? ShotFacing : LookFacing);
                 return;
             }
             if (mode==Travel.Foot && Duty==Duty.Moving && ArmorAlert(tick) && BlockedByArmor(nav,tick))

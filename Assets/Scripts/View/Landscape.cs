@@ -923,8 +923,29 @@ namespace Siltline
             }
         }
 
+        // Only nearby, visible disturbances reach the plant pass. The wave
+        // travels from its source and rebounds once, on the field clock.
+        readonly List<(Vector2 point,float born,float radius)> gusts=new(16);
+        internal void Stir(Vector2 point,float born,float radius) => gusts.Add((point,born,radius));
+
+        internal static Vector2 Deflection(Vector2 delta,float age,float radius)
+        {
+            float sq=delta.sqrMagnitude;
+            if (sq>=radius*radius || sq<.0001f) return default;
+            float distance=Mathf.Sqrt(sq);
+            float t=age-.046f*distance;
+            if (t<=0 || t>=.56f) return default;
+            float wave=FieldView.Stroke(t,0,.08f,.11f,.35f)-.22f*FieldView.Stroke(t,.29f,.39f,.4f,.56f);
+            return delta*(wave*(1-distance/radius)/distance);
+        }
+
         public void Render(Camera camera,float inset,float phase,float tick)
         {
+            for (int i=gusts.Count-1;i>=0;--i)
+            {
+                var gust=gusts[i];
+                if (tick<gust.born || (tick-gust.born)*Skirmish.Step>=.56f+.046f*gust.radius) gusts.RemoveAt(i);
+            }
             if (field.Layout.Id==District.Frostmill)
             {
                 Trenches.HarborTime(phase);
@@ -1057,6 +1078,17 @@ namespace Siltline
                         float gust=Gust(phase,pose.m03,pose.m23);
                         pose.m01+=pose.m11*flex*gust;
                         pose.m21+=pose.m11*flex*.36f*gust;
+                        if (gusts.Count!=0)
+                        {
+                            var root=new Vector2(pose.m03,pose.m23);
+                            Vector2 bend=default;
+                            foreach (var pulse in gusts)
+                                bend+=Deflection(root-pulse.point,(tick-pulse.born)*Skirmish.Step,pulse.radius);
+                            bend=Vector2.ClampMagnitude(bend,1)*(kind.Grass ? .88f : .23f);
+                            pose.m01+=pose.m11*bend.x;
+                            pose.m21+=pose.m11*bend.y;
+                            pose.m11*=1-.55f*bend.sqrMagnitude;
+                        }
                     }
                     windBatch[count++]=pose;
                     if (count==windBatch.Length)

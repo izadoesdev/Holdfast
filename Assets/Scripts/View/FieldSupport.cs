@@ -107,20 +107,29 @@ namespace Siltline
             Trace(back-across,at,tint,2.5f);
         }
 
+        // A change of leader does not give the next person the missing kit.
+        static string SpecialistStatus(Group g)
+        {
+            if (g.People==null || g.People[0].Condition is Condition.Dead or Condition.Unable || g.People[0].Recovered)
+                return g.Role==Role.AntiArmor ? "Launcher unavailable" : "Marksman unavailable";
+            return g.People[0].Ammo==0 ? "Out of ammo" : null;
+        }
+
         void SupportLegend(Rect slot,Group g)
         {
             bool mortar=g.Role==Role.Mortar,drone=g.Role==Role.Drone;
             var team=Game.Sections(1)[g.Id];
+            string issue=mortar || drone ? null : SpecialistStatus(g);
             string title=mortar ? Join("Mortars  /  ",missionReach) :
                 drone ? g.Scouting ? Phrase("Drone  /  {0} in view",droneContacts.Count) : Activity(g) :
-                Join(g.Stats.Name,Phrase("  /  {0} m",Mathf.RoundToInt(team.Leader.Range)));
+                issue ?? Join(g.Stats.Name,Phrase("  /  {0} m",Mathf.RoundToInt(team.People[0].Range)));
             string first=mortar ? "Red dashes   Too close" : drone ? "White dashes   Patrol" : "Blue dashes   Range";
             string second=mortar ? "Gold line   Target" : drone ? "Blue rings   In view" : "White ring   Last report";
             float step=Mathf.Min(23,slot.height/4);
             void Line(string text,float row,Color32 tint) =>
                 Text(text,slot.center.x,slot.center.y+row*step,15,tint,Type.Heavy,Align.Center,max:slot.width-8);
             Line(title,-1.5f,white);
-            Line(first,-.5f,mortar?accent:drone?paper:ice);
+            if (issue==null) Line(first,-.5f,mortar?accent:drone?paper:ice);
             Line(second,.5f,mortar?amber:drone?ice:paper);
             Line("M to close",1.5f,quiet);
         }
@@ -213,7 +222,7 @@ namespace Siltline
                     }
                 }
             }
-            else SupportRing(bounds,map,g.Position,team.Leader.Range,ice,true);
+            else if (SpecialistStatus(g)==null) SupportRing(bounds,map,g.People[0].Position,team.People[0].Range,ice,true);
 
             bool mission=g.Role==Role.Mortar;
             var report=SupportReport(g);

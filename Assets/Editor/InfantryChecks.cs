@@ -472,6 +472,39 @@ namespace Siltline.Editor
             var risen=new Motion(sentry,1,73);
             Check(tucked.Ducked && !tucked.Aiming && risen.Aiming && !risen.Ducked,
                 "held sighting prevented settling or returning to the watch");
+            // Resting on the elbows permits a look without a standing gesture.
+            int FirstLook(int key)
+            {
+                var resting=new Person("Rest",team,Vector2.zero,key,0) { Duty=Duty.Resting, Stance=Stance.Prone };
+                var individual=new FieldView.Individual(key);
+                var style=FieldView.BearingStyle.For(team.Role,individual,resting.Temper);
+                var action=new FieldView.Manner();
+                for (int tick=1;tick<50;tick++)
+                {
+                    action.Advance(new Motion(resting,1,tick),individual,style,0,true,.05f);
+                    if (action.Current==FieldView.Habit.None) continue;
+                    Check(action.Current is FieldView.Habit.Survey or FieldView.Habit.Recheck,"upright gesture on elbows");
+                    var torso=Vector3.zero;
+                    var head=Vector3.zero;
+                    float firstHead=0,firstChest=0;
+                    for (int n=1;n<=36;n++)
+                    {
+                        action.Advance(new Motion(resting,1,tick),individual,style,0,true,1f/60);
+                        torso=head=Vector3.zero;
+                        action.Express(style,0,0,ref torso,ref head);
+                        if (firstHead==0 && Mathf.Abs(head.y)>1) firstHead=n;
+                        if (firstChest==0 && Mathf.Abs(torso.y)>1) firstChest=n;
+                    }
+                    Check(firstHead>0 && firstChest>firstHead && torso.x>4 && torso.y*head.y>0 &&
+                        torso.z*torso.y<0,"resting glance lost the head lead or the weight transfer");
+                    resting.Suppress(Vector2.right,.2f,tick);
+                    action.Advance(new Motion(resting,1,tick),individual,style,0,true,.05f);
+                    Check(action.Current==FieldView.Habit.None,"low glance continued through a flinch");
+                    return tick;
+                }
+                throw new InvalidOperationException("No glance while resting");
+            }
+            Check(FirstLook(1)!=FirstLook(2),"neighbours turn their heads in lockstep");
             // Give the same rig and the same delay to all five dispositions.
             var person=new FieldView.Individual(1_000_001);
             int responses=0;

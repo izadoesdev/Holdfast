@@ -7,7 +7,8 @@ from PIL import Image, ImageDraw, ImageFilter
 from scipy.ndimage import distance_transform_edt
 
 from frostmill import snow_cover
-from ground import W, H, SPAN, NORTH, OUT, cover_map, export, far_cover, landform, path, roadmask, saturate, tussocks
+from ground import (W, H, SPAN, NORTH, OUT, cover_map, export, farmyards, far_cover,
+                    landform, path, plant_verges, roadmask, saturate, tussocks)
 from paint import image, noise, rgb
 
 
@@ -19,27 +20,28 @@ def approach(home):
     return [(4.5,spur),(4.5,[(W-u,H-v) for u,v in spur])]
 
 
-# Old drove roads follow the hollows between three oblique chalk ridges.
+# The cattle track skirts a bluff, crosses a high saddle and drops into
+# the hay fields. Only the two farm tracks continue over the shoulders.
 HOLLOW=(102,84)
 HOLLOW_ROADS=approach(HOLLOW)+[
-    (4.6,[(-40,65),(92,71),(164,118),(216,149),(232,204),(285,241),
-          (324,258),(372,284),(420,357),(476,384),(548,441),(686,449)]),
-    (3.5,[(164,118),(160,202),(123,258),(140,318),(219,385),(268,421),(309,536)]),
-    (3.5,[(476,384),(492,318),(523,253),(487,172),(421,128),(363,92),(316,-34)]),
-    (2.8,[(140,318),(209,272),(285,241)]),
-    (3.0,[(372,284),(419,246),(487,172)]),
+    (4.6,[(-40,104),(92,71),(149,111),(163,171),(211,208),(273,226),
+          (320,256),(373,309),(433,315),(480,343),(497,406),(548,441),(678,425)]),
+    (3.5,[(-35,374),(64,354),(106,306),(128,268),(163,171)]),
+    (3.2,[(106,306),(187,352),(260,410),(313,418),(373,309)]),
+    (3.4,[(273,226),(306,156),(362,89),(464,59),(556,108),(680,135)]),
+    (3.1,[(480,343),(536,277),(558,223),(540,167),(556,108)]),
 ]
-# The basin has a long, low floor ringed by shelves. Two passes off the rim
-# lead around the outside and a pair of narrow tracks cross the depression.
+# A glacial trough crossed by a single high road. Spur tracks climb the
+# basin walls and join the outer pass at either end of the ice pan.
 BASIN=(258,428)
 BASIN_ROADS=approach(BASIN)+[
-    (4.1,[(248,441),(187,418),(162,369),(107,312),(111,265),(89,197),
-          (119,164),(176,158),(219,112),(296,112),(392,71)]),
-    (4.1,[(392,71),(458,95),(490,165),(547,204),(534,249),(553,312),
-          (521,347),(463,351),(421,393),(345,394),(248,441)]),
-    (3.3,[(187,418),(238,349),(258,287),(273,257),(303,249),(320,245),(359,236),(401,191),(458,95)]),
-    (2.9,[(-40,219),(43,240),(111,265),(171,247),(224,245),(273,257)]),
-    (2.9,[(320,245),(371,274),(418,276),(472,251),(534,249),(614,214),(676,219)]),
+    (4.6,[(-42,466),(116,434),(248,441),(263,391),(221,334),(235,304),
+          (278,268),(320,256),(386,262),(415,182),(392,71),(503,57),(679,101)]),
+    (3.8,[(116,434),(97,362),(151,302),(137,227),(110,156),(169,91),(246,-30)]),
+    (3.4,[(110,156),(195,181),(234,220),(278,268)]),
+    (3.1,[(221,334),(193,302),(151,302)]),
+    (3.8,[(503,57),(561,173),(522,260),(530,356),(478,438),(390,523)]),
+    (3.2,[(530,356),(466,343),(414,293),(386,262)]),
 ]
 
 
@@ -61,16 +63,27 @@ def relief(x,z,winter,rng):
         h+=9*ridge(279,299,56,20,.54)+8*ridge(360,207,51,20,.48)
         h+=15*ridge(65,343,137,42,.33)+14*ridge(586,133,121,48,.48)
         h+=8*ridge(425,466,45,93,-1)+9*ridge(186,44,41,100,-1.1)
+        # Cut a glacier tongue through the western rim. Split the opposite
+        # shelf into a steep back wall and an apron descending to the floor.
+        h*=1-.58*ridge(160,267,35,114,-1.6)
+        h+=17*ridge(468,385,102,33,-.29)+12*ridge(175,390,89,26,.63)
         h+=wave*1.7+detail*.75
         return 1.4+saturate(r*1.9)*(h+.6)
+    # The northern spurs fork into separate heads. A broad saddle and
+    # weathered shoulders interrupt the parallel chalk ridges to the south.
+    u=x+13*wave+4*detail
+    v=z+8*detail
     h=3.3+1.35*wave+.57*detail
     for a,b,height,length,width,tilt in [
-        (81,296,10,124,38,.34),(191,229,11,81,26,.71),
-        (287,136,13,112,33,.66),(354,375,12,118,32,.61),
-        (462,276,10,89,31,.76),(553,217,12,118,42,.33),
+        (81,296,10,104,38,.22),(180,232,10,63,29,.28),
+        (278,156,12,57,32,.67),(311,72,7,42,55,-.48),
+        (347,374,11,66,30,.38),(391,418,8,48,32,-.38),
+        (456,269,9,57,37,.76),(553,217,12,118,42,.33),
         (201,454,7,76,47,-.4),(430,48,8,71,50,-.53),
         (297,296,6,48,19,.54),(340,217,6,53,20,.56)]:
-        h+=height*ridge(a,b,length,width,tilt)
+        h+=height*ridge(a,b,length,width,tilt)*(1+.14*wave+.09*detail)
+    h+=12*ridge(105,405,113,37,-.46)+11*ridge(543,82,70,46,-.8)
+    h+=8*ridge(228,283,76,25,.73)+9*ridge(409,216,46,24,.74)
     return h
 
 
@@ -85,20 +98,22 @@ def meadow(heights,props,roads,rng):
         return np.asarray(img.filter(ImageFilter.GaussianBlur(metres*unit)),dtype="f")/255
     alt,slope,basin=landform(heights,n)
     lanes,ruts=roadmask(n,verge=True,roads=roads,crossings=[])
+    yards,access=farmyards(props,n,HOLLOW,roads,[],None)
     verge=mask(lanes,1.27)
     fine=patch(462)*.84+patch(1536)*.49
     tuft=tussocks(n,79)
-    rut=mask(ruts,.17)*saturate(.76+fine*.48+tuft*.24)
-    dry=saturate(.065*alt-.08+.31*patch(16)+.26*patch(55)+.23*fine-.36*basin)
-    dirt=saturate(mask(lanes,.32)*1.24+rut*.73+verge*(fine*.39-.27))
-    tint=rgb("73834b")+(rgb("cfaa63")-rgb("73834b"))*dry[:,:,None]
+    rut=np.maximum(mask(ruts,.17),mask(access,.15))*saturate(.76+fine*.48+tuft*.24)
+    dry=saturate(.018*alt+.26+.48*patch(16)+.26*patch(55)+.15*fine-.27*basin)
+    dirt=saturate(mask(lanes,.32)*1.24+mask(yards,.44)+rut*.73+verge*(fine*.39-.27))
+    tint=rgb("647946")+(rgb("d2b271")-rgb("647946"))*dry[:,:,None]
     # Broken chalk beds show on the steep faces. Loose fragments extend a
     # little way onto the apron, interrupted by the cut of the road.
     seam=patch(130)
     ledge=patch(41)*.59+patch(85)*.46+seam*.36
     strata=np.cos(alt*3.9+ledge*4+fine*1.7)
-    stone=saturate((slope-.31)*6.7+ledge+.47*fine+.35*tuft+.105*strata)*(1-dirt)
-    tint+=(rgb("958979")-tint)*stone[:,:,None]
+    rock=saturate((slope-.29)*4.6+ledge+.47*fine+.35*tuft+.24*strata)
+    stone=rock*saturate(.49+.51*patch(23)+.37*patch(9))*(1-dirt)
+    tint+=(rgb("ad9c7e")-tint)*stone[:,:,None]
     shoulder=saturate(verge-mask(lanes,.35))
     damp=saturate(.38+basin*.62-slope+fine*.32)
     tint+=(rgb("b79c74")-tint)*dirt[:,:,None]
@@ -110,7 +125,7 @@ def meadow(heights,props,roads,rng):
         a,b=unit*(item["x"]+32),unit*(NORTH-item["z"])
         r=unit*max(item["radius"],item["size"]*(.82 if item["model"] in ("Stone","Brush") else 1.47))
         stamp.ellipse((a-r,b-r,a+r,b+r),255)
-    tint*=(1+.085*patch(29)+.063*seam+.096*fine+.081*strata*stone-.085*basin
+    tint*=(1+.085*patch(29)+.063*seam+.096*fine+.081*strata*stone-.05*basin
            +tuft*(.12+.16*stone)-.17*rut-.18*shoulder-.26*mask(contact,.65))[:,:,None]
     atlas=image(tint)
     far_cover(props,"HollowCanopy.png")
@@ -167,34 +182,42 @@ def bake(winter):
         props.append(dict(model=model,x=a,z=b,yaw=yaw,radius=radius,size=size))
     for a,b in barns:
         put("Barn",a,b,48 if a<320 else -123,radius=4.2)
-    # Isolated copses on the margins. Keep the central plateau open and
-    # scatter rocks and short grasses without creating continuous walls.
-    stands=noise(rng,W+1,H+1,13,11)+.36*noise(rng,W+1,H+1,46,31)
-    stands+=.27*(np.minimum.reduce([x,z,W-x,H-z])<65)
-    # Narrow belts of trees and loose stone pick out the shoulders of the
-    # hills. Leave the spaces between belts and the long approaches open.
-    for a,b,lean in ([(143,295,.44),(232,188,-.82),(396,322,-.78),(498,207,.42),
-                      (275,280,.68),(381,215,.55)] if winter else
-                     [(168,259,.69),(283,130,.56),(347,362,.64),(482,238,.77),
-                      (304,280,.54),(334,224,.36)]):
-        stands+=1.35*np.exp(-((x-a+lean*(z-b))/10)**2-((z-b)/43)**2)
+    # The basin is bare below the snow line. In the hollow the trees
+    # grow along the valley floor and stop at the exposed chalk.
+    stands=noise(rng,W+1,H+1,19,15)*.54+noise(rng,W+1,H+1,52,37)*.27
+    if winter:
+        stands+=.78*saturate((h-9)/9)*saturate((29-h)/6)
+        clear &= np.hypot((x-320)/134,(z-256)/85)>1
+    else:
+        stands+=.27*saturate((10-h)/6)
+        clear &= (h<11) | (x<340) | (z>275)
+    for a,b,width,length,lean in ([(89,301,39,147,.31),(539,199,45,141,.46),
+            (419,426,72,48,-.51),(191,88,94,48,.22)] if winter else
+            [(124,269,51,93,.43),(521,268,50,96,.62),(326,423,67,43,-.84),
+             (312,104,47,53,-.61),(42,445,69,104,-.7),(604,90,46,102,-.7),
+             (222,284,14,75,.73),(419,201,14,51,.74)]):
+        stands+=1.42*np.exp(-((x-a+lean*(z-b))/width)**2-((z-b)/length)**2)
     # Keep an uninterrupted walk between the basin's opposite shelves.
     if winter:
         slope=(home[0]-W/2)/(home[1]-H/2)
         clear &= abs(x-W/2-slope*(z-H/2))>5
-    for _ in range(13800):
+    for _ in range(17500):
         a,b=rnd.randrange(3,W-3),rnd.randrange(3,H-3)
         if not clear[b,a] or (a-W/2)**2+(b-H/2)**2<19**2: continue
-        if stands[b,a]>.78:
+        if stands[b,a]>.72:
             model=rnd.choice(["Fir0","Fir1","Fir2","Stone"] if winter else ["Aspen1","Aspen0","Brush","Stone"])
-            clear[b-3:b+4,a-3:a+4]=False
+            clear[b-2:b+3,a-2:a+3]=False
         elif not winter and rnd.random()<.19:
             model="Tuft"
         else: continue
         put(model,a,b,rnd.randrange(360),round(rnd.uniform(.6,1.16),2),-1 if model=="Tuft" else 0)
+    if not winter:
+        lanes,_=roadmask(2*SPAN,roads=roads,crossings=[])
+        yards,_=farmyards(props,2*SPAN,home,roads,[],None)
+        plant_verges(props,home,roads,lanes,yards)
     export(name,home,props,sites,roads,[],None,h)
     chart(name,h,roads,sites,props,winter)
-    if winter: snow_cover(h,props,rnd,"BasinCover.png",roads,[])
+    if winter: snow_cover(h,props,rnd,"BasinCover.png",roads,[],home)
     else: meadow(h,props,roads,rng)
 
 

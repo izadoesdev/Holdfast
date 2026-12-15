@@ -186,6 +186,8 @@ namespace Siltline
             float seconds=(end>start ? .825f : .906f)+.066f*style.Load+.046f*f.Phase;
             if (pose.Health is Condition.Exhausted or Condition.Injured) seconds+=.132f;
             seconds*=Mathf.Lerp(1,.71f,Mathf.Min(1,pose.Speed*.64f));
+            // Finish the palm push early enough to settle on the knee before the gesture.
+            if (next=="KneelAim" && start>KneeDepth) seconds*=.58f;
             f.Depth=Mathf.MoveTowards(start,end,dt/seconds);
             f.Clip.normalizedTime=f.ClipName=="Lower" ? f.Depth : 1-f.Depth;
             return true;
@@ -378,6 +380,8 @@ namespace Siltline
                 if (Course.sqrMagnitude<.5f) Course=pose.Facing.sqrMagnitude>.5f ? pose.Facing.World(0) : desired;
                 if (seen && Drive.Speed>.1f && travel.sqrMagnitude>.0000001f)
                     Course=travel.normalized.World(0);
+                bool leaving=pose.Pose==Duty.SeekingShelter && Drive.Speed>.22f && pose.ActionUntil==0;
+                if (leaving) desired=Course;
                 if (pose.ActionUntil!=0 && pose.Pose is not (Duty.Carrying or Duty.Assisting) &&
                     f.ActionFacing.sqrMagnitude>.5f)
                 {
@@ -404,6 +408,7 @@ namespace Siltline
                 cap=Mathf.Lerp(cap,104,f.Flat);
                 if (pose.Diving) cap=540;
                 else if (LevelTake(f.ClipName)) cap=96-83*Envelope(f.Depth,.58f,1);
+                else if (leaving) cap=Mathf.Lerp(468,104,f.Flat);
                 else if (pose.Stance==Stance.Crouch) cap*=.76f;
                 bool still=Drive.Speed<=.12f && !pose.Diving && !pose.Throwing;
                 // A final centimetre of steering is not a cue for a whole
@@ -780,7 +785,8 @@ namespace Siltline
         {
             public float Effort, Attention, BreathPhase, Aid, Tow, Detail, AimYaw, AimBreath, AimRoll, Support;
             public Vector3 Torso, Look;
-            Vector3 shoulders;
+            Vector3 shoulders, elbowShift;
+            Vector2 strideSwing;
             Manner manner;
             TurnResponse turn;
             float wind, brace, settle;
@@ -805,12 +811,16 @@ namespace Siltline
                 AimYaw=!f.Placed || f.ReachWeight<=0 ? yaw : Mathf.MoveTowards(AimYaw,yaw,dt*360);
 
                 bool continuous=following && f.Feet.Continuous;
-                if (!continuous) turn=default;
+                if (!continuous)
+                {
+                    turn=default;
+                    strideSwing=default;
+                }
                 ArmSwing=Vector2.zero;
                 if (!f.Feet.Continuous) manner=default;
-                bool available=!f.Hit.Active && f.ReachWeight<=0 && f.Flat==0 && !f.WindowBlend &&
-                    (f.ClipName is "Stand" or "Crouch" or "Walk" or "Run" or "Sprint" or "CrouchWalk" ||
-                    f.ClipName=="Signal" && Signalling);
+                bool available=!f.Hit.Active && f.ReachWeight<=0 && !f.WindowBlend &&
+                    (f.ClipName=="Prone" || f.Flat==0 && (f.ClipName is "Stand" or "Crouch" or "Walk" or
+                        "Run" or "Sprint" or "CrouchWalk" || f.ClipName=="Signal" && Signalling));
                 float exertion=pose.Health==Condition.Exhausted ? 1 : Mathf.Max(pose.Effort,continuous ? Effort : 0);
                 manner.Advance(pose,f.Person,style,exertion,available && pose.WatchSeconds<=0,dt);
                 Detail=f.Hit.Fallen ? detail*(1-Mathf.SmoothStep(0,1,f.Hit.Progress*3)) : detail;
@@ -820,7 +830,7 @@ namespace Siltline
                 if (Detail<=0 || !f.Placed)
                 {
                     Aid=Tow=0;
-                    Torso=Look=Vector3.zero;
+                    Torso=Look=elbowShift=Vector3.zero;
                 }
                 if (Detail<=0 || f.Hit.Fallen) { following=false; return; }
                 // The shoulders counter the same transfer as the hips.
@@ -862,9 +872,10 @@ namespace Siltline
                     turn.Advance(f.Feet.LookAhead,f.Feet.Lead,f.Feet.TurnStep,load,dt,Effort);
                     ArmSwing=turn.Arms*(Detail*(1-f.ReachWeight));
                 }
+                if (!busy && !f.Hit.Active)
+                    brace=Flinch(pose,person)*Detail*(.96f-.16f*style.Drive)*(1-.46f*speed);
                 if (!busy && !f.Hit.Active && f.Flat==0)
                 {
-                    brace=Flinch(pose,person)*Detail*(.96f-.16f*style.Drive)*(1-.46f*speed);
                     // A held pose replaces the authored spine. Keep a small
                     // weight transfer through it, easing out on each action.
                     settle=quiet*Detail*f.ReachWeight*(1-f.Pulse)*(.53f*inhale+.47f*person.Bias);
@@ -889,8 +900,18 @@ namespace Siltline
                 float support=f.Blend.WeightTransfer(f)*Mathf.Min(1,speed*2);
                 // Some run tall and economical, others drive forward and
                 // swing harder. Don't change foot timing to obtain the effect.
-                yawBody+=support*(6-4*load+style.Drive*(1+2*running));
-                roll+=support*(1+3*load+2*Effort)+person.Bias*(2.8f-1.45f*speed);
+                yawBody+=support*(9-3*load+style.Drive*(1+2*running));
+                roll+=support*(2+3*load+2*Effort)+person.Bias*(2.8f-1.45f*speed);
+                // The stride blend already knows which boot is supporting
+                // the body. Let the arms trail that change, including stops.
+                if (!busy && !f.WindowBlend && !f.Hit.Active && f.Flat==0 && pose.SmokeSeconds==0)
+                {
+                    float step=FreeStride(f.ClipName) ? support : 0;
+                    var swing=new Vector2((step*step-.5f*speed)*(5+running*3),-step*(5+load*2));
+                    strideSwing=Vector2.Lerp(strideSwing,swing,1-Mathf.Exp(-dt*(12-3*load)));
+                    ArmSwing+=strideSwing*(Detail*(1-f.ReachWeight));
+                }
+                else strideSwing=default;
                 pitch-=Effort*(4+3*quiet)+style.Drive*(2.35f+running*3.5f);
                 float nod=0, check=0;
                 float pitchDrive=3.1f*change.z-21*f.Contact.Grade*speed;
@@ -958,6 +979,12 @@ namespace Siltline
                 var torso=new Vector3(pitch,yawBody,roll);
                 var look=new Vector3(-pitch*.55f-Effort*10-Aid*8-Tow*15+nod,
                     person.Bias*quiet*free*5+check,-roll*(.5f+.26f*running));
+                bool propped=f.ClipName is "Prone" or "ProneAim";
+                if (propped)
+                {
+                    torso=Vector3.zero;
+                    look=new Vector3(inhale*2.4f,person.Bias*4,0);
+                }
                 if (available && !busy && pose.WatchSeconds>0)
                     Watch(pose,person,f.Feet.Lead,ref torso,ref look);
                 else if (available && !busy && manner.Current!=Habit.None)
@@ -966,6 +993,26 @@ namespace Siltline
                     shoulders=manner.Express(style,Mathf.Max(speed,turning),Effort,ref torso,ref look);
                 }
                 float follow=continuous ? 1-Mathf.Exp(-dt*(12-load*6)) : 1;
+                // Transfer weight around the planted pelvis. A flinch folds
+                // the shoulder that was carrying the weight, then releases it.
+                var shift=Vector3.zero;
+                if (propped)
+                {
+                    float rock=Mathf.Sin(BreathPhase-.64f);
+                    float side=person.Bias<0 ? -1 : 1;
+                    shift=torso+new Vector3(3+2.6f*inhale,3.8f*rock,4*rock+person.Bias*3);
+                    shift=Vector3.Lerp(shift,new Vector3(-3,8*side,-12*side),brace);
+                    shift*=1-.63f*f.ReachWeight;
+                    torso=Vector3.zero;
+                }
+                elbowShift=Vector3.Lerp(elbowShift,shift,brace>.1f ? 1-Mathf.Exp(-dt*21) : follow);
+                // Both hands and the carried prop lag the ribs as one unit.
+                // Counter-rotate around the sternum to keep the wrists low.
+                if (f.Flat>0 && !f.Hit.Active && !pose.Diving)
+                {
+                    float fade=LevelTake(f.ClipName) ? 1-f.Clip.weight : 1;
+                    ArmSwing+=new Vector2(-elbowShift.x,-elbowShift.y)*(.84f*Detail*f.Flat*fade);
+                }
                 Torso=Vector3.Lerp(Torso,torso,follow);
                 Look=Vector3.Lerp(Look,look,continuous ? 1-Mathf.Exp(-dt*14) : 1);
             }
@@ -978,7 +1025,9 @@ namespace Siltline
                 float support=free*Support;
                 float lead=active*f.Feet.Lead*(1-.65f*f.Flat)*(1-.63f*f.ReachWeight);
                 float low=f.Hit.Fallen ? 0 : free*f.Flat;
-                if (weight<=0 && support<=0 && lead==0 && low<=0 && brace==0 && settle==0) return;
+                var shift=elbowShift*(active*f.Flat);
+                if (weight<=0 && support<=0 && lead==0 && low<=0 && brace==0 && settle==0 &&
+                    shift.sqrMagnitude<.0001f) return;
                 var frame=f.Body.rotation;
                 var inv=Quaternion.Inverse(frame);
                 // Distribute the turn up the spine. The neck takes the
@@ -987,8 +1036,11 @@ namespace Siltline
                 float bank=turn.Bank*weight;
                 var bend=Torso*weight+new Vector3(-Mathf.Abs(bank)*.65f,twist*.36f,bank*.4f);
                 bend.y+=free*f.Flat*f.Feet.Lead*.29f;
+                bend+=shift*.72f;
                 float tuck=brace*(1-.6f*f.Pulse);
-                var fold=new Vector3(-19*tuck-4*settle,0,8*tuck*f.Person.Bias+5*settle);
+                // Upright figures can fold farther than a supported torso.
+                float shouldersBack=tuck*(1-f.Flat);
+                var fold=new Vector3(-19*shouldersBack-4*settle,0,8*shouldersBack*f.Person.Bias+5*settle);
                 bend+=fold;
                 if (support>0)
                 {
@@ -999,14 +1051,14 @@ namespace Siltline
                 // Keep the hands together as the chest counter-rotates.
                 if (f.ReachWeight>0 && (brace>0 || settle!=0))
                     bones[1].rotation=frame*Quaternion.Euler(fold*(-.78f*f.ReachWeight))*inv*bones[1].rotation;
-                var ribs=shoulders*weight+new Vector3(0,twist*.64f,bank*.6f);
+                var ribs=shoulders*weight+new Vector3(0,twist*.64f,bank*.6f)+shift*.28f;
                 if (ribs.sqrMagnitude>.0001f)
                     bones[1].rotation=frame*Quaternion.Euler(ribs)*inv*bones[1].rotation;
                 float gaze=turn.Gaze*weight-twist+.73f*(lead-f.Feet.Lead*weight);
-                var glance=Look*weight+new Vector3(9*support+Mathf.Abs(bank)*.4f,gaze,-5*support-bank*.83f);
+                var glance=Look*weight+new Vector3(9*support+Mathf.Abs(bank)*.4f,gaze,-5*support-bank*.83f)-shift*.36f;
                 glance+=new Vector3(-16*tuck,9*tuck*f.Person.Bias+5*settle,-6*tuck*f.Person.Bias);
                 // Stay watchful on the elbows without rocking either grip.
-                if (low>0) glance+=new Vector3(AimBreath*1.8f,Look.y*.62f,Look.z*.27f)*low;
+                if (low>0) glance+=(f.ClipName=="Prone" ? Look : new Vector3(AimBreath*1.8f,Look.y*.62f,Look.z*.27f))*low;
                 bones[2].rotation=frame*Quaternion.Euler(glance*.38f)*inv*bones[2].rotation;
                 bones[3].rotation=frame*Quaternion.Euler(glance*.62f)*inv*bones[3].rotation;
                 if (support>0)
