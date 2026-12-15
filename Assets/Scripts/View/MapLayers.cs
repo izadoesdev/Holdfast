@@ -99,9 +99,9 @@ namespace Siltline
             System.Array.Clear(totals,0,totals.Length);
             foreach (var site in Game.Sites)
                 if (site.Node && !site.Lost) Influence(site.Position,Skirmish.BaseReach(site),1);
-            for (int i=0;i<Game.Rival.Sites.Count;i++)
+            for (int i=0;i<Game.Foe.Sites.Count;i++)
             {
-                var site=Game.Rival.Sites[i];
+                var site=Game.Foe.Sites[i];
                 if (site.Node && play.View.ShowsRivalSite(i) && !play.View.RivalSiteTaken(i)) Influence(site.Position,Skirmish.BaseReach(site),2);
             }
             foreach (var g in Units)
@@ -110,7 +110,7 @@ namespace Siltline
                 if (Game.Ticks-report.At<=ReportLife) Influence(report.Position,Skirmish.PresenceReach,2);
             if (Game.Rules.Towns)
                 foreach (var town in Game.Towns)
-                    Influence(town.Center,Town.Radius,(byte)(town.Contested?3:town.Owner>0?1:town.Owner<0?2:0),true);
+                    Influence(town.Center,Town.Radius,(byte)(town.Contested?3:town.Owner==Game.Viewer?1:town.Owner!=0?2:0),true);
             foreach (byte zone in influence) totals[zone]++;
         }
 
@@ -142,7 +142,7 @@ namespace Siltline
             if (Game.Rules.Towns) TownMarkers(space,true);
             for (int side=0;side<2;side++)
             {
-                var sites=side==0?Game.Sites:Game.Rival.Sites;
+                var sites=side==0?Game.Sites:Game.Foe.Sites;
                 for (int i=0;i<sites.Count;i++)
                 {
                     var site=sites[i];

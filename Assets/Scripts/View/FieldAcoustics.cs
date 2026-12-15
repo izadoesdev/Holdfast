@@ -32,7 +32,7 @@ namespace Siltline
         public bool Silent { get; private set; }=true;
         public bool Cut { get; private set; }
 
-        public void Listen(Battlefield field,Vector2 focus,Vector2 across,float span,bool quiet,List<Site> sites=null)
+        public void Listen(Battlefield field,Vector2 focus,Vector2 across,float span,bool quiet,List<Site> sites=null,int viewer=1)
         {
             Cut=map!=field || Silent || (Focus-focus).sqrMagnitude>64 || span>Span*2 || Span>span*2;
             map=field;
@@ -52,7 +52,7 @@ namespace Siltline
             foreach (var b in field.Structures)
             {
                 if (count==walls.Length) break;
-                if (b.Collapsed || b.BuiltBy<0 || (!b.CanAdapt && b.Model!="Bunker")) continue;
+                if (b.Collapsed || b.BuiltBy==-viewer || (!b.CanAdapt && b.Model!="Bunker")) continue;
                 float distance=(b.Center-focus).sqrMagnitude;
                 if (distance>40*40) continue;
                 var x=b.ToWorld(Vector2.right)-b.Center;
@@ -84,13 +84,13 @@ namespace Siltline
                 foreach (var site in sites)
                 {
                     if (count==walls.Length) break;
-                    if (site.Side>0 && !site.Lost && site.Host==null && (site.Position-focus).sqrMagnitude<36*36)
+                    if (site.Side==viewer && !site.Lost && site.Host==null && (site.Position-focus).sqrMagnitude<36*36)
                         Yard(site);
                 }
             foreach (var line in field.Defences)
             {
                 if (count==walls.Length) break;
-                if (line.side<0 || line.type!=Works.Sandbags) continue;
+                if (line.side==-viewer || line.type!=Works.Sandbags) continue;
                 var near=Battlefield.NearestOnLine(focus,line.a,line.b);
                 if ((near-focus).sqrMagnitude>24*24) continue;
                 var axis=line.b-line.a;

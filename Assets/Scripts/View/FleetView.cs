@@ -626,7 +626,7 @@ namespace Siltline
         {
             if (shot.Vehicle<0 || !shot.Seen && !RevealEnemies) return null;
             Figure f;
-            if (shot.Side>0)
+            if (shot.Side==game.Viewer)
             {
                 if (shot.Vehicle>=groups.Count) return null;
                 f=groups[shot.Vehicle][0];

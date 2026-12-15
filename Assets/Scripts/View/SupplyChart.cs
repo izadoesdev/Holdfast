@@ -133,7 +133,7 @@ namespace Siltline
                 dropTarget=action switch
                 {
                     Action.SupplySite => FindStop(Game.Sites[id],null),
-                    Action.SupplyUnit => FindStop(null,Game.Groups[id]),
+                    Action.SupplyUnit => FindStop(null,Game.OwnGroups[id]),
                     _ => default
                 };
             }
@@ -249,8 +249,8 @@ namespace Siltline
             Block(356,cy-1,23,3,ice);
             Text("Next stop",387,cy,15,paper,Type.Heavy);
             ViewToggle(new Rect(476,cy-15,110,30),1,"Coverage",showCoverage,
-                Join(Phrase("Stocked sites refill groups within {0} m.",Game.Company.ResupplyReach),
-                    Phrase(" Parked trucks supply infantry within {0} m.",Game.Company.TruckReach)));
+                Join(Phrase("Stocked sites refill groups within {0} m.",Game.Own.ResupplyReach),
+                    Phrase(" Parked trucks supply infantry within {0} m.",Game.Own.TruckReach)));
             ViewToggle(new Rect(594,cy-15,108,30),0,"All labels",allLabels,"Show names and reserves for healthy groups too");
             float room=strip.width>=980 && fleet.Count>0?920:774;
             while (scale+room>strip.width && step%2==0) { step/=2; scale*=.5f; }
@@ -423,7 +423,7 @@ namespace Siltline
                     if (bounds.Contains(p)) Dot(p,6,accent);
                 }
                 RivalTraffic();
-                foreach (var site in Game.Rival.Sites)
+                foreach (var site in Game.Foe.Sites)
                 {
                     var p=OnSupplyMap(site.Position);
                     if (!site.Lost && bounds.Contains(p)) Icon(Glyph(site.Type),p.x-7,p.y-7,14,accent);
@@ -432,9 +432,9 @@ namespace Siltline
             if (showCoverage)
             {
                 foreach (var stop in stops)
-                    if (stop.Site!=null && stop.Stock>0) SupplyRange(stop.Position,Game.Company.ResupplyReach);
+                    if (stop.Site!=null && stop.Stock>0) SupplyRange(stop.Position,Game.Own.ResupplyReach);
                 foreach (var vehicle in fleet)
-                    if (vehicle.Stock>0 && IdleTruck(vehicle.Group)) SupplyRange(TruckPosition(vehicle.Group),Game.Company.TruckReach);
+                    if (vehicle.Stock>0 && IdleTruck(vehicle.Group)) SupplyRange(TruckPosition(vehicle.Group),Game.Own.TruckReach);
             }
             // Roads and their actual runs are independent of field trucks.
             foreach (var point in stops)

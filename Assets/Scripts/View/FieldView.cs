@@ -388,7 +388,7 @@ namespace Siltline
             }
             inbound=Create(Profile.Roster[(int)Role.Hauler],1,0);
             Show(inbound,false);
-            inbound.Vehicle.Lift=new FreightLift(this,inbound.Vehicle,game.Company.Side);
+            inbound.Vehicle.Lift=new FreightLift(this,inbound.Vehicle,1);
             SyncGroups();
             posePass=root.gameObject.AddComponent<FieldPosePass>();
             posePass.View=this;
@@ -659,9 +659,9 @@ namespace Siltline
 
         void SyncGroups()
         {
-            while (groups.Count < game.Groups.Count)
+            while (groups.Count < game.OwnGroups.Count)
             {
-                Group g = game.Groups[groups.Count];
+                Group g = game.OwnGroups[groups.Count];
                 var figures = new Figure[g.Party >= 0 ? 3 : g.Stats.Members];
                 groups.Add(figures);
                 if (g.Stats.Human) humanCount+=figures.Length;
@@ -709,7 +709,7 @@ namespace Siltline
                 SeatPost(post);
                 var station=kit.Station(post);
                 var canvas=post.GetComponentInChildren<Renderer>();
-                if (data.BuiltBy<0) canvas.sharedMaterial=Team(canvas.sharedMaterial,data.BuiltBy);
+                if (data.BuiltBy!=game.Viewer) canvas.sharedMaterial=Team(canvas.sharedMaterial,-1);
                 return new Building { Data=data,Body=post,Station=station };
             }
             // The two search sites keep their unclaimed paint.
@@ -951,7 +951,7 @@ namespace Siltline
                     // Leave the deck behind when lost. Never reveal the
                     // opposing side's live supply level through its props.
                     b.Station.Show(s.Collapsed || site.Lost ? .18f :
-                        ConstructionKit.StationStock(site.Side>0 ? site.Stock : 0,site.Goal));
+                        ConstructionKit.StationStock(site.Side==game.Viewer ? site.Stock : 0,site.Goal));
                     continue;
                 }
                 t = Timings.Now;
@@ -1139,7 +1139,7 @@ namespace Siltline
             contactBlend=1-Mathf.SmoothStep(0,1,(camera.orthographicSize-9)/7);
             long t=Timings.Now;
             Levels(camera);
-            land.Render(camera,inset,phase,game.Ticks+fraction);
+            land.Render(camera,inset,phase,game.Ticks+fraction,game.Viewer);
             t=Timings.Lap(Timings.Part.Ground,t);
             Buildings(camera,Time.deltaTime,open);
             SyncGroups();
@@ -1150,7 +1150,7 @@ namespace Siltline
             int distantCount=0,packed=0;
             for (int id = 0; id < groups.Count; ++id)
             {
-                Group g = game.Groups[id];
+                Group g = game.OwnGroups[id];
                 bool visible = g.ReportedAt >= 0 && !g.Safe;
                 var team = groups[id];
                 for (int i=0; i<team.Length; ++i)
@@ -1244,9 +1244,9 @@ namespace Siltline
             foreach (var e in RevealEnemies ? game.AllEmplacements : game.Emplacements)
             {
                 if (!e.Laid) continue;
-                var pool=tubes[e.Side>0 ? 0 : 1];
-                int index=e.Side>0 ? ours++ : theirs++;
-                if (index==pool.Count) pool.Add(Make("MortarTube",e.Side));
+                var pool=tubes[e.Side==game.Viewer ? 0 : 1];
+                int index=e.Side==game.Viewer ? ours++ : theirs++;
+                if (index==pool.Count) pool.Add(Make("MortarTube",game.Relative(e.Side)));
                 var tube=pool[index];
                 if (!tube.gameObject.activeSelf) tube.gameObject.SetActive(true);
                 float since=game.Ticks+fraction-(e.Fired-Person.FireGestureTicks);
@@ -1476,7 +1476,7 @@ namespace Siltline
             int id=shot.Shooter,slot=shot.Slot;
             if (id<0 || slot<0 || !shot.Seen && !RevealEnemies) return tip;
             Figure f;
-            if (shot.Side>0)
+            if (shot.Side==game.Viewer)
             {
                 if (id>=groups.Count || slot>=groups[id].Length) return tip;
                 f=groups[id][slot];
@@ -1518,7 +1518,7 @@ namespace Siltline
             int id=shot.StruckVehicle;
             if (id<0) return null;
             Figure f;
-            if (shot.Side<0)
+            if (shot.Side!=game.Viewer)
             {
                 if (id>=groups.Count || groups[id].Length==0) return null;
                 f=groups[id][0];
@@ -1603,7 +1603,7 @@ namespace Siltline
             if (game.Ticks<bodyCheck) return;
             bodyCheck=game.Ticks+20;
             bodyTicks.Clear();
-            foreach (var s in game.Teams(-1))
+            foreach (var s in game.Teams(-game.Viewer))
             {
                 if (!s.Stats.Human) continue;
                 foreach (var p in s.People)
@@ -1631,7 +1631,7 @@ namespace Siltline
             int count=0;
             foreach (var f in activeContacts)
                 if (f.Vehicle==null && f.Down && f.Shown && f.Opacity>.01f) ++count;
-            foreach (var s in game.Teams(-1))
+            foreach (var s in game.Teams(-game.Viewer))
             {
                 if (!s.Stats.Human) continue;
                 foreach (var p in s.People)
@@ -1643,8 +1643,8 @@ namespace Siltline
 
         internal bool RevealEnemies { get; set; }
         internal IReadOnlyList<Grenade> GrenadePoses => RevealEnemies ? game.AllGrenades : game.Grenades;
-        internal bool ShowsRivalSite(int index) => RevealEnemies || game.Rival.Sites[index].Seen;
-        internal bool RivalSiteTaken(int index) => RevealEnemies ? game.Rival.Sites[index].Lost : game.ReportedTaken(index);
+        internal bool ShowsRivalSite(int index) => RevealEnemies || game.Foe.Sites[index].Seen;
+        internal bool RivalSiteTaken(int index) => RevealEnemies ? game.Foe.Sites[index].Lost : game.ReportedTaken(index);
         internal IReadOnlyList<VisibleEnemy> EnemyPoses => visible;
         bool revealedLastFrame;
 
@@ -1654,7 +1654,7 @@ namespace Siltline
         {
             visible.Clear();
             fraction=Mathf.Clamp01(fraction);
-            foreach (var team in game.Teams(-1))
+            foreach (var team in game.Teams(-game.Viewer))
             {
                 if (team.Isolated || team.Safe) continue;
                 foreach (var p in team.People)
@@ -1750,7 +1750,7 @@ namespace Siltline
                 if (f.SeenAt==Time.frameCount) continue;
                 // Changing the setting must also remove hidden models while paused.
                 if (changed || RevealEnemies || f.Vehicle is { WreckTick: >=0 } ||
-                    f.Vehicle==null && game.Headquarters.Surrendered(f.Person.Key)) { HideContact(f); continue; }
+                    f.Vehicle==null && game.OwnDesk.Surrendered(f.Person.Key)) { HideContact(f); continue; }
                 f.SmokeSeconds=f.SmokeWeight=0;
                 f.Missing+=elapsed;
                 if (f.Missing<FadeEnd && (f.LastRoom<0 || !buildings[f.LastRoom].Data.Collapsed &&
@@ -1769,24 +1769,24 @@ namespace Siltline
 
         void Sites(Camera camera,float fraction,float dt,float phase)
         {
-            Deliveries(game.Company,ref inbound,camera,phase,dt,fraction);
-            if (RevealEnemies || rivalInbound!=null) Deliveries(game.Rival,ref rivalInbound,camera,phase,dt,fraction);
-            Bases(game.Company,companySites);
-            Bases(game.Rival,rivalSites);
+            Deliveries(game.Own,ref inbound,camera,phase,dt,fraction);
+            if (RevealEnemies || rivalInbound!=null) Deliveries(game.Foe,ref rivalInbound,camera,phase,dt,fraction);
+            Bases(game.Own,companySites);
+            Bases(game.Foe,rivalSites);
             while (fences < game.Map.Defences.Count)
             {
                 var line = game.Map.Defences[fences++];
                 if (KeepLeg(line.type,line.a,line.b,line.side) || line.a==line.b) continue;
                 // Lay counts from the start of this leg, not the previous fence.
                 lines.Clear();
-                Lay(line.type,line.a,line.b,1,lines,line.side);
+                Lay(line.type,line.a,line.b,1,lines,game.Relative(line.side));
             }
-            Projects(game.Company);
-            if (RevealEnemies) Projects(game.Rival);
+            Projects(game.Own);
+            if (RevealEnemies) Projects(game.Foe);
             foreach (var work in construction.Keys)
             {
-                var owner=work.Side>0 ? game.Company : game.Rival;
-                if (!ShowWork(work,RevealEnemies) || !owner.Works.Contains(work)) finished.Add(work);
+                var owner=game.Of(work.Side);
+                if (!ShowWork(work,RevealEnemies,game.Viewer) || !owner.Works.Contains(work)) finished.Add(work);
             }
             foreach (var work in finished)
             {
@@ -1800,7 +1800,7 @@ namespace Siltline
         {
             foreach (var work in owner.Works)
             {
-                if (!ShowWork(work,RevealEnemies)) continue;
+                if (!ShowWork(work,RevealEnemies,game.Viewer)) continue;
                 if (!construction.TryGetValue(work,out var project))
                     construction.Add(work,project=Begin(work));
                 Advance(work,project);
@@ -1810,7 +1810,7 @@ namespace Siltline
         readonly List<Transform> companySites = new List<Transform>(), rivalSites = new List<Transform>();
         readonly HashSet<Site> ruined = new HashSet<Site>();
 
-        // Each side's buildings: the company's as they stand, the resident force's
+        // Our buildings as they stand, the other side's
         // once one of our people has seen them. A lost FOB is left a ruin.
         void Bases(Force f,List<Transform> bodies)
         {
@@ -1821,8 +1821,8 @@ namespace Siltline
                 // The ring is already a complete structure with its own mast.
                 // Only a converted house needs a service sign at its doorway.
                 if (site.Type==Works.Outpost) continue;
-                bool shown=f.Side>0 || ShowsRivalSite(i);
-                bool lost=shown && (f.Side>0 ? site.Lost : RivalSiteTaken(i));
+                bool shown=f==game.Own || ShowsRivalSite(i);
+                bool lost=shown && (f==game.Own ? site.Lost : RivalSiteTaken(i));
                 if (!shown || !lost && ruined.Contains(site))
                 {
                     ruined.Remove(site);
@@ -1840,9 +1840,9 @@ namespace Siltline
                     if (site.Host!=null)
                     {
                         var at=Footprint.ToWorld(new Vector2(0,-.72f),site.Host.Doorway,site.Yaw);
-                        bodies[i]=Finished(site.Plan.Model+"Sign",at,site.Yaw,f.Side);
+                        bodies[i]=Finished(site.Plan.Model+"Sign",at,site.Yaw,game.Relative(f.Side));
                     }
-                    else bodies[i] = Finished(site.Plan.Model,site.Position,site.Yaw,f.Side);
+                    else bodies[i] = Finished(site.Plan.Model,site.Position,site.Yaw,game.Relative(f.Side));
                 }
                 if (!lost || bodies[i] == null || ruined.Contains(site)) continue;
                 ruined.Add(site);
@@ -1879,8 +1879,8 @@ namespace Siltline
                     Stamp(house.Window(i)+normal*.5f,normal,3.35f,.53f);
                 }
             }
-            Entrances(game.Company,companySites);
-            Entrances(game.Rival,rivalSites);
+            Entrances(game.Own,companySites);
+            Entrances(game.Foe,rivalSites);
             lamps.SetPixelData(spill,0);
             lamps.Apply(false,false);
             Shader.SetGlobalTexture("_LampSpill",lamps);
@@ -1944,7 +1944,7 @@ namespace Siltline
                 {
                     float laid=Mathf.Min(span,remaining-k*span);
                     if (laid<.001f) return;
-                    if (index+k==into.Count) into.Add(Make(work.Plan.Model,work.Side));
+                    if (index+k==into.Count) into.Add(Make(work.Plan.Model,game.Relative(work.Side)));
                     var piece=into[index+k];
                     var at=a+along*(k*span+laid*.5f);
                     piece.SetPositionAndRotation(at.World(game.Map.Natural(at)),Quaternion.LookRotation(along.World(0)));
@@ -1993,7 +1993,7 @@ namespace Siltline
             }
             var at=work.Conversion ? Footprint.ToWorld(new Vector2(0,-.72f),house.Doorway,house.Yaw) : work.Start;
             string model=work.Conversion ? work.Plan.Model+"Sign" : work.Plan.Model;
-            var body=project.Body=Place(model,at,work.Side,work.Yaw,out var parts);
+            var body=project.Body=Place(model,at,game.Relative(work.Side),work.Yaw,out var parts);
             if (work.Type==Works.Outpost)
             {
                 project.PostArcs=body.childCount;

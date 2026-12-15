@@ -59,7 +59,7 @@ namespace Siltline
 
             public void Sample(Skirmish game,SupplyRun run,float fraction,Force owner=null)
             {
-                owner??=game.Company;
+                owner??=game.Own;
                 var arrival=owner.Inbound;
                 bool edge=run==null;
                 var state=edge ? arrival.State : run.State;
@@ -106,11 +106,11 @@ namespace Siltline
 
         void Deliveries(Force owner,ref Figure incoming,Camera camera,float phase,float dt,float fraction)
         {
-            bool show=owner.Side>0 || RevealEnemies;
+            bool show=owner==game.Own || RevealEnemies;
             var stats=Profile.Roster[(int)Role.Hauler];
             if (show)
             {
-                incoming??=Create(stats,owner.Side,0);
+                incoming??=Create(stats,game.Relative(owner.Side),0);
                 Hauler(owner,incoming,camera,phase,dt,fraction);
             }
             else if (incoming!=null)
@@ -128,7 +128,7 @@ namespace Siltline
                     continue;
                 }
                 if (!freight.TryGetValue(site.Run,out var truck))
-                    freight.Add(site.Run,truck=Create(stats,owner.Side,i+1));
+                    freight.Add(site.Run,truck=Create(stats,game.Relative(owner.Side),i+1));
                 Hauler(owner,truck,camera,phase,dt,fraction,site.Run);
             }
         }
@@ -136,7 +136,7 @@ namespace Siltline
         void Hauler(Force owner,Figure truck,Camera camera,float phase,float dt,float fraction,SupplyRun run=null)
         {
             var arrival=owner.Inbound;
-            var lift=truck.Vehicle.Lift ??= new FreightLift(this,truck.Vehicle,owner.Side);
+            var lift=truck.Vehicle.Lift ??= new FreightLift(this,truck.Vehicle,game.Relative(owner.Side));
             var previous=lift.Stop.Pose;
             bool transferring=truck.Placed && lift.Stop.Handling;
             lift.Stop.Sample(game,run,fraction,owner);

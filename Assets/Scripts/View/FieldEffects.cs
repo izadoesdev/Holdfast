@@ -256,7 +256,7 @@ namespace Siltline
             Chimneys(camera,time,openRoofs);
             foreach (var team in game.Drones)
             {
-                var g=game.Groups[team.Id];
+                var g=game.OwnGroups[team.Id];
                 if (game.DronePose(g,fraction,out var point) && InView(camera,point))
                     Drone(point,tick*Skirmish.Step,pixel,right,up,toward,team,g.Scouting,fraction);
             }
@@ -276,7 +276,7 @@ namespace Siltline
                 if (camera.orthographicSize<20) Washing(camera,time);
                 if (camera.orthographicSize<14) Seeds(camera,time,right,up);
             }
-            if (clearing) Clearing(camera,tick,time,right,up);
+            if (clearing) Clearing(camera,tick,time,right,up,game.Viewer);
             if (collapses.Count!=0) Rubble(camera,tick);
             if (fleet.Count!=0) Fleet(camera,time,right,up);
             if (waves.Count>0) DrawWaves(tick,pixel);
@@ -648,7 +648,7 @@ namespace Siltline
         }
 
         // No particle objects, and no cues for unseen opposing work orders.
-        void Clearing(Camera camera,float tick,float phase,Vector3 right,Vector3 up)
+        void Clearing(Camera camera,float tick,float phase,Vector3 right,Vector3 up,int viewer)
         {
             int budget=32;
             for (int i=map.Cleared.Count-1;i>=0 && budget>0;i--)
@@ -656,7 +656,7 @@ namespace Siltline
                 var item=map.Cleared[i];
                 float t=(tick-item.tick)/42;
                 if (t>=1) break;
-                if (item.side<0 || item.prop.model=="Tuft") continue;
+                if (item.side==-viewer || item.prop.model=="Tuft") continue;
                 var at=item.prop.Point;
                 var origin=at.World(map.Natural(at)+.08f);
                 var screen=camera.WorldToViewportPoint(origin);

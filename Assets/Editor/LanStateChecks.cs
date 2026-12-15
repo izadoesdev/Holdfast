@@ -36,6 +36,128 @@ namespace Siltline.Editor
                 game.Company.Supplies==stock,"late refund took the replacement");
         }
 
+        static int Versus(Vale vale)
+        {
+            var rules=new MatchRules(BattleMode.TownControl,supplies:300,versus:true);
+            var a=new Skirmish(vale,rules,17) { Viewer=-1 };
+            var b=new Skirmish(vale,rules,17);
+            var blue=a.Groups[2];
+            var red=a.OwnGroups[2];
+            var truck=a.OwnGroups[3];
+            var home=a.Sites[0];
+            var goal=a.Towns[0].Center;
+            bool Synced() => a.LanFingerprint()==b.LanFingerprint();
+            void Send(BattleOrder order,bool ok=true)
+            {
+                var copy=Transfer(a,b,order);
+                var sent=order.Apply(a);
+                var received=copy.Apply(b);
+                Require(sent.Ok==ok && sent.Error==received.Error && Synced(),
+                    $"side {order.Side} {order.Kind} differed or refused / {sent.Error} / {received.Error}");
+            }
+            void Reject(BattleOrder order)
+            {
+                try { Transfer(a,b,order); }
+                catch (InvalidDataException) { return; }
+                throw new InvalidOperationException($"LAN accepted invalid side or reference in {order.Kind}");
+            }
+            Require(Synced() && a.Own==a.Rival && home==a.Rival.Sites[0] && a.Foe==a.Company &&
+                a.OwnDesk==a.ResidentDesk && red==a.ResidentDesk.Units[2] && a.CanOrder(red) && !a.CanOrder(blue),
+                "opposite views did not share one simulation");
+            Reject(new(Request.Hold,blue) { Side=-1 });
+            Reject(new(Request.Hold,red));
+            Reject(new(Request.Hold,blue) { Side=2 });
+            Reject(new(Request.Runner) { Side=-1, Site=a.Company.Sites[0] });
+            Reject(new(Request.Assign,truck) { Side=-1, Target=red, Source=a.Company.Sites[0] });
+            Reject(new(Request.Assign,truck) { Side=-1, Target=blue, Source=home });
+            Reject(new(Request.Suppress) { Side=-1, Teams=new(){red,blue} });
+            Reject(new(Request.Base,value:a.Rival.Sites.Count) { Side=-1 });
+            Reject(new(Request.Move,red) { Side=-1, Heading=new Vector2(0,float.NaN) });
+            Require(!new BattleOrder(Request.Hold,blue) { Side=-1 }.Apply(a).Ok && Synced(),
+                "local cross-side order was applied");
+
+            Send(new(Request.Move,blue) { Side=0, Point=goal });
+            Require(blue.Issued>0 && red.Issued==0,"solo default moved both squads");
+            Send(new(Request.Move,red) { Side=-1, Point=goal });
+            Send(new(Request.Posture,red,(int)Stance.Crouch) { Side=-1 });
+            Send(new(Request.Suppress) { Side=-1, Teams=new(){red} });
+            Send(new(Request.Rally) { Side=-1, Point=goal });
+            Send(new(Request.Study,value:(int)Tech.Tanks) { Side=-1 });
+            Send(new(Request.Auto,flag:true) { Side=-1 });
+            Send(new(Request.Assign,truck) { Side=-1, Target=red, Source=home });
+            Require(red.Issued>0 && a.Posture(red)==Stance.Crouch && a.Posture(blue)==null &&
+                a.Rival.HasRally && !a.Company.HasRally && a.Rival.AutoResearch && !a.Company.AutoResearch &&
+                a.Rival.ResearchGoals.Count==1 && a.Company.ResearchGoals.Count==0 &&
+                truck.Supply?.Target==red && a.Groups[truck.Id].Supply==null,"red orders crossed sides");
+
+            foreach (var game in new[]{a,b}) game.Company.Personnel=game.Rival.Personnel=20;
+            Send(new(Request.Recruit,value:(int)Role.Line));
+            var recruit=new BattleOrder(Request.Recruit,value:(int)Role.Line) { Side=-1 };
+            Send(recruit);
+            int ticket=a.Company.Queue[0].Ticket;
+            var refund=new BattleOrder(Request.Refund) { Side=-1, Ticket=a.Rival.Queue[0].Ticket };
+            Send(refund);
+            Send(recruit);
+            Send(refund,false);
+            Require(a.Company.Queue[0].Ticket==ticket && a.Rival.Queue[0].Ticket!=refund.Ticket,
+                "red refund took a replacement or the matching blue ticket");
+
+            // Put one blue team within sight of Thorn. Switch desks at the
+            // same tick to catch reuse of the other side's cached samples.
+            foreach (var game in new[]{a,b})
+                game.StageCheck(1,Role.Line,game.ResidentDesk.Units[0].Position+Vector2.up*3);
+            var visible=new List<VisibleEnemy>();
+            var smoke=new SmokeCloud(home.Position.World(1),0,-1,0);
+            void Look(int side)
+            {
+                a.Viewer=side;
+                a.VisibleEnemies(.5f,visible);
+                if (a.Ticks==0) Require(visible.Count>0,"nearby opposing team missing");
+                foreach (var contact in visible)
+                    Require(a.People[contact.Key].Team.Side==-side,"view showed a friendly as an enemy");
+                a.FriendlyMotion(a.OwnGroups[0],0,.5f);
+                a.VisibleSmoke(smoke);
+                a.ReportedTaken(0);
+            }
+            Look(1);
+            Look(-1);
+            void Advance(int count)
+            {
+                for (int i=0;i<count;i++)
+                {
+                    Look(i%3==0 ? 1 : -1);
+                    a.Tick();
+                    b.Tick();
+                    if (i%20==19 && !Synced())
+                        throw new InvalidOperationException($"LAN Versus diverged at tick {a.Ticks}");
+                }
+            }
+            uint initial=a.Resident.DecisionState;
+            Advance(300);
+            Require(a.LastCommandTick==0 && a.Resident.DecisionState==initial && a.Resident.Orders.Count==0,
+                "resident gave orders during human control");
+            a.Handover(-1);
+            Require(!Synced(),"missed resident handover");
+            b.Handover(-1);
+            int purchases=a.Rival.LastTicket;
+            Advance(200);
+            Require(a.LastCommandTick>300 && a.Rival.LastTicket>purchases,"resident did not take over");
+            int last=a.LastCommandTick;
+            uint decisions=a.Resident.DecisionState;
+            a.Reclaim(-1);
+            Require(!Synced(),"missed rejoining player");
+            b.Reclaim(-1);
+            a.Handover(1);
+            Require(!Synced(),"missed company handover");
+            b.Handover(1);
+            Advance(200);
+            a.Reclaim(1);
+            b.Reclaim(1);
+            Require(Synced() && a.LastCommandTick==last && a.Resident.DecisionState==decisions,
+                "resident kept issuing orders after rejoin");
+            return a.Ticks;
+        }
+
         internal static string Run(Vale vale)
         {
             var rules=new MatchRules(BattleMode.TownControl);
@@ -109,7 +231,8 @@ namespace Siltline.Editor
             long allocated=GC.GetAllocatedBytesForCurrentThread()-before;
             Require(allocated==0,$"allocated {allocated} bytes across 32 samples");
             DelayedRefund(new Skirmish(vale,new MatchRules(BattleMode.Conquest,supplies:300)));
-            return $"{a.Ticks} ticks with independent views, {allocated} bytes allocated";
+            Require(!rules.Versus && a.Viewer==1 && a.LastCommandTick>0,"solo commander stood down");
+            return $"{a.Ticks} solo and {Versus(vale)} Versus ticks with independent views, {allocated} bytes allocated";
         }
     }
 }

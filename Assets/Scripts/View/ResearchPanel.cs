@@ -21,14 +21,14 @@ namespace Siltline
         internal void OpenStudies()
         {
             studyPage=0;
-            var f=Game.Company;
+            var f=Game.Own;
             if ((f.ActiveStudy??f.NextProject) is ResearchNode item) SelectResearch(item,true);
         }
 
         internal void ShowStudy(ResearchNode item)
         {
             SelectResearch(item,true);
-            studyPage=Mathf.Max(0,Game.Company.StudyIndex(item))/studySlots;
+            studyPage=Mathf.Max(0,Game.Own.StudyIndex(item))/studySlots;
         }
 
         internal void PageStudies(int step) => studyPage+=step;
@@ -83,7 +83,7 @@ namespace Siltline
             var page=new Rect(field.center.x-width/2,(h+top-10-height)/2,width,height);
             Hitbox(page,Action.Block);
 
-            var force=Game.Company;
+            var force=Game.Own;
             var active=disciplines[0];
             discipline??=active.Node.Branch;
             foreach (var branch in disciplines)
@@ -208,7 +208,7 @@ namespace Siltline
 
         void StudyProgress(Rect r,ResearchNode job)
         {
-            var f=Game.Company;
+            var f=Game.Own;
             bool paused=play.Paused || !f.HasLab;
             var color=paused?amber:ice;
             var cancel=new Rect(r.xMax-148,r.y,148,r.height);
@@ -229,7 +229,7 @@ namespace Siltline
 
         void ResearchBranches(Rect area)
         {
-            var f=Game.Company;
+            var f=Game.Own;
             float pitch=area.height/disciplines.Count;
             bool compact=pitch<43;
             var r=new Rect(area.x,area.y,area.width,pitch);
@@ -270,7 +270,7 @@ namespace Siltline
             foreach (var child in path.Children)
             {
                 float to=top+(child.Rows*row-14)/2;
-                var line=Game.Company.Learned(path.Node.Id)?calm:quiet;
+                var line=Game.Own.Learned(path.Node.Id)?calm:quiet;
                 float mid=box.xMax+gap/2;
                 Block(box.xMax,box.center.y-1,gap/2+1,2,line);
                 Block(mid-1,Mathf.Min(box.center.y,to),2,Mathf.Abs(to-box.center.y),line);
@@ -290,7 +290,7 @@ namespace Siltline
             if (!lab)
                 foreach (var work in Game.WorksInProgress)
                     if (work.Type==Works.Research) { job=work; break; }
-            bool fieldLab=Game.Company.OpenCountry;
+            bool fieldLab=Game.Own.OpenCountry;
             bool build=!fieldLab && !lab && job==null;
             var plan=Blueprint.Of(Works.Research);
             bool hot=build && Hitbox(r,Action.Blueprint,id:(int)Works.Research);
@@ -316,7 +316,7 @@ namespace Siltline
             {
                 var state=lab?calm:amber;
                 Dot(new Vector2(left+5,r.y+44),8,state);
-                int seconds=Game.Company.LabSecondsLeft;
+                int seconds=Game.Own.LabSecondsLeft;
                 Text(lab?Phrase("+1 RP in {0}s",seconds):WorkLabel(job),left+18,r.y+44,16,state,max:r.width-130);
                 float progress=lab ? 1-seconds/(float)ResearchNode.LabSeconds : job.Progress;
                 Block(r.x,r.yMax-3,r.width*progress,3,state);
@@ -325,7 +325,7 @@ namespace Siltline
 
         void StudyCard(Rect r,ResearchNode study,bool focus)
         {
-            var f=Game.Company;
+            var f=Game.Own;
             var state=f.Status(study);
             int index=f.StudyIndex(study);
             bool queued=index>=0, learned=state==StudyState.Learned;

@@ -83,7 +83,7 @@ namespace Siltline
                 new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet) })
         };
         static readonly Choice[] fieldBase=System.Array.FindAll(tabs[0].cards,c=>c.Id!=(int)Works.Research);
-        Choice[] Cards => Tab==0 && Game.Company.OpenCountry ? fieldBase : tabs[Tab].cards;
+        Choice[] Cards => Tab==0 && Game.Own.OpenCountry ? fieldBase : tabs[Tab].cards;
         internal void ShowBlueprint(Works type,bool numbered)
         {
             for (int i=0;i<2;i++)
@@ -178,7 +178,7 @@ namespace Siltline
         // promotes the next order before the simulation updates its Waiting flag.
         float ProductionRows(float x,float top,float bottom)
         {
-            var jobs=Game.Company.Queue;
+            var jobs=Game.Own.Queue;
             busy.Clear();
             lanes.Clear();
             queued.Clear();
@@ -358,7 +358,7 @@ namespace Siltline
 
         void ResourcesBar(float x,float y,float width)
         {
-            var f=Game.Company;
+            var f=Game.Own;
             int used=Game.Count+f.Reserved;
             float unit=width/StockWidth;
             void Stock(float start,float size,string label,string value,int icon,Color32 tint,string help)
@@ -385,7 +385,7 @@ namespace Siltline
                     Phrase(" / Then {0} per truck",f.DeliveryRecruits)," / Shared by buildings, units and replacements"));
             Stock(199,74,"Unit slots",Pair(used,Game.Slots),-1,used>=Game.Slots?accent:paper,
                 Join(Phrase("{0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
-                    Phrase("   /   {0} killed",Game.Headquarters.Fatalities)));
+                    Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)));
             var study=f.ActiveStudy??f.NextProject;
             string status=f.StudyQueuePaused ? "Queue paused" : !f.HasLab ? "No lab" :
                 f.ActiveStudy!=null ? Minutes(f.StudySecondsLeft) :
@@ -487,7 +487,7 @@ namespace Siltline
                 body.yMax=chart.y-10;
             }
             StationButton(new Rect(links.x,links.y,96,links.height),"Rival   O",Action.Enemy,0,paper,
-                Join("Enemy FOB  /  ",Game.Rival.Sites[0].Name));
+                Join("Enemy FOB  /  ",Game.Foe.Sites[0].Name));
             for (int i=1;i<layers.Length;i++)
             {
                 var button=new Rect(links.x+100+(i-1)*108,links.y,104,links.height);
@@ -512,7 +512,7 @@ namespace Siltline
             body.yMin+=40;
             body.yMax=ProductionRows(x,body.y,body.yMax);
             if (ResearchOpen) ResearchBranches(body);
-            else ShowCards(body,Game.Count+Game.Company.Reserved>=Game.Slots);
+            else ShowCards(body,Game.Count+Game.Own.Reserved>=Game.Slots);
         }
 
         void PanelTab(Rect r,string label,Action action,int id,bool selected,string help=null)
@@ -527,13 +527,13 @@ namespace Siltline
 
         void BaseReport(Rect r)
         {
-            var depot=Game.Company.Depot;
+            var depot=Game.Own.Depot;
             var head=new Rect(r.x,r.y,r.width,r.height*.57f);
             bool hot=Hitbox(head,Action.LocateBase,null,Game.Sites.IndexOf(depot));
             if (hot)
             {
                 int orders=0;
-                foreach (var job in Game.Company.Queue) if (job.Source==depot) ++orders;
+                foreach (var job in Game.Own.Queue) if (job.Source==depot) ++orders;
                 hint=Join(Join(depot.Name," / ",StockReport(depot)),Phrase(" / {0} queued",orders),
                     depot==Game.Sites[0]?Phrase(" / Truck in {0}s",Game.Inbound.Remaining):null);
             }
@@ -542,8 +542,8 @@ namespace Siltline
             NetworkLabel(Game.NetworkTier,r.x+8,head.center.y,ice);
             int stores=Game.ReportedStores(depot);
             Code(stores<0?"-- AMMO":Phrase("{0} AMMO",stores),r.x+8,head.yMax-14,quiet,11);
-            if (Game.Headquarters.Fatalities>0)
-                Code(Phrase("{0} KIA",Game.Headquarters.Fatalities),r.xMax-6,head.yMax-14,accent,10,Align.Right);
+            if (Game.OwnDesk.Fatalities>0)
+                Code(Phrase("{0} KIA",Game.OwnDesk.Fatalities),r.xMax-6,head.yMax-14,accent,10,Align.Right);
             var inbound=Game.Inbound;
             var clock=new Rect(r.x,head.yMax+3,r.width,r.yMax-head.yMax-3);
             bool offline=Game.Sites[0].Lost;
@@ -693,11 +693,11 @@ namespace Siltline
             ref var check=ref buildChecks[(int)type];
             var key=((int)Game.Supplies,Game.Personnel);
             if (check.key!=key || type==Works.ForwardBase && Game.Supplies>=plan.Cost && Game.Personnel>=plan.Staff)
-                check=(key,Game.CheckBuild(Game.Company,type));
+                check=(key,Game.CheckBuild(Game.Own,type));
             bool convert=plan.Adaptable && Game.Supplies>=plan.ConversionCost && Game.Personnel>0;
             var result=convert ? default : check.result;
             bool active = play.Mode==Tool.Build && play.Construction==type;
-            int slots=Game.Company.SiteSlots(type);
+            int slots=Game.Own.SiteSlots(type);
             if (over)
             {
                 string description=type is Works.Bunkhouse or Works.ForwardBase ?
@@ -709,7 +709,7 @@ namespace Siltline
             int building=buildCounts[(int)type];
             string note=building>0?Phrase("{0} in progress",building):
                 type==Works.Research?Phrase("+1 RP every {0}s",ResearchNode.LabSeconds):
-                type==Works.Clinic?Phrase("Treats within {0} m",Game.Company.MedbayReach):
+                type==Works.Clinic?Phrase("Treats within {0} m",Game.Own.MedbayReach):
                 type==Works.Outpost?Phrase("{0} seats / assign teams",PostRoster.Capacity):
                 type==Works.ForwardBase?Phrase("Supply +{0} slots",slots):
                 type==Works.Trench?"Joins nearby posts":type==Works.Wire?"Stops infantry":
@@ -722,13 +722,13 @@ namespace Siltline
         string UnitDescription(Profile unit)
         {
             string description=unit.Description;
-            return unit.Family==Role.Workshop ? Join(Phrase("+{0}% construction speed. ",Game.Company.WorkshopPercent),description) : description;
+            return unit.Family==Role.Workshop ? Join(Phrase("+{0}% construction speed. ",Game.Own.WorkshopPercent),description) : description;
         }
 
         void RecruitCard(Rect c,Profile unit,int index,bool full,bool fleet,bool over)
         {
             var role=unit.Family;
-            var f=Game.Company;
+            var f=Game.Own;
             var source=f.ProductionSite(out int depth,fleet,Outpost);
             Tech? next=f.CanRecruit(role)?null:f.NextStudy(ResearchNode.RequiredFor(role).Id);
             int places=Outpost==null ? 0 : Game.PostVacancies(f,Outpost);
@@ -1202,7 +1202,7 @@ namespace Siltline
                     inside<g.Present?" / Entering":" / Resting");
             }
             if (g.Role!=Role.Mortar || g.Pending || !g.Ready || g.Busy || g.Safe || g.Garrison>=0) return label;
-            var team=Game.Sections(1)[g.Id];
+            var team=Game.Sections(Game.Viewer)[g.Id];
             // The crew moving to its individual stations can leave a stale
             // travel report on the desk while the team is already set up.
             if (team.LaidAt<0 || detail!=Group.ActivityDetail.Idle && !g.EnRoute) return label;
@@ -1213,7 +1213,7 @@ namespace Siltline
 
         void Support(Rect r,Group g)
         {
-            var team=Game.Sections(1)[g.Id];
+            var team=Game.Sections(Game.Viewer)[g.Id];
             string state,detail,label,tip;
             Action action;
             var report=SupportReport(g);
@@ -1646,8 +1646,8 @@ namespace Siltline
             if (rules.Towns)
             {
                 Text(Objective(rules,Game.Map.Layout),bar.x+14,15,16,paper,Type.Heavy,max:232);
-                Text(Join("You  ",Number(Game.CompanyScore)),bar.x+14,35,16,ice,Type.Heavy,max:98);
-                Text(Join("Rival  ",Number(Game.RivalScore)),bar.x+126,35,16,accent,Type.Heavy,max:106);
+                Text(Join("You  ",Number(Game.OwnScore)),bar.x+14,35,16,ice,Type.Heavy,max:98);
+                Text(Join("Rival  ",Number(Game.FoeScore)),bar.x+126,35,16,accent,Type.Heavy,max:106);
             }
             else
             {
@@ -1691,11 +1691,13 @@ namespace Siltline
             Code(timer,r.xMax-12,r.y+40,left<=60 && left>0?accent:amber,13,Align.Right);
             for (int i=0;i<2;i++)
             {
-                var f = i==0?Game.Company:Game.Rival;
+                var f = i==0?Game.Own:Game.Foe;
                 var cell = new Rect(r.x+6+i*196,r.y+4,192,24);
                 bool over = Hitbox(cell,i==0?Action.LocateBase:Action.Enemy,i==0?
-                    Game.Rules.Mode==BattleMode.Holdout?"Losing Alder ends the battle.":"Lose every FOB and you lose.":
-                    Game.Rules.Mode==BattleMode.Breakthrough?"Take Thorn before the deadline.":"Take every enemy FOB to win.",0);
+                    Game.Viewer<0 && Game.Rules.Mode==BattleMode.Breakthrough?"Losing Thorn ends the battle.":
+                    Game.Viewer>0 && Game.Rules.Mode==BattleMode.Holdout?"Losing Alder ends the battle.":"Lose every FOB and you lose.":
+                    Game.Viewer<0 && Game.Rules.Mode==BattleMode.Holdout?"Take Alder before the deadline.":
+                    Game.Viewer>0 && Game.Rules.Mode==BattleMode.Breakthrough?"Take Thorn before the deadline.":"Take every enemy FOB to win.",0);
                 ControlFace(cell,over);
                 var tint = i==0?unitBlue:accent;
                 Icon(10,cell.x+6,cell.y+4,16,tint);
@@ -1737,7 +1739,7 @@ namespace Siltline
 
         void MeasureRadio(float bottom)
         {
-            CollectReports(Game.Headquarters.Log);
+            CollectReports(Game.OwnDesk.Log);
             radioFirst=0;
             if (radioAnchor!=0)
             {
@@ -1806,7 +1808,7 @@ namespace Siltline
         // Fresh radio traffic under the objective; the whole log on L.
         void Traffic()
         {
-            var log = Game.Headquarters.Log;
+            var log = Game.OwnDesk.Log;
             if (Dispatches)
             {
                 var box=radioBox;

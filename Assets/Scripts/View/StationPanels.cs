@@ -26,7 +26,7 @@ namespace Siltline
             var watch=WatchJob?.Watch ?? play.Watch;
             int inside=plan?0:Known(post.Host).held;
             int capacity=plan?PostRoster.Capacity:post.Host.Capacity;
-            int free=plan?capacity-watch.Seats:Game.PostVacancies(Game.Company,post);
+            int free=plan?capacity-watch.Seats:Game.PostVacancies(Game.Own,post);
             string seats=free==1 ? "1 seat free" : Phrase("{0} seats free",free);
             StationHeader(r,post?.Name ?? (PlanningWatch?"Outpost plan":"Building outpost"),seats,free==0?amber:ice);
             if (plan)
@@ -59,7 +59,7 @@ namespace Siltline
             if (plan)
             {
                 string bill=watch.Slots==0 ? "No teams requested" :
-                    Join(Phrase("{0} supplies, ",watch.Cost(Game.Company)),Phrase("{0} people, ",watch.Personnel),
+                    Join(Phrase("{0} supplies, ",watch.Cost(Game.Own)),Phrase("{0} people, ",watch.Personnel),
                         watch.Slots==1?"1 slot":Phrase("{0} slots",watch.Slots));
                 Text(bill,r.x+4,end+15,15,paper,Type.Heavy,max:r.width-8);
                 Text(watch.Slots==0?"Send your own teams when the outpost opens.":"You pay when each team enters the queue.",
@@ -74,9 +74,9 @@ namespace Siltline
             var unit=Profile.Roster[(int)role];
             bool plan=post==null;
             bool requested=plan?watch.Has(role):Game.PostRequested(post,role);
-            bool locked=!Game.Company.CanRecruit(role);
+            bool locked=!Game.Own.CanRecruit(role);
             var team=plan?null:Game.PostGroup(post,role);
-            string cost=Join(Phrase("{0} supplies, ",Game.Company.UnitCost(role)),Phrase("{0} people",unit.Personnel));
+            string cost=Join(Phrase("{0} supplies, ",Game.Own.UnitCost(role)),Phrase("{0} people",unit.Personnel));
             string state=locked?ResearchNode.RequiredFor(role).Name:plan?null:Game.PostStatus(post,role);
             if (!plan && !locked && state!=null)
             {
@@ -148,7 +148,7 @@ namespace Siltline
         void MedbayOrders(Rect r)
         {
             var ward=Game.Medbay(Clinic);
-            int reach=Game.Company.CareReach(Clinic);
+            int reach=Game.Own.CareReach(Clinic);
             float x=r.x,y=r.y;
             StationHeader(r,Clinic.Name,Phrase("{0} m radius",reach),ice);
             Paint(new Rect(x,y+41,r.width,81),slate);
@@ -174,7 +174,7 @@ namespace Siltline
             StationButton(b,ward.Requested?ward.Order!=null?"Cancel and refund":"End automatic cover":"Request medic team",
                 Action.CareTeam,0,ward.Requested?amber:calm,
                 ward.Requested?"Stop replacement orders and release this squad":"Train a squad at the FOB and send it here");
-            Text(Join(Phrase("{0} supplies",Game.Company.UnitCost(Role.Medic)),Phrase("   /   {0} people",medic.Personnel),"   /   1 slot per team"),
+            Text(Join(Phrase("{0} supplies",Game.Own.UnitCost(Role.Medic)),Phrase("   /   {0} people",medic.Personnel),"   /   1 slot per team"),
                 x+4,y+239,14,paper,Type.Heavy,max:r.width-8);
             Text("Move wounded here. Medics carry those who can't walk.",x+4,y+260,14,quiet,max:r.width-8);
             Text("Losses trigger a new order. Manual orders end cover.",x+4,y+279,14,quiet,max:r.width-8);

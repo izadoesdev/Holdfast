@@ -140,7 +140,7 @@ namespace Siltline
             foreach (var site in Game.Sites)
                 if (!site.Lost && site.Run is { Wrecked:false }) { hasRoadTruck=true; break; }
             truckOrder=null;
-            foreach (var job in Game.Company.Queue)
+            foreach (var job in Game.Own.Queue)
                 if (job.Role==Role.Hauler && !job.Fleet) { truckOrder=job; break; }
             foreach (var g in Units)
             {
@@ -317,7 +317,7 @@ namespace Siltline
                 case Action.SupplyPage: routePage=Mathf.Max(0,routePage+id); return;
                 case Action.SupplyStep: routeStep=id; routePage=0; return;
                 case Action.SupplyOrder:
-                    if (truckOrder!=null) play.Refund(Game.Company.Queue.IndexOf(truckOrder));
+                    if (truckOrder!=null) play.Refund(Game.Own.Queue.IndexOf(truckOrder));
                     else routeNotice=play.Order(new(Request.Recruit,value:(int)Role.Hauler)).Error;
                     return;
                 case Action.PauseSupply:
@@ -344,8 +344,8 @@ namespace Siltline
                     if (routeNotice==null) { editing=null; pickedTruck=false; routeStep=Destinations; routePage=0; }
                     return;
                 case Action.SupplyUnit:
-                    if (Game.Groups[id].Role==Role.Hauler) InspectTruck(Game.Groups[id]);
-                    else InspectStop(FindStop(null,Game.Groups[id]),editing!=null || pickedTruck);
+                    if (Game.OwnGroups[id].Role==Role.Hauler) InspectTruck(Game.OwnGroups[id]);
+                    else InspectStop(FindStop(null,Game.OwnGroups[id]),editing!=null || pickedTruck);
                     break;
                 case Action.SupplySite:
                     var site=Game.Sites[id];
@@ -514,8 +514,8 @@ namespace Siltline
                 Code(Minutes(inbound.Remaining),r.xMax-6,y+22,amber,16,Align.Right);
                 Block(x+6,y+43,r.width-12,4,steel);
                 Block(x+6,y+43,(r.width-12)*inbound.CycleProgress,4,amber);
-                Text(Join(Phrase("{0} supplies   /   ",Game.Company.DeliveryStores),
-                    Phrase("{0} people",Game.Company.NextRecruits)),
+                Text(Join(Phrase("{0} supplies   /   ",Game.Own.DeliveryStores),
+                    Phrase("{0} people",Game.Own.NextRecruits)),
                     x+6,y+70,16,white,Type.Heavy);
                 Text("Choose a group or site to send stores from here.",x+6,y+103,14,quiet,max:r.width-10);
                 StockList(new Rect(x,y+133,r.width,r.yMax-177-y));
