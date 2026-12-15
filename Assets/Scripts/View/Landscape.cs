@@ -127,6 +127,7 @@ namespace Siltline
         internal const int BatchSize=511;
         readonly Matrix4x4[] windBatch = new Matrix4x4[BatchSize];
         int plantMask=-1;
+        (Matrix4x4 eye,Matrix4x4 projection,float size,float width,float inset) plantView;
 
         // One 32 m patch of ground. A natural patch keeps the one-metre mesh it
         // was built with. The first cut near it gives it half-metre vertices,
@@ -996,29 +997,15 @@ namespace Siltline
             rebuilt=Timings.Lap(Timings.Part.Earthworks,rebuilt);
             Trenches.Update(camera);
             Timings.Lap(Timings.Part.Trenches,rebuilt);
-            GeometryUtility.CalculateFrustumPlanes(camera, planes);
-            float size = camera.orthographicSize;
+            float size=camera.orthographicSize, detail=size/DrawDistance;
+            UpdateVisibility(camera,inset,size,detail);
             Snow?.View(planes,size);
-            // Motion within the same set of patches doesn't change the instance
-            // lists. Close trees alone also depend on the exact lens position.
-            float detail=size/DrawDistance;
-            int mask=(size<Cutaway ? 1 : 0) | (detail<=GrassLimit ? 2 : 0) | (detail<=BrushLimit ? 4 : 0);
-            bool rebuild=mask!=plantMask;
-            plantMask=mask;
-            foreach (var groups in plants.Values)
-            {
-                var patch=groups[0];
-                bool visible=GeometryUtility.TestPlanesAABB(planes,patch.Bounds);
-                if (visible!=patch.InFrame) rebuild=true;
-                patch.InFrame=visible;
-            }
-            if (rebuild || size<Cutaway) Collect(camera,detail,rebuild,(1-inset)*.5f);
             if (falls.Count!=0) CollectFalls(detail,tick);
             var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };
             // Terrain chunks include a generous tree-shadow margin. At close
             // zoom most ground cover in those chunks is outside the lens.
-            var eye=camera.worldToCameraMatrix;
-            float right=size*camera.aspect+2,top=size+2;
+            var eye=plantView.eye;
+            float right=plantView.width+2,top=size+2;
             float grassHeight=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(21,GrassLimit,detail));
             float brushScale=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(56,BrushLimit,detail));
             float treeLevel=TreeLevel(detail);
@@ -1053,14 +1040,15 @@ namespace Siltline
                 int count=0;
                 for (int i=0;i<total;i++)
                 {
-                    var pose=kind.Visible[i];
-                    if ((kind.Grass || kind.Brush) && Foliage<1 && Mathf.Repeat(pose.m03*7+pose.m23*13,1)>=Foliage) continue;
+                    ref readonly var rootPose=ref kind.Visible[i];
+                    if ((kind.Grass || kind.Brush) && Foliage<1 && Mathf.Repeat(rootPose.m03*7+rootPose.m23*13,1)>=Foliage) continue;
                     if (kind.Grass)
                     {
-                        var at=eye.MultiplyPoint3x4(new Vector3(pose.m03,pose.m13,pose.m23));
+                        var at=eye.MultiplyPoint3x4(new Vector3(rootPose.m03,rootPose.m13,rootPose.m23));
                         if (Mathf.Abs(at.x)>right || Mathf.Abs(at.y)>top) continue;
-                        pose.m11*=grassHeight;
                     }
+                    var pose=rootPose;
+                    if (kind.Grass) pose.m11*=grassHeight;
                     else if (kind.Brush && brushScale<1)
                     {
                         pose.m00*=brushScale; pose.m01*=brushScale; pose.m02*=brushScale;
@@ -1144,9 +1132,34 @@ namespace Siltline
         internal static float Gust(float phase,float x,float z) =>
             .42f+.38f*Mathf.Sin(phase*1.36f-x*.23f-z*.09f)+.2f*Mathf.Sin(phase*3.1f-x*.47f+z*.38f);
 
-        void Collect(Camera camera,float detail,bool rebuild,float center)
+        // A stationary lens keeps both the patch set and the close tree cutaway.
+        // Clearing scenery or cutting grass invalidates plantMask even while parked.
+        void UpdateVisibility(Camera camera,float inset,float size,float detail)
         {
-            float size=camera.orthographicSize, width=size*camera.aspect;
+            var view=(camera.worldToCameraMatrix,camera.projectionMatrix,size,size*camera.aspect,inset);
+            int mask=(size<Cutaway ? 1 : 0) | (detail<=GrassLimit ? 2 : 0) | (detail<=BrushLimit ? 4 : 0);
+            bool rebuild=mask!=plantMask;
+            bool moved=!plantView.Equals(view);
+            if (!moved && !rebuild) return;
+            plantMask=mask;
+            if (moved)
+            {
+                plantView=view;
+                GeometryUtility.CalculateFrustumPlanes(camera,planes);
+                foreach (var groups in plants.Values)
+                {
+                    var patch=groups[0];
+                    bool visible=GeometryUtility.TestPlanesAABB(planes,patch.Bounds);
+                    if (visible!=patch.InFrame) rebuild=true;
+                    patch.InFrame=visible;
+                }
+            }
+            if (rebuild || size<Cutaway) Collect(camera,detail,rebuild);
+        }
+
+        void Collect(Camera camera,float detail,bool rebuild)
+        {
+            float size=plantView.size, width=plantView.width, center=(1-plantView.inset)*.5f;
             // Ease the inspection cutaway closed in world metres. Scenery
             // quality must not change which trunks hide a selected unit.
             float opening=4.1f*Mathf.SmoothStep(1,0,Mathf.InverseLerp(9,Cutaway,size));

@@ -1,5 +1,6 @@
 namespace Siltline
 {
+    public enum Faction { Union, Frontier }
     public enum BattleMode { Conquest, Holdout, Breakthrough, TownControl }
     public enum Difficulty { Easy, Regular, Veteran }
     public enum Ending { None, BasesLost, BasesTaken, AlderLost, ThornTaken, Held, Expired, TownsWon, TownsLost }
@@ -9,6 +10,17 @@ namespace Siltline
         public readonly BattleMode Mode;
         public readonly Difficulty Rival;
         public readonly bool Versus;
+        // Map ends and factions are independent. The host chooses the faction
+        // based at Alder. Thorn always fields the other one.
+        public readonly Faction AlderFaction;
+        public Faction FactionFor(int side) => side>0 ? AlderFaction :
+            AlderFaction==Faction.Union ? Faction.Frontier : Faction.Union;
+
+        public MatchRules With(BattleMode? mode=null, int? minutes=null, int? supplies=null, Difficulty? rival=null,
+            int? townTarget=null, bool? versus=null, Faction? alderFaction=null) =>
+            new(mode??Mode, minutes??Minutes, supplies??Supplies, rival??Rival, townTarget??TownTarget,
+                versus??Versus, alderFaction??AlderFaction);
+
         // Ticks at 20 Hz. Veteran uses the original command timing.
         internal int ReviewInterval => Rival switch { Difficulty.Easy=>200, Difficulty.Regular=>150, _=>100 };
         internal int StaffDelay => Rival switch { Difficulty.Easy=>40, Difficulty.Regular=>20, _=>0 };
@@ -27,11 +39,12 @@ namespace Siltline
         };
 
         public MatchRules(BattleMode mode, int minutes = 15, int supplies = 100, Difficulty rival = Difficulty.Veteran,
-            int townTarget = Town.Standard, bool versus = false)
+            int townTarget = Town.Standard, bool versus = false, Faction alderFaction = Faction.Union)
         {
             TownTarget=townTarget is Town.Short or Town.Medium or Town.Long ? townTarget : Town.Standard;
             townObjective=$"Hold towns to score {TownTarget} points.";
             Versus = versus;
+            AlderFaction = alderFaction;
             Rival = rival;
             Mode = mode;
             Minutes = minutes;

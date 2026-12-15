@@ -79,8 +79,8 @@ namespace Siltline
             }
             var camp = layout.home;
             var other = Battlefield.Mirror(camp);
-            Company = new Force(1,camp,"FOB Alder",-17,layout.OpenCountry);
-            Rival = new Force(-1,other,"FOB Thorn",163,layout.OpenCountry);
+            Company = new Force(1,camp,"FOB Alder",-17,layout.OpenCountry,rules.FactionFor(1));
+            Rival = new Force(-1,other,"FOB Thorn",163,layout.OpenCountry,rules.FactionFor(-1));
             Company.Supplies = Rival.Supplies = rules.Supplies;
             sides = new[]{ Company, Rival };
             WarmNetwork();

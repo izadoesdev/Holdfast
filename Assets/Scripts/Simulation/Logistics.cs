@@ -118,6 +118,7 @@ namespace Siltline
     public sealed partial class Force
     {
         public readonly int Side;
+        public readonly Faction Faction;
         public readonly Vector2 Yard;
         public readonly bool OpenCountry;
         public readonly DeliverySchedule Inbound;
@@ -140,9 +141,10 @@ namespace Siltline
         public Vector2 Rally;
         internal readonly int[] Serials = new int[Profile.Roster.Length];
 
-        public Force(int side,Vector2 yard,string name,float yaw,bool openCountry=false)
+        public Force(int side,Vector2 yard,string name,float yaw,bool openCountry=false,Faction? faction=null)
         {
             Side = side;
+            Faction = faction ?? (side>0 ? Faction.Union : Faction.Frontier);
             Yard = yard;
             OpenCountry = openCountry;
             Inbound = new DeliverySchedule(yard,side);
