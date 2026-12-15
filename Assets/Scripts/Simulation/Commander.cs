@@ -2422,12 +2422,14 @@ namespace Siltline
                 Support(armour[i],anchor,reason,i,tick);
         }
 
+        static bool Trailing(Group vehicle,Vector2 anchor) => (anchor-vehicle.Position).sqrMagnitude>24*24;
+
         void Support(Group vehicle,Vector2 anchor,string reason,int slot,int tick)
         {
             if (vehicle.Pending) return;
             var back=(home-anchor).sqrMagnitude>1 ? (home-anchor).normalized : -ahead;
             float lane=(slot%2==0 ? -1 : 1)*((slot+1)/2)*8;
-            bool trailing=(anchor-vehicle.Position).sqrMagnitude>24*24;
+            bool trailing=Trailing(vehicle,anchor);
             var at=Battlefield.Clamp(anchor+back*(trailing ? 8 : 12)+Vector2.Perpendicular(back)*lane);
             if (map!=null && map.Routes.NearestReachable(vehicle.Position,at,Travel.Wheel,out var road,12)) at=road;
             bool refresh=trailing && (vehicle.Destination-at).sqrMagnitude>12*12;
@@ -2460,21 +2462,26 @@ namespace Siltline
             }
             if (escorted.Count==0) return;
             Support(primary,escorted[0].Position,"Support "+escorted[0].Call,0,tick);
+            Group second=null;
             int slot=0;
             foreach (var vehicle in armour)
             {
                 if (vehicle==primary) continue;
+                second??=vehicle;
                 ++slot;
-                // A pair advancing together from the last checkpoint on a base
-                // would arrive with a second vehicle at once: spares cover that
-                // stop. A fire and flank, or a larger retry, takes the fleet.
+                var group=escorted[slot%escorted.Count];
+                var first=group==escorted[0] ? primary : second;
+                // Hold a spare until the pair leaves the rally, or attacks if
+                // advancing directly. Don't split up a column already forming
+                // together or call back a vehicle ahead of its group's escort.
                 if (slot>=escorted.Count && plan==Approach.Advance && objectiveKey>0 && secured==stops.Length &&
-                    lastCommitment.Count<=2)
+                    lastCommitment.Count<=2 && released<0 && attacking<0 && (!rally.HasValue ||
+                    Trailing(vehicle,first.Position) &&
+                    (vehicle.Position-group.Position).sqrMagnitude>(first.Position-group.Position).sqrMagnitude))
                 {
                     Support(vehicle,Frontier,"Support the line",slot,tick);
                     continue;
                 }
-                var group=escorted[slot%escorted.Count];
                 Support(vehicle,group.Position,"Support "+group.Call,slot,tick);
             }
         }

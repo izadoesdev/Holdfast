@@ -1020,6 +1020,13 @@ namespace Siltline.Editor
             var push=ai.Operations[^1];
             Require(push.Key>0 && push.Kind==Approach.Advance && push.Start==tick && ai.Secured==3,"Expected a direct advance as the first push on the reported base");
             CheckEscorts(2,firstPush:true);
+            // Radio coverage at the staging point keeps the AFV free to escort.
+            own.Sites.Add(new Site { Side=own.Side,Type=Works.Relay,Position=push.Axis });
+            foreach (var d in ai.Orders)
+                if (d.Reason=="Form up") reports.Units[d.Group].Position=d.Point;
+            Review(200);
+            Require(ai.Orders.FindAll(d=>d.Purpose==MovePurpose.Attack).Count==2,"Pair never left the staging point");
+            CheckEscorts(2);
             // Stall at the base so the next attempt can draw on the reserves.
             Review(200);
             Review(1400);
