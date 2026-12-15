@@ -90,8 +90,13 @@ def swatch(key, team, seed):
     def grain(cells, rows=None):
         return noise(rng,TILE,TILE,cells,rows)
     y,x = np.mgrid[:TILE,:TILE].astype("f")
-    # mesh.Part.face insets the UV island by .068 to protect coarser mips.
-    edge = np.minimum.reduce((x,y,255-x,255-y))-17
+    # Part.face insets the UVs by .068. Keep one extra texel for bilinear
+    # taps and height gradients. Beyond it, continue the material without
+    # spreading the cut's shadow or polished rim across the mip padding.
+    inset = int(.068*TILE)
+    hem_distance = np.minimum(y,TILE-1-y)-inset
+    edge = np.minimum(hem_distance,hem_distance.T)
+    cut = edge >= -1
     pixels = np.broadcast_to(rgb(PALETTE[key][team]),(TILE,TILE,3)).copy()
     variation = rng.normal(0,2.1,x.shape).astype("f")
     value = variation+4*grain(6)
@@ -117,21 +122,24 @@ def swatch(key, team, seed):
             cover = np.clip((dye-cutoff[i])*19,0,1)
             pixels += (rgb(tint)-pixels)*(strength*cover)[:,:,None]
 
-    if key in ("cloth","sleeve","lid","canvas","smock","bag","roll","linen","light","dust","collar","scarf","leaf"):
+    if key in ("cloth","sleeve","lid","canvas","smock","bag","roll","linen","dust","collar","scarf","leaf"):
         # Bias-cut twill, ripstop grid, and low-frequency compression folds.
         ribs = np.cos((x+2*y)*1.21)
-        # Pull the ripstop yarn and the double seam through the same
-        # compression folds so the print does not look stamped on top.
-        bias = y+.24*x+grain(4,2)*13
-        fold = np.sin(bias*.12+grain(7,6)*1.8)
-        if key in ("scarf","collar"):
-            fold = np.sin(.19*y+.034*x+grain(4,3)*2.1)
+        # Fitted covers and fine linen keep the weave without the gathers.
+        if key in ("lid","linen"):
+            fold = shadow = 0
+        else:
+            bias = y+.24*x+grain(4,2)*13
+            fold = np.sin(bias*.12+grain(7,6)*1.8)
+            if key in ("scarf","collar"):
+                fold = np.sin(.19*y+.034*x+grain(4,3)*2.1)
+            shadow = 26*np.exp(-((y-18)/23)**2)
         u,v = x+1.4*fold, y+.55*fold
         grid = ((u%19<1.4) | (v%19<1.4)).astype("f")
         trough = np.maximum(0,-fold-.56)
-        value += 3*ribs+6*grid+8*fold-36*trough-26*np.exp(-((y-18)/23)**2)
+        value += 3*ribs+6*grid+8*fold-36*trough-shadow
         height += .055*ribs+.105*grid+.73*fold-1.4*trough
-        if key in ("cloth","sleeve","smock","lid","canvas","bag"):
+        if key in ("cloth","sleeve","smock","canvas","bag"):
             s = np.minimum(abs(u-70),abs(u-186))
             thread = np.exp(-((s-3.4)/.94)**2)*np.clip(2.7-abs(v%7-3.5),0,1)
             value += np.interp(s,[0,1,2,4,7],[-29,-18,11,-6,0])+39*thread
@@ -150,15 +158,14 @@ def swatch(key, team, seed):
         # Rolled edges, lock stitching and bar tacks.
         stitch = (abs(edge-9)<1.6)&((x+y)%10<6)
         thread = np.sin(x*1.4)+np.sin(y*1.8)
-        value += np.interp(edge,[0,3,5,10,18,32],[-39,10,-13,-6,4,0])+stitch*40+3*thread
+        value += cut*np.interp(edge,[0,3,5,10,18,32],[-39,10,-13,-6,4,0])+stitch*40+3*thread
         height += np.interp(edge,[0,3,6,10,18],[0,1.1,.35,.6,.85])+.48*stitch+.044*thread
         if key in ("tape","binding","web","strap","elastic"):
-            val = np.minimum(y-17,238-y)
-            value += 5*np.sin(.56*x)+10*np.cos(.044*x)-16*(val<12)
+            value += 5*np.sin(.56*x)+10*np.cos(.044*x)-16*(cut & (hem_distance<12))
             height += .11*np.sin(.56*x)+.27*np.sin(.05*x)
         if key=="molle":
-            row = (y-17)%45
-            tack = ((x-17)%39<4)&(row>15)
+            row = (y-inset)%45
+            tack = ((x-inset)%39<4)&(row>15)
             value += np.interp(row,[0,5,13,16,22,41,44],[-24,-8,-34,22,7,0,-18])-33*tack
             height += np.interp(row,[0,13,16,21,40,44],[0,0,1.45,1.7,1.6,0])-.6*tack
         if key=="pocket":
@@ -170,7 +177,7 @@ def swatch(key, team, seed):
             value += 10*grain(14)-13*(cracks<.12)
             height += .19*cracks
             # Flatten the grain where repeated abrasion has polished it.
-            wear = np.clip(1-edge/28+.41*grain(12,6)+.23*grain(42),0,1)
+            wear = cut*np.clip(1-edge/28+.41*grain(12,6)+.23*grain(42),0,1)
             height *= 1-.41*wear
             value += (26+7*grain(9,64))*wear
         if key in ("strap","web","elastic"):
@@ -193,7 +200,7 @@ def swatch(key, team, seed):
         value -= 25*np.clip((13-edge)/12,0,1)
         height *= 0
     elif key in ("metal","carbon","brass","steel","buckle","radio","edge","grille"):
-        wear = np.clip(1-(edge+grain(38)*3)/6,0,1)
+        wear = cut*np.clip(1-(edge+grain(38)*3)/6,0,1)
         value += 36*wear+4*grain(4,91)
         height += np.clip(.18*edge,0,1)
         if key=="grille":
