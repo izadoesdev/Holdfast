@@ -307,6 +307,9 @@ namespace Siltline
                 // Commit to the opposite stroke, even if the goal is far
                 // ahead. Otherwise the driver changes straight back at the wall.
                 Shift(!Reversing,Mathf.Max(1.8f,correction));
+                // When the clear leg is almost directly behind us, full lock
+                // can lose it on every stroke. Back along the leg instead.
+                if (Reversing && abs>=160 && !dock && driver is { Still:>=40 }) backingToGoal=true;
                 return Result.Held;
             }
             if (travel>0) blocks=0;

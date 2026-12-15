@@ -1970,15 +1970,17 @@ namespace Siltline
 
             // A file stalled in front of a queued teammate must clear
             // together. Sidestepping just the first walker lets the next
-            // one fill the gap before the driver can move.
+            // one fill the gap before the driver can move. After an extended
+            // stop, keep the shoulder clear between successive walkers.
+            bool queued=HullGap<36 && hull.Still>=160;
             if (mode==Travel.Foot && Duty==Duty.Moving && !Team.Holding && Team.Work==null &&
                 HullGap<36 && hull.Moving && hull.Speed<.25f && hull.Side==Team.Side &&
-                hull.HeldBy!=null && (Delayed || Velocity.sqrMagnitude<=.5f))
+                (queued || hull.HeldBy!=null && (Delayed || Velocity.sqrMagnitude<=.5f)))
             {
                 var offset=Position-hull.At;
                 var axis=hull.TravelAxis;
                 float along=Vector2.Dot(offset,axis), side=Vector2.Dot(offset,Vector2.Perpendicular(axis));
-                if (along>0 && Mathf.Abs(side)<1.55f &&
+                if (along>0 && Mathf.Abs(side)<(queued ? 2.1f : 1.55f) &&
                     map.ClearViewAt(Position,map.Elevation(Position)+Team.Stats.Eye,hull.At,hull.EyeAt(map)) &&
                     ChooseShoulder(map,hull,along,side,false,Mathf.Sign(side),float.NaN))
                 {
