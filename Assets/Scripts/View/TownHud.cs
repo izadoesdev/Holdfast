@@ -4,8 +4,8 @@ namespace Siltline
 {
     public sealed partial class FieldHud
     {
-        Color32 OwnerTint(int side) => side>0 ? unitBlue : side<0 ? accent : paper;
-        static string OwnerName(int side) => side>0 ? "Yours" : side<0 ? "Rival" : "Neutral";
+        Color32 OwnerTint(int side) => side==Game.Viewer ? unitBlue : side!=0 ? accent : paper;
+        string OwnerName(int side) => side==Game.Viewer ? "Yours" : side!=0 ? "Rival" : "Neutral";
         string TownState(Town town)
         {
             if (town.Contested) return "Contested";
@@ -14,8 +14,8 @@ namespace Siltline
             if (town.Receding)
                 return Phrase(town.Owner!=0 ? "Recovery {0}s" : "Fading {0}s",town.PhaseLeft);
             if (town.Owner!=0)
-                return Phrase(town.Owner>0 ? "Lost in {0}s" : "Clear in {0}s",town.PhaseLeft);
-            return Phrase(town.Claim>0 ? "Yours in {0}s" : "Rival in {0}s",town.PhaseLeft);
+                return Phrase(town.Owner==Game.Viewer ? "Lost in {0}s" : "Clear in {0}s",town.PhaseLeft);
+            return Phrase(town.Claim==Game.Viewer ? "Yours in {0}s" : "Rival in {0}s",town.PhaseLeft);
         }
 
         string TownStatus(Town town) => town.Contested || town.Claim!=0 && town.Owner!=0
@@ -35,7 +35,7 @@ namespace Siltline
         string TownOutlook(int winner,int seconds)
         {
             if (winner!=0)
-                return Join(winner>0 ? "At this pace you win in " : "At this pace the rival wins in ",TownTime(seconds));
+                return Join(winner==Game.Viewer ? "At this pace you win in " : "At this pace the rival wins in ",TownTime(seconds));
             if (seconds>0) return "Neither side wins at this pace. Hold another flag.";
             if (Game.CompanyScore+Game.RivalScore==0)
                 return Phrase("Hold a flag with infantry for {0}s to earn 1 point/s.",Town.Seconds);
@@ -55,8 +55,8 @@ namespace Siltline
             float scale=track/Game.Rules.TownTarget;
             Block(r.x+5,r.y+1,track,3,steel);
             Block(cx+3,r.y+1,track,3,steel);
-            float ours=Mathf.Min(track,Game.CompanyScore*scale);
-            float theirs=Mathf.Min(track,Game.RivalScore*scale);
+            float ours=Mathf.Min(track,Game.OwnScore*scale);
+            float theirs=Mathf.Min(track,Game.FoeScore*scale);
             if (ours>0) Block(r.x+5,r.y+1,ours,3,unitBlue);
             if (theirs>0) Block(r.xMax-5-theirs,r.y+1,theirs,3,accent);
             var (blue,red,winner,seconds)=Town.Forecast(Game.Towns,Game.Rules.TownTarget,Game.CompanyScore,Game.RivalScore);
@@ -83,14 +83,14 @@ namespace Siltline
             }
             float y=r.y+15;
             Text("YOU",r.x+10,y,14,unitBlue,Type.Heavy);
-            Code(Number(Game.CompanyScore),r.x+95,y,unitBlue,17,Align.Right);
-            Code(Phrase("+{0}/s",blue),r.x+104,y,unitBlue);
+            Code(Number(Game.OwnScore),r.x+95,y,unitBlue,17,Align.Right);
+            Code(Phrase("+{0}/s",Game.Viewer>0 ? blue : red),r.x+104,y,unitBlue);
             Text("RIVAL",r.xMax-10,y,14,accent,Type.Heavy,Align.Right);
-            Code(Number(Game.RivalScore),r.xMax-99,y,accent,17);
-            Code(Phrase("+{0}/s",red),r.xMax-109,y,accent,12,Align.Right);
+            Code(Number(Game.FoeScore),r.xMax-99,y,accent,17);
+            Code(Phrase("+{0}/s",Game.Viewer>0 ? red : blue),r.xMax-109,y,accent,12,Align.Right);
             string goal=Game.CompanyScore>=Game.Rules.TownTarget && Game.RivalScore==Game.CompanyScore ?
                 "TIED / NEXT LEAD" : Phrase("GOAL {0}",Game.Rules.TownTarget);
-            if (play.Prefs.Clock.Enabled && Game.CompanyScore<Game.Rules.TownTarget)
+            if (play.Prefs.Clock.Enabled && Game.OwnScore<Game.Rules.TownTarget)
                 goal=Join(goal,"   ",TownTime(Game.Ticks/20));
             Code(goal,cx,y,amber,12,Align.Center);
         }

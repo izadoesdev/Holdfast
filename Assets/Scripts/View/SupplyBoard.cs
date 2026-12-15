@@ -200,7 +200,7 @@ namespace Siltline
             foreach (var site in Game.Sites)
                 if (!site.Lost && site.Run is { Wrecked:false }) { hasRoadTruck=true; break; }
             truckOrder=null;
-            foreach (var job in Game.Company.Queue)
+            foreach (var job in Game.Own.Queue)
                 if (job.Role==Role.Hauler && !job.Fleet) { truckOrder=job; break; }
             foreach (var g in Units)
             {
@@ -403,7 +403,7 @@ namespace Siltline
             // id plus one, including when two trucks serve the same site.
             if (id>0 && action is (Action.PauseSupply or Action.EditSupply or Action.PickupSupply))
             {
-                var driver=Game.Groups[id-1];
+                var driver=Game.OwnGroups[id-1];
                 if (!Game.CanHaul(driver) || Game.SupplyFor(driver) is not SupplyLine route ||
                     action==Action.PauseSupply && !route.Paused)
                 { routeNotice="Truck orders changed"; return; }
@@ -426,7 +426,7 @@ namespace Siltline
                     return;
                 case Action.SupplyStep: routeStep=id; routePage=0; return;
                 case Action.SupplyOrder:
-                    if (truckOrder!=null) play.Refund(Game.Company.Queue.IndexOf(truckOrder));
+                    if (truckOrder!=null) play.Refund(Game.Own.Queue.IndexOf(truckOrder));
                     else routeNotice=play.Order(new(Request.Recruit,value:(int)Role.Hauler)).Error;
                     return;
                 case Action.PauseSupply:
@@ -464,8 +464,8 @@ namespace Siltline
                     AssignTruck(destination,pickup,truck);
                     return;
                 case Action.SupplyUnit:
-                    if (Game.Groups[id].Role==Role.Hauler) { routeStep=Trucks; InspectTruck(Game.Groups[id]); }
-                    else InspectStop(FindStop(null,Game.Groups[id]),editing!=null || pickedTruck);
+                    if (Game.OwnGroups[id].Role==Role.Hauler) { routeStep=Trucks; InspectTruck(Game.OwnGroups[id]); }
+                    else InspectStop(FindStop(null,Game.OwnGroups[id]),editing!=null || pickedTruck);
                     break;
                 case Action.SupplySite:
                     var site=Game.Sites[id];
@@ -749,7 +749,7 @@ namespace Siltline
                 else if (!roster && destination.Site==Game.Sites[0] && pickup==null && line==null)
                 {
                     var inbound=Game.Inbound;
-                    Text(Join(Phrase("{0} supplies · ",Game.Company.DeliveryStores),Phrase("{0} people",Game.Company.NextRecruits)),
+                    Text(Join(Phrase("{0} supplies · ",Game.Own.DeliveryStores),Phrase("{0} people",Game.Own.NextRecruits)),
                         x+5,y+14,16,paper,Type.Heavy,max:width-90);
                     Code(Minutes(inbound.Remaining),r.xMax-5,y+14,amber,16,Align.Right);
                     Block(x+5,y+29,width-10,3,steel);

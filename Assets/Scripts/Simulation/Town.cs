@@ -203,6 +203,8 @@ namespace Siltline
         public IReadOnlyList<Town> Towns => towns;
         public int CompanyScore { get; private set; }
         public int RivalScore { get; private set; }
+        internal int OwnScore => Viewer>0 ? CompanyScore : RivalScore;
+        internal int FoeScore => Viewer>0 ? RivalScore : CompanyScore;
 
         void ScoreTowns()
         {

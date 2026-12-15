@@ -28,7 +28,7 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
-        internal readonly System.Collections.Generic.List<Section> Drones=new();
+        internal System.Collections.Generic.List<Section> Drones => Picture(Viewer).Drones;
         internal const float DroneRadius=96;
         const float DroneHeight=14, Orbit=42;
 
@@ -130,7 +130,7 @@ namespace Siltline
 
         internal bool DronePose(Group g,float fraction,out Vector3 point)
         {
-            var s=blue[g.Id];
+            var s=Team(g);
             point=default;
             if (s.Wiped || s.Safe) return false;
             float flight=Mathf.Lerp(s.PreviousFlight,s.Flight,fraction);

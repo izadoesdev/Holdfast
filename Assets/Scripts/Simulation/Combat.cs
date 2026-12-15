@@ -126,7 +126,7 @@ namespace Siltline
             if (p.Spotter) Radius+=22;
         }
 
-        public bool Sees(Battlefield map,Person p)
+        public bool Sees(Battlefield map,Person p,bool retainWitness=true)
         {
             bool engaged=p==observer.Target, tracking=engaged && tick<observer.LookUntil;
             // No sight into the hallway. A brief duck can preserve a lock on
@@ -134,7 +134,7 @@ namespace Siltline
             if (p.Inside && !p.AtPost)
                 return p.CrossingDoor && !p.Building.Contains(p.Position) && Sees(map,p.Position,p.Team.Stats.Eye);
             if (p.Ducked && (overall || !tracking)) return false;
-            bool following=overall ? observer==p.Witness : tracking ||
+            bool following=overall ? retainWitness && observer==p.Witness : tracking ||
                 observer.Seen is Sighting last && last.Key==p.Key && tick-last.At<Person.ContactMemory &&
                 (last.Position-p.Position).sqrMagnitude<64;
             float share=engaged ? 1 : Conspicuous(p);
@@ -763,14 +763,35 @@ namespace Siltline
         readonly byte[] nearbySides=new byte[Columns*Rows];
         static int SectorAt(Vector2 at) => (int)at.y/Sector*Columns+(int)at.x/Sector;
         static byte Opponents(int side) => side>0 ? RivalPresent : CompanyPresent;
-        int indexed=-1, visibleAt=-1;
+        int indexed=-1, visibleAt=-1, visibleSide;
         readonly List<Person> visible=new List<Person>();
-        readonly List<Shot> shots=new List<Shot>(512);
+        // Remember the sight and sound of an event when it happens, even if
+        // several ticks pass before the next frame. Only Versus needs both.
+        sealed class BattlePicture
+        {
+            internal readonly List<Section> Drones=new();
+            internal readonly List<Shot> Shots=new(512);
+            internal readonly List<Grenade> Grenades=new(32);
+            internal readonly List<Shell> Shells=new(64);
+            internal readonly List<Emplacement> Emplacements=new(8);
+            internal readonly List<VisibleEnemy> Wrecks=new(16);
+            internal int UnseenLosses, UnseenBursts;
+
+            internal bool WitnessedLoss(int key,int tick)
+            {
+                foreach (var wreck in Wrecks)
+                    if (wreck.Key==key && wreck.Motion.DamageTick==tick) return true;
+                return false;
+            }
+        }
+
+        readonly BattlePicture alderView=new(), thornView;
+        BattlePicture Picture(int side) => side>0 ? alderView : thornView;
+        List<Shot> shots => alderView.Shots;
         readonly List<(Shot shot,Person target,Structure wall,bool head)> travelling=new(32);
-        readonly List<Grenade> grenades=new List<Grenade>(32);
-        readonly List<(Grenade round,Structure building,bool shown)> live=new List<(Grenade,Structure,bool)>(32);
-        public IReadOnlyList<Shot> Shots => shots;
-        public IReadOnlyList<Grenade> Grenades => grenades;
+        readonly List<(Grenade round,Structure building,bool spotted)> live=new List<(Grenade,Structure,bool)>(32);
+        public IReadOnlyList<Shot> Shots => Picture(Viewer).Shots;
+        public IReadOnlyList<Grenade> Grenades => Picture(Viewer).Grenades;
         // Visual replay includes the original path, even when observers only
         // heard the blast. Audio and normal views still use Grenades.
         internal readonly List<Grenade> AllGrenades=new(32);
@@ -811,39 +832,40 @@ namespace Siltline
 
         // Presentation memory, never a live contact. Check at the actual loss
         // tick, not at the next rendered frame (which can skip several ticks).
-        internal readonly List<VisibleEnemy> WitnessedWrecks=new(16);
-        internal bool WitnessedLoss(int key,int tick)
-        {
-            foreach (var wreck in WitnessedWrecks)
-                if (wreck.Key==key && wreck.Motion.DamageTick==tick) return true;
-            return false;
-        }
+        internal List<VisibleEnemy> WitnessedWrecks => Picture(Viewer).Wrecks;
+        internal bool WitnessedLoss(int key,int tick) => Picture(Viewer).WitnessedLoss(key,tick);
 
         // Audio-only totals: no hidden actors, positions or intel leave the sim.
-        internal int UnseenLosses { get; private set; }
-        internal int UnseenBursts { get; private set; }
+        internal int UnseenLosses => Picture(Viewer).UnseenLosses;
+        internal int UnseenBursts => Picture(Viewer).UnseenBursts;
         int countedLossTick=-1;
 
         internal void RecordWrecks()
         {
-            for (int i=WitnessedWrecks.Count-1;i>=0;i--)
+            RecordWrecks(alderView,1);
+            if (thornView!=null) RecordWrecks(thornView,-1);
+            countedLossTick=Ticks;
+        }
+
+        void RecordWrecks(BattlePicture picture,int side)
+        {
+            for (int i=picture.Wrecks.Count-1;i>=0;i--)
             {
-                var wreck=WitnessedWrecks[i];
+                var wreck=picture.Wrecks[i];
                 // Hidden construction must not erase a remembered hull until
                 // a witness sees the site again. Vehicle keys are roster indices.
                 var hull=people[wreck.Key];
                 if (Ticks-wreck.Motion.DamageTick>=Person.WreckTicks || hull.Scrapped && Visible(hull))
-                    WitnessedWrecks.RemoveAt(i);
+                    picture.Wrecks.RemoveAt(i);
             }
             foreach (var p in vehicles)
             {
-                if (p.Team.Side>=0 || p.DamageTick!=Ticks || p.Health!=Condition.Dead ||
+                if (p.Team.Side==side || p.DamageTick!=Ticks || p.Health!=Condition.Dead ||
                     p.Team.Isolated || p.Team.Safe || p.WreckExpired(Ticks)) continue;
-                if (WitnessedLoss(p.Key,Ticks)) continue;
-                if (Visible(p)) WitnessedWrecks.Add(new VisibleEnemy(p,1,Ticks));
-                else if (countedLossTick!=Ticks) ++UnseenLosses;
+                if (picture.WitnessedLoss(p.Key,Ticks)) continue;
+                if (Visible(p)) picture.Wrecks.Add(new VisibleEnemy(p,1,Ticks));
+                else if (countedLossTick!=Ticks) ++picture.UnseenLosses;
             }
-            countedLossTick=Ticks;
         }
         // A single clear view is sufficient. Try the previous witness first.
         // Sorting by distance used to exclude a farther, unobstructed observer.
@@ -852,9 +874,10 @@ namespace Siltline
             var prior=enemy.Witness;
             if (prior!=null && prior.Mobile && !prior.Team.Isolated && !prior.Team.Safe && new Look(prior,Ticks,true).Sees(Map,enemy)) return true;
             enemy.Witness=null;
-            foreach (var drone in Drones)
+            int side=-enemy.Team.Side;
+            foreach (var drone in Picture(side).Drones)
                 if (DroneSees(drone,enemy)) return true;
-            foreach (var team in blue)
+            foreach (var team in Teams(side))
             {
                 if (team.Isolated || team.Safe) continue;
                 foreach (var p in team.People)
@@ -875,10 +898,10 @@ namespace Siltline
         public void VisibleEnemies(float fraction,List<VisibleEnemy> samples)
         {
             samples.Clear();
-            if (visibleAt!=Ticks)
+            if (visibleAt!=Ticks || visibleSide!=Viewer)
             {
                 visible.Clear();
-                foreach (var team in red)
+                foreach (var team in Teams(-Viewer))
                     if (!team.Isolated && !team.Safe)
                         foreach (var p in team.People)
                         {
@@ -886,6 +909,7 @@ namespace Siltline
                             if (Visible(p)) visible.Add(p);
                             else p.NextLook=Ticks+3;
                         }
+                visibleSide=Viewer;
                 visibleAt=Ticks;
             }
             fraction=Mathf.Clamp01(fraction);
@@ -910,7 +934,11 @@ namespace Siltline
         {
             int expired=0;
             while (expired<shots.Count && Ticks-shots[expired].Tick>Shot.RetentionTicks) ++expired;
-            if (expired>0) shots.RemoveRange(0,expired);
+            if (expired>0)
+            {
+                shots.RemoveRange(0,expired);
+                thornView?.Shots.RemoveRange(0,expired);
+            }
             // Flights overlap. A later tracer can arrive ahead of a rocket.
             for (int i=travelling.Count-1;i>=0;--i)
             {
@@ -920,16 +948,21 @@ namespace Siltline
                 round.target.PendingArmorDamage-=round.shot.ArmorDamage;
                 Impact(round.shot,round.target,round.wall,round.head);
             }
-            ExpireGrenades(grenades);
+            ExpireGrenades(alderView.Grenades);
+            if (thornView!=null) ExpireGrenades(thornView.Grenades);
             ExpireGrenades(AllGrenades);
             for (int i=live.Count-1;i>=0;--i)
             {
-                var (round,building,shown)=live[i];
+                var (round,building,spotted)=live[i];
                 if (Ticks==round.Tick+Grenade.Flight) Scatter(round,building);
                 if (Ticks<round.Explosion) continue;
-                if (!shown && SeenBlast(round.Landing.Ground(),building))
-                    grenades.Add(new Grenade(round.Landing,round.Landing,0,round.Tick));
-                else if (!shown) ++UnseenBursts;
+                var other=Picture(-round.Side);
+                if (!spotted && other!=null)
+                {
+                    if (SeenBlast(round.Landing.Ground(),building,-round.Side))
+                        other.Grenades.Add(new Grenade(round.Landing,round.Landing,0,round.Tick));
+                    else ++other.UnseenBursts;
+                }
                 Blast(round,building);
                 live.RemoveAt(i);
             }
@@ -1078,11 +1111,14 @@ namespace Siltline
                 launcher ? Weapon.Launcher :
                 guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
             var strike=hit ? (enemy.Team.Stats.Human ? Strike.Person : Strike.Armor) : atWindow ? Strike.Wall : Strike.Ground;
-            int struck=strike==Strike.Armor && (heavy || launcher) ? (enemy.Team.Side>0 ? enemy.Team.Id : enemy.Key) : -1;
-            int shooter=p.Team.Side>0 ? p.Team.Id : p.Key;
-            var shot=new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side>0 || Visible(p),weapon,strike,shooter,sniper,
-                strike==Strike.Wall ? enemy.Building.Id : -1,tank && p.LastBlast,struck,heavy ? -1 : p.Slot);
+            bool vehicle=strike==Strike.Armor && (heavy || launcher);
+            Shot ForSide(int side) => new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side==side || Visible(p),
+                weapon,strike,p.Team.Side==side ? p.Team.Id : p.Key,sniper,
+                strike==Strike.Wall ? enemy.Building.Id : -1,tank && p.LastBlast,
+                vehicle ? (enemy.Team.Side==side ? enemy.Team.Id : enemy.Key) : -1,heavy ? -1 : p.Slot);
+            var shot=ForSide(1);
             shots.Add(shot);
+            if (thornView!=null) thornView.Shots.Add(ForSide(-1));
             var wall=atWindow ? enemy.Building : null;
             if (heavy || launcher)
             {
@@ -1175,10 +1211,12 @@ namespace Siltline
             p.Team.NextAreaEvent=Ticks+400+KeyDelay(p);
             var landing=at.World(Map.Elevation(at)+(building!=null ? enemy.FloorHeight : 0)+.12f);
             var round=new Grenade(Point(p),landing,p.Team.Side,Ticks);
-            bool shown=p.Team.Side>0 || Visible(p);
-            live.Add((round,building,shown));
+            var other=Picture(-round.Side);
+            bool spotted=other!=null && Visible(p);
+            live.Add((round,building,spotted));
             AllGrenades.Add(round);
-            if (shown) grenades.Add(round);
+            Picture(round.Side)?.Grenades.Add(round);
+            if (spotted) other.Grenades.Add(round);
             --p.Grenades;
             p.ShotFacing=(at-p.Aperture).normalized;
             p.ThrowUntil=Ticks+20;
@@ -1190,9 +1228,9 @@ namespace Siltline
 
         static int KeyDelay(Person p) => p.Key*17%91;
 
-        bool SeenBlast(Vector2 at,Structure building)
+        bool SeenBlast(Vector2 at,Structure building,int side)
         {
-            foreach (var team in blue)
+            foreach (var team in Teams(side))
                 if (!team.Isolated && !team.Safe)
                     foreach (var p in team.People)
                         if (p.Mobile && new Look(p,Ticks,true).Sees(Map,at,1,building)) return true;

@@ -806,7 +806,7 @@ namespace Siltline
         // Battlefield. Never put the animated prop back in the patch cache.
         readonly List<(Kind kind,Matrix4x4 pose,Vector3 dir,int tick,float duration,float angle)> falls=new(64);
 
-        void RemoveScenery(int index,float tick)
+        void RemoveScenery(int index,float tick,int viewer)
         {
             var item=field.Cleared[index];
             var prop=item.prop;
@@ -820,7 +820,7 @@ namespace Siltline
                 {
                     var pose=batch.Poses[i];
                     if (pose.m03!=at.x || pose.m23!=at.y) continue;
-                    if (item.side>=0 && tick-item.tick<42 && falls.Count<64 &&
+                    if (item.side!=-viewer && tick-item.tick<42 && falls.Count<64 &&
                         (kind.Tree || kind.Brush || kind.Grass || prop.model=="SplitRail"))
                     {
                         float reach=Mathf.Max(.5f,kind.Mesh.bounds.size.y*pose.m11);
@@ -939,7 +939,7 @@ namespace Siltline
             return delta*(wave*(1-distance/radius)/distance);
         }
 
-        public void Render(Camera camera,float inset,float phase,float tick)
+        public void Render(Camera camera,float inset,float phase,float tick,int viewer=1)
         {
             for (int i=gusts.Count-1;i>=0;--i)
             {
@@ -980,7 +980,7 @@ namespace Siltline
             }
             long rebuilt=Timings.Now;
             while (renderedClearings<field.Cleared.Count)
-                RemoveScenery(renderedClearings++,tick);
+                RemoveScenery(renderedClearings++,tick,viewer);
             if (crownsChanged)
             {
                 clearedCrowns.Apply(false,false);

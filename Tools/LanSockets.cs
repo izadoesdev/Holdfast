@@ -111,12 +111,12 @@ namespace Siltline
             for (int i=0;i<4;i++) Update(i);
         }
 
-        static void Until(Func<bool> done,string step,System.Action pump=null)
+        static void Until(Func<bool> done,string step,System.Action pump=null,int timeout=6000)
         {
             var timer=Stopwatch.StartNew();
             while (!done())
             {
-                Require(timer.ElapsedMilliseconds<6000,step);
+                Require(timer.ElapsedMilliseconds<timeout,step);
                 if (pump==null) Pump(); else pump();
                 Thread.Sleep(1);
             }
@@ -257,6 +257,25 @@ namespace Siltline
             Console.WriteLine($"PASS continuation, AI handover, token-only rejoin, replay and reclaim (max {replayMax} replay ticks/call)");
         }
 
+        static void Backpressure()
+        {
+            int start=Game.Ticks;
+            void SlowGuest()
+            {
+                Update(0); Update(1); Update(3);
+                players[2].Poll(); // Still answering pings but not consuming simulation ticks.
+                if (!Host.Behind && Host.Seats[2].Connected) { Game.Tick(); Host.Publish(); }
+            }
+            Until(()=>Host.Behind,"slowest guest",SlowGuest);
+            Require(Game.Ticks-start==20,"host passed one second of unconfirmed ticks");
+            Until(()=>!Host.Seats[2].Connected,"stalled guest timeout",SlowGuest,20000);
+            Until(()=>players[2].Stage==LanStage.Failed,"timeout notice");
+            Require(players[2].Status.Contains("timed out") && !Host.Behind,"timeout recovery");
+            Continue(30);
+            Rejoin(2);
+            Console.WriteLine("PASS slowest guest blocks at 20 ticks, times out despite pongs, and rejoins");
+        }
+
         static void Measure()
         {
             const int ticks=2400;
@@ -265,10 +284,13 @@ namespace Siltline
             var start=players.Select(p=>p.Traffic).ToArray();
             var clock=Stopwatch.StartNew();
             int carry=0;
+            double stopped=0;
             while (Game.Ticks<target)
             {
                 Update(0);
-                if (Host.Behind) behind++;
+                bool blocked=Host.Behind;
+                double began=clock.Elapsed.TotalMilliseconds;
+                if (blocked) behind++;
                 else
                 {
                     carry+=80;
@@ -286,13 +308,14 @@ namespace Siltline
                 frame++;
                 int delay=(int)(1000.0*frame/60-clock.Elapsed.TotalMilliseconds);
                 if (delay>0) Thread.Sleep(delay);
+                if (blocked) stopped+=clock.Elapsed.TotalMilliseconds-began;
                 Require(clock.Elapsed.TotalSeconds<45,"test duration");
             }
             Aligned();
             double seconds=clock.Elapsed.TotalSeconds;
             steps.Sort();
             Console.WriteLine($"{ticks} ticks at 4x over {seconds:F2}s, 60 Hz, guest 3 stalls six frames every 8s");
-            Console.WriteLine($"max lead {lead} ticks, Behind {behind} frames ({1000.0*behind/60:F1} ms), Advance max {steps.Last()} p99 {steps[(int)(.99*steps.Count)]}");
+            Console.WriteLine($"max lead {lead} ticks, Behind {behind} frames ({stopped:F1} ms), Advance max {steps.Last()} p99 {steps[(int)(.99*steps.Count)]}");
             for (int i=1;i<4;i++)
                 Console.WriteLine($"guest {i}: RTT {Host.Seats[i].PingMs} ms, {(players[i].Traffic-start[i])/seconds:F0} B/s (TCP payload + framing, both directions)");
             Require(lead<=21 && steps.Last()<=8,"pacing");
@@ -311,6 +334,7 @@ namespace Siltline
                 Lobby();
                 Orders();
                 Recover();
+                Backpressure();
                 Measure();
                 games[3].Mix(12345);
                 Continue(25);

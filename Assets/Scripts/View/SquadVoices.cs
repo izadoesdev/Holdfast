@@ -126,7 +126,7 @@ namespace Siltline
                 if (clip != null && clip.loadType == AudioClipLoadType.DecompressOnLoad) noise.Add(BattleBus.Decode(clip));
             }
             fight = noise.ToArray();
-            game.Headquarters.Net.Sent += pending.Add;
+            game.OwnDesk.Net.Sent += pending.Add;
         }
 
         internal bool Ready => signs.Count > 0 && captions.Count > 0;
@@ -178,7 +178,7 @@ namespace Siltline
             var line = current.Lines[next];
             // A queued caller or responder can have gone off the net while
             // the previous voice was talking. Only use reported losses.
-            if (line.Unit>=0 && game.Groups[line.Unit].LostAt>=0)
+            if (line.Unit>=0 && game.OwnGroups[line.Unit].LostAt>=0)
             {
                 if (next==0 && current.Say!=Say.Silent) current=null;
                 else ++next;
@@ -203,7 +203,7 @@ namespace Siltline
 
         void Take(in RadioCall call,float now)
         {
-            if (call.Unit < 0 || call.Unit >= game.Headquarters.Units.Count) return;
+            if (call.Unit < 0 || call.Unit >= game.OwnDesk.Units.Count) return;
             if (call.Say is Say.Quiet or Say.Home or Say.Back) conversations.Remove(call.Unit);
             conversations.TryGetValue(call.Unit,out var recent);
             // Report the first casualty and the escalation to multiple wounded.
@@ -217,7 +217,7 @@ namespace Siltline
             int priority = Priority(call.Say);
             if (!discipline.Admit(call.Say,call.Unit,call.At,priority,now)) return;
             if (recent==null) conversations.Add(call.Unit,recent=new Conversation());
-            var g = game.Headquarters.Units[call.Unit];
+            var g = game.OwnDesk.Units[call.Unit];
             var x = Build(call,g,recent,priority);
             if (x == null) return;
             // One order per unit waits; the newer order replaces it. One
@@ -353,7 +353,7 @@ namespace Siltline
                 {
                     Word(Unit(call.Urgency),call.Say.ToString());
                     int medic = Nearest(g,call.Unit,Role.Medic);
-                    if (medic >= 0 && !game.Groups[medic].PinnedDown)
+                    if (medic >= 0 && !game.OwnGroups[medic].PinnedDown)
                     {
                         var answer = New(medic,1,false);
                         answer.Before = .16f;
@@ -435,7 +435,7 @@ namespace Siltline
         {
             int friend = Nearest(caller,call.Unit,null,contactOnly ? 160 : 1000);
             if (friend < 0) return false;
-            var f = game.Headquarters.Units[friend];
+            var f = game.OwnDesk.Units[friend];
             float distance = Vector2.Distance(f.Position,caller.Position);
             string say;
             if (f.UnderFire || f.PinnedDown) say = contactOnly ? null : "Engaged";
@@ -468,7 +468,7 @@ namespace Siltline
         {
             int best = -1;
             float closest = within*within;
-            var units = game.Headquarters.Units;
+            var units = game.OwnDesk.Units;
             for (int i=0;i<units.Count;i++)
             {
                 var u = units[i];
@@ -520,7 +520,7 @@ namespace Siltline
         int Introduce(Line line)
         {
             int unit = line.Unit < 0 ? line.NamedUnit : line.Unit;
-            var sign = Sign(unit < 0 ? null : game.Headquarters.Units[unit].Call,out string digits);
+            var sign = Sign(unit < 0 ? null : game.OwnDesk.Units[unit].Call,out string digits);
             bool reply = line.Unit >= 0 && lastUnit == line.Unit && clock-lineEnd < 6;
             words.Clear();
             int prefix = 0;
@@ -636,7 +636,7 @@ namespace Siltline
         void Prepare(Line line)
         {
             long started = Timings.Now;
-            line.Speaker = line.Unit < 0 ? "Command" : game.Headquarters.Units[line.Unit].Call;
+            line.Speaker = line.Unit < 0 ? "Command" : game.OwnDesk.Units[line.Unit].Call;
             System.Array.Clear(mix,0,mix.Length);
             int start = (int)(Rate*(line.Unit < 0 ? .04f : .09f));
             int end = 0;
@@ -645,7 +645,7 @@ namespace Siltline
                 // Prefer a single addressed read. For an uncommon unit, keep
                 // the same speaker and identify the recipient in the caption.
                 bool addressed = line.Unit < 0 && line.NamedUnit >= 0;
-                string recipient = addressed ? game.Headquarters.Units[line.NamedUnit].Call : null;
+                string recipient = addressed ? game.OwnDesk.Units[line.NamedUnit].Call : null;
                 if (addressed) end = performances.Mix("Command@"+recipient,line,mix,start,words);
                 if (end == 0)
                 {
@@ -760,7 +760,7 @@ namespace Siltline
                     MixFight(sound,new System.Span<float>(mix,offset,end-offset),gain);
                 }
             started = Timings.Lap(Timings.Part.VoiceEffects,started);
-            var g = line.Unit >= 0 ? game.Headquarters.Units[line.Unit] : null;
+            var g = line.Unit >= 0 ? game.OwnDesk.Units[line.Unit] : null;
             float drive = command ? (line.Urgency > 0 ? 2f : 1.65f)
                                   : line.Urgency >= 2 ? 2.6f : line.Urgency == 1 ? 2.2f : 1.9f;
             // A weak link hisses: voice radios more than data links, and far,
@@ -838,7 +838,7 @@ namespace Siltline
 
         public void Dispose()
         {
-            game.Headquarters.Net.Sent -= pending.Add;
+            game.OwnDesk.Net.Sent -= pending.Add;
             if (source) source.Stop();
             if (!output) return;
             if (Application.isPlaying) Object.Destroy(output);

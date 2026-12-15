@@ -15,7 +15,7 @@ namespace Siltline
         FieldGame play;
         Skirmish Game => play.Game;
         // The concrete lists, so a foreach over them allocates nothing per frame.
-        List<Group> Units => Game.Headquarters.Units;
+        List<Group> Units => Game.OwnDesk.Units;
         List<Structure> Buildings => Game.Map.Structures;
         // The whole HUD is one mesh with only the streams the Ink shader reads.
         // Leave 0xffff unused on 16-bit renderers. Every quad has the same winding.

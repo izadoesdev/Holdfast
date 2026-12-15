@@ -15,7 +15,7 @@ namespace Siltline
         {
             if (g.Role==Role.Drone)
             {
-                var last=Game.Sections(1)[g.Id].LastDroneReport;
+                var last=Game.Sections(Game.Viewer)[g.Id].LastDroneReport;
                 return last.HasValue && Game.Ticks-last.Value.At<CommandPost.Expiry ? last : null;
             }
             Sighting? latest=null;
@@ -37,7 +37,7 @@ namespace Siltline
             droneContacts.Clear();
             var g=play.First;
             if (g==null || g.Role!=Role.Drone || !ShowSupport(g) || !g.Scouting) return;
-            var team=Game.Sections(1)[g.Id];
+            var team=Game.Sections(Game.Viewer)[g.Id];
             var poses=play.View.EnemyPoses;
             for(int i=0;i<poses.Count;i++)
             {
@@ -118,7 +118,7 @@ namespace Siltline
         void SupportLegend(Rect slot,Group g)
         {
             bool mortar=g.Role==Role.Mortar,drone=g.Role==Role.Drone;
-            var team=Game.Sections(1)[g.Id];
+            var team=Game.Sections(Game.Viewer)[g.Id];
             string issue=mortar || drone ? null : SpecialistStatus(g);
             string title=mortar ? Join("Mortars  /  ",missionReach) :
                 drone ? g.Scouting ? Phrase("Drone  /  {0} in view",droneContacts.Count) : Activity(g) :
@@ -195,7 +195,7 @@ namespace Siltline
         {
             var g=play.First;
             if (g==null || !ShowSupport(g) || play.Mode is not (Tool.Select or Tool.AimMission)) return;
-            var team=Game.Sections(1)[g.Id];
+            var team=Game.Sections(Game.Viewer)[g.Id];
             var bounds=map ? chart : new Rect(6,6,w-Side-14,h-12);
             var origin=SupportScreen(g.Position,map);
             if (g.Role==Role.Drone)

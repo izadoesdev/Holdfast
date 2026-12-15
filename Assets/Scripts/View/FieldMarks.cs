@@ -109,7 +109,7 @@ namespace Siltline
         {
             var plan=play.Plan;
             var tint=new Color(.10f,.87f,.40f,.78f);
-            foreach (var site in play.Game.Company.Sites)
+            foreach (var site in play.Game.Own.Sites)
             {
                 float r=Skirmish.BaseReach(site);
                 if (!site.Lost && r>0) Ring(site.Position,r,Mathf.Max(.11f,stroke*1.8f),tint);
@@ -127,7 +127,7 @@ namespace Siltline
                 else Site(plot,green,plan.Width,plan.Depth,play.BuildYaw);
                 Ring(plot,.6f,stroke*2,green);
             }
-            if (plan.Type==Works.Clinic) Ring(play.BuildPoint,play.Game.Company.MedbayReach,stroke*2,blue,6);
+            if (plan.Type==Works.Clinic) Ring(play.BuildPoint,play.Game.Own.MedbayReach,stroke*2,blue,6);
             var wash=play.Invalid==null ? green : red;
             if (plan.Type==Works.Outpost)
             {
@@ -264,7 +264,7 @@ namespace Siltline
                 var color=site.Priority==Urgency.Paused || stores<0?Color.gray:
                     site.Run?.State==Freight.Blocked || stores*4<=site.Goal?red:green;
                 Ring(site.Position,site.Plan.Radius+1,stroke*2,color);
-                if (stores>0) Ring(site.Position,game.Company.ResupplyReach,stroke,blue,3);
+                if (stores>0) Ring(site.Position,game.Own.ResupplyReach,stroke,blue,3);
                 if (site.Parent is { Lost:false }) Dashes(site.Parent.Position,site.Position,stroke*1.8f,color);
                 if (site.Run is { Idle:false } run)
                 {
@@ -272,13 +272,13 @@ namespace Siltline
                     if (run.Bay is Vector2 pad) Ring(pad,2,stroke*2,color);
                 }
             }
-            foreach (var g in game.Groups)
+            foreach (var g in game.OwnGroups)
             {
                 if (g.Role!=Role.Hauler) continue;
                 if (game.SupplyFor(g) is not SupplyLine line)
                 {
                     if (game.CanHaul(g) && !g.ActiveOrder && g.ReportedReserve>0)
-                        Ring(g.Position,game.Company.TruckReach,stroke,blue,3);
+                        Ring(g.Position,game.Own.TruckReach,stroke,blue,3);
                     continue;
                 }
                 var tint=line.Paused || line.Destination?.Priority==Urgency.Paused?Color.gray:yellow;
@@ -295,7 +295,7 @@ namespace Siltline
             indices.Clear();
             colors.Clear();
             if (play.Minimal) return;
-            foreach (var g in play.Game.Groups) play.Game.UpdateCourse(g);
+            foreach (var g in play.Game.OwnGroups) play.Game.UpdateCourse(g);
             if (play.Display.SupplyOpen) return;
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
             if (play.Display.FieldLayer==MapLayer.Control) ControlGround();
@@ -303,7 +303,7 @@ namespace Siltline
             // Ground routes fade out as the HUD's screen routes fade in.
             fade = 1-play.Rig.Wideness;
             if (fade>.01f)
-                foreach (var g in play.Game.Groups)
+                foreach (var g in play.Game.OwnGroups)
                     if (play.Selection.Contains(g) || play.Hovered==g) DrawOrder(g);
             fade = 1;
             if (play.Hovered != null && !play.Selection.Contains(play.Hovered))
@@ -334,7 +334,7 @@ namespace Siltline
                     if (site.Type!=Works.Clinic || site.Lost) continue;
                     bool focus=play.Display.Clinic==site;
                     if (!focus && (play.Rig.Span>=95 || site.Capture>0)) continue;
-                    Ring(site.Position,play.Game.Company.CareReach(site),stroke*(focus?2.8f:1.4f),
+                    Ring(site.Position,play.Game.Own.CareReach(site),stroke*(focus?2.8f:1.4f),
                         site.Capture>0?red:focus?green:blue,focus?0:5);
                     if (focus && play.Game.Medbay(site).Team is Group team && team.ReportedAt>=0 && team.LostAt<0)
                     {
@@ -358,7 +358,7 @@ namespace Siltline
                     if (play.Construction==Works.Trench)
                     {
                         foreach (var hub in field.TrenchHubs)
-                            if (hub.Side==play.Game.Company.Side && hub.Active) Sockets(hub,blue);
+                            if (hub.Side==play.Game.Own.Side && hub.Active) Sockets(hub,blue);
                         foreach (var job in play.Game.WorksInProgress)
                             if (!job.Line && job.Building==null && job.Plan.Placeable)
                                 Sockets(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side),yellow);

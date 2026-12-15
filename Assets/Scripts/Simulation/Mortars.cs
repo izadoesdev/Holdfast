@@ -106,12 +106,11 @@ namespace Siltline
         // A trained crew lays a 60 mm mortar in about half a minute; a fire for
         // effect is six rounds at the 30-a-minute burst rate, then the sustained 20.
         internal const int LayTicks=600, EffectRounds=6, EffectInterval=48, RoundCost=8;
-        readonly List<Shell> shells=new List<Shell>(64);
+        List<Shell> shells => alderView.Shells;
         int nextAudioId;
         readonly List<(int index,Section crew,FireMission mission)> inbound=new List<(int,Section,FireMission)>(32);
-        readonly List<Emplacement> emplacements=new List<Emplacement>(8);
-        public IReadOnlyList<Shell> Shells => shells;
-        public IReadOnlyList<Emplacement> Emplacements => emplacements;
+        public IReadOnlyList<Shell> Shells => Picture(Viewer).Shells;
+        public IReadOnlyList<Emplacement> Emplacements => Picture(Viewer).Emplacements;
         internal readonly List<Emplacement> AllEmplacements=new(8);
 
         // Elevation and time of flight for a range, ignoring drag: the high-angle
@@ -227,10 +226,11 @@ namespace Siltline
 
         void MortarStep()
         {
-            emplacements.Clear();
+            alderView.Emplacements.Clear();
+            thornView?.Emplacements.Clear();
             AllEmplacements.Clear();
             for (int i=shells.Count-1;i>=0;--i)
-                if (Ticks-shells[i].Explosion>80) { shells.RemoveAt(i); ShiftInbound(i); }
+                if (Ticks-shells[i].Explosion>80) { shells.RemoveAt(i); thornView?.Shells.RemoveAt(i); ShiftInbound(i); }
             for (int i=inbound.Count-1;i>=0;--i)
             {
                 var (index,crew,mission)=inbound[i];
@@ -242,7 +242,9 @@ namespace Siltline
                 if (Ticks<round.Explosion) continue;
                 var at=round.Landing.Ground();
                 var building=StruckBuilding(at);
-                shells[index]=round.Seen(round.Side>0 || SeenBlast(at,building) || Near(at,1,30));
+                bool spotted=Picture(-round.Side)!=null && (SeenBlast(at,building,-round.Side) || Near(at,-round.Side,30));
+                shells[index]=round.Seen(round.Side>0 || spotted);
+                if (thornView!=null) thornView.Shells[index]=thornView.Shells[index].Seen(round.Side<0 || spotted);
                 Burst(round,building);
                 if (round.Adjusting && crew.Mission==mission) Spot(crew,mission,round);
                 inbound.RemoveAt(i);
@@ -288,15 +290,19 @@ namespace Siltline
                 if (s.Garrison==null) Stations(s);
             }
             bool laid=Ticks>=s.LaidAt;
-            bool shown=s.Side>0 || Visible(gunner);
+            bool spotted=Picture(-s.Side)!=null && Visible(gunner);
+            bool shown=s.Side>0 || spotted;
+            bool residentShown=thornView!=null && (s.Side<0 || spotted);
             Emplacement Pose() => new Emplacement(s.Baseplate,s.Lay,s.Side,gunner.FireUntil,laid);
             void RefreshPose()
             {
                 AllEmplacements[^1]=Pose();
-                if (shown) emplacements[^1]=AllEmplacements[^1];
+                if (shown) alderView.Emplacements[^1]=AllEmplacements[^1];
+                if (residentShown) thornView.Emplacements[^1]=AllEmplacements[^1];
             }
             AllEmplacements.Add(Pose());
-            if (shown) emplacements.Add(AllEmplacements[^1]);
+            if (shown) alderView.Emplacements.Add(AllEmplacements[^1]);
+            if (residentShown) thornView.Emplacements.Add(AllEmplacements[^1]);
             if (!laid || Ticks<s.NextMortar) return;
             if (s.Mission==null)
             {
@@ -362,6 +368,8 @@ namespace Siltline
             var round=new Shell(muzzle,landing.World(Map.Elevation(landing)+roof),s.Side,Ticks,flight,
                 shown,false,!mission.Effect,++nextAudioId);
             shells.Add(round);
+            thornView?.Shells.Add(new Shell(muzzle,round.Landing,s.Side,Ticks,flight,
+                residentShown,false,!mission.Effect,nextAudioId));
             inbound.Add((shells.Count-1,s,mission));
             gunner.ShotFacing=bearing;
             if (!mission.Effect)

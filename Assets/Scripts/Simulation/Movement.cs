@@ -602,9 +602,9 @@ namespace Siltline
         readonly RoadGrid roadGrid=new();
         public Motion FriendlyMotion(Group group, int index, float fraction)
         {
-            if (group.ReportedAt < 0 || group.Id >= Groups.Count || Groups[group.Id] != group)
+            if (group.ReportedAt < 0 || group.Side!=Viewer || !Registered(group))
                 throw new System.ArgumentException("An active friendly report is required.");
-            return new Motion(blue[group.Id].People[index], Mathf.Clamp01(fraction), Ticks);
+            return new Motion(Team(group).People[index], Mathf.Clamp01(fraction), Ticks);
         }
 
         // A pair is a link between two drawable samples, not a property of a
@@ -613,14 +613,14 @@ namespace Siltline
         internal bool FriendlyHelper(Group group,int slot,out int team,out int member)
         {
             team=member=-1;
-            if (group.ReportedAt<0 || group.Safe || (uint)group.Id>=Groups.Count || Groups[group.Id]!=group) return false;
-            var p=blue[group.Id].People[slot];
+            if (group.ReportedAt<0 || group.Safe || group.Side!=Viewer || !Registered(group)) return false;
+            var p=Team(group).People[slot];
             var helper=p.Helper;
             if (p.Recovered || group.People[slot].Key!=p.Key || helper==null ||
                 helper.Duty is not (Duty.Assisting or Duty.Carrying)) return false;
             int id=helper.Team.Id;
-            if ((uint)id>=Groups.Count || blue[id]!=helper.Team || !Groups[id].Ready ||
-                Groups[id].People[helper.Slot].Key!=helper.Key || helper.Team.People[helper.Slot]!=helper) return false;
+            if ((uint)id>=OwnGroups.Count || Teams(Viewer)[id]!=helper.Team || !OwnGroups[id].Ready ||
+                OwnGroups[id].People[helper.Slot].Key!=helper.Key || helper.Team.People[helper.Slot]!=helper) return false;
             team=id;
             member=helper.Slot;
             return true;
@@ -628,7 +628,7 @@ namespace Siltline
 
         internal int VisibleHelper(int sample)
         {
-            if (visibleAt!=Ticks || (uint)sample>=visible.Count) return -1;
+            if (visibleAt!=Ticks || visibleSide!=Viewer || (uint)sample>=visible.Count) return -1;
             var helper=visible[sample].Helper;
             return helper!=null && helper.Duty is Duty.Assisting or Duty.Carrying ? visible.IndexOf(helper) : -1;
         }

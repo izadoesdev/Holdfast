@@ -32,6 +32,7 @@ namespace Siltline
         // Local presentation only. Orders carry their own seat and simulation
         // steps always resolve a side from the acting force or section.
         internal int Viewer=1;
+        internal int Relative(int side) => side*Viewer;
         internal Force Own => Of(Viewer);
         internal Force Foe => Of(-Viewer);
         internal CommandPost OwnDesk => Desk(Viewer);
@@ -64,7 +65,11 @@ namespace Siltline
         {
             Rules = rules;
             residentActive=!rules.Versus;
-            if (rules.Versus) ResidentDesk.Net=new RadioNet();
+            if (rules.Versus)
+            {
+                ResidentDesk.Net=new RadioNet();
+                thornView=new BattlePicture();
+            }
             Map = new Battlefield(layout);
             Map.Routes.PrepareFoot();
             if (rules.Towns)
@@ -125,7 +130,7 @@ namespace Siltline
             ++f.Count;
             ++f.Enlisted;
             teams.Add(team);
-            if (side>0 && team.Role==Role.Drone) Drones.Add(team);
+            if (team.Role==Role.Drone) Picture(side)?.Drones.Add(team);
             people.AddRange(team.People);
             if (team.Stats.Travel==Travel.Wheel) vehicles.Add(team.Leader);
             // Register a moving arrival on its first roll call. Neither
@@ -167,11 +172,11 @@ namespace Siltline
         // exposes a carrier, and a witness can arrive after the cloud formed.
         internal bool VisibleSmoke(in SmokeCloud cloud)
         {
-            if (cloud.Side>0) return true;
+            if (cloud.Side==Viewer) return true;
             var center=cloud.Center(Ticks);
             var at=center.Ground();
             float radius=cloud.Radius(Ticks);
-            foreach (var team in blue)
+            foreach (var team in Teams(Viewer))
             {
                 if (team.Safe || team.Isolated) continue;
                 foreach (var observer in team.People)
@@ -185,7 +190,7 @@ namespace Siltline
                 }
             }
             foreach (var drone in Drones)
-                if (Groups[drone.Id].Scouting && DistanceSquared(drone.DronePoint,at)<=DroneRadius*DroneRadius &&
+                if (OwnGroups[drone.Id].Scouting && DistanceSquared(drone.DronePoint,at)<=DroneRadius*DroneRadius &&
                     Map.ClearSight(drone.DronePoint,DroneHeight,at,center.y+radius-Map.Elevation(at))) return true;
             return false;
         }
@@ -532,7 +537,7 @@ namespace Siltline
             {
                 if (p.Team.Side<0 || !p.Team.Stats.Human || !p.Mobile ||
                     p.Inside && (!p.WatchingPost || p.Ducked) || DistanceSquared(p.Position,leader.Position)>16*16) continue;
-                if (new Look(p,Ticks,true).Sees(Map,leader)) return p.Team;
+                if (new Look(p,Ticks,true).Sees(Map,leader,retainWitness:false)) return p.Team;
             }
             return null;
         }
@@ -576,7 +581,7 @@ namespace Siltline
             outbound.Send(witness,Supported(witness),()=>
             {
                 Headquarters.ConfirmSurrender(keys,point,Ticks,observedAt);
-                foreach (var drone in Drones)
+                foreach (var drone in alderView.Drones)
                     if (drone.LastDroneReport is Sighting seen && Headquarters.Surrendered(seen.Key))
                         drone.LastDroneReport=null;
             });

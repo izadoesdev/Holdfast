@@ -149,9 +149,9 @@ namespace Siltline
 
         // The original rifle bank is the player's M4. Unseen sources
         // always use the same anonymous distant cue, regardless of side.
-        internal static string Report(in Shot shot) => !shot.Seen ? "Rifle" : shot.Weapon switch
+        internal static string Report(in Shot shot,int viewer=1) => !shot.Seen ? "Rifle" : shot.Weapon switch
         {
-            Weapon.Rifle when shot.Side<0 => "RifleAK",
+            Weapon.Rifle when shot.Side!=viewer => "RifleAK",
             Weapon.Marksman when shot.Sniper => "Sniper",
             Weapon.Marksman => "Marksman", Weapon.Machinegun => "Machinegun", Weapon.Cannon => "Cannon",
             Weapon.Autocannon => "Autocannon", Weapon.Launcher => "Launcher", _ => "Rifle"
@@ -243,7 +243,7 @@ namespace Siltline
         {
             var end = shot.Impact.Ground();
             var weapon = shot.Seen ? shot.Weapon : Weapon.Rifle;
-            string report = Report(shot);
+            string report = Report(shot,game.Viewer);
             bool heavy = weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
             Vector2 closest = end;
             float travel = 0, along = .75f, separation=1;
@@ -409,7 +409,7 @@ namespace Siltline
         void Measure(FieldCamera rig,float dt)
         {
             float reach = Mathf.Max(30,rig.Span*.7f), strain = 0, contact = 0;
-            var ours = game.Teams(1);
+            var ours = game.Teams(game.Viewer);
             for (int i = 0; i < ours.Count; ++i)
             {
                 if (ours[i].Safe) continue;
@@ -541,7 +541,7 @@ namespace Siltline
             if (!incoming && !hit) return;
             // An enemy's intended landing is not a visible event. Only a
             // witnessed impact may resolve it into a positional sound.
-            bool hidden=round.Side<0 && !(hit && round.Burst);
+            bool hidden=round.Side!=game.Viewer && !(hit && round.Burst);
             var at=hidden ? Vector2.zero : round.Landing.Ground();
             var (gain,pan,distance,ground)=hidden ?
                 (RangeGain(DistrictDistance),0f,DistrictDistance,DistrictDistance) : Place(rig,at);
@@ -574,7 +574,7 @@ namespace Siltline
         {
             foreach (var wreck in game.WitnessedWrecks)
                 if (NewLoss(true,wreck.Motion.DamageTick,heardTo,now)) Detonate(rig,wreck.Motion.Position);
-            foreach (var team in game.Teams(1))
+            foreach (var team in game.Teams(game.Viewer))
             {
                 if (team.Stats.Travel!=Travel.Wheel || team.Safe || team.Isolated) continue;
                 var p=team.Leader;
@@ -621,7 +621,7 @@ namespace Siltline
         {
             foreach (var bed in beds) bed.Target=0;
             float duck=quiet=Mathf.Lerp(1,.82f,Mathf.Max(intensity,duckPass)*CombatVolume);
-            var groups = game.Groups;
+            var groups = game.OwnGroups;
             for (int i = 0; i < groups.Count; ++i)
             {
                 var g = groups[i];
@@ -726,7 +726,7 @@ namespace Siltline
         // answers and reports coming in. Lines from before the battle are not.
         void Radio()
         {
-            var log = game.Headquarters.Log;
+            var log = game.OwnDesk.Log;
             bool fresh = radioPrimed;
             radioPrimed = true;
             if (log.Count == 0) return;

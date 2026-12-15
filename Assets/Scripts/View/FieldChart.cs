@@ -157,7 +157,7 @@ namespace Siltline
                 Paint(new Rect(p.x-size*.5f-1,p.y-size*.5f-1,size+2,size+2),ink);
                 Paint(new Rect(p.x-size*.5f,p.y-size*.5f,size,size),known.entry.Active?amber:known.side>0?unitBlue:known.side<0?accent:Fade(paper,.6f));
             }
-            var depot=Game.Company.Depot;
+            var depot=Game.Own.Depot;
             for(int i=0;i<Game.Sites.Count;++i)
             {
                 var site=Game.Sites[i];
@@ -194,9 +194,9 @@ namespace Siltline
             }
             if (play.View.RevealEnemies) RivalTraffic();
             // Enemy buildings use the same visibility as the field.
-            for (int i=0;i<Game.Rival.Sites.Count;i++)
+            for (int i=0;i<Game.Foe.Sites.Count;i++)
             {
-                var site=Game.Rival.Sites[i];
+                var site=Game.Foe.Sites[i];
                 if (!play.View.ShowsRivalSite(i)) continue;
                 var p=MapPoint(site.Position);
                 var badge=new Rect(p.x-8,p.y-8,16,16);
@@ -224,7 +224,7 @@ namespace Siltline
                 var p=MapPoint(Game.Rally);
                 Icon(20,p.x-1,p.y-14,15,amber);
             }
-            foreach (var flag in Game.Headquarters.WhiteFlags)
+            foreach (var flag in Game.OwnDesk.WhiteFlags)
             {
                 var at=MapPoint(flag.point);
                 Dot(at,18,ink);
@@ -398,9 +398,9 @@ namespace Siltline
                 var p=SupplyOpen ? OnSupplyMap(position) : MapPoint(position);
                 if (!SupplyOpen || Grow(NetworkBounds,-7).Contains(p)) Vehicle(p,run,rival:true);
             }
-            var arrival=Game.Rival.Inbound;
+            var arrival=Game.Foe.Inbound;
             if (arrival.OnMap) Truck(arrival.Position,null);
-            foreach (var site in Game.Rival.Sites)
+            foreach (var site in Game.Foe.Sites)
                 if (!site.Lost && site.Run!=null) Truck(site.Run.Position,site.Run);
         }
 
@@ -413,7 +413,7 @@ namespace Siltline
                 Stroke(p-new Vector2(3,-3),p+new Vector2(3,-3),2,accent);
                 return;
             }
-            var owner=rival ? Game.Rival : Game.Company;
+            var owner=rival ? Game.Foe : Game.Own;
             var face=run?.Facing ?? owner.Inbound.Direction;
             var along=field ? new Vector2(Vector2.Dot(face,play.Rig.Right),-Vector2.Dot(face,play.Rig.North)) :
                 new Vector2(face.x,-face.y);
@@ -578,14 +578,14 @@ namespace Siltline
                     Rect bounds,int key,bool onChart=false,float rise=16,float alpha=1)
         {
             if (alpha<=.01f) return;
-            string number=action==Action.Unit || (action==Action.Group && onChart) ? Game.Groups[id].Number : null;
+            string number=action==Action.Unit || (action==Action.Group && onChart) ? Game.OwnGroups[id].Number : null;
             bool tall=status!=null;
             float offset=number!=null?22:0;
             // Wide enough for the longer line, so text keeps its size.
             float length=Mathf.Clamp(Mathf.Max(Length(title,14,Type.Heavy)+33,Length(status,14)+16)+offset,tall?111:92,190);
             // Keep quiet units and sites identifiable without a repeated nameplate.
             if (CanFold && !onChart && !tall && FieldLayer==MapLayer.Field &&
-                (action==Action.Unit && !play.Selection.Contains(Game.Groups[id]) ||
+                (action==Action.Unit && !play.Selection.Contains(Game.OwnGroups[id]) ||
                  action is Action.Base or Action.Research or Action.Care or Action.Outpost))
                 length=BadgeWidth;
             float height=tall?39:24;
@@ -644,7 +644,7 @@ namespace Siltline
                     if (better!=slot.Preferred) slot.Home=0;
                     slot.Preferred=better;
                     slot.Home+=frameDt;
-                    bool moving=action==Action.Unit && Game.Groups[id].EnRoute;
+                    bool moving=action==Action.Unit && Game.OwnGroups[id].EnRoute;
                     if (moving) slot.Home=0;
                     else if (slot.Home>(chosen>=8?.25f:1.2f)) { chosen=better; slot.Home=0; }
                 }
@@ -716,7 +716,7 @@ namespace Siltline
             else if (over && action==Action.PlanWatch) hint="Change the teams requested for this outpost";
             else if (over && action==Action.Care) hint=CareInfo(Game.Sites[id]);
             else if (over && action==Action.SupplySite) hint=StockReport(Game.Sites[id]);
-            else if (over && action==Action.SupplyUnit) hint=UnitStores(Game.Groups[id]);
+            else if (over && action==Action.SupplyUnit) hint=UnitStores(Game.OwnGroups[id]);
             else if (over && action==Action.Research) hint="Open research tree   U";
             else if (over && action==Action.Route)
             {
@@ -724,10 +724,10 @@ namespace Siltline
                 string next=site.Priority==Urgency.Normal ? "raise priority" : site.Priority==Urgency.High ? "pause deliveries" : "resume deliveries";
                 hint=Join(site.Name,"  /  ",StockReport(site),Join("  /  Click to ",next));
             }
-            else if (over && action==Action.Unit && FieldLayer==MapLayer.Supply && StockLimit(Game.Groups[id])>0)
-                hint=UnitStores(Game.Groups[id]);
-            else if (over && action==Action.Unit) hint=Join(OrderInfo(Game.Groups[id]),"  /  Double-click: all of this kind on screen");
-            else if (over && action==Action.Group) hint=Join(OrderInfo(Game.Groups[id]),"  /  Click twice to focus");
+            else if (over && action==Action.Unit && FieldLayer==MapLayer.Supply && StockLimit(Game.OwnGroups[id])>0)
+                hint=UnitStores(Game.OwnGroups[id]);
+            else if (over && action==Action.Unit) hint=Join(OrderInfo(Game.OwnGroups[id]),"  /  Double-click: all of this kind on screen");
+            else if (over && action==Action.Group) hint=Join(OrderInfo(Game.OwnGroups[id]),"  /  Click twice to focus");
             else if (over && action==Action.Structure) hint=StructureHint(Game.Structures[id]);
             else if (over && action==Action.TownLabel) hint=TownHint(Game.Towns[id]);
             if (r.width==BadgeWidth)
@@ -867,7 +867,7 @@ namespace Siltline
                 opacity=wide;
                 foreach (var b in Buildings)
                 {
-                    if (b.Collapsed || b.Service is { Side: 1, Lost: false }) continue;
+                    if (b.Collapsed || b.Service is { Lost: false } service && service.Side==Game.Viewer) continue;
                     bool focus=play.HoveredStructure==b || play.OpenRoofs.Contains(b.Id);
                     if (!focus && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
                     if (!Roof(b,out var top)) continue;
@@ -882,7 +882,7 @@ namespace Siltline
                 for(int pass=0;pass<2;pass++)
                 for(int k=0;k<shownCount;k++)
                 {
-                    var g=Game.Groups[shown[k]];
+                    var g=Game.OwnGroups[shown[k]];
                     bool selected=play.Selection.Contains(g);
                     if (selected != (pass==0)) continue;
                     ref var track=ref tracks[g.Id];
@@ -947,7 +947,7 @@ namespace Siltline
                     if (action==Action.Care && status==null)
                     {
                         var ward=Game.Medbay(site);
-                        status=Join(Phrase("{0} m care",Game.Company.CareReach(site)),
+                        status=Join(Phrase("{0} m care",Game.Own.CareReach(site)),
                             ward.Treating>0?Phrase(" / {0} in care",ward.Treating):" / Ready",
                             ward.Requested?" / ":null,ward.Requested?ward.Status:null);
                     }
@@ -974,9 +974,9 @@ namespace Siltline
                 }
                 if (wide>.01f) { opacity=wide; Vehicle(car,site.Run,true); opacity=1; }
             }
-            for(int i=0;i<Game.Rival.Sites.Count;++i)
+            for(int i=0;i<Game.Foe.Sites.Count;++i)
             {
-                var site=Game.Rival.Sites[i];
+                var site=Game.Foe.Sites[i];
                 if (!play.View.ShowsRivalSite(i)) continue;
                 float alpha=site.Type==Works.ForwardBase?1:district;
                 bool taken=play.View.RivalSiteTaken(i);
@@ -991,22 +991,22 @@ namespace Siltline
             }
             if(Game.HasRally && Project(Game.Rally.World(Game.Map.Elevation(Game.Rally)),out var rally))
                 Marker(rally,"Rally point","G to clear",20,amber,Action.Block,0,bounds,RallyKey);
-            foreach (var flag in Game.Headquarters.WhiteFlags)
+            foreach (var flag in Game.OwnDesk.WhiteFlags)
                 if (Project(flag.point.World(Game.Map.Elevation(flag.point)+1.8f),out var at))
                     Marker(at,"Enemy surrendered",null,20,white,Action.Block,0,bounds,~flag.key,
                         alpha:Mathf.Clamp01((flag.until-Game.Ticks)*Skirmish.Step));
             if (near>.01f)
                 foreach(var b in Buildings)
                 {
-                    if (b.Collapsed || b.Service is { Side: 1, Lost: false }) continue;
+                    if (b.Collapsed || b.Service is { Lost: false } service && service.Side==Game.Viewer) continue;
                     bool focus=play.OpenRoofs.Contains(b.Id) || play.HoveredStructure==b;
                     // A work of ours that isn't working says why on its label.
-                    var crew=b.BuiltBy>0 ? Game.CrewStatus(b) : null;
+                    var crew=b.BuiltBy==Game.Viewer ? Game.CrewStatus(b) : null;
                     if (!focus && crew==null && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
                     var known=Known(b);
                     if (known.entry.Active) DoorMeter(b,known.entry,bounds,near);
                     if (!Roof(b,out var top)) continue;
-                    Marker(top,b.Service?.Name ?? b.Name,crew ?? StructureStatus(b,known),30,crew!=null||known.entry.Active?amber:known.side>0?unitBlue:known.side<0?accent:quiet,
+                    Marker(top,b.Service is Site site && (site.Side==Game.Viewer || site.Seen) ? site.Name : b.Name,crew ?? StructureStatus(b,known),30,crew!=null||known.entry.Active?amber:known.side>0?unitBlue:known.side<0?accent:quiet,
                         crew!=null && Game.NeedsCrew(b)?Action.Man:Action.Structure,b.Id,bounds,
                         StructureKey|b.Id,alpha:near);
                 }
@@ -1219,7 +1219,7 @@ namespace Siltline
         internal bool OnHouse(Vector2 screen) => houseBox.Contains(ToHud(screen));
 
         internal string CareInfo(Site site) => site.Capture>0 ? "Treatment paused while under attack" :
-            Join(Phrase("Treats wounded within {0} m out of fire. ",Game.Company.CareReach(site)),
+            Join(Phrase("Treats wounded within {0} m out of fire. ",Game.Own.CareReach(site)),
                  "Open the medbay to request a medic team.");
 
         static readonly Works[] conversions={Works.Clinic,Works.Depot,Works.Relay,Works.Bunkhouse};
@@ -1269,10 +1269,10 @@ namespace Siltline
                 Icon(12,r.xMax-22,r.y+5,15,ice);
                 string use=type switch
                 {
-                    Works.Clinic=>Phrase("Treats nearby wounded within {0} m",Game.Company.MedbayReach),
+                    Works.Clinic=>Phrase("Treats nearby wounded within {0} m",Game.Own.MedbayReach),
                     Works.Depot=>"Receives trucks and restocks nearby units",
-                    Works.Relay=>Phrase("Speeds up orders and reports within {0} m",Game.Company.RelayReach),
-                    _=>Phrase("Adds {0} unit slots",Game.Company.SiteSlots(type))
+                    Works.Relay=>Phrase("Speeds up orders and reports within {0} m",Game.Own.RelayReach),
+                    _=>Phrase("Adds {0} unit slots",Game.Own.SiteSlots(type))
                 };
                 Text(hot && problem!=null?problem:use,x+9,r.y+31,13,hot && problem!=null?accent:quiet,max:248);
             }

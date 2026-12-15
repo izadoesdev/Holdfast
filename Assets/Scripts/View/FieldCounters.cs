@@ -178,7 +178,7 @@ namespace Siltline
             for (int id = 0; id < count; ++id)
             {
                 ref var t = ref tracks[id];
-                var g = Game.Groups[id];
+                var g = Game.OwnGroups[id];
                 t.Previous = t.Cluster;
                 t.Cluster = -1;
                 if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) { t.Known = t.Shown = false; continue; }
@@ -414,7 +414,7 @@ namespace Siltline
             for (int k = 0; k < shownCount; ++k)
             {
                 int id = shown[k];
-                var g = Game.Groups[id];
+                var g = Game.OwnGroups[id];
                 ref var t = ref tracks[id];
                 if (live) Hitbox(Grow(t.Rect,CounterPad),Action.Unit,null,id);
                 bool hot = over == id || play.Hovered == g;

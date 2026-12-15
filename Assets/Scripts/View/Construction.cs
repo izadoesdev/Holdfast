@@ -9,8 +9,8 @@ namespace Siltline
 
         // Trenches have their own live terrain mesh. Leave a failed conversion
         // bare even if the crew hasn't yet arrived to cancel it.
-        internal static bool ShowWork(Assignment work,bool revealEnemies=false) =>
-            (work.Side>0 || revealEnemies) && work.Type!=Works.Trench && work.Building?.Collapsed!=true &&
+        internal static bool ShowWork(Assignment work,bool revealEnemies=false,int viewer=1) =>
+            (work.Side==viewer || revealEnemies) && work.Type!=Works.Trench && work.Building?.Collapsed!=true &&
             (work.Type!=Works.Fortify || work.Building!=null) && (!work.Conversion || work.Building.Stage<3);
 
         // Complete publishes the path's legs in order before releasing the job.

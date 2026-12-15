@@ -269,8 +269,11 @@ namespace Siltline
             _ => "LOW WATER"
         };
 
+        // Only a LAN battle commanded from FOB Thorn reads the deadline modes in reverse.
         string Objective(MatchRules rules,Vale layout) => rules.Towns && layout.OpenCountry
-            ? Phrase("Hold flags to score {0} points.",rules.TownTarget) : rules.Objective;
+            ? Phrase("Hold flags to score {0} points.",rules.TownTarget)
+            : Game.Viewer<0 && rules.Mode==BattleMode.Holdout ? "Take FOB Alder before time runs out."
+            : Game.Viewer<0 && rules.Mode==BattleMode.Breakthrough ? "Hold FOB Thorn until time runs out." : rules.Objective;
 
         string OpenCountryHelp => Phrase("Main FOB provides research and {0} extra unit slots.",Force.OpenSlots);
 
