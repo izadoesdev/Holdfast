@@ -1000,10 +1000,11 @@ namespace Siltline
                 UnitBadge(g,new Rect(row.x+9,row.center.y-11,22,22),active);
                 Icon(Insignia(g.Role),row.x+38,row.center.y-12,24,tint);
                 string warning=g.Pending || !g.Ready || g.Wounded>0 ? null : StockAlert(g);
-                var activity=warning??Activity(g);
                 float space=row.width-76;
+                var activity=TaskLine(g,space,out bool waiting);
+                if (!waiting && warning!=null) activity=warning;
                 Text(g.Call,row.x+69,row.y+11,16,active?amber:white,Type.Heavy,max:space);
-                Text(activity,row.x+69,row.y+28,14,warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,max:space);
+                Text(activity,row.x+69,row.y+28,14,waiting||warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,max:space);
                 y+=RosterPitch;
             }
         }
@@ -1013,6 +1014,23 @@ namespace Siltline
         int ReportAge(int at) => Mathf.Max(0,(Game.Ticks-at)/20);
         string ReportLabel(int at) => at<0 ? "NO REPORT" :
             ReportAge(at)==0 ? "REPORT <1s" : Phrase("REPORT {0}s AGO",ReportAge(at));
+
+        // The selected unit's task as the player reads it everywhere: an order
+        // still on the radio, or one the unit could not carry out, needs attention.
+        // The reply note is dropped rather than shrinking the line where it does not fit.
+        string TaskLine(Group g,float width,out bool waiting)
+        {
+            waiting=true;
+            if (g.Pending)
+            {
+                string line=Join(Activity(g),"  /  Awaiting reply");
+                return Length(line,15)<=width ? line : Activity(g);
+            }
+            if (g.Issued>0 && g.Feedback!=null && g.Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short)
+                return g.Feedback;
+            waiting=false;
+            return Activity(g);
+        }
 
         string OrderInfo(Group g)
         {
@@ -1360,12 +1378,14 @@ namespace Siltline
                 end-=78;
             }
             var job=Game.CurrentWork(g);
-            string activity=job==null || g.WorkBlocked ? Activity(g) : Join(job.Label,"  /  ",WorkLabel(job));
+            bool waiting=false;
+            string activity=job==null || g.WorkBlocked || g.Pending ? TaskLine(g,cx-left-8,out waiting) : Join(job.Label,"  /  ",WorkLabel(job));
             if (Hitbox(new Rect(left,r.y+34,cx-left-8,22),Action.Block,null)) hint=OrderInfo(g);
+            // The task line says an order awaits a reply; the stamp keeps how long.
             string stamp=!g.Pending ? ReportLabel(g.ReportedAt) :
-                ReportAge(g.OrderedAt)==0 ? "AWAITING REPLY" : Phrase("WAITING {0}s",ReportAge(g.OrderedAt));
-            float stampWidth=Length(stamp,10,Type.Mono,.22f)+10;
-            if (end-left-stampWidth>102)
+                ReportAge(g.OrderedAt)==0 ? null : Phrase("WAITING {0}s",ReportAge(g.OrderedAt));
+            float stampWidth=stamp==null ? 0 : Length(stamp,10,Type.Mono,.22f)+10;
+            if (stamp!=null && end-left-stampWidth>102)
             {
                 Code(stamp,end,r.y+45,g.Pending?amber:quiet,10,Align.Right);
                 end-=stampWidth;
@@ -1378,7 +1398,7 @@ namespace Siltline
             float span=end-left;
             bool place=g.TrenchPosts==null && g.ActiveOrder && g.Party<0 && !g.EnRoute && g.Place!=null && !(g.Pending && g.Purpose==MovePurpose.Direct);
             float used=place?Mathf.Min(span*.65f,Length(activity,15)):span;
-            Text(activity,left,r.y+45,15,g.Pending?amber:g.Wounded>0?accent:ice,max:used);
+            Text(activity,left,r.y+45,15,waiting?amber:g.Wounded>0?accent:ice,max:used);
             if (place) Text(g.Place,left+used+8,r.y+45,14,quiet,max:span-used-8);
             if (Game.CanOrder(g)) StationButton(new Rect(cx,r.y+8,77,34),"Hold   X",Action.Halt,0,paper,
                 Game.SupplyFor(g)!=null ? "Stop and end the supply route   X" :
@@ -1395,7 +1415,7 @@ namespace Siltline
                         g.FieldStation ? Phrase("Aid and radio active within {0} m",Game.Own.TruckReach) :
                         stores>0 ? "Park off road for first aid and radio." : "Load supplies for first aid and radio." :
                     Game.CanHaul(g) && !g.ActiveOrder ? "Right-click a group or outpost to keep it supplied." :
-                    g.Pending ? UnitDescription(g.Stats) : g.Feedback ?? UnitDescription(g.Stats);
+                    waiting ? UnitDescription(g.Stats) : g.Feedback ?? UnitDescription(g.Stats);
                 Text(info,left,r.y+70,14,quiet,max:area.width);
                 var crew = g.Reports[0];
                 Code(Upper(crew.Grade),left,r.y+92,quiet,10);
@@ -1619,7 +1639,10 @@ namespace Siltline
             Text(single?g.Call:Phrase("{0} units",play.Selection.Count),r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-56);
             string rounds=single && !ShowSupport(g) && g.Wounded==0?AmmoReadout(g):null;
             if (over && rounds!=null) hint=g.Role==Role.Tank?Join(rounds," / ",TankPolicy):UnitStores(g);
-            Text(single?alert??rounds??Activity(g):"Group selected",r.x+48,r.y+35,15,alert!=null?amber:single && g.Wounded>0?accent:quiet,max:name.width-56);
+            bool waiting=false;
+            string activity=single ? TaskLine(g,name.width-56,out waiting) : "Group selected";
+            if (single && !waiting) activity=alert??rounds??activity;
+            Text(activity,r.x+48,r.y+35,15,alert!=null||waiting?amber:single && g.Wounded>0?accent:quiet,max:name.width-56);
             if (!single || Game.CanOrder(g))
                 StationButton(new Rect(name.xMax+2,r.y+6,77,38),"Hold   X",Action.Halt,0,paper);
             StationButton(new Rect(r.xMax-88,r.y+6,80,38),"Details",Action.ToggleUnit,0,ice,"Show people, supplies and orders");

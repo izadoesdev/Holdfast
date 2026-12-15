@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -278,6 +279,55 @@ namespace Siltline.Editor
                 Kind=Intent.Move, Purpose=MovePurpose.Direct, Task="Relocate", Place="A1"
             },Vector2.one);
             Require(crew.Activity=="Sent to A1","Move summary depended on its label");
+
+            var game=new Skirmish(Vale.Load());
+            var group=game.Groups[0];
+            var root=new GameObject("Roster task check",typeof(RectTransform),typeof(CanvasRenderer));
+            root.SetActive(false);
+            try
+            {
+                var field=root.AddComponent<FieldGame>();
+                typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
+                var hud=root.AddComponent<FieldHud>();
+                hud.BindSupplyCheck(field);
+                const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+                var taskLine=typeof(FieldHud).GetMethod("TaskLine",flags);
+                string ReadLine(bool waiting)
+                {
+                    object[] args={group,1000f,null};
+                    var line=(string)taskLine.Invoke(hud,args);
+                    Require((bool)args[2]==waiting,$"Wrong attention state for {line}");
+                    return line;
+                }
+                void AwaitReply()
+                {
+                    for (int i=0;i<5*Production.TicksPerSecond && group.Pending;i++) game.Tick();
+                    Require(!group.Pending,"Crew did not reply to "+group.Task);
+                }
+
+                Require(!group.ActiveOrder && ReadLine(false)==group.Activity,"Idle crew showed an order");
+                var goal=new Vector2(91,108);
+                Require(game.Move(group,goal) && group.Pending,"Move did not await a reply");
+                string pending=ReadLine(true);
+                Require(pending.Contains("Awaiting reply") && pending.Contains(group.Activity),
+                    "Pending move lost its status or destination: "+pending);
+                AwaitReply();
+                Require(group.Reply==OrderReply.Acknowledged && group.ActiveOrder && ReadLine(false)==group.Activity,
+                    "Acknowledged move did not return to the reported activity");
+
+                // Cancel a replacement before delivery. The crew refuses it and keeps moving.
+                game.Company.Personnel=Blueprint.Of(Works.Research).Staff;
+                var lab=game.FindSite(game.Company,Works.Research,game.Company.Yard,0,18);
+                Require(lab.HasValue && game.Commission(Works.Research,lab.Value,lab.Value,group)==null &&
+                    group.PendingWork!=null,"Could not send a replacement job");
+                game.Cancel(group.PendingWork);
+                AwaitReply();
+                Require(group.Reply==OrderReply.Refused && !string.IsNullOrEmpty(group.Feedback) &&
+                    ReadLine(true)==group.Feedback,"Refusal hidden by the previous activity");
+                Require(game.Move(group,goal) && group.Pending && ReadLine(true)==pending,
+                    "New order still showed the previous refusal");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
         }
 
         static void CheckReports(Skirmish game)
