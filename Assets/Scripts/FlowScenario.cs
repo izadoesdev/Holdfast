@@ -107,7 +107,8 @@ namespace Siltline
                 "default or saved fog of war setting");
             if (read==1)
                 Check(field.Prefs.Distance.Value==90 && Pipeline.shadowDistance==90 &&
-                    field.Setup.Mode==BattleMode.Holdout && field.Setup.Rival==Difficulty.Regular,
+                    field.Setup.Mode==BattleMode.Holdout && field.Setup.Rival==Difficulty.Regular &&
+                    field.Setup.AlderFaction==Faction.Frontier,
                     "settings not restored across processes");
 
             phase="settings";
@@ -166,6 +167,13 @@ namespace Siltline
             Input();
             yield return null;
             Frame(Panel.Setup);
+            var chosen=read==0 ? Faction.Frontier : Faction.Union;
+            Input(click:Action.ChooseFaction,id:(int)chosen);
+            yield return null;
+            Frame(Panel.Setup);
+            Input();
+            yield return null;
+            Frame(Panel.Setup);
             var difficulty=read==0?Difficulty.Regular:Difficulty.Easy;
             Input(click:Action.Rival,id:(int)difficulty);
             yield return null;
@@ -186,7 +194,7 @@ namespace Siltline
             yield return null;
             while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }
             Frame(Panel.Field);
-            Check(field.Game.Rules.Mode==mode && field.Game.Rules.Rival==difficulty && !field.Paused,"wrong match");
+            Check(field.Game.Rules.Mode==mode && field.Game.Rules.Rival==difficulty && field.Game.Own.Faction==chosen && !field.Paused,"wrong match");
             for (int battle=0;battle<3;battle++)
             {
                 var focus=field.Rig.Focus;

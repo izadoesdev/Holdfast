@@ -157,7 +157,6 @@ namespace Siltline
         Color32 UnitTint(Group g) => !g.Ready || g.Wounded>0 ? accent :
             g.Party>=0 || g.Pending || g.Contact || g.Damaged ? amber : g.ActiveOrder ? calm : unitBlue;
 
-        string ProductionName(Production job) => job.Fleet ? job.Name : job.Stats.NameFor(Game.Own.Faction);
 
         // Rebuild from queue order, including while paused: cancelling a head
         // promotes the next order before the simulation updates its Waiting flag.
@@ -212,7 +211,7 @@ namespace Siltline
                 var indices=orders[rowIndex];
                 int first=indices[0],depth=indices.Count;
                 var job=jobs[first];
-                string name=ProductionName(job);
+                string name=job.Name;
                 bool blocked=job.Left<=0;
                 if (hot)
                 {
@@ -262,7 +261,7 @@ namespace Siltline
 
         string RefundHint(Production job,bool waiting)
         {
-            string name=ProductionName(job);
+            string name=job.Name;
             var label=waiting?Join("Cancel waiting ",name):Join("Cancel ",name," at ",job.Source.Name);
             return Join(label,Phrase(" / Refund {0} supplies, ",job.Cost),Phrase("{0} people",job.Staff));
         }
@@ -681,6 +680,9 @@ namespace Siltline
                     Join(plan.Description,Phrase("  /  +{0} unit slots",slots)) : plan.Description;
                 hint=plan.Adaptable ? Join(description,Phrase("  /  Convert: {0} supplies + 1 person",plan.ConversionCost)) :
                     Join(plan.Name,"  /  ",description);
+                if (Game.Own.Faction==Faction.Union && type is Works.Outpost or Works.ForwardBase or Works.Depot)
+                    hint=Join(hint,Phrase("  /  Stocked and uncontested: +{0}% construction",Game.Own.WorkshopPercent),
+                        Phrase(" within {0} m",Game.Own.ResupplyReach));
                 if (!result.Success) hint=Join(hint,"  /  ",result.Error);
             }
             int building=buildCounts[(int)type];
@@ -699,6 +701,8 @@ namespace Siltline
         string UnitDescription(Profile unit)
         {
             string description=unit.Description;
+            if (unit.Family==Role.Hauler && Game.Own.Faction==Faction.Frontier)
+                return Phrase("Park with stores and no delivery job for aid and radio coverage within {0} m.",Game.Own.TruckReach);
             return unit.Family==Role.Workshop ? Join(Phrase("+{0}% construction speed. ",Game.Own.WorkshopPercent),description) : description;
         }
 
@@ -723,7 +727,7 @@ namespace Siltline
             {
                 string purpose=fleet?"Convoy truck / Shortens the next delivery cycle":UnitDescription(unit);
                 hint=complete?Phrase("Fleet complete / {0}s deliveries",Game.Inbound.Interval):
-                    first!=null && first.Left<=0?Join(ProductionName(first)," / ",BlockReason(first)," / Right-click cancels last"):
+                    first!=null && first.Left<=0?Join(first.Name," / ",BlockReason(first)," / Right-click cancels last"):
                     Join(purpose,"  /  ",n>0?"Right-click cancels last":error??Join(Number(seconds),"s at ",source?.Name));
             }
             string note=complete?Phrase("{0}s cycle",Game.Inbound.Interval):first==null?Phrase("{0}s",seconds):waiting?Phrase("{0} waiting",n):
@@ -1387,6 +1391,9 @@ namespace Siltline
             {
                 string info=Game.SupplyFor(g) is SupplyLine line ?
                     Join(Join(line.Source.Name," to ",line.Destination?.Name??line.Target.Call)," / ",line.Status) :
+                    Game.CanHaul(g) && !g.ActiveOrder && Game.Own.Faction==Faction.Frontier ?
+                        stores>0 ? Phrase("Parked off route / Aid and radio within {0} m",Game.Own.TruckReach) :
+                            "Load supplies to provide first aid and radio coverage." :
                     Game.CanHaul(g) && !g.ActiveOrder ? "Right-click a group or outpost to keep it supplied." :
                     g.Pending ? UnitDescription(g.Stats) : g.Feedback ?? UnitDescription(g.Stats);
                 Text(info,left,r.y+70,14,quiet,max:area.width);
@@ -1632,12 +1639,15 @@ namespace Siltline
             if (rules.Towns)
             {
                 Text(Objective(rules,Game.Map.Layout),bar.x+14,15,16,paper,Type.Heavy,max:232);
-                Text(Join("You  ",Number(Game.OwnScore)),bar.x+14,35,16,ice,Type.Heavy,max:98);
-                Text(Join("Rival  ",Number(Game.FoeScore)),bar.x+126,35,16,accent,Type.Heavy,max:106);
+                Crest(Game.Own.Faction,bar.x+14,28,14,ice);
+                Text(Join(FactionName(Game.Own.Faction),"  ",Number(Game.OwnScore)),bar.x+33,35,16,ice,Type.Heavy,max:89);
+                Crest(Game.Foe.Faction,bar.x+130,28,14,accent);
+                Text(Join(FactionName(Game.Foe.Faction),"  ",Number(Game.FoeScore)),bar.x+149,35,16,accent,Type.Heavy,max:94);
             }
             else
             {
-                Text("Objective",bar.x+14,14,14,quiet);
+                Crest(Game.Own.Faction,bar.x+14,7,14,ice);
+                Text(FactionName(Game.Own.Faction),bar.x+33,14,14,ice,Type.Heavy);
                 Text(Objective(rules,Game.Map.Layout),bar.x+14,34,16,paper,Type.Heavy,max:clock?237:318);
             }
             if (clock)

@@ -579,6 +579,13 @@ namespace Siltline
                 field.Act(Action.Setup);
                 yield return null;
                 Save(lens,target,"BattleSetup");
+                yield return Click(mouse,hud.ControlCenter(Action.ChooseFaction,(int)Faction.Frontier));
+                field.Act(Action.Stock,field.Setup.Supplies);
+                Require(field.Setup.AlderFaction==Faction.Frontier ? null : "Stock change reset Frontier selection");
+                Save(lens,target,"FrontierSetup");
+                yield return Click(mouse,hud.ControlCenter(Action.ChooseFaction,(int)Faction.Union));
+                Require(field.Setup.AlderFaction==Faction.Union ? null : "Cannot switch back to Union");
+                yield return Click(mouse,hud.ControlCenter(Action.ChooseFaction,(int)Faction.Frontier));
                 Require(field.Game.Ticks==0 ? null : "Menus advanced time");
                 field.Act(Action.Deploy);
                 while (field.Menu==Panel.Loading) yield return null;
@@ -586,6 +593,8 @@ namespace Siltline
                     RenderSettings.fogColor==lens.backgroundColor ? null : "Title shot leaked into battle");
                 yield return null;
                 CheckOpening(field);
+                Require(field.Game.Own.Faction==Faction.Frontier && field.Game.Foe.Faction==Faction.Union ?
+                    null : "New battle reused the title screen factions");
                 Require(field.Paused && field.Game.Ticks==0 && !field.Training.Active ? null : "Expected a paused, unguided battle");
                 // Headless play may still have the loading sheet's hit boxes
                 // until the canvas is flushed for the first field frame.

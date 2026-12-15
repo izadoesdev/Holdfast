@@ -28,6 +28,8 @@ namespace Siltline
         public readonly Tech Id;
         public readonly Tech? Requires;
         public readonly string Branch, Name, Benefit;
+        readonly string frontierBenefit;
+        internal string BenefitFor(Faction faction) => faction==Faction.Frontier ? frontierBenefit : Benefit;
         public readonly int Cost, Seconds, Amount;
         public readonly Role Subject;
         public readonly Role? Unlock;
@@ -46,6 +48,8 @@ namespace Siltline
             if (benefit==null) Unlock=subject;
             Benefit=benefit==null ? "Unlock "+Profile.Roster[(int)subject].Name :
                 amount==0 ? benefit : string.Format(benefit,amount);
+            frontierBenefit=Unlock.HasValue && !Profile.Roster[(int)subject].Human ?
+                "Unlock "+Profile.Roster[(int)subject].NameFor(Faction.Frontier) : Benefit;
         }
 
         public static readonly ResearchNode[] Tree =

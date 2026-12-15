@@ -12,9 +12,24 @@ counts toward a win. Press **F1** for the Field guide or jump to the
 **Updates** — On Mac and Windows, open **Updates**, choose **Download**, then **Install and restart** when ready.
 
 On the title screen, choose **Learn to play** for a guided solo battle.
-Choose **New battle** to pick the district, mode, supplies and difficulty
+Choose **New battle** to pick your faction, district, mode, supplies and difficulty
 yourself. **Deploy** starts the match. **LAN** offers co-op and versus for
 up to 4 desktop players. **What's new** opens the release notes.
+
+## Factions
+
+You command FOB Alder in solo play. Choose **Union** or **Frontier** in
+**New battle**. Your opponent gets the other faction. The bars and chevrons
+on the map and scoreboard identify each faction. Friendly forces always use
+blue, even when you play the other side.
+
+- **Union** builders work faster near stocked, uncontested bases, depots and
+  outposts. This gives the same benefit as a workshop. Parking a workshop there
+  adds no further bonus. Convert a house to a depot for an extra unit slot.
+- **Frontier** trucks provide first aid and radio coverage while parked with
+  supplies and no delivery assignment. Detach a truck from its route to set up.
+  Moving it or running out of supplies ends both services. An ambulance treats
+  patients faster.
 
 ## Your first battle
 
@@ -207,7 +222,7 @@ against the AI. Players on opposing sides play versus. Each side sees
 only what its own troops report. Training is solo only.
 
 1. Use the same desktop version on every computer on the local network.
-2. The host opens **LAN → Set up game**, chooses the district and rules, then selects **Host game**.
+2. The host opens **LAN → Set up game**, chooses the faction for Alder, the district and the rules, then selects **Host game**. Thorn gets the opposite faction.
 3. Guests open **LAN** and select the game, or type the host's IPv4 address and choose **Join**.
 4. The host assigns each player to **FOB Alder** or **FOB Thorn**. For co-op, put everyone on Alder.
 5. Guests press **Ready**. If the host changes teams or settings, press **Ready** again. Once everyone is ready, the host selects **Start battle**.

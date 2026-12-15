@@ -86,7 +86,8 @@ namespace Siltline
         internal int RefundIn(int tick) => BlockedSince<0 ? -1 :
             Mathf.Max(0,RefundSeconds-(tick-BlockedSince)/TicksPerSecond);
         internal int Slots => Fleet ? 0 : 1;
-        public string Name => Fleet ? "Convoy truck" : Stats.Name;
+        internal Faction Faction;
+        public string Name => Fleet ? "Convoy truck" : Stats.NameFor(Faction);
     }
 
     internal sealed partial class Person
@@ -200,7 +201,7 @@ namespace Siltline
             if (error!=null) return error;
             // Keep the dispatch time, FOB and any destination post the player
             // chose. Research and base changes only affect subsequent orders.
-            var item=new Production { Stats=unit, Source=order.source, Outpost=post, Request=request, Fleet=fleet, Waiting=order.waiting,
+            var item=new Production { Stats=unit, Faction=f.Faction, Source=order.source, Outpost=post, Request=request, Fleet=fleet, Waiting=order.waiting,
                 Cost=order.cost, Staff=order.staff, DispatchSeconds=fleet ? f.ConvoySeconds : f.DispatchSeconds(role) };
             // Open districts bring reinforcements in alongside the freight lane.
             // Use the fixed approach even when the truck is on its return leg.

@@ -1270,7 +1270,7 @@ namespace Siltline
                 string use=type switch
                 {
                     Works.Clinic=>Phrase("Treats nearby wounded within {0} m",Game.Own.MedbayReach),
-                    Works.Depot=>"Receives trucks and restocks nearby units",
+                    Works.Depot=>Game.Own.Faction==Faction.Union ? "Restocks, boosts building, adds 1 slot" : "Receives trucks and restocks nearby units",
                     Works.Relay=>Phrase("Speeds up orders and reports within {0} m",Game.Own.RelayReach),
                     _=>Phrase("Adds {0} unit slots",Game.Own.SiteSlots(type))
                 };
