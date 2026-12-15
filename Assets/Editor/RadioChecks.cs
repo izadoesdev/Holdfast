@@ -150,6 +150,11 @@ namespace Siltline.Editor
                     Check(last.Unit==third.Id && last.Say==expected && last.Urgency==2,"distress misreported: "+last.Say);
                     voices.Update(true,30);
                     Check(heard.Count==before,"spoke while paused");
+                    voices.Update(false,Skirmish.Step);
+                    voices.Update(true,30);
+                    Check(heard.Count==before && voices.Caption==null,"prepared call played or showed a caption during pause");
+                    voices.Update(false,Skirmish.Step);
+                    Check(heard.Count==before+1 && voices.Caption==heard[before].caption,"prepared call did not resume with its caption");
                     Listen();
                     Check(heard.Count==before+2 && heard[before].speaker==third.Call && heard[before+1].speaker!=third.Call,
                         "expected one answer to distress: "+expected+" "+Transcript(heard.GetRange(before,heard.Count-before)));

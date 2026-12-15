@@ -41,6 +41,7 @@ namespace Siltline
         readonly List<RadioCall> pending = new();
         int playingLength = -1;
         Exchange current;
+        (Line line,int start,int end,bool recorded) prepared;
         int next;
         float resumeAt, clock, lineEnd;
         // What each unit has actually said on this channel. A queued call
@@ -181,8 +182,16 @@ namespace Siltline
             // The answer's pause replaces the channel gap. Recheck priority
             // every frame, including during a long wait for a missing unit.
             if (next > 0 && now < lineEnd + line.Before) return;
+            // Fetch clips and filter the line on adjacent frames. Only this
+            // line owns mix. Recheck pause, priority and losses before airing it.
+            if (line.Parts.Count == 0) { ++next; return; }
+            if (prepared.line != line)
+            {
+                Prepare(line);
+                return;
+            }
             ++next;
-            Play(line);
+            Play();
         }
 
         // ---- choosing what to say ----
@@ -617,9 +626,9 @@ namespace Siltline
             return clip;
         }
 
-        void Play(Line line)
+        void Prepare(Line line)
         {
-            if (line.Parts.Count == 0) return;
+            long started = Timings.Now;
             line.Speaker = line.Unit < 0 ? "Command" : game.Headquarters.Units[line.Unit].Call;
             System.Array.Clear(mix,0,mix.Length);
             int start = (int)(Rate*(line.Unit < 0 ? .04f : .09f));
@@ -639,8 +648,17 @@ namespace Siltline
             }
             bool recorded = end > 0;
             if (!recorded) end = Stitch(line,Introduce(line),start);
+            prepared = (line,start,end,recorded);
+            Timings.Lap(Timings.Part.VoiceClips,started);
+        }
+
+        void Play()
+        {
+            var (line,start,end,recorded) = prepared;
+            prepared = default;
             int length = end > start ? Handset(line,start,end) : 0;
             if (length <= 0) { Debug.LogWarning("Radio missing: "+line.Caption); return; }
+            long started = Timings.Now;
             output.SetData(mix,0);
             lastUnit = line.NamedUnit;
             // Keep repeated voices slightly apart, consistently for each unit.
@@ -665,6 +683,7 @@ namespace Siltline
             }
             if (recorded) ++Recorded;
             source.Play();
+            Timings.Lap(Timings.Part.VoiceUpload,started);
             playingLength = length;
             Speaker = line.Speaker;
             Caption = line.Caption;
@@ -722,6 +741,7 @@ namespace Siltline
         // Both sources use the same radio, background sounds and peak control.
         int Handset(Line line,int start,int end)
         {
+            long started = Timings.Now;
             bool command = line.Unit < 0;
             if (line.Fight && fight.Length > 0)
                 for (float t = (float)dice.NextDouble()*.4f; t*Rate < end; t += .25f+(float)dice.NextDouble()*.7f)
@@ -731,6 +751,7 @@ namespace Siltline
                     int offset = (int)(t*Rate);
                     MixFight(sound,new System.Span<float>(mix,offset,end-offset),gain);
                 }
+            started = Timings.Lap(Timings.Part.VoiceEffects,started);
             var g = line.Unit >= 0 ? game.Headquarters.Units[line.Unit] : null;
             float drive = command ? (line.Urgency > 0 ? 2f : 1.65f)
                                   : line.Urgency >= 2 ? 2.6f : line.Urgency == 1 ? 2.2f : 1.9f;
@@ -770,6 +791,7 @@ namespace Siltline
                 float gain = .9f/peak;
                 for (int i=0;i<total;i++) mix[i] *= gain;
             }
+            Timings.Lap(Timings.Part.VoiceFilter,started);
             return total;
         }
 

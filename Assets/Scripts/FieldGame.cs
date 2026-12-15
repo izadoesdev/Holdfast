@@ -808,8 +808,11 @@ namespace Siltline
             if (hud.SupplyOpen) hud.PrepareSupplyShot(remainder/Skirmish.Step);
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset);
             Rig.Shake(View.Jolt);
+            long audioStart=Timings.Now;
             sounds.Listen(Rig,MatchSpeed,remainder/Skirmish.Step,View.Burning);
+            long speechStart=Timings.Lap(Timings.Part.FieldAudio,audioStart);
             Voices.Update(stopped);
+            Timings.Lap(Timings.Part.Speech,speechStart);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,PreviewRoute,BuildYaw,Invalid == null);
             if (Aiming)
             {
