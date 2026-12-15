@@ -119,7 +119,7 @@ namespace Siltline
             if (Game.Serving(site,group) is SupplyLine line)
             {
                 var report=Report(line.Truck);
-                return (report.State,Join(line.Truck.Call," · ",report.Why,total));
+                return ("Route",Join(line.Truck.Call," · ",report.State,Join(" · ",report.Why,total)));
             }
             var to=site?.Position??group.Position;
             var source=Game.SupplyPickup(site,to,group);
@@ -293,10 +293,10 @@ namespace Siltline
 
         bool NeedsTruck(SupplyPoint stop) => stop.Site!=Game.Sites[0] && !stop.Covered && stop.Missing>0;
 
-        SupplyPoint FirstNeed()
+        SupplyPoint FirstNeed(bool includePaused=false)
         {
             foreach (var stop in stops)
-                if (NeedsTruck(stop) && !stop.Paused) return stop;
+                if (NeedsTruck(stop) && (includePaused || !stop.Paused)) return stop;
             return default;
         }
 
@@ -310,7 +310,7 @@ namespace Siltline
         {
             ReadNetwork();
             FitNetwork();
-            var need=FirstNeed();
+            var need=FirstNeed(includePaused:true);
             if (need.Valid) InspectStop(need);
             else if (Game.CanHaul(play.First)) InspectTruck(play.First);
             else if (stops.Count!=0) InspectStop(FirstStop());
@@ -322,7 +322,7 @@ namespace Siltline
             if (!destination.Valid) return;
             // If the sole field truck is busy, preview the new destination in
             // one step. The original route keeps running until confirmation.
-            if (truck==null && shuttles.Count==1 && !shuttles[0].Paused)
+            if (truck==null && heldTruck==null && !destination.Paused && shuttles.Count==1 && !shuttles[0].Paused)
             {
                 editing=shuttles[0];
                 truck=editing.Truck;
@@ -395,11 +395,11 @@ namespace Siltline
             routeNotice=null;
             // Zero addresses the open card. Roster buttons carry the truck
             // id plus one, including when two trucks serve the same site.
-            if (id>0 && action is Action.PauseSupply or Action.EditSupply or Action.PickupSupply)
+            if (id>0 && action is (Action.PauseSupply or Action.EditSupply or Action.PickupSupply))
             {
                 var driver=Game.Groups[id-1];
-                if (!Game.CanHaul(driver) || Game.SupplyFor(driver)==null ||
-                    action==Action.PauseSupply && !Game.SupplyFor(driver).Paused)
+                if (!Game.CanHaul(driver) || Game.SupplyFor(driver) is not SupplyLine route ||
+                    action==Action.PauseSupply && !route.Paused)
                 { routeNotice="Truck orders changed"; return; }
                 tracking=false;
                 InspectTruck(driver);
@@ -430,7 +430,8 @@ namespace Siltline
                     if (BackFromSupply()) return;
                     var detach=line??recent;
                     if (detach==null || Game.SupplyFor(detach.Truck)!=detach) return;
-                    play.Order(new(Request.Detach,detach.Truck));
+                    var result=play.Order(new(Request.Detach,detach.Truck));
+                    if (!result.Ok || result.Pending) { routeNotice=result.Error??"Order sent to host"; return; }
                     if (line!=null) { truck=null; pickedTruck=false; }
                     recent=null;
                     routeNotice="Truck detached. Cargo stays on board.";
@@ -482,16 +483,17 @@ namespace Siltline
         {
             ReadNetwork();
             // A LAN guest sees the new line only once the host commits it.
-            if (sending && Game.SupplyFor(truck) is SupplyLine sent && sent.Source==pickup &&
-                sent.Destination==destination.Site && sent.Target==destination.Group)
+            var line=Game.SupplyFor(truck);
+            bool matches=line!=null && line.Source==pickup && line.Destination==destination.Site && line.Target==destination.Group;
+            if (sending && matches)
             {
                 sending=false;
                 routeNotice=null;
-                var next=FirstNeed();
+                var next=FirstNeed(includePaused:true);
                 if (next.Valid)
                 {
                     InspectStop(next);
-                    recent=sent;
+                    recent=line;
                 }
             }
             if (recent!=null && Game.SupplyFor(recent.Truck)!=recent) recent=null;
@@ -501,14 +503,15 @@ namespace Siltline
                 pickedTruck=false;
                 tracking=false;
                 editing=null;
+                sending=false;
                 routeNotice="Truck unavailable. Choose another truck.";
             }
             // A suggestion is not a reservation. If it received another order
             // while the map was open, offer the next available truck instead.
-            if (truck!=null && !pickedTruck && editing==null && Game.SupplyFor(truck)==null &&
-                !Game.AvailableTruck(truck))
+            if (truck!=null && !sending && editing==null && !matches && (line!=null || !pickedTruck && !Game.AvailableTruck(truck)))
             {
                 truck=null;
+                pickedTruck=false;
                 tracking=false;
             }
             if (pickup!=null && !Game.CanSupplyFrom(pickup)) pickup=null;
@@ -517,7 +520,7 @@ namespace Siltline
                 destination=FindStop(destination.Site,destination.Group);
                 if (!destination.Valid) { ResetSupply(); routeNotice="Destination no longer available"; }
             }
-            if (truck==null && routeNotice==null) SuggestTruck();
+            if (truck==null) SuggestTruck();
             if (truck==null) tracking=false;
         }
 
@@ -531,18 +534,18 @@ namespace Siltline
         }
 
         string FleetSummary() => fleet.Count==0?"No field trucks":
-            Join(Phrase("{0} free",available),Phrase(" · {0} held",held),Phrase(" · {0} busy",fleet.Count-available-held));
+            Join(Phrase("Trucks · {0} free",available),Phrase(" · {0} held",held),Phrase(" · {0} busy",fleet.Count-available-held));
 
-        string ServiceText(SupplyPoint p,bool detail=false)
+        string ServiceText(SupplyPoint p)
         {
             if (p.Truck) return Report(p.Group).Why;
             if (p.Service!=null) return Join(TruckSummary(p.Service.Truck),
-                !detail && p.Assigned>1?Phrase(" +{0} more",p.Assigned-1):null);
+                p.Assigned>1?Phrase(" +{0} more",p.Assigned-1):null);
             if (p.Site!=null && RunnerStatus(p.Site) is string trip)
                 return p.Paused?Join("Road paused / ",trip):trip;
-            if (p.Paused) return p.Inbound>0?Phrase("Road paused  /  {0} inbound",p.Inbound):"Road paused";
+            if (p.Paused) return p.Inbound>0?Phrase("Road paused · {0} inbound",p.Inbound):"Road paused";
             if (p.Inbound>0) return Phrase("{0} inbound",p.Inbound);
-            if (p.Interrupted) return p.Road.TurnedBack?"Road blocked  /  Returning":"Road blocked";
+            if (p.Interrupted) return p.Road.TurnedBack?"Road blocked · Returning":"Road blocked";
             if (p.Road?.State==Freight.Loading) return p.Road.Cargo>0?Phrase("Loading {0} stores",p.Road.Cargo):"Truck at pickup";
             if (p.Stock<0) return "Awaiting stock report";
             if (p.Site==Game.Sites[0]) return Phrase("Next FOB delivery in {0}s",Game.Inbound.Remaining);
@@ -551,11 +554,11 @@ namespace Siltline
             return Phrase("Needs {0} stores",p.Missing);
         }
 
-        string RoadSummary(SupplyPoint stop)
+        string PriorityHelp(SupplyPoint stop)
         {
-            if (stop.Service!=null || !hasRoadTruck || Game.Sites[0].Lost || stop.Site.Parent==null) return null;
-            if (stop.Interrupted) return "Road deliveries blocked";
-            return Join("Road from ",stop.Site.Parent.Name);
+            const string help="Change road priority. Pausing stops all drops here.";
+            if (stop.Service!=null || !hasRoadTruck || Game.Sites[0].Lost || stop.Site.Parent==null) return help;
+            return Join("Automatic deliveries from ",stop.Site.Parent.Name,". ",help);
         }
 
         void StockBar(Rect r,SupplyPoint stop)
@@ -630,12 +633,12 @@ namespace Siltline
             }
             var source=selected?pickup:Game.SupplyPickup(stop.Site,stop.Position,stop.Group);
             if (source==null) { detail="Needs a different FOB or depot"; return default; }
-            var driver=selected?truck:Game.SupplyTruck(source,stop.Position,stop.Group);
-            if (driver!=null && !IdleTruck(driver)) { detail=Report(driver).Why; return new("Choose truck",Action.SupplyStep,Trucks); }
-            if (driver==null) driver=heldTruck;
+            var driver=(selected?truck:Game.SupplyTruck(source,stop.Position,stop.Group))??heldTruck;
             if (driver!=null)
             {
-                if (driver.Holding) detail=Join(Report(driver).State," · Sending ends hold");
+                if (!IdleTruck(driver)) { detail=Report(driver).Why; return new("Choose truck",Action.SupplyStep,Trucks); }
+                if (driver.Holding) detail=Join(Report(driver).State," · Send ends hold");
+                else if (selected) detail=TruckSummary(driver);
                 if (selected && driver==truck) return new(Join("Send ",driver.Call),Action.QuickSupply);
                 return SendChoice(stop,source,driver,false);
             }
@@ -691,7 +694,7 @@ namespace Siltline
             float x=r.x,y=r.y,width=r.width;
             float split=width*.36f,bar=width*.105f;
             PanelTab(new Rect(x,y,split,bar),"Destinations",Action.SupplyStep,Destinations,routeStep==Destinations);
-            PanelTab(new Rect(x+split,y,width-split,bar),Join("Trucks · ",FleetSummary()),
+            PanelTab(new Rect(x+split,y,width-split,bar),FleetSummary(),
                 Action.SupplyStep,Trucks,routeStep==Trucks,"See trucks and their orders");
             y+=bar+5;
 
@@ -720,7 +723,9 @@ namespace Siltline
                     var replace=new Rect(x+cancel+4,y,width-cancel-4,bar);
                     if (DraftReady) SupplyButton(replace,new("Replace route",Action.QuickSupply),true);
                     else if (destination.Paused) StationButton(replace,"Resume road",Action.Route,destination.Id,ice);
-                    else StationButton(replace,pickup==null?"Choose pickup":"Choose destination",Action.SupplyStep,pickup==null?Origins:Destinations,ice);
+                    else if (routeStep!=Destinations) StationButton(replace,"Choose destination",Action.SupplyStep,Destinations,ice);
+                    else Text(pickup==null?"Pick a different FOB or depot":"Select a new stop or pickup",
+                        replace.center.x,replace.center.y,15,paper,Type.Heavy,Align.Center,max:replace.width-8);
                     y+=bar+4;
                 }
                 else if (next.Label!=null)
@@ -741,14 +746,18 @@ namespace Siltline
                     y+=39;
                 }
 
-                if (line!=null && editing==null)
+                if (line!=null)
                 {
                     bool pause=next.Command!=Action.PauseSupply,reroute=next.Command!=Action.EditSupply;
-                    float cell=(width+3)/(2+(pause?1:0)+(reroute?1:0));
+                    float cell=width/(2+(pause?1:0)+(reroute?1:0));
                     float left=x;
                     void Control(string label,Action command,Color32 tint,int id=0,string help=null)
                     {
-                        StationButton(new Rect(left,y,cell-3,bar),label,command,id,tint,help);
+                        var b=new Rect(left,y,cell,bar);
+                        bool over=Hitbox(b,command,help,id);
+                        if (over) Paint(b,raised);
+                        if (left>x) Block(left,y+7,1,bar-14,steel);
+                        Text(label,b.center.x,b.center.y,15,over?white:tint,Type.Heavy,Align.Center,max:cell-8);
                         left+=cell;
                     }
                     Control(tracking?"Tracking":"Track",Action.SupplyView,tracking?amber:ice,2);
@@ -826,10 +835,9 @@ namespace Siltline
             }
             else if (line!=null)
             {
-                detail=Join(truck.Call," · ",report.State,Join(" · ",CargoText(report)," cargo"));
+                detail=Join(truck.Call," · ",report.State,Join(" · ",CargoText(report),report.Cargo<0?null:" cargo"));
                 note=report.Why;
             }
-            else if (stop.Site==Game.Sites[0] && pickup==null) note="Next delivery to the main FOB";
             else if (truck!=null && DraftReady)
                 note=truck.Holding?report.Why:stop.Covered?"A delivery is already on the way":
                     stop.Missing>0?ShipmentEstimate():stop.Group!=null?"A truck can follow this group":null;
@@ -846,35 +854,37 @@ namespace Siltline
 
         float DeliveryOptions(Rect r,SupplyChoice next,bool roster)
         {
-            bool road=destination.Site!=null && destination.Site!=Game.Sites[0] && !destination.Paused;
+            bool road=destination.Site!=null && destination.Site!=Game.Sites[0] && next.Command!=Action.Route &&
+                !(editing!=null && destination.Paused);
             bool load=next.Command!=Action.PickupSupply && (pickup!=null || destination.Site!=Game.Sites[0] || editing!=null);
             bool track=truck!=null && Operating==null;
             bool send=!roster && editing==null && DraftReady && next.Label==null;
-            int count=(load?1:0)+(road?1:0)+(track?1:0)+(send?1:0);
-            if (count==0) return r.y;
+            if (!load && !road && !track && !send) return r.y;
             float x=r.x;
-            float cell=(r.width+3)/(count+(load?1:0));
+            float trackWidth=track?r.width*.21f:0,sendWidth=send?r.width*.17f:0;
+            float roadWidth=road?r.width*.33f:0;
             if (load)
             {
+                float width=r.width-trackWidth-sendWidth-roadWidth;
                 string label=pickup==null?"Choose pickup":Join("Load at ",pickup.Name);
+                if (pickup!=null && Length(label,15,Type.Heavy)>width-13) label=pickup.Name;
                 string help=pickup==null?"Choose a FOB or depot":Game.ReportedStores(pickup)<0?"No stock report":
                     Phrase("{0} available to load. Click to change pickup.",Game.ReportedSurplus(pickup));
-                StationButton(new Rect(x,r.y,2*cell-3,r.height),label,Action.SupplyStep,Origins,ice,help);
-                x+=2*cell;
+                StationButton(new Rect(x,r.y,width-3,r.height),label,Action.SupplyStep,Origins,ice,help);
+                x+=width;
             }
             if (road)
             {
-                string priority=destination.Site.Priority==Urgency.High?"High priority":"Normal priority";
-                StationButton(new Rect(x,r.y,cell-3,r.height),priority,Action.Route,destination.Id,ice,
-                    Join(RoadSummary(destination),"  Change road priority. Pausing stops all drops here."));
-                x+=cell;
+                string priority=destination.Paused?"Resume road":destination.Site.Priority==Urgency.High?"High priority":"Normal priority";
+                StationButton(new Rect(x,r.y,roadWidth-3,r.height),priority,Action.Route,destination.Id,ice,PriorityHelp(destination));
+                x+=roadWidth;
             }
             if (track)
             {
-                StationButton(new Rect(x,r.y,cell-3,r.height),tracking?"Tracking":"Track",Action.SupplyView,2,tracking?amber:ice);
-                x+=cell;
+                StationButton(new Rect(x,r.y,trackWidth-3,r.height),tracking?"Tracking":"Track",Action.SupplyView,2,tracking?amber:ice);
+                x+=trackWidth;
             }
-            if (send) StationButton(new Rect(x,r.y,cell-3,r.height),destination.Group!=null?"Follow":"Send",Action.QuickSupply,0,ice,
+            if (send) StationButton(new Rect(x,r.y,sendWidth,r.height),destination.Group!=null?"Follow":"Send",Action.QuickSupply,0,ice,
                 Join("Send ",truck.Call," to ",destination.Name));
             return r.yMax+5;
         }
