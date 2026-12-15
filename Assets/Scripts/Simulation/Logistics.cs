@@ -170,6 +170,7 @@ namespace Siltline
         {
             Siltline.Works.Bunkhouse => Bonus(Tech.Quarters),
             Siltline.Works.ForwardBase => Bonus(Tech.Annex),
+            Siltline.Works.Depot when Faction==Faction.Union => 1,
             _ => 0
         });
 
@@ -304,16 +305,17 @@ namespace Siltline
         internal bool MobileRelay(Section s)
         {
             int bonus=s.Bonus(Tech.MobileRelay);
+            var at=s.Position;
             foreach (var vehicle in vehicles)
             {
+                if (vehicle.Team.Side!=s.Side) continue;
                 int range=vehicle.Team.Stats.RelayRange;
                 if (range==0) continue;
                 range+=bonus;
-                if (!vehicle.Team.Safe && vehicle.Team.Side==s.Side && vehicle.Mobile &&
-                    !vehicle.Team.Isolated && (vehicle.Position-s.Position).sqrMagnitude<range*range)
+                if (!vehicle.Team.Safe && vehicle.Mobile && !vehicle.Team.Isolated && DistanceSquared(vehicle.Position,at)<range*range)
                     return true;
             }
-            return false;
+            return FieldStationAt(Of(s.Side),at);
         }
 
         string NextCall(Force f,Role role)

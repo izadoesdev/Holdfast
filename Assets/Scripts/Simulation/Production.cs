@@ -394,6 +394,44 @@ namespace Siltline
             return false;
         }
 
+        static bool StockInReach(Site site,Vector2 at,int reach) =>
+            site.Node && site.Ammo>0 && DistanceSquared(site.Position,at)<=reach*reach;
+
+        static bool ServiceOpen(Site site) => !site.Lost && site.Capture<=0 && site.Host?.Collapsed!=true;
+
+        internal bool WorkshopAt(int side,Vector2 at)
+        {
+            var f=Of(side);
+            if (f.Faction==Faction.Union)
+            {
+                int reach=f.ResupplyReach;
+                foreach (var site in f.Sites)
+                    if (site.Side==side && StockInReach(site,at,reach) && ServiceOpen(site)) return true;
+            }
+            return Parked(side,Role.Workshop,at);
+        }
+
+        internal bool FieldStation(Section truck)
+        {
+            if (truck.Role!=Role.Hauler || truck.Company.Faction!=Faction.Frontier || truck.Reserve<=0 ||
+                truck.Safe || truck.Wiped || truck.Isolated || truck.Supply!=null || truck.InboundOrder || truck.Work!=null ||
+                Ticks<truck.TransferUntil || truck.AwaitingOrder(Desk(truck.Side).Units[truck.Id])) return false;
+            var driver=truck.Leader;
+            return driver.Mobile && driver.HasTeamOrder && !driver.TravelPending &&
+                driver.Duty is Duty.Waiting or Duty.Holding && driver.Velocity.sqrMagnitude<.01f &&
+                !Map.OnRoad(driver.Position);
+        }
+
+        bool FieldStationAt(Force f,Vector2 at)
+        {
+            if (f.Faction!=Faction.Frontier) return false;
+            int reach=f.TruckReach;
+            foreach (var driver in vehicles)
+                if (driver.Team.Side==f.Side && driver.Team.Role==Role.Hauler &&
+                    DistanceSquared(driver.Position,at)<=reach*reach && FieldStation(driver.Team)) return true;
+            return false;
+        }
+
         static void Transfer(ref int from,ref int to,int capacity,int rate)
         {
             int amount=Mathf.Min(from,Mathf.Min(rate,capacity-to));
@@ -436,10 +474,10 @@ namespace Siltline
                 if (vehicle && s.Leader.TravelPending) continue;
                 if (s.Reserve<s.Capacity || vehicle && s.Leader.NeedsVehicleAmmo)
                 {
+                    var at=s.Position;
                     foreach (var depot in f.Sites)
                     {
-                        if (depot.Lost || !depot.Node || depot.Ammo<=0 ||
-                            (depot.Position-s.Position).sqrMagnitude>depotReach*depotReach) continue;
+                        if (depot.Lost || !StockInReach(depot,at,depotReach)) continue;
                         if (ReceiveStores(s,ref depot.Ammo,rate*(freight?FreightRate:18),true)==0) continue;
                         if (vehicle) s.BeginTransfer(Ticks);
                         break;
@@ -450,7 +488,7 @@ namespace Siltline
                             if (truck.Team==s || truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Team.Supply!=null || truck.TravelPending ||
                                 !truck.Mobile || truck.Team.Reserve==0) continue;
                             int reach=truck.Team.Role==Role.IFV ? f.IfvReach : f.TruckReach;
-                            if ((truck.Position-s.Position).sqrMagnitude>reach*reach) continue;
+                            if ((truck.Position-at).sqrMagnitude>reach*reach) continue;
                             if (ReceiveStores(s,ref truck.Team.Reserve,rate*(truck.Team.Role==Role.IFV?6:TruckRate),false)==0) continue;
                             if (vehicle) s.BeginTransfer(Ticks);
                             truck.Team.BeginTransfer(Ticks);

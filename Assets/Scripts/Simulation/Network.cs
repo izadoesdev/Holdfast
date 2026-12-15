@@ -432,7 +432,7 @@ namespace Siltline
             foreach (var s in f.Sites)
                 if (s!=post && !s.Lost && s.Type is Works.ForwardBase or Works.Relay &&
                     (s.Position-post.Position).sqrMagnitude<reach*reach) return true;
-            return false;
+            return FieldStationAt(f,post.Position);
         }
 
         // Cut an outpost's radio for a while: jamming, or the mast hit.

@@ -339,6 +339,7 @@ namespace Siltline.Editor
             SurveyIsolation();
             LanState(vale);
             Livery(vale);
+            Factions(vale);
             Diagnostics(vale);
             Targeting(vale);
             Databuddy();
@@ -390,6 +391,8 @@ namespace Siltline.Editor
             return $"Alder passed: {camera}, quiet opening, research lab built by hand, purchases, comms, independent orders, rescue, {combat}, earthworks, {works}, {defences}, {buildings}, {movement}, {battle}; "+
                 $"edges: {edges}; {formation}; {bounding}; determinism {determinism}; {conquest}; {fortress}; {offensive}; {recovery}; {soak}; {load}.";
         }
+
+        static string Factions(Vale vale) => FactionChecks.Run(vale);
 
         static void Livery(Vale vale)
         {
@@ -4085,7 +4088,8 @@ namespace Siltline.Editor
                 for (int t=0;t<1200 && house.Service==null;t++) g.Tick();
                 Require(house.Service!=null && house.Service.Type==type && house.Service.Host==house,$"failed to fit {type} in {house.Name}");
                 Require(g.Map.Routes.Free(house.Door,Travel.Foot) && house.Capacity>0,"blocked entrance");
-                Require(g.Slots==slots+plan.Slots && g.Adapt(house,type)!=null,"duplicated service");
+                Require(g.Slots==slots+g.Company.SiteSlots(type),$"incorrect slot capacity after {type} conversion");
+                Require(g.Adapt(house,type)!=null,"duplicated service");
                 if (type==Works.Depot)
                 {
                     Advance(g,65);

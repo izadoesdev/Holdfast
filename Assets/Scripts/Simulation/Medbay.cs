@@ -31,13 +31,13 @@ namespace Siltline
             }
         }
 
-        internal void Admit(Person p,int tick)
+        internal static void Treat(Person p,MedbayReport ward,int tick)
         {
-            if (p.Medbay!=this)
+            if (p.Medbay!=ward)
             {
                 p.Medbay?.patients.Remove(p);
-                patients.Add(p);
-                p.Medbay=this;
+                ward?.patients.Add(p);
+                p.Medbay=ward;
                 p.CriticalCare=false;
             }
             p.CriticalCare|=p.Health==Condition.Unable;
@@ -62,7 +62,7 @@ namespace Siltline
     internal sealed partial class Person
     {
         internal MedbayReport Medbay;
-        internal int TreatedAt;
+        internal int TreatedAt=-1;
         internal bool CriticalCare;
     }
 
@@ -89,12 +89,15 @@ namespace Siltline
         // medbays credit the nearer one, keeping the treatment rate unchanged.
         void BaseCare(Force f,Person p)
         {
-            float seconds=Parked(f.Side,Role.Ambulance,p.Position) ? 6 : float.PositiveInfinity;
+            // Vehicles never take aid. One treatment per person per tick.
+            if (!p.Team.Stats.Human || p.TreatedAt==Ticks) return;
+            const float ambulance=6, fieldStation=ambulance*2;
+            float seconds=Parked(f.Side,Role.Ambulance,p.Position) ? ambulance : float.PositiveInfinity;
             float nearest=float.PositiveInfinity;
             Site provider=null;
             foreach (var site in f.Sites)
             {
-                if (site.Lost || site.Capture>0 || !site.Plan.ProvidesCare || site.Host?.Collapsed==true) continue;
+                if (!site.Plan.ProvidesCare || !ServiceOpen(site)) continue;
                 int reach=f.CareReach(site);
                 float distance=DistanceSquared(p.Position,site.Position);
                 if (distance>=reach*reach) continue;
@@ -105,8 +108,15 @@ namespace Siltline
                 nearest=distance;
                 provider=site;
             }
+            // A Frontier field truck is the slowest care, and not for casualties being carried.
+            if (seconds>fieldStation && p.Duty!=Duty.Evacuated && FieldStationAt(f,p.Position))
+            {
+                seconds=fieldStation;
+                provider=null;
+            }
             if (!float.IsFinite(seconds)) return;
-            if (PlayerSide(f.Side) && provider?.Type==Works.Clinic && p.Team.Stats.Human) Ward(provider,true).Admit(p,Ticks);
+            var ward=PlayerSide(f.Side) && provider?.Type==Works.Clinic ? Ward(provider,true) : null;
+            MedbayReport.Treat(p,ward,Ticks);
             p.ReceiveAid(f.CareRate*Step/seconds);
         }
 

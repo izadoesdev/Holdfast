@@ -489,7 +489,7 @@ namespace Siltline
             foreach (var p in crew.People) if (p.Condition != Condition.Dead && p.Duty != Duty.Evacuated) ++hands;
             float rate = Of(crew.Side).WorkRate(type,crew.Role)*plan.Rate(crew.Role)*(crew.Role == Role.Mole ? 1 : Mathf.Max(1,hands));
             if (rate <= 0) return -1;
-            if (!(crew.Role==Role.Mole && type==Works.Trench) && Parked(crew.Side,Role.Workshop,at))
+            if (!(crew.Role==Role.Mole && type==Works.Trench) && WorkshopAt(crew.Side,at))
                 rate*=Of(crew.Side).WorkshopRate;
             float total = plan.Line ? plan.Work*Mathf.Max(1,length) : plan.Work;
             // An excavator only levels the first part of a building's ground.
@@ -1268,7 +1268,7 @@ namespace Siltline
             else
             {
                 float rate = w.Plan.Rate(s.Role,w.Progress)*f.WorkRate(w.Type,s.Role,w.Conversion);
-                if (Parked(s.Side,Role.Workshop,w.Start)) rate*=f.WorkshopRate;
+                if (WorkshopAt(s.Side,w.Start)) rate*=f.WorkshopRate;
                 foreach (var p in s.People)
                 {
                     if (rate<=0 || !p.Mobile || p.TravelPending || !p.HasTeamOrder ||
