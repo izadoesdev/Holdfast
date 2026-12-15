@@ -336,6 +336,8 @@ namespace Siltline.Editor
             Vale vale=Vale.Load();
             SurveyIsolation();
             LanState(vale);
+            Diagnostics(vale);
+            Targeting(vale);
             Databuddy();
             Research(vale);
             Endurance(vale);

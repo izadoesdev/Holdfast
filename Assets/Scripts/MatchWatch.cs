@@ -125,7 +125,7 @@ namespace Siltline
             game.OwnDesk.Net.Sent+=Call;
             ResetVoices(current);
             flags=new FlagTrack[game.Towns.Count];
-            units=new UnitTrack[game.Groups.Count];
+            units=new UnitTrack[game.OwnGroups.Count];
             blockedRuns=new bool[game.Sites.Count];
             Array.Clear(errors,0,errors.Length);
             nextError=0;
@@ -282,7 +282,7 @@ namespace Siltline
             }
 
             int injuries=0;
-            var groups=game.Groups;
+            var groups=game.OwnGroups;
             if (groups.Count>units.Length) Array.Resize(ref units,Math.Max(groups.Count,units.Length*2));
             for (int i=0;i<groups.Count;++i)
             {

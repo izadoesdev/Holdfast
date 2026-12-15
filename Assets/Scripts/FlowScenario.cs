@@ -114,6 +114,12 @@ namespace Siltline
             Input(Key.DownArrow);
             yield return null;
             Frame(Panel.Main);
+            Input();
+            yield return null;
+            Frame(Panel.Main);
+            Input(Key.DownArrow);
+            yield return null;
+            Frame(Panel.Main);
             Input(Key.Enter);
             yield return null;
             Frame(Panel.Options);

@@ -215,7 +215,8 @@ class StageTests(unittest.TestCase):
             self.assertEqual({s for s, _ in paths}, {"host","1","2","3"})
             self.assertEqual(len({p for _, p in paths}), 4)
             paths.clear()
-            for extra in ([], ["1"], ["5"], ["bad"]):
+            self.assertEqual(tool.main(command[:-1]+["-lan-versus"]), 1)
+            for extra in ([], ["1"], ["2"], ["5"], ["bad"]):
                 self.assertEqual(tool.main(command+extra), 1)
             self.assertFalse(paths)
 

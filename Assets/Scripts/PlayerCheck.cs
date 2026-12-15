@@ -491,8 +491,8 @@ namespace Siltline
                 yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
                 Require(field.GuidePage==1 ? null : "Guide did not advance to controls");
                 Save(lens,target,"FieldGuideControls");
-                field.Act(Action.GuidePage,2);
-                yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.GuidePage,2));
+                Canvas.ForceUpdateCanvases();
                 Require(field.GuidePage==2 && hud.HasPanelControl(Action.Training,0) ? null : "Missing training in guide");
                 Save(lens,target,"FieldGuideTraining");
                 yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);

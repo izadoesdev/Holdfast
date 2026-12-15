@@ -231,6 +231,7 @@ namespace Siltline
                     if (line==null) return;
                     SiteRef(f,line.Source); SiteRef(f,line.Destination); Add(line.Target?.Id ?? -1);
                     Add((int)line.Stage); Add(line.Delivered); Add(line.Loading); Add(line.RetryAt); Point(line.Bay);
+                    Add(line.ClearAt); Point(line.Anchor);
                 }
                 if (s.Role!=Role.Mortar) return;
                 Add(s.LaidAt); Add(s.Baseplate); Add(s.Lay); Add(s.NextMortar); Add(s.MissionOrder);
