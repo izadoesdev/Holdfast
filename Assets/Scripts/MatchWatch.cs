@@ -378,10 +378,10 @@ namespace Siltline
             "LAN send timed out." or "LAN receive timed out." => LanFailure.Timeout,
             "Cannot reach the other player" or "LAN play needs IPv4 and a valid port." or
             "Enter an IPv4 address on this network." => LanFailure.Unreachable,
-            "Check Updates on both computers and use the same game version." => LanFailure.Version,
-            "Battles fell out of sync / use matching builds" => LanFailure.Desync,
-            "Different starting maps / check both builds" => LanFailure.MapMismatch,
-            "Lost connection to the other player" or "The other player disconnected." or
+            "Use the same game version on every computer" => LanFailure.Version,
+            "Battles fell out of sync / use matching builds" or "Battle replay fell out of sync" => LanFailure.Desync,
+            "Different starting maps / check game versions" => LanFailure.MapMismatch,
+            "The host left the battle" or "The other player disconnected." or
             "The other player cannot keep up with outgoing data." or "Too much incoming LAN data." => LanFailure.Lost,
             "LAN requires the desktop game" or "LAN play requires the desktop game." or
             "Start a new LAN connection." or "Invalid LAN packet size." => LanFailure.Other,

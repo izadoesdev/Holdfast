@@ -128,7 +128,24 @@ the main FOB provides the lab. [All research branches](README.md#research).
 
 **Units** and **Map** show the latest reports. A gold order is waiting
 for a reply. **Map → Control** shows estimated control of the district.
-Open **Map → Supply** to check supplies.
+### Deliver supplies
+
+Open **Map → Supply**. The first row shows the most urgent request
+without a truck. Choose **Send** to dispatch an available truck. Select
+**Trucks** to see what each vehicle carries, where it is going and why
+it stopped. Select a truck to see its current route.
+
+A truck waits while its team has enough supplies. If the team moves, the
+truck meets it where it stops. When a destination is in a fight, the
+truck waits farther back. Move the team to the truck for supplies or
+wait for the area to clear. If the truck is lost, an available truck can
+take over. Trucks on Hold or under other orders stay put.
+
+### Radio chatter
+
+**Settings → Audio → Radio chatter** defaults to **Reduced**. Choose
+**Urgent only** for fewer spoken interruptions or **Full** for more
+conversation. The written log stays the same.
 
 Open **Radio** with **L**. **Older** and **Newer** browse the log.
 **Show** takes you to the recorded location. From the field, **N** visits
@@ -156,6 +173,25 @@ category.
 - **Audio** adjusts voices, effects and order sounds separately. **Video**, **Graphics** and **Effects** control display, detail and lighting.
 
 See [difficulty and settings](README.md#difficulty-and-settings) for every category.
+
+## Match diagnostics
+
+In the desktop game, open **Settings → Gameplay → Diagnostics**.
+
+- **Local** is the default. Press **F8** when something goes wrong to mark
+  the moment in the local event log. The game records slow frames, stalled
+  units, order failures, unattended objectives, radio activity and LAN issues.
+- **Off** stops recording and drops the current match report.
+- **Share** also sends one summary to Databuddy when a match ends or you
+  leave it. It includes the game version, platform, game settings, result,
+  duration, performance and event counts. It excludes names, player IDs,
+  chat, network addresses, file paths and the detailed event log.
+
+The **Diagnostics** folder in the game's local data contains **summary.txt**,
+**matches.ndjson** and rotating **events-*.ndjson** files. The game keeps up
+to 200 match summaries and cleans up logs older than 14 days. Switching to
+Off leaves existing files in place. Start with
+`-siltline-clear-diagnostics` to remove the saved diagnostics.
 
 ## LAN co-op and versus
 
