@@ -105,7 +105,7 @@ namespace Siltline
         // one such line every eight seconds.
         void Chatter(Group g, in RollCall report, int now)
         {
-            if (g.People == null || report.Safe) return;
+            if (!g.HasReports || report.Safe) return;
             float worst = 0;
             bool incoming=false;
             int pinned = 0, present = 0;
@@ -174,13 +174,17 @@ namespace Siltline
             foreach (int key in expired) Contacts.Remove(key);
         }
 
-        internal void Receive(RollCall report, int now)
+        internal void Receive(RollCall report, int now, bool fromRadio=false)
         {
             Group g = Units[report.Id];
             // A final arrival or loss can follow a routine packet from the same tick.
-            if (g.Safe || report.At < g.ReportedAt || report.Number < g.Acknowledged) return;
-            if (report.At==g.ReportedAt && report.Number==g.Acknowledged && !report.Safe &&
-                (report.Dead!=report.People.Length || g.LostAt>=0)) return;
+            if (g.Safe || report.At < g.ReportedAt || report.Number < g.Acknowledged ||
+                report.At==g.ReportedAt && report.Number==g.Acknowledged && !report.Safe &&
+                (report.Dead!=report.People.Length || g.LostAt>=0))
+            {
+                if (fromRadio) g.SpareReports.Push(report.People);
+                return;
+            }
             bool first = g.ReportedAt < 0;
             // Strength and movement follow from member conditions and duties below.
             ReviewPending = ReviewPending || first || report.Safe || report.At-g.ReportedAt>=240 ||
@@ -212,7 +216,7 @@ namespace Siltline
                 for (int i=0;i<report.People.Length;i++)
                     g.Service[i].Receive(report.People[i],report.At,report.Safe);
             }
-            if (g.People != null)
+            if (g.HasReports)
             {
                 // Losses are told once a report, for the unit; who is down and
                 // who is being carried is on its card, not a line per soldier.
@@ -221,7 +225,7 @@ namespace Siltline
                 for (int i=0; i<report.People.Length; ++i)
                 {
                     var member=report.People[i];
-                    var prior=g.People[i];
+                    var prior=g.PreviousReport(i);
                     if (!ReviewPending)
                         ReviewPending = (member.Key,member.Condition,member.Duty,member.Recovered,member.Ammo,member.Reserve)
                                      != (prior.Key,prior.Condition,prior.Duty,prior.Recovered,prior.Ammo,prior.Reserve);
@@ -258,7 +262,7 @@ namespace Siltline
                 LogAt(now,$"{g.Call} / Contact restored",true,report.AtPoint,report.At);
                 Net?.Restored(g, now);
             }
-            g.People = report.People;
+            g.SetReports(report.People,fromRadio);
             g.Position = report.AtPoint;
             g.Present = report.Present;
             g.ReportedAt = report.At;
@@ -266,7 +270,7 @@ namespace Siltline
             g.LinkSeconds = (now-report.At)*Skirmish.Step;
             g.Wounded = report.Wounded;
             g.Dead=report.Dead;
-            if (g.LostAt<0 && g.Dead==g.People.Length) g.LostAt=now;
+            if (g.LostAt<0 && g.Dead==report.People.Length) g.LostAt=now;
             g.Contact = report.Contact;
             g.EnRoute = report.Moving;
             g.OnMission=report.OnMission;
@@ -298,7 +302,7 @@ namespace Siltline
         public readonly string Response, GarrisonName;
         public readonly PersonReport[] People;
 
-        public RollCall(Section s, int tick, bool fieldStation=false)
+        public RollCall(Section s, int tick, bool fieldStation=false, PersonReport[] buffer=null)
         {
             FieldStation = fieldStation;
             At = tick;
@@ -316,7 +320,7 @@ namespace Siltline
             OnMission=s.Mission!=null;
             Paused=Working && s.Work.ResumeAt>tick;
             Response = Reply==OrderReply.HeldUp ? "Held up: no way through" : s.Response;
-            People = new PersonReport[s.People.Length];
+            People = buffer ?? new PersonReport[s.People.Length];
             GarrisonName = null;
             Wounded = Present = Held = Dead = 0;
             Contact = Moving = false;
@@ -375,7 +379,7 @@ namespace Siltline
                 }
                 else
                 {
-                    desk.Receive(Packet,now);
+                    desk.Receive(Packet,now,fromRadio:true);
                     Packet = default;
                 }
             }
@@ -469,7 +473,8 @@ namespace Siltline
                 entry.Slot = i;
                 entry.Status = new PersonReport(person,now);
             }
-            var packet = new RollCall(s,now,game!=null && game.FieldStation(s));
+            var buffers=desk.Units[s.Id].SpareReports;
+            var packet = new RollCall(s,now,game!=null && game.FieldStation(s),buffers.Count>0 ? buffers.Pop() : null);
             Enqueue(ReserveChannel(s,supported)).Packet = packet;
             s.NextReport = now + s.ReportInterval;
         }

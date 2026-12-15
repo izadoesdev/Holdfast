@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
 using Part = Siltline.Timings.Part;
 
@@ -55,9 +56,32 @@ namespace Siltline.Editor
             var held=Array.ConvertAll(groups,g=>(group:g,people:g.People,at:g.ReportedAt));
             var shift=Vector2.right*5;
             Observe(shift);
-            long before=GC.GetAllocatedBytesForCurrentThread();
-            for (int i=0;i<ticks;i++) game.Tick();
-            long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+            var units=new List<Group>(game.Groups);
+            units.AddRange(game.ResidentDesk.Units);
+            var spares=new PersonReport[units.Count][];
+            int reportSize=UnsafeUtility.SizeOf<PersonReport>();
+            int measured=0, packets=0, fresh=0, expected=0;
+            foreach (var g in units) expected+=ticks/game.Teams(g.Side)[g.Id].ReportInterval;
+            long bytes=0, arrayBytes=0;
+            for (int i=0;i<ticks;i++)
+            {
+                // At home each packet arrives before the next send. Check that
+                // the next spare actually gets the new leader sample. Reading
+                // Group.People here would itself prevent the array's reuse.
+                for (int j=0;j<units.Count;j++) units[j].SpareReports.TryPeek(out spares[j]);
+                if (MeasureTick(game,out _,out long growth)) { bytes+=growth; ++measured; }
+                for (int j=0;j<units.Count;j++)
+                {
+                    var g=units[j];
+                    var team=game.Teams(g.Side)[g.Id];
+                    if (team.NextReport!=game.Ticks+team.ReportInterval) continue;
+                    ++packets;
+                    if (spares[j]?[team.Leader.Slot].At==game.Ticks) continue;
+                    ++fresh;
+                    // Mono array header: object, bounds and length (four words).
+                    arrayBytes+=4*IntPtr.Size+reportSize*team.People.Length;
+                }
+            }
             foreach (var (group,people,at) in held)
             {
                 var point=game.Of(-group.Side).Yard;
@@ -68,7 +92,29 @@ namespace Siltline.Editor
                     latest[0].SawAt==change && latest[0].Direct?.Position==point+shift && latest[1].At<group.ReportedAt &&
                     latest[1].HeardAt==change && latest[1].Shared?.Position==point+shift,"lost an observation or its radio delay");
             }
-            Debug.Log($"LOAD roll calls: {bytes/ticks} bytes allocated per tick over {ticks} Versus ticks");
+            Require(measured>0,"no collection-free Versus ticks");
+            Debug.Log($"LOAD roll calls: {arrayBytes/(double)ticks:F1} array bytes per tick ({fresh} fresh arrays for {packets} packets), "+
+                $"{bytes/(double)measured:F1} bytes of managed heap growth per tick over {measured}/{ticks} Versus ticks");
+            // The warmed radio needs one replacement for each snapshot we kept.
+            // Each unit's report phase can add or drop one packet in the window.
+            Require(Math.Abs(packets-expected)<=units.Count,$"expected about {expected} idle roll calls, got {packets}");
+            Require(fresh<=held.Length,$"roll calls needed {fresh} fresh arrays for {packets} packets with {held.Length} held");
+        }
+
+        const int ThreadCpu = 16;
+        [DllImport("libc")] static extern ulong clock_gettime_nsec_np(int clock);
+
+        // Unity Mono's Boehm collector returns zero for per-thread allocations.
+        // Used heap grows in blocks across the editor. Omit ticks with a collection.
+        static bool MeasureTick(Skirmish game,out double cpu,out long bytes)
+        {
+            int collections = GC.CollectionCount(0);
+            long heap = GC.GetTotalMemory(false);
+            ulong start = clock_gettime_nsec_np(ThreadCpu);
+            game.Tick();
+            cpu = (clock_gettime_nsec_np(ThreadCpu)-start)/1e6;
+            bytes = Math.Max(0,GC.GetTotalMemory(false)-heap);
+            return GC.CollectionCount(0)==collections;
         }
 
         // Ticks a staged battle with the timings on and checks it against the budgets.
@@ -107,8 +153,6 @@ namespace Siltline.Editor
             internal const double TickMax = 2, FrameMax = 6, TickP99 = 1;
             internal const long Heap = 8L<<20;
             const int Warm = 100;
-            const int ThreadCpu = 16;
-            [DllImport("libc")] static extern ulong clock_gettime_nsec_np(int clock);
 
             readonly string name;
             readonly bool was;
@@ -171,17 +215,15 @@ namespace Siltline.Editor
             internal void Tick(Skirmish game)
             {
                 var routes = game.Map.Routes;
-                int searches = routes.Searches, collections = GC.CollectionCount(0);
-                long cells = routes.Expanded, heap = GC.GetTotalMemory(false);
-                ulong start = clock_gettime_nsec_np(ThreadCpu);
-                game.Tick();
-                double cpu = (clock_gettime_nsec_np(ThreadCpu)-start)/1e6;
-                long bytes = GC.GetTotalMemory(false)-heap;
+                int searches = routes.Searches;
+                long cells = routes.Expanded;
+                bool valid = MeasureTick(game,out double cpu,out long bytes);
                 Vehicles.Watch(game);
                 if (game.Ticks <= Warm) return;
-                if (GC.CollectionCount(0) != collections) { ++collected; frameTicks = 0; frame = 0; return; }
+                if (!valid) { ++collected; frameTicks = 0; frame = 0; return; }
                 ++measured;
-                if (bytes > 0) { allocated += bytes; worstAllocation = Math.Max(worstAllocation,bytes); }
+                allocated += bytes;
+                worstAllocation = Math.Max(worstAllocation,bytes);
                 frame += cpu;
                 if (++frameTicks == 3)
                 {

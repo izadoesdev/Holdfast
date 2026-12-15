@@ -414,11 +414,30 @@ namespace Siltline
         public readonly string Number;
         public readonly Role Role;
         public readonly Profile Stats;
-        public PersonReport[] People { get; internal set; }
+        // Only the radio transfers sole ownership. Reading the public array
+        // publishes it permanently, even if a caller keeps it for just one tick.
+        PersonReport[] people;
+        bool privateReports;
+        internal readonly Stack<PersonReport[]> SpareReports = new();
+        public PersonReport[] People
+        {
+            get { privateReports=false; return people; }
+            internal set => SetReports(value,false);
+        }
+
+        internal bool HasReports => people!=null;
+        internal PersonReport PreviousReport(int slot) => people[slot];
+
+        internal void SetReports(PersonReport[] next,bool fromRadio)
+        {
+            if (privateReports) SpareReports.Push(people);
+            people=next;
+            privateReports=fromRadio;
+        }
 
         // Every member reports the shared reserve. A casualty can leave the
         // first slot with an older report than the rest of the group.
-        internal int ReportedReserve => LatestReserve(People);
+        internal int ReportedReserve => LatestReserve(people);
         static int LatestReserve(PersonReport[] people)
         {
             if (people==null) return -1;
@@ -447,7 +466,7 @@ namespace Siltline
         {
             get
             {
-                var (stock,capacity)=AmmoIn(People);
+                var (stock,capacity)=AmmoIn(people);
                 return LowSupply(stock,capacity);
             }
         }
@@ -455,13 +474,13 @@ namespace Siltline
         {
             get
             {
-                var (stock,capacity)=AmmoIn(People);
+                var (stock,capacity)=AmmoIn(people);
                 return capacity>0 && stock==0;
             }
         }
 
         // The reserve is shared, even though every member reports a copy.
-        internal (int stock,int capacity) ReportedSupply => SupplyIn(People);
+        internal (int stock,int capacity) ReportedSupply => SupplyIn(people);
         internal (int stock,int capacity) SupplyIn(PersonReport[] people)
         {
             int stock=LatestReserve(people);
@@ -530,9 +549,9 @@ namespace Siltline
         public bool Ready => Present > 0 && !Safe;
         internal bool Surrendered { get; set; }
         // Last received damage report, not the live actor behind a delayed link.
-        internal int Hull => Stats.Human || People==null || Dead>0 ? 0 :
-            Mathf.Max(0,Profile.Durability(Role)-People[0].Injuries);
-        internal bool Damaged => !Stats.Human && Ready && People[0].Injuries>0;
+        internal int Hull => Stats.Human || people==null || Dead>0 ? 0 :
+            Mathf.Max(0,Profile.Durability(Role)-people[0].Injuries);
+        internal bool Damaged => !Stats.Human && Ready && people[0].Injuries>0;
         internal DroneState FlightState;
         internal bool Scouting => FlightState==DroneState.Scouting;
         internal bool OnMission { get; set; }
@@ -602,12 +621,12 @@ namespace Siltline
             detail=ActivityDetail.Other;
             if (Surrendered) return "Surrendered";
             if (Safe) return "Home";
-            if (ReportedAt<0 || People==null) return "Awaiting report";
-            if (Dead==People.Length) return Stats.Human?"No survivors":"Destroyed";
+            if (ReportedAt<0 || people==null) return "Awaiting report";
+            if (Dead==people.Length) return Stats.Human?"No survivors":"Destroyed";
             if (!Ready)
             {
-                for (int i=0;i<People.Length;i++)
-                    if (People[i].Condition==Condition.Unable && People[i].Duty==Duty.Evacuated) return "Wounded in transit";
+                for (int i=0;i<people.Length;i++)
+                    if (people[i].Condition==Condition.Unable && people[i].Duty==Duty.Evacuated) return "Wounded in transit";
                 return "Needs aid";
             }
             if (Party>=0) return "Returning to FOB";
@@ -616,15 +635,15 @@ namespace Siltline
             if (WorkBlocked) return "Held up";
             if (Busy) return WorkPaused ? "Taking shelter" : EnRoute ? Label("To site ",Place) : Task;
             if (Garrison>=0 && !EnRoute) return Label(Contact ? "Contact at " : "Holding ",GarrisonName);
-            if (People[0].Transferring) return "Transferring stores";
+            if (people[0].Transferring) return "Transferring stores";
             if (FieldStation) return "Field station / aid and radio";
             // The first name on the roll is not necessarily the person
             // doing the work. Preserve a rescue even while others move.
             bool resting=false, shelter=false, helping=false, approaching=false, waiting=false;
             int moving=0, running=0, crawling=0, trenched=0;
-            for (int i=0;i<People.Length;i++)
+            for (int i=0;i<people.Length;i++)
             {
-                ref readonly var p=ref People[i];
+                ref readonly var p=ref people[i];
                 if (p.Condition is Condition.Dead or Condition.Unable) continue;
                 if (p.InTrench) ++trenched;
                 if (p.Duty==Duty.Carrying) return p.Dragging ? "Dragging casualty" : "Carrying casualty";
@@ -646,7 +665,7 @@ namespace Siltline
             if (helping) return "Giving aid";
             if (approaching) return "Going to help";
             if (shelter) return "Seeking shelter";
-            if (waiting && (People[0].HeldUp || moving==0)) return "Held up";
+            if (waiting && (people[0].HeldUp || moving==0)) return "Held up";
             if (TrenchPosts!=null && !waiting)
             {
                 detail=ActivityDetail.Trench;
