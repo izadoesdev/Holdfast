@@ -1374,27 +1374,58 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.CancelSupply));
                 Require(game.SupplyFor(secondTruck)==null && game.SupplyFor(hauler)?.Destination==post?
                     null:"Detaching one truck changed another line");
-                // A truck only follows a team that has reported a need; a
-                // stocked team keeps it standing by. Empty the team and wait
-                // for headquarters to hear about it before tracking.
+                // A truck only drives to a team that has reported a need. Any
+                // team within reach of a stocked site refills itself every
+                // half second, so walk the team clear of every site first,
+                // then empty it: the truck gets a real drive to track.
                 var shooters=game.Sections(1)[sniper.Id];
+                var driver=game.Sections(1)[secondTruck.Id];
+                int clear=game.Company.ResupplyReach+game.Company.TruckReach;
+                bool Clear(Vector2 at)
+                {
+                    if (at.x<8 || at.y<8 || at.x>Battlefield.Width-8 || at.y>Battlefield.Height-8) return false;
+                    foreach (var site in f.Sites) if (!site.Lost && (site.Position-at).magnitude<clear) return false;
+                    return true;
+                }
+                var away=(post.Position-f.Sites[0].Position).normalized;
+                Vector2? camp=null;
+                for (int turn=0;turn<8 && camp==null;turn++)
+                {
+                    var dir=(Vector2)(Quaternion.Euler(0,0,turn*45)*away);
+                    var at=post.Position+dir*(clear+30);
+                    if (Clear(at) && game.Move(sniper,at)) camp=at;
+                }
+                Require(camp!=null?null:$"No open ground {clear+30} m from {post.Name} clear of every site");
+                for (int i=0;i<120*Production.TicksPerSecond && (sniper.EnRoute || (shooters.Position-camp.Value).magnitude>12);i++) game.Tick();
+                string Trip()
+                {
+                    var l=game.SupplyFor(secondTruck);
+                    var (stock,capacity)=sniper.ReportedSupply;
+                    return $"truck {l?.Stage}/{l?.Why} at {driver.Position} cargo {driver.Reserve}/{driver.Capacity}, pickup {l?.Source?.Name} {l?.Source?.Ammo}, "+
+                        $"team at {shooters.Position} (camp {camp}) reported {stock}/{capacity} reserve {shooters.Reserve} en route {sniper.EnRoute}, "+
+                        $"gap {(driver.Position-shooters.Position).magnitude:F1} m, tick {game.Ticks}";
+                }
+                Require(Clear(shooters.Position)?null:"Team never reached open ground: "+Trip());
                 shooters.Reserve=0;
                 foreach (var p in shooters.People) if (p!=null) p.Ammo=0;
                 for (int i=0;i<30*Production.TicksPerSecond && !Group.LowSupply(sniper.ReportedSupply.stock,sniper.ReportedSupply.capacity);i++) game.Tick();
-                Require(Group.LowSupply(sniper.ReportedSupply.stock,sniper.ReportedSupply.capacity)?null:"Emptied team never reported low stores");
+                Require(Group.LowSupply(sniper.ReportedSupply.stock,sniper.ReportedSupply.capacity)?null:"Emptied team never reported low stores: "+Trip());
                 Require(game.AssignSupply(secondTruck,f.Sites[0],null,sniper));
-                var setOff=secondTruck.Position;
-                for (int i=0;i<800 && Vector2.Distance(secondTruck.Position,setOff)<8;i++) game.Tick();
-                Require(game.SupplyFor(secondTruck)?.Stage!=SupplyStage.Standby?null:"Truck stood by for a team that reported low stores");
+                var setOff=driver.Position;
+                for (int i=0;i<60*Production.TicksPerSecond && (driver.Position-setOff).magnitude<8;i++) game.Tick();
+                Require((driver.Position-setOff).magnitude>=8?null:"Truck never set off for the emptied team: "+Trip());
+                // Tracking needs at least the next 24 ticks of driving left.
+                Require((driver.Position-shooters.Position).magnitude>game.Company.TruckReach+8?null:"Truck already beside the team before tracking: "+Trip());
                 yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,secondTruck.Id));
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyView,2));
                 var tracked=hud.ToMap(center);
+                var started=driver.Position;
                 for (int i=0;i<24;i++) game.Tick();
                 for (int i=0;i<3;i++) yield return null;
-                Require(Vector2.Distance(hud.ToMap(center),tracked)>1 &&
-                    Vector2.Distance(hud.ToMap(center),field.View.Member(secondTruck,0).Ground())<.35f?
-                    null:"Tracking did not follow a moving field truck");
+                float panned=Vector2.Distance(hud.ToMap(center),tracked),off=Vector2.Distance(hud.ToMap(center),field.View.Member(secondTruck,0).Ground());
+                Require(panned>1 && off<.35f?
+                    null:$"Tracking did not follow a moving field truck: view moved {panned:F2} m, {off:F2} m off the truck, truck drove {(driver.Position-started).magnitude:F1} m; "+Trip());
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"SupplyTracking");
