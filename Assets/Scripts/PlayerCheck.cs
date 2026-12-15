@@ -35,6 +35,43 @@ namespace Siltline
         }
     }
 
+    enum ReachSurface { Card, Legend, Field, Map, Tooltip }
+
+    public sealed partial class FieldHud
+    {
+        // The HUD is one mesh. Match the glyphs it actually submitted, using
+        // Text to lay out the reference in the unused tail of the same buffers.
+        internal bool ShowsReach(string text,ReachSurface surface)
+        {
+            if (surface==ReachSurface.Tooltip) return hint?.Contains(text)==true;
+            int drawn=vertexCount,letters=glyphs;
+            Text(text,0,0,16,white,Type.Heavy);
+            int length=vertexCount-drawn;
+            vertexCount=drawn;
+            glyphs=letters;
+            if (length==0 || drawn+length>=MaxVertices) return false;
+            var area=surface switch
+            {
+                ReachSurface.Card => card,
+                ReachSurface.Legend => new Rect(w-Side,DrawerTop,Side,h-DrawerTop),
+                ReachSurface.Map => chart,
+                _ => new Rect(0,0,w-Side,h)
+            };
+            var expected=coordinates.AsSpan(drawn,length);
+            for (int i=0;i+length<=drawn;i+=4)
+            {
+                if (coordinates[i]!=expected[0] || !coordinates.AsSpan(i,length).SequenceEqual(expected)) continue;
+                var a=positions[i]/Scale;
+                var b=positions[i+length-2]/Scale;
+                var label=Rect.MinMaxRect(a.x,-a.y,b.x,-b.y);
+                if (surface==ReachSurface.Field && (label.Overlaps(card) || label.Overlaps(ticker) ||
+                    label.Overlaps(roster) || label.Overlaps(fieldControls))) continue;
+                if (area.Contains(label.min) && area.Contains(label.max)) return true;
+            }
+            return false;
+        }
+    }
+
     // Build checks run only when launched with an explicit flag: -batchmode
     // -siltline-smoke for headless captures, -siltline-bench for a timed window.
     // A normal play session never starts either of them.
@@ -1563,6 +1600,60 @@ namespace Siltline
             }
             else if (Flag("-check-drone"))
             {
+                var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                // Keep the report and aircraft still while we compare the same
+                // selection on the field, inset map and district map.
+                IEnumerator Reach(Group selected,Vector2 center,float radius)
+                {
+                    var rig=field.Rig;
+                    var role=selected.Role;
+                    var button=role==Role.Mortar ? Action.AimMission : role==Role.Drone ? Action.FindDrone : Action.FindReport;
+                    string outer=$"{radius:0} m";
+                    string distance=role==Role.Mortar ? $"{Skirmish.MortarMinimum:0}–{outer}" : outer;
+                    bool resume=!field.Paused;
+                    if (resume) field.Act(Action.Pause);
+                    // Measure the rig's own limit at this bearing and aspect.
+                    rig.Frame(center,float.MaxValue);
+                    float limit=rig.Span;
+                    rig.Center(center,true);
+                    field.Act(Action.Recruit);
+                    yield return null;
+                    Save(lens,target,role+"RangeEdge");
+                    Require(field.First==selected && rig.Span<radius && hud.ShowsReach(distance,ReachSurface.Field) ?
+                        null : $"{role} missing off-screen marker for {distance}");
+                    Require(hud.HasPanelControl(Action.Map,0) && hud.ShowsReach(outer,ReachSurface.Map) ?
+                        null : $"{role} minimap missing {outer}");
+                    yield return CompactSupport(hud,lens,target,button,role+"RangeCompact",outer);
+                    field.Act(Action.Chart);
+                    yield return null;
+                    Save(lens,target,role+"RangeChart");
+                    Require(hud.ExpandedMap && hud.ShowsReach(distance,ReachSurface.Legend) ?
+                        null : $"{role} map legend missing {distance}");
+                    Require(hud.ShowsReach(distance,ReachSurface.Map) ? null : $"{role} district map missing {distance}");
+                    field.Act(Action.Chart);
+                    rig.Center(Battlefield.Mirror(center),true);
+                    yield return null;
+                    // Only Find drone fits the view in play. Use the same fit
+                    // for the other field captures without changing F's meaning.
+                    if (role==Role.Drone) field.Act(Action.FindDrone);
+                    else rig.Frame(center,hud.SupportSpan(radius));
+                    yield return null;
+                    for (int i=0;i<90 && rig.Gliding;i++) yield return null;
+                    Save(lens,target,role+"Range");
+                    Require(!hud.ExpandedMap && hud.ShowsReach(distance,ReachSurface.Card) ? null : $"{role} card missing {distance}");
+                    Require(hud.ShowsReach(distance,ReachSurface.Field) ? null : $"{role} field missing {distance}");
+                    Require(Vector2.Distance(rig.Focus,center)<1 ? null : $"{role} focus {rig.Focus} missed {center}");
+                    float minimum=Mathf.Min(2*radius,limit);
+                    Require(!rig.Gliding && rig.Span>=minimum-.01f && rig.Span<=limit+.01f ?
+                        null : $"{role} focus span {rig.Span} outside {minimum}–{limit} for {distance}");
+                    Point(mouse,hud.ControlCenter(button));
+                    yield return null;
+                    Canvas.ForceUpdateCanvases();
+                    Require(hud.ShowsReach(distance,ReachSurface.Tooltip) ? null : $"{role} {button} tooltip missing {distance}");
+                    Point(mouse,new Vector2(target.width,target.height)*.5f);
+                    if (resume) field.Act(Action.Pause);
+                }
+
                 var origin=game.Map.Layout.home+Vector2.right*25;
                 var team=game.StageCheck(1,Role.Drone,origin);
                 var group=game.Groups[team.Id];
@@ -1579,7 +1670,6 @@ namespace Siltline
                 Save(lens,target,"DroneChart");
                 field.Act(Action.Chart);
                 for (int i=0;i<4;i++) yield return null;
-                var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
                 yield return Click(mouse,hud.ControlCenter(Action.FindDrone));
                 for (int i=0;i<12;i++) yield return null;
                 Require(game.DronePose(group,1,out var air) ? null : "Lost flight while opening chart");
@@ -1598,6 +1688,7 @@ namespace Siltline
                 Save(lens,target,"DroneFlight");
                 lens.orthographicSize=span;
                 lens.transform.position=cameraHome;
+                yield return Reach(group,air.Ground(),Skirmish.DroneRadius);
                 Require(game.Move(group,game.Map.Yard) ? null : "Drone team refused movement");
                 for (int i=0;i<60 && group.Scouting;i++) yield return null;
                 Require(!group.Scouting ? null : "Drone kept scouting after recall");
@@ -1638,6 +1729,7 @@ namespace Siltline
                 for (int i=0;i<80;i++) yield return null;
                 Require(Vector2.Distance(field.Rig.Focus,point)<10 ? null : "Find target missed its point");
                 Save(lens,target,"SupportTarget");
+                yield return Reach(battery,battery.Position,Skirmish.MortarMaximum);
                 foreach (var role in new[]{Role.Sniper,Role.AntiArmor})
                 {
                     // Use separate clearings so the previous contact cannot
@@ -1679,6 +1771,7 @@ namespace Siltline
                     Require(hud.SupportPoint(unit).HasValue ? null : "No current report for "+role);
                     Require(hud.HasPanelControl(Action.FindReport,0) ? null : "No report control for "+role);
                     Save(lens,target,role+"Support");
+                    if (role==Role.Sniper) yield return Reach(unit,unit.Reports[0].Position,pair.People[0].Range);
                 }
                 var armor=game.StageCheck(1,Role.Tank,origin+new Vector2(0,18));
                 var tankCard=game.Groups[armor.Id];
@@ -4315,7 +4408,7 @@ namespace Siltline
 
         // Four of our tanks driving in column past the middle of a mid-zoom
         // view, as a player hears them: Convoy.wav and three stills.
-        static IEnumerator CompactSupport(FieldHud hud,Camera lens,RenderTexture target,Action action,string name)
+        static IEnumerator CompactSupport(FieldHud hud,Camera lens,RenderTexture target,Action action,string name,string reach=null)
         {
             var small=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
             lens.targetTexture=small;
@@ -4323,6 +4416,9 @@ namespace Siltline
             var hit=hud.Hit(hud.ControlCenter(action),out bool label);
             Require(!label && hit.Item1==action ? null : "Covered support control: "+name);
             Save(lens,small,name);
+            if (reach!=null)
+                Require(hud.ShowsReach(reach,ReachSurface.Map) && hud.ShowsReach(reach,ReachSurface.Field) ?
+                    null : $"{name} missing {reach} on the minimap or field");
             lens.targetTexture=target;
             small.Release();
             Destroy(small);
@@ -4780,6 +4876,8 @@ namespace Siltline
             Require(Ready() ? null : "the fire mission never reached the tube");
             Require(crew.Mission.Ordered ? null : "Manual order did not take priority");
             Save(lens,target,"MortarStatus");
+            Require(hud.ShowsReach($"{Skirmish.MortarMinimum:0}–{Skirmish.MortarMaximum:0} m",ReachSurface.Card) ?
+                null : "Mortar status card lost its range during the mission");
             yield return CompactSupport(hud,lens,target,Action.AimMission,"MortarCompact");
             bool listener=Flag("-check-listener");
             yield return Recording("MortarLaunch",150,listener?0:1,lens,target);
