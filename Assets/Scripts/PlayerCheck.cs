@@ -497,6 +497,9 @@ namespace Siltline
                 yield return null;
                 CheckOpening(field);
                 Require(field.Paused && field.Game.Ticks==0 ? null : "Start paused");
+                // Headless play may still have the loading sheet's hit boxes
+                // until the canvas is flushed for the first field frame.
+                Canvas.ForceUpdateCanvases();
                 float fullInset=hud.Inset;
                 var mapCenter=hud.ControlCenter(Action.Map);
                 yield return Click(mouse,hud.ControlCenter(Action.ToggleSidebar));
@@ -511,7 +514,9 @@ namespace Siltline
                 Require(hud.ExpandedMap && hud.Inset==fullInset?null:"Folded map was clipped");
                 yield return Escape();
                 yield return Click(mouse,hud.ControlCenter(Action.ToggleSidebar));
-                Require(hud.ControlCenter(Action.Map)==mapCenter && hud.Inset==fullInset &&
+                Canvas.ForceUpdateCanvases();
+                Require(hud.Inset==fullInset && hud.HasPanelControl(Action.Map,0) &&
+                    hud.ControlCenter(Action.Map)==mapCenter &&
                     field.Paused && field.Game.Ticks==0?null:"Sidebar round trip moved the map or advanced play");
                 field.Act(Action.Pause);
                 for (int i=0;i<10;i++) yield return null;
