@@ -43,11 +43,13 @@ namespace Siltline
                 return offer.Compatible && !offer.Battle && offer.Open==LanSession.MaxPlayers-seat;
             }
 
-            bool Ready()
+            bool AllSeated()
             {
-                for (int i=1;i<players;i++) if (!lan.Seats[i].Connected || !lan.Seats[i].Ready) return false;
-                return lan.StartBlocker==null;
+                for (int i=1;i<players;i++) if (!lan.Seats[i].Connected) return false;
+                return true;
             }
+
+            bool Ready() => AllSeated() && lan.StartBlocker==null;
 
             IEnumerator Leave()
             {
@@ -74,6 +76,13 @@ namespace Siltline
                     field.Act(Action.ChangeMode,(int)BattleMode.TownControl);
                     field.Act(Action.Duration,5);
                     field.Act(Action.Deploy);
+                    if (versus)
+                    {
+                        yield return Until(()=>lan.Seats[1].Connected,"first guest");
+                        field.Act(Action.LanSide,1);
+                    }
+                    yield return Until(AllSeated,"full lobby");
+                    Capture("MultiLobby");
                     yield return Until(Ready,"all seated and ready");
                     int revision=lan.Revision;
                     field.Act(Action.LanSettings);
@@ -81,8 +90,8 @@ namespace Siltline
                     field.Act(Action.Deploy);
                     Verify(lan.Revision>revision && lan.StartBlocker!=null,"start remained enabled");
                     for (int i=1;i<players;i++) Verify(!lan.Seats[i].Ready,"stale ready for seat "+i);
-                    if (versus) field.Act(Action.LanSide,1);
                     yield return Until(Ready,"ready after settings");
+                    Capture("MultiReady");
                     field.Act(Action.LanStart);
                 }
                 else
@@ -92,6 +101,8 @@ namespace Siltline
                     lan.Join(local);
                     yield return Until(()=>lan.Stage==LanStage.Ready,"join");
                     Verify(lan.LocalSeat==seat,"wrong seat "+lan.LocalSeat);
+                    yield return Until(()=>AllSeated() && lan.Versus==versus,"full lobby");
+                    Capture("Seat"+seat+"Lobby");
                     int ready=0;
                     yield return Until(()=>{
                         if (lan.Stage!=LanStage.Ready) return true;
@@ -105,6 +116,7 @@ namespace Siltline
                 int side=versus && seat==1 ? -1 : 1;
                 Verify(lan.LocalSeat==seat && lan.Versus==versus && lan.LocalSide==side && match.Viewer==side,
                     "wrong side or viewer");
+                foreach (var unit in match.OwnGroups) Verify(unit.Side==lan.LocalSide,"another side in own groups");
                 Verify(match.Rules.Towns && match.Rules.Minutes==10 && match.Rules.Equals(lan.Rules) &&
                     match.Map.Layout.Id==lan.Map,"settings differed");
                 if (host)
@@ -112,6 +124,7 @@ namespace Siltline
                     if (lan.Paused) field.Act(Action.Pause);
                     field.Act(Action.Speed,4);
                 }
+                else Capture("Seat"+seat+"Field");
                 bool command=host || side<0;
                 if (command)
                 {
