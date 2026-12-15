@@ -923,5 +923,46 @@ namespace Siltline
                 return;
             }
         }
+
+#if UNITY_EDITOR
+        // Exercise the same projection, lettering, reservations and hit areas
+        // without a camera, renderer or a running FieldGame.
+        internal void BindSupplyCheck(FieldGame field)
+        {
+            play=field;
+            var data=JsonUtility.FromJson<Metrics>(Resources.Load<TextAsset>("Field/Widths").text);
+            widths=new[] { data.book,data.heavy,data.numbers };
+            page=Action.Chart;
+            layer=MapLayer.Supply;
+        }
+
+        internal TruckReport CheckTruck(Group group) => Report(group);
+
+        internal (Rect area,Vector2? stop,List<(Vector2 a,Vector2 b)> leg) PreviewSupply(
+            Vector2 resolution,Group focus=null,Vector2 pointer=default)
+        {
+            rectTransform.sizeDelta=resolution;
+            MeasureScreen();
+            vertexCount=0;
+            hits.Clear();
+            mouse=pointer;
+            ResetSupply();
+            ReadNetwork();
+            if (focus!=null) InspectTruck(focus);
+            FitNetwork();
+            MeasureSupply();
+            SupplyChart();
+            return (chart,selectedStop,selectedLeg);
+        }
+
+        internal IEnumerable<(Group group,Site site,Rect pin,Rect tag,int trucks,int waiting)> SupplyCheckLabels()
+        {
+            foreach (var (index,box) in stockLabels)
+            {
+                var mark=supplyMarks[index];
+                yield return (mark.Point.Group,mark.Point.Site,mark.Pin,box,mark.Grouped?mark.Count:1,mark.Waiting);
+            }
+        }
+#endif
     }
 }
