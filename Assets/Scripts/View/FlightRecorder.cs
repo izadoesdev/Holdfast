@@ -57,6 +57,17 @@ namespace Siltline
         public int Dumps { get; private set; }
         public string LastReason { get; private set; }
 
+        internal void Clear()
+        {
+            System.Array.Clear(ring,0,ring.Length);
+            next=count=returnFrames=Dumps=0;
+            previous=lastDump=lastMotionDump=lastStallDump=previousCpu=0;
+            Gpu=-1;
+            returnedAt=-1;
+            LastReason=null;
+            text=null;
+        }
+
         public void Record(FieldCamera rig, bool focused, bool live, bool following, bool modal, bool resumed, bool loading)
         {
             double now = Time.realtimeSinceStartupAsDouble;

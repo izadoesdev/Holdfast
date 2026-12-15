@@ -200,14 +200,20 @@ See [difficulty and settings](README.md#difficulty-and-settings) for every categ
 
 In the desktop game, open **Settings → Gameplay → Diagnostics**.
 
-- **Local** is the default. Press **F8** when something goes wrong to mark
-  the moment in the local event log. The game records slow frames, stalled
-  units, order failures, unattended objectives, radio activity and LAN issues.
-- **Off** stops recording and drops the current match report.
-- **Share** also sends one summary to Databuddy when a match ends or you
-  leave it. It includes the game version, platform, game settings, result,
-  duration, performance and event counts. It excludes names, player IDs,
-  chat, network addresses, file paths and the detailed event log.
+- **Share** is the default. It keeps local logs and sends a summary to
+  Databuddy when a match ends or you leave it through the menu. The summary
+  includes the game version, platform, match settings, result, duration,
+  performance and event counts. It excludes names, player IDs, chat, network
+  addresses, file paths and the detailed log.
+- **Local** stops sharing and keeps logs only on this device.
+- **Off** stops both and drops the current match report.
+
+Click the Databuddy notice on the title screen to go straight to this setting.
+Resetting gameplay leaves your choice alone. With logging on, press **F8**
+to mark a problem in the local event log. It records slow frames, stalled
+units, order failures, unattended objectives, radio activity and LAN issues.
+The local player log includes performance timings and short camera and
+control traces around marked problems and stalls. These stay on the device.
 
 The **Diagnostics** folder in the game's local data contains **summary.txt**,
 **matches.ndjson** and rotating **events-*.ndjson** files. The game keeps up

@@ -60,6 +60,9 @@ namespace Siltline
 
     internal sealed class Preferences
     {
+        internal const int Share=2;
+        internal bool ShareMatches => Diagnostics.Value==Share && Application.platform!=RuntimePlatform.WebGLPlayer;
+        internal readonly int DiagnosticsPage;
         static Preference Toggle(string key,string label,string help,bool enabled=true) =>
             new(key,label,help,enabled?1:0,new[]{0,1},new[]{"Off","On"});
 
@@ -174,8 +177,8 @@ namespace Siltline
             DoubleClick=Numbers("DoubleClickMs","Double-click window","Select all visible units of the same kind by clicking twice within this interval.",400," ms",250,400,550,700),
             Drag=Numbers("DragPixels","Box selection","Pointer travel needed to start a selection rectangle.",7," px",4,7,10,14),
             FogOfWar=Toggle("FogOfWar","Fog of war","Turn off to see all enemy units and bases. Both sides keep their normal sight."),
-            Diagnostics=new("MatchDiagnostics","Diagnostics","Keep logs locally for 14 days. Share also sends match totals to Databuddy, without player IDs.",1,
-                new[]{0,1,2},new[]{"Off","Local","Share"}),
+            Diagnostics=new("MatchDiagnostics","Diagnostics","Off stops recording. Local keeps logs on this device. Share also sends a match summary.",Share,
+                new[]{0,1,Share},new[]{"Off","Local","Share"}),
             Modifier=Toggle("ModifierOrders","Ctrl / Cmd click","Treat Ctrl or Command plus left click as a right-click order.");
 
         internal readonly (string name,Preference[] rows)[] Pages;
@@ -231,6 +234,7 @@ namespace Siltline
                 ("Gameplay",Application.platform==RuntimePlatform.WebGLPlayer ?
                     new[]{StartPaused,FocusPause,Fast,FogOfWar} : new[]{StartPaused,FocusPause,Fast,FogOfWar,Diagnostics})
             };
+            DiagnosticsPage=System.Array.FindIndex(Pages,p=>System.Array.IndexOf(p.rows,Diagnostics)>=0);
         }
     }
 }

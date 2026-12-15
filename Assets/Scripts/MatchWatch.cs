@@ -47,6 +47,8 @@ namespace Siltline
 
         internal event System.Action<MatchReport> MatchClosed;
         internal bool Enabled => core?.Enabled==true;
+        internal bool CanShare => Enabled && useDefault;
+        internal bool DisabledByFlag => optedOut;
 
         internal MatchWatch(LanSession lan,bool enabled,string[] args=null)
         {

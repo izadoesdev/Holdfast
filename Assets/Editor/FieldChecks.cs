@@ -124,7 +124,7 @@ namespace Siltline.Editor
                 if (mac) EditorUserBuildSettings.SetPlatformSettings("Standalone","OSXUniversal","Architecture",
                     Array.IndexOf(args,"-universal")>=0 ? "x64ARM64" : "ARM64");
             }
-            PlayerSettings.enableFrameTimingStats=Array.IndexOf(args,"-gpu-timing")>=0;
+            PlayerSettings.enableFrameTimingStats=!web || Array.IndexOf(args,"-gpu-timing")>=0;
             // -log-shaders: a development player logs every shader variant it first uses.
             UnityEngine.Rendering.GraphicsSettings.logWhenShaderIsCompiled=Array.IndexOf(args,"-log-shaders")>=0;
             var scenes=Array.ConvertAll(Array.FindAll(EditorBuildSettings.scenes,s => s.enabled),s => s.path);

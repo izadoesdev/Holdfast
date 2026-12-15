@@ -99,12 +99,14 @@ namespace Siltline
             if (SavedOptions.Flag("-check-towns"))
             {
                 yield return TownBattle();
-                Debug.Log("Headless check passed: TOWNS default, navigation, orders, contest, scoring, victory and rematch");
+                PlayerCheck.Passed("Headless check passed: TOWNS default, navigation, orders, contest, scoring, victory and rematch");
                 Application.Quit();
                 yield break;
             }
             Check(field.Prefs.FogOfWar.Enabled==(read==0) && field.View.RevealEnemies==(read==1),
                 "default or saved fog of war setting");
+            Check(read==0 ? field.Prefs.ShareMatches : !field.Prefs.Diagnostics.Enabled,
+                "fresh installation must share, saved opt-out must survive relaunch");
             if (read==1)
                 Check(field.Prefs.Distance.Value==90 && Pipeline.shadowDistance==90 &&
                     field.Setup.Mode==BattleMode.Holdout && field.Setup.Rival==Difficulty.Regular &&
@@ -151,6 +153,30 @@ namespace Siltline
             Input();
             yield return null;
             Frame(Panel.Options);
+            int privacy=Array.IndexOf(prefs.Rows,prefs.Diagnostics)*10;
+            Input(click:Action.SetPreference,id:privacy+1);
+            yield return null;
+            Frame(Panel.Options);
+            Check(prefs.Diagnostics.Enabled && field.Recording && !prefs.ShareMatches,"local recording should not share");
+            Input();
+            yield return null;
+            Frame(Panel.Options);
+            Input(click:Action.SetPreference,id:privacy);
+            yield return null;
+            Frame(Panel.Options);
+            Input();
+            yield return null;
+            Frame(Panel.Options);
+            if (read==0)
+            {
+                Input(click:Action.Defaults);
+                yield return null;
+                Frame(Panel.Options);
+                Input();
+                yield return null;
+                Frame(Panel.Options);
+            }
+            Check(!prefs.Diagnostics.Enabled && !field.Recording && !prefs.ShareMatches,"gameplay reset changed diagnostics");
             Input(click:Action.SetPreference,id:Array.IndexOf(prefs.Rows,prefs.FogOfWar)*10+read);
             yield return null;
             Frame(Panel.Options);
@@ -268,7 +294,7 @@ namespace Siltline
             }
             string result=FormattableString.Invariant($"menu={menuMs:F2} battle={battleMs:F2}");
             foreach (var pair in peaks) result+=FormattableString.Invariant($" {pair.Key}={pair.Value:F2}");
-            Debug.Log("Headless check passed: FLOW passed "+result);
+            PlayerCheck.Passed("Headless check passed: FLOW passed "+result);
             Application.Quit();
         }
 

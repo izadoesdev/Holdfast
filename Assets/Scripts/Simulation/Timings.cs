@@ -5,8 +5,8 @@ namespace Siltline
 {
     // Main-thread CPU cost of each simulation and view system per tick or frame,
     // kept as the worst sample and a fixed histogram for the 99th percentile, so
-    // measuring allocates nothing. Off unless a check turns it on or the game is
-    // launched with -siltline-timings (then the game logs it every 30 seconds).
+    // measuring allocates nothing. The desktop game reports every 30 seconds
+    // with diagnostics on. Checks can also enable timing for a specific window.
     // CPU time, like the editor's LoadChecks: another process taking the core
     // (a dozen Unity runs on this Mac) doesn't count against our budgets. A tick
     // whose wall time runs well past its CPU time waited on something else; it
@@ -153,6 +153,8 @@ namespace Siltline
             System.Array.Clear(samples,0,Parts);
             System.Array.Clear(total,0,Parts);
             System.Array.Clear(histogram,0,histogram.Length);
+            System.Array.Clear(latest,0,Parts);
+            tickWall = 0;
             stalls = 0;
             worstStallWall = worstStallCpu = 0;
         }

@@ -308,9 +308,20 @@ namespace Siltline
                 top+=i==0?firstPitch:pitch;
             }
 
-            // Use the district survey and known town owners. The inset is
-            // a reference while paused and never takes over map input.
-            if (main) return;
+            if (main)
+            {
+                var prefs=play.Prefs;
+                if (prefs.ShareMatches && play.Recording)
+                {
+                    var link=new Rect(w-x-390,h-60,390,42);
+                    bool hot=Hitbox(link,Action.SettingsPage,id:prefs.DiagnosticsPage);
+                    ControlFace(link,hot);
+                    Text("Databuddy match summaries on",link.x+12,link.center.y,17,hot?white:paper,max:286);
+                    Text("Change",link.xMax-14,link.center.y,18,amber,Type.Heavy,Align.Right);
+                }
+                return;
+            }
+            // The inset is a reference while paused and never takes over map input.
             var plate=new Rect(w-x-414,h-192,414,148);
             PanelPlate(plate,ink);
             var map=new Rect(plate.x+12,plate.y+12,155,124);
@@ -878,10 +889,10 @@ namespace Siltline
                 for (int i=0;i<item.Labels.Length;i++)
                     Option(new Rect(controls+i*width,at,width-6,pitch-5),item.Labels[i],Action.SetPreference,selected==i,row*10+i);
             }
-            if (System.Array.IndexOf(prefs.Rows,prefs.Diagnostics)>=0)
+            if (prefs.Page==prefs.DiagnosticsPage)
             {
-                Text("Local keeps logs on this device for 14 days.",x,y+400,18,paper,max:r.xMax-x);
-                Text("Share also sends match totals to Databuddy. No player IDs or log files.",x,y+426,18,paper,max:r.xMax-x);
+                Text("Local keeps logs here for 14 days. Off stops recording.",x,y+400,18,paper,max:r.xMax-x);
+                Text("Share sends results and performance totals to Databuddy. No names, IDs or logs.",x,y+426,18,paper,max:r.xMax-x);
             }
             Shade(new Rect(x,y+460,r.xMax-x,40),slate,ink);
             Text(help,x+12,y+480,18,paper,max:r.xMax-x-24);

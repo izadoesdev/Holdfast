@@ -162,6 +162,30 @@ class Harness
             d.EndMatch("left",1);
             return;
         }
+        if (mode=="bursts")
+        {
+            // More distinct arrivals than the initial queue size. Exactly
+            // 60 seconds later the oldest tick must no longer count.
+            for (int i=0; i<2; i++)
+            {
+                for (int j=0;j<120;j++)
+                {
+                    float at=i*60+j*.5f;
+                    d.RadioCall(at);
+                    d.RadioTraffic(at);
+                    d.RadioTraffic(at);
+                }
+            }
+            for (int j=0;j<100;j++) d.RadioCall(300);
+            var error=FieldDiagnostics.Code("Road blocked");
+            Event(DiagKind.TruckOrderFailed,code:error);
+            Event(DiagKind.TruckOrderFailed,code:error);
+            d.EndMatch("left",301);
+            Check(d.Summary.Contains("2 × Road blocked"),"missing truck error count");
+            d.BeginMatch(facts);
+            d.RadioCall(1);
+            Event(DiagKind.TruckOrderFailed,code:FieldDiagnostics.Code("No free truck"));
+        }
         if (mode=="radio" || mode=="traffic")
         {
             for (int i=0;i<90;i++) d.RadioTraffic(i*.05f);
@@ -294,6 +318,13 @@ class DiagnosticsTests(unittest.TestCase):
         _, warnings = self.run_case("warning")
         self.assertEqual(len(warnings), 3)
         self.assertEqual(sum(e["w"] for e in self.events()), 5)
+
+    def test_bursts_expire_and_sparse_counts_reset(self):
+        reports, _ = self.run_case("bursts")
+        self.assertEqual([r["radio_peak_per_minute"] for r in reports], [120, 1])
+        self.assertEqual([(e["a"], e["b"]) for e in self.events() if e["k"] == "radio_traffic"], [(240, 480)])
+        self.assertNotIn("Road blocked", self.summary.read_text())
+        self.assertIn("1 × No free truck", self.summary.read_text())
 
     def test_independent_radio_clocks(self):
         (quiet,), warnings = self.run_case("traffic")

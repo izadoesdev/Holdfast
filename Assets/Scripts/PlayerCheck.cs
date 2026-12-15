@@ -4,6 +4,7 @@ using System;
 using System.Collections;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Unity.Collections;
 using UnityEngine.SceneManagement;
 
@@ -344,7 +345,7 @@ namespace Siltline
                         ? null : "Restart changed district "+id);
                 }
                 yield return WinterContacts(field,hud,lens,target);
-                Debug.Log("Headless check passed: snow");
+                Passed("Headless check passed: snow");
                 Application.Quit();
                 yield break;
             }
@@ -433,7 +434,7 @@ namespace Siltline
                     Directory.Exists(Path.Combine(folder,"Probe.app","Contents")) ?
                     null : "Installer preparation failed: "+folder);
                 Directory.Delete(folder,true);
-                Debug.Log($"Headless check passed: verified public v{check.Version}, {check.Size} bytes, staged and cancelled");
+                Passed($"Headless check passed: verified public v{check.Version}, {check.Size} bytes, staged and cancelled");
                 Application.Quit();
                 yield break;
             }
@@ -446,7 +447,7 @@ namespace Siltline
                         Require(!field.Training.Available && !field.Training.Active ? null : "Training enabled during LAN");
                     yield return session.Current;
                 }
-                Debug.Log("Headless check passed: LAN");
+                Passed("Headless check passed: LAN");
                 Application.Quit();
                 yield break;
             }
@@ -501,7 +502,15 @@ namespace Siltline
                 yield return PressKey(UnityEngine.InputSystem.Key.F1);
                 Require(field.Menu==Panel.Main ? null : "F1 did not close the guide");
                 yield return CheckTraining(field,hud,lens,target);
+                Canvas.ForceUpdateCanvases();
+                yield return Click(mouse,hud.ControlCenter(Action.SettingsPage,field.Prefs.DiagnosticsPage));
+                Require(field.Menu==Panel.Options && field.Prefs.Page==field.Prefs.DiagnosticsPage &&
+                    field.Prefs.ShareMatches && !field.Diagnostics.CanShare ? null :
+                    "Databuddy shortcut, fresh default or automated session isolation failed");
+                yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+                Require(field.Menu==Panel.Main ? null : "Cannot leave diagnostics");
                 field.Act(Action.Options);
+                field.Act(Action.SettingsPage,0);
                 yield return null;
                 Save(lens,target,"Settings");
                 var prefs=field.Prefs;
@@ -711,7 +720,7 @@ namespace Siltline
                     Require(field.Menu==Panel.Field && field.Game.Rules.Mode==mode && field.Game.Ticks==0 ? null : "Rematch");
                     CheckOpening(field);
                 }
-                Debug.Log("Headless check passed: menus");
+                Passed("Headless check passed: menus");
                 Application.Quit();
                 yield break;
             }
@@ -1731,7 +1740,7 @@ namespace Siltline
             lens.targetTexture=null;
             target.Release();
             Destroy(target);
-            Debug.Log("Headless check passed");
+            Passed("Headless check passed");
             if (current==null) Application.Quit();
         }
 
@@ -6283,17 +6292,42 @@ namespace Siltline
             camera.Render();
             var previous=RenderTexture.active;
             RenderTexture.active=buffer;
-            pixels.ReadPixels(new Rect(0,0,buffer.width,buffer.height),0,0);
-            RenderTexture.active=previous;
+            try { pixels.ReadPixels(new Rect(0,0,buffer.width,buffer.height),0,0,false); }
+            finally { RenderTexture.active=previous; }
+        }
+
+        // At most one PNG is in flight. Wait before reusing its bytes, and
+        // propagate encoder and file errors before a check can claim success.
+        static Task writing=Task.CompletedTask;
+        static byte[] rgb;
+
+        internal static void Passed(string message)
+        {
+            writing.GetAwaiter().GetResult();
+            rgb=null;
+            Debug.Log(message);
         }
 
         internal static void Save(Camera camera,RenderTexture buffer,string name,bool jpg=false)
         {
             var pixels=new Texture2D(buffer.width,buffer.height,TextureFormat.RGB24,false);
-            Capture(camera,buffer,pixels);
-            string dest=Path.GetFullPath(Path.Combine(Application.dataPath,"../../"+name+(jpg ? ".jpg" : ".png")));
-            File.WriteAllBytes(dest,jpg ? pixels.EncodeToJPG(92) : pixels.EncodeToPNG());
-            Destroy(pixels);
+            try
+            {
+                Capture(camera,buffer,pixels);
+                string dest=Path.GetFullPath(Path.Combine(Application.dataPath,"../../"+name+(jpg ? ".jpg" : ".png")));
+                if (jpg) { File.WriteAllBytes(dest,pixels.EncodeToJPG(92)); return; }
+
+                // Only native rendering and the readback need the Unity thread.
+                var data=pixels.GetRawTextureData<byte>();
+                var format=pixels.graphicsFormat;
+                uint w=(uint)pixels.width,h=(uint)pixels.height;
+                writing.GetAwaiter().GetResult();
+                if (rgb==null || rgb.Length!=data.Length) rgb=new byte[data.Length];
+                data.CopyTo(rgb);
+                var bytes=rgb;
+                writing=Task.Run(()=>File.WriteAllBytes(dest,ImageConversion.EncodeArrayToPNG(bytes,format,w,h)));
+            }
+            finally { Destroy(pixels); }
         }
     }
 }

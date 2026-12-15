@@ -395,7 +395,22 @@ namespace Siltline
         void ApplyOptions()
         {
             Diagnostics.SetEnabled(Prefs.Diagnostics.Enabled);
-            sharing.SetEnabled(Diagnostics.Enabled && Prefs.Diagnostics.Value==2);
+            sharing.SetEnabled(Diagnostics.CanShare && Prefs.ShareMatches);
+            bool record=Prefs.Diagnostics.Enabled && !Diagnostics.DisabledByFlag;
+            if (record!=recording)
+            {
+                recording=record;
+                ResetFrameStats();
+                Recorder.Clear();
+                previousCpu=0;
+                previousUpdate=0;
+            }
+            // Headless checks control their own timed windows and never upload.
+            if (!SavedOptions.Check && !Application.isEditor && Application.platform!=RuntimePlatform.WebGLPlayer)
+            {
+                if (Timings.On!=record) Timings.Reset();
+                Timings.On=record;
+            }
             AudioListener.volume = Prefs.Mute.Enabled ? 0 : Prefs.Volume.Factor;
             FieldAudio.CombatVolume = Prefs.Combat.Factor;
             FieldAudio.EffectsVolume = Prefs.Effects.Factor;
@@ -422,7 +437,8 @@ namespace Siltline
         {
             if (option==null)
             {
-                foreach (var row in Prefs.Rows) row.Choose(-1);
+                // Resetting gameplay must never undo a privacy choice.
+                foreach (var row in Prefs.Rows) if (row!=Prefs.Diagnostics) row.Choose(-1);
             }
             else option.Choose(choice);
             bool window=option==Prefs.Window || option==Prefs.Size || option==Prefs.Refresh || (option==null && Prefs.Page==0);
@@ -652,13 +668,24 @@ namespace Siltline
         int collections, gapCount, steeringFrames, slowSteering, slowRun, longestRun;
         double previousUpdate, lastNote, focusedMs, gapMs;
         long previousCpu;
-        bool inGap;
+        bool inGap, recording;
+        internal bool Recording => recording;
         double gpuSum, gpuWorst;
         int gpuSamples;
         readonly List<float> frameTimes = new List<float>(4096);
         // The last five seconds of input and camera, dumped to the log on F8, on
         // unprompted camera motion and on stalls (see FlightRecorder).
         public readonly FlightRecorder Recorder = new FlightRecorder();
+
+        void ResetFrameStats()
+        {
+            frameTimes.Clear();
+            focusedMs = gapMs = 0;
+            gapCount = steeringFrames = slowSteering = slowRun = longestRun = 0;
+            gpuSum = gpuWorst = 0;
+            gpuSamples = 0;
+            inGap = false;
+        }
 
         void NoteFrame(bool gap)
         {
@@ -682,6 +709,7 @@ namespace Siltline
                     sampleSimulation=0;
                 }
             }
+            if (!recording && !Timings.On) return;
             long cpuNow = Timings.Cpu;
             float cpu = previousCpu != 0 ? (cpuNow-previousCpu)*1e-6f : 0;
             previousCpu = cpuNow;
@@ -742,11 +770,7 @@ namespace Siltline
                         Debug.Log("Timings view per frame: "+Timings.Report(Timings.FirstView,Timings.Part.Counters));
                         Timings.Reset();
                     }
-                    frameTimes.Clear();
-                    focusedMs = gapMs = 0;
-                    gapCount = steeringFrames = slowSteering = slowRun = longestRun = 0;
-                    gpuSum = gpuWorst = 0;
-                    gpuSamples = 0;
+                    ResetFrameStats();
                 }
             }
             inGap = gap;
@@ -776,7 +800,7 @@ namespace Siltline
             }
             Pace();
             video.UpdateScale();
-            if (Time.frameCount==120 || Time.frameCount==600)
+            if (recording && (Time.frameCount==120 || Time.frameCount==600))
                 Debug.Log($"Siltline rendering: frame {Time.frameCount}, focused={Application.isFocused}");
             bool focused = FocusOverride ?? (Application.isFocused || Application.isBatchMode);
             if (focused != hadFocus)
@@ -784,7 +808,7 @@ namespace Siltline
                 hadFocus = focused;
                 if (!focused && !Modal && !Lan.Active && Prefs.FocusPause.Enabled) Paused=true;
                 focusTransition = true;
-                Debug.Log($"Siltline focus: {(focused ? "back" : "lost")} at {Time.realtimeSinceStartup:F1} s");
+                if (recording) Debug.Log($"Siltline focus: {(focused ? "back" : "lost")} at {Time.realtimeSinceStartup:F1} s");
             }
             if (focusTransition) ResetSessionInput();
             // Behind another app the window keeps drawing (runInBackground), so
@@ -889,7 +913,7 @@ namespace Siltline
                 MouseOrders(mouse, hit, fieldLabel);
             // Recorded before the loading screen returns early, so a long frame
             // while the field is being prepared is caught too.
-            Recorder.Record(Rig, focused, Live, Following, Modal, resumed, arriving);
+            if (recording) Recorder.Record(Rig, focused, Live, Following, Modal, resumed, arriving);
             if (loading!=null) return;
 
             PreviewRoute=null;
@@ -2024,7 +2048,10 @@ namespace Siltline
                     if (!Lan.Guest) Paused=!Paused;
                     break;
                 case Action.Sound: ChangePreference(Prefs.Mute,Muted?0:1); break;
-                case Action.SettingsPage: Prefs.Page=id; break;
+                case Action.SettingsPage:
+                    if (Menu==Panel.Main) Push(Panel.Options);
+                    Prefs.Page=id;
+                    break;
                 case Action.CycleResolution: CycleMode(Prefs.Size,id); break;
                 case Action.CycleRefresh: CycleMode(Prefs.Refresh,id); break;
                 case Action.Preset:

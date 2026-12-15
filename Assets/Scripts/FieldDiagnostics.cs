@@ -140,7 +140,7 @@ namespace Siltline
         readonly List<MatchLine> history = new(HistoryLimit);
         readonly Queue<(DateTime day,string json)> unsaved = new(4);
         readonly string suffix = unchecked((uint)Guid.NewGuid().GetHashCode()).ToString("D10",Invariant);
-        readonly int[] truckErrors = new int[65536];
+        readonly Dictionary<ushort,int> truckErrors = new();
         readonly RadioMinute heard = new(1000), traffic = new(20);
         int emptyObjectives;
         double emptySeconds, focusedSeconds, nextSlow;
@@ -235,7 +235,7 @@ namespace Siltline
             Array.Clear(counts,0,counts.Length);
             Array.Clear(wall,0,wall.Length);
             Array.Clear(sim,0,sim.Length);
-            Array.Clear(truckErrors,0,truckErrors.Length);
+            truckErrors.Clear();
             heard.Reset();
             traffic.Reset();
             warned.Clear();
@@ -260,7 +260,11 @@ namespace Siltline
             ++counts[(int)e.Kind];
             if (e.Kind == DiagKind.LanFailed)
                 failure = (uint)e.A < Reasons.Length ? e.A : (int)LanFailure.Other;
-            if (e.Kind == DiagKind.TruckOrderFailed) ++truckErrors[e.Code];
+            if (e.Kind == DiagKind.TruckOrderFailed && e.Code != 0)
+            {
+                truckErrors.TryGetValue(e.Code,out int failures);
+                truckErrors[e.Code] = failures+1;
+            }
             // The observer sends one edge per change. Subtract each vacancy's start
             // and add its end, including the initial grace period and overlapping towns.
             if (e.Kind == DiagKind.ObjectiveEmpty)
@@ -306,44 +310,44 @@ namespace Siltline
             return 0;
         }
 
-        // (now - 60 s, now], in milliseconds for actual speech and in 20 Hz
-        // game ticks for traffic. Any number of lines can share a time bucket.
+        // Keep only occupied ticks in (now - 60 s, now]. Voice and network
+        // clocks keep their original millisecond and game-tick precision.
         sealed class RadioMinute
         {
-            readonly int[] buckets;
+            readonly Queue<(int tick,int calls)> earlier = new(64);
             readonly int frequency;
-            int tick, count;
+            int tick, current, count;
             internal int Peak, Total;
 
-            internal RadioMinute(int frequency)
-            {
-                this.frequency = frequency;
-                buckets = new int[60*frequency];
-            }
+            internal RadioMinute(int frequency) => this.frequency = frequency;
 
             internal void Reset()
             {
-                Array.Clear(buckets,0,buckets.Length);
-                tick = count = Peak = Total = 0;
+                earlier.Clear();
+                tick = current = count = Peak = Total = 0;
             }
 
             internal int Add(float seconds)
             {
                 int now = (int)(seconds*frequency+.5f);
-                if (now-tick >= buckets.Length)
+                if (now > tick)
                 {
-                    Array.Clear(buckets,0,buckets.Length);
-                    count = 0;
+                    int cutoff = now-60*frequency;
+                    if (tick <= cutoff)
+                    {
+                        earlier.Clear();
+                        count = 0;
+                    }
+                    else
+                    {
+                        while (earlier.Count > 0 && earlier.Peek().tick <= cutoff)
+                            count -= earlier.Dequeue().calls;
+                        if (current > 0) earlier.Enqueue((tick,current));
+                    }
                     tick = now;
+                    current = 0;
                 }
-                while (tick < now && count > 0)
-                {
-                    int slot = ++tick%buckets.Length;
-                    count -= buckets[slot];
-                    buckets[slot] = 0;
-                }
-                tick = Math.Max(tick,now);
-                ++buckets[tick%buckets.Length];
+                ++current;
                 ++Total;
                 Peak = Math.Max(Peak,++count);
                 return count;
@@ -429,10 +433,10 @@ namespace Siltline
                 {
                     ushort top = 0;
                     foreach (var code in Templates.Keys)
-                        if (truckErrors[code] > 0 && (top == 0 || truckErrors[code] > truckErrors[top])) top = code;
+                        if (truckErrors.TryGetValue(code,out int failures) && (top == 0 || failures > truckErrors[top])) top = code;
                     if (top == 0) break;
                     text.AppendLine($"  {truckErrors[top]} × {Templates[top]}");
-                    truckErrors[top] = 0;
+                    truckErrors.Remove(top);
                 }
             }
             if (Count(DiagKind.TruckRetry) > 0) text.AppendLine($"Truck retries: {Count(DiagKind.TruckRetry)}");
