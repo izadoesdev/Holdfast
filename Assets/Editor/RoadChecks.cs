@@ -475,12 +475,15 @@ namespace Siltline.Editor
             var start=new Vector2(185.5f,40.5f);
             var driver=new SupplyRun(start).Driver;
             var other=new SupplyRun(start-Vector2.right*6).Driver;
+            var road=new System.Collections.Generic.List<Vector2> { start+Vector2.right*.3f,start-Vector2.right*15 };
             other.Begin(start-Vector2.right*6,Vector2.up,false,start-Vector2.right*6,1);
             for (int tick=1;tick<=45;tick++)
             {
-                driver.Begin(start,Vector2.right,true,start-Vector2.right*15,1);
+                driver.Begin(start,Vector2.right,true,RoadUser.LaneTarget(start,road,0),1);
                 driver.Meet(other,roads,tick);
             }
+            if (!driver.BlockedStop(other.At) || driver.BlockedStop(other.At+Vector2.up*10))
+                throw new InvalidOperationException("Blocked approach confused with occupied destination");
             // A building leaves less than a turning radius ahead.
             roads.Block(start+Vector2.right*WheelSteer.TruckRadius,.8f,Travel.Wheel);
             var clear=driver.DetourStart(roads,other.At,false,WheelSteer.TruckRadius);

@@ -241,6 +241,14 @@ namespace Siltline
         internal readonly float HalfLength;
         internal const float HalfWidth=1.45f;
         internal bool Parked => !Moving || Still>=QueuedTicks;
+
+        // The first grid cell of a new route can be underneath the cab.
+        // Use the next leg for traffic, keeping the exact stop for steering.
+        internal static Vector2 LaneTarget(Vector2 at,System.Collections.Generic.List<Vector2> steps,int cursor) =>
+            cursor+1<steps.Count && (steps[cursor]-at).sqrMagnitude<1 ? steps[cursor+1] : steps[cursor];
+
+        internal bool BlockedStop(Vector2 goal) => Behind is { Moving:false } blocker &&
+            Routes.Overlap(Chassis,goal,(goal-At).normalized,blocker.Chassis,blocker.At,blocker.Facing);
         float eyeAt;
         internal float EyeAt(Battlefield map)
         {
@@ -2073,12 +2081,12 @@ namespace Siltline
                 // Within a few lengths of the spot and held by something that
                 // isn't moving off it (a vehicle parked or stuck there, someone
                 // down in the road): park here, short of it.
-                // A detour around a parked neighbour can be longer than
-                // the original trip. Report the obstruction within one hull
-                // length once the bypass has failed, even on a tight bend.
+                // A failed detour can leave a long bend to a nearby stop.
+                // Retrying the same route cannot open an occupied stop.
                 if (mode == Travel.Wheel && (Duty == Duty.Moving || Duty == Duty.Returning) &&
-                    (left < 20 || Driver!=null && direct<2*Driver.HalfLength && !detourFound && detourTried>=0) &&
-                    (Driver?.Behind is { } ahead && (!ahead.Moving || ahead.Still >= 60) || Driver?.HeldBy is { Mobile: false }))
+                    (Driver?.Behind is { Parked:true } || Driver?.HeldBy is { Mobile:false }) &&
+                    (left<20 || direct<20 && !detourFound && detourTried>=0 &&
+                        (direct<2*Driver.HalfLength || Driver.BlockedStop(destination))))
                 {
                     steps.Clear();
                     Velocity = Vector2.zero;
@@ -2322,8 +2330,7 @@ namespace Siltline
         // Where the driver is heading: past a waypoint less than a metre off,
         // which says nothing about the way on.
         internal bool Crosses(RoadUser wreck) => Walking && wreck.AcrossLane(Position,steps,cursor,Sight);
-        internal Vector2 RoadTarget => !Walking ? Position :
-            cursor+1 < steps.Count && (steps[cursor]-Position).sqrMagnitude < 1 ? steps[cursor+1] : steps[cursor];
+        internal Vector2 RoadTarget => Walking ? RoadUser.LaneTarget(Position,steps,cursor) : Position;
         internal void PullOver(Vector2 turn,Vector2 shoulder,Vector2 rejoin)
         {
             steps.Insert(cursor,rejoin);
