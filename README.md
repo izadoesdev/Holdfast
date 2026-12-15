@@ -464,8 +464,10 @@ out of the defenders' sight where the ground allows. Only then do both go in.
 
 ## Sight, fire and sound
 
-People pick out someone standing in the open at about 130 m (marksmen
-170 m, vehicles 145 m). Someone crouched, prone or dug in is seen only
+In open ground, most units spot a standing character at about 130 m.
+Vehicles see 145 m, scouts and the marksman's teammate 170 m, and the
+marksman 220 m. The marksman's dashed blue ring shows the shorter 190 m
+action range. Someone crouched, prone or dug in is seen only
 closer, and anyone firing much further. Rifles reach 80 m and machine guns
 100 m, but hits fall off steeply with distance, so long-range fire mostly
 pins people down.
@@ -482,8 +484,9 @@ Look for the Sova's round dish and the Veles's low bow and twin rear doors.
 The rival's supply trucks carry exposed crates behind slatted sides.
 
 Select a drone team to see its patrol around the team. White dashes show
-the route. The blue circle moves with the drone and blue rings mark contacts
-currently in view. **Find drone** centers the camera on the aircraft.
+the route. The blue circle moves with the drone and shows its 144 m
+scouting radius. Blue rings mark contacts currently in view. **Find drone**
+frames the scouting circle.
 **Find report** takes you to the last reported position. Check its age on
 the card. Moving the team recalls the drone. It launches again when the
 team stops outdoors.
@@ -565,17 +568,18 @@ softens the bounce, and pieces disappear at the water surface.
 ### Mortars
 
 Select the team to see its range, activity and remaining rounds. **Show
-range** opens the district map. Red dashes mark the inner limit and gold
-marks the outer limit where it crosses the map. **Pick target** accepts a
+range** opens the district map. The red dashes mark the 70 m area that's
+too close. The gold arc marks the 750 m outer limit. When that limit
+extends beyond every corner, the map says that everything outside the red
+ring is in range. **Pick target** accepts a
 click on the field or map. Escape cancels picking. A gold line connects
 the team to its target. **Find target** centers the camera there. The card
 distinguishes your orders from automatic reports. Hold (X) cancels the
 assignment and pauses automatic orders until you move or pick a new target.
 
-A mortar team is three people with a 60 mm mortar, after the US M224: 120
-supplies from the selected FOB. Its figures follow the published ones:
+A three-person team costs 120 supplies at the selected FOB.
+
 - It must halt and lay the tube first, about 30 seconds for a full crew.
-- It reaches 70 to 600 m; the real weapon reaches 3.5 km, more than the district.
 - Each round leaves the tube at the lowest of five charges that reaches,
   between 45 and 85 degrees, and flies for 10 to 20 seconds.
 - Rounds land a few metres apart across the line of fire and about three times

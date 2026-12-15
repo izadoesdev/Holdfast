@@ -197,6 +197,15 @@ question mark and disappear. A red frame on a unit means contact.
 Open **Details** to read the latest report. **Auto** on a squad's stance
 controls lets people choose a stance again.
 
+Select a team and open the district map with **M** to see its reach.
+
+- **Mortars** cover 70–750 m. Inside the red ring is too close. If the
+  outer limit falls beyond the map, everything outside the ring is in range.
+- **Marksmen** have a dashed blue ring at 190 m. A report can appear
+  beyond the ring or behind cover.
+- **Drones** survey a 144 m radius around the aircraft. White dashes show
+  the patrol route. **Find drone** centers the view on the moving circle.
+
 ## Settings
 
 Open **Settings** on the title screen or through **Menu** in battle.
