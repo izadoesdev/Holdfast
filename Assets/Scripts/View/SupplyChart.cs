@@ -274,21 +274,74 @@ namespace Siltline
 
         Rect NetworkBounds => Grow(chart,-4);
 
-        void RouteSegment(Vector2 from,Vector2 to,Color32 tint,bool manual,bool active=false,bool parallel=false)
+        // Reserve lanes in HUD pixels, after projection and clipping. Sample
+        // across the long axis so opposite trips and partial shared stretches
+        // meet in the same cells, regardless of where their waypoints fall.
+        internal const float RouteGap=11;
+        readonly Dictionary<(int heading,int slice,int strip),(float low,float high)> supplyLanes=new(256);
+        readonly List<(Vector2 a,Vector2 b)> selectedLeg=new(16);
+
+        Vector2 ParallelOffset(Vector2 a,Vector2 b,Vector2 along)
+        {
+            int axis=Mathf.Abs(along.x)>=Mathf.Abs(along.y)?0:1;
+            float slope=along[1-axis]/along[axis];
+            int heading=axis*16+Mathf.RoundToInt(slope*4);
+            float gap=RouteGap/Mathf.Abs(along[axis]);
+            int first=Mathf.CeilToInt(Mathf.Min(a[axis],b[axis])/RouteGap);
+            int last=Mathf.Max(first,Mathf.FloorToInt(Mathf.Max(a[axis],b[axis])/RouteGap));
+            float Across(int i) => a[1-axis]+(i*RouteGap-a[axis])*slope;
+            float low=0,high=0;
+            for (int i=first;i<=last;i++)
+            {
+                float cross=Across(i);
+                int strip=Mathf.FloorToInt(cross/(2*RouteGap));
+                for (int s=strip-1;s<=strip+1;s++)
+                {
+                    if (!supplyLanes.TryGetValue((heading,i,s),out var lane) ||
+                        lane.high+gap<=cross || lane.low-gap>=cross) continue;
+                    low=Mathf.Min(low,lane.low-cross-gap);
+                    high=Mathf.Max(high,lane.high-cross+gap);
+                }
+            }
+            // Fill the nearer side, alternating for coincident trips. Roads
+            // claim space first, then trucks in the roster's stable id order.
+            float shift=high<=-low?high:low;
+            for (int i=first;i<=last;i++)
+            {
+                float cross=Across(i);
+                var key=(heading,i,Mathf.FloorToInt(cross/(2*RouteGap)));
+                float at=cross+shift;
+                supplyLanes[key]=supplyLanes.TryGetValue(key,out var lane)?
+                    (Mathf.Min(lane.low,at),Mathf.Max(lane.high,at)):(at,at);
+            }
+            var normal=Vector2.Perpendicular(along);
+            return normal*(shift*normal[1-axis]);
+        }
+
+        void RouteSegment(Vector2 from,Vector2 to,Color32 tint,bool manual,bool active=false)
         {
             var a=OnSupplyMap(from);
             var b=OnSupplyMap(to);
-            if (parallel)
-            {
-                var offset=Vector2.Perpendicular((b-a).normalized)*9;
-                a+=offset;
-                b+=offset;
-            }
             if (!ClipSegment(NetworkBounds,ref a,ref b)) return;
             float distance=(b-a).magnitude;
             if (distance<1) return;
             var along=(b-a)/distance;
             var side=Vector2.Perpendicular(along);
+            var offset=ParallelOffset(a,b,along);
+            if (offset!=Vector2.zero)
+            {
+                // Bring separated strokes back to the actual turns and bays.
+                var join=along*Mathf.Min(14,distance*.23f);
+                var start=a+offset+join;
+                var end=b+offset-join;
+                if (!ClipSegment(NetworkBounds,ref start,ref end)) return;
+                Stroke(a,start,3,tint);
+                Stroke(end,b,3,tint);
+                a=start;
+                b=end;
+                distance=(b-a).magnitude;
+            }
+            if (active) selectedLeg.Add((a,b));
             Stroke(a,b,active?9:6,Fade(ink,.8f));
             if (manual)
             {
@@ -331,6 +384,8 @@ namespace Siltline
 
         void SupplyRoutes()
         {
+            supplyLanes.Clear();
+            selectedLeg.Clear();
             selectedStop=null;
             bool preview=DraftReady && !draggingTruck;
             // Only the selected trip gets a quiet reference between terminals.
@@ -570,8 +625,7 @@ namespace Siltline
         {
             if (supplyWindow.Contains(next)) return;
             var position=TruckPosition(truck);
-            var a=OnSupplyMap(position);
-            var b=OnSupplyMap(next);
+            var (a,b)=selectedLeg.Count>0?selectedLeg[^1]:(OnSupplyMap(position),OnSupplyMap(next));
             var direction=(b-a).normalized;
             if (!ClipSegment(bounds,ref a,ref b)) return;
             var report=Report(truck);
@@ -667,16 +721,15 @@ namespace Siltline
                 box.y=Mathf.Clamp(box.y,bounds.y,bounds.yMax-height);
                 var test=Grow(box,6);
                 if (!Clear(test)) continue;
-                if (i<12 && destination.Valid && pickup!=null)
+                if (i<12)
                 {
-                    var a=OnSupplyMap(pickup.Position);
-                    var b=OnSupplyMap(destination.Position);
-                    if (ClipSegment(test,ref a,ref b)) continue;
-                    if (truck!=null)
+                    bool crosses=false;
+                    foreach (var leg in selectedLeg)
                     {
-                        var c=OnSupplyMap(TruckPosition(truck));
-                        if (ClipSegment(test,ref c,ref b)) continue;
+                        var (a,b)=leg;
+                        if (ClipSegment(test,ref a,ref b)) { crosses=true; break; }
                     }
+                    if (crosses) continue;
                 }
                 var edge=new Vector2(Mathf.Clamp(at.x,box.x,box.xMax),Mathf.Clamp(at.y,box.y,box.yMax));
                 var from=Vector2.MoveTowards(at,edge,point.Truck?29:18);
