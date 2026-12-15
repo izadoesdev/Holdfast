@@ -16,7 +16,8 @@ namespace Siltline
 
     internal enum LanFailure : byte { None, Timeout, Unreachable, Version, Desync, MapMismatch, Lost, Other }
 
-    // Local events only. A and B hold game indices or counts, never network or player identities.
+    // Seconds uses the game clock except for RadioBurst (unscaled time) and
+    // SlowFrame (focused wall time). A and B never contain player identities.
     // Kind                              A                       B              X                  Code
     // MatchStart, MatchEnd, PlayerMark  -
     // MatchStall                        -                                      stalled s
@@ -134,7 +135,7 @@ namespace Siltline
         readonly StringBuilder text = new(1024);
         readonly HashSet<ushort> written = new();
         readonly List<MatchLine> history = new(HistoryLimit);
-        readonly Queue<MatchLine> unsaved = new(4);
+        readonly Queue<(DateTime day,string json)> unsaved = new(4);
         readonly string suffix = unchecked((uint)Guid.NewGuid().GetHashCode()).ToString("D10",Invariant);
         readonly int[] truckErrors = new int[65536];
         readonly RadioMinute heard = new(1000), traffic = new(20);
@@ -149,13 +150,25 @@ namespace Siltline
         long bytes, historyBytes;
         int historyLines;
         DateTime historyDay, eventDay;
-        bool warnedBusy;
+        bool warnedBusy, startupError;
 
         internal bool Enabled { get; private set; }
         internal bool InMatch { get; private set; }
         internal string Summary { get; private set; } = "";
         internal event System.Action<MatchReport> MatchClosed;
-        internal event System.Action<string> Warning;
+        const string StorageWarning = "Local diagnostics disabled. Could not access the diagnostics folder.";
+        System.Action<string> warning;
+        internal event System.Action<string> Warning
+        {
+            add
+            {
+                warning += value;
+                if (!startupError) return;
+                startupError = false;
+                Notify(StorageWarning);
+            }
+            remove => warning -= value;
+        }
 
         internal FieldDiagnostics(string folder, Func<DateTime> clock = null, long maxFileBytes = 512*1024,
             int maxFiles = 8, int maxDays = 14)
@@ -166,10 +179,12 @@ namespace Siltline
             this.maxFiles = Math.Max(1,maxFiles);
             this.maxDays = Math.Max(1,maxDays);
             Enabled = !string.IsNullOrEmpty(folder);
-            if (!Enabled || !Directory.Exists(folder)) return;
+            if (!Enabled) return;
             try
             {
                 var now = this.clock();
+                historyDay = now.Date;
+                if (!Directory.Exists(folder)) return;
                 Prune(now);
                 if (File.Exists(Matches))
                 {
@@ -177,7 +192,8 @@ namespace Siltline
                     ReadHistory(now,load:true,trim:guard != null);
                 }
             }
-            catch (Exception) { Disable(); }
+            catch (FileNotFoundException) { } // Another player cleared history at startup.
+            catch (Exception) { Enabled = false; startupError = true; }
         }
 
         // Only game-authored order errors may reach here. Ignore variable quantities in both
@@ -258,7 +274,8 @@ namespace Siltline
 
         internal void Frame(float wallMs, bool gap, float simMs, float viewMs, int ticks, int gcCount, long heapBytes)
         {
-            if (!InMatch || gap) return;
+            if (!InMatch) return;
+            if (gap) { previousGc = gcCount; return; }
             ++frames;
             ++wall[Math.Clamp((int)(wallMs+.5f),0,wall.Length-1)];
             ++sim[Math.Clamp((int)(simMs*10+.5f),0,sim.Length-1)];
@@ -316,12 +333,13 @@ namespace Siltline
                     count = 0;
                     tick = now;
                 }
-                while (tick < now)
+                while (tick < now && count > 0)
                 {
                     int slot = ++tick%buckets.Length;
                     count -= buckets[slot];
                     buckets[slot] = 0;
                 }
+                tick = Math.Max(tick,now);
                 ++buckets[tick%buckets.Length];
                 ++Total;
                 Peak = Math.Max(Peak,++count);
@@ -372,8 +390,33 @@ namespace Siltline
                     A=(int)(baseline*10), X=report.frame_p95_ms, Warn=true });
             Record(new DiagEvent { Kind=DiagKind.MatchEnd, Seconds=seconds, Frame=frames });
             InMatch = false;
+            Summarize(report,regression ? baseline : 0);
+            if (history.Count == HistoryLimit) history.RemoveAt(0);
+            history.Add(line);
+            try
+            {
+                // Serialize before taking the shared file lock, including on first use.
+                string json = JsonUtility.ToJson(line);
+                if (unsaved.Count == 4)
+                {
+                    unsaved.Dequeue();
+                    Busy();
+                }
+                unsaved.Enqueue((now.Date,json));
+                Flush();
+                if (Enabled) Replace(Path.Combine(folder,"summary.txt"),Summary,now);
+            }
+            catch (Exception) { Disable(); }
+            try { MatchClosed?.Invoke(report); }
+            catch (Exception) { Notify("A diagnostics listener could not read the match report."); }
+            return report;
+        }
+
+        void Summarize(in MatchReport report, float regression)
+        {
             text.Clear().AppendLine($"{report.outcome}, {report.minutes} min, {report.session}, {report.district}, {report.battle_mode}, {report.difficulty}");
             if (report.stalls > 0) text.AppendLine($"Stalls: {report.stalls}");
+            if (Count(DiagKind.UnitStuck) > 0) text.AppendLine($"Units stopped moving: {Count(DiagKind.UnitStuck)} times");
             if (emptySeconds > 0) text.AppendLine($"Empty objectives: {emptySeconds:F0} s");
             if (report.order_failures > 0) text.AppendLine($"Failed orders: {report.order_failures}");
             if (report.truck_order_failures > 0)
@@ -389,35 +432,21 @@ namespace Siltline
                     truckErrors[top] = 0;
                 }
             }
+            if (Count(DiagKind.TruckRetry) > 0) text.AppendLine($"Truck retries: {Count(DiagKind.TruckRetry)}");
             if (heard.Total > 0 || traffic.Total > 0)
                 text.AppendLine($"Radio: heard peak {heard.Peak}/min, network peak {traffic.Peak}/game-min, {traffic.Total} sent");
             if (failure != 0) text.AppendLine($"LAN failures: {Count(DiagKind.LanFailed)}, last {report.lan_failure}");
+            if (Count(DiagKind.LanBehind) > 0) text.AppendLine($"LAN waits: {Count(DiagKind.LanBehind)}");
             if (report.ui_repeat_failures > 0) text.AppendLine($"Repeated failures: {report.ui_repeat_failures}");
+            if (Count(DiagKind.UiBacktrack) > 0) text.AppendLine($"Quick menu returns: {Count(DiagKind.UiBacktrack)}");
             if (frames > 0) text.AppendLine($"Frame p50/p95/p99: {Percentile(wall,50)}/{report.frame_p95_ms}/{report.frame_p99_ms} ms, {report.slow_frame_pct}% over 25 ms, GC {collections}");
-            if (regression) text.AppendLine($"Performance regression: p95 {report.frame_p95_ms} ms vs {baseline:0.#} ms");
+            if (regression > 0) text.AppendLine($"Performance regression: p95 {report.frame_p95_ms} ms vs {regression:0.#} ms");
             Summary = text.ToString();
-            if (history.Count == HistoryLimit) history.RemoveAt(0);
-            history.Add(line);
-            if (unsaved.Count == 4)
-            {
-                unsaved.Dequeue();
-                Busy();
-            }
-            unsaved.Enqueue(line);
-            Flush();
-            if (Enabled)
-            {
-                try { Replace(Path.Combine(folder,"summary.txt"),Summary,now); }
-                catch (Exception) { Disable(); }
-            }
-            try { MatchClosed?.Invoke(report); }
-            catch (Exception) { Notify("A diagnostics listener could not read the match report."); }
-            return report;
         }
 
         void Notify(string message)
         {
-            try { Warning?.Invoke(message); }
+            try { warning?.Invoke(message); }
             catch (Exception) { } // A log listener must not bring down the game.
         }
 
@@ -426,7 +455,8 @@ namespace Siltline
             if (!Enabled) return;
             Enabled = InMatch = false;
             pending = 0;
-            Notify("Local diagnostics disabled. Could not access the diagnostics folder.");
+            try { CloseEvents(); } catch (Exception) { }
+            Notify(StorageWarning);
         }
 
         string Matches => Path.Combine(folder,"matches.ndjson");
@@ -454,8 +484,9 @@ namespace Siltline
         // hold locks on different inodes. No waiting for another player mid-frame.
         FileStream TryLock()
         {
-            try { return File.Open(Path.Combine(folder,"matches.lock"),FileMode.OpenOrCreate,FileAccess.Write,FileShare.None); }
-            catch (IOException) { return null; }
+            string path = Path.Combine(folder,"matches.lock");
+            try { return File.Open(path,FileMode.OpenOrCreate,FileAccess.Write,FileShare.None); }
+            catch (IOException) when (File.Exists(path)) { return null; }
         }
 
         void Busy()
@@ -471,19 +502,33 @@ namespace Siltline
         {
             var lines = new List<string>(HistoryLimit);
             bool changed = false;
+            // Other players append complete lines under this same lock. Between
+            // day changes only their line count is needed, never their baseline.
+            bool checkDays = load || historyDay != now.Date || historyBytes < 0;
             using (var file = File.Open(Matches,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
             using (var input = new StreamReader(file))
             {
+                historyBytes = file.Length;
+                if (file.Length > 0)
+                {
+                    file.Seek(-1,SeekOrigin.End);
+                    changed = file.ReadByte() != '\n';
+                    checkDays |= changed;
+                    file.Position = 0;
+                }
                 while (input.ReadLine() is string json)
                 {
-                    MatchLine line;
-                    try { line = JsonUtility.FromJson<MatchLine>(json); }
-                    catch (Exception) { changed = true; continue; }
-                    if (!Recent(line,now) || string.IsNullOrEmpty(line.build) ||
-                        string.IsNullOrEmpty(line.platform) || string.IsNullOrEmpty(line.district))
+                    MatchLine line = default;
+                    if (checkDays)
                     {
-                        changed = true;
-                        continue;
+                        try { line = JsonUtility.FromJson<MatchLine>(json); }
+                        catch (Exception) { changed = true; continue; }
+                        if (!Recent(line,now) || string.IsNullOrEmpty(line.build) ||
+                            string.IsNullOrEmpty(line.platform) || string.IsNullOrEmpty(line.district))
+                        {
+                            changed = true;
+                            continue;
+                        }
                     }
                     if (lines.Count == HistoryLimit)
                     {
@@ -493,12 +538,6 @@ namespace Siltline
                     }
                     lines.Add(json);
                     if (load) history.Add(line);
-                }
-                historyBytes = file.Length;
-                if (file.Length > 0)
-                {
-                    file.Seek(-1,SeekOrigin.End);
-                    changed |= file.ReadByte() != '\n';
                 }
             }
             historyLines = lines.Count;
@@ -521,13 +560,13 @@ namespace Siltline
         {
             using var guard = TryLock();
             if (guard == null) return;
-            while (unsaved.Count > 0 && !Recent(unsaved.Peek(),now)) unsaved.Dequeue();
+            while (unsaved.Count > 0 && (now.Date-unsaved.Peek().day).Days >= maxDays) unsaved.Dequeue();
             var file = new FileInfo(Matches);
             if (!file.Exists) historyLines = 0;
             else if (file.Length != historyBytes || historyDay != now.Date || historyLines+unsaved.Count > HistoryLimit)
                 ReadHistory(now,load:false,trim:true);
             using (var output = new StreamWriter(Matches,true))
-                foreach (var line in unsaved) output.WriteLine(JsonUtility.ToJson(line));
+                foreach (var line in unsaved) output.WriteLine(line.json);
             historyLines += unsaved.Count;
             historyDay = now.Date;
             historyBytes = new FileInfo(Matches).Length;
@@ -605,10 +644,11 @@ namespace Siltline
             historyLines = 0;
             historyBytes = 0;
             Summary = "";
-            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return;
+            if (string.IsNullOrEmpty(folder)) return;
             try
             {
                 CloseEvents();
+                if (!Directory.Exists(folder)) return;
                 Prune(clock(),true);
                 if (!File.Exists(Matches)) return;
                 using var guard = TryLock();
