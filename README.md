@@ -884,6 +884,10 @@ npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsourc
 .art-env/bin/python Art/sounds.py
 ```
 
+For site symbols alone, run `.art-env/bin/python Art/icons.py` followed by
+`.art-env/bin/python Art/hud.py --icons-only`. This updates the icons in
+the existing HUD sheet and preserves the maps, portraits and lettering.
+
 Use `Art/bake.py --only people,machines` for the player and
 `Art/bake.py --only rival_people,rival_machines` for the opposing force.
 Rebuild both after changing shared joints. Each rival uniform uses its

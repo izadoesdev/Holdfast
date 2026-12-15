@@ -15,8 +15,33 @@ ROOT = Path(__file__).resolve().parents[1]
 FIELD = ROOT/"Assets"/"Resources"/"Field"
 FONTS = ROOT/".art-tools"/"node_modules"/"@fontsource"
 # 2048 wide, 4096 tall: glyphs, role pictograms, icons and chart on top, portraits below, extra icons under them.
-sheet = Image.new("RGBA",(2048,4096),(255,255,255,0))
+icons_only = "--icons-only" in sys.argv
+sheet = Image.open(FIELD/"Print.png").convert("RGBA") if icons_only else Image.new("RGBA",(2048,4096),(255,255,255,0))
 draw = ImageDraw.Draw(sheet)
+
+sheet.paste(Image.open(FIELD/"Icons.png"),(0,640))
+
+# Small, unlabelled line glyphs for command verbs.
+def icon(index, strokes):
+    x,y = (index%8)*128,640+(index//8)*128
+    for stroke in strokes:
+        points = [(x+a*5+4,y+b*5+4) for a,b in zip(stroke[::2],stroke[1::2])]
+        draw.line(points,"white",10,joint="curve")
+
+
+icon(26,[(4,4,20,4,20,17,13,17,8,21,8,17,4,17,4,4),(7,8,17,8),(7,12,14,12)])
+icon(27,[(2,8,8,4,16,4,22,8),(5,12,10,9,14,9,19,12),(8,16,12,14,16,16),(11,20,13,20)])
+icon(28,[(3,5,9,3,15,5,21,3,21,19,15,21,9,19,3,21,3,5),(9,3,9,19),(15,5,15,21)])
+icon(29,[(2,8,12,3,22,8,12,13,2,8),(3,12,12,17,21,12),(3,16,12,21,21,16)])
+# A house: pitched roof, walls and the open door people walk through.
+icon(30,[(2,11,12,3,22,11),(5,9,5,21,19,21,19,9),(10,21,10,15,14,15,14,21)])
+icon(31,[(3,6,21,6),(3,12,21,12),(3,18,21,18),(8,3,8,9),(16,9,16,15),(7,15,7,21)])
+
+
+if icons_only:
+    sheet.save(FIELD/"Print.png")
+    sys.exit(0)
+
 metrics = {}
 notices = {}
 for n,(face,name,weight) in enumerate([("book","barlow-semi-condensed",500),
@@ -49,29 +74,11 @@ sheet.paste(glyphs,(0,0))
 
 draw.rectangle((2,599,17,615),fill="white")
 marks.paint(sheet)
-sheet.paste(Image.open(FIELD/"Icons.png"),(0,640))
 sheet.paste(Image.open(FIELD/"Chart.png").convert("RGBA"),(1040,640))
 sheet.paste(Image.open(FIELD/"SnowChart.png").convert("RGBA"),(1040,2732))
 # The chart renderer restores the survey's 5:4 aspect at every zoom.
 for filename,y in [("DryHollow",2732),("WhiteBasin",2960)]:
     sheet.paste(Image.open(ROOT/"Art"/(filename+".png")).resize((430,216),Image.Resampling.LANCZOS),(1612,y))
-
-# Small, unlabelled line glyphs for command verbs.
-def icon(index, strokes):
-    x,y = (index%8)*128,640+(index//8)*128
-    for stroke in strokes:
-        points = [(x+a*5+4,y+b*5+4) for a,b in zip(stroke[::2],stroke[1::2])]
-        draw.line(points,"white",10,joint="curve")
-
-
-icon(26,[(4,4,20,4,20,17,13,17,8,21,8,17,4,17,4,4),(7,8,17,8),(7,12,14,12)])
-icon(27,[(2,8,8,4,16,4,22,8),(5,12,10,9,14,9,19,12),(8,16,12,14,16,16),(11,20,13,20)])
-icon(28,[(3,5,9,3,15,5,21,3,21,19,15,21,9,19,3,21,3,5),(9,3,9,19),(15,5,15,21)])
-icon(29,[(2,8,12,3,22,8,12,13,2,8),(3,12,12,17,21,12),(3,16,12,21,21,16)])
-# A house: pitched roof, walls and the open door people walk through.
-icon(30,[(2,11,12,3,22,11),(5,9,5,21,19,21,19,9),(10,21,10,15,14,15,14,21)])
-icon(31,[(3,6,21,6),(3,12,21,12),(3,18,21,18),(8,3,8,9),(16,9,16,15),(7,15,7,21)])
-
 
 # Icons 32 and up live in their own block below the portraits (FieldHud.Icon).
 def extra(index, strokes):
