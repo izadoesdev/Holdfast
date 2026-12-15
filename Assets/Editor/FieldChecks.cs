@@ -1194,6 +1194,10 @@ namespace Siltline.Editor
             screened.Tick();
             screened.VisibleEnemies(1,samples);
             Require(samples.Count==0,"lost witness kept contacts visible through a new obstacle");
+            var pair=screened.StageCheck(1,Role.Sniper,at).People;
+            Require(pair[0].Range==190 && pair[0].Sight==220,"marksman reach or sight changed");
+            Require(pair[1].Range==80 && pair[1].Sight==170,"marksman's rifleman gained specialist reach or sight");
+            Require(observers.Leader.Range==95 && observers.Leader.Sight==170,"scout reach or sight changed");
             fight.VisibleEnemies(1,samples);
             Require(samples.Count==trench.People.Length && fight.Headquarters.Contacts.Count==0,"direct sight depends on radio");
             Advance(fight,40);
@@ -3661,6 +3665,9 @@ namespace Siltline.Editor
                 $"100 m: {steep*Mathf.Rad2Deg:F0} degrees, {near:F1} s");
             Require(Skirmish.Ballistics(560,out _,out float elevation,out float far) && far>14 && far<21 && elevation>=45*Mathf.Deg2Rad,
                 $"560 m: {elevation*Mathf.Rad2Deg:F0} degrees, {far:F1} s");
+            Require(Skirmish.Ballistics(750,out _,out float angleAtLimit,out float flightAtLimit) &&
+                flightAtLimit>15 && flightAtLimit<18 && angleAtLimit<85.2f*Mathf.Deg2Rad,
+                $"750 m: {angleAtLimit*Mathf.Rad2Deg:F0} degrees, {flightAtLimit:F1} s");
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
@@ -3750,6 +3757,12 @@ namespace Siltline.Editor
             float standRate=standHits/(150f*standing.Count), proneRate=proneHits/(150f*prone.Count);
             Require(standRate>.33f && standRate<.53f,$"{standRate:P0} of people standing 12 m away were hit");
             Require(proneRate*2.2f<standRate,$"lying flat: {proneRate:P0} hit against {standRate:P0} standing");
+            // Both orders must stay on the map so clamping cannot shorten them.
+            var corner=range.StageCheck(1,Role.Mortar,new Vector2(20.5f,20.5f));
+            var group=range.Groups[corner.Id];
+            var diagonal=new Vector2(.8f,.6f);
+            Require(range.FireMission(group,group.Position+diagonal*750)==null,"750 m mission refused");
+            Require(range.FireMission(group,group.Position+diagonal*751)=="Out of range","751 m mission not rejected as out of range");
             return $"observed: {seen.adjusting} adjusting, effect within {seen.miss:F0} m; unobserved {blind.adjusting}+{blind.effect}; "+
                 $"hit at 12 m {standRate:P0} standing, {proneRate:P0} prone";
         }

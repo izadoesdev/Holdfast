@@ -102,7 +102,7 @@ namespace Siltline
         // Charge 0 to 4 for the M720, in m/s. The lowest charge that reaches
         // keeps the round high and its fall steep.
         static readonly float[] charges={ 62, 92, 120, 145, 165 };
-        internal const float MortarMinimum=70, MortarMaximum=600, DangerClose=45;
+        internal const float MortarMinimum=70, MortarMaximum=750, DangerClose=45;
         // A trained crew lays a 60 mm mortar in about half a minute; a fire for
         // effect is six rounds at the 30-a-minute burst rate, then the sustained 20.
         internal const int LayTicks=600, EffectRounds=6, EffectInterval=48, RoundCost=8;
