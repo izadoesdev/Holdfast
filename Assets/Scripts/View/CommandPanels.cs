@@ -904,13 +904,13 @@ namespace Siltline
         const string TankPolicy="Auto picks Punch for vehicles and Blast for people. When one runs out, it uses the other.";
 
         static bool ReportsAmmo(Group g) => g!=null && g.Ready && !g.Pending && g.ReportedAt>=0 &&
-            g.People is { Length:>0 } && g.People[0].At>=0 &&
+            g.Reports is { Length:>0 } && g.Reports[0].At>=0 &&
             (g.Role==Role.AntiArmor || !g.Stats.Human && g.Stats.PersonalStores>0);
 
         string AmmoReadout(Group g)
         {
             if (!ReportsAmmo(g)) return null;
-            ref readonly var lead=ref g.People[0];
+            ref readonly var lead=ref g.Reports[0];
             if (g.Role==Role.AntiArmor && (lead.Recovered || lead.Condition is Condition.Dead or Condition.Unable))
                 return "Launcher unavailable";
             if (g.Role==Role.Tank)
@@ -1178,9 +1178,9 @@ namespace Siltline
             if (detail==Group.ActivityDetail.Trench)
             {
                 int inside=0,watch=0,alert=0;
-                for (int i=0;i<g.People.Length;i++)
+                for (int i=0;i<g.Reports.Length;i++)
                 {
-                    ref readonly var person=ref g.People[i];
+                    ref readonly var person=ref g.Reports[i];
                     if (!person.InTrench || person.Condition is Condition.Dead or Condition.Unable) continue;
                     ++inside;
                     if (person.Vigil==Vigil.Watching) ++watch;
@@ -1397,7 +1397,7 @@ namespace Siltline
                     Game.CanHaul(g) && !g.ActiveOrder ? "Right-click a group or outpost to keep it supplied." :
                     g.Pending ? UnitDescription(g.Stats) : g.Feedback ?? UnitDescription(g.Stats);
                 Text(info,left,r.y+70,14,quiet,max:area.width);
-                var crew = g.People[0];
+                var crew = g.Reports[0];
                 Code(Upper(crew.Grade),left,r.y+92,quiet,10);
                 Code(Upper(crew.Name),left+36,r.y+92,white,10);
                 Code(g.Dead>0?"LOST":Upper(Status(crew)),left+184,r.y+92,StatusTint(crew),10);
@@ -1415,7 +1415,7 @@ namespace Siltline
         // Fire teams of the selected unit: rank, name and what each one is doing.
         void Squad(Rect area,Group g)
         {
-            int n = g.People.Length;
+            int n = g.Reports.Length;
             int teams = n>=6 ? 2 : 1;
             int per = (n+teams-1)/teams;
             float colW = (area.width-(teams-1)*6)/teams;
@@ -1429,7 +1429,7 @@ namespace Siltline
                 {
                     int i = t*per+j;
                     if (i>=n) break;
-                    ref readonly var p = ref g.People[i];
+                    ref readonly var p = ref g.Reports[i];
                     if (p.Condition==Condition.Fit) ++fit;
                     else if (p.Condition is Condition.Injured or Condition.Unable) ++hurt;
                     var cell = new Rect(cx,area.y+(teams>1?11:0)+j*rowH,colW,rowH-2);
@@ -1464,7 +1464,7 @@ namespace Siltline
         string sensesLine;
         void Soldier(Rect r,Group g,int index)
         {
-            ref readonly var p = ref g.People[index];
+            ref readonly var p = ref g.Reports[index];
             var frame = new Rect(r.x+8,r.y+8,100,100);
             Shade(frame,raised,slate,true);
             // Art/bake.py packs the heads in people.LIVERY order. Use the

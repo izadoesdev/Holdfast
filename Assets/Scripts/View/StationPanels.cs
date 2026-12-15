@@ -171,10 +171,10 @@ namespace Siltline
             wounded.Clear();
             foreach (var g in Units)
             {
-                if (!Current(g) || g.People==null || !g.Stats.Human) continue;
+                if (!Current(g) || !g.HasReports || !g.Stats.Human) continue;
                 int hurt=0;
                 float distance=float.PositiveInfinity;
-                foreach (var p in g.People)
+                foreach (ref readonly var p in g.Reports)
                 {
                     if (p.Condition is not (Condition.Injured or Condition.Unable)) continue;
                     float away=Vector2.Distance(p.Position,Clinic.Position);

@@ -426,7 +426,10 @@ namespace Siltline
         }
 
         internal bool HasReports => people!=null;
-        internal PersonReport PreviousReport(int slot) => people[slot];
+        // Internal readers only need the current frame. A span cannot escape
+        // into a card or queued message. Retain People to keep a snapshot.
+        internal System.ReadOnlySpan<PersonReport> Reports => people;
+        internal (int stock,int capacity) ReportedAmmo => AmmoIn(people);
 
         internal void SetReports(PersonReport[] next,bool fromRadio)
         {

@@ -70,7 +70,7 @@ namespace Siltline
                 {
                     // Wait for recovery AND its radio confirmation, so even a
                     // delayed roll call records the loss before we fill the slot.
-                    var report=g.People[p.Slot];
+                    ref readonly var report=ref g.Reports[p.Slot];
                     if (vacancy==null && p.Recovered && p.Helper==null && report.Key==p.Key &&
                         report.Condition==Condition.Dead && report.Recovered) vacancy=p;
                 }

@@ -19,8 +19,8 @@ namespace Siltline
                 return last.HasValue && Game.Ticks-last.Value.At<CommandPost.Expiry ? last : null;
             }
             Sighting? latest=null;
-            if (g.Role is Role.Sniper or Role.AntiArmor && g.People!=null)
-                foreach (ref readonly var member in g.People.AsSpan())
+            if (g.Role is Role.Sniper or Role.AntiArmor && g.HasReports)
+                foreach (ref readonly var member in g.Reports)
                 {
                     if (!member.Focused || member.Direct is not Sighting seen ||
                         member.Condition is Condition.Dead or Condition.Unable ||
@@ -110,9 +110,9 @@ namespace Siltline
         // A change of leader does not give the next person the missing kit.
         static string SpecialistStatus(Group g)
         {
-            if (g.People==null || g.People[0].Condition is Condition.Dead or Condition.Unable || g.People[0].Recovered)
+            if (!g.HasReports || g.Reports[0].Condition is Condition.Dead or Condition.Unable || g.Reports[0].Recovered)
                 return g.Role==Role.AntiArmor ? "Launcher unavailable" : "Marksman unavailable";
-            return g.People[0].Ammo==0 ? "Out of ammo" : null;
+            return g.Reports[0].Ammo==0 ? "Out of ammo" : null;
         }
 
         void SupportLegend(Rect slot,Group g)
@@ -222,7 +222,7 @@ namespace Siltline
                     }
                 }
             }
-            else if (SpecialistStatus(g)==null) SupportRing(bounds,map,g.People[0].Position,team.People[0].Range,ice,true);
+            else if (SpecialistStatus(g)==null) SupportRing(bounds,map,g.Reports[0].Position,team.People[0].Range,ice,true);
 
             bool mission=g.Role==Role.Mortar;
             var report=SupportReport(g);

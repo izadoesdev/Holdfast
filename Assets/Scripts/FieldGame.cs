@@ -748,7 +748,7 @@ namespace Siltline
                 {
                     lastNote = now;
                     int people = 0;
-                    foreach (var g in Game.OwnGroups) people += g.People.Length;
+                    foreach (var g in Game.OwnGroups) people += g.Reports.Length;
                     Debug.Log($"Slow frame {Time.frameCount}: {wall:F0} ms ({cpu:F0} ms main-thread CPU) at {Game.Seconds:F0} s" +
                         (steering ? " (steering)" : "") +
                         $"; last frame sim {SimulationMs:F1} ms ({StepsThisFrame} ticks), field {FieldMs:F1}, marks {MarksMs:F1}, " +
@@ -983,7 +983,7 @@ namespace Siltline
                 }
             if (House!=null && (House.Collapsed || Modal || Minimal || Mode!=Tool.Select || First==null && !House.CanAdapt))
                 House=null;
-            if (First == null || SelectedPerson >= First.People.Length) SelectedPerson = -1;
+            if (First == null || SelectedPerson >= First.Reports.Length) SelectedPerson = -1;
             Picture.Clear();
             if (SelectedPerson < 0)
             {
@@ -993,7 +993,7 @@ namespace Siltline
             }
             else
             {
-                var person = First.People[SelectedPerson];
+                var person = First.Reports[SelectedPerson];
                 if (!View.RevealEnemies)
                 {
                     Remember(person.Shared);
@@ -1293,7 +1293,7 @@ namespace Siltline
             if (k.uKey.wasPressedThisFrame) Act(Action.Research);
             if (k.zKey.wasPressedThisFrame) Act(Action.Build);
             if (k.lKey.wasPressedThisFrame) Act(Action.Traffic);
-            if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,(SelectedPerson+1)%First.People.Length);
+            if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,(SelectedPerson+1)%First.Reports.Length);
         }
 
         void AimMove(Mouse mouse)
@@ -1912,7 +1912,7 @@ namespace Siltline
                 case Action.Person:
                     // A name on the card: that person's own picture of the field, and
                     // one look at where they are. The camera stays yours.
-                    if (First != null && id >= 0 && id < First.People.Length)
+                    if (First != null && id >= 0 && id < First.Reports.Length)
                     {
                         BeginNavigation(id);
                         hud.LeaveMap();
@@ -1921,12 +1921,12 @@ namespace Siltline
                     break;
                 case Action.Inspect:
                     // I: close in on one person and ride along until the view is steered.
-                    if (First != null && id >= 0 && id < First.People.Length)
+                    if (First != null && id >= 0 && id < First.Reports.Length)
                     {
                         BeginNavigation(id);
                         hud.LeaveMap();
                         following = true;
-                        var person = First.People[id];
+                        var person = First.Reports[id];
                         FollowLabel = $"Following {person.Grade} {person.Name}   /   Esc or W A S D to stop";
                         Rig.Inspect(person.Position,First.Stats.Human);
                     }
@@ -2299,12 +2299,12 @@ namespace Siltline
         {
             center=default;
             float best=float.PositiveInfinity;
-            for (int i=0;i<squad.People.Length;i++)
+            for (int i=0;i<squad.Reports.Length;i++)
             {
                 var candidate=Game.FriendlyMotion(squad,i,1);
                 if (candidate.Health is Condition.Dead or Condition.Unable) continue;
                 float cost=0;
-                for (int j=0;j<squad.People.Length;j++)
+                for (int j=0;j<squad.Reports.Length;j++)
                 {
                     var other=Game.FriendlyMotion(squad,j,1);
                     if (other.Health is not (Condition.Dead or Condition.Unable))
@@ -2325,7 +2325,7 @@ namespace Siltline
             foreach (var squad in Selection.Count==0 ? Game.OwnGroups : Selection)
             {
                 if (!Game.CanOrder(squad) || !squad.Stats.Human || !SquadCenter(squad,out var center)) continue;
-                for (int i=0;i<squad.People.Length;i++)
+                for (int i=0;i<squad.Reports.Length;i++)
                 {
                     var p=Game.FriendlyMotion(squad,i,1);
                     float distance=(p.Position-center).sqrMagnitude;
@@ -2338,7 +2338,7 @@ namespace Siltline
             if (found==null) { Notify("No separated members found"); return; }
             Choose(found,false);
             Act(Action.Person,member);
-            Notify($"{found.Call} / {found.People[member].Name} / {Mathf.Sqrt(farthest):0} m from squad");
+            Notify($"{found.Call} / {found.Reports[member].Name} / {Mathf.Sqrt(farthest):0} m from squad");
         }
 
         void SelectNumber(int slot)
@@ -2405,7 +2405,7 @@ namespace Siltline
                 if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) continue;
                 float size = g.Stats.Human ? 1.46f : FieldView.Radius(g)*.92f;
                 float reach = Mathf.Max(minimum, height * size / Rig.Span);
-                for (int m = 0; m < g.People.Length; ++m)
+                for (int m = 0; m < g.Reports.Length; ++m)
                 {
                     Vector3 basePos = View.Member(g, m);
                     var pos = Rig.Lens.WorldToScreenPoint(basePos + Vector3.up*1.14f);
@@ -2434,7 +2434,7 @@ namespace Siltline
                     Selection.Add(g);
                     continue;
                 }
-                for (int m = 0; m < g.People.Length; ++m)
+                for (int m = 0; m < g.Reports.Length; ++m)
                 {
                     var pos = Rig.Lens.WorldToScreenPoint(View.Member(g, m)+Vector3.up);
                     if (pos.z <= 0 || !rect.Contains(pos)) continue;
@@ -2548,7 +2548,7 @@ namespace Siltline
                 {
                     ++holding;
                     unit ??= g.Call;
-                    if (g.Stats.Human) people += g.People.Length;
+                    if (g.Stats.Human) people += g.Reports.Length;
                 }
             }
             if (holding > 0) Mark(b.Door);

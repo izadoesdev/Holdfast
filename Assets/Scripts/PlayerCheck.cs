@@ -3108,6 +3108,7 @@ namespace Siltline
             for (int i=0;i<60;i++) yield return null;
             Timings.On=true;
             Timings.Reset();
+            var start=game.RollCallCounts;
             var frames=new System.Collections.Generic.List<double>(4000);
             var clock=System.Diagnostics.Stopwatch.StartNew();
             double last=0;
@@ -3131,6 +3132,8 @@ namespace Siltline
             frames.Sort();
             int n=frames.Count;
             Debug.Log($"LOAD {n} frames to {game.Seconds:F0} s, {game.People.Count} people: frame p50 {frames[n/2]:F2} p99 {frames[n*99/100]:F2} max {frames[n-1]:F1} ms");
+            var end=game.RollCallCounts;
+            Debug.Log($"LOAD radio buffers with live view: {end.fresh-start.fresh} fresh arrays for {end.sent-start.sent} roll calls");
             Debug.Log("LOAD simulation per tick "+Timings.Report(Timings.Part.Tick,Timings.Part.Routes));
             Debug.Log("LOAD view per frame "+Timings.Report(Timings.FirstView,Timings.Part.Counters));
             // Budgets are main-thread CPU time, so a busy Mac can't fail them.
@@ -6338,6 +6341,9 @@ namespace Siltline
 {
     public sealed partial class Skirmish
     {
+        internal (int fresh,int sent,int slots) RollCallCounts =>
+            (outbound.FreshArrays+inland.FreshArrays,outbound.ReportsSent+inland.ReportsSent,
+                outbound.FreshSlots+inland.FreshSlots);
         internal Vector2 OpenField(Vector2 axis,System.Func<Vector2,bool> fits=null,bool district=false)
         {
             int top=district ? Battlefield.Height-32 : 216;

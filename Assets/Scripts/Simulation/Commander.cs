@@ -534,13 +534,13 @@ namespace Siltline
                         lightDuty.Remove(g.Id);
                     }
                     if (losses<before && recovering.ContainsKey(g.Id)) recovering[g.Id]=tick+300;
-                    if (losses*2<g.People.Length) lightDuty.Remove(g.Id);
+                    if (losses*2<g.Reports.Length) lightDuty.Remove(g.Id);
                     hurt[g.Id]=losses;
                 }
                 if (!review || g.Party>=0 || g.Safe) continue;
                 // Away from the flags a depleted section that can't be refilled no
                 // longer fills its role; at a flag one able person still holds it.
-                if (planEconomy && (g.ReportedAt<0 || g.Dead<g.People.Length && (towns.Count>0 || !lightDuty.Contains(g.Id))))
+                if (planEconomy && (g.ReportedAt<0 || g.Dead<g.Reports.Length && (towns.Count>0 || !lightDuty.Contains(g.Id))))
                     ++roster[(int)g.Role];
                 if (g.Ready && !g.Busy && g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry &&
                     (g.Role is Role.Hauler or Role.Workshop or Role.Ambulance or Role.Medic ||
@@ -610,7 +610,7 @@ namespace Siltline
             int priority=0;
             bool immobile=false;
             Vector2 at=default;
-            foreach (var p in g.People)
+            foreach (ref readonly var p in g.Reports)
             {
                 if (p.Condition is Condition.Fit or Condition.Exhausted || p.Recovered || p.Duty==Duty.Evacuated) continue;
                 ++casualties;
@@ -646,7 +646,7 @@ namespace Siltline
         {
             // Cargo is for other groups. Only infantry also request a shared reserve.
             bool low=g.LowAmmo;
-            if (!low && (!g.Stats.Human || g.ReportedReserve*2>=g.Stats.StockLimit(g.People.Length))) return;
+            if (!low && (!g.Stats.Human || g.ReportedReserve*2>=g.Stats.StockLimit(g.Reports.Length))) return;
             if (Covered(g.Position,true,g.Stats.RoundCost)) return;
             if (low) ++shortages;
             ++fieldShortages;
@@ -659,7 +659,7 @@ namespace Siltline
 
         static bool OnDuty(Group g)
         {
-            foreach (var p in g.People)
+            foreach (ref readonly var p in g.Reports)
                 if (p.Duty is Duty.Carrying or Duty.Assisting) return true;
             return false;
         }
@@ -691,7 +691,7 @@ namespace Siltline
                         run.Active=false;
                     }
                 }
-                if (g.Stats.Cargo==0 || g.People[0].Reserve>=(run.Active && run.Job.Kind==Service.Reload ?
+                if (g.Stats.Cargo==0 || g.Reports[0].Reserve>=(run.Active && run.Job.Kind==Service.Reload ?
                     g.Stats.Cargo*3/4 : 30)) continue;
                 assigned.Add(g.Id);
                 Site source=null;
@@ -1237,19 +1237,19 @@ namespace Siltline
         static int Strength(Group g)
         {
             int points=0;
-            foreach (var p in g.People)
+            foreach (ref readonly var p in g.Reports)
                 points+=p.Condition switch { Condition.Fit=>2,Condition.Injured or Condition.Exhausted=>1,_=>0 };
             return points;
         }
 
-        bool NeedsRest(Group g) => g.Stats.Human && (g.Wounded+g.Dead)*2>=g.People.Length &&
+        bool NeedsRest(Group g) => g.Stats.Human && (g.Wounded+g.Dead)*2>=g.Reports.Length &&
             !lightDuty.Contains(g.Id);
 
         // An uncollected loss has no replacement on the way. The medic still
         // gets the pickup from Needs, even after the survivors return to duty.
         bool AwaitingCare(Group g)
         {
-            foreach (var p in g.People)
+            foreach (ref readonly var p in g.Reports)
             {
                 if (p.Duty==Duty.Evacuated || p.CarePartner!=null) return true;
                 if (p.Condition is Condition.Unable or Condition.Injured && Covered(p.Position,false)) return true;
@@ -2465,7 +2465,7 @@ namespace Siltline
         static bool Engaged(Group group,int tick)
         {
             if (group.RecentFire(tick)) return true;
-            foreach (var member in group.People)
+            foreach (ref readonly var member in group.Reports)
             {
                 if (member.Condition is Condition.Unable or Condition.Dead) continue;
                 if (member.UnderFire && Sighting.Recent(member.At,-1,tick) ||

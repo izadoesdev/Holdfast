@@ -225,7 +225,7 @@ namespace Siltline
                 for (int i=0; i<report.People.Length; ++i)
                 {
                     var member=report.People[i];
-                    var prior=g.PreviousReport(i);
+                    ref readonly var prior=ref g.Reports[i];
                     if (!ReviewPending)
                         ReviewPending = (member.Key,member.Condition,member.Duty,member.Recovered,member.Ammo,member.Reserve)
                                      != (prior.Key,prior.Condition,prior.Duty,prior.Recovered,prior.Ammo,prior.Reserve);
@@ -460,6 +460,8 @@ namespace Siltline
             return first + Delay(s,camp,supported);
         }
 
+        internal int ReportsSent, FreshArrays, FreshSlots;
+
         public void Report(Section s, bool supported)
         {
             for (int i = 0; i < s.People.Length; ++i)
@@ -474,6 +476,8 @@ namespace Siltline
                 entry.Status = new PersonReport(person,now);
             }
             var buffers=desk.Units[s.Id].SpareReports;
+            ++ReportsSent;
+            if (buffers.Count==0) { ++FreshArrays; FreshSlots+=s.People.Length; }
             var packet = new RollCall(s,now,game!=null && game.FieldStation(s),buffers.Count>0 ? buffers.Pop() : null);
             Enqueue(ReserveChannel(s,supported)).Packet = packet;
             s.NextReport = now + s.ReportInterval;

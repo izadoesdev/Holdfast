@@ -541,7 +541,7 @@ namespace Siltline
             {
                 if (g.Safe || selection.Contains(g)) continue;
                 if (g.TrenchPosts!=null && g.Ready) reservedLine.AddRange(g.TrenchPosts);
-                foreach (var person in g.People)
+                foreach (ref readonly var person in g.Reports)
                     if (person.Building<0 && person.Condition!=Condition.Dead && Map.CutWeight(person.Position)>1.09f)
                         reservedLine.Add(person.Position);
             }

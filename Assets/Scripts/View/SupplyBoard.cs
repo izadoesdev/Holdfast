@@ -32,7 +32,7 @@ namespace Siltline
                         return missing*Group.Stats.RoundCost;
                     if (Group!=null && Group.Stats.Cargo>0 && ReportsAmmo(Group))
                     {
-                        var (rounds,capacity)=Group.AmmoIn(Group.People);
+                        var (rounds,capacity)=Group.ReportedAmmo;
                         if (rounds>=0) missing+=(capacity-rounds)*Group.Stats.RoundCost;
                     }
                     return missing;
@@ -90,7 +90,7 @@ namespace Siltline
             // A vehicle without cargo reports its rounds in the stock field too.
             if (g.ReportedAt<0 || Profile.Armored(g.Role) && !ReportsAmmo(g))
                 return (-1,supply.capacity);
-            return !g.Stats.Human && g.Stats.Cargo==0 ? g.AmmoIn(g.People) : supply;
+            return !g.Stats.Human && g.Stats.Cargo==0 ? g.ReportedAmmo : supply;
         }
 
         static string StockUnit(Group g) => g.Stats.Cargo>0?" cargo":!g.Stats.Human?" rounds":" stores";
@@ -249,7 +249,7 @@ namespace Siltline
                 stops.Add(point);
             }
             foreach (var g in Units)
-                if (Game.CanSupplyGroup(g) && g.People is { Length:>0 } && g.ReportedAt>=0 && g.LostAt<0)
+                if (Game.CanSupplyGroup(g) && !g.Reports.IsEmpty && g.ReportedAt>=0 && g.LostAt<0)
                 {
                     var (stock,capacity)=VisibleSupply(g);
                     stops.Add(new SupplyPoint(null,g,g.Id,stock,capacity,0,Serving(null,g,out int count),assigned:count));

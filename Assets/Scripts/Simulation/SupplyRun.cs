@@ -930,7 +930,7 @@ namespace Siltline
             var (stock,capacity)=group.ReportedSupply;
             if (stock>=0 && stock*4<capacity*3) return true;
             if (group.Stats.Human) return false;
-            var rounds=group.AmmoIn(group.People);
+            var rounds=group.ReportedAmmo;
             return rounds.stock>=0 && rounds.stock<rounds.capacity;
         }
 

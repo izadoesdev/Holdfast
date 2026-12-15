@@ -74,18 +74,18 @@ namespace Siltline
         Vector2 SquadCore(Group g)
         {
             var core=play.View.Anchor(g).Ground();
-            for (int i=0;i<g.People.Length;i++)
+            for (int i=0;i<g.Reports.Length;i++)
             {
-                if (g.People[i].Condition==Condition.Dead || g.People[i].Recovered ||
+                if (g.Reports[i].Condition==Condition.Dead || g.Reports[i].Recovered ||
                     (play.View.Member(g,i).Ground()-core).sqrMagnitude<=9*9) continue;
                 float best=float.PositiveInfinity;
-                for (int j=0;j<g.People.Length;j++)
+                for (int j=0;j<g.Reports.Length;j++)
                 {
-                    if (g.People[j].Condition is Condition.Unable or Condition.Dead) continue;
+                    if (g.Reports[j].Condition is Condition.Unable or Condition.Dead) continue;
                     var candidate=play.View.Member(g,j).Ground();
                     float cost=0;
-                    for (int k=0;k<g.People.Length;k++)
-                        if (g.People[k].Condition is not (Condition.Unable or Condition.Dead))
+                    for (int k=0;k<g.Reports.Length;k++)
+                        if (g.Reports[k].Condition is not (Condition.Unable or Condition.Dead))
                             cost+=Vector2.Distance(candidate,play.View.Member(g,k).Ground());
                     if (cost>=best) continue;
                     best=cost;
@@ -98,7 +98,7 @@ namespace Siltline
 
         Vector3 Centre(Group g,ref Track track)
         {
-            int n = g.People.Length;
+            int n = g.Reports.Length;
             Vector3 sum = Vector3.zero;
             float count = 0;
             bool human=g.Stats.Human;
@@ -109,7 +109,7 @@ namespace Siltline
             if (squad && fresh) track.Influence=new float[n];
             for (int i = 0; i < n; ++i)
             {
-                ref readonly var person=ref g.People[i];
+                ref readonly var person=ref g.Reports[i];
                 if (person.Condition==Condition.Dead || person.Recovered || person.Duty==Duty.Evacuated) continue;
                 var point=play.View.Member(g,i);
                 // Beyond even the outer station of a six-person line. Don't
@@ -208,7 +208,7 @@ namespace Siltline
                     t.Label=Vector2.MoveTowards(lastLabel,t.Label,
                         Vector2.Distance(previous,t.Raw)+24*frameDt/Scale);
                 if (t.LabelVisible && g.Stats.Human)
-                    for (int i = 0; i < g.People.Length; ++i)
+                    for (int i = 0; i < g.Reports.Length; ++i)
                     {
                         if (!Place(play.View.Member(g,i)+Vector3.up*1.92f,out var head)) continue;
                         // A soft edge, so a soldier walking into the window lifts the label gradually.
@@ -464,7 +464,7 @@ namespace Siltline
             Block(r.x,r.y,2,r.height,side);
             Icon(Insignia(g.Role),r.x+3,r.y+1,20,picked ? white : side);
             // Strength only once someone is missing: people present out of the full number.
-            float share = g.People.Length > 0 ? Mathf.Clamp01(g.Present/(float)g.People.Length) : 0;
+            float share = g.Reports.Length > 0 ? Mathf.Clamp01(g.Present/(float)g.Reports.Length) : 0;
             if (share < 1)
             {
                 Block(r.x,r.yMax,r.width,3,ink);

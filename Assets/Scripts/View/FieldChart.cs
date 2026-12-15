@@ -754,7 +754,7 @@ namespace Siltline
 
         void MemberHint(Group group,int index)
         {
-            ref readonly var person=ref group.People[index];
+            ref readonly var person=ref group.Reports[index];
             hint=group.Call+" / "+person.Name+(person.Condition==Condition.Unable?" / Needs aid":" / Separated");
         }
 
@@ -807,7 +807,7 @@ namespace Siltline
             {
                 var g=mark.group;
                 bool focus=play.First==g && play.SelectedPerson==mark.index;
-                float height=g.People[mark.index].Condition==Condition.Unable ? .55f : 1.92f;
+                float height=g.Reports[mark.index].Condition==Condition.Unable ? .55f : 1.92f;
                 // Constant screen clearance even when a person is only a pixel tall.
                 bool front=Place(mark.point+Vector3.up*height,out var at);
                 at.y-=6;
@@ -890,7 +890,7 @@ namespace Siltline
                     if(!track.LabelVisible || p.x<2 || p.x>w-2 || p.y<2 || p.y>h-2) continue;
                     var color=selected && !g.Pending && g.Wounded==0?white:UnitTint(g);
                     string detail=g.Pending || g.Wounded>0 || g.ActiveOrder && play.Hovered==g ? Activity(g):null;
-                    if (FieldLayer==MapLayer.Supply && g.People is { Length:>0 } && StockLimit(g)>0)
+                    if (FieldLayer==MapLayer.Supply && g.Reports is { Length:>0 } && StockLimit(g)>0)
                     {
                         color=StoreTint(g);
                         detail=Game.SupplyFor(g) is SupplyLine service?Join(service.Status," / ",UnitStores(g)):UnitStores(g);
@@ -1042,8 +1042,8 @@ namespace Siltline
                 // The wounded and those helping them are the unit's business,
                 // shown on its counter and card: medics and mates see to them
                 // without orders, so a label over each in a fight is just noise.
-                if (play.First!=g || play.SelectedPerson<0 || play.SelectedPerson>=g.People.Length) continue;
-                ref readonly var picked=ref g.People[play.SelectedPerson];
+                if (play.First!=g || play.SelectedPerson<0 || play.SelectedPerson>=g.Reports.Length) continue;
+                ref readonly var picked=ref g.Reports[play.SelectedPerson];
                 if (picked.Condition==Condition.Dead || picked.Recovered || picked.Duty==Duty.Evacuated) continue;
                 if (Project(play.View.Member(g,play.SelectedPerson)+Vector3.up*2.56f,out var named)) Tag(PersonName(picked),named,ice,14);
             }

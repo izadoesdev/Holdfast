@@ -58,30 +58,21 @@ namespace Siltline.Editor
             Observe(shift);
             var units=new List<Group>(game.Groups);
             units.AddRange(game.ResidentDesk.Units);
-            var spares=new PersonReport[units.Count][];
-            int reportSize=UnsafeUtility.SizeOf<PersonReport>();
-            int measured=0, packets=0, fresh=0, expected=0;
+            var start=game.RollCallCounts;
+            int measured=0, expected=0;
             foreach (var g in units) expected+=ticks/game.Teams(g.Side)[g.Id].ReportInterval;
-            long bytes=0, arrayBytes=0;
+            long bytes=0;
             for (int i=0;i<ticks;i++)
             {
-                // At home each packet arrives before the next send. Check that
-                // the next spare actually gets the new leader sample. Reading
-                // Group.People here would itself prevent the array's reuse.
-                for (int j=0;j<units.Count;j++) units[j].SpareReports.TryPeek(out spares[j]);
                 if (MeasureTick(game,out _,out long growth)) { bytes+=growth; ++measured; }
-                for (int j=0;j<units.Count;j++)
-                {
-                    var g=units[j];
-                    var team=game.Teams(g.Side)[g.Id];
-                    if (team.NextReport!=game.Ticks+team.ReportInterval) continue;
-                    ++packets;
-                    if (spares[j]?[team.Leader.Slot].At==game.Ticks) continue;
-                    ++fresh;
-                    // Mono array header: object, bounds and length (four words).
-                    arrayBytes+=4*IntPtr.Size+reportSize*team.People.Length;
-                }
+                // Reading live cards must not pin reports. A retained snapshot above must.
+                foreach (var g in groups)
+                    Require(g.Reports[0].At==g.ReportedAt,"stale member in the current report");
             }
+            var end=game.RollCallCounts;
+            int packets=end.sent-start.sent, fresh=end.fresh-start.fresh;
+            // Mono array header: object, bounds and length (four words).
+            long arrayBytes=4*IntPtr.Size*fresh+UnsafeUtility.SizeOf<PersonReport>()*(end.slots-start.slots);
             foreach (var (group,people,at) in held)
             {
                 var point=game.Of(-group.Side).Yard;

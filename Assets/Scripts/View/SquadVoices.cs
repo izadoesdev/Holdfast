@@ -462,10 +462,10 @@ namespace Siltline
         internal bool SeesSameContact(Group caller,Group other)
         {
             int now=game.Ticks;
-            foreach (var witness in other.People)
+            foreach (ref readonly var witness in other.Reports)
             {
                 if (witness.Direct is not Sighting seen || !Sighting.Recent(seen.At,-1,now)) continue;
-                foreach (var member in caller.People)
+                foreach (ref readonly var member in caller.Reports)
                     if ((member.Direct?.Key==seen.Key && Sighting.Recent(member.SawAt,-1,now)) ||
                         (member.Shared?.Key==seen.Key && Sighting.Recent(-1,member.HeardAt,now))) return true;
             }
@@ -480,7 +480,7 @@ namespace Siltline
             for (int i=0;i<units.Count;i++)
             {
                 var u = units[i];
-                if (i == self || !u.Ready || u.People == null || u.Party >= 0 || u.Role == Role.Drone) continue;
+                if (i == self || !u.Ready || !u.HasReports || u.Party >= 0 || u.Role == Role.Drone) continue;
                 if (role != null && u.Role != role) continue;
                 float d = (u.Position-from.Position).sqrMagnitude;
                 if (d < closest) { closest = d; best = i; }

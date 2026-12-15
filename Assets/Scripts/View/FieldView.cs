@@ -219,6 +219,15 @@ namespace Siltline
                 // Recreate the current bend directly if the camera comes back in.
                 int level=detailed ? Mathf.FloorToInt((1-Data.Integrity)*32) : 0;
                 if (level==Fracture || !Structure.Enterable(Data.Model)) return;
+                // Only a change of fracture level does any mesh work. Avoid a
+                // pair of native clock calls per untouched house on every frame.
+                long t=Timings.Now;
+                Bend(level);
+                Timings.Lap(Timings.Part.Fracturing,t);
+            }
+
+            void Bend(int level)
+            {
                 // Damage must always be computed from the full-height source.
                 Inspect(false);
                 Fracture=level;
@@ -697,8 +706,8 @@ namespace Siltline
                 if (g.Stats.Human) humanCount+=figures.Length;
                 for (int i=0; i<figures.Length; ++i)
                 {
-                    int key=g.Stats.Human && g.People!=null ? g.People[i].Key : g.Id*13+i;
-                    Figure f = figures[i] = Create(g.Stats.Member(i),g.Party < 0 ? livery : 0,key,g.People?[i].Kit??default);
+                    int key=g.Stats.Human && g.HasReports ? g.Reports[i].Key : g.Id*13+i;
+                    Figure f = figures[i] = Create(g.Stats.Member(i),g.Party < 0 ? livery : 0,key,g.HasReports ? g.Reports[i].Kit : default);
                     f.Body.name = $"{g.Call} {i+1}";
                     Show(f,false);
                 }
@@ -710,7 +719,8 @@ namespace Siltline
         public Vector3 Anchor(Group g)
         {
             int leader=0;
-            if (g.Ready) while (leader+1<g.People.Length && g.People[leader].Condition is Condition.Unable or Condition.Dead) ++leader;
+            var reports=g.Reports;
+            if (g.Ready) while (leader+1<reports.Length && reports[leader].Condition is Condition.Unable or Condition.Dead) ++leader;
             var pos = g.Party < 0 ? Member(g,leader) : g.Position.World(game.Map.Elevation(g.Position));
             return pos + Vector3.up*1.05f;
         }
@@ -984,9 +994,7 @@ namespace Siltline
                         ConstructionKit.StationStock(site.Side==game.Viewer ? site.Stock : 0,site.Goal));
                     continue;
                 }
-                t = Timings.Now;
                 b.Settle(near);
-                Timings.Lap(Timings.Part.Fracturing,t);
                 int state = s.Collapsed ? 99 : s.Stage*10 + s.Fortification;
                 bool changed=state!=b.Shown || near!=b.Near;
                 if (state != b.Shown)
@@ -1193,9 +1201,10 @@ namespace Siltline
                     }
                     var pose = game.FriendlyMotion(g,i,fraction);
                     // A vacancy stays empty until the recruit's first report.
-                    if (pose.Recovered || g.People[i].Recovered) { Show(f,false); continue; }
-                    if (g.Stats.Human && f.Person.Key!=g.People[i].Key) Outfit(f,g.People[i].Key,pose.Kit);
-                    f.Wear.Observe(game.Map,g.People[i].Key,g.Role,pose,game.Ticks,wearPass,f.Vehicle?.Track ?? 0);
+                    ref readonly var report=ref g.Reports[i];
+                    if (pose.Recovered || report.Recovered) { Show(f,false); continue; }
+                    if (g.Stats.Human && f.Person.Key!=report.Key) Outfit(f,report.Key,pose.Kit);
+                    f.Wear.Observe(game.Map,report.Key,g.Role,pose,game.Ticks,wearPass,f.Vehicle?.Track ?? 0);
                     Count(pose);
                     Vector3 coordinate=Sample(f,pose.Position);
                     bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);
