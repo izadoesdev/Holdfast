@@ -19,7 +19,8 @@ namespace Siltline
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
-        PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView, RadioPage
+        PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
+        AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -717,7 +718,9 @@ namespace Siltline
             SetLive(live);
             if (Live)
             {
-                float navigationTime=Mathf.Min(dt,1f/30);
+                // Field steering already caps stalls at 50 ms. A second cap
+                // at 33 ms slowed down the controls whenever frames ran long.
+                float navigationTime=hud.SupplyOpen ? Mathf.Min(dt,1f/30) : dt;
                 var navigation=Rig.Update(navigationTime,OverHud && !fieldLabel,draggingMap || Dragging || Aiming,hud.SupplyOpen);
                 if (hud.SupplyOpen && !draggingMap) hud.SteerSupply(navigation,navigationTime);
                 if (Rig.Steered && draggingMap) ReleasePointer();
@@ -915,6 +918,24 @@ namespace Siltline
         {
             Notify(error ?? success);
             OrderSound(error == null);
+        }
+
+        void OrderSupply(Site site,Group group,Group selected=null)
+        {
+            bool manage=selected==null && Game.Serving(site,group)!=null;
+            if (!manage)
+            {
+                string error=Game.SendTruck(site,group,selected,out var route);
+                if (error==null)
+                {
+                    Result(null,$"{route.Truck.Call} / {route.Status} / {route.Source.Name} to {site?.Name??group.Call}");
+                    return;
+                }
+                Result(error,null);
+                if (selected!=null) return;
+            }
+            Act(Action.MapLayer,(int)MapLayer.Supply);
+            hud.SuggestDelivery(site,group);
         }
 
         void KeyboardOrders(Keyboard k)
@@ -1118,6 +1139,14 @@ namespace Siltline
                 bool fortify = k != null && k.altKey.isPressed;
                 if (fortify && HoveredStructure==null && (hit.action == Action.Map || !OverHud) &&
                     FireMission(hit.action == Action.Map ? hud.ToMap(Pointer) : WorldMouse)) return;
+                if (!shift && !fortify && Selection.Count==1 && Game.CanHaul(First) && !hud.SupplyOpen)
+                {
+                    var group=hit.action is Action.Group or Action.Unit ? Game.Groups[hit.value] : Hovered;
+                    var site=hit.action is Action.Base or Action.Outpost or Action.Route ?
+                        Game.Sites[hit.value] : HoveredStructure?.Service;
+                    if (Game.CanSupplyGroup(group)) { OrderSupply(null,group,First); return; }
+                    if (Game.CanSupplyTo(site) && site!=Game.Sites[0]) { OrderSupply(site,null,First); return; }
+                }
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
                 else if (hit.action is Action.Town or Action.TownLabel) Issue(Game.Towns[hit.value].Center,shift,flag:true);
                 else if (hit.action == Action.Enemy) Issue(Game.Rival.Sites[hit.value].Position,shift);
@@ -1447,19 +1476,53 @@ namespace Siltline
                     if (open)
                     {
                         Minimal=false;
-                        if (Game.Company.ActiveStudy is ResearchNode active) hud.SelectResearch(active);
+                        hud.OpenStudies();
                     }
                     break;
                 case Action.ResearchBranch:
                     hud.SelectResearch(ResearchNode.For((Tech)id));
                     break;
                 case Action.Study:
+                {
                     var study=ResearchNode.For((Tech)id);
-                    if (Game.Company.Status(study)==StudyState.Locked) hud.SelectResearch(study,true);
-                    Result(Game.Research(study.Id),"Research started / "+study.Name);
+                    var force=Game.Company;
+                    if (force.StudyIndex(study)>=0)
+                    {
+                        hud.ShowStudy(study);
+                        break;
+                    }
+                    string error=Game.PlanResearch(study.Id);
+                    if (error==null) hud.ShowStudy(study);
+                    Result(error,(force.ActiveStudy==study ? "Started " : "Queued ")+study.Name);
+                    break;
+                }
+                case Action.ShowStudy:
+                    hud.ShowStudy(ResearchNode.For((Tech)id));
+                    break;
+                case Action.StudyPage:
+                    hud.PageStudies(id);
+                    break;
+                case Action.RemoveStudy:
+                {
+                    string error=Game.RemoveStudy((Tech)id);
+                    Result(error,Game.Company.StudyQueuePaused ? "Removed / queue paused" : "Removed from queue");
+                    break;
+                }
+                case Action.ClearStudies:
+                    Result(Game.ClearStudies(),"Queue cleared / auto off");
+                    break;
+                case Action.AutoResearch:
+                {
+                    bool autoStudy=!Game.Company.AutoResearch;
+                    Result(Game.SetAutoResearch(autoStudy),autoStudy ? "Auto on / your queue goes first" : "Auto off");
+                    break;
+                }
+                case Action.ResumeStudies:
+                    Result(Game.ResumeStudies(),"Research queue resumed");
                     break;
                 case Action.CancelResearch:
-                    Result(Game.CancelResearch(),"Research cancelled / points refunded");
+                    if (Game.Company.ActiveStudy!=hud.DisplayedStudy) break;
+                    Result(Game.CancelResearch(),"Points refunded / auto off");
                     break;
                 case Action.Outpost:
                     if (id<0 || id>=Game.Sites.Count || Game.Sites[id].Type!=Works.Outpost || Game.Sites[id].Lost) break;
@@ -1512,12 +1575,10 @@ namespace Siltline
                     Mark(team.Position);
                     break;
                 case Action.SupplyGroup:
-                    Act(Action.MapLayer,(int)MapLayer.Supply);
-                    hud.SuggestDelivery(null,Game.Groups[id]);
+                    OrderSupply(null,Game.Groups[id]);
                     break;
                 case Action.SupplyPost:
-                    Act(Action.MapLayer,(int)MapLayer.Supply);
-                    hud.SuggestDelivery(Game.Sites[id],null);
+                    OrderSupply(Game.Sites[id],null);
                     break;
                 case Action.PinLayer:
                     hud.PinLayer((MapLayer)id);
@@ -2070,7 +2131,7 @@ namespace Siltline
         // The building whose walls are under the cursor: the ray is tested at
         // several heights, so pointing at a roof picks the building, not the
         // ground behind it.
-        Structure StructureUnder(Vector2 screen)
+        internal Structure StructureUnder(Vector2 screen)
         {
             var ray = Rig.Lens.ScreenPointToRay(screen);
             foreach (var b in Game.Structures)

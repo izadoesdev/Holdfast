@@ -427,8 +427,10 @@ namespace Siltline
         void ResearchButton(Rect r)
         {
             var f=Game.Company;
-            var study=ResearchOpen ? null : f.ActiveStudy;
-            bool hot=Hitbox(r,Action.Research,ResearchOpen?"Close research   U":"Research   U   /   Earn points from a lab and enemy losses");
+            var study=ResearchOpen ? null : f.ActiveStudy??f.NextProject;
+            string help=f.AutoResearch ? "Auto on   /   Cheapest studies follow your queue" :
+                f.StudyQueuePaused ? "Queue paused   /   Resume in research" : "Choose studies or enable auto research";
+            bool hot=Hitbox(r,Action.Research,ResearchOpen?"Close research   U":Join("Research   U   /   ",help));
             Shade(r,hot?raised:slate,ResearchOpen?raised:slate);
             if (ResearchOpen || hot) Block(r.x,r.y,4,r.height,amber);
             KeyCap("U",r.x+10,r.y+10,20);
@@ -449,9 +451,12 @@ namespace Siltline
             if (study!=null)
             {
                 bool lab=f.HasLab;
-                var color=!lab || play.Paused ? amber : ice;
+                var color=!lab || play.Paused || f.ActiveStudy==null ? amber : ice;
+                string status=f.StudyQueuePaused ? "Paused" : !lab ? "No lab" :
+                    f.ActiveStudy!=null ? Minutes(f.StudySecondsLeft) :
+                    study.Cost>f.ResearchPoints ? Phrase("-{0} RP",study.Cost-f.ResearchPoints) : "Next";
                 Text(study.Name,r.x+40,r.y+28,15,paper,max:r.width-108);
-                Text(lab?Minutes(f.StudySecondsLeft):"No lab",r.xMax-10,r.y+28,14,color,Type.Mono,Align.Right);
+                Text(status,r.xMax-10,r.y+28,14,color,Type.Mono,Align.Right);
                 Block(r.x,r.yMax-3,r.width*f.StudyProgress,3,color);
             }
         }
@@ -625,8 +630,10 @@ namespace Siltline
                 first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds);
             if (next.HasValue)
             {
+                var step=ResearchNode.For(next.Value);
+                int at=f.StudyIndex(step);
                 note=f.ActiveStudy?.Id==next ? Join(!f.HasLab || play.Paused?"Paused ":"Studying ",Minutes(f.StudySecondsLeft))
-                    : ResearchNode.For(next.Value).Name;
+                    : at>=0 ? Phrase("Queued {0}",at+1) : step.Name;
                 if (over) hint=Join(error,"  /  Click to view research");
             }
             else if (n==0 && !fleet)
@@ -779,14 +786,15 @@ namespace Siltline
             Icon(icon,rect.center.x-9,rect.center.y-9,18,hot?amber:paper);
         }
 
-        static int StockLimit(Group g) => g.Stats.StockLimit(g.People.Length);
+        static int StockLimit(Group g) => g.ReportedSupply.capacity;
 
         static string StockAlert(Group g)
         {
-            if (g.People==null || g.People.Length==0 || !g.Ready || StockLimit(g)==0) return null;
-            int stock=g.ReportedReserve;
-            if (stock==0) return g.Stats.Cargo>0?"Empty":"No reserve";
-            return stock>0 && stock<=StockLimit(g)/4?"Low stock":null;
+            if (!g.Ready) return null;
+            var (stock,capacity)=g.ReportedSupply;
+            if (capacity==0) return null;
+            if (stock==0) return g.Stats.Human?"Out of ammo":"Empty";
+            return Group.LowSupply(stock,capacity)?"Low stock":null;
         }
 
         // Only the first nine roster numbers are keys. Z and R temporarily
@@ -1146,17 +1154,19 @@ namespace Siltline
             Text(call,left+30,r.y+22,19,white,Type.Heavy,spacing:.6f);
             float nameX=left+38+Length(call,19,Type.Heavy,.6f);
             float cx = r.xMax-85;
-            int capacity=StockLimit(g);
-            if (!NamedByRole(g)) Text(g.Stats.Name,nameX,r.y+23,14,quiet,max:cx-nameX-(capacity>0?122:10));
+            var (stores,capacity)=g.ReportedSupply;
+            if (!NamedByRole(g)) Text(g.Stats.Name,nameX,r.y+23,14,quiet,max:cx-nameX-(capacity>0?142:10));
             if (capacity>0)
             {
                 string alert=StockAlert(g);
-                var stock=new Rect(cx-118,r.y+11,110,22);
-                bool over=Game.CanSupplyGroup(g) ? Hitbox(stock,Action.SupplyGroup,"Preview a truck for this group",g.Id) :
-                    Hitbox(stock,Action.MapLayer,"Manage trucks in Supply",(int)MapLayer.Supply);
+                var stock=new Rect(cx-138,r.y+9,130,26);
+                bool recipient=Game.CanSupplyGroup(g);
+                var (label,help)=recipient ? TruckAction(null,g) : ("Routes","Manage field trucks and cargo in Supply");
+                bool over=recipient ? Hitbox(stock,Action.SupplyGroup,help,g.Id) :
+                    Hitbox(stock,Action.MapLayer,help,(int)MapLayer.Supply);
                 Paint(stock,over?raised:slate);
-                Text(alert??"Supply",stock.x+5,stock.center.y,13,alert==null?paper:amber,max:52);
-                Code(Pair(g.ReportedReserve,capacity),stock.xMax-4,stock.center.y,alert==null?ice:amber,10,Align.Right);
+                Text(label,stock.x+5,stock.center.y,13,alert==null?paper:amber,max:67);
+                Code(stores<0?"?":Pair(stores,capacity),stock.xMax-4,stock.center.y,alert==null?ice:amber,10,Align.Right);
             }
             int queued = Game.Queued(g);
             float end=cx-8;
@@ -1207,7 +1217,8 @@ namespace Siltline
             else
             {
                 string info=Game.SupplyFor(g) is SupplyLine line ?
-                    Join(Join(line.Source.Name," → ",line.Destination?.Name??line.Target.Call)," / ",line.Status) :
+                    Join(Join(line.Source.Name," to ",line.Destination?.Name??line.Target.Call)," / ",line.Status) :
+                    Game.CanHaul(g) && !g.ActiveOrder ? "Right-click a group or outpost to keep it supplied." :
                     g.Pending ? UnitDescription(g.Stats) : g.Feedback ?? UnitDescription(g.Stats);
                 Text(info,left,r.y+70,14,quiet,max:area.width);
                 var crew = g.People[0];
@@ -1250,8 +1261,9 @@ namespace Siltline
                     Block(cell.x,cell.y,2,cell.height,tint);
                     if (p.Condition==Condition.Unable || p.AidPercent>0)
                         Block(cell.x,cell.yMax-2,cell.width*p.AidPercent*.01f,2,calm);
-                    else if (p.Condition!=Condition.Dead)
-                        Block(cell.x,cell.yMax-2,cell.width*p.Ammo/Person.Pouch,2,p.Ammo<12?amber:ice);
+                    else if (p.Condition!=Condition.Dead && g.Stats.Human)
+                        Block(cell.x,cell.yMax-2,cell.width*p.Ammo/g.Stats.PersonalStores,2,
+                            Group.LowSupply(p.Ammo,g.Stats.PersonalStores)?amber:ice);
                     Code(Upper(p.Grade),cell.x+6,cell.center.y,quiet,9);
                     Text(p.Name,cell.x+(colW>150?40:36),cell.center.y,12,white,Type.Heavy,max:colW-(colW>150?96:84));
                     Text(Status(p),cell.xMax-4,cell.center.y,11,tint,align:Align.Right,max:52);

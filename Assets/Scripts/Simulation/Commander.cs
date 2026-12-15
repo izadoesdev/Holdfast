@@ -621,7 +621,7 @@ namespace Siltline
             bool low=StockLow(g);
             if (low) ++shortages;
             // Refill a thinning shared reserve before the whole unit has to return.
-            if ((!low && g.People[0].Reserve*2>=g.Stats.StockLimit(g.People.Length)) || Covered(g.Position,true)) return;
+            if ((!low && g.ReportedReserve*2>=g.Stats.StockLimit(g.People.Length)) || Covered(g.Position,true)) return;
             ++fieldShortages;
             requests.Add(new Request(Service.Freight,g.Position,low?85:55,g.Id));
         }
@@ -1143,15 +1143,9 @@ namespace Siltline
 
         static bool StockLow(Group group)
         {
-            if (!group.Stats.Human || group.People==null) return false;
-            int available=0,standing=0;
-            foreach (var p in group.People)
-            {
-                if (p.Condition is Condition.Unable or Condition.Dead) continue;
-                available+=p.Ammo;
-                ++standing;
-            }
-            return standing>0 && available+group.People[0].Reserve<standing*12;
+            if (!group.Stats.Human || group.People==null || !group.Ready) return false;
+            var (stock,capacity)=group.ReportedSupply;
+            return Group.LowSupply(stock,capacity);
         }
 
         static int Strength(Group g)

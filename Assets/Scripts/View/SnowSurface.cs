@@ -54,6 +54,9 @@ namespace Siltline
             patch.Bounds=bounds;
         }
 
+        internal bool Boot(Vector2 point,Vector2 forward,float scale) =>
+            Stamp(SnowMark.Boot,point,forward,.158f*scale,.322f*scale,.82f);
+
         // 6.25 cm texels, with identical samples on both sides of the seam
         // so filtering and the oblique view into a rut cross patches cleanly.
         internal bool Stamp(SnowMark kind,Vector2 at,Vector2 forward,float width,float length,

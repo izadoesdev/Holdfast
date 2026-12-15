@@ -114,7 +114,7 @@ namespace Siltline
             foreach (int side in new[]{1,-1})
             {
                 var units=game.Sections(side);
-                Require(units.Count==(game.Rules.Towns ? 3 : 2) && units[0].Role==Role.Engineer &&
+                Require(units.Count==(game.Rules.Towns ? 4 : 3) && units[^1].Role==Role.Hauler && units[0].Role==Role.Engineer &&
                     units[1].Role==Role.Mole && (!game.Rules.Towns || units[2].Role==Role.Line)
                     ? null : $"Incorrect starting roster on {game.Map.Layout.Name} for side {side}");
             }
@@ -787,7 +787,11 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)Tech.Snipers));
                 yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Snipers));
                 Require(!f.Learned(Tech.Snipers) && f.ResearchPoints==0 ? null : "Spent unavailable points");
+                Require(f.PlannedStudies.Count==1 && f.PlannedStudies[0].Id==Tech.Snipers ? null :
+                    "Unfunded research was not queued");
                 Save(lens,target,"ResearchEmpty");
+                yield return Click(mouse,hud.ControlCenter(Action.ClearStudies));
+                Require(f.PlannedStudies.Count==0 ? null : "Clear left a pending request");
                 foreach (var person in game.Sections(-1)[0].People)
                     person.ResolveInjury(game.Map,true,0,game.Ticks,source:f);
                 yield return null;
@@ -796,8 +800,8 @@ namespace Siltline
                 int earned=f.ResearchPoints;
                 Require(earned==game.Sections(-1)[0].People.Length*ResearchNode.PersonPoints ? null : "Missing kill credit");
                 yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Drones));
-                Require(f.ActiveStudy==null && !f.Learned(Tech.Drones) && f.ResearchPoints==earned ? null : "Skipped the prerequisite");
-                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Snipers));
+                Require(f.PlannedStudies.Count==1 && f.PlannedStudies[0].Id==Tech.Drones && !f.Learned(Tech.Drones)
+                    ? null : "One click did not plan the drone prerequisite");
                 var snipers=ResearchNode.For(Tech.Snipers);
                 Require(f.ActiveStudy==snipers && !f.CanRecruit(Role.Sniper) && f.ResearchPoints==earned-snipers.Cost
                     ? null : "Sniper research was free or instant");
@@ -807,7 +811,11 @@ namespace Siltline
                 Save(lens,target,"ResearchProgress");
                 yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)Tech.Guards));
                 yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Guards));
-                Require(f.ActiveStudy==snipers && !f.Learned(Tech.Guards) ? null : "Started a second research project");
+                yield return Click(mouse,hud.ControlCenter(Action.AutoResearch));
+                Require(f.AutoResearch && f.ActiveStudy==snipers && !f.Learned(Tech.Guards) &&
+                    f.PlannedStudies.Count==2 && f.PlannedStudies[1].Id==Tech.Guards
+                    ? null : "Auto changed manual research priority");
+                Save(lens,target,"ResearchQueue");
                 yield return Click(mouse,hud.ControlCenter(Action.Research));
                 Require(!hud.ResearchOpen && f.ActiveStudy==snipers && !hud.HasPanelControl(Action.CancelResearch,0)
                     ? null : "Closing research lost the project or left its control active");
@@ -827,6 +835,9 @@ namespace Siltline
                 Point(mouse,new Vector2(10,50));
                 yield return null;
                 Save(lens,target,"ResearchRefund");
+                Require(!f.AutoResearch && f.StudyQueuePaused && f.PlannedStudies.Count==1 &&
+                    f.PlannedStudies[0].Id==Tech.Guards ? null : "Cancel lost unrelated work or restarted auto");
+                yield return Click(mouse,hud.ControlCenter(Action.RemoveStudy,(int)Tech.Guards));
                 lab.Lost=false;
                 yield return null;
 
@@ -909,10 +920,12 @@ namespace Siltline
                 Require(hud.ResearchFocus==Tech.Tanks && f.Queue.Count==0 && hud.HasPanelControl(Action.Study,(int)Tech.Carriers)
                     ? null : "Locked heavy armor missed its branch");
                 int bank=f.ResearchPoints;
-                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Tanks));
-                Require(f.ActiveStudy==null && !f.Learned(Tech.Tanks) && f.ResearchPoints==bank ? null : "Skipped the armor path");
                 for (int i=bank;i<ResearchNode.For(Tech.Carriers).Cost;i++) f.CreditLoss(Role.Line);
-                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Carriers));
+                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Tanks));
+                Require(f.ActiveStudy?.Id==Tech.Carriers && !f.Learned(Tech.Tanks) && f.PlannedStudies.Count==4 &&
+                    f.PlannedStudies[0].Id==Tech.AFV && f.PlannedStudies[^1].Id==Tech.Tanks ? null : "Incomplete armor path");
+                Save(lens,narrow,"ResearchQueueNarrow");
+                yield return Click(mouse,hud.ControlCenter(Action.ClearStudies));
                 FinishStudy(Tech.Carriers);
                 Require(f.NextStudy(Tech.Tanks)==Tech.AFV && hud.ResearchFocus==Tech.Tanks && !f.CanRecruit(Role.Tank)
                     ? null : "Lost the next prerequisite");
@@ -935,10 +948,41 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"InfantryOrders");
+                var starter=game.Groups[game.OpeningCount-1];
+                Require(game.AvailableTruck(starter) ? null : "No free starting truck");
+                field.Act(Action.Group,0);
+                for (int i=0;i<3;i++) yield return null;
+                Save(lens,target,"SupplyShortcut");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyGroup,0));
+                var follow=game.SupplyFor(starter);
+                Require(follow?.Target==game.Groups[0] && !hud.ExpandedMap ? null : "Unit shortcut did not start a shuttle");
+                field.Act(Action.Group,starter.Id);
+                for (int i=0;i<3;i++) yield return null;
+                var row=hud.ControlCenter(Action.Group,0);
+                var command=new UnityEngine.InputSystem.LowLevel.MouseState { position=row };
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,command.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+                yield return null;
+                Point(mouse,row);
+                yield return null;
+                Require(game.SupplyFor(starter)==follow && field.First==starter ? null :
+                    "Right-clicking a served team restarted the route or ordered a move");
+                game.CancelSupply(starter);
+                field.Act(Action.Group,0);
+                for (int i=0;i<60 && !game.AvailableTruck(starter);i++) game.Tick();
+                // The truck card and the map tab both open Supply. Wait for
+                // the previous selection's card to leave the HUD hit list.
+                for (int i=0;i<3;i++) yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Supply));
+                Require(hud.SupplyOpen ? null : "Supply tab did not open the overhead map");
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"SupplyStart");
+                game.Stop(starter);
+                for (int i=0;i<120 && !starter.Holding;i++) game.Tick();
+                // The panel rebuilds its hit targets on the next HUD pass.
+                for (int i=0;i<5 && !hud.HasPanelControl(Action.SupplyOrder,0);i++) yield return null;
+                Save(lens,target,"SupplyHeld");
+                Require(starter.Holding && !game.AvailableTruck(starter) ? null : "Held starter still available");
                 float beforeTruck=f.Supplies;
                 int beforeStaff=f.Personnel;
                 f.Personnel=0;
@@ -1160,13 +1204,16 @@ namespace Siltline
                 for (int i=0;i<5;i++) yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post)));
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyPost,f.Sites.IndexOf(post)));
-                Require(hud.ExpandedMap && game.SupplyFor(hauler)==null?null:"Preview dispatched a truck without confirmation");
+                var trip=game.SupplyFor(hauler);
+                Require(!hud.ExpandedMap && trip?.Destination==post && game.SupplyFor(starter)==null ?
+                    null : "One-click dispatch missed the post or took the held truck");
+                Save(lens,target,"SupplySent");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyPost,f.Sites.IndexOf(post)));
+                Require(hud.ExpandedMap && game.SupplyFor(hauler)==trip ?
+                    null : "Inspecting the active route changed it");
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"SupplyPreview");
-                yield return Click(mouse,hud.ControlCenter(Action.QuickSupply));
-                Require(game.SupplyFor(hauler)?.Destination==post?null:"Quick dispatch did not reach selected outpost");
-                var trip=game.SupplyFor(hauler);
                 // A vehicle now has to drive around the ring to the unloading bay.
                 for (int i=0;i<60*Production.TicksPerSecond && trip.Delivered==0;i++) game.Tick();
                 Require(trip.Delivered>0 && post.Ammo>0?null:$"Assigned field truck did not supply the selected outpost: {trip.Status} at {game.Sections(1)[hauler.Id].Position} to {trip.Bay}, destination {post.Position}, pickup {trip.Source.Position}, stock {post.Ammo}/{post.Goal}, aboard {game.Sections(1)[hauler.Id].Reserve}");
@@ -4549,8 +4596,7 @@ namespace Siltline
             mouse.MakeCurrent();
             var rest=new Vector2(1110,14);
             Point(mouse,rest);
-            // Keep the ten-unit counter and box selection workload.
-            game.StageDigger(game.Company);
+            // The field truck fills the third spot in this ten-unit workload.
             while (game.Inbound.Deliveries<2) game.Tick();
             game.Prebuild(Works.Research);
             while (game.Slots<10) Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "No room to house ten units");
@@ -4722,28 +4768,54 @@ namespace Siltline
                 Require(field.Rig.Span>span ? null : "Cannot frame the column for picking");
             }
             field.Rig.Center((min+max)*.5f);
-            yield return null;
-            // Empty ground: the spot in the open field farthest from every counter.
+            // Wait for the projected markers and HUD hits to catch up with
+            // the new camera pose before checking for empty ground.
+            for (int i=0;i<4;i++) yield return null;
+            // Pick open ground in the field, clear of terrain labels and
+            // the selected units' card. Confirm the actual hover before clicking.
             var open=Vector2.zero;
             float clearest=0;
-            for (float x=360;x<1050;x+=30)
-            for (float y=260;y<700;y+=30)
+            for (float x=lens.pixelWidth*.21f;x<lens.pixelWidth*.68f;x+=30)
+            for (float y=lens.pixelHeight*.32f;y<lens.pixelHeight*.75f;y+=30)
             {
                 float nearest=float.MaxValue;
                 foreach (var g in game.Groups) nearest=Mathf.Min(nearest,(At(g)-new Vector2(x,y)).sqrMagnitude);
-                if (nearest>clearest) { clearest=nearest; open=new Vector2(x,y); }
+                var candidate=new Vector2(x,y);
+                if (nearest<=clearest || hud.Hit(candidate,out _).action!=Action.Ground ||
+                    field.StructureUnder(candidate)!=null) continue;
+                clearest=nearest;
+                open=candidate;
             }
+            Require(clearest>0 ? null : "No empty ground in the column view");
+            Point(mouse,open);
+            yield return null;
+            yield return null;
+            Require(field.Hovered==null && field.HoveredStructure==null && hud.Hit(open,out _).action==Action.Ground ?
+                null : $"Not open ground at {open}: {hud.Hit(open,out _)}, {field.HoveredStructure?.Name}, {field.Hovered?.Call}");
             yield return Click(mouse,open);
-            Require(field.Selection.Count==0 ? null : "clicking empty ground kept the selection");
+            Require(field.Selection.Count==0 ? null :
+                $"Empty ground at {open} kept selection, hit {hud.Hit(open,out _)}, house {field.HoveredStructure?.Name}, unit {field.Hovered?.Call}");
             var corner=new Vector2(float.MaxValue,float.MaxValue);
             var far=new Vector2(float.MinValue,float.MinValue);
             foreach (var g in game.Groups) { var c=At(g); corner=Vector2.Min(corner,c); far=Vector2.Max(far,c); }
-            yield return Drag(mouse,corner-new Vector2(8,8),far+new Vector2(8,8));
+            // The convoy may be beside a base badge. Start the gesture on
+            // the field, since pressing a base immediately frames that base.
+            Vector2 ClearCorner(Vector2 at,int direction)
+            {
+                for (int pad=8;pad<lens.pixelHeight;pad+=8)
+                {
+                    Vector2 p=at+direction*pad*Vector2.one;
+                    if (p.x<0 || p.x>=lens.pixelWidth || p.y<0 || p.y>=lens.pixelHeight) break;
+                    if (hud.Hit(p,out _).action==Action.Ground) return p;
+                }
+                throw new InvalidOperationException($"Cannot box the company from {at} on this view");
+            }
+            yield return Drag(mouse,ClearCorner(corner,-1),ClearCorner(far,1));
             int orderable=0;
             foreach (var g in game.Groups) if (game.CanOrder(g)) ++orderable;
             foreach (var g in game.Groups)
                 if (game.CanOrder(g)!=field.Selection.Contains(g))
-                    Debug.Log($"Box {corner} to {far}: {g.Call} {g.Activity} at {At(g)}, orderable {game.CanOrder(g)}");
+                    Debug.Log($"Box {corner} to {far}: {g.Call} {g.Activity} at {hud.UnitCentre(g.Id)}, orderable {game.CanOrder(g)}");
             Require(field.Selection.Count==orderable ? null : $"a box around the counters picked {field.Selection.Count} of {orderable}");
             Debug.Log($"ZOOM box around the counters picked all {orderable} units");
 
@@ -5199,6 +5271,11 @@ namespace Siltline
             before=field.Rig.Span;
             for (int i=0;i<20;i++) { Mouse(panel,.2f); yield return null; }
             Need(field.Rig.Span==before,"scrolling over a panel zoomed the field");
+            Mouse(spot,-.02f);
+            yield return null;
+            Need(field.Rig.Span>before,"reversing off a panel swallowed the first field zoom");
+            Mouse(panel,.2f);
+            yield return null;
             for (float w=.15f;w>.004f;w*=.8f) { Mouse(spot,w); yield return null; }
             yield return TrackpadAlive("tail carried off a panel");
             yield return Calm("trackpad tail carried off a panel");

@@ -167,13 +167,15 @@ namespace Siltline
         // Headquarters knows its own yard; every other site only by report.
         static int Known(Force f,Site site) => site==f.Sites[0] ? site.Ammo : Mathf.Max(0,site.Reported);
 
+        static Vector2 ForwardPad(Force f,Site source) =>
+            source.Position+(f.Sites[0].Position-source.Position).normalized*12;
+
         Vector2 Pad(Force f,SupplyRun run,Site source)
         {
             if (source==f.Sites[0]) return run.Base;
             foreach (var entry in pads)
                 if (entry.run==run && entry.source==source) return entry.pad;
-            var toward=(f.Sites[0].Position-source.Position).normalized;
-            var pad=Map.Routes.LoadingPad(source.Position+toward*12);
+            var pad=Map.Routes.LoadingPad(ForwardPad(f,source));
             pads.Add((run,source,pad));
             return pad;
         }
@@ -298,13 +300,17 @@ namespace Siltline
                 // A truck that came with works finished this tick starts on the
                 // next: the builders' tick is busy enough.
                 if (run.Seen<0) { run.Seen=Ticks; continue; }
-                // Construction can permanently cover a pickup while the
-                // truck is away. Replace the reservation, since a road to
-                // the nearest free cell cannot load from the original pad.
-                if (!Map.Routes.Free(run.Home,Travel.Wheel))
+                // Construction closes a pad immediately. Give parked traffic
+                // a chance to clear before moving the loading reservation.
+                bool covered=!Map.Routes.Free(run.Home,Travel.Wheel);
+                if (covered || run.PadOccupied(Map.Routes))
                 {
                     var oldPad=run.Home;
-                    var replacement=Map.Routes.LoadingPad(oldPad,replacing:true);
+                    // Reuse the original pickup area when traffic blocks a pad.
+                    // When construction removes ground, search from its edge.
+                    var origin=covered ? oldPad :
+                        oldPad==run.Base || run.Source==null ? SupplyRun.YardPad(site.Position,f.Yard) : ForwardPad(f,run.Source);
+                    var replacement=Map.Routes.LoadingPad(origin,run);
                     for (int k=0;k<pads.Count;++k)
                         if (pads[k].run==run && pads[k].pad==oldPad)
                             pads[k]=(run,pads[k].source,replacement);

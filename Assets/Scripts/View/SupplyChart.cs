@@ -498,7 +498,7 @@ namespace Siltline
             {
                 // Show the full shuttle and where the truck joins it on its first trip.
                 RouteSegment(pickup.Position,destination.Position,amber,true,true,hasRoadTruck && destination.Site?.Parent==pickup);
-                var next=Game.PickupFirst(truck.ReportedReserve,truck.Stats.Cargo,truck.Position,pickup)?
+                var next=Game.PickupFirst(truck.ReportedSupply.stock,truck.ReportedSupply.capacity,truck.Position,pickup)?
                     pickup.Position:destination.Position;
                 if (Game.DropPoint(pickup,out var load)) SupplyBay(load,ice);
                 if (Game.DropPoint(destination.Site,out var drop)) SupplyBay(drop,amber);
@@ -544,7 +544,7 @@ namespace Siltline
         {
             var line=Operating;
             bool loading=line!=null?line.Loading:pickup!=null &&
-                Game.PickupFirst(truck.ReportedReserve,truck.Stats.Cargo,truck.Position,pickup);
+                Game.PickupFirst(truck.ReportedSupply.stock,truck.ReportedSupply.capacity,truck.Position,pickup);
             var next=loading && pickup!=null?FindStop(pickup,null):destination;
             if (!next.Valid || supplyWindow.Contains(next.Position)) return;
             var position=TruckPosition(truck);

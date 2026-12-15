@@ -129,7 +129,7 @@ namespace Siltline
             }
             if (report.Safe) { Remember(t,report); return; }
 
-            int present=0,pinned=0,shelter=0,ammo=0,injuries=0;
+            int present=0,pinned=0,shelter=0,injuries=0;
             float worst=0,fatigue=0;
             bool incoming=false,armour=false;
             threats.Clear();
@@ -144,7 +144,6 @@ namespace Siltline
                 incoming|=p.UnderFire;
                 worst=Mathf.Max(worst,p.Strain);
                 fatigue+=p.Fatigue;
-                ammo+=p.Ammo;
                 if (p.Strain>=.7f) ++pinned;
                 if (p.Duty==Duty.SeekingShelter) ++shelter;
                 Threat(p.Direct,report.At);
@@ -210,8 +209,8 @@ namespace Siltline
 
             if (human && present>0)
             {
-                int reserve=report.People[0].Reserve;
-                bool low=ammo+reserve<present*12, empty=ammo+reserve<present*3;
+                var (stock,capacity)=g.SupplyIn(report.People);
+                bool low=Group.LowSupply(stock,capacity), empty=low && stock*20<capacity;
                 if (empty && !t.Out && Speak(g,t,now,Say.AmmoOut,1,600)) t.Out=true;
                 else if (low && !t.Low && Speak(g,t,now,Say.AmmoLow,0,1200)) t.Low=true;
                 if (!low) t.Low=t.Out=false;

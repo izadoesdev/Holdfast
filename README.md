@@ -29,7 +29,7 @@ with the camera facing FOB Thorn.
 Dry Hollow and White Basin are open districts. All five flags stand outside
 buildings. The contours on the chart show where the ground rises and dips.
 Both main FOBs provide research and two extra unit slots from the start
-(nine in total). Deliveries, staffing costs and the research tree stay the same.
+(ten in total). Deliveries, staffing costs and the research tree stay the same.
 Losing the main FOB removes those services until you retake it.
 
 Set starting supplies for both sides (100, 200 or 300)
@@ -137,10 +137,10 @@ times stay the same.
   title or during a match to see enemy units and bases live on the field and map.
   This saves locally. Both sides keep their normal sight, targeting and radio reports.
 
-**Start with one FOB, four engineers and one excavator.** Town Control also
+**Start with one FOB, four engineers, one excavator and one loaded supply truck.** Town Control also
 starts you with one six-person infantry squad. By default you have 100
-supplies and no unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
-The first truck brings six people, enough for one rifle squad. On Alder Reach and Frostmill,
+supplies and no unassigned personnel. A separate convoy unloads 15 seconds in, then every 45 seconds.
+The first delivery brings six people, enough for one rifle squad. On Alder Reach and Frostmill,
 staffing a research lab instead leaves four available. Each later truck brings three people. Researching **Volunteers** adds one person per truck.
 New units, building staff and casualty replacements draw from that same pool.
 Each truck also brings 90 supplies and up to 360 ammo. Deliveries never dispatch troops automatically.
@@ -239,11 +239,21 @@ known sites and the last 30 seconds of reports. Hover to inspect the area
 within 60 m. In Town Control, flags take precedence inside each capture circle.
 Click a town in the list to focus the camera there.
 
+Choose **Send truck** on a unit or outpost to start a repeating delivery.
+**Freight 01** starts with 360 stores. A free truck and pickup are chosen
+automatically. Click **Route** to inspect the trip. To send a specific truck,
+select it and right-click a friendly team or supply destination on the field.
+This replaces its current assignment. Trucks on Hold stay out of automatic picks.
+
+Infantry cards count each mobile member's personal supply plus the shared
+reserve, using the latest reports. The small bar on each soldier shows their
+own share. The team draws from its reserve every half second when within reach.
+Supplies on a truck stay separate until it parks and transfers them.
+
 **Supply** looks down on the live field. **Destinations** puts unserved shortages
 first. Select a group or site on the map or in the list to see an available
 truck, its proposed pickup and how much the first trip could deliver. Click
-**Dispatch** to start a repeating shuttle. A group's reserve and **Add supply
-truck** at an outpost open the same preview. Trucks approach a fixed bay
+the yellow send button to start a repeating shuttle. Trucks approach a fixed bay
 on the home side where possible, use another bay if blocked and prefer a
 detour around short trenches. Stores change hands only after they park.
 
@@ -255,7 +265,7 @@ until you click **Replace route**. **Cancel** or **Esc** discards the replacemen
 **Pause** keeps cargo and assignment. **Detach** ends the route and frees
 the truck once it stops. **Hold (X)** ends the route and keeps the truck
 out of suggestions. Select a held truck under **Trucks** or drag it on the
-map to preview a new route. **Dispatch** releases Hold.
+map to preview a new route. Sending the truck releases Hold.
 
 Amber dashes mark the shuttle. Blue shows its next leg. Green lines show
 automatic roads. A forward base or depot adds an automatic truck that can
@@ -279,6 +289,13 @@ medics, engineers, excavators and supply trucks. Choose a locked unit
 to highlight its next study. With the lab idle, the tree shows the remaining
 RP, study time and expected wait if you earn no more combat rewards.
 
+Click the study you want to queue it and any missing prerequisites in order.
+You can plan before you have a lab or enough points. **Auto** fills idle time
+after your queue finishes, choosing the lowest RP cost and then the shortest
+duration. Selecting a goal yourself always takes priority over the next auto pick.
+Remove a queued step to drop the goals that need it. **Clear** removes waiting
+work and turns off Auto while the current study continues.
+
 On Dry Hollow and White Basin, the main FOB has a lab. On Alder Reach and
 Frostmill, choose **Build research lab** inside a base area. It costs
 90 supplies and two people. Each enemy killed earns **1 RP** and each enemy
@@ -293,7 +310,8 @@ and spent. The rival’s progress stays hidden during the match.
 Both sides study **one project at a time**. You spend the RP when you start
 and get the benefit when the timer ends. Close the tree to keep playing.
 Reopen it to check progress or cancel for a full refund. Cancellation discards
-the time spent. Extra labs provide backup. Losing your last lab pauses both
+the time spent, disables Auto and pauses unrelated queued studies until you
+press **Resume queue**. Extra labs provide backup. Losing your last lab pauses both
 clocks until you retake it or build another. Completed studies last all match.
 
 **Heavy tanks take five studies and 21 RP.** Follow Carriers (3 RP), Relay vehicles
@@ -363,6 +381,7 @@ A truck that has to park short of its destination reports the remaining distance
 | Double-click a unit | Select visible units of the same role |
 | 1–9 / Tab | Select a roster row / all available units |
 | Right-click or Cmd/Ctrl-click | Move or help at a work site |
+| Right-click a team or outpost with one supply truck selected | Assign that truck to keep the destination stocked |
 | Right-click a dug trench, or choose Occupy and click one | Preview one ring per person. Selected infantry take cover together if there is room. Vehicles keep their orders. Shift to run. Auto stance shares a rotating watch across squads in connected trenches. Check the squad card for who is resting, watching or alert. Move elsewhere to leave. |
 | Right-drag on ground | Press at the destination, drag to turn the vehicle previews and facing arrow, then release to send. Groups line up across the chosen heading. Esc cancels. |
 | Shift + right-click or Shift + Cmd/Ctrl-click on ground or map | Run to this destination. Fit infantry accelerate and tire faster; vehicles keep their normal pace. A plain move restores normal pace. |
@@ -373,7 +392,7 @@ A truck that has to park short of its destination reports the remaining distance
 | C / J | Regroup selected squads / locate the most distant member |
 | X | Hold until reassigned. Clear queued work and end supply routes. Planned jobs remain. |
 | Z / R | Cycle Base and Defence / Infantry, Ground and Support. Press the displayed row number (1–9, then 0). |
-| U | Open research and choose a branch. A locked recruit highlights its next study. Esc or U closes the tree. |
+| U | Open research. Pick a goal to queue its path, or enable Auto. Esc or U closes the tree. |
 | T / B / H | Draw a trench / place a forward base / place a medbay |
 | Hold C while placing a blocked building | Snap to the suggested green site. Click to place it. |
 | Hold Q/E, R or drag while placing a building | Rotate smoothly, turn 90° or face the drag direction. Hold V for exact placement without trench fitting or added access. The outline shows the rotated footprint and any free access trench. |
@@ -381,7 +400,7 @@ A truck that has to park short of its destination reports the remaining distance
 | Delete or Backspace | Cancel work under the cursor and refund the unused portion |
 | G | Set or clear a rally point |
 | WASD, arrows, middle drag or Option-drag | Pan |
-| Wheel or +/− / Q/E | Zoom / rotate the view |
+| Wheel or +/− / Q/E | Zoom / rotate. The first steps out show more ground ahead of the focus. At district scale the view recenters. |
 | F / I | Frame the selection / follow the next person |
 | Home / O / backtick | Frame your main FOB / FOB Thorn / the district |
 | M / L | Command map / radio log |
@@ -612,6 +631,7 @@ On Frostmill and White Basin, boots crunch through the crust. Knees,
 crawling soldiers and falling bodies press into the snow and throw up
 powder. Tyres and tracks leave distinct grooves with raised edges. Old
 prints and bloodstains stay on the ground when you move the camera away.
+Bootprints and tracks continue to form at overview zoom and off camera.
 A new battle starts with fresh snow.
 
 At Medium particle quality and above, nearby smoke and dust have depth.

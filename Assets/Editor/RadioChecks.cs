@@ -76,6 +76,15 @@ namespace Siltline.Editor
                 Run(100);
                 Check(heard.Exists(h => Addressed(h,second,"Squad Two Zero")),
                     "lost a digit of the reinforcement's call sign: "+Transcript(heard));
+                // Roster changes stagger the squad's roll call. Keep the same
+                // movement deadline, then let the last member report to the
+                // leader and the leader's next packet travel back to the FOB.
+                if (group.EnRoute)
+                {
+                    Check(!squad.MembersInTransit,$"squad still moving at {game.Ticks}: {squad.Position} to {squad.Destination}");
+                    int deadline=game.Ticks+2*Radio.Delay(squad,game.Company.Yard,false);
+                    while (group.EnRoute && game.Ticks<deadline) Run(1);
+                }
                 var own=Of(squad);
                 int order=own.FindIndex(c => c.Say==Say.Order), ack=own.FindIndex(c => c.Say==Say.Ack);
                 Check(order>=0 && ack>order && own[ack].Task==Tasking.Move,"move order not sent and answered: "+Describe(own));

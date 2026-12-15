@@ -284,7 +284,7 @@ namespace Siltline.Editor
             int serial=group.Issued;
             Check(game.FireMission(group,point)!=null && group.Issued==serial && !group.Pending,
                 "empty team accepted a job");
-            spare.Leader.Ammo=Person.Pouch;
+            spare.Leader.Ammo=spare.Stats.PersonalStores;
             Check(game.FireMission(group,point)==null && game.MissionPoint(group)==point,
                 "resupplied team could not override automatic assignment");
             Advance(120);
@@ -308,7 +308,7 @@ namespace Siltline.Editor
                 group.Acknowledged==group.Issued && spare.LastOrder==held &&
                 Array.TrueForAll(spare.People,p=>!p.Mobile || p.HoldingStation),
                 "failed replacement lost the previous hold");
-            spare.Leader.Ammo=Person.Pouch;
+            spare.Leader.Ammo=spare.Stats.PersonalStores;
             var replacement=point+Vector2.right*40;
             Check(game.FireMission(group,point)==null && game.FireMission(group,replacement)==null,
                 "could not replace pending order");

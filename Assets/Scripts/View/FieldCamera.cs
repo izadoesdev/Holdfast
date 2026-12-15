@@ -62,7 +62,7 @@ namespace Siltline
         public Vector2 Right => new Vector2(Mathf.Cos(Bearing*Mathf.Deg2Rad),-Mathf.Sin(Bearing*Mathf.Deg2Rad));
         public Vector2 North => new Vector2(Mathf.Sin(Bearing*Mathf.Deg2Rad),Mathf.Cos(Bearing*Mathf.Deg2Rad));
 
-        const float Opening = 39, Closest = 4.3f;
+        const float Opening = 42, Closest = 4.3f;
         readonly Battlefield map;
         Vector2 goal, lastPointer;
         Vector3 held;
@@ -173,10 +173,14 @@ namespace Siltline
             spanGoal = Mathf.Clamp(span,Closest,Farthest(bearingGoal));
         }
 
-        // Pitch rises as the view widens, so the field reads as a chart from afar.
+        // Keep the approach in view through the first few zoom steps. The
+        // subject sits just below centre in the field, centred again for
+        // close inspection and the district map.
+        static float MapBlend(float span) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(78,300,span));
         static float Pitch(float span) =>
-            50 - 14*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,26,span))) +
-            Mathf.SmoothStep(0,21,Mathf.InverseLerp(57,186,span));
+            36 + Mathf.SmoothStep(0,3,Mathf.InverseLerp(6,28,span)) + 32*MapBlend(span);
+        static float Lift(float span) =>
+            span*.09f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(18,Opening,span))*(1-MapBlend(span));
 
         // Wide enough to show the whole district at any bearing, with room for the HUD.
         float Farthest(float bearing)
@@ -241,7 +245,7 @@ namespace Siltline
             }
             if (Span!=applied.span || Bearing!=applied.bearing)
                 Landscape.Haze(Lens,rotation,distance,Span);
-            Lens.transform.SetPositionAndRotation(Focus.World(pivot)+rotation*Vector3.right*shift-rotation*Vector3.forward*distance,rotation);
+            Lens.transform.SetPositionAndRotation(Focus.World(pivot)+rotation*new Vector3(shift,Lift(Span),-distance),rotation);
             applied = pose;
         }
 
@@ -329,12 +333,16 @@ namespace Siltline
             rig.shaken = false;
         }
 
-        // Pick the actual relief once, then reuse that height throughout the
-        // gesture. Recasting on every step can switch banks as pitch changes.
-        Vector2 HeldOffset(Vector2 screen)
+        // Invert the orthographic projection at the picked height. This keeps
+        // the same bank under a drag or zoom across pitch changes without
+        // moving the lens and updating haze twice in the same frame.
+        Vector2 HeldFocus(Vector2 screen)
         {
-            var ray = Lens.ScreenPointToRay(screen);
-            return held.Ground()-ray.GetPoint((held.y-ray.origin.y)/ray.direction.y).Ground();
+            var uv = Lens.ScreenToViewportPoint(screen);
+            float pitch = Pitch(Span)*Mathf.Deg2Rad;
+            float across = (uv.x-(1-Inset)*.5f)*Span*Aspect();
+            float along = ((uv.y-.5f)*Span+Lift(Span)-(held.y-pivot)*Mathf.Cos(pitch))/Mathf.Sin(pitch);
+            return held.Ground()-Right*across-North*along;
         }
 
         // The actual ray captures lens, viewport and resolution changes. Cuts
@@ -398,6 +406,7 @@ namespace Siltline
             CancelNavigation();
             heldAtHalt.Clear();
             Quarantine(Keyboard.current,true);
+            gestureAnchored = false;
             quietUntil = Time.unscaledTime+.25f;
         }
 
@@ -486,13 +495,23 @@ namespace Siltline
                 // A new gesture: after a pause, a reversal, a wheel notch, or fingers
                 // back on the pad while a tail still runs.
                 bool wasTail = falling >= TailAfter;
-                if (previousWheel == 0 || Mathf.Abs(previousWheel) >= 1 || (wheel != 0 && Mathf.Sign(wheel) != Mathf.Sign(previousWheel)))
+                bool reversed = wheel*previousWheel < 0;
+                if (previousWheel == 0 || Mathf.Abs(previousWheel) >= 1 || reversed)
                     gestureAnchored = false;
                 // Every sample is classified, swallowed ones too, so a tail that
                 // outlasts a window switch or a panel is known as one when it lands.
                 var kind = Classify(ref wheel,dt);
-                if (wasTail && kind == WheelKind.Deliberate) gestureAnchored = false;
-                if (wheel != 0 && overPanel) { quietUntil = Time.unscaledTime+.25f; kind = WheelKind.Swallowed; }
+                if (kind == WheelKind.Deliberate && (wasTail || reversed))
+                {
+                    gestureAnchored = false;
+                    quietUntil = 0;
+                }
+                if (wheel != 0 && overPanel)
+                {
+                    gestureAnchored = false;
+                    quietUntil = Time.unscaledTime+GestureGap;
+                    kind = WheelKind.Swallowed;
+                }
                 else if (wheel != 0 && (Time.unscaledTime >= quietUntil || Mathf.Abs(wheel) >= 1))
                 {
                     input.Wheel = wheel;
@@ -521,11 +540,7 @@ namespace Siltline
                 StopMotion();
                 Steered=false;
             }
-            else
-            {
-                Steer(dt,input);
-                AppliedWheel=input.Wheel;
-            }
+            else Steer(dt,input);
             return input;
         }
 
@@ -540,7 +555,7 @@ namespace Siltline
         const int TailAfter = 6;
         const float TailFade = .15f, GestureGap = .12f;
         float previousWheel, wheelIdle, tailFor;
-        int falling;
+        int falling, steady;
         Vector2 gestureAt;
         bool gestureAnchored;
 
@@ -552,14 +567,21 @@ namespace Siltline
                 wheel = 0;
                 // The fade runs on the clock: tail events may come every other frame.
                 if (falling >= TailAfter) tailFor += dt;
-                if ((wheelIdle += dt) > GestureGap) { falling = 0; previousWheel = 0; }
+                if ((wheelIdle += dt) > GestureGap) { falling = steady = 0; previousWheel = 0; }
                 return WheelKind.None;
             }
             wheelIdle = 0;
             float before = Mathf.Abs(previousWheel);
             bool sameWay = previousWheel != 0 && Mathf.Sign(wheel) == Mathf.Sign(previousWheel);
-            if (size >= 1 || !sameWay || size > before*1.02f) falling = 0;
-            else if (size < before*.995f && falling < TailAfter) ++falling;
+            if (size >= 1 || !sameWay || size > before*1.02f) falling = steady = 0;
+            else if (size < before*.995f)
+            {
+                steady = 0;
+                if (falling < TailAfter) ++falling;
+            }
+            // A couple of equal samples can be rounding in the inertial
+            // stream. Sustained even input is a fresh scroll, even if slow.
+            else if (falling > 0 && ++steady >= 3) falling = steady = 0;
             previousWheel = wheel;
             if (falling < TailAfter) { tailFor = 0; return WheelKind.Deliberate; }
             tailFor += dt;
@@ -570,6 +592,7 @@ namespace Siltline
         public void Steer(float dt, CameraInput input)
         {
             Steered = false;
+            AppliedWheel = 0;
             if (!(dt > 0)) return;
             // No picture (a minimised window, a full-screen transition): every
             // ray through the screen is undefined, so nothing can be held.
@@ -593,10 +616,16 @@ namespace Siltline
             }
             if (SpinLocked || input.Grab) input.Spin = 0;
             if (input.Grab) input.Pan = Vector2.zero;
+            Steered = input.Pan != Vector2.zero || input.Spin != 0 || input.Grab;
+            if (input.Tail && (gliding || turning || Steered || input.KeyZoom != 0))
+            {
+                tailFor = TailFade;
+                input.Wheel = 0;
+            }
+            AppliedWheel = input.Wheel;
             bool zoom = input.Wheel != 0 || input.KeyZoom != 0;
             // A momentum tail is the end of a gesture already made, not new input.
-            sawInput |= (input.Wheel != 0 && !input.Tail) || input.KeyZoom != 0 || input.Grab || input.Pan != Vector2.zero || input.Spin != 0;
-            Steered = input.Pan != Vector2.zero || input.Spin != 0 || input.Grab;
+            sawInput |= (input.Wheel != 0 && !input.Tail) || input.KeyZoom != 0 || Steered;
             if ((Steered || (zoom && !ZoomOnFocus)) && (gliding || turning))
                 StopMotion();
             if (!zoom && !input.Grab && (input.Pan!=Vector2.zero || input.Spin!=0))
@@ -609,6 +638,7 @@ namespace Siltline
             if (input.Grab && !Grabbing)
                 held = PointerPoint(input.Pointer);
             var wheelAt = input.WheelAt ?? input.Pointer;
+            if (!float.IsFinite(wheelAt.x) || !float.IsFinite(wheelAt.y)) wheelAt = input.Pointer;
             if (input.Wheel != 0 && !Steered && !ZoomOnFocus && zoomAt != wheelAt)
             {
                 zoomAt = wheelAt;
@@ -658,14 +688,15 @@ namespace Siltline
             if (dragging || (resizing && (input.Grab || zoomAt.HasValue)))
             {
                 pivot = Mathf.Lerp(pivot,GroundHeight(Focus),1-Mathf.Exp(-3*dt));
-                Apply();
-                var desired = Focus+HeldOffset(input.Grab ? input.Pointer : zoomAt.Value);
+                var desired = HeldFocus(input.Grab ? input.Pointer : zoomAt.Value);
                 Focus = Bound(desired);
                 // Discard overshoot so reversing a drag at an edge responds
                 // immediately, without dragging back through the dead travel.
                 held += (Focus-desired).World(0);
             }
-            if (Span == spanGoal) zoomAt = null;
+            // Consecutive samples about one pixel must hold the same world
+            // point, even if moving the lens reveals a nearer hillside.
+            if (Span == spanGoal && input.Wheel == 0) zoomAt = null;
             Grabbing = input.Grab;
             lastPointer = input.Pointer;
             Apply();
@@ -737,11 +768,15 @@ namespace Siltline
 
         void Pan(float dt, CameraInput input)
         {
-            var heading = Vector2.ClampMagnitude(Right*input.Pan.x+North*input.Pan.y,1);
+            // Screen-space velocity stays the same sideways, forward and
+            // diagonally even when viewing the ground at a shallow angle.
+            float pitch = Pitch(Span)*Mathf.Deg2Rad;
+            var pan = Vector2.ClampMagnitude(input.Pan,1);
+            var heading = Right*pan.x+North*(pan.y/Mathf.Sin(pitch));
             var moved = Focus+heading*((Span*1.12f+5)*(input.Fast ? ShiftBoost : 1)*PanSpeed*dt);
             float next = Mathf.Lerp(pivot,GroundHeight(moved),1-Mathf.Exp(-3*dt));
             // Compensate lift along the line of sight only while moving.
-            var desired = moved-North*((next-pivot)/Mathf.Tan(Pitch(Span)*Mathf.Deg2Rad));
+            var desired = moved-North*((next-pivot)/Mathf.Tan(pitch));
             Focus = Bound(desired);
             pivot = next;
         }

@@ -468,19 +468,21 @@ namespace Siltline
 
         // Runs from one yard must not all park on the same loading pad.
         readonly List<Vector2> pads = new();
-        internal Vector2 LoadingPad(Vector2 origin,bool replacing=false)
+        internal Vector2 LoadingPad(Vector2 origin,SupplyRun replacing=null)
         {
-            if (replacing) pads.Remove(origin);
+            if (replacing!=null) pads.Remove(replacing.Home);
             Nearest(origin,Travel.Wheel,out var first);
             // A cell may fit one parked truck yet be hemmed in between
             // buildings. Prefer a through lane or a corner with two exits.
             Vector2? fallback=null;
+            Vector2? alternate=null;
+            bool occupied=replacing!=null && Free(replacing.Home,Travel.Wheel);
             // Adjacent loading spots need a turning circle between them.
             // At the old spacing a parked truck could stop its neighbour
             // short of the pad even on an otherwise empty road.
             int spacing=Mathf.CeilToInt(2*WheelSteer.TruckRadius);
             int exit=Mathf.CeilToInt(WheelSteer.TruckRadius+SupplyRun.DockReach);
-            for (int r=0;r<=spacing*4;r+=spacing)
+            for (int r=0;r<=spacing*4 && !alternate.HasValue;r+=spacing)
             for (int y=-r;y<=r;y+=spacing)
             for (int x=-r;x<=r;x+=spacing)
             {
@@ -489,18 +491,24 @@ namespace Siltline
                 if (!Free(pad,Travel.Wheel) || InTrench(pad)) continue;
                 bool taken=false;
                 foreach (var p in pads) if ((pad-p).sqrMagnitude<spacing*spacing) { taken=true; break; }
-                if (taken) continue;
-                fallback??=pad;
+                if (taken || occupied && BayTaken(pad,replacing,replacing.Driver)) continue;
+                if (!occupied) fallback??=pad;
                 int exits=0;
                 if (Cruise(pad,pad+Vector2.right*exit,Travel.Wheel)) ++exits;
                 if (Cruise(pad,pad-Vector2.right*exit,Travel.Wheel)) ++exits;
                 if (Cruise(pad,pad+Vector2.up*exit,Travel.Wheel)) ++exits;
                 if (Cruise(pad,pad-Vector2.up*exit,Travel.Wheel)) ++exits;
-                if (exits<2 || !Reachable(first,pad,Travel.Wheel)) continue;
+                if (exits<2 || !Reachable(occupied ? replacing.Position : first,pad,Travel.Wheel)) continue;
+                if (occupied)
+                {
+                    if (!alternate.HasValue || (replacing.Position-pad).sqrMagnitude<(replacing.Position-alternate.Value).sqrMagnitude)
+                        alternate=pad;
+                    continue;
+                }
                 pads.Add(pad);
                 return pad;
             }
-            var last=fallback??first;
+            var last=alternate??fallback??(occupied ? replacing.Home : first);
             pads.Add(last);
             return last;
         }

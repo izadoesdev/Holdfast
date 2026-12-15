@@ -504,9 +504,9 @@ namespace Siltline
             Text(Game.Rules.Towns?$"Clearing a held flag takes {Town.Seconds}s. Empty flags turn neutral after {Town.Grace}s.":
                 "Add convoy trucks under Support to shorten delivery intervals.",left,y+155,18,paper);
             Text("Base management",left,y+197,20,ice,Type.Heavy);
-            Text("Choose teams at an outpost, request medics at a medbay or open a house for orders.",left,y+225,17,paper);
-            Text(layout.OpenCountry?OpenCountryHelp:"Build a lab to earn research points. Select a locked unit to see its requirements.",
-                left,y+249,17,paper);
+            Text("Choose Send truck on a team or outpost. Freight 01 will keep it supplied.",left,y+225,17,paper);
+            Text(layout.OpenCountry?"Your FOB has a lab. Press U to queue studies or turn on Auto.":
+                "Build a lab for research. Press U to queue studies or turn on Auto.",left,y+249,17,paper);
             Block(x,y+275,r.width,1,steel);
             void Column(float offset,string title)
             {
@@ -539,7 +539,7 @@ namespace Siltline
             Key(720,2,"T","Start a trench");
             Key(720,3,"C / V","Find space / place alone");
             Key(720,4,"R / Delete","Turn 90 degrees / cancel work");
-            Key(720,5,"U","Research");
+            Key(720,5,"U","Research queue");
             Block(x,y+505,r.width,1,steel);
             Button(new Rect(x,y+520,190,50),"Back    [Esc]",Action.Back,true);
             Text("N visits urgent reports. Shift+N returns to your view. Click Show in the radio log to visit a report.",r.xMax,y+533,17,quiet,align:Align.Right);

@@ -682,12 +682,6 @@ namespace Siltline
             var mid=turn==0 ? forward.Ground() : (forward+previous*Vector3.back).Ground().normalized;
             float travel=Vector2.Dot(offset,mid);
             bool rolling=travel!=0 || turn!=0;
-            if (land.Snow!=null && !pose.Dead && (!f.Placed || rolling))
-            {
-                var axis=forward.Ground().normalized;
-                v.LeftTrail.Roll(land.Snow,v,pose.Position,axis,-1,!f.Placed);
-                v.RightTrail.Roll(land.Snow,v,pose.Position,axis,1,!f.Placed);
-            }
             if (rolling)
             {
                 if (tracked) RollTracks(v,travel,turn);

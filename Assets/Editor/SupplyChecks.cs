@@ -20,6 +20,7 @@ namespace Siltline.Editor
 
         public static void Run()
         {
+            FieldTruck();
             Automatic();
             PartialLoad();
             Paused();
@@ -36,6 +37,51 @@ namespace Siltline.Editor
             HoldRoute(false);
             HoldRoute(true);
             Docks();
+            OccupiedPickup();
+        }
+
+        static void FieldTruck()
+        {
+            var game=new Skirmish(Vale.Load());
+            foreach (var side in new[]{game.Company,game.Rival})
+            {
+                var teams=game.Sections(side.Side);
+                Require(teams.Count==3 && teams[0].Role==Role.Engineer && teams[1].Role==Role.Mole &&
+                    teams[2].Role==Role.Hauler && teams[2].Reserve==teams[2].Capacity && teams[2].Reserve>0,
+                    "Missing opening truck or changed opening shortcuts");
+                Require(side.Count==teams.Count && side.Supplies==game.Rules.Supplies && side.Personnel==0 &&
+                    side.Queue.Count==0 && side.Reserved==0 && side.Inbound.Fleet==1 && side.Slots>=side.Count,
+                    "Opening truck consumed funds, staff, scheduled freight or recruitment space");
+            }
+            var truck=game.Groups[2];
+            var driver=game.Sections(1)[truck.Id];
+            var home=game.Company.Sites[0];
+            Require(game.AvailableTruck(truck),"Starting truck already occupied");
+            var team=game.StageCheck(1,Role.Line,driver.Position+Vector2.up*6);
+            var group=game.Groups[team.Id];
+            team.Reserve=0;
+            home.Ammo=0;
+            Require(game.SendTruck(null,group,null,out var line)==null && line.Truck==truck &&
+                line.Source==home && line.Target==group && line.Delivered==0,"One-click dispatch failed");
+            int before=driver.Reserve;
+            game.Distribute(game.Company);
+            Require(line.Delivered>0 && line.Delivered==team.Reserve && line.Delivered==before-driver.Reserve,
+                "Group delivery did not spend the starting truck's cargo");
+            Require(game.SendTruck(null,group,null,out var same)==null && same==line,
+                "Repeated click reset an active route");
+            var (_,post)=Network(game,game.Company);
+            Require(game.SendTruck(post,null,null,out _)!=null && game.SupplyFor(truck)==line,
+                "Automatic suggestion took a busy truck");
+            game.SetPriority(post,Urgency.Paused);
+            Require(game.SendTruck(post,null,truck,out _)!=null && game.SupplyFor(truck)==line,
+                "Refused reroute replaced an accepted one");
+            game.SetPriority(post,Urgency.Normal);
+            Require(game.SendTruck(post,null,truck,out var next)==null && next!=line && next.Truck==truck &&
+                next.Destination==post && game.Serving(null,group)==null && game.Serving(post,null)==next &&
+                driver.Reserve==before-line.Delivered,"Explicit reassignment lost cargo or left a stale route");
+            game.CancelSupply(truck);
+            Require(game.AvailableTruck(truck) && game.Serving(post,null)==null,
+                "Detached truck retained a route");
         }
 
         static int Rank(List<Vector2> bays,Site site,Vector2 face)
@@ -51,6 +97,23 @@ namespace Siltline.Editor
         // Every site takes deliveries at the same bays, rear face first; a
         // scheduled truck unloads in one, and moves to the next when the
         // first is built over. Stores arrive only once it has unloaded.
+        static void OccupiedPickup()
+        {
+            var game=new Skirmish(Vale.Load());
+            var (fob,post)=Network(game,game.Company);
+            game.SetPriority(post,Urgency.Paused);
+            var run=fob.Run;
+            for (int t=0;t<120*20 && run.State!=Freight.Unloading;t++) game.Tick();
+            Require(run.State==Freight.Unloading,"truck never reached the FOB");
+            var pad=run.Home;
+            var parked=game.StageCheck(1,Role.Hauler,pad);
+            game.Stop(game.Groups[parked.Id]);
+            for (int t=0;t<120*20 && !run.AtHome;t++) game.Tick();
+            Require(parked.Holding && (parked.Position-pad).sqrMagnitude<1 &&
+                run.Home!=pad && run.AtHome && run.Base==run.Home,
+                $"truck did not find a clear loading pad: {run.State} at {run.Position}, pickup {pad} -> {run.Home}, parked {parked.Position}");
+        }
+
         static void Docks()
         {
             var game=new Skirmish(Vale.Load());

@@ -107,6 +107,7 @@ namespace Siltline
             Dress(f,key,kit);
             f.Phase=MotionPhase(key);
             f.Stature=f.Person.Height;
+            f.Prints=default;
             f.Body.localScale=Vector3.one*f.Stature;
             // Never carry the previous occupant's fall, task or gesture into
             // a new roll call. Ordinary culling never comes through here.

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using StructureType = Siltline.Works;
 
@@ -177,6 +178,15 @@ namespace Siltline
         internal int LabTicks { get; private set; }
         public int LabSecondsLeft => ResearchNode.LabSeconds-LabTicks/Production.TicksPerSecond;
         public ResearchNode ActiveStudy { get; private set; }
+        // Save the actual choices separately from the steps they require.
+        // Removing a goal leaves shared prerequisites in place for other goals.
+        readonly List<ResearchNode> goals=new(), studies=new();
+        internal IReadOnlyList<ResearchNode> ResearchGoals => goals;
+        public IReadOnlyList<ResearchNode> PlannedStudies => studies;
+        public bool AutoResearch { get; private set; }
+        public bool StudyQueuePaused { get; private set; }
+        ResearchNode automatic;
+        public ResearchNode NextProject => studies.Count>0 ? studies[0] : automatic;
         internal int StudyTicksLeft { get; private set; }
         public int StudySecondsLeft => (StudyTicksLeft+Production.TicksPerSecond-1)/Production.TicksPerSecond;
         public float StudyProgress => ActiveStudy==null ? 0 :
@@ -202,18 +212,48 @@ namespace Siltline
             return target;
         }
 
-        // Earliest finish if each step starts as soon as possible. The lab
-        // earns points during earlier steps, so waits and work overlap.
+        internal int StudyIndex(ResearchNode item) => studies.IndexOf(item);
+
+        // Cost of the new steps only. Previously queued steps keep their slots.
+        internal int AdditionalCost(ResearchNode item)
+        {
+            int cost=0;
+            while (item!=ActiveStudy && !Learned(item.Id) && !studies.Contains(item))
+            {
+                cost+=item.Cost;
+                if (item.Requires is not Tech parent) break;
+                item=ResearchNode.For(parent);
+            }
+            return cost;
+        }
+
+        // Estimate the full wait from now, including any earlier choices and
+        // the points earned during them. Do not count a shared step twice.
         internal (int Cost,int Work,int Elapsed) StudyPlan(Tech target)
         {
             if (Learned(target)) return default;
-            var item=ResearchNode.For(target);
-            if (item==ActiveStudy) return (0,StudySecondsLeft,StudySecondsLeft);
-            var prior=item.Requires is Tech parent ? StudyPlan(parent) : default;
-            int points=prior.Cost+item.Cost;
-            int funded=(points-ResearchPoints)*ResearchNode.LabSeconds-LabTicks/Production.TicksPerSecond;
-            int start=Mathf.Max(prior.Elapsed,Mathf.Max(StudySecondsLeft,funded));
-            return (points,prior.Work+item.Seconds,start+item.Seconds);
+            int cost=0,work=StudySecondsLeft,elapsed=work;
+            if (ActiveStudy?.Id==target) return (cost,work,elapsed);
+            void Add(ResearchNode item)
+            {
+                cost+=item.Cost;
+                work+=item.Seconds;
+                int funded=(cost-ResearchPoints)*ResearchNode.LabSeconds-LabTicks/Production.TicksPerSecond;
+                elapsed=Mathf.Max(elapsed,funded)+item.Seconds;
+            }
+            foreach (var step in studies)
+            {
+                Add(step);
+                if (step.Id==target) return (cost,work,elapsed);
+            }
+            void Follow(ResearchNode node)
+            {
+                if (node==ActiveStudy || Learned(node.Id) || studies.Contains(node)) return;
+                if (node.Requires is Tech parent) Follow(ResearchNode.For(parent));
+                Add(node);
+            }
+            Follow(ResearchNode.For(target));
+            return (cost,work,elapsed);
         }
 
         public bool CanRecruit(Role role) => !Profile.Retired(role) &&
@@ -312,11 +352,17 @@ namespace Siltline
                 LabTicks=0;
                 Credit(1);
             }
-            if (ActiveStudy==null || --StudyTicksLeft>0) return null;
+            if (ActiveStudy==null)
+            {
+                if (NextProject!=null) StartNextStudy();
+                return null;
+            }
+            if (--StudyTicksLeft>0) return null;
             var finished=ActiveStudy;
             learned[(int)finished.Id]=true;
             ++CompletedStudies;
             ActiveStudy=null;
+            StartNextStudy();
             return finished;
         }
 
@@ -351,6 +397,7 @@ namespace Siltline
                 StudyState.Locked => "Research "+ResearchNode.For(NextStudy(tech)).Name+" first",
                 StudyState.NeedsLab => OpenCountry ? "Retake the main FOB to resume research" : "Build or retake a research lab",
                 StudyState.Short => $"Need {item.Cost-ResearchPoints} more RP",
+                _ when NextProject!=null => "Research queue in use",
                 _ => null
             };
         }
@@ -359,14 +406,121 @@ namespace Siltline
         {
             string error=StudyError(tech);
             if (error!=null) return error;
-            ActiveStudy=ResearchNode.For(tech);
+            StartStudy(ResearchNode.For(tech));
+            return null;
+        }
+
+        void StartStudy(ResearchNode item)
+        {
+            ActiveStudy=item;
             ResearchPoints-=ActiveStudy.Cost;
             StudyTicksLeft=ActiveStudy.Seconds*Production.TicksPerSecond;
+        }
+
+        // The catalogue breaks equal cost and duration ties. Pick only once
+        // while waiting for points, rather than rescanning on every tick.
+        ResearchNode AutoChoice()
+        {
+            ResearchNode best=null;
+            foreach (var item in ResearchNode.Tree)
+            {
+                if (Learned(item.Id) || item.Requires is Tech parent && !Learned(parent)) continue;
+                if (best==null || item.Cost<best.Cost || item.Cost==best.Cost && item.Seconds<best.Seconds)
+                    best=item;
+            }
+            return best;
+        }
+
+        void StartNextStudy()
+        {
+            if (ActiveStudy!=null || StudyQueuePaused) return;
+            if (studies.Count==0 && AutoResearch)
+            {
+                automatic??=AutoChoice();
+                if (automatic==null) AutoResearch=false;
+            }
+            var item=NextProject;
+            if (item==null || item.Cost>ResearchPoints || !HasLab) return;
+            if (studies.Count!=0)
+            {
+                studies.RemoveAt(0);
+                goals.Remove(item);
+            }
+            automatic=null;
+            StartStudy(item);
+        }
+
+        void AppendPath(ResearchNode item)
+        {
+            if (item==ActiveStudy || Learned(item.Id) || studies.Contains(item)) return;
+            if (item.Requires is Tech parent) AppendPath(ResearchNode.For(parent));
+            studies.Add(item);
+        }
+
+        internal string PlanStudy(Tech tech)
+        {
+            if ((uint)tech>=ResearchNode.Tree.Length) return "Unknown research";
+            var item=ResearchNode.For(tech);
+            if (Learned(tech) || item==ActiveStudy) return StudyError(tech);
+            if (studies.Contains(item)) return "Already queued";
+            goals.Add(item);
+            AppendPath(item);
+            automatic=null;
+            StartNextStudy();
             return null;
+        }
+
+        static bool Needs(ResearchNode goal,Tech step)
+        {
+            while (goal.Id!=step)
+            {
+                if (goal.Requires is not Tech parent) return false;
+                goal=ResearchNode.For(parent);
+            }
+            return true;
+        }
+
+        internal void RemoveStudy(Tech tech)
+        {
+            var head=NextProject;
+            for (int i=goals.Count-1;i>=0;i--)
+                if (Needs(goals[i],tech)) goals.RemoveAt(i);
+            studies.Clear();
+            foreach (var goal in goals) AppendPath(goal);
+            // Removing the front of an idle queue must not spend its savings.
+            if (ActiveStudy==null && head!=NextProject)
+            {
+                AutoResearch=false;
+                StudyQueuePaused=studies.Count>0;
+            }
+        }
+
+        internal void ClearStudies()
+        {
+            goals.Clear();
+            studies.Clear();
+            automatic=null;
+            StudyQueuePaused=AutoResearch=false;
+        }
+
+        internal void SetAutoResearch(bool enabled)
+        {
+            AutoResearch=enabled;
+            automatic=null;
+            if (enabled) StartNextStudy();
+        }
+
+        internal void ResumeStudies()
+        {
+            StudyQueuePaused=false;
+            StartNextStudy();
         }
 
         internal void CancelStudy()
         {
+            RemoveStudy(ActiveStudy.Id);
+            SetAutoResearch(false);
+            StudyQueuePaused=studies.Count>0;
             ResearchPoints+=ActiveStudy.Cost;
             ActiveStudy=null;
             StudyTicksLeft=0;
@@ -382,6 +536,40 @@ namespace Siltline
         {
             if (Winner!=0) return "Battle over";
             return Company.Study(tech);
+        }
+
+        public string PlanResearch(Tech tech) => Winner!=0 ? "Battle over" : Company.PlanStudy(tech);
+
+        public string RemoveStudy(Tech tech)
+        {
+            if (Winner!=0) return "Battle over";
+            if ((uint)tech>=ResearchNode.Tree.Length || Company.StudyIndex(ResearchNode.For(tech))<0)
+                return "Study is no longer queued";
+            Company.RemoveStudy(tech);
+            return null;
+        }
+
+        public string ClearStudies()
+        {
+            if (Winner!=0) return "Battle over";
+            Company.ClearStudies();
+            return null;
+        }
+
+        public string SetAutoResearch(bool enabled)
+        {
+            if (Winner!=0) return "Battle over";
+            if (enabled && Company.CompletedStudies==ResearchNode.Tree.Length) return "All research completed";
+            Company.SetAutoResearch(enabled);
+            return null;
+        }
+
+        public string ResumeStudies()
+        {
+            if (Winner!=0) return "Battle over";
+            if (!Company.StudyQueuePaused) return "Queue is not paused";
+            Company.ResumeStudies();
+            return null;
         }
 
         public string CancelResearch()

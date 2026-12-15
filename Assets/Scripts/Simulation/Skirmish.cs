@@ -74,6 +74,11 @@ namespace Siltline
                 Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*9+Vector2.up*9*f.Side);
                 if (rules.Towns)
                     Add(f.Side,Role.Line,NextCall(f,Role.Line),f.Yard+toward*19+Vector2.up*6*f.Side);
+                // Append the field truck so infantry keep their starting hotkey.
+                // Scheduled freight has its own drivers and reserved approach.
+                if (!FindBay(f,Role.Hauler,out var truck))
+                    throw new System.InvalidOperationException($"No clear starting truck bay at {home.Name}");
+                Add(f.Side,Role.Hauler,NextCall(f,Role.Hauler),truck);
             }
             OpeningCount=Company.Count;
             var goal=layout.OpenCountry ? "flag" : "town";
@@ -679,6 +684,11 @@ namespace Siltline
                 Mix(f.Reserved); Mix(f.Inbound.Deliveries); Mix(f.Inbound.Fleet); Mix(f.Inbound.Remaining);
                 Mix(f.DeploymentBase); Mix(f.ResearchPoints); Mix(f.EarnedPoints); Mix(f.LabTicks);
                 Mix(f.ActiveStudy==null ? -1 : (int)f.ActiveStudy.Id); Mix(f.StudyTicksLeft);
+                if (f.AutoResearch || f.ResearchGoals.Count>0)
+                {
+                    Mix(f.AutoResearch?1:0); Mix(f.StudyQueuePaused?1:0); Mix(f.ResearchGoals.Count);
+                    for (int i=0;i<f.ResearchGoals.Count;i++) Mix((int)f.ResearchGoals[i].Id);
+                }
                 foreach (var node in ResearchNode.Tree) Mix(f.Learned(node.Id) ? 1 : 0);
                 foreach (var job in f.Queue)
                 {

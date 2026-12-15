@@ -871,7 +871,7 @@ namespace Siltline
                     if (FieldLayer==MapLayer.Supply && g.People is { Length:>0 } && StockLimit(g)>0)
                     {
                         color=StoreTint(g);
-                        detail=Game.SupplyFor(g) is SupplyLine service?Join(service.Status," / ",Pair(g.ReportedReserve,g.Stats.Cargo)):UnitStores(g);
+                        detail=Game.SupplyFor(g) is SupplyLine service?Join(service.Status," / ",Pair(g.ReportedSupply.stock,g.ReportedSupply.capacity)):UnitStores(g);
                     }
                     float rise=Mathf.Max(16,tracks[g.Id].Rise*h/Mathf.Max(1,play.Rig.Span)+(selected?19:12));
                     Marker(p,g.Call,detail,Insignia(g.Role),color,Action.Unit,g.Id,bounds,GroupKey|g.Id,rise:rise,alpha:closeness);

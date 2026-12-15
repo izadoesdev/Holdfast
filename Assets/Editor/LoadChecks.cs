@@ -224,7 +224,10 @@ namespace Siltline.Editor
                     if (run == null) continue;
                     if (run.Moving && !site.Lost) FreightStill = Math.Max(FreightStill,run.Driver.Still);
                     float left = run.RouteLeft;
-                    if (!freight.TryGetValue(run,out var t) || !run.Moving || site.Lost || (t.goal-run.LegEnd).sqrMagnitude > 1 || now < t.since)
+                    // The dispatcher suspends freight while headquarters is lost.
+                    // Count only active trips in the route-length diagnostic.
+                    if (!freight.TryGetValue(run,out var t) || !run.Moving || site.Lost || side.Sites[0].Lost ||
+                        (t.goal-run.LegEnd).sqrMagnitude > 1 || now < t.since)
                         t = (run.LegEnd,left,now);
                     else if (left < t.best-1) { t.best = left; t.since = now; }
                     freight[run] = t;

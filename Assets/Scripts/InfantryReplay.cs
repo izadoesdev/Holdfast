@@ -435,8 +435,14 @@ namespace Siltline
             driver.PreviousFacing=driver.Facing=axis;
             const int samples=2;
             float dt=Skirmish.Step/samples, phase=field.Phase;
+            float closeSpan=field.Rig.Span;
             for (int frame=0;frame<260;frame++)
             {
+                // Walk beyond the animation cutoff, then move the camera away
+                // while both actors cross the middle of the return shot.
+                if (frame==10 || frame==82) field.Rig.Frame(center,105);
+                if (frame==36) field.Rig.Frame(center+axis*48,closeSpan);
+                if (frame==98) field.Rig.Frame(center,closeSpan);
                 if (frame%samples==0)
                 {
                     game.AdvancePoseClock();
@@ -476,7 +482,13 @@ namespace Siltline
             var tread=center+up*3;
             Require(Peak(tread-up*1.49f,.3f,false)>.15f && Peak(tread+up*1.49f,.3f,false)>.15f &&
                 snow.Sample(tread).x==0 ? null : "Tracked vehicle did not leave two separate compressed belts");
-            Require(Peak(center-axis*3-up*.85f,.73f,false)>.11f ? null : "Walking feet left no prints");
+            foreach (float x in new[]{-4.7f,-3,-1.6f})
+                Require(Peak(center+axis*x-up*.85f,.57f,false)>.11f ? null :
+                    $"Missing footprints after overview and off-screen movement at {x}");
+            for (int i=-4;i<=1;i++)
+                foreach (float offset in new[]{-1.49f,1.49f})
+                    Require(Peak(tread+axis*i+up*offset,.22f,false)>.15f ? null :
+                        $"Interrupted snow track after camera return at {i}, {offset}");
             Require(patient.Health==Condition.Unable && patient.LimbLoss==LostLimb.None &&
                 Peak(patient.Position,1,true)>.45f && Peak(patient.Position,1,false)>.18f
                 ? null : "Recoverable injury did not settle into stained snow");

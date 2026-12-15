@@ -90,8 +90,18 @@ namespace Siltline
 
     internal sealed partial class Person
     {
-        public const int Pouch=48;
-        public int Ammo=Pouch;
+        public int Ammo;
+        internal const int Refill=6;
+        // Balance in simulation time. Round the personal load up to one
+        // transfer increment. Mortar teams use a separate mission budget.
+        internal static int StartingStores(Role role)
+        {
+            if (role==Role.Mortar) return 48;
+            var (count,pause)=Cadence(role,role==Role.Guard,false);
+            float period=pause+(PauseVariation-1)*.5f+(count-1)*BurstInterval;
+            const int sustainedSeconds=180;
+            return Refill*Mathf.CeilToInt(sustainedSeconds*Production.TicksPerSecond*count/(period*Refill));
+        }
     }
 
     internal sealed partial class Section
@@ -425,8 +435,8 @@ namespace Siltline
                 for (int i=0;i<s.People.Length && s.Reserve>0;i++)
                 {
                     var p=s.People[(i+Ticks/10)%s.People.Length];
-                    if (p.Mobile && p.Ammo<=Person.Pouch-6 && (p.Position-s.Position).sqrMagnitude<225)
-                        Transfer(ref s.Reserve,ref p.Ammo,Person.Pouch,6);
+                    if (p.Mobile && p.Ammo<=s.Stats.PersonalStores-Person.Refill && (p.Position-s.Position).sqrMagnitude<225)
+                        Transfer(ref s.Reserve,ref p.Ammo,s.Stats.PersonalStores,Person.Refill);
                 }
             }
         }

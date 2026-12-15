@@ -321,6 +321,7 @@ namespace Siltline.Editor
             Vale vale=Vale.Load();
             SurveyIsolation();
             Research(vale);
+            Endurance(vale);
             Logistics(vale);
             Adaptations(vale);
             UnitOrders(vale);
@@ -378,7 +379,8 @@ namespace Siltline.Editor
                 foreach (var side in new[]{a.Company,a.Rival})
                 {
                     var units=a.Sections(side.Side);
-                    Require(side.Count==2 && units.Count==2 && units[0].Role==Role.Engineer && units[1].Role==Role.Mole,
+                    Require(side.Count==3 && units.Count==3 && units[0].Role==Role.Engineer &&
+                        units[1].Role==Role.Mole && units[2].Role==Role.Hauler,
                         $"starting company on side {side.Side}, {difficulty}");
                 }
                 Require(a.Rival.Supplies==100 && a.Rival.Personnel==0,"opening stock "+difficulty);
@@ -687,6 +689,9 @@ namespace Siltline.Editor
                     var opening=new Skirmish(layout,new MatchRules(mode));
                     foreach (int side in new[]{1,-1})
                     {
+                        var trucks=opening.Teams(side).FindAll(s=>s.Role==Role.Hauler);
+                        Require(trucks.Count==1 && trucks[0].Reserve==trucks[0].Capacity && trucks[0].Capacity>0,
+                            $"{district} {mode} side {side} needs a loaded field truck");
                         var machines=opening.Teams(side).FindAll(s=>s.Role==Role.Mole);
                         Require(machines.Count==1 && machines[0].People.Length==1 && machines[0].Call=="Excavator 01",
                             $"{district} {mode} side {side} expected one excavator, got {machines.Count}");
@@ -694,8 +699,8 @@ namespace Siltline.Editor
                 }
             }
             var game=new Skirmish(vale);
-            Require(game.Bases==1 && game.Groups.Count==2 && game.Groups[0].Role==Role.Engineer &&
-                game.Groups[1].Role==Role.Mole,"starting roster");
+            Require(game.Bases==1 && game.Groups.Count==3 && game.Groups[0].Role==Role.Engineer &&
+                game.Groups[1].Role==Role.Mole && game.Groups[2].Role==Role.Hauler,"starting roster");
             Require(game.Map.Cuts.Count==0 && game.Personnel==0,"no prebuilt trenches or recruits");
             Require(game.Deploy(Role.Line,out _)!=null && game.Supplies==100,"personnel gate");
             var positions=new List<Vector2>();
@@ -737,7 +742,7 @@ namespace Siltline.Editor
                 game.Tick();
                 walked+=(crew.Position-before).magnitude;
             }
-            Require(game.Company.HasLab && game.Slots==8,"research lab built by hand");
+            Require(game.Company.HasLab && game.Slots==9,"research lab built by hand");
             Require(walked>5 && (crew.Position-site).magnitude<12,$"crew walked {walked:F0} m to the site");
             float supplies=game.Supplies;
             int people=game.Personnel;
@@ -1017,7 +1022,7 @@ namespace Siltline.Editor
                 Require(!p.Mobile && p.Health==Condition.Dead,"a fatal outcome was revived");
             }
             Advance(game,8);
-            Require(game.Count==1 && game.Groups[0].Dead==4 && game.Groups[0].Activity=="No survivors" &&
+            Require(game.Count==game.OpeningCount-1 && game.Groups[0].Dead==4 && game.Groups[0].Activity=="No survivors" &&
                 game.Headquarters.Fatalities==4,"permanent losses not reported correctly");
             int finalReport=game.Groups[0].ReportedAt;
             Advance(game,12);
@@ -1074,8 +1079,8 @@ namespace Siltline.Editor
             Skirmish Encounter(float gap,out Section open,out Section dug,bool excavate=true)
             {
                 var game=new Skirmish(vale);
-                // This replay compares the same two seeded squads on every run.
-                game.StageSecondDiggers();
+                // Each side already starts with two vehicles. The following
+                // squads have the same roster positions as the seeded replay.
                 open=game.StageCheck(1,Role.Line,at);
                 dug=game.StageCheck(-1,Role.Line,at+Vector2.right*gap);
                 if (excavate) game.Map.Excavate(dug.Destination-Vector2.up*10,dug.Destination+Vector2.up*10);
@@ -1380,11 +1385,13 @@ namespace Siltline.Editor
             }
             Require(spotted,"enemy at the windows never reported");
             Require(held.Integrity<1 && held.Inside>0,$"{held.Name} took no fire while held ({held.Inside} inside)");
-            // Bring it to the edge while still held: the next fire that lands drops it.
+            // Replay the observed structural damage at the collapse threshold.
+            // Changing the stage before damage is pending evicts the holders
+            // first, leaving the attackers with no contact to pursue.
             var garrison=new List<Person>();
             foreach (var h in held.Holders)
                 if (h!=null && h.Inside) garrison.Add(h);
-            held.Integrity=.002f;
+            held.Integrity=held.PendingDamage=.002f;
             for (int t=0;t<20*20 && !held.Collapsed;t++) siege.Tick();
             Require(held.Collapsed && held.Inside==0 && held.Capacity==0,$"{held.Name} standing, {held.Inside} inside");
             foreach (var holder in held.Holders) Require(holder==null,"reservation survived collapse");
@@ -1786,8 +1793,16 @@ namespace Siltline.Editor
                     stalls+=$" {n}:{lead.Duty}/{lead.Walking}/{lead.Stance}";
                 }
                 Require((game.FriendlyMotion(team,0,.5f).Position-(a.Position+b.Position)*.5f).sqrMagnitude<.00001f,"interpolation");
+                // Measure the whole formation even when its leader walks
+                // at the median pace.
+                float slow=b.Speed,fast=b.Speed;
                 for(int i=1;i<team.Stats.Members;i++)
-                    variation=Mathf.Max(variation,Mathf.Abs(game.FriendlyMotion(team,i,1).Speed-b.Speed));
+                {
+                    float pace=game.FriendlyMotion(team,i,1).Speed;
+                    slow=Mathf.Min(slow,pace);
+                    fast=Mathf.Max(fast,pace);
+                }
+                variation=Mathf.Max(variation,fast-slow);
             }
             Require(Array.TrueForAll(moving,m=>m) && started.Count*2>=moving.Length && variation>.85f && stops<4,$"lockstep pace or stalls: {started.Count} / {variation} / {stops}{stalls}");
             for (int n=0;n<1500;++n)
@@ -2256,7 +2271,7 @@ namespace Siltline.Editor
             for (int t=0;t<20*80 && game.Bases<2;t++) game.Tick();
             string jobs="";
             foreach (var w in game.WorksInProgress) jobs+=$"{w.Type} {w.Progress:P0} workers {w.Workers}; ";
-            Require(game.Bases==2 && game.NetworkTier==1 && game.Slots==10,
+            Require(game.Bases==2 && game.NetworkTier==1 && game.Slots==11,
                 $"base progression: {game.Bases} bases, tier {game.NetworkTier}, {game.Slots} slots, crew '{game.Groups[0].Task}' {game.Groups[0].Activity}, jobs {jobs}");
             foreach(var g in game.Groups) Require(g.Radio==1,"company service");
             Require(game.Commission(Works.Clinic,site,site)!=null,"duplicate site");
@@ -2977,7 +2992,7 @@ namespace Siltline.Editor
             float at=job.Progress;
             for (int t=0;t<20*120 && game.WorksInProgress.Contains(job);t++) game.Tick();
             Require(!game.WorksInProgress.Contains(job) || job.Progress>at+.1f,$"job held by a dead crew: {at:P0} -> {job.Progress:P0}, spare {spare.Work?.Type} '{spare.Response}'");
-            Require(game.Count==2,$"the dead crew still takes a unit slot ({game.Count} units)");
+            Require(game.Count==game.OpeningCount,$"the dead crew still takes a unit slot ({game.Count} units)");
             return "dead crew's job taken over";
         }
 
@@ -3834,6 +3849,64 @@ namespace Siltline.Editor
             return $"{arrived} vehicles traversed the yard and bridge";
         }
 
+        // Exercise the game clock, individual expenditure and shared refills
+        // without a target dying or losing sight partway through a sample.
+        static string Endurance(Vale vale)
+        {
+            const int trials=128;
+            var rng=new System.Random(748);
+            var results=new List<string>();
+            foreach (var role in new[]{Role.Line,Role.Guard,Role.Sniper})
+            {
+                var game=new Skirmish(vale);
+                var s=game.StageCheck(1,role,vale.home+Vector2.right*90);
+                var group=game.Groups[s.Id];
+                int load=s.Stats.PersonalStores;
+                int total=load*s.People.Length+s.Capacity;
+                Require(group.ReportedSupply==(total,total),$"{role}: incomplete load at muster {group.ReportedSupply}");
+                // A delayed soldier's snapshot still carries yesterday's
+                // shared stock. Only the newest report owns that quantity.
+                var reports=(PersonReport[])group.People.Clone();
+                s.Reserve=0;
+                reports[^1]=new PersonReport(s.People[^1],1);
+                Require(group.SupplyIn(reports)==(total-s.Capacity,total) && group.ReportedSupply.stock==total,
+                    $"{role}: shared reserve counted twice or live stock leaked into reports");
+                s.Reserve=s.Capacity;
+                foreach (var p in s.People)
+                    for (int i=0;i<load;i++) Require(p.SpendRound(),"ran out before personal load");
+                Require(!s.Leader.SpendRound(),"spent a round below zero");
+                game.Distribute(game.Company);
+                int remaining=s.Reserve;
+                foreach (var p in s.People)
+                {
+                    Require(p.Ammo>0 && p.Ammo<=load,"refill missed a member");
+                    remaining+=p.Ammo;
+                }
+                Require(remaining==s.Capacity,"shared refill created or lost stores");
+
+                // Sample uninterrupted personal endurance separately so no
+                // particular sharing order, carrier or roadside depot masks it.
+                foreach (int range in new[]{20,60,90})
+                {
+                    var (count,pause)=Person.Cadence(role,role==Role.Guard,range>45);
+                    var times=new float[trials];
+                    for (int i=0;i<times.Length;i++)
+                    {
+                        int tick=0;
+                        for (int n=1;n<load;n++)
+                            tick+=n%count==0 ? Person.BurstPause(pause,range,(float)rng.NextDouble()) : Person.BurstInterval;
+                        times[i]=tick*Skirmish.Step;
+                    }
+                    Array.Sort(times);
+                    float median=times[trials/2];
+                    Require(times[trials/10]>150 && (range>20 || median<210),
+                        $"{role}: continuous use outside the intended window at {range}, median {median:F1}");
+                    results.Add($"{role} {load} at {range}: {times[trials/10]:F0}/{median:F0}/{times[9*trials/10]:F0}s");
+                }
+            }
+            return $"Personal load, {trials} trials each, p10/50/90: "+string.Join(", ",results);
+        }
+
         static void Logistics(Vale vale)
         {
             var g=new Skirmish(vale);
@@ -3860,6 +3933,7 @@ namespace Siltline.Editor
             line.Reserve=0;
             line.Leader.Ammo=0;
             g.Sites[0].Ammo=0;
+            Crew(g,g.Groups[2]).Reserve=0; // isolate the new truck's transfer
             // Park the truck at the handoff point. A newly mustered truck
             // still has its exit leg; moving freight cannot distribute.
             truck.Leader.Position=truck.Leader.Previous=line.Position+Vector2.right*7;
@@ -3934,7 +4008,7 @@ namespace Siltline.Editor
                 game.Tick();
                 Require(game.Rival.Supplies>=0 && game.Company.Supplies>=0,"spent below zero");
             }
-            Require(!game.Rival.Works.Exists(w=>w.Type!=Works.Trench) && game.Rival.Count==2 &&
+            Require(!game.Rival.Works.Exists(w=>w.Type!=Works.Trench) && game.Rival.Count==game.OpeningCount &&
                 game.Rival.Queue.Count==0 && game.Rival.Sites.Count==1,"resident force built or recruited on credit");
             return "no credit";
         }

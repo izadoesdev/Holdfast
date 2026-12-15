@@ -192,7 +192,7 @@ namespace Siltline
         {
             // The actor owns both the handedness and yaw of this tread.
             // The global decal cursor has no relationship to a person's gait.
-            if (snow?.Stamp(SnowMark.Boot,point,forward,.158f*scale,.322f*scale,.82f)==true) return;
+            if (snow?.Boot(point,forward,scale)==true) return;
             Mark(point,forward*(.143f*scale),Vector2.Perpendicular(forward)*(.069f*scale),.71f,surface);
         }
 

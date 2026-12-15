@@ -109,12 +109,71 @@ namespace Siltline
             beat.Pending=Beat.None;
         }
 
+        // Snow follows observed movement, even without a skeleton or a visible
+        // ground texture. Keep only a stride cursor per actor between frames.
+        struct SnowPath
+        {
+            public Vector2 Point;
+            public int Pass;
+            public float Travel;
+            public bool Right;
+            public void Land(bool right) { Travel=0; Right=!right; }
+        }
+
+        void ObserveSnow(Figure f,in Motion pose,bool draw,float dt)
+        {
+            var snow=land.Snow;
+            if (snow==null || pose.Dead || pose.Indoors || pose.Shouldered || pose.Recovered) return;
+            ref var path=ref f.Prints;
+            Vector2 from=path.Point,delta=pose.Position-from;
+            bool begin=path.Pass==0 || path.Pass!=wearPass-1;
+            path.Point=pose.Position;
+            path.Pass=wearPass;
+            if (f.Vehicle is VehicleRig rig)
+            {
+                var axis=pose.Facing.normalized;
+                if (axis==Vector2.zero) return;
+                rig.LeftTrail.Roll(snow,rig,pose.Position,axis,-1,begin);
+                rig.RightTrail.Roll(snow,rig,pose.Position,axis,1,begin);
+                return;
+            }
+            // Never stitch positions across an unseen interval or a relocation.
+            if (begin || delta.sqrMagnitude>9) { path.Travel=0; return; }
+            if (dt<=0 || delta==Vector2.zero || pose.Health==Condition.Unable && !pose.BeingDragged) return;
+            bool low=pose.BeingDragged || pose.Stance==Stance.Prone || pose.Diving;
+            float step=low ? .24f : pose.Stance==Stance.Crouch ? .43f :
+                Mathf.Lerp(.57f,1.18f,Mathf.InverseLerp(1.36f,5.15f,pose.Speed));
+            step*=f.Stature;
+            float distance=delta.magnitude;
+            // Drawn feet land at the exact animation contacts. Carry their
+            // progress out of frame without replaying completed footsteps.
+            if (draw && f.Placed)
+            {
+                path.Travel=Mathf.Min(step,path.Travel+distance);
+                return;
+            }
+            Vector2 along=delta/distance;
+            for (float left=Mathf.Max(0,step-path.Travel);left<=distance;left+=step)
+            {
+                Vector2 point=from+along*left;
+                if (low) snow.Stamp(SnowMark.Body,point,along,.43f*f.Stature,.64f*f.Stature,.65f);
+                else
+                {
+                    point+=Vector2.Perpendicular(along)*((path.Right ? -1 : 1)*.092f*f.Stature);
+                    snow.Boot(point,along,f.Stature);
+                    path.Right=!path.Right;
+                }
+            }
+            path.Travel=(Mathf.Min(path.Travel,step)+distance)%step;
+        }
+
         void DistantStep(Figure f,float time,bool right)
         {
             float phase=Mathf.Repeat(time+(right ? .5f : 0),1);
             float lead=(.5f*StanceTime(f.ClipName,right)-phase)*f.Speed*f.Clip.length/Mathf.Max(.01f,f.Pace);
             float width=f.ClipName=="Drag" ? .141f : .092f;
             var foot=f.DisplayPoint+f.Feet.Course*lead+f.Bearing*new Vector3(right ? width : -width,0,-.052f)*f.Stature;
+            f.Prints.Land(right);
             effects.Bootprint(foot.Ground(),(f.Bearing*Vector3.back).Ground(),f.Stature,null);
         }
 
@@ -210,6 +269,7 @@ namespace Siltline
             bool settling=RestFeet(f.ClipName);
             if (ankle.y-floor>(settling ? .135f : .177f)*f.Stature) return;
             var tone=Tread(map,foot,f.LastRoom>=0);
+            f.Prints.Land(right);
             if (tone!=FoleyTone.Boards) effects.Bootprint(foot,forward,f.Stature,surface);
             if (surface==null) return;
             // A running catch is heavier than a quiet pivot or follow step.

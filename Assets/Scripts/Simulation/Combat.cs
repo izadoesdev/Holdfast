@@ -192,6 +192,20 @@ namespace Siltline
         internal int NextLook;
         public Stance Stance;
         public int FireUntil, ThrowUntil, DiveUntil, NextThrow, Grenades, NextRound, Burst, Bleeding;
+        internal const int BurstInterval=3, PauseVariation=22;
+        internal static (int burst,int pause) Cadence(Role role,bool guard,bool distant) =>
+            guard ? (distant ? 3 : 7,50) : (role is Role.Sniper or Role.Scout ? 1 : 2,33);
+        internal static int BurstPause(int pause,float distance,float roll) =>
+            (int)((pause+(int)(roll*PauseVariation))*(1+Mathf.Max(0,distance-30)/50));
+
+        internal bool SpendRound()
+        {
+            if (!Team.Stats.Human) return true;
+            if (Ammo<=0) return false;
+            --Ammo;
+            return true;
+        }
+
         public bool Dragging;
         public bool Pinned => Strain>=.7f;
         public Vector2 Aperture => AtPost ? Building.Window(Post) : Position;
@@ -761,11 +775,7 @@ namespace Siltline
                     p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
                 if (p.NeedsGrenade(enemy))
                 { p.DropContact(Ticks); continue; }
-                if (p.Team.Stats.Human)
-                {
-                    if (p.Ammo==0) { p.NextRound=Ticks+10; continue; }
-                    --p.Ammo;
-                }
+                if (!p.SpendRound()) { p.NextRound=Ticks+10; continue; }
                 Shoot(p,enemy,Mathf.Sqrt(d));
             }
             MortarStep();
@@ -791,10 +801,11 @@ namespace Siltline
             bool sniper=p.Team.Role==Role.Sniper;
             bool scout=sniper || p.Team.Role==Role.Scout;
             // Machine gunners fire long bursts close in and short ones at range.
-            if (p.Burst==0) p.Burst=tank ? 1 : heavy ? 3 : guard ? (distance>45 ? 3 : 7) : scout ? 1 : 2;
+            var cadence=Person.Cadence(p.Team.Role,guard,distance>45);
+            if (p.Burst==0) p.Burst=tank ? 1 : heavy ? 3 : cadence.burst;
             // Each burst at a distant target is aimed, so it comes more slowly.
-            int pause=(int)(((guard ? 50 : 33)+(int)(Roll()*22))*(1+Mathf.Max(0,distance-30)/50));
-            p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : 3) : tank ? 120+(int)(Roll()*40) : pause);
+            int pause=Person.BurstPause(cadence.pause,distance,Roll());
+            p.NextRound=Ticks+(--p.Burst>0 ? (heavy ? 5 : Person.BurstInterval) : tank ? 120+(int)(Roll()*40) : pause);
             p.FireUntil=Ticks+Person.FireGestureTicks;
             float chance=tank ? .42f : heavy ? .22f : sniper && enemy.Team.Stats.Human ? .52f :
                 scout ? .28f : guard ? .055f : .116f;

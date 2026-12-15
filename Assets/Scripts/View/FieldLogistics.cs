@@ -140,10 +140,14 @@ namespace Siltline
             var at=idle ? position : Vector2.Lerp(edge ? arrival.Previous : run.Previous,position,fraction);
             var facing=edge ? arrival.Direction : idle ? run.Facing :
                 Vector2.Lerp(run.PreviousFacing,run.Facing,fraction).normalized;
-            var pose=new Motion(at,facing,edge ? arrival.Speed : run.Speed,
+            var pose=new Motion(at,facing,idle ? 0 : edge ? arrival.Speed : run.Speed,
                 state,edge ? arrival.Loaded : run.Loaded && FreightStop.HasLoad(run),edge ? -1 : run.DamageTick,idle,
                 edge ? 0 : run.Rack);
-            if (!edge || arrival.Visible) FreightWear(truck,pose,edge ? owner : null);
+            if (!edge || arrival.Visible)
+            {
+                FreightWear(truck,pose,edge ? owner : null);
+                ObserveSnow(truck,pose,false,dt);
+            }
 
             // Keep sampling the stop outside the lens, but never the skeleton.
             // The lift has its own bounds: it stays at the bay as the truck leaves.

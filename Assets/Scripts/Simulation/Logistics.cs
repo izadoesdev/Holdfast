@@ -171,7 +171,8 @@ namespace Siltline
         {
             get
             {
-                int slots=4+Bonus(Tech.Reserves);
+                // Include the field truck without taking a recruitment slot.
+                int slots=5+Bonus(Tech.Reserves);
                 if (OpenCountry && !Sites[0].Lost) slots+=OpenSlots;
                 foreach (var s in Sites)
                 {

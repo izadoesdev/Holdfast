@@ -43,12 +43,14 @@ namespace Siltline.Editor
                     rig.EndTitleShot();
                     RunFrames(rig,60);
                     CheckOpening();
+                    Approach(rig);
                     Canopy(rig,field.Layout);
                     if (field.Layout.HasRiver) River(field);
                 }
                 Impact(Rig());
                 Motion(Rig());
                 Response(Rig());
+                Momentum(Rig());
                 Commands(Rig());
                 Relief(Rig(),map);
                 Drag(Rig());
@@ -67,6 +69,33 @@ namespace Siltline.Editor
                 RenderSettings.fogStartDistance = start;
                 RenderSettings.fogEndDistance = end;
             }
+        }
+
+        static void Approach(FieldCamera rig)
+        {
+            // Project an outpost and its approach on level ground, separately
+            // from the changing slopes beneath the real cursor in Relief.
+            var lens=rig.Lens;
+            var aspect=lens.aspect;
+            var inset=rig.Inset;
+            float Row(float metres) => lens.WorldToViewportPoint((rig.Focus+rig.North*metres).World(rig.Pivot)).y;
+            foreach (var layout in new[]{(aspect:1.6f,inset:.2f),(aspect:844f/390,inset:.28f)})
+            {
+                lens.aspect=layout.aspect;
+                rig.Inset=layout.inset;
+                rig.Center(Middle,true);
+                var post=lens.WorldToViewportPoint(Middle.World(rig.Pivot));
+                Require(Mathf.Abs(post.x-(1-rig.Inset)*.5f)<.001f && post.y>.35f && post.y<.45f &&
+                    Row(27)<.85f && Row(-20)>.08f,"field zoom cropped the approach or left no room behind the post");
+                rig.ZoomOnFocus=true;
+                for (int i=0;i<3;i++) rig.Steer(Dt,new CameraInput{Wheel=-1});
+                Require(Row(45)<.85f && Row(-30)>.08f && rig.Focus==Middle,
+                    "zooming out above a post did not open up the ground ahead");
+                rig.ZoomOnFocus=false;
+            }
+            lens.aspect=aspect;
+            rig.Inset=inset;
+            rig.Center(Middle,true);
         }
 
         static void Canopy(FieldCamera rig,Vale layout)
@@ -238,6 +267,10 @@ namespace Siltline.Editor
                 "pan didn't reach full speed on its first frame");
             rig.Steer(frame,new CameraInput { Pan=Vector2.left });
             Require((Project()-first).magnitude<.02f,"reverse input inherited velocity");
+            rig.Center(Middle);
+            rig.Steer(frame,new CameraInput { Pan=Vector2.up });
+            Require(Mathf.Abs((Project()-origin).magnitude-(first-origin).magnitude)<.02f,
+                "panning along the approach was slower than panning across it");
             float span=rig.Span;
             rig.Steer(frame,new CameraInput { Wheel=1,Pointer=new Vector2(450,270) });
             Require(Mathf.Abs(rig.Span-span*Mathf.Exp(-.18f))<.001f,"wheel input left queued motion");
@@ -248,6 +281,28 @@ namespace Siltline.Editor
             Require(rig.Focus==Middle && rig.Span==span,"minimap failed to center immediately");
             Still(rig);
             Debug.Log($"Camera 120 Hz: first frame {(first-origin).magnitude:F2}px; next {(second-first).magnitude:F2}px; no pan or zoom tail");
+        }
+
+        static void Momentum(FieldCamera rig)
+        {
+            float wheel=0;
+            for (int i=0;i<24;i++)
+            {
+                wheel=.2f*Mathf.Pow(.9f,i);
+                rig.Classify(ref wheel,Dt);
+            }
+            Require(wheel==0,"momentum kept zooming");
+            for (int i=0;i<5;i++)
+            {
+                wheel=.015f;
+                rig.Classify(ref wheel,Dt);
+            }
+            Require(wheel>0,"a steady trackpad gesture stayed stuck behind a fading one");
+            rig.Overview();
+            rig.Steer(Dt,new CameraInput{Wheel=.02f,Tail=true});
+            Require(rig.Gliding && rig.AppliedWheel==0,"trackpad momentum cancelled overview");
+            rig.Steer(Dt,new CameraInput{Wheel=.02f,Pointer=new Vector2(500,400)});
+            Require(!rig.Gliding && rig.AppliedWheel>0,"deliberate scroll failed to take over");
         }
 
         static void Motion(FieldCamera rig)

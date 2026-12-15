@@ -84,10 +84,13 @@ namespace Siltline
         float wait = 3;
         internal float HandlingLeft => Mathf.Max(0,wait);
 
+        internal static Vector2 YardPad(Vector2 site,Vector2 yard) =>
+            yard + new Vector2(3*Mathf.Sign(site.x-yard.x+.001f),-12);
+
         public SupplyRun(Battlefield map,Vector2 site,Vector2 yard)
         {
             Driver=new RoadUser(null,this);
-            home = map.Routes.LoadingPad(yard + new Vector2(3*Mathf.Sign(site.x-yard.x+.001f),-12));
+            home = map.Routes.LoadingPad(YardPad(site,yard));
             baseCenter=site;
             Position = Previous = Base = home;
             PreviousFacing=Facing=site.x<yard.x ? Vector2.left : Vector2.right;
@@ -135,6 +138,11 @@ namespace Siltline
             wait=3;
             Throttle=1;
         }
+
+        internal bool PadOccupied(Routes roads) =>
+            State==Freight.Homebound && !OnPad && Driver.Behind is { Moving:false } &&
+            Driver.Still>=2*retryAfter && Driver.Still%retryAfter==0 &&
+            (Position-home).sqrMagnitude<RoadUser.MeetingRange*RoadUser.MeetingRange && roads.BayTaken(home,this,Driver);
 
         internal void ReplacePad(Vector2 next)
         {
@@ -608,6 +616,69 @@ namespace Siltline
         // A partly loaded truck already in reach tops up before starting the trip.
         internal bool PickupFirst(int cargo,int capacity,Vector2 at,Site source) =>
             cargo<=0 || cargo<capacity && DistanceSquared(at,source.Position)<=Company.ResupplyReach*Company.ResupplyReach;
+
+        // The field shortcuts and the detailed route planner use the same
+        // headquarters reports. Only the driver knows the actual stock.
+        internal Site SupplyPickup(Site destination,Vector2 to)
+        {
+            Site closest=null;
+            float best=float.PositiveInfinity;
+            foreach (var site in Sites)
+            {
+                if (site==destination || !CanSupplyFrom(site)) continue;
+                float distance=(site.Position-to).magnitude;
+                if (ReportedSurplus(site)==0) distance+=Battlefield.Width+Battlefield.Height;
+                if (distance<best) { best=distance; closest=site; }
+            }
+            return closest;
+        }
+
+        internal Group SupplyTruck(Site source,Vector2 to)
+        {
+            if (source==null) return null;
+            Group closest=null;
+            float best=float.PositiveInfinity;
+            float leg=(source.Position-to).magnitude;
+            foreach (var g in Headquarters.Units)
+            {
+                if (!AvailableTruck(g)) continue;
+                var (stock,capacity)=g.ReportedSupply;
+                float distance=PickupFirst(stock,capacity,g.Position,source)?
+                    (g.Position-source.Position).magnitude+leg:(g.Position-to).magnitude;
+                if (stock<=0 && ReportedSurplus(source)==0) distance+=Battlefield.Width+Battlefield.Height;
+                if (distance<best) { best=distance; closest=g; }
+            }
+            return closest;
+        }
+
+        internal SupplyLine Serving(Site site,Group target)
+        {
+            foreach (var g in Headquarters.Units)
+                if (g.Supply is SupplyLine line && line.Destination==site && line.Target==target && CanHaul(g))
+                    return line;
+            return null;
+        }
+
+        // Repeated requests inspect the original route. Only a deliberately
+        // selected truck may leave another job or break Hold.
+        internal string SendTruck(Site site,Group target,Group selected,out SupplyLine route)
+        {
+            route=null;
+            if ((site==null)==(target==null) || (site!=null ? !CanSupplyTo(site) : !CanSupplyGroup(target)))
+                return "Choose a friendly supply site or group";
+            if (site?.Priority==Urgency.Paused) return "Resume this road before sending a truck";
+            route=selected==null?Serving(site,target):SupplyFor(selected);
+            if (route!=null && route.Destination==site && route.Target==target) return null;
+            route=null;
+            var to=site?.Position??target.Position;
+            var source=SupplyPickup(site,to);
+            if (source==null) return "A different FOB or depot is needed for pickup";
+            var truck=selected??SupplyTruck(source,to);
+            if (truck==null) return "No free truck. Select a truck to reroute it.";
+            string error=AssignSupply(truck,source,site,target);
+            if (error==null) route=SupplyFor(truck);
+            return error;
+        }
 
         public string AssignSupply(Group truck,Site source,Site destination=null,Group target=null)
         {

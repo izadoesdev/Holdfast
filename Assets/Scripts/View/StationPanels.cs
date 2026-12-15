@@ -109,8 +109,8 @@ namespace Siltline
             float half=(r.width-4)*.5f;
             StationButton(new Rect(r.x,r.y+49,half,30),road,Action.Route,id,post.Priority==Urgency.Paused?amber:paper,
                 Join("Change truck priority from ",post.Parent?.Name??"the supply base",". Runners can still go on foot."));
-            StationButton(new Rect(r.x+half+4,r.y+49,half,30),"Plan truck",Action.SupplyPost,id,paper,
-                "Choose a truck and preview its route.");
+            var supply=TruckAction(post,null);
+            StationButton(new Rect(r.x+half+4,r.y+49,half,30),supply.label,Action.SupplyPost,id,ice,supply.help);
             bool recall=post.Runners.fetching>0;
             float send=recall?r.width-192:half;
             StationButton(new Rect(r.x,r.y+83,send,30),recall?"Send another":"Send runner",

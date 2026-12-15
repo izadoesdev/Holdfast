@@ -41,6 +41,7 @@ namespace Siltline
         internal readonly int RelayRange;
         public readonly int Members, Cost, Personnel, Cargo;
         public int StockLimit(int members) => Human ? members*12 : Cargo;
+        internal int PersonalStores { get; private set; }
         public readonly float Speed;
         public readonly Travel Travel;
         public bool Human => Travel == Travel.Foot;
@@ -118,6 +119,7 @@ namespace Siltline
             {
                 Roster[i].Family=(Role)i;
                 Roster[i].Model=((Role)i).ToString();
+                if (Roster[i].Human) Roster[i].PersonalStores=Person.StartingStores((Role)i);
             }
             Orders=new List<Profile>(Roster) { Bradley,Marten,Bowser,Highland }.ToArray();
             Models=new Profile[Roster.Length][];
@@ -383,22 +385,39 @@ namespace Siltline
 
         // Every member reports the shared reserve. A casualty can leave the
         // first slot with an older report than the rest of the group.
-        internal int ReportedReserve
+        internal int ReportedReserve => LatestReserve(People);
+        static int LatestReserve(PersonReport[] people)
         {
-            get
+            if (people==null) return -1;
+            int latest=-1,stock=-1;
+            for (int i=0;i<people.Length;i++)
             {
-                if (People==null) return -1;
-                int latest=-1,stock=-1;
-                for (int i=0;i<People.Length;i++)
-                {
-                    ref readonly var report=ref People[i];
-                    if (report.At<=latest) continue;
-                    latest=report.At;
-                    stock=report.Reserve;
-                }
-                return stock;
+                ref readonly var report=ref people[i];
+                if (report.At<=latest) continue;
+                latest=report.At;
+                stock=report.Reserve;
             }
+            return stock;
         }
+
+        // The reserve is shared, even though every member reports a copy.
+        internal (int stock,int capacity) ReportedSupply => SupplyIn(People);
+        internal (int stock,int capacity) SupplyIn(PersonReport[] people)
+        {
+            int stock=LatestReserve(people);
+            if (!Stats.Human || people==null) return (stock,Stats.Cargo);
+            int capacity=Stats.StockLimit(people.Length);
+            if (stock<0) return (-1,capacity+Stats.PersonalStores*people.Length);
+            for (int i=0;i<people.Length;i++)
+            {
+                ref readonly var p=ref people[i];
+                if (p.Recovered || p.Condition is Condition.Dead or Condition.Unable) continue;
+                stock+=p.Ammo;
+                capacity+=Stats.PersonalStores;
+            }
+            return (stock,capacity);
+        }
+        internal static bool LowSupply(int stock,int capacity) => stock>=0 && stock*5<capacity;
         internal ServiceRecord[] Service;
         public Vector2 Position { get; internal set; }
         public Vector2 Destination { get; private set; }

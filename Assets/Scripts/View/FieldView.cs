@@ -319,6 +319,7 @@ namespace Siltline
             public int LastRoom=-1, LastPost=-1;
             public float LastFloor, Missing, Opacity=1;
             public FieldWear Wear;
+            public SnowPath Prints;
             public WoundTrace Wound;
             public Material[] Original;
             public Vector2 Point;
@@ -1157,6 +1158,7 @@ namespace Siltline
                     Vector3 coordinate=Sample(f,pose.Position);
                     bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);
                     bool draw=inFrame && !(overview && g.Stats.Human);
+                    ObserveSnow(f,pose,draw,dt);
                     if (g.Stats.Human && (pose.InjuryTick>=0 || f.Wound.Active)) ObserveWound(f,pose,draw);
                     Show(f,draw);
                     if (!draw)
@@ -1589,6 +1591,7 @@ namespace Siltline
                     prepared=true;
                 }
                 ContactWear(f,enemy);
+                if (f!=null) ObserveSnow(f,enemy.Motion,draw,dt);
                 if (f!=null && f.Vehicle==null) ObserveWound(f,enemy.Motion,draw);
                 if (!draw)
                 {

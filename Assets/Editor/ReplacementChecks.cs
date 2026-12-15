@@ -115,7 +115,7 @@ namespace Siltline.Editor
                     g.People[1].Key==next.Key && g.Present==4 && g.Dead==0,"World or radio roster out of sync");
                 Require(desk.Fatalities==1 && g.Fallen.Count==1 && g.Fallen[0].Name==old.Name &&
                     g.Fallen[0].Experience==63 && g.Fallen[0].Injuries==2 && g.Fallen[0].Recovered,"Lost service record");
-                Require(f.Supplies==14 && f.Personnel==1 && s.LastOrder==0 && f.Count==2,"Wrong debit or forced order");
+                Require(f.Supplies==14 && f.Personnel==1 && s.LastOrder==0 && f.Count==game.OpeningCount,"Wrong debit or forced order");
             }
             Advance(game,240);
             Require(game.Supplies==14+DeliverySchedule.Stores && game.Personnel==1+DeliverySchedule.FirstRecruits,

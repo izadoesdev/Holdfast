@@ -74,6 +74,8 @@ namespace Siltline.Editor
                 "Research survived a rematch");
 
             LabClock(vale);
+            StudyQueue(vale);
+            AutomaticResearch(vale);
             RivalResearch(vale);
             ArmorPath(vale,false);
             ArmorPath(vale,true);
@@ -111,6 +113,82 @@ namespace Siltline.Editor
             first.Capture=0;
             game.Tick();
             Require(f.ResearchPoints==1 && f.EarnedPoints==1 && f.LabTicks==0,"Lab failed to resume");
+        }
+
+        static void StudyQueue(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var f=game.Company;
+            var queue=f.PlannedStudies;
+            ulong empty=game.StateHash();
+            Require(!f.AutoResearch && game.PlanResearch(Tech.Tanks)==null && game.StateHash()!=empty &&
+                queue.Count==5 && queue[0].Id==Tech.Carriers && queue[4].Id==Tech.Tanks &&
+                game.PlanResearch(Tech.AFV)!=null && game.PlanResearch((Tech)999)!=null &&
+                f.ActiveStudy==null && f.SpentPoints==0,"Invalid queue before the lab was built");
+            Require(f.AdditionalCost(ResearchNode.For(Tech.MobileRelay))==ResearchNode.For(Tech.MobileRelay).Cost &&
+                game.PlanResearch(Tech.MobileRelay)==null && queue.Count==6 && f.StudyPlan(Tech.MobileRelay).Cost==24,
+                "Shared prerequisites added twice");
+            Require(game.RemoveStudy(Tech.IFV)==null && game.RemoveStudy(Tech.Tanks)!=null && queue.Count==3 &&
+                queue[1].Id==Tech.AFV && queue[2].Id==Tech.MobileRelay && !f.StudyQueuePaused &&
+                f.StudyPlan(Tech.MobileRelay).Cost==9 && game.ClearStudies()==null && game.StateHash()==empty,
+                "Removing a path lost a shared step, retained a dependent or changed unrelated state");
+
+            Require(game.PlanResearch(Tech.Drones)==null && game.PlanResearch(Tech.Guards)==null,
+                "Unable to plan before construction");
+            var lab=game.Prebuild(Works.Research);
+            Require(lab!=null,"Queue lab fixture");
+            f.CreditLoss(Role.Line);
+            game.Tick();
+            Require(f.ResearchPoints==1 && f.ActiveStudy==null && !f.CanRecruit(Role.Guard),
+                "Queue jumped to the cheaper study");
+            f.CreditLoss(Role.Warden);
+            game.Tick();
+            Require(f.ActiveStudy?.Id==Tech.Snipers && queue.Count==2 && f.SpentPoints==3 &&
+                game.PlanResearch(Tech.Sandbags)==null && game.PlanResearch(Tech.Drones)!=null,
+                "Queue failed to start, allow additions or reject duplicates");
+            lab.Lost=true;
+            int time=f.StudyTicksLeft, income=f.LabTicks;
+            f.AdvanceResearch();
+            Require(f.StudyTicksLeft==time && f.LabTicks==income && queue.Count==3 &&
+                game.SetAutoResearch(true)==null && game.CancelResearch()==null &&
+                f.SpentPoints==0 && f.ResearchPoints==4 && !f.AutoResearch && f.StudyQueuePaused &&
+                queue.Count==2 && queue[0].Id==Tech.Guards,"Offline cancellation lost work or the refund");
+            lab.Lost=false;
+            f.AdvanceResearch();
+            Require(f.ActiveStudy==null && game.ResumeStudies()==null && f.ActiveStudy?.Id==Tech.Guards &&
+                game.ClearStudies()==null && queue.Count==0 && f.ActiveStudy?.Id==Tech.Guards,
+                "Cancellation spent refunded RP or clearing also cancelled paid work");
+            Skirmish.FinishStudyForCheck(f);
+            Require(f.CanRecruit(Role.Guard) && !f.CanRecruit(Role.Drone) &&
+                game.PlanResearch(Tech.Guards)!=null && !game.Rival.AutoResearch && game.Rival.PlannedStudies.Count==0,
+                "Learned project queued again or player plan leaked to the rival");
+        }
+
+        static void AutomaticResearch(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var f=game.Company;
+            Require(game.Prebuild(Works.Research)!=null && game.SetAutoResearch(true)==null &&
+                f.NextProject?.Id==Tech.Guards && f.ActiveStudy==null,"Auto did not preview its first choice");
+            Require(game.PlanResearch(Tech.Tanks)==null && f.NextProject?.Id==Tech.Carriers &&
+                game.PlanResearch(Tech.Guards)==null,"Manual studies did not take priority over automatic research");
+            f.CreditLoss(Role.Line);
+            Require(game.RemoveStudy(Tech.Tanks)==null && f.StudyQueuePaused && !f.AutoResearch &&
+                f.SpentPoints==0 && game.ResumeStudies()==null && f.ActiveStudy?.Id==Tech.Guards,
+                "Removing an unfunded goal spent the saved points");
+            Require(game.PlanResearch(Tech.Tanks)==null && game.SetAutoResearch(true)==null,
+                "Could not schedule auto after the manual queue");
+            var plan=f.StudyPlan(Tech.Tanks);
+            int ticks=plan.Elapsed*Production.TicksPerSecond;
+            for (int i=0;i<ticks-1;i++) f.AdvanceResearch();
+            Require(!f.CanRecruit(Role.Tank) && f.SpentPoints==22 && f.AdvanceResearch()?.Id==Tech.Tanks &&
+                f.CanRecruit(Role.Tank) && f.SpentPoints==23,
+                "Queue disagreed with the research forecast or auto spent points ahead of manual goals");
+            Require(f.ActiveStudy?.Id==Tech.Sandbags && game.SetAutoResearch(false)==null,
+                "Auto did not start after the last manual study");
+            Skirmish.FinishStudyForCheck(f);
+            Require(f.Learned(Tech.Sandbags) && f.NextProject==null && !f.AutoResearch,
+                "Stopping automatic research cancelled or replaced a running study");
         }
 
         static void RivalResearch(Vale vale)

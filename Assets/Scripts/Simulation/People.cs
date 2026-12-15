@@ -155,6 +155,7 @@ namespace Siltline
         {
             Name = name;
             Team = team;
+            Ammo=team.Stats.PersonalStores;
             ReportName = team.Stats.Human ? $"{team.Call} · {name}" : team.Call;
             Key = key;
             PersonalPace = .81f + .059f*((key*11)%7);

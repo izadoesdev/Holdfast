@@ -7,6 +7,8 @@ namespace Siltline
     {
         internal bool ResearchOpen;
         internal Tech? ResearchFocus;
+        internal ResearchNode DisplayedStudy { get; private set; }
+        int studyPage,studySlots=1;
         string discipline;
         static readonly string rewardHelp=$"Enemy losses earn {ResearchNode.PersonPoints} RP per person and {ResearchNode.VehiclePoints} per vehicle.";
 
@@ -15,6 +17,21 @@ namespace Siltline
             discipline=study.Branch;
             ResearchFocus=follow ? study.Id : null;
         }
+
+        internal void OpenStudies()
+        {
+            studyPage=0;
+            var f=Game.Company;
+            if ((f.ActiveStudy??f.NextProject) is ResearchNode item) SelectResearch(item,true);
+        }
+
+        internal void ShowStudy(ResearchNode item)
+        {
+            SelectResearch(item,true);
+            studyPage=Mathf.Max(0,Game.Company.StudyIndex(item))/studySlots;
+        }
+
+        internal void PageStudies(int step) => studyPage+=step;
 
         // Each leaf gets a lane. Its ancestors sit halfway between their
         // outermost children. Compute the geometry once from the catalogue.
@@ -43,7 +60,7 @@ namespace Siltline
             internal void Tally(Force f,ref int done,ref int ready)
             {
                 var status=f.Status(Node);
-                if (status==StudyState.Ready) ++ready;
+                if (status==StudyState.Ready && f.PlannedStudies.Count==0) ++ready;
                 if (status!=StudyState.Learned) return;
                 ++done;
                 foreach (var child in Children) child.Tally(f,ref done,ref ready);
@@ -61,15 +78,20 @@ namespace Siltline
             Shade(field,new Color32(8,18,24,244),new Color32(7,16,21,249),true);
             Hitbox(field,Action.Research,id:-1);
             float width=Mathf.Min(1180,field.width-40);
-            float height=Mathf.Min(768,h-104);
-            var page=new Rect(field.center.x-width/2,(h+78-height)/2,width,height);
+            float top=objectiveBounds.yMax;
+            float height=Mathf.Min(830,h-top-10);
+            var page=new Rect(field.center.x-width/2,(h+top-10-height)/2,width,height);
             Hitbox(page,Action.Block);
 
             var force=Game.Company;
-            RiverMark(page.x,page.y+7);
-            Text("Research",page.x+62,page.y+24,44,white,Type.Heavy);
-            Text(rewardHelp,page.x,page.y+64,17,paper,max:width-508);
-            var lab=new Rect(page.xMax-492,page.y+6,306,62);
+            var active=disciplines[0];
+            discipline??=active.Node.Branch;
+            foreach (var branch in disciplines)
+                if (branch.Node.Branch==discipline) active=branch;
+            var lab=new Rect(page.xMax-476,page.y+2,306,62);
+            Icon(Insignia(active.Node.Subject),page.x,page.y+6,30,amber);
+            Text(Join(discipline," research"),page.x+40,page.y+21,30,white,Type.Heavy,max:lab.x-page.x-56);
+            Text(rewardHelp,page.x,page.y+52,16,paper,max:lab.x-page.x-12);
             ResearchLab(lab,force.HasLab);
             float end=page.xMax-70;
             Code(Phrase("{0} RP",force.ResearchPoints),end,page.y+24,amber,28,Align.Right);
@@ -79,52 +101,109 @@ namespace Siltline
             Border(close,steel);
             Code("ESC",close.center.x,page.y+64,quiet,11,Align.Center);
 
-            var active=disciplines[0];
-            discipline??=active.Node.Branch;
-            foreach (var branch in disciplines)
-                if (branch.Node.Branch==discipline) active=branch;
-            float titleY=page.y+110;
-            Icon(Insignia(active.Node.Subject),page.x,titleY-14,28,amber);
-            Text(discipline,page.x+39,titleY,26,white,Type.Heavy);
-            float rule=page.x+50+Length(discipline,26,Type.Heavy);
+            ResearchPlan(new Rect(page.x,page.y+74,width,98),force);
             if (ResearchFocus is Tech target && force.Learned(target)) ResearchFocus=null;
-            Tech? next=ResearchFocus is Tech goal ? force.NextStudy(goal) : null;
-            if (force.ActiveStudy is ResearchNode running)
-            {
-                var job=new Rect(page.xMax-482,titleY-21,482,42);
-                Block(rule,titleY,job.x-rule-16,1,steel);
-                StudyProgress(job,running);
-            }
-            else if (ResearchFocus is Tech desired)
-            {
-                // Selecting a locked unit shows the price and time of the
-                // whole remaining path, including any intermediate studies.
-                var unlock=ResearchNode.For(desired);
-                var plan=force.StudyPlan(desired);
-                var route=Join(unlock.Name,Phrase("   /   {0} RP   /   ",plan.Cost),Minutes(plan.Work)," study");
-                if (plan.Elapsed>plan.Work)
-                    route=Join(route,"   /   ",Minutes(plan.Elapsed),force.HasLab?" with lab income":" from lab opening");
-                Text(route,page.xMax,titleY,18,ice,Type.Heavy,Align.Right,max:page.xMax-rule-10);
-            }
-            else Block(rule,titleY,page.xMax-rule,1,steel);
-
-            var tree=new Rect(page.x,page.y+146,width,height-196);
+            var tree=new Rect(page.x,page.y+186,width,height-232);
             float gap=Mathf.Clamp(tree.width/active.Columns*.115f,17,34);
             float column=(tree.width+gap)/active.Columns;
             float row=(tree.height+14)/active.Rows;
-            DrawPath(active,tree.x,tree.y,column,row,gap,next);
+            DrawPath(active,tree.x,tree.y,column,row,gap);
 
             float y=page.yMax-18;
             Block(page.x,y-21,width,1,steel);
             bool paused=play.Paused;
             Icon(paused?14:13,page.x,y-8,16,paused?amber:ice);
             Text(paused?"Paused":"Battle in progress",page.x+23,y,16,paused?amber:paper,Type.Heavy);
-            string feedback=play.Message;
-            if (feedback==null && next is Tech upcoming && force.ActiveStudy?.Id!=upcoming)
-                feedback=upcoming==ResearchFocus ? Join("Next study   ",ResearchNode.For(upcoming).Name) :
-                    Join(ResearchNode.For(ResearchFocus.Value).Name,"   /   Next study   ",ResearchNode.For(upcoming).Name);
-            Text(feedback ?? (paused?"Space to resume":"Space to pause"),page.xMax,y,16,
-                feedback==null?quiet:paper,align:Align.Right,max:page.width-180);
+            string feedback=play.Message ?? (ResearchFocus is Tech desired ? StudyForecast(force,desired) :
+                "Choose a goal to add its required studies. RP is spent only when each study starts.");
+            Text(feedback,page.xMax,y,16,paper,align:Align.Right,max:page.width-168);
+        }
+
+        string StudyForecast(Force f,Tech desired)
+        {
+            var plan=f.StudyPlan(desired);
+            var label=Join("To ",ResearchNode.For(desired).Name,Phrase("   /   {0} RP   /   ",plan.Cost),TownTime(plan.Work));
+            label=Join(label," work");
+            if (plan.Elapsed==plan.Work) return label;
+            return Join(label,"   /   ",TownTime(plan.Elapsed),f.HasLab?" with lab income":" from lab opening");
+        }
+
+        void ResearchPlan(Rect box,Force f)
+        {
+            PanelPlate(box,ink);
+            var job=new Rect(box.x+10,box.y+5,Mathf.Min(600,box.width-292),40);
+            DisplayedStudy=f.ActiveStudy;
+            if (DisplayedStudy!=null) StudyProgress(job,DisplayedStudy);
+            else if (f.NextProject is ResearchNode next)
+            {
+                int missing=Mathf.Max(0,next.Cost-f.ResearchPoints);
+                string reason=f.StudyQueuePaused ? "Queue paused" : !f.HasLab ? f.OpenCountry ? "Retake the FOB" : "Lab needed" :
+                    missing>0 ? Phrase("Need {0} RP",missing) : "Ready";
+                Text(reason,job.x+2,job.center.y,17,amber,Type.Heavy,max:119);
+                Text(next.Name,job.x+132,job.center.y,19,white,Type.Heavy,max:job.width-272);
+                if (f.StudyQueuePaused)
+                    StationButton(new Rect(job.xMax-134,job.y,134,40),"Resume queue",Action.ResumeStudies,0,amber);
+                else if (f.HasLab && missing>0)
+                    Text(Join(TownTime(f.LabSecondsLeft+(missing-1)*ResearchNode.LabSeconds)," to fund"),
+                        job.xMax,job.center.y,16,paper,Type.Heavy,Align.Right);
+            }
+            else
+            {
+                bool done=f.CompletedStudies==ResearchNode.Tree.Length;
+                Text(done?"Research complete":f.HasLab?"Lab idle":"No lab",job.x+2,job.center.y,18,done?calm:paper,Type.Heavy);
+                if (!done) Text("Select a study or turn on auto.",job.x+100,job.center.y,17,paper);
+            }
+
+            float right=box.xMax-10;
+            var toggle=new Rect(right-98,box.y+5,98,40);
+            Text("Auto picks lowest RP",toggle.x-12,toggle.center.y-9,15,paper,Type.Heavy,Align.Right);
+            Text("after your queue",toggle.x-12,toggle.center.y+9,15,quiet,align:Align.Right);
+            bool hot=Hitbox(toggle,Action.AutoResearch,"Your choices go first. Auto then picks the cheapest study, shortest first on ties.");
+            Paint(toggle,f.AutoResearch?amber:hot?raised:slate);
+            Text(f.AutoResearch?"Auto on":"Auto off",toggle.center.x,toggle.center.y,17,f.AutoResearch?ink:white,Type.Heavy,Align.Center);
+            Border(toggle,hot?white:f.AutoResearch?amber:steel);
+            Block(box.x+10,box.y+49,box.width-20,1,steel);
+            var row=new Rect(job.x,box.y+54,box.width-20,39);
+            var list=f.PlannedStudies;
+            Text("Queue",row.x+2,row.center.y,17,white,Type.Heavy);
+            Code(Number(list.Count),row.x+61,row.center.y,ice,14);
+            if (list.Count==0)
+            {
+                Text("Pick any study. Its prerequisites will be added first.",row.x+95,row.center.y,16,paper);
+                return;
+            }
+            StationButton(new Rect(right-67,row.y,67,row.height),"Clear",Action.ClearStudies,0,paper,
+                "Clear waiting studies and turn off auto. Current work continues.");
+            float left=row.x+90;
+            float span=right-75-left;
+            studySlots=Mathf.Max(1,Mathf.FloorToInt((span-92)/172));
+            int pages=(list.Count+studySlots-1)/studySlots;
+            studyPage=Mathf.Clamp(studyPage,0,pages-1);
+            if (pages>1)
+            {
+                if (studyPage>0) StationButton(new Rect(left,row.y,38,row.height),"<",Action.StudyPage,-1,ice,"Previous studies");
+                if (studyPage+1<pages) StationButton(new Rect(left+span-38,row.y,38,row.height),">",Action.StudyPage,1,ice,"Later studies");
+                left+=46;
+                span-=92;
+            }
+            int first=studyPage*studySlots;
+            float pitch=span/studySlots;
+            for (int i=0;i<studySlots && first+i<list.Count;i++)
+            {
+                var step=list[first+i];
+                var r=new Rect(left+pitch*i,row.y,pitch-6,row.height);
+                var remove=new Rect(r.xMax-34,r.y,34,r.height);
+                bool over=Hitbox(new Rect(r.x,r.y,r.width-remove.width,r.height),Action.ShowStudy,
+                    Join(step.Branch,"   /   ",step.Benefit,"   /   Show in tree"),(int)step.Id);
+                bool cut=Hitbox(remove,Action.RemoveStudy,Join("Remove ",step.Name," and goals that require it"),(int)step.Id);
+                Paint(r,over?raised:slate);
+                if (first+i==0) Block(r.x,r.y,3,r.height,ice);
+                Code(Number(first+i+1),r.x+14,r.center.y,ice,13,Align.Center);
+                Text(step.Name,r.x+28,r.y+11,16,white,Type.Heavy,max:r.width-64);
+                Text(Join(Phrase("{0} RP  /  ",step.Cost),Minutes(step.Seconds)),r.x+28,r.y+29,14,paper);
+                if (cut) Paint(remove,raised);
+                Icon(15,remove.center.x-8,remove.center.y-8,16,cut?accent:paper);
+            }
         }
 
         void StudyProgress(Rect r,ResearchNode job)
@@ -133,7 +212,7 @@ namespace Siltline
             bool paused=play.Paused || !f.HasLab;
             var color=paused?amber:ice;
             var cancel=new Rect(r.xMax-148,r.y,148,r.height);
-            bool hot=Hitbox(cancel,Action.CancelResearch,"Cancel this study and recover all research points");
+            bool hot=Hitbox(cancel,Action.CancelResearch,"Refund RP, drop dependent goals, pause the queue and turn off auto");
             Shade(cancel,hot?raised:slate,slate);
             Border(cancel,hot?accent:steel);
             Icon(15,cancel.x+9,cancel.center.y-9,18,hot?accent:quiet);
@@ -176,13 +255,15 @@ namespace Siltline
                     Block(start+i*dx,compact?y-2:y+8,dx-2,4,i<done?calm:steel);
                 if (f.ActiveStudy?.Branch==node.Branch)
                     Code(Minutes(f.StudySecondsLeft),r.xMax-10,y,ice,15,Align.Right);
+                else if (f.NextProject?.Branch==node.Branch)
+                    Text("Next",r.xMax-10,y,16,ice,Type.Heavy,Align.Right);
                 else if (ready>0) Text(Phrase("{0} ready",ready),r.xMax-10,y,16,amber,Type.Heavy,Align.Right);
                 else Code(Pair(done,branch.Count),r.xMax-10,y,done==branch.Count?calm:quiet,14,Align.Right);
                 r.y+=pitch;
             }
         }
 
-        void DrawPath(StudyPath path,float x,float y,float column,float row,float gap,Tech? next)
+        void DrawPath(StudyPath path,float x,float y,float column,float row,float gap)
         {
             var box=new Rect(x,y+(path.Rows-1)*row/2,column-gap,row-14);
             float top=y;
@@ -197,10 +278,10 @@ namespace Siltline
                 var point=new Vector2(x+column-3,to);
                 Stroke(point+new Vector2(-6,5),point,2,line);
                 Stroke(point+new Vector2(-6,-5),point,2,line);
-                DrawPath(child,x+column,top,column,row,gap,next);
+                DrawPath(child,x+column,top,column,row,gap);
                 top+=child.Rows*row;
             }
-            StudyCard(box,path.Node,next==path.Node.Id);
+            StudyCard(box,path.Node,ResearchFocus==path.Node.Id);
         }
 
         void ResearchLab(Rect r,bool lab)
@@ -246,15 +327,19 @@ namespace Siltline
         {
             var f=Game.Company;
             var state=f.Status(study);
-            bool learned=state==StudyState.Learned, ready=state==StudyState.Ready;
+            int index=f.StudyIndex(study);
+            bool queued=index>=0, learned=state==StudyState.Learned;
+            bool ready=state==StudyState.Ready && f.PlannedStudies.Count==0;
             bool locked=state==StudyState.Locked, running=state==StudyState.Studying;
+            int price=queued ? study.Cost : f.AdditionalCost(study);
             bool hot=Hitbox(r,Action.Study,id:(int)study.Id);
             bool paused=running && (!f.HasLab || play.Paused);
-            var tone=learned?calm:ready||paused?amber:locked?quiet:ice;
-            if (hot && locked)
-                hint=Join("Requires ",ResearchNode.For(study.Requires.Value).Name,"   /   Click to highlight the next study");
+            var tone=learned?calm:ready||paused?amber:ice;
+            if (hot) hint=learned || running ? study.Benefit : queued ? Join("Show in queue   /   ",study.Benefit) :
+                Join(StudyForecast(f,study.Id),"   /   ",study.Benefit);
             bool compact=r.width<195 || r.height<138;
-            float stripHeight=compact?28:34;
+            bool shortCard=r.height<101;
+            float stripHeight=shortCard?24:compact?28:34;
             var strip=new Rect(r.x,r.yMax-stripHeight,r.width,stripHeight);
             var art=new Rect(r.x,r.y,r.width,r.height-stripHeight);
             Shade(art,hot?raised:slate,locked?slate:raised);
@@ -290,28 +375,21 @@ namespace Siltline
             float room=r.width-2*inset;
             float fade=Mathf.Min(art.height,compact?66:78);
             Shade(new Rect(r.x,art.yMax-fade,r.width,fade),Fade(ink,0),ink,true);
-            float icon=compact?19:23;
-            Icon(Insignia(subject),left,art.y+8,icon,tone);
+            float icon=shortCard?15:compact?19:23;
+            float iconY=art.y+(shortCard?4:8);
+            Icon(Insignia(subject),left,iconY,icon,tone);
             if (!learned)
             {
                 var duration=Minutes(running?f.StudySecondsLeft:study.Seconds);
-                Code(duration,left+icon+5,art.y+8+icon/2,running?ice:paper,compact?13:15);
+                Code(duration,left+icon+5,iconY+icon/2,running?ice:paper,compact?13:15);
             }
-            Text(study.Name,left,art.yMax-(compact?34:40),compact?18:21,white,Type.Heavy,max:room);
-            Text(study.Benefit,left,art.yMax-(compact?13:15),compact?15:17,locked?quiet:paper,max:room);
-            var bar=ready ? hot?white:amber : learned ? new Color32(29,64,54,255) : ink;
+            Text(study.Name,left,art.yMax-(shortCard?31:compact?34:40),compact?18:21,white,Type.Heavy,max:room);
+            Text(study.Benefit,left,art.yMax-(shortCard?11:compact?13:15),compact?15:17,paper,max:room);
+            var bar=ready ? hot?white:amber : learned ? new Color32(29,64,54,255) : queued ? slate : ink;
             Paint(strip,bar);
             float y=strip.center.y;
-            string label=state switch
-            {
-                StudyState.Learned => "Researched",
-                StudyState.Ready => "Research",
-                StudyState.Studying => paused?"Paused":"Studying",
-                StudyState.Busy => "Lab busy",
-                StudyState.Locked => "Locked",
-                StudyState.NeedsLab => Game.Company.OpenCountry ? "Retake FOB" : "Lab required",
-                _ => Phrase("Need {0} more",study.Cost-f.ResearchPoints)
-            };
+            string label=learned?"Researched":running?paused?"Paused":"Studying":
+                queued?Phrase("Queued {0}",index+1):ready?"Start":price>study.Cost?"Queue path":"Queue";
             if (learned)
             {
                 var check=new Vector2(left+6,y+5);
@@ -326,11 +404,10 @@ namespace Siltline
             }
             else
             {
-                if (locked) { Padlock(left,y,quiet); left+=17; }
-                Code(Phrase("{0} RP",study.Cost),r.xMax-inset,y,ready?ink:paper,compact?14:16,Align.Right);
+                Code(Phrase("{0} RP",price),r.xMax-inset,y,ready?ink:paper,compact?14:16,Align.Right);
             }
             Text(label,left,y,compact?15:17,ready?ink:tone,Type.Heavy,max:r.xMax-left-(learned?10:running?76:compact?54:64));
-            Border(r,hot?white:focus?ice:ready||learned||running?tone:steel,focus||hot||running?2:1);
+            Border(r,hot?white:focus?ice:ready||learned||running||queued?tone:steel,focus||hot||running?2:1);
             if (focus)
             {
                 Block(r.x-4,r.y-4,32,4,ice);
