@@ -159,7 +159,7 @@ namespace Siltline
 
             Tips=Toggle("OpeningTips","Opening tips","Briefly show how to give the first order."),
             Hints=Toggle("HoverHints","Tooltips","Show explanations when hovering over field controls and buildings."),
-            Roster=Toggle("UnitRoster","Unit roster","List units at the top left. Number keys still work when hidden."),
+            Roster=Toggle("UnitRoster","Unit roster","Show the unit list under Units. Number keys still work when hidden."),
             Radio=Toggle("RadioPopup","Radio popups","Show recent reports under the objective. L always opens the full log."),
             Notices=Numbers("NoticeSeconds","Order messages","How long a confirmation or error stays on screen.",3," s",2,3,5,8),
             Clock=Toggle("BattleClock","Elapsed timer","Show time played beside the objective. Timed modes always show their countdown.",false),

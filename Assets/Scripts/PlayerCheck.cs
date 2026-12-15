@@ -346,7 +346,7 @@ namespace Siltline
                 Application.Quit();
                 yield break;
             }
-            if (Flag("-check-menus") || Flag("-check-snow") || Flag("-check-lan"))
+            if (Flag("-check-menus") || Flag("-check-snow") || Flag("-check-lan") || Flag("-check-updates"))
             {
                 Require(field.Menu==Panel.Main && field.Game.Ticks==0 ? null : "Expected a frozen main menu");
                 field.Act(Action.Setup);
@@ -396,6 +396,32 @@ namespace Siltline
             {
                 for (int i=0;i<25;i++) yield return null;
                 startingPhase=field.Phase;
+            }
+            if (Flag("-check-updates"))
+            {
+                var check=field.Updates;
+                field.Act(Action.Updates);
+                yield return null;
+                while (check.State==DesktopUpdate.Phase.Checking) yield return null;
+                Require(check.State==DesktopUpdate.Phase.Ready ? null : "Desktop release "+check.State+" / "+check.Error);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Require(field.Menu==Panel.Updates && hud.HasPanelControl(Action.GetUpdate,0) ? null : "Missing update action");
+                Save(lens,target,"UpdatesReady");
+                field.Act(Action.Back);
+                Require(field.Menu==Panel.Main ? null : "Updates did not return to the title");
+                var helper=new DesktopInstall();
+                string folder=helper.Probe(check);
+                double limit=Time.realtimeSinceStartupAsDouble+90;
+                while (!File.Exists(Path.Combine(folder,"ready")) && !File.Exists(Path.Combine(folder,"failed")) &&
+                    Time.realtimeSinceStartupAsDouble<limit) yield return null;
+                helper.Abort();
+                Require(File.Exists(Path.Combine(folder,"ready")) && !File.Exists(Path.Combine(folder,"apply")) ?
+                    null : "Installer preparation failed: "+folder);
+                Directory.Delete(folder,true);
+                Debug.Log($"Headless check passed: verified public v{check.Version}, {check.Size} bytes, staged and cancelled");
+                Application.Quit();
+                yield break;
             }
             if (Flag("-check-lan"))
             {
@@ -1856,7 +1882,7 @@ namespace Siltline
             }
         }
 
-        static string Value(string name)
+        internal static string Value(string name)
         {
             var args=Environment.GetCommandLineArgs();
             int at=Array.IndexOf(args,name);

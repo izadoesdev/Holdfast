@@ -28,6 +28,16 @@ continues. Leaving or disconnecting ends the session. Retry starts a new session
 Allow Siltline on your local network. Games use TCP port 47621 and discovery
 uses UDP on the same port. Browser play is solo only.
 
+### Desktop updates
+
+Mac and Windows builds check for newer public versions at launch. **Updates**
+on the title screen lets you check again, download a verified ZIP, or turn on
+automatic downloads. **Install and restart** verifies the package again, backs
+up the current game and starts the new version. Back cancels preparation.
+Both computers in a LAN game should update before connecting. Copies without
+the Updates menu need one manual upgrade from the
+[releases page](https://github.com/izadoesdev/Siltline/releases/latest).
+
 ### Solo play
 
 Choose **New battle** to pick a 640 × 512 metre district. Both starting bases

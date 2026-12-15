@@ -12,7 +12,19 @@ namespace Siltline
     internal sealed class LanSession : IDisposable
     {
         enum Packet : byte { Hello, Setup, Ready, Start, Loaded, Play, Frame, Ack, Ask, Commit, Clock, Ping }
-        const uint Protocol=0x534C0001;
+        const uint Protocol=0x534C0002;
+        static void Identify(BinaryWriter writer)
+        {
+            writer.Write(Protocol);
+            writer.Write(Application.version);
+        }
+
+        void CheckPartner(BinaryReader reader)
+        {
+            if (reader.ReadUInt32()!=Protocol || reader.ReadString()!=Application.version)
+                throw new InvalidDataException();
+        }
+
         const int Hz=(int)(1f/Skirmish.Step);
         LanLink link;
         bool greeted, loaded, partnerLoaded;
@@ -232,7 +244,7 @@ namespace Siltline
             {
                 greeted=true;
                 received=Now;
-                if (Guest) Send(Packet.Hello,w=>w.Write(Protocol));
+                if (Guest) Send(Packet.Hello,Identify);
             }
             try
             {
@@ -247,7 +259,7 @@ namespace Siltline
                 }
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or OverflowException)
-            { Fail("Incompatible game data / use the same build"); }
+            { Fail("Check Updates on both computers and use the same game version."); }
             if (link==null || Active && game.Winner!=0) return;
             if (Now-received>(Stage==LanStage.Loading ? 120 : 15)) { Fail("Connection timed out"); return; }
             if (Now-sent>2) Send(Packet.Ping);
@@ -259,16 +271,16 @@ namespace Siltline
             {
                 case Packet.Ping: return;
                 case Packet.Hello when Hosting && Stage==LanStage.Waiting:
-                    if (r.ReadUInt32()!=Protocol) throw new InvalidDataException();
+                    CheckPartner(r);
                     Set(LanStage.Connecting,"Checking game settings");
                     Send(Packet.Setup,w=>{
-                        w.Write(Protocol);
+                        Identify(w);
                         w.Write((byte)Map); w.Write((byte)Rules.Mode); w.Write((byte)Rules.Rival);
                         w.Write(Rules.Minutes); w.Write(Rules.Supplies); w.Write(Rules.TownTarget); w.Write(seed);
                     });
                     return;
                 case Packet.Setup when Guest && Stage==LanStage.Connecting:
-                    if (r.ReadUInt32()!=Protocol) throw new InvalidDataException();
+                    CheckPartner(r);
                     var map=(District)r.ReadByte();
                     var mode=(BattleMode)r.ReadByte();
                     var difficulty=(Difficulty)r.ReadByte();

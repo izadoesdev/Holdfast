@@ -6,7 +6,7 @@ using UnityEngine.SceneManagement;
 namespace Siltline
 {
     public enum Tool { Select, Build, Rally, Occupy, AimMission }
-    public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan }
+    public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan, Updates }
     public enum Action
     {
         Ground, Block, Map, Group, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
@@ -21,12 +21,14 @@ namespace Siltline
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
         PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
         AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleSidebar, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
-        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry
+        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, Updates, GetUpdate, AutoDownload, ReleasePage
     }
 
     public sealed class FieldGame : MonoBehaviour
     {
         internal readonly LanSession Lan=new();
+        internal DesktopUpdate Updates { get; private set; }
+        internal DesktopInstall Installer { get; private set; }
         District soloMap;
         MatchRules soloRules;
         bool sentRequest;
@@ -216,6 +218,13 @@ namespace Siltline
             QualitySettings.vSyncCount = 1;
 #endif
             Prefs = new Preferences();
+            #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+            Updates=Application.isBatchMode && SavedOptions.Flag("-check-updates")
+                ? new DesktopUpdate(PlayerCheck.Value("-update-archive")) : new DesktopUpdate();
+#else
+            Updates=new DesktopUpdate();
+#endif
+            Installer=new DesktopInstall();
             // The incremental collector works in 3 ms slices whenever allocation
             // calls for one, landing inside whatever tick allocated: over the 2 ms
             // tick budget on its own. Short slices, as the editor checks assume.
@@ -241,7 +250,7 @@ namespace Siltline
             // Direct-to-field fixtures predate the menu and exercise base conquest.
             bool fixture=SavedOptions.Check && !SavedOptions.Flag("-check-menus") &&
                 !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-towns") && !SavedOptions.Flag("-check-snow") &&
-                !SavedOptions.Flag("-check-lan");
+                !SavedOptions.Flag("-check-lan") && !SavedOptions.Flag("-check-updates");
             int mode=fixture ? (int)BattleMode.Conquest : SavedOptions.Read("BattleMode",(int)BattleMode.TownControl);
             Setup = new MatchRules((BattleMode)Mathf.Clamp(mode,0,(int)BattleMode.TownControl),
                 Mathf.Clamp(SavedOptions.Read("BattleMinutes",15),5,30),
@@ -425,6 +434,7 @@ namespace Siltline
 
         void Back()
         {
+            if (Menu==Panel.Updates) Installer.Abort();
             if (Menu==Panel.Lan)
             {
                 EndLan();
@@ -481,6 +491,8 @@ namespace Siltline
 
         void OnDestroy()
         {
+            Installer?.Abort();
+            Updates?.Dispose();
             Lan.Dispose();
             Voices?.Dispose();
             ambience?.Dispose();
@@ -699,6 +711,7 @@ namespace Siltline
 
         void Update()
         {
+            Installer.Tick(Updates,Menu==Panel.Main || Menu==Panel.Updates);
             Rig?.EndSurveyShot();
             bool arriving=loading!=null;
             if (arriving)
@@ -1050,9 +1063,15 @@ namespace Siltline
                     else if (k.downArrowKey.wasPressedThisFrame) hud.NavigateMenu(1);
                     else if (k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame) hud.NavigateMenu(0);
                 }
+                else if (Menu==Panel.Updates)
+                {
+                    if (k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame) Act(Action.GetUpdate);
+                }
                 else if (Menu is Panel.Main or Panel.Pause)
                 {
-                    if (k.f1Key.wasPressedThisFrame) Act(Action.Guide);
+                    if (Menu==Panel.Main && (k.rightArrowKey.wasPressedThisFrame || k.leftArrowKey.wasPressedThisFrame))
+                        hud.NavigatePlayMode();
+                    else if (k.f1Key.wasPressedThisFrame) Act(Action.Guide);
                     else if (k.upArrowKey.wasPressedThisFrame) hud.NavigateMenu(-1);
                     else if (k.downArrowKey.wasPressedThisFrame) hud.NavigateMenu(1);
                     else if (k.enterKey.wasPressedThisFrame) hud.NavigateMenu(0);
@@ -1940,6 +1959,28 @@ namespace Siltline
                 case Action.Menu: Push(Panel.Pause); break;
                 case Action.Options: Push(Panel.Options); break;
                 case Action.Setup: Push(Panel.Setup); break;
+                case Action.Updates:
+                    if (Menu==Panel.Main) Push(Panel.Updates);
+                    break;
+                case Action.AutoDownload:
+                    if (Menu==Panel.Updates && !Installer.Busy) Installer.Toggle();
+                    break;
+                case Action.GetUpdate:
+                    if (Menu!=Panel.Updates || Installer.Busy) break;
+                    Installer.Abort();
+                    switch (Updates.State)
+                    {
+                        case DesktopUpdate.Phase.Ready: Installer.Begin(Updates); break;
+                        case DesktopUpdate.Phase.Available: Updates.Download(); break;
+                        case DesktopUpdate.Phase.Downloading: Updates.Cancel(); break;
+                        case DesktopUpdate.Phase.Current:
+                        case DesktopUpdate.Phase.Failed: Updates.Check(); break;
+                    }
+                    break;
+                case Action.ReleasePage:
+                    if (Menu==Panel.Updates && !Application.isBatchMode)
+                        Application.OpenURL("https://github.com/izadoesdev/Siltline/releases/latest");
+                    break;
                 case Action.Lan:
                     if (Menu!=Panel.Main || !LanLink.Supported) break;
                     soloMap=district;

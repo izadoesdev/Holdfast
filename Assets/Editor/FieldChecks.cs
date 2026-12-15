@@ -135,6 +135,10 @@ namespace Siltline.Editor
             Debug.Log($"Siltline build {summary.result} {(il2cpp?"IL2CPP":"Mono")} {summary.totalSize/1048576f:F0} MB in {summary.totalTime}");
             if (summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded) EditorApplication.Exit(1);
             if (mac) DeclareGameMode(output);
+            // The executable reports the Unity engine version on Windows.
+            if (target==BuildTarget.StandaloneWindows64)
+                File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),
+                    Path.GetFileNameWithoutExtension(output)+"_Data","StreamingAssets","version.txt"),PlayerSettings.bundleVersion);
         }
 
         // macOS gives a game top CPU and GPU priority and holds back background

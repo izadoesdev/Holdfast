@@ -26,6 +26,7 @@ namespace Siltline
         const string Latest="https://api.github.com/repos/"+Repository+"/releases/latest";
         const string Downloads="https://github.com/"+Repository+"/releases/download/";
         readonly string installed, archive;
+        readonly bool fixture;
         Asset offer;
         Request active;
 
@@ -55,6 +56,18 @@ namespace Siltline
         string CacheKey => "UpdateChecked-"+installed;
         static int Minute => (int)(DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60);
 
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+        // Explicit headless check with a previously packaged, read-only ZIP.
+        internal DesktopUpdate(string fixture)
+        {
+            if (!Application.isBatchMode || !SavedOptions.Flag("-check-updates")) throw new InvalidOperationException();
+            installed="0.0.0";
+            archive=fixture;
+            this.fixture=true;
+            State=Phase.Current;
+            Check();
+        }
+#endif
         internal DesktopUpdate()
         {
             if (Application.isEditor || SavedOptions.Check) return;
@@ -78,7 +91,7 @@ namespace Siltline
 
         internal void Download()
         {
-            if (State==Phase.Available) _=Run(offer);
+            if (!SavedOptions.Check && State==Phase.Available) _=Run(offer);
         }
 
         internal void Cancel()
@@ -138,7 +151,7 @@ namespace Siltline
                 await Fetch(client,selected,request);
                 return (selected,true);
             }
-            RemoveInterruptedDownloads();
+            if (!fixture) RemoveInterruptedDownloads();
             var token=request.Stop.Token;
             using var response=await client.GetAsync(Latest,token);
             response.EnsureSuccessStatusCode();

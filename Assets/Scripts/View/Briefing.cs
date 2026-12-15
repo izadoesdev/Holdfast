@@ -52,6 +52,7 @@ namespace Siltline
             Wash(new Rect(seam,0,w-seam,h),strength,title?(byte)15:setup?(byte)123:(byte)209);
             if (title) { MenuPage(); return; }
             if (play.Menu==Panel.Lan) { LanLobby(); return; }
+            if (play.Menu==Panel.Updates) { UpdatePage(); return; }
             if (setup) { BattleSetup(); return; }
             if (play.Menu==Panel.Report) { AfterAction(); return; }
             if (play.Menu==Panel.Confirm || play.Menu==Panel.Leave)
@@ -172,12 +173,18 @@ namespace Siltline
             }
         }
 
-        static readonly Action[] titleLinks={Action.Setup,Action.Options,Action.Guide,Action.Lan,Action.Quit};
+        static readonly Action[] titleLinks={Action.Setup,Action.Options,Action.Guide,Action.Updates,Action.Quit,Action.Lan};
+        static readonly Action[] browserLinks={Action.Setup,Action.Options,Action.Guide};
         static readonly Action[] pauseLinks={Action.Back,Action.Options,Action.Guide,Action.Restart,Action.Leave};
         static readonly Action[] lanLinks={Action.Back,Action.Options,Action.Guide,Action.Leave};
-        Action[] MenuLinks => play.Menu==Panel.Main ? titleLinks : play.Lan.Active ? lanLinks : pauseLinks;
-        int MenuCount => play.Menu==Panel.Main && Application.platform==RuntimePlatform.WebGLPlayer
-            ? titleLinks.Length-2 : MenuLinks.Length;
+        Action[] MenuLinks => play.Menu==Panel.Main
+            ? Application.platform==RuntimePlatform.WebGLPlayer ? browserLinks : titleLinks
+            : play.Lan.Active ? lanLinks : pauseLinks;
+        int MenuCount => MenuLinks.Length;
+        internal void NavigatePlayMode()
+        {
+            if (MenuLinks==titleLinks) MenuFocus=MenuFocus==0 ? titleLinks.Length-1 : 0;
+        }
         internal int MenuFocus;
 
         internal void NavigateMenu(int step)
@@ -189,7 +196,12 @@ namespace Siltline
                 play.Act(links[MenuFocus]);
                 MenuFocus=0;
             }
-            else MenuFocus=(MenuFocus+step+MenuCount)%MenuCount;
+            else if (links==titleLinks && MenuFocus==links.Length-1) MenuFocus=step>0 ? 1 : links.Length-2;
+            else
+            {
+                int count=links==titleLinks ? links.Length-1 : links.Length;
+                MenuFocus=(MenuFocus+step+count)%count;
+            }
         }
 
         void MenuLink(float x,float y,int index)
@@ -197,19 +209,32 @@ namespace Siltline
             var action=MenuLinks[index];
             string label=action switch
             {
-                Action.Setup=>"New battle", Action.Lan=>"LAN co-op", Action.Back=>play.Paused || play.Lan.Active?"Back to field":"Resume",
+                Action.Setup=>"New battle", Action.Lan=>"LAN co-op", Action.Updates=>"Updates", Action.Back=>play.Paused || play.Lan.Active?"Back to field":"Resume",
                 Action.Options=>"Settings", Action.Guide=>"Field guide", Action.Quit=>"Quit game",
                 Action.Restart=>"Restart battle", _=>"Leave battle"
             };
             bool focused=MenuFocus==index;
-            var box=new Rect(x,y,392,index==0?62:50);
+            bool playMode=MenuLinks==titleLinks && (index==0 || action==Action.Lan);
+            var box=new Rect(x,y,playMode ? 226 : 392,playMode || index==0?62:50);
             bool hot=Hitbox(box,action);
             if (focused) ActionBand(box,hot);
-            else if (hot) Paint(box,slate);
+            else if (playMode || hot) ControlFace(box,hot);
             var color=focused?ground:hot?white:paper;
-            Text(label,x+18,box.center.y,index==0?27:22,color,Type.Heavy);
+            Text(label,x+16,box.center.y,playMode?24:index==0?27:22,color,Type.Heavy);
             string key=focused?"ENTER":action==Action.Back?"ESC":action==Action.Guide?"F1":"";
-            Code(key,x+342,box.center.y,focused?ground:quiet,13,Align.Right);
+            if (action==Action.Updates)
+            {
+                var state=play.Updates.State;
+                key=state switch
+                {
+                    DesktopUpdate.Phase.Available => "NEW   "+play.Updates.Version,
+                    DesktopUpdate.Phase.Downloading => "DOWNLOADING",
+                    DesktopUpdate.Phase.Ready => "READY TO INSTALL",
+                    _ => "v"+Application.version
+                };
+                Code(key,box.xMax-52,box.center.y,focused?ground:state is DesktopUpdate.Phase.Available or DesktopUpdate.Phase.Ready?amber:quiet,15,Align.Right);
+            }
+            else Code(key,box.xMax-(playMode?40:50),box.center.y,focused?ground:quiet,13,Align.Right);
         }
 
         void RiverMark(float x,float y)
@@ -240,7 +265,7 @@ namespace Siltline
         {
             bool main=play.Menu==Panel.Main;
             var layout=Game.Map.Layout;
-            float pageHeight=main && MenuCount==titleLinks.Length?474:main?418:526;
+            float pageHeight=main ? MenuLinks==titleLinks?488:350 : 526;
             float x=w*.072f,y=(h-pageHeight)*.5f;
             RiverMark(x,y);
             Text(main?Season(layout):Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
@@ -254,9 +279,14 @@ namespace Siltline
             float top=y+(main?174:222);
             for (int i=0;i<MenuCount;i++)
             {
-                if (i==(main?4:3)) top+=13;
+                if (MenuLinks[i]==Action.Lan) { MenuLink(x+236,y+174,i); continue; }
+                if (MenuLinks[i]==Action.Quit || MenuLinks[i]==Action.Leave)
+                {
+                    Block(x,top+2,392,1,steel);
+                    top+=14;
+                }
                 MenuLink(x,top,i);
-                top+=i==0?72:56;
+                top+=i==0?82:54;
             }
 
             // Use the district survey and known town owners. The inset is
@@ -273,6 +303,52 @@ namespace Siltline
             Block(left,plate.y+88,210,1,steel);
             Icon(23,left,plate.y+103,20,amber);
             Code(Join(Clock(Game.Ticks),"   /   2027"),left+28,plate.y+113,amber,15);
+        }
+
+        void UpdatePage()
+        {
+            var check=play.Updates;
+            var installer=play.Installer;
+            var state=check.State;
+            bool available=state==DesktopUpdate.Phase.Available;
+            bool download=state==DesktopUpdate.Phase.Downloading;
+            bool ready=state==DesktopUpdate.Phase.Ready;
+            var page=new Rect(w/2-380,h/2-198,760,396);
+            float x=page.x,y=page.y;
+            PanelPlate(new Rect(x-32,y-28,page.width+64,page.height+56),ink);
+            Text("Updates",x,y+23,43,white,Type.Heavy);
+            Code("INSTALLED   v"+Application.version,page.xMax,y+24,quiet,16,Align.Right);
+            Block(x,y+69,page.width,1,steel);
+            string status=installer.Busy ? "Preparing the new game" : state switch
+            {
+                DesktopUpdate.Phase.Checking => "Checking for updates",
+                DesktopUpdate.Phase.Current => "You're up to date",
+                DesktopUpdate.Phase.Available => "Siltline "+check.Version+" is available",
+                DesktopUpdate.Phase.Downloading => $"Downloading {check.Version}   {check.Progress:P0}",
+                DesktopUpdate.Phase.Ready => "Siltline "+check.Version+" is ready",
+                DesktopUpdate.Phase.Failed => "Update unavailable",
+                _ => "Updates are off in test mode"
+            };
+            Text(status,x,y+112,30,white,Type.Heavy,max:page.width);
+            string note=installer.Error ?? check.Error ?? (installer.Busy ? "Verifying the game before restart. Back cancels installation." :
+                ready ? "The game will close and reopen. Your previous version is kept as a backup." :
+                available || download ? $"{check.Size/1048576f:F0} MB from GitHub. Install from this menu when you are ready." :
+                "The game checks for new desktop releases when you open it.");
+            Text(note,x,y+151,20,installer.Error!=null?amber:paper,max:page.width);
+            Block(x,y+190,page.width,3,steel);
+            if (download || ready) Block(x,y+190,page.width*check.Progress,3,amber);
+            Text("Download updates automatically",x,y+232,22,white,Type.Heavy);
+            Text("Installation always waits for you.",x,y+263,19,quiet);
+            if (!installer.Busy)
+            {
+                Button(new Rect(page.xMax-141,y+220,141,46),installer.Auto?"On":"Off",Action.AutoDownload,installer.Auto);
+                Button(new Rect(x+172,y+343,222,52),"View releases",Action.ReleasePage);
+                if (state is not (DesktopUpdate.Phase.Disabled or DesktopUpdate.Phase.Checking))
+                    Button(new Rect(page.xMax-298,y+343,298,52),ready?"Install and restart":available?"Download":
+                        download?"Cancel download":"Check again",Action.GetUpdate,!download);
+            }
+            Block(x,y+311,page.width,1,steel);
+            Button(new Rect(x,y+343,155,52),installer.Busy?"Cancel":"Back   [Esc]",Action.Back);
         }
 
         // Zero selects setup, positive numbers select discovered hosts. Typing
@@ -438,16 +514,17 @@ namespace Siltline
 
         void BattleSetup()
         {
-            float x=w*.065f,y=h*.5f-300;
+            float x=w*.5f-517,y=h*.5f-300;
             var rules=play.Setup;
             var layout=play.SelectedLayout;
-            PanelPlate(new Rect(x-16,y,578,600),ink);
+            PanelPlate(new Rect(x-28,y-16,1090,632),ink);
+            Block(x+575,y+20,1,560,steel);
             Text(play.Lan.Hosting?"Host game":"New battle",x,y+45,52,white,Type.Heavy);
             Code(Season(layout),x+545,y+46,amber,15,Align.Right);
             Block(x,y+89,546,1,steel);
             Text("Game mode",x,y+115,19,paper,Type.Heavy);
             var map=new Rect(w-x-424,y+54,424,339);
-            PanelPlate(new Rect(map.x-16,y,map.width+32,600),ink);
+            Block(map.x,y+53,map.width,1,steel);
             DistrictChart(map,layout);
             Border(map,steel);
             Text(layout.Name,map.x,map.y-27,27,white,Type.Heavy);
@@ -735,7 +812,7 @@ namespace Siltline
             Block(x,y+505,r.width,1,steel);
             Button(new Rect(x,y+520,190,50),"Back    [Esc]",Action.Back,true);
             Text("N visits urgent reports. Shift+N returns to your view. Click Show in the radio log to visit a report.",r.xMax,y+533,17,quiet,align:Align.Right);
-            Text("Company opens build and recruit orders. Units shows the roster. Select a team for Details.",r.xMax,y+557,17,quiet,align:Align.Right);
+            Text("Open one panel at a time. Esc returns to the field and keeps your selection.",r.xMax,y+557,17,quiet,align:Align.Right);
         }
     }
 }
