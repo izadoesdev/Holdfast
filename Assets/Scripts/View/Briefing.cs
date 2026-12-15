@@ -289,7 +289,7 @@ namespace Siltline
             else
             {
                 Text(play.Lan.Active?"LAN CO-OP":"PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
-                string notice=play.Paused?"Paused for both players.":"The battle continues while this menu is open.";
+                string notice=play.Paused?"Paused for all players.":"The battle continues while this menu is open.";
                 Text(play.Lan.Active?notice:Objective(Game.Rules,layout),x,y+180,22,paper,max:w*.51f);
             }
             float top=y+(main?firstRow:222);
