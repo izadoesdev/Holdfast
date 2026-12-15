@@ -12,9 +12,9 @@ namespace Siltline
         {
             var lan=field.Lan;
             const string local="127.0.0.1";
-            bool multi=Flag("-lan-players"), versus=Flag("-lan-versus");
+            bool countSet=Flag("-lan-players"), versus=Flag("-lan-versus"), multi=countSet || versus;
             int players=2,seat=host ? 0 : 1;
-            if (multi && (!int.TryParse(Value("-lan-players"),out players) || players is <3 or >4 ||
+            if (multi && (countSet && !int.TryParse(Value("-lan-players"),out players) || players is <2 or >4 ||
                 !host && (!Flag("-lan-guest") || !int.TryParse(Value("-lan-seat"),out seat) || seat<1 || seat>=players)))
                 throw new InvalidOperationException($"LAN {(host?"host":"guest")} invalid count or seat {Value("-lan-seat")}");
             string role=host ? "Host" : multi ? "Guest"+seat : "Guest";
@@ -69,6 +69,8 @@ namespace Siltline
             if (multi)
             {
                 int last=players-1;
+                var district=players==2 ? District.DryHollow : players==3 ? District.WhiteBasin : District.Alder;
+                var mode=players==2 ? BattleMode.Conquest : players==3 ? BattleMode.Breakthrough : BattleMode.TownControl;
                 if (host)
                 {
                     field.Act(Action.LanHost);
@@ -86,6 +88,8 @@ namespace Siltline
                     yield return Until(Ready,"all seated and ready");
                     int revision=lan.Revision;
                     field.Act(Action.LanSettings);
+                    field.Act(Action.District,(int)district);
+                    field.Act(Action.ChangeMode,(int)mode);
                     field.Act(Action.Duration,10);
                     field.Act(Action.Deploy);
                     Verify(lan.Revision>revision && lan.StartBlocker!=null,"start remained enabled");
@@ -117,8 +121,8 @@ namespace Siltline
                 Verify(lan.LocalSeat==seat && lan.Versus==versus && lan.LocalSide==side && match.Viewer==side,
                     "wrong side or viewer");
                 foreach (var unit in match.OwnGroups) Verify(unit.Side==lan.LocalSide,"another side in own groups");
-                Verify(match.Rules.Towns && match.Rules.Minutes==10 && match.Rules.Equals(lan.Rules) &&
-                    match.Map.Layout.Id==lan.Map,"settings differed");
+                Verify(match.Rules.Mode==mode && match.Rules.Minutes==10 && match.Rules.Equals(lan.Rules) &&
+                    match.Map.Layout.Id==district && lan.Map==district,"settings differed");
                 if (host)
                 {
                     if (lan.Paused) field.Act(Action.Pause);
@@ -131,7 +135,7 @@ namespace Siltline
                     var group=match.OwnGroups[2];
                     Verify(group.Side==side && match.CanOrder(group),"cannot command own group");
                     field.Selection.Add(group);
-                    field.Issue(match.Towns[0].Center);
+                    field.Issue(match.Rules.Towns ? match.Towns[0].Center : Vector2.MoveTowards(group.Position,match.Foe.Yard,25));
                 }
                 yield return Until(()=>match.Headquarters.Units[2].Issued>0 && (!versus || match.ResidentDesk.Units[2].Issued>0)
                     && field.MatchSpeed==4,"shared orders");
@@ -153,8 +157,16 @@ namespace Siltline
                     yield return Until(()=>!lan.Seats[last].Connected,"last seat left");
                     yield return Until(()=>lan.Seats[last].Connected && lan.Seats[last].Ready,"last seat rejoined");
                 }
-                if (versus && seat==1) { yield return Leave(); yield break; }
-                if (versus)
+                if (players==2)
+                {
+                    // In a duel the reconnecting guest is the only player on
+                    // that side. Wait for control to return before checking sync.
+                    int through=field.Game.Ticks+120;
+                    yield return Until(()=>lan.Confirmed>=through,"continued play after reclaim");
+                    Verify(lan.Seats[1].Connected && lan.Seats[1].Ready && lan.HandoverTick<0,"seat not reclaimed");
+                }
+                else if (versus && seat==1) { yield return Leave(); yield break; }
+                if (versus && players>2)
                 {
                     yield return Until(()=>lan.HandoverTick>=500,"AI handover");
                     Debug.Log($"LAN {role} AI handover tick {lan.HandoverTick}");

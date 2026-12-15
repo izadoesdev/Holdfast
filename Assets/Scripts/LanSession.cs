@@ -495,7 +495,7 @@ namespace Siltline
                 writer.Write(reclaim);
                 Broadcast(remember:true);
             }
-            if (reclaim) { game.Reclaim(side); aiSide=0; }
+            if (reclaim) { game.Reclaim(side); aiSide=0; HandoverTick=-1; }
             else { game.Handover(side); aiSide=side; HandoverTick=game.Ticks; }
         }
 

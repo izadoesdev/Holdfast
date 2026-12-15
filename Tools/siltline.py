@@ -1262,11 +1262,9 @@ def cmd_scenario(options):
                 players = 2
                 if "-lan-players" in options.extra:
                     i = options.extra.index("-lan-players")+1
-                    if options.extra[i:i+1] not in (["3"], ["4"]):
-                        raise Failure("use -lan-players 3 or 4, including the host, or omit it for the two-player check")
+                    if options.extra[i:i+1] not in (["2"], ["3"], ["4"]):
+                        raise Failure("use -lan-players 2, 3 or 4, including the host")
                     players = int(options.extra[i])
-                elif "-lan-versus" in options.extra:
-                    raise Failure("the versus check requires -lan-players 3 or 4")
                 with unity_slot(players), ThreadPoolExecutor(max_workers=players-1) as pool:
                     guests = {}
                     for seat in range(1, players):
