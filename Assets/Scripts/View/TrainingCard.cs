@@ -9,7 +9,7 @@ namespace Siltline
         void TrainingCard()
         {
             var training=play.Training;
-            if (play.Minimal || play.Modal || ExpandedMap || ResearchOpen || !training.Available) return;
+            if (!training.Available || play.Minimal || play.Modal || ExpandedMap || ResearchOpen || play.House!=null) return;
             if (training.Finished)
             {
                 var line=new Rect(12,BarHeight+12,354,40);
@@ -35,45 +35,41 @@ namespace Siltline
         {
             var training=play.Training;
             bool done=training.Current==training.Count;
-            float width=box.width*.38f;
-            float row=box.height/training.Count;
+            float x=box.x,y=box.y;
+            string summary=!training.Available ? Training.SoloOnly : play.AtTitle ?
+                "Start a solo Town Control battle against an Easy rival." : "Train in this battle under its current rules.";
+            Text(summary,x,y+15,20,paper,Type.Heavy,max:box.width-190);
+            Code(Join(Pair(training.Completed,training.Count),"   STEPS"),box.xMax,y+15,amber,15,Align.Right);
+
+            float pitch=(box.height-111)/training.Count;
             for (int i=0;i<training.Count;i++)
             {
-                var r=new Rect(box.x,box.y+row*i,width,row-2);
+                var row=new Rect(x,y+42+i*pitch,box.width,pitch-2);
                 bool current=i==training.Current;
-                if (current) Paint(r,slate);
-                var color=current ? amber : training.Complete(i) ? calm : quiet;
-                float cy=r.center.y;
-                Code(Number(i+1),r.x+14,cy,color,15);
-                Text(training.Title(i),r.x+46,cy,19,current?white:paper,Type.Heavy,max:width-150);
-                string status=training.Skipped(i) ? "SKIPPED" : training.Complete(i) ? "DONE" : current ? "NEXT" : null;
-                Code(status,r.xMax-15,cy,color,13,Align.Right);
+                bool skipped=training.Skipped(i);
+                if (current) Paint(row,slate);
+                else Block(x,row.y,box.width,1,steel);
+                var color=current ? amber : training.Complete(i) && !skipped ? calm : quiet;
+                float cy=row.center.y;
+                if (current) Block(x,row.y,3,row.height,amber);
+                Code(Number(i+1),x+17,cy,color,15);
+                Text(training.Title(i),x+48,cy,19,current?white:paper,Type.Heavy,max:188);
+                Text(training.Detail(i),x+246,cy,17,current?white:quiet,max:box.width-580);
+                string status=skipped ? "Skipped" : training.Complete(i) ? "Done" :
+                    current ? training.Progress(i) ?? "Next" : null;
+                Text(status,box.xMax-15,cy,16,color,Type.Heavy,Align.Right,max:302);
             }
-            float x=box.x+width+40,y=box.y;
-            float space=box.xMax-x;
-            Block(x-20,y,1,box.height,steel);
-            Code(Join(Pair(training.Completed,training.Count),"   STEPS"),x,y+21,amber,14);
-            Text(done?"Training complete":training.Title(training.Current),x,y+67,30,white,Type.Heavy,max:space);
-            if (!done)
-            {
-                Text(training.Detail(training.Current),x,y+109,20,paper,max:space);
-                Text(training.Progress(training.Current),x,y+141,18,ice,max:space);
-            }
-            if (!training.Available)
-            {
-                Text(Training.SoloOnly,x,box.yMax-35,19,quiet,max:space);
-                return;
-            }
-            Text(play.AtTitle?"Start a solo Town Control battle against an Easy rival.":
-                "Train in this battle under its current rules.",x,box.yMax-110,18,paper,max:space);
-            Text("Skip any step or end training and resume later.",x,box.yMax-84,17,quiet,max:space);
-            var primary=new Rect(x,box.yMax-52,space*.53f,50);
+            if (!training.Available) return;
+            float bottom=box.yMax-50;
+            Text(done?"Replay starts the checklist over.":"Skip any step or end training and resume later.",
+                x,bottom+25,18,quiet,max:box.width-470);
+            var primary=new Rect(box.xMax-230,bottom,230,50);
             if (done) Button(primary,"Replay training",Action.Training,true,1);
             else
             {
                 Button(primary,training.Active || training.Completed>0?"Resume training":"Start training",Action.Training,true);
                 if (training.Completed>0)
-                    Button(new Rect(primary.xMax+16,primary.y,space-primary.width-16,50),"Replay from start",Action.Training,id:1);
+                    Button(new Rect(primary.x-212,bottom,198,50),"Replay from start",Action.Training,id:1);
             }
         }
     }

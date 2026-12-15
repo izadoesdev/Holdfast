@@ -439,7 +439,13 @@ namespace Siltline
             }
             if (Flag("-check-lan"))
             {
-                yield return CheckLan(field,hud,lens,target,Flag("-lan-host"));
+                var session=CheckLan(field,hud,lens,target,Flag("-lan-host"));
+                while (session.MoveNext())
+                {
+                    if (field.Lan.Stage!=LanStage.Idle)
+                        Require(!field.Training.Available && !field.Training.Active ? null : "Training enabled during LAN");
+                    yield return session.Current;
+                }
                 Debug.Log("Headless check passed: LAN");
                 Application.Quit();
                 yield break;
@@ -480,8 +486,21 @@ namespace Siltline
                 Require(field.Menu==Panel.Main ? null : "Updates lost the title after notes");
                 field.Act(Action.Guide);
                 yield return null;
+                Require(field.Menu==Panel.Guide && field.GuidePage==0 ? null : "Expected guide essentials");
                 Save(lens,target,"FieldGuide");
-                field.Act(Action.Back);
+                yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
+                Require(field.GuidePage==1 ? null : "Guide did not advance to controls");
+                Save(lens,target,"FieldGuideControls");
+                field.Act(Action.GuidePage,2);
+                yield return null;
+                Require(field.GuidePage==2 && hud.HasPanelControl(Action.Training,0) ? null : "Missing training in guide");
+                Save(lens,target,"FieldGuideTraining");
+                yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
+                Require(field.GuidePage==0 ? null : "Guide did not wrap to essentials");
+                yield return PressKey(UnityEngine.InputSystem.Key.LeftArrow);
+                yield return PressKey(UnityEngine.InputSystem.Key.F1);
+                Require(field.Menu==Panel.Main ? null : "F1 did not close the guide");
+                yield return CheckTraining(field,hud,lens,target);
                 field.Act(Action.Options);
                 yield return null;
                 Save(lens,target,"Settings");
@@ -567,7 +586,7 @@ namespace Siltline
                     RenderSettings.fogColor==lens.backgroundColor ? null : "Title shot leaked into battle");
                 yield return null;
                 CheckOpening(field);
-                Require(field.Paused && field.Game.Ticks==0 ? null : "Start paused");
+                Require(field.Paused && field.Game.Ticks==0 && !field.Training.Active ? null : "Expected a paused, unguided battle");
                 // Headless play may still have the loading sheet's hit boxes
                 // until the canvas is flushed for the first field frame.
                 Canvas.ForceUpdateCanvases();
@@ -3334,6 +3353,87 @@ namespace Siltline
 
         static IEnumerator Escape() => PressKey(UnityEngine.InputSystem.Key.Escape);
 
+        static IEnumerator CheckTraining(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        {
+            var training=field.Training;
+            var setup=field.Setup;
+            var layout=field.Game.Map.Layout;
+            Require(training.Available && !training.Active && hud.HasPanelControl(Action.Training,0) ?
+                null : "Missing optional solo training");
+            field.Act(Action.Training,0);
+            while (field.Menu==Panel.Loading) yield return null;
+            var game=field.Game;
+            Require(field.Menu==Panel.Field && training.Active && training.Current==0 && game.Rules.Towns &&
+                game.Rules.Rival==Difficulty.Easy && game.Map.Layout==layout && field.Setup.Equals(setup) &&
+                game.Groups.All(g=>g.Issued==0) ? null : "Incorrect training deployment");
+            yield return CompactStation(lens,"TrainingStart",Action.Training,2,1420,828);
+            yield return PressKey(UnityEngine.InputSystem.Key.W);
+            Require(training.Current==0 ? null : "Pan counted as zoom");
+            yield return PressKey(UnityEngine.InputSystem.Key.Minus);
+            Require(training.Current==1 ? null : "Missed camera movement");
+            field.Act(Action.All);
+            yield return null;
+            Require(training.Current==2 && field.First!=null ? null : "Missed selection");
+            var squad=game.Groups.First(g=>g.Role==Role.Line);
+            var flag=game.Towns[0];
+            field.Act(Action.Group,squad.Id);
+            field.Issue(flag.Center);
+            Require(training.Current==3 && squad.Issued>0 ? null : "Missed move order");
+            yield return PressKey(UnityEngine.InputSystem.Key.R);
+            yield return PressKey(UnityEngine.InputSystem.Key.Digit1);
+            Require(training.Current==3 && game.Company.Queue.Count==0 ? null : "Refused recruit advanced training");
+            while (game.Inbound.Deliveries==0 && game.Ticks<400) game.Tick();
+            yield return PressKey(UnityEngine.InputSystem.Key.Digit1);
+            Require(training.Current==4 && game.Company.Queue.Count==1 ? null : "Missed recruit order");
+            // The HUD's compact limit scales this to a 1170 by 676 canvas.
+            yield return CompactStation(lens,"TrainingRecruit",Action.Training,3,585,338);
+            yield return PressKey(UnityEngine.InputSystem.Key.T);
+            Require(training.Current==4 && field.Mode==Tool.Build ? null : "An unplaced plan advanced training");
+            var line=BaseTrench(game);
+            Require(field.Order(new(Request.Commission,value:(int)Works.Trench)
+                {Point=line[0],Path=line,Teams=new(){game.Groups.First(g=>g.Role==Role.Mole)}}).Error);
+            Require(training.Current==5 && game.WorksInProgress.Count>0 ? null : "Missed construction order");
+            yield return PressKey(UnityEngine.InputSystem.Key.U);
+            field.Act(Action.Study,(int)Tech.Snipers);
+            Require(training.Current==6 && game.Company.PlannedStudies.Count>0 ? null : "Missed study without a lab");
+            yield return PressKey(UnityEngine.InputSystem.Key.L);
+            Require(hud.Dispatches && training.Current==7 ? null : "Missed radio log");
+            Save(lens,target,"TrainingRadio");
+            while (flag.Owner!=1 && game.Ticks<2400) game.Tick();
+            yield return null;
+            Require(flag.Owner==1 && training.Completed==training.Count && !training.Active && training.Finished ?
+                null : "Capturing the flag did not complete training");
+            Save(lens,target,"TrainingComplete");
+
+            field.Act(Action.Guide);
+            Require(field.GuidePage==2 ? null : "Forgot training page");
+            field.Act(Action.Training,1);
+            Require(field.Game==game && training.Active && training.Current==0 && training.Completed==0 ?
+                null : "Replay did not reset training in place");
+            field.Act(Action.Training,2);
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            Require(training.Current==1 && training.Skipped(0) && hud.HasPanelControl(Action.Training,3) ?
+                null : "Skip credited a pre-existing selection");
+            yield return PressKey(UnityEngine.InputSystem.Key.F2);
+            Require(!hud.HasPanelControl(Action.Training,3) ? null : "Training stayed on the hidden HUD");
+            yield return PressKey(UnityEngine.InputSystem.Key.F2);
+            field.Act(Action.Training,3);
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            Require(!training.Active && !hud.HasPanelControl(Action.Training,3) ? null : "End left a training card");
+            field.Act(Action.Menu);
+            field.Act(Action.Guide);
+            field.Act(Action.Training,0);
+            yield return null;
+            Require(training.Active && training.Current==1 && field.Menu==Panel.Field && field.Game==game ?
+                null : "Resume lost the battle or the current step");
+            field.Act(Action.Main);
+            while (field.Menu==Panel.Loading) yield return null;
+            Require(!training.Active && training.Current==1 && field.Game.Rules.Equals(setup) ?
+                null : "Training affected the next battle setup");
+        }
+
         static IEnumerator PressKey(UnityEngine.InputSystem.Key key)
         {
             var keys=UnityEngine.InputSystem.Keyboard.current ??
@@ -4426,21 +4526,26 @@ namespace Siltline
             Require(driver.Position.x>center.x+8 && through==squad.People.Length ? null : "mixed: traffic did not clear");
         }
 
+        static System.Collections.Generic.List<Vector2> BaseTrench(Skirmish game)
+        {
+            var home=game.Map.Layout.home;
+            for (int i=0;i<400;i++)
+            {
+                float angle=i*2.39996f, reach=16+i*.2f;
+                var p=home+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
+                var l=new System.Collections.Generic.List<Vector2>{ p, p+new Vector2(12,2) };
+                if (game.CheckPath(Works.Trench,l)==null) return l;
+            }
+            throw new InvalidOperationException("No ground for a trench at the base");
+        }
+
         // A busy base: three trucks shuttling round FOB Alder and an excavator
         // digging a trench beside them, at the opening view: Depot.wav and stills.
         static IEnumerator Depot(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
             var home=game.Map.Layout.home;
-            System.Collections.Generic.List<Vector2> line=null;
-            for (int i=0;i<400 && line==null;i++)
-            {
-                float angle=i*2.39996f, reach=16+i*.2f;
-                var p=home+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
-                var l=new System.Collections.Generic.List<Vector2>{ p, p+new Vector2(12,2) };
-                if (game.CheckPath(Works.Trench,l)==null) line=l;
-            }
-            Require(line==null ? "No ground for a trench at the base" : null);
+            var line=BaseTrench(game);
             Require(game.Commission(Works.Trench,line[0],line,0,new[]{ game.Groups[1] },false));
             var trucks=new[]{ game.StageCheck(1,Role.Hauler,home+new Vector2(14,-10)), game.StageCheck(1,Role.Ambulance,home+new Vector2(-12,8)),
                 game.StageCheck(1,Role.Workshop,home+new Vector2(10,12)) };
@@ -5790,10 +5895,10 @@ namespace Siltline
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state);
         }
 
-        static IEnumerator CompactStation(Camera lens,string name,Action action,int id)
+        static IEnumerator CompactStation(Camera lens,string name,Action action,int id,int width=844,int height=390)
         {
             var original=lens.targetTexture;
-            var compact=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+            var compact=new RenderTexture(width,height,24,RenderTextureFormat.ARGB32);
             lens.targetTexture=compact;
             for (int i=0;i<5;i++) yield return null;
             var panel=FindAnyObjectByType<FieldHud>();

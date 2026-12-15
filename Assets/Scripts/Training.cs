@@ -18,7 +18,7 @@ namespace Siltline
 
         internal bool Available => play.Lan.Stage==LanStage.Idle;
         internal bool Active => running && Available;
-        internal bool Finished => Available && Time.unscaledTime<finishedUntil;
+        internal bool Finished => finishedUntil>0 && Available && Time.unscaledTime<finishedUntil;
         internal int Count => (int)Step.Done;
         internal int Completed { get; private set; }
         internal int Current { get; private set; }
@@ -99,15 +99,15 @@ namespace Siltline
 
         internal string Detail(int step) => (Step)step switch
         {
-            Step.Look => "Pan with WASD and zoom with the wheel or +/-.",
-            Step.Select => "Click a unit or press Tab to select all.",
+            Step.Look => "Pan with WASD. Zoom with the wheel or +/-.",
+            Step.Select => "Click a blue unit or press Tab to select all.",
             Step.Move => "Right-click open ground to move there.",
             Step.Recruit => "Press R for Infantry, then 1 for a squad.",
-            Step.Build => "Press T and drag a short trench on open land.",
+            Step.Build => "Press T and drag a short trench near your base.",
             Step.Research => "Press U, then click a study or turn on Auto.",
             Step.Reports => "Press L to open the radio log.",
-            Step.Capture => Towns ? "Select infantry and right-click a flag on the map." :
-                "Select infantry and right-click an enemy base.",
+            Step.Capture => Towns ? "Select infantry, press M and right-click a flag." :
+                "Select infantry, press M and right-click a base.",
             _ => null
         };
 
@@ -117,14 +117,15 @@ namespace Siltline
             var game=play.Game;
             return Lesson switch
             {
-                Step.Look => panned ? "Pan done. Zoom next." : zoomed ? "Zoom done. Pan next." : "Pan and zoom",
+                Step.Look => panned ? "Pan done. Zoom next." : zoomed ? "Zoom done. Pan next." : "Home returns to base",
                 Step.Select => play.First==null ? "No units selected" : "Change your selection",
                 Step.Move => play.First==null ? "Select a unit first" : "Ready to move",
                 Step.Recruit => RecruitProgress(game),
-                Step.Build => play.Mode==Tool.Build ? "Place the order" : "Z also opens Build",
-                Step.Research => game.Company.HasLab ? "Lab ready" : "Queue now. Build a lab with Z to begin.",
+                Step.Build => play.Mode==Tool.Build ? "Place the order when the preview is green." : "Z also opens Build",
+                Step.Research => game.Company.HasLab ? "Lab ready" : game.Company.OpenCountry ?
+                    "Retake your main base to run studies." : "Queue now. Build a lab with Z to begin.",
                 Step.Reports => play.Display.Dispatches ? "Close and reopen with L" : "N visits an urgent report",
-                Step.Capture => countText,
+                Step.Capture => play.Paused ? "Press Space to resume capture" : countText,
                 _ => null
             };
         }
@@ -133,8 +134,9 @@ namespace Siltline
         string deliveryText;
         string RecruitProgress(Skirmish game)
         {
+            if (game.Count+game.Company.Reserved>=game.Slots) return "Build a forward base to add unit slots.";
             if (game.Personnel>=DeliverySchedule.FirstRecruits && game.Supplies>=game.Company.UnitCost(Role.Line))
-                return "Choose a unit to queue";
+                return play.Display.Keys && play.Display.Tab==2 ? "Press 1 to queue the squad." : "Personnel and supplies ready";
             if (play.Paused) return "Press Space to resume";
             if (delivery!=game.Inbound.Remaining)
             {
@@ -147,8 +149,7 @@ namespace Siltline
         bool panned,zoomed,logOpen;
         Vector2 focus;
         float span;
-        int selected,held;
-        Group first;
+        int first,selected,held;
         string countText;
 
         void BeginStep()
@@ -161,7 +162,7 @@ namespace Siltline
                     panned=zoomed=false;
                     break;
                 case Step.Select:
-                    first=play.First;
+                    first=play.First?.Id ?? -1;
                     selected=play.Selection.Count;
                     break;
                 case Step.Reports: logOpen=play.Display.Dispatches; break;
@@ -180,7 +181,7 @@ namespace Siltline
             else
             {
                 for (int i=0;i<game.Rival.Sites.Count;i++)
-                    if (game.Rival.Sites[i].Type==Works.ForwardBase && game.ReportedTaken(i)) ++n;
+                    if (game.Rival.Sites[i].Type==Works.ForwardBase && play.View.RivalSiteTaken(i)) ++n;
             }
             return n;
         }
@@ -204,8 +205,8 @@ namespace Siltline
                     if (panned && zoomed) Advance();
                     break;
                 case Step.Select:
-                    if (play.First!=null && (first!=play.First || selected!=play.Selection.Count)) Advance();
-                    else if (play.First==null) first=null;
+                    if (play.First==null) first=-1;
+                    else if (first!=play.First.Id || selected!=play.Selection.Count) Advance();
                     break;
                 case Step.Reports:
                     if (!logOpen && play.Display.Dispatches) Advance();
@@ -224,15 +225,14 @@ namespace Siltline
             if (Active && Lesson==Step.Reports) Advance();
         }
 
-        internal void Accepted(BattleOrder order)
+        internal void Accepted(in BattleOrder order)
         {
-            if (!Active) return;
             var game=play.Game;
             var force=game.Company;
             bool done=Lesson switch
             {
-                Step.Move => order.Kind==Request.Move && play.Selection.Contains(order.Unit),
-                Step.Recruit => order.Kind==Request.Recruit && force.Queue.Count>0,
+                Step.Move => order.Kind==Request.Move && order.Unit.Order==Intent.Move && play.Selection.Contains(order.Unit),
+                Step.Recruit => order.Kind==Request.Recruit && force.Queue.Count>0 && force.Queue[^1].Ticket==force.LastTicket,
                 Step.Build => order.Kind is Request.Commission or Request.Convert && game.WorksInProgress.Count>0,
                 Step.Research => order.Kind==Request.Study && (force.ActiveStudy!=null || force.PlannedStudies.Count>0)
                     || order.Kind==Request.Auto && force.AutoResearch,
