@@ -31,10 +31,13 @@ namespace Siltline
         readonly Battlefield field;
         readonly Patch[] patches=new Patch[Across*Down];
         readonly List<Patch> marked=new(Across*Down);
+        readonly List<Patch> visible=new(Across*Down);
         readonly Stack<Texture2D> spare=new();
         readonly MaterialPropertyBlock block=new();
         readonly NativeArray<byte> empty=new(Cells,Allocator.Persistent);
-        Plane[] planes;
+        readonly Plane[] planes=new Plane[6];
+        int tested;
+        bool close;
 
         internal SnowSurface(Battlefield field)
         {
@@ -244,24 +247,48 @@ namespace Siltline
         // At chart zoom the shader has already faded all contact detail.
         internal void View(Plane[] frustum,float size)
         {
-            planes=size<52 ? frustum : null;
-            foreach (var p in marked)
-                if (p.Texture && (planes==null || !GeometryUtility.TestPlanesAABB(planes,p.Bounds)))
+            bool show=size<52;
+            if (close==show && (!show || SameView(frustum))) return;
+            close=show;
+            if (close) frustum.CopyTo(planes,0);
+            visible.Clear();
+            tested=0;
+            CheckPatches();
+        }
+
+        void CheckPatches()
+        {
+            for (;tested<marked.Count;tested++)
+            {
+                var p=marked[tested];
+                if (close && GeometryUtility.TestPlanesAABB(planes,p.Bounds)) visible.Add(p);
+                else if (p.Texture)
                 {
                     p.Ground.SetPropertyBlock(null);
                     spare.Push(p.Texture);
                     p.Texture=null;
                 }
+            }
+        }
+
+        // Landscape rewrites its six planes in place when the camera moves.
+        bool SameView(Plane[] frustum)
+        {
+            for (int i=0;i<planes.Length;i++)
+                if (planes[i].distance!=frustum[i].distance || !planes[i].normal.Equals(frustum[i].normal)) return false;
+            return true;
         }
 
         internal void Flush()
         {
-            if (planes==null) return;
-            foreach (var p in marked)
+            if (!close) return;
+            // A first imprint can arrive between View and Flush. Check each
+            // newly marked patch once, even while the camera is stationary.
+            CheckPatches();
+            foreach (var p in visible)
             {
                 if (!p.Texture)
                 {
-                    if (!GeometryUtility.TestPlanesAABB(planes,p.Bounds)) continue;
                     p.Texture=spare.Count!=0 ? spare.Pop() :
                         new Texture2D(Side,Side,TextureFormat.R8,false,true) {
                             name="Snow relief", filterMode=FilterMode.Point, wrapMode=TextureWrapMode.Clamp

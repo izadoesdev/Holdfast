@@ -482,6 +482,9 @@ namespace Siltline
         {
             const float length=Battlefield.Height+80;
             const int columns=Battlefield.Width/80, rows=Battlefield.Height/84;
+            const float margin=.05f, orbitRadius=42;
+            var eye=camera.worldToCameraMatrix;
+            float top=camera.orthographicSize*(1+2*margin), right=top*camera.aspect;
             for (int i=map.Layout.HasRiver ? 0 : 9;i<9+2*columns*rows;i++)
             {
                 float t=time-i%3*.42f;
@@ -502,14 +505,25 @@ namespace Siltline
                 else
                 {
                     int pair=(i-9)/2;
+                    float x=39+80*(pair%columns), z=(pair/columns+.5f)*Battlefield.Height/rows;
+                    // The 36 m orbit plus perpendicular drift and lift fits
+                    // within 36 + sqrt(5² + 3²) metres of this pair's centre.
+                    if ((i-9)%2==0)
+                    {
+                        var center=eye.MultiplyPoint3x4(new Vector3(x,17,z));
+                        if (Mathf.Abs(center.x)>right+orbitRadius || Mathf.Abs(center.y)>top+orbitRadius)
+                        {
+                            ++i;
+                            continue;
+                        }
+                    }
                     float orbit=time*(.19f+.022f*(pair%4))+pair*4.7f+(i%2)*.18f;
                     float a=Mathf.Cos(orbit),b=Mathf.Sin(orbit);
-                    p=new Vector3(39+80*(pair%columns)+a*(32+i%2*4),
-                        17+3*Mathf.Sin(t*.53f+i),(pair/columns+.5f)*Battlefield.Height/rows+b*29+5*Mathf.Cos(bend*.27f));
+                    p=new Vector3(x+a*(32+i%2*4),17+3*Mathf.Sin(t*.53f+i),z+b*29+5*Mathf.Cos(bend*.27f));
                     ahead=new Vector3(-b,0,a).normalized;
                 }
                 var screen=camera.WorldToViewportPoint(p);
-                if (screen.x<-.05f || screen.x>1.05f || screen.y<-.05f || screen.y>1.05f) continue;
+                if (screen.x< -margin || screen.x>1+margin || screen.y< -margin || screen.y>1+margin) continue;
                 var side=Vector3.Cross(Vector3.up,ahead);
                 float flap=.22f+.88f*Mathf.Sin(t*26+i)*Mathf.Clamp01(Mathf.Sin(t*2.4f+i)*2);
                 var back=new Color(.044f,.052f,.066f,.9f*fade);

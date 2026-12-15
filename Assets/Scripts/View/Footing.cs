@@ -14,9 +14,14 @@ namespace Siltline
     {
         const int Rim = 18, Vertices = 2*Rim+1, Indices = 9*Rim;
         static readonly Vector2[] ring = Ring();
-        readonly List<Vector3> points = new List<Vector3>(64*Vertices);
-        readonly List<Color> colors = new List<Color>(64*Vertices);
-        readonly List<int> indices = new List<int>(64*Indices);
+        const int Capacity = 64;
+        (Vector3 ground, Quaternion tilt, Vector2 half, float strength)[] hulls =
+            new (Vector3, Quaternion, Vector2, float)[Capacity];
+        Vector3[] points = new Vector3[Capacity*Vertices];
+        Color[] colors = new Color[Capacity*Vertices];
+        readonly List<int> indices = new List<int>(Capacity*Indices);
+        int count;
+        bool moved, faded;
         readonly Mesh mesh;
         readonly Material material;
 
@@ -53,8 +58,8 @@ namespace Siltline
 
         public void Begin()
         {
-            points.Clear();
-            colors.Clear();
+            count = 0;
+            moved = faded = false;
         }
 
         // `ground` is the point on the terrain under the hull's centre,
@@ -62,19 +67,41 @@ namespace Siltline
         public void Add(Vector3 ground, Quaternion tilt, Vector2 half, float strength)
         {
             if (strength <= .01f) return;
-            var lift = ground + Vector3.up*.05f;
-            var dark = new Color(.03f, .025f, .015f, .62f*strength);
-            var clear = new Color(.035f, .03f, .02f, 0);
-            points.Add(lift);
-            colors.Add(dark);
-            for (int i = 0; i < Rim; ++i)
+            if (count == hulls.Length)
             {
-                var d = ring[i];
-                points.Add(lift + tilt*new Vector3(d.x*(half.x+.12f), 0, d.y*(half.y+.12f)));
-                colors.Add(new Color(dark.r, dark.g, dark.b, dark.a*.82f));
-                points.Add(lift + tilt*new Vector3(d.x*(half.x*1.1f+.7f), 0, d.y*(half.y*1.06f+.8f)));
-                colors.Add(clear);
+                System.Array.Resize(ref hulls, count*2);
+                System.Array.Resize(ref points, hulls.Length*Vertices);
+                System.Array.Resize(ref colors, hulls.Length*Vertices);
             }
+            // Compare the actual draw inputs, including tilt and opacity. A
+            // different vehicle can occupy the same slot after a camera cut.
+            int start = count*Vertices;
+            ref var last = ref hulls[count++];
+            if (last.strength == 0 || !ground.Equals(last.ground) || !tilt.Equals(last.tilt) || !half.Equals(last.half))
+            {
+                moved = true;
+                var lift = ground + Vector3.up*.05f;
+                points[start] = lift;
+                for (int i = 0; i < Rim; ++i)
+                {
+                    var d = ring[i];
+                    points[start+2*i+1] = lift + tilt*new Vector3(d.x*(half.x+.12f), 0, d.y*(half.y+.12f));
+                    points[start+2*i+2] = lift + tilt*new Vector3(d.x*(half.x*1.1f+.7f), 0, d.y*(half.y*1.06f+.8f));
+                }
+            }
+            if (strength != last.strength)
+            {
+                faded = true;
+                var dark = new Color(.03f, .025f, .015f, .62f*strength);
+                colors[start] = dark;
+                dark.a *= .82f;
+                for (int i = 0; i < Rim; ++i)
+                {
+                    colors[start+2*i+1] = dark;
+                    colors[start+2*i+2] = new Color(.035f, .03f, .02f, 0);
+                }
+            }
+            last = (ground, tilt, half, strength);
         }
 
         // Every hull uses the same rings. Keep the largest topology seen and
@@ -93,16 +120,17 @@ namespace Siltline
 
         public void End()
         {
-            bool resize = mesh.vertexCount != points.Count;
+            int size = count*Vertices;
+            bool resize = mesh.vertexCount != size;
             if (resize) mesh.Clear();
-            if (points.Count == 0) return;
+            if (size == 0) return;
             const MeshUpdateFlags keep = MeshUpdateFlags.DontRecalculateBounds;
-            mesh.SetVertices(points, 0, points.Count, keep);
-            mesh.SetColors(colors, 0, colors.Count, keep);
+            if (resize || moved) mesh.SetVertices(points, 0, size, keep);
+            if (resize || faded) mesh.SetColors(colors, 0, size, keep);
             if (!resize) return;
-            int count = points.Count / Vertices * Indices;
-            while (indices.Count < count) AddIndices(indices.Count / Indices * Vertices);
-            mesh.SetTriangles(indices, 0, count, 0, false);
+            int length = count*Indices;
+            while (indices.Count < length) AddIndices(indices.Count / Indices * Vertices);
+            mesh.SetTriangles(indices, 0, length, 0, false);
             mesh.bounds = new Bounds(new Vector3(Battlefield.Width*.5f, 0, Battlefield.Height*.5f),
                 new Vector3(Battlefield.Width+64, 80, Battlefield.Height+64));
         }

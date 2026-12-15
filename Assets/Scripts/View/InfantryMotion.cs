@@ -238,7 +238,7 @@ namespace Siltline
             f.Pulse=f.ReachWeight=f.Transfer=f.Flat=f.Depth=f.Peek=f.VaultUntil=0;
         }
 
-        static string WorkTake(Role role,Motion pose,float seed)
+        static string WorkTake(Role role,in Motion pose,float seed)
         {
             if (pose.Digging) return "Dig";
             if (pose.HandWork) return "Work";
@@ -265,7 +265,7 @@ namespace Siltline
             _ => 0
         };
 
-        static bool ChangeLevel(Figure f,string next,Motion pose,float dt,BearingStyle style)
+        static bool ChangeLevel(Figure f,string next,in Motion pose,float dt,BearingStyle style)
         {
             string from=f.ClipName;
             if (!f.Placed || from==null || next is "Vault" or "Throw" or "Dive" or "Carry" or "Drag" ||
@@ -463,7 +463,7 @@ namespace Siltline
             public float SolePin(bool right) => soleLoad[right ? 1 : 0];
             public float RecoveryHeight(bool right) => recovery[right ? 1 : 0];
 
-            public void Face(Figure f,Motion pose,Vector2 forward,BearingStyle style,float phase,float dt)
+            public void Face(Figure f,in Motion pose,Vector2 forward,BearingStyle style,float phase,float dt)
             {
                 // A pan away and back on pause is still the same sample.
                 // A later sighting must never close a step across the gap.
@@ -909,7 +909,7 @@ namespace Siltline
             public bool Signalling => manner.Current==Habit.Signal;
             public Vector2 ArmSwing { get; private set; }
 
-            public void Sample(Figure f,Motion pose,BearingStyle style,float phase,float dt,float detail)
+            public void Sample(Figure f,in Motion pose,BearingStyle style,float phase,float dt,float detail)
             {
                 Operator?.Present(!f.Hit.Fallen && !f.Helping && (pose.Aiming || f.ReachWeight>0));
                 // A relative yaw prevents a refreshed action from taking the

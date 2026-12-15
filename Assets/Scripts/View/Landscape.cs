@@ -93,8 +93,10 @@ namespace Siltline
         readonly Dictionary<Vector2Int, List<Batch>> plants = new Dictionary<Vector2Int, List<Batch>>();
         readonly Dictionary<string, Kind> kinds = new Dictionary<string, Kind>();
         readonly Plane[] planes = new Plane[6];
-        readonly Grid natural = new Grid(Size);
-        static readonly int[] fineTriangles = new Grid(Edges).Triangles;
+        static readonly int[] naturalTriangles = Triangles(Size), fineTriangles = Triangles(Edges);
+        // The mesh owns the finished tile. Share one staging buffer across all
+        // patches, copying only complete vertex records from the edited rows.
+        readonly GroundVertex[] vertices = new GroundVertex[(Edges+1)*(Edges+1)];
         // Heights of a patch's half-metre lattice and one point beyond each edge, for normals.
         readonly float[] heights = new float[(Edges+3)*(Edges+3)];
         readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
@@ -136,12 +138,9 @@ namespace Siltline
         {
             public Vector2Int Key;
             public Mesh Mesh;
-            public Vector3[] Vertices, Normals;
-            public Color32[] Colors;
             // Lattice points (inclusive) to recompute, when Pending.
             public int X0, Z0, X1, Z1;
-            public bool Pending, Ahead;
-            public bool Fine => Vertices != null;
+            public bool Pending, Ahead, Fine;
         }
 
         sealed class Batch
@@ -183,35 +182,37 @@ namespace Siltline
             }
         }
 
+        struct GroundVertex
+        {
+            public Vector3 Position, Normal;
+            public Color32 Mask;
+        }
+
+        static readonly VertexAttributeDescriptor[] groundLayout =
+        {
+            new(VertexAttribute.Position,VertexAttributeFormat.Float32,3),
+            new(VertexAttribute.Normal,VertexAttributeFormat.Float32,3),
+            new(VertexAttribute.Color,VertexAttributeFormat.UNorm8,4)
+        };
+
         // The source heightfield is one metre per sample. Only excavated
         // patches need half-metre vertices. Both meshes meet at the same rim.
-        sealed class Grid
+        static int[] Triangles(int edges)
         {
-            public readonly int Edges;
-            public readonly Vector3[] Vertices, Normals;
-            public readonly Color32[] Colors;
-            public readonly int[] Triangles;
-
-            public Grid(int edges)
+            int side=edges+1;
+            var triangles=new int[edges*edges*6];
+            for (int z=0,t=0;z<edges;z++)
+            for (int x=0;x<edges;x++)
             {
-                Edges=edges;
-                int side=edges+1;
-                Vertices=new Vector3[side*side];
-                Normals=new Vector3[side*side];
-                Colors=new Color32[side*side];
-                Triangles=new int[edges*edges*6];
-                for (int z=0,t=0;z<edges;z++)
-                for (int x=0;x<edges;x++)
-                {
-                    int i=x+z*side;
-                    Triangles[t++]=i;
-                    Triangles[t++]=i+side;
-                    Triangles[t++]=i+1;
-                    Triangles[t++]=i+1;
-                    Triangles[t++]=i+side;
-                    Triangles[t++]=i+side+1;
-                }
+                int i=x+z*side;
+                triangles[t++]=i;
+                triangles[t++]=i+side;
+                triangles[t++]=i+1;
+                triangles[t++]=i+1;
+                triangles[t++]=i+side;
+                triangles[t++]=i+side+1;
             }
+            return triangles;
         }
 
         public Landscape(Battlefield map, Transform root, Material company)
@@ -278,8 +279,8 @@ namespace Siltline
                 var mesh = new Mesh { name = $"Land {x}/{z}" };
                 var patch = new Tile { Key = key, Mesh = mesh };
                 tiles.Add(key, patch);
-                if (field.Cuts.Count > 0 && Battlefield.Inside((Vector2)key*Size)) Refine(patch);
-                else Fill(key, mesh);
+                if (Battlefield.Inside((Vector2)key*Size)) Fill(patch,field.Cuts.Count>0);
+                else Border(key,mesh);
                 var tile = MeshObject(mesh, turf, $"Land {x}/{z}", parent);
                 var renderer=tile.GetComponent<MeshRenderer>();
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
@@ -590,111 +591,92 @@ namespace Siltline
             return mask;
         }
 
-        void Fill(Vector2Int key, Mesh mesh)
+        void Border(Vector2Int key, Mesh mesh)
         {
             Vector2 start = (Vector2)key*Size;
-            if (!Battlefield.Inside(start))
+            // The non-playable border needs a silhouette only. Keep dense
+            // shared edges and taper the rest of each tile towards its centre.
+            int n = 4*Edges;
+            var rim = new Vector3[n+1];
+            var fan = new int[n*3];
+            for (int i=0; i<n; ++i)
             {
-                // The non-playable border needs a silhouette only. Keep dense
-                // shared edges and taper the rest of each tile towards its centre.
-                int n = 4*Edges;
-                var rim = new Vector3[n+1];
-                var fan = new int[n*3];
-                for (int i=0; i<n; ++i)
-                {
-                    float u=(i%Edges)*.5f;
-                    Vector2 p=start+((i/Edges) switch {
-                        0 => new Vector2(0,u), 1 => new Vector2(u,Size),
-                        2 => new Vector2(Size,Size-u), _ => new Vector2(Size-u,0)
-                    });
-                    rim[i]=p.World(field.Bed(p));
-                    fan[3*i]=n; fan[3*i+1]=i; fan[3*i+2]=(i+1)%n;
-                }
-                var mid=start+Vector2.one*(Size*.5f);
-                rim[n]=mid.World(field.Bed(mid));
-                mesh.vertices=rim;
-                mesh.colors32=new Color32[n+1];
-                mesh.triangles=fan;
-                mesh.RecalculateNormals();
-                return;
+                float u=(i%Edges)*.5f;
+                Vector2 p=start+((i/Edges) switch {
+                    0 => new Vector2(0,u), 1 => new Vector2(u,Size),
+                    2 => new Vector2(Size,Size-u), _ => new Vector2(Size-u,0)
+                });
+                rim[i]=p.World(field.Bed(p));
+                fan[3*i]=n; fan[3*i+1]=i; fan[3*i+2]=(i+1)%n;
             }
-            var grid=natural;
-            int span=grid.Edges+3;
-            for (int z = -1; z <= grid.Edges+1; ++z)
-            for (int x = -1; x <= grid.Edges+1; ++x)
-            {
-                var p = start + new Vector2(x,z);
-                float h=field.Bed(p);
-                heights[(z+1)*span+x+1]=h;
-                if (x<0 || z<0 || x>grid.Edges || z>grid.Edges) continue;
-                int i = z*(grid.Edges+1)+x;
-                grid.Vertices[i] = p.World(h);
-                grid.Colors[i] = SurfaceMask(p,0);
-            }
-            // Sample past the rim just as we do for excavated patches. Both
-            // sides of a tile edge then see the same slope under raking light.
-            SurfaceNormals(grid.Normals,grid.Edges,1,0,0,grid.Edges,grid.Edges);
-            mesh.vertices = grid.Vertices;
-            mesh.normals = grid.Normals;
-            mesh.colors32 = grid.Colors;
-            mesh.triangles = grid.Triangles;
+            var mid=start+Vector2.one*(Size*.5f);
+            rim[n]=mid.World(field.Bed(mid));
+            mesh.vertices=rim;
+            mesh.colors32=new Color32[n+1];
+            mesh.triangles=fan;
+            mesh.RecalculateNormals();
         }
 
-        // Half-metre vertices for a patch, from the ground as it stands now.
-        // The cut's shape is exact, and untouched ground lies where the
-        // one-metre mesh had it, so the change shows nowhere.
-        void Refine(Tile patch)
+        void Fill(Tile patch,bool fine)
         {
-            int side = Edges+1;
-            patch.Vertices = new Vector3[side*side];
-            patch.Normals = new Vector3[side*side];
-            patch.Colors = new Color32[side*side];
-            Recompute(patch,0,0,Edges,Edges);
-            patch.Mesh.Clear();
-            Upload(patch);
-            patch.Mesh.triangles = fineTriangles;
-            patch.Mesh.RecalculateBounds();
+            patch.Fine=fine;
+            int edges=fine ? Edges : Size;
+            int count=(edges+1)*(edges+1);
+            Recompute(patch,0,0,edges,edges);
+            var mesh=patch.Mesh;
+            mesh.Clear();
+            mesh.SetVertexBufferParams(count,groundLayout);
+            mesh.SetVertexBufferData(vertices,0,0,count,0,MeshUpdateFlags.DontRecalculateBounds);
+            mesh.SetTriangles(fine ? fineTriangles : naturalTriangles,0);
         }
 
-        // Heights, colours and normals for lattice points x0..x1, z0..z1 of a
-        // fine patch. Normals come from the heights on either side, across
-        // patch edges too, so neighbouring patches shade alike at the seam.
+        // Heights, colours and normals for lattice points x0..x1, z0..z1.
+        // Sample one point beyond the rim so both sides see the same slope.
         void Recompute(Tile patch, int x0, int z0, int x1, int z1)
         {
             Vector2 start = (Vector2)patch.Key*Size;
-            const float step = .5f;
+            float step = patch.Fine ? .5f : 1;
+            int side = (patch.Fine ? Edges : Size)+1;
             int span = x1-x0+3;
             for (int z = z0-1; z <= z1+1; ++z)
             for (int x = x0-1; x <= x1+1; ++x)
             {
                 var p = start+new Vector2(x*step,z*step);
-                float mask = field.CutWeight(p);
+                float mask = patch.Fine ? field.CutWeight(p) : 0;
                 float h = field.Bed(p)+Battlefield.Deformation(mask);
                 heights[(z-z0+1)*span+(x-x0+1)] = h;
                 if (x < x0 || x > x1 || z < z0 || z > z1) continue;
-                int i = z*(Edges+1)+x;
-                patch.Vertices[i] = p.World(h);
-                patch.Colors[i] = SurfaceMask(p,(byte)(Mathf.Clamp01(mask*.88f)*255+.5f));
+                ref var vertex = ref vertices[z*side+x];
+                vertex.Position = p.World(h);
+                vertex.Mask = SurfaceMask(p,(byte)(Mathf.Clamp01(mask*.88f)*255+.5f));
             }
-            SurfaceNormals(patch.Normals,Edges,step,x0,z0,x1,z1);
-        }
-
-        void SurfaceNormals(Vector3[] normals,int edges,float step,int x0,int z0,int x1,int z1)
-        {
-            int span=x1-x0+3;
             for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x)
             {
                 int c = (z-z0+1)*span+(x-x0+1);
-                normals[z*(edges+1)+x] = new Vector3(heights[c-1]-heights[c+1],2*step,heights[c-span]-heights[c+span]).normalized;
+                vertices[z*side+x].Normal = new Vector3(heights[c-1]-heights[c+1],2*step,heights[c-span]-heights[c+span]).normalized;
             }
         }
 
-        void Upload(Tile patch)
+        void UpdateGround(Tile patch)
         {
-            patch.Mesh.vertices = patch.Vertices;
-            patch.Mesh.normals = patch.Normals;
-            patch.Mesh.colors32 = patch.Colors;
+            Recompute(patch,patch.X0,patch.Z0,patch.X1,patch.Z1);
+            const int side=Edges+1;
+            const MeshUpdateFlags keep=MeshUpdateFlags.DontRecalculateBounds;
+            int width=patch.X1-patch.X0+1;
+            // Between two partial rows the scratch buffer belongs to another
+            // patch. Only full-width rows may be uploaded together.
+            if (width==side)
+            {
+                int start=patch.Z0*side;
+                patch.Mesh.SetVertexBufferData(vertices,start,start,(patch.Z1-patch.Z0+1)*side,0,keep);
+            }
+            else for (int z=patch.Z0;z<=patch.Z1;z++)
+            {
+                int start=z*side+patch.X0;
+                patch.Mesh.SetVertexBufferData(vertices,start,start,width,0,keep);
+            }
+            patch.Mesh.RecalculateBounds();
         }
 
         // A cut changes the ground up to 2.2 m from its line (the brush), the
@@ -734,16 +716,15 @@ namespace Siltline
         // trench, nearest the camera first, a little each frame.
         void Rebuild(Camera camera)
         {
+            if (changed.Count==0 && ahead.Count==0) return;
+            // Count mandatory updates against the time for speculative work.
+            // Every touched tile still finishes this frame, even over budget.
+            clock.Restart();
             foreach (var patch in changed)
             {
                 patch.Pending = false;
-                if (!patch.Fine) Refine(patch);
-                else
-                {
-                    Recompute(patch,patch.X0,patch.Z0,patch.X1,patch.Z1);
-                    Upload(patch);
-                    patch.Mesh.RecalculateBounds();
-                }
+                if (patch.Fine) UpdateGround(patch);
+                else Fill(patch,true);
                 RemoveGrass(patch);
                 for (int dz = -1; dz <= 1; ++dz)
                 for (int dx = -1; dx <= 1; ++dx)
@@ -756,7 +737,6 @@ namespace Siltline
             }
             changed.Clear();
             if (ahead.Count == 0) return;
-            clock.Restart();
             var eye = camera.transform.position.Ground();
             while (ahead.Count > 0 && clock.Elapsed.TotalMilliseconds < AheadMs)
             {
@@ -769,7 +749,7 @@ namespace Siltline
                 }
                 var patch = ahead[nearest];
                 ahead.RemoveAt(nearest);
-                if (!patch.Fine) Refine(patch);
+                if (!patch.Fine) Fill(patch,true);
             }
         }
 
