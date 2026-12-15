@@ -34,6 +34,7 @@ namespace Siltline.Editor
             QueuedDriver();
             FreightQueue();
             ChangingGround();
+            TrenchArrival();
             Yard(false);
             Yard(true);
             foreach (var role in new[]{ Role.AFV,Role.Hauler,Role.Mole }) Crossings(role);
@@ -557,6 +558,25 @@ namespace Siltline.Editor
             if (!roads.Nearest(blocked,Travel.Wheel,out var free) || free!=blocked+Vector2.left*1.5f ||
                 !roads.NearestReachable(end,blocked,Travel.Wheel,out var goal) || goal!=blocked+Vector2.right*1.5f)
                 throw new InvalidOperationException("A tied exit changed sides at a blocked destination");
+        }
+
+        // The order ends off-centre in a trench cell. Backing the last metre
+        // must not send the driver back and forth via the centre on replans.
+        static void TrenchArrival()
+        {
+            var game=OpenRoad();
+            var car=game.StageCheck(1,Role.AFV,Center+Vector2.right).Leader;
+            game.Map.Routes.Trench(Center-Vector2.up*5,Center+Vector2.up*5);
+            var goal=Center+new Vector2(-.25f,.15f);
+            if (!car.Accept(game.Map,goal,1)) throw new InvalidOperationException("Trench arrival refused");
+            float travel=0;
+            for (int tick=0;tick<10*Production.TicksPerSecond;tick++)
+            {
+                game.Tick();
+                travel+=Vector2.Distance(car.Previous,car.Position);
+            }
+            if (car.TravelPending || car.Velocity!=Vector2.zero || (car.Position-goal).sqrMagnitude>.01f || travel>3)
+                throw new InvalidOperationException($"Trench arrival after {travel:F2} m: {car.Trace(game.Map.Routes)}");
         }
 
         static void Yard(bool outbound)

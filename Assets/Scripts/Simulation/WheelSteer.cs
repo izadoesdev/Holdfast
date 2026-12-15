@@ -100,7 +100,10 @@ namespace Siltline
             const float lead=.75f;
             foreach (var wreck in nav.Wrecks)
                 if (wreck.BlocksStep(at,next,RoadUser.HalfWidth)) return false;
-            return nav.OpenSegment(at,next,Travel.Wheel,avoidTrench:true) &&
+            // Once inside the destination cell, steering via its centre can
+            // turn us back on every replan. No new trench is crossed here.
+            bool sameCell=(int)at.x==(int)next.x && (int)at.y==(int)next.y;
+            return nav.OpenSegment(at,next,Travel.Wheel,avoidTrench:!sameCell) &&
                 ((at-bend).sqrMagnitude<lead*lead ||
                  nav.OpenSegment(at+facing*(Reversing ? -lead : lead),next,Travel.Wheel,avoidTrench:true));
         }
