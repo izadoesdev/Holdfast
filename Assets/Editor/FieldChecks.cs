@@ -2376,7 +2376,20 @@ namespace Siltline.Editor
             int Ours() { int n=0; foreach (var line in game.Map.Defences) if (line.side>0) ++n; return n; }
             var a=ClearSite(game,Siltline.Works.Sandbags,squad.Position+new Vector2(3,6),new Vector2(8,0));
             var b=a+new Vector2(8,0);
-            Require(game.Commission(Siltline.Works.Sandbags,a,new List<Vector2>{a,b},0,new[]{squad},false)==null,"sandbags for the squad");
+            var stock=game.Company.Supplies;
+            int plansBefore=game.Company.Works.Count;
+            var linePath=new List<Vector2>{a,b};
+            var noBuilders=new List<Section>();
+            var wall=Siltline.Works.Sandbags;
+            game.Company.Supplies=Skirmish.Price(wall,Vector2.Distance(a,b))-1;
+            var shortfall=game.Commission(game.Company,wall,a,linePath,0,noBuilders,false);
+            Require(!shortfall.Success && shortfall.Missing==MissingResource.Supplies && shortfall.Error==game.CheckPath(wall,linePath) &&
+                game.Company.Works.Count==plansBefore,"a full-length plan short of supplies was treated as bad ground");
+            game.Company.Supplies=stock;
+            var invalid=game.Commission(game.Company,wall,a,new List<Vector2>{a},0,noBuilders,false);
+            Require(!invalid.Success && !invalid.Shortage && game.Company.Works.Count==plansBefore &&
+                game.Company.Supplies==stock,"a missing endpoint was treated as a shortage or charged");
+            Require(game.Commission(wall,a,linePath,0,new[]{squad},false)==null,"sandbags for the squad");
             for (int t=0;t<20*70 && Ours()==0;t++) game.Tick();
             Require(Ours()>0,"a rifle squad built sandbags by hand");
 

@@ -267,8 +267,12 @@ namespace Siltline.Editor
             };
             crew.ApplyOrder(new OrderDetails { Kind=Intent.Work, Task="Build research lab" },Vector2.zero);
             Require(crew.Activity=="Build research lab","Missing work activity");
+            crew.ApplyOrder(new OrderDetails { Kind=Intent.Work, Task="Idle" },Vector2.zero);
+            Require(crew.DescribeActivity(out var detail)=="Idle" && detail==Group.ActivityDetail.Other,
+                "A job name changed whether the team was idle");
             crew.Busy=false;
-            Require(crew.ReportedAt==20 && crew.Activity=="Idle","Cancelled work stayed visible until the next report");
+            Require(crew.ReportedAt==20 && crew.DescribeActivity(out detail)=="Idle" && detail==Group.ActivityDetail.Idle,
+                "Cancelled work stayed visible until the next report");
             crew.Issued++;
             crew.ApplyOrder(new OrderDetails {
                 Kind=Intent.Move, Purpose=MovePurpose.Direct, Task="Relocate", Place="A1"

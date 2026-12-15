@@ -647,6 +647,7 @@ namespace Siltline.Editor
             ResearchChecks.Unlock(game,Role.Guard);
             f.Personnel=0;
             Require(game.SetPostRequest(post,Role.Mortar,true)==null && f.Queue.Count==0 &&
+                game.CheckRecruit(f,Role.Mortar,false,post,out _).Missing==MissingResource.Personnel &&
                 game.PostStatus(post,Role.Mortar)==game.RecruitError(Role.Mortar,post),"missing personnel not reported");
             f.Personnel=30;
             Advance(game,1);

@@ -717,12 +717,12 @@ namespace Siltline
             return 0;
         }
 
-        internal string BuildLinked(Force owner,Works type,Vector2 at,float yaw)
+        internal OrderCheck BuildLinked(Force owner,Works type,Vector2 at,float yaw)
         {
             int length=PreviewAccess(owner,type,at,yaw,staffAccess,out _,out _);
-            string error=Commission(owner,type,at,null,yaw,nobody,false);
-            if (error==null && length>0) AddAccess(owner,staffAccess);
-            return error;
+            var result=Commission(owner,type,at,null,yaw,nobody,false);
+            if (result.Success && length>0) AddAccess(owner,staffAccess);
+            return result;
         }
 
         internal string PlaceConnected(Works type,Vector2 at,float yaw,IList<Group> builders,bool queue,
@@ -837,11 +837,15 @@ namespace Siltline
         // Resolve geometry before pricing: having fewer supplies must never
         // change the physical path between preview and commission.
         internal string PlanLine(Force owner,Works type,List<Vector2> raw,out List<Vector2> route,
+            out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null,TrenchHub? draft=null) =>
+            CheckLine(owner,type,raw,out route,out from,out to,buffer,draft).Error;
+
+        OrderCheck CheckLine(Force owner,Works type,List<Vector2> raw,out List<Vector2> route,
             out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null,TrenchHub? draft=null)
         {
             from=to=default;
             route=raw;
-            if (raw==null || raw.Count<2) return "Drag a line";
+            if (raw==null || raw.Count<2) return new OrderCheck("Drag a line");
             string error;
             if (type==Works.Trench)
             {
@@ -880,12 +884,12 @@ namespace Siltline
                     else if (link && raw.Count==2 && Bypass(owner,centerline[0],centerline[1],route,draft)) error=null;
                 }
                 if (reverse) route.Reverse();
-                if (link && error==null && Covered(owner,route)) return "Already connected";
+                if (link && error==null && Covered(owner,route)) return new OrderCheck("Already connected");
             }
             else error=PathError(owner,type,raw);
-            if (error!=null) return error;
+            if (error!=null) return new OrderCheck(error);
             int price=Price(type,Assignment.PathLength(route));
-            return owner.Supplies<price ? $"Need {price-(int)owner.Supplies} more supplies" : null;
+            return OrderCheck.Cost(owner,price);
         }
     }
 }

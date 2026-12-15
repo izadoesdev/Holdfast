@@ -555,9 +555,9 @@ namespace Siltline
 
         // Ask the simulation for the wording only when its inputs change.
         // The forward-base limit also depends on lost and unfinished posts.
-        readonly ((int supplies,int people)? key,string error)[] buildChecks=new ((int,int)?,string)[Blueprint.Catalog.Length];
-        readonly ((int supplies,int people,bool full,Site source,int depth,int limit,int fleet,int price,bool lost,bool ordered,Tech? need,Site post,int places) key,string error,bool valid)[] recruitChecks=
-            new ((int,int,bool,Site,int,int,int,int,bool,bool,Tech?,Site,int),string,bool)[Profile.Orders.Length+1];
+        readonly ((int supplies,int people)? key,OrderCheck result)[] buildChecks=new ((int,int)?,OrderCheck)[Blueprint.Catalog.Length];
+        readonly ((int supplies,int people,bool full,Site source,int depth,int limit,int fleet,int price,bool lost,bool ordered,Tech? need,Site post,int places) key,OrderCheck result,bool valid)[] recruitChecks=
+            new ((int,int,bool,Site,int,int,int,int,bool,bool,Tech?,Site,int),OrderCheck,bool)[Profile.Orders.Length+1];
 
         void BuildCard(Rect c,Works type,int index,bool over)
         {
@@ -565,9 +565,9 @@ namespace Siltline
             ref var check=ref buildChecks[(int)type];
             var key=((int)Game.Supplies,Game.Personnel);
             if (check.key!=key || type==Works.ForwardBase && Game.Supplies>=plan.Cost && Game.Personnel>=plan.Staff)
-                check=(key,Game.BuildError(type,play.First));
+                check=(key,Game.CheckBuild(Game.Company,type));
             bool convert=plan.Adaptable && Game.Supplies>=plan.ConversionCost && Game.Personnel>0;
-            string error = convert ? null : check.error;
+            var result=convert ? default : check.result;
             bool active = play.Mode==Tool.Build && play.Construction==type;
             int slots=Game.Company.SiteSlots(type);
             if (over)
@@ -576,7 +576,7 @@ namespace Siltline
                     Join(plan.Description,Phrase("  /  +{0} unit slots",slots)) : plan.Description;
                 hint=plan.Adaptable ? Join(description,Phrase("  /  Convert: {0} supplies + 1 person",plan.ConversionCost)) :
                     Join(plan.Name,"  /  ",description);
-                if (error!=null) hint=Join(hint,"  /  ",error);
+                if (!result.Success) hint=Join(hint,"  /  ",result.Error);
             }
             int building=buildCounts[(int)type];
             string note=building>0?Phrase("{0} in progress",building):
@@ -586,7 +586,7 @@ namespace Siltline
                 type==Works.ForwardBase?Phrase("Supply +{0} slots",slots):
                 type==Works.Trench?"Joins nearby posts":type==Works.Wire?"Stops infantry":
                 type==Works.TankTraps?"Stops vehicles":"Cover for infantry";
-            Card(c,Art(type).picture,plan.Name,plan.Cost==0?"FREE":plan.Line?Phrase("{0}/m",plan.Cost):Number(plan.Cost),plan.Staff,error,
+            Card(c,Art(type).picture,plan.Name,plan.Cost==0?"FREE":plan.Line?Phrase("{0}/m",plan.Cost):Number(plan.Cost),plan.Staff,result.Missing,
                 over,active,index,note,
                 annex:type==Works.Research ? Art(Works.Relay).picture : -1,ring:type==Works.Outpost);
         }
@@ -610,8 +610,8 @@ namespace Siltline
             var key=((int)Game.Supplies,Game.Personnel,full,source,depth,f.QueueLimit,Game.Inbound.Fleet,price,source?.Lost!=false,n>0,next,Outpost,places);
             ref var check=ref recruitChecks[fleet?Profile.Orders.Length:unit.OrderId];
             if (!check.valid || check.key!=key)
-                check=(key,fleet?Game.FleetError():Game.RecruitError(role,Outpost),true);
-            string error=check.error;
+                check=(key,Game.CheckRecruit(f,fleet?Role.Hauler:role,fleet,fleet?null:Outpost,out _),true);
+            string error=check.result.Error;
             int seconds=fleet?f.ConvoySeconds:f.DispatchSeconds(role);
             bool complete=fleet && Game.Inbound.Fleet>=4;
             if (over)
@@ -635,12 +635,12 @@ namespace Siltline
                 else if (full) note="No unit slots";
             }
             Card(c,Picture(unit),fleet?"More deliveries":unit.Name,complete?"MAX":Number(price),
-                complete?0:fleet?3:unit.Personnel,error,over,n>0,index,note,next.HasValue,bust:unit.Human);
+                complete?0:fleet?3:unit.Personnel,check.result.Missing,over,n>0,index,note,next.HasValue,bust:unit.Human);
         }
 
         // One order per line. Prices stay aligned even when a shortcut,
         // a prerequisite or a queue countdown is shown.
-        void Card(Rect c,int picture,string name,string cost,int staff,string error,bool over,bool active,int index,string note,
+        void Card(Rect c,int picture,string name,string cost,int staff,MissingResource missing,bool over,bool active,int index,string note,
             bool locked=false,int annex=-1,bool bust=false,bool ring=false)
         {
             if (active || over)
@@ -674,12 +674,12 @@ namespace Siltline
             else if (locked) Padlock(price-26,y,ice);
             else if (dense) Text(note,price-8,y,13,active?amber:quiet,align:Align.Right,max:shortNote);
 
-            bool cash=error==null || !error.Contains("suppl");
+            bool cash=missing!=MissingResource.Supplies;
             Icon(11,price,y-8,16,cash?amber:accent);
             Code(cost,price+20,y,cash?paper:accent,14);
             if (staff>0)
             {
-                bool people=error==null || !(error.Contains("personnel") || error.Contains("people"));
+                bool people=missing!=MissingResource.Personnel;
                 Icon(12,price+60,y-8,16,people?ice:accent);
                 Code(Number(staff),price+81,y,people?paper:accent,14);
             }
@@ -978,8 +978,8 @@ namespace Siltline
 
         string Activity(Group g)
         {
-            var label=g.Activity;
-            if (label is Group.HoldingTrench or Group.TakingTrench)
+            var label=g.DescribeActivity(out var detail);
+            if (detail==Group.ActivityDetail.Trench)
             {
                 int inside=0,watch=0,alert=0;
                 for (int i=0;i<g.People.Length;i++)
@@ -997,7 +997,7 @@ namespace Siltline
             var team=Game.Sections(1)[g.Id];
             // The crew moving to its individual stations can leave a stale
             // travel report on the desk while the team is already set up.
-            if (team.LaidAt<0 || label!="Idle" && !g.EnRoute) return label;
+            if (team.LaidAt<0 || detail!=Group.ActivityDetail.Idle && !g.EnRoute) return label;
             if (Game.Ticks<team.LaidAt) return "Setting up";
             if (team.Mission!=null) return team.Mission.Ordered ? "Fire mission" : "Auto fire";
             return team.AvailableRounds>0 ? "Ready" : "Out of rounds";

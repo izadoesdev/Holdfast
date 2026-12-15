@@ -118,43 +118,44 @@ namespace Siltline
 
         internal static int TruckPrice(Force f) => 150+(f.Inbound.Fleet-1)*75-f.Bonus(Tech.Fleet);
         public int FleetPrice => TruckPrice(Company);
-        public string FleetError() => OrderError(Company,Role.Hauler,true,null,out _);
-        public string RecruitError(Role role,Site post=null) => OrderError(Company,role,false,post,out _);
+        public string FleetError() => CheckRecruit(Company,Role.Hauler,true,null,out _).Error;
+        public string RecruitError(Role role,Site post=null) => CheckRecruit(Company,role,false,post,out _).Error;
 
         // Supply quotes the same pickup, price and staff that production will reserve.
         internal string FieldTruckQuote(out (Site source,bool waiting,int cost,int staff) order) =>
-            OrderError(Company,Role.Hauler,false,null,out order);
+            CheckRecruit(Company,Role.Hauler,false,null,out order).Error;
 
-        string OrderError(Force f,Role role,bool fleet,Site post,
+        internal OrderCheck CheckRecruit(Force f,Role role,bool fleet,Site post,
             out (Site source,bool waiting,int cost,int staff) order)
         {
             order=default;
-            if (Winner!=0) return "Battle over";
+            if (Winner!=0) return new OrderCheck("Battle over");
             if (fleet)
             {
-                if (role!=Role.Hauler || post!=null) return "Invalid convoy order";
-                if (f.Sites[0].Lost) return "Main FOB unavailable";
-                if (f.Inbound.Fleet>=4) return "Fleet complete";
-                foreach (var item in f.Queue) if (item.Fleet) return "Truck on order";
+                if (role!=Role.Hauler || post!=null) return new OrderCheck("Invalid convoy order");
+                if (f.Sites[0].Lost) return new OrderCheck("Main FOB unavailable");
+                if (f.Inbound.Fleet>=4) return new OrderCheck("Fleet complete");
+                foreach (var item in f.Queue) if (item.Fleet) return new OrderCheck("Truck on order");
             }
             else
             {
                 string error=f.ResearchError(role);
-                if (error!=null) return error;
-                if (post!=null && PostError(f,role,post) is string reason) return reason;
+                if (error!=null) return new OrderCheck(error);
+                if (post!=null && PostError(f,role,post) is string reason) return new OrderCheck(reason);
             }
 
             var source=f.ProductionSite(out int depth,fleet,post);
-            if (source==null) return "FOB unavailable";
-            if (depth>=f.QueueLimit) return post!=null ? "FOB queue full" : source.Name+" queue full";
+            if (source==null) return new OrderCheck("FOB unavailable");
+            if (depth>=f.QueueLimit) return new OrderCheck(post!=null ? "FOB queue full" : source.Name+" queue full");
             if (!fleet && f.Count+f.Reserved>=f.Slots)
-                return post!=null ? "Needs a unit slot" : "Build a forward base or bunkhouse for more units";
+                return new OrderCheck(post!=null ? "Needs a unit slot" : "Build a forward base or bunkhouse for more units");
             var profile=Profile.Roster[(int)role];
             order=(source,depth>0,fleet?TruckPrice(f):f.UnitCost(role),fleet?3:profile.Personnel);
-            if (fleet && f.Supplies<order.cost) return "Insufficient supplies";
-            if (f.Personnel<order.staff) return fleet ? $"Need {order.staff} personnel" : $"Need {order.staff-f.Personnel} more personnel";
-            if (f.Supplies<order.cost) return $"Need {order.cost-(int)f.Supplies} more supplies";
-            return null;
+            if (fleet && f.Supplies<order.cost) return new OrderCheck("Insufficient supplies",MissingResource.Supplies);
+            if (f.Personnel<order.staff)
+                return new OrderCheck(fleet ? $"Need {order.staff} personnel" : $"Need {order.staff-f.Personnel} more personnel",
+                    MissingResource.Personnel);
+            return OrderCheck.Cost(f,order.cost);
         }
 
         public string Enqueue(Role role,bool fleet=false,Site post=null) => OrderUnit(Company,role,fleet,post);
@@ -183,7 +184,7 @@ namespace Siltline
         string OrderUnit(Force f,Profile unit,bool fleet,Site post,StaffRequest request=null)
         {
             var role=unit.Family;
-            string error=OrderError(f,role,fleet,post,out var order);
+            string error=CheckRecruit(f,role,fleet,post,out var order).Error;
             if (error!=null) return error;
             // Keep the dispatch time, FOB and any destination post the player
             // chose. Research and base changes only affect subsequent orders.

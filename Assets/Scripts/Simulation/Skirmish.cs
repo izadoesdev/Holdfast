@@ -544,24 +544,24 @@ namespace Siltline
                     case Directive.Build:
                         t = Timings.Now;
                         var spot = FindSite(force,d.Type,d.Point,d.Yaw,4);
-                        string error = spot.HasValue ? BuildLinked(force,d.Type,spot.Value,d.Yaw) : "No room";
-                        planner.Placed(error == null,error != null && error.StartsWith("Need"));
+                        var result=spot.HasValue ? BuildLinked(force,d.Type,spot.Value,d.Yaw) : new OrderCheck("No room");
+                        planner.Placed(result.Success,result.Shortage);
                         t = Timings.Lap(Timings.Part.Siting,t);
                         break;
                     case Directive.Line:
                         t = Timings.Now;
                         // The staff try the line a few metres either side before
                         // reporting it can't go in (the company's works may be there).
-                        error = Commission(force,d.Type,d.Point,d.Path,0,nobody,false);
+                        result = Commission(force,d.Type,d.Point,d.Path,0,nobody,false);
                         var across = Vector2.Perpendicular(d.Path[d.Path.Count-1]-d.Path[0]).normalized;
-                        for (int k = 1; k <= 8 && error != null && !error.StartsWith("Need"); ++k)
+                        for (int k = 1; k <= 8 && !result.Success && !result.Shortage; ++k)
                         {
                             var shift = across*((k+1)/2*3.5f*(k%2 == 0 ? -1 : 1));
                             var moved = new List<Vector2>(d.Path.Count);
                             foreach (var p in d.Path) moved.Add(p+shift);
-                            error = Commission(force,d.Type,moved[0],moved,0,nobody,false);
+                            result = Commission(force,d.Type,moved[0],moved,0,nobody,false);
                         }
-                        planner.Placed(error == null,error != null && error.StartsWith("Need"));
+                        planner.Placed(result.Success,result.Shortage);
                         t = Timings.Lap(Timings.Part.Siting,t);
                         break;
                     case Directive.Base:

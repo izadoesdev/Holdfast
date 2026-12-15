@@ -3,6 +3,30 @@ using UnityEngine;
 
 namespace Siltline
 {
+    internal enum MissingResource : byte { None, Supplies, Personnel }
+
+    // Quotes, confirmations and automatic orders share the same shortage report.
+    internal readonly struct OrderCheck
+    {
+        public readonly string Error;
+        public readonly MissingResource Missing;
+        public bool Shortage => Missing!=MissingResource.None;
+        public bool Success => Error==null;
+
+        public OrderCheck(string error,MissingResource missing=MissingResource.None)
+        {
+            Error=error;
+            Missing=missing;
+        }
+
+        public static OrderCheck Cost(Force f,int supplies,int staff=0)
+        {
+            if (f.Supplies<supplies) return new OrderCheck($"Need {supplies-(int)f.Supplies} more supplies",MissingResource.Supplies);
+            if (f.Personnel<staff) return new OrderCheck($"Need {staff-f.Personnel} more personnel",MissingResource.Personnel);
+            return default;
+        }
+    }
+
     public sealed partial class Skirmish
     {
         static readonly List<Section> nobody = new List<Section>();
@@ -367,7 +391,7 @@ namespace Siltline
         internal string Deploy(Force f, Role role, out Section s)
         {
             s = null;
-            string error = OrderError(f,role,false,null,out var order);
+            string error = CheckRecruit(f,role,false,null,out var order).Error;
             if (error != null) return error;
             if (!FindBay(f,role,out Vector2 entry)) return "No open muster space. Select another base.";
             f.Supplies-=order.cost;
@@ -440,15 +464,16 @@ namespace Siltline
         // never waits on a free crew: it is planned and picked up when one is.
         public string BuildError(Works type, Group selected = null) => BuildError(Company,type);
 
-        internal string BuildError(Force f, Works type)
+        internal string BuildError(Force f, Works type) => CheckBuild(f,type).Error;
+
+        internal OrderCheck CheckBuild(Force f,Works type)
         {
-            var plan = Blueprint.Of(type);
-            if (Winner != 0) return "Battle over";
-            if (type==Works.Research && f.OpenCountry) return "Research runs at the main FOB";
-            if (!plan.Line && f.Supplies < plan.Cost) return $"Need {plan.Cost-(int)f.Supplies} more supplies";
-            int minimum=type==Works.Trench ? plan.Cost : plan.Cost*3;
-            if (plan.Line && f.Supplies < minimum) return $"Need {minimum-(int)f.Supplies} more supplies";
-            if (f.Personnel < plan.Staff) return $"Need {plan.Staff-f.Personnel} more personnel";
+            var plan=Blueprint.Of(type);
+            if (Winner!=0) return new OrderCheck("Battle over");
+            if (type==Works.Research && f.OpenCountry) return new OrderCheck("Research runs at the main FOB");
+            int minimum=plan.Line && type!=Works.Trench ? plan.Cost*3 : plan.Cost;
+            var cost=OrderCheck.Cost(f,minimum,plan.Staff);
+            if (!cost.Success) return cost;
             if (type == Works.ForwardBase)
             {
                 // Forward bases standing or planned, besides the main FOB; a lost
@@ -456,9 +481,9 @@ namespace Siltline
                 int posts = 0;
                 for (int i = 1; i < f.Sites.Count; ++i) if (f.Sites[i].Type == Works.ForwardBase && !f.Sites[i].Lost) ++posts;
                 foreach (var w in f.Works) if (w.Type == Works.ForwardBase) ++posts;
-                if (posts >= 4) return "Four forward bases at most";
+                if (posts >= 4) return new OrderCheck("Four forward bases at most");
             }
-            return null;
+            return default;
         }
 
         // A building at a point, or a straight line from a to b.
@@ -740,32 +765,31 @@ namespace Siltline
             if (builders != null)
                 foreach (var g in builders)
                     if (CanOrder(g) && plan.CanBuild(g.Role)) crews.Add(blue[g.Id]);
-            return Commission(Company,type,at,path,yaw,crews,queue);
+            return Commission(Company,type,at,path,yaw,crews,queue).Error;
         }
 
-        internal string Commission(Force f, Works type, Vector2 at, List<Vector2> path, float yaw, List<Section> crews, bool queue)
+        internal OrderCheck Commission(Force f, Works type, Vector2 at, List<Vector2> path, float yaw, List<Section> crews, bool queue)
         {
             var plan = Blueprint.Of(type);
-            string error = BuildError(f,type);
-            if (error != null) return error;
+            var result=CheckBuild(f,type);
+            if (!result.Success) return result;
             var job = new Assignment { Type = type, Side = f.Side, Yaw = yaw, Start = at, End = at };
             if (plan.Line)
             {
-                if (path == null || path.Count < 2) return "Drag a line";
-                error = PlanLine(f,type,path,out var route,out _,out _);
-                if (error != null) return error;
+                result=CheckLine(f,type,path,out var route,out _,out _);
+                if (!result.Success) return result;
                 job.Path.AddRange(route);
                 job.Measure();
             }
             else
             {
-                error = Placement(f,type,at,yaw);
-                if (error != null) return error;
+                var error=Placement(f,type,at,yaw);
+                if (error!=null) return new OrderCheck(error);
             }
             Book(f,job);
             foreach (var crew in crews) Assign(crew,job,queue);
             if (crews.Count == 0) Dispatch(f,true);
-            return null;
+            return default;
         }
 
         void Book(Force f,Assignment job)

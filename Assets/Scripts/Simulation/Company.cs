@@ -505,69 +505,73 @@ namespace Siltline
             return activity;
         }
 
-        internal const string HoldingTrench="Holding trench", TakingTrench="Taking trench positions";
+        internal enum ActivityDetail : byte { Other, Trench, Idle }
 
-        public string Activity
+        public string Activity => DescribeActivity(out _);
+        internal string DescribeActivity(out ActivityDetail detail)
         {
-            get
+            detail=ActivityDetail.Other;
+            if (Safe) return "Home";
+            if (ReportedAt<0 || People==null) return "Awaiting report";
+            if (Dead==People.Length) return Stats.Human?"No survivors":"Destroyed";
+            if (!Ready)
             {
-                if (Safe) return "Home";
-                if (ReportedAt<0 || People==null) return "Awaiting report";
-                if (Dead==People.Length) return Stats.Human?"No survivors":"Destroyed";
-                if (!Ready)
-                {
-                    for (int i=0;i<People.Length;i++)
-                        if (People[i].Condition==Condition.Unable && People[i].Duty==Duty.Evacuated) return "Wounded in transit";
-                    return "Needs aid";
-                }
-                if (Party>=0) return "Returning to FOB";
-                if (Pending) return Purpose==MovePurpose.Direct ? Label("Sent to ",Place) : Label("Sent: ",Task);
-                if (Busy) return WorkPaused ? "Taking shelter" : EnRoute ? Label("To site ",Place) : Task;
-                if (Garrison>=0 && !EnRoute) return Label(Contact ? "Contact at " : "Holding ",GarrisonName);
-                if (People[0].Transferring) return "Transferring stores";
-                // The first name on the roll is not necessarily the person
-                // doing the work. Preserve a rescue even while others move.
-                bool resting=false, shelter=false, helping=false, approaching=false, waiting=false;
-                int moving=0, running=0, crawling=0, trenched=0;
                 for (int i=0;i<People.Length;i++)
-                {
-                    ref readonly var p=ref People[i];
-                    if (p.Condition is Condition.Dead or Condition.Unable) continue;
-                    if (p.InTrench) ++trenched;
-                    if (p.Duty==Duty.Carrying) return p.Dragging ? "Dragging casualty" : "Carrying casualty";
-                    if (p.Duty==Duty.Assisting)
-                    {
-                        approaching|=p.Approaching;
-                        helping|=!p.Approaching;
-                    }
-                    shelter|=p.Duty==Duty.SeekingShelter;
-                    if (p.Duty==Duty.Moving)
-                    {
-                        ++moving;
-                        if (p.Stance==Stance.Prone) ++crawling;
-                        else if (p.Running) ++running;
-                    }
-                    waiting|=p.HeldUp;
-                    resting |= p.Duty==Duty.Resting;
-                }
-                if (helping) return "Giving aid";
-                if (approaching) return "Going to help";
-                if (shelter) return "Seeking shelter";
-                if (waiting && (People[0].HeldUp || moving==0)) return "Held up";
-                if (TrenchPosts!=null && !waiting)
-                    return trenched==Present ? HoldingTrench : TakingTrench;
-                if (EnRoute) return Label(running*2>moving ? "Running to " : crawling*2>moving ? "Crawling to " : "Moving to ",Place);
-                if (Wounded>0) return "Injured";
-                if (Damaged) return "Damaged";
-                if (resting) return "Resting";
-                if (Contact) return "In contact";
-                return FlightState switch
-                {
-                    DroneState.Launching => "Launching", DroneState.Recalling => "Recalling",
-                    DroneState.Scouting => Holding ? "Holding / Scouting" : "Scouting", _ => Holding ? "Holding" : "Idle"
-                };
+                    if (People[i].Condition==Condition.Unable && People[i].Duty==Duty.Evacuated) return "Wounded in transit";
+                return "Needs aid";
             }
+            if (Party>=0) return "Returning to FOB";
+            if (Pending) return Purpose==MovePurpose.Direct ? Label("Sent to ",Place) : Label("Sent: ",Task);
+            if (Busy) return WorkPaused ? "Taking shelter" : EnRoute ? Label("To site ",Place) : Task;
+            if (Garrison>=0 && !EnRoute) return Label(Contact ? "Contact at " : "Holding ",GarrisonName);
+            if (People[0].Transferring) return "Transferring stores";
+            // The first name on the roll is not necessarily the person
+            // doing the work. Preserve a rescue even while others move.
+            bool resting=false, shelter=false, helping=false, approaching=false, waiting=false;
+            int moving=0, running=0, crawling=0, trenched=0;
+            for (int i=0;i<People.Length;i++)
+            {
+                ref readonly var p=ref People[i];
+                if (p.Condition is Condition.Dead or Condition.Unable) continue;
+                if (p.InTrench) ++trenched;
+                if (p.Duty==Duty.Carrying) return p.Dragging ? "Dragging casualty" : "Carrying casualty";
+                if (p.Duty==Duty.Assisting)
+                {
+                    approaching|=p.Approaching;
+                    helping|=!p.Approaching;
+                }
+                shelter|=p.Duty==Duty.SeekingShelter;
+                if (p.Duty==Duty.Moving)
+                {
+                    ++moving;
+                    if (p.Stance==Stance.Prone) ++crawling;
+                    else if (p.Running) ++running;
+                }
+                waiting|=p.HeldUp;
+                resting |= p.Duty==Duty.Resting;
+            }
+            if (helping) return "Giving aid";
+            if (approaching) return "Going to help";
+            if (shelter) return "Seeking shelter";
+            if (waiting && (People[0].HeldUp || moving==0)) return "Held up";
+            if (TrenchPosts!=null && !waiting)
+            {
+                detail=ActivityDetail.Trench;
+                return trenched==Present ? "Holding trench" : "Taking trench positions";
+            }
+            if (EnRoute) return Label(running*2>moving ? "Running to " : crawling*2>moving ? "Crawling to " : "Moving to ",Place);
+            if (Wounded>0) return "Injured";
+            if (Damaged) return "Damaged";
+            if (resting) return "Resting";
+            if (Contact) return "In contact";
+            if (FlightState==DroneState.Launching) return "Launching";
+            if (FlightState==DroneState.Recalling) return "Recalling";
+            if (FlightState==DroneState.Scouting) return Holding ? "Holding / Scouting" : "Scouting";
+            if (Holding) return "Holding";
+            detail=ActivityDetail.Idle;
+            return "Idle";
         }
+
         internal Group(int id, string call, Role role, int party, int rosterNumber)
             : this(id,call,Profile.Roster[(int)role],party,rosterNumber) {}
 
