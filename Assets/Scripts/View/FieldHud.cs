@@ -53,6 +53,7 @@ namespace Siltline
         string hint;
         int glyphs;
         int fieldHits;
+        (Action action,int id) hover;
         bool pointerOnPanel;
         // Multiplies the alpha of everything drawn while it is below one, so a
         // whole group of marks can fade in or out together.
@@ -129,10 +130,16 @@ namespace Siltline
 
         internal Vector2 ControlCenter(Action action,int id=0)
         {
+            Vector2? first=null;
             foreach (var hit in hits)
-                if (hit.action==action && hit.id==id)
-                    return new Vector2(hit.rect.center.x,h-hit.rect.center.y)*Scale;
-            throw new System.InvalidOperationException($"No {action}:{id} on {play.Menu}");
+            {
+                if (hit.action!=action || hit.id!=id) continue;
+                var center=new Vector2(hit.rect.center.x,h-hit.rect.center.y)*Scale;
+                if (Hit(center,out _)==(action,id)) return center;
+                first??=center;
+            }
+            // The chart centre is also used for projection, even under a marker.
+            return first ?? throw new System.InvalidOperationException($"No {action}:{id} on {play.Menu}");
         }
         public Vector2 ToMap(Vector2 point)
         {
@@ -149,32 +156,27 @@ namespace Siltline
         public (Action action,int value) Hit(Vector2 point,out bool fieldLabel)
         {
             Vector2 p = ToHud(point);
-            fieldLabel=false;
-            pointerOnPanel=false;
-            for(int i=hits.Count-1;i>=fieldHits;--i)
-            {
-                if (!hits[i].rect.Contains(p)) continue;
-                pointerOnPanel=true;
-                return (hits[i].action,hits[i].id);
-            }
-            if (play.Mode!=Tool.Select || play.Dragging) return (Action.Ground,0);
+            int first=play.Mode==Tool.Select && !play.Dragging ? 0 : fieldHits;
             int best=-1;
             float nearest=float.MaxValue;
-            for(int i=0;i<fieldHits && i<hits.Count;++i)
+            // Back to front, so the last drawn mark also wins exact ties.
+            for(int i=hits.Count-1;i>=first;--i)
             {
-                if (!hits[i].rect.Contains(p)) continue;
-                float d=(hits[i].rect.center-p).sqrMagnitude;
-                if (d<=nearest) { nearest=d; best=i; }
+                var r=hits[i].rect;
+                if (!r.Contains(p)) continue;
+                if (i>=fieldHits) { best=i; break; }
+                float d=(r.center-p).sqrMagnitude;
+                if (d<nearest) { nearest=d; best=i; }
             }
+            fieldLabel=best>=0 && best<fieldHits;
             if (best<0) return (Action.Ground,0);
-            fieldLabel=true;
             return (hits[best].action,hits[best].id);
         }
 
         bool Hitbox(Rect r,Action action,string text = null,int id = 0)
         {
             hits.Add((r,action,id));
-            if (!r.Contains(mouse)) return false;
+            if (hover!=(action,id) || !r.Contains(mouse)) return false;
             hint = text;
             return true;
         }
@@ -220,10 +222,17 @@ namespace Siltline
 
         void Border(Rect r,Color32 tint,float thickness = 1)
         {
+            if (r.width<=2*thickness || r.height<=2*thickness)
+            {
+                // A straight drag is a line. Its inset can already be inverted.
+                if (r.width>=0 && r.height>=0)
+                    Block(r.x,r.y,Mathf.Max(thickness,r.width),Mathf.Max(thickness,r.height),tint);
+                return;
+            }
             Block(r.x,r.y,r.width,thickness,tint);
             Block(r.x,r.yMax-thickness,r.width,thickness,tint);
-            Block(r.x,r.y,thickness,r.height,tint);
-            Block(r.xMax-thickness,r.y,thickness,r.height,tint);
+            Block(r.x,r.y+thickness,thickness,r.height-2*thickness,tint);
+            Block(r.xMax-thickness,r.y+thickness,thickness,r.height-2*thickness,tint);
         }
 
         void Stroke(Vector2 from,Vector2 to,float weight,Color32 tint)
@@ -279,13 +288,13 @@ namespace Siltline
         }
 
         void Text(string text,float x,float cy,float size,Color32 tint,Type type = Type.Book,
-                  Align align = Align.Left,float spacing = 0,float max = 0)
+                  Align align = Align.Left,float spacing = 0,float max = float.PositiveInfinity)
         {
-            if (string.IsNullOrEmpty(text)) return;
-            if (max > 0 || align != Align.Left)
+            if (string.IsNullOrEmpty(text) || max<=0) return;
+            if (max < float.PositiveInfinity || align != Align.Left)
             {
                 float length = Length(text,size,type,spacing);
-                if (max > 0 && length > max)
+                if (length > max)
                 {
                     size *= max/length;
                     spacing *= max/length;
@@ -299,13 +308,17 @@ namespace Siltline
             for (int i=0; i<text.Length; ++i)
             {
                 int n = Index(text[i]);
+                float advance=face[n];
                 if (n != 0)
                 {
                     ++glyphs;
-                    Paint(new Rect(x-5*s,top,64*s,64*s),tint,
-                        new Rect((n%32)*64,((int)type*3+n/32)*64,64,64));
+                    // Keep the sheet's five-texel bearing on both sides of the advance.
+                    const float padding=5;
+                    float width=advance+2*padding;
+                    Paint(new Rect(x-padding*s,top,width*s,64*s),tint,
+                        new Rect((n%32)*64,((int)type*3+n/32)*64,width,64));
                 }
-                x += face[n]*s+spacing;
+                x += advance*s+spacing;
             }
         }
 
@@ -415,6 +428,9 @@ namespace Siltline
         void Populate()
         {
             if (!play) return;
+            // Resolve against the same complete layout and scale that received input.
+            hover=Hit(play.Pointer,out bool fieldLabel);
+            pointerOnPanel=hover.action!=Action.Ground && !fieldLabel;
             hits.Clear();
             fieldHits=0;
             chart=default;
@@ -521,16 +537,15 @@ namespace Siltline
             }
             if (play.Mode==Tool.Occupy || play.ShowTrench)
             {
-                string trench=play.TrenchNeeded==0 ? "Click a dug trench  /  Esc to cancel" :
+                hint=play.TrenchNeeded==0 ? "Click a dug trench  /  Esc to cancel" :
                     play.TrenchPlaces.Count==0 ? "No free positions within reach" :
                     !play.TrenchFits ? Join(Phrase("Only {0} of ",play.TrenchPlaces.Count),
                         Phrase("{0} places free  /  Extend the trench or select fewer troops",play.TrenchNeeded)) :
                     Phrase(play.Mode==Tool.Occupy ? "Click to occupy trench  /  {0} infantry  /  Shift to run" :
                         "Right-click to occupy trench  /  {0} infantry  /  Shift to run",play.TrenchNeeded);
-                if (play.Mode==Tool.Occupy) { Toast(trench); return; }
-                hint=trench;
             }
-            if (play.Aiming) MoveArrow();
+            if (play.Mode==Tool.Occupy) Toast(hint);
+            else if (play.Aiming) MoveArrow();
             else if (play.House!=null) HouseOrders(play.House);
             else if (play.Mode != Tool.Select)
             {
