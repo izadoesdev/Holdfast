@@ -737,7 +737,7 @@ namespace Siltline
             truck!=null && truck.Id>=0 && truck.Id<Groups.Count && Groups[truck.Id]==truck ? truck.Supply : null;
 
         public bool CanHaul(Group truck) => CanOrder(truck) && truck.Role==Role.Hauler &&
-            truck.Stats.Cargo>0 && blue[truck.Id].Leader.Mobile;
+            truck.Stats.Cargo>0 && blue[truck.Id] is { Wiped:false, Safe:false, Leader:{ Mobile:true } };
 
         // The player can pick a parked truck on Hold. Suggestions cannot.
         internal bool AvailableTruck(Group truck,bool selected=false) =>
@@ -942,9 +942,30 @@ namespace Siltline
             return true;
         }
 
+        void LostTruck(Section s,SupplyLine line)
+        {
+            DetachSupply(s);
+            Headquarters.LogAt(Ticks,$"{s.Call} lost / supply to {line.Recipient} stopped",true,line.Truck.Position);
+            var site=line.Destination;
+            var target=line.Target;
+            if (!CanSupplyFrom(line.Source) || (site!=null ? !CanSupplyTo(site) : !CanSupplyGroup(target))) return;
+            var truck=SupplyTruck(line.Source,site?.Position ?? target.Position,target);
+            if (truck==null || AssignSupply(truck,line.Source,site,target)!=null) return;
+
+            var next=truck.Supply;
+            next.Set(SupplyStage.Handoff);
+            next.Why=SupplyLine.Tag("From ",s.Call);
+            // A later section can get its distribution turn in this same tick.
+            next.RetryAt=Ticks+10;
+            if (line.Paused) PauseSupply(truck,true);
+            Headquarters.LogAt(Ticks,$"{truck.Call} / took over supply to {line.Recipient} from {s.Call}",false,truck.Position);
+        }
+
         void AdvanceSupply(Section s,SupplyLine line,int rate)
         {
-            if (s.Wiped || s.Safe || !s.Leader.Mobile) { DetachSupply(s); return; }
+            if (s.Wiped || !s.Leader.Mobile) { LostTruck(s,line); return; }
+            if (s.Safe) { DetachSupply(s); return; }
+            if (line.Stage==SupplyStage.Handoff && Ticks<line.RetryAt) return;
             var source=line.Source;
             var site=line.Destination;
             var recipient=line.Target==null ? null : blue[line.Target.Id];
