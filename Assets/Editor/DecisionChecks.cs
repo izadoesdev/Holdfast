@@ -80,6 +80,7 @@ namespace Siltline.Editor
             Require(fresh.Orders.Exists(d=>d.Group==depleted.Id && d.Reason=="Hold the line"),
                 "Survivors still waiting for unavailable replacements instead of defending the base");
             MixedRoster(vale,field);
+            EscortCoverage(vale,field);
             ResponseCooldown(vale,field);
             ObjectiveArrival(vale,field,false);
             ObjectiveArrival(vale,field,true);
@@ -862,30 +863,35 @@ namespace Siltline.Editor
                 string.Join(", ",game.ResidentDesk.Units.ConvertAll(g=>g.Role.ToString())));
         }
 
-        static void MixedRoster(Vale vale,Battlefield field)
+        static Force MixedForce(Vale vale,Battlefield field,CommandPost reports,int tick)
         {
-            const int tick=14*60*20;
             var own=new Force(-1,vale.home,"Test",0) { Supplies=1000, Personnel=80 };
             own.Sites.Add(new Site { Side=-1,Type=Works.Bunkhouse,Position=vale.home });
             own.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
             ResearchChecks.Unlock(own,Role.Guard);
             own.Sites.Add(new Site { Side=-1,Type=Works.ForwardBase,Position=vale.home+Vector2.right*40 });
             ResearchChecks.Unlock(own,Role.Tank);
+            var start=vale.home+Vector2.right*12;
+            Register(reports,field,Role.Engineer,start,tick);
+            for (int i=0;i<5;++i) Register(reports,field,Role.Line,start,tick);
+            Register(reports,field,Role.Guard,start,tick);
+            own.Count=reports.Units.Count;
+            return own;
+        }
+
+        static void AddVehicles(Force own,Battlefield field,CommandPost reports,int tick,Role[] models)
+        {
+            // Keep vehicles off the blocked FOB cell and away from their meeting points.
+            for (int i=0;i<models.Length;i++)
+                Register(reports,field,models[i],own.Yard+new Vector2(5+i*6,-18),tick);
+            own.Count=reports.Units.Count;
+        }
+
+        static void MixedRoster(Vale vale,Battlefield field)
+        {
+            const int tick=14*60*20;
             var reports=new CommandPost();
-            void Add(Role role)
-            {
-                int id=own.Count++;
-                // Do not start all four vehicles on the same blocked FOB cell:
-                // the first could already be at the proposed meeting point.
-                var start=vale.home+(Profile.Roster[(int)role].Travel==Travel.Wheel ?
-                    new Vector2(5+(id-7)*6,-18) : Vector2.right*12);
-                var team=new Section(id,-1,role,"Test "+id,start,-1,field,id*100);
-                reports.Register(team);
-                reports.Receive(new RollCall(team,tick),tick);
-            }
-            Add(Role.Engineer);
-            for (int i=0;i<5;++i) Add(Role.Line);
-            Add(Role.Guard);
+            var own=MixedForce(vale,field,reports,tick);
             var buyer=new Commander(own,vale.relays);
             var models=new[]{Role.Tank,Role.Warden,Role.IFV,Role.AFV};
             foreach (var role in models)
@@ -898,7 +904,7 @@ namespace Siltline.Editor
             }
             own.Queue.Clear();
             own.Reserved=0;
-            foreach (var role in models) Add(role);
+            AddVehicles(own,field,reports,tick,models);
             reports.BaseReport(0,vale.home+Vector2.right*100,true,tick);
             var ai=new Commander(own,vale.relays);
             ai.Think(reports,tick);
@@ -916,6 +922,61 @@ namespace Siltline.Editor
                 reports.Units[d.Group].Role==Role.Tank),$"Expected one Line, one Guard and all vehicles: {groups} groups, {members} members, {support.Count} support; "+string.Join(", ",ai.Orders.ConvertAll(d=>$"{d.Group}:{d.Reason}")));
             ai.Think(reports,tick+100);
             Require(!ai.Orders.Exists(d=>d.Group>=0),"Mixed roster reordered after five seconds");
+        }
+
+        static void EscortCoverage(Vale vale,Battlefield field)
+        {
+            int tick=14*60*20;
+            var reports=new CommandPost();
+            var own=MixedForce(vale,field,reports,tick);
+            var models=new[]{Role.Tank,Role.IFV,Role.AFV};
+            AddVehicles(own,field,reports,tick,models);
+            reports.BaseReport(0,Battlefield.Mirror(vale.home),true,tick);
+            var ai=new Commander(own,vale.relays);
+            void Review(int elapsed)
+            {
+                tick+=elapsed;
+                foreach (var g in reports.Units) g.ReportedAt=tick;
+                ai.Think(reports,tick,false);
+            }
+            void CheckEscorts(int groups)
+            {
+                var targets=reports.Units.FindAll(g=>ai.Committed(g.Id)).ConvertAll(g=>"Support "+g.Call);
+                Require(targets.Count==groups,$"Expected {groups} groups, got {targets.Count}");
+                var escorts=new int[groups];
+                var points=new System.Collections.Generic.HashSet<Vector2>();
+                foreach (var vehicle in reports.Units)
+                {
+                    if (!Profile.Armored(vehicle.Role)) continue;
+                    var orders=ai.Orders.FindAll(d=>d.Group==vehicle.Id);
+                    Require(orders.Count==1,$"{vehicle.Call} received {orders.Count} orders");
+                    var order=orders[0];
+                    Require(points.Add(order.Point),"Shared support destination: "+order.Point);
+                    int target=targets.IndexOf(order.Reason);
+                    Require(target>=0,$"Uncommitted escort for {vehicle.Call}: {order.Reason}");
+                    ++escorts[target];
+                }
+                // No group gets a second vehicle while another committed group has none.
+                Require(Mathf.Max(escorts)-Mathf.Min(escorts)<=1,
+                    "Vehicles piled on one group: "+string.Join(", ",targets.ConvertAll(t=>t+" x"+escorts[targets.IndexOf(t)])));
+            }
+
+            Review(0);
+            CheckEscorts(2);
+            // Report the opening pair through each stop, then stall at the base
+            // so the next attempt can draw on the reserves.
+            for (int i=0;i<3;i++)
+            {
+                foreach (var g in reports.Units)
+                    if (ai.Committed(g.Id)) g.Position=ai.Operations[^1].Objective;
+                Review(200);
+                Review(200);
+                Review(1200);
+            }
+            Review(200);
+            Review(1400);
+            Review(1800);
+            CheckEscorts(4);
         }
     }
 }
