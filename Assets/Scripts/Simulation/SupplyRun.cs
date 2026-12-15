@@ -925,13 +925,15 @@ namespace Siltline
                 line.Bay is Vector2 bay && DistanceSquared(s.Position,bay)<=SupplyRun.DockReach*SupplyRun.DockReach;
             Site unsafeSite=line.Loading && Contested(line.Source) ? line.Source :
                 site!=null && !unloading && Contested(site) ? site : null;
-            bool fighting=unsafeSite!=null || target!=null &&
+            // An empty truck still loads at a quiet pickup, so it is ready
+            // when the group needs stores or the fighting ends.
+            bool fighting=unsafeSite!=null || target!=null && !line.Loading &&
                 (Contested(target) || target.EnRoute && Contested(Headquarters,anchor,Ticks));
             // Keep the quiet period even if a stocked report intervenes.
             if (fighting) line.ClearAt=-1;
             else if (line.ClearAt<0) line.ClearAt=Ticks+ResumeTicks;
             else if (Ticks>=line.ClearAt) line.ClearAt=0;
-            if (target!=null && !NeedsStores(target))
+            if (target!=null && !line.Loading && !NeedsStores(target))
             {
                 if (line.Stage!=SupplyStage.Standby)
                 {
