@@ -1,7 +1,7 @@
 # Siltline player manual
 
-You command the blue company at **FOB Alder**. The red company starts at
-**FOB Thorn**. Click the objective at the top of the screen to see what
+In solo play you command the blue company at **FOB Alder**. The red
+company starts at **FOB Thorn**. Click the objective at the top to see what
 counts toward a win. Press **F1** for the Field guide or jump to the
 [controls](#controls).
 
@@ -13,8 +13,8 @@ counts toward a win. Press **F1** for the Field guide or jump to the
 
 On the title screen, choose **Learn to play** for a guided solo battle.
 Choose **New battle** to pick the district, mode, supplies and difficulty
-yourself. **Deploy** starts the match. **LAN co-op** is for two desktop
-players. **What's new** opens the release notes.
+yourself. **Deploy** starts the match. **LAN** offers co-op and versus for
+up to 4 desktop players. **What's new** opens the release notes.
 
 ## Your first battle
 
@@ -27,13 +27,14 @@ again so teams can move and deliveries can arrive.
 3. **Move your selection.** Right-click open ground nearby. Watch for the order marker and the unit's reply.
 4. **Recruit a squad.** Wait for the first delivery, about 15 seconds into play. Press **R** for **Recruit → Infantry**, then **1** for the six-person squad. Look for it in the queue.
 5. **Start construction.** Press **T** and drag a short line across clear ground near the base. Release when the preview is green. A trench costs work time alone.
-6. **Plan research.** Press **U**, pick a branch and click a study. You can queue it before you have a lab. **Auto** also counts.
+6. **Plan research.** Press **U**, pick a branch and click a study. You can queue it before you have a lab. **Auto** also counts. Press **U** again to see the next step.
 7. **Read the radio log.** Press **L**. Choose **Show** to visit a report with a location, or press **L** again to close the log.
 8. **Take a flag.** Select infantry, open **Map** with **M** and right-click a neutral flag's name. Let the clock run. The flag turns blue once your side holds it alone for 20 seconds.
 
 Finish the checklist and keep playing for the win. **F1 → Training** shows
-your progress. You can skip a step, end guidance or start it in an existing
-solo battle. In a base mode the final step is to take an enemy base.
+your progress and lets you start training in an existing solo battle.
+Use **Skip step** or **End training** on the card in the field.
+In a base mode the final step is to take an enemy base.
 **Resume training** on the title screen starts a fresh battle at your next
 step. **Replay training** starts the checklist over.
 
@@ -42,7 +43,7 @@ step. **Replay training** starts the checklist over.
 Open **Towns**, **Flags** or **Bases** beside the score. Click a flag name
 to look there. Right-click it with a unit selected to send the unit there.
 
-- **Town Control** — Each of the five flags you hold earns one point per second. Reach the chosen goal with a lead. A tie plays on.
+- **Town Control** — There are five flags. Each one you hold earns one point per second. Reach the chosen goal with a lead. A tie plays on.
 - **Conquest** — Take every enemy FOB while keeping at least one of yours. There is no time limit.
 - **Holdout** — Keep FOB Alder until time runs out. Taking all enemy FOBs wins early. Losing Alder ends the match.
 - **Breakthrough** — Take FOB Thorn before the deadline. Keep at least one FOB of your own.
@@ -156,17 +157,25 @@ category.
 
 See [difficulty and settings](README.md#difficulty-and-settings) for every category.
 
-## LAN co-op
+## LAN co-op and versus
 
-Use the same desktop build on two computers on the same local network.
-One player chooses **LAN co-op → Set up game**, picks the rules and selects
-**Host game**. The other opens **LAN co-op**, then selects the host or
-enters its address and chooses **Join**. The host selects **Start battle**.
+LAN supports up to 4 players on desktop. Players on one side play co-op
+against the AI. Players on opposing sides play versus. Each side sees
+only what its own troops report. Training is solo only.
 
-You share orders, resources, research, speed and pause. Your camera,
-selection and panels are separate. Opening a menu or the guide leaves
-the clock alone. Close it and press **Space** to pause for both players.
-Leaving ends the session for both. [Network details](README.md#lan-co-op).
+1. Use the same desktop version on every computer on the local network.
+2. The host opens **LAN → Set up game**, chooses the district and rules, then selects **Host game**.
+3. Guests open **LAN** and select the game, or type the host's IPv4 address and choose **Join**.
+4. The host assigns each player to **FOB Alder** or **FOB Thorn**. For co-op, put everyone on Alder.
+5. Guests press **Ready**. If the host changes teams or settings, press **Ready** again. Once everyone is ready, the host selects **Start battle**.
+
+Teammates share orders, resources and research. Each player has a separate
+camera, selection and panels. Opening the guide or menu leaves the clock
+alone. Back on the field, press **Space** to pause or resume for all players.
+Everyone shares the same speed.
+
+A disconnected guest can rejoin with the same host address. If the host
+leaves, the battle ends. See [network details](README.md#lan-co-op-and-versus).
 
 ## Controls
 
@@ -216,7 +225,7 @@ cards. **Num** means the numeric keypad.
 | U | Field | Open or close Research. |
 | M / L | Field | Open or close Map or Radio. |
 | N / Shift+N | Field | Visit the next urgent report or return to the original view. |
-| Space | Field | Pause or resume for everyone. |
+| Space | Field | Pause or resume for all players. |
 | [ / ] | Field | Step down or up through 0.5×, 1×, 2×, 3× and 4×. |
 | . | Field | Return to 1× or switch from 1× to the saved fast speed. |
 | Esc | Field | Cancel the current action, close panels, clear selection, then open Menu. |
@@ -237,4 +246,4 @@ cards. **Num** means the numeric keypad.
 - **A squad won't arrive.** Check free people, supplies, unit slots and the dispatch queue. Let the clock run and keep the entrance clear.
 - **Research is waiting.** Check the lab and RP total. After a cancellation, select **Resume queue** if shown.
 - **The interface disappeared.** Press **F2**. If only **Units** is missing, turn on **Settings → Interface → Unit roster**.
-- **The host is missing.** Check both versions and local network access. Enter the address shown on the host's screen and choose **Join**.
+- **The host is missing.** Check the version and local network access on every computer. Enter the address shown on the host's screen and choose **Join**.

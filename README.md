@@ -1,8 +1,9 @@
 # Siltline — Low Water
 
-An original solo and two-player co-op RTS set in the Alder valley and surrounding uplands in 2027.
+An original RTS set in the Alder valley and surrounding uplands in 2027.
+Play solo or with up to four players in desktop LAN co-op or versus.
 [VISION.md](VISION.md) describes the wider game. Each battle is a live skirmish
-between your company at FOB Alder and the resident force at FOB Thorn. Choose the objective before deploying.
+between FOB Alder and FOB Thorn. Choose the objective before deploying.
 
 ## Play
 
@@ -13,20 +14,14 @@ To play from source, open the project in Unity **6000.7.0f1**, load
 `Assets/Scenes/LowWater.unity` and press Play. The scene generates the field
 at runtime. The imported art is included; you don't need Blender to play.
 
-### LAN co-op
+### LAN co-op and versus
 
-Use the same desktop build on two computers on a trusted local network.
-Both players command one company against the AI. Your camera, selection and
-open panels are independent. Orders, resources, research, pause and speed are shared.
+Use the same desktop version on every computer on a trusted local network.
+The host assigns up to four players to FOB Alder or FOB Thorn. Play on one
+side against the AI or split into opposing sides for versus.
+See the [player manual](MANUAL.md#lan-co-op-and-versus) for hosting, joining,
+choosing sides and reconnecting.
 
-1. On the first computer choose **LAN co-op → Set up game**. Choose a district
-   and rules, then select **Host game**.
-2. On the second computer open **LAN co-op** and select the host. If the game
-   does not appear, type or paste the IPv4 address on the host screen and choose **Join**.
-3. The host selects **Start battle** when both players are connected.
-
-Space pauses or resumes for both players. **Menu** opens your own menu without
-changing the clock. Leaving or disconnecting ends the session. Retry starts a new session.
 Allow Siltline on your local network. Games use TCP port 47621 and discovery
 uses UDP on the same port. Browser play is solo only.
 
@@ -42,8 +37,7 @@ Mac and Windows builds check for newer public versions at launch. **Updates**
 on the title screen lets you check again, download a verified ZIP, or turn on
 automatic downloads. **Install and restart** verifies the package again, backs
 up the current game and starts the new version. Back cancels preparation.
-Both computers in a LAN game need the same build. This update changes how
-the peers track vehicle loads and rejects older LAN sessions. Copies without
+Every computer in a LAN game needs the same build. Copies without
 the Updates menu need one manual upgrade from the
 [releases page](https://github.com/izadoesdev/Siltline/releases/latest).
 
@@ -181,8 +175,8 @@ times stay the same.
 - **Interface** covers HUD size, menu motion, opening tips, tooltips, roster,
   radio popups, message duration and elapsed time. Timed objectives keep the countdown.
 - **Gameplay** controls start paused, pause on focus loss and fast-forward speed.
-- **Settings → Gameplay → Fog of war** is on by default. Turn it off at the
-  title or during a match to see enemy units and bases live on the field and map.
+- **Settings → Gameplay → Fog of war** is on by default. In solo play, turn it off
+  at the title or during a match to see enemy units and bases live on the field and map.
   This saves locally. Both sides keep their normal sight, targeting and radio reports.
 
 **Start with one FOB, four engineers, one excavator and one loaded supply truck.** Town Control also
