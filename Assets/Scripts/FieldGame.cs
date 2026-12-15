@@ -406,7 +406,7 @@ namespace Siltline
                 previousUpdate=0;
             }
             // Headless checks control their own timed windows and never upload.
-            if (!SavedOptions.Check && !Application.isEditor && Application.platform!=RuntimePlatform.WebGLPlayer)
+            if (!SavedOptions.Check && !Application.isEditor)
             {
                 if (Timings.On!=record) Timings.Reset();
                 Timings.On=record;

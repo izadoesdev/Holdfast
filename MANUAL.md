@@ -198,7 +198,8 @@ See [difficulty and settings](README.md#difficulty-and-settings) for every categ
 
 ## Match diagnostics
 
-In the desktop game, open **Settings → Gameplay → Diagnostics**.
+Open **Settings → Gameplay → Diagnostics**. If your browser signals Global
+Privacy Control or Do Not Track, only Local and Off are available.
 
 - **Share** is the default. It keeps local logs and sends a summary to
   Databuddy when a match ends or you leave it through the menu. The summary

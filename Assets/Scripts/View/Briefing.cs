@@ -892,7 +892,8 @@ namespace Siltline
             if (prefs.Page==prefs.DiagnosticsPage)
             {
                 Text("Local keeps logs here for 14 days. Off stops recording.",x,y+400,18,paper,max:r.xMax-x);
-                Text("Share sends results and performance totals to Databuddy. No names, IDs or logs.",x,y+426,18,paper,max:r.xMax-x);
+                Text(!MatchSharing.Allowed ? "Your browser privacy settings block Databuddy." :
+                    "Share sends results and performance totals to Databuddy. No names, IDs or logs.",x,y+426,18,paper,max:r.xMax-x);
             }
             Shade(new Rect(x,y+460,r.xMax-x,40),slate,ink);
             Text(help,x+12,y+480,18,paper,max:r.xMax-x-24);

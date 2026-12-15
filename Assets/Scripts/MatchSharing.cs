@@ -28,11 +28,20 @@ namespace Siltline
             public int count=0;
         }
 
+#if UNITY_WEBGL && !UNITY_EDITOR
+        [System.Runtime.InteropServices.DllImport("__Internal")] static extern int FieldSharingAllowed();
+        [System.Runtime.InteropServices.DllImport("__Internal")] static extern void FieldShareMatch(string endpoint,string message);
+        [System.Runtime.InteropServices.DllImport("__Internal")] static extern void FieldStopSharing();
+        internal static bool Allowed => FieldSharingAllowed()!=0;
+#else
+        internal static bool Allowed => true;
+#endif
+
         CancellationTokenSource consent;
 
         internal void SetEnabled(bool share)
         {
-            if (!share || SavedOptions.Check || Application.isEditor || Application.platform==RuntimePlatform.WebGLPlayer)
+            if (!share || SavedOptions.Check || Application.isEditor || !Allowed)
                 Dispose();
             else consent ??= new CancellationTokenSource();
         }
@@ -40,9 +49,14 @@ namespace Siltline
         internal void Close(MatchReport report)
         {
             if (consent==null) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            if (Allowed) FieldShareMatch(Endpoint,JsonUtility.ToJson(new Envelope { source="web", properties=report }));
+#else
             _=Submit(report,consent.Token);
+#endif
         }
 
+#if !UNITY_WEBGL || UNITY_EDITOR
         async Task Submit(MatchReport report,CancellationToken token)
         {
             try
@@ -100,8 +114,13 @@ namespace Siltline
             return reply.IsSuccessStatusCode ? await reply.Content.ReadAsStringAsync().ConfigureAwait(false) : null;
         }
 
+#endif
+
         public void Dispose()
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            if (consent!=null) FieldStopSharing();
+#endif
             consent?.Cancel();
             consent?.Dispose();
             consent=null;
