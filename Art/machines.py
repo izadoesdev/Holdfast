@@ -1551,14 +1551,22 @@ def ifv():
 
 def relay_body(m):
     """Six-wheel radio van with a forward cab and a raised equipment bay."""
-    m.hull([(.47,1.15,4.56,.235,0,0),(.89,1.382,5.27,.23,0,.07),
-            (1.203,1.52,5.39,.227,0,.01)],"dust","alloy")
-    m.hull([(1.173,1.558,5.382,.22,0,.01),(1.288,2.462,5.561,.274,0,.012),
-            (1.594,2.326,5.405,.244,0,.043),(1.786,2.249,4.536,.208,0,.45)],
+    # Leave room for full steering lock below the shoulders and bump travel above.
+    m.hull([(.47,.901,4.56,.11,0,0),(.89,.954,5.27,.13,0,.07),
+            (1.317,1.312,5.39,.161,0,.01)],"dust","alloy")
+    hood=[(1.594,2.326,5.405,.244,0,.043),(1.786,2.249,4.536,.208,0,.45)]
+    m.hull([(1.3,1.558,5.382,.22,0,.01),(1.374,2.462,5.561,.274,0,.012),*hood],
            "armor","panel",{**{(0,i):"dust" for i in range(8)},(2,0):"fleck"})
-    # A deep windscreen with a faceted brow. Split the glass at the door pillars.
-    m.hull([(1.754,2.244,4.43,.235,0,.462),(2.375,1.992,3.807,.213,0,.689)],
-           "glass","hull",{(0,i):"fleck" for i in (1,3,4,5,7)})
+    nose,brow=(Vector((0,y,z-depth/2)) for y,_,depth,_,_,z in hood)
+    slope=Vector((0,0,1)).rotation_difference(brow-nose)
+    # Break the side face at the pillar so only the cab uses window glass.
+    sill=Vector((1.122,1.754,0))
+    eave=Vector((.996,2.375,0))
+    cabin=[]
+    for (x,y,_),front,rear,cut in ((sill,-1.753,2.677,.235),(eave,-1.2145,2.5925,.213)):
+        side=[(x-cut,y,front),(x,y,front+cut),(x,y,-.104),(x,y,rear-cut),(x-cut,y,rear)]
+        cabin.append(side+[(-u,h,z) for u,h,z in reversed(side)])
+    m.sweep(cabin,"fleck","hull",{(0,i):"glass" for i in (1,7,9)})
     m.rounded((0,2.42,.684),(2.098,.152,3.964),"hull",.038,cut=.22)
     m.bar((0,1.72,-1.798),(0,2.409,-1.214),.066,.076,"armor")
     m.rounded((0,1.419,-2.715),(1.148,.26,.152),"trim",.031,side={(1,0):"louver"})
@@ -1567,21 +1575,28 @@ def relay_body(m):
     lights(m,.864,1.417,-2.714)
     d=m.detail
     for s in SIDES:
-        # Segmented arch caps, mudflaps and a recessed step between axles.
-        for z in (-1.68,.48,1.79):
-            m.block((s*1.123,1.261,z),(.412,.081,1.287),"armor",.065)
-            d.block((s*1.051,.818,z+.655),(.474,.85,.054),"rubber",rot=rotation(-4))
-            studs(d,(s*1.327,1.261,z-.467),(s*1.327,1.261,z+.467),2,.016,"steel",(s,0,0))
-        m.block((s*.885,.893,-.596),(.47,.51,.756),"panel",.04)
+        # One continuous rear arch carries the flap behind the tandem.
+        for start,end in ((-2.358,-1.002),(-.19,2.46)):
+            z=(start+end)/2
+            m.hull([(1.308,.412,end-start,.059,s*1.123,z),
+                    (1.421,.412,end-start-.215,.049,s*1.123,z)],"armor","hull")
+            d.block((s*1.051,.868,end-.026),(.474,.961,.048),"rubber",rot=rotation(-4))
+            studs(d,(s*1.327,1.365,start),(s*1.327,1.365,end),2,.016,"steel",(s,0,0))
+        m.block((s*.885,.978,-.596),(.47,.691,.756),"panel",.04)
         m.block((s*1.055,.623,-.596),(.461,.085,.835),"steel",.032,top="vent")
-        # The door and the rear instrument bay follow the sloping cabin wall.
-        m.bar((s*1.131,1.726,-.104),(s*.983,2.427,-.104),.103,.118,"hull")
-        m.rounded((s*1.064,2.054,1.139),(.105,.652,2.524),"fleck",.023,rotation(0,0,s*11))
-        for j in range(3):
-            z=.315+.826*j
-            m.rounded((s*1.137,1.986,z),(.107,.442,.743),"panel",.016,rotation(0,0,11*s))
-            m.block((s*1.195,1.933,z),(.028,.144,.677),"team",rot=rotation(0,0,11*s))
-            d.block((s*1.183,2.099,z),(.062,.044,.264),"steel",.009)
+        # A recessed intake between two service doors, all on the same raked wall.
+        wall=Vector((s*sill.x,sill.y,0))
+        rake=Vector((0,1,0)).rotation_difference(Vector((s*eave.x,eave.y,0))-wall)
+        m.block(wall+rake @ Vector((0,.315,-.104)),(.103,.68,.118),"hull",rot=rake)
+        for z in (.29,1.997):
+            door=wall+rake @ Vector((s*.048,.295,z))
+            m.rounded(door,(.117,.536,.64),"panel",.023,rake)
+            m.block(door+rake @ Vector((s*.06,-.081,0)),(.028,.144,.588),"team",rot=rake)
+            d.block(door+rake @ Vector((s*.069,.119,0)),(.047,.047,.246),"alloy",.009,rake)
+        vent=wall+rake @ Vector((s*.021,.295,1.144))
+        m.rounded(vent,(.069,.526,.986),"louver",.022,rake)
+        for y in (-.162,0,.162):
+            m.block(vent+rake @ Vector((s*.068,y,0)),(.096,.067,.941),"armor",.016,rake)
         m.block((s*1.181,1.555,-.707),(.104,.36,.924),"armor",.028)
         d.tube([(s*1.219,1.679,-.32),(s*1.272,1.664,-.35),
                 (s*1.272,1.664,-.533),(s*1.217,1.68,-.559)],.019,"alloy",6)
@@ -1590,38 +1605,45 @@ def relay_body(m):
         d.rounded((s*1.398,2.037,-1.421),(.145,.298,.084),"trim",.021,side={(1,4):"glass"})
         d.bar((s*.719,1.774,-1.758),(s*.236,1.881,-1.666),.027,.043,"coal")
         cage(d,s*.864,1.418,-2.762,.427,.202)
-        m.rounded((s*.619,1.737,-2.161),(.542,.047,.727),"armor",.013,rotation(-12.45),top="louver")
+        m.rounded((nose+brow)/2+slope @ Vector((s*.619,.018,0)),(.542,.047,.727),
+                  "armor",.013,slope,top="louver")
         m.block((s*.932,1.445,2.771),(.277,.134,.069),"red",.016)
         m.block((s*.649,2.499,-.788),(.36,.026,.645),"team")
-        d.tube([(s*.954,2.479,.996),(s*.954,2.605,1.13),
-                (s*.954,2.605,2.239),(s*.954,2.471,2.319)],.024,"alloy",7)
+        d.tube([(s*.954,2.479,1.362),(s*.954,2.605,1.471),
+                (s*.954,2.605,2.061),(s*.954,2.471,2.144)],.024,"alloy",7)
     m.rounded((0,1.837,2.693),(1.384,1.133,.161),"armor",.052)
-    m.pipe((.263,1.864,2.732),(.263,1.864,3.048),.507,"rubber",cap="hub",n=24)
-    m.pipe((.263,1.864,3.045),(.263,1.864,3.104),.166,"alloy",cap="steel",n=10)
+    m.lathe((.263,1.864,2.732),(.263,1.864,3.048),
+            [(0,.449),(.19,.507),(.79,.507),(1,.445)],"rubber",24,top="hub")
+    m.lathe((.263,1.864,3.045),(.263,1.864,3.104),[(0,.166),(1,.146)],"alloy",12,top="steel")
     m.rounded((.19,2.553,1.991),(1.353,.132,.824),"armor",.024,top="louver")
 
 
 def aerials(m):
-    # The sprung foot follows body roll. Set the mast aft of the pod's sweep.
-    m.block((-.778,2.516,1.992),(.35,.143,.372),"armor",.024)
-    mast=m.joint("Mast",(-.778,2.563,1.992))
-    mast.bar(mast.pivot,(-.778,2.562,2.443),.246,.151,"alloy")
-    mast.lathe((-.778,2.541,2.435),(-.778,4.578,2.435),
-               [(0,.137),(.13,.131),(.16,.098),(.55,.098),(.56,.069),(1,.061)],"steel",8)
-    for y,r in ((2.776,.143),(3.608,.12),(4.393,.083)):
-        mast.pipe((-.778,y,2.435),(-.778,y+.122,2.435),r,"trim",n=8)
-    # Angle the array across the roof so its span reads in profile as well as from above.
-    swivel=rotation(0,35)
-    def offset(x,y):
-        return Vector((-.778,y,2.435))+swivel @ Vector((x,0,0))
-    mast.bar(offset(0,3.263),offset(.649,4.198),.081,.094,"armor")
+    # The cable stays on the fixed shoe. Only the post above it flexes.
+    x,z=-.76,2.372
+    m.lathe((x,2.475,z),(x,2.655,z),[(0,.25),(.4,.25),(.81,.175),(1,.171)],
+            "armor",16,top="trim",side={(0,i):"trim" for i in range(16)})
+    m.tube([(x,2.548,2.213),(-.708,2.55,1.772),(-.748,2.55,1.439),
+            (-.911,2.55,1.234),(-1.064,2.512,1.158),(-1.117,2.43,1.144),
+            (-1.116,2.252,1.144)],.052,"coal",8)
+    m.detail.block((-.708,2.542,1.772),(.147,.117,.055),"alloy",.016)
+    mast=m.joint("Mast",(x,2.611,z))
+    mast.lathe(mast.pivot,(x,4.578,z),
+               [(0,.137),(.13,.131),(.16,.098),(.55,.098),(.56,.069),(1,.061)],"steel",10)
+    for y,r in ((2.675,.155),(3.608,.12),(4.393,.083)):
+        mast.lathe((x,y,z),(x,y+.122,z),[(0,r),(1,r*.938)],"trim",10)
+    # Keep the blue ends separated in the usual three-quarter view.
+    swivel=rotation(0,-12)
+    def offset(distance,y):
+        return Vector((x,y,z))+swivel @ Vector((distance,0,-.364))
+    mast.bar((x,3.263,z),offset(.649,4.198),.081,.094,"armor")
     mast.block(offset(.649,4.24),(.159,1.295,.144),"trim",rot=swivel)
     for y,length in ((3.819,2.259),(4.163,1.902),(4.526,1.613),(4.846,1.368)):
-        mast.block(offset(.649,y),(length,.126,.157),"cream",rot=swivel)
+        mast.block(offset(.649,y),(length-.398,.111,.142),"cream",.035,swivel)
         mast.block(offset(.649,y-.064),(.149,.103,length*.761),"trim",rot=swivel)
         for s in SIDES:
-            mast.block(offset(.649+s*(length*.5-.114),y),(.236,.154,.173),"team",rot=swivel)
-    mast.pipe((-.778,4.538,2.435),(-.778,4.667,2.435),.079,"amber",n=8)
+            mast.block(offset(.649+s*(length*.5-.114),y),(.236,.145,.173),"team",.041,swivel)
+    mast.lathe((x,4.538,z),(x,4.711,z),[(0,.089),(.79,.089),(1,.066)],"amber",10)
 
 
 def afv():
@@ -1630,17 +1652,17 @@ def afv():
     wheels(m,(-1.68,.48,1.79),1.052,.567,.444,compact=True)
     relay_body(m)
     aerials(m)
-    # The low communications pod turns independently of the mast.
-    m.pipe((0,2.491,.371),(0,2.65,.371),.591,"trim",cap="armor",n=14)
-    t = m.joint("Turret",(0,2.65,.371))
-    t.rounded((0,2.767,.371),(.86,.274,.775),"armor",.051)
-    t.rounded((0,3.126,.325),(1.179,.542,.245),"hull",.072,rotation(-16),side={(1,0):"visor"})
-    t.block((0,3.129,.462),(.887,.209,.056),"team",.021,rotation(-16))
-    t.rounded((.48,2.83,.305),(.36,.31,.63),"panel",.04)
-    slide(m,(.48,2.83,.05),(.48,2.83,-1.62),.064,"coal")
+    # Keep the whole pod forward of the flexing mast.
+    m.lathe((0,2.481,0),(0,2.65,0),[(0,.631),(.26,.631),(.78,.571),(1,.571)],"trim",16,top="armor")
+    t = m.joint("Turret",(0,2.65,0))
+    t.rounded((0,2.767,0),(.86,.274,.775),"armor",.051)
+    t.rounded((0,3.126,-.046),(1.179,.542,.245),"hull",.072,rotation(-16),side={(1,0):"visor"})
+    t.block((0,3.129,.091),(.887,.209,.056),"team",.021,rotation(-16))
+    t.rounded((.48,2.83,-.066),(.36,.31,.63),"panel",.04)
+    slide(m,(.48,2.83,-.321),(.48,2.83,-1.991),.064,"coal")
     d = m.joint("Turret_Detail",t.pivot)
     for x in (-.44,-.228,0,.228,.44):
-        d.block((x,3.096,.181),(.033,.348,.077),"alloy",rot=rotation(-16))
+        d.block((x,3.096,-.19),(.033,.348,.077),"alloy",rot=rotation(-16))
     return m
 
 

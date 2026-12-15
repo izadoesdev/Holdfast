@@ -263,8 +263,11 @@ def relay():
     """Square radio shelter, reels and a tilted reflector on a sprung mast."""
     m=FieldModel("AFV")
     wheels(m,(-1.68,.48,1.79),1.052,.567,.444,compact=True,dished=True)
-    m.block((0,.847,.039),(1.641,.554,5.166),"coal",.079)
-    m.rounded((0,1.294,.018),(2.467,.247,5.609),"armor",.07,cut=.163)
+    # Step the chassis in at the steering axle. Both sections meet the raised deck.
+    m.block((0,.948,-1.845),(.954,.756,1.806),"coal",.079)
+    m.hull([(.57,1.409,3.168,.136,0,.584),(1.326,1.61,3.565,.113,0,.782)],"coal")
+    # Stop the deck behind the lamp housings, below the shelter's overhang.
+    m.rounded((0,1.385,-.037),(2.467,.154,5.499),"armor",.041,cut=.163)
     m.hull([(1.348,2.324,2.157,.138,0,-1.739),(1.783,2.331,2.157,.138,0,-1.739),
             (2.487,2.171,1.661,.163,0,-1.498)],"hull","armor",
            {(1,i):"glass" for i in (0,2,6)})
@@ -275,31 +278,53 @@ def relay():
     lamps(m,(.908,1.531,-2.821),(.932,1.445,2.821))
     m.rounded((0,2.207,1.027),(2.428,1.69,3.092),"armor",.083,top="panel")
     m.rounded((0,3.039,1.027),(2.501,.117,3.181),"hull",.043)
+    d=m.detail
     for s in SIDES:
-        m.block((s*1.206,1.311,.026),(.209,.124,5.187),"dust",.04)
+        m.block((s*1.206,1.38,.026),(.209,.144,5.187),"dust",.04)
+        m.rounded((s*.996,.939,-.582),(.446,.802,.774),"armor",.064)
+        m.block((s*1.095,.563,-.582),(.451,.088,.825),"steel",.034,top="vent")
+        # Split the cab side into a narrow quarter light and a full door.
+        m.bar((s*1.174,1.761,-2.047),(s*1.088,2.481,-1.93),.074,.089,"hull")
+        m.rounded((s*1.17,1.627,-1.431),(.087,.348,1.154),"panel",.019)
+        d.block((s*1.222,1.703,-1.041),(.044,.054,.223),"trim",.012)
+        d.bar((s*.793,1.807,-2.819),(s*.219,1.956,-2.711),.031,.041,"coal")
+        d.tube([(s*1.136,1.824,-2.388),(s*1.384,1.902,-2.407),
+                (s*1.384,2.261,-2.407),(s*1.066,2.387,-2.173)],.023,"alloy")
+        d.rounded((s*1.384,2.082,-2.412),(.18,.336,.098),"trim",.024,side={(1,4):"glass"})
         for z in (-.338,1.046,2.402):
             m.block((s*1.224,2.205,z),(.091,1.514,.118),"hull",.018)
         m.rounded((s*1.226,2.251,.323),(.121,1.211,1.166),"panel",.029)
         bars(m,(s*1.292,2.34,.323),.54,.912,bank=-s*90)
-        # Reels sit on the tail wall so they remain visible behind the cab.
-        for z in (2.588,2.879):
-            m.pipe((s*.587,2.209,z),(s*.587,2.209,z+.079),.497,"armor",cap="panel",n=16)
-        m.pipe((s*.587,2.209,2.654),(s*.587,2.209,2.893),.411,"rubber",n=16)
-        m.pipe((s*.587,2.209,2.947),(s*.587,2.209,3.053),.159,"steel",cap="trim",n=10)
-        m.block((s*1.218,2.437,1.732),(.059,.536,.969),"louver")
-        for y in (2.284,2.44,2.596):
-            m.block((s*1.257,y,1.734),(.074,.051,.953),"steel")
-        rail(m.detail,(s*1.133,3.068,-.271),(s*1.133,3.068,2.452),(0,.152,0))
-        m.rounded((s*.996,.843,-.582),(.446,.621,.774),"armor",.064)
-    m.pipe((-.298,2.531,-1.65),(-.298,2.609,-1.65),.47,"trim",n=12)
-    t=m.joint("Turret",(-.298,2.581,-1.65))
-    t.lathe((-.298,2.597,-1.65),(-.298,3.042,-1.65),[(0,.428),(.276,.511),(1,.349)],"hull",12)
-    slide(m,(-.298,2.844,-1.948),(-.298,2.844,-2.963),.059,"alloy")
-    d=m.joint("Turret_Detail",t.pivot)
-    d.pipe((-.298,3.039,-1.65),(-.298,3.094,-1.65),.251,"trim",cap="glass",n=12)
-    m.pipe((0,3.058,1.435),(0,3.232,1.435),.461,"alloy",cap="hull",n=12)
+        d.block((s*1.3,1.879,.323),(.074,.073,.285),"alloy",.014)
+        for y in (1.913,2.572):
+            d.block((s*1.283,y,-.223),(.066,.138,.106),"steel",.014)
+        m.rounded((s*1.219,2.342,1.732),(.068,.785,1.032),"louver",.022)
+        for y in (2.071,2.252,2.433,2.614):
+            m.block((s*1.267,y,1.732),(.103,.073,1.014),"steel",.021,rotation(0,0,-s*16))
+        rail(d,(s*1.133,3.068,-.271),(s*1.133,3.068,2.452),(0,.152,0))
+        # One profile from the recessed mounting face to the exposed hub.
+        m.lathe((s*.587,2.209,2.541),(s*.587,2.209,3.053),
+                [(0,.472),(.18,.502),(.218,.411),(.645,.411),(.672,.502),
+                 (.784,.502),(.823,.454),(.823,.165),(1,.142)],"olive",18,top="trim",
+                side={(j,i):tile for j,tile in ((2,"rubber"),(7,"steel")) for i in range(18)})
+    # Lead the cable over the roof lip and into the stationary dish pedestal.
+    m.tube([(.968,2.314,2.759),(.919,2.517,2.759),(.756,2.702,2.759),
+            (.609,2.89,2.746),(.556,3.081,2.711),(.529,3.151,2.588),
+            (.505,3.155,2.235),(.424,3.155,1.932),(.258,3.155,1.704)],.057,"coal",8)
+    d.block((.505,3.151,2.235),(.166,.134,.061),"alloy",.019)
+    # Seat the pod at the front of the cab, clear of the taller shelter behind.
+    z=-1.94
+    m.lathe((-.298,2.531,z),(-.298,2.609,z),[(0,.47),(1,.446)],"trim",16)
+    t=m.joint("Turret",(-.298,2.581,z))
+    t.lathe((-.298,2.597,z),(-.298,3.042,z),[(0,.428),(.276,.511),(1,.349)],"hull",16)
+    slide(m,(-.298,2.844,z-.298),(-.298,2.844,z-1.313),.059,"alloy")
+    trim=m.joint("Turret_Detail",t.pivot)
+    trim.lathe((-.298,3.039,z),(-.298,3.094,z),[(0,.263),(.64,.263),(1,.228)],"trim",16,top="armor")
+    m.lathe((0,3.075,1.435),(0,3.246,1.435),
+            [(0,.518),(.457,.518),(.84,.313),(1,.287)],"olive",16,top="alloy",
+            side={(0,i):"trim" for i in range(16)})
     mast=m.joint("Mast",(0,3.197,1.435))
-    mast.pipe(mast.pivot,(0,3.862,1.435),.128,"steel",n=10)
+    mast.lathe(mast.pivot,(0,3.862,1.435),[(0,.207),(.229,.207),(.342,.128),(1,.128)],"steel",12)
     origin=Vector((0,3.879,1.435))
     axis=Vector((-.147,1,-.695)).normalized()
     # Return the rim to the centre to give the folded dish a visible back.
@@ -311,7 +336,7 @@ def relay():
     rim=[origin+axis*.461+1.233*(u*side+v*up) for u,v in circle(24)]
     mast.tube(rim+[rim[0]],.039,"alloy",6)
     for pt in rim[::8]:
-        mast.pipe(pt,origin+axis*.849,.024,"steel",n=6)
-    mast.pipe(origin,origin+axis*.92,.037,"alloy",n=8)
-    mast.pipe(origin+axis*.756,origin+axis*.969,.133,"team",n=10)
+        mast.tube([pt,origin+axis*.849],.024,"steel")
+    mast.tube([origin,origin+axis*.92],.037,"alloy",8)
+    mast.lathe(origin+axis*.756,origin+axis*.969,[(0,.133),(.84,.133),(1,.109)],"team",10)
     return m
