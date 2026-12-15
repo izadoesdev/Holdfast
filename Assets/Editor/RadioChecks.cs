@@ -411,6 +411,25 @@ namespace Siltline.Editor
                 desk.Log[1].Serial==earlier.Serial && desk.Log[1].Position==sent,
                 "roll call used an old fix or moved a previous dispatch");
 
+            // Drain a batch newest first. The callback sees the roll call
+            // and sends another one, which must wait for its own arrival.
+            radio.Advance(500);
+            var group=desk.Units[0];
+            int observed=-1;
+            radio.Send(team,false,() =>
+            {
+                observed=group.ReportedAt;
+                radio.Report(team,false);
+            });
+            radio.Report(team,false);
+            radio.Advance(600);
+            Check(observed==500 && group.ReceivedAt==600 && radio.Backlog==1,
+                "a callback ran out of order or its reply arrived in the same batch");
+            var previous=group.People;
+            radio.Advance(700);
+            Check(group.ReportedAt==600 && group.ReceivedAt==700 && previous[0].At==500 && radio.Backlog==0,
+                "a follow-up report was lost or overwrote the earlier snapshot");
+
             var reports=new CommandPost();
             var first=new Sighting(1,3,"Observer",start,Vector2.up,Role.Line);
             reports.Receive(first,8);
@@ -453,14 +472,14 @@ namespace Siltline.Editor
                     for (int i=0;i<clip.samples;i++)
                         pcm[i*2+1]=i>=clip.samples/2 || (i&1)==0 ? .5f : -.5f;
                     Check(clip.SetData(pcm,0),"radio timing fixture");
-                    var take=new BattleBus.Sound(clip);
+                    var take=SquadVoices.RadioSamples(new BattleBus.Sound(clip));
                     var line=new float[900];
                     SquadVoices.MixFight(take,line,.4f);
                     for (int i=20;i<441;i++) Check(Mathf.Abs(line[i])<.001f,"high frequencies aliased into radio");
                     Check(Mathf.Abs(line[461]-.1f)<.001f && Mathf.Abs(line[881]-.1f)<.001f &&
                         line[882]==0,"background lost a channel or changed duration");
-                    SquadVoices.MixFight(take,new Span<float>(line,0,500),.4f);
-                    Check(Mathf.Abs(line[499]-.2f)<.001f && Mathf.Abs(line[500]-.1f)<.001f,
+                    SquadVoices.MixFight(take,new Span<float>(line,0,500),.2f);
+                    Check(Mathf.Abs(line[499]-.15f)<.001f && Mathf.Abs(line[500]-.1f)<.001f,
                         "background overwrote the voice or crossed the end of the line");
                 }
                 finally { UnityEngine.Object.DestroyImmediate(clip); }

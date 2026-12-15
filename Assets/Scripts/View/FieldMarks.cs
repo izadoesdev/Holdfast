@@ -272,7 +272,7 @@ namespace Siltline
                     if (run.Bay is Vector2 pad) Ring(pad,2,stroke*2,color);
                 }
             }
-            foreach (var g in game.OwnGroups)
+            foreach (var g in game.OwnDesk.Units)
             {
                 if (g.Role!=Role.Hauler) continue;
                 if (game.SupplyFor(g) is not SupplyLine line)
@@ -295,7 +295,9 @@ namespace Siltline
             indices.Clear();
             colors.Clear();
             if (play.Minimal) return;
-            foreach (var g in play.Game.OwnGroups) play.Game.UpdateCourse(g);
+            // Iterate the concrete lists so per-frame enumerators stay unboxed.
+            var units=play.Game.OwnDesk.Units;
+            foreach (var g in units) play.Game.UpdateCourse(g);
             if (play.Display.SupplyOpen) return;
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
             if (play.Display.FieldLayer==MapLayer.Control) ControlGround();
@@ -303,7 +305,7 @@ namespace Siltline
             // Ground routes fade out as the HUD's screen routes fade in.
             fade = 1-play.Rig.Wideness;
             if (fade>.01f)
-                foreach (var g in play.Game.OwnGroups)
+                foreach (var g in units)
                     if (play.Selection.Contains(g) || play.Hovered==g) DrawOrder(g);
             fade = 1;
             if (play.Hovered != null && !play.Selection.Contains(play.Hovered))
@@ -318,7 +320,7 @@ namespace Siltline
                     Ring(at.Ground(), Mathf.Max(.6f,play.Rig.Span*.012f), stroke*1.2f,
                         new Color(red.r,red.g,red.b,.9f*alpha*wide));
             }
-            foreach (var b in play.Game.Structures)
+            foreach (var b in field.Structures)
                 if (!b.Collapsed && (play.HoveredStructure == b || play.OpenRoofs.Contains(b.Id)))
                     Outline(b,play.HoveredStructure == b ? Color.white : blue);
             foreach (var job in play.Game.WorksInProgress)

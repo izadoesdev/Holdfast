@@ -347,27 +347,40 @@ namespace Siltline
     // The two sides never share a queue. Only immutable observations travel upstream.
     internal sealed class Radio
     {
-        // A message on the air: an action to run on arrival, or (with no action) a
-        // member's status for the section's own picture of itself.
-        readonly struct Message
+        // Only move references when compacting the queue. A member update
+        // or roll call stays in its own envelope until delivery.
+        sealed class Message
         {
-            public readonly int Due, Slot;
-            public readonly System.Action Deliver;
-            public readonly Section Team;
-            public readonly PersonReport Status;
+            public int Due, Slot;
+            public System.Action Callback;
+            public Section Team;
+            public PersonReport Status;
+            public RollCall Packet;
 
-            public Message(int due, System.Action deliver)
+            public void Deliver(CommandPost desk, int now)
             {
-                Due = due; Deliver = deliver; Team = null; Slot = 0; Status = default;
-            }
-
-            public Message(int due, Section team, int slot, PersonReport status)
-            {
-                Due = due; Deliver = null; Team = team; Slot = slot; Status = status;
+                if (Callback != null)
+                {
+                    Callback();
+                    Callback = null;
+                }
+                else if (Team != null)
+                {
+                    if (Status.Key==Team.People[Slot].Key && Status.At > Team.LocalReports[Slot].At)
+                        Team.LocalReports[Slot] = Status;
+                    Team = null;
+                    Status = default;
+                }
+                else
+                {
+                    desk.Receive(Packet,now);
+                    Packet = default;
+                }
             }
         }
 
-        readonly List<Message> messages = new List<Message>(256), arrived = new List<Message>(64);
+        readonly List<Message> messages = new(256);
+        readonly Stack<Message> arrived = new(64), spare = new();
         readonly CommandPost desk;
         readonly Vector2 camp;
         int now;
@@ -381,27 +394,37 @@ namespace Siltline
             this.camp = camp;
         }
 
+        Message Enqueue(int due, System.Action deliver = null)
+        {
+            var entry = spare.Count > 0 ? spare.Pop() : new Message();
+            entry.Due = due;
+            entry.Callback = deliver;
+            messages.Add(entry);
+            return entry;
+        }
+
         // Everything due arrives, latest sent first as before; the rest keep
         // their order. One pass, no shifting the queue for each arrival.
         public void Advance(int tick)
         {
             now = tick;
-            arrived.Clear();
             int kept = 0;
             for (int i = 0; i < messages.Count; ++i)
             {
                 var entry = messages[i];
-                if (entry.Due > now) messages[kept++] = entry;
-                else arrived.Add(entry);
+                if (entry.Due > now)
+                {
+                    if (i != kept) messages[kept] = entry;
+                    ++kept;
+                }
+                else arrived.Push(entry);
             }
             messages.RemoveRange(kept,messages.Count-kept);
-            for (int i = arrived.Count-1; i >= 0; --i)
+            while (arrived.Count > 0)
             {
-                var entry = arrived[i];
-                if (entry.Deliver != null) entry.Deliver();
-                else if (entry.Status.Key==entry.Team.People[entry.Slot].Key &&
-                         entry.Status.At > entry.Team.LocalReports[entry.Slot].At)
-                    entry.Team.LocalReports[entry.Slot] = entry.Status;
+                var entry = arrived.Pop();
+                entry.Deliver(desk,now);
+                spare.Push(entry);
             }
             if (tick % 10 == 0) desk.Expire(now);
         }
@@ -419,11 +442,14 @@ namespace Siltline
             return Mathf.Max(2, Mathf.RoundToInt((4 + distance*separation + 24*load)*equipment*service));
         }
 
-        public void Send(Section s, bool supported, System.Action deliver)
+        public void Send(Section s, bool supported, System.Action deliver) =>
+            Enqueue(ReserveChannel(s,supported),deliver);
+
+        int ReserveChannel(Section s, bool supported)
         {
             int first = Mathf.Max(now, s.FreeChannel);
             s.FreeChannel = first + 5 - s.Radio;
-            messages.Add(new Message(first + Delay(s,camp,supported), deliver));
+            return first + Delay(s,camp,supported);
         }
 
         public void Report(Section s, bool supported)
@@ -434,10 +460,13 @@ namespace Siltline
                 if (person == s.Leader || s.Safe || s.Wiped) continue;
                 float gap = Mathf.Min(1,Vector2.Distance(person.Position,s.Position)/50);
                 int lag = Mathf.RoundToInt((4+gap*34+person.Strain*11)/(s.Radio+1)*(1-s.Bonus(Tech.RollCalls)/100f));
-                messages.Add(new Message(now+lag,s,i,new PersonReport(person,now)));
+                var entry = Enqueue(now+lag);
+                entry.Team = s;
+                entry.Slot = i;
+                entry.Status = new PersonReport(person,now);
             }
             var packet = new RollCall(s,now);
-            Send(s,supported,() => desk.Receive(packet,now));
+            Enqueue(ReserveChannel(s,supported)).Packet = packet;
             s.NextReport = now + s.ReportInterval;
         }
 
@@ -446,7 +475,7 @@ namespace Siltline
             var s = observer.Team;
             bool spotter = observer.Spotter;
             int localDelay = spotter ? 1 : 4 + Mathf.RoundToInt(observer.Fatigue*10) + (2-s.Radio)*4;
-            messages.Add(new Message(now + localDelay, () =>
+            Enqueue(now + localDelay, () =>
             {
                 if (s.Safe || desk.Surrendered(sighting.Key)) return;
                 foreach (var p in s.People)
@@ -456,22 +485,22 @@ namespace Siltline
                         p.Hear(sighting);
                 }
                 if (spotter && !s.Isolated)
-                    messages.Add(new Message(now + Mathf.Max(2,Delay(s,camp,true)/2),() => desk.Receive(sighting,now)));
+                    Enqueue(now + Mathf.Max(2,Delay(s,camp,true)/2),() => desk.Receive(sighting,now));
                 else if (!s.Isolated && (s.Leader == observer ||
                     (s.Leader.Heard?.Key == sighting.Key && s.Leader.Heard?.At == sighting.At)))
                     Send(s,supported,() => desk.Receive(sighting,now));
-            }));
+            });
         }
 
         public void Local(Person p, int slot, int serial, System.Action order)
         {
             int response = 2 + (slot*13+p.Key*7+serial*3)%17;
             response=Mathf.RoundToInt(response*(1-p.Team.Bonus(Tech.Briefings)/100f));
-            messages.Add(new Message(now+1+response/(p.Team.Radio+1), () =>
+            Enqueue(now+1+response/(p.Team.Radio+1), () =>
             {
                 // The team can finish or abandon the trip before this member hears it.
                 if (p.Team.LastOrder==serial && p.LastOrder<serial && !p.Team.Wiped && !p.Team.Safe) order();
-            }));
+            });
         }
     }
 }

@@ -49,7 +49,7 @@ namespace Siltline
         readonly Vector3[] puffRight = new Vector3[PuffCount], puffUp = new Vector3[PuffCount];
         readonly Vector3[] rim = new Vector3[9];
         (int shape,bool cut)[] wallStates=new (int,bool)[64];
-        int cursor, pending, scarCursor, scarPending, nextMote;
+        int cursor, pending, scarCursor, scarPending, nextMote, moteSpan;
         bool swept, started;
         int firedThrough=-1;
         float last, scarLast, lastTick, quietAfter = float.MinValue;
@@ -1080,6 +1080,7 @@ namespace Siltline
             }
             ref var m=ref motes[nextMote];
             nextMote=(nextMote+1)%MoteCount;
+            if (moteSpan<MoteCount) ++moteSpan;
             m=default;
             m.Kind=kind; m.At=at; m.Velocity=velocity; m.Born=born; m.Life=life; m.Size=size; m.Tint=tint;
             m.Land=float.MaxValue;
@@ -1835,9 +1836,22 @@ namespace Siltline
 
         void Motes(float tick,Vector3 toward,Vector3 right,Vector3 up,float pixel)
         {
+            // Advance past retired slots only. Delayed births and long-lived
+            // particles can outlast their neighbours. A negative start wraps
+            // to the tail, drawn last to preserve blending and stain order.
+            int first=nextMote-moteSpan;
+            while (first<nextMote && motes[first<0 ? first+MoteCount : first].Life<=0) ++first;
+            moteSpan=nextMote-first;
+            if (moteSpan==0) return;
+            if (nextMote>0) DrawMotes(Mathf.Max(0,first),nextMote,tick,toward,right,up,pixel);
+            if (first<0) DrawMotes(first+MoteCount,MoteCount,tick,toward,right,up,pixel);
+        }
+
+        void DrawMotes(int startIndex,int endIndex,float tick,Vector3 toward,Vector3 right,Vector3 up,float pixel)
+        {
             // Clods and sparks stay a pixel or so across however far out the view is.
             float speck=pixel*1.3f, thread=Mathf.Max(.012f,pixel*.9f), scale=Mathf.Clamp(pixel*24,1,3.5f);
-            for (int i=0; i<MoteCount; ++i)
+            for (int i=startIndex; i<endIndex; ++i)
             {
                 ref var m=ref motes[i];
                 if (m.Life<=0) continue;

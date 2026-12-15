@@ -275,6 +275,8 @@ namespace Siltline
             return writer;
         }
 
+        ReadOnlySpan<byte> Payload => output.GetBuffer().AsSpan(0,(int)output.Length);
+
         void Identify()
         {
             writer.Write(LanLink.Protocol);
@@ -283,8 +285,8 @@ namespace Siltline
 
         void Broadcast(bool remember=false,bool roster=false)
         {
-            var packet=output.ToArray();
-            if (remember) history.Add((game.Ticks,packet));
+            var packet=Payload;
+            if (remember) history.Add((game.Ticks,packet.ToArray()));
             foreach (var p in peers)
                 if (p.Seat>=0 && (!p.Rejoining || roster)) p.Link.Send(packet);
         }
@@ -329,7 +331,7 @@ namespace Siltline
             if (!Guest || Stage!=LanStage.Ready || side is not (1 or -1)) return;
             Begin(Packet.Side).Write(Revision);
             writer.Write((sbyte)side);
-            link.Send(output.ToArray());
+            link.Send(Payload);
         }
 
         internal void SetReady(bool ready)
@@ -337,7 +339,7 @@ namespace Siltline
             if (!Guest || Stage!=LanStage.Ready) return;
             Begin(Packet.Ready).Write(Revision);
             writer.Write(ready);
-            link.Send(output.ToArray());
+            link.Send(Payload);
         }
 
         internal void Kick(int seat)
@@ -432,7 +434,7 @@ namespace Siltline
             if (Guest)
             {
                 Begin(Packet.Loaded).Write(firstHash);
-                link.Send(output.ToArray());
+                link.Send(Payload);
             }
             else TryStart();
         }
@@ -463,7 +465,7 @@ namespace Siltline
             if (Hosting) { Paused=pause; Speed=speed; w.Write(game.Ticks); }
             w.Write(pause); w.Write(speed);
             if (Hosting) Broadcast();
-            else link.Send(output.ToArray());
+            else link.Send(Payload);
         }
 
         internal Receipt Submit(BattleOrder order)
@@ -472,7 +474,7 @@ namespace Siltline
             order.Side=LocalSide;
             if (Hosting) return Commit(order,0);
             order.Write(Begin(Packet.Ask),game);
-            return link.Send(output.ToArray()) ? new Receipt { Pending=true } : new Receipt { Error="Lost connection to the host" };
+            return link.Send(Payload) ? new Receipt { Pending=true } : new Receipt { Error="Lost connection to the host" };
         }
 
         Receipt Commit(BattleOrder order,int seat)
@@ -530,7 +532,7 @@ namespace Siltline
             writer.Write(p.Cursor);
             writer.Write(tail);
             if (tail) writer.Write(p.Checksum.Value);
-            p.Link.Send(output.ToArray());
+            p.Link.Send(Payload);
         }
 
         void Caught(Peer p,BinaryReader r)
@@ -545,7 +547,7 @@ namespace Siltline
             Publish();
             Begin(Packet.Play).Write(game.Ticks);
             writer.Write(game.LanFingerprint()); writer.Write(Paused); writer.Write(Speed);
-            p.Link.Send(output.ToArray());
+            p.Link.Send(Payload);
             p.Rejoining=false;
             seats[p.Seat].Ready=true;
             Roster();
@@ -569,7 +571,7 @@ namespace Siltline
             if (reason.HasValue && p.Link.Connected)
             {
                 Begin(Packet.Disconnect).Write((byte)reason.Value);
-                p.Link.Send(output.ToArray());
+                p.Link.Send(Payload);
             }
             p.Link.Dispose();
             peers.Remove(p);
@@ -602,7 +604,7 @@ namespace Siltline
                     Identify();
                     writer.Write(LanLink.CleanName(Environment.MachineName));
                     writer.Write((Address==ticketAddress && port==ticketPort ? ticket : Guid.Empty).ToByteArray());
-                    link.Send(output.ToArray());
+                    link.Send(Payload);
                 }
                 Poll(server);
                 return;
@@ -639,7 +641,7 @@ namespace Siltline
                     p.Received=Now;
                     var r=Read(packet);
                     var type=(Packet)r.ReadByte();
-                    if (type is not (Packet.Ask or Packet.Commit)) Check(packet.Length<=512);
+                    if (type is not (Packet.Ask or Packet.Commit)) Check(packet.Length<=LanLink.MaxControlPacket);
                     if (Hosting) FromGuest(p,type,r);
                     else FromHost(type,r,packet);
                     if (!p.Link.Connected) return;
@@ -678,7 +680,7 @@ namespace Siltline
             p.Ping=++ping;
             Begin(Packet.Ping).Write(p.Ping);
             foreach (var s in seats) writer.Write(s.PingMs);
-            p.Link.Send(output.ToArray());
+            p.Link.Send(Payload);
         }
 
         void FromGuest(Peer p,Packet type,BinaryReader r)
@@ -712,7 +714,7 @@ namespace Siltline
                 writer.Write(Seed);
                 writer.Write(tickets[i].ToByteArray());
                 writer.Write(p.Rejoining);
-                p.Link.Send(output.ToArray());
+                p.Link.Send(Payload);
                 Roster();
                 return;
             }
@@ -770,7 +772,7 @@ namespace Siltline
                     if (order.Side!=seats[i].Side)
                     {
                         Begin(Packet.Refused);
-                        p.Link.Send(output.ToArray());
+                        p.Link.Send(Payload);
                     }
                     else Commit(order,i);
                     return;
@@ -812,7 +814,7 @@ namespace Siltline
                     }
                     End();
                     Begin(Packet.Pong).Write(id);
-                    link.Send(output.ToArray());
+                    link.Send(Payload);
                     return;
                 case Packet.Start when Stage==LanStage.Ready && StartBlocker==null:
                     Check(r.ReadInt32()==Revision);
@@ -905,7 +907,7 @@ namespace Siltline
                     Begin(Packet.Caught).Write(game.Ticks);
                     writer.Write(cursor);
                     if (tail) writer.Write(hash);
-                    link.Send(output.ToArray());
+                    link.Send(Payload);
                     break;
                 case Packet.Play:
                     if (r.ReadUInt32()!=game.LanFingerprint()) { Fail("Battle replay fell out of sync"); return; }
@@ -960,7 +962,7 @@ namespace Siltline
             {
                 confirmed=game.Ticks;
                 Begin(Packet.Ack).Write(confirmed);
-                link.Send(output.ToArray());
+                link.Send(Payload);
             }
             return steps;
         }

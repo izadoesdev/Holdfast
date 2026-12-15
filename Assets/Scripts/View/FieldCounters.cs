@@ -174,11 +174,12 @@ namespace Siltline
             float perMetre = h/Mathf.Max(1,play.Rig.Span);
             float settle = 1-Mathf.Exp(-14*frameDt);
             float up = 1-Mathf.Exp(-4*frameDt), down = 1-Mathf.Exp(-2*frameDt);
+            var units = Units;
             shownCount = 0;
             for (int id = 0; id < count; ++id)
             {
                 ref var t = ref tracks[id];
-                var g = Game.OwnGroups[id];
+                var g = units[id];
                 t.Previous = t.Cluster;
                 t.Cluster = -1;
                 if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) { t.Known = t.Shown = false; continue; }
@@ -270,19 +271,23 @@ namespace Siltline
             for (int a = 0; a < shownCount; ++a)
             for (int b = a+1; b < shownCount; ++b)
             {
-                ref var p = ref tracks[shown[a]];
-                ref var q = ref tracks[shown[b]];
+                int i = shown[a], j = shown[b];
+                // Equal parents already belong to the same grid, even mid-merge.
+                if (parent[i]==parent[j]) continue;
+                ref var p = ref tracks[i];
+                ref var q = ref tracks[j];
                 bool together=p.Previous>=0 && p.Previous==q.Previous;
-                if (together && clusterGrace>0) { Join(shown[a],shown[b]); continue; }
+                if (together && clusterGrace>0) { Join(i,j); continue; }
                 // A cluster that has just changed keeps its members while they
                 // stay within reach, and takes in a newcomer only once their
                 // plates would really overlap.
                 bool settling=clusterGrace<=0 && (p.Hold>0 || q.Hold>0);
-                float dx=Mathf.Abs(p.Anchor.x-q.Anchor.x), dy=Mathf.Abs(p.Anchor.y-q.Anchor.y);
-                if (together && settling && dx<clusterWidth*3 && dy<CounterHeight*3) { Join(shown[a],shown[b]); continue; }
+                bool holding=together && settling;
                 float pad = (together ? 14 : 3)+(settling ? 0 : halo);
-                if (dx < clusterWidth+pad && dy < clusterHeight+pad)
-                    Join(shown[a],shown[b]);
+                float reachX = holding ? clusterWidth*3 : clusterWidth+pad;
+                float reachY = holding ? CounterHeight*3 : clusterHeight+pad;
+                if (Mathf.Abs(p.Anchor.x-q.Anchor.x)<reachX && Mathf.Abs(p.Anchor.y-q.Anchor.y)<reachY)
+                    Join(i,j);
             }
             // A grown cluster can cover a neighbour: merge and lay out again.
             for (int round = 0; round < shownCount; ++round)
@@ -300,18 +305,24 @@ namespace Siltline
                 for (int k = 0; k < shownCount; ++k) Arrange(shown[k]);
                 bool merged = false;
                 for (int a = 0; a < shownCount; ++a)
-                for (int b = a+1; b < shownCount; ++b)
                 {
-                    int i = shown[a], j = shown[b];
-                    var r = tracks[i].Target+tracks[i].Anchor;
-                    var s = tracks[j].Target+tracks[j].Anchor;
-                    // When a grid grows, check the pick area at both edges
-                    // before committing to a layout that will immediately move.
-                    bool settling=clusterGrace<=0 && (tracks[i].Hold>0 || tracks[j].Hold>0);
-                    float margin=(settling ? 0 : halo)+(tracks[i].Previous>=0 && tracks[i].Previous==tracks[j].Previous ? 10 : 0);
-                    if (clusterGrace>0 && (sums[Root(i)].Size>1 || sums[Root(j)].Size>1)) margin+=CounterPad;
-                    if (Mathf.Abs(r.x-s.x) < clusterWidth+3+margin && Mathf.Abs(r.y-s.y) < clusterHeight+5+margin)
-                        merged |= Join(i,j);
+                    int i = shown[a];
+                    ref var p = ref tracks[i];
+                    var r = p.Target+p.Anchor;
+                    for (int b = a+1; b < shownCount; ++b)
+                    {
+                        int j = shown[b];
+                        if (parent[i]==parent[j]) continue;
+                        ref var q = ref tracks[j];
+                        // When a grid grows, check the pick area at both edges
+                        // before committing to a layout that will immediately move.
+                        bool settling=clusterGrace<=0 && (p.Hold>0 || q.Hold>0);
+                        float margin=(settling ? 0 : halo)+(p.Previous>=0 && p.Previous==q.Previous ? 10 : 0);
+                        if (clusterGrace>0 && (sums[Root(i)].Size>1 || sums[Root(j)].Size>1)) margin+=CounterPad;
+                        if (Mathf.Abs(r.x-(q.Target.x+q.Anchor.x)) < clusterWidth+3+margin &&
+                            Mathf.Abs(r.y-(q.Target.y+q.Anchor.y)) < clusterHeight+5+margin)
+                            merged |= Join(i,j);
+                    }
                 }
                 if (!merged) break;
             }
@@ -411,10 +422,11 @@ namespace Siltline
                     if (d < best) { best = d; over = shown[k]; }
                 }
             }
+            var units = Units;
             for (int k = 0; k < shownCount; ++k)
             {
                 int id = shown[k];
-                var g = Game.OwnGroups[id];
+                var g = units[id];
                 ref var t = ref tracks[id];
                 if (live) Hitbox(Grow(t.Rect,CounterPad),Action.Unit,null,id);
                 bool hot = over == id || play.Hovered == g;

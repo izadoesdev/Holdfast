@@ -26,6 +26,7 @@ namespace Siltline
     internal sealed class LanLink : IDisposable
     {
         internal const int Port = 47621, MaxPlayers = 4;
+        internal const int MaxControlPacket = 512;
         internal const uint Protocol = 0x534C0006;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
@@ -59,7 +60,7 @@ namespace Siltline
         internal void Host(int port = Port) => Error = "LAN play requires the desktop game.";
         internal void Join(string address, int port = Port) => Host();
         internal void Browse(int port = Port) => Host();
-        internal bool Send(byte[] packet) => false;
+        internal bool Send(ReadOnlySpan<byte> packet) => false;
         internal bool Receive(out byte[] packet) { packet = null; return false; }
         internal void Poll() { }
         public void Dispose() { }
@@ -82,7 +83,9 @@ namespace Siltline
         bool closed;
         readonly Dictionary<string, (LanOffer game, double at)> seen = new();
         readonly byte[] datagram = new byte[64];
-        readonly Queue<byte[]> incoming = new(), outgoing = new();
+        readonly Queue<byte[]> incoming = new();
+        readonly Queue<ArraySegment<byte>> outgoing = new();
+        readonly byte[] sendBuffer = new byte[HeaderSize + MaxControlPacket];
         readonly byte[] header = new byte[HeaderSize];
         readonly ArraySegment<byte>[] segment = new ArraySegment<byte>[1];
         byte[] body;
@@ -251,18 +254,20 @@ namespace Siltline
         }
 
         // A frame starts with a big-endian length. Hold a private copy until completely sent.
-        internal bool Send(byte[] packet)
+        internal bool Send(ReadOnlySpan<byte> packet)
         {
             if (!Connected) return false;
-            if (packet == null || packet.Length == 0 || packet.Length > MaxPacket)
+            if (packet.IsEmpty || packet.Length > MaxPacket)
                 return Fail("Invalid LAN packet size.");
             if (outgoing.Count >= MaxPackets || outgoingBytes + packet.Length > MaxBytes)
                 return Fail("The other player cannot keep up with outgoing data.");
 
-            var frame = new byte[HeaderSize + packet.Length];
+            // The queue can still own sendBuffer after a partial write or WouldBlock.
+            int size = HeaderSize + packet.Length;
+            var frame = outgoing.Count == 0 && size <= sendBuffer.Length ? sendBuffer : new byte[size];
             BinaryPrimitives.WriteInt32BigEndian(frame, packet.Length);
-            Buffer.BlockCopy(packet, 0, frame, HeaderSize, packet.Length);
-            outgoing.Enqueue(frame);
+            packet.CopyTo(frame.AsSpan(HeaderSize));
+            outgoing.Enqueue(new ArraySegment<byte>(frame, 0, size));
             outgoingBytes += packet.Length;
             if (outgoing.Count == 1)
             {
@@ -280,7 +285,7 @@ namespace Siltline
                 var frame = outgoing.Peek();
                 // Mono's byte[] overload retries WouldBlock in a loop. The vector overload
                 // makes one native send, so a slow peer cannot stall the game thread.
-                segment[0] = new ArraySegment<byte>(frame, written, frame.Length - written);
+                segment[0] = frame.Slice(written);
                 int n = peer.Send(segment, SocketFlags.None, out var error);
                 segment[0] = default;
                 if (error == SocketError.WouldBlock)
@@ -293,9 +298,9 @@ namespace Siltline
                 writeDeadline = now + 15;
                 BytesSent += n;
                 written += n;
-                if (written < frame.Length) return;
+                if (written < frame.Count) return;
                 written = 0;
-                outgoingBytes -= outgoing.Dequeue().Length - HeaderSize;
+                outgoingBytes -= outgoing.Dequeue().Count - HeaderSize;
             }
         }
 

@@ -30,13 +30,13 @@ namespace Siltline
         readonly Skirmish game;
         readonly AudioSource source;
         readonly AudioClip output;
-        readonly float[] mix = new float[(int)(Rate*Longest)], take = new float[(int)(Rate*6)];
+        readonly float[] mix = new float[(int)(Rate*Longest)];
         readonly Dictionary<string,string[]> captions = new();
-        readonly Dictionary<string,AudioClip> clips = new();
+        readonly Dictionary<(int slot,string line,int variant),AudioClip> clips = new();
         readonly Dictionary<string,(string key,int slot,string text)> signs = new();
         readonly Dictionary<string,int> lastVariant = new();
         readonly List<Exchange> queue = new();
-        readonly BattleBus.Sound[] fight;
+        readonly (BattleBus.Sound sound,float[] samples)[] fight;
         readonly StringBuilder words = new(160);
         int lastUnit = -1;
         readonly System.Random dice = new(7193);
@@ -119,11 +119,13 @@ namespace Siltline
                 }
                 foreach (var pair in grouped) captions.Add(pair.Key,pair.Value.ToArray());
             }
-            var noise = new List<BattleBus.Sound>();
+            var noise = new List<(BattleBus.Sound,float[])>();
             foreach (var name in new[]{ "Rifle0","Rifle1","Machinegun0","Burst0","Burst1" })
             {
                 var clip = Resources.Load<AudioClip>("Field/Sounds/"+name);
-                if (clip != null && clip.loadType == AudioClipLoadType.DecompressOnLoad) noise.Add(BattleBus.Decode(clip));
+                if (clip == null || clip.loadType != AudioClipLoadType.DecompressOnLoad) continue;
+                var sound = BattleBus.Decode(clip);
+                noise.Add((sound,RadioSamples(sound)));
             }
             fight = noise.ToArray();
             game.OwnDesk.Net.Sent += pending.Add;
@@ -626,10 +628,11 @@ namespace Siltline
 
         AudioClip Clip(int slot,in Part part)
         {
+            var key = (slot,part.Line,part.Variant);
+            if (clips.TryGetValue(key,out var clip)) return clip;
             string folder = slot < 0 ? "Command" : "Field"+slot;
             string path = $"Field/Voices/{folder}/{part.Line}{part.Variant}";
-            if (!clips.TryGetValue(path,out var clip))
-                clips.Add(path,clip = Resources.Load<AudioClip>(path));
+            clips.Add(key,clip = Resources.Load<AudioClip>(path));
             return clip;
         }
 
@@ -713,10 +716,10 @@ namespace Siltline
                 if (!digit) at += gap;
                 var clip = Clip(slot,part);
                 if (clip == null || clip.channels != 1) return 0;
-                int n = Mathf.Min(clip.samples,take.Length);
+                int n = Mathf.Min(clip.samples,Rate*6);
                 if (at+n >= mix.Length-Rate) return 0;
-                if (!clip.GetData(new System.Span<float>(take,0,n),0)) return 0;
-                for (int i=0;i<n;i++) mix[at+i] += take[i];
+                // Parts never overlap. Read straight into the cleared line.
+                if (!clip.GetData(new System.Span<float>(mix,at,n),0)) return 0;
                 at += n;
                 bool call = digit || part.Line.StartsWith("Call");
                 gap = (int)(Rate*(call ? (line.Urgency > 0 ? .015f : .045f) : .065f));
@@ -724,26 +727,35 @@ namespace Siltline
             return at + gap;
         }
 
-        // Use the same decoded field take as the battle mix. Low-pass before
-        // reducing the rate so the sharp attack cannot fold back into speech.
-        internal static void MixFight(BattleBus.Sound sound,System.Span<float> line,float gain)
+        // Filter each field take once, before reducing the rate so the sharp
+        // attack cannot fold back into speech. Gain still varies per play.
+        internal static float[] RadioSamples(BattleBus.Sound sound)
         {
             if (sound.Samples==null) sound.Read(); // Web audio may still be loading.
-            if (sound.Samples==null) return;
+            if (sound.Samples==null) return null;
+            int frames = sound.Samples.Length/sound.Channels;
+            var samples = new float[(int)((long)frames*Rate/sound.Rate)];
             var low = new Biquad(5200,sound.Rate,false);
             int at = 0, phase = 0;
-            for (int i=0;i<sound.Samples.Length && at<line.Length;)
+            for (int i=0;i<sound.Samples.Length;)
             {
                 float mono = 0;
                 for (int c=0;c<sound.Channels;c++) mono += sound.Samples[i++];
-                float sample = low.Run(mono/sound.Channels)*gain;
+                float sample = low.Run(mono/sound.Channels);
                 phase += Rate;
-                while (phase>=sound.Rate && at<line.Length)
+                while (phase>=sound.Rate)
                 {
-                    line[at++] += sample;
+                    samples[at++] = sample;
                     phase -= sound.Rate;
                 }
             }
+            return samples;
+        }
+
+        internal static void MixFight(System.ReadOnlySpan<float> samples,System.Span<float> line,float gain)
+        {
+            int n = Mathf.Min(samples.Length,line.Length);
+            for (int i=0;i<n;i++) line[i] += samples[i]*gain;
         }
 
         // Both sources use the same radio, background sounds and peak control.
@@ -754,10 +766,11 @@ namespace Siltline
             if (line.Fight && fight.Length > 0)
                 for (float t = (float)dice.NextDouble()*.4f; t*Rate < end; t += .25f+(float)dice.NextDouble()*.7f)
                 {
-                    var sound = fight[dice.Next(fight.Length)];
+                    ref var take = ref fight[dice.Next(fight.Length)];
+                    take.samples ??= RadioSamples(take.sound);
                     float gain = .06f+(float)dice.NextDouble()*.1f;
                     int offset = (int)(t*Rate);
-                    MixFight(sound,new System.Span<float>(mix,offset,end-offset),gain);
+                    MixFight(take.samples,new System.Span<float>(mix,offset,end-offset),gain);
                 }
             started = Timings.Lap(Timings.Part.VoiceEffects,started);
             var g = line.Unit >= 0 ? game.OwnDesk.Units[line.Unit] : null;

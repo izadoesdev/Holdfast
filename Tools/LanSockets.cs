@@ -72,7 +72,7 @@ namespace Siltline
         {
             new BattleOrder { Side=side, Value=value }.Write(Begin(Packet.Ask),game);
             if (trailing) writer.Write((byte)0);
-            if (!link.Send(output.ToArray())) throw new IOException("Injection failed");
+            if (!link.Send(Payload)) throw new IOException("Injection failed");
         }
     }
 
@@ -280,11 +280,12 @@ namespace Siltline
         {
             const int ticks=2400;
             int target=Game.Ticks+ticks, lead=0, frame=0, behind=0;
-            var steps=new List<int>();
+            var steps=new List<int>(ticks*(players.Length-1));
             var start=players.Select(p=>p.Traffic).ToArray();
             var clock=Stopwatch.StartNew();
             int carry=0;
             double stopped=0;
+            long allocated=GC.GetAllocatedBytesForCurrentThread();
             while (Game.Ticks<target)
             {
                 Update(0);
@@ -313,8 +314,10 @@ namespace Siltline
             }
             Aligned();
             double seconds=clock.Elapsed.TotalSeconds;
+            allocated=GC.GetAllocatedBytesForCurrentThread()-allocated;
             steps.Sort();
             Console.WriteLine($"{ticks} ticks at 4x over {seconds:F2}s, 60 Hz, guest 3 stalls six frames every 8s");
+            Console.WriteLine($"host and guests together allocated {(double)allocated/frame:F1} B/frame on the test thread");
             Console.WriteLine($"max lead {lead} ticks, Behind {behind} frames ({stopped:F1} ms), Advance max {steps.Last()} p99 {steps[(int)(.99*steps.Count)]}");
             for (int i=1;i<4;i++)
                 Console.WriteLine($"guest {i}: RTT {Host.Seats[i].PingMs} ms, {(players[i].Traffic-start[i])/seconds:F0} B/s (TCP payload + framing, both directions)");

@@ -41,8 +41,9 @@ namespace Siltline
         {
             public BattleBus.Voice Voice;
             public Heard Cue;
-            public float Start, Initial, Level;
+            public float Start, Initial, Level, Target, Pan;
         }
+        (Vector2 focus,float span,float bearing) lastListener;
         readonly List<Playing> playing=new();
         readonly Stack<Playing> free=new();
         readonly Dictionary<int,Heard> warnings=new();
@@ -390,6 +391,7 @@ namespace Siltline
             if (now>heardTo) VehicleLosses(rig,now);
             heardTo = now;
             Requested+=heard.Count;
+            int continuing=playing.Count;
             foreach (var item in heard)
             {
                 Play(item,time,rig.Span);
@@ -399,7 +401,11 @@ namespace Siltline
             Gather(rig,fraction);
             Fire(rig,burning,dt);
             Radio();
-            foreach (var p in playing) FollowListener(rig,p,time,dt);
+            var listener=(rig.Focus,rig.Span,rig.Bearing);
+            bool moved=!lastListener.Equals(listener);
+            lastListener=listener;
+            for (int i=0;i<playing.Count;i++)
+                FollowListener(rig,playing[i],time,dt,moved || i>=continuing);
             UpdateMachines(time,dt);
         }
 
@@ -747,22 +753,27 @@ namespace Siltline
         internal static float ListenerScale(float gain,float original,bool protectedCue) =>
             Mathf.Clamp(gain/Mathf.Max(.001f,original),protectedCue ? .8f : 0,1);
 
-        void FollowListener(FieldCamera rig,Playing p,float time,float dt)
+        void FollowListener(FieldCamera rig,Playing p,float time,float dt,bool place)
         {
-            var sound=p.Cue;
+            ref readonly var sound=ref p.Cue;
             var voice=p.Voice;
             if (sound.Distant)
             {
                 voice.Gain=p.Level*CombatVolume;
                 return;
             }
-            var (gain,pan,distance,ground)=Place(rig,sound.At);
-            // Follow the listener during the decay without re-tracing the
-            // scene or changing the recorded performance mid-shot.
-            voice.Cutoff=Tone(distance,Perspective(ground,rig.Span),sound.Path.Cutoff);
-            float target=p.Initial*ListenerScale(gain,sound.ListenerGain,sound.Lane is Incoming or Blast);
-            p.Level=Mathf.MoveTowards(p.Level,target,p.Initial*dt*10);
+            // The cue stays at its original point. Only a new cue or a camera
+            // move changes its targets. Fades and stereo sweeps run every frame.
+            if (place)
+            {
+                var (gain,center,distance,ground)=Place(rig,sound.At);
+                voice.Cutoff=Tone(distance,Perspective(ground,rig.Span),sound.Path.Cutoff);
+                p.Target=p.Initial*ListenerScale(gain,sound.ListenerGain,sound.Lane is Incoming or Blast);
+                p.Pan=center;
+            }
+            p.Level=Mathf.MoveTowards(p.Level,p.Target,p.Initial*dt*10);
             voice.Gain=p.Level*CombatVolume;
+            float pan=p.Pan;
             if (sound.Pan!=sound.EndPan)
             {
                 float duration=sound.Sound=="Snap" ? .077f : sound.Sound is "SniperPass" or "Ricochet" ? .19f : .119f;

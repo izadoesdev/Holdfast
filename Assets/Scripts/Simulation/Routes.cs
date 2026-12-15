@@ -604,7 +604,6 @@ namespace Siltline
         // A parked body is a temporary obstacle for one search, not a
         // terrain revision. Save only the bits we set and never cache them.
         readonly List<int> temporary=new(128);
-        int[] detourAreas=new int[Blocks*Parts];
         internal bool Around(Vector2 start,Vector2 goal,Vector2 center,Vector2 facing,Travel mode,List<Vector2> result,bool pedestrian=false,RoadUser driver=null)
         {
             // Don't pay for several speculative detours in one tick.
@@ -636,10 +635,7 @@ namespace Siltline
                 }
                 // The pieces see the bodies too, so a way they close fails at
                 // once and a way round them is steered like any other route.
-                // Preserve the permanent connectivity map. The same scratch
-                // labels serve both travel modes since detours are synchronous.
                 touched=temporary.Count>0;
-                if (touched) layer.SwapAreas(ref detourAreas);
                 foreach (int cell in temporary) layer.Touch(cell);
                 return mode==Travel.Foot ? TryFootDetour(start,goal,result) : Plan(start,goal,mode,result);
             }
@@ -652,13 +648,9 @@ namespace Siltline
                     if (touched) layer.Touch(cell);
                 }
                 // Only the changed blocks need splitting again. Their original
-                // cells give the same piece indices, so the saved labels are
+                // cells give the same piece indices, so the original labels are
                 // exact, even for a failed search. Keep the same work budget.
-                if (touched)
-                {
-                    layer.SwapAreas(ref detourAreas);
-                    layer.Refresh(relabel:false);
-                }
+                if (touched) layer.Refresh(relabel:false);
                 if (temporary.Count != 0) spent += 2*(Blocks/8);
                 temporary.Clear();
             }
@@ -1046,8 +1038,10 @@ namespace Siltline
             // masks together, in the same order the guide visits them.
             readonly ushort[] corners = new ushort[Blocks*4];
             readonly bool[] cornersReady = new bool[Blocks];
-            int[] area = new int[Blocks*Parts];
-            internal void SwapAreas(ref int[] other) => (area,other)=(other,area);
+            readonly int[] area = new int[Blocks*Parts];
+            // Same piece bits as touch. A detour can visit a subset of the
+            // graph without overwriting the permanent area labels.
+            readonly ushort[] visited = new ushort[Blocks];
             // What crossing each piece costs against open ground, in percent:
             // wheels pay for every cell beside a wall or fence (see Tight).
             internal readonly short[] weight = new short[Blocks*Parts];
@@ -1197,45 +1191,58 @@ namespace Siltline
             // Number the connected areas, piece by piece.
             void Label()
             {
-                System.Array.Clear(area,0,area.Length);
+                // Every open piece gets a new label. Area ignores closed cells.
+                System.Array.Clear(visited,0,visited.Length);
                 int label = 0;
                 for (int b = 0; b < Blocks; ++b)
                 for (int k = 0; k < parts[b]; ++k)
                 {
                     int seed = b*Parts+k;
-                    if (area[seed] != 0) continue;
+                    if ((visited[b] & (1 << k)) != 0) continue;
                     Flood(seed,++label,-1);
                 }
             }
 
-            // Around swaps in scratch labels, so a partial fill can never
-            // corrupt permanent reachability or another pending search.
             internal bool Connected(int first,int last)
             {
                 int a=Node(first),b=Node(last);
                 if (a==b) return true;
-                System.Array.Clear(area,0,area.Length);
-                return Flood(a,1,b);
+                System.Array.Clear(visited,0,visited.Length);
+                return Flood(a,0,b);
             }
 
             bool Flood(int seed,int label,int target)
             {
-                area[seed]=label;
-                int top = 0;
+                visited[seed/Parts] |= (ushort)(1 << (seed%Parts));
+                int top = 0, goal = target/Parts;
                 stack[top++] = seed;
                 while (top > 0)
                 {
-                    int node = stack[--top], first = node/Parts*Parts;
-                    for (int dir = 0; dir < 4; ++dir)
+                    int node = stack[--top], block = node/Parts;
+                    int lastDir = 3;
+                    if (target < 0) area[node] = label;
+                    else
                     {
+                        // Push the direction toward the goal last so it comes
+                        // off the stack first. All other exits stay available.
+                        int dx = goal%Across - block%Across;
+                        int dy = goal/Across - block/Across;
+                        lastDir = Mathf.Abs(dx) > Mathf.Abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
+                    }
+                    for (int i = 3; i >= 0; --i)
+                    {
+                        int dir = (lastDir-i)&3;
                         int bits = touch[node*4+dir];
                         if (bits == 0) continue;
-                        int other = first+neighbour[dir];
+                        int other = block*Parts+neighbour[dir];
+                        ref ushort seen = ref visited[other/Parts];
+                        bits &= ~seen;
+                        if (bits == 0) continue;
+                        seen |= (ushort)bits;
                         for (int j = 0; bits != 0; ++j, bits >>= 1)
-                            if ((bits & 1) != 0 && area[other+j] == 0)
+                            if ((bits & 1) != 0)
                             {
                                 if (other+j==target) return true;
-                                area[other+j] = label;
                                 stack[top++] = other+j;
                             }
                     }

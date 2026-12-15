@@ -12,11 +12,11 @@ namespace Siltline
     // shader variant or pipeline state.
     sealed class Footing
     {
-        const int Rim = 18;
+        const int Rim = 18, Vertices = 2*Rim+1, Indices = 9*Rim;
         static readonly Vector2[] ring = Ring();
-        readonly List<Vector3> points = new List<Vector3>(64*(2*Rim+1));
-        readonly List<Color> colors = new List<Color>(64*(2*Rim+1));
-        readonly List<int> indices = new List<int>(64*9*Rim);
+        readonly List<Vector3> points = new List<Vector3>(64*Vertices);
+        readonly List<Color> colors = new List<Color>(64*Vertices);
+        readonly List<int> indices = new List<int>(64*Indices);
         readonly Mesh mesh;
         readonly Material material;
 
@@ -55,7 +55,6 @@ namespace Siltline
         {
             points.Clear();
             colors.Clear();
-            indices.Clear();
         }
 
         // `ground` is the point on the terrain under the hull's centre,
@@ -63,7 +62,6 @@ namespace Siltline
         public void Add(Vector3 ground, Quaternion tilt, Vector2 half, float strength)
         {
             if (strength <= .01f) return;
-            int n = points.Count;
             var lift = ground + Vector3.up*.05f;
             var dark = new Color(.03f, .025f, .015f, .62f*strength);
             var clear = new Color(.035f, .03f, .02f, 0);
@@ -77,6 +75,12 @@ namespace Siltline
                 points.Add(lift + tilt*new Vector3(d.x*(half.x*1.1f+.7f), 0, d.y*(half.y*1.06f+.8f)));
                 colors.Add(clear);
             }
+        }
+
+        // Every hull uses the same rings. Keep the largest topology seen and
+        // draw its prefix when vehicles leave the view.
+        void AddIndices(int n)
+        {
             for (int i = 0; i < Rim; ++i)
             {
                 int j = (i+1)%Rim;
@@ -89,11 +93,16 @@ namespace Siltline
 
         public void End()
         {
-            mesh.Clear();
+            bool resize = mesh.vertexCount != points.Count;
+            if (resize) mesh.Clear();
             if (points.Count == 0) return;
-            mesh.SetVertices(points);
-            mesh.SetColors(colors);
-            mesh.SetIndices(indices, MeshTopology.Triangles, 0);
+            const MeshUpdateFlags keep = MeshUpdateFlags.DontRecalculateBounds;
+            mesh.SetVertices(points, 0, points.Count, keep);
+            mesh.SetColors(colors, 0, colors.Count, keep);
+            if (!resize) return;
+            int count = points.Count / Vertices * Indices;
+            while (indices.Count < count) AddIndices(indices.Count / Indices * Vertices);
+            mesh.SetTriangles(indices, 0, count, 0, false);
             mesh.bounds = new Bounds(new Vector3(Battlefield.Width*.5f, 0, Battlefield.Height*.5f),
                 new Vector3(Battlefield.Width+64, 80, Battlefield.Height+64));
         }
