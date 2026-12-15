@@ -1194,10 +1194,30 @@ namespace Siltline.Editor
             screened.Tick();
             screened.VisibleEnemies(1,samples);
             Require(samples.Count==0,"lost witness kept contacts visible through a new obstacle");
-            var pair=screened.StageCheck(1,Role.Sniper,at).People;
-            Require(pair[0].Range==190 && pair[0].Sight==220,"marksman reach or sight changed");
-            Require(pair[1].Range==80 && pair[1].Sight==170,"marksman's rifleman gained specialist reach or sight");
-            Require(observers.Leader.Range==95 && observers.Leader.Sight==170,"scout reach or sight changed");
+            // Use fresh encounters so a remembered sighting cannot extend the next one's range.
+            void CheckReach(Role role,float gap,bool visible,bool selected)
+            {
+                var game=new Skirmish(vale);
+                var team=game.StageCheck(1,role,at);
+                var other=game.StageCheck(-1,Role.Line,at+Vector2.right*gap);
+                foreach (var p in other.People) p.NextRound=int.MaxValue;
+                bool seen=false,acquired=false;
+                for (int i=0;i<2*Production.TicksPerSecond;i++)
+                {
+                    game.Tick();
+                    seen|=team.People[0].Seen.HasValue;
+                    acquired|=team.People[0].Target?.Team==other;
+                    if (role==Role.Sniper)
+                        Require(team.People[1].Target==null && !team.People[1].Seen.HasValue,
+                            "marksman's companion gained specialist reach or personal sight");
+                }
+                Require(seen==visible && acquired==selected,
+                    $"{role} at {gap} m: observed {seen}, selected {acquired}");
+            }
+            CheckReach(Role.Sniper,180,true,true);
+            CheckReach(Role.Sniper,205,true,false);
+            CheckReach(Role.Sniper,235,false,false);
+            CheckReach(Role.Scout,180,false,false);
             fight.VisibleEnemies(1,samples);
             Require(samples.Count==trench.People.Length && fight.Headquarters.Contacts.Count==0,"direct sight depends on radio");
             Advance(fight,40);
