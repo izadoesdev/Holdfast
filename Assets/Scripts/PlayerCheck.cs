@@ -2266,8 +2266,18 @@ namespace Siltline
             for (int visit=0;visit<2;visit++)
             {
                 Require(game.Fortify(house,crew));
-                for (int i=0;i<20*90 && house.Fortification<=visit;i++) game.Tick();
-                Require(house.Fortification==visit+1 ? null : $"House work stalled: {crew.Activity} / {crew.Feedback}");
+                var job=game.WorksInProgress.Find(w=>w.Building==house);
+                var builders=game.Teams(1)[crew.Id];
+                bool workedBeforeLeader=false;
+                for (int i=0;i<20*90 && house.Fortification<=visit;i++)
+                {
+                    game.Tick();
+                    if (builders.Work==job && builders.Leader.TravelPending && job.WorkingAt(game.Ticks)>0)
+                        workedBeforeLeader=true;
+                }
+                Require(house.Fortification==visit+1 ? null :
+                    $"House work stalled on visit {visit+1} at {job.Progress:P0}: {crew.Activity} / {crew.Feedback}");
+                if (workedBeforeLeader) Debug.Log("HOUSES builders started while the leader was still arriving");
                 for (int i=0;i<20*4;i++) game.Tick();
                 field.Act(Action.Group,squads[0].Id);
                 field.Rig.Inspect(house.Center,true);
@@ -3840,9 +3850,15 @@ namespace Siltline
             var carrier=close ? Profile.Bradley : Profile.Roster[(int)Role.IFV];
             var ours=new[]{ game.StageCheck(1,Role.Tank,mid-axis*22+across*4), game.StageCheck(1,carrier,mid-axis*20-across*6),
                 game.StageCheck(1,Role.AntiArmor,mid+axis*2+across*14) };
-            var theirs=new[]{ game.StageCheck(-1,Role.Tank,mid+axis*22-across*4), game.StageCheck(-1,Role.IFV,mid+axis*20+across*6) };
+            var tank=game.StageCheck(-1,Role.Tank,mid+axis*22-across*4);
+            void AddCarrier()
+            {
+                var other=game.StageCheck(-1,Role.IFV,mid+axis*20+across*6);
+                foreach (var p in other.People) p.Facing=-axis;
+            }
+            if (!distant) AddCarrier();
             foreach (var s in ours) foreach (var p in s.People) p.Facing=axis;
-            foreach (var s in theirs) foreach (var p in s.People) p.Facing=-axis;
+            foreach (var p in tank.People) p.Facing=-axis;
             game.Tick();
             foreach (var s in ours) game.Stop(game.Groups[s.Id]);
             // A second take can stay with one unit throughout the same exchange.
@@ -3893,6 +3909,9 @@ namespace Siltline
                 yield return Recording("AcrossTowns",210,0,lens,target,Count);
                 Require(field.Sounds.Scheduled>prior ? null : "No real distant exchange");
                 Debug.Log($"ACROSS {distance:F0} m: {field.Sounds.Scheduled-prior} new sounds");
+                // Keep the opening exchange audible across town. Bring the last
+                // vehicle into the overview as a separate sound cue.
+                AddCarrier();
                 field.Rig.Overview();
                 yield return Recording("OverviewMix",90,0,lens,target,Count);
                 field.Rig.Center(mid,true);
