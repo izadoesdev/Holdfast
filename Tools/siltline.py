@@ -1247,13 +1247,25 @@ def cmd_scenario(options):
                     raise Failure("updates needs the published Mac ZIP in SILTLINE_RELEASE_FOLDER")
                 ok = launch(log, ["-update-archive", str(fixture)])
             elif name == "lan":
-                # Both native players must be alive together. Discovery and the
-                # match use real sockets, never a file-based test transport.
+                # Independent players share only real sockets. Keep guest logs
+                # separate and require every seat to pass, including a rejoin.
                 from concurrent.futures import ThreadPoolExecutor
-                with ThreadPoolExecutor(max_workers=1) as pool:
-                    guest = pool.submit(launch, LOGS/"scenario-lan-guest.log", ["-lan-guest"])
-                    host_ok = launch(log, ["-lan-host"])
-                    ok = guest.result() and host_ok
+                players = 2
+                if "-lan-players" in options.extra:
+                    i = options.extra.index("-lan-players")+1
+                    if options.extra[i:i+1] not in (["2"], ["3"], ["4"]):
+                        raise Failure("use -lan-players 2, 3 or 4, including the host")
+                    players = int(options.extra[i])
+                with ThreadPoolExecutor(max_workers=players-1) as pool:
+                    guests = {}
+                    for seat in range(1, players):
+                        path = LOGS/("scenario-lan-guest.log" if seat == 1 else f"scenario-lan-guest{seat}.log")
+                        guests[path] = pool.submit(launch, path, ["-lan-guest","-lan-seat",str(seat)])
+                    ok = launch(log, ["-lan-host"])
+                    for path, guest in guests.items():
+                        if not guest.result():
+                            say(f"  guest failed: {path.relative_to(ROOT)}")
+                            ok = False
             elif name == "flow":
                 with tempfile.TemporaryDirectory() as folder:
                     os.environ["SILTLINE_FLOW_DIR"] = folder

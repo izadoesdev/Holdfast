@@ -197,6 +197,28 @@ class StageTests(unittest.TestCase):
         self.assertEqual(list(tool.scenario_groups(names, True)),
                          [["research","drone"],["load"],["smoke"],["flow"],["towns"],["zoom","camera"]])
 
+    def test_lan_waits_for_every_player_and_reports_guest_failure(self):
+        from threading import Barrier
+        joined = Barrier(4, timeout=5)
+        paths = set()
+
+        def launch(command, path, *args):
+            seat = command[command.index("-lan-seat")+1] if "-lan-guest" in command else "host"
+            paths.add((seat, path))
+            joined.wait()
+            return (1, "") if seat == "2" else (0, "Headless check passed")
+
+        with patch.object(tool, "LOGS", self.root), patch.object(tool, "executable", return_value="player"), \
+             patch.object(tool, "scenario_support", return_value=([], True)), patch.object(tool,"run_logged",side_effect=launch):
+            command = ["scenario", "lan", "--", "-lan-players"]
+            self.assertEqual(tool.main(command+["4"]), 1)
+            self.assertEqual({s for s, _ in paths}, {"host","1","2","3"})
+            self.assertEqual(len({p for _, p in paths}), 4)
+            paths.clear()
+            for extra in ([], ["1"], ["5"], ["bad"]):
+                self.assertEqual(tool.main(command+extra), 1)
+            self.assertFalse(paths)
+
     def test_batch_failure_does_not_skip_unstarted_checks_or_reuse_old_logs(self):
         with patch.object(tool, "LOGS", self.root), patch.object(tool, "executable", return_value="player"), \
              patch.object(tool, "scenario_support", return_value=([], True)):
