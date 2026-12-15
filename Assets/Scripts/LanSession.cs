@@ -12,7 +12,7 @@ namespace Siltline
     internal sealed class LanSession : IDisposable
     {
         enum Packet : byte { Hello, Setup, Ready, Start, Loaded, Play, Frame, Ack, Ask, Commit, Clock, Ping }
-        const uint Protocol=0x534C0003;
+        const uint Protocol=LanLink.Protocol;
         static void Identify(BinaryWriter writer)
         {
             writer.Write(Protocol);
@@ -26,7 +26,7 @@ namespace Siltline
         }
 
         const int Hz=(int)(1f/Skirmish.Step);
-        LanLink link;
+        LanLink link,listener;
         bool greeted, loaded, partnerLoaded;
         int seed, lastSent, confirmed, nextCheck;
         double changed, received, sent;
@@ -60,6 +60,8 @@ namespace Siltline
 
         public void Dispose()
         {
+            listener?.Dispose();
+            listener=null;
             link?.Dispose();
             link=null;
             game=null;
@@ -105,8 +107,9 @@ namespace Siltline
             ConfigureHost();
             Setup(map,rules);
             seed=Environment.TickCount;
-            link=new LanLink();
-            link.Host(port);
+            listener=new LanLink();
+            listener.Host(port);
+            listener.Advertise(new LanOffer(Environment.MachineName,1,false));
             LocalAddress=LanLink.LocalAddress;
             Set(LanStage.Waiting,"Waiting for a second player");
         }
@@ -165,6 +168,7 @@ namespace Siltline
         {
             if (!Hosting || Stage!=LanStage.Ready) return;
             Paused=paused;
+            listener.Advertise(new LanOffer(Environment.MachineName,0,true));
             Set(LanStage.Loading,"Preparing the field");
             Send(Packet.Start,w=>w.Write(paused));
         }
@@ -230,6 +234,13 @@ namespace Siltline
 
         internal void Poll()
         {
+            if (listener!=null)
+            {
+                listener.Poll();
+                if (listener.Error!=null) { Fail(listener.Error); return; }
+                if (link==null && (link=listener.Accept())!=null)
+                    listener.Advertise(new LanOffer(Environment.MachineName,0,false));
+            }
             if (link==null) return;
             link.Poll();
             if (Active && game.Winner!=0) return;
