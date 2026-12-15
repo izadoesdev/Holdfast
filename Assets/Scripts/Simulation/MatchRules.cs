@@ -8,6 +8,7 @@ namespace Siltline
     {
         public readonly BattleMode Mode;
         public readonly Difficulty Rival;
+        public readonly bool Versus;
         // Ticks at 20 Hz. Veteran uses the original command timing.
         internal int ReviewInterval => Rival switch { Difficulty.Easy=>200, Difficulty.Regular=>150, _=>100 };
         internal int StaffDelay => Rival switch { Difficulty.Easy=>40, Difficulty.Regular=>20, _=>0 };
@@ -26,10 +27,11 @@ namespace Siltline
         };
 
         public MatchRules(BattleMode mode, int minutes = 15, int supplies = 100, Difficulty rival = Difficulty.Veteran,
-            int townTarget = Town.Standard)
+            int townTarget = Town.Standard, bool versus = false)
         {
             TownTarget=townTarget is Town.Short or Town.Medium or Town.Long ? townTarget : Town.Standard;
             townObjective=$"Hold towns to score {TownTarget} points.";
+            Versus = versus;
             Rival = rival;
             Mode = mode;
             Minutes = minutes;

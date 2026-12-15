@@ -422,7 +422,7 @@ namespace Siltline
     // The unit on the command map is the last received roll call, not the simulation object.
     public sealed class Group
     {
-        public readonly int Id, Party;
+        public readonly int Id, Party, Side;
         public readonly string Call;
         public readonly string Number;
         public readonly Role Role;
@@ -680,8 +680,9 @@ namespace Siltline
         internal Group(int id, string call, Role role, int party, int rosterNumber)
             : this(id,call,Profile.Roster[(int)role],party,rosterNumber) {}
 
-        internal Group(int id, string call, Profile stats, int party, int rosterNumber)
+        internal Group(int id, string call, Profile stats, int party, int rosterNumber, int side=1)
         {
+            Side = side;
             Id = id;
             Call = call;
             Number = rosterNumber>0 ? rosterNumber.ToString() : null;

@@ -17,7 +17,13 @@ namespace Siltline
             var h=LanHash.Start;
             h.Add(Ticks); h.Add((int)Result); h.Add((int)Map.Layout.Id);
             h.Add((int)Rules.Mode); h.Add((int)Rules.Rival); h.Add(Rules.Minutes);
-            h.Add(Rules.Supplies); h.Add(Rules.TownTarget);
+            h.Add(Rules.Supplies); h.Add(Rules.TownTarget); h.Add(Rules.Versus);
+            h.Add(residentActive); h.Add(companyAI!=null);
+            if (companyAI!=null)
+            {
+                h.Add(companyAI.DecisionState); h.Add((int)companyAI.Chosen);
+                h.Add(companyAI.Phase); h.Add(companyAI.Secured); h.Add(companyAI.Mark);
+            }
             h.Add(seed); h.Add(resident.DecisionState); h.Add((int)resident.Chosen);
             h.Add(resident.Phase); h.Add(resident.Secured); h.Add(resident.Mark);
             h.Add(LastCommandTick); h.Add(reactionDue); h.Add(replacementKey);

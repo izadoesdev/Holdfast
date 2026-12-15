@@ -34,6 +34,7 @@ namespace Siltline
         internal readonly CommandPost ResidentDesk = new CommandPost();
         public IReadOnlyList<Dispatch> ResidentLog => Winner == 0 ? null : ResidentDesk.Log;
         readonly Commander resident;
+        bool residentActive;
         readonly Radio outbound, inland;
         readonly List<Section> blue = new List<Section>(), red = new List<Section>();
         readonly List<Person> people = new List<Person>();
@@ -48,6 +49,8 @@ namespace Siltline
         public Skirmish(Vale layout, MatchRules rules, int seed = 0)
         {
             Rules = rules;
+            residentActive=!rules.Versus;
+            if (rules.Versus) ResidentDesk.Net=new RadioNet();
             Map = new Battlefield(layout);
             Map.Routes.PrepareFoot();
             if (rules.Towns)
@@ -119,7 +122,7 @@ namespace Siltline
                 foreach (var person in team.People)
                     person.Accept(Map,person.Position+leg,person.LastOrder);
             }
-            desk.Register(team,side>0 ? f.Enlisted : 0);
+            desk.Register(team,side>0 || Rules.Versus ? f.Enlisted : 0);
             desk.Units[team.Id].Radio = team.Radio;
             desk.Receive(new RollCall(team,Ticks),Ticks);
             team.NextReport=Ticks+4+team.Id%13;
@@ -625,8 +628,18 @@ namespace Siltline
             ExecuteOrders(resident,Rival,ResidentDesk,red,economy,review);
         }
 
-        // Only a headless duel opts into a second commander. Its decisions
-        // use the same report delivery, order costs and radio as the resident.
+        // Applied on the same tick by every peer. Leave pending orders and
+        // reports intact for the incoming commander.
+        internal void Handover(int side)
+        {
+            if (side==-1) residentActive=true;
+            else if (side==1)
+            {
+                if (companyAI==null) EnableDuel();
+            }
+            else throw new System.ArgumentOutOfRangeException(nameof(side));
+        }
+
         Commander companyAI;
         internal int CompanyCheckpoints => companyAI?.Secured ?? 0;
         internal void EnableDuel()
@@ -635,7 +648,7 @@ namespace Siltline
                 holdoutMinutes:Rules.Mode==BattleMode.Holdout ? Rules.Minutes : 0);
         }
 
-        Commander Planner(Force force) => force==Rival ? resident : companyAI;
+        Commander Planner(Force force) => force==Company ? companyAI : residentActive ? resident : null;
 
         void ExecuteOrders(Commander planner,Force force,CommandPost desk,List<Section> teams,bool periodic,bool review=true)
         {
@@ -855,8 +868,8 @@ namespace Siltline
             // Spend before production. Capture ticks (multiples of 20) never coincide.
             bool periodic=(Ticks-1)%100==0;
             // Purchasing always runs every five seconds, independent of field reviews.
-            bool review=(Ticks-1)%Rules.ReviewInterval==0 && (!ResidentDesk.ReviewPending || ReportsReady());
-            if (periodic || review) Command(periodic,review);
+            bool review=residentActive && (Ticks-1)%Rules.ReviewInterval==0 && (!ResidentDesk.ReviewPending || ReportsReady());
+            if (residentActive && (periodic || review)) Command(periodic,review);
             if (periodic && companyAI!=null) ExecuteOrders(companyAI,Company,Headquarters,blue,true);
             t = Timings.Lap(Timings.Part.Commander,t);
             foreach (var s in blue) StepSection(s,outbound);
@@ -889,7 +902,7 @@ namespace Siltline
             }
             Crews();
             t = Timings.Lap(Timings.Part.Bastions,t);
-            if (!review && Winner==0 && ReportsReady()) Command(false);
+            if (residentActive && !review && Winner==0 && ReportsReady()) Command(false);
             if (companyAI!=null && !periodic && Winner==0 && Headquarters.ReviewPending)
                 ExecuteOrders(companyAI,Company,Headquarters,blue,false);
             t = Timings.Lap(Timings.Part.Commander,t);

@@ -267,9 +267,9 @@ namespace Siltline
 
         public bool HasRally => Company.HasRally;
         public Vector2 Rally => Company.Rally;
-        Force Of(int side) => side > 0 ? Company : Rival;
+        internal Force Of(int side) => side > 0 ? Company : Rival;
         internal List<Section> Teams(int side) => side > 0 ? blue : red;
-        CommandPost Desk(int side) => side > 0 ? Headquarters : ResidentDesk;
+        internal CommandPost Desk(int side) => side > 0 ? Headquarters : ResidentDesk;
 
         public bool SetRally(Vector2 position)
         {
