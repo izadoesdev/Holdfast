@@ -649,6 +649,15 @@ namespace Siltline.Editor
         public static string CheckArt()
         {
             MarkLayers();
+            // At map zoom the symbol can be the only way to tell two sites apart.
+            var symbols=new Dictionary<int,string>();
+            foreach (var plan in Blueprint.Catalog)
+            {
+                if (!plan.Placeable) continue;
+                int icon=FieldHud.Glyph(plan.Type);
+                Require(!symbols.TryGetValue(icon,out var other),$"{plan.Name} and {other} share the same map symbol");
+                symbols.Add(icon,plan.Name);
+            }
             foreach (var unit in Profile.Orders)
             {
                 var role=unit.Family;
