@@ -26,8 +26,8 @@ blue, even when you play the other side.
 - **Union** builders work faster near stocked, uncontested bases, depots and
   outposts. This gives the same benefit as a workshop. Parking a workshop there
   adds no further bonus. Convert a house to a depot for an extra unit slot.
-- **Frontier** trucks provide first aid and radio coverage while parked with
-  supplies and no delivery assignment. Detach a truck from its route to set up.
+- **Frontier** trucks provide first aid and radio coverage while parked off road
+  with supplies and no delivery assignment. Detach a truck from its route to set up.
   Moving it or running out of supplies ends both services. An ambulance treats
   patients faster.
 

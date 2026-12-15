@@ -272,6 +272,7 @@ namespace Siltline
             g.OnMission=report.OnMission;
             g.Acknowledged = report.Number;
             g.Safe = report.Safe;
+            g.FieldStation = report.FieldStation;
             g.Surrendered=report.Surrendered;
             g.Busy = report.Working;
             g.WorkPaused=report.Paused;
@@ -292,13 +293,14 @@ namespace Siltline
         internal readonly EntryReport Entry;
         public readonly OrderReply Reply;
         public bool Unable => Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short or OrderReply.HeldUp;
-        public readonly bool Safe, Surrendered, Contact, Moving, Working, Paused, OnMission;
+        public readonly bool Safe, Surrendered, Contact, Moving, Working, Paused, OnMission, FieldStation;
         public readonly Vector2 AtPoint, Destination;
         public readonly string Response, GarrisonName;
         public readonly PersonReport[] People;
 
-        public RollCall(Section s, int tick)
+        public RollCall(Section s, int tick, bool fieldStation=false)
         {
+            FieldStation = fieldStation;
             At = tick;
             Id = s.Id;
             AtPoint = s.Position;
@@ -382,14 +384,16 @@ namespace Siltline
         readonly List<Message> messages = new(256);
         readonly Stack<Message> arrived = new(64), spare = new();
         readonly CommandPost desk;
+        readonly Skirmish game;
         readonly Vector2 camp;
         int now;
 
         // Messages still on the air, for the checks' growth bounds.
         internal int Backlog => messages.Count;
 
-        public Radio(CommandPost desk, Vector2 camp)
+        public Radio(CommandPost desk, Vector2 camp, Skirmish game=null)
         {
+            this.game = game;
             this.desk = desk;
             this.camp = camp;
         }
@@ -465,7 +469,7 @@ namespace Siltline
                 entry.Slot = i;
                 entry.Status = new PersonReport(person,now);
             }
-            var packet = new RollCall(s,now);
+            var packet = new RollCall(s,now,game!=null && game.FieldStation(s));
             Enqueue(ReserveChannel(s,supported)).Packet = packet;
             s.NextReport = now + s.ReportInterval;
         }

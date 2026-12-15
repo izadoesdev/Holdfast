@@ -327,10 +327,18 @@ namespace Siltline
             // An order can be in flight before the replacement starts moving.
             var replacement=game.StageCheck(side,Role.Hauler,field);
             var record=game.Desk(side).Units[replacement.Id];
-            if (!game.MobileRelay(team) || !game.Move(record,park-Vector2.right*5) ||
+            if (!record.FieldStation || !game.MobileRelay(team) || !game.Move(record,park-Vector2.right*5) ||
                 !replacement.AwaitingOrder(record) || replacement.Leader.TravelPending)
                 return $"Replacement order: issued {record.Issued}, received {replacement.LastReceived}";
-            return Inactive("Move order pending");
+            if (Inactive("Move order pending") is string orderPending) return orderPending;
+            // Keep the last known status until a newer roll call arrives.
+            if (!record.FieldStation) return "A pending move changed station status before the report";
+            int sentAt=game.Ticks;
+            replacement.NextReport=sentAt+1;
+            for (int i=0;i<30*Production.TicksPerSecond && record.ReportedAt<=sentAt;i++) game.Tick();
+            if (record.ReportedAt<=sentAt || record.FieldStation)
+                return "A truck still reported a field station after leaving";
+            return null;
         }
     }
 }

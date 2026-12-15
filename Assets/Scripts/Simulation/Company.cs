@@ -517,6 +517,7 @@ namespace Siltline
         public float LinkSeconds { get; internal set; }
         public bool EnRoute { get; internal set; }
         public bool Safe { get; internal set; }
+        public bool FieldStation { get; internal set; }
         public bool Busy { get; internal set; }
         public bool WorkPaused { get; internal set; }
         public bool Contact { get; internal set; }
@@ -616,6 +617,7 @@ namespace Siltline
             if (Busy) return WorkPaused ? "Taking shelter" : EnRoute ? Label("To site ",Place) : Task;
             if (Garrison>=0 && !EnRoute) return Label(Contact ? "Contact at " : "Holding ",GarrisonName);
             if (People[0].Transferring) return "Transferring stores";
+            if (FieldStation) return "Field station / aid and radio";
             // The first name on the roll is not necessarily the person
             // doing the work. Preserve a rescue even while others move.
             bool resting=false, shelter=false, helping=false, approaching=false, waiting=false;

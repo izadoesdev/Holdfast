@@ -88,8 +88,8 @@ namespace Siltline
             Headquarters.BaseReport(0,other,true,0);
             resident = new Commander(Rival,layout.relays,Map.Structures,Map,seed,towns,
                 rules.Mode==BattleMode.Holdout ? rules.Minutes : 0);
-            outbound = new Radio(Headquarters,camp);
-            inland = new Radio(ResidentDesk,other);
+            outbound = new Radio(Headquarters,camp,this);
+            inland = new Radio(ResidentDesk,other,this);
             foreach (var f in sides)
             {
                 var home=f.Sites[0];
@@ -143,7 +143,7 @@ namespace Siltline
             }
             desk.Register(team,PlayerSide(side) ? f.Enlisted : 0);
             desk.Units[team.Id].Radio = team.Radio;
-            desk.Receive(new RollCall(team,Ticks),Ticks);
+            desk.Receive(new RollCall(team,Ticks,FieldStation(team)),Ticks);
             team.NextReport=Ticks+4+team.Id%13;
             return team;
         }

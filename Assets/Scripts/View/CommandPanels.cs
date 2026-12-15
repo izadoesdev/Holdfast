@@ -676,7 +676,7 @@ namespace Siltline
             int slots=Game.Own.SiteSlots(type);
             if (over)
             {
-                string description=type is Works.Bunkhouse or Works.ForwardBase ?
+                string description=slots>0 ?
                     Join(plan.Description,Phrase("  /  +{0} unit slots",slots)) : plan.Description;
                 hint=plan.Adaptable ? Join(description,Phrase("  /  Convert: {0} supplies + 1 person",plan.ConversionCost)) :
                     Join(plan.Name,"  /  ",description);
@@ -702,7 +702,7 @@ namespace Siltline
         {
             string description=unit.Description;
             if (unit.Family==Role.Hauler && Game.Own.Faction==Faction.Frontier)
-                return Phrase("Park with stores and no delivery job for aid and radio coverage within {0} m.",Game.Own.TruckReach);
+                return Phrase("Park off road with stores and no delivery job for aid and radio within {0} m.",Game.Own.TruckReach);
             return unit.Family==Role.Workshop ? Join(Phrase("+{0}% construction speed. ",Game.Own.WorkshopPercent),description) : description;
         }
 
@@ -1392,8 +1392,8 @@ namespace Siltline
                 string info=Game.SupplyFor(g) is SupplyLine line ?
                     Join(Join(line.Source.Name," to ",line.Destination?.Name??line.Target.Call)," / ",line.Status) :
                     Game.CanHaul(g) && !g.ActiveOrder && Game.Own.Faction==Faction.Frontier ?
-                        stores>0 ? Phrase("Parked off route / Aid and radio within {0} m",Game.Own.TruckReach) :
-                            "Load supplies to provide first aid and radio coverage." :
+                        g.FieldStation ? Phrase("Aid and radio active within {0} m",Game.Own.TruckReach) :
+                        stores>0 ? "Park off road for first aid and radio." : "Load supplies for first aid and radio." :
                     Game.CanHaul(g) && !g.ActiveOrder ? "Right-click a group or outpost to keep it supplied." :
                     g.Pending ? UnitDescription(g.Stats) : g.Feedback ?? UnitDescription(g.Stats);
                 Text(info,left,r.y+70,14,quiet,max:area.width);

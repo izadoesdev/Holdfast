@@ -704,9 +704,9 @@ namespace Siltline
                 Stroke(p+new Vector2(-3,5),p+new Vector2(7,-6),3,ground);
             }
             bool union=faction==Faction.Union;
-            Text(union?"Stocked posts speed up building.":"Park a loaded truck for first aid",
+            Text(union?"Stocked posts speed up building.":"Park a loaded truck off road",
                 box.x+13,box.y+54,17,copy,max:box.width-26);
-            Text(union?"Each depot adds a unit slot.":"and radio coverage off route.",
+            Text(union?"Each depot adds a unit slot.":"for first aid and radio coverage.",
                 box.x+13,box.y+76,17,copy,max:box.width-26);
         }
 
