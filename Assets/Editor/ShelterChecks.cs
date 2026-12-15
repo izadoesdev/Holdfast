@@ -134,6 +134,30 @@ namespace Siltline.Editor
                 map.Routes.Scenery(obstacle,.1f,Travel.Foot,true);
                 Require(!map.NearBarrier(point),"cleared obstacle still counted as a barrier");
             }
+            // Each search sees the same tick, including the empty search
+            // before each change. The cut alone does not alter foot routes.
+            var origin=start+Vector2.down*40;
+            var scout=Walker(7,origin);
+            var slot=origin+Vector2.right*3;
+            var tree=slot+Vector2.right;
+            void ExpectRefuge(Person walker,Vector2 expected)
+            {
+                var found=map.Refuge(walker,1,out var detour);
+                Require(found==expected && detour==null,$"Expected direct refuge {expected}, got {found}");
+            }
+            ExpectRefuge(scout,origin);
+            map.Routes.Scenery(tree,.1f,Travel.Foot,false);
+            ExpectRefuge(scout,slot);
+            map.Routes.Scenery(tree,.1f,Travel.Foot,true);
+            ExpectRefuge(scout,origin);
+            map.Excavate(slot-Vector2.up*3,slot+Vector2.up*3);
+            ExpectRefuge(scout,slot);
+
+            var middle=origin-Vector2.right*2;
+            map.Fence(Works.Sandbags,middle-Vector2.up*4,middle+Vector2.up*4);
+            var opposite=Walker(8,middle-Vector2.right*2);
+            ExpectRefuge(scout,map.Routes.WallSlot(middle,origin));
+            ExpectRefuge(opposite,map.Routes.WallSlot(middle,opposite.Position));
             Debug.Log("Shelter checks passed");
         }
     }

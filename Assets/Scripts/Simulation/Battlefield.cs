@@ -701,8 +701,32 @@ namespace Siltline
 
         readonly List<Vector2> shelterPath = new List<Vector2>();
 
+        // Nearby walkers search overlapping rings. Remember only cells ruled
+        // out by terrain. The full cell number (one-based) guards against
+        // collisions in this rolling 32 m square.
+        const int RefugeSide=32;
+        readonly int[] rejectedRefuges=new int[RefugeSide*RefugeSide];
+        (int tick,int routes,int sight,int cleared) refugeRevision;
+
+        bool RefugeGround(Vector2 p,out bool shelter)
+        {
+            shelter=false;
+            if (!Routes.Free(p,Travel.Foot) || RailInside(p)) return false;
+            shelter=Sheltered(p,out bool floor);
+            if (shelter && !floor && CutWeight(p)>1.09f) return false;
+            return shelter || NearBarrier(p);
+        }
+
         internal Vector2 Refuge(Person walker,int tick,out List<Vector2> detour)
         {
+            // A cut changes sight without blocking a route. Removing a rail
+            // can leave the route mask unchanged under another obstacle.
+            var revision=(tick,Routes.Revision,sightRevision,Cleared.Count);
+            if (revision!=refugeRevision)
+            {
+                Array.Clear(rejectedRefuges,0,rejectedRefuges.Length);
+                refugeRevision=revision;
+            }
             detour=null;
             var at=walker.Position;
             var result=at;
@@ -714,14 +738,23 @@ namespace Siltline
             for (int j=-r;j<=r;j++)
             for (int i=-r;i<=r;i+=Mathf.Abs(j)==r ? 1 : 2*r)
             {
-                var p=Routes.WallSlot(new Vector2((int)at.x+i+.5f,(int)at.y+j+.5f),at);
+                int x=(int)at.x+i, y=(int)at.y+j;
+                if ((uint)x>=Width || (uint)y>=Height) continue;
+                int cell=y*Width+x+1;
+                ref int rejected=ref rejectedRefuges[(y%RefugeSide)*RefugeSide+x%RefugeSide];
+                if (rejected==cell) continue;
+                var center=new Vector2(x+.5f,y+.5f);
+                var p=Routes.WallSlot(center,at);
                 float d=(p-at).sqrMagnitude;
-                if (d>144 || d<.25f || d>=best || !Routes.Free(p,Travel.Foot) || RailInside(p)) continue;
-                bool shelter=Sheltered(p,out bool floor);
-                if (shelter && !floor && CutWeight(p)>1.09f) continue;
+                if (d>144 || d<.25f || d>=best) continue;
+                if (!RefugeGround(p,out bool shelter))
+                {
+                    // A sample on the wall projects to the walker's side.
+                    if (!Routes.ByWall(center)) rejected=cell;
+                    continue;
+                }
                 float cost=d+(shelter ? 0 : 4);
-                if (cost>=best || (!shelter && (!NearBarrier(p) || Shore(p)<=1.8f)) ||
-                    !walker.CoveredHere(this,p,tick)) continue;
+                if (cost>=best || (!shelter && Shore(p)<=1.8f) || !walker.CoveredHere(this,p,tick)) continue;
                 if (!Routes.OpenSegment(at,p,Travel.Foot))
                 {
                     if (shelter && d<indirect && RoomFor(walker,p)) { indirect=d; bend=p; }
