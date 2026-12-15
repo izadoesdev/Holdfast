@@ -13,6 +13,7 @@ namespace Siltline
         Vector2 truckPress;
         bool draggingTruck;
         SupplyPoint dropTarget;
+        Vector2? selectedStop;
         readonly List<(SupplyPoint stop,Rect box)> stockLabels=new(32);
 
         const float SurveyTop=48,SurveyBottom=44;
@@ -169,7 +170,7 @@ namespace Siltline
                 Stroke(a,b,3,tint);
                 if (dropTarget.Valid) Dot(b,58,tint,true);
             }
-            var prompt=busy?"Truck on orders":dropTarget.Valid?Join("Preview delivery to ",dropTarget.Name):"Drop on a site or group";
+            var prompt=busy?Report(dragTruck).Why:dropTarget.Valid?Join("Preview delivery to ",dropTarget.Name):"Drop on a site or group";
             float width=Length(prompt,16,Type.Heavy)+28;
             var box=new Rect(Mathf.Clamp(mouse.x-width*.5f,chart.x+5,chart.xMax-width-5),
                 Mathf.Clamp(mouse.y-71,chart.y+6,chart.yMax-44),width,36);
@@ -245,9 +246,9 @@ namespace Siltline
             Block(122,cy-1,23,3,calm);
             Text("Automatic",153,cy,15,paper,Type.Heavy);
             for (int i=0;i<3;i++) Block(249+i*10,cy-1,6,3,amber);
-            Text("Shuttle",283,cy,15,paper,Type.Heavy);
-            Block(356,cy-1,23,3,ice);
-            Text("Next stop",387,cy,15,paper,Type.Heavy);
+            Text("Truck",283,cy,15,paper,Type.Heavy);
+            for (int i=0;i<3;i++) Block(350+i*10,cy-2,6,4,ice);
+            Text("Selected",384,cy,15,paper,Type.Heavy);
             ViewToggle(new Rect(476,cy-15,110,30),1,"Coverage",showCoverage,
                 Join(Phrase("Stocked sites refill groups within {0} m.",Game.Company.ResupplyReach),
                     Phrase(" Parked trucks supply infantry within {0} m.",Game.Company.TruckReach)));
@@ -312,18 +313,74 @@ namespace Siltline
             Dot(p,10,color,true);
         }
 
-        void TruckCourse(Vector2 from,List<Vector2> path,Color32 color)
+        // A course can still describe the previous order when a new leg
+        // arrives. Keep its bends only when it leads to the reported stop.
+        void TruckCourse(Vector2 from,Vector2 stop,List<Vector2> path,Color32 color,bool manual,bool active)
         {
-            foreach (var point in path)
+            if (path is { Count:>0 } && (path[^1]-stop).sqrMagnitude<4)
             {
-                var a=OnSupplyMap(from);
-                var b=OnSupplyMap(point);
-                if (a!=b && ClipSegment(NetworkBounds,ref a,ref b))
+                // The automatic road includes the starting position.
+                for (int i=manual?0:1;i<path.Count-1;i++)
                 {
-                    Stroke(a,b,5,Fade(ink,.78f));
-                    Stroke(a,b,2.5f,color);
+                    RouteSegment(from,path[i],color,manual,active);
+                    from=path[i];
                 }
-                from=point;
+            }
+            RouteSegment(from,stop,color,manual,active);
+        }
+
+        void SupplyRoutes()
+        {
+            selectedStop=null;
+            bool preview=DraftReady && !draggingTruck;
+            // Only the selected trip gets a quiet reference between terminals.
+            // It has no arrows: the truck's current leg owns the direction.
+            if (truck!=null && pickup!=null && destination.Valid && (preview || Operating!=null))
+            {
+                var a=OnSupplyMap(pickup.Position);
+                var b=OnSupplyMap(destination.Position);
+                if (ClipSegment(NetworkBounds,ref a,ref b)) Stroke(a,b,2,Fade(ice,.32f));
+            }
+            if (hasRoadTruck)
+                foreach (var point in stops)
+                {
+                    if (point.Site?.Parent is not { Lost:false } parent) continue;
+                    if (point.Road is { Moving:true } run && run.Source==parent) continue;
+                    RouteSegment(parent.Position,point.Position,point.Paused?quiet:point.Interrupted?accent:calm,false);
+                }
+            foreach (var owner in Game.Sites)
+            {
+                if (owner.Lost || owner.Run is not { Idle:false, Wrecked:false } run) continue;
+                if (run.Moving) TruckCourse(run.Position,run.Bay??run.LegEnd,run.Road,calm,false,false);
+                SupplyBay(run.Bay,calm);
+            }
+            foreach (var vehicle in fleet)
+            {
+                var g=vehicle.Group;
+                if (g.ReportedAt<0 || draggingTruck && g==dragTruck) continue;
+                var line=vehicle.Service;
+                bool selected=g==truck, draft=selected && preview;
+                var start=TruckPosition(g);
+                var color=selected?ice:amber;
+                if (!draft && line==null)
+                {
+                    if (g.ActiveOrder && g.Order==Intent.Move)
+                    {
+                        TruckCourse(start,g.Destination,g.Course,color,true,selected);
+                        if (selected) selectedStop=g.Destination;
+                    }
+                    continue;
+                }
+                if (!draft && (Report(g).Waiting || line.Stage is SupplyStage.Loading or SupplyStage.Station or SupplyStage.Unloading))
+                    continue;
+                bool loading=draft?Game.PickupFirst(vehicle.Stock,vehicle.Goal,g.Position,pickup,destination.Group):line.Loading;
+                var site=draft?(loading?pickup:destination.Site):line.BaySite;
+                var bay=draft?null:line.Bay;
+                if (!bay.HasValue && site!=null && Game.DropPoint(site,out var proposed)) bay=proposed;
+                var stop=bay??site?.Position??(draft?destination.Position:line.Target.Position);
+                if (selected) selectedStop=stop;
+                TruckCourse(start,stop,!draft && g.ActiveOrder?g.Course:null,color,true,selected);
+                SupplyBay(bay,color);
             }
         }
 
@@ -385,7 +442,7 @@ namespace Siltline
                     if (truck!=null)
                     {
                         var vehicle=Point(TruckPosition(truck));
-                        Stroke(vehicle,end,1.2f,ice);
+                        if (selectedStop is Vector2 next) Stroke(vehicle,Point(next),1.2f,ice);
                         Dot(vehicle,6,ink); Dot(vehicle,4,ice);
                     }
                     Dot(end,8,ink);
@@ -436,19 +493,10 @@ namespace Siltline
                 foreach (var vehicle in fleet)
                     if (vehicle.Stock>0 && IdleTruck(vehicle.Group)) SupplyRange(TruckPosition(vehicle.Group),Game.Company.TruckReach);
             }
-            // Roads and their actual runs are independent of field trucks.
-            foreach (var point in stops)
-            {
-                var site=point.Site;
-                if (site?.Parent is not { Lost:false } parent) continue;
-                if (hasRoadTruck)
-                    RouteSegment(parent.Position,site.Position,point.Paused?quiet:point.Interrupted?accent:calm,false);
-            }
+            SupplyRoutes();
             foreach (var owner in Game.Sites)
             {
                 if (owner.Lost || owner.Run is not { Idle:false } run) continue;
-                TruckCourse(run.Position,run.Road,run.State==Freight.Blocked?accent:calm);
-                SupplyBay(run.Bay,calm);
                 var at=OnSupplyMap(run.Position);
                 if (!bounds.Contains(at)) continue;
                 if (run.Destination!=null && !run.Wrecked)
@@ -481,34 +529,10 @@ namespace Siltline
                 var p=OnSupplyMap(Game.Inbound.Position);
                 if (bounds.Contains(p)) Vehicle(p,null);
             }
-            foreach (var route in shuttles)
-            {
-                var to=route.Destination?.Position??route.Target.Position;
-                bool paused=route.Paused || route.Destination?.Priority==Urgency.Paused;
-                RouteSegment(route.Source.Position,to,paused?quiet:route.Truck==truck?amber:Fade(amber,.65f),true,!paused && route.Truck==truck && route.Truck.EnRoute,
-                    hasRoadTruck && route.Destination?.Parent==route.Source);
-                if (!paused) SupplyBay(route.Bay,route.Truck==truck?ice:amber);
-                var at=TruckPosition(route.Truck);
-                if (!paused && route.Truck.ActiveOrder && route.Truck.Course.Count>0)
-                    TruckCourse(at,route.Truck.Course,route.Truck==truck?ice:quiet);
-                else if (!paused && route.Truck==truck && editing==null)
-                    RouteSegment(at,route.Loading?route.Source.Position:to,ice,true);
-            }
-            if (DraftReady && !draggingTruck)
-            {
-                // Show the full shuttle and where the truck joins it on its first trip.
-                RouteSegment(pickup.Position,destination.Position,amber,true,true,hasRoadTruck && destination.Site?.Parent==pickup);
-                var next=Game.PickupFirst(truck.ReportedSupply.stock,truck.ReportedSupply.capacity,truck.Position,pickup,destination.Group)?
-                    pickup.Position:destination.Position;
-                if (Game.DropPoint(pickup,out var load)) SupplyBay(load,ice);
-                if (Game.DropPoint(destination.Site,out var drop)) SupplyBay(drop,amber);
-                var start=TruckPosition(truck);
-                if ((start-next).sqrMagnitude>1) RouteSegment(start,next,ice,true);
-            }
             foreach (var stop in stops) SupplyPin(stop,bounds);
             foreach (var vehicle in fleet) SupplyPin(vehicle,bounds);
             SupplyLocator();
-            if (tracking && destination.Valid && truck!=null) NextStopGuide(bounds);
+            if (tracking && truck!=null && selectedStop is Vector2 next) NextStopGuide(bounds,next);
             // Give the selected trip first claim on clear label space.
             if (destination.Valid) SupplyTag(destination,bounds);
             foreach (var vehicle in fleet) if (vehicle.Group==truck) SupplyTag(vehicle,bounds);
@@ -525,35 +549,34 @@ namespace Siltline
                 bool hot=Hitbox(box,stop.Command,null,stop.Id);
                 if (hot) hint=SupplyHint(stop);
                 bool selected=stop.Same(destination);
-                var tint=PointTint(stop);
+                var report=stop.Truck?Report(stop.Group):default;
+                var tint=stop.Truck?report.Waiting?amber:ice:PointTint(stop);
                 Paint(box,hot?raised:Fade(ink,.95f));
                 Block(box.x,box.y,3,box.height,selected?amber:tint);
                 Text(stop.Name,box.x+11,box.y+14,17,white,Type.Heavy,max:box.width-(stop.Truck?36:18));
                 if (stop.Truck)
                     for (int i=0;i<6;i++) Block(box.xMax-16+i%2*5,box.y+8+i/2*5,2.5f,2.5f,quiet);
-                string detail=stop.Truck?stop.Service?.Status??TruckStatus(stop.Group):
+                string detail=stop.Truck?Join(report.State," · ",report.Cargo<0?"No report":Pair(report.Cargo,report.Capacity)):
                     stop.Inbound>0?Join(StockText(stop),Phrase("   +{0}",stop.Inbound)):StockText(stop);
-                if (stop.Truck) detail=Join(detail,"   ",StockText(stop));
                 Text(detail,box.x+11,box.y+34,15,tint,Type.Heavy,max:box.width-18);
+                if (stop.Truck && stop.Group==truck)
+                    Text(report.Why,box.x+11,box.y+54,15,paper,Type.Heavy,max:box.width-18);
                 StockBar(new Rect(box.x+11,box.yMax-7,box.width-20,3),stop);
             }
             if (draggingTruck) DrawTruckDrag();
         }
 
-        void NextStopGuide(Rect bounds)
+        void NextStopGuide(Rect bounds,Vector2 next)
         {
-            var line=Operating;
-            bool loading=line!=null?line.Loading:pickup!=null &&
-                Game.PickupFirst(truck.ReportedSupply.stock,truck.ReportedSupply.capacity,truck.Position,pickup,destination.Group);
-            var next=loading && pickup!=null?FindStop(pickup,null):destination;
-            if (!next.Valid || supplyWindow.Contains(next.Position)) return;
+            if (supplyWindow.Contains(next)) return;
             var position=TruckPosition(truck);
             var a=OnSupplyMap(position);
-            var b=OnSupplyMap(next.Position);
+            var b=OnSupplyMap(next);
             var direction=(b-a).normalized;
             if (!ClipSegment(bounds,ref a,ref b)) return;
-            var distance=Phrase("{0} m",Mathf.RoundToInt(Vector2.Distance(position,next.Position)));
-            const float width=158;
+            var report=Report(truck);
+            var heading=Join(report.State," · ",Phrase("{0} m",Mathf.RoundToInt(Vector2.Distance(position,next))));
+            float width=Mathf.Max(168,Mathf.Max(Length(heading,17,Type.Heavy),Length(report.Why,16,Type.Heavy))+54);
             var panel=new Rect(Mathf.Clamp(b.x-width*.5f,bounds.x,bounds.xMax-width),
                 Mathf.Clamp(b.y-31,bounds.y,bounds.yMax-62),width,62);
             if (!Clear(panel)) return;
@@ -564,15 +587,18 @@ namespace Siltline
             var side=Vector2.Perpendicular(direction)*7;
             Stroke(tip-direction*12-side,tip,3,ice);
             Stroke(tip-direction*12+side,tip,3,ice);
-            Text(next.Name,panel.x+42,panel.y+18,17,white,Type.Heavy,max:width-50);
-            Text(distance,panel.x+42,panel.y+42,16,ice,Type.Heavy);
+            Text(heading,panel.x+42,panel.y+18,17,white,Type.Heavy);
+            Text(report.Why,panel.x+42,panel.y+42,16,ice,Type.Heavy);
             reserved.Add(panel);
         }
 
         string SupplyHint(SupplyPoint point)
         {
-            if (point.Truck) return Join(point.Name,"  /  ",UnitStores(point.Group),
-                point.Group.ActiveOrder && point.Service==null?"  /  On orders":"  /  Drag to a site or group to preview");
+            if (point.Truck)
+            {
+                var report=Report(point.Group);
+                return Join(point.Name,"  /  ",report.State,Join("  /  ",report.Why));
+            }
             string stock=point.Site!=null?StockReport(point.Site):UnitStores(point.Group);
             return Join(point.Name,"  /  ",stock,Join("  /  ",ServiceText(point)));
         }
@@ -624,7 +650,9 @@ namespace Siltline
         {
             if (!SupplyAnchor(point,bounds,out var at)) return;
             float width=point.Truck?158:Mathf.Max(125,Length(point.Name,17,Type.Heavy)+24);
-            const float height=54;
+            bool details=point.Truck && point.Group==truck;
+            if (details) width=Mathf.Max(width,Length(Report(point.Group).Why,15,Type.Heavy)+22);
+            float height=details?74:54;
             float pad=point.Site==null?point.Truck?54:32:Mathf.Clamp(point.Site.Plan.Radius*chart.width/supplyWindow.width+11,32,121);
             // Let labels clear the actual buildings and the selected trip. Fall
             // back to nearby free space when looking at a dense district.
