@@ -450,6 +450,7 @@ namespace Siltline
                 case Action.SendSupply:
                     // Use exactly the truck, pickup and destination on the
                     // button, even if the list has since changed order.
+                    if (id<0 || id>=offers.Count) { routeNotice="Delivery changed. Check the new assignment."; return; }
                     var offer=offers[id];
                     if (!IdleTruck(offer.driver) || offer.stop.Paused || Game.Serving(offer.stop.Site,offer.stop.Group)!=null)
                     { routeNotice="Delivery changed. Check the new assignment."; return; }
