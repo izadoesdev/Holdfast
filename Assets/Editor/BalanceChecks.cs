@@ -33,12 +33,17 @@ namespace Siltline.Editor
             return results.ToString();
         }
 
-        internal static string Run(Vale vale)
+        static Vale Flat(Vale vale)
         {
             var flat=Vale.Load(vale.Id);
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
+            return flat;
+        }
 
+        internal static string Run(Vale vale)
+        {
+            var flat=Flat(vale);
             var report=new StringBuilder($"Balance {Trials} trials/row, gap={Distance}, {Seconds}s + flight, p50/p90 ticks (NA=unreached)");
             foreach (var role in new[]{Role.Tank,Role.AntiArmor,Role.IFV,Role.Line})
             foreach (int side in new[]{1,-1})
@@ -105,6 +110,211 @@ namespace Siltline.Editor
                 report.Append($" | {label} shots={shots} hits={hits} first={Times(first)} down={Times(down)} unresolved={unresolved} dry={dry}");
             }
             return report.ToString();
+        }
+
+        const int ResponseSeconds=15, Minute=60*Production.TicksPerSecond;
+
+        internal static string Targeting(Vale vale)
+        {
+            var flat=Flat(vale);
+            var report=new StringBuilder($"Targeting {Trials} trials/row, p50/p90 (NA=unreached), switch in ticks within {ResponseSeconds}s of first shot");
+            foreach (int side in new[]{1,-1})
+            {
+                foreach (var role in new[]{Role.Tank,Role.IFV,Role.AFV})
+                foreach (int gap in new[]{60,90,125})
+                    report.AppendLine().Append(Switches(flat,side,role,gap));
+                report.AppendLine().Append(Switches(flat,side,Role.AntiArmor,60));
+                // Natural acquisition can win the race before a first shot.
+                // Force one in-range opener as a control for that case.
+                report.AppendLine().Append(Switches(flat,side,Role.IFV,90,immediate:true));
+                report.AppendLine().Append(Oscillation(flat,side));
+                report.AppendLine().Append(Overcommitment(flat,side));
+                report.AppendLine().Append(Fog(flat,side));
+            }
+            return report.ToString();
+        }
+
+        // Mirror the same clear patch about the centre of the map. The line
+        // is 100 m away and well separated from every vehicle impact.
+        static Vector2 Spot(int side,int ahead=0,int across=0) =>
+            new(Battlefield.Width/2+.5f+side*(ahead-50),Battlefield.Height/2+.5f+side*across);
+
+        static Skirmish Encounter(Vale flat,int trial,int side,out Person observer)
+        {
+            var game=new Skirmish(flat);
+            game.StageEncounter(trial*1021);
+            observer=game.StageCheck(side,Role.IFV,Spot(side)).Leader;
+            return game;
+        }
+
+        static string Switches(Vale flat,int side,Role role,int gap,bool immediate=false)
+        {
+            int acquired=0,visible=0,openers=0,scripted=0,early=0,switched=0,fired=0;
+            var delay=new int[Trials];
+            for (int i=0;i<Trials;i++)
+            {
+                delay[i]=int.MaxValue;
+                var game=Encounter(flat,i,side,out var observer);
+                var line=game.StageCheck(-side,Role.Line,Spot(side,80,60));
+                // Wait for an active engagement, past the initial staggered scan.
+                for (int t=0;t<Production.TicksPerSecond*5 && observer.FireUntil<=game.Ticks;t++) game.Tick();
+                if (observer.Target?.Team!=line || observer.FireUntil<=game.Ticks) continue;
+                ++acquired;
+                var attacker=game.StageCheck(-side,role,Spot(side,gap)).People[0];
+                if (new Look(observer,game.Ticks).Sees(game.Map,attacker)) ++visible;
+                int first=-1;
+                // 125 m is visible but outside the normal 110 m engagement
+                // range. Script only that opening shot, never the response.
+                if ((immediate || gap>attacker.Range) && attacker.SpendRound())
+                {
+                    first=game.StageShot(attacker,observer).Tick;
+                    ++scripted;
+                }
+                bool picked=false,answered=false;
+                int window=ResponseSeconds*Production.TicksPerSecond;
+                int end=game.Ticks+window;
+                while (game.Ticks<end && game.Winner==0 && observer.Mobile)
+                {
+                    game.Tick();
+                    foreach (var shot in game.Shots)
+                    {
+                        if (shot.Tick!=game.Ticks) continue;
+                        if (first<0 && shot.Side==-side && Near(attacker.Team,shot.Muzzle) && Near(observer.Team,shot.Impact))
+                        {
+                            first=shot.Tick;
+                            end=first+window;
+                        }
+                        if (shot.Side==side && observer.Target==attacker && Near(observer.Team,shot.Muzzle)) answered=true;
+                    }
+                    if (observer.Target==attacker)
+                    {
+                        if (first<0) picked=true;
+                        else delay[i]=Math.Min(delay[i],game.Ticks-first);
+                    }
+                    if (answered && delay[i]!=int.MaxValue) break;
+                }
+                if (first>=0) ++openers;
+                if (picked) ++early;
+                if (delay[i]!=int.MaxValue) ++switched;
+                if (answered) ++fired;
+            }
+            return $"IFV side={side} vs {role} gap={gap} acquired={acquired} visible={visible} openers={openers} "+
+                $"scripted={scripted} early={early} switched={switched} switch={Times(delay)} fired={fired}";
+        }
+
+        static string Oscillation(Vale flat,int side)
+        {
+            var changes=new int[Trials];
+            for (int i=0;i<Trials;i++)
+            {
+                var game=Encounter(flat,i,side,out var observer);
+                // No casualties or return fire to force a legitimate switch.
+                observer.NextRound=int.MaxValue;
+                foreach (int offset in new[]{-10,10})
+                    game.StageCheck(-side,Role.AFV,Spot(side,90,offset)).Leader.NextRound=int.MaxValue;
+                Person previous=null;
+                for (int t=0;t<Minute;t++)
+                {
+                    game.Tick();
+                    if (observer.Target==null) continue;
+                    if (previous!=null && previous!=observer.Target) ++changes[i];
+                    previous=observer.Target;
+                }
+                if (previous==null) changes[i]=int.MaxValue;
+            }
+            return $"Oscillation side={side} changes/min={Times(changes)}";
+        }
+
+        static string Overcommitment(Vale flat,int side)
+        {
+            var late=new int[Trials];
+            var excess=new int[Trials];
+            int down=0;
+            (ulong hash,int after,int pending,bool down) RunTrial(int i)
+            {
+                var game=Encounter(flat,i,side,out _);
+                foreach (int offset in new[]{-10,10}) game.StageCheck(side,Role.IFV,Spot(side,0,offset));
+                var hull=game.StageCheck(-side,Role.AFV,Spot(side,60)).Leader;
+                hull.NextRound=int.MaxValue;
+                game.StageCheck(-side,Role.Line,Spot(side,80,60));
+                ulong hash=14695981039346656037;
+                void Mix(int value) => hash=unchecked((hash^(uint)value)*1099511628211);
+                int after=0,pending=0;
+                for (int t=0;t<Minute;t++)
+                {
+                    game.Tick();
+                    int remaining=Profile.Durability(hull.Team.Role)-hull.Injuries;
+                    // Shots are retained in launch order. Only the three IFVs
+                    // fire at this hull, each hit worth one. Landings resolve
+                    // before new launches, including on the destruction tick.
+                    foreach (var shot in game.Shots)
+                    {
+                        if (shot.Tick==game.Ticks)
+                        {
+                            Mix(shot.Tick); Mix(shot.Side); Mix(shot.Shooter); Mix((int)shot.Weapon);
+                            Mix(shot.Muzzle.GetHashCode()); Mix(shot.Impact.GetHashCode()); Mix(shot.Hit ? 1 : 0);
+                        }
+                        if (shot.Side!=side || !Near(hull.Team,shot.Impact)) continue;
+                        if (shot.Tick==game.Ticks)
+                        {
+                            if (!hull.Mobile) ++after;
+                            else if (remaining<=0) ++pending;
+                        }
+                        if (shot.Hit && shot.LandingTick>game.Ticks) --remaining;
+                    }
+                }
+                if (after>1) throw new InvalidOperationException($"Targeting side={side} trial={i} fired {after} rounds at a disabled vehicle");
+                return (hash,after,pending,!hull.Mobile);
+            }
+            for (int i=0;i<Trials;i++)
+            {
+                var trial=RunTrial(i);
+                late[i]=trial.after;
+                excess[i]=trial.pending;
+                if (trial.down) ++down;
+                if (i==0 && RunTrial(i).hash!=trial.hash)
+                    throw new InvalidOperationException($"Targeting side={side} trial={i} shot hash changed on replay");
+            }
+            return $"Overcommitment side={side} down={down} afterDown={Times(late)} lethalInFlight={Times(excess)}";
+        }
+
+        static string Fog(Vale flat,int side)
+        {
+            int hits=0;
+            var hidden=new int[Trials];
+            var recovery=new int[Trials];
+            for (int i=0;i<Trials;i++)
+            {
+                var game=Encounter(flat,i,side,out var observer);
+                var attacker=game.StageCheck(-side,Role.IFV,Spot(side,60)).Leader;
+                // Mature smoke blocks both observers at an otherwise usable
+                // range. Stage a real travelling hit, then let the smoke clear.
+                game.Map.AddSmoke(Spot(side,30).World(0),-48);
+                bool inbound=false;
+                int clear=-1;
+                recovery[i]=int.MaxValue;
+                for (int t=0;t<SmokeCloud.Lifetime+Person.ContactInterval;t++)
+                {
+                    game.Tick();
+                    if (!new Look(observer,game.Ticks).Sees(game.Map,attacker))
+                    {
+                        if (!inbound && t%5==0 && attacker.SpendRound())
+                            inbound=game.StageShot(attacker,observer).Hit;
+                        if (observer.Target==attacker)
+                            throw new InvalidOperationException($"Targeting side={side} trial={i} tick={game.Ticks} selected hidden vehicle");
+                        if (observer.DamageTick>=0) ++hidden[i];
+                    }
+                    else
+                    {
+                        if (clear<0) clear=game.Ticks;
+                        if (observer.Target!=attacker) continue;
+                        recovery[i]=game.Ticks-clear;
+                        break;
+                    }
+                }
+                if (hidden[i]>0) ++hits;
+            }
+            return $"Fog side={side} hitHidden={hits} hiddenTicks={Times(hidden)} reacquire={Times(recovery)}";
         }
 
         static bool Near(Section team,Vector3 point)

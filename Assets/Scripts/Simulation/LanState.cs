@@ -244,6 +244,7 @@ namespace Siltline
                 Add(p.Strain); Add(p.Fatigue); Add(p.Aid); Add(p.Experience); Add(p.RestUntil); Add(p.Recovered);
                 Add(p.Helper?.Key ?? -1); Add(p.ReturningPatient); Add(p.Dragging); Add(p.Scrapped); Add(p.DamageTick);
                 Add(p.Target?.Key ?? -1); Add(p.LookUntil); Add(p.LookFacing); Add(p.TurretFacing);
+                Add(p.ThreatenedKey); Add(p.ThreatUntil); Add(p.PendingArmorDamage);
                 Add(p.Seen?.Key ?? -1); Add(p.Seen?.At ?? -1); Add(p.Heard?.Key ?? -1); Add(p.Heard?.At ?? -1);
                 Add(p.NextCheck); Add(p.NextBroadcast); Add(p.Sheltered); Add(p.InTrench); Add(p.Ducked); Add(p.Exposed);
                 Add(p.FireUntil); Add(p.ThrowUntil); Add(p.DiveUntil); Add(p.NextThrow); Add(p.NextRound); Add(p.Burst);

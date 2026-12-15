@@ -26,6 +26,8 @@ namespace Siltline
         public readonly bool Seen;
         public readonly Weapon Weapon;
         public readonly Strike Strike;
+        internal int ArmorDamage => Strike!=Strike.Armor || !Hit ? 0 :
+            Weapon==Weapon.Cannon ? (BlastRound ? 2 : 8) : Weapon==Weapon.Launcher ? 7 : 1;
         // Rendering handles only. Resolve the two ends independently against
         // our roster or this frame's visible figures, never hidden actors.
         internal readonly int Shooter, Slot, StruckVehicle;
@@ -182,6 +184,10 @@ namespace Siltline
     {
         public Person NextInSector, Target, Witness;
         internal int DamageTick = -1;
+        internal int PendingArmorDamage;
+        internal bool LethalHitPending => PendingArmorDamage>0 && Injuries+PendingArmorDamage>=Profile.Durability(Team.Role);
+        internal int ThreatenedKey=-1, ThreatUntil;
+        internal const int ThreatMemory=180;
         internal Weapon ImpactWeapon;
         internal int FlinchTick = -1000, StartleTick = -1000;
         // Cosmetic directions sampled on a direct observation or a gesture.
@@ -406,6 +412,23 @@ namespace Siltline
         internal bool NeedsGrenade(Person enemy) => Profile.Armored(enemy.Team.Role) &&
             Team.Stats.Human && !Launcher;
 
+        // Remember each firer's last witnessed attack separately so alternating
+        // shots don't keep replacing one another as the only threat.
+        internal bool Threatens(Person observer,int tick) => ThreatenedKey==observer.Key && tick<ThreatUntil;
+
+        internal void NoticeFire(Battlefield map,Person shooter,int tick)
+        {
+            if (!Profile.Armored(Team.Role) || !CanEngage(shooter,(shooter.Aperture-Aperture).sqrMagnitude,tick) ||
+                !new Look(this,tick).Sees(map,shooter)) return;
+            // Coalesce repeated shots only while already answering a threat.
+            if (Target!=shooter && (!shooter.Threatens(this,tick) || Target?.Threatens(this,tick)!=true))
+                NextCheck=Mathf.Min(NextCheck,tick+1);
+            shooter.ThreatenedKey=Key;
+            // Outlast the slowest reload (a tank's 160 ticks plus flight) so a
+            // steady attacker stays the answer between its rounds.
+            shooter.ThreatUntil=tick+ThreatMemory;
+        }
+
         bool CanEngage(Person enemy,float distanceSquared,int tick)
         {
             float range=Range;
@@ -435,6 +458,10 @@ namespace Siltline
                 };
                 if (p.Team.Party>=0) rank=5;
                 else if (role==Role.Medic || !armor && !p.Team.Stats.Human) rank=4;
+                // A visible attacker joins the preferred class, never above it:
+                // a tank keeps its duel with a tank over a pestering IFV unless
+                // the IFV is the nearer of the two.
+                else if (p.Threatens(this,tick)) rank=0;
                 return rank*(Range*Range+1)+distance;
             }
             if (Launcher) return distance;
@@ -557,8 +584,12 @@ namespace Siltline
                 DamageTick=tick;
                 ImpactWeapon=default;
                 ImpactDirection=default;
-                // Request a fresh report; normal radio delay still applies.
-                if (tick>=0) Team.NextReport=Mathf.Min(Team.NextReport,tick+1);
+                // Damage prompts a fresh look and report, never a bearing.
+                if (tick>=0)
+                {
+                    Team.NextReport=Mathf.Min(Team.NextReport,tick+1);
+                    NextCheck=Mathf.Min(NextCheck,tick+1);
+                }
             }
             if (Team.Stats.Human) ++Injuries;
             else Injuries=Mathf.Min(Profile.Durability(Team.Role),Injuries+damage);
@@ -886,6 +917,7 @@ namespace Siltline
                 var round=travelling[i];
                 if (Ticks<round.shot.LandingTick) continue;
                 travelling.RemoveAt(i);
+                round.target.PendingArmorDamage-=round.shot.ArmorDamage;
                 Impact(round.shot,round.target,round.wall,round.head);
             }
             ExpireGrenades(grenades);
@@ -910,6 +942,9 @@ namespace Siltline
                 // Cover already governs the time spent below the sill.
                 if (!p.ReadyToFire(Ticks)) continue;
                 var enemy=p.Target;
+                // Keep tracking until impact, but save the next round if the
+                // hits already on their way will finish this vehicle.
+                if (enemy.LethalHitPending) continue;
                 float d=(p.Aperture-enemy.Aperture).sqrMagnitude;
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
                 if (p.CanThrow(Ticks,d) && !p.ShouldSuppress(enemy,Ticks) && TryThrow(p,enemy)) continue;
@@ -1049,7 +1084,12 @@ namespace Siltline
                 strike==Strike.Wall ? enemy.Building.Id : -1,tank && p.LastBlast,struck,heavy ? -1 : p.Slot);
             shots.Add(shot);
             var wall=atWindow ? enemy.Building : null;
-            if (heavy || launcher) travelling.Add((shot,enemy,wall,head));
+            if (heavy || launcher)
+            {
+                travelling.Add((shot,enemy,wall,head));
+                enemy.PendingArmorDamage+=shot.ArmorDamage;
+                enemy.NoticeFire(Map,p,Ticks);
+            }
             else Impact(shot,enemy,wall,head,suppressing);
         }
 
@@ -1074,8 +1114,7 @@ namespace Siltline
                 {
                     // One impact, one report and one possible loss credit. Every
                     // armored profile can survive a first hit at full strength.
-                    int damage=tank ? (blast ? 2 : 8) : shot.Weapon==Weapon.Launcher ? 7 : 1;
-                    enemy.Wound(false,Ticks,Of(shot.Side),damage);
+                    enemy.Wound(false,Ticks,Of(shot.Side),shot.ArmorDamage);
                 }
                 else enemy.ResolveInjury(Map,Roll()<(blast ? .4f : heavy ? .24f : .065f),Roll(),Ticks,aim,head,
                     Of(shot.Side),blast:blast || shot.Weapon==Weapon.Autocannon);

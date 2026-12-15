@@ -224,6 +224,7 @@ namespace Siltline.Editor
         }
         static string LanState(Vale vale) => LanStateChecks.Run(vale);
         static string Balance(Vale vale) => BalanceChecks.Run(vale);
+        static string Targeting(Vale vale) => BalanceChecks.Targeting(vale);
         static string Pacing() => BalanceChecks.Pacing();
         static string Towns(Vale vale) => TownChecks.Run(vale);
         static void Response() => ResponseChecks.Run();
