@@ -13,6 +13,7 @@ Shader "Siltline/Amber ground"
         [HideInInspector] _ClearedCrowns ("Cleared trees", 2D) = "black" {}
         [HideInInspector] _SnowRelief ("Snow pressure and stain", 2D) = "black" {}
         [HideInInspector] _SnowArea ("Patch origin and scale", Vector) = (0,0,0,0)
+        [HideInInspector] _PowderWeight ("Loose snow relief", Float) = 1
         _FieldTime ("Wind clock", Float) = 0
         _Uplands ("Open terrain", Float) = 0
     }
@@ -48,6 +49,7 @@ Shader "Siltline/Amber ground"
             TEXTURE2D(_SnowRelief);
             SAMPLER(sampler_SnowRelief);
             float4 _SnowArea;
+            half _PowderWeight;
             float _FieldTime;
             float _Frostmill, _Uplands;
 
@@ -227,11 +229,13 @@ Shader "Siltline/Amber ground"
                     half grain=SAMPLE_TEXTURE2D(_Shingle,sampler_Pasture,xy/3.7).g;
                     float2 wind=float2(dot(xy,float2(.94,.34)),dot(xy,float2(-.34,.94)));
                     half drift=SAMPLE_TEXTURE2D(_Loam,sampler_Pasture,wind/float2(23,9)).r;
-                    half width=max(coverShade.a,i.dirtFog.z)+(grain-.24)*.24+(drift-.24)*.16;
+                    half road=max(coverShade.a,i.dirtFog.z);
+                    half width=road+(grain-.24)*.24+(drift-.24)*.16;
                     half lane=smoothstep(.22,.79,width);
                     half nearStreet=1-smoothstep(43,95,unity_OrthoParams.y);
                     half rut=smoothstep(.68,.97,width)*nearStreet;
-                    half berm=(1-smoothstep(.04,.21,abs(width-.21)))*nearStreet;
+                    const float lip=.21;
+                    half berm=(1-smoothstep(.04,lip,abs(width-lip)))*nearStreet;
                     half shelf=smoothstep(.015,.44,i.world.y+(drift-.24)*.45);
                     half depth=coverShade.g;
                     half3 snow=lerp(half3(.405,.516,.668),half3(.81,.858,.91),depth)
@@ -254,7 +258,12 @@ Shader "Siltline/Amber ground"
                         float loose=(1-worn)*(1-lane)*(1-outcrop);
                         float crust=loose*(drift*.087+depth*.072)+grain*.023;
                         float relief=crust+berm*.056-rut*.033-lane*.041;
-                        n=ReliefNormal(n,xy,relief,reliefWeight*shelf*(1-dug));
+                        // Keep the ploughed lip at full strength. Use the road
+                        // mask before grain breaks up its edge, so bright grains
+                        // out in the open cannot bring the steep normals back.
+                        half powder=loose*(1-saturate(road/lip));
+                        half weight=reliefWeight*shelf*(1-dug)*lerp(1,_PowderWeight,powder);
+                        n=ReliefNormal(n,xy,relief,weight);
                         wet=max(wet,.24*lane*rut*shelf*(1-dug));
                     }
                     if (_SnowArea.z>0 && distant<1)

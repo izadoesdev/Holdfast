@@ -36,9 +36,27 @@ namespace Siltline.Editor
             finally { UnityEngine.Object.DestroyImmediate(mesh); }
         }
 
+        static void PowderRelief()
+        {
+            float previous=Landscape.PowderRelief(3,900);
+            float field=Landscape.PowderRelief(21,900);
+            Require(previous>field && field>0 && field<Landscape.PowderRelief(21,1800) &&
+                Mathf.Approximately(field,Landscape.PowderRelief(42,1800)),
+                "Snow grain should soften as each pixel covers more ground");
+            for (float size=3.25f;size<=52;size+=.25f)
+            {
+                float weight=Landscape.PowderRelief(size,900);
+                Require(weight>=0 && weight<=previous && previous-weight<.01f,
+                    "Snow grain jumped or sharpened while zooming out");
+                previous=weight;
+            }
+            Require(previous==0,"Unresolved snow grain survived at wide zoom");
+        }
+
         public static void Run()
         {
             GroundMesh();
+            PowderRelief();
             var map = new Battlefield(Vale.Load());
             var fog = RenderSettings.fog;
             var color = RenderSettings.fogColor;

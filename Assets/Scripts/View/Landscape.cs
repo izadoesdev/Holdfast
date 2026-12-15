@@ -115,6 +115,7 @@ namespace Siltline
         static readonly int RiverTime = Shader.PropertyToID("_RiverTime");
         static readonly int GlassDrift = Shader.PropertyToID("_SiltlineGlassDrift");
         static readonly int FieldTime = Shader.PropertyToID("_FieldTime");
+        static readonly int PowderWeight = Shader.PropertyToID("_PowderWeight");
         static readonly int NorthWake = Shader.PropertyToID("_NorthWake");
         static readonly int SouthWake = Shader.PropertyToID("_SouthWake");
         static readonly int OuterRipple = Shader.PropertyToID("_OuterRipple");
@@ -947,6 +948,14 @@ namespace Siltline
             return delta*(wave*(1-distance/radius)/distance);
         }
 
+        // The scans already contain fine shading. Fade their extra surface
+        // tilt as a pixel grows from a grain of gravel to several centimetres.
+        internal static float PowderRelief(float size,int pixelHeight)
+        {
+            float pixel=2*size/Mathf.Max(1,pixelHeight);
+            return Mathf.SmoothStep(.55f,0,Mathf.InverseLerp(.008f,.075f,pixel));
+        }
+
         public void Render(Camera camera,float inset,float phase,float tick,int viewer=1)
         {
             for (int i=gusts.Count-1;i>=0;--i)
@@ -1006,7 +1015,11 @@ namespace Siltline
             Timings.Lap(Timings.Part.Trenches,rebuilt);
             float size=camera.orthographicSize, detail=size/DrawDistance;
             UpdateVisibility(camera,inset,size,detail);
-            Snow?.View(planes,size);
+            if (Snow!=null)
+            {
+                turf.SetFloat(PowderWeight,PowderRelief(size,camera.pixelHeight));
+                Snow.View(planes,size);
+            }
             if (falls.Count!=0) CollectFalls(detail,tick);
             var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };
             // Terrain chunks include a generous tree-shadow margin. At close
