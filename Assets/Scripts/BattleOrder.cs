@@ -26,6 +26,7 @@ namespace Siltline
 
     internal struct BattleOrder
     {
+        internal int Side;
         internal Request Kind;
         internal Group Unit, Target;
         internal Site Site, Source;
@@ -40,6 +41,7 @@ namespace Siltline
 
         internal BattleOrder(Request kind, Group unit=null, int value=0, bool flag=false) : this()
         {
+            Side=1;
             Kind=kind;
             Unit=unit;
             Value=value;
@@ -50,12 +52,21 @@ namespace Siltline
         // or site, can refer to a different item by the time an order arrives.
         internal Receipt Apply(Skirmish game)
         {
+            int side=Side==0 ? 1 : Side;
+            if (side!=1 && (side!=-1 || !game.Rules.Versus) ||
+                Unit!=null && Unit.Side!=side || Target!=null && Target.Side!=side ||
+                Site!=null && Site.Side!=side || Source!=null && Source.Side!=side)
+                return new Receipt { Error="Order belongs to another side" };
+            if (Teams!=null)
+                foreach (var group in Teams)
+                    if (group.Side!=side) return new Receipt { Error="Team belongs to another side" };
+            var force=game.Of(side);
             var result=new Receipt();
             const string stale="Order expired / selection changed";
             Assignment work=null;
             if (Kind is Request.Watch or Request.CancelWork or Request.Help)
             {
-                foreach (var item in game.WorksInProgress)
+                foreach (var item in force.Works)
                     if (item.Ticket==Ticket) { work=item; break; }
                 if (work==null) return new Receipt { Error=stale };
             }
@@ -70,19 +81,19 @@ namespace Siltline
                 case Request.Mission: result.Error=game.FireMission(Unit,Point); break;
                 case Request.Garrison: accepted=game.Garrison(Unit,House); break;
                 case Request.Occupy: accepted=game.OccupyTrench(Teams,Path,Flag); break;
-                case Request.Man: result.Error=game.Man(House); break;
+                case Request.Man: result.Error=game.Man(House,side); break;
                 case Request.Commission:
                     var type=(Works)Value;
-                    if (type==Works.Outpost && game.WatchError(Watch) is string reason)
+                    if (type==Works.Outpost && game.WatchError(force,Watch) is string reason)
                         return new Receipt { Error=reason };
-                    int first=game.WorksInProgress.Count;
+                    int first=force.Works.Count;
                     result.Error=Connect
-                        ? game.PlaceConnected(type,Point,Yaw,Teams,Flag,Path,out result.Linked)
-                        : game.Commission(type,Point,Path,Yaw,Teams,Flag);
-                    if (result.Ok && type==Works.Outpost) game.SetWatch(game.WorksInProgress[first],Watch);
+                        ? game.PlaceConnected(type,Point,Yaw,Teams,Flag,Path,out result.Linked,side)
+                        : game.Commission(type,Point,Path,Yaw,Teams,Flag,side);
+                    if (result.Ok && type==Works.Outpost) game.SetWatch(force.Works[first],Watch);
                     break;
-                case Request.Convert: result.Error=game.Adapt(House,(Works)Value,Teams,Flag); break;
-                case Request.Fortify: result.Error=game.Fortify(House,Unit,Teams); break;
+                case Request.Convert: result.Error=game.Adapt(House,(Works)Value,Teams,Flag,side); break;
+                case Request.Fortify: result.Error=game.Fortify(House,Unit,Teams,side); break;
                 case Request.Help: accepted=game.Help(work,Teams,Flag); break;
                 case Request.CancelWork: game.Cancel(work); break;
                 case Request.Watch: result.Error=game.SetWatch(work,Watch); break;
@@ -92,29 +103,29 @@ namespace Siltline
                     break;
                 case Request.Medic: result.Error=game.SetMedbayRequest(Site,Flag); break;
                 case Request.Care: result.Error=game.SendToCare(Unit,Site); break;
-                case Request.Base: game.SetBase(Value); break;
-                case Request.NextBase: game.CycleBase(); break;
-                case Request.Rally: accepted=game.SetRally(Point); break;
-                case Request.ClearRally: game.ClearRally(); break;
-                case Request.Recruit: result.Error=game.Enqueue(Profile.Orders[Value],Site); break;
-                case Request.Fleet: result.Error=game.Enqueue(Role.Hauler,true); break;
+                case Request.Base: game.SetBase(Value,side); break;
+                case Request.NextBase: game.CycleBase(side); break;
+                case Request.Rally: accepted=game.SetRally(Point,side); break;
+                case Request.ClearRally: game.ClearRally(side); break;
+                case Request.Recruit: result.Error=game.OrderUnit(force,Profile.Orders[Value],false,Site); break;
+                case Request.Fleet: result.Error=game.OrderUnit(force,Role.Hauler,true); break;
                 case Request.Refund:
-                    var queue=game.Company.Queue;
+                    var queue=force.Queue;
                     if ((uint)Value>=queue.Count || queue[Value].Ticket!=Ticket) result.Error=stale;
-                    else game.CancelProduction(Value);
+                    else game.CancelProduction(Value,side);
                     break;
-                case Request.Priority: game.CyclePriority(Value); break;
+                case Request.Priority: game.CyclePriority(Value,side); break;
                 case Request.Deliver: result.Error=game.SendTruck(Site,Target,Unit,out result.Line); break;
                 case Request.Assign: result.Error=game.AssignSupply(Unit,Source,Site,Target); break;
                 case Request.PauseRoute: game.PauseSupply(Unit,Flag); break;
                 case Request.Detach: game.CancelSupply(Unit); break;
-                case Request.Study: result.Error=game.PlanResearch((Tech)Value); break;
-                case Request.RemoveStudy: result.Error=game.RemoveStudy((Tech)Value); break;
-                case Request.ClearStudies: result.Error=game.ClearStudies(); break;
-                case Request.Auto: result.Error=game.SetAutoResearch(Flag); break;
-                case Request.Resume: result.Error=game.ResumeStudies(); break;
+                case Request.Study: result.Error=game.PlanResearch((Tech)Value,side); break;
+                case Request.RemoveStudy: result.Error=game.RemoveStudy((Tech)Value,side); break;
+                case Request.ClearStudies: result.Error=game.ClearStudies(side); break;
+                case Request.Auto: result.Error=game.SetAutoResearch(Flag,side); break;
+                case Request.Resume: result.Error=game.ResumeStudies(side); break;
                 case Request.CancelStudy:
-                    result.Error=game.Company.ActiveStudy?.Id==(Tech)Value ? game.CancelResearch() : stale;
+                    result.Error=force.ActiveStudy?.Id==(Tech)Value ? game.CancelResearch(side) : stale;
                     break;
                 default: throw new InvalidDataException();
             }
@@ -122,13 +133,25 @@ namespace Siltline
             return result;
         }
 
+        // The two rosters reuse indices. Tag references with the owner's
+        // side so even a changed order header cannot redirect one to its twin.
+        static int Reference(int index,int side)
+        {
+            if (index<0) throw new InvalidDataException();
+            return index*2+(side<0 ? 1 : 0);
+        }
+
+        static int UnitId(Group g) => g==null ? -1 : Reference(g.Id,g.Side);
+        static int SiteId(Skirmish game,Site s) => s==null ? -1 : Reference(game.Of(s.Side).Sites.IndexOf(s),s.Side);
+
         internal void Write(BinaryWriter w,Skirmish game)
         {
+            w.Write(Side==0 ? 1 : Side);
             w.Write((byte)Kind);
-            w.Write(Unit?.Id ?? -1);
-            w.Write(Target?.Id ?? -1);
-            w.Write(Site==null ? -1 : game.Sites.IndexOf(Site));
-            w.Write(Source==null ? -1 : game.Sites.IndexOf(Source));
+            w.Write(UnitId(Unit));
+            w.Write(UnitId(Target));
+            w.Write(SiteId(game,Site));
+            w.Write(SiteId(game,Source));
             w.Write(House?.Id ?? -1);
             w.Write(Value);
             w.Write(Ticket);
@@ -141,14 +164,19 @@ namespace Siltline
                 if (Watch.Has(role)) watch|=1<<(int)role;
             w.Write(watch);
             w.Write(Teams?.Count ?? 0);
-            if (Teams!=null) foreach (var g in Teams) w.Write(g.Id);
+            if (Teams!=null) foreach (var g in Teams) w.Write(UnitId(g));
             w.Write(Path?.Count ?? 0);
             if (Path!=null) foreach (var p in Path) { w.Write(p.x); w.Write(p.y); }
         }
 
-        static T At<T>(IReadOnlyList<T> list,int id) where T:class
+        static T At<T>(IReadOnlyList<T> list,int id,int side=0) where T:class
         {
             if (id==-1) return null;
+            if (side!=0)
+            {
+                if ((id&1)!=(side<0 ? 1 : 0)) throw new InvalidDataException();
+                id>>=1;
+            }
             if ((uint)id>=list.Count) throw new InvalidDataException();
             return list[id];
         }
@@ -162,22 +190,32 @@ namespace Siltline
 
         internal static BattleOrder Read(BinaryReader r,Skirmish game)
         {
+            int side=r.ReadInt32();
+            if (side!=1 && (side!=-1 || !game.Rules.Versus)) throw new InvalidDataException();
+            var groups=game.Desk(side).Units;
+            var sites=game.Of(side).Sites;
             var order=new BattleOrder((Request)r.ReadByte())
             {
-                Unit=At(game.Groups,r.ReadInt32()), Target=At(game.Groups,r.ReadInt32()),
-                Site=At(game.Sites,r.ReadInt32()), Source=At(game.Sites,r.ReadInt32()),
+                Side=side,
+                Unit=At(groups,r.ReadInt32(),side), Target=At(groups,r.ReadInt32(),side),
+                Site=At(sites,r.ReadInt32(),side), Source=At(sites,r.ReadInt32(),side),
                 House=At(game.Structures,r.ReadInt32()), Value=r.ReadInt32(), Ticket=r.ReadInt32(),
                 Point=ReadPoint(r), Heading=ReadPoint(r), Yaw=r.ReadSingle(), Flag=r.ReadBoolean(), Connect=r.ReadBoolean()
             };
             int watch=r.ReadInt32();
             foreach (var role in Skirmish.WatchRoles)
-                if ((watch & (1<<(int)role))!=0) order.Watch=order.Watch.With(role,true);
+            {
+                int bit=1<<(int)role;
+                if ((watch & bit)!=0) order.Watch=order.Watch.With(role,true);
+                watch&=~bit;
+            }
+            if (watch!=0) throw new InvalidDataException();
             int members=r.ReadInt32();
-            if ((uint)members>game.Groups.Count) throw new InvalidDataException();
+            if ((uint)members>groups.Count) throw new InvalidDataException();
             order.Teams=new List<Group>(members);
             for (int i=0;i<members;i++)
             {
-                var g=At(game.Groups,r.ReadInt32());
+                var g=At(groups,r.ReadInt32(),side);
                 if (g==null || order.Teams.Contains(g)) throw new InvalidDataException();
                 order.Teams.Add(g);
             }
@@ -188,11 +226,11 @@ namespace Siltline
                 order.Path=new List<Vector2>(count);
                 for (int i=0;i<count;i++) order.Path.Add(ReadPoint(r));
             }
-            if (!order.Valid(game)) throw new InvalidDataException();
+            if (!order.Valid(sites.Count)) throw new InvalidDataException();
             return order;
         }
 
-        bool Valid(Skirmish game)
+        bool Valid(int siteCount)
         {
             if (!(Mathf.Abs(Yaw)<100000) || (Kind!=Request.Commission && Kind!=Request.Occupy && Path!=null)) return false;
             switch (Kind)
@@ -213,7 +251,7 @@ namespace Siltline
                 case Request.Runner: return Site!=null && (uint)Value<=2;
                 case Request.Medic: return Site!=null;
                 case Request.Care: return Unit!=null && Site!=null;
-                case Request.Base: case Request.Priority: return (uint)Value<game.Sites.Count;
+                case Request.Base: case Request.Priority: return (uint)Value<siteCount;
                 case Request.Recruit: return (uint)Value<Profile.Orders.Length && !Profile.Retired(Profile.Orders[Value].Family);
                 case Request.Assign: return Unit!=null && Source!=null && (Target!=null ^ Site!=null);
                 case Request.Deliver: return Target!=null ^ Site!=null;

@@ -113,15 +113,15 @@ namespace Siltline
 
         public void SetPriority(Site site,Urgency priority)
         {
-            if (site==null || !site.Node || site.Side!=1) return;
+            if (site==null || !site.Node || !PlayerSide(site.Side)) return;
             if (site.Priority==priority) return;
             site.Priority=priority;
             // A truck loading at its source can still take the new priority.
             // Dispatch returns its reserved cargo there before choosing again.
             // Keep the loading clock and leave trips on the road alone.
-            foreach (var node in Company.Sites)
+            foreach (var node in Of(site.Side).Sites)
                 if (node.Run is { AtHome:true } run) run.Decided=false;
-            Headquarters.LogAt(Ticks,priority switch
+            Desk(site.Side).LogAt(Ticks,priority switch
             {
                 Urgency.Paused => $"Supply road to {site.Name} paused",
                 Urgency.High => $"Supply road to {site.Name}: high priority",
@@ -129,10 +129,11 @@ namespace Siltline
             });
         }
 
-        public void CyclePriority(int index)
+        public void CyclePriority(int index,int side=1)
         {
-            if (index<=0 || index>=Company.Sites.Count) return;
-            var site=Company.Sites[index];
+            var sites=Of(side).Sites;
+            if (index<=0 || index>=sites.Count) return;
+            var site=sites[index];
             SetPriority(site,(Urgency)(((int)site.Priority+1)%3));
         }
 
@@ -186,8 +187,8 @@ namespace Siltline
         int Pending(Force f,Site site,SupplyRun except=null,bool unloading=false)
         {
             int load=site.RunnerCarry;
-            if (!unloading && f==Company && site.Priority!=Urgency.Paused)
-                foreach (var truck in blue)
+            if (!unloading && PlayerSide(f.Side) && site.Priority!=Urgency.Paused)
+                foreach (var truck in Teams(f.Side))
                 {
                     if (truck.Supply is not { Paused:false, Loading:false } line ||
                         line.Destination!=site || line.Blocked || truck.Wiped || truck.Safe) continue;
@@ -450,14 +451,16 @@ namespace Siltline
 
         // Research and the physical seats must fit the whole plan. Temporary
         // shortages (including unit slots) are handled when the FOB dispatches.
-        public string WatchError(PostRoster watch)
+        public string WatchError(PostRoster watch) => WatchError(Own,watch);
+
+        internal string WatchError(Force f,PostRoster watch)
         {
             if (Winner!=0) return "Battle over";
             int supported=0;
             foreach (var role in WatchRoles)
             {
                 if (!watch.Has(role)) continue;
-                if (Company.ResearchError(role) is string reason) return reason;
+                if (f.ResearchError(role) is string reason) return reason;
                 ++supported;
             }
             if (supported!=watch.Slots) return "Choose an outpost team";
@@ -466,9 +469,9 @@ namespace Siltline
 
         public string SetWatch(Assignment job,PostRoster watch)
         {
-            if (job==null || job.Type!=Works.Outpost || job.Side!=Company.Side || !Company.Works.Contains(job))
+            if (job==null || job.Type!=Works.Outpost || !PlayerSide(job.Side) || !Of(job.Side).Works.Contains(job))
                 return "Outpost plan unavailable";
-            if (WatchError(watch) is string reason) return reason;
+            if (WatchError(Of(job.Side),watch) is string reason) return reason;
             job.Watch=watch;
             return null;
         }
@@ -484,7 +487,7 @@ namespace Siltline
 
         void InitializeWatch(Assignment job,Site post)
         {
-            if (post.Side!=Company.Side) return;
+            if (!PlayerSide(post.Side)) return;
             var crew=CrewOf(post.Host);
             int due=Ticks+5*Production.TicksPerSecond;
             foreach (var role in WatchRoles)
@@ -502,19 +505,21 @@ namespace Siltline
             post is { Type: Works.Outpost, Lost: false, Host: { Collapsed: false } }
             && post.Side==f.Side && post.Host.Service==post && f.Sites.Contains(post);
 
+        bool AvailablePost(Site post) => post!=null && PlayerSide(post.Side) && AvailablePost(Of(post.Side),post);
+
         public bool PostRequested(Site post,Role role) =>
-            AvailablePost(Company,post) && RequestFor(CrewOf(post.Host),role)!=null;
+            AvailablePost(post) && RequestFor(CrewOf(post.Host),role)!=null;
 
         public string SetPostRequest(Site post,Role role,bool on)
         {
             if (Winner!=0) return "Battle over";
-            if (!AvailablePost(Company,post)) return "Outpost unavailable";
+            if (!AvailablePost(post)) return "Outpost unavailable";
             var crew=CrewOf(post.Host);
             var request=RequestFor(crew,role);
             if (on)
             {
                 if (!Profile.Roster[(int)role].Human) return "Only infantry can hold an outpost";
-                if (Company.ResearchError(role) is string reason) return reason;
+                if (Of(post.Side).ResearchError(role) is string reason) return reason;
                 if (request==null) crew.Watch.Add(request=new StaffRequest(role,Ticks,crew.Watch));
                 crew.Auto=true;
                 request.Due=Ticks;
@@ -534,8 +539,8 @@ namespace Siltline
             var team=request.Team;
             if (team==null || team.Wiped) return;
             if (team.ExitPost==post) { team.ExitPost=null; return; }
-            var g=Groups[team.Id];
-            if (g.Staffing!=request || g.Target!=post.Host.Id || !CanOrder(g)) return;
+            var g=Desk(team.Side).Units[team.Id];
+            if (g.Staffing!=request || g.Target!=post.Host.Id || !Orderable(g)) return;
             var home=post.Parent;
             if (home!=null && !home.Lost &&
                 Map.Routes.Nearest(home.Position+(post.Position-home.Position).normalized*(home.Plan.Yard+3),
@@ -550,12 +555,12 @@ namespace Siltline
         // a request. Prefer the team already there if another is on the way.
         public Group PostGroup(Site post,Role role)
         {
-            if (!AvailablePost(Company,post)) return null;
+            if (!AvailablePost(post)) return null;
             Group found=null;
-            foreach (var team in blue)
+            foreach (var team in Teams(post.Side))
             {
                 if (team.Role!=role) continue;
-                var g=Groups[team.Id];
+                var g=Desk(team.Side).Units[team.Id];
                 if (!BoundFor(team,g,post)) continue;
                 if (g.Garrison==post.Host.Id && g.Held>0 && g.Target==post.Host.Id) return g;
                 if (found==null || g.Target==post.Host.Id || team.ExitPost==post) found=g;
@@ -565,7 +570,7 @@ namespace Siltline
 
         Production PostPurchase(Site post,Role role,StaffRequest skip=null)
         {
-            foreach (var item in Company.Queue)
+            foreach (var item in Of(post.Side).Queue)
                 if (item.Outpost==post && item.Role==role && (skip==null || item.Request!=skip))
                     return item;
             return null;
@@ -576,7 +581,7 @@ namespace Siltline
         // makes the times of every following purchase unknowable.
         public int PostEta(Site post,Role role)
         {
-            if (!AvailablePost(Company,post)) return -1;
+            if (!AvailablePost(post)) return -1;
             var g=PostGroup(post,role);
             if (g!=null)
             {
@@ -591,7 +596,7 @@ namespace Siltline
         {
             if (order==null || order.Source.Lost) return -1;
             int ticks=0;
-            foreach (var item in Company.Queue)
+            foreach (var item in Of(order.Source.Side).Queue)
             {
                 if (item.Source!=order.Source) continue;
                 if (item.BlockedSince>=0) return -1;
@@ -620,7 +625,7 @@ namespace Siltline
 
         public string PostStatus(Site post,Role role)
         {
-            if (!AvailablePost(Company,post)) return "Outpost unavailable";
+            if (!AvailablePost(post)) return "Outpost unavailable";
             if (PostAssignment(post,role) is string assignment) return assignment;
             var crew=CrewOf(post.Host);
             var request=RequestFor(crew,role);
@@ -646,15 +651,15 @@ namespace Siltline
             if (team!=null && !team.Wiped)
             {
                 if (team.Safe || team.InboundOrder || request.Assigned.Pending) return;
-                request.Waiting=PostError(Company,request.Role,post);
+                request.Waiting=PostError(Of(post.Side),request.Role,post);
                 if (request.Waiting!=null) return;
                 request.Waiting="Cannot reach outpost";
                 request.Due=Ticks+5*Production.TicksPerSecond;
-                if (!CanOrder(Groups[team.Id])) return;
+                if (!Orderable(Desk(team.Side).Units[team.Id])) return;
                 HoldPosition(team,post.Host,staffing:request);
                 return;
             }
-            request.Waiting=OrderUnit(Company,request.Role,post:post,request:request);
+            request.Waiting=OrderUnit(Of(post.Side),request.Role,post:post,request:request);
         }
 
         // A request reserves seats as well as a unit slot. Keep the reservation
@@ -734,7 +739,7 @@ namespace Siltline
                 }
                 if (post.Type!=Works.Outpost) continue;
                 if (post.Lost) { post.Runners=default; post.RepeatRunner=false; continue; }
-                if (f==Company && post.Host?.Service==post && !post.Host.Collapsed)
+                if (PlayerSide(f.Side) && post.Host?.Service==post && !post.Host.Collapsed)
                 {
                     var crew=CrewOf(post.Host);
                     if (crew.Auto)
@@ -955,10 +960,10 @@ namespace Siltline
         public string SendRunner(Site post)
         {
             if (Winner!=0) return "Battle over";
-            if (!AvailablePost(Company,post)) return "Outpost unavailable";
+            if (!AvailablePost(post)) return "Outpost unavailable";
             if (post.Capture>0) return "Wait until the outpost is safe";
             if (post.Ammo>=post.Goal) return "The outpost is fully stocked";
-            if (post.Ammo+Pending(Company,post)+post.Runners.fetching*RunnerLoad>=post.Goal)
+            if (post.Ammo+Pending(Of(post.Side),post)+post.Runners.fetching*RunnerLoad>=post.Goal)
                 return "Enough supplies are on the way";
             Person runner=null;
             foreach (var p in people)
@@ -968,7 +973,7 @@ namespace Siltline
                 if (runner==null || RunnerRank(p.Posting)<RunnerRank(runner.Posting)) runner=p;
             }
             if (runner==null) return "No one inside is available";
-            var source=RunnerSource(Company,post);
+            var source=RunnerSource(Of(post.Side),post);
             if (source==null) return "No nearby base or depot has supplies to spare";
             StartErrand(runner,post,source);
             CountRunners(post);
@@ -978,7 +983,7 @@ namespace Siltline
         public string ToggleRunner(Site post)
         {
             if (Winner!=0) return "Battle over";
-            if (!AvailablePost(Company,post)) return "Outpost unavailable";
+            if (!AvailablePost(post)) return "Outpost unavailable";
             post.RepeatRunner=!post.RepeatRunner;
             CountRunners(post);
             return null;
@@ -987,7 +992,7 @@ namespace Siltline
         public string RecallRunners(Site post)
         {
             if (Winner!=0) return "Battle over";
-            if (!AvailablePost(Company,post)) return "Outpost unavailable";
+            if (!AvailablePost(post)) return "Outpost unavailable";
             bool recalled=post.RepeatRunner;
             post.RepeatRunner=false;
             foreach (var p in people)

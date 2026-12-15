@@ -34,7 +34,8 @@ namespace Siltline
         internal readonly Dictionary<int,Vector2> KnownBases=new();
         readonly Dictionary<int,int> siteUpdates=new();
         internal bool ReviewPending;
-        // The player's command post also voices its traffic; the resident's does not.
+        // Only players need a voice channel.
+        internal Action<string> Notice;
         internal RadioNet Net;
 
         internal void BaseReport(int index,Vector2 location,bool occupied,int observed)
@@ -145,7 +146,7 @@ namespace Siltline
 
         internal void Register(Section s,int rosterNumber=0)
         {
-            Units.Add(new Group(s.Id,s.Call,s.Stats,s.Party,rosterNumber));
+            Units.Add(new Group(s.Id,s.Call,s.Stats,s.Party,rosterNumber,s.Side));
         }
 
         internal void Receive(Sighting report, int now)

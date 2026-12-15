@@ -11,16 +11,49 @@ using System.Text;
 
 namespace Siltline
 {
-    // One link per attempt. Poll from the game loop, including while waiting in the menu.
+    internal readonly struct LanOffer
+    {
+        internal readonly string Name;
+        internal readonly int Open;
+        internal readonly bool Battle;
+        internal readonly uint Protocol;
+        internal bool Compatible => Protocol==LanLink.Protocol;
+        internal LanOffer(string name,int open,bool battle,uint protocol=LanLink.Protocol)
+        { Name=name; Open=open; Battle=battle; Protocol=protocol; }
+    }
+
+    // Keep the listener and its advertisement alive independently of each stream.
     internal sealed class LanLink : IDisposable
     {
-        internal const int Port = 47621;
+        internal const int Port = 47621, MaxPlayers = 4;
+        internal const uint Protocol = 0x534C0004;
+        internal long BytesSent { get; private set; }
+        internal long BytesReceived { get; private set; }
+        internal bool Writable => Connected && !Backlogged;
+
+        internal static string CleanName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "Player";
+            var chars = name.Substring(0, Math.Min(24, name.Length)).ToCharArray();
+            for (int i = 0; i < chars.Length; i++)
+            {
+                char c = chars[i];
+                if (!(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or ' ' or '.' or '_' or '-'))
+                    chars[i] = '-';
+            }
+            string result = new string(chars).Trim();
+            return result.Length == 0 ? "Player" : result;
+        }
         internal string Error { get; private set; }
         internal bool Connected { get; private set; }
         internal string[] Found { get; private set; } = Array.Empty<string>();
 
 #if UNITY_WEBGL
         internal static bool Supported => false;
+        bool Backlogged => true;
+        internal LanLink Accept() => null;
+        internal void Advertise(LanOffer game) { }
+        internal LanOffer Offer(int index) => default;
         internal static string LocalAddress => "";
         internal void Host(int port = Port) => Error = "LAN play requires the desktop game.";
         internal void Join(string address, int port = Port) => Host();
@@ -36,7 +69,9 @@ namespace Siltline
         const int MaxPacket = 1024 * 1024, MaxBytes = 4 * MaxPacket, MaxPackets = 256;
         const int HeaderSize = sizeof(int);
         static readonly byte[] Query = Encoding.ASCII.GetBytes("Siltline?");
-        static readonly byte[] Offer = Encoding.ASCII.GetBytes("Siltline!");
+        static readonly byte[] Prefix = Encoding.ASCII.GetBytes("Siltline!");
+        byte[] advertisement;
+        bool Backlogged => outgoing.Count >= 32 || outgoingBytes > MaxPacket;
         static double Now => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
 
         Socket listener, peer, udp;
@@ -44,7 +79,7 @@ namespace Siltline
         double connectDeadline, nextQuery, readDeadline, writeDeadline;
         int port;
         bool closed;
-        readonly Dictionary<string, double> seen = new();
+        readonly Dictionary<string, (LanOffer game, double at)> seen = new();
         readonly byte[] datagram = new byte[64];
         readonly Queue<byte[]> incoming = new(), outgoing = new();
         readonly byte[] header = new byte[HeaderSize];
@@ -132,7 +167,7 @@ namespace Siltline
                     listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
                     listener.Blocking = false;
                     listener.Bind(new IPEndPoint(IPAddress.Any, port));
-                    listener.Listen(1);
+                    listener.Listen(MaxPlayers);
                 }
             }
             catch (SocketException e) { Fail(e.Message); return; }
@@ -159,22 +194,7 @@ namespace Siltline
             {
                 double now = Now;
                 if (udp != null) Discover(now);
-                if (listener != null)
-                {
-                    if (!listener.Poll(0, SelectMode.SelectRead)) return;
-                    peer = listener.Accept();
-                    if (!Local(((IPEndPoint)peer.RemoteEndPoint).Address))
-                    {
-                        peer.Dispose();
-                        peer = null;
-                        return;
-                    }
-                    listener.Dispose();
-                    listener = null;
-                    StopDiscovery();
-                    Ready();
-                }
-                else if (connecting != null)
+                if (connecting != null)
                 {
                     if (!connecting.IsCompleted)
                     {
@@ -190,6 +210,24 @@ namespace Siltline
                 if (Connected) Read(now);
             }
             catch (SocketException e) { Fail(e.Message); }
+        }
+
+        internal LanLink Accept()
+        {
+            if (closed || listener == null || !listener.Poll(0, SelectMode.SelectRead)) return null;
+            LanLink guest = null;
+            try
+            {
+                guest = new LanLink { peer = listener.Accept() };
+                if (Local(((IPEndPoint)guest.peer.RemoteEndPoint).Address))
+                {
+                    guest.Ready();
+                    return guest;
+                }
+            }
+            catch (SocketException) { } // A reset during accept belongs to that guest.
+            guest?.Dispose();
+            return null;
         }
 
         void Ready()
@@ -241,6 +279,7 @@ namespace Siltline
                 if (error != SocketError.Success) throw new SocketException((int)error);
                 if (n == 0) { Fail("The other player disconnected."); return; }
                 writeDeadline = now + 15;
+                BytesSent += n;
                 written += n;
                 if (written < frame.Length) return;
                 written = 0;
@@ -269,6 +308,7 @@ namespace Siltline
                     return;
                 }
                 readDeadline = now + 15;
+                BytesReceived += n;
                 read += n;
                 if (read < buffer.Length) continue;
                 read = 0;
@@ -300,13 +340,27 @@ namespace Siltline
             return true;
         }
 
+        internal void Advertise(LanOffer game)
+        {
+            var name = Encoding.ASCII.GetBytes(CleanName(game.Name));
+            int at = Prefix.Length;
+            advertisement = new byte[at + 6 + name.Length];
+            Prefix.CopyTo(advertisement, 0);
+            BinaryPrimitives.WriteUInt32BigEndian(advertisement.AsSpan(at), game.Protocol);
+            advertisement[at + 4] = (byte)game.Open;
+            advertisement[at + 5] = (byte)(game.Battle ? 1 : 0);
+            name.CopyTo(advertisement, at + 6);
+        }
+
+        internal LanOffer Offer(int index) => (uint)index < Found.Length ? seen[Found[index]].game : default;
+
         void Discover(double now)
         {
             if (listener == null && now >= nextQuery)
             {
                 nextQuery = now + 1;
                 foreach (var ip in Found)
-                    if (now - seen[ip] > 3) seen.Remove(ip);
+                    if (now - seen[ip].at > 3) seen.Remove(ip);
                 if (Found.Length != seen.Count) Found = new List<string>(seen.Keys).ToArray();
                 SendDiscovery(Query, new IPEndPoint(IPAddress.Loopback, port));
                 foreach (var net in networks)
@@ -323,16 +377,26 @@ namespace Siltline
                 try { count = udp.ReceiveFrom(datagram, ref source); }
                 catch (SocketException) { break; }
                 var sender = (IPEndPoint)source;
-                var expected = listener != null ? Query : Offer;
-                if (!datagram.AsSpan(0, count).SequenceEqual(expected) || !Local(sender.Address)) continue;
-                if (listener != null) SendDiscovery(Offer, sender);
+                if (!Local(sender.Address)) continue;
+                if (listener != null)
+                {
+                    if (advertisement != null && datagram.AsSpan(0, count).SequenceEqual(Query))
+                        SendDiscovery(advertisement, sender);
+                }
                 else if (sender.Port == port)
                 {
+                    int at = Prefix.Length, size = count - at - 6;
+                    if (size is < 1 or > 24 || !datagram.AsSpan(0, at).SequenceEqual(Prefix)) continue;
+                    uint protocol = BinaryPrimitives.ReadUInt32BigEndian(datagram.AsSpan(at));
+                    int open = datagram[at + 4], battle = datagram[at + 5];
+                    string name = Encoding.ASCII.GetString(datagram, at + 6, size);
+                    if (open >= MaxPlayers || battle > 1 || name != CleanName(name) ||
+                        protocol >> 16 != Protocol >> 16) continue;
                     var ip = sender.Address.ToString();
                     foreach (var net in networks)
                         if (net.address.Equals(sender.Address)) ip = "127.0.0.1";
                     if (seen.Count == 64 && !seen.ContainsKey(ip)) continue;
-                    seen[ip] = now;
+                    seen[ip] = (new LanOffer(name, open, battle == 1, protocol), now);
                     if (Found.Length != seen.Count) Found = new List<string>(seen.Keys).ToArray();
                 }
             }

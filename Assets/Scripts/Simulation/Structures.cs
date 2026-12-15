@@ -769,43 +769,48 @@ namespace Siltline
 
         public bool Garrison(Group g, Structure b)
         {
-            if (!CanOrder(g) || b == null || b.Collapsed || !g.Stats.Human) return false;
-            HoldPosition(blue[g.Id],b);
+            if (!Orderable(g) || b == null || b.Collapsed || !g.Stats.Human) return false;
+            HoldPosition(Team(g),b);
             return true;
         }
 
-        public string FortifyError(Structure b, Group selected = null)
+        public string FortifyError(Structure b, Group selected = null) => FortifyError(Own,b,selected);
+
+        string FortifyError(Force f,Structure b,Group selected)
         {
             if (Winner!=0) return "Battle over";
             if (b == null || b.Collapsed) return "Nothing left to fortify";
-            if (selected!=null && (!Blueprint.Of(Works.Fortify).CanBuild(selected.Role) || !CanOrder(selected))) return "Select available infantry";
+            if (selected!=null && (selected.Side!=f.Side || !Blueprint.Of(Works.Fortify).CanBuild(selected.Role) || !Orderable(selected))) return "Select available infantry";
             if (b.Fortification >= Structure.Fortified && b.Integrity>=1) return b.Name+" is fully fortified";
-            foreach (var w in WorksInProgress) if (w.Building == b) return "Work already in progress";
-            if (Worker(Works.Fortify,b.Door,selected) == null) return "Need available infantry";
-            if (Supplies < Structure.Price) return $"Need {Structure.Price} supplies";
+            foreach (var w in f.Works) if (w.Building == b) return "Work already in progress";
+            if (Worker(f,Works.Fortify,b.Door,selected) == null) return "Need available infantry";
+            if (f.Supplies < Structure.Price) return $"Need {Structure.Price} supplies";
             return null;
         }
 
         // Infantry sandbag the windows, then shore and board them. Each visit
         // also patches the walls back to full strength.
-        public string Fortify(Structure b, Group selected = null, IList<Group> helpers = null)
+        public string Fortify(Structure b, Group selected = null, IList<Group> helpers = null, int side=1)
         {
-            string error = FortifyError(b,selected);
+            var f=Of(side);
+            string error = FortifyError(f,b,selected);
             if (error != null) return error;
-            var job = new Assignment { Type = Works.Fortify, Side = 1, Start = b.Center, End = b.Center, Paid = Structure.Price,
+            var job = new Assignment { Type = Works.Fortify, Side = side, Start = b.Center, End = b.Center, Paid = Structure.Price,
                 Reach = b.Radius+1.3f, Building = b };
-            Company.Supplies -= job.Paid;
-            Company.AddWork(job);
-            var crew=blue[Worker(Works.Fortify,b.Door,selected).Id];
+            f.Supplies -= job.Paid;
+            f.AddWork(job);
+            var crew=Team(Worker(f,Works.Fortify,b.Door,selected));
             Assign(crew,job,false);
             if (helpers!=null)
                 foreach (var g in helpers)
-                    if (CanOrder(g) && g.Id!=crew.Id && job.Plan.CanBuild(g.Role))
-                        Assign(blue[g.Id],job,false);
+                    if (g.Side==side && Orderable(g) && g.Id!=crew.Id && job.Plan.CanBuild(g.Role))
+                        Assign(Team(g),job,false);
             return null;
         }
 
-        public string AdaptError(Structure house,Works type)
+        public string AdaptError(Structure house,Works type) => AdaptError(Own,house,type);
+
+        string AdaptError(Force f,Structure house,Works type)
         {
             if (Winner!=0) return "Battle over";
             var plan=Blueprint.Of(type);
@@ -813,24 +818,25 @@ namespace Siltline
                 return "Choose a house, mill, barn or hangar";
             if (house.Collapsed || house.Stage>=3) return "Repair this building first";
             if (house.Service!=null) return "Already fitted as "+house.Service.Name;
-            foreach (var job in WorksInProgress)
+            foreach (var job in f.Works)
                 if (job.Building==house) return "Work already in progress";
-            if (Supplies<plan.ConversionCost) return $"Need {plan.ConversionCost-(int)Supplies} more supplies";
-            if (Personnel<1) return "Need one staff member";
+            if (f.Supplies<plan.ConversionCost) return $"Need {plan.ConversionCost-(int)f.Supplies} more supplies";
+            if (f.Personnel<1) return "Need one staff member";
             return null;
         }
 
-        public string Adapt(Structure house,Works type,IList<Group> selection=null,bool queue=false)
+        public string Adapt(Structure house,Works type,IList<Group> selection=null,bool queue=false,int side=1)
         {
-            var error=AdaptError(house,type);
+            var f=Of(side);
+            var error=AdaptError(f,house,type);
             if (error!=null) return error;
-            var job=new Assignment { Type=type, Building=house, Start=house.Center, End=house.Center,
+            var job=new Assignment { Type=type, Side=side, Building=house, Start=house.Center, End=house.Center,
                 Yaw=house.Yaw, Reach=house.Radius+1.3f, Paid=Blueprint.Of(type).ConversionCost, Staff=1 };
-            Company.Supplies-=job.Paid;
-            Company.Personnel-=job.Staff;
-            Company.AddWork(job);
-            if (selection==null || !Help(job,selection,queue)) Dispatch(Company,true);
-            Headquarters.LogAt(Ticks,job.Label+" / "+house.Name);
+            f.Supplies-=job.Paid;
+            f.Personnel-=job.Staff;
+            f.AddWork(job);
+            if (selection==null || !Help(job,selection,queue)) Dispatch(f,true);
+            Desk(side).LogAt(Ticks,job.Label+" / "+house.Name);
             return null;
         }
 

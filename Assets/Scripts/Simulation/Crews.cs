@@ -39,7 +39,7 @@ namespace Siltline
         {
             if (crews.TryGetValue(b,out var c)) return c;
             crews.Add(b,c = new Crew());
-            if (b.Service is { Type: Works.Outpost, Side: 1 })
+            if (b.Service is { Type: Works.Outpost } post && PlayerSide(post.Side))
                 c.Watch = new List<StaffRequest>();
             return c;
         }
@@ -55,9 +55,9 @@ namespace Siltline
         }
 
         // The explicit order: man it now from anyone free, however far.
-        public string Man(Structure b)
+        public string Man(Structure b,int side=1)
         {
-            if (b == null || !Crewed(b) || b.Collapsed || b.BuiltBy <= 0) return "Nothing to man";
+            if (b == null || !Crewed(b) || b.Collapsed || b.BuiltBy != side) return "Nothing to man";
             if (b.Inside>0 && b.Side==b.BuiltBy) return "Already staffed";
             if (IncomingCrew(b)!=null) return "A crew is already on the way";
             var c = CrewOf(b);

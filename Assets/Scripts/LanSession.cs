@@ -1,72 +1,161 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+#if UNITY_5_3_OR_NEWER
 using UnityEngine;
 using UnityEngine.InputSystem;
+#endif
 
 namespace Siltline
 {
     internal enum LanStage { Idle, Browse, Waiting, Connecting, Ready, Loading, Playing, Failed }
 
-    // One clock and one ordered stream of decisions. Both peers run the same
-    // fixed-step battle. A guest never applies an order speculatively.
-    internal sealed class LanSession : IDisposable
+    internal struct LanSeat
     {
-        enum Packet : byte { Hello, Setup, Ready, Start, Loaded, Play, Frame, Ack, Ask, Commit, Clock, Ping }
-        const uint Protocol=0x534C0003;
-        static void Identify(BinaryWriter writer)
+        internal string Name;
+        internal int Side, PingMs;
+        internal bool Ready, Connected, Host;
+    }
+
+    // One authoritative clock. Seats persist independently of TCP connections.
+    internal sealed partial class LanSession : IDisposable
+    {
+        enum Packet : byte
         {
-            writer.Write(Protocol);
-            writer.Write(Application.version);
+            Hello, Setup, Roster, Ready, Side, Start, Loaded, Play, Frame, Ack, Ask, Commit,
+            Refused, Handover, Clock, Ping, Pong, Disconnect, Sync, Caught
+        }
+        enum Reason : byte { Full, Started, Removed, Invalid, Version, Map, Timeout }
+
+        sealed class Peer
+        {
+            internal readonly LanLink Link;
+            internal int Seat=-1, Ack, Ping;
+            internal double Received=Now, PingAt;
+            internal uint? Hash, Checksum;
+            internal int Cursor, Boundary=-1;
+            internal bool Rejoining;
+            internal Peer(LanLink link) => Link=link;
         }
 
-        void CheckPartner(BinaryReader reader)
-        {
-            if (reader.ReadUInt32()!=Protocol || reader.ReadString()!=Application.version)
-                throw new InvalidDataException();
-        }
-
+        internal const int MaxPlayers=LanLink.MaxPlayers;
         const int Hz=(int)(1f/Skirmish.Step);
+        static readonly int DistrictCount=Enum.GetValues(typeof(District)).Length;
+        static double Now => (double)Stopwatch.GetTimestamp()/Stopwatch.Frequency;
+        readonly LanSeat[] seats=new LanSeat[MaxPlayers];
+        readonly List<Peer> peers=new(MaxPlayers+1);
+        readonly Guid[] tickets=new Guid[MaxPlayers];
+        readonly List<(int tick,byte[] data)> history=new();
+        // Retain only this guest's last ticket across a return to the browser.
+        Guid ticket;
+        string ticketAddress;
+        int ticketPort, port, goal, aiSide;
+        bool rejoining, playReceived;
+        readonly Queue<(int tick,byte[] data)> pending=new();
+        readonly MemoryStream output=new(), input=new();
+        readonly BinaryWriter writer;
+        readonly BinaryReader reader;
+        readonly string version;
         LanLink link;
-        bool greeted, loaded, partnerLoaded;
-        int seed, lastSent, confirmed, nextCheck;
-        double changed, received, sent;
+        Peer server;
         Skirmish game;
+        int lastSent, confirmed, nextCheck, queuedBytes, ping;
+        float credit;
+        uint firstHash;
+        bool greeted;
+
+#if UNITY_5_3_OR_NEWER
+        internal LanSession() : this(Application.version) { }
+#endif
+        internal LanSession(string build)
+        {
+            version=build;
+            writer=new BinaryWriter(output);
+            reader=new BinaryReader(input);
+        }
+
         internal LanStage Stage { get; private set; }
         internal bool Hosting { get; private set; }
         internal bool Guest { get; private set; }
         internal bool Active => Stage==LanStage.Playing;
-        internal bool NeedsBuild => Stage==LanStage.Loading && !loaded;
-        internal bool Behind => Active && Hosting && game.Ticks-confirmed>=Hz;
+        bool Lobby => Stage is LanStage.Waiting or LanStage.Ready;
+        internal bool NeedsBuild => Stage==LanStage.Loading && game==null;
+        internal bool Behind => Active && Hosting && game.Ticks-Confirmed>=Hz;
+        internal int Confirmed
+        {
+            get
+            {
+                if (!Hosting || !Active) return confirmed;
+                int tick=lastSent;
+                foreach (var p in peers) if (p.Seat>=0 && !p.Rejoining) tick=Math.Min(tick,p.Ack);
+                return tick;
+            }
+        }
         internal string Address { get; private set; }="";
         internal string LocalAddress { get; private set; }="";
         internal string[] Found => link?.Found ?? Array.Empty<string>();
+        internal LanOffer Offer(int index) => link?.Offer(index) ?? default;
         internal string Status { get; private set; }="";
         internal string Summary { get; private set; }="";
         internal District Map { get; private set; }
         internal MatchRules Rules { get; private set; }
-        internal int Seed => seed;
+        internal int Seed { get; private set; }
         internal bool Paused { get; private set; }
         internal float Speed { get; private set; }=1;
         internal event System.Action<string> Feedback;
-        internal int Confirmed => confirmed;
-        static double Now => Time.realtimeSinceStartupAsDouble;
+        internal int Revision { get; private set; }
+        internal bool Versus => Rules.Versus;
+        internal IReadOnlyList<LanSeat> Seats => seats;
+        internal int LocalSeat { get; private set; }=-1;
+        internal int LocalSide => LocalSeat<0 ? 1 : seats[LocalSeat].Side;
+        internal int HandoverTick { get; private set; }=-1;
+        internal string StartBlocker
+        {
+            get
+            {
+                if (!Lobby || Count()==1) return "Waiting for a guest";
+                if (Count(1)==0) return "Assign a player to the company";
+                foreach (var seat in seats)
+                    if (seat.Connected && !seat.Ready) return "Waiting for guests to ready up";
+                return null;
+            }
+        }
+
+        int Count(int side=0,bool playing=false)
+        {
+            int n=0;
+            foreach (var seat in seats) if (seat.Connected && (!playing || seat.Ready) && (side==0 || seat.Side==side)) n++;
+            return n;
+        }
 
         void Set(LanStage stage,string status)
         {
             Stage=stage;
             Status=status;
-            changed=Now;
         }
 
         public void Dispose()
         {
             link?.Dispose();
+            foreach (var p in peers) p.Link.Dispose();
+            peers.Clear();
+            pending.Clear();
+            history.Clear();
+            Array.Clear(tickets,0,tickets.Length);
+            goal=aiSide=0;
+            rejoining=playReceived=false;
+            Array.Clear(seats,0,seats.Length);
             link=null;
+            server=null;
             game=null;
-            Hosting=Guest=greeted=loaded=partnerLoaded=Paused=false;
+            Hosting=Guest=greeted=Paused=false;
             Speed=1;
             Summary="";
-            lastSent=confirmed=0;
+            Rules=default;
+            credit=0;
+            LocalSeat=HandoverTick=-1;
+            lastSent=confirmed=Revision=queuedBytes=0;
             nextCheck=Hz;
             Set(LanStage.Idle,"");
         }
@@ -77,19 +166,12 @@ namespace Siltline
             Set(LanStage.Failed,message);
         }
 
-        void Setup(District map,MatchRules rules)
-        {
-            Map=map;
-            Rules=rules;
-            Summary=Vale.Title(map)+" / "+MatchRules.Title(rules.Mode)+" / "+rules.Rival;
-        }
-
-        internal void Browse()
+        internal void Browse(int port=LanLink.Port)
         {
             Dispose();
-            if (!LanLink.Supported) { Fail("LAN requires the desktop game"); return; }
+            if (!LanLink.Supported) { Fail("LAN play requires the desktop game."); return; }
             link=new LanLink();
-            link.Browse();
+            link.Browse(port);
             LocalAddress=LanLink.LocalAddress;
             Set(LanStage.Browse,"Choose a game or type its address");
         }
@@ -103,14 +185,18 @@ namespace Siltline
         internal void Host(District map,MatchRules rules,int port=LanLink.Port)
         {
             ConfigureHost();
-            Setup(map,rules);
-            seed=Environment.TickCount;
             link=new LanLink();
             link.Host(port);
+            if (link.Error!=null) { Fail(link.Error); return; }
             LocalAddress=LanLink.LocalAddress;
-            Set(LanStage.Waiting,"Waiting for a second player");
+            Seed=Environment.TickCount;
+            LocalSeat=0;
+            seats[0]=new LanSeat { Name=LanLink.CleanName(Environment.MachineName), Side=1, Host=true, Ready=true, Connected=true };
+            Set(LanStage.Waiting,"Waiting for guests");
+            Configure(map,rules);
         }
 
+#if UNITY_5_3_OR_NEWER
         internal void Edit(Keyboard keyboard)
         {
             if (Stage!=LanStage.Browse) return;
@@ -130,6 +216,7 @@ namespace Siltline
             if (keyboard.periodKey.wasPressedThisFrame || keyboard.numpadPeriodKey.wasPressedThisFrame) Address+=".";
         }
 
+#endif
         static bool ValidAddress(string address)
         {
             if (string.IsNullOrEmpty(address) || address.Length>15) return false;
@@ -146,207 +233,714 @@ namespace Siltline
             Dispose();
             Guest=true;
             Address=address;
+            this.port=port;
             link=new LanLink();
             link.Join(address,port);
+            server=new Peer(link);
             Set(LanStage.Connecting,"Connecting to "+address);
         }
 
-        void Send(Packet type,System.Action<BinaryWriter> body=null)
+        static void Check(bool valid)
         {
-            using var stream=new MemoryStream();
-            using var writer=new BinaryWriter(stream);
+            if (!valid) throw new InvalidDataException();
+        }
+
+        static bool Bit(BinaryReader r)
+        {
+            byte b=r.ReadByte();
+            Check(b<=1);
+            return b==1;
+        }
+
+        static int Side(BinaryReader r)
+        {
+            int side=r.ReadSByte();
+            Check(side is 1 or -1);
+            return side;
+        }
+
+        static string Name(BinaryReader r)
+        {
+            string name=r.ReadString();
+            Check(name==LanLink.CleanName(name));
+            return name;
+        }
+
+        BinaryWriter Begin(Packet type)
+        {
+            output.SetLength(0);
             writer.Write((byte)type);
-            body?.Invoke(writer);
-            if (link==null || !link.Send(stream.ToArray())) { Fail("Lost connection to the other player"); return; }
-            sent=Now;
+            return writer;
+        }
+
+        void Identify()
+        {
+            writer.Write(LanLink.Protocol);
+            writer.Write(version);
+        }
+
+        void Broadcast(bool remember=false,bool roster=false)
+        {
+            var packet=output.ToArray();
+            if (remember) history.Add((game.Ticks,packet));
+            foreach (var p in peers)
+                if (p.Seat>=0 && (!p.Rejoining || roster)) p.Link.Send(packet);
+        }
+
+        BinaryReader Read(byte[] packet)
+        {
+            input.SetLength(0);
+            input.Write(packet,0,packet.Length);
+            input.Position=0;
+            return reader;
+        }
+
+        void End() => Check(input.Position==input.Length);
+
+        void Setup(District map,MatchRules rules)
+        {
+            Map=map;
+            Rules=rules;
+            Summary=Vale.Title(map)+" / "+MatchRules.Title(rules.Mode)+" / "+(Versus ? "Versus" : rules.Rival.ToString());
+        }
+
+        internal void Configure(District map,MatchRules rules)
+        {
+            if (!Hosting || !Lobby) return;
+            bool versus=Count(-1)>0;
+            if (Revision!=0 && Map==map && Rules.Mode==rules.Mode && Rules.Minutes==rules.Minutes &&
+                Rules.Supplies==rules.Supplies && Rules.Rival==rules.Rival && Rules.TownTarget==rules.TownTarget &&
+                Versus==versus) return;
+            Setup(map,new MatchRules(rules.Mode,rules.Minutes,rules.Supplies,rules.Rival,rules.TownTarget,versus));
+            Roster(true);
+        }
+
+        internal void SetSide(int seat,int side)
+        {
+            if (!Hosting || !Lobby || (uint)seat>=MaxPlayers || !seats[seat].Connected ||
+                side is not (1 or -1) || seats[seat].Side==side) return;
+            seats[seat].Side=side;
+            if (Versus!=(Count(-1)!=0)) Configure(Map,Rules);
+            else Roster(true);
+        }
+
+        internal void RequestSide(int side)
+        {
+            if (!Guest || Stage!=LanStage.Ready || side is not (1 or -1)) return;
+            Begin(Packet.Side).Write(Revision);
+            writer.Write((sbyte)side);
+            link.Send(output.ToArray());
+        }
+
+        internal void SetReady(bool ready)
+        {
+            if (!Guest || Stage!=LanStage.Ready) return;
+            Begin(Packet.Ready).Write(Revision);
+            writer.Write(ready);
+            link.Send(output.ToArray());
+        }
+
+        internal void Kick(int seat)
+        {
+            if (!Hosting || seat<=0) return;
+            foreach (var p in peers)
+                if (p.Seat==seat) { Drop(p,Reason.Removed); return; }
+        }
+
+        void Roster(bool changed=false)
+        {
+            if (changed)
+            {
+                ++Revision;
+                for (int i=1;i<MaxPlayers;i++) seats[i].Ready=false;
+            }
+            if (Lobby) Set(Count()>1 ? LanStage.Ready : LanStage.Waiting,StartBlocker ?? "Ready to start");
+            link.Advertise(new LanOffer(seats[0].Name,Lobby ? MaxPlayers-Count() : 0,!Lobby));
+            var w=Begin(Packet.Roster);
+            w.Write(Revision);
+            w.Write((byte)Map); w.Write((byte)Rules.Mode); w.Write((byte)Rules.Rival);
+            w.Write(Rules.Minutes); w.Write(Rules.Supplies); w.Write(Rules.TownTarget); w.Write(Versus);
+            foreach (var s in seats)
+            {
+                w.Write(s.Name!=null);
+                if (s.Name==null) continue;
+                w.Write(s.Name); w.Write((sbyte)s.Side); w.Write(s.Ready); w.Write(s.Connected);
+            }
+            Broadcast(roster:true);
+        }
+
+        void ReadRoster(BinaryReader r)
+        {
+            int revision=r.ReadInt32();
+            var map=(District)r.ReadByte();
+            var mode=(BattleMode)r.ReadByte();
+            var difficulty=(Difficulty)r.ReadByte();
+            int minutes=r.ReadInt32(), supplies=r.ReadInt32(), target=r.ReadInt32();
+            var rules=new MatchRules(mode,minutes,supplies,difficulty,target,Bit(r));
+            Check(revision>0 && (Revision==0 || revision==Revision || Lobby && revision==Revision+1) &&
+                (uint)map<DistrictCount && mode<=BattleMode.TownControl && difficulty<=Difficulty.Veteran &&
+                minutes>=5 && minutes<=30 && supplies>=100 && supplies<=300 && rules.TownTarget==target);
+            if (revision==Revision) Check(Map==map && Rules.Equals(rules));
+            string left=null;
+            for (int i=0;i<MaxPlayers;i++)
+            {
+                ref var seat=ref seats[i];
+                if (!Bit(r)) { Check(!Active && Stage!=LanStage.Loading || seat.Name==null); seat=default; continue; }
+                string name=Name(r);
+                int side=Side(r);
+                bool ready=Bit(r), connected=Bit(r);
+                Check(i!=0 || connected && ready);
+                if (Active || Stage==LanStage.Loading)
+                {
+                    Check(seat.Name==name && seat.Side==side);
+                    if (seat.Connected && !connected) left=name+" left";
+                }
+                seat=new LanSeat { Name=name, Side=side, Ready=ready, Connected=connected, Host=i==0, PingMs=seat.PingMs };
+            }
+            End();
+            Check(seats[LocalSeat].Connected && (rejoining || Active || Stage==LanStage.Loading || rules.Versus==(Count(-1)>0)));
+            Revision=revision;
+            Setup(map,rules);
+            if (rejoining && Stage==LanStage.Connecting) Set(LanStage.Loading,"Rebuilding the field");
+            else if (Stage==LanStage.Connecting || Lobby) Set(LanStage.Ready,"Connected / waiting for the host");
+            if (left!=null) Feedback?.Invoke(left);
         }
 
         internal void Start(bool paused)
         {
-            if (!Hosting || Stage!=LanStage.Ready) return;
+            if (!Hosting || StartBlocker!=null) return;
             Paused=paused;
             Set(LanStage.Loading,"Preparing the field");
-            Send(Packet.Start,w=>w.Write(paused));
+            link.Advertise(new LanOffer(seats[0].Name,0,true));
+            Begin(Packet.Start).Write(Revision);
+            writer.Write(paused);
+            Broadcast();
         }
 
         internal void Loaded(Skirmish match)
         {
+            if (!NeedsBuild) return;
             game=match;
-            loaded=true;
-            Status="Waiting for the other player to load";
-            if (Guest) Send(Packet.Loaded,w=>w.Write(game.LanFingerprint()));
+            firstHash=game.LanFingerprint();
+            Status=rejoining ? "Receiving battle history" : "Waiting for players to load";
+            if (Guest)
+            {
+                Begin(Packet.Loaded).Write(firstHash);
+                link.Send(output.ToArray());
+            }
             else TryStart();
         }
 
-        uint firstHash;
-
         void TryStart()
         {
-            if (!loaded || !partnerLoaded) return;
-            if (game.LanFingerprint()!=firstHash) { Fail("Different starting maps / check both builds"); return; }
+            if (game==null || Stage!=LanStage.Loading) return;
+            for (int i=peers.Count-1;i>=0;i--)
+            {
+                var p=peers[i];
+                if (p.Seat<0) continue;
+                if (p.Hash==null) return;
+                if (p.Hash!=firstHash) { Drop(p,Reason.Map); return; }
+            }
             Set(LanStage.Playing,"Connected");
-            Send(Packet.Play);
+            Begin(Packet.Play);
+            Broadcast();
+            if (Versus && (Count(1)==0 || Count(-1)==0)) Handover(-LocalSide);
         }
+
+        static bool ValidSpeed(float speed) => speed is .5f or 1f or 2f or 3f or 4f;
 
         internal void Clock(bool pause,float speed)
         {
-            if (!Active) return;
-            if (Hosting) { Paused=pause; Speed=speed; }
-            Send(Packet.Clock,w=>{ w.Write(pause); w.Write(speed); });
+            if (!Active || !ValidSpeed(speed)) return;
+            Publish();
+            var w=Begin(Packet.Clock);
+            if (Hosting) { Paused=pause; Speed=speed; w.Write(game.Ticks); }
+            w.Write(pause); w.Write(speed);
+            if (Hosting) Broadcast();
+            else link.Send(output.ToArray());
         }
 
         internal Receipt Submit(BattleOrder order)
         {
-            if (!Active) return new Receipt { Error="Waiting for the other player" };
-            if (Guest)
-            {
-                Send(Packet.Ask,w=>order.Write(w,game));
-                return Active ? new Receipt { Pending=true } : new Receipt { Error=Status };
-            }
-            return Commit(order,false);
+            if (!Active) return new Receipt { Error="Waiting for players" };
+            order.Side=LocalSide;
+            if (Hosting) return Commit(order,0);
+            order.Write(Begin(Packet.Ask),game);
+            return link.Send(output.ToArray()) ? new Receipt { Pending=true } : new Receipt { Error="Lost connection to the host" };
         }
 
-        Receipt Commit(BattleOrder order,bool fromGuest)
+        Receipt Commit(BattleOrder order,int seat)
         {
-            Send(Packet.Commit,w=>{ w.Write(game.Ticks); w.Write(fromGuest); order.Write(w,game); });
-            return Active ? order.Apply(game) : new Receipt { Error=Status };
+            Publish();
+            Begin(Packet.Commit).Write(game.Ticks);
+            writer.Write((byte)seat);
+            order.Write(writer,game);
+            Broadcast(remember:true);
+            return order.Apply(game);
         }
 
-        // Every order is bracketed by clock frames on the same TCP stream.
-        // Limit host lead by acknowledgments so a slow guest cannot accumulate
-        // minutes of catch-up, even at fast forward. Never skip a simulation tick.
+        void Handover(int side,bool reclaim=false)
+        {
+            if (Hosting)
+            {
+                Publish();
+                Begin(Packet.Handover).Write(game.Ticks);
+                writer.Write((sbyte)side);
+                writer.Write(reclaim);
+                Broadcast(remember:true);
+            }
+            if (reclaim) { game.Reclaim(side); aiSide=0; }
+            else { game.Handover(side); aiSide=side; HandoverTick=game.Ticks; }
+        }
+
         internal void Publish()
         {
             if (!Hosting || !Active || lastSent==game.Ticks) return;
             lastSent=game.Ticks;
             bool check=lastSent>=nextCheck || game.Winner!=0;
-            if (check) nextCheck=lastSent+Hz;
-            Send(Packet.Frame,w=>{
-                w.Write(lastSent);
-                w.Write(check);
-                if (check) w.Write(game.LanFingerprint());
-            });
+            Begin(Packet.Frame).Write(lastSent);
+            writer.Write(check);
+            if (check) { writer.Write(game.LanFingerprint()); nextCheck=lastSent+Hz; }
+            Broadcast(remember:check);
+        }
+
+        // Replay the same decisions and checked frames as the live stream.
+        // One outstanding batch bounds the guest queue even over a long battle.
+        void Replay(Peer p)
+        {
+            if (!p.Link.Writable || p.Hash==null || p.Boundary>=0) return;
+            int bytes=0;
+            for (int i=0;i<32 && p.Cursor<history.Count && bytes<1024*1024 && p.Link.Writable;i++)
+            {
+                var entry=history[p.Cursor++];
+                if (!p.Link.Send(entry.data)) return;
+                bytes+=entry.data.Length;
+            }
+            bool tail=p.Cursor==history.Count;
+            p.Boundary=tail ? game.Ticks : history[p.Cursor-1].tick;
+            p.Checksum=tail ? game.LanFingerprint() : null;
+            Begin(Packet.Sync).Write(p.Boundary);
+            writer.Write(game.Ticks);
+            writer.Write(p.Cursor);
+            writer.Write(tail);
+            if (tail) writer.Write(p.Checksum.Value);
+            p.Link.Send(output.ToArray());
+        }
+
+        void Caught(Peer p,BinaryReader r)
+        {
+            Check(p.Boundary>=0 && r.ReadInt32()==p.Boundary && r.ReadInt32()==p.Cursor);
+            if (p.Checksum.HasValue) Check(r.ReadUInt32()==p.Checksum);
+            End();
+            p.Ack=p.Boundary;
+            p.Boundary=-1;
+            if (!p.Checksum.HasValue || game.Ticks-p.Ack>Hz/2 || p.Cursor!=history.Count) return;
+            // Anchor any last fraction of a second before joining live traffic.
+            Publish();
+            Begin(Packet.Play).Write(game.Ticks);
+            writer.Write(game.LanFingerprint()); writer.Write(Paused); writer.Write(Speed);
+            p.Link.Send(output.ToArray());
+            p.Rejoining=false;
+            seats[p.Seat].Ready=true;
+            Roster();
+            if (aiSide==seats[p.Seat].Side) Handover(aiSide,true);
+        }
+
+        static string Message(Reason reason) => reason switch
+        {
+            Reason.Full => "The game is full",
+            Reason.Started => "The battle has already started",
+            Reason.Removed => "The host removed you from the game",
+            Reason.Invalid => "Invalid LAN packet or unexpected message",
+            Reason.Version => "Use the same game version on every computer",
+            Reason.Map => "Different starting maps / check game versions",
+            Reason.Timeout => "Connection timed out",
+            _ => throw new InvalidDataException()
+        };
+
+        void Drop(Peer p,Reason? reason=null)
+        {
+            if (reason.HasValue && p.Link.Connected)
+            {
+                Begin(Packet.Disconnect).Write((byte)reason.Value);
+                p.Link.Send(output.ToArray());
+            }
+            p.Link.Dispose();
+            peers.Remove(p);
+            int i=p.Seat;
+            if (i<0) return;
+            var seat=seats[i];
+            if (Lobby || reason==Reason.Removed) tickets[i]=Guid.Empty;
+            if (Lobby) seats[i]=default;
+            else seats[i].Connected=seats[i].Ready=false;
+            if (Lobby && Versus!=(Count(-1)>0)) Configure(Map,Rules);
+            else Roster();
+            string notice=seat.Name+" left";
+            if (reason.HasValue) notice+=" / "+Message(reason.Value);
+            Status=notice;
+            Feedback?.Invoke(notice);
+            if (Active && Versus && !p.Rejoining && Count(seat.Side,true)==0) Handover(seat.Side);
+            if (Stage==LanStage.Loading) TryStart();
         }
 
         internal void Poll()
         {
-            if (link==null) return;
+            if (link==null || Active && game.Winner!=0) return;
             link.Poll();
-            if (Active && game.Winner!=0) return;
-            if (!string.IsNullOrEmpty(link.Error)) { Fail(link.Error); return; }
-            if (Stage==LanStage.Browse) return;
-            if (!link.Connected)
+            if (Guest)
             {
-                if (greeted || Stage==LanStage.Connecting && Now-changed>8) Fail("Cannot reach the other player");
+                if (!greeted && link.Connected)
+                {
+                    greeted=true;
+                    Begin(Packet.Hello);
+                    Identify();
+                    writer.Write(LanLink.CleanName(Environment.MachineName));
+                    writer.Write((Address==ticketAddress && port==ticketPort ? ticket : Guid.Empty).ToByteArray());
+                    link.Send(output.ToArray());
+                }
+                Poll(server);
                 return;
             }
-            if (!greeted)
+            if (link.Error!=null) { Fail(link.Error); return; }
+            if (!Hosting) return;
+            for (int i=peers.Count-1;i>=0;i--)
             {
-                greeted=true;
-                received=Now;
-                if (Guest) Send(Packet.Hello,Identify);
+                if (i>=peers.Count) continue;
+                var p=peers[i];
+                p.Link.Poll();
+                Poll(p);
             }
-            try
+            for (int i=1;i<MaxPlayers;i++)
             {
-                while (link!=null && link.Receive(out var packet))
-                {
-                    received=Now;
-                    using var stream=new MemoryStream(packet,false);
-                    using var r=new BinaryReader(stream);
-                    Handle((Packet)r.ReadByte(),r);
-                    if (stream.Position!=stream.Length) throw new InvalidDataException();
-                    if (Active && game.Winner!=0) break;
-                }
+                var guest=link.Accept();
+                if (guest==null) break;
+                var p=new Peer(guest);
+                // Keep room for real handshakes alongside transient probes.
+                if (peers.Count>=MaxPlayers+1 || Count()==MaxPlayers) Drop(p,Reason.Full);
+                else peers.Add(p);
             }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or OverflowException)
-            { Fail("Check Updates on both computers and use the same game version."); }
-            if (link==null || Active && game.Winner!=0) return;
-            if (Now-received>(Stage==LanStage.Loading ? 120 : 15)) { Fail("Connection timed out"); return; }
-            if (Now-sent>2) Send(Packet.Ping);
         }
 
-        void Handle(Packet type,BinaryReader r)
+        static bool Malformed(Exception e) => e is IOException or InvalidDataException or ArgumentException
+            or OverflowException or FormatException;
+
+        void Poll(Peer p)
         {
+            try
+            {
+                while (p.Link.Receive(out var packet))
+                {
+                    p.Received=Now;
+                    var r=Read(packet);
+                    var type=(Packet)r.ReadByte();
+                    if (type is not (Packet.Ask or Packet.Commit)) Check(packet.Length<=512);
+                    if (Hosting) FromGuest(p,type,r);
+                    else FromHost(type,r,packet);
+                    if (!p.Link.Connected) return;
+                }
+            }
+            catch (Exception e) when (Malformed(e))
+            {
+                if (Hosting) Drop(p,Reason.Invalid);
+                else Fail(Message(Reason.Invalid));
+                return;
+            }
+            if (p.Link.Error!=null)
+            {
+                if (Hosting) Drop(p);
+                else if (pending.Count==0) Fail(Active || Stage==LanStage.Loading ? "The host left the battle" : p.Link.Error);
+                return;
+            }
+            double now=Now;
+            if (now-p.Received>(Stage==LanStage.Loading || p.Rejoining ? 120 : Hosting && p.Seat<0 ? 5 : 15))
+            {
+                if (Hosting) Drop(p,Reason.Timeout);
+                else Fail(Message(Reason.Timeout));
+                return;
+            }
+            if (p.Rejoining) Replay(p);
+            if (!Hosting || p.Seat<0 || p.Ping!=0 || now-p.PingAt<1) return;
+            p.PingAt=now;
+            p.Ping=++ping;
+            Begin(Packet.Ping).Write(p.Ping);
+            foreach (var s in seats) writer.Write(s.PingMs);
+            p.Link.Send(output.ToArray());
+        }
+
+        void FromGuest(Peer p,Packet type,BinaryReader r)
+        {
+            int i=p.Seat;
+            if (i<0)
+            {
+                Check(type==Packet.Hello);
+                if (r.ReadUInt32()!=LanLink.Protocol || r.ReadString()!=version) { Drop(p,Reason.Version); return; }
+                string name=Name(r);
+                var token=new Guid(r.ReadBytes(16));
+                End();
+                if (Lobby)
+                {
+                    for (i=1;i<MaxPlayers && seats[i].Connected;i++) { }
+                    if (i==MaxPlayers) { Drop(p,Reason.Full); return; }
+                    tickets[i]=Guid.NewGuid();
+                    seats[i]=new LanSeat { Name=name, Connected=true, Side=1 };
+                }
+                else
+                {
+                    i=Array.IndexOf(tickets,token);
+                    if (!Active || i<=0 || seats[i].Connected) { Drop(p,Reason.Started); return; }
+                    p.Rejoining=true;
+                    seats[i].Connected=true;
+                }
+                p.Seat=i;
+                Begin(Packet.Setup);
+                Identify();
+                writer.Write((byte)i);
+                writer.Write(Seed);
+                writer.Write(tickets[i].ToByteArray());
+                writer.Write(p.Rejoining);
+                p.Link.Send(output.ToArray());
+                Roster();
+                return;
+            }
             switch (type)
             {
-                case Packet.Ping: return;
-                case Packet.Hello when Hosting && Stage==LanStage.Waiting:
-                    CheckPartner(r);
-                    Set(LanStage.Connecting,"Checking game settings");
-                    Send(Packet.Setup,w=>{
-                        Identify(w);
-                        w.Write((byte)Map); w.Write((byte)Rules.Mode); w.Write((byte)Rules.Rival);
-                        w.Write(Rules.Minutes); w.Write(Rules.Supplies); w.Write(Rules.TownTarget); w.Write(seed);
-                    });
+                case Packet.Pong when p.Ping!=0:
+                    Check(r.ReadInt32()==p.Ping);
+                    End();
+                    seats[i].PingMs=(int)Math.Round((Now-p.PingAt)*1000);
+                    p.Ping=0;
                     return;
-                case Packet.Setup when Guest && Stage==LanStage.Connecting:
-                    CheckPartner(r);
-                    var map=(District)r.ReadByte();
-                    var mode=(BattleMode)r.ReadByte();
-                    var difficulty=(Difficulty)r.ReadByte();
-                    int minutes=r.ReadInt32(), supplies=r.ReadInt32(), target=r.ReadInt32();
-                    seed=r.ReadInt32();
-                    if ((uint)map>=FieldGame.DistrictCount || mode>BattleMode.TownControl || difficulty>Difficulty.Veteran ||
-                        minutes<5 || minutes>30 || supplies<100 || supplies>300) throw new InvalidDataException();
-                    var rules=new MatchRules(mode,minutes,supplies,difficulty,target);
-                    if (rules.TownTarget!=target) throw new InvalidDataException();
-                    Setup(map,rules);
-                    Set(LanStage.Ready,"Connected / waiting for the host");
-                    Send(Packet.Ready);
-                    return;
-                case Packet.Ready when Hosting && Stage==LanStage.Connecting:
-                    Set(LanStage.Ready,"Second player connected");
-                    return;
-                case Packet.Start when Guest && Stage==LanStage.Ready:
-                    Paused=r.ReadBoolean();
-                    Set(LanStage.Loading,"Preparing the field");
-                    return;
-                case Packet.Loaded when Hosting && Stage==LanStage.Loading && !partnerLoaded:
-                    firstHash=r.ReadUInt32();
-                    partnerLoaded=true;
-                    TryStart();
-                    return;
-                case Packet.Play when Guest && Stage==LanStage.Loading && loaded:
-                    Set(LanStage.Playing,"Connected");
-                    return;
-                case Packet.Frame when Active && Guest:
-                    int until=r.ReadInt32();
-                    if (until<=game.Ticks || until-game.Ticks>Hz*2) throw new InvalidDataException();
-                    bool checkedFrame=r.ReadBoolean();
-                    uint expected=checkedFrame ? r.ReadUInt32() : 0;
-                    while (game.Ticks<until && game.Winner==0) game.Tick();
-                    if (game.Ticks!=until || checkedFrame && game.LanFingerprint()!=expected)
+                case Packet.Ready when Lobby:
+                case Packet.Side when Lobby:
+                    int revision=r.ReadInt32();
+                    Check(revision>0 && revision<=Revision);
+                    if (type==Packet.Side)
                     {
-                        Fail("Battles fell out of sync / use matching builds");
-                        return;
+                        int side=Side(r);
+                        End();
+                        if (revision==Revision) SetSide(i,side);
                     }
-                    confirmed=until;
-                    if (game.Winner==0) Send(Packet.Ack,w=>w.Write(until));
+                    else
+                    {
+                        bool ready=Bit(r);
+                        End();
+                        if (revision==Revision && seats[i].Ready!=ready) { seats[i].Ready=ready; Roster(); }
+                    }
                     return;
-                case Packet.Ack when Active && Hosting:
+                case Packet.Loaded when (Stage==LanStage.Loading || p.Rejoining) && p.Hash==null:
+                    p.Hash=r.ReadUInt32();
+                    End();
+                    if (p.Rejoining && p.Hash!=firstHash) Drop(p,Reason.Map);
+                    else TryStart();
+                    return;
+                case Packet.Caught when Active && p.Rejoining:
+                    Caught(p,r);
+                    return;
+                case Packet.Ack when Active && !p.Rejoining:
                     int ack=r.ReadInt32();
-                    if (ack<=confirmed || ack>lastSent) throw new InvalidDataException();
-                    confirmed=ack;
+                    End();
+                    Check(ack>p.Ack && ack<=lastSent);
+                    p.Ack=ack;
                     return;
-                case Packet.Clock when Active:
-                    bool paused=r.ReadBoolean();
+                case Packet.Clock when Active && !p.Rejoining:
+                    bool paused=Bit(r);
                     float speed=r.ReadSingle();
-                    if (!(speed is .5f or 1f or 2f or 3f or 4f)) throw new InvalidDataException();
-                    if (Hosting) Clock(paused,speed);
-                    else { Paused=paused; Speed=speed; }
+                    End();
+                    Check(ValidSpeed(speed));
+                    Clock(paused,speed);
                     return;
-                case Packet.Ask when Active && Hosting:
-                    Commit(BattleOrder.Read(r,game),true);
-                    return;
-                case Packet.Commit when Active && Guest:
-                    if (game.Ticks!=r.ReadInt32()) throw new InvalidDataException();
-                    bool mine=r.ReadBoolean();
+                case Packet.Ask when Active && !p.Rejoining:
                     var order=BattleOrder.Read(r,game);
-                    var result=order.Apply(game);
-                    if (mine) Feedback?.Invoke(result.Error ?? "Order confirmed");
+                    End();
+                    if (order.Side!=seats[i].Side)
+                    {
+                        Begin(Packet.Refused);
+                        p.Link.Send(output.ToArray());
+                    }
+                    else Commit(order,i);
                     return;
                 default: throw new InvalidDataException();
             }
+        }
+
+        void FromHost(Packet type,BinaryReader r,byte[] packet)
+        {
+            switch (type)
+            {
+                case Packet.Disconnect:
+                    var reason=(Reason)r.ReadByte();
+                    End();
+                    Fail(Message(reason));
+                    return;
+                case Packet.Setup when Stage==LanStage.Connecting && LocalSeat<0:
+                    if (r.ReadUInt32()!=LanLink.Protocol || r.ReadString()!=version) { Fail(Message(Reason.Version)); return; }
+                    LocalSeat=r.ReadByte();
+                    Check(LocalSeat>0 && LocalSeat<MaxPlayers);
+                    Seed=r.ReadInt32();
+                    var token=new Guid(r.ReadBytes(16));
+                    Check(token!=Guid.Empty);
+                    rejoining=Bit(r);
+                    End();
+                    ticket=token;
+                    ticketAddress=Address;
+                    ticketPort=port;
+                    return;
+                case Packet.Roster when LocalSeat>0:
+                    ReadRoster(r);
+                    return;
+                case Packet.Ping when Revision>0:
+                    int id=r.ReadInt32();
+                    for (int i=0;i<MaxPlayers;i++)
+                    {
+                        seats[i].PingMs=r.ReadInt32();
+                        Check(seats[i].PingMs>=0);
+                    }
+                    End();
+                    Begin(Packet.Pong).Write(id);
+                    link.Send(output.ToArray());
+                    return;
+                case Packet.Start when Stage==LanStage.Ready && StartBlocker==null:
+                    Check(r.ReadInt32()==Revision);
+                    Paused=Bit(r);
+                    End();
+                    Set(LanStage.Loading,"Preparing the field");
+                    return;
+                case Packet.Play when Stage==LanStage.Loading && game!=null && !rejoining:
+                    End();
+                    Set(LanStage.Playing,"Connected");
+                    return;
+                case Packet.Refused when Active:
+                    End();
+                    Feedback?.Invoke("Order refused / wrong side");
+                    return;
+                case Packet.Sync or Packet.Play when rejoining && game!=null && !playReceived:
+                case Packet.Commit or Packet.Handover or Packet.Frame when Active || rejoining && game!=null:
+                case Packet.Clock when Active || playReceived:
+                    int tick=r.ReadInt32();
+                    bool replay=rejoining && !playReceived;
+                    Check(tick>=lastSent && (replay || tick-game.Ticks<=2*Hz));
+                    if (type==Packet.Frame)
+                    {
+                        Check(tick>lastSent);
+                        bool hashed=Bit(r);
+                        Check(hashed || !replay);
+                        if (hashed) r.ReadUInt32();
+                        End();
+                    }
+                    else Check(replay || tick==lastSent);
+                    if (type==Packet.Play) playReceived=true;
+                    if (type==Packet.Sync) { goal=r.ReadInt32(); Check(goal>=tick); }
+                    lastSent=tick;
+                    queuedBytes+=packet.Length;
+                    Check(queuedBytes<=4*1024*1024 && pending.Count<256);
+                    pending.Enqueue((tick,packet));
+                    return;
+                default: throw new InvalidDataException();
+            }
+        }
+
+        // Decode orders only at their exact tick. A referenced unit or site
+        // might not exist yet when its packet first reaches the guest.
+        void Apply(byte[] packet)
+        {
+            var r=Read(packet);
+            var type=(Packet)r.ReadByte();
+            Check(r.ReadInt32()==game.Ticks);
+            switch (type)
+            {
+                case Packet.Frame:
+                    if (Bit(r) && r.ReadUInt32()!=game.LanFingerprint())
+                        Fail("Battles fell out of sync / use matching builds");
+                    break;
+                case Packet.Commit:
+                    int seat=r.ReadByte();
+                    Check(seat<MaxPlayers && seats[seat].Name!=null);
+                    var order=BattleOrder.Read(r,game);
+                    End();
+                    Check(order.Side==seats[seat].Side);
+                    var result=order.Apply(game);
+                    if (seat==LocalSeat && Active) Feedback?.Invoke(result.Error ?? "Order confirmed");
+                    break;
+                case Packet.Clock:
+                    Paused=Bit(r);
+                    Speed=r.ReadSingle();
+                    Check(ValidSpeed(Speed));
+                    break;
+                case Packet.Handover:
+                    int side=Side(r);
+                    bool reclaim=Bit(r);
+                    End();
+                    Check(Versus && (reclaim ? aiSide==side : aiSide==0));
+                    Handover(side,reclaim);
+                    break;
+                case Packet.Sync:
+                    Check(r.ReadInt32()>=game.Ticks);
+                    int cursor=r.ReadInt32();
+                    bool tail=Bit(r);
+                    uint hash=tail ? game.LanFingerprint() : 0;
+                    if (tail && r.ReadUInt32()!=hash) { Fail("Battle replay fell out of sync"); return; }
+                    End();
+                    Begin(Packet.Caught).Write(game.Ticks);
+                    writer.Write(cursor);
+                    if (tail) writer.Write(hash);
+                    link.Send(output.ToArray());
+                    break;
+                case Packet.Play:
+                    if (r.ReadUInt32()!=game.LanFingerprint()) { Fail("Battle replay fell out of sync"); return; }
+                    Paused=Bit(r);
+                    Speed=r.ReadSingle();
+                    Check(ValidSpeed(Speed));
+                    rejoining=false;
+                    confirmed=game.Ticks;
+                    Set(LanStage.Playing,"Reconnected");
+                    break;
+                default: throw new InvalidDataException();
+            }
+            End();
+        }
+
+        internal int Advance(float dt)
+        {
+            if (!Guest || game==null || !Active && !rejoining) return 0;
+            bool replay=rejoining;
+            double deadline=replay ? Now+.008 : 0;
+            int steps=0, lag=lastSent-game.Ticks;
+            credit=Math.Min(4,credit+Math.Max(0,dt)*Speed*Hz*(lag>4 ? 1.15f : 1));
+            int limit=rejoining ? 256 : lag>Hz/2 ? 8 : (int)credit;
+            try
+            {
+                while (pending.Count!=0)
+                {
+                    if (rejoining && Now>=deadline) break;
+                    var next=pending.Peek();
+                    if (game.Ticks<next.tick)
+                    {
+                        if (steps>=limit || replay && Active) break;
+                        Check(game.Winner==0);
+                        game.Tick();
+                        steps++;
+                        continue;
+                    }
+                    queuedBytes-=pending.Dequeue().data.Length;
+                    Apply(next.data);
+                    if (!Guest) return steps;
+                }
+            }
+            catch (Exception e) when (Malformed(e)) { Fail(Message(Reason.Invalid)); return steps; }
+            if (rejoining)
+            {
+                if (steps>0) Status=$"Catching up / {game.Ticks} of {Math.Max(lastSent,goal)} ticks";
+                return steps;
+            }
+            credit=Math.Max(0,credit-steps);
+            if (pending.Count==0) credit=Math.Min(1,credit);
+            if (game.Ticks>confirmed)
+            {
+                confirmed=game.Ticks;
+                Begin(Packet.Ack).Write(confirmed);
+                link.Send(output.ToArray());
+            }
+            return steps;
         }
     }
 }

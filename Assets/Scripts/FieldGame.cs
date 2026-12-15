@@ -21,7 +21,7 @@ namespace Siltline
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
         PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
         AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
-        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
+        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training
     }
 
@@ -337,8 +337,10 @@ namespace Siltline
             // A new chance for the rival's choices each battle; checks play a fixed one.
             Game = new Skirmish(selected,rules,Lan.NeedsBuild ? Lan.Seed : Application.isBatchMode ? 0 : System.Environment.TickCount);
             ambience.Reset(Game.Map);
+            // Each LAN player sees and commands from their own side.
+            if (Lan.NeedsBuild) Game.Viewer=Lan.LocalSide;
             Game.Notice += Notify;
-            Rig = new FieldCamera(lens, Game.Map);
+            Rig = new FieldCamera(lens, Game.Map, Game.Viewer);
             EndVisits();
             Rig.Halt();
             yield return "Preparing the landscape";
@@ -395,7 +397,8 @@ namespace Siltline
             Rig.TurnSpeed = Prefs.Turn.Factor;
             Rig.ShiftBoost = Prefs.Boost.Factor;
             Rig.ReverseWheel = Prefs.Invert.Enabled;
-            View.RevealEnemies=!Prefs.FogOfWar.Enabled;
+            // Versus never shows a player what the other side's troops see.
+            View.RevealEnemies=!Prefs.FogOfWar.Enabled && !Game.Rules.Versus;
             View.SetDetail(Prefs.Scenery.Factor,Prefs.Foliage.Factor,Prefs.Particles.Value);
         }
 
@@ -433,7 +436,8 @@ namespace Siltline
         void BeginBattle()
         {
             Paused=Lan.Active ? Lan.Paused : Prefs.StartPaused.Enabled;
-            if (Lan.Active) Notify("LAN co-op / You both command this company");
+            if (Lan.Active) Notify(!Lan.Versus ? "LAN co-op / Every player commands this company" :
+                Lan.LocalSide>0 ? "LAN versus / You command FOB Alder" : "LAN versus / You command FOB Thorn");
             tones.PlayOneShot(confirm,Prefs.Results.Factor);
         }
 
@@ -455,7 +459,13 @@ namespace Siltline
             }
             if (Menu==Panel.Setup && Lan.Hosting)
             {
-                Lan.Browse();
+                // An open lobby keeps its guests and the settings they saw.
+                if (Lan.Stage==LanStage.Idle) Lan.Browse();
+                else
+                {
+                    district=Lan.Map;
+                    Setup=Lan.Rules;
+                }
                 hud.MenuFocus=0;
             }
             if (Menu == Panel.Field) Cancel();
@@ -474,6 +484,7 @@ namespace Siltline
         {
             var stage=Lan.Stage;
             Lan.Poll();
+            Lan.Advance(Time.unscaledDeltaTime);
             if (Lan.NeedsBuild)
             {
                 district=Lan.Map;
@@ -914,7 +925,7 @@ namespace Siltline
                 Menu = Panel.Report;
                 SetLive(false);
                 remainder = 0;
-                tones.PlayOneShot(Game.Winner > 0 ? confirm : fail,Prefs.Results.Factor);
+                tones.PlayOneShot(Game.Winner==Game.Viewer ? confirm : fail,Prefs.Results.Factor);
             }
             SimulationMs = Elapsed(ref started);
             Timings.Add(Timings.Part.Simulation,SimulationMs);
@@ -1412,10 +1423,10 @@ namespace Siltline
                 else if (pressedUnit >= 0) Click(Game.Groups[pressedUnit], shift);
                 else if (!shift && HoveredWork?.Type==Works.Outpost)
                     Act(Action.PlanWatch,Game.WorksInProgress.IndexOf(HoveredWork));
-                else if (!shift && HoveredStructure?.Service is { Type: Works.Clinic, Side: 1, Lost: false } clinic &&
+                else if (!shift && HoveredStructure?.Service is { Type: Works.Clinic, Lost: false } clinic && clinic.Side==Game.Viewer &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
                     Act(Action.Care,Game.Sites.IndexOf(clinic));
-                else if (!shift && HoveredStructure?.Service is { Type: Works.Outpost, Side: 1, Lost: false } post &&
+                else if (!shift && HoveredStructure?.Service is { Type: Works.Outpost, Lost: false } post && post.Side==Game.Viewer &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
                     Act(Action.Outpost,Game.Sites.IndexOf(post));
                 else if (!shift && !Minimal && HoveredStructure!=null && (SelectedBuilder!=null || HoveredStructure.CanAdapt && HoveredStructure.Service==null) &&
@@ -2067,22 +2078,38 @@ namespace Siltline
                     if ((uint)id<Lan.Found.Length) Lan.Join(Lan.Found[id]);
                     break;
                 case Action.LanStart: Lan.Start(Prefs.StartPaused.Enabled); break;
+                case Action.LanSide:
+                    if ((uint)id>=Lan.Seats.Count || !Lan.Seats[id].Connected) break;
+                    if (Lan.Hosting) Lan.SetSide(id,-Lan.Seats[id].Side);
+                    else if (id==Lan.LocalSeat) Lan.RequestSide(-Lan.LocalSide);
+                    break;
+                case Action.LanReady:
+                    if (Lan.Guest && Lan.Stage==LanStage.Ready) Lan.SetReady(!Lan.Seats[Lan.LocalSeat].Ready);
+                    break;
+                case Action.LanKick: if (Lan.Hosting && id>0) Lan.Kick(id); break;
+                case Action.LanSettings:
+                    if (!Lan.Hosting || Lan.Stage is not (LanStage.Waiting or LanStage.Ready)) break;
+                    district=Lan.Map;
+                    Setup=Lan.Rules;
+                    Push(Panel.Setup);
+                    break;
                 case Action.Rival:
                     Prefs.Rival.Choose(id);
                     SavedOptions.Save();
-                    Setup=new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,(Difficulty)Prefs.Rival.Value,Setup.TownTarget);
+                    Setup=new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,(Difficulty)Prefs.Rival.Value,Setup.TownTarget,Setup.Versus);
                     break;
-                case Action.ChangeMode: Setup = new MatchRules((BattleMode)id,Setup.Minutes,Setup.Supplies,Setup.Rival,Setup.TownTarget); break;
-                case Action.Duration: Setup = new MatchRules(Setup.Mode,id,Setup.Supplies,Setup.Rival,Setup.TownTarget); break;
-                case Action.TownGoal: Setup = new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,Setup.Rival,id); break;
-                case Action.Stock: Setup = new MatchRules(Setup.Mode,Setup.Minutes,id,Setup.Rival,Setup.TownTarget); break;
+                case Action.ChangeMode: Setup = new MatchRules((BattleMode)id,Setup.Minutes,Setup.Supplies,Setup.Rival,Setup.TownTarget,Setup.Versus); break;
+                case Action.Duration: Setup = new MatchRules(Setup.Mode,id,Setup.Supplies,Setup.Rival,Setup.TownTarget,Setup.Versus); break;
+                case Action.TownGoal: Setup = new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,Setup.Rival,id,Setup.Versus); break;
+                case Action.Stock: Setup = new MatchRules(Setup.Mode,Setup.Minutes,id,Setup.Rival,Setup.TownTarget,Setup.Versus); break;
                 case Action.District: SelectDistrict(id); break;
                 case Action.Deploy:
                     if (Lan.Hosting)
                     {
                         Menu=parents.Pop();
                         hud.MenuFocus=0;
-                        Lan.Host(district,Setup);
+                        if (Lan.Stage==LanStage.Idle) Lan.Host(district,Setup);
+                        else Lan.Configure(district,Setup);
                         break;
                     }
                     SavedOptions.Write("District",(int)district);
@@ -2212,7 +2239,7 @@ namespace Siltline
                     Vector2 center = Vector2.zero;
                     foreach (var g in Selection) center += g.Position;
                     hud.LeaveMap();
-                    Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Map.Layout.home);
+                    Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Own.Sites[0].Position);
                     break;
                 case Action.Restart: if (!Lan.Active) Push(Panel.Confirm); break;
                 case Action.Confirm:

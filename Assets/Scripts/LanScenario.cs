@@ -7,13 +7,23 @@ namespace Siltline
 {
     public sealed partial class PlayerCheck
     {
-        // Two independent players. Only discover and join this computer in
-        // tests, even if a real game is advertised on the same network.
+        // Only join this computer, even if other LAN games are advertised.
         static IEnumerator CheckLan(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool host)
         {
             var lan=field.Lan;
-            string role=host?"Host":"Guest";
+            const string local="127.0.0.1";
+            bool multi=Flag("-lan-players"), versus=Flag("-lan-versus");
+            int players=2,seat=host ? 0 : 1;
+            if (multi && (!int.TryParse(Value("-lan-players"),out players) || players is <3 or >4 ||
+                !host && (!Flag("-lan-guest") || !int.TryParse(Value("-lan-seat"),out seat) || seat<1 || seat>=players)))
+                throw new InvalidOperationException($"LAN {(host?"host":"guest")} invalid count or seat {Value("-lan-seat")}");
+            string role=host ? "Host" : multi ? "Guest"+seat : "Guest";
             Time.captureFramerate=20;
+            void Verify(bool ok,string step)
+            {
+                if (!ok) throw new InvalidOperationException($"LAN {role} {step}: {lan.Stage} / {lan.Status}");
+            }
+
             IEnumerator Until(Func<bool> ready,string step,float seconds=45)
             {
                 double end=Time.realtimeSinceStartupAsDouble+seconds;
@@ -25,6 +35,26 @@ namespace Siltline
                 }
             }
 
+            bool MyTurn()
+            {
+                int index=Array.IndexOf(lan.Found,local);
+                if (index<0) return false;
+                var offer=lan.Offer(index);
+                return offer.Compatible && !offer.Battle && offer.Open==LanSession.MaxPlayers-seat;
+            }
+
+            bool Ready()
+            {
+                for (int i=1;i<players;i++) if (!lan.Seats[i].Connected || !lan.Seats[i].Ready) return false;
+                return lan.StartBlocker==null;
+            }
+
+            IEnumerator Leave()
+            {
+                field.Act(Action.Main);
+                yield return Until(()=>field.Menu==Panel.Main,"leave");
+            }
+
             void Capture(string name)
             {
                 Canvas.ForceUpdateCanvases();
@@ -33,12 +63,109 @@ namespace Siltline
 
             field.Act(Action.Lan);
             yield return null;
-            Require(field.Menu==Panel.Lan && lan.Stage==LanStage.Browse ? null : "No LAN lobby");
+            Verify(field.Menu==Panel.Lan && lan.Stage==LanStage.Browse,"no lobby");
+            if (multi)
+            {
+                int last=players-1;
+                if (host)
+                {
+                    field.Act(Action.LanHost);
+                    field.Act(Action.District,0);
+                    field.Act(Action.ChangeMode,(int)BattleMode.TownControl);
+                    field.Act(Action.Duration,5);
+                    field.Act(Action.Deploy);
+                    yield return Until(Ready,"all seated and ready");
+                    int revision=lan.Revision;
+                    field.Act(Action.LanSettings);
+                    field.Act(Action.Duration,10);
+                    field.Act(Action.Deploy);
+                    Verify(lan.Revision>revision && lan.StartBlocker!=null,"start remained enabled");
+                    for (int i=1;i<players;i++) Verify(!lan.Seats[i].Ready,"stale ready for seat "+i);
+                    if (versus) field.Act(Action.LanSide,1);
+                    yield return Until(Ready,"ready after settings");
+                    field.Act(Action.LanStart);
+                }
+                else
+                {
+                    // Discovery orders simultaneous clients without a seat id in Hello.
+                    yield return Until(MyTurn,"join turn");
+                    lan.Join(local);
+                    yield return Until(()=>lan.Stage==LanStage.Ready,"join");
+                    Verify(lan.LocalSeat==seat,"wrong seat "+lan.LocalSeat);
+                    int ready=0;
+                    yield return Until(()=>{
+                        if (lan.Stage!=LanStage.Ready) return true;
+                        if (ready!=lan.Revision) { ready=lan.Revision; lan.SetReady(true); }
+                        return false;
+                    },"settings and readiness");
+                }
+
+                yield return Until(()=>lan.Active && field.Menu==Panel.Field,"start");
+                var match=field.Game;
+                int side=versus && seat==1 ? -1 : 1;
+                Verify(lan.LocalSeat==seat && lan.Versus==versus && lan.LocalSide==side && match.Viewer==side,
+                    "wrong side or viewer");
+                Verify(match.Rules.Towns && match.Rules.Minutes==10 && match.Rules.Equals(lan.Rules) &&
+                    match.Map.Layout.Id==lan.Map,"settings differed");
+                if (host)
+                {
+                    if (lan.Paused) field.Act(Action.Pause);
+                    field.Act(Action.Speed,4);
+                }
+                bool command=host || side<0;
+                if (command)
+                {
+                    var group=match.OwnGroups[2];
+                    Verify(group.Side==side && match.CanOrder(group),"cannot command own group");
+                    field.Selection.Add(group);
+                    field.Issue(match.Towns[0].Center);
+                }
+                yield return Until(()=>match.Headquarters.Units[2].Issued>0 && (!versus || match.ResidentDesk.Units[2].Issued>0)
+                    && field.MatchSpeed==4,"shared orders");
+                Verify(field.Selection.Count==(command ? 1 : 0) && (!command || field.First==match.OwnGroups[2]),"selection leaked");
+                yield return Until(()=>lan.Confirmed>=500,"shared clock");
+                if (seat==last)
+                {
+                    int before=match.Ticks;
+                    yield return Leave();
+                    field.Act(Action.Lan);
+                    lan.Join(local);
+                    yield return Until(()=>lan.Active && field.Menu==Panel.Field,"live replay");
+                    Verify(lan.LocalSeat==last && field.Game.Viewer==side && field.Game.Ticks>=before &&
+                        field.Game!=match && field.Game.Rules.Equals(match.Rules),"seat or replay mismatch");
+                    Debug.Log($"LAN {role} rejoined tick {field.Game.Ticks}, hash {field.Game.LanFingerprint():X8}");
+                }
+                else
+                {
+                    yield return Until(()=>!lan.Seats[last].Connected,"last seat left");
+                    yield return Until(()=>lan.Seats[last].Connected && lan.Seats[last].Ready,"last seat rejoined");
+                }
+                if (versus && seat==1) { yield return Leave(); yield break; }
+                if (versus)
+                {
+                    yield return Until(()=>lan.HandoverTick>=500,"AI handover");
+                    Debug.Log($"LAN {role} AI handover tick {lan.HandoverTick}");
+                    yield return Until(()=>lan.Confirmed>=lan.HandoverTick+200,"continuation after handover");
+                }
+                if (host)
+                {
+                    int stop=field.Game.Ticks+40;
+                    yield return Until(()=>lan.Confirmed>=stop,"continued play");
+                    yield return Leave();
+                }
+                else
+                {
+                    yield return Until(()=>lan.Stage==LanStage.Failed,"host departure");
+                    Verify(lan.Status=="The host left the battle" && field.Menu==Panel.Lan,"host departure not reported");
+                }
+                yield break;
+            }
+
             if (host) Capture("Browse");
             else
             {
                 lan.Join("300.1.2.3");
-                Require(lan.Stage==LanStage.Browse ? null : "Invalid address started a join");
+                Verify(lan.Stage==LanStage.Browse,"invalid address started a join");
             }
 
             for (int round=0;round<2;round++)
@@ -47,7 +174,7 @@ namespace Siltline
                 if (host)
                 {
                     hud.NavigateMenu(0);
-                    Require(field.Menu==Panel.Setup ? null : "Could not configure host");
+                    Verify(field.Menu==Panel.Setup,"could not configure host");
                     field.Act(Action.District,direct?1:0);
                     field.Act(Action.ChangeMode,(int)(direct?BattleMode.Holdout:BattleMode.TownControl));
                     field.Act(Action.Duration,5);
@@ -55,25 +182,27 @@ namespace Siltline
                     yield return null;
                     Debug.Log($"LAN host listening {lan.LocalAddress}, direct={direct}");
                     if (!direct) Capture("Waiting");
-                    yield return Until(()=>lan.Stage==LanStage.Ready,"handshake");
+                    yield return Until(Ready,"ready guest");
                     if (!direct) Capture("Ready");
                     hud.NavigateMenu(0);
                 }
                 else
                 {
-                    yield return Until(()=>Array.IndexOf(lan.Found,"127.0.0.1")>=0,"discovery");
+                    yield return Until(MyTurn,"discovery");
                     if (direct) lan.Join(lan.LocalAddress);
                     else
                     {
                         Capture("Found");
-                        field.Act(Action.LanChoose,Array.IndexOf(lan.Found,"127.0.0.1"));
+                        field.Act(Action.LanChoose,Array.IndexOf(lan.Found,local));
                     }
+                    yield return Until(()=>lan.Stage==LanStage.Ready,"join");
+                    field.Act(Action.LanReady);
                 }
 
                 yield return Until(()=>lan.Active && field.Menu==Panel.Field,"start");
                 var game=field.Game;
-                Require(game.Map.Layout.Winter==direct && game.Rules.Towns!=direct && game.Rules.Minutes==5 ?
-                    null : "LAN setup did not match the host");
+                Verify(game.Map.Layout.Winter==direct && game.Rules.Towns!=direct && game.Rules.Minutes==5,
+                    "setup did not match the host");
                 if (host)
                 {
                     if (lan.Paused) field.Act(Action.Pause);
@@ -82,7 +211,7 @@ namespace Siltline
                 if (direct)
                 {
                     yield return Until(()=>field.Menu==Panel.Report,"final report",180);
-                    Require(game.Winner!=0 && lan.Active ? null : "Lost LAN before the report");
+                    Verify(game.Winner!=0 && lan.Active,"lost LAN before the report");
                     Debug.Log($"LAN {role} full battle {game.Ticks} ticks, winner {game.Winner}, hash {game.LanFingerprint():X8}");
                     Capture(role+"Report");
                     field.Act(Action.Main);
@@ -104,12 +233,12 @@ namespace Siltline
                 }
                 yield return Until(()=>game.Company.AutoResearch && game.Company.StudyIndex(ResearchNode.For(Tech.Tanks))>=0 &&
                     squad.Issued>0 && game.Ticks>=60 && field.MatchSpeed==4,"shared orders");
-                Require(field.Selection.Count==(host?0:1) ? null : "Selection leaked between players");
+                Verify(field.Selection.Count==(host?0:1),"selection leaked between players");
                 if (!host) field.Act(Action.Pause);
                 yield return Until(()=>field.Paused,"guest pause");
                 int pausedAt=game.Ticks;
                 for (int i=0;i<6;i++) yield return null;
-                Require(game.Ticks==pausedAt ? null : "Battle advanced during shared pause");
+                Verify(game.Ticks==pausedAt,"battle advanced during shared pause");
                 Capture(role+"Field");
                 if (host)
                 {
@@ -121,18 +250,14 @@ namespace Siltline
                 else field.Act(Action.Pause);
                 yield return Until(()=>lan.Confirmed>=500,"shared clock");
                 Debug.Log($"LAN {role} confirmed {lan.Confirmed} ticks with independent views and shared orders");
-                if (!host)
+                if (host)
                 {
-                    field.Act(Action.Main);
-                    yield return Until(()=>field.Menu==Panel.Main,"guest leave");
-                    field.Act(Action.Lan);
-                }
-                else
-                {
-                    yield return Until(()=>lan.Stage==LanStage.Failed && field.Menu==Panel.Lan,"disconnect");
+                    yield return Until(()=>!lan.Seats[1].Connected,"guest disconnect");
+                    Verify(lan.Active,"guest departure ended the battle");
                     Capture("Disconnected");
-                    hud.NavigateMenu(0);
                 }
+                yield return Leave();
+                field.Act(Action.Lan);
                 yield return null;
             }
         }

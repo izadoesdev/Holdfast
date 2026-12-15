@@ -63,7 +63,7 @@ namespace Siltline
                 PanelPlate(ask,ink);
                 Block(ask.x,ask.y,ask.width,4,accent);
                 Text(leave?"Leave the battle?":"Restart the battle?",w/2,h/2-58,30,paper,Type.Heavy,Align.Center);
-                Text(leave && play.Lan.Active?"Leaving ends the battle for both players.":"All progress in this battle will be lost.",
+                Text(leave && play.Lan.Active?(play.Lan.Hosting?"Leaving ends the battle for every player.":"The battle continues. Rejoin from LAN with the same address."):"All progress in this battle will be lost.",
                     w/2,h/2-14,19,quiet,align:Align.Center,max:390);
                 Button(new Rect(w/2-180,h/2+33,170,44),"Cancel   [Esc]",Action.Back);
                 Button(new Rect(w/2+10,h/2+33,170,44),leave?"Leave battle":"Restart",leave?Action.Main:Action.Confirm,true);
@@ -210,7 +210,7 @@ namespace Siltline
             var action=MenuLinks[index];
             string label=action switch
             {
-                Action.Setup=>"New battle", Action.Lan=>"LAN co-op", Action.Updates=>"Updates", Action.Back=>play.Paused || play.Lan.Active?"Back to field":"Resume",
+                Action.Setup=>"New battle", Action.Lan=>"LAN", Action.Updates=>"Updates", Action.Back=>play.Paused || play.Lan.Active?"Back to field":"Resume",
                 Action.Options=>"Settings", Action.Guide=>"Field guide", Action.WhatsNew=>"What's new", Action.Quit=>"Quit game",
                 Action.Restart=>"Restart battle", _=>"Leave battle"
             };
@@ -273,8 +273,8 @@ namespace Siltline
             if (main) Wordmark(x,y+55);
             else
             {
-                Text(play.Lan.Active?"LAN CO-OP":"PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
-                string notice=play.Paused?"Paused for both players.":"The battle continues while this menu is open.";
+                Text(play.Lan.Active?(play.Lan.Versus?"LAN VERSUS":"LAN CO-OP"):"PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
+                string notice=play.Paused?"Paused for every player.":"The battle continues while this menu is open.";
                 Text(play.Lan.Active?notice:Objective(Game.Rules,layout),x,y+180,22,paper,max:w*.51f);
             }
             float top=y+(main?174:222);
@@ -432,7 +432,7 @@ namespace Siltline
         // takes Enter back to the address field, even with a host highlighted.
         int lanChoice;
         string lanAddress,lanHost;
-        bool LanCanStart => play.Lan.Hosting && play.Lan.Stage==LanStage.Ready;
+        bool LanCanStart => play.Lan.Hosting && play.Lan.Stage==LanStage.Ready && play.Lan.StartBlocker==null;
 
         bool SyncLanChoice()
         {
@@ -466,6 +466,7 @@ namespace Siltline
                 else play.Act(lanChoice==0?Action.LanHost:Action.LanJoin);
             }
             else if (step==0 && LanCanStart) play.Act(Action.LanStart);
+            else if (step==0 && play.Lan.Guest && lan.Stage==LanStage.Ready) play.Act(Action.LanReady);
             else if (step==0 && lan.Stage==LanStage.Failed) play.Act(Action.LanRetry);
         }
 
@@ -473,14 +474,16 @@ namespace Siltline
         {
             var lan=play.Lan;
             bool browse=lan.Stage==LanStage.Browse,failed=lan.Stage==LanStage.Failed;
-            float height=browse?470:failed?290:376;
+            bool lobby=lan.Stage is LanStage.Waiting or LanStage.Ready;
+            float height=browse || lobby?470:failed?290:376;
             var r=new Rect(w/2-450,(h-height)/2,900,height);
             float x=r.x,y=r.y;
             PanelPlate(new Rect(x-30,y-28,r.width+60,height+56),ink);
-            Text("LAN co-op",x,y+23,46,white,Type.Heavy);
-            Code(lan.Hosting?"HOST":lan.Guest?"GUEST":"2 PLAYERS   /   VS AI",r.xMax,y+24,amber,16,Align.Right);
-            Text(browse || failed?"You command the same company against the AI. Each player has their own camera.":lan.Summary,
-                x,y+69,21,paper,max:r.width);
+            Text("LAN battle",x,y+23,46,white,Type.Heavy);
+            Code(lan.Hosting?"HOST":lan.Guest?Join("GUEST   /   SEAT ",Number(lan.LocalSeat+1)):
+                Join("UP TO ",Number(LanSession.MaxPlayers)," PLAYERS"),r.xMax,y+24,amber,16,Align.Right);
+            Text(browse || failed?"Play together against the AI, or put players on both sides. Each player has their own camera.":
+                Join(lan.Summary,lan.Versus?"   /   Versus":"   /   Co-op against the AI"),x,y+69,21,paper,max:r.width);
             Block(x,y+97,r.width,1,steel);
             Block(x,r.yMax-66,r.width,1,steel);
             Button(new Rect(x,r.yMax-48,154,48),"Back   [Esc]",Action.Back);
@@ -493,24 +496,73 @@ namespace Siltline
                 Button(new Rect(r.xMax-246,r.yMax-48,246,48),"Retry    [Enter]",Action.LanRetry,true);
                 return;
             }
+            if (lobby) { LanSeats(r); return; }
 
-            bool waiting=lan.Stage==LanStage.Waiting,connecting=lan.Stage==LanStage.Connecting;
             string heading=lan.Stage switch
             {
-                LanStage.Waiting => "Waiting for a guest",
                 LanStage.Connecting => lan.Hosting?"Checking guest connection":"Connecting to host",
-                LanStage.Ready => lan.Hosting?"Both players connected":"Waiting for the host to start",
                 _ => "Loading battle"
             };
             Text(heading,x,y+142,32,white,Type.Heavy);
             Shade(new Rect(x,y+180,r.width,64),slate,ink);
             Text(lan.Hosting?"Your address":"Host address",x+18,y+212,20,paper,Type.Heavy);
             Text(lan.Hosting?lan.LocalAddress:lan.Address,x+191,y+212,26,amber,Type.Mono,max:410);
-            Dot(new Vector2(r.xMax-155,y+212),12,waiting || connecting?amber:calm);
-            Code(waiting?"1 / 2 PLAYERS":connecting?"CONNECTING":"2 / 2 PLAYERS",r.xMax-16,y+212,paper,15,Align.Right);
+            Dot(new Vector2(r.xMax-155,y+212),12,amber);
+            Code(lan.Stage==LanStage.Connecting?"CONNECTING":"LOADING",r.xMax-16,y+212,paper,15,Align.Right);
             Text(lan.Status,x,y+275,20,quiet,max:r.width);
-            if (LanCanStart)
-                Button(new Rect(r.xMax-280,r.yMax-48,280,48),"Start battle    [Enter]",Action.LanStart,true);
+        }
+
+        // One row per seat. The host moves anyone between FOBs; a guest asks
+        // for its own seat to move. Readiness resets whenever settings change.
+        void LanSeats(Rect r)
+        {
+            var lan=play.Lan;
+            float x=r.x,y=r.y;
+            var seats=lan.Seats;
+            for (int i=0;i<seats.Count;i++)
+            {
+                var seat=seats[i];
+                var row=new Rect(x,y+112+i*52,r.width,46);
+                bool mine=i==lan.LocalSeat;
+                if (mine) Shade(row,slate,ink);
+                Dot(new Vector2(x+18,row.center.y),10,seat.Connected?calm:steel);
+                Text(seat.Connected?seat.Name:"Open seat",x+36,row.center.y,21,seat.Connected?(mine?white:paper):quiet,
+                    seat.Connected?Type.Heavy:Type.Book,max:300);
+                if (!seat.Connected) continue;
+                var side=new Rect(x+360,row.y+3,196,40);
+                bool alder=seat.Side>0;
+                bool editable=lan.Hosting || mine;
+                bool hot=editable && Hitbox(side,Action.LanSide,id:i);
+                if (editable) ControlFace(side,hot);
+                Dot(new Vector2(side.x+20,side.center.y),9,alder?unitBlue:accent);
+                Text(alder?"FOB Alder":"FOB Thorn",side.x+36,side.center.y,19,hot?white:paper,Type.Heavy,max:side.width-44);
+                string state=seat.Host?"HOST":seat.Ready?"READY":"NOT READY";
+                Code(state,x+590,row.center.y,seat.Host || seat.Ready?calm:amber,14);
+                if (!seat.Host || !mine) Code(Join(Number(seat.PingMs)," MS"),x+730,row.center.y,quiet,14,Align.Right);
+                if (lan.Hosting && !seat.Host)
+                {
+                    var kick=new Rect(r.xMax-112,row.y+3,112,40);
+                    bool over=Hitbox(kick,Action.LanKick,id:i);
+                    ControlFace(kick,over);
+                    Text("Remove",kick.center.x,kick.center.y,18,over?white:quiet,Type.Heavy,Align.Center);
+                }
+            }
+            float below=y+112+seats.Count*52+8;
+            Text(lan.Hosting?"Your address":"Host address",x,below+14,19,quiet,Type.Heavy);
+            Text(lan.Hosting?lan.LocalAddress:lan.Address,x+170,below+14,22,amber,Type.Mono,max:300);
+            string note=lan.Hosting ? lan.StartBlocker ?? "Everyone is ready." : lan.Status;
+            Text(note,r.xMax,below+14,19,lan.Hosting && lan.StartBlocker==null?calm:paper,align:Align.Right,max:r.width-480);
+            if (lan.Hosting)
+            {
+                Button(new Rect(x+170,r.yMax-48,180,48),"Settings",Action.LanSettings);
+                if (lan.StartBlocker==null)
+                    Button(new Rect(r.xMax-280,r.yMax-48,280,48),"Start battle    [Enter]",Action.LanStart,true);
+            }
+            else if (lan.Stage==LanStage.Ready)
+            {
+                bool ready=lan.Seats[lan.LocalSeat].Ready;
+                Button(new Rect(r.xMax-280,r.yMax-48,280,48),ready?"Not ready    [Enter]":"Ready    [Enter]",Action.LanReady,!ready);
+            }
         }
 
         string lanFailure,lanFirst,lanSecond;
@@ -568,8 +620,12 @@ namespace Siltline
                     bool hot=Hitbox(row,Action.LanChoose,id:i);
                     ControlFace(row,hot,selected);
                     Dot(new Vector2(join+19,row.center.y),10,selected?ground:calm);
-                    Text(lan.Found[i],join+36,row.center.y,20,selected?ground:paper,Type.Heavy,max:span-126);
-                    Code(selected?"ENTER":"JOIN",r.xMax-16,row.center.y,selected?ground:amber,14,Align.Right);
+                    var offer=lan.Offer(i);
+                    Text(string.IsNullOrEmpty(offer.Name)?lan.Found[i]:Join(offer.Name,"   ",lan.Found[i]),join+36,row.center.y,20,
+                        selected?ground:paper,Type.Heavy,max:span-176);
+                    Code(selected?"ENTER":!offer.Compatible?"OTHER VERSION":offer.Battle?"IN BATTLE":
+                        offer.Open==0?"FULL":Join(Number(offer.Open)," OPEN"),r.xMax-16,row.center.y,
+                        selected?ground:offer.Compatible && (offer.Open>0 || offer.Battle)?amber:quiet,14,Align.Right);
                 }
             }
             var field=new Rect(join,y+329,span-178,54);
@@ -765,14 +821,14 @@ namespace Siltline
 
         void AfterAction()
         {
-            bool win=Game.Winner>0;
+            bool win=Game.Winner==Game.Viewer;
             var r=new Rect(w/2-468,h/2-211,936,527);
             PanelPlate(new Rect(r.x,r.y-105,r.width,545),ink);
             Block(r.x,r.y-105,r.width,4,win?calm:accent);
             Shade(new Rect(r.x+620,r.y+4,286,90),slate,ink,true);
             Code($"{Upper(MatchRules.Title(Game.Rules.Mode))}   /   {Game.Ticks/1200:00}:{Game.Ticks/20%60:00} ELAPSED",r.x+35,r.y-78,amber,16);
             Text(win?"VICTORY":"DEFEAT",r.x+32,r.y-5,96,win?paper:accent,Type.Heavy,spacing:2);
-            Text(Game.Result switch
+            Text(Game.Viewer<0 ? ThornEnding : Game.Result switch
             {
                 Ending.TownsWon => $"Your company won the race to {Game.Rules.TownTarget} points.",
                 Ending.TownsLost => $"The rival won the race to {Game.Rules.TownTarget} points.",
@@ -793,8 +849,9 @@ namespace Siltline
                 }
             for (int i=0; i<2; i++)
             {
-                int held=(i==0?Game.Company:Game.Rival).Bases;
-                var desk=i==0?Game.Headquarters:Game.ResidentDesk;
+                int side=i==0?Game.Viewer:-Game.Viewer;
+                int held=Game.Of(side).Bases;
+                var desk=Game.Desk(side);
                 int wounded=0,lost=0,recovered=0;
                 foreach (var group in desk.Units)
                 {
@@ -803,14 +860,14 @@ namespace Siltline
                     // A new recruit may be occupying a fallen person's slot.
                     for (int j=0;j<group.Fallen.Count;j++) if (group.Fallen[j].Recovered) ++recovered;
                 }
-                Text(i==0?"You":"Rival",r.x+645,r.y+28+i*40,21,paper);
+                Text(i==0?"You":Game.Rules.Versus?"Opponent":"Rival",r.x+645,r.y+28+i*40,21,paper);
                 if (Game.Rules.Towns)
-                    Code(Phrase("{0} PTS",i==0?Game.CompanyScore:Game.RivalScore),r.xMax-30,r.y+28+i*40,i==0?unitBlue:accent,16,Align.Right);
+                    Code(Phrase("{0} PTS",side>0?Game.CompanyScore:Game.RivalScore),r.xMax-30,r.y+28+i*40,i==0?unitBlue:accent,16,Align.Right);
                 else Code(Phrase(held==1?"{0} FOB LEFT":"{0} FOBS LEFT",held),r.xMax-30,r.y+28+i*40,held>0?calm:accent,15,Align.Right);
                 float right=r.x+34+451*i+410;
                 Code(Phrase("{0} HURT",wounded),right-80,r.y+166,wounded>0?amber:quiet,12,Align.Right);
                 Code(Phrase("{0} KIA",desk.Fatalities),right,r.y+166,desk.Fatalities>0?accent:quiet,12,Align.Right);
-                int loads=(i==0?Game.Company:Game.Rival).Inbound.Deliveries;
+                int loads=Game.Of(side).Inbound.Deliveries;
                 Code(Phrase(loads==1?"{0} FOB DELIVERY":"{0} FOB DELIVERIES",loads),right-410,r.y+416,ice,11);
                 Code(Phrase(lost==1?"{0} VEHICLE LOST":"{0} VEHICLES LOST",lost),right-205,r.y+416,lost>0?amber:quiet,11,Align.Center);
                 Code(Phrase("{0} KIA RECOVERED",recovered),right,r.y+416,quiet,11,Align.Right);
@@ -821,12 +878,13 @@ namespace Siltline
             for (int side=0;side<2;++side)
             {
                 float x=r.x+34+451*side;
-                Code(side==0?"YOUR RADIO LOG":"RIVAL RADIO LOG",x,r.y+166,side==0?ice:accent,14);
-                var force=side==0 ? Game.Company : Game.Rival;
+                Code(side==0?"YOUR RADIO LOG":Game.Rules.Versus?"OPPONENT RADIO LOG":"RIVAL RADIO LOG",x,r.y+166,side==0?ice:accent,14);
+                var force=Game.Of(side==0 ? Game.Viewer : -Game.Viewer);
                 string research=Join(Phrase(force.CompletedStudies==1 ? "{0} study" : "{0} studies",force.CompletedStudies),
                     Phrase("   /   {0} RP spent",force.SpentPoints),Phrase("   /   {0} RP earned",force.EarnedPoints));
                 Text(research,x,r.y+191,16,paper,max:410);
-                var log = side==0 ? Game.Headquarters.Log : Game.ResidentLog;
+                // The report opens only once the battle is decided, so both logs are public.
+                var log = Game.Desk(side==0 ? Game.Viewer : -Game.Viewer).Log;
                 RadioRows(log,x,r.y+218,410,27,7);
             }
             if (play.Lan.Active)
@@ -837,6 +895,19 @@ namespace Siltline
             Button(new Rect(r.center.x-230,r.yMax-76,214,46),"Main menu",Action.Main);
             Button(new Rect(r.center.x+16,r.yMax-76,214,46),"Rematch    [Enter]",Action.Confirm,true);
         }
+
+        // Endings are named from FOB Alder's side; a LAN player on Thorn reads them from theirs.
+        string ThornEnding => Game.Result switch
+        {
+            Ending.TownsWon => $"FOB Alder's company won the race to {Game.Rules.TownTarget} points.",
+            Ending.TownsLost => $"Your force won the race to {Game.Rules.TownTarget} points.",
+            Ending.BasesTaken => "Your last FOB has fallen.",
+            Ending.BasesLost => "All enemy FOBs have fallen.",
+            Ending.AlderLost => "You took FOB Alder before the deadline.",
+            Ending.ThornTaken => "FOB Thorn fell before the deadline.",
+            Ending.Held => "FOB Alder held until the deadline.",
+            _ => "You held FOB Thorn until time ran out."
+        };
 
         void Guide(Rect r)
         {
