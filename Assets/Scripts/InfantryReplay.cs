@@ -7,6 +7,11 @@ namespace Siltline
 {
     public sealed partial class PlayerCheck
     {
+        // A hand prop is bound beneath its wearer's skin. It is not a
+        // third level of the uniform, even when both share a material.
+        static bool HandProp(SkinnedMeshRenderer part) =>
+            part.transform.parent && part.transform.parent.GetComponent<SkinnedMeshRenderer>();
+
         // Exercise replacements on both live LODs, restoring the original
         // recruit before the first replay frame. Never ask for renderer.material
         // in a sharing check: that accessor would create the very copy we test for.
@@ -14,6 +19,14 @@ namespace Siltline
         {
             var skins=body.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             var uniform=Resources.Load<Material>("Field/Materials/Uniform");
+            if (actor.Team.Role==Role.Drone)
+            {
+                var held=skins.SingleOrDefault(HandProp);
+                Require(held && held.sharedMesh && held.sharedMaterials.Length==1 && held.sharedMaterial==uniform &&
+                    held.bones.Any(b=>b && b.name=="Prop") && held.bones.Any(b=>b && b.name=="Controller")
+                    ? null : $"{body.name}: missing bound operator kit");
+                skins=skins.Where(s=>s!=held).ToArray();
+            }
             var meshes=skins.Select(s=>s.sharedMesh).ToArray();
             Require(uniform && skins.Length==2 && meshes[0]!=meshes[1] &&
                 skins.All(s=>s.sharedMaterials.Length==1 && s.sharedMaterial==uniform)
@@ -344,7 +357,7 @@ namespace Siltline
         static void CheckContact(Battlefield map,Camera lens,RenderTexture target,Transform body,string label)
         {
             var skin=body.GetComponentsInChildren<SkinnedMeshRenderer>()
-                .Single(r=>(lens.cullingMask & (1<<r.gameObject.layer))!=0);
+                .Single(r=>r.enabled && !HandProp(r) && (lens.cullingMask & (1<<r.gameObject.layer))!=0);
             Require(skin.shadowCastingMode!=UnityEngine.Rendering.ShadowCastingMode.Off && skin.receiveShadows
                 ? null : $"{label}: missing skinned shadow caster or receiver");
             var shade=GameObject.Find("Contact shade").GetComponent<MeshFilter>().sharedMesh;

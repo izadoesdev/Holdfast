@@ -152,7 +152,7 @@ namespace Siltline
                     Mesh MainMesh(GameObject model) => fleet
                         ? model.GetComponentsInChildren<MeshFilter>(true).Select(f=>f.sharedMesh)
                             .Where(m=>m).OrderByDescending(m=>m.vertexCount).FirstOrDefault()
-                        : model.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(r=>r.sharedMesh)
+                        : model.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r=>!HandProp(r)).Select(r=>r.sharedMesh)
                             .Where(m=>m).OrderByDescending(m=>m.vertexCount).FirstOrDefault();
                     var mesh=MainMesh(instance);
                     Require(mesh && mesh.vertexCount>0 && mesh==MainMesh(asset) && meshes.Add(mesh)
