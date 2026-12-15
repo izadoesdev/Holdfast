@@ -223,6 +223,7 @@ namespace Siltline.Editor
             return $"First load {first:F2} ms, repeat {repeat:F2} ms per load";
         }
         static string LanState(Vale vale) => LanStateChecks.Run(vale);
+        static string Balance(Vale vale) => BalanceChecks.Run(vale);
         static string Towns(Vale vale) => TownChecks.Run(vale);
         static void Response() => ResponseChecks.Run();
         static void Traffic() => RoadChecks.Run();

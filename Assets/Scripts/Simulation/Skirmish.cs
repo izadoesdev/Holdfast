@@ -601,8 +601,21 @@ namespace Siltline
             return Ticks>=reactionDue;
         }
 
+#if UNITY_EDITOR
+        // Keep normal time, perception and combat while the editor stages
+        // both sides. The constructor seed only varies commander choices.
+        bool stagedEncounter;
+        internal void StageEncounter(int skip)
+        {
+            stagedEncounter=true;
+            for (int i=0;i<skip;i++) Roll();
+        }
+#endif
         void Command(bool economy,bool review=true)
         {
+#if UNITY_EDITOR
+            if (stagedEncounter) return;
+#endif
             if (review)
             {
                 LastCommandTick=Ticks;
