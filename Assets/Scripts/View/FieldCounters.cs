@@ -437,7 +437,7 @@ namespace Siltline
                 if (live) Hitbox(Grow(t.Rect,CounterPad),Action.Unit,null,id);
                 bool hot = over == id || play.Hovered == g;
                 Counter(g,t.Rect,play.Selection.Contains(g),hot);
-                if (over == id) hint = counterHint = g.Call+"  /  "+Activity(g);
+                if (over == id) hint = counterHint = Join(g.Call,"  /  ",TaskLine(g,w-Side-120,out _));
             }
             opacity = 1;
             counterGlyphs += glyphs-drawn;

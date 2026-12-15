@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -290,13 +289,10 @@ namespace Siltline.Editor
                 typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
                 var hud=root.AddComponent<FieldHud>();
                 hud.BindSupplyCheck(field);
-                const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
-                var taskLine=typeof(FieldHud).GetMethod("TaskLine",flags);
                 string ReadLine(bool waiting)
                 {
-                    object[] args={group,1000f,null};
-                    var line=(string)taskLine.Invoke(hud,args);
-                    Require((bool)args[2]==waiting,$"Wrong attention state for {line}");
+                    var line=hud.TaskLine(group,1000f,out bool attention);
+                    Require(attention==waiting,$"Wrong attention state for {line}");
                     return line;
                 }
                 void AwaitReply()

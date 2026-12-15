@@ -1018,15 +1018,16 @@ namespace Siltline
         // The selected unit's task as the player reads it everywhere: an order
         // still on the radio, or one the unit could not carry out, needs attention.
         // The reply note is dropped rather than shrinking the line where it does not fit.
-        string TaskLine(Group g,float width,out bool waiting)
+        internal string TaskLine(Group g,float width,out bool waiting)
         {
             waiting=true;
             if (g.Pending)
             {
-                string line=Join(Activity(g),"  /  Awaiting reply");
-                return Length(line,15)<=width ? line : Activity(g);
+                string task=Activity(g);
+                string line=Join(task,"  /  Awaiting reply");
+                return Length(line,15)<=width ? line : task;
             }
-            if (g.Issued>0 && g.Feedback!=null && g.Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short)
+            if (g.Ready && !g.Safe && g.Issued>0 && g.Feedback!=null && g.Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short)
                 return g.Feedback;
             waiting=false;
             return Activity(g);
@@ -1378,8 +1379,6 @@ namespace Siltline
                 end-=78;
             }
             var job=Game.CurrentWork(g);
-            bool waiting=false;
-            string activity=job==null || g.WorkBlocked || g.Pending ? TaskLine(g,cx-left-8,out waiting) : Join(job.Label,"  /  ",WorkLabel(job));
             if (Hitbox(new Rect(left,r.y+34,cx-left-8,22),Action.Block,null)) hint=OrderInfo(g);
             // The task line says an order awaits a reply; the stamp keeps how long.
             string stamp=!g.Pending ? ReportLabel(g.ReportedAt) :
@@ -1396,7 +1395,9 @@ namespace Siltline
                 Block(left,r.y+55,(cx-left-10)*job.Progress,2,job.ResumeAt>Game.Ticks?amber:calm);
             }
             float span=end-left;
-            bool place=g.TrenchPosts==null && g.ActiveOrder && g.Party<0 && !g.EnRoute && g.Place!=null && !(g.Pending && g.Purpose==MovePurpose.Direct);
+            string activity=TaskLine(g,span,out bool waiting);
+            if (!waiting && job!=null && !g.WorkBlocked) activity=Join(job.Label,"  /  ",WorkLabel(job));
+            bool place=!waiting && g.TrenchPosts==null && g.ActiveOrder && g.Party<0 && !g.EnRoute && g.Place!=null;
             float used=place?Mathf.Min(span*.65f,Length(activity,15)):span;
             Text(activity,left,r.y+45,15,waiting?amber:g.Wounded>0?accent:ice,max:used);
             if (place) Text(g.Place,left+used+8,r.y+45,14,quiet,max:span-used-8);

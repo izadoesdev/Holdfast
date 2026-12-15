@@ -1284,6 +1284,18 @@ namespace Siltline
             float width=Mathf.Min(area.width-12,Length(text,size,Type.Heavy)+18);
             position.x=Mathf.Clamp(position.x,area.xMin+width*.5f+6,area.xMax-width*.5f-6);
             var r=new Rect(position.x-width*.5f,position.y-size*.82f,width,size*1.66f);
+            // Near the top right, both sides of the pointer can lie under the
+            // speed controls. Reserve that space even if the inset reused the label list.
+            float ceiling=6;
+            if (hover && !ExpandedMap && !ResearchOpen && play.Mode==Tool.Select && !pointerOnPanel)
+            {
+                ceiling=(r.xMax>fieldControls.xMin ? fieldControls.yMax : roster.yMax)+6;
+                if (r.y<ceiling)
+                {
+                    r.y=Mathf.Max(ceiling,mouse.y+38-size*.82f);
+                    position.y=r.y+size*.82f;
+                }
+            }
             if (hover && mouse.x<w-Side && (ExpandedMap || play.Mode==Tool.Select) && !Clear(r))
             {
                 // Try the other side of the cursor before covering the label
@@ -1293,7 +1305,7 @@ namespace Siltline
                     float y=mouse.y+(i%2==0?1:-1)*(38+30*((i+1)/2));
                     var next=r;
                     next.y=y-size*.82f;
-                    if (next.y<6 || next.yMax>h-6 || !Clear(next)) continue;
+                    if (next.y<ceiling || next.yMax>h-6 || !Clear(next)) continue;
                     r=next;
                     position.y=y;
                     break;
