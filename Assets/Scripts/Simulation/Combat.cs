@@ -145,6 +145,13 @@ namespace Siltline
             if (p.Spotter) Radius+=22;
         }
 
+        internal bool TryWitness(Battlefield map,Person enemy,Person prior)
+        {
+            if (observer==prior || !Sees(map,enemy)) return false;
+            enemy.Witness=observer;
+            return true;
+        }
+
         public bool Sees(Battlefield map,Person p,bool retainWitness=true)
         {
             bool engaged=p==observer.Target, tracking=engaged && tick<observer.LookUntil;
@@ -818,6 +825,7 @@ namespace Siltline
         static byte Opponents(int side) => side>0 ? RivalPresent : CompanyPresent;
         int indexed=-1, visibleAt=-1, visibleSide;
         readonly List<Person> visible=new List<Person>();
+        readonly List<Look> observers=new(128);
         // Remember the sight and sound of an event when it happens, even if
         // several ticks pass before the next frame. Only Versus needs both.
         sealed class BattlePicture
@@ -922,7 +930,7 @@ namespace Siltline
         }
         // A single clear view is sufficient. Try the previous witness first.
         // Sorting by distance used to exclude a farther, unobstructed observer.
-        bool Visible(Person enemy)
+        bool Visible(Person enemy,List<Look> batch=null)
         {
             var prior=enemy.Witness;
             if (prior!=null && prior.Mobile && !prior.Team.Isolated && !prior.Team.Safe && new Look(prior,Ticks,true).Sees(Map,enemy)) return true;
@@ -930,16 +938,25 @@ namespace Siltline
             int side=-enemy.Team.Side;
             foreach (var drone in Picture(side).Drones)
                 if (DroneSees(drone,enemy)) return true;
-            foreach (var team in Teams(side))
+            // Only the camera's uninterrupted sweep can share observers.
+            // Events between moves still need a fresh look at that instant.
+            if (batch==null || batch.Count==0)
             {
-                if (team.Isolated || team.Safe) continue;
-                foreach (var p in team.People)
+                foreach (var team in Teams(side))
                 {
-                    if (p==prior || !p.Mobile || !new Look(p,Ticks,true).Sees(Map,enemy)) continue;
-                    enemy.Witness=p;
-                    return true;
+                    if (team.Isolated || team.Safe) continue;
+                    foreach (var p in team.People)
+                    {
+                        if (!p.Mobile) continue;
+                        var look=new Look(p,Ticks,true);
+                        if (batch!=null) batch.Add(look);
+                        else if (look.TryWitness(Map,enemy,prior)) return true;
+                    }
                 }
             }
+            if (batch!=null)
+                foreach (var look in batch)
+                    if (look.TryWitness(Map,enemy,prior)) return true;
             return false;
         }
 
@@ -954,12 +971,13 @@ namespace Siltline
             if (visibleAt!=Ticks || visibleSide!=Viewer)
             {
                 visible.Clear();
+                observers.Clear();
                 foreach (var team in Teams(-Viewer))
                     if (!team.Isolated && !team.Safe)
                         foreach (var p in team.People)
                         {
                             if (p.Recovered || p.WreckExpired(Ticks) || p.Witness==null && Ticks<p.NextLook) continue;
-                            if (Visible(p)) visible.Add(p);
+                            if (Visible(p,observers)) visible.Add(p);
                             else p.NextLook=Ticks+3;
                         }
                 visibleSide=Viewer;

@@ -1081,9 +1081,12 @@ namespace Siltline
         internal bool CheckPassage(Routes nav)
         {
             if (!Walking) { InPassage=false; return false; }
-            Leg=(steps[cursor]-Position).normalized;
+            var next=steps[cursor];
+            var delta=next-Position;
+            Leg=delta.normalized;
             var side=Vector2.Perpendicular(Leg)*1.65f;
-            var ahead=Vector2.MoveTowards(Position,steps[cursor],2);
+            // Reuse the unit leg for the two-metre probe, stopping at the waypoint.
+            var ahead=delta.sqrMagnitude<=4 ? next : Position+Leg*2;
             InPassage=Delayed || !nav.Free(Position+side,Travel.Foot) || !nav.Free(Position-side,Travel.Foot) ||
                 !nav.Free(ahead+side,Travel.Foot) || !nav.Free(ahead-side,Travel.Foot);
             return true;
@@ -1375,7 +1378,11 @@ namespace Siltline
             float closest=float.PositiveInfinity;
             float eyeAt=float.NaN;
             ref readonly var call=ref Team.CallAt(tick);
-            bool heard=walking && !pendingFoot && call.Sent>dismissedCall && call.HeardBy(this,tick);
+            bool onRoute=walking && !pendingFoot;
+            // A stationary person only reacts to a parked hull in contact.
+            const float contactRange2=25;
+            float parkedRange2=walking ? RoadGrid.Approach*RoadGrid.Approach : contactRange2;
+            bool heard=onRoute && call.Sent>dismissedCall && call.HeardBy(this,tick);
             RoadUser warn=null;
             for (int link=grid.First(Position);link!=0;link=grid.Next(link))
             {
@@ -1397,20 +1404,20 @@ namespace Siltline
                 if (parked && driver.Moving && !walking && driver.Side==Team.Side && near<36 &&
                     (Duty is Duty.Waiting or Duty.Holding) && Team.Work==null) parked=false;
                 bool update=heard && call.Driver==driver;
-                bool inRange=!parked || near<RoadGrid.Approach*RoadGrid.Approach;
+                bool inRange=!parked || near<parkedRange2;
                 if (!inRange && !update) continue;
                 var axis=driver.TravelAxis;
                 var across=Vector2.Perpendicular(axis);
                 float along=Vector2.Dot(offset,axis), side=Vector2.Dot(offset,across);
                 float width=Mathf.Abs(side);
-                float lateral=walking && !pendingFoot ? Vector2.Dot(Leg,across) : 0;
+                float lateral=onRoute ? Vector2.Dot(Leg,across) : 0;
                 bool crossing=Mathf.Abs(lateral)>.55f;
-                bool contact=near<25 && driver.Contains(along,side);
+                bool contact=near<contactRange2 && driver.Contains(along,side);
                 bool relevant;
                 bool continuing=driver==previous && Vector2.Dot(previousAxis,Leg)>.65f;
                 float closing=driver.Speed-Vector2.Dot(Velocity,axis);
                 if (parked)
-                    relevant=inRange && near<closest && (walking ? !pendingFoot && tick>=detourAt &&
+                    relevant=inRange && near<closest && (walking ? onRoute && tick>=detourAt &&
                         (continuing || driver.BlocksStep(Position,steps[cursor],.55f)) : contact);
                 else if (crossing)
                     relevant=along>=-4.8f && width<=8;
@@ -1423,7 +1430,7 @@ namespace Siltline
                         // A shallow diagonal can converge with a moving
                         // vehicle even when both are well apart right now.
                         float seconds=(along-driver.HalfLength)/Mathf.Max(1,closing);
-                        relevant=walking && !pendingFoot && closing>0 && seconds>0 &&
+                        relevant=onRoute && closing>0 && seconds>0 &&
                             Mathf.Abs(side+Vector2.Dot(Velocity,across)*seconds)<2.45f &&
                             (steps[cursor]-Position).sqrMagnitude>Velocity.sqrMagnitude*seconds*seconds;
                     }

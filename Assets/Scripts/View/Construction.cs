@@ -6,6 +6,19 @@ namespace Siltline
     public sealed partial class FieldView
     {
         readonly ConstructionKit kit=new();
+        readonly Dictionary<Faction,Mesh> commandRoofs=new();
+
+        // The imported shell isn't readable in the player. Share one attachment
+        // per faction, parented before scaling, team paint and preview tint.
+        void CoverCommand(Transform body,Faction faction)
+        {
+            if (!commandRoofs.TryGetValue(faction,out var roof))
+                commandRoofs.Add(faction,roof=kit.CommandRoof(faction));
+            var part=new GameObject(roof.name,typeof(MeshFilter),typeof(MeshRenderer));
+            part.transform.SetParent(body,false);
+            part.GetComponent<MeshFilter>().sharedMesh=roof;
+            part.GetComponent<MeshRenderer>().sharedMaterial=kit.Paint;
+        }
 
         // Trenches have their own live terrain mesh. Leave a failed conversion
         // bare even if the crew hasn't yet arrived to cancel it.
@@ -53,18 +66,19 @@ namespace Siltline
 
             // One set of scratch buffers for the field, sized for the command
             // site. Each piece has six independent hard-edged quads.
-            const int Pieces=208, Vertices=6*4;
+            const int Pieces=240, Vertices=6*4;
             readonly List<Vector3> points=new(Pieces*Vertices), normals=new(Pieces*Vertices);
             readonly List<Vector4> tangents=new(Pieces*Vertices);
             readonly List<Vector2> uv=new(Pieces*Vertices);
             readonly List<(int on,int off)> courses=new(Pieces);
             readonly List<int> indices=new(Pieces*36);
             Material paint;
+            internal Material Paint => paint ? paint : (paint=Resources.Load<Material>("Field/Materials/VehicleWorks"));
 
             internal sealed class Build
             {
                 internal readonly Mesh Mesh;
-                readonly Renderer panels;
+                internal readonly Renderer Panels;
                 readonly List<(Renderer part,int on,int off)> original=new(4);
                 readonly (int on,int off)[] spans;
                 readonly List<int> indices;
@@ -89,8 +103,8 @@ namespace Siltline
                     var obj=new GameObject(Mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
                     obj.transform.SetParent(body,false);
                     obj.GetComponent<MeshFilter>().sharedMesh=Mesh;
-                    panels=obj.GetComponent<MeshRenderer>();
-                    panels.sharedMaterial=kit.paint;
+                    Panels=obj.GetComponent<MeshRenderer>();
+                    Panels.sharedMaterial=kit.Paint;
                 }
 
                 bool Visible(int on,int off)
@@ -117,7 +131,7 @@ namespace Siltline
                         Faces(indices,i*Vertices,(i+1)*Vertices);
                     }
                     Mesh.SetTriangles(indices,0,false);
-                    Toggle(panels,indices.Count>0);
+                    Toggle(Panels,indices.Count>0);
                 }
             }
 
@@ -146,12 +160,11 @@ namespace Siltline
                 points.Clear(); normals.Clear(); tangents.Clear(); uv.Clear(); courses.Clear();
             }
 
-            internal Build Assemble(Transform body,Renderer[] parts,Structure repair=null)
+            internal Build Assemble(Transform body,Renderer[] parts,Structure repair=null,Faction faction=Faction.Union)
             {
-                if (!paint) paint=Resources.Load<Material>("Field/Materials/VehicleWorks");
                 ResetParts();
                 if (repair!=null) Shore(repair);
-                else Layout(body.name);
+                else Layout(body.name,faction);
                 return new Build(this,body,parts);
             }
 

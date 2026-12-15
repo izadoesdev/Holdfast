@@ -842,10 +842,16 @@ namespace Siltline
         {
             var delta=b-a;
             int steps=Mathf.CeilToInt(delta.magnitude*density);
+            if (steps<=1) return true;
             float rise=end-start;
             // A segment between interior points cannot cross a map edge.
             bool edge=!Inside(a) || !Inside(b);
-            for (int i=1;i<steps;++i)
+            // Cover near the subject often blocks a long view. Start there
+            // and probe every fourth sample first, then fill in the gaps.
+            // A clear line still visits every original sample exactly once.
+            int stride=steps>=48 ? 4 : 1;
+            for (int pass=1;pass<=stride;++pass)
+            for (int i=steps-pass;i>0;i-=stride)
             {
                 float t=i/(float)steps;
                 float x=a.x+delta.x*t, y=a.y+delta.y*t;

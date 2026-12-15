@@ -6,11 +6,101 @@ namespace Siltline
     {
         internal sealed partial class ConstructionKit
         {
+            // The finished attachment takes over from the same courses at Clad.
+            internal Mesh CommandRoof(Faction faction)
+            {
+                ResetParts();
+                Cover(faction);
+                return EndDistrict("Command canopy");
+            }
+
+            void Cover(Faction faction)
+            {
+                // Centre on the tent, leaving the office, flag and tower clear.
+                const float x=.601f;
+                if (faction==Faction.Union)
+                {
+                    for (int s=-1;s<=1;s+=2)
+                    {
+                        float a=x+s*2.86f;
+                        for (int e=-1;e<=1;e+=2)
+                        {
+                            float z=.15f+e*3.75f;
+                            Block(55,Tile.Concrete,a,.15f,z,.36f,.3f,.36f);
+                            Block(61,Tile.Alloy,a,1.85f,z,.17f,3.5f,.17f);
+                            Beam(69,Tile.Steel,new(a,2.66f,z),new(a-s*.93f,3.6f,z),.13f,.14f);
+                        }
+                        Block(66,Tile.Steel,a,3.6f,.15f,.2f,.24f,7.74f);
+                        Block(68,Tile.Alloy,x,3.58f,.15f+s*3.75f,5.7f,.24f,.23f);
+                        Block(89,Tile.Alloy,a,3.91f,.15f,.16f,.17f,7.95f);
+                    }
+                    for (int i=0;i<4;i++)
+                        Block(76+i*4,Tile.Roof,x,3.78f,3.15f-i*2,6.06f,.16f,1.98f);
+                    // Flashing where the authored stove flue passes through.
+                    Block(80,Tile.Steel,-.897f,3.88f,2.644f,.5f,.06f,.5f);
+                    Bars(x,3.86f,-3.85f,6.06f,3.48f,90,Clad);
+                    return;
+                }
+
+                // A tensioned rain fly over the entrance and first two bays.
+                // Leave the rear bay open for the stove. The fold clears the
+                // highest hoops on the authored canvas and the temporary tent.
+                for (int s=-1;s<=1;s+=2)
+                {
+                    float a=x+s*2.83f;
+                    for (int e=-1;e<=1;e+=2)
+                    {
+                        float z=-1.18f+e*2.86f;
+                        Block(65,Tile.Wood,a,1.32f,z,.11f,2.64f,.11f);
+                        Beam(72,Tile.Wood,new(a,2.58f,z),new(x+s*1.48f,3.23f,z),.09f,.11f);
+                        Beam(72,Tile.Wood,new(x+s*1.48f,3.23f,z),new(x,4.32f,z),.09f,.11f);
+                    }
+                    Beam(69,Tile.Web,new(a,2.61f,-4.04f),new(a+s*1.16f,.07f,-3.73f),.041f,.041f);
+                    var edge=new Vector3(a,2.64f,-1.18f);
+                    var fold=new Vector3(x+s*1.48f,3.29f,-1.18f);
+                    var ridge=new Vector3(x,4.39f,-1.18f);
+                    Beam(78+s,Tile.Canvas,ridge,fold,.06f,6.12f);
+                    Beam(83+s,Tile.Canvas,fold,edge,.06f,6.12f);
+                    Block(86,Tile.Web,a,2.61f,-1.18f,.08f,.13f,6.14f);
+                    var band=new Vector3(0,.04f,.76f);
+                    Beam(89,Tile.Team,fold+band,edge+band,.034f,1.1f);
+                    // Carry the band to a point across the ridge. Each leg
+                    // lies in the plane of its own half of the fly.
+                    var tip=ridge-Vector3.forward*.77f;
+                    var tail=fold+Vector3.forward*.76f;
+                    var normal=Vector3.Cross(Vector3.forward,fold-ridge).normalized*s;
+                    Block(90,Tile.Team,(tip+tail)*.5f+normal*.04f,new(.48f,.035f,(tail-tip).magnitude),
+                        Quaternion.LookRotation(tail-tip,normal),Clad);
+                }
+                Block(75,Tile.Log,x,4.32f,-1.18f,.11f,.12f,6.09f);
+                // Hang from the existing aerial, just below its beacon.
+                Pennant(4.656f,7.55f,2.691f,-1.28f,94,Clad);
+            }
+
+            // Two light stripes over the dark roof return down the painted fascia.
+            void Bars(float x,float top,float front,float width,float length,int step,int off)
+            {
+                Block(step,Tile.Team,x,top-.16f,front,width,.3f,.12f,off);
+                for (int s=-1;s<=1;s+=2)
+                {
+                    float a=x+s*width*.084f;
+                    Block(step+1,Tile.Cream,a,top+.021f,front+length*.5f-.07f,width*.068f,.05f,length,off);
+                    Block(step+1,Tile.Cream,a,top-.15f,front-.075f,width*.068f,.3f,.04f,off);
+                }
+            }
+
+            void Pennant(float x,float y,float z,float scale,int step,int off)
+            {
+                Vector3 Fold(int i) => new(x+i*.23f*scale,y,z+.14f*scale*Mathf.Sin(i*1.1f));
+                for (int i=0;i<6;i++)
+                    Beam(step,i==1 ? Tile.Cream : Tile.Team,Fold(i),Fold(i+1),(.68f-.095f*i)*Mathf.Abs(scale),.035f,off);
+            }
+
             // Bay centres, deck heights and roof pitches follow Art/works.py.
             // These are local metres AFTER the FBX import mirrors X. The two
             // buildings at a research lab use their own origins, not the
             // bounding rectangle of the whole compound.
-            void Layout(string model)
+            void Layout(string model,Faction faction)
             {
                 switch (model)
                 {
@@ -26,6 +116,7 @@ namespace Siltline
                         Cabin(-4.117f,1.419f,2.447f,5.266f,2.563f,3);
                         Mast(4.656f,2.691f,6.916f);
                         Pole(-2.981f,-3.173f,5.491f);
+                        Cover(faction);
                         for (int s=-1;s<=1;s+=2)
                         for (int row=0;row<3;row++)
                             Bags(65+row*9+s,new(s*3.715f,.123f+row*.246f,-4.514f),Vector3.right*1.77f,row);
