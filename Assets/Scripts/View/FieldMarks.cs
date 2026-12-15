@@ -9,9 +9,12 @@ namespace Siltline
     {
         readonly FieldGame play;
         readonly Battlefield field;
-        readonly List<Vector3> points = new List<Vector3>(6000);
+        List<Vector3> points=new(6000), previous=new(6000);
         readonly List<Color> colors = new List<Color>(6000);
         readonly List<int> indices = new List<int>(9000);
+        readonly List<((Vector2,float,float,int,int,int) shape,int start,int end)> rings=new(64);
+        int ringCount, previousRings;
+        bool hadGrid;
         readonly Mesh mesh;
         readonly Material material;
         readonly Color blue = new Color(.033f,.425f,.564f,.965f);
@@ -41,12 +44,9 @@ namespace Siltline
 
         void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color)
         {
-            int n = points.Count;
             color.a *= fade;
             points.Add(a); points.Add(b); points.Add(c); points.Add(d);
             colors.Add(color); colors.Add(color); colors.Add(color); colors.Add(color);
-            indices.Add(n); indices.Add(n+1); indices.Add(n+2);
-            indices.Add(n); indices.Add(n+2); indices.Add(n+3);
         }
 
         Vector3 Lift(Vector2 point) => point.World(field.Elevation(point)+.112f);
@@ -80,13 +80,28 @@ namespace Siltline
         void Ring(Vector2 center, float radius, float width, Color color, int gap = 0)
         {
             var directions=radius > 12 ? wideRing : play.Rig.Span < 18 ? nearRing : farRing;
-            Vector2 last = center + directions[0]*radius;
-            for (int i = 1; i < directions.Length; ++i)
+            // Like FieldView.Sample, reuse terrain only at identical points
+            // between excavations. Colour and contact fade are always current.
+            var shape=(center,radius,width,gap,directions.Length,field.Cuts.Count);
+            int start=points.Count;
+            if (ringCount<previousRings && rings[ringCount].shape.Equals(shape))
             {
-                Vector2 next = center + directions[i]*radius;
-                if (gap == 0 || i % gap != 0) Band(last, next, width, color);
-                last = next;
+                var saved=rings[ringCount];
+                for (int i=saved.start;i<saved.end;i+=4)
+                    Quad(previous[i],previous[i+1],previous[i+2],previous[i+3],color);
             }
+            else
+            {
+                Vector2 last = center + directions[0]*radius;
+                for (int i = 1; i < directions.Length; ++i)
+                {
+                    Vector2 next = center + directions[i]*radius;
+                    if (gap == 0 || i % gap != 0) Band(last, next, width, color);
+                    last = next;
+                }
+            }
+            if (ringCount==rings.Count) rings.Add(default);
+            rings[ringCount++]=(shape,start,points.Count);
         }
 
         // A building's footprint turned to its yaw, with a tick on its front.
@@ -290,21 +305,25 @@ namespace Siltline
 
         public void Render()
         {
-            if (points.Count!=0) mesh.Clear();
+            (points,previous)=(previous,points);
+            previousRings=ringCount;
+            ringCount=0;
             points.Clear();
-            indices.Clear();
             colors.Clear();
-            if (play.Minimal) return;
+            if (play.Minimal) { Clear(); return; }
             // Iterate the concrete lists so per-frame enumerators stay unboxed.
             var units=play.Game.OwnDesk.Units;
             foreach (var g in units) play.Game.UpdateCourse(g);
-            if (play.Display.SupplyOpen) return;
+            if (play.Display.SupplyOpen) { Clear(); return; }
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
-            if (play.Display.FieldLayer==MapLayer.Control) ControlGround();
+            bool grid=play.Display.FieldLayer==MapLayer.Control;
+            if (grid || hadGrid) indices.Clear();
+            if (grid) ControlGround();
+            int firstQuad=points.Count;
             if (play.Display.FieldLayer==MapLayer.Supply) SupplyGround();
             // Ground routes fade out as the HUD's screen routes fade in.
             fade = 1-play.Rig.Wideness;
-            if (fade>.01f)
+            if (fade>.01f && (play.Selection.Count!=0 || play.Hovered!=null))
                 foreach (var g in units)
                     if (play.Selection.Contains(g) || play.Hovered==g) DrawOrder(g);
             fade = 1;
@@ -320,9 +339,10 @@ namespace Siltline
                     Ring(at.Ground(), Mathf.Max(.6f,play.Rig.Span*.012f), stroke*1.2f,
                         new Color(red.r,red.g,red.b,.9f*alpha*wide));
             }
-            foreach (var b in field.Structures)
-                if (!b.Collapsed && (play.HoveredStructure == b || play.OpenRoofs.Contains(b.Id)))
-                    Outline(b,play.HoveredStructure == b ? Color.white : blue);
+            if (play.HoveredStructure!=null || play.OpenRoofs.Count!=0)
+                foreach (var b in field.Structures)
+                    if (!b.Collapsed && (play.HoveredStructure == b || play.OpenRoofs.Contains(b.Id)))
+                        Outline(b,play.HoveredStructure == b ? Color.white : blue);
             foreach (var job in play.Game.WorksInProgress)
             {
                 if (job.Building!=null) Outline(job.Building,yellow);
@@ -384,10 +404,26 @@ namespace Siltline
                     if (play.Fitted && !play.Dragging) Ring(p,.36f,stroke,yellow);
                 }
             }
-            if (points.Count==0) return;
-            mesh.SetVertices(points);
+            // Only the control grid shares vertices. All remaining marks
+            // use the same quad indices even when every point has moved.
+            bool rebuild=grid || hadGrid || previous.Count!=points.Count;
+            hadGrid=grid;
+            if (points.Count==0) { Clear(); return; }
+            if (rebuild) Clear();
+            mesh.SetVertices(points,0,points.Count,MeshUpdateFlags.DontRecalculateBounds);
             mesh.SetColors(colors);
-            mesh.SetTriangles(indices, 0);
+            if (!rebuild) { mesh.RecalculateBounds(); return; }
+            for (int n=grid ? firstQuad : indices.Count/6*4;n<points.Count;n+=4)
+            {
+                indices.Add(n); indices.Add(n+1); indices.Add(n+2);
+                indices.Add(n); indices.Add(n+2); indices.Add(n+3);
+            }
+            mesh.SetTriangles(indices,0,grid ? indices.Count : points.Count/4*6,0);
+        }
+
+        void Clear()
+        {
+            if (previous.Count!=0) mesh.Clear();
         }
 
         public void Dispose()

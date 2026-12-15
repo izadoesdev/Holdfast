@@ -46,6 +46,59 @@ namespace Siltline.Editor
             }
         }
 
+        // Drive the real bus one block at a time without starting an AudioSource.
+        // A stopped loop can be reused before the mixer has seen its first start.
+        static void VoiceCommands(BattleBus.Sound take,BattleBus.Sound loop)
+        {
+            var host=new GameObject("Voice commands");
+            try
+            {
+                var bus=host.AddComponent<BattleBus>();
+                int rate=take.Rate, frames=rate/20;
+                bus.Configure(rate,frames);
+                var voice=bus.Create();
+                bus.StartVoice(voice,loop.Clip,0,0,true);
+                bus.StopVoice(voice);
+                Check(!voice.Playing,"stopped loop still reserved");
+                var direct=new BattleBus.Voice { Sound=take, Playing=true, Delay=frames, Seek=.2f,
+                    Gain=.04f, Pan=.36f, Cutoff=3100 };
+                voice.Gain=direct.Gain;
+                voice.Pan=direct.Pan;
+                voice.Cutoff=direct.Cutoff;
+                bus.StartVoice(voice,take.Clip,frames/(float)rate,direct.Seek,false);
+                Check(voice.Playing && !voice.Started,"pending voice available for reuse");
+                var actual=new float[2*frames];
+                var expected=new float[actual.Length];
+                void Compare()
+                {
+                    Array.Clear(expected,0,expected.Length);
+                    direct.Mix(expected,2,rate);
+                    bus.Mix(actual,2);
+                    Check(voice.Started==direct.Started && bus.Rendered==(direct.Started ? 1 : 0),"wrong onset count");
+                    for (int i=0;i<actual.Length;i++) Check(actual[i]==expected[i],"voice commands changed stereo output");
+                }
+                Compare(); // one block of delay
+                Compare();
+                Check(Array.Exists(actual,x=>x!=0),"silent replacement voice");
+                bus.Suspended=true;
+                bus.Mix(actual,2);
+                Check(Array.TrueForAll(actual,x=>x==0) && voice.Playing,"pause lost the voice or played audio");
+                bus.Suspended=false;
+                // Change the listener and speed on resume. Only one block advanced the cursor.
+                voice.Pan=direct.Pan=-.28f;
+                voice.Gain=direct.Gain=.07f;
+                voice.Cutoff=direct.Cutoff=980;
+                float cursor=(direct.Seek*rate+frames)/rate;
+                bus.Retime(voice,(take.Clip.length-cursor)/2);
+                direct.Pitch=2;
+                Compare();
+                bus.StopVoice(voice);
+                bus.Mix(actual,2);
+                Check(!voice.Playing && Array.TrueForAll(actual,x=>x==0),"stopped voice leaked into the next block");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(host); }
+        }
+
         static void Reports()
         {
             BattleBus.Sound Load(string name) => BattleBus.Decode(Resources.Load<AudioClip>("Field/Sounds/"+name));
@@ -115,6 +168,7 @@ namespace Siltline.Editor
             // together, with one logical voice until the final sample.
             var near=Load("Autocannon0");
             var far=Load("AutocannonFar0");
+            VoiceCommands(near,far);
             float amount=FieldAudio.Perspective(48,12);
             Check(amount>0 && amount<1 && FieldAudio.Perspective(8,80)>amount,"missing middle distance");
             BattleBus.Voice Play(BattleBus.Sound sound) => new BattleBus.Voice {

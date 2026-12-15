@@ -39,9 +39,10 @@ namespace Siltline
         readonly BattleBus mixer;
         sealed class Playing
         {
-            public BattleBus.Voice Voice;
+            public BattleBus.Channel Voice;
             public Heard Cue;
-            public float Start, Initial, Level, Target, Pan;
+            public float Start, Initial, Level, Target, Pan, Duration;
+            public bool Settled;
 
             public void Aim(float gain,float pan)
             {
@@ -51,6 +52,7 @@ namespace Siltline
         }
         (Vector2 focus,float span,float bearing) lastListener;
         Vector2 listenerRight;
+        float heightSq, panWidth, lastVolume;
         readonly List<Playing> playing=new();
         readonly Stack<Playing> free=new();
         readonly Dictionary<int,Heard> warnings=new();
@@ -62,18 +64,23 @@ namespace Siltline
         internal int ActiveMachines => machines.Count;
         internal IEnumerable<BattleBus.Voice> PlayingSounds
         {
-            get { foreach (var p in playing) if (p.Voice.Playing && p.Voice.Started) yield return p.Voice; }
+            get { foreach (var p in playing) if (p.Voice.Playing && p.Voice.Started) yield return p.Voice.Source; }
         }
         readonly AudioSource radio;
-        readonly List<BattleBus.Voice> fires=new();
-        // Takes of each sound by name, and the far takes of those that have them.
-        readonly Dictionary<string,AudioClip[]> takes = new Dictionary<string,AudioClip[]>(), far = new Dictionary<string,AudioClip[]>();
-        readonly Dictionary<AudioClip[],TakeOrder> orders = new(32);
+        readonly List<BattleBus.Channel> fires=new();
+        // One lookup per event, including both decoded layers and their shuffles.
+        sealed class Takes
+        {
+            public BattleBus.Sound[] Clips;
+            public TakeOrder Order;
+            public Takes Far;
+        }
+        readonly Dictionary<string,Takes> takes=new();
         readonly List<Heard> heard = new List<Heard>(128);
         internal FieldAcoustics Ear;
         readonly Dictionary<int,Bed> machines=new();
         readonly Stack<Bed> parked=new();
-        readonly List<VisibleEnemy> seen = new List<VisibleEnemy>(64);
+        readonly List<VisibleEnemy> filtered = new(64);
         bool[] fallen = new bool[64];
         uint dice = 0x9e3779b9;
         int heardTo, radioAt = -1, losses, bursts;
@@ -106,7 +113,7 @@ namespace Siltline
         // (an excavator's hydraulics, a turret's traverse), all on one filter.
         sealed class Bed
         {
-            public BattleBus.Voice Engine, Gear, Work;
+            public BattleBus.Channel Engine, Gear, Work;
             public int Key = int.MinValue;
             public Rumble Now;
             public float Level, Target, Throttle, WorkLevel, TurretFrom, TurretUntil;
@@ -120,24 +127,25 @@ namespace Siltline
             host.transform.SetParent(parent,false);
             mixer=host.AddComponent<BattleBus>();
             mixer.Open();
-            var groups = new Dictionary<string,List<AudioClip>>();
+            var groups = new Dictionary<string,List<BattleBus.Sound>>();
             foreach (var clip in Resources.LoadAll<AudioClip>("Field/Sounds"))
             {
                 string sound = clip.name.TrimEnd('0','1','2','3','4','5','6','7','8','9');
-                if (!groups.TryGetValue(sound,out var list)) groups.Add(sound,list = new List<AudioClip>());
-                list.Add(clip);
-                BattleBus.Decode(clip);
+                if (!groups.TryGetValue(sound,out var list)) groups.Add(sound,list = new());
+                list.Add(BattleBus.Decode(clip));
             }
             foreach (var pair in groups)
             {
                 // Unity does not guarantee resource order. Keep each numbered
                 // performance paired with its distant recording.
-                pair.Value.Sort((a,b)=>string.CompareOrdinal(a.name,b.name));
-                bool distant = pair.Key.EndsWith("Far");
-                var clips=pair.Value.ToArray();
-                (distant ? far : takes).Add(distant ? pair.Key.Substring(0,pair.Key.Length-3) : pair.Key,clips);
-                if (clips.Length>1) orders.Add(clips,new TakeOrder(clips.Length));
+                pair.Value.Sort((a,b)=>string.CompareOrdinal(a.Clip.name,b.Clip.name));
+                var bank=new Takes { Clips=pair.Value.ToArray() };
+                if (bank.Clips.Length>1) bank.Order=new TakeOrder(bank.Clips.Length);
+                takes.Add(pair.Key,bank);
             }
+            foreach (var pair in takes)
+                if (pair.Key.EndsWith("Far") && takes.TryGetValue(pair.Key.Substring(0,pair.Key.Length-3),out var near))
+                    near.Far=pair.Value;
             var holder = new GameObject("Radio");
             holder.transform.SetParent(host.transform,false);
             radio = holder.AddComponent<AudioSource>();
@@ -147,7 +155,7 @@ namespace Siltline
             bursts=game.UnseenBursts;
         }
 
-        AudioClip Clip(string name) => takes.TryGetValue(name,out var clips) && clips.Length > 0 ? clips[0] : null;
+        AudioClip Clip(string name) => takes.TryGetValue(name,out var bank) ? bank.Clips[0].Clip : null;
 
         float Roll()
         {
@@ -188,15 +196,17 @@ namespace Siltline
         (float gain,float pan,float distance,float ground) Place(FieldCamera rig,Vector2 at)
         {
             var offset = at-rig.Focus;
-            float ground = offset.magnitude, height = rig.Span*.9f;
-            float distance = Mathf.Sqrt(ground*ground+height*height);
-            float gain = RangeGain(distance);
-            float pan = Mathf.Clamp(Vector2.Dot(offset,listenerRight)/Mathf.Max(18,rig.Span*.75f),-1,1)*.7f;
-            return (gain,pan,distance,ground);
+            float ground = offset.magnitude;
+            float distance = Mathf.Sqrt(ground*ground+heightSq);
+            return (RangeGain(distance),Pan(offset),distance,ground);
         }
 
+        float Pan(Vector2 offset) => Mathf.Clamp(Vector2.Dot(offset,listenerRight)/panWidth,-1,1)*.7f;
+
         // Air takes the top off distant sound.
-        static float Muffle(float distance) => 22000*Mathf.Pow(1500/22000f,Mathf.InverseLerp(30,230,distance));
+        const float DistantCutoff=22000*(1500/22000f);
+        static float Muffle(float distance) => distance>=230 ? DistantCutoff :
+            distance<=30 ? 22000 : 22000*Mathf.Pow(1500/22000f,Mathf.InverseLerp(30,230,distance));
 
         // Soft near field, about 4 dB down per doubling in the distance.
         // Height already accounts for zoom; never attenuate for zoom twice.
@@ -331,11 +341,20 @@ namespace Siltline
 
             // Small details recede sooner than reports. Hard surfaces may
             // throw a short after-ring; its side is independent of the shooter.
-            float detail = RangeGain(Vector2.Distance(end,rig.Focus));
-            Hear(rig,end,armor ? "Plate" : wall ? "Chip" : "Thud",
-                detail*(armor ? .47f : wall ? .38f : .29f),Landing,heavy ? .055f : 0);
+            var cue=Locate(rig,end,Landing,null);
+            float detail=RangeGain(cue.Ground);
+            cue.Sound=armor ? "Plate" : wall ? "Chip" : "Thud";
+            cue.Gain=cue.ListenerGain*(detail*(armor ? .47f : wall ? .38f : .29f));
+            if (heavy) cue.Delay+=.055f;
+            heard.Add(cue);
             if (!heavy && (armor || wall))
-                Hear(rig,end,"Ricochet",.34f*detail,Landing,.017f,depart:Roll() < .5f ? -.63f : .63f);
+            {
+                cue.Sound="Ricochet";
+                cue.Gain=cue.ListenerGain*(.34f*detail);
+                cue.Delay+=.017f;
+                cue.EndPan=Mathf.Clamp(cue.Pan+(Roll()<.5f ? -.63f : .63f),-.92f,.92f);
+                heard.Add(cue);
+            }
         }
 
         // Called after the field is drawn. Speed is the actual simulation
@@ -343,17 +362,36 @@ namespace Siltline
         public void Listen(FieldCamera rig,float speed,float fraction,IReadOnlyList<Vector3> burning)
         {
             // Delayed playback and the limiter must freeze together on pause.
-            mixer.Suspended=AudioListener.pause;
+            bool paused=AudioListener.pause;
+            mixer.Suspended=paused;
             mixer.MuteReturns=CombatVolume<=0 || AudioListener.volume<=0;
-            if (AudioListener.pause) return;
+            if (paused) return;
             listenerRight=rig.Right;
+            float height=rig.Span*.9f;
+            heightSq=height*height;
+            panWidth=Mathf.Max(18,rig.Span*.75f);
             float time = (float)(AudioSettings.dspTime-epoch);
+            bool rewound=time<lastTime;
             float dt = Mathf.Clamp(time-lastTime,0,.1f);
             lastTime = time;
             duckPass = Mathf.MoveTowards(duckPass,0,dt*3);
-            seen.Clear();
-            game.VisibleEnemies(fraction,seen);
-            Measure(rig,dt);
+            // Display sampled this same tick and fraction. InSight counts the
+            // live prefix, before the view appends remembered wrecks. A reveal
+            // can include hidden units, so always ask the simulation there.
+            IReadOnlyList<VisibleEnemy> seen;
+            int inSight;
+            if (view is { RevealEnemies:false })
+            {
+                seen=view.EnemyPoses;
+                inSight=view.InSight.Count;
+            }
+            else
+            {
+                game.VisibleEnemies(fraction,filtered);
+                seen=filtered;
+                inSight=filtered.Count;
+            }
+            Measure(rig,dt,seen,inSight);
             int now = game.Ticks;
             float tick=now+fraction;
             if (now < heardTo)
@@ -374,20 +412,25 @@ namespace Siltline
             }
             if (speed!=lastSpeed) RetimeWarnings(time,tick,speed);
             heard.Clear();
-            var shots = game.Shots;
-            for (int i = shots.Count-1; i >= 0 && (tick>landedTo || now>heardTo); --i)
+            // Launches and landings all occur at integer ticks. Fractional
+            // motion alone cannot cross one until the next whole tick.
+            if (now>heardTo || Mathf.FloorToInt(tick)>Mathf.FloorToInt(landedTo))
             {
-                var shot = shots[i];
-                if (shot.Tick+Shot.MaxFlight <= landedTo) break;
-                if (shot.Tick > heardTo && shot.Tick<=now) Fired(rig,shot,speed);
-                float lands=shot.LandingTick;
-                if (lands>landedTo && lands<=tick) Landed(rig,shot);
+                var shots = game.Shots;
+                for (int i = shots.Count-1; i >= 0; --i)
+                {
+                    var shot = shots[i];
+                    if (shot.Tick+Shot.MaxFlight <= landedTo) break;
+                    if (shot.Tick > heardTo && shot.Tick<=now) Fired(rig,shot,speed);
+                    float lands=shot.LandingTick;
+                    if (lands>landedTo && lands<=tick) Landed(rig,shot);
+                }
             }
             landedTo=tick;
             // Both public lists are viewer-filtered. Index them to avoid
             // boxing their enumerators on every frame.
             var grenades=game.Grenades;
-            for (int i=0;i<grenades.Count;++i)
+            for (int i=0;now>heardTo && i<grenades.Count;++i)
             {
                 var round=grenades[i];
                 if (round.Explosion > heardTo && round.Explosion <= now) Hear(rig,round.Landing.Ground(),"Grenade",1,Grenade);
@@ -398,8 +441,11 @@ namespace Siltline
                 Anonymous("MortarBlast",1.85f,WreckBoom);
                 Anonymous("Crush",.95f,WreckMetal,.046f);
             }
-            var shells=game.Shells;
-            for (int i=0;i<shells.Count;++i) Mortar(rig,shells[i],now,speed,fraction);
+            if (now>heardTo || speed>lastSpeed)
+            {
+                var shells=game.Shells;
+                for (int i=0;i<shells.Count;++i) Mortar(rig,shells[i],now,speed,fraction);
+            }
             lastSpeed=speed;
             Collapses(rig);
             if (now>heardTo) VehicleLosses(rig,now);
@@ -412,45 +458,54 @@ namespace Siltline
                 if (item.Lane==Pass) duckPass=Mathf.Max(duckPass,Mathf.Min(1,item.Gain*1.8f));
             }
             PeakOverlap=Mathf.Max(PeakOverlap,playing.Count);
-            Gather(rig,fraction);
+            Gather(rig,fraction,seen,inSight);
             Fire(rig,burning,dt);
             Radio();
-            var listener=(rig.Focus,rig.Span,rig.Bearing);
-            bool moved=!lastListener.Equals(listener);
-            lastListener=listener;
+            bool moved=!lastListener.focus.Equals(rig.Focus) || lastListener.span!=rig.Span;
+            bool turned=lastListener.bearing!=rig.Bearing;
+            bool changed=moved || turned || CombatVolume!=lastVolume || rewound;
+            lastListener=(rig.Focus,rig.Span,rig.Bearing);
+            lastVolume=CombatVolume;
             for (int i=0;i<playing.Count;i++)
-                FollowListener(rig,playing[i],time,dt,moved && i<continuing);
+            {
+                var p=playing[i];
+                if (!changed && p.Settled) continue;
+                FollowListener(rig,p,time,dt,moved && i<continuing,turned && i<continuing);
+            }
             UpdateMachines(time,dt);
         }
 
         // Our people strained around the middle of the view, and enemies in
         // sight there, make the fight louder. It hardens within a second and
         // eases off over a few.
-        void Measure(FieldCamera rig,float dt)
+        void Measure(FieldCamera rig,float dt,IReadOnlyList<VisibleEnemy> seen,int inSight)
         {
             float reach = Mathf.Max(30,rig.Span*.7f), strain = 0, contact = 0;
+            float radiusSq=reach*reach;
             var ours = game.Teams(game.Viewer);
-            for (int i = 0; i < ours.Count; ++i)
+            for (int i = 0; i < ours.Count && strain<3; ++i)
             {
                 if (ours[i].Safe) continue;
                 foreach (var p in ours[i].People)
                 {
-                    if (!p.Mobile || p.Strain <= 0) continue;
-                    float d = Vector2.Distance(p.Position,rig.Focus);
-                    if (d < reach) strain += p.Strain*(1-d/reach);
+                    if (p.Strain<=0 || !p.Mobile) continue;
+                    float d=(p.Position-rig.Focus).sqrMagnitude;
+                    if (d<radiusSq) strain+=p.Strain*(1-Mathf.Sqrt(d)/reach);
                 }
             }
-            for (int i = 0; i < seen.Count; ++i)
+            // Contact cannot exceed 0.7, and both sums only increase.
+            for (int i = 0; i < inSight && strain/3<.7f && contact<4; ++i)
             {
-                float d = Vector2.Distance(seen[i].Motion.Position,rig.Focus);
-                if (d < reach) contact += 1-d/reach;
+                float d=(seen[i].Motion.Position-rig.Focus).sqrMagnitude;
+                if (d<radiusSq) contact+=1-Mathf.Sqrt(d)/reach;
             }
             float target = Mathf.Max(Mathf.Clamp01(strain/3),.7f*Mathf.Clamp01(contact/4));
             intensity = Mathf.MoveTowards(intensity,target,dt*(target > intensity ? 1.5f : .25f));
         }
 
         internal static float Perspective(float ground,float span) =>
-            Mathf.SmoothStep(0,1,Mathf.Max(Mathf.InverseLerp(18,78,ground),Mathf.InverseLerp(32,100,span)));
+            ground>=78 || span>=100 ? 1 :
+                Mathf.SmoothStep(0,1,Mathf.Max(Mathf.InverseLerp(18,78,ground),Mathf.InverseLerp(32,100,span)));
 
         static float Tone(float distance,float perspective,float pathCutoff)
         {
@@ -484,20 +539,20 @@ namespace Siltline
             }
         }
 
-        int Pick(AudioClip[] clips) => clips.Length==1 ? 0 : orders[clips].Next(Roll());
+        int Pick(Takes bank) => bank.Order?.Next(Roll()) ?? 0;
 
         void Play(in Heard item,float time,float span)
         {
-            if (!takes.TryGetValue(item.Sound,out var clips))
+            if (!takes.TryGetValue(item.Sound,out var bank))
                 throw new System.InvalidOperationException("No field sound: "+item.Sound);
             float perspective=item.Distant ? 1 : Perspective(item.Ground,span);
-            int take=Pick(clips);
-            var clip=clips[take];
-            AudioClip layer=null;
-            if (perspective>0 && far.TryGetValue(item.Sound,out var remote))
+            int take=Pick(bank);
+            var clip=bank.Clips[take];
+            BattleBus.Sound layer=null;
+            if (perspective>0 && bank.Far is Takes remote)
             {
                 // Older effects with fewer distant takes rotate independently.
-                var distant=remote[remote.Length==clips.Length ? take : Pick(remote)];
+                var distant=remote.Clips[remote.Clips.Length==bank.Clips.Length ? take : Pick(remote)];
                 if (perspective>=1) clip=distant;
                 else layer=distant;
             }
@@ -510,6 +565,9 @@ namespace Siltline
             p.Cue=item;
             p.Start=time+item.Delay;
             p.Initial=p.Level=gain;
+            p.Settled=item.Distant;
+            p.Duration=item.Pan==item.EndPan ? 0 : item.Sound=="Snap" ? .077f :
+                item.Sound is "SniperPass" or "Ricochet" ? .19f : .119f;
             // This frame already placed the cue. ListenerGain can include
             // occlusion, so keep the same unoccluded numerator as a later move.
             if (!item.Distant) p.Aim(RangeGain(item.Distance),item.CenterPan);
@@ -640,7 +698,7 @@ namespace Siltline
         }
 
         // Persistent keys, independent of camera range or relative loudness.
-        void Gather(FieldCamera rig,float fraction)
+        void Gather(FieldCamera rig,float fraction,IReadOnlyList<VisibleEnemy> seen,int inSight)
         {
             foreach (var bed in beds) bed.Target=0;
             float duck=quiet=Mathf.Lerp(1,.82f,Mathf.Max(intensity,duckPass)*CombatVolume);
@@ -652,7 +710,7 @@ namespace Siltline
                 var pose = game.FriendlyMotion(g,0,fraction);
                 if (!pose.Dead && !pose.Recovered) Add(rig,g.Id,g.Role,pose,duck);
             }
-            for (int i = 0; i < seen.Count; ++i)
+            for (int i = 0; i < inSight; ++i)
             {
                 var enemy=seen[i];
                 if (!Profile.Roster[(int)enemy.Role].Human && !enemy.Motion.Dead)
@@ -717,7 +775,7 @@ namespace Siltline
             };
         }
 
-        void Start(BattleBus.Voice loop,AudioClip clip)
+        void Start(BattleBus.Channel loop,AudioClip clip)
         {
             if (!clip) return;
             loop.Gain=loop.Pan=0;
@@ -760,11 +818,11 @@ namespace Siltline
             if (top.At == radioAt && ReferenceEquals(top.Text,radioText)) return;
             radioAt = top.At;
             radioText = top.Text;
-            var clips = takes.TryGetValue("Radio",out var found) ? found : null;
             // Coalesce rapid log entries into one squelch, not a series of
             // attacks that repeatedly truncate the same clip.
-            if (!fresh || clips == null || clips.Length == 0 || radio.isPlaying) return;
-            radio.clip = clips[Mathf.Min(clips.Length-1,(int)(Roll()*clips.Length))];
+            if (!fresh || !takes.TryGetValue("Radio",out var bank) || radio.isPlaying) return;
+            var clips=bank.Clips;
+            radio.clip = clips[Mathf.Min(clips.Length-1,(int)(Roll()*clips.Length))].Clip;
             radio.pitch = .97f+Roll()*.06f;
             radio.volume = (top.Urgent ? .2f : .14f)*EffectsVolume;
             radio.Play();
@@ -773,7 +831,7 @@ namespace Siltline
         internal static float ListenerScale(float gain,float original,bool protectedCue) =>
             Mathf.Clamp(gain/Mathf.Max(.001f,original),protectedCue ? .8f : 0,1);
 
-        void FollowListener(FieldCamera rig,Playing p,float time,float dt,bool place)
+        void FollowListener(FieldCamera rig,Playing p,float time,float dt,bool moved,bool turned)
         {
             ref readonly var sound=ref p.Cue;
             var voice=p.Voice;
@@ -784,24 +842,27 @@ namespace Siltline
             }
             // Only a camera move changes the targets set in Play.
             // Fades and stereo sweeps run every frame.
-            if (place)
+            if (moved)
             {
                 var (gain,center,distance,ground)=Place(rig,sound.At);
                 voice.Cutoff=Tone(distance,Perspective(ground,rig.Span),sound.Path.Cutoff);
                 p.Aim(gain,center);
             }
+            else if (turned) p.Pan=Pan(sound.At-rig.Focus);
             p.Level=Mathf.MoveTowards(p.Level,p.Target,p.Initial*dt*10);
             voice.Gain=p.Level*CombatVolume;
             float pan=p.Pan;
-            if (sound.Pan!=sound.EndPan)
+            bool swept=true;
+            if (p.Duration>0)
             {
-                float duration=sound.Sound=="Snap" ? .077f : sound.Sound is "SniperPass" or "Ricochet" ? .19f : .119f;
-                float progress=(time-p.Start)*voice.Pitch/duration;
+                float progress=(time-p.Start)*voice.Pitch/p.Duration;
+                swept=progress>=1;
                 pan+=Mathf.SmoothStep(sound.Pan,sound.EndPan,progress)-sound.CenterPan;
             }
             pan=Mathf.Clamp(pan,-.92f,.92f);
             float old=voice.Pan;
-            if (old!=pan) voice.Pan=Mathf.MoveTowards(old,pan,dt*20);
+            if (old!=pan) voice.Pan=old=Mathf.MoveTowards(old,pan,dt*20);
+            p.Settled=swept && old==pan && p.Level==p.Target;
         }
 
         void UpdateMachines(float time,float dt)

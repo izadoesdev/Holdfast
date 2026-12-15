@@ -12,6 +12,7 @@ namespace Siltline
             internal readonly AudioClip Clip;
             internal float[] Samples;
             internal int Rate, Channels;
+            internal float Length;
             internal float Trim=1;
             internal Sound(AudioClip clip)
             {
@@ -28,6 +29,7 @@ namespace Siltline
 #endif
                 Rate=clip.frequency;
                 Channels=clip.channels;
+                Length=clip.length;
                 Samples=new float[clip.samples*Channels];
                 if (Samples.Length==0 || !clip.GetData(Samples,0))
                     throw new System.InvalidOperationException("Cannot decode "+clip.name);
@@ -164,15 +166,18 @@ namespace Siltline
             }
 
             // Audio thread: immutable PCM, no Unity object calls or allocations.
-            internal void Mix(float[] data,int channels,int rate,Reverb room=null)
+            internal void Mix(float[] data,int channels,int rate,Reverb room=null) =>
+                Playing=RenderBlock(data,channels,rate,room);
+
+            internal bool RenderBlock(float[] data,int channels,int rate,Reverb room)
             {
 #if UNITY_WEBGL && !UNITY_EDITOR
                 if (Sound.Samples==null) Sound.Read();
                 if (Far!=null && Far.Samples==null) Far.Read();
-                if (Sound.Samples==null || (Far!=null && Far.Samples==null)) return;
+                if (Sound.Samples==null || (Far!=null && Far.Samples==null)) return true;
 #endif
                 int frames=data.Length/channels;
-                if (Delay>=frames) { Delay-=frames; return; }
+                if (Delay>=frames) { Delay-=frames; return true; }
                 int start=Delay*channels;
                 Delay=0;
                 bool first=!Started;
@@ -183,7 +188,7 @@ namespace Siltline
                 float filter=1f-Mathf.Exp(-6.283185f*Cutoff/rate);
                 bool live=Render(ref direct,Sound,Loop ? 1 : Sound.Trim*Mathf.Sqrt(1-Perspective));
                 if (Far!=null) live|=Render(ref distant,Far,Far.Trim*Mathf.Sqrt(Perspective));
-                if (!live) Playing=false;
+                return live;
 
                 bool Render(ref Track track,Sound source,float weight)
                 {
@@ -231,8 +236,45 @@ namespace Siltline
             }
         }
 
+        // The game controls the requested voice immediately. The mixer can
+        // still be finishing a block with the previous one after a stop.
+        internal sealed class Channel
+        {
+            internal Voice Source=new();
+            Voice spare;
+            internal bool Playing => Source.Playing;
+            internal bool Started => Source.Started;
+            internal float Gain { get => Source.Gain; set => Source.Gain=value; }
+            internal float Pan { get => Source.Pan; set => Source.Pan=value; }
+            internal float Pitch { get => Source.Pitch; set => Source.Pitch=value; }
+            internal float Cutoff { get => Source.Cutoff; set => Source.Cutoff=value; }
+
+            internal Voice Prepare()
+            {
+                if (Source.Playing)
+                {
+                    var next=spare is { Playing:false } ? spare : new Voice();
+                    next.Gain=Gain;
+                    next.Pan=Pan;
+                    next.Pitch=Pitch;
+                    next.Cutoff=Cutoff;
+                    spare=Source;
+                    Source=next;
+                }
+                Source.Reset();
+                return Source;
+            }
+
+            // Mixer only, in creation order for identical floating-point sums.
+            internal Channel Next;
+            internal Voice Active;
+        }
+
         static readonly Dictionary<AudioClip,Sound> library=new();
-        readonly List<Voice> voices=new();
+        enum Op { Create, Start, Stop, Retime }
+        readonly object gate=new();
+        List<(Op op,Channel channel,Voice voice,float remaining)> pending=new(128), batch=new(128);
+        Channel firstChannel, lastChannel;
         int rate;
         Reverb room;
         internal volatile bool MuteReturns;
@@ -246,11 +288,16 @@ namespace Siltline
             return sound;
         }
 
+        internal void Configure(int sampleRate,int frames)
+        {
+            rate=sampleRate;
+            room=new Reverb(rate,Mathf.Max(1024,frames));
+        }
+
         internal void Open()
         {
-            rate=AudioSettings.outputSampleRate;
             AudioSettings.GetDSPBufferSize(out int frames,out _);
-            room=new Reverb(rate,Mathf.Max(1024,frames));
+            Configure(AudioSettings.outputSampleRate,frames);
 #if !UNITY_WEBGL || UNITY_EDITOR
             var output=gameObject.AddComponent<AudioSource>();
             output.playOnAwake=false;
@@ -261,52 +308,71 @@ namespace Siltline
 #endif
         }
 
-        internal Voice Create()
+        internal Channel Create()
         {
-            var voice=new Voice();
-            lock (voices) voices.Add(voice);
-            return voice;
+            var channel=new Channel();
+            lock (gate) pending.Add((Op.Create,channel,null,0));
+            return channel;
         }
 
-        internal void StartVoice(Voice v,AudioClip clip,float delay,float seek,bool loop,
-            AudioClip far=null,float perspective=0,FieldAcoustics.Path path=default,float send=0)
+        internal void StartVoice(Channel channel,AudioClip clip,float delay,float seek,bool loop) =>
+            StartVoice(channel,Decode(clip),delay,seek,loop);
+
+        internal void StartVoice(Channel channel,Sound sound,float delay,float seek,bool loop,
+            Sound distant=null,float perspective=0,FieldAcoustics.Path path=default,float send=0)
         {
-            var sound=Decode(clip);
-            var distant=far ? Decode(far) : null;
-            lock (voices)
-            {
-                v.Reset();
-                v.Sound=sound;
-                v.Far=distant;
-                v.Perspective=distant!=null ? perspective : 0;
-                if (send>0) v.Return=new Send(path,send,rate);
-                v.Loop=loop;
-                v.Seek=seek;
-                v.Delay=Mathf.RoundToInt(delay*rate);
-                v.Playing=true;
-            }
+            var v=channel.Prepare();
+            v.Sound=sound;
+            v.Far=distant;
+            v.Perspective=distant!=null ? perspective : 0;
+            if (send>0) v.Return=new Send(path,send,rate);
+            v.Loop=loop;
+            v.Seek=seek;
+            v.Delay=Mathf.RoundToInt(delay*rate);
+            v.Playing=true;
+            lock (gate) pending.Add((Op.Start,channel,v,0));
         }
 
-        internal void StopVoice(Voice v)
+        internal void StopVoice(Channel channel)
         {
-            lock (voices)
-            {
-                v.Reset();
-            }
+            channel.Prepare();
+            lock (gate) pending.Add((Op.Stop,channel,null,0));
         }
 
-        internal void Retime(Voice v,float remaining)
+        internal void Retime(Channel channel,float remaining)
         {
-            lock (voices)
+            lock (gate) pending.Add((Op.Retime,channel,null,remaining));
+        }
+
+        // Only swap buffers under the lock. Growth is on the producer,
+        // and no game thread waits for cursor updates or sample rendering.
+        void Drain()
+        {
+            lock (gate) (pending,batch)=(batch,pending);
+            foreach (var (op,channel,voice,remaining) in batch)
             {
-                if (!v.Playing) return;
-                if (v.Sound.Samples==null) return;
+                if (op==Op.Create)
+                {
+                    if (lastChannel==null) firstChannel=channel;
+                    else lastChannel.Next=channel;
+                    lastChannel=channel;
+                    continue;
+                }
+                var v=channel.Active;
+                if (op!=Op.Retime)
+                {
+                    channel.Active=voice;
+                    if (v!=null) v.Playing=false;
+                    continue;
+                }
+                if (v?.Sound.Samples==null) continue;
                 float cursor=v.Started?(float)(v.Cursor/v.Sound.Rate):v.Seek;
-                var timing=FieldAudio.RushTiming(v.Sound.Clip.length,cursor,remaining);
+                var timing=FieldAudio.RushTiming(v.Sound.Length,cursor,remaining);
                 v.Pitch=timing.pitch;
                 v.Seek=timing.cursor;
                 v.Cursor=timing.cursor*v.Sound.Rate;
             }
+            batch.Clear();
         }
 
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -331,20 +397,26 @@ namespace Siltline
 #else
         void OnAudioFilterRead(float[] data,int channels) => Mix(data,channels);
 #endif
-        void Mix(float[] data,int channels)
+        internal void Mix(float[] data,int channels)
         {
             System.Array.Clear(data,0,data.Length);
             if (Suspended || rate<=0) return;
+            Drain();
             var returns=MuteReturns ? null : room;
             if (returns==null) room.Clear();
-            lock (voices)
-                foreach (var v in voices)
+            for (var channel=firstChannel;channel!=null;channel=channel.Next)
+            {
+                var v=channel.Active;
+                if (v==null) continue;
+                bool first=!v.Started && !v.Loop;
+                bool live=v.RenderBlock(data,channels,rate,returns);
+                if (first && v.Started) ++Rendered;
+                if (!live)
                 {
-                    if (!v.Playing) continue;
-                    bool first=!v.Started && !v.Loop;
-                    v.Mix(data,channels,rate,returns);
-                    if (first && v.Started) ++Rendered;
+                    channel.Active=null;
+                    v.Playing=false; // publish only after the final read
                 }
+            }
             returns?.Mix(data,channels);
             // Linked lookahead over this actual stereo block. Attack before
             // the first peak; recover without changing the stereo image.
