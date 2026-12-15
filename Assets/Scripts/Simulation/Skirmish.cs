@@ -398,7 +398,10 @@ namespace Siltline
                 s.BreakStep(Ticks,quiet);
                 s.WatchStep(Ticks);
             }
-            if (s.Work != null && s.Leader.Mobile && !s.Leader.TravelPending) AdvanceWork(s);
+            // A crowded doorway can delay the leader after the rest of the
+            // crew arrives. AdvanceWork checks each builder's own arrival.
+            if (s.Work != null && s.Leader.Mobile && (!s.Leader.TravelPending || s.Work.Building!=null))
+                AdvanceWork(s);
             if (s.NextReport<=Ticks || wasHeldUp!=s.Leader.HeldUp) radio.Report(s,Supported(s));
         }
 
