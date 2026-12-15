@@ -73,7 +73,23 @@ namespace Siltline
         public Person Helper { get; private set; }
         public readonly Section Team;
         public Vector2 Position, Facing, Goal;
-        public Sighting? Seen, Heard;
+        // Looks are much more frequent than roll calls. Only freeze the look
+        // that actually goes on the radio, once until the next observation.
+        Sighting? seen;
+        Sighting.Snapshot directReport;
+        public Sighting? Seen
+        {
+            get => seen;
+            set { seen=value; directReport=null; }
+        }
+        internal Sighting.Snapshot DirectReport =>
+            seen.HasValue ? directReport ??= new Sighting.Snapshot(seen.Value) : null;
+        internal Sighting.Snapshot SharedReport { get; private set; }
+        public Sighting? Heard
+        {
+            get => SharedReport?.Value;
+            set => SharedReport=value.HasValue ? new Sighting.Snapshot(value.Value) : null;
+        }
         public Condition Health;
         // Presentation only. A timed transition without a push is not a direct hit.
         internal int InjuryTick = -1;
@@ -113,9 +129,9 @@ namespace Siltline
         // Where the current route ends, and how many waypoints are left on it.
         internal Vector2 Destination => destination;
         internal int StepsLeft => steps.Count-cursor;
-        public bool HasNews(int tick) => Sighting.Recent(Seen?.At ?? -1,Heard?.At ?? -1,tick);
+        public bool HasNews(int tick) => Sighting.Recent(seen?.At ?? -1,SharedReport?.Value.At ?? -1,tick);
         Sighting? RecentReport(int tick) => !HasNews(tick) ? null :
-            Heard.HasValue && (!Seen.HasValue || Heard.Value.At>Seen.Value.At) ? Heard : Seen;
+            SharedReport!=null && (!seen.HasValue || SharedReport.Value.At>seen.Value.At) ? SharedReport.Value : seen;
 
         readonly List<Vector2> steps = new List<Vector2>();
         int cursor, plannedAt;
@@ -525,10 +541,13 @@ namespace Siltline
                 face = (report.Position-Position).normalized;
         }
 
-        public void Hear(Sighting report)
+        public void Hear(Sighting report) => Hear(new Sighting.Snapshot(report));
+
+        internal void Hear(Sighting.Snapshot broadcast)
         {
+            var report=broadcast.Value;
             if (Profile.Armored(report.Shape)) NoteArmor(report.Position,report.At);
-            if (!Heard.HasValue || Heard.Value.At < report.At) Heard = report;
+            if (SharedReport==null || SharedReport.Value.At < report.At) SharedReport=broadcast;
         }
 
         internal bool HasTeamOrder => LastOrder==Team.LastOrder;

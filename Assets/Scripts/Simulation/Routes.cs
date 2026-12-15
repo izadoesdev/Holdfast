@@ -220,9 +220,11 @@ namespace Siltline
             return slot;
         }
 
-        public bool Free(Vector2 p, Travel mode)
+        public bool Free(Vector2 p, Travel mode) => Battlefield.Inside(p) && FreeInside(p,mode);
+
+        // Callers probing several points can check the whole footprint once.
+        internal bool FreeInside(Vector2 p,Travel mode)
         {
-            if (!Battlefield.Inside(p)) return false;
             int cell=(int)p.y*Width+(int)p.x;
             int mask=blocked[cell];
             if ((mask&(int)mode)!=0) return false;

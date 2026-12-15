@@ -119,6 +119,21 @@ namespace Siltline.Editor
                 ran|=back.Running;
             }
             Require(ran && back.InTrench,"retained contact stopped a dash to the trench floor");
+            // The outermost obstacles are in bounds. Stepping beyond the
+            // survey must never count the map boundary itself as shelter.
+            var corner=new Vector2(1.5f,1.5f);
+            var outer=corner-Vector2.right;
+            CheckCorner(corner,outer);
+            CheckCorner(Battlefield.Mirror(corner),Battlefield.Mirror(outer));
+
+            void CheckCorner(Vector2 point,Vector2 obstacle)
+            {
+                Require(!map.NearBarrier(point),"open corner counted as a barrier");
+                map.Routes.Scenery(obstacle,.1f,Travel.Foot,false);
+                Require(map.NearBarrier(point) && !map.NearBarrier(obstacle),"missed the last obstacle or crossed the map edge");
+                map.Routes.Scenery(obstacle,.1f,Travel.Foot,true);
+                Require(!map.NearBarrier(point),"cleared obstacle still counted as a barrier");
+            }
             Debug.Log("Shelter checks passed");
         }
     }

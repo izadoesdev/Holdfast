@@ -18,6 +18,7 @@ namespace Siltline.Editor
         public static string Run()
         {
             var vale = Vale.Load();
+            ReportSnapshots(vale);
             // The editor compiles generic code the first time any path runs it,
             // which an IL2CPP player does ahead. The first five seconds of each
             // battle are left out for that, but on the 480 m map the commanders'
@@ -28,6 +29,46 @@ namespace Siltline.Editor
             var game = new Skirmish(vale);
             game.StageWorst(12);
             return Measure(game,Minutes*60*20,"worst case");
+        }
+
+        // At home in Versus neither crew receives orders or sees the other.
+        // Send two fixes for the same contact through the normal report delays.
+        static void ReportSnapshots(Vale vale)
+        {
+            var game=new Skirmish(vale,new MatchRules(BattleMode.Conquest,versus:true),seed:20967);
+            var groups=new[]{game.Groups[0],game.ResidentDesk.Units[0]};
+            void Observe(Vector2 offset)
+            {
+                foreach (var group in groups)
+                {
+                    var crew=game.Teams(group.Side)[group.Id];
+                    var other=game.Teams(-group.Side)[0].Leader;
+                    var point=game.Of(-group.Side).Yard+offset;
+                    var fix=new Sighting(other.Key,game.Ticks,crew.Call,point,other.Facing,other.Team.Role);
+                    crew.Leader.See(fix);
+                    crew.People[1].Hear(fix);
+                }
+            }
+            Observe(Vector2.zero);
+            const int change=64, ticks=256;
+            for (int i=0;i<change;i++) game.Tick();
+            var held=Array.ConvertAll(groups,g=>(group:g,people:g.People,at:g.ReportedAt));
+            var shift=Vector2.right*5;
+            Observe(shift);
+            long before=GC.GetAllocatedBytesForCurrentThread();
+            for (int i=0;i<ticks;i++) game.Tick();
+            long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+            foreach (var (group,people,at) in held)
+            {
+                var point=game.Of(-group.Side).Yard;
+                Require(people[0].At==at && people[0].SawAt==0 && people[0].Direct?.Position==point &&
+                    people[1].HeardAt==0 && people[1].Shared?.Position==point,"a later roll call changed a held report");
+                var latest=group.People;
+                Require(group.ReportedAt>at && group.ReceivedAt>group.ReportedAt && latest[0].At==group.ReportedAt &&
+                    latest[0].SawAt==change && latest[0].Direct?.Position==point+shift && latest[1].At<group.ReportedAt &&
+                    latest[1].HeardAt==change && latest[1].Shared?.Position==point+shift,"lost an observation or its radio delay");
+            }
+            Debug.Log($"LOAD roll calls: {bytes/ticks} bytes allocated per tick over {ticks} Versus ticks");
         }
 
         // Ticks a staged battle with the timings on and checks it against the budgets.

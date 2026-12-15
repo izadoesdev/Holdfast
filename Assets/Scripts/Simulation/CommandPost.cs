@@ -478,11 +478,14 @@ namespace Siltline
             Enqueue(now + localDelay, () =>
             {
                 if (s.Safe || desk.Surrendered(sighting.Key)) return;
+                // All recipients hear the same observation, even if the
+                // observer has moved on by the time the message arrives.
+                Sighting.Snapshot broadcast=null;
                 foreach (var p in s.People)
                 {
                     if (p == observer || !p.Mobile) continue;
                     if (s.Radio > 0 || (p.Position-observer.Position).sqrMagnitude < 20*20)
-                        p.Hear(sighting);
+                        p.Hear(broadcast ??= new Sighting.Snapshot(sighting));
                 }
                 if (spotter && !s.Isolated)
                     Enqueue(now + Mathf.Max(2,Delay(s,camp,true)/2),() => desk.Receive(sighting,now));

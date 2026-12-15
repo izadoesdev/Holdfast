@@ -649,7 +649,8 @@ namespace Siltline
             }
         }
 
-        public bool Rail(Vector2 p) => Inside(p) && fences[(int)(p.x*2),(int)(p.y*2)]!=0;
+        public bool Rail(Vector2 p) => Inside(p) && RailInside(p);
+        bool RailInside(Vector2 p) => fences[(int)(p.x*2),(int)(p.y*2)]!=0;
 
         public bool CrossesRail(Vector2 p,Vector2 travel)
         {
@@ -670,13 +671,14 @@ namespace Siltline
 
         internal bool NearBarrier(Vector2 p)
         {
+            // The margin covers all eight probes, even at the map corners.
             if (!Inside(p,1.4f)) return false;
-            if (Rail(p+Vector2.right*.85f) || Rail(p-Vector2.right*.85f) ||
-                Rail(p+Vector2.up*.85f) || Rail(p-Vector2.up*.85f)) return true;
-            return !Routes.Free(p+Vector2.right*1.24f,Travel.Foot) ||
-                   !Routes.Free(p-Vector2.right*1.24f,Travel.Foot) ||
-                   !Routes.Free(p+Vector2.up*1.24f,Travel.Foot) ||
-                   !Routes.Free(p-Vector2.up*1.24f,Travel.Foot);
+            if (RailInside(p+Vector2.right*.85f) || RailInside(p-Vector2.right*.85f) ||
+                RailInside(p+Vector2.up*.85f) || RailInside(p-Vector2.up*.85f)) return true;
+            return !Routes.FreeInside(p+Vector2.right*1.24f,Travel.Foot) ||
+                   !Routes.FreeInside(p-Vector2.right*1.24f,Travel.Foot) ||
+                   !Routes.FreeInside(p+Vector2.up*1.24f,Travel.Foot) ||
+                   !Routes.FreeInside(p-Vector2.up*1.24f,Travel.Foot);
         }
 
         // Live slots double as reservations: changing orders, arriving or replacing
@@ -714,7 +716,7 @@ namespace Siltline
             {
                 var p=Routes.WallSlot(new Vector2((int)at.x+i+.5f,(int)at.y+j+.5f),at);
                 float d=(p-at).sqrMagnitude;
-                if (d>144 || d<.25f || d>=best || !Routes.Free(p,Travel.Foot) || Rail(p)) continue;
+                if (d>144 || d<.25f || d>=best || !Routes.Free(p,Travel.Foot) || RailInside(p)) continue;
                 bool shelter=Sheltered(p,out bool floor);
                 if (shelter && !floor && CutWeight(p)>1.09f) continue;
                 float cost=d+(shelter ? 0 : 4);
@@ -755,7 +757,7 @@ namespace Siltline
             {
                 var p=Routes.WallSlot(new Vector2((int)at.x+i+.5f,(int)at.y+j+.5f),at);
                 float d = (p-at-offset).sqrMagnitude;
-                if (d >= best || !Routes.Free(p, Travel.Foot) || Rail(p) || !AtEdge(p)) continue;
+                if (d >= best || !Routes.Free(p, Travel.Foot) || RailInside(p) || !AtEdge(p)) continue;
                 if (!Routes.OpenSegment(at,p,Travel.Foot)) continue;
                 best = d;
                 result = p;

@@ -286,10 +286,14 @@ namespace Siltline
         public string Grade => Profile.Grades[GradeIndex].name;
         public readonly int At;
         internal readonly int LastSuppression;
-        public readonly Sighting? Direct, Shared;
+        // A packet owns its member array, but sightings can outlive many packets.
+        // Keep only immutable observations here, never a link back to the observer.
+        readonly Sighting.Snapshot direct, shared;
+        public Sighting? Direct => direct?.Value;
+        public Sighting? Shared => shared?.Value;
         internal readonly bool Focused;
-        public int SawAt => Direct?.At ?? -1;
-        public int HeardAt => Shared?.At ?? -1;
+        public int SawAt => direct?.Value.At ?? -1;
+        public int HeardAt => shared?.Value.At ?? -1;
         public readonly bool Sheltered, Recovered, Running, Smoking, Pinned;
         // Snapshot small, visible distinctions with the roll call. Cards
         // must never poll a person, their helper or a live route for updates.
@@ -328,9 +332,9 @@ namespace Siltline
             Temper = p.Temper;
             Experience = p.Experience;
             Injuries = p.Injuries;
-            Direct = p.Seen;
-            Focused = p.Target!=null && Direct?.Key==p.Target.Key;
-            Shared = p.Heard;
+            direct = p.DirectReport;
+            Focused = p.Target!=null && direct?.Value.Key==p.Target.Key;
+            shared = p.SharedReport;
             Sheltered = p.Sheltered;
             InTrench=p.InTrench;
             Vigil=p.Vigil;
@@ -351,6 +355,12 @@ namespace Siltline
 
     public readonly struct Sighting
     {
+        internal sealed class Snapshot
+        {
+            internal readonly Sighting Value;
+            internal Snapshot(Sighting value) => Value=value;
+        }
+
         internal bool CloseTo(Vector2 at) => (Position-at).sqrMagnitude<60*60;
 
         internal static bool Recent(int sawAt,int heardAt,int tick)
