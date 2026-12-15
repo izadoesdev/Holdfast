@@ -162,8 +162,20 @@ Shader "Siltline/Amber ground"
                     float2 axis = float2(cos(angle),sin(angle));
                     float2 local = float2(dot(xy,axis),dot(xy,axis.yx*float2(-1,1)));
                     float phase = local.x * 3.25-frac(bearing);
-                    half resolved = 1-smoothstep(.22,.52,fwidth(phase));
-                    half furrow = cos(phase*TWO_PI)*resolved*cover.b;
+                    float footprint = fwidth(phase);
+                    half resolved = 1-smoothstep(.22,.52,footprint);
+                    // Let the drill wander a few centimetres. Change depth at
+                    // the zero crossing so neighbouring rows meet without a step.
+                    half clods = Slow(xy/3.1);
+                    phase += (clods-.5)*.18;
+                    half row = frac(sin(floor(phase+.25)*127.1)*43758.55);
+                    half depth = (.74h+.52h*row)*saturate(10*abs(clods-row)-.1h);
+                    // A steeper ridge face. Fade it and the row-to-row depth first.
+                    float face, ridge;
+                    sincos(phase*TWO_PI,face,ridge);
+                    half fineRows = 1-smoothstep(.12,.25,footprint);
+                    half profile = ridge*(1+.42*face*fineRows);
+                    half furrow = profile*lerp(.88h,depth,fineRows)*resolved*cover.b;
                     // Each tile has a mean reflectance of ~0.25 after sRGB decoding.
                     half3 grass = SAMPLE_TEXTURE2D(_Pasture,sampler_Pasture,xy/2.51).rgb;
                     // Closing in, the sward gains contrast around its mean, so
@@ -174,7 +186,7 @@ Shader "Siltline/Amber ground"
                     half3 straw = SAMPLE_TEXTURE2D(_Straw,sampler_Pasture,local/float2(1.94,2.35)).rgb;
                     // Roads and yards break the loam scan's tread marks into
                     // sharp-edged patches; drilled fields keep them on the row axis.
-                    half mix = smoothstep(.4,.6,Slow(xy/3.1))*(1-saturate(cover.b*6));
+                    half mix = smoothstep(.4,.6,clods)*(1-saturate(cover.b*6));
                     half3 loam = Untiled(TEXTURE2D_ARGS(_Loam,sampler_Pasture),local/2.17,mix);
                     half3 gravel = SAMPLE_TEXTURE2D(_Shingle,sampler_Pasture,xy/3.13).rgb;
                     // A second, oblique octave breaks the repeat in large areas of pasture.
