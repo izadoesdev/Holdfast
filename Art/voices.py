@@ -68,7 +68,7 @@ COMMAND = "Command"
 
 # Spoken call signs: the player's units and the command post.
 CALLS = {
-    "Squad": "Squad", "Scout": "Scout", "Crew": "Crew", "Digger": "Digger", "Medic": "Medic",
+    "Squad": "Squad", "Scout": "Scout", "Crew": "Crew", "Excavator": "Excavator", "Medic": "Medic",
     "Carrier": "Carrier", "Gunners": "Gunners", "AT": "Ay tee", "Tank": "Tank", "IFV": "Eye eff vee",
     "AFV": "Ay eff vee", "Sniper": "Sniper", "Specialists": "Specialists", "Mortar": "Mortar",
     "Drone": "Drone", "Freight": "Freight", "Ambulance": "Ambulance", "Workshop": "Workshop",

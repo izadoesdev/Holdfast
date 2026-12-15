@@ -330,7 +330,7 @@ namespace Siltline.Editor
             foreach (var say in new[]{ Say.Pinned,Say.Flanked,Say.Surrounded,Say.Swarmed,Say.Losses,Say.ManDown,Say.Wounded,
                 Say.AmmoLow,Say.AmmoOut,Say.Spent }) needed.Add(say.ToString());
             foreach (var b in new[]{ "North","NorthEast","East","SouthEast","South","SouthWest","West","NorthWest" }) needed.Add(b);
-            foreach (var call in new[]{ "Squad","Scout","Crew","Digger","Medic","Carrier","Gunners","AT","Tank","IFV","AFV",
+            foreach (var call in new[]{ "Squad","Scout","Crew","Excavator","Medic","Carrier","Gunners","AT","Tank","IFV","AFV",
                 "Sniper","Specialists","Mortar","Drone","Freight","Ambulance","Workshop" })
             {
                 Check(signs.Contains(call),"missing unnumbered call sign for "+call);

@@ -49,23 +49,23 @@ CallCrew13|0|Crew Thirteen|Crew 13
 CallCrew14|1|Crew Fourteen|Crew 14
 CallCrew15|2|Crew Fifteen|Crew 15
 CallCrew16|3|Crew Sixteen|Crew 16
-CallDigger|3|Digger|Digger
-CallDigger01|3|Digger One|Digger 01
-CallDigger02|4|Digger Two|Digger 02
-CallDigger03|5|Digger Three|Digger 03
-CallDigger04|6|Digger Four|Digger 04
-CallDigger05|0|Digger Five|Digger 05
-CallDigger06|1|Digger Six|Digger 06
-CallDigger07|2|Digger Seven|Digger 07
-CallDigger08|3|Digger Eight|Digger 08
-CallDigger09|4|Digger Nine|Digger 09
-CallDigger10|5|Digger Ten|Digger 10
-CallDigger11|6|Digger Eleven|Digger 11
-CallDigger12|0|Digger Twelve|Digger 12
-CallDigger13|1|Digger Thirteen|Digger 13
-CallDigger14|2|Digger Fourteen|Digger 14
-CallDigger15|3|Digger Fifteen|Digger 15
-CallDigger16|4|Digger Sixteen|Digger 16
+CallExcavator|3|Excavator|Excavator
+CallExcavator01|3|Excavator One|Excavator 01
+CallExcavator02|4|Excavator Two|Excavator 02
+CallExcavator03|5|Excavator Three|Excavator 03
+CallExcavator04|6|Excavator Four|Excavator 04
+CallExcavator05|0|Excavator Five|Excavator 05
+CallExcavator06|1|Excavator Six|Excavator 06
+CallExcavator07|2|Excavator Seven|Excavator 07
+CallExcavator08|3|Excavator Eight|Excavator 08
+CallExcavator09|4|Excavator Nine|Excavator 09
+CallExcavator10|5|Excavator Ten|Excavator 10
+CallExcavator11|6|Excavator Eleven|Excavator 11
+CallExcavator12|0|Excavator Twelve|Excavator 12
+CallExcavator13|1|Excavator Thirteen|Excavator 13
+CallExcavator14|2|Excavator Fourteen|Excavator 14
+CallExcavator15|3|Excavator Fifteen|Excavator 15
+CallExcavator16|4|Excavator Sixteen|Excavator 16
 CallMedic|4|Medic|Medic
 CallMedic01|4|Medic One|Medic 01
 CallMedic02|5|Medic Two|Medic 02

@@ -77,7 +77,7 @@ namespace Siltline.Editor
             Drive(3,dry,Freight.Loading);
             Check(run.First.Grade==0 && run.Second.Grade==0,"replacement truck inherited its predecessor's trip");
 
-            var machine=new Section(1,1,Role.Mole,"Digger",dry,-1,map,12).Leader;
+            var machine=new Section(1,1,Role.Mole,"Excavator",dry,-1,map,12).Leader;
             machine.Previous=machine.Position=bank+Vector2.right*4;
             machine.Facing=machine.PreviousFacing=Vector2.up;
             machine.Duty=Duty.Working;

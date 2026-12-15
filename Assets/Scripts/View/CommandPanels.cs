@@ -789,6 +789,24 @@ namespace Siltline
             return stock>0 && stock<=StockLimit(g)/4?"Low stock":null;
         }
 
+        // Only the first nine roster numbers are keys. Z and R temporarily
+        // assign those keys to the sidebar instead.
+        bool UnitKey(Group g) => !Keys && g.Number is { Length:1 };
+
+        void UnitBadge(Group g,Rect badge,bool active)
+        {
+            if (UnitKey(g)) KeyCap(g.Number,badge.x,badge.y,badge.width);
+            else
+            {
+                var tint=UnitTint(g);
+                Paint(badge,active?tint:slate);
+                Code(g.Number,badge.center.x,badge.center.y,active?ink:tint,13,Align.Center);
+            }
+        }
+
+        static bool NamedByRole(Group g) => g.Call.StartsWith(g.Stats.Name,System.StringComparison.Ordinal) &&
+            (g.Call.Length==g.Stats.Name.Length || g.Call[g.Stats.Name.Length]==' ');
+
         // Every unit, top left. The number matches its field label and destination pin.
         void Roster()
         {
@@ -815,17 +833,18 @@ namespace Siltline
                 bool active = play.Selection.Contains(g);
                 var row = new Rect(12,y,228,RosterPitch);
                 bool over = Hitbox(row,Action.Group,null,g.Id);
-                if (over) hint = Join(OrderInfo(g),"  /  Click again to locate");
+                if (over) hint = Join(OrderInfo(g),UnitKey(g) ? Join("  /  Press ",g.Number," to select") : "",
+                    "  /  Click again to locate");
                 var tint = UnitTint(g);
                 Paint(row,active?raised:over?slate:Fade(ink,.91f));
                 Block(row.x,row.y,228,1,Fade(steel,.65f));
-                var badge=new Rect(row.x+5,row.y+5,23,20);
-                Paint(badge,active?tint:slate);
-                Code(g.Number,badge.center.x,row.center.y,active?ink:tint,13,Align.Center);
+                UnitBadge(g,new Rect(row.x+6,row.y+5,20,20),active);
                 Icon(Insignia(g.Role),row.x+33,row.center.y-9,18,tint);
-                Text(g.Call,row.x+56,row.center.y,15,white,Type.Heavy,max:76);
                 string warning=g.Pending || !g.Ready || g.Wounded>0 ? null : StockAlert(g);
                 var activity=warning??Activity(g);
+                float space=row.width-56-8;
+                float statusWidth=activity=="Idle" ? 0 : Mathf.Min(84,Length(activity,13));
+                Text(g.Call,row.x+56,row.center.y,15,white,Type.Heavy,max:space-statusWidth-5);
                 if (activity!="Idle")
                     Text(activity,row.xMax-8,row.center.y,13,warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,align:Align.Right,max:84);
                 y+=RosterPitch;
@@ -855,7 +874,8 @@ namespace Siltline
             string age=ReportLabel(g.ReportedAt);
             if (g.ReportedAt>=0 && g.ReceivedAt-g.ReportedAt>=20)
                 age=Join(age,Phrase(" ({0}s in transit)",(g.ReceivedAt-g.ReportedAt)/20));
-            return Join(Join(g.Call,"  /  ",g.Stats.Name),"  /  ",state,Join("  /  ",age));
+            string title=NamedByRole(g) ? g.Call : Join(g.Call,"  /  ",g.Stats.Name);
+            return Join(title,"  /  ",state,Join("  /  ",age));
         }
 
         string PersonName(in PersonReport p) => Join(p.Grade," ",p.Name);
@@ -1121,15 +1141,13 @@ namespace Siltline
             Hitbox(frame,Action.Frame,"Focus   F");
             NetworkLabel(g.Radio,frame.x+2,frame.yMax+13,quiet);
             float left = r.x+120;
-            var badge = new Rect(left,r.y+11,22,22);
-            Paint(badge,UnitTint(g));
-            Text(g.Number,badge.center.x,badge.center.y,14,ink,Type.Heavy,Align.Center);
+            UnitBadge(g,new Rect(left,r.y+11,22,22),true);
             string call = Upper(g.Call);
             Text(call,left+30,r.y+22,19,white,Type.Heavy,spacing:.6f);
             float nameX=left+38+Length(call,19,Type.Heavy,.6f);
             float cx = r.xMax-85;
             int capacity=StockLimit(g);
-            Text(g.Stats.Name,nameX,r.y+23,14,quiet,max:cx-nameX-(capacity>0?122:10));
+            if (!NamedByRole(g)) Text(g.Stats.Name,nameX,r.y+23,14,quiet,max:cx-nameX-(capacity>0?122:10));
             if (capacity>0)
             {
                 string alert=StockAlert(g);

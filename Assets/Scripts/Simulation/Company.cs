@@ -77,7 +77,7 @@ namespace Siltline
             new Profile("Engineers", "Build, convert and fortify buildings.", Travel.Foot, 4, 55, 2.46f),
             new Profile("Gunners", "Five-person heavy infantry squad. Slower than a rifle squad.", Travel.Foot, 5, 105, 2.28f),
             new Profile("Carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 140, 7.7f, 2),
-            new Profile("Digger", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105, 3.35f),
+            new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105, 3.35f),
             new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,6.8f,2,360),
             new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,8.4f,3),
             new Profile("Workshop", "Park beside builders. Does not stack.", Travel.Wheel,1,115,6.2f,2),

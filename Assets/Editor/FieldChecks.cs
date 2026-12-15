@@ -679,6 +679,20 @@ namespace Siltline.Editor
 
         static void Opening(Vale vale)
         {
+            foreach (District district in Enum.GetValues(typeof(District)))
+            {
+                var layout=district==vale.Id ? vale : Vale.Load(district);
+                foreach (BattleMode mode in Enum.GetValues(typeof(BattleMode)))
+                {
+                    var opening=new Skirmish(layout,new MatchRules(mode));
+                    foreach (int side in new[]{1,-1})
+                    {
+                        var machines=opening.Teams(side).FindAll(s=>s.Role==Role.Mole);
+                        Require(machines.Count==1 && machines[0].People.Length==1 && machines[0].Call=="Excavator 01",
+                            $"{district} {mode} side {side} expected one excavator, got {machines.Count}");
+                    }
+                }
+            }
             var game=new Skirmish(vale);
             Require(game.Bases==1 && game.Groups.Count==2 && game.Groups[0].Role==Role.Engineer &&
                 game.Groups[1].Role==Role.Mole,"starting roster");

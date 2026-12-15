@@ -312,7 +312,7 @@ namespace Siltline
             {
                 Role.Drone=>"Drone", Role.AntiArmor=>"AT",
                 Role.Tank=>"Tank", Role.IFV=>"IFV", Role.AFV=>"AFV",
-                Role.Engineer=>f.Side>0?"Crew":"Sappers", Role.Mole=>f.Side>0?"Digger":"Dozer",
+                Role.Engineer=>f.Side>0?"Crew":"Sappers", Role.Mole=>Profile.Roster[(int)role].Name,
                 Role.Line=>f.Side>0?"Squad":"Rifles", Role.Scout=>f.Side>0?"Scout":"Pathfinders",
                 Role.Sniper=>"Sniper", Role.Specialist=>"Specialists", Role.Mortar=>"Mortar",
                 Role.Medic=>f.Side>0?"Medic":"Aid", Role.Guard=>"Gunners",

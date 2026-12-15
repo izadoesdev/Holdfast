@@ -695,16 +695,18 @@ namespace Siltline
             }
 
             phase="vehicle flag order";
-            var digger=game.Groups[1];
-            int issued=digger.Issued;
-            Input(click:Action.Group,id:digger.Id);
+            var excavator=game.Groups[1];
+            int issued=excavator.Issued;
+            Input(Key.Digit2);
             yield return null;
+            Check(field.Selection.Count==1 && field.First==excavator && excavator.Call=="Excavator 01",
+                "shortcut 2 did not select the single starting excavator");
             Input();
             yield return null;
             Input(click:Action.Town,right:true);
             yield return null;
             Frame(Panel.Field);
-            Check(digger.Issued>issued && digger.Pending && digger.Destination==game.Towns[0].Center &&
+            Check(excavator.Issued>issued && excavator.Pending && excavator.Destination==game.Towns[0].Center &&
                 field.PriorityMessage && field.Message.Contains("infantry"),"vehicle flag order or guidance missing");
             PlayerCheck.Save(lens,lens.targetTexture,"TownVehicle");
         }

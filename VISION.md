@@ -2,7 +2,8 @@
 
 **Build a company from one field base. Give orders to groups; let people handle the details.**
 
-You begin at FOB Alder with one crew and two idle excavators. The field
+You begin at FOB Alder with one engineering crew and one excavator.
+Town Control also gives you an infantry squad. The field
 belongs to you before any story objective starts. The scheduled delivery truck
 is the only thing with a standing travel assignment. Nobody recruits, builds,
 or decides to cross the district on the player's behalf.

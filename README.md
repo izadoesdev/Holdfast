@@ -112,7 +112,7 @@ raises an alert as soon as you stop earning points there.
 
 Choose **Easy**, **Regular** or **Veteran** under **Difficulty** in New battle.
 The rival reviews its field plan every 10, 7.5 or 5 seconds and takes 2, 1 or 0
-seconds to respond to reports. Both sides start with one digger on every
+seconds to respond to reports. Both sides start with one excavator on every
 difficulty. Radio reports, purchasing cadence, deliveries, prices and dispatch
 times stay the same.
 
@@ -137,7 +137,7 @@ times stay the same.
   title or during a match to see enemy units and bases live on the field and map.
   This saves locally. Both sides keep their normal sight, targeting and radio reports.
 
-**Start with one FOB, four engineers and one digger.** Town Control also
+**Start with one FOB, four engineers and one excavator.** Town Control also
 starts you with one six-person infantry squad. By default you have 100
 supplies and no unassigned personnel. The first truck unloads 15 seconds in, then every 45 seconds.
 The first truck brings six people, enough for one rifle squad. On Alder Reach and Frostmill,
@@ -275,7 +275,7 @@ supplies and recruits arrive separately at the main FOB.
 ## Research
 
 Press **U** to browse **90 studies in ten branches**. Start with infantry,
-medics, engineers, diggers and supply trucks. Choose a locked unit
+medics, engineers, excavators and supply trucks. Choose a locked unit
 to highlight its next study. With the lab idle, the tree shows the remaining
 RP, study time and expected wait if you earn no more combat rewards.
 
@@ -803,7 +803,7 @@ Use `Art/bake.py --only people,machines` for the player and
 `Art/bake.py --only rival_people,rival_machines` for the opposing force.
 Rebuild both after changing shared joints. Each rival uniform uses its
 role's animation clips and has its own two meshes and wardrobe shapes.
-`Art/bake.py --only Mole,RivalMole` rebuilds just the two excavators.
+`Art/bake.py --only Mole,RivalMole` rebuilds the excavator models for both sides.
 Targeted bakes leave `Art/Siltline.blend` unchanged. Baking player infantry
 also updates the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
 after changing portraits, then **Siltline → Refresh field materials** in Unity.
