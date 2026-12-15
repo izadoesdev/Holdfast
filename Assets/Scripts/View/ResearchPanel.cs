@@ -9,7 +9,7 @@ namespace Siltline
         internal Tech? ResearchFocus;
         internal ResearchNode DisplayedStudy { get; private set; }
         const int StudyPageInset=46;
-        int studyAnchor,studySlots=1;
+        int studyAnchor,studyFirst,studySlots=1;
         string discipline;
         static readonly string rewardHelp=$"Enemy losses earn {ResearchNode.PersonPoints} RP per person and {ResearchNode.VehiclePoints} per vehicle.";
 
@@ -29,10 +29,13 @@ namespace Siltline
         internal void ShowStudy(ResearchNode item,bool first=false)
         {
             SelectResearch(item,true);
-            studyAnchor=first ? 0 : Mathf.Max(0,Game.Own.StudyIndex(item));
+            // A LAN guest sees a new goal only after the host confirms it.
+            // New goals join the end, so keep that page until then.
+            int index=Game.Own.StudyIndex(item);
+            studyAnchor=first ? 0 : index<0 ? int.MaxValue : index;
         }
 
-        internal void PageStudies(int step) => studyAnchor=(studyAnchor/studySlots+step)*studySlots;
+        internal void PageStudies(int step) => studyAnchor=studyFirst+step*studySlots;
 
         // Adding a path can bring up the arrows and shrink the page. Locate
         // the chosen study using the new capacity, not the previous frame's.
@@ -41,8 +44,8 @@ namespace Siltline
             const int cardWidth=202;
             studySlots=Mathf.Max(1,Mathf.FloorToInt(span/cardWidth));
             if (count>studySlots) studySlots=Mathf.Max(1,Mathf.FloorToInt((span-2*StudyPageInset)/cardWidth));
-            studyAnchor=Mathf.Clamp(studyAnchor,0,Mathf.Max(0,count-1));
-            return (studyAnchor/studySlots*studySlots,studySlots);
+            studyFirst=Mathf.Clamp(studyAnchor,0,Mathf.Max(0,count-1))/studySlots*studySlots;
+            return (studyFirst,studySlots);
         }
 
         // Each leaf gets a lane. Its ancestors sit halfway between their
