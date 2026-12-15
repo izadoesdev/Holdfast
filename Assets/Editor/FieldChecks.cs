@@ -2360,6 +2360,58 @@ namespace Siltline.Editor
             Require(game.Worker(open.Type,open.Start)!=group,"move lost its dispatch grace period");
             Advance(game,20);
             Require(game.Worker(open.Type,open.Start)==group,"move permanently locked out dispatch");
+
+            // Automatic retries back off after a route failure. A player can
+            // reopen the route and choose that same job for the queue.
+            int failures=0, arrivals=0;
+            game.Headquarters.Net.Sent+=call=>
+            {
+                if (call.Unit!=group.Id) return;
+                if (call.Say==Say.Unable) ++failures;
+                if (call.Say==Say.InPosition) ++arrivals;
+            };
+            var blocked=Plan(46,group);
+            var center=(blocked.Start+blocked.End)*.5f;
+            game.Map.Routes.Scenery(center,13,Travel.Foot,false);
+            for (int t=0;t<1200 && crew.Stuck!=blocked;t++) game.Tick();
+            Advance(game,3);
+            Require(crew.Stuck==blocked && crew.Work==null && !group.Pending,
+                $"crew did not release the blocked site: {group.Feedback}, {group.Activity}, {crew.Position} to {center}");
+            Require(group.Reply is OrderReply.Short or OrderReply.Unreachable,
+                $"unsuccessful approach still reported success: {group.Feedback}");
+            game.Map.Routes.Scenery(center,13,Travel.Foot,true);
+            int failed=group.Issued;
+            Advance(game,3);
+            Require(group.Issued==failed && failures==1 && arrivals==0,
+                $"failed trip retried or misreported: {failures} failures, {arrivals} arrivals");
+            var interim=Plan(26,group);
+            Require(game.Help(blocked,new[]{group},true) && game.Queued(group)==1,"retry was not queued");
+            game.Cancel(interim);
+            Advance(game,4);
+            Require(crew.Work==blocked && game.Queued(group)==0 && group.Issued==failed+2,
+                "dispatch dropped an explicit retry after the route reopened");
+            int beforeCompletion=failures;
+            for (int t=0;t<1800 && game.WorksInProgress.Contains(blocked);t++) game.Tick();
+            Require(!game.WorksInProgress.Contains(blocked) && crew.Stuck==null && failures==beforeCompletion,
+                $"retry at {center}: {blocked.Progress:P0}, {group.Activity}, {group.Feedback}, {failures} failures");
+
+            // A site can become inaccessible after a vehicle has acknowledged.
+            // It must release the plan so another crew can finish it.
+            var digger=game.Groups[1];
+            var cut=ClearSite(game,Works.Trench,vale.home+Vector2.up*53,span);
+            game.Stop(group);
+            Require(game.Commission(Works.Trench,cut,cut+span,digger)==null,"excavator dispatch");
+            var trench=game.WorksInProgress[0];
+            Advance(game,2);
+            Require(digger.EnRoute && digger.Busy && !digger.Pending,"excavator never departed");
+            game.Map.Routes.Scenery(cut+span*.5f,16,Travel.Wheel,false);
+            for (int t=0;t<1200 && digger.Busy;t++) game.Tick();
+            Require(!digger.Busy && digger.Reply==OrderReply.Unreachable && trench.Done==0 &&
+                !game.Claimed(trench,true),$"blocked excavator: {digger.Activity}, {digger.Feedback}, {trench.Done} done at {cut}");
+            Require(game.Help(trench,new[]{group},false),"alternate crew refused the unused plan");
+            for (int t=0;t<1800 && game.WorksInProgress.Contains(trench);t++) game.Tick();
+            Require(!game.WorksInProgress.Contains(trench) && Crew(game,digger).Stuck==null,
+                "alternate crew never completed the plan or the failed assignment remained");
         }
 
         // Anyone can build; jobs wait in a crew's queue; planned work is taken by

@@ -945,6 +945,8 @@ namespace Siltline
             return false;
         }
 
+        const float ExcavatorReach=7.5f;
+
         // Where each member stands to work: spread along a line a step off it, round
         // a building's footprint, or at the face of a trench for an excavator.
         Vector2 WorkSpot(Assignment job, Section s, int i)
@@ -966,7 +968,7 @@ namespace Siltline
                     {
                         var beside=Beside(job,job.Metres);
                         if (Map.Routes.NearestReachable(s.Leader.Position,beside,Travel.Wheel,out var m,4) &&
-                            (m-face).sqrMagnitude<=7.5f*7.5f) return m;
+                            (m-face).sqrMagnitude<=ExcavatorReach*ExcavatorReach) return m;
                         job.Flank=-job.Flank;
                     }
                     return Beside(job,job.Metres);
@@ -1064,7 +1066,8 @@ namespace Siltline
                 if (s.Queue.Count==0 || !Available(s) || desk.Units[s.Id].Pending) continue;
                 var next = s.Queue[0];
                 s.Queue.RemoveAt(0);
-                if (s.Stuck != next) Send(s,next);
+                // Only automatic offers back off after a route failure.
+                Send(s,next);
             }
             foreach (var job in f.Works)
             {
@@ -1143,6 +1146,7 @@ namespace Siltline
             {
                 var record=Desk(job.Side).Units[section.Id];
                 if (record.PendingWork==job) record.PendingWork=null;
+                if (section.Stuck==job) section.Stuck=null;
                 while (section.Queue.Remove(job)) { }
                 if (section.Work != job) continue;
                 EndApproach(section,completed);
@@ -1183,15 +1187,22 @@ namespace Siltline
                 return;
             }
             if (w.Building!=null && w.Building.Side!=0 && w.Building.Side!=s.Side) return;
-            float reach = w.Line ? w.Plan.Width*.5f+2.2f : w.Building!=null ? w.Reach+1.35f : 2.8f;
             if (w.ResumeAt>Ticks) return;
             bool digger = s.Role == Role.Mole && w.Type == Works.Trench;
-            if (!digger && w.Away(leader.Position) > reach)
+            float reach = digger ? ExcavatorReach : w.Line ? w.Plan.Width*.5f+2.2f : w.Building!=null ? w.Reach+1.35f : 2.8f;
+            if (w.Away(leader.Position)>reach)
             {
                 bool arriving=false;
                 foreach (var member in s.People)
-                    if (member.Mobile && (member.TravelPending || w.Away(member.Position)<=reach)) { arriving=true; break; }
-                if (!arriving) { EndApproach(s,stuck:true); return; }
+                    if (member.Mobile && (!member.HasTeamOrder || member.TravelPending || w.Away(member.Position)<=reach))
+                    { arriving=true; break; }
+                if (!arriving)
+                {
+                    EndApproach(s,stuck:true);
+                    s.Respond("Cannot reach work site",OrderReply.Unreachable);
+                    s.NextReport=Ticks;
+                    return;
+                }
             }
             if (w.CountedAt != Ticks)
             {
@@ -1202,7 +1213,6 @@ namespace Siltline
             if (digger)
             {
                 // The excavator works its way along the zigzag from beside it.
-                if (w.Away(leader.Position) > 7.5f && w.Done <= 0) return;
                 leader.Duty = Duty.Working;
                 w.Done += w.Plan.Rate(Role.Mole)*Step*f.WorkRate(w.Type,Role.Mole);
                 var p = w.Along(w.Metres);

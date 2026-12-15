@@ -331,6 +331,10 @@ Shift-right-click a plan to queue it once. Cancelling the first plan
 keeps the next job in line, even while the first order is still on the
 radio. Press **X** to clear the whole queue and hold the crew in place.
 
+If a crew can't reach a site, it reports the problem and leaves the plan
+open for another crew. Automatic dispatch waits a minute before sending
+the same crew back. You can reassign or queue that crew sooner.
+
 Passing traffic and new construction plans leave units on **Hold** in place.
 If the ground under a unit becomes impassable, it moves to the nearest
 open spot. Teams crossing a planned site keep their destination.

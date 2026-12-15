@@ -150,9 +150,11 @@ namespace Siltline
                 report.Working!=g.Busy || report.Paused!=g.WorkPaused || report.Reply!=g.Reply ||
                 report.Garrison!=g.Garrison || report.Held!=g.Held ||
                 report.Number>=g.Issued && report.Destination!=g.Destination;
-            // The unit's answer to the latest order always gets through: the
-            // player has to know an order landed.
-            if (report.Number > g.Acknowledged && report.Number == g.Issued)
+            // A crew can discover a blocked approach after acknowledging the order.
+            // Announce the change once, never for a superseded trip.
+            bool failedLater=report.Number>0 && report.Reply!=g.Reply &&
+                report.Reply is OrderReply.Short or OrderReply.Unreachable;
+            if (report.Number==g.Issued && (report.Number>g.Acknowledged || failedLater))
             {
                 Caption(g, now, report.Response ?? "Copy", false, 0);
                 Net?.Answer(g, now, report);
