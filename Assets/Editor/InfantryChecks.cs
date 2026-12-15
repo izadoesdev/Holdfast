@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -715,6 +716,97 @@ namespace Siltline.Editor
             Check(!p.Walking && (start-p.Position).sqrMagnitude<.01f,"reversal lost destination");
         }
 
+        static void FirstView(Vale flat,Vector2 center)
+        {
+            var game=new Skirmish(flat);
+            var root=new GameObject("First view").transform;
+            var sun=RenderSettings.sun;
+            var lamps=Shader.GetGlobalTexture("_LampSpill");
+            var vale=Shader.GetGlobalVector("_Vale");
+            var frost=Shader.GetGlobalFloat("_Frostmill");
+            var drift=Shader.GetGlobalVector("_SiltlineGlassDrift");
+            try
+            {
+                RenderSettings.sun=null;
+                var lens=new GameObject("Lens").AddComponent<Camera>();
+                lens.transform.SetParent(root,false);
+                lens.enabled=false;
+                lens.orthographic=true;
+                lens.orthographicSize=21;
+                lens.aspect=1.6f;
+                var view=new FieldView(game,root) { RevealEnemies=true };
+                var picture=new Dictionary<int,Sighting>();
+                var open=new HashSet<int>();
+                void Frame(Vector2 at)
+                {
+                    lens.transform.SetPositionAndRotation(at.World(60),Quaternion.Euler(90,0,0));
+                    view.Display(lens,1f/60,1,1,picture,open);
+                    foreach (var rig in root.GetComponentsInChildren<Animation>())
+                        if (rig.enabled) rig.Sample();
+                    view.FitFeet();
+                }
+
+                // Start with the opening roster, then jump to a mix of offscreen
+                // reinforcements and groups arriving on the very frame of the pan.
+                view.SyncGroups();
+                Frame(game.Foe.Yard);
+                int initial=root.childCount;
+                var people=new List<Person>();
+                void Stage(int x,params Role[] roles)
+                {
+                    for (int i=0;i<roles.Length;i++)
+                    foreach (int side in new[]{1,-1})
+                    {
+                        var team=game.StageCheck(side,roles[i],center+new Vector2(x+i*10,side*8));
+                        if (team.Stats.Human)
+                            foreach (var p in team.People) p.Stance=Stance.Crouch;
+                        people.AddRange(team.People);
+                    }
+                }
+                Stage(-25,Role.Line,Role.Guard,Role.Drone);
+                Frame(game.Foe.Yard);
+                Check(root.childCount-initial==2,"expected one offscreen rig prepared per side");
+                Stage(5,Role.Medic,Role.Hauler,Role.Tank);
+                Frame(center);
+                Check(root.childCount-initial==people.Count,"missing or duplicate rigs on first view");
+                foreach (var p in people)
+                {
+                    string who=$"{p.Team.Side} {p.Team.Role} {p.Slot+1}";
+                    Vector3 point;
+                    if (p.Team.Side>0) point=view.Member(game.Groups[p.Team.Id],p.Slot);
+                    else Check(view.DisplayedAlpha(p.Key,out point)==1,"missing contact "+who);
+                    Transform body=null;
+                    foreach (Transform child in root)
+                        if (child.position==point) { body=child; break; }
+                    Check(body && point.Ground()==p.Position && Mathf.Abs(point.y-game.Map.Elevation(p.Position))<.15f &&
+                        Vector2.Dot(-body.forward.Ground(),p.Facing)>.99f,
+                        "misplaced on first view "+who);
+                    Check(body.gameObject.activeInHierarchy && Array.Exists(body.GetComponentsInChildren<Renderer>(),
+                        r=>r.enabled && !r.forceRenderingOff && (lens.cullingMask & (1<<r.gameObject.layer))!=0),
+                        "hidden on first view "+who);
+                    if (!p.Team.Stats.Human) continue;
+                    var rig=body.GetComponentInChildren<Animation>();
+                    var hips=Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
+                    Check(rig && rig.enabled && rig["Crouch"].enabled && rig["Crouch"].weight>.99f &&
+                        hips && body.InverseTransformPoint(hips.position).y is >.3f and <.75f,"unposed on first view "+who);
+                }
+                int parts=root.hierarchyCount;
+                Frame(center);
+                Check(root.hierarchyCount==parts,"additional models built after the first view");
+            }
+            finally
+            {
+                RenderSettings.sun=sun;
+                Shader.SetGlobalTexture("_LampSpill",lamps);
+                Shader.SetGlobalVector("_Vale",vale);
+                Shader.SetGlobalFloat("_Frostmill",frost);
+                Shader.SetGlobalVector("_SiltlineGlassDrift",drift);
+                UnityEngine.Object.DestroyImmediate(root.gameObject);
+                // FieldView.Dispose uses delayed destruction, unavailable in edit mode.
+                UnityEditor.EditorUtility.UnloadUnusedAssetsImmediate(true);
+            }
+        }
+
         static void SmokeBreaks(Vale flat,Vector2 start)
         {
             var game=new Skirmish(flat);
@@ -811,6 +903,7 @@ namespace Siltline.Editor
             var start=new Vector2(25.5f,139.5f);
             var goal=start+Vector2.up*78;
             Footwork(new Battlefield(flat),start);
+            FirstView(flat,start+Vector2.right*25);
             SmokeBreaks(flat,start);
             Kit(flat,start);
             Injuries(flat,start);
