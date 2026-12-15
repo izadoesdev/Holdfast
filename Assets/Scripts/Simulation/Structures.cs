@@ -646,7 +646,7 @@ namespace Siltline
             team.Destination=team.Position;
             team.Garrison = null;
             team.Accepted.Building=null;
-            team.FailOrder(b.Name+" collapsed");
+            team.Respond(b.Name+" collapsed",OrderReply.Refused);
         }
 
         public bool Garrison(Group g, Structure b)

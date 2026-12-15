@@ -216,7 +216,7 @@ namespace Siltline
                 float angle=Roll()*Mathf.PI*2;
                 s.Mission=new FireMission { Target=at, Ordered=ordered,
                     Offset=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*error*(.7f+Roll()*.8f) };
-                s.Response="Copy: fire mission";
+                s.Respond("Copy: fire mission",OrderReply.Acknowledged);
                 network.Report(s,Supported(s));
             });
         }

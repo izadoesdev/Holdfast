@@ -1073,12 +1073,12 @@ namespace Siltline
 
         public Structure Garrison;
         public bool Safe, Isolated;
-        public string Response;
-        internal bool OrderFailed;
-        internal void FailOrder(string reason)
+        public string Response { get; private set; }
+        internal OrderReply Reply { get; private set; }
+        internal void Respond(string message,OrderReply reply=OrderReply.Update)
         {
-            OrderFailed=true;
-            Response=reason;
+            Response=message;
+            Reply=reply;
         }
         public Vector2 Position => Leader.Position;
 

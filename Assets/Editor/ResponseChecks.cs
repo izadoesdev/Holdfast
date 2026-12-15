@@ -110,6 +110,15 @@ namespace Siltline.Editor
             var team=game.Teams(-1)[0];
             var group=desk.Units[0];
             desk.ReviewPending=false;
+            team.Respond("Standing by");
+            desk.Receive(new RollCall(team,8),9);
+            if (desk.ReviewPending || group.Feedback!="Standing by")
+                throw new InvalidOperationException("A change in radio wording triggered a review");
+            team.Respond("Standing by",OrderReply.Unreachable);
+            desk.Receive(new RollCall(team,9),10);
+            if (!desk.ReviewPending || group.Reply!=OrderReply.Unreachable)
+                throw new InvalidOperationException("A changed order result with the same wording was ignored");
+            desk.ReviewPending=false;
             var routine=new RollCall(team,10);
             desk.Receive(routine,12);
             desk.Receive(routine,13);

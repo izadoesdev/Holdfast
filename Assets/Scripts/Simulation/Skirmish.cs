@@ -328,7 +328,7 @@ namespace Siltline
                         if (!member.Mobile || !member.HasTeamOrder ||
                             job.Away(member.Position)>job.Reach+3) continue;
                         CancelJob(job,false);
-                        s.Response="Enemy inside "+house.Name;
+                        s.Respond("Enemy inside "+house.Name);
                         radio.Report(s,Supported(s));
                         break;
                     }
@@ -351,7 +351,7 @@ namespace Siltline
                         if (member.Duty==Duty.Working) member.Duty=member.Inside?Duty.Holding:Duty.Waiting;
                     if (!wasPaused)
                     {
-                        s.Response="Work paused / taking shelter";
+                        s.Respond("Work paused / taking shelter");
                         radio.Report(s,Supported(s));
                     }
                 }
@@ -481,7 +481,7 @@ namespace Siltline
             --Of(s.Side).Count;
             Leave(s);
             s.Queue.Clear();
-            s.Response=s.Stats.Human ? "No survivors" : "Destroyed";
+            s.Respond(s.Stats.Human ? "No survivors" : "Destroyed");
             radio.Report(s,Supported(s));
         }
 
@@ -581,7 +581,7 @@ namespace Siltline
                             HoldPosition(teams[d.Group],Map.Structures[d.Building],d.Reason);
                         else
                         {
-                            Transmit(teams[d.Group],Intent.Move,d.Point,d.Reason);
+                            Transmit(teams[d.Group],Intent.Move,d.Point,d.Reason,purpose:d.Purpose);
                         }
                         break;
                 }

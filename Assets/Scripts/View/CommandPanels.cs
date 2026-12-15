@@ -849,7 +849,7 @@ namespace Siltline
             else
             {
                 if (g.Holding) state=Join(state,"  /  Hold until reassigned");
-                if (g.Issued>0 && g.Feedback!=null && !g.Feedback.StartsWith("Copy:",System.StringComparison.Ordinal))
+                if (g.Issued>0 && g.Feedback!=null && g.Reply!=OrderReply.Acknowledged)
                     state=Join(state,"  /  Last reply: ",g.Feedback);
             }
             string age=ReportLabel(g.ReportedAt);
@@ -1175,7 +1175,7 @@ namespace Siltline
                 Block(left,r.y+55,(cx-left-10)*job.Progress,2,job.ResumeAt>Game.Ticks?amber:calm);
             }
             float span=end-left;
-            bool place=g.TrenchPosts==null && g.ActiveOrder && g.Party<0 && !g.EnRoute && g.Place!=null && !(g.Pending && g.Task=="Move");
+            bool place=g.TrenchPosts==null && g.ActiveOrder && g.Party<0 && !g.EnRoute && g.Place!=null && !(g.Pending && g.Purpose==MovePurpose.Direct);
             float used=place?Mathf.Min(span*.65f,Length(activity,15)):span;
             Text(activity,left,r.y+45,15,g.Pending?amber:g.Wounded>0?accent:ice,max:used);
             if (place) Text(g.Place,left+used+8,r.y+45,14,quiet,max:span-used-8);

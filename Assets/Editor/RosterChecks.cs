@@ -263,11 +263,17 @@ namespace Siltline.Editor
         static void CheckActivity()
         {
             var crew=new Group(0,"Crew",Role.Engineer,-1,1) {
-                People=new PersonReport[1], Present=1, ReportedAt=20, Task="Build research lab", Busy=true
+                People=new PersonReport[1], Present=1, ReportedAt=20, Busy=true
             };
+            crew.ApplyOrder(new OrderDetails { Kind=Intent.Work, Task="Build research lab" },Vector2.zero);
             Require(crew.Activity=="Build research lab","Missing work activity");
             crew.Busy=false;
             Require(crew.ReportedAt==20 && crew.Activity=="Idle","Cancelled work stayed visible until the next report");
+            crew.Issued++;
+            crew.ApplyOrder(new OrderDetails {
+                Kind=Intent.Move, Purpose=MovePurpose.Direct, Task="Relocate", Place="A1"
+            },Vector2.one);
+            Require(crew.Activity=="Sent to A1","Move summary depended on its label");
         }
 
         static void CheckReports(Skirmish game)

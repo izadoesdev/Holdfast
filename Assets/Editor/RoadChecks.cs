@@ -50,7 +50,7 @@ namespace Siltline.Editor
             if (!truck.ActiveOrder || truck.Course.Count==0 || game.AvailableTruck(truck))
                 throw new InvalidOperationException("A truck waiting to retry lost its route or became available");
             var obstruction=truck.Feedback;
-            if (truck.Activity!="Held up" || obstruction==team.Response)
+            if (truck.Reply!=OrderReply.HeldUp || truck.Activity!="Held up" || obstruction==team.Response)
                 throw new InvalidOperationException("Missing temporary obstruction report");
             team.Reserve=0;
             var depot=new Site { Type=Works.Depot, Position=driver.Position, Ammo=100 };
@@ -65,7 +65,7 @@ namespace Siltline.Editor
             }
             game.Headquarters.Receive(new RollCall(team,tick),tick);
             game.UpdateCourse(truck);
-            if (truck.Feedback==obstruction || truck.Course.Count!=0)
+            if (truck.Reply!=OrderReply.Acknowledged || truck.Feedback==obstruction || truck.Course.Count!=0)
                 throw new InvalidOperationException("Old obstruction or route still reported after arrival");
             if (driver.Goal!=goal || (driver.Position-goal).sqrMagnitude>1 || !game.AvailableTruck(truck))
                 throw new InvalidOperationException("Traffic diverted a retry or the truck stayed reserved after arrival");

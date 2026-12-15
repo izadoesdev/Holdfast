@@ -2966,8 +2966,8 @@ namespace Siltline.Editor
                 Require(!p.Walking && (p.Position-pen).magnitude>6.5f && (p.Position-pen).magnitude<16,$"{p.Name} at {(p.Position-pen).magnitude:F1} m, walking {p.Walking}");
             var truck=Crew(game,carrier).Leader;
             Require(!truck.Walking && (truck.Position-walls).magnitude<18,$"carrier at {(truck.Position-walls).magnitude:F1} m, walking {truck.Walking}");
-            Require(squad.Feedback!=null && squad.Feedback.Contains("short"),"no word of the wire: "+squad.Feedback);
-            Require(carrier.Feedback!=null && carrier.Feedback.Contains("short"),"no word of the tank traps: "+carrier.Feedback);
+            Require(squad.Reply==OrderReply.Short && squad.Feedback?.Contains("short")==true,"no word of the wire: "+squad.Feedback);
+            Require(carrier.Reply==OrderReply.Short && carrier.Feedback?.Contains("short")==true,"no word of the tank traps: "+carrier.Feedback);
             Require(used<120,$"{used} route searches while walled off");
             return $"walled off, stopped short with {used} searches";
         }
@@ -3446,7 +3446,7 @@ namespace Siltline.Editor
             removed.Integrity=0;
             Advance(halt,5);
             Require(moving.Holding && walkers.Holding && moving.Target<0 && walkers.Garrison==null &&
-                moving.Feedback.Contains("collapsed"),"lost building released Hold before the order could start");
+                moving.Reply==OrderReply.Refused && moving.Feedback.Contains("collapsed"),"lost building released Hold before the order could start");
             var sentries=halt.StageCheck(1,Role.Scout,destination.Door);
             var held=halt.Groups[sentries.Id];
             Require(halt.Garrison(held,destination),"second building order refused");

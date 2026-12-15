@@ -25,6 +25,7 @@ namespace Siltline
     public readonly struct Direction
     {
         public readonly Directive Kind;
+        internal readonly MovePurpose Purpose;
         public readonly int Group, Building;
         public readonly Vector2 Point;
         public readonly string Reason;
@@ -41,11 +42,22 @@ namespace Siltline
             Building = building;
         }
 
+        Direction(int group,Vector2 point,string reason,MovePurpose purpose) : this(group,point,reason)
+        {
+            Purpose=purpose;
+        }
+
+        internal static Direction Attack(int group,Vector2 point) =>
+            new Direction(group,point,"Attack",MovePurpose.Attack);
+        internal static Direction DefendBase(int group,Vector2 point) =>
+            new Direction(group,point,"Defend the base",MovePurpose.DefendBase);
+
         Direction(Directive kind, Works type, Role role, Vector2 point, float yaw, List<Vector2> path, string reason,
             Tech tech=default,int building=-1)
         {
             Kind = kind;
             Group = -1;
+            Purpose=MovePurpose.Other;
             Building = building;
             Point = point;
             Reason = reason;
@@ -627,7 +639,7 @@ namespace Siltline
             foreach (var g in responders)
             {
                 if (!runs.TryGetValue(g.Id,out var run)) runs[g.Id]=run=new Run();
-                if (g.Pending || g.Role==Role.Medic && (OnDuty(g) || (g.Wounded+g.Dead)*2>=g.People.Length ||
+                if (!g.AllowsDispatch || g.Role==Role.Medic && (OnDuty(g) || (g.Wounded+g.Dead)*2>=g.People.Length ||
                     StockLow(g) || recovering.ContainsKey(g.Id)))
                 {
                     assigned.Add(g.Id);
@@ -640,8 +652,8 @@ namespace Siltline
                     float distance=Vector2.Distance(g.Position,run.Job.At);
                     if (distance<run.Distance-4 || distance<=10) { run.Progress=now; run.Distance=distance; }
                     if (distance>10 && (now-run.Progress>=900 || run.Issued>=0 && g.OrderedAt>=run.Issued &&
-                        g.ReportedAt>=g.OrderedAt && g.Feedback!=null &&
-                        (g.Feedback.Contains("Cannot reach") || g.Feedback.Contains("no way through"))))
+                        g.ReportedAt>=g.OrderedAt &&
+                        (g.Reply is OrderReply.Unreachable or OrderReply.Short or OrderReply.HeldUp)))
                     {
                         run.FailedAt=run.Job.At;
                         run.Retry=now+1000;
@@ -1396,10 +1408,10 @@ namespace Siltline
             goals[flank]=phase==0 ? swung<swing.Count ? swing[swung] : flankWay : phase==1 ? flankPost : Breach(mover,flankPost,mark);
             foreach (var g in available)
             {
-                if (g.Id==flank) Task(g,new Direction(g.Id,goals[flank],phase==2 ? "Attack" : "Flank"),tick,0,true);
+                if (g.Id==flank) Task(g,phase==2 ? Direction.Attack(g.Id,goals[flank]) : new Direction(g.Id,goals[flank],"Flank"),tick,0,true);
                 // Settled near its post, the fire group is left to find its own cover.
                 else if (g.Id==support && (closing || g.EnRoute || (g.Position-firePost).sqrMagnitude>=arrivalRadiusSquared))
-                    Task(g,new Direction(g.Id,goals[support],closing ? "Attack" : feint ? "Feint" : "Support by fire"),tick,0,true);
+                    Task(g,closing ? Direction.Attack(g.Id,goals[support]) : new Direction(g.Id,goals[support],feint ? "Feint" : "Support by fire"),tick,0,true);
             }
             Escort(reports,tick);
         }
@@ -1843,7 +1855,7 @@ namespace Siltline
                 Role.Sniper=>anchor+side*9,
                 _=>anchor-side*13
             };
-            if (g.Feedback!=null && g.Feedback.Contains("Cannot reach") && (post.point-point).sqrMagnitude<9)
+            if (g.Reply==OrderReply.Unreachable && (post.point-point).sqrMagnitude<9)
                 point=anchor-(point-anchor);
             point=Battlefield.Clamp(point);
             if (map!=null && map.Routes.NearestReachable(g.Position,point,Travel.Foot,out var open,12)) point=open;
@@ -1867,7 +1879,7 @@ namespace Siltline
             int pendingDefenders=0, pendingMembers=0;
             foreach (var g in reports.Units)
             {
-                if (g.Party>=0 || !g.Ready || g.Busy || g.ReportedAt<0 || tick-g.ReportedAt>=CommandPost.Expiry)
+                if (g.Party>=0 || !g.Ready || g.Reserved || g.Busy || g.ReportedAt<0 || tick-g.ReportedAt>=CommandPost.Expiry)
                 {
                     assault.Remove(g.Id);
                     continue;
@@ -1880,7 +1892,7 @@ namespace Siltline
                 if (g.Pending)
                 {
                     posted.Add(g.Role);
-                    if (g.Task=="Defend the base") { ++pendingDefenders; pendingMembers+=g.Present; }
+                    if (g.Purpose==MovePurpose.DefendBase) { ++pendingDefenders; pendingMembers+=g.Present; }
                     continue;
                 }
                 // Leave standby workers to Dispatch; a move would revoke their
@@ -1942,7 +1954,7 @@ namespace Siltline
                 void Assign(ref Group group)
                 {
                     if (quota<=0 || !CanRespond(group)) return;
-                    Task(group,new Direction(group.Id,at,"Defend the base"),tick,120,true);
+                    Task(group,Direction.DefendBase(group.Id,at),tick,120,true);
                     budget-=group.Present;
                     group=null;
                     --quota;
@@ -2211,7 +2223,7 @@ namespace Siltline
                     var from=axis[g.Id];
                     var point=g.Id==cover ? from : Breach(g,from,objective);
                     // Held up by wire or tank traps: try the other approach.
-                    if (g.Feedback != null && (g.Feedback.Contains("short") || g.Feedback.Contains("Held up")) && approaches.Count > 1)
+                    if ((g.Reply is OrderReply.Short or OrderReply.HeldUp) && approaches.Count > 1)
                     {
                         axis[g.Id] = approaches[(approaches.IndexOf(from)+1)%approaches.Count];
                         point = axis[g.Id];
@@ -2223,7 +2235,7 @@ namespace Siltline
             }
             foreach (var g in available)
                 if (assault.Contains(g.Id) && sent.TryGetValue(g.Id,out var goal))
-                    Task(g,new Direction(g.Id,goal,"Attack"),tick,g.Task=="Attack"?600:200);
+                    Task(g,Direction.Attack(g.Id,goal),tick,g.Purpose==MovePurpose.Attack?600:200);
             Escort(reports,tick);
         }
 
@@ -2335,13 +2347,13 @@ namespace Siltline
 
         bool Blocked(Group g,Structure b,int tick)
         {
-            if (g.Target==b.Id && g.Feedback!=null && g.Feedback.Contains("Cannot reach") && tick-g.OrderedAt<900)
+            if (g.Target==b.Id && g.Reply==OrderReply.Unreachable && tick-g.OrderedAt<900)
                 avoidBuildings[b.Id]=g.OrderedAt+1200;
             return avoidBuildings.TryGetValue(b.Id,out int until) && tick<until;
         }
 
         bool CanTask(Group g,int tick,int patience,bool urgent) =>
-            !g.Pending && (!lastTask.TryGetValue(g.Id,out int last) || tick-last>=Mathf.Max(urgent?100:200,patience));
+            g.AllowsDispatch && (!lastTask.TryGetValue(g.Id,out int last) || tick-last>=Mathf.Max(urgent?100:200,patience));
 
         static bool AtOrHeadingTo(Group g,Vector2 point) => g.EnRoute
             ? (g.Destination-point).sqrMagnitude<40 : (g.Position-point).sqrMagnitude<12;

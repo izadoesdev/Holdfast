@@ -355,11 +355,16 @@ namespace Siltline
         }
     }
 
+    // Labels can change without changing dispatch, retry or acknowledgement.
+    internal enum OrderReply : byte { Update, Acknowledged, Refused, Unreachable, Short, HeldUp }
+    internal enum MovePurpose : byte { Other, Direct, DefendBase, Attack }
+
     // The requested and accepted orders can differ while a message travels.
     // Copy their map details together so a refusal restores the entire assignment.
     internal struct OrderDetails
     {
         public Intent? Kind;
+        public MovePurpose Purpose;
         public int OrderedAt;
         public string Task, Place;
         public Vector2[] TrenchPosts;
@@ -453,13 +458,16 @@ namespace Siltline
         internal StaffRequest Staffing;
         public bool Pending => Issued > Acknowledged;
         internal bool Holding => !Pending && Order==Intent.Hold;
-        internal bool AllowsDispatch => !Pending && !Holding && Staffing==null;
+        internal bool Reserved => Holding || Staffing!=null;
+        internal bool AllowsDispatch => !Pending && !Reserved;
 
         // The same rule drives both the placement preview and automatic assignment.
         // The dispatcher knows a job finished before the crew's next roll call.
         internal bool AvailableForWork(int now) => AllowsDispatch && !Posted &&
             (Order==Intent.Work || !ActiveOrder && (Order==null || now-OrderedAt>45*Production.TicksPerSecond));
-        public string Task { get => details.Task; internal set => details.Task=value; }
+        public string Task => details.Task;
+        internal MovePurpose Purpose => details.Purpose;
+        internal OrderReply Reply { get; set; }
         public string Place { get => details.Place; internal set => details.Place=value; }
         internal Vector2[] TrenchPosts => details.TrenchPosts;
         internal bool Posted => Garrison>=0 || Target>=0 || TrenchPosts!=null;
@@ -512,7 +520,7 @@ namespace Siltline
                     return "Needs aid";
                 }
                 if (Party>=0) return "Returning to FOB";
-                if (Pending) return Task=="Move" ? Label("Sent to ",Place) : Label("Sent: ",Task);
+                if (Pending) return Purpose==MovePurpose.Direct ? Label("Sent to ",Place) : Label("Sent: ",Task);
                 if (Busy) return WorkPaused ? "Taking shelter" : EnRoute ? Label("To site ",Place) : Task;
                 if (Garrison>=0 && !EnRoute) return Label(Contact ? "Contact at " : "Holding ",GarrisonName);
                 if (People[0].Transferring) return "Transferring stores";

@@ -42,7 +42,8 @@ namespace Siltline
             at = MoveGoal(at);
             if (!Map.PassableGoal(at,g.Stats.Travel)) return false;
             run &= g.Stats.Human;
-            Transmit(blue[g.Id],Intent.Move,at,run ? "Run" : "Move",run:run,arrival:arrival.normalized,staffing:staffing);
+            Transmit(blue[g.Id],Intent.Move,at,run ? "Run" : "Move",run:run,arrival:arrival.normalized,
+                staffing:staffing,purpose:run ? MovePurpose.Other : MovePurpose.Direct);
             return true;
         }
 
@@ -78,7 +79,8 @@ namespace Siltline
         // Headquarters owns replacement, reservations and numbering. A queued
         // job only becomes an order when dispatched, so it keeps its successors.
         int IssueOrder(Section s,Intent intent,Vector2 at,string text,Tasking task,
-            Assignment job=null,Structure building=null,Vector2[] posts=null,StaffRequest staffing=null)
+            Assignment job=null,Structure building=null,Vector2[] posts=null,StaffRequest staffing=null,
+            MovePurpose purpose=MovePurpose.Other)
         {
             var desk=Desk(s.Side);
             var record=desk.Units[s.Id];
@@ -99,7 +101,7 @@ namespace Siltline
             int serial=++record.Issued;
             record.ApplyOrder(new OrderDetails
             {
-                Kind=intent, OrderedAt=Ticks, Place=Location(at), Task=text,
+                Kind=intent, Purpose=purpose, OrderedAt=Ticks, Place=Location(at), Task=text,
                 TrenchPosts=posts, Building=keepsPost ? s.Accepted.Building : building?.Id
             },mission ? record.Position : at);
             desk.LogAt(Ticks,$"{record.Call} / {text} / {record.Place}",mission);
@@ -117,20 +119,20 @@ namespace Siltline
             record.PendingWork=null;
             if (cancelled || building?.Collapsed==true || !possible || !s.Leader.Mobile)
             {
-                s.FailOrder(cancelled ? "Job cancelled" :
-                    building?.Collapsed==true ? building.Name+" collapsed" : "Unable to proceed");
+                s.Respond(cancelled ? "Job cancelled" :
+                    building?.Collapsed==true ? building.Name+" collapsed" : "Unable to proceed",OrderReply.Refused);
                 network.Report(s,Supported(s));
                 return false;
             }
             s.LastOrder=serial;
-            s.OrderFailed=false;
             s.Accepted=record.Details;
             s.Mission=null;
             return true;
         }
 
         void Transmit(Section s, Intent intent, Vector2 at, string text, Assignment job = null, Structure building = null,
-            bool run=false, Vector2 arrival=default,Vector2[] posts=null,StaffRequest staffing=null)
+            bool run=false, Vector2 arrival=default,Vector2[] posts=null,StaffRequest staffing=null,
+            MovePurpose purpose=MovePurpose.Other)
         {
             var network=s.Side>0 ? outbound : inland;
             var record=Desk(s.Side).Units[s.Id];
@@ -139,11 +141,11 @@ namespace Siltline
                 Intent.Garrison => Tasking.Building, Intent.Work => Tasking.Work,
                 Intent.Hold or Intent.SupplyWait => Tasking.Hold, _ => run ? Tasking.Run : Tasking.Move
             };
-            int serial=IssueOrder(s,intent,at,text,task,job,building,posts,staffing);
+            int serial=IssueOrder(s,intent,at,text,task,job,building,posts,staffing,purpose);
             network.Send(s,Supported(s),() =>
             {
                 if (!ReceiveOrder(s,record,serial,network,building:building)) return;
-                s.Response = "Copy: "+text.ToLowerInvariant();
+                s.Respond("Copy: "+text.ToLowerInvariant(),OrderReply.Acknowledged);
                 var prior=s.Work;
                 if (prior!=job) Leave(s);
                 s.Work=job;
@@ -156,7 +158,7 @@ namespace Siltline
                     s.Heading=Vector2.zero;
                     if (!s.Leader.Hold(Map,post,serial))
                     {
-                        s.FailOrder("Cannot reach "+post.Name);
+                        s.Respond("Cannot reach "+post.Name,OrderReply.Unreachable);
                         EndApproach(s,stuck:true);
                     }
                     else for (int i=0;i<s.People.Length;i++)
@@ -212,14 +214,14 @@ namespace Siltline
                         {
                             if (!person.Accept(Map,job == null && !halt ? at : point,serial))
                             {
-                                s.FailOrder("Cannot reach destination");
+                                s.Respond("Cannot reach destination",OrderReply.Unreachable);
                                 EndApproach(s,stuck:true);
                                 break;
                             }
                             if (person.Short)
                             {
                                 float gap = (person.Destination-at).magnitude;
-                                s.FailOrder($"Stopping {gap:F0} m short: no way through");
+                                s.Respond($"Stopping {gap:F0} m short: no way through",OrderReply.Short);
                                 if (job != null) { EndApproach(s,stuck:true); break; }
                             }
                         }
@@ -1120,7 +1122,7 @@ namespace Siltline
                 while (section.Queue.Remove(job)) { }
                 if (section.Work != job) continue;
                 EndApproach(section,completed);
-                section.Response = response;
+                section.Respond(response);
                 (section.Side > 0 ? outbound : inland).Report(section,Supported(section));
             }
             return true;

@@ -678,7 +678,7 @@ namespace Siltline
                     var order=team.Role is Role.Guard or Role.AntiArmor ? heavy : eyes;
                     foreach (var duty in order)
                         if (Posted(post,duty)<Capacity(duty)) { p.Posting=duty; break; }
-                    team.Response=$"Posted at {post.Name}";
+                    team.Respond($"Posted at {post.Name}");
                 }
             }
             foreach (var post in f.Sites)
@@ -746,7 +746,7 @@ namespace Siltline
             p.ErrandStock=post.Ammo;
             p.ErrandAt=Ticks;
             p.ErrandOrder=p.LastOrder;
-            p.Team.Response=$"Runner to {(source ?? post.Parent).Name}";
+            p.Team.Respond($"Runner to {(source ?? post.Parent).Name}");
         }
 
         // A runner walks the report to the parent site and back. Shot or

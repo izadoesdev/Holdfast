@@ -100,7 +100,7 @@ namespace Siltline
                 g.UnderFire = true;
                 return;
             }
-            if (!g.UnderFire && g.EnRoute && !report.Moving && !report.Working && report.Number == g.Issued &&
+            if (!g.UnderFire && g.EnRoute && !report.Moving && !report.Working && !report.Unable && report.Number == g.Issued &&
                 (report.AtPoint - report.Destination).sqrMagnitude < 64 &&
                 Caption(g, now, "In position", false, 60))
                 Net?.Arrived(g, now);
@@ -147,7 +147,7 @@ namespace Siltline
             // Strength and movement follow from member conditions and duties below.
             ReviewPending = ReviewPending || first || report.Safe || report.At-g.ReportedAt>=240 ||
                 report.Number!=g.Acknowledged || report.AtPoint!=g.Position || report.Contact!=g.Contact ||
-                report.Working!=g.Busy || report.Paused!=g.WorkPaused || report.Response!=g.Feedback ||
+                report.Working!=g.Busy || report.Paused!=g.WorkPaused || report.Reply!=g.Reply ||
                 report.Garrison!=g.Garrison || report.Held!=g.Held ||
                 report.Number>=g.Issued && report.Destination!=g.Destination;
             // The unit's answer to the latest order always gets through: the
@@ -231,6 +231,7 @@ namespace Siltline
             g.Busy = report.Working;
             g.WorkPaused=report.Paused;
             g.Feedback = report.Response;
+            g.Reply=report.Reply;
             g.Garrison = report.Garrison;
             g.Held = report.Held;
             g.GarrisonName = report.GarrisonName;
@@ -242,7 +243,8 @@ namespace Siltline
     {
         public readonly int Id, Number, At, Wounded, Present, Garrison, Held, Dead;
         public readonly OrderDetails Accepted;
-        public readonly bool Unable;
+        public readonly OrderReply Reply;
+        public bool Unable => Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short or OrderReply.HeldUp;
         public readonly bool Safe, Contact, Moving, Working, Paused, OnMission;
         public readonly Vector2 AtPoint, Destination;
         public readonly string Response, GarrisonName;
@@ -255,14 +257,15 @@ namespace Siltline
             AtPoint = s.Position;
             Number = s.LastReceived;
             Accepted = s.Accepted;
-            bool heldUp=s.Leader.HeldUp;
-            Unable = s.OrderFailed || heldUp;
+            // A temporary obstruction clears on recovery without overwriting the last reply.
+            Reply=s.Leader.HeldUp && (s.Reply is OrderReply.Update or OrderReply.Acknowledged)
+                ? OrderReply.HeldUp : s.Reply;
             Safe = s.Safe;
             Destination = s.Destination;
             Working = s.Work != null;
             OnMission=s.Mission!=null;
             Paused=Working && s.Work.ResumeAt>tick;
-            Response = heldUp && !s.OrderFailed ? "Held up: no way through" : s.Response;
+            Response = Reply==OrderReply.HeldUp ? "Held up: no way through" : s.Response;
             People = new PersonReport[s.People.Length];
             GarrisonName = null;
             Wounded = Present = Held = Dead = 0;

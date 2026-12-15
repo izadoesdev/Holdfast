@@ -424,9 +424,14 @@ namespace Siltline.Editor
             var workshop=Register(reports,field,Role.Workshop,home,1);
             var truck=Register(reports,field,Role.Hauler,home,1);
             var spare=Register(reports,field,Role.Hauler,home+Vector2.left*15,1);
+            var held=Register(reports,field,Role.Hauler,low.Position-Vector2.right*20,0);
+            held.Accepted.Kind=Intent.Hold;
+            held.LastOrder=held.LastReceived=reports.Units[held.Id].Issued=1;
+            reports.Receive(new RollCall(held,1),1);
             bool Sent(Section team,Vector2 point,float radius=1) =>
                 ai.Orders.Exists(d=>d.Group==team.Id && Vector2.Distance(point,d.Point)<radius);
             ai.Think(reports,1,false);
+            Require(!ai.Orders.Exists(d=>d.Group==held.Id),"service dispatcher diverted a held truck");
             Require(Sent(ambulance,injury.People[0].Position) && Sent(medic,fallen.People[0].Position),
                 "Recovery and field care did not split the calls");
             Require(Sent(workshop,work.Start,12),"Workshop not sent within service range of active construction");
@@ -438,17 +443,17 @@ namespace Siltline.Editor
             record.Issued++;
             ai.Think(reports,101,false);
             Require(!ai.Orders.Exists(d=>d.Group>=ambulance.Id),"Repeated pending or recent service order");
-            record.Acknowledged=record.Issued;
-            record.OrderedAt=1;
-            record.ReportedAt=201;
-            record.Feedback="Held up: no way through";
+            truck.LastReceived=truck.LastOrder=record.Issued;
+            truck.Accepted.OrderedAt=1;
+            truck.Respond("Delivery delayed",OrderReply.Unreachable);
+            reports.Receive(new RollCall(truck,201),201);
             ai.Think(reports,201,false);
             Require(Sent(spare,low.Position) && !Sent(truck,low.Position),"Failed delivery was not reassigned");
 
             var depot=new Site { Type=Works.Depot,Position=home+Vector2.up*48,Side=-1,Ammo=200 };
             own.Sites.Add(depot);
             truck.Reserve=0;
-            truck.LastReceived=truck.LastOrder=record.Acknowledged;
+            truck.Respond("Ready");
             reports.Receive(new RollCall(truck,501),501);
             own.Works.Clear();
             ai.Think(reports,501,false);

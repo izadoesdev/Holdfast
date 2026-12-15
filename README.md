@@ -215,8 +215,9 @@ Incapacitated people need someone to carry them.
 
 **Request medic team** trains a squad at the FOB and sends it to the medbay.
 The order waits through shortages and replaces lost teams at normal cost.
-Cancel training for a refund. Giving the squad a direct order ends automatic
-cover. A medbay works without a dedicated squad.
+Cancel training for a refund. Cancelling a dispatch stops the whole squad,
+including medics waiting for a blocked route. Giving the squad a direct order
+ends automatic cover. A medbay works without a dedicated squad.
 
 ## Map views
 
@@ -314,7 +315,7 @@ or help level sites. Dispatch checks queued work first and revisits availability
 once a second while work remains. After a move, an idle crew can take automatic
 work once 45 seconds have passed since the order. **Hold** lasts until you
 give that crew another order. Other available crews can still take the plan.
-A posted garrison stays put.
+Crews posted inside a building stay there after work until you reassign them.
 
 **Hold (X)** clears queued work and ends a truck's assigned route. Use **Pause**
 on the supply route to keep it for later. A stationary drone team continues
