@@ -128,6 +128,7 @@ namespace Siltline
         readonly HashSet<int> claimed = new HashSet<int>();
         readonly HashSet<int> assault = new HashSet<int>();
         readonly Dictionary<int,int> recovering=new();
+        readonly HashSet<int> lightDuty=new();
         enum Service { Freight, Reload, Aid, Recovery, Workshop, Relay, Standby }
         readonly struct Request
         {
@@ -519,7 +520,13 @@ namespace Siltline
                 {
                     int losses=g.Wounded+g.Dead;
                     hurt.TryGetValue(g.Id,out int before);
-                    if (losses>before) scars.Add((g.Position,tick));
+                    if (losses>before)
+                    {
+                        scars.Add((g.Position,tick));
+                        lightDuty.Remove(g.Id);
+                    }
+                    if (losses<before && recovering.ContainsKey(g.Id)) recovering[g.Id]=tick+300;
+                    if (losses*2<g.People.Length) lightDuty.Remove(g.Id);
                     hurt[g.Id]=losses;
                 }
                 if (!review || g.Party>=0 || g.Safe) continue;
@@ -650,7 +657,7 @@ namespace Siltline
             {
                 if (!runs.TryGetValue(g.Id,out var run)) runs[g.Id]=run=new Run();
                 if (!g.AllowsDispatch || g.LowAmmo || recovering.ContainsKey(g.Id) ||
-                    g.Role==Role.Medic && (OnDuty(g) || (g.Wounded+g.Dead)*2>=g.People.Length))
+                    g.Role==Role.Medic && (OnDuty(g) || NeedsRest(g)))
                 {
                     assigned.Add(g.Id);
                     if (!g.Pending) run.Active=false;
@@ -1177,6 +1184,24 @@ namespace Siltline
             foreach (var p in g.People)
                 points+=p.Condition switch { Condition.Fit=>2,Condition.Injured or Condition.Exhausted=>1,_=>0 };
             return points;
+        }
+
+        bool NeedsRest(Group g) => g.Stats.Human && (g.Wounded+g.Dead)*2>=g.People.Length &&
+            !lightDuty.Contains(g.Id);
+
+        // An uncollected loss has no replacement on the way. The medic still
+        // gets the pickup from Needs, even after the survivors return to duty.
+        bool AwaitingCare(Group g)
+        {
+            foreach (var p in g.People)
+            {
+                if (p.Duty==Duty.Evacuated || p.CarePartner!=null) return true;
+                if (p.Condition is Condition.Unable or Condition.Injured && Covered(p.Position,false)) return true;
+                if (!p.Recovered || own.Personnel==0) continue;
+                int share=Mathf.CeilToInt((float)g.Stats.Cost/g.Stats.Members);
+                if (own.Supplies>=Mathf.RoundToInt(share*(100-own.Bonus(Tech.Cadre))/100f)) return true;
+            }
+            return false;
         }
 
         Vector2 RecoveryPoint(Group g,bool stock)
@@ -1926,8 +1951,17 @@ namespace Siltline
                 // availability for the next construction order.
                 if (g.Role is Role.Mole or Role.Engineer or Role.Specialist or Role.Hauler or Role.Workshop or Role.Ambulance) continue;
                 if (g.Role==Role.Medic && OnDuty(g)) continue;
-                bool casualties=g.Stats.Human && (g.Wounded+g.Dead)*2>=g.People.Length;
+                bool casualties=NeedsRest(g);
                 bool low=g.LowAmmo;
+                // Give each replacement a muster and a roll call. Only a change
+                // in strength buys more time at the yard.
+                if (casualties && !low && recovering.TryGetValue(g.Id,out int due) && Covered(g.Position,false))
+                {
+                    if (tick<due && AwaitingCare(g)) continue;
+                    recovering.Remove(g.Id);
+                    lightDuty.Add(g.Id);
+                    casualties=false;
+                }
                 bool delivery=low && supplied.Contains(g.Id);
                 if (casualties || low && (!delivery || g.EmptyAmmo))
                 {
@@ -1953,6 +1987,11 @@ namespace Siltline
                 if (Profile.Armored(g.Role))
                 {
                     if (!runs.TryGetValue(g.Id,out var run) || !run.Active) armour.Add(g);
+                    continue;
+                }
+                if (towns.Count==0 && lightDuty.Contains(g.Id) && g.Role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper)
+                {
+                    if (!Engaged(g,tick)) Defend(g,tick,reports);
                     continue;
                 }
                 if (g.Role==Role.AntiArmor && hunting) { hunters.Add(g); continue; }
