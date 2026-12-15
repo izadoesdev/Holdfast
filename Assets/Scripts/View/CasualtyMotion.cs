@@ -867,6 +867,12 @@ namespace Siltline
                 else
                 {
                     Solve(bones[arm],bones[arm+1],wrist.position,joint,elbow,.082f,.056f);
+                    // A clamped reach can place the wrist uphill of the
+                    // simulated hand. Refit there before orienting the palm.
+                    var tip=wrist.position;
+                    float support=ground.Support(tip,.056f*scale,out _);
+                    if (tip.y<support)
+                        Solve(bones[arm],bones[arm+1],tip,tip+Vector3.up*(support-tip.y),elbow,.082f,.056f);
                     // Preserve forearm length while a loose hand drops to the
                     // surface. The mitten and detailed glove share this axis.
                     var direction=(hand-joint).normalized;

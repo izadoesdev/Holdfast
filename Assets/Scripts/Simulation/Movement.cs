@@ -806,7 +806,9 @@ namespace Siltline
                 float along = Vector2.Dot(d,facing), side = Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(facing)));
                 // Someone alongside the hull stops it too, until they step clear;
                 // people pressed to the side of a lane let it pass.
-                if (along < -2.6f || along > 10 || side > (along < 3.4f ? RoadUser.HalfWidth : 1.55f)) continue;
+                // The wide approach margin starts at the nose. On a long
+                // truck the front axle is still alongside the walker.
+                if (along < -2.6f || along > 10 || side > (along < driver.HalfLength ? RoadUser.HalfWidth : 1.55f)) continue;
                 // Someone down can't step clear, but a vehicle driving away
                 // from them (they lie by the rear half of the hull) may go.
                 if (!b.Mobile && along<=0) continue;
@@ -1956,7 +1958,11 @@ namespace Siltline
                 // Within a few lengths of the spot and held by something that
                 // isn't moving off it (a vehicle parked or stuck there, someone
                 // down in the road): park here, short of it.
-                if (mode == Travel.Wheel && left < 20 && (Duty == Duty.Moving || Duty == Duty.Returning) &&
+                // A detour around a parked neighbour can be longer than
+                // the original trip. Report the obstruction within one hull
+                // length once the bypass has failed, even on a tight bend.
+                if (mode == Travel.Wheel && (Duty == Duty.Moving || Duty == Duty.Returning) &&
+                    (left < 20 || Driver!=null && direct<2*Driver.HalfLength && !detourFound && detourTried>=0) &&
                     (Driver?.Behind is { } ahead && (!ahead.Moving || ahead.Still >= 60) || Driver?.HeldBy is { Mobile: false }))
                 {
                     steps.Clear();
@@ -2316,7 +2322,7 @@ namespace Siltline
                 return;
             }
             float braking=ServiceBrake;
-            float limit=nav.RoadSpeed(steps,cursor,Position,speed,braking,Tracked?1.9f:2.7f,docking && cursor+2==steps.Count);
+            float limit=!Tracked && Headway<=0 ? 0 : nav.RoadSpeed(steps,cursor,Position,speed,braking,Tracked?1.9f:2.7f,docking && cursor+2==steps.Count);
             if (!Tracked)
             {
                 var from=Position;

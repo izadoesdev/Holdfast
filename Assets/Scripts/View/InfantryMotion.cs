@@ -761,7 +761,8 @@ namespace Siltline
                 float effort=trunk.Drive(lead/35,timing);
                 // Subtract the turn the feet actually completed. The pelvis
                 // can wait for a foot to land even with a large requested yaw.
-                float response=.112f+.012f*fatigue+.04f*neck.Tension;
+                // Let a new glance lead the loaded shoulders on a pivot.
+                float response=.076f+.012f*fatigue+.04f*neck.Tension;
                 Gaze=Mathf.SmoothDamp(Gaze-step,60*look,ref eyeSpeed,response,500,dt);
                 float rate=Mathf.Clamp(step/(dt*180),-1,1);
                 float target=35*effort*(.94f-.21f*load)-rate*(5+2*load);

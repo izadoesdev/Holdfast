@@ -350,6 +350,10 @@ namespace Siltline
             int paused=game.Ticks;
             int shortcut=field.Prefs.Fast.Value;
             Check(field.MatchSpeed==1,"match did not start at 1x");
+            Input(click:Action.ToggleSidebar);
+            yield return null;
+            Input();
+            yield return null;
             Input(click:Action.Speed,id:FieldGame.HalfSpeed);
             yield return null;
             Input();
@@ -401,6 +405,10 @@ namespace Siltline
             for (int i=0;i<24;i++) yield return null;
             Frame(Panel.Field);
             Check(!hud.ExpandedMap && Vector2.Distance(field.Rig.Focus,game.Towns[2].Center)<1,"chart label did not frame town");
+            Input(click:Action.ToggleScore);
+            yield return null;
+            Input();
+            yield return null;
             Input(click:Action.Town);
             yield return null;
             Input();
@@ -411,6 +419,10 @@ namespace Siltline
             int infantryId=-1;
             foreach (var g in game.Groups) if (g.Role==Role.Line) infantryId=g.Id;
             Check(infantryId>=0,"no infantry");
+            Input(click:Action.ToggleRoster);
+            yield return null;
+            Input();
+            yield return null;
             Input(click:Action.Group,id:infantryId);
             yield return null;
             Frame(Panel.Field);
@@ -422,6 +434,10 @@ namespace Siltline
             yield return null;
             Frame(Panel.Field);
             Check(field.Selection.Count==2 && !game.Groups[1].Stats.Human,"mixed selection missing");
+            Input();
+            yield return null;
+            Input(click:Action.ToggleUnit);
+            yield return null;
             Input();
             yield return null;
             Input(click:Action.Posture,id:(int)Stance.Prone);
@@ -458,6 +474,13 @@ namespace Siltline
             Frame(Panel.Field);
             Input();
             yield return null;
+            if (!hud.HasPanelControl(Action.Posture,-1))
+            {
+                Input(click:Action.ToggleUnit);
+                yield return null;
+                Input();
+                yield return null;
+            }
             Input(click:Action.Posture,id:-1);
             yield return null;
             Frame(Panel.Field);
@@ -595,6 +618,10 @@ namespace Siltline
             Check(!field.CanReturn && field.Message.Contains("No alerts"),"rematch retained radio locations");
             Input();
             yield return null;
+            Input(click:Action.ToggleRoster);
+            yield return null;
+            Input();
+            yield return null;
             Input(click:Action.Group,id:infantryId);
             yield return null;
             Input();
@@ -711,6 +738,10 @@ namespace Siltline
             yield return null;
             Check(field.Selection.Count==1 && field.First==excavator && excavator.Call=="Excavator 01",
                 "shortcut 2 did not select the single starting excavator");
+            Input();
+            yield return null;
+            Input(click:Action.ToggleScore);
+            yield return null;
             Input();
             yield return null;
             Input(click:Action.Town,right:true);

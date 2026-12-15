@@ -415,9 +415,13 @@ namespace Siltline.Editor
             int ticks=0;
             do
             {
-                nav.NewTick(ticks+2);
-                Check(nav.FootSpent<=Routes.FootBudget,"foot searches exceeded the tick limit");
-            } while (nav.FootSpent==Routes.FootBudget && ++ticks<60);
+                // Enter and leave a crowd mid-search. Neither transition
+                // may discard, duplicate or restart the waiting orders.
+                nav.NewTick(ticks+2,(ticks&1)==0 ? 180 : 6);
+                Check(nav.FootSpent<=nav.WalkSlice && nav.WalkSlice<=Routes.FootBudget,
+                    "foot searches exceeded the tick limit");
+                if (ticks==0) Check(nav.WalkSlice<Routes.FootBudget,"no time reserved for crowd movement");
+            } while (nav.FootSpent==nav.WalkSlice && ++ticks<60);
             Check(nav.Expanded==2*full,$"resumed search repeated or skipped cells: {nav.Expanded}, full {full}, searches {nav.Searches}, ticks {ticks}");
             Check(ticks<60 && leader.StepsLeft>=path.Count && squad.People[1].StepsLeft>1,"did not finish deferred paths");
             Check(nav.Searches==2,"followers repeated their leader's search");

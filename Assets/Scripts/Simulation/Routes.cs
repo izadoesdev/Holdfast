@@ -49,16 +49,21 @@ namespace Siltline
         // One in-flight search, not a map-sized heap per walker. Previews and
         // vehicles can use the immediate frontier while this one is suspended.
         internal const int FootBudget = 960;
+        internal int WalkSlice { get; private set; } = FootBudget;
         internal int FootSpent { get; private set; }
         readonly Queue<(Person walker,int request)> waiting = new();
         internal void PrepareFoot() => foot ??= new Frontier();
 
-        public void NewTick(int tick=0)
+        public void NewTick(int tick=0,int participants=0)
         {
+            // In a crowded battle walking and avoidance take a larger share
+            // of the tick. Resume the same searches in smaller slices, using
+            // the roster size so replays are independent of CPU speed.
+            WalkSlice=participants>=128 ? 640 : FootBudget;
             spent = FootSpent = 0;
             now = tick;
             Largest = default;
-            while (waiting.Count!=0 && FootSpent<FootBudget)
+            while (waiting.Count!=0 && FootSpent<WalkSlice)
             {
                 var (walker,request)=waiting.Peek();
                 if (!walker.ResumeFoot(this,request,tick)) break;
@@ -637,7 +642,7 @@ namespace Siltline
 
         // Local alternatives are disposable: never resume a search through
         // temporary vehicle footprints after those vehicles have moved.
-        bool FootSpare => waiting.Count==0 && FootSpent<FootBudget;
+        bool FootSpare => waiting.Count==0 && FootSpent<WalkSlice;
         internal bool TryFootDetour(Vector2 from,Vector2 to,List<Vector2> path) =>
             FootSpare &&
             Plan(from,to,Travel.Foot,path,immediate,true)==true;
@@ -663,7 +668,7 @@ namespace Siltline
             long t = Timings.Now;
             long before = Expanded;
             int start=spent;
-            int limit=limited ? spent+FootBudget-FootSpent : int.MaxValue;
+            int limit=limited ? spent+WalkSlice-FootSpent : int.MaxValue;
             if (!resume || work.Revision!=RevisionOf(mode)) work.Paused=false;
             bool? found = Search(from,to,mode,path,work,limit);
             if (found.HasValue) work.Paused=false;
@@ -692,10 +697,18 @@ namespace Siltline
                 path.Add(end);
                 return true;
             }
-            if (!work.Paused && Layer(mode).Area(first)!=Layer(mode).Area(target))
+            var layer=layers[mode==Travel.Foot ? 0 : 1];
+            if (!work.Paused)
             {
-                ++Failures;
-                return false;
+                // A temporary footprint is used for just this pair. Rebuild
+                // its pieces, but don't relabel every island in the district.
+                bool detour=temporary.Count!=0;
+                layer.Refresh(relabel:!detour);
+                if (detour ? !layer.Connected(first,target) : layer.Area(first)!=layer.Area(target))
+                {
+                    ++Failures;
+                    return false;
+                }
             }
 
             int tx = target % Width, ty = target / Width;
@@ -709,7 +722,7 @@ namespace Siltline
                 if (spent>=limit) return null;
                 ++Searches;
                 work.Begin(RevisionOf(mode));
-                if (guided) work.BeginGuide(Layer(mode),first,target);
+                if (guided) work.BeginGuide(layer,first,target);
             }
             if (guided && !work.FinishGuide(ref spent,limit)) return null;
             var cost=work.cost;
@@ -725,9 +738,11 @@ namespace Siltline
             }
             lastEstimate=work.EstimateAtStart;
             lastCost=-1;
-            // Vehicles pay to keep off walls and to turn, which the estimate
-            // leaves out: lean on it harder for them.
-            int lean = mode == Travel.Wheel ? 21 : 18;
+            // A long drive shares a crowded tick with the walkers. Weight
+            // the district guide more there, keeping the normal wall and
+            // turn tradeoff for manoeuvres near the destination.
+            bool busy=WalkSlice<FootBudget && guided && work.EstimateAtStart>Width*10/2;
+            int lean=mode==Travel.Wheel ? (busy ? 24 : 21) : 18;
             // A detour round bodies in the road is optional work: it gives up
             // when the tick's share runs out. The tick's first may use all of it,
             // never more: a way round a queue that long is not worth a stall.
@@ -1114,26 +1129,43 @@ namespace Siltline
                 {
                     int seed = b*Parts+k;
                     if (area[seed] != 0) continue;
-                    area[seed] = ++label;
-                    int top = 0;
-                    stack[top++] = seed;
-                    while (top > 0)
+                    Flood(seed,++label,-1);
+                }
+            }
+
+            // Around swaps in scratch labels, so a partial fill can never
+            // corrupt permanent reachability or another pending search.
+            internal bool Connected(int first,int last)
+            {
+                int a=Node(first),b=Node(last);
+                if (a==b) return true;
+                System.Array.Clear(area,0,area.Length);
+                return Flood(a,1,b);
+            }
+
+            bool Flood(int seed,int label,int target)
+            {
+                area[seed]=label;
+                int top = 0;
+                stack[top++] = seed;
+                while (top > 0)
+                {
+                    int node = stack[--top], first = node/Parts*Parts;
+                    for (int dir = 0; dir < 4; ++dir)
                     {
-                        int node = stack[--top], first = node/Parts*Parts;
-                        for (int dir = 0; dir < 4; ++dir)
-                        {
-                            int bits = touch[node*4+dir];
-                            if (bits == 0) continue;
-                            int other = first+neighbour[dir];
-                            for (int j = 0; bits != 0; ++j, bits >>= 1)
-                                if ((bits & 1) != 0 && area[other+j] == 0)
-                                {
-                                    area[other+j] = label;
-                                    stack[top++] = other+j;
-                                }
-                        }
+                        int bits = touch[node*4+dir];
+                        if (bits == 0) continue;
+                        int other = first+neighbour[dir];
+                        for (int j = 0; bits != 0; ++j, bits >>= 1)
+                            if ((bits & 1) != 0 && area[other+j] == 0)
+                            {
+                                if (other+j==target) return true;
+                                area[other+j] = label;
+                                stack[top++] = other+j;
+                            }
                     }
                 }
+                return false;
             }
         }
 

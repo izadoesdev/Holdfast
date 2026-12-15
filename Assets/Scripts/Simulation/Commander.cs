@@ -1372,7 +1372,12 @@ namespace Siltline
                     for (int i=0;i<turns;i++) approach=Vector2.Perpendicular(approach);
                 }
             }
-            return target+approach*5+Vector2.Perpendicular(approach)*((g.Id%3)-1)*4;
+            // The main yard has a solid central footprint. Send each team
+            // to reachable ground on the side it was actually assigned.
+            bool yard=objectiveKey==1 && target==objective;
+            float radius=yard ? Blueprint.Of(Works.ForwardBase).Yard : 5;
+            var point=target+approach*radius+Vector2.Perpendicular(approach)*((g.Id%3)-1)*4;
+            return yard && map!=null && map.Routes.NearestReachable(g.Position,point,Travel.Foot,out var open,3) ? open : point;
         }
 
         // The pair's next step, from what they last reported: the flank group
@@ -2015,8 +2020,11 @@ namespace Siltline
                 else if (available.Count>=2 && holder.Role==Role.Line && !available.Exists(g=>g.Role==Role.Line))
                 {
                     // Keep one of the smaller groups on the post instead.
-                    var swap=available[0];
-                    available[0]=holder;
+                    // Keep the strongest rested group available to move.
+                    available.Sort(compareGroups);
+                    int last=available.Count-1;
+                    var swap=available[last];
+                    available[last]=holder;
                     holder=swap;
                 }
             }
@@ -2076,7 +2084,7 @@ namespace Siltline
                 return;
             }
             bool closingPair=flank>=0 && phase==2 && !diversion.HasValue;
-            int left = 0, near = 0;
+            int left = 0, near = 0, approaching = 0;
             float distance=0;
             foreach (var g in reports.Units)
             {
@@ -2085,13 +2093,17 @@ namespace Siltline
                 var stage=axis[g.Id];
                 if ((g.Position-stage).sqrMagnitude < 22*22 ||
                     (g.Position-objective).sqrMagnitude<(stage-objective).sqrMagnitude) ++near;
+                // A feint keeps support at its post throughout. Count that
+                // group's strength but don't wait for it at the destination.
+                if (closingPair && feint && g.Id==support && !rally.HasValue) continue;
+                ++approaching;
                 var next=objective;
                 if (rally.HasValue) next=RallySpot(g);
                 else if (!closingPair && flank>=0 && goals.TryGetValue(g.Id,out var goal)) next=goal;
                 else if (!closingPair && attacking<0) next=stage;
                 distance+=Vector2.Distance(g.Position,next);
             }
-            distance/=assault.Count;
+            distance=approaching==0 ? float.PositiveInfinity : distance/approaching;
             if (!diversion.HasValue && distance<bestDistance-5)
             {
                 bestDistance=distance;

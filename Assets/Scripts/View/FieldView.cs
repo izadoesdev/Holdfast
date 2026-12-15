@@ -2600,6 +2600,11 @@ namespace Siltline
                 // The pivot already has a world anchor. For a walking foot
                 // ease the pin away as the heel lifts, rather than snapping it
                 // back to the clip on the first frame the foot leaves the dirt.
+                // At walking pace the deceleration blend can unload a foot
+                // before the heel lifts. Keep friction until it leaves the ground.
+                if (f.Feet.Steering && f.Feet.Drive.Speed<1.6f)
+                    load=Mathf.Max(load,(1-Mathf.SmoothStep(0,1,f.Feet.Drive.Speed/1.6f))*
+                        (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.015f,.052f,air))));
                 float pin=load*(1-Mathf.SmoothStep(0,1,(clearance-.011f)/.052f));
                 float reach=FreeStride(f.ClipName) ? .116f*f.Stature : .065f;
                 if (f.Feet.Steering)
@@ -2624,7 +2629,9 @@ namespace Siltline
                         var outside=(f.Bearing*Vector3.right).Ground()*side;
                         // A runner can pass directly over the loaded foot
                         // on a curve. Keep a wider lane for side steps.
-                        float lane=.087f-.053f*f.Feet.Drive.Curve;
+                        // Let the hip cross the planted foot while sprinting.
+                        float drive=Mathf.InverseLerp(3,5,f.Feet.Drive.Speed);
+                        float lane=.087f-.053f*Mathf.Max(f.Feet.Drive.Curve,drive*pin);
                         float room=Vector2.Dot(at-origin.Ground(),outside)-lane*f.Stature;
                         slip+=outside*Mathf.Max(0,-Vector2.Dot(slip,outside)-Mathf.Max(0,room));
                     }

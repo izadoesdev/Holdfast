@@ -1140,7 +1140,7 @@ namespace Siltline.Editor
             int sustained=Hits(a)+Hits(b);
             Require(opening<a.People.Length && (sustained-opening)*2>=a.People.Length,$"equal sections: {opening} wounds at 5s, {sustained} at 40s");
             var close=Encounter(18,out _,out var defenders);
-            bool thrown=false,dived=false,offCenter=false;
+            bool thrown=false,reacted=false,offCenter=false;
             int last=-1;
             for (int i=0;i<240;i++)
             {
@@ -1155,9 +1155,19 @@ namespace Siltline.Editor
                         foreach (var p in defenders.People) nearest=Mathf.Min(nearest,(p.Position-g.Landing.Ground()).magnitude);
                         offCenter=nearest>.01f;
                     }
-                foreach (var p in defenders.People) dived|=p.DiveUntil>close.Ticks;
+                foreach (var p in defenders.People)
+                    reacted|=p.DiveUntil>close.Ticks || last>=0 && p.FlinchTick==last+Grenade.Flight;
             }
-            Require(thrown && dived && offCenter && defenders.Spacing>0,$"area event={thrown}, dive={dived}, scatter={offCenter}, spacing={defenders.Spacing}");
+            // A packed trench can have no safe landing. Exercise the full
+            // dive separately where neither shoulder is against a wall.
+            var clear=Encounter(18,out _,out var outside,false);
+            bool dived=false;
+            for (int i=0;i<240 && !dived;i++)
+            {
+                clear.Tick();
+                foreach (var p in outside.People) dived|=p.DiveUntil>clear.Ticks;
+            }
+            Require(thrown && reacted && dived && offCenter && defenders.Spacing>0,$"area event={thrown}, response={reacted}, dive={dived}, scatter={offCenter}, spacing={defenders.Spacing}");
             var map=new Battlefield(vale);
             var scout=new Section(0,1,Role.Scout,"Test",at,-1,map,0).Leader;
             scout.Suppress(at+Vector2.right*25,.58f,0);
@@ -2032,27 +2042,33 @@ namespace Siltline.Editor
                     stalls+=$" {n}:{lead.Duty}/{lead.Walking}/{lead.Stance}";
                 }
                 Require((game.FriendlyMotion(team,0,.5f).Position-(a.Position+b.Position)*.5f).sqrMagnitude<.00001f,"interpolation");
-                // Measure the whole formation even when its leader walks
-                // at the median pace.
-                float slow=b.Speed,fast=b.Speed;
+                SamplePace(b.Speed);
+            }
+            // Follow the formation across both banks. Count differences in
+            // walking pace, never a straggler catching a stopped teammate.
+            void SamplePace(float lead)
+            {
+                float slow=lead,fast=lead;
                 for(int i=1;i<team.Stats.Members;i++)
                 {
                     float pace=game.FriendlyMotion(team,i,1).Speed;
                     slow=Mathf.Min(slow,pace);
                     fast=Mathf.Max(fast,pace);
                 }
-                variation=Mathf.Max(variation,fast-slow);
+                if (slow>1) variation=Mathf.Max(variation,fast-slow);
             }
-            Require(Array.TrueForAll(moving,m=>m) && started.Count*2>=moving.Length && variation>.85f && stops<4,$"lockstep pace or stalls: {started.Count} / {variation} / {stops}{stalls}");
             for (int n=0;n<1500;++n)
             {
                 game.Tick();
+                var lead=game.FriendlyMotion(team,0,1);
+                if ((lead.Position-goal).sqrMagnitude>100) SamplePace(lead.Speed);
                 for(int i=0;i<moving.Length;++i)
                 {
                     var p=game.FriendlyMotion(team,i,1).Position;
                     Require(game.Map.Routes.Free(p,Travel.Foot),"member left the walkable surface");
                 }
             }
+            Require(Array.TrueForAll(moving,m=>m) && started.Count*2>=moving.Length && variation>.85f && stops<4,$"lockstep pace or stalls: {started.Count} / {variation} / {stops}{stalls}");
             for(int i=0;i<moving.Length;++i)
             {
                 var p=game.FriendlyMotion(team,i,1).Position;
@@ -2669,8 +2685,13 @@ namespace Siltline.Editor
             Require(game.Help(blocked,new[]{group},true) && game.Queued(group)==1,"retry was not queued");
             game.Cancel(interim);
             Advance(game,4);
-            Require(crew.Work==blocked && game.Queued(group)==0 && group.Issued==failed+2,
+            Require(game.Queued(group)==0 && group.Issued==failed+2,
                 "dispatch dropped an explicit retry after the route reopened");
+            // Dispatch and receipt are distinct. The job may still be in
+            // transit after the cancellation was acknowledged at the yard.
+            for (int t=0;t<80 && group.Pending && crew.Work!=blocked;t++) game.Tick();
+            Require(crew.Work==blocked && group.Issued==failed+2,
+                $"crew did not accept the retry: {group.Feedback} at {crew.Position}");
             int beforeCompletion=failures;
             for (int t=0;t<1800 && game.WorksInProgress.Contains(blocked);t++) game.Tick();
             Require(!game.WorksInProgress.Contains(blocked) && crew.RetryAt?.Count==0 && failures==beforeCompletion,
@@ -4414,7 +4435,7 @@ namespace Siltline.Editor
             foreach (var g in game.ResidentDesk.Units)
                 story+=$" [{g.Call} {g.Task} '{g.Feedback}' {(g.Position-game.Company.Yard).magnitude:F0} m from Alder, {g.Present} up {g.Wounded} hurt, pending {g.Pending} busy {g.Busy}]";
             foreach (var p in game.People) if (p.Team.Side>0) story+=$" ({p.Name} {p.Health} {p.Duty} {(p.Position-game.Company.Yard).magnitude:F0} m)";
-            Require(game.Winner==-1,$"a passive company still held FOB Alder ({game.Company.Sites[0].Capture:P0} captured, {flanks} flanks, {assaults} carried in) after {game.Seconds/60:F0} min ({game.Rival.Count} enemy units):"+story);
+            Require(game.Winner==-1,$"seed {seed}: a passive company still held FOB Alder ({game.Company.Sites[0].Capture:P0} captured, {flanks} flanks, {assaults} carried in) after {game.Seconds/60:F0} min ({game.Rival.Count} enemy units):"+story);
             Require(progress.ObservedCapture,"Duel observer missed base progress or ownership change");
             if (!checkFlank && flanks==0)
                 return $"passive company overrun at {game.Seconds/60:F1} min after {attacks} attacks";

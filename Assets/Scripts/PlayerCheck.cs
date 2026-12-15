@@ -1476,8 +1476,29 @@ namespace Siltline
                 Save(lens,target,"SupportTarget");
                 foreach (var role in new[]{Role.Sniper,Role.AntiArmor})
                 {
-                    var pair=game.StageCheck(1,role,origin+Vector2.right*(role==Role.Sniper?20:45));
-                    game.StageCheck(-1,role==Role.Sniper?Role.Guard:Role.Warden,pair.Position+Vector2.right*22);
+                    // Use separate clearings so the previous contact cannot
+                    // interrupt the next team's first report.
+                    Vector2 Clearing()
+                    {
+                        for (int r=36;r<180;r+=4)
+                        for (int i=0;i<48;i++)
+                        {
+                            float a=i*Mathf.PI/24;
+                            var q=origin+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*r;
+                            var other=q+Vector2.right*22;
+                            if (!game.Map.ClearPlot(q,4) || !game.Map.ClearPlot(other,4) ||
+                                !game.Map.ClearView(q,1.2f,other,1.2f)) continue;
+                            bool busy=false;
+                            foreach (var p in game.People)
+                                if ((p.Position-q).sqrMagnitude<36*36 || (p.Position-other).sqrMagnitude<36*36)
+                                { busy=true; break; }
+                            if (!busy) return q;
+                        }
+                        throw new Exception("No clear position for "+role);
+                    }
+                    var pair=game.StageCheck(1,role,Clearing());
+                    var contact=game.StageCheck(-1,role==Role.Sniper?Role.Guard:Role.Warden,pair.Position+Vector2.right*22);
+                    foreach (var member in contact.People) member.NextRound=int.MaxValue;
                     // Selection and the report link arrive on separate updates.
                     // Exercise both states without assuming a particular arrival frame.
                     var unit=game.Groups[pair.Id];

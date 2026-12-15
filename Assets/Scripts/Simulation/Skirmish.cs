@@ -827,7 +827,7 @@ namespace Siltline
             ++Ticks;
             Timings.Clock = Ticks;
             long start = Timings.Start(), t = start;
-            Map.Routes.NewTick(Ticks);
+            Map.Routes.NewTick(Ticks,people.Count);
             Map.AdvanceSmoke(Ticks);
             PrepareMotion();
             t = Timings.Lap(Timings.Part.Motion,t);
