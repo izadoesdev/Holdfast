@@ -23,7 +23,7 @@ namespace Siltline
         AutoResearch, PrioritizeStudy, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
-        TrenchShape
+        TrenchShape, Support
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -997,6 +997,8 @@ namespace Siltline
             }
             Lan.Publish();
             if (InAir) SyncAir();
+            else if (!Modal && Game.Own.Air.OnStation(Game.Ticks) && beforeNetwork<Game.Own.Air.Arrival)
+                Notify("Reaper Drone on station   /   Y to view",true);
             Training.Update();
             if (Game.Winner!=0 && Root==Panel.Field)
             {
@@ -1405,7 +1407,7 @@ namespace Siltline
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
             // A sidebar destination replaces the popup on the first click.
             if (House!=null && click && !order && hit.action is Action.Menu or Action.Back or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
-                Action.Research or Action.Traffic or Action.Build or Action.Recruit or Action.Tab)
+                Action.Research or Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab)
                 House=null;
             if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
             {
@@ -1474,6 +1476,7 @@ namespace Siltline
             {
                 if (Mode==Tool.AirStation && !OverHud)
                 {
+                    if (Game.ProtectedYard(Game.Own,WorldMouse)) { OrderSound(false); return; }
                     SendAir(Request.CallAir,WorldMouse);
                     return;
                 }
@@ -1857,18 +1860,24 @@ namespace Siltline
                     if (InAir && AirSelection>=0 && hud.HasPanelControl(Action.AirStrike,AirSelection))
                         SendAir(Request.Strike);
                     break;
-                case Action.RecallAir: if (InAir) SendAir(Request.RecallAir); break;
+                case Action.RecallAir:
+                    if (InAir || Game.Own.Air.Active && id==Game.Own.Air.Ticket)
+                        SendAir(Request.RecallAir);
+                    break;
                 case Action.ToggleUnit: hud.ToggleUnit(); break;
                 case Action.ToggleRoster:
                 case Action.ToggleScore:
                 case Action.Traffic:
                 case Action.Chart:
                 case Action.Research:
+                case Action.Support:
                 {
                     bool close=hud.OpenPanel==action;
                     Cancel();
                     Minimal=false;
-                    if (!close) hud.ShowPanel(action);
+                    if (close) break;
+                    if (action==Action.Support) hud.ShowOrders(FieldHud.SupportTab,false);
+                    else hud.ShowPanel(action);
                     break;
                 }
                 case Action.Build:
@@ -1876,8 +1885,8 @@ namespace Siltline
                 {
                     // A repeated key steps through this family, then returns to the field.
                     int first=action==Action.Build ? 0 : 2;
-                    int last=action==Action.Build ? 1 : 4;
-                    int next=hud.Keys && hud.OpenPanel==action ? hud.Tab+1 : first;
+                    int last=action==Action.Build ? 1 : FieldHud.SupportTab;
+                    int next=hud.Keys && hud.Tab>=first && hud.Tab<=last ? hud.Tab+1 : first;
                     Cancel();
                     Minimal=false;
                     if (next<=last) hud.ShowOrders(next,true);

@@ -547,6 +547,7 @@ namespace Siltline
             if (rig.Settled)
             {
                 // Retain the exact final pose through visibility changes.
+                if (f.Wear.Dirty) Opacity(f,f.Opacity,true);
                 f.DisplayPoint=f.Body.position;
                 footing.Add(game.Map,rig,f.GroundTilt,f.Opacity);
                 if (age<FieldEffects.SmokeSeconds)

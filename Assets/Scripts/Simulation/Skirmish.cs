@@ -833,7 +833,7 @@ namespace Siltline
             {
                 if (f.Air.Ticket!=0)
                 {
-                    Mix(f.Air.Ticket); Mix(f.Air.End); Mix((int)f.Air.Strike);
+                    Mix(f.Air.Ticket); Mix(f.Air.End); Mix(f.Air.ReadyAt); Mix((int)f.Air.Strike);
                     Mix(f.Air.Contact); Mix(f.Air.Impact); Real(f.Air.Station.x); Real(f.Air.Station.y);
                 }
                 Real(f.Supplies); Mix(f.Personnel); Mix(f.Count); Mix(f.Works.Count); Mix(f.Sites.Count);
@@ -973,7 +973,7 @@ namespace Siltline
                 Result = Rules.Resolve(Ticks,Company,Rival,CompanyScore,RivalScore);
                 if (Result!=Ending.None)
                     foreach (var f in sides)
-                        if (f.Air.Active) EndFlight(f,"Air View / Battle over");
+                        if (f.Air.Active) EndFlight(f,"Reaper Drone / Battle over");
             }
             Crews();
             t = Timings.Lap(Timings.Part.Bastions,t);

@@ -44,11 +44,12 @@ namespace Siltline
             SetVerticesDirty();
         }
 
+        internal const int SupportTab=4;
         internal void ShowOrders(int tab,bool numbered)
         {
             Tab=tab;
             numberedOrders=numbered;
-            ShowPanel(tab<2 ? Action.Build : Action.Recruit);
+            ShowPanel(tab<2 ? Action.Build : tab==SupportTab ? Action.Support : Action.Recruit);
         }
 
         internal void SetCollapsed(bool fold)
@@ -80,7 +81,7 @@ namespace Siltline
                 new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Drone) }),
             (47,"Ground vehicles   R twice",new Choice[] {
                 new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole) }),
-            (49,"Support vehicles and convoy trucks   R three times",new Choice[] {
+            (49,"Support   /   Vehicles, convoys and Reaper Drone   R three times",new Choice[] {
                 new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet) })
         };
         static readonly Choice[] fieldBase=System.Array.FindAll(tabs[0].cards,c=>c.Id!=(int)Works.Research);
@@ -351,23 +352,28 @@ namespace Siltline
 
             var nav=new Rect(x,BarHeight,DockWidth,2*NavRow);
             Hitbox(nav,Action.Block);
-            void Link(int index,string label,Action action,string help)
+            // Keep every destination in the same place, even with a flight
+            // in progress or a pinned overlay. Only Support needs a clock.
+            float left=x;
+            void Link(float width,string label,Action action,string help)
             {
-                var cell=new Rect(nav.x+index%3*(DockWidth/3),nav.y+index/3*NavRow,DockWidth/3,NavRow);
-                TopButton(cell,label,action,help);
+                TopButton(new Rect(left,nav.y,width,NavRow),label,action,help);
+                left+=width;
             }
             if (play.Prefs.Roster.Enabled)
-                Link(0,Phrase("Units ({0})",rosterUnits.Count),Action.ToggleRoster,"Select a unit   /   Select again to locate it");
-            else Link(0,"Home",Action.LocateBase,"Go to your main base   Home");
-            Link(1,"Build",Action.Build,"Build structures and defences   /   Z cycles categories");
-            Link(2,"Recruit",Action.Recruit,"Order units and vehicles   /   R cycles categories");
-            Link(3,"Map",Action.Chart,"District, control and supply maps   M");
-            Link(4,"Research",Action.Research,"Choose studies and manage the research queue   U");
-            Link(5,"Radio",Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
-            if (companyHidden && !Dispatches) AirLink(new Rect(x+1,DrawerTop,DockWidth-1,AirRow-1));
+                Link(84,Phrase("Units ({0})",rosterUnits.Count),Action.ToggleRoster,"Select a unit   /   Select again to locate it");
+            else Link(84,"Home",Action.LocateBase,"Go to your main base   Home");
+            Link(60,"Build",Action.Build,"Build structures and defences   /   Z cycles categories");
+            Link(76,"Recruit",Action.Recruit,"Order units and vehicles   /   R cycles categories");
+            SupportButton(new Rect(left,nav.y,nav.xMax-left,NavRow));
+            left=x;
+            nav.y+=NavRow;
+            Link(DockWidth/3,"Map",Action.Chart,"District, control and supply maps   M");
+            Link(DockWidth/3,"Research",Action.Research,"Choose studies and manage the research queue   U");
+            Link(DockWidth/3,"Radio",Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
             if (companyHidden && !Dispatches && FieldLayer!=MapLayer.Field)
             {
-                var pin=new Rect(x+1,DrawerTop+AirRow,DockWidth-1,36);
+                var pin=new Rect(x+1,DrawerTop,DockWidth-1,36);
                 StationButton(pin,FieldLayer==MapLayer.Supply?"Remove supply overlay":"Unpin control",
                     Action.PinLayer,0,ice);
             }
@@ -468,7 +474,8 @@ namespace Siltline
             float x=w-DockWidth;
             var panel=new Rect(x,DrawerTop,DockWidth,h-DrawerTop);
             bool service=Clinic!=null || WatchJob!=null || PlanningWatch;
-            if (service || ExpandedMap || page==Action.ToggleRoster)
+            bool support=OpenPanel==Action.Support;
+            if (service || ExpandedMap || page==Action.ToggleRoster || support)
             {
                 Shade(new Rect(x-10,panel.y,10,panel.height),Fade(ink,0),shadow);
                 PanelPlate(panel,ground);
@@ -494,11 +501,10 @@ namespace Siltline
             }
 
             // Keep the map and the category strip anchored as orders come and go.
-            // Service panels still need the space above the map for their rows.
             float wide=Mathf.Clamp(160+(h-676)*.24f,160,196);
             float depth=wide*.8f;
-            var links=new Rect(body.x,service?body.yMax-36:body.y+depth+4,body.width,36);
-            if (service) body.yMax=links.y-6;
+            var links=new Rect(body.x,service || support ? body.yMax-36 : body.y+depth+4,body.width,36);
+            if (service || support) body.yMax=links.y-6;
             else
             {
                 var mapPlate=new Rect(body.x-6,body.y-4,body.width+12,links.yMax-body.y+4);
@@ -507,10 +513,14 @@ namespace Siltline
             }
             // Keep every service row accessible on compact displays. The
             // outpost plan still needs the inset to show construction limits.
-            if (!service || PlanningWatch || body.height>=560)
+            if (support)
             {
-                chart=new Rect(body.x,service?body.yMax-depth:body.y,wide,depth);
-                BaseReport(new Rect(chart.xMax+8,chart.y,body.xMax-chart.xMax-8,chart.height));
+                SupportOrders(new Rect(body.x,body.y,body.width,depth));
+                body.yMin+=depth+8;
+            }
+            else if (!service || PlanningWatch || body.height>=560)
+            {
+                DrawerMap(body,service?body.yMax-depth:body.y,wide);
                 if (service) body.yMax=chart.y-10;
                 else body.yMin=links.yMax+6;
             }
@@ -530,29 +540,53 @@ namespace Siltline
                 else PostOrders(body);
                 return;
             }
+            // Keep the five Support choices together. The map links and
+            // category shortcuts stay below the queue on this page.
+            float strip=support ? body.yMax-40 : body.y;
             float pitch=(body.width-32)/tabs.Length;
             for (int i=0;i<tabs.Length;i++)
             {
-                var r=new Rect(body.x-4+i*pitch,body.y,pitch,40);
+                var r=new Rect(body.x-4+i*pitch,strip,pitch,40);
                 bool hot=Hitbox(r,Action.Tab,tabs[i].help,i);
                 bool selected=Tab==i && !ResearchOpen;
                 TopPlate(new Rect(r.x+2,r.y,r.width-4,r.height),hot || selected);
                 Icon(tabs[i].icon,r.center.x-12,r.center.y-12,24,hot || selected?white:quiet);
                 if (selected) Block(r.x+8,r.yMax-3,r.width-16,3,amber);
             }
-            var close=new Rect(body.xMax-34,body.y,40,40);
+            var close=new Rect(body.xMax-34,strip,40,40);
             TopPlate(close);
             ToolIcon(close,15,Action.Back,"Close   Esc");
-            body.yMin+=50;
+            if (support) body.yMax-=50;
+            else body.yMin+=50;
             // Keep targets still through an order or refund, including on the
             // shortest screen. Only draw queue rows that actually have orders.
             ReadProduction();
-            float queueHeight=Mathf.Min(body.height-208,Mathf.Max(72,body.height*.22f));
+            const float minimumQueue=72;
+            float queueHeight=Mathf.Min(body.height-208,Mathf.Max(minimumQueue,body.height*.22f));
             var queue=new Rect(body.x,body.yMax-queueHeight,body.width,queueHeight);
+            float bottom=body.yMax;
             body.yMax=queue.y-8;
             if (ResearchOpen) ResearchBranches(body);
             else queue.y=ShowCards(body,Game.Count+Game.Own.Reserved>=Game.Slots)+8;
+            if (support)
+            {
+                // A tall Support drawer has room below the orders for the
+                // miniature map. Never take space from the compact queue.
+                float spare=bottom-queue.y-minimumQueue-10;
+                if (spare>=128)
+                {
+                    float mapDepth=Mathf.Min(spare,depth);
+                    DrawerMap(body,bottom-mapDepth,mapDepth/.8f);
+                    queue.yMax=chart.y-10;
+                }
+            }
             ProductionRows(queue);
+        }
+
+        void DrawerMap(Rect body,float top,float width)
+        {
+            chart=new Rect(body.x,top,width,width*.8f);
+            BaseReport(new Rect(chart.xMax+8,chart.y,body.xMax-chart.xMax-8,chart.height));
         }
 
         void PanelTab(Rect r,string label,Action action,int id,bool selected,string help=null)
@@ -955,7 +989,7 @@ namespace Siltline
             // The roster now occupies the drawer, leaving the bar across the top.
             roster=new Rect(0,0,w,BarHeight);
             fieldControls=new Rect(w-DockWidth,BarHeight,DockWidth,
-                companyHidden?2*NavRow+(Dispatches ? 0 : AirRow+(FieldLayer!=MapLayer.Field?36:0)):h-BarHeight);
+                companyHidden?2*NavRow+(!Dispatches && FieldLayer!=MapLayer.Field?36:0):h-BarHeight);
             card = default;
             if (Station!=null) MeasureStation();
             else if (first!=null) MeasureSelection(first);

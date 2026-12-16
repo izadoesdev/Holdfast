@@ -203,8 +203,11 @@ original base. Extra convoy trucks always come from the main FOB.
 Each vehicle card orders one model. Click the card or press its number key.
 **Ground** lists the tank, Badger IFV, Swift relay, carrier and excavator.
 The Badger carries 120 stores and the Swift speeds messages within 35 m.
-**Support** lists the supply truck, ambulance and workshop. A supply truck
-carries 360 stores. Use the separate convoy card for scheduled deliveries.
+Open **Support** beside **Recruit** for supply trucks, ambulances, workshops,
+convoy trucks and the Reaper Drone. The truck icon under **Recruit** opens
+the same panel. A supply truck carries 360 stores. Use the separate convoy
+card for scheduled deliveries. The drone card opens Recon research until
+you unlock flights.
 
 Orders reserve supplies, people and a unit slot. Right-click a unit row to cancel
 its last matching order. Losing the dispatch FOB or destination outpost refunds
@@ -320,7 +323,7 @@ separately at the main FOB.
 
 ## Research
 
-Press **U** to browse **90 studies in ten branches**. Start with infantry,
+Press **U** to browse **91 studies in ten branches**. Start with infantry,
 medics, engineers, excavators and supply trucks. Choose a locked unit
 to highlight its next study. With the lab idle, the tree shows the remaining
 RP, study time and expected wait if you earn no more combat rewards.
@@ -365,7 +368,7 @@ at a FOB and allow time for dispatch and travel.
 |---|---|---|
 | Infantry | Heavy infantry | Mortars, faster recruiting, extra unit slots and less fatigue |
 | Armor | Carriers | Heavy tanks, lower vehicle costs and shorter dispatch times |
-| Recon | Snipers | Drones, quicker survey reports and marksman training |
+| Recon | Snipers | Scout teams, quicker survey reports, Reaper Drone and marksman training |
 | Engineering | Field engineering | Workshops, faster digging and faster base construction |
 | Logistics | Dispatch | More supplies, volunteers, bigger shipments and cheaper convoys |
 | Medical | Triage | Ambulances, faster treatment and replacements |

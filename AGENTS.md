@@ -6,6 +6,8 @@ Several agent sessions work on this game at once. These rules keep their work co
 
 Siltline is a hyperrealistic warfare RTS. Keep scale, weight, motion, sight, sound and environmental reactions consistent across the game. Prefer effects that follow the visible action and its surroundings over canned spectacle. Preserve legibility at gameplay zoom.
 
+Before adding a player ability, place it in the existing progression and economy. Compare its cost with other choices, play through the opening from both sides, and check how it interacts with research, counterplay, visibility, destroyed units and the field controls.
+
 ## One integrator
 
 - During the local audit the lead integrates on `integrate/playability-101`. Leave `main`, publishing and promotion on hold. Every other session hands its work to the lead.

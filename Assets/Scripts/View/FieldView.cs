@@ -1951,7 +1951,8 @@ namespace Siltline
                 InSight.Add(enemy.Key);
             // Remember only the final observed pose. Never add remembered
             // wrecks to InSight, radar, targeting or the live audio contacts.
-            if (!AirFeed && !RevealEnemies)
+            if (AirFeed) game.AirWrecks(visible);
+            else if (!RevealEnemies)
                 foreach (var wreck in game.WitnessedWrecks)
                     if (!InSight.Contains(wreck.Key)) visible.Add(wreck);
             // Prepare a reported contact between camera moves. This spreads
@@ -2048,7 +2049,8 @@ namespace Siltline
         void Sites(Camera camera,float fraction,float dt,float phase)
         {
             Deliveries(game.Own,ref inbound,camera,phase,dt,fraction);
-            if (RevealEnemies || rivalInbound!=null) Deliveries(game.Foe,ref rivalInbound,camera,phase,dt,fraction);
+            if (RevealEnemies || rivalInbound!=null || AirFeed || airLastFrame)
+                Deliveries(game.Foe,ref rivalInbound,camera,phase,dt,fraction);
             Bases(game.Own,companySites);
             Bases(game.Foe,rivalSites);
             while (fences < game.Map.Defences.Count)

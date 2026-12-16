@@ -149,7 +149,11 @@ namespace Siltline
             {
                 var site=owner.Sites[i];
                 if (site.Run==null) continue;
-                if (!show || site.Lost)
+                // Road freight has no unit record. Only the exposed wreck can
+                // appear in the feed. Its route and replacement stay hidden.
+                bool wreck=AirFeed && site.Run.Wrecked && game.AirSeesPoint(
+                    site.Run.Position.World(game.Map.Elevation(site.Run.Position)+stats.Eye));
+                if (site.Lost || !show && !wreck)
                 {
                     if (freight.Remove(site.Run,out var old)) Object.Destroy(old.Body.gameObject);
                     continue;

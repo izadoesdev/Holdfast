@@ -427,6 +427,18 @@ namespace Siltline
                     }
                 }
             if (play.Pulse > 0) Ring(play.Marker, 2.95f-play.Pulse*2.81f, stroke*2, amber, 10);
+            if (play.Mode==Tool.AirStation && !play.Modal)
+            {
+                var home=play.Game.Foe.Sites[0];
+                Ring(home.Position,Skirmish.YardProtection(home),stroke*3,risk);
+                if (!play.OverHud)
+                {
+                    var point=play.WorldMouse;
+                    bool valid=!play.Game.ProtectedYard(play.Game.Own,point);
+                    Ring(point,Mathf.Max(1,stroke*7),stroke*2,valid ? amber : risk);
+                    if (valid) Ring(point,Skirmish.DroneRadius,stroke*2,ivory,4);
+                }
+            }
             if (preview)
             {
                 Vector2 p = play.WorldMouse;

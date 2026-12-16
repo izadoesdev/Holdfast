@@ -134,7 +134,7 @@ namespace Siltline
             public void Economy(Force f)
             {
                 Add(f.Side); Add(f.LastTicket); Add(f.Supplies); Add(f.Personnel); Add(f.Reserved); Add(f.Count); Add(f.Built);
-                Add(f.Air.Ticket); Add(f.Air.End); Add(f.Air.Station);
+                Add(f.Air.Ticket); Add(f.Air.End); Add(f.Air.ReadyAt); Add(f.Air.Station);
                 Add((int)f.Air.Strike); Add(f.Air.Contact); Add(f.Air.Impact);
                 foreach (int serial in f.Serials) Add(serial);
                 Add(f.DeploymentBase); Add(f.HasRally);

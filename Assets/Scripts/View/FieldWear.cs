@@ -225,6 +225,14 @@ namespace Siltline
         void SetHeat(Figure f,in Motion pose)
         {
             float heat=pose.Dead ? 0 : thermalGain;
+            if (thermalGain>0 && pose.Dead && f.Vehicle!=null && pose.DamageTick>=0)
+            {
+                // Use the original loss clock, even when the wreck was first
+                // seen much later. Quantise so a resting rig rarely repaints.
+                float age=(game.Ticks-pose.DamageTick)*Skirmish.Step;
+                float cooling=1-Mathf.SmoothStep(0,1,age/FieldEffects.SmokeSeconds);
+                heat=thermalGain*Mathf.Round(cooling*24)/24;
+            }
             if (f.Heat==heat) return;
             f.Heat=heat;
             f.Wear.Dirty=true;
@@ -263,7 +271,15 @@ namespace Siltline
                     }
                     clearBlock=alpha>=1 && paint==Color.white && f.Heat==0;
                     paint.a=alpha;
-                    if (f.Heat>0)
+                    if (f.Heat>0 && rig is { WreckTick: >=0 })
+                    {
+                        // Leave the charred atlas in place. The hull glows
+                        // more strongly than the running gear and cargo.
+                        float glow=f.Heat*(part==WearPart.Hull ? 3.6f : .65f);
+                        var metal=paint.linear;
+                        fade.SetVector(WearColor,new Vector4(metal.r+glow,metal.g+glow,metal.b+glow,alpha));
+                    }
+                    else if (f.Heat>0)
                     {
                         // Keep geometry, normal maps, shadows and depth. Cool
                         // running gear and cargo stay distinct from the hull.

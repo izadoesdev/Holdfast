@@ -121,8 +121,10 @@ namespace Siltline
         internal bool DroneSees(Section s,Person p) =>
             Desk(s.Side).Units[s.Id].Scouting && InDroneView(s.DronePoint,p) && ClearDroneView(s.DronePoint,p);
 
-        static bool InDroneView(Vector2 eye,Person p) =>
-            p.Mobile && !p.Team.Isolated && (!p.Inside || p.AtPost && p.Building.IsRoof(p.Post)) &&
+        static bool InDroneView(Vector2 eye,Person p) => p.Mobile && InDroneFootprint(eye,p);
+
+        static bool InDroneFootprint(Vector2 eye,Person p) =>
+            !p.Team.Isolated && (!p.Inside || p.AtPost && p.Building.IsRoof(p.Post)) &&
             DistanceSquared(eye,p.Position)<=DroneRadius*DroneRadius;
 
         bool ClearDroneView(Vector2 eye,Person p) =>

@@ -1048,9 +1048,9 @@ namespace Siltline
                 ("Home / O","FOB Alder / FOB Thorn"),
                 ("Backtick","Show the whole district"),
             }),
-            ("Map, radio and Air View",new[] {
-                ("Y","Choose station / switch views"),
-                ("I / Enter","In Air View, infrared / strike"),
+            ("Map, radio and Reaper Drone",new[] {
+                ("Y","Support / research, dispatch or view"),
+                ("I / Enter","Reaper Drone, infrared / strike"),
                 ("M","Map / choose Supply for stores"),
                 ("L","Open or close Radio"),
                 ("N","Visit the next urgent report"),

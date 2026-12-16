@@ -134,8 +134,9 @@ job and press **Delete** or **Backspace**. [How crews take work](README.md#autom
 
 ## Recruiting
 
-Open **Recruit**. Under the small map, choose the people icon for **Infantry**,
-the tracked vehicle for **Ground** or the truck for **Support**. Click a card.
+Open **Recruit**. Under the small map, choose the people icon for **Infantry**
+or the tracked vehicle for **Ground**. For trucks, ambulances and workshops,
+open **Support** beside **Recruit** or click the truck icon. Click a card.
 Each unit order reserves supplies, people and a unit slot at
 once. The first delivery brings six people. A new Infantry squad needs
 all six and 85 supplies. Allow 16 seconds for dispatch, then travel time.
@@ -247,18 +248,32 @@ Select a team and open the district map with **M** to see its reach.
 - **Drones** survey a 144 m radius around the aircraft. White dashes show
   the patrol route. **Find drone** centers the view on the moving circle.
 
-## Air View
+## Reaper Drone
 
-Choose **Air View** or press **Y**, then click a point on the field.
-The company pays 75 supplies for 90 seconds of game time and one strike.
-**Esc** cancels placement for free. Once a drone arrives, **Esc** returns
-to the field and **Y** reopens its view. The timer keeps running in the
-field. **Recall** ends the flight and any pending strike without a refund.
+Open **Support** and choose **Reaper Drone**, or press **Y** to see the
+**Recon** path. Queue **Reaper Drone** to include
+Snipers, Aerial scouting and Survey flights. From scratch the path costs
+17 RP and takes seven minutes of lab work, plus any wait for points.
+Aerial scouting still unlocks the ordinary scout team on its own.
 
-The picture shows only current enemy contacts in the drone’s 144 m patrol
-circle. Cover and smoke can break contact. Infantry scouts keep their own
-patrols and reports. **I** switches between the field picture and infrared.
-Both use the feed’s own video effects while open.
+Once researched, choose **Dispatch** in **Support** or press **Y**. The dashed circle
+previews the observation area. The red boundary protects the enemy’s
+starting FOB. You cannot place a station or order a strike inside it.
+**Esc** cancels placement for free. Clicking valid ground spends
+**360 supplies**, the value of four standard deliveries.
+
+The clock beside **Support** counts down the **30 seconds** to arrival,
+then the **90 seconds** on station. Choose **Open view** in **Support**
+or press **Y** when it arrives. Each flight includes one strike.
+**Esc** returns to the field and **Y** reopens the picture at no extra cost.
+The clock runs in game time, including time on the field. Pausing stops it.
+**Recall** cancels the flight and any pending strike without a refund.
+After departure or recall the company must wait **two minutes** for refit.
+
+The picture shows current enemy contacts and visible vehicle wrecks
+inside the drone’s 144 m circle. Wrecks cannot be selected. Cover and
+smoke can break contact. Scout teams keep their own patrols and reports.
+**I** switches between the field picture and infrared.
 
 Drag with the middle mouse button or use **WASD** to pan. Scroll over
 the part of the scene you want to inspect. The wheel follows your
@@ -270,8 +285,8 @@ controls the lens click.
 Click a marked enemy, then press **Enter** or choose **Strike**. Medical
 units and contacts within 45 m of mobile friendlies are ineligible.
 The order takes three seconds and is spent as soon as it is accepted.
-If the contact disappears, dies or comes too close to friendly units
-during the delay, the strike stops. Observation continues until departure.
+If the unit disappears, dies, enters the protected area or gets too close
+to friendly units, the strike stops. Observation continues until departure.
 
 ## Settings
 
@@ -380,13 +395,13 @@ cards. **Num** means the numeric keypad.
 | Shift | Placing work | Queue the job and keep placing. |
 | Delete / Backspace | Outside placement | Cancel unfinished work under the pointer. |
 | U | Field | Open or close Research. |
-| Y | Field | Choose a drone station or return to Air View. |
-| WASD / Arrows / Wheel / = / - | Air View | Pan with keys and zoom with the wheel or zoom keys. |
-| Middle-drag / Home | Air View | Drag the picture or return to the station and its starting zoom. |
-| I | Air View | Toggle infrared. |
-| Click / Right-click | Air View | Select a contact or clear it. |
-| Enter / Num Enter | Air View | Confirm a strike on the selected contact. |
-| Esc / Y | Air View | Return to the field without recalling the drone. |
+| Y | Field | Shortcut to the Reaper Drone in Support. Show research, dispatch or reopen the view. |
+| WASD / Arrows / Wheel / = / - | Reaper Drone | Pan with keys and zoom with the wheel or zoom keys. |
+| Middle-drag / Home | Reaper Drone | Drag the picture or return to the station and its starting zoom. |
+| I | Reaper Drone | Toggle infrared. |
+| Click / Right-click | Reaper Drone | Select a contact or clear it. |
+| Enter / Num Enter | Reaper Drone | Confirm a strike on the selected contact. |
+| Esc / Y | Reaper Drone | Return to the field without recalling the drone. |
 | M / L | Field | Open or close Map or Radio. |
 | N / Shift+N | Field | Visit the next urgent report or return to the original view. |
 | Space | Field | Pause or resume for all players. |

@@ -20,6 +20,7 @@ namespace Siltline
         readonly Volume feed;
         readonly ColorAdjustments feedColor;
         readonly LiftGammaGain feedGrade;
+        readonly ColorCurves heat;
         readonly Bloom diffusion;
         bool thermal;
         float feedExposure;
@@ -88,12 +89,34 @@ namespace Siltline
             var look=feed.profile;
             feedColor=look.Add<ColorAdjustments>();
             feedGrade=look.Add<LiftGammaGain>();
+            // Both quality profiles use URP's linear LDR LUT. After desaturation
+            // its three curves see the same luminance. Keep the cold end blue
+            // graphite, roll through brass, and let hot highlights go ivory.
+            heat=look.Add<ColorCurves>();
+            HeatRamp(heat.red,   .012f,.077f,.32f,.875f,.993f);
+            HeatRamp(heat.green, .027f,.104f,.172f,.407f,.808f);
+            HeatRamp(heat.blue,  .041f,.124f,.092f,.091f,.461f);
+            heat.active=false;
             var fringe=look.Add<Vignette>();
             fringe.intensity.Override(.32f);
             fringe.smoothness.Override(.56f);
             diffusion=look.Add<Bloom>();
             Apply(true);
             UpdateLighting(0);
+        }
+
+        // Author once in the volume's own textures. Switching cameras only
+        // toggles the override, including while paused or changing quality.
+        static void HeatRamp(TextureCurveParameter channel,float a,float b,float c,float d,float e)
+        {
+            var curve=channel.value;
+            curve.AddKey(.04f,a);
+            curve.AddKey(.14f,b);
+            curve.AddKey(.25f,c);
+            curve.AddKey(.46f,d);
+            curve.AddKey(.73f,e);
+            for (int i=0;i<7;i++) curve.SmoothTangents(i,0);
+            channel.overrideState=true;
         }
 
         // Use one shadow map for both the sun and the moon. Near the horizon
@@ -237,7 +260,7 @@ namespace Siltline
         {
             // Only the feed adapts to a flash. Keep the player's exposure,
             // HUD and the underlying day/night volume untouched.
-            float exposure=(infrared ? -1.72f : .08f)+response;
+            float exposure=(infrared ? -1.72f : .12f)+response;
             if (active && feedExposure!=exposure)
             {
                 feedExposure=exposure;
@@ -247,14 +270,15 @@ namespace Siltline
             feed.enabled=active;
             UpdatePost();
             thermal=infrared;
+            heat.active=active && infrared;
             if (!active) return;
             diffusion.threshold.Override(infrared ? .8f : 1.06f);
             diffusion.intensity.Override(infrared ? .21f : .13f);
-            feedColor.saturation.Override(infrared ? -100 : -68);
-            feedColor.contrast.Override(infrared ? 15 : 12);
-            feedGrade.lift.Override(infrared ? new Vector4(.965f,1,1.045f,.012f) : new Vector4(.977f,1,1.026f,.016f));
-            feedGrade.gamma.Override(new Vector4(1,1,1,infrared ? .075f : .025f));
-            feedGrade.gain.Override(infrared ? new Vector4(1.025f,1.012f,.968f,.04f) : new Vector4(1.035f,1,.951f,.045f));
+            feedColor.saturation.Override(infrared ? -100 : -28);
+            feedColor.contrast.Override(infrared ? 15 : 17);
+            feedGrade.lift.Override(infrared ? new Vector4(1,1,1,.01f) : new Vector4(.959f,1.009f,1.037f,.012f));
+            feedGrade.gamma.Override(new Vector4(1,1,1,infrared ? .075f : .035f));
+            feedGrade.gain.Override(infrared ? new Vector4(1,1,1,.04f) : new Vector4(1.049f,1.009f,.933f,.04f));
         }
 
         internal void Restore()

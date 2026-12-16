@@ -12,6 +12,17 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
+        // Read the submitted material override, including a wreck whose
+        // suspension and debris have already stopped animating.
+        internal float HullTintForCheck(int key)
+        {
+            var f=sightings[key];
+            int hull=Array.IndexOf(f.Panels,WearPart.Hull);
+            var block=new MaterialPropertyBlock();
+            f.Renderers[hull].GetPropertyBlock(block);
+            return block.GetVector(WearColor).x;
+        }
+
         internal void ReplayEntry(Structure house,Motion crossing)
         {
             var door=buildings[house.Id].Entry;
@@ -56,6 +67,8 @@ namespace Siltline
 
     public sealed partial class FieldHud
     {
+        internal bool HasContactMark(int key) => hits.Any(hit=>hit.action==Action.AirContact && hit.id==key);
+
         // The HUD is one mesh. Match the glyphs it actually submitted, using
         // Text to lay out the reference in the unused tail of the same buffers.
         internal bool ShowsReach(string text,ReachSurface surface)
@@ -2138,8 +2151,10 @@ namespace Siltline
             yield return Leg("parade again",200,() => rig.Inspect(parade+new Vector2(0,12),false));
             if (trace!=null)
             {
+                Skirmish.StudyForCheck(game.Own,Tech.Reaper);
                 game.Own.Supplies+=Sortie.Price;
                 Require(field.Order(new(Request.CallAir){Point=parade, Ticket=game.Own.Air.Ticket}).Error);
+                for (int i=0;i<Sortie.Travel;i++) game.Tick();
                 yield return Leg("air",36,() => field.Act(Action.AirView));
                 yield return Leg("infrared",36,() => field.Act(Action.Infrared));
                 field.Act(Action.RecallAir);
@@ -5087,26 +5102,79 @@ namespace Siltline
             var game=field.Game;
             if (!field.Paused) field.Act(Action.Pause);
             hud.Fold();
+            yield return null;
+            Require(!hud.HasPanelControl(Action.AirView,0) ? null : "Flight escaped the Support menu");
+            var balance=game.Own.Supplies;
+            yield return Click(mouse,hud.ControlCenter(Action.Support));
+            Require(hud.OpenPanel==Action.Support && !hud.Keys && hud.HasPanelControl(Action.AirView,0)
+                && hud.HasPanelControl(Action.Buy,(int)Role.Hauler) && hud.HasPanelControl(Action.Buy,(int)Role.Ambulance)
+                && hud.HasPanelControl(Action.Buy,(int)Role.Workshop) && hud.HasPanelControl(Action.Fleet,(int)Role.Hauler)
+                ? null : "Support did not present flights and field vehicles together");
+            Save(lens,target,"SupportLocked");
+            yield return CompactStation(lens,"SupportLockedCompact",Action.AirView,0,585,338);
+            yield return Click(mouse,hud.ControlCenter(Action.AirView));
+            Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Reaper && game.Own.Supplies==balance &&
+                !game.Own.Air.Active ? null : "Locked support card missed research or spent supplies");
+            yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+            yield return PressKey(UnityEngine.InputSystem.Key.Y);
+            Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Reaper && !game.Own.Air.Active ?
+                null : "Locked shortcut missed the Recon path");
+            Save(lens,target,"ReaperResearch");
+            yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+            if (!game.Own.HasLab) Require(game.Prebuild(Works.Research)!=null ? null : "No Recon lab");
+            Skirmish.StudyForCheck(game.Own,Tech.Reaper);
             var rig=field.Rig;
-            var station=game.OpenField(rig.Right,q=>q.x>150 && q.y>110 &&
+            var station=game.OpenField(rig.Right,q=>q.x>150 && q.y>110 && !game.ProtectedYard(game.Own,q) &&
                 game.Map.ClearView(q,1.5f,q+rig.North*18,1.5f) &&
                 game.People.All(p=>(q-p.Position).sqrMagnitude>80*80),district:true);
-            var truck=game.StageCheck(-1,Role.Hauler,station).Leader;
-            game.StageCheck(-1,Role.Line,station+rig.Right*8);
             rig.Frame(station,72);
+            game.Own.Supplies=Sortie.Price-1;
+            yield return null;
+            Require(!hud.HasPanelControl(Action.AirView,0) ? null : "Research added a standalone flight button");
+            yield return Click(mouse,hud.ControlCenter(Action.Support));
+            yield return Click(mouse,hud.ControlCenter(Action.AirView));
+            Require(hud.OpenPanel==Action.Support && field.Mode==Tool.Select && !game.Own.Air.Active && game.Own.Supplies==Sortie.Price-1 ?
+                null : "Unaffordable flight entered placement or debited supplies");
+            Save(lens,target,"ReaperShortfall");
             game.Own.Supplies=Sortie.Price;
             yield return null;
+            Save(lens,target,"SupportReady");
             yield return CompactStation(lens,"AirOffer",Action.AirView,0,585,338);
             yield return Click(mouse,hud.ControlCenter(Action.AirView));
-            Require(field.Mode==Tool.AirStation ? null : "Air View did not arm placement");
+            Require(field.Mode==Tool.AirStation ? null : "Reaper Drone did not arm placement");
+            yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+            Require(field.Mode==Tool.Select && game.Own.Supplies==Sortie.Price ? null : "Cancelling placement spent supplies");
+            yield return PressKey(UnityEngine.InputSystem.Key.Y);
+            yield return Click(mouse,lens.WorldToScreenPoint(station.World(game.Map.Elevation(station))));
+            Require(!field.InAir && game.Own.Supplies==0 && game.Own.Air.Active &&
+                game.Own.Air.UntilReady(game.Ticks)==Sortie.Travel ? null : "Flight skipped transit or charged incorrectly");
+            yield return Click(mouse,hud.ControlCenter(Action.Support));
+            Save(lens,target,"SupportEnRoute");
+            yield return CompactStation(lens,"ReaperEnRoute",Action.RecallAir,game.Own.Air.Ticket,585,338);
+            yield return PressKey(UnityEngine.InputSystem.Key.Y);
+            Require(!field.InAir ? null : "Shortcut bypassed transit");
+            yield return Click(mouse,hud.ControlCenter(Action.Support));
+            Require(hud.OpenPanel==Action.Ground && game.Own.Air.Active ? null : "Closing Support recalled the flight");
+            for (int i=0;i<Sortie.Travel;i++) game.Tick();
+            var truck=game.StageCheck(-1,Role.Hauler,station).Leader;
+            var wreck=game.StageCheck(-1,Role.Hauler,station-rig.Right*9).Leader;
+            wreck.Wound(false,game.Ticks,damage:Profile.Durability(wreck.Team.Role));
+            game.StageCheck(-1,Role.Line,station+rig.Right*8);
+            yield return null;
             var position=lens.transform.position;
             var rotation=lens.transform.rotation;
             float size=lens.orthographicSize;
             float fieldAlpha=field.View.DisplayedAlpha(truck.Key,out _);
             int start=game.Ticks;
-            yield return Click(mouse,lens.WorldToScreenPoint(station.World(game.Map.Elevation(station))));
-            Require(field.InAir && game.Own.Supplies==0 && field.View.DisplayedAlpha(truck.Key,out _)==1 ?
-                null : "Paid view did not show the contact on a paused frame");
+            yield return Click(mouse,hud.ControlCenter(Action.Support));
+            Save(lens,target,"SupportOnStation");
+            var onStationBalance=game.Own.Supplies;
+            yield return Click(mouse,hud.ControlCenter(Action.AirView));
+            Require(field.InAir && rig.Inset==0 && game.Own.Supplies==onStationBalance &&
+                field.View.DisplayedAlpha(truck.Key,out _)==1 ?
+                null : "Opening Support flight changed funds, retained the drawer or missed a paused contact");
+            Require(field.View.DisplayedAlpha(wreck.Key,out _)==1 && !field.View.InSight.Contains(wreck.Key) &&
+                !hud.HasContactMark(wreck.Key) ? null : "Wreck missing or selectable");
             Save(lens,target,"AirWide");
             yield return CompactStation(lens,"AirWideCompact",Action.AirZoom,80,585,338);
             // Drag in empty space while paused. Both the frame and its mix
@@ -5139,8 +5207,10 @@ namespace Siltline
                 null : "Home did not restore the paused shot");
             yield return Click(mouse,hud.ControlCenter(Action.AirContact,truck.Key));
             Require(field.AirSelection==truck.Key ? null : "Contact click missed");
+            float cold=field.View.HullTintForCheck(wreck.Key);
             yield return PressKey(UnityEngine.InputSystem.Key.I);
-            Require(field.View.Thermal ? null : "Infrared did not engage");
+            Require(field.View.Thermal && field.View.HullTintForCheck(wreck.Key)>cold ?
+                null : "Infrared missed a recently destroyed vehicle");
             var post=lens.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
             field.Act(Action.Menu);
             field.Act(Action.Options);
@@ -5159,6 +5229,8 @@ namespace Siltline
             Save(lens,target,"AirInfraredClose");
             yield return CompactStation(lens,"AirInfraredCloseCompact",Action.RecallAir,0,585,338);
             yield return Click(mouse,hud.ControlCenter(Action.Infrared));
+            Require(!field.View.Thermal && Mathf.Approximately(field.View.HullTintForCheck(wreck.Key),cold) ?
+                null : "Wreck retained the infrared material in optical view");
             Save(lens,target,"AirClose");
             yield return CompactStation(lens,"AirCloseCompact",Action.AirView,0,585,338);
             var at=truck.Position;
@@ -5175,17 +5247,18 @@ namespace Siltline
             yield return null;
             Require(field.View.DisplayedAlpha(truck.Key,out _)==1 ? null : "Paused contact did not return");
             yield return PressKey(UnityEngine.InputSystem.Key.Escape);
-            Require(!field.InAir && !field.View.AirFeed && !field.View.Thermal && game.Own.Air.Active &&
+            Require(!field.InAir && hud.OpenPanel==Action.Ground && hud.Inset==0 &&
+                !field.View.AirFeed && !field.View.Thermal && game.Own.Air.Active &&
                 lens.transform.position==position && lens.transform.rotation==rotation && lens.orthographicSize==size &&
                 !rig.AirCenter.HasValue && rig.SoundFocus==rig.Focus && rig.SoundSpan==rig.Span ?
-                null : "Air View did not return the field lens");
+                null : "Reaper Drone did not return the field lens");
             Require(field.View.DisplayedAlpha(truck.Key,out _)==fieldAlpha ? null : "Air contact bled into the field");
             Require(!post.renderPostProcessing ? null : "Field post-processing preference lost");
             Save(lens,target,"AirReturn");
             field.Act(Action.SetPreference,setting+1);
             yield return PressKey(UnityEngine.InputSystem.Key.Y);
             yield return PressKey(UnityEngine.InputSystem.Key.F1);
-            Require(field.Menu==Panel.Guide ? null : "Air View guide unavailable");
+            Require(field.Menu==Panel.Guide ? null : "Reaper Drone guide unavailable");
             yield return PressKey(UnityEngine.InputSystem.Key.F1);
             yield return PressKey(UnityEngine.InputSystem.Key.I);
             yield return Click(mouse,hud.ControlCenter(Action.AirContact,truck.Key));
@@ -5212,7 +5285,9 @@ namespace Siltline
             Require(settled && !field.View.Thermal && game.Own.Air.Strike==AirStrike.Complete ?
                 null : "Missing air impact or recovery");
             yield return Click(mouse,hud.ControlCenter(Action.RecallAir));
-            Require(!field.InAir && !game.Own.Air.Active && !field.View.Thermal ? null : "Recall left the feed open");
+            Require(!field.InAir && !game.Own.Air.Active && !field.View.Thermal && game.Own.Air.UntilReady(game.Ticks)>0 ?
+                null : "Recall left the feed open or skipped refit");
+            Save(lens,target,"ReaperRefit");
         }
 
         // Four of our tanks driving in column past the middle of a mid-zoom
@@ -5903,8 +5978,10 @@ namespace Siltline
             Require(game.Company.Queue.Count==3?null:"Ground queue: "+field.Message);
             Save(lens,target,"SessionOrders");
             yield return Tap(UnityEngine.InputSystem.Key.R);
-            Require(hud.Tab==4?null:"Support tab");
+            Require(hud.OpenPanel==Action.Support && hud.Keys && hud.HasPanelControl(Action.AirView,0)
+                ? null : "Recruit shortcut missed Support");
             yield return Tap(UnityEngine.InputSystem.Key.R);
+            Require(hud.OpenPanel==Action.Ground && !hud.Keys ? null : "Recruit cycle did not close Support");
             for (int i=0;i<2800 && game.Company.Queue.Count>0;i++) game.Tick();
             for (int i=0;i<25;i++) yield return null;
             var vehicles=new[]{Role.Tank,Role.IFV,Role.AFV};

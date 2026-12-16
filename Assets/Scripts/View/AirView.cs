@@ -9,10 +9,9 @@ namespace Siltline
         // sortie at different magnifications, or stay on the field.
         int airTicket;
         ILanOrder airRequest;
-        int requestedFlight;
         Vector2 airOffset, airAnchor, airDragStart;
         bool airDragging, centering;
-        float airGoal;
+        float airGoal,irisOpened;
         internal int AirSelection { get; private set; }=-1;
         internal bool InAir => airTicket!=0;
         internal bool Infrared { get; private set; }
@@ -22,7 +21,13 @@ namespace Siltline
         const float AirClose=18, AirWide=88, StationSpan=68;
         internal float AirMagnification => AirWide/AirSpan;
         internal float AirZoomFraction => Mathf.InverseLerp(AirWide,AirClose,AirSpan);
-        void LensSound() => tones.PlayOneShot(ambience.Iris,Prefs.Selection.Factor*.7f);
+        void LensSound()
+        {
+            // Entering the feed or changing glass briefly closes the exposure.
+            // Home moves the camera without changing its glass.
+            irisOpened=MenuMotion && !Paused && !centering ? Time.unscaledTime : -1;
+            tones.PlayOneShot(ambience.Iris,Prefs.Selection.Factor*.7f);
+        }
 
         void ToggleAir()
         {
@@ -30,10 +35,18 @@ namespace Siltline
             if (InAir) { LeaveAir(); return; }
             if (AirPending) return;
             Minimal=false;
-            if (Game.Own.Air.Active) { EnterAir(); return; }
-            if (OrderCheck.Cost(Game.Own,Sortie.Price).Error is string error)
+            var f=Game.Own;
+            if (!f.Learned(Tech.Reaper))
             {
-                Cancel();
+                if (!hud.ResearchOpen) Act(Action.Research);
+                hud.SelectResearch(ResearchNode.For(Tech.Reaper),true);
+                return;
+            }
+            if (f.Air.OnStation(Game.Ticks)) { EnterAir(); return; }
+            if (f.Air.Active) { Notify("Reaper Drone en route",true); return; }
+            if (Game.FlightError(f) is string error)
+            {
+                if (hud.OpenPanel!=Action.Support) Cancel();
                 Notify(error,true);
                 OrderSound(false);
                 return;
@@ -45,6 +58,9 @@ namespace Siltline
         {
             Cancel();
             HaltInput();
+            // Cancel folded the drawer. The field lens must return without
+            // its inset, even on the first frame after leaving the feed.
+            Rig.Inset=0;
             Minimal=false;
             airTicket=Game.Own.Air.Ticket;
             airOffset=default;
@@ -59,7 +75,6 @@ namespace Siltline
         void LeaveAir()
         {
             airRequest=null;
-            requestedFlight=0;
             if (!InAir) return;
             airTicket=0;
             AirSelection=-1;
@@ -72,12 +87,11 @@ namespace Siltline
         void SendAir(Request kind,Vector2 station=default)
         {
             if (AirPending) return;
-            int ticket=kind==Request.CallAir ? Game.Own.Air.Ticket : airTicket;
+            int ticket=InAir ? airTicket : Game.Own.Air.Ticket;
             if (kind==Request.CallAir) Cancel();
             var receipt=Order(new BattleOrder(kind,value:AirSelection) { Ticket=ticket, Point=station });
             OrderSound(receipt.Ok);
             if (!receipt.Ok) { Notify(receipt.Error,true); return; }
-            if (kind==Request.CallAir) requestedFlight=ticket+1;
             if (receipt.Pending)
             {
                 airRequest=Lan.LastSubmission;
@@ -89,18 +103,15 @@ namespace Siltline
         void SyncAir()
         {
             var air=Game.Own.Air;
-            if (InAir && (!air.Active || airTicket!=air.Ticket))
+            if (InAir && (!air.OnStation(Game.Ticks) || airTicket!=air.Ticket))
             {
                 LeaveAir();
-                Notify("Drone departed");
+                Notify("Reaper Drone departed");
             }
             if (Mode==Tool.AirStation && air.Active) Cancel();
             if (AirPending) return;
             if (airRequest?.State is LanOrderState.Failed or LanOrderState.Refused) PriorityMessage=true;
-            if (!Modal && requestedFlight!=0 && air.Active && air.Ticket==requestedFlight &&
-                (airRequest==null || airRequest.State==LanOrderState.Applied)) EnterAir();
             airRequest=null;
-            requestedFlight=0;
             if (!InAir || AirSelection<0) return;
             if (air.Strike!=AirStrike.Ready) AirSelection=-1;
             else if (!Game.HasAirContact(AirSelection))
@@ -214,7 +225,8 @@ namespace Siltline
             float yaw=Rig.Bearing+Mathf.Sin(angle)*9;
             var center=Battlefield.Clamp(air.Station+airOffset);
             var rotation=Quaternion.Euler(78+Mathf.Sin(angle*1.47f)*2,yaw,0);
-            float response=0;
+            float response=MenuMotion && !Paused ?
+                Mathf.SmoothStep(-.66f,0,(Time.unscaledTime-irisOpened)/.32f) : 0;
             float age=(AirTick-air.Impact)*Skirmish.Step;
             if (MenuMotion && air.Strike==AirStrike.Complete && age>=0 && age<.82f)
             {
@@ -231,7 +243,7 @@ namespace Siltline
                     float kick=weight*Mathf.Exp(-9*age);
                     var jolt=new Vector2(.5f*Mathf.Sin(age*54),Mathf.Cos(age*38));
                     center=Battlefield.Clamp(center+jolt*(AirSpan*.011f*kick));
-                    response=weight*(1.02f*Mathf.Exp(-38*age)-.6f*Mathf.Sin(Mathf.PI*age/.82f)*Mathf.Exp(-2.8f*age));
+                    response+=weight*(1.02f*Mathf.Exp(-38*age)-.6f*Mathf.Sin(Mathf.PI*age/.82f)*Mathf.Exp(-2.8f*age));
                     break;
                 }
             }
@@ -305,31 +317,133 @@ namespace Siltline
 
     public sealed partial class FieldHud
     {
-        const int AirRow=40;
-        static readonly string airPrice=$"{Sortie.Price} supplies  /  {Sortie.Seconds}s";
-        static readonly string airPlacement=$"Click the field to call a drone   /   {airPrice}   /   One strike   /   Esc cancels";
-        string AirTime => Minutes((Game.Own.Air.Remaining(Game.Ticks)+Production.TicksPerSecond-1)/Production.TicksPerSecond);
+        static readonly string airPrice=$"{Sortie.Price} supplies";
+        static readonly string airSchedule=$"{Sortie.TravelSeconds}s travel   /   {Sortie.Seconds}s on station";
+        static readonly string airTerms=$"{airPrice}   /   {Sortie.TravelSeconds}s to arrive   /   {Sortie.Seconds}s on station   /   One strike   /   {Sortie.RefitSeconds/60} min refit";
+        static readonly string airPlacement=$"Click to dispatch   /   {airPrice}   /   {Sortie.TravelSeconds}s to arrive   /   No refund   /   Esc cancels";
+        static string FlightTime(int ticks) => Minutes((ticks+Production.TicksPerSecond-1)/Production.TicksPerSecond);
 
-        void AirLink(Rect r)
+        void SupportButton(Rect cell)
         {
-            bool active=Game.Own.Air.Active;
-            bool choosing=play.Mode==Tool.AirStation;
-            bool hot=Hitbox(r,Action.AirView,active ? "Return to the drone   Y" :
-                choosing ? "Cancel placement" : "Choose a station on the field   /   One strike   /   No refund");
-            ControlFace(r,hot,choosing);
-            var tint=choosing ? ground : active ? calm : Game.Supplies<Sortie.Price ? accent : paper;
-            Icon(93,r.x+8,r.y+7,24,tint);
-            Text(choosing ? "Choose point" : "Air View",r.x+39,r.center.y,19,choosing?ground:white,Type.Heavy);
-            Text(play.AirPending ? "Waiting" : active ? Join("On station   ",AirTime) : airPrice,
-                r.xMax-37,r.center.y,18,tint,Type.Heavy,Align.Right,max:144);
-            Code("Y",r.xMax-11,r.center.y,choosing?ink:quiet,16,Align.Right);
-            if (active) Block(r.x,r.yMax-2,r.width*Game.Own.Air.Remaining(Game.Ticks)/Sortie.Duration,2,calm);
+            var air=Game.Own.Air;
+            bool ready=air.OnStation(Game.Ticks);
+            string label=air.Active ? Join("Support  ",FlightTime(ready ? air.Remaining(Game.Ticks) :
+                air.UntilReady(Game.Ticks))) : "Support";
+            TopButton(cell,label,Action.Support,ready ? "Reaper Drone on station   /   Y opens the view" :
+                air.Active ? "Reaper Drone en route" : tabs[SupportTab].help);
+            if (air.Active)
+                Block(cell.x+6,cell.yMax-3,cell.width-12,2,ready ? amber : quiet);
+        }
+
+        // The vehicle grid, numbers and queue stay put as a flight changes state.
+        void SupportOrders(Rect r)
+        {
+            var force=Game.Own;
+            var air=force.Air;
+            Text("Support",r.x+6,r.y+16,21,white,Type.Heavy);
+            bool offline=Game.Sites[0].Lost;
+            Text(offline ? "Deliveries stopped" : Join("Next delivery   ",Minutes(Game.Inbound.Remaining)),
+                r.xMax-6,r.y+16,15,offline ? accent : quiet,align:Align.Right);
+            r.yMin+=34;
+            bool locked=!force.Learned(Tech.Reaper);
+            bool ready=air.OnStation(Game.Ticks);
+            int wait=air.UntilReady(Game.Ticks);
+            bool transit=air.Active && !ready;
+            bool shortfall=!locked && !air.Active && wait==0 && Game.Supplies<Sortie.Price;
+            bool recall=transit && !play.AirPending;
+            string detail=airSchedule;
+            string label;
+            if (play.AirPending) label="Waiting for host";
+            else if (locked)
+            {
+                var study=ResearchNode.For(Tech.Reaper);
+                int queuedAt=force.StudyIndex(study);
+                label=force.ActiveStudy==study ? Join(StudyWait(force)??"Studying","   ",Minutes(force.StudySecondsLeft)) :
+                    queuedAt>=0 ? Phrase("Queued   /   No. {0}",queuedAt+1) :
+                    Phrase("Research   /   {0} RP",force.AdditionalCost(study));
+            }
+            else if (ready)
+            {
+                label=Join("Open view   ",FlightTime(air.Remaining(Game.Ticks)));
+                detail=Join("On station   /   ",GridName(air.Station));
+            }
+            else if (wait>0) label=Join(transit ? "Arriving   " : "Refit   ",FlightTime(wait));
+            else label=shortfall ? Phrase("Need {0} more",Sortie.Price-(int)Game.Supplies) : "Dispatch";
+            string help=locked ? Join("Open Recon research   /   ",airTerms) :
+                ready ? "Open the live picture   Y" : transit ? "View available after arrival" : airTerms;
+            var link=r;
+            if (recall) link.xMax-=88;
+            bool hot=Hitbox(link,Action.AirView,help);
+            Shade(r,hot ? raised : slate,new Color32(20,23,23,255),true);
+            float artHeight=r.height-40;
+            SupportArt(new Vector2(r.xMax-68,r.y+artHeight*.52f),Mathf.Min(1,artHeight/66),locked);
+            float left=r.x+12;
+            Text(Sortie.Name,left,r.y+18,20,white,Type.Heavy);
+            if (!transit && wait==0 && !play.AirPending)
+                Code("[Y]",left+133,r.y+18,quiet,14);
+            Text(detail,left,r.y+41,15,paper,max:171);
+            float y=r.yMax-21;
+            Block(r.x+10,y-19,r.width-20,1,steel);
+            if (locked) Padlock(left,y,amber);
+            Text(label,left+(locked?20:0),y,17,shortfall ? accent : amber,Type.Heavy,max:locked ? 152 : 172);
+            if (recall)
+                StationButton(new Rect(link.xMax,y-19,84,38),"Recall",Action.RecallAir,air.Ticket,paper,"End this flight without refund");
+            else if (!air.Active && !play.AirPending)
+                Text(airPrice,r.xMax-10,y,15,shortfall ? accent : paper,Type.Heavy,Align.Right);
+            if (hot) Border(r,amber);
+            if (air.Active || wait>0)
+            {
+                float share=ready ? (float)air.Remaining(Game.Ticks)/Sortie.Duration :
+                    1f-(float)wait/(transit ? Sortie.Travel : Sortie.Refit);
+                Block(r.x,r.yMax-3,r.width*Mathf.Clamp01(share),3,air.Active ? amber : quiet);
+            }
+        }
+
+        // A banked glider for the order tile, in the colours of the other
+        // vehicle portraits. Keep it on the same HUD mesh as their atlas.
+        void SupportArt(Vector2 center,float scale,bool locked)
+        {
+            var light=locked ? quiet : paper;
+            var metal=locked ? new Color32(135,131,121,255) : new Color32(186,176,152,255);
+            var shade=new Color32(97,96,87,255);
+            var trim=locked ? shade : new Color32(72,112,130,255);
+            for (int side=-1;side<=1;side+=2)
+            {
+                Vector2 P(float x,float y) => center+new Vector2(side*x*.90f-y*.46f,y*.79f+side*x*.34f)*scale;
+                var face=side>0 ? light : metal;
+                Quad(P(2,-12),P(65,1),P(61,9),P(3,6),face,default);
+                Quad(P(3,5),P(61,8),P(55,11),P(2,10),shade,default);
+                Quad(P(3,-12),P(65,1),P(54,1),P(3,-8),light,default);
+                Quad(P(48,-2),P(54,-1),P(52,8),P(46,8),trim,default);
+                Quad(P(62,0),P(66,1),P(63,9),P(60,10),amber,default);
+                Quad(P(1,17),P(20,28),P(18,32),P(0,27),face,default);
+                Quad(P(1,25),P(18,31),P(9,32),P(0,30),shade,default);
+                Quad(P(0,-35),P(5,-30),P(8,-9),P(0,1),face,default);
+                Quad(P(0,-1),P(8,-10),P(3,27),P(0,34),side>0 ? metal : shade,default);
+                Quad(P(0,-26),P(4,-22),P(4,-15),P(0,-12),trim,default);
+            }
+            Stroke(center+new Vector2(3,-6)*scale,center+new Vector2(-12,21)*scale,2*scale,light);
         }
 
         // Etch the readouts directly into the picture. The dark keyline
         // keeps the same type usable over snow, roofs and hot highlights.
-        static readonly Color32 phosphor=new(240,247,241,255), dim=new(204,215,209,235),
-            backing=new(3,8,8,207), warning=new(255,198,111,255);
+        static readonly Color32 phosphor=new(246,249,243,255), dim=new(223,229,222,255),
+            backing=new(7,12,14,232), brass=new(255,198,100,255), ember=new(255,147,73,255);
+
+        // The same folded-wing insignia at both sizes, drawn on the HUD mesh.
+        void Wings(Vector2 at,float span,Color32 tint)
+        {
+            float unit=span/64;
+            for (int side=-1;side<=1;side+=2)
+            {
+                Vector2 P(float x,float y) => at+new Vector2(x*side,y)*unit;
+                Quad(P(32,-15),P(8,-8),P(4,-2),P(17,-6),tint,default);
+                Quad(P(25,-6),P(5,0),P(3,5),P(15,1),Fade(tint,.86f),default);
+                Quad(P(16,3),P(4,7),P(1,14),P(10,8),Fade(tint,.68f),default);
+            }
+            Quad(at+Vector2.down*(11*unit),at+Vector2.right*(4*unit),
+                at+Vector2.up*(10*unit),at+Vector2.left*(4*unit),tint,default);
+        }
 
         void AirText(string label,float x,float y,float size,Color32 tint,
             Align align=Align.Left,float max=float.PositiveInfinity)
@@ -346,81 +460,108 @@ namespace Siltline
             Stroke(a,b,width,tint);
         }
 
-        // The whole cell responds, even when its only visible part is text.
-        bool AirKey(Rect cell,string label,Action action,int id=0,bool active=false,float size=19)
+        // Use the field's type and button treatment for actions. Only the
+        // picture readouts use the fixed-width face.
+        bool AirKey(Rect cell,string label,Action action,int id=0,bool active=false,float size=20)
         {
             bool hot=Hitbox(cell,action,null,id);
-            if (hot) Paint(cell,Fade(ground,.68f));
-            AirText(label,cell.center.x,cell.center.y,size,active || hot ? phosphor : dim,
-                Align.Center,cell.width-6);
-            if (hot || active)
+            if (active)
             {
-                var under=new Vector2(cell.center.x,cell.center.y+size*.81f);
-                var half=Vector2.right*(cell.width*.32f);
-                AirLine(under-half,under+half,2,phosphor);
+                var face=hot ? white : brass;
+                float cut=7;
+                Quad(cell.min,new Vector2(cell.xMax-cut,cell.y),cell.max,new Vector2(cell.x+cut,cell.yMax),face,default);
             }
+            else if (hot) Paint(cell,raised);
+            if (!hot && action==Action.AirZoom)
+                Text(label,cell.center.x+1,cell.center.y+2,size,backing,Type.Heavy,Align.Center);
+            Text(label,cell.center.x,cell.center.y,size,active ? ink : hot ? white : paper,Type.Heavy,
+                Align.Center,max:cell.width-10);
             return hot;
         }
 
         void AirFrame()
         {
-            // Soft edge falloff, with no continuous border across the scene.
-            var clear=Fade(ground,0);
-            var dark=Fade(ground,.62f);
-            Shade(new Rect(0,0,w,139),dark,clear,true);
-            Shade(new Rect(0,h-122,w,122),clear,dark,true);
-            Shade(new Rect(0,0,118,h),Fade(ground,.34f),clear);
-            for (int i=0;i<4;i++)
+            var clear=Fade(backing,0);
+            Shade(new Rect(0,0,w,166),backing,clear,true);
+            Shade(new Rect(0,0,172,h),Fade(backing,.56f),clear);
+            Shade(new Rect(w-132,0,132,h),clear,Fade(backing,.44f));
+            Shade(new Rect(0,h-144,w,68),clear,Fade(backing,.54f),true);
+            Shade(new Rect(0,h-76,w,76),Fade(backing,.88f),backing,true);
+            Block(0,h-76,w,1,steel);
+            Block(297,h-56,1,36,steel);
+            Block(w-351,h-56,1,36,steel);
+        }
+
+        // A clock on the rim counts down in game time. The last ten seconds
+        // change colour without flashing, including when motion is disabled.
+        void AirClock(in Sortie air)
+        {
+            int remaining=air.Remaining(Game.Ticks);
+            bool low=remaining<=10*Production.TicksPerSecond;
+            var tone=low ? ember : brass;
+            var pivot=new Vector2(w-64,58);
+            float share=Mathf.Clamp01((air.End-play.AirTick)/Sortie.Duration);
+            Dot(pivot,65,Fade(backing,.68f));
+            const int segments=30;
+            for (int i=0;i<segments;i++)
             {
-                int sx=(i&1)==0 ? 1 : -1, sy=i<2 ? 1 : -1;
-                var corner=new Vector2(sx>0 ? 22 : w-22,sy>0 ? 22 : h-22);
-                AirLine(corner,corner+Vector2.right*(sx*28),2,phosphor);
-                AirLine(corner,corner+Vector2.up*(sy*28),2,phosphor);
+                float a=2*Mathf.PI*i/segments;
+                var spoke=new Vector2(Mathf.Sin(a),-Mathf.Cos(a));
+                var color=i<share*segments ? tone : Fade(paper,.30f);
+                Stroke(pivot+spoke*(i%5==0 ? 25 : 28),pivot+spoke*35,4,color);
             }
+            float angle=share*2*Mathf.PI;
+            AirLine(pivot,pivot+new Vector2(Mathf.Sin(angle),-Mathf.Cos(angle))*18,3,phosphor);
+            Dot(pivot,7,tone);
+            AirText(FlightTime(remaining),w-116,42,34,low ? ember : phosphor,Align.Right);
+            AirText(play.Paused ? "PAUSED" : "ON STATION",w-116,77,18,play.Paused ? brass : dim,Align.Right);
         }
 
         void AirReadouts(in Sortie air,Rect lens)
         {
-            var lamp=new Vector2(51,51);
-            Dot(lamp,14,backing);
-            Dot(lamp,10,play.Paused ? warning : phosphor);
-            AirText(play.Paused ? "PAUSED" : "LIVE",68,51,21,phosphor);
-            AirText(Clock(),169,51,21,phosphor);
-            string channel=Join(Phrase("AIR {0:00}",air.Ticket),"  /  ",Upper(Game.Map.Layout.Name),Join("  ",GridName(air.Station)));
-            AirText(channel,w*.5f,51,19,dim,Align.Center,342);
-            bool hot=Hitbox(new Rect(33,70,238,44),Action.Infrared);
-            string mode=play.Infrared ? "INFRARED" : "OPTICAL";
-            if (hot) mode=play.Infrared ? "TO OPTICAL" : "TO INFRARED";
-            AirText(Join("[I]  ",mode),46,90,19,hot ? phosphor : dim);
-            int remaining=air.Remaining(Game.Ticks);
-            var time=remaining<=10*Production.TicksPerSecond ? warning : phosphor;
-            AirText("ON STATION",w-157,51,18,dim,Align.Right);
-            AirText(AirTime,w-45,51,29,time,Align.Right);
-            var start=new Vector2(w-276,82);
-            AirLine(start,start+Vector2.right*231,2,Fade(phosphor,.28f));
-            float length=231f*remaining/Sortie.Duration;
-            if (length>0) Block(start.x,start.y-1,length,2,time);
-            for (int i=0;i<=9;i++)
-            {
-                float offset=231*i/9f;
-                Block(start.x+offset-1,start.y-4,2,8,offset<=length ? time : dim);
-            }
+            var tone=play.Infrared ? ember : brass;
+            Wings(new Vector2(64,57),76,tone);
+            Text(Upper(Sortie.Name),119,41,25,backing,Type.Heavy,spacing:1.8f);
+            Text(Upper(Sortie.Name),118,39,25,white,Type.Heavy,spacing:1.8f);
+            var mode=new Rect(109,56,225,46);
+            bool hot=Hitbox(mode,Action.Infrared);
+            if (hot) Paint(mode,raised);
+            string picture=play.Infrared ? "INFRARED" : "OPTICAL";
+            if (hot) picture=play.Infrared ? "TO OPTICAL" : "TO INFRARED";
+            AirText(picture,118,78,19,tone);
+            float width=Length(picture,19,Type.Mono,.55f);
+            AirText("[I]",135+width,78,18,dim);
+            Block(mode.x+9,mode.yMax-3,width,2,tone);
 
-            // The ruler reports only the magnification of the game camera.
-            float x=lens.x+36,y=lens.y+60;
-            AirKey(new Rect(x-28,lens.y,56,48),"+",Action.AirZoom,80,size:28);
-            AirKey(new Rect(x-28,y+158,56,48),"−",Action.AirZoom,125,size:28);
-            for (int i=0;i<=16;i++)
+            string place=Join(Upper(Game.Map.Layout.Name),"   /   ",GridName(air.Station));
+            float span=Mathf.Min(280,Length(place,19,Type.Mono,.55f));
+            AirText(place,w*.5f,44,19,phosphor,Align.Center,span);
+            for (int side=-1;side<=1;side+=2)
             {
-                var tick=new Vector2(x-9,y+i*9);
-                AirLine(tick,tick+Vector2.right*(i%4==0 ? 19 : 9),1.6f,dim);
+                var end=new Vector2((w+span*side)*.5f+side*16,44);
+                AirLine(end,end+Vector2.right*(side*37),1,dim);
+                AirLine(end,end+new Vector2(4*side,-5),2,tone);
             }
+            AirClock(air);
+
+            // The thumb travels on the same arc as the magnification marks.
+            float y=lens.center.y-22;
+            Vector2 ScalePoint(float t) => new(lens.x+31+23*(1-t*t),y+82*t);
+            for (int i=-10;i<=10;i++)
+            {
+                var tick=ScalePoint(i*.1f);
+                AirLine(tick-Vector2.right*(i%5==0 ? 21 : 10),tick,i%5==0 ? 2 : 1,dim);
+            }
+            AirKey(new Rect(lens.x,y-137,62,48),"+",Action.AirZoom,80,size:30);
+            AirKey(new Rect(lens.x,y+89,62,48),"−",Action.AirZoom,125,size:30);
+            var thumb=ScalePoint(1-2*play.AirZoomFraction);
+            AirLine(thumb-Vector2.right*27,thumb+Vector2.right*5,4,tone);
             int tenth=Mathf.RoundToInt(play.AirMagnification*10);
-            var pos=new Vector2(x-12,y+144*(1-play.AirZoomFraction));
-            AirLine(pos,pos+Vector2.right*31,4,phosphor);
-            AirText(Join(Number(tenth/10),".",Number(tenth%10),"×"),pos.x+41,pos.y,21,phosphor);
-            if (AirKey(new Rect(lens.x,lens.yMax-45,120,45),"CENTER",Action.AirCenter))
-                AirText("[HOME]",lens.x+60,lens.yMax+12,18,phosphor,Align.Center);
+            AirText(Join(Number(tenth/10),".",Number(tenth%10),"×"),thumb.x+15,thumb.y,21,tone);
+            var center=new Rect(lens.x,lens.yMax-46,96,46);
+            Paint(center,Fade(backing,.63f));
+            if (AirKey(center,"Center",Action.AirCenter))
+                AirText("[HOME]",center.center.x,lens.yMax+16,18,phosphor,Align.Center);
         }
 
         void AirHud()
@@ -429,9 +570,9 @@ namespace Siltline
             // The field may have a company drawer open behind the full-screen feed.
             var picture=new Rect(0,0,w,h);
             float mid=w*.5f;
-            var lens=new Rect(22,h*.5f-156,129,312);
-            var clock=new Rect(0,0,286,116);
-            var channel=new Rect(mid-180,0,360,76);
+            var lens=new Rect(14,h*.5f-166,131,332);
+            var clock=new Rect(0,0,348,116);
+            var channel=new Rect(mid-201,0,402,76);
             var timer=new Rect(w-298,0,298,100);
             var bottom=new Rect(0,h-102,w,102);
             bool Covered(Rect area) => clock.Overlaps(area) || channel.Overlaps(area) ||
@@ -445,7 +586,7 @@ namespace Siltline
             {
                 var e=poses[i];
                 bool chosen=e.Key==pick;
-                if (!chosen && air.Strike!=AirStrike.Ready) continue;
+                if (e.Motion.Dead || !chosen && air.Strike!=AirStrike.Ready) continue;
                 if (play.View.DisplayedAlpha(e.Key,out var point)<=0 ||
                     !Place(point+Vector3.up*(e.Stats.Human ? .85f : 1.45f),out var at) ||
                     !picture.Contains(at) || Covered(new Rect(at,Vector2.one))) continue;
@@ -473,16 +614,16 @@ namespace Siltline
                 ++available;
                 if (!chosen && !hot)
                 {
-                    Dot(mark,9,backing);
-                    Dot(mark,5,dim);
+                    Dot(mark,13,backing);
+                    Dot(mark,8,phosphor);
                     continue;
                 }
-                var side=Vector2.right*10;
+                var side=Vector2.right*12;
                 var toward=below ? Vector2.down : Vector2.up;
-                var tip=mark+toward*5;
-                AirLine(mark-side,tip,3,phosphor);
-                AirLine(mark+side,tip,3,phosphor);
-                if (chosen) AirLine(mark-side-toward*6,mark+side-toward*6,2,phosphor);
+                var tip=mark+toward*7;
+                AirLine(mark-side,tip,4,chosen ? amber : phosphor);
+                AirLine(mark+side,tip,4,chosen ? amber : phosphor);
+                if (chosen) AirLine(mark-side-toward*7,mark+side-toward*7,3,amber);
             }
             fieldHits=hits.Count;
             Hitbox(clock,Action.Block);
@@ -496,28 +637,35 @@ namespace Siltline
 
         void AirFooter(in Sortie air,int pick,string name,string hovered,int available)
         {
-            float mid=w*.5f,y=h-51;
-            if (AirKey(new Rect(35,y-24,98,48),play.Paused ? "RESUME" : "PAUSE",Action.Pause))
-                AirText("[SPACE]",84,y-33,18,phosphor,Align.Center);
-            for (int step=0;step<=FieldGame.MaxSpeed;step++)
+            float mid=w*.5f,y=h-39;
+            var pause=new Rect(12,y-24,114,48);
+            if (Hitbox(pause,Action.Pause))
             {
-                var cell=new Rect(143+step*46,y-24,46,48);
-                bool active=step==play.SpeedStep;
-                string rate=step==0 ? ".5" : Number(step);
-                AirKey(cell,active ? Join(rate,"×") : rate,Action.Speed,FieldGame.SpeedChoice(step),active);
+                Paint(pause,raised);
+                AirText("[SPACE]",66,y-54,18,phosphor,Align.Center);
             }
-            if (AirKey(new Rect(w-379,y-24,106,48),"RECALL",Action.RecallAir))
-                AirText("END FLIGHT  /  NO REFUND",w-374,y-33,18,warning);
-            AirKey(new Rect(w-262,y-24,81,48),"MENU",Action.Menu);
-            AirKey(new Rect(w-170,y-24,137,48),"FIELD [ESC]",Action.AirView);
+            var clock=play.Paused ? brass : paper;
+            Icon(play.Paused ? 13 : 14,21,y-10,20,clock);
+            Text(play.Paused ? "Resume" : "Pause",48,y,20,clock,Type.Heavy);
+            int step=play.SpeedStep;
+            if (step>0) AirKey(new Rect(127,y-24,46,48),"−",Action.Speed,FieldGame.SpeedChoice(step-1),size:26);
+            AirText(step==0 ? "0.5×" : Phrase("{0}×",step),201,y,20,phosphor,Align.Center);
+            if (step<FieldGame.MaxSpeed) AirKey(new Rect(231,y-24,48,48),"+",Action.Speed,FieldGame.SpeedChoice(step+1),size:26);
+            if (AirKey(new Rect(w-341,y-24,94,48),"Recall",Action.RecallAir))
+                AirText("END FLIGHT  /  NO REFUND",w-338,y-54,18,amber);
+            AirKey(new Rect(w-241,y-24,82,48),"Menu",Action.Menu);
+            var back=new Rect(w-149,y-24,133,48);
+            Paint(back,slate);
+            AirKey(back,"Field  [Esc]",Action.AirView);
 
             string error=pick>=0 && air.Strike==AirStrike.Ready ? Game.StrikeError(Game.Own,pick) : null;
             bool ready=error==null && name!=null && air.Strike==AirStrike.Ready && !play.AirPending;
-            float room=Mathf.Min(516,w-810);
+            float room=Mathf.Min(568,w-734);
             string status=air.Strike switch {
                 AirStrike.Inbound => Join("STRIKE INBOUND  ",Phrase("{0}s",Mathf.CeilToInt((air.Impact-Game.Ticks)*Skirmish.Step))),
                 AirStrike.Lost => "CONTACT LOST  /  STRIKE STOPPED",
                 AirStrike.Blocked => "FRIENDLIES NEARBY  /  STOPPED",
+                AirStrike.Protected => Skirmish.YardNotice,
                 AirStrike.Complete => "STRIKE COMPLETE",
                 _ => error ?? name ?? (pick>=0 ? "OUT OF FRAME" : hovered ??
                     (available==0 ? "NO CONTACTS  /  WASD TO PAN" : "SELECT A MARKED UNIT"))
@@ -526,14 +674,19 @@ namespace Siltline
             else if (play.PriorityMessage && play.Message!=null) status=play.Message;
             if (ready)
             {
-                var command=new Rect(mid-122,y-22,244,48);
-                AirText(Upper(status),mid,y-33,19,phosphor,Align.Center,room);
-                AirKey(command,Phrase("[ENTER] STRIKE  /  {0}s",Sortie.Delay/Production.TicksPerSecond),
-                    Action.AirStrike,pick,true,19);
+                float group=Mathf.Min(room,222+Length(status,21,Type.Heavy));
+                var command=new Rect(mid+group*.5f-202,y-25,202,50);
+                Text(status,command.x-20,y,21,white,Type.Heavy,Align.Right,max:room-command.width-20);
+                AirKey(command,Phrase("Strike  ·  {0}s   [Enter]",Sortie.Delay/Production.TicksPerSecond),
+                    Action.AirStrike,pick,true);
             }
-            else AirText(Upper(status),mid,y,19,error!=null ? warning : dim,Align.Center,room);
+            else AirText(Upper(status),mid,y,20,error!=null || air.Strike==AirStrike.Protected ? amber : dim,Align.Center,room);
             if (air.Strike==AirStrike.Inbound)
-                Block(mid-120,y+18,240*Mathf.Clamp01(1-(air.Impact-play.AirTick)/Sortie.Delay),2,phosphor);
+            {
+                float remaining=Mathf.Clamp01((air.Impact-play.AirTick)/Sortie.Delay);
+                for (int i=0;i<18;i++)
+                    Block(mid-134+i*15,y+18,12,4,i<remaining*18 ? brass : steel);
+            }
         }
     }
 }

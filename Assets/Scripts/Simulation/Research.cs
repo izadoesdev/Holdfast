@@ -15,7 +15,8 @@ namespace Siltline
         Rest, ShelteredRest, Rotation, SteadyHands, Mentors, Cadre, ReliefTraining, LocalRecruiting, Drill,
         Signals, Survey, Ledgers, Couriers, Channels, Relay, BaseRadio, Briefings, RollCalls,
         Sandbags, Barriers, Shoring, Conversions, Shelters, HandTools, CrewTools, Surveyors, PowerTools,
-        Scheduling, Staging, Warehouse, Contracts, Quarters, Annex, Ward, Transport, Dispensary
+        Scheduling, Staging, Warehouse, Contracts, Quarters, Annex, Ward, Transport, Dispensary,
+        Reaper
     }
     internal enum StudyState { Ready, Learned, NeedsLab, Locked, Short, Studying, Busy }
 
@@ -81,6 +82,8 @@ namespace Siltline
             new("Recon",Tech.Recall,"Quick recall",2,55,Tech.QuickLaunch,Role.Drone,"{0}× drone recall speed",2),
             new("Recon",Tech.Sweep,"Survey flights",4,105,Tech.Drones,Role.Drone,"{0}× drone reports",2),
             new("Recon",Tech.FlightCrews,"Flight crews",3,75,Tech.Sweep,Role.Drone,"−{0}% drone team wait",25),
+            new("Recon",Tech.Reaper,Sortie.Name,6,150,Tech.Sweep,Role.Drone,
+                $"{Sortie.Seconds}s · 1 strike · {Sortie.Price} supplies"),
             new("Recon",Tech.Rangers,"Field kits",2,55,Tech.Snipers,Role.Sniper,"−{0} marksmen supplies",10),
             new("Recon",Tech.Patrol,"Rapid muster",2,60,Tech.Rangers,Role.Sniper,"−{0}% marksmen wait",25),
             new("Recon",Tech.Fieldcraft,"Fieldcraft",3,85,Tech.Patrol,Role.Sniper,"+{0} XP for marksmen & drones",8),
