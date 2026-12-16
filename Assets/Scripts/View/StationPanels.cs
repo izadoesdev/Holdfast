@@ -7,6 +7,13 @@ namespace Siltline
     {
         void StationButton(Rect r,string label,Action action,int id,Color32 color,string help=null)
         {
+            if (StationPending && (action==Action.CareTeam || WatchJob!=null && action is (Action.WatchPreset or Action.PostTeam)))
+            {
+                if (action==Action.CareTeam) label=WaitingForHost;
+                action=Action.Block;
+                color=quiet;
+                help=WaitingForHost;
+            }
             bool over=Hitbox(r,action,help,id);
             ControlFace(r,over);
             Text(label,r.center.x,r.center.y,15,over?white:color,Type.Heavy,Align.Center,max:r.width-10);
@@ -25,7 +32,7 @@ namespace Siltline
             (Station.Type==Works.ForwardBase || Outpost?.Host?.Service==Station);
         internal ILanOrder StationRequest;
         internal bool StationPending => StationRequest?.State==LanOrderState.Pending;
-        const string WaitingForHost="Waiting for host";
+        internal const string WaitingForHost="Waiting for host";
         Site dockedStation;
         bool stationLeft;
         Rect stationPanel;
@@ -348,7 +355,7 @@ namespace Siltline
                 StationButton(new Rect(r.x+108,r.y+40,r.width-108,31),"Find open ground",Action.FindGround,0,ice);
             else
             {
-                Text(WorkLabel(WatchJob),r.xMax-4,r.y+54,14,ice,Type.Heavy,Align.Right,max:r.width-116);
+                Text(StationPending?WaitingForHost:WorkLabel(WatchJob),r.xMax-4,r.y+54,14,ice,Type.Heavy,Align.Right,max:r.width-116);
                 Block(r.x+110,r.y+68,(r.width-110)*WatchJob.Progress,3,calm);
             }
 

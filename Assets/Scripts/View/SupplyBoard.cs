@@ -834,7 +834,6 @@ namespace Siltline
             float progress=blocked ? truckOrder.RefundIn(Game.Ticks)/(float)Production.RefundSeconds : truckOrder.Progress;
             Block(r.x+4,r.yMax-5,(row.width-14)*progress,3,blocked?accent:amber);
             string help=RefundHint(truckOrder,truckOrder.Waiting);
-            if (truckOrder.Waiting) help=Join(truckBase.Name," / ",help);
             StationButton(new Rect(r.xMax-width,r.y,width,r.height),"Cancel order",Action.SupplyOrder,0,accent,help);
         }
 

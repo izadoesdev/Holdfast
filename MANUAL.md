@@ -169,7 +169,8 @@ the six people this squad needs. Booking **Aid** can change that number.
 Before upgrades, the squad costs 85 supplies and takes 16 seconds to
 dispatch, plus travel time.
 
-Right-click a recruit card to cancel the last matching order. Press **G**
+Right-click a recruit card to cancel the last matching manual order.
+Cancel automatic staffing at the outpost or medbay that requested it. Press **G**
 and click land to set a rally point for arrivals. Press **G** again to
 clear it. [Buildings and queues](README.md#building-and-recruiting).
 

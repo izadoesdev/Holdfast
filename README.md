@@ -269,7 +269,8 @@ they unlock flights.
 
 Field units reserve supplies, people and a unit slot. Convoy trucks use supplies
 and people without taking a unit slot. Flights spend supplies on dispatch.
-Right-click a unit card to cancel its last matching order.
+Right-click a unit card to cancel your last matching manual order.
+Manage automatic staffing at the outpost or medbay that requested it.
 Losing the dispatch FOB or destination outpost refunds
 unfinished orders. If an exit is blocked or housing runs out, the FOB tries
 again for 30 seconds before refunding the order.
@@ -298,15 +299,17 @@ extend a trench.
 An **outpost** has twelve seats in a trench ring. It starts empty.
 Right-click the finished outpost with a team selected to send it there.
 To order new teams, choose **Add** before or during construction, or
-**Request** once the outpost opens. Each team costs one unit slot. The base
+**Request** once the outpost opens. **Request & wait** saves the request
+until the base can queue it. Each team costs one unit slot. The base
 starts queuing planned teams five seconds after construction and charges
 for each as it enters the queue.
 
 An incapacitated occupant keeps their seat but cannot cover a shift.
 If nobody in a requested team can serve, the base orders relief when
 there are enough free seats. Recovery before dispatch refunds that order.
-The base replaces requested teams at full cost. **Cancel** refunds a queued
-order. **Stop** ends replacements and recalls the team the base sent.
+The base replaces requested teams at full cost. **Cancel request** ends
+an unpaid request. **Stop & refund** cancels a queued team and returns the
+people and supplies. **Stop cover** ends replacements and recalls the team the base sent.
 It leaves teams you sent yourself in place. Giving a requested team another
 order also ends replacements. Sending your own team of the same type
 refunds a queued order. Hold keeps the seats and stops post duties.

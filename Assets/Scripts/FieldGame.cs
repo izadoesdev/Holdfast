@@ -1174,13 +1174,17 @@ namespace Siltline
 
         internal Receipt Order(BattleOrder order)
         {
+            bool staffing=order.Kind is Request.Watch or Request.Medic;
+            // A watch edit sends the whole roster, so a second edit based on
+            // the last displayed roster would undo the first one in flight.
+            if (staffing && hud.StationPending) return new Receipt { Error=FieldHud.WaitingForHost };
             var result=Lan.Active ? Lan.Submit(order) : order.Apply(Game);
             Diagnostics.Order(order.Kind,result.Error);
             if (result.Pending)
             {
                 sentRequest=true;
-                if (hud.Station!=null && order.Kind is Request.Base or Request.Recruit or Request.Fleet or
-                    Request.Refund or Request.PostTeam or Request.Priority or Request.Deliver)
+                if (staffing || hud.Station!=null && order.Kind is (Request.Base or Request.Recruit or Request.Fleet or
+                    Request.Refund or Request.PostTeam or Request.Priority or Request.Deliver))
                     hud.StationRequest=Lan.LastSubmission;
             }
             else if (result.Ok && Training.Active) Training.Accepted(in order);
@@ -1856,7 +1860,7 @@ namespace Siltline
             if (action is (Action.Buy or Action.Fleet or Action.CancelProduction or
                 Action.PostTeam or Action.Route or Action.SupplyPost) && hud.Station!=null)
             {
-                if (hud.StationPending) { Notify("Waiting for host"); return; }
+                if (hud.StationPending) { Notify(FieldHud.WaitingForHost); return; }
                 if (!hud.StationAvailable || action==Action.Buy && Game.Own.Depot!=hud.Station ||
                     action==Action.Fleet && hud.Station!=Game.Sites[0])
                 { Notify(BattleOrder.Stale); return; }
