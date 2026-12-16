@@ -848,19 +848,57 @@ def release_folder(platform, app=None):
     return app.parent if platform == "windows" else app
 
 
+def player_setting(name, section=None):
+    path = ROOT/"ProjectSettings"/"ProjectSettings.asset"
+    try:
+        settings = path.read_text()
+    except (OSError, UnicodeError) as error:
+        raise Failure(f"cannot read {path}") from error
+    # Several Unity settings have a Standalone entry, including buildNumber.
+    prefix = rf"  {section}:\n(?:    .*\n)*?    " if section else "  "
+    match = re.search(rf"^{prefix}{name}: +([\w.-]+) *$", settings, re.M)
+    if not match:
+        raise Failure(f"missing or invalid {name} in {path}")
+    return match[1]
+
+
+def verify_player_version(version, path):
+    # DesktopUpdate strips the leading v from the release tag. Before tagging,
+    # the version Unity builds into both players is the source of truth.
+    expected = player_setting("bundleVersion")
+    if version != expected:
+        raise Failure(f"{path}: expected version {expected}, found {version!r}")
+
+
+def verify_windows_player(files):
+    # InstallWindows checks the extracted tree. Symbols and empty directories
+    # never reach the ZIP, so check the actual file list.
+    version = "Siltline_Data/StreamingAssets/version.txt"
+    for name in ("Siltline.exe", "UnityPlayer.dll", "Siltline_Data/Managed/Assembly-CSharp.dll", version):
+        if name not in files:
+            raise Failure(f"missing {name} in Windows release")
+    if not any(name.startswith("MonoBleedingEdge/") for name in files):
+        raise Failure("missing MonoBleedingEdge runtime files in Windows release")
+    allowed = ("siltline.exe", "siltline_data", "monobleedingedge", "unitycrashhandler64.exe", "d3d12")
+    for name in {path.partition("/")[0] for path in files}:
+        if name.lower() not in allowed and not name.lower().endswith(".dll"):
+            raise Failure(f"unexpected top-level Windows item: {name}")
+    path = files[version]
+    try:
+        verify_player_version(path.read_text(encoding="utf-8-sig").strip(), path)
+    except (OSError, UnicodeError) as error:
+        raise Failure(f"cannot read {path}") from error
+
+
 def release_files(platform, app=None, hashes=None):
     folder = release_folder(platform, app)
-    required = {
-        "mac": (),
-        "web": ("index.html", "Build/", "serve_web.py", "README.md"),
-        "windows": ("Siltline.exe", "Siltline_Data/", "UnityPlayer.dll", "MonoBleedingEdge/"),
-    }
     if platform == "mac" and not Path(executable(folder)).is_file():
         raise Failure(f"missing executable in {folder}")
-    for item in required[platform]:
-        path = folder/item
-        if not (path.is_dir() if item.endswith("/") else path.is_file()):
-            raise Failure(f"missing {path}")
+    if platform == "web":
+        for item in ("index.html", "Build/", "serve_web.py", "README.md"):
+            path = folder/item
+            if not (path.is_dir() if item.endswith("/") else path.is_file()):
+                raise Failure(f"missing {path}")
     entries = {}
     if hashes:
         hashes.watch(folder)
@@ -878,6 +916,8 @@ def release_files(platform, app=None, hashes=None):
             hashes.watch(path)
         if path.is_symlink() or path.is_file() or platform == "mac":
             entries[str(local)] = path
+    if platform == "windows":
+        verify_windows_player(entries)
     return entries
 
 
@@ -1016,10 +1056,19 @@ def check_reused_player(options, platform, settings, inputs, hashes):
 
 
 def verify_mac_player(app):
+    identifier = player_setting("Standalone", "applicationIdentifier")
     try:
-        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", f'-R=identifier "{identifier}"', app],
+                       check=True, capture_output=True)
     except (OSError, subprocess.CalledProcessError) as error:
-        raise Failure(f"could not verify signature of {app}") from error
+        raise Failure(f"could not verify signature of {app} with identifier {identifier}") from error
+    plist = app/"Contents"/"Info.plist"
+    try:
+        version = subprocess.check_output(["plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", plist],
+                                          text=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise Failure(f"missing or unreadable CFBundleShortVersionString in {plist}") from error
+    verify_player_version(version.rstrip("\n"), plist)
 
 
 def clone_check_player(last, app, record, settings, hashes, options):
@@ -1117,6 +1166,10 @@ def build_output(options, platform, app):
         backend, size, timing = build_player(options, platform, dest, log)
         if reuse:
             output = output_key(release_files(platform, dest, hashes), hashes)
+            # Cache only verified players. Unchanged hits already match the
+            # complete signed bundle, project settings and this runner.
+            if platform == "mac":
+                verify_mac_player(dest)
             after = release_inputs(platform, hashes, args=settings)
             # Unity can create new materials/GUIDs during a clean import.
             if inputs[0] != after[0] or not inputs[1].items() <= after[1].items():

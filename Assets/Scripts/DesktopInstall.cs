@@ -15,8 +15,14 @@ namespace Siltline
         internal string Error { get; private set; }
         internal bool Auto { get; private set; }=SavedOptions.Read("DownloadUpdates",0)==1;
         bool started;
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+        int worker;
+        bool WorkerExited => worker>0 && Wait(worker,NoHang);
+#elif UNITY_STANDALONE_WIN && !UNITY_EDITOR
         System.Diagnostics.Process worker;
+        bool WorkerExited => worker.HasExited;
+#else
+        bool WorkerExited => false;
 #endif
 
         internal void Toggle()
@@ -68,14 +74,19 @@ namespace Siltline
                 update.Download();
             }
             if (!Busy) return;
+            bool stopped=WorkerExited;
             try
             {
-                string failed=Path.Combine(stage,"failed"),ready=Path.Combine(stage,"ready");
-                if (File.Exists(failed)) Abort(File.ReadAllText(failed).Trim());
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-                else if (worker.HasExited) Abort("Windows blocked the installer. Use View releases to get the ZIP.",true);
-#endif
-                else if (Time.realtimeSinceStartupAsDouble>deadline || File.Exists(Path.Combine(stage,"finished")))
+                string ready=Path.Combine(stage,"ready");
+                // Both helpers close the error file before signalling finished.
+                // An early exit can leave no files at all.
+                if (stopped || File.Exists(Path.Combine(stage,"finished")))
+                {
+                    string failed=Path.Combine(stage,"failed");
+                    string reason=File.Exists(failed) ? File.ReadAllText(failed).Trim() : "";
+                    Abort(reason.Length>0 ? reason : "Could not run the installer. Use View releases to get the ZIP.",stopped);
+                }
+                else if (Time.realtimeSinceStartupAsDouble>deadline)
                     Abort("Installer timed out. Your game is unchanged.");
                 else if (File.Exists(ready))
                 {
@@ -86,8 +97,8 @@ namespace Siltline
                     Application.Quit();
                 }
             }
-            catch (IOException) { Abort("Could not verify the update. Your game is unchanged."); }
-            catch (UnauthorizedAccessException) { Abort("The game folder is read-only."); }
+            catch (IOException) { Abort("Could not verify the update. Your game is unchanged.",stopped); }
+            catch (UnauthorizedAccessException) { Abort("The game folder is read-only.",stopped); }
             // A verified download may have changed or disappeared on disk.
             if (Error!=null) update.Check();
         }
@@ -95,7 +106,16 @@ namespace Siltline
         internal void Abort(string reason=null,bool stopped=false)
         {
             Error=reason;
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+            // Reap a cancelled helper off the game thread. After a restart
+            // claim the helper needs us to exit, so never wait for it there.
+            if (Busy && !stopped && worker>0)
+            {
+                int pid=worker;
+                _=System.Threading.Tasks.Task.Run(()=>Wait(pid,0));
+            }
+            worker=0;
+#elif UNITY_STANDALONE_WIN && !UNITY_EDITOR
             worker?.Dispose();
             worker=null;
 #endif
@@ -124,6 +144,16 @@ namespace Siltline
         [DllImport("libSystem.B.dylib")] static extern IntPtr _NSGetEnviron();
         [DllImport("libSystem.B.dylib")] static extern int posix_spawn(out int pid,string path,
             IntPtr actions,IntPtr attributes,IntPtr[] argv,IntPtr envp);
+        [DllImport("libSystem.B.dylib",SetLastError=true)] static extern int waitpid(int pid,IntPtr status,int options);
+        const int NoHang=1,Interrupted=4; // Darwin WNOHANG and EINTR
+
+        static bool Wait(int pid,int options)
+        {
+            int result;
+            do result=waitpid(pid,IntPtr.Zero,options);
+            while (result<0 && Marshal.GetLastWin32Error()==Interrupted);
+            return result!=0;
+        }
 
         internal string Probe(DesktopUpdate update)
         {
@@ -146,7 +176,7 @@ namespace Siltline
             try
             {
                 for (int i=0;i<args.Length;i++) argv[i]=Marshal.StringToHGlobalAnsi(args[i]);
-                int result=posix_spawn(out _,args[0],IntPtr.Zero,IntPtr.Zero,argv,Marshal.ReadIntPtr(_NSGetEnviron()));
+                int result=posix_spawn(out worker,args[0],IntPtr.Zero,IntPtr.Zero,argv,Marshal.ReadIntPtr(_NSGetEnviron()));
                 if (result!=0) throw new IOException();
             }
             finally { foreach (var ptr in argv) if (ptr!=IntPtr.Zero) Marshal.FreeHGlobal(ptr); }
@@ -155,16 +185,15 @@ namespace Siltline
         void Start(string folder,DesktopUpdate update)
         {
             string system=Environment.GetFolderPath(Environment.SpecialFolder.System);
+            using var self=System.Diagnostics.Process.GetCurrentProcess();
             var start=new System.Diagnostics.ProcessStartInfo
             {
                 FileName=Path.Combine(system,"WindowsPowerShell","v1.0","powershell.exe"),
                 UseShellExecute=false, CreateNoWindow=true, WorkingDirectory=folder,
-                Arguments="-NoLogo -NoProfile -NonInteractive -File"
+                ArgumentList={"-NoLogo","-NoProfile","-NonInteractive","-File",
+                    Path.Combine(Application.streamingAssetsPath,"InstallWindows.ps1"),
+                    stage,folder,update.ArchivePath,update.Sha256,update.Version,self.Id.ToString()}
             };
-            using var self=System.Diagnostics.Process.GetCurrentProcess();
-            foreach (string arg in new[]{Path.Combine(Application.streamingAssetsPath,"InstallWindows.ps1"),
-                stage,folder,update.ArchivePath,update.Sha256,update.Version,self.Id.ToString()})
-                start.Arguments+=" \""+arg+"\"";
             worker=System.Diagnostics.Process.Start(start);
             if (worker==null) throw new IOException();
         }

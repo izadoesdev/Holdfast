@@ -4,14 +4,16 @@ from functools import partial
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+import plistlib
 import random
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 import zipfile
 
 import siltline as tool
@@ -42,6 +44,84 @@ class WebServing(unittest.TestCase):
                 worker.join()
 
 
+@unittest.skipUnless(sys.platform == "darwin", "uses the Mac signing and archive tools")
+class MacInstaller(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory(prefix="Update test ")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.stage = self.root/"stage"
+        self.stage.mkdir()
+        self.current = self.root/"Current.app"
+        self.contents = self.current/"Contents"
+        self.contents.mkdir(parents=True)
+        self.original = self.contents.stat()
+
+    def prepare(self, identifier="game.siltline.vale", version="2.0", corrupt=False):
+        # Only stage a signed dummy. No test acknowledges the restart.
+        with patch.object(tool, "PLATFORMS", self.root):
+            app = tool.release_folder("mac")
+            macos = app/"Contents"/"MacOS"
+            macos.mkdir(parents=True)
+            shutil.copy("/usr/bin/true", macos/"Dummy")
+            (macos.parent/"Info.plist").write_bytes(plistlib.dumps(dict(
+                CFBundleExecutable="Dummy", CFBundlePackageType="APPL",
+                CFBundleIdentifier=identifier, CFBundleShortVersionString="2.0")))
+            subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", app], check=True)
+            archive = self.root/"Siltline-mac.zip"
+            tool.write_archive("mac", {}, archive)
+        digest = tool.digest(archive)
+        if corrupt:
+            archive.write_bytes(b"interrupted download")
+        self.game = subprocess.Popen(["/bin/sleep", "30"])
+        self.addCleanup(self.game.wait)
+        self.addCleanup(self.game.kill)
+        self.helper = subprocess.Popen(["/bin/sh", tool.ROOT/"Assets/StreamingAssets/InstallMac.sh",
+                                        self.stage, self.current, archive, digest, version, str(self.game.pid)])
+        self.addCleanup(self.helper.wait)
+        self.addCleanup(self.helper.kill)
+
+    def wait_ready(self):
+        self.prepare()
+        end = time.monotonic()+10
+        while not (self.stage/"ready").exists():
+            self.assertIsNone(self.helper.poll(), "helper exited before staging the game")
+            self.assertLess(time.monotonic(), end, "helper did not offer the update")
+            time.sleep(.01)
+
+    def check_exit(self, reason=None):
+        self.assertEqual(self.helper.wait(timeout=10), 1)
+        self.assertTrue(os.path.samestat(self.original, self.contents.stat()))
+        if reason:
+            self.assertEqual({p.name for p in self.stage.iterdir()}, {"finished", "failed"})
+            self.assertIn(reason, (self.stage/"failed").read_text().lower())
+        else:
+            self.assertFalse(self.stage.exists())
+
+    def test_corrupt_archive(self):
+        self.prepare(corrupt=True)
+        self.check_exit("verification")
+
+    def test_wrong_identifier(self):
+        self.prepare(identifier="org.example.other")
+        self.check_exit("signature")
+
+    def test_wrong_version(self):
+        self.prepare(version="2.1")
+        self.check_exit("version")
+
+    def test_cancel_when_ready(self):
+        self.wait_ready()
+        (self.stage/"cancel").touch()
+        self.check_exit()
+
+    def test_game_exits_before_acknowledging(self):
+        self.wait_ready()
+        self.game.terminate()
+        self.game.wait(timeout=5)
+        self.check_exit("timed out")
+
+
 class Release(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -53,16 +133,19 @@ class Release(unittest.TestCase):
                      root/"Tools"/"serve_web.py", root/"Tools"/"Web-README.md"):
             path.parent.mkdir(exist_ok=True)
             path.write_text("one")
+        (self.version.parent/"ProjectSettings.asset").write_text("PlayerSettings:\n  bundleVersion: 2.3.4\n")
         self.outputs = root/"Builds"/"Platforms"
         self.archive = self.outputs/"Siltline-windows.zip"
         self.player = self.outputs/"Windows"/"Siltline.exe"
         self.payload = b"data"
+        # These synthetic Mac executables are three bytes. SignedMacRelease
+        # exercises the real verifier with a signed application.
         mocks = patch.multiple(tool, ROOT=root, STAGE=root/"Library"/"AlderBuild",
                                PLATFORMS=self.outputs, LOGS=root/"Logs",
                                RELEASE_APP=root/"Local.app", CHECK_APP=root/"Check.app",
                                wait_until_not_playing=lambda: None, start_guard=lambda: None,
-                               prepare=tool.stage, say=lambda _: None)
-        mocks.start()
+                               prepare=tool.stage, say=lambda _: None, verify_mac_player=DEFAULT)
+        self.verify_mac = mocks.start()["verify_mac_player"]
         self.addCleanup(mocks.stop)
         unity = patch.object(tool, "unity", side_effect=self.fake_build)
         self.unity = unity.start()
@@ -75,9 +158,13 @@ class Release(unittest.TestCase):
         if target == "StandaloneWindows64":
             app.write_bytes(b"exe")
             (app.parent/"UnityPlayer.dll").write_bytes(b"dll")
-            (app.parent/"MonoBleedingEdge").mkdir(exist_ok=True)
-            (app.parent/"Siltline_Data").mkdir(exist_ok=True)
-            (app.parent/"Siltline_Data"/"data").write_bytes(self.payload)
+            data = app.parent/"Siltline_Data"
+            for path, content in ((app.parent/"MonoBleedingEdge"/"EmbedRuntime"/"mono.dll", b"runtime"),
+                                  (data/"Managed"/"Assembly-CSharp.dll", b"scripts"),
+                                  (data/"StreamingAssets"/"version.txt", b" 2.3.4\r\n"),
+                                  (data/"data", self.payload)):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
         elif target == "WebGL":
             (app/"Build").mkdir(parents=True, exist_ok=True)
             (app/"index.html").write_text("game")
@@ -93,6 +180,49 @@ class Release(unittest.TestCase):
 
     def package(self, expected=0):
         self.assertEqual(tool.main(["package", "windows", "--reuse"]), expected)
+
+    def test_windows_package_requires_complete_installable_payload(self):
+        self.build()
+        self.package()
+        original = self.archive.read_bytes()
+        for name, replacement, reason in (
+                ("Siltline_Data/Managed/Assembly-CSharp.dll", None, "Assembly-CSharp.dll"),
+                ("Siltline_Data/StreamingAssets/version.txt", None, "version.txt"),
+                ("Siltline_Data/StreamingAssets/version.txt", b"2.3.3", "2.3.4"),
+                ("MonoBleedingEdge/EmbedRuntime/mono.dll", None, "MonoBleedingEdge")):
+            with self.subTest(name=name, replacement=replacement):
+                path = self.player.parent/name
+                saved = path.read_bytes()
+                try:
+                    if replacement is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(replacement)
+                    with patch.object(tool, "say") as report:
+                        self.package(1)
+                        self.assertIn(reason, report.call_args.args[0])
+                    self.assertEqual(self.archive.read_bytes(), original)
+                finally:
+                    path.write_bytes(saved)
+                self.package()
+
+    def test_windows_untracked_package_accepts_only_game_files(self):
+        self.assertEqual(tool.main(["build", "--release", "--platform", "windows"]), 0)
+        root = self.player.parent
+        (root/"D3D12").mkdir()
+        (root/"D3D12"/"runtime.dll").touch()
+        (root/"UnityCrashHandler64.exe").touch()
+        (root/"plugin.DLL").touch()
+        args = ["package", "windows"]
+        self.assertEqual(tool.main(args), 0)
+        for extra in (root/"notes.txt", root/"old"/"plugin.dll"):
+            with self.subTest(extra=extra), patch.object(tool, "say") as report:
+                extra.parent.mkdir(exist_ok=True)
+                extra.touch()
+                self.assertEqual(tool.main(args), 1)
+                self.assertIn(extra.relative_to(root).parts[0], report.call_args.args[0])
+                extra.unlink()
+                self.assertEqual(tool.main(args), 0)
 
     def test_web_finish_keeps_template_and_is_repeatable(self):
         self.build("web")
@@ -270,6 +400,20 @@ class Release(unittest.TestCase):
         self.assertEqual(tool.main(["build"]), 0)
         self.assertEqual(self.unity.call_count, 5)
 
+    def test_mac_build_verifies_before_reuse_and_leaves_development_alone(self):
+        for args in (["build"], ["build", "--release", "--platform", "mac", "--reuse"]):
+            with self.subTest(args=args):
+                self.verify_mac.side_effect = tool.Failure("invalid signature")
+                self.assertEqual(tool.main(args), 1)
+                self.verify_mac.side_effect = None
+                self.verify_mac.reset_mock()
+                self.assertEqual(tool.main(args), 0)
+                self.assertEqual(tool.main(args), 0)
+                self.verify_mac.assert_called_once()
+        self.verify_mac.reset_mock()
+        self.assertEqual(tool.main(["build", "--dev"]), 0)
+        self.verify_mac.assert_not_called()
+
     def test_undo_failed_local_build_rechecks_signature_and_requested_checks(self):
         args = ["build"]
         self.assertEqual(tool.main(args), 0)
@@ -281,19 +425,19 @@ class Release(unittest.TestCase):
             self.assertEqual(tool.main(args), 1)
         self.assertTrue(tool.matches(record, "incomplete"))
         self.source.write_text("one")
-        with patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "codesign")):
+        with patch.object(tool, "verify_mac_player", side_effect=tool.Failure("invalid signature")):
             self.assertEqual(tool.main(args), 1)
         self.assertTrue(tool.matches(record, "incomplete"))
         self.unity.side_effect = None
         checked = args+["--check", "Art"]
-        with patch("subprocess.run") as verify:
+        with patch.object(tool, "verify_mac_player") as verify:
             self.unity.return_value = ("Art FAILED: missing", "")
             self.assertEqual(tool.main(checked), 1)
             self.assertTrue(tool.matches(record, "incomplete"))
             self.unity.return_value = ("Art passed in 0 s: ok", "")
             self.assertEqual(tool.main(checked), 0)
             self.assertEqual(verify.call_count, 2)
-            verify.assert_called_with(["codesign", "--verify", "--deep", "--strict", tool.CHECK_APP], check=True)
+            verify.assert_called_with(tool.CHECK_APP)
             self.assertEqual([c.args[0].split(".")[-1] for c in self.unity.call_args_list],
                              ["Build", "Build", "Build", "Run", "Run"])
         self.assertEqual(verified, record.read_bytes())
@@ -308,14 +452,15 @@ class Release(unittest.TestCase):
         player = Path(tool.executable(tool.CHECK_APP))
         player.write_bytes(b"bad")
         self.unity.side_effect = self.fake_build
-        with patch("subprocess.run", side_effect=AssertionError("attempted recovery")):
-            self.assertEqual(tool.main(args), 0)
-            self.assertEqual(player.read_bytes(), b"exe")
-            self.unity.side_effect = tool.Failure("force failed")
-            self.assertEqual(tool.main(args+["--force"]), 1)
-            self.unity.side_effect = self.fake_build
-            self.assertEqual(tool.main(args), 0)
-            self.assertEqual(self.unity.call_count, 5)
+        # Only newly built temporary bundles may reach verification.
+        self.verify_mac.side_effect = lambda app: self.assertNotEqual(app, tool.CHECK_APP)
+        self.assertEqual(tool.main(args), 0)
+        self.assertEqual(player.read_bytes(), b"exe")
+        self.unity.side_effect = tool.Failure("force failed")
+        self.assertEqual(tool.main(args+["--force"]), 1)
+        self.unity.side_effect = self.fake_build
+        self.assertEqual(tool.main(args), 0)
+        self.assertEqual(self.unity.call_count, 5)
 
     def test_custom_builds_include_output_and_backend(self):
         first = ["build", "--reuse", "--out", str(tool.ROOT/"First.app")]
@@ -333,18 +478,16 @@ class Release(unittest.TestCase):
             return Path(tool.executable(app))
 
         def copy(command, check):
-            if command[0] == "ditto":
-                shutil.copytree(command[-2], command[-1])
-            else:
-                self.assertEqual(command[:-1], ["codesign","--verify","--deep","--strict"])
-                self.assertTrue(Path(tool.executable(command[-1])).exists())
-            return subprocess.CompletedProcess(command, 0)
+            self.assertEqual(command[:2], ["ditto", "--clone"])
+            shutil.copytree(command[-2], command[-1])
 
         first = build("A")
+        self.verify_mac.reset_mock()
         with patch("subprocess.run", side_effect=copy) as run:
             other = build("B")
             build("B")
-            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_count, 1)
+            self.verify_mac.assert_called_once_with(run.call_args.args[0][-1])
             self.unity.assert_called_once()
             self.unity.side_effect = None
             self.unity.return_value = ("Art passed in 0 s: assets\nSpatialAudio passed in 1 s: ok\n", "")
@@ -361,7 +504,7 @@ class Release(unittest.TestCase):
             build("E", "--force")
             build("F", "--release", "--reuse")
             self.assertEqual(self.unity.call_count, 6)
-            self.assertEqual(run.call_count, 4)
+            self.assertEqual(run.call_count, 2)
 
     def test_checked_copy_refuses_partial_checks_and_an_edit_during_checks(self):
         first = tool.ROOT/"Builds"/"First"/"Siltline.app"
@@ -444,3 +587,47 @@ class Release(unittest.TestCase):
             self.package()
             print(f"{label}: simulated build {middle-start:.3f}s, package {time.perf_counter()-middle:.3f}s")
         self.unity.assert_called_once()
+
+
+@unittest.skipUnless(sys.platform == "darwin", "uses Mac code signing")
+class SignedMacRelease(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        settings = root/"ProjectSettings"/"ProjectSettings.asset"
+        settings.parent.mkdir()
+        settings.write_text("PlayerSettings:\n  bundleVersion: 2.3.4\n  applicationIdentifier:\n"
+                            "    Android: org.example.android\n    Standalone: org.example.player\n"
+                            "  buildNumber:\n    Standalone: 1\n")
+        mocks = patch.multiple(tool, ROOT=root, STAGE=root/"Stage", PLATFORMS=root/"Platforms",
+                               RELEASE_APP=root/"Local.app", CHECK_APP=root/"Check.app",
+                               wait_until_not_playing=lambda: None, say=DEFAULT)
+        self.report = mocks.start()["say"]
+        self.addCleanup(mocks.stop)
+        self.app = tool.release_folder("mac")
+        macos = self.app/"Contents"/"MacOS"
+        macos.mkdir(parents=True)
+        shutil.copy("/usr/bin/true", macos/"Player")
+
+    def sign(self, identifier="org.example.player", version="2.3.4"):
+        (self.app/"Contents"/"Info.plist").write_bytes(plistlib.dumps(dict(
+            CFBundleExecutable="Player", CFBundlePackageType="APPL",
+            CFBundleIdentifier="org.example.player", CFBundleShortVersionString=version)))
+        subprocess.run(["codesign", "--force", "-s", "-", "-i", identifier, "--timestamp=none", self.app],
+                       check=True, capture_output=True)
+
+    def test_mac_package_checks_signed_identity_even_with_matching_plist(self):
+        self.sign(identifier="org.example.other")
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", self.app], check=True)
+        self.assertEqual(tool.main(["package", "mac"]), 1)
+        self.assertIn("org.example.player", self.report.call_args.args[0])
+        self.sign()
+        self.assertEqual(tool.main(["package", "mac"]), 0)
+
+    def test_mac_package_checks_signed_short_version(self):
+        self.sign(version="2.3.3")
+        self.assertEqual(tool.main(["package", "mac"]), 1)
+        self.assertIn("2.3.4", self.report.call_args.args[0])
+        self.sign()
+        self.assertEqual(tool.main(["package", "mac"]), 0)
