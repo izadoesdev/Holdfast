@@ -7090,6 +7090,85 @@ namespace Siltline
             yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Supply));
             Require(hud.SupplyOpen ? null : "FOB did not open the supply map");
             Save(lens,target,"SiteSupply");
+
+            // Only the shared recruit drawer shows all FOBs. Four busy bases
+            // force paired rows on the shortest HUD. Annex includes Scheduling.
+            field.Act(Action.Tab,3);
+            Skirmish.StudyForCheck(f,Tech.Annex);
+            f.Supplies=3000;
+            f.Personnel=60;
+            while (game.BuildError(Works.ForwardBase)==null)
+                if (game.Prebuild(Works.ForwardBase)==null) break;
+            Require(f.Bases>=4 ? null : $"Only {f.Bases} FOBs fit for compact production");
+            int capacity=f.Bases*f.QueueLimit;
+            // One convoy upgrade takes a ticket but no field unit slot.
+            while (f.Slots<f.Count+capacity-1)
+                Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "No room for production housing");
+            var orders=new[]{Role.Workshop,Role.Hauler,Role.Ambulance,Role.Mole,Role.Hauler};
+            for (int i=0;i<f.Bases;i++)
+            {
+                field.Act(Action.CycleBase);
+                int depth=f.Depot==home ? f.QueueLimit-3 : f.QueueLimit;
+                for (int j=f.QueueDepth(f.Depot);j<depth;j++) Require(game.Enqueue(orders[(i+j)%orders.Length]));
+            }
+
+            var compact=new RenderTexture(585,338,24,RenderTextureFormat.ARGB32);
+            try
+            {
+                lens.targetTexture=compact;
+                var bounds=new Rect(0,0,compact.width,compact.height);
+                Vector2 Button(Action action,int id)
+                {
+                    var at=hud.ControlCenter(action,id);
+                    Require(bounds.Contains(at) && hud.Hit(at,out bool label)==(action,id) && !label ?
+                        null : $"Unreachable compact {action} {id} at {at}");
+                    return at;
+                }
+                IEnumerator CaptureQueue(string name)
+                {
+                    Point(mouse,new Vector2(8,24));
+                    yield return null;
+                    yield return posed;
+                    foreach (var job in f.Queue) Button(Action.CancelProduction,job.Ticket);
+                    Save(lens,compact,name);
+                }
+                yield return null;
+                yield return posed;
+                Require(hud.Scale==.5f ? null : $"Unexpected 585x338 HUD scale {hud.Scale}");
+                yield return Click(mouse,Button(Action.Buy,(int)Role.Mole));
+                yield return Click(mouse,Button(Action.Tab,4));
+                yield return Click(mouse,Button(Action.Buy,truck));
+                yield return Click(mouse,Button(Action.Fleet,truck));
+                Require(f.Queue.Count==capacity && f.Queue[^3].Role==Role.Mole &&
+                    f.Queue[^2].Role==Role.Hauler && !f.Queue[^2].Fleet && f.Queue[^1].Fleet &&
+                    f.Queue[^1].Source==home ? null : $"Compact vehicle or convoy order failed: {field.Message}");
+                Button(Action.Buy,truck);
+                Button(Action.Fleet,truck);
+                yield return CaptureQueue("SupportQueueShort");
+                yield return Click(mouse,Button(Action.Tab,3));
+                Button(Action.Buy,(int)Role.Mole);
+                yield return CaptureQueue("GroundQueueShort");
+
+                // Cancel the earlier of two identical waiting trucks on the last row.
+                var last=f.Sites.Last(s=>s.Type==Works.ForwardBase);
+                var remove=f.Queue.First(j=>j.Source==last && j.Waiting && j.Role==Role.Hauler);
+                var work=f.Queue.Select(j=>(j.Ticket,j.Source,j.Role,j.Fleet,j.Waiting,j.Left));
+                var keep=work.Where(item=>item.Ticket!=remove.Ticket).ToArray();
+                var before=(f.Supplies,f.Personnel,f.Reserved);
+                yield return Click(mouse,Button(Action.CancelProduction,remove.Ticket));
+                Require(work.SequenceEqual(keep) && !hud.HasPanelControl(Action.CancelProduction,remove.Ticket) &&
+                    f.Supplies==before.Supplies+remove.Cost && f.Personnel==before.Personnel+remove.Staff &&
+                    f.Reserved==before.Reserved-remove.Slots ?
+                    null : $"Compact refund changed another order at {last.Name}");
+                yield return CaptureQueue("GroundQueueRefund");
+                Debug.Log($"PRODUCTION 585x338 / {f.Bases} FOBs x {f.QueueLimit} orders / refunded ticket {remove.Ticket} at {last.Name}");
+            }
+            finally
+            {
+                lens.targetTexture=target;
+                compact.Release();
+                Destroy(compact);
+            }
         }
 
         static IEnumerator CompactStation(Camera lens,string name,Action action,int id,int width=844,int height=390)
