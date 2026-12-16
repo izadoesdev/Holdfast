@@ -55,6 +55,7 @@ Shader "Siltline/Amber ground"
             half4 _ContactWeight;
             float _FieldTime;
             float _Frostmill, _Uplands;
+            float4 _RainRetention;
 
             struct Varyings
             {
@@ -248,9 +249,12 @@ Shader "Siltline/Amber ground"
                             // Water retreats into the same ruts and hollows as
                             // it dries. Use the terrain grade before fine relief.
                             half slope=dot(i.normal.xz,i.normal.xz);
-                            half retention=1-smoothstep(.001,.016,slope);
-                            half bed=.66*clods+.52*ground.g+.84*(loam.g-.25)+.13*stones+.1*furrow;
-                            half level=.36*weather.b;
+                            half retention=1-smoothstep(_RainRetention.x,_RainRetention.y,slope);
+                            // Only the water level moves. Tyres sample the same
+                            // stationary hollows before the fine grain is added.
+                            half bed=SAMPLE_TEXTURE2D_LOD(_FieldWeather,sampler_LinearRepeat,xy*_RainRetention.w,0).a;
+                            bed+=.52*(ground.g-.25)+.84*(loam.g-.25)+.13*stones+.1*furrow;
+                            half level=_RainRetention.z*weather.b;
                             pool=earth*retention*reliefWeight*saturate(4*weather.b)
                                 *(1-smoothstep(level-.046,level+.046,bed));
                             if (pool>0)

@@ -60,6 +60,13 @@ namespace Siltline
         internal void Motor(Role role,Vector3 point,Quaternion frame,in Motion pose,float seed,
                             float age,float work,FieldView.VehicleRig rig)
         {
+            // GroundRide clears these slots on reacquisition. A seek backwards
+            // must also discard future contacts before they can play again.
+            if (rig.LastPhase<trackTime && rig.DustUntil>0)
+            {
+                System.Array.Clear(rig.Dust,0,rig.Dust.Length);
+                rig.DustUntil=0;
+            }
             // Slow turns can scrub the ground even when the hubs are hidden.
             float scrub=Mathf.Abs(rig.YawRate)*rig.Track;
             float dust=Mathf.Clamp01((rig.Speed-.22f)*.19f+scrub*(rig.Hubs.Length>0 ? .47f : .16f)+rig.Brake*.31f);
@@ -143,6 +150,8 @@ namespace Siltline
             public Vector3 Origin, Drift;
             public float Born, Strength;
             public bool Wet, Powder;
+            public Vector3 SprayOrigin, SprayVelocity;
+            public float SprayBorn, Spray;
         }
 
         // Damp ground binds loose soil well before a puddle forms. River
@@ -192,6 +201,8 @@ namespace Siltline
                 float speed=rig.ForwardSpeed+s*rig.YawRate*rig.Track;
                 var along=speed<0 ? -aft : aft;
                 var edge=v.Point+side*(s*rig.Track);
+                if (weather && size<24)
+                    RoadSpray(v,clock,s,Mathf.Clamp(speed,-v.Speed-scrub,v.Speed+scrub),size,right,up);
                 for (int i=0;i<count;i++)
                 {
                     // Stagger births in simulation time. Once released the
@@ -228,6 +239,59 @@ namespace Siltline
                         puff.Powder ? new Color(.83f,.91f,1,opacity*1.48f) : Soil(opacity);
                     if (puff.Wet) Puff(p,right*r,up*(r*.91f),tint);
                     else Volume(p,r*.85f,tint,tint,i+s*7,t*life);
+                }
+            }
+        }
+
+        // Two short flights per axle and side. Even at low detail, sample
+        // before the slower dust interval can carry a wheel past a hollow.
+        void RoadSpray(in Wake v,float clock,int sign,float speed,float size,Vector3 right,Vector3 up)
+        {
+            const float interval=.32f, halfGravity=4.9f;
+            var rig=v.Rig;
+            float pace=Mathf.InverseLerp(.65f,6,Mathf.Abs(speed));
+            float fade=1-Mathf.InverseLerp(12,24,size);
+            for (int i=0;i<4;i++)
+            {
+                ref var jet=ref rig.Dust[(sign<0 ? 0 : 4)+i];
+                float age=Mathf.Repeat(clock+interval*(i*.25f+sign*.17f),interval);
+                if (pace>0 && age<rig.SampleStep)
+                {
+                    // Trace back to the tread at release, including the sweep
+                    // of the front and rear axles in opposite directions.
+                    float axle=i%2==0 ? rig.Rear : rig.Front;
+                    float x=sign*(rig.Track+rig.PrintWidth*.7f)-axle*rig.YawRate*age;
+                    var at=(v.Point+v.Frame*new Vector3(x,0,axle+speed*age)).Ground();
+                    jet.SprayBorn=rig.LastPhase-age;
+                    jet.Spray=RoadWater(at,jet.SprayBorn)*pace;
+                    if (jet.Spray>0)
+                    {
+                        float flight=interval*(.63f+.37f*jet.Spray);
+                        jet.SprayOrigin=at.World(map.Bed(at)+.035f);
+                        jet.SprayVelocity=v.Frame*new Vector3(sign*(1+1.85f*pace),0,speed*.12f);
+                        jet.SprayVelocity.y=halfGravity*flight;
+                        rig.DustUntil=Mathf.Max(rig.DustUntil,jet.SprayBorn+flight);
+                    }
+                }
+                if (jet.Spray<=0) continue;
+                float elapsed=rig.LastPhase-jet.SprayBorn;
+                float t=elapsed*halfGravity/jet.SprayVelocity.y;
+                if (t<0 || t>=1) continue;
+                var wind=RainWind(jet.SprayOrigin.Ground(),jet.SprayBorn);
+                var fall=wind-Vector3.up*halfGravity;
+                var p=jet.SprayOrigin+(jet.SprayVelocity+fall*elapsed)*elapsed;
+                float alpha=jet.Spray*fade*Mathf.Clamp01(t*8)*(1-t);
+                float width=(.12f+.19f*t)*(.7f+.6f*jet.Spray);
+                Puff(p,right*width,up*(width*.59f),new Color(.42f,.46f,.48f,alpha*.54f));
+                for (int j=0;j<Particles/4;j++)
+                {
+                    float n=Variation(jet.SprayBorn,j);
+                    var velocity=jet.SprayVelocity*(.85f+.46f*n);
+                    var head=jet.SprayOrigin+(velocity+fall*elapsed)*elapsed;
+                    var tail=head-(velocity+fall*(2*elapsed))*.037f;
+                    var rim=Vector3.Cross(head-tail,smokeForward).normalized*.019f;
+                    var tint=new Color(.49f,.55f,.6f,alpha);
+                    Vapour(head,rim,tail,rim*.43f,tint,tint);
                 }
             }
         }

@@ -120,7 +120,11 @@ namespace Siltline
             swiftOrbits=SwiftOrbits(map);
             landscape=land;
             snow=land.Snow;
-            if (map.Layout.Id==District.Alder) weather=Showers();
+            if (map.Layout.Id==District.Alder)
+            {
+                weather=Showers();
+                Shader.SetGlobalVector("_RainRetention",RainRetention);
+            }
             Shader.SetGlobalTexture(WeatherMap,weather ? weather : Texture2D.blackTexture);
             Shader.SetGlobalVector(WeatherUV,weather ? WeatherFrame(0) : Vector4.zero);
             dust = new Material(Resources.Load<Shader>("Field/Orders"));
@@ -633,6 +637,9 @@ namespace Siltline
 
         const float WeatherSpan=1024;
         const int WeatherSize=256;
+        const float HalfTexel=.5f/WeatherSize;
+        // Squared grade limits, full water level and fixed ground UV scale.
+        static readonly Vector4 RainRetention=new(.001f,.016f,.36f,1f/(Battlefield.Width+2*Battlefield.Border));
         static readonly Vector2 Downwind=Landscape.Breeze.Ground().normalized/WeatherSpan;
         static readonly float WeatherSpeed=Landscape.Breeze.magnitude/WeatherSpan;
 
@@ -645,6 +652,7 @@ namespace Siltline
                 { name="Passing showers",wrapMode=TextureWrapMode.Repeat,filterMode=FilterMode.Bilinear };
             var pixels=texture.GetPixelData<Color32>(0);
             var rainfall=new float[WeatherSize];
+            var hollows=new System.Random(6113);
             float seconds=1/(WeatherSize*WeatherSpeed);
             for (int y=0;y<WeatherSize;y++)
             {
@@ -665,7 +673,10 @@ namespace Siltline
                     float rain=rainfall[x];
                     soil=Mathf.Clamp01(soil+seconds*(rain/9-(1-rain)/83));
                     water=Mathf.Clamp01(water+seconds*(soil*rain/17-(1-rain)/39));
-                    if (i<WeatherSize) pixels[y*WeatherSize+x]=new Color(rain,soil,water);
+                    // RGB travels with the shower. Alpha is sampled separately
+                    // in world space by the road surface and the tyre contacts.
+                    if (i<WeatherSize)
+                        pixels[y*WeatherSize+x]=new Color(rain,soil,water,.13f+.66f*(float)hollows.NextDouble());
                 }
             }
             texture.Apply(false);
@@ -680,10 +691,9 @@ namespace Siltline
         internal Color WeatherAt(Vector2 point,float seconds)
         {
             if (!weather) return Color.clear;
-            const float halfTexel=.5f/WeatherSize;
             var frame=WeatherFrame(seconds);
-            return weather.GetPixelBilinear(point.x*frame.x+point.y*frame.y+frame.z-halfTexel,
-                                            point.y*frame.x-point.x*frame.y-halfTexel);
+            return weather.GetPixelBilinear(point.x*frame.x+point.y*frame.y+frame.z-HalfTexel,
+                                            point.y*frame.x-point.x*frame.y-HalfTexel);
         }
 
         static bool StopsRain(Structure house) => house is { Collapsed:false, Model:not "Ruin" };
@@ -696,6 +706,27 @@ namespace Siltline
             if ((local.r>0 || local.g>0) && StopsRain(map.StructureAt(point,0))) return Color.clear;
             return local;
         }
+
+        // Sample the broad hollow under the tread. AmberGround adds individual
+        // grains and furrows inside this footprint. Cuts have their own floor.
+        float RoadWater(Vector2 at,float seconds)
+        {
+            if (!map.OnRoad(at) || map.Bridge(at) || map.CutWeight(at)>.13f || map.Bed(at)<0) return 0;
+            var local=ContactWeather(at,seconds);
+            if (local.b<=0) return 0;
+            var uv=at*RainRetention.w;
+            float bed=weather.GetPixelBilinear(uv.x-HalfTexel,uv.y-HalfTexel).a;
+            float depth=local.b*RainRetention.z-bed;
+            if (depth<=0) return 0;
+            float x=map.Bed(at+Vector2.right)-map.Bed(at-Vector2.right);
+            float z=map.Bed(at+Vector2.up)-map.Bed(at-Vector2.up);
+            float grade=x*x+z*z;
+            float slope=Mathf.InverseLerp(RainRetention.x,RainRetention.y,grade/(4+grade));
+            return local.g*(1-Mathf.SmoothStep(0,1,slope))*Mathf.Clamp01(depth/.11f);
+        }
+
+        static Vector3 RainWind(Vector2 at,float seconds) =>
+            Landscape.Breeze*(.68f+.51f*Landscape.Gust(seconds,at.x,at.y));
 
         readonly List<Structure> rainRoofs=new();
 
@@ -731,8 +762,10 @@ namespace Siltline
 
                 // Anchor the whole slant to its landing. A lifted roof is a
                 // cutaway for the viewer and still shelters the room below.
-                float gust=Landscape.Gust(time+(1-age)/rate,at.x,at.y);
-                var drift=Landscape.Breeze*((.68f+.51f*gust)/rate);
+                float arrival=time+(1-age)/rate;
+                var startWind=RainWind(at,arrival-1/rate);
+                var endWind=RainWind(at,arrival);
+                var drift=(startWind+endWind)*(.5f/rate);
                 var mid=at-drift.Ground()*.5f;
                 float margin=.16f+.5f*drift.magnitude;
                 bool sheltered=false;
@@ -742,13 +775,16 @@ namespace Siltline
 
                 var landing=at.World(map.Elevation(at));
                 if (landing.y<0 && InRiver(landing)) landing.y=0;
-                var fall=Vector3.down*8+drift;
-                var head=landing-fall*(1-age);
+                // Integrate the changing gust back from the fixed impact.
+                // The streak follows the current velocity as the gust passes.
+                var wind=Vector3.LerpUnclamped(startWind,endWind,age);
+                var head=landing+(Vector3.up*8-(wind+endWind)*(.5f/rate))*(1-age);
+                var velocity=wind+Vector3.down*(8*rate);
                 if (!air.Contains(head,.6f)) continue;
-                var edge=Vector3.Cross(fall,toward).normalized*Mathf.Max(.009f,pixel*.92f);
+                var edge=Vector3.Cross(velocity,toward).normalized*Mathf.Max(.009f,pixel*.92f);
                 alpha*=Mathf.Clamp01(Mathf.Min(age*8,(1-age)*24));
                 var tint=new Color(.46f,.54f,.6f,alpha*.34f);
-                Vapour(head,edge,head-fall*(rate*.063f),edge*.48f,tint,tint);
+                Vapour(head,edge,head-velocity*.063f,edge*.48f,tint,tint);
             }
         }
 
