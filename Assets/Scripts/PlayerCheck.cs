@@ -2400,6 +2400,94 @@ namespace Siltline
             field.Rig.Overview();
             for (int i=0;i<60;i++) yield return null;
             Save(lens,target,"EnemyHeldBuildingOverview");
+
+            // Freeze both empty posts before the first crew review. As in BuildingChecks,
+            // stage the report and capture without waiting for another battle.
+            if (!field.Paused) field.Act(Action.Pause);
+            var rival=game.Prebuild(game.Foe,Works.Outpost);
+            var lost=game.Prebuild(Works.Outpost);
+            Require(rival?.Host!=null && lost?.Host!=null ? null : "No ground for both outposts");
+            rival.Seen=true;
+            lost.Lost=true;
+            lost.Capture=1;
+            var hud=FindAnyObjectByType<FieldHud>();
+            Point(mouse,new Vector2(8,24));
+
+            void CheckBadge(Site site)
+            {
+                var mesh=hud.canvasRenderer.GetMesh();
+                var uv=mesh.uv;
+                var vertices=mesh.vertices;
+                // Match submitted glyphs, including a duplicate with no hitbox. Art/hud.py
+                // packs three rows per face starting at space, which draws no quad.
+                const int book=0,heavy=3,stride=56,columns=2048/stride;
+                int After(int i,string text,int row)
+                {
+                    foreach (char c in text)
+                    {
+                        if (c==' ') continue;
+                        int n=c-' ';
+                        var glyph=new Vector2(n%columns*stride/2048f,1-(row+n/columns)*64/4096f);
+                        if (i>=uv.Length || uv[i]!=glyph) return -1;
+                        i+=4;
+                    }
+                    return i;
+                }
+                string title=site.Name+(site==rival?" / Enemy":" / Lost");
+                string report=$"No report / {site.Host.Capacity} posts, bunker";
+                int first=-1,count=0;
+                for (int i=0;i<uv.Length;i+=4)
+                    if (After(i,site.Name,heavy)>=0) { first=i; ++count; }
+                Require(count==1 ? null : $"{title} at {lens.pixelWidth}: {count} nameplates");
+                int second=After(first,title,heavy);
+                Require(second>=0 && After(second,report,book)>=0 && vertices[first].y>vertices[second].y ?
+                    null : $"Expected {title} above {report} at {lens.pixelWidth}");
+
+                void CheckRow(int i,(Action,int) expected)
+                {
+                    var center=(vertices[i]+vertices[i+2])*.5f;
+                    Vector2 point=lens.WorldToScreenPoint(hud.rectTransform.TransformPoint(center));
+                    var hit=hud.Hit(point,out bool label);
+                    string row=$"{lens.pixelWidth} {title} {(i==first?"title":"report")} at {point}";
+                    Require(label && hit==expected ? null : $"{row} expected field {expected}, got {hit} (field={label})");
+                    Debug.Log($"{row} hits {hit}");
+                }
+                var host=(Action.Structure,site.Host.Id);
+                CheckRow(first,site==rival ? (Action.Enemy,game.Foe.Sites.IndexOf(site)) : host);
+                CheckRow(second,host);
+            }
+
+            // At this scale a 14-unit report is about 8.9 screen pixels high.
+            var compact=new RenderTexture(844,430,24,RenderTextureFormat.ARGB32);
+            try
+            {
+                foreach (var buffer in new[]{target,compact})
+                {
+                    lens.targetTexture=buffer;
+                    foreach (var site in new[]{lost,rival})
+                    {
+                        field.Rig.Frame(site.Position,30);
+                        for (int i=0;i<5;i++) yield return null;
+                        if (buffer==compact) Save(lens,buffer,site==rival?"RivalPostCompact":"LostPostCompact");
+                        else Canvas.ForceUpdateCanvases();
+                        var size=hud.rectTransform.rect.size;
+                        Require((size-new Vector2(buffer.width,buffer.height)).sqrMagnitude<1 ? null : $"Unexpected post HUD size {size}");
+                        CheckBadge(site);
+                    }
+                }
+                foreach (int span in new[]{60,62})
+                {
+                    field.Rig.Frame(rival.Position,span);
+                    for (int i=0;i<5;i++) yield return null;
+                    Save(lens,compact,"RivalPostSpan"+span);
+                }
+            }
+            finally
+            {
+                lens.targetTexture=target;
+                compact.Release();
+                Destroy(compact);
+            }
         }
 
         // Four squads hold one two-storey farmhouse: the first pair takes windows on both
