@@ -142,7 +142,7 @@ namespace Siltline
             new("Fieldworks",Tech.Barriers,"Barrier kits",2,55,Tech.Sandbags,Role.Engineer,"+{0}% obstacle work",35),
             new("Fieldworks",Tech.Shoring,"Shoring",3,70,Tech.Barriers,Role.Engineer,"+{0}% fortifying",40),
             new("Fieldworks",Tech.Conversions,"Refitting",3,75,Tech.Shoring,Role.Engineer,"+{0}% conversions",35),
-            new("Fieldworks",Tech.Shelters,"Shelter frames",2,60,Tech.Sandbags,Role.Engineer,"+{0}% bunker & nest work",30),
+            new("Fieldworks",Tech.Shelters,"Shelter frames",2,60,Tech.Sandbags,Role.Engineer,"+{0}% bunkhouse work",30),
             new("Fieldworks",Tech.HandTools,"Hand tools",3,70,Tech.Shelters,Role.Line,"+{0}% digging by hand",25),
             new("Fieldworks",Tech.CrewTools,"Reserve tools",3,80,Tech.HandTools,Role.Line,"+{0}% untrained builders",20),
             new("Fieldworks",Tech.Surveyors,"Site survey",2,55,Tech.Sandbags,Role.Mole,"+{0}% site leveling",35),
@@ -302,9 +302,10 @@ namespace Siltline
                 StructureType.Sandbags => Bonus(Tech.Sandbags),
                 StructureType.Wire or StructureType.TankTraps => Bonus(Tech.Barriers),
                 StructureType.Fortify => Bonus(Tech.Shoring),
-                StructureType.Bunker or StructureType.MGNest => Bonus(Tech.Shelters),
                 _ => 0
             };
+            if (type is StructureType.Bunker or StructureType.MGNest || (conversion && type==StructureType.Bunkhouse))
+                bonus+=Bonus(Tech.Shelters);
             if (conversion) bonus+=Bonus(Tech.Conversions);
             if (role==Role.Mole && type!=StructureType.Trench) bonus+=Bonus(Tech.Surveyors);
             if (role is not (Role.Engineer or Role.Specialist or Role.Mole)) bonus+=Bonus(Tech.CrewTools);

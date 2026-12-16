@@ -411,7 +411,7 @@ namespace Siltline
             bool person=Profile.Roster[(int)subject].Human;
             int picture=study.Id switch
             {
-                Tech.Reserves or Tech.ShelteredRest or Tech.Quarters=>Art(Works.Bunkhouse).picture,
+                Tech.Reserves or Tech.ShelteredRest or Tech.Quarters or Tech.Shelters=>Art(Works.Bunkhouse).picture,
                 Tech.Signals or Tech.Relay=>Art(Works.Relay).picture,
                 Tech.Survey or Tech.Dispensary or Tech.Distribution=>Art(Works.Outpost).picture,
                 Tech.Ledgers or Tech.Handling or Tech.Warehouse or Tech.Pallets=>Art(Works.Depot).picture,
@@ -420,7 +420,6 @@ namespace Siltline
                 Tech.Sandbags=>Art(Works.Sandbags).picture,
                 Tech.Barriers=>Art(Works.Wire).picture,
                 Tech.Shoring=>Art(Works.Fortify).picture,
-                Tech.Shelters=>Art(Works.Bunker).picture,
                 Tech.HandTools=>Art(Works.Trench).picture,
                 Tech.QuickLaunch or Tech.Sweep or Tech.Replacements or Tech.Drill or Tech.Standby or Tech.Patrol
                     or Tech.Apprentices or Tech.FirstAid or Tech.RollCalls or Tech.ReliefTraining=>Picture(subject),

@@ -224,6 +224,8 @@ you can draw on the ground. Trenches take only work time. Sandbags, wire
 and tank traps cost supplies per metre. Click a house to fit a medbay, depot, radio station or
 bunkhouse for one person and half the usual supplies, rounded up.
 A research lab and a bunkhouse each add one unit slot before upgrades.
+**Shelter frames** adds 30 percentage points to the work rate when converting
+a building into a bunkhouse. It stacks with **Refitting**.
 
 Green marks a valid order. Red shows what is blocking it. For a building,
 look for a second, green outline nearby. Hold **C** to preview that site and
@@ -753,7 +755,8 @@ reclaim the ground earlier. A destroyed forward
 delivery truck loses its cargo and is replaced after 30 seconds when the
 yard is free. A full load delivered to a forward base earns 32 supplies. Partial loads earn
 proportionally less. Trucks wait at the yard once their bases are stocked and linked.
-Scheduled deliveries at the map edge are separate.
+If a wreck blocks the scheduled convoy at the main FOB, the delivery clock
+shows **BLOCKED**. The countdown resumes when the road clears.
 
 ## Check and build on macOS
 
