@@ -52,7 +52,9 @@ def boat(name, length, beam, rail, paint, bow=.06, floor=None):
             for z in (-.21*length,.29*length):
                 # Tires hung by rope, paired mooring bitts inboard.
                 at = x+s*offset
-                if name == "Tug":
+                if name in ("Ferry","FloatingClinic"):
+                    m.block((x-s*.16,rail+.03,z),(.32,.08,.54),"alloy",.043)
+                if name in ("Tug","Ferry","FloatingClinic"):
                     m.tube([(x-s*.09,rail+.04,z),(at,rail+.12,z),(at,rail-.16,z)],.036,"rope")
                 else:
                     m.detail.bar((x-s*.18,rail,z),(at,rail-.2,z),.043,.043,"rope")
@@ -139,15 +141,36 @@ def models():
     yield m
 
     m = boat("Ferry",17,5.8,.91,"ochre",1)
+    d = m.detail
+    # The ferry backs out without turning. Both aprons stay pinned up
+    # above the deck hinges, with a boarding gap amidships on either side.
+    for end in SIDES:
+        hinge = Vector((0,1,end*7.58))
+        tilt = rotation(-end*64)
+        lip = hinge + tilt @ Vector((0,0,end*1.76))
+        m.block((hinge+lip)/2,(4.28,.16,1.76),"steel",rot=tilt)
+        m.block(lip,(4.42,.21,.32),"yellow",rot=tilt,top="hazard")
+        m.pipe((-2.31,1,hinge.z),(2.31,1,hinge.z),.13,"alloy",n=8)
+        for s in SIDES:
+            x = s*2.14
+            m.bar((x,1,hinge.z),(x,lip.y,lip.z),.17,.25,"ochre")
+            m.bar((x,.91,end*6.26),(x,lip.y,lip.z),.1,.1,"cream")
+            d.pipe((x-.16,1,hinge.z),(x+.16,1,hinge.z),.16,"rust",n=8)
+            m.block((s*2.44,1.78,end*3.61),(.12,.13,5.36),"yellow")
+            d.block((s*2.44,1.38,end*3.61),(.07,.07,5.36),"steel")
+            m.block((s*2.44,1.35,end*6.23),(.13,.9,.13),"cream")
     for s in SIDES:
-        m.block((0,1.29,s*7.74),(4.64,.16,1.65),"steel",rot=rotation(-s*27),top="hazard")
         for z in (-5,-3,-1,1,3,5):
             m.block((s*2.44,2.12,z),(.129,2.42,.129),"cream")
-            m.block((s*1.91,1.19,z),(1.34,.56,.48),"wood",.05)
-    m.block((0,3.37,0),(5.24,.18,10.64),"roof",.28)
-    cabin(m,3.46,-3.48,3.19,2.52,"cream")
+        for z in (-4,-2,2,4):
+            m.block((s*1.69,1.13,z),(1.32,.45,.45),"wood",.05,top="plank")
+            d.block((s*1.69,1.57,z+.18),(1.32,.47,.1),"plank")
+    m.hull([(3.28,5.24,10.64,.28,0,0),(3.46,5.24,10.64,.28,0,0),
+            (3.58,3.92,10.32,.21,0,0)],"yellow",top="roof")
+    cabin(m,3.58,-3.48,3.19,2.52,"cream")
     for z in (0,2,4):
-        m.block((0,3.58,z),(2.31,.25,1.17),"zinc",.12,top="glass")
+        m.block((0,3.69,z),(2.31,.25,1.17),"zinc",.12,top="glass")
+        d.block((0,3.82,z),(.08,.052,1.17),"cream")
     yield m
 
     m = boat("Barge",23,6.5,1.28,"rust",1)
@@ -210,15 +233,34 @@ def models():
     yield m
 
     m = boat("FloatingClinic",19,6.8,1.13,"cream",1)
-    cabin(m,1.13,-5.87,3.78,2.94,"badge")
+    d = m.detail
+    # Raise the wheelhouse glazing clear of the ward roof for the return leg.
+    m.block((0,2.33,-5.56),(4.28,2.4,4.36),"cream",.43)
+    m.block((0,3.48,-5.77),(4.56,.15,4.23),"badge",.48)
+    cabin(m,3.55,-5.87,3.78,2.94,"badge")
     m.block((0,2.52,1.85),(5.23,2.78,10.89),"cream",.15)
-    m.block((0,3.98,1.85),(5.69,.19,11.34),"zinc",.22)
+    m.rounded((0,3.98,1.85),(5.69,.19,11.34),"badge",.06,cut=.22,top="zinc")
     m.block((0,4.09,1.85),(4.46,.05,4.46),"badge",top="aid")
+    m.block((0,2.52,7.3),(1.88,1.88,.08),"aid")
     for s in SIDES:
+        m.block((s*2.14,2.35,-5.87),(.08,1.67,1.67),"aid")
+        for a,b in ((-7.72,-7.83),(7.28,7.38)):
+            m.pipe((s*1.44,2.78,a),(s*1.44,2.78,b),.235,"steel",cap="glass")
         for z in (-2.49,-.94,2.5,4.05,5.6):
             m.block((s*2.62,2.84,z),(.072,.84,1.16),"glass")
+            d.block((s*2.66,3.03,z),(.05,.065,1.18),"cream")
         m.block((s*2.63,2.21,.78),(.09,2.16,1.49),"badge")
         m.block((s*2.94,3.48,.78),(.94,.12,2.21),"yellow")
-        m.detail.bar((s*3.18,1.13,-.24),(s*3.18,3.48,-.24),.07,.07,"steel")
+        for z in (.41,1.15):
+            m.block((s*2.68,2.72,z),(.05,.66,.53),"glass")
+        d.block((s*2.68,2.21,.78),(.05,2.16,.045),"steel")
+        for a,b in ((-8.41,-.24),(1.8,8.41)):
+            x = s*3.27
+            m.tube([(x,1.12,a),(x,2.06,a),(x,2.06,b),(x,1.12,b)],.052,"cream")
+            d.pipe((x,1.59,a),(x,1.59,b),.031,"steel",n=6)
+            for z in ((2*a+b)/3,(a+2*b)/3):
+                m.pipe((x,1.12,z),(x,2.06,z),.041,"steel",n=6)
+        for z in (-.24,1.8):
+            m.bar((s*2.62,2.96,z),(s*3.32,3.46,z),.08,.08,"steel")
         m.rounded((s*1.49,4.37,5.94),(1.68,.61,1.38),"cream",.09,top="vent")
     yield m
