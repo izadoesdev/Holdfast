@@ -65,12 +65,12 @@ namespace Siltline.Editor
             Require(west.Position.x>fromWest+4 && east.Position.x<fromEast-4,$"Reinforcement did not move into the map: {role} west {fromWest} to {west.Position} facing {west.Leader.Facing} -> {west.Leader.RoadTarget}, east {fromEast} to {east.Position} facing {east.Leader.Facing} -> {east.Leader.RoadTarget}");
         }
 
-        static Skirmish ExitFixture()
+        static Skirmish FlatFixture(bool versus=false)
         {
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
-            var game=new Skirmish(flat);
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:versus));
             game.Company.Supplies=1000;
             game.Company.Personnel=50;
             return game;
@@ -78,7 +78,7 @@ namespace Siltline.Editor
 
         static void CheckExit()
         {
-            var game=ExitFixture();
+            var game=FlatFixture();
             var f=game.Company;
             var at=new Vector2(41,157);
             game.Complete(new Assignment { Type=Works.ForwardBase,Side=1,Start=at,End=at,Yaw=90 });
@@ -115,7 +115,7 @@ namespace Siltline.Editor
 
         static Skirmish FreightExitFixture()
         {
-            var game=ExitFixture();
+            var game=FlatFixture();
             var f=game.Company;
             var at=f.Yard+Vector2.right*60;
             game.Complete(new Assignment { Type=Works.ForwardBase,Side=f.Side,Start=at,End=at,Yaw=90 });
@@ -498,6 +498,73 @@ namespace Siltline.Editor
             Require(!game.ReportedTaken(0),"New report did not restore the site");
         }
 
+        static void CheckSiteReports(Works type,int viewer)
+        {
+            var game=FlatFixture(versus:true);
+            game.Viewer=viewer;
+            var at=new Vector2(240,224);
+            int index=game.Foe.Sites.Count;
+            game.Complete(new Assignment { Type=type,Side=-viewer,Start=at,End=at });
+            var site=game.Foe.Sites[index];
+
+            // Only one crew is near the site. Both yards are beyond sight, and
+            // the return trip on the radio takes longer than a capture tick.
+            void Visit(int side)
+            {
+                foreach (var f in new[]{game.Company,game.Rival})
+                {
+                    var crew=game.Teams(f.Side)[0];
+                    crew.Destination=f.Side==side ? at+Vector2.right*8 : f.Yard+Vector2.right*(12*f.Side);
+                    foreach (var p in crew.People)
+                        p.Position=p.Previous=p.Goal=crew.Destination+Vector2.up*(2*p.Slot);
+                }
+            }
+            void Advance(int seconds)
+            {
+                // Run on the opposite seat. Only reading the result depends on the viewer.
+                game.Viewer=-viewer;
+                for (int i=0;i<seconds*Production.TicksPerSecond;i++) game.Tick();
+                game.Viewer=viewer;
+            }
+            // Leave the final second of each claim to the normal capture rules.
+            const float step=1f/Site.CaptureSeconds;
+            void Take()
+            {
+                site.Capture=1-step;
+                Advance(1);
+                Require(site.Lost && game.ReportedTaken(index),type+" capture missed the observing desk");
+            }
+
+            Visit(viewer);
+            Advance(1);
+            Require(site.Reporting && !site.Seen,type+" discovery bypassed the radio");
+            Advance(3);
+            Require(site.Seen && !game.ReportedTaken(index) && !game.OwnDesk.KnownBases.ContainsKey(index),
+                type+" missing or classified as a FOB");
+            Take();
+            foreach (bool takeAgain in new[]{true,false})
+            {
+                Visit(-viewer);
+                site.Capture=step;
+                Advance(2);
+                Require(!site.Lost && !site.Reporting && game.ReportedTaken(index),type+" revealed a hidden retake");
+                Visit(viewer);
+                int returned=game.Ticks;
+                Advance(1);
+                Require(site.Reporting && game.ReportedTaken(index),type+" skipped the delayed return sighting");
+                if (takeAgain)
+                {
+                    Take();
+                    Require(site.Reporting,type+" sighting arrived before the second capture");
+                }
+                Advance(3);
+                bool announced=game.OwnDesk.Log.Exists(d=>d.Position==at && d.ObservedAt>returned && d.At>d.ObservedAt);
+                Require(!site.Reporting && game.ReportedTaken(index)==takeAgain && announced!=takeAgain &&
+                    !game.OwnDesk.KnownBases.ContainsKey(index),
+                    type+(takeAgain ? " stale report undid a capture" : " fresh report did not restore the site"));
+            }
+        }
+
         static void CheckHandover(Battlefield map)
         {
             foreach (int side in new[]{1,-1})
@@ -770,6 +837,8 @@ namespace Siltline.Editor
             relay.Leader.Health=Condition.Dead;
             Require(!game.MobileRelay(infantry),"Lost relay still active");
             CheckReports(game);
+            CheckSiteReports(Works.Outpost,1);
+            CheckSiteReports(Works.Depot,-1);
             CheckHandover(game.Map);
             CheckService();
             CheckClocks(game.Map.Yard);

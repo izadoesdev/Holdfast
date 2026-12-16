@@ -262,13 +262,8 @@ namespace Siltline
         // doesn't turn its most recent stock report into a live count.
         internal int ReportedStores(Site site) => site==Of(site.Side).Sites[0] ? site.Ammo : site.Reported;
 
-        // A captured enemy FOB can be retaken out of sight. Keep the map,
-        // objective and field model on the same report until a new one arrives.
-        internal bool ReportedTaken(int index)
-        {
-            var site=Foe.Sites[index];
-            return site.Seen && (site.Type==Works.ForwardBase ? !OwnDesk.KnownBases.ContainsKey(index) : site.Lost);
-        }
+        // An enemy site can be retaken out of sight. Keep its last reported state.
+        internal bool ReportedTaken(int index) => Foe.Sites[index].Seen && OwnDesk.SiteTaken(index);
 
         public bool HasRally => Own.HasRally;
         public Vector2 Rally => Own.Rally;
@@ -631,9 +626,10 @@ namespace Siltline
         {
             if (Ticks%20 != 0) return;
             foreach (var f in sides)
-                foreach (var site in f.Sites)
+                for (int id=0;id<f.Sites.Count;++id)
                 {
-                    if (Rules.Towns && site==f.Sites[0]) continue;
+                    if (Rules.Towns && id==0) continue;
+                    var site=f.Sites[id];
                     if (site.Host!=null && site.Host.Collapsed) continue;
                     float reach = Mathf.Max(11,site.Plan.Yard+4), guard = reach+5;
                     int defenders = 0, attackers = 0;
@@ -658,17 +654,14 @@ namespace Siltline
                         Desk(f.Side).LogAt(Ticks,site.Name+" is being overrun",true,site.Position);
                     if (site.Capture < 1) continue;
                     site.Lost = true;
-                    if (site.Type==Works.ForwardBase)
-                    {
-                        int id=f.Sites.IndexOf(site);
-                        if (f.DeploymentBase==id) f.SelectBase(f.Sites.IndexOf(f.Depot));
-                        Desk(-f.Side).BaseReport(id,site.Position,false,Ticks);
-                    }
+                    if (site.Type==Works.ForwardBase && f.DeploymentBase==id) f.SelectBase(f.Sites.IndexOf(f.Depot));
+                    var captor=Desk(-f.Side);
+                    captor.SiteReport(id,site.Type,site.Position,false,Ticks);
                     // Settle reservations before a last-FOB loss can end the match.
                     for (int i=f.Queue.Count-1;i>=0;--i)
                         if (f.Queue[i].Source==site || f.Queue[i].Outpost==site) Refund(f,i);
                     Desk(f.Side).LogAt(Ticks,site.Name+" lost",true,site.Position);
-                    Desk(-f.Side).LogAt(Ticks,site.Name+" taken",true,site.Position);
+                    captor.LogAt(Ticks,site.Name+" taken",true,site.Position);
                 }
         }
     }

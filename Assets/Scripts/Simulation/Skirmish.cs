@@ -762,10 +762,9 @@ namespace Siltline
                 {
                     if ((Ticks+index*7+(f.Side > 0 ? 0 : 10))%20 != 11) continue;
                     var site = f.Sites[index];
-                    if (site.Reporting) continue;
+                    if (site.Reporting || site.Host?.Collapsed==true) continue;
                     var desk=Desk(-f.Side);
-                    if (site.Seen && (site.Type!=Works.ForwardBase ||
-                        desk.KnownBases.ContainsKey(index)!=site.Lost)) continue;
+                    if (site.Seen && desk.SiteTaken(index)==site.Lost) continue;
                     int looks = 0;
                     for (int k = 0; k < people.Count && looks < ScoutLooks; ++k)
                     {
@@ -805,7 +804,7 @@ namespace Siltline
             {
                 site.Reporting=false;
                 site.Seen=true;
-                if (site.Type==Works.ForwardBase) desk.BaseReport(index,location,occupied,at);
+                if (!desk.SiteReport(index,site.Type,location,occupied,at)) return;
                 desk.LogAt(Ticks,"Enemy "+site.Plan.Name.ToLowerInvariant()+" seen at "+Grid(location),true,location,at);
             });
         }

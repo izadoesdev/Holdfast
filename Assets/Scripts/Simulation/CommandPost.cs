@@ -32,20 +32,31 @@ namespace Siltline
         public const int Expiry = 740;
         public readonly List<Group> Units = new List<Group>();
         internal readonly Dictionary<int,Vector2> KnownBases=new();
-        readonly Dictionary<int,int> siteUpdates=new();
+        readonly Dictionary<int,(int observed,bool taken)> siteUpdates=new();
         internal bool ReviewPending;
         // Only players need a voice channel.
         internal Action<string> Notice;
         internal RadioNet Net;
 
-        internal void BaseReport(int index,Vector2 location,bool occupied,int observed)
+        internal bool SiteTaken(int index) => siteUpdates.TryGetValue(index,out var report) && report.taken;
+
+        internal void BaseReport(int index,Vector2 location,bool occupied,int observed) =>
+            SiteReport(index,Works.ForwardBase,location,occupied,observed);
+
+        // A capture can reach the desk before an older sighting still on the radio.
+        // Only FOBs belong in the commander's objectives and supply route planning.
+        internal bool SiteReport(int index,Works type,Vector2 location,bool occupied,int observed)
         {
-            if (siteUpdates.TryGetValue(index,out int previous) && previous>=observed) return;
-            siteUpdates[index]=observed;
-            if (!occupied) { ReviewPending |= KnownBases.Remove(index); return; }
-            if (KnownBases.TryGetValue(index,out var old) && old==location) return;
-            KnownBases[index]=location;
-            ReviewPending=true;
+            if (siteUpdates.TryGetValue(index,out var previous) && previous.observed>=observed) return false;
+            siteUpdates[index]=(observed,!occupied);
+            if (type!=Works.ForwardBase) return true;
+            if (!occupied) ReviewPending |= KnownBases.Remove(index);
+            else if (!KnownBases.TryGetValue(index,out var old) || old!=location)
+            {
+                KnownBases[index]=location;
+                ReviewPending=true;
+            }
+            return true;
         }
         public int Fatalities { get; private set; }
         public readonly List<Dispatch> Log = new List<Dispatch>();
