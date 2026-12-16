@@ -27,23 +27,34 @@ namespace Siltline
         sealed class Run
         {
             public readonly List<Vector2> Points = new List<Vector2>();
-            public readonly List<int> Bays = new List<int>();
+            public readonly List<(int bay,float reach)> Cuts = new();
             public readonly List<Mesh> Meshes = new List<Mesh>();
             public readonly List<List<Vector2>> BagPositions = new();
             public readonly List<bool> Dirty = new List<bool>();
+            public readonly List<(Vector2 at,Vector2 toward)> Openings = new();
+            public Vector2 Mid;
+            public float Reach;
             public readonly List<(int chunk,Vector2 foot,Vector2 sill)> Steps = new();
             public uint Seed;
             public int Front;
             public int Waiting;
             public bool Ring;
+
+            // Record the area tested by this cut, even before its first
+            // junction. An opening there can change what the mesh contains.
+            public bool Open(Vector2 p, float reach, Vector2 side = default)
+            {
+                Reach = Mathf.Max(Reach,(p-Mid).magnitude+reach);
+                foreach (var (at,toward) in Openings)
+                    if ((at-p).sqrMagnitude < reach*reach && (side == default || Vector2.Dot(side,toward) > .25f)) return true;
+                return false;
+            }
         }
 
         readonly Battlefield field;
         readonly Transform parent;
         readonly Material material;
         readonly List<Run> runs = new List<Run>();
-        // Where one trench joins another, and the direction the joining trench leaves in.
-        readonly List<(Vector2 at, Vector2 toward)> openings = new List<(Vector2,Vector2)>();
         readonly HashSet<Vector2> landings = new();
         int knownHubs;
         readonly List<Vector3> positions = new List<Vector3>(8192);
@@ -95,10 +106,10 @@ namespace Siltline
             if (cut > 0)
             {
                 var before = run.Points[cut]-run.Points[cut-1];
-                bay = run.Bays[cut-1]+(Vector2.Angle(before,heading) > 12 ? 1 : 0);
+                bay = run.Cuts[cut-1].bay+(Vector2.Angle(before,heading) > 12 ? 1 : 0);
             }
             run.Points.Add(b);
-            run.Bays.Add(bay);
+            run.Cuts.Add((bay,0));
             int chunk = cut/ChunkCuts;
             while (run.Meshes.Count <= chunk)
             {
@@ -129,7 +140,7 @@ namespace Siltline
                         run.Ring=true;
                         run.Front=1;
                         var foot=hub.Sill(0);
-                        openings.Add((foot,-hub.Normal(0)));
+                        Opening(run,foot,-hub.Normal(0));
                         run.Steps.Add((0,foot,hub.Center+hub.Normal(0)*1.1f));
                         for (int c=0;c<run.Meshes.Count;c++) Mark(run,c);
                         break;
@@ -147,19 +158,33 @@ namespace Siltline
                 void Branch(int tip,int next)
                 {
                     var p=other.Points[tip];
-                    if ((p-a).sqrMagnitude>2.26f || Battlefield.DistanceToLine(p,a,b)>JoinRadius) return;
-                    openings.Add((p,(other.Points[next]-p).normalized));
-                    MarkAround(other,Mathf.Min(tip,next));
-                    MarkAround(run,cut);
+                    Join(other,p,(other.Points[next]-p).normalized,run,a,b);
                 }
             }
             for (int i=0;i<knownHubs;i++) Connect(field.TrenchHubs[i],run,cut);
         }
 
-        void MarkAround(Run run,int cut)
+        // A junction opens the trunk towards the branch, and the branch
+        // towards each arm of the trunk that actually continues past the join.
+        void Join(Run branch, Vector2 p, Vector2 toward, Run trunk, Vector2 a, Vector2 b)
         {
-            for (int c=Mathf.Max(0,(cut-2)/ChunkCuts);c<=Mathf.Min(run.Meshes.Count-1,(cut+2)/ChunkCuts);c++)
-                Mark(run,c);
+            var q = Battlefield.NearestOnLine(p,a,b);
+            if ((p-q).sqrMagnitude > JoinRadius*JoinRadius) return;
+            Opening(trunk,p,toward);
+            if (a != q) Opening(branch,p,(a-q).normalized);
+            if (b != q) Opening(branch,p,(b-q).normalized);
+        }
+
+        void Opening(Run run, Vector2 at, Vector2 toward)
+        {
+            if (run.Openings.Contains((at,toward))) return;
+            run.Openings.Add((at,toward));
+            for (int i=0;i<run.Cuts.Count;i++)
+            {
+                float reach = run.Cuts[i].reach;
+                var mid = (run.Points[i]+run.Points[i+1])*.5f;
+                if ((at-mid).sqrMagnitude < reach*reach) Mark(run,i/ChunkCuts);
+            }
         }
 
         // Only a real cut touching a finished foundation gets steps. Either job
@@ -175,9 +200,9 @@ namespace Siltline
             {
                 var port=hub.Port(face);
                 if (Battlefield.DistanceToLine(port,a,run.Points[cut+1])>JoinRadius || !landings.Add(port)) continue;
-                openings.Add((port,-hub.Normal(face)));
+                Opening(run,port,-hub.Normal(face));
                 run.Steps.Add((cut/ChunkCuts,port,hub.Sill(face)));
-                MarkAround(run,cut);
+                Mark(run,cut/ChunkCuts);
             }
         }
 
@@ -203,7 +228,7 @@ namespace Siltline
             {
                 var hub=field.TrenchHubs[knownHubs++];
                 foreach (var run in runs)
-                    for (int i=0;i<run.Bays.Count;i++) Connect(hub,run,i);
+                    for (int i=0;i<run.Cuts.Count;i++) Connect(hub,run,i);
             }
             if (waiting == 0) return;
             clock.Restart();
@@ -241,21 +266,8 @@ namespace Siltline
             {
                 if (other == self) continue;
                 for (int i = 1; i < other.Points.Count; ++i)
-                {
-                    if (Battlefield.DistanceToLine(p,other.Points[i-1],other.Points[i]) > JoinRadius) continue;
-                    openings.Add((p,toward));
-                    MarkAround(other,i-1);
-                    break;
-                }
+                    Join(self,p,toward,other,other.Points[i-1],other.Points[i]);
             }
-        }
-
-        // Near a junction; with `side`, only where the joining trench leaves on that side.
-        bool Open(Vector2 p, float reach, Vector2 side = default)
-        {
-            foreach (var (at,toward) in openings)
-                if ((at-p).sqrMagnitude < reach*reach && (side == default || Vector2.Dot(side,toward) > .25f)) return true;
-            return false;
         }
 
         static uint Hash(Vector2 p) =>
@@ -290,15 +302,13 @@ namespace Siltline
         uint seed;
         int piece;
 
-        Color32 Tone(Color[] palette, float y, float floor, float vary = .1f)
+        Color32 Tone(Color[] palette, float y = Depth, float floor = 0, float vary = .1f)
         {
-            ++piece;
-            var c = palette[(int)(Roll(seed,piece,7)*palette.Length)%palette.Length];
-            float shade = (1-vary+2*vary*Roll(seed,piece,13))*Mathf.Lerp(.5f,1,Mathf.Clamp01((y-floor)/Depth));
-            return (Color32)(c*shade);
+            var c = palette[(int)(Roll(seed,piece+1,7)*palette.Length)%palette.Length];
+            return Tone(c,y,floor,vary);
         }
 
-        Color32 Tone(Color c, float y, float floor, float vary = .1f)
+        Color32 Tone(Color c, float y = Depth, float floor = 0, float vary = .1f)
         {
             ++piece;
             float shade = (1-vary+2*vary*Roll(seed,piece,13))*Mathf.Lerp(.5f,1,Mathf.Clamp01((y-floor)/Depth));
@@ -321,7 +331,13 @@ namespace Siltline
             seed = run.Seed;
             int cuts = run.Points.Count-1;
             int from = chunk*ChunkCuts, to = Mathf.Min(cuts,from+ChunkCuts);
-            for (int i = from; i < to; ++i) Segment(run,i,cuts);
+            var start = Joint(run,from);
+            for (int i = from; i < to; ++i)
+            {
+                var end = Joint(run,i+1);
+                Segment(run,i,cuts,start,end);
+                start = end;
+            }
             foreach (var step in run.Steps)
                 if (step.chunk==chunk) Landing(step.foot,step.sill,run.Ring);
             var mesh = run.Meshes[chunk];
@@ -338,29 +354,63 @@ namespace Siltline
             mesh.SetTriangles(triangles,0);
         }
 
+        Vector3 Surface(Vector2 p, float offset) => p.World(field.Natural(p)+offset);
+
+        // Intersect the two offset lines at each turn. The same vector
+        // gives every width its own join, including the last/first ring seam.
+        // A mitre past either adjacent cut has no bank to sit on. End square there.
+        const float WallInset = .06f;
+        static Vector2 Joint(Run run, int j)
+        {
+            var points = run.Points;
+            int last = points.Count-1;
+            if ((j == 0 || j == last) && points[0] != points[last]) return default;
+            var back = points[j]-points[j == 0 ? last-1 : j-1];
+            var next = points[j == last ? 1 : j+1]-points[j];
+            var u = back.normalized;
+            var v = next.normalized;
+            // The required run is width * tan(turn/2) = width * |u-v| / |u+v|.
+            float scale = (u+v).sqrMagnitude;
+            const float width = TopHalf-WallInset;
+            if (width*width*(u-v).sqrMagnitude >= Mathf.Min(back.sqrMagnitude,next.sqrMagnitude)*scale) return default;
+            return Vector2.Perpendicular(u+v)*(2/scale);
+        }
+
+        // The long edges of slats and end boards follow the local grade.
+        void Board(Vector2 a, Vector2 b, float offset, float height, float width, Color32 tint, int kind = 0)
+        {
+            var start = Surface(a,offset);
+            var end = Surface(b,offset);
+            var span = (end-start)*.5f;
+            var side = Vector3.Cross(span,Vector3.up).normalized;
+            Block((start+end)*.5f,span,Vector3.Cross(side,span).normalized*height,side*width,tint,kind);
+        }
+
         // One dug metre: its stretch of floor, both walls, the parapet and, at
         // a closed end, a revetted cap.
-        void Segment(Run run, int i, int cuts)
+        void Segment(Run run, int i, int cuts, Vector2 start, Vector2 end)
         {
             var a = run.Points[i];
             var b = run.Points[i+1];
             float length = (b-a).magnitude;
             var dir = (b-a)/length;
             var left = Vector2.Perpendicular(dir);
-            var mid = (a+b)*.5f;
-            float ground = field.Natural(mid);
-            float floor = ground-Depth;
+            if (start == default) start = left;
+            if (end == default) end = left;
+            run.Mid = (a+b)*.5f;
+            run.Reach = 0;
             piece = i*977;
-            var forward = dir.World(0);
-            int bay = run.Bays[i];
-            bool bayStart = i == 0 || run.Bays[i-1] != bay;
+            int bay = run.Cuts[i].bay;
+            bool bayStart = i == 0 || run.Cuts[i-1].bay != bay;
             var style = run.Ring ? Revetment.Planks : Style(run.Seed,bay);
 
             // Duckboards on two runners, a few slats missing or knocked askew.
-            var across = left.World(0);
             for (int side = -1; side <= 1; side += 2)
-                Block(mid.World(floor+.035f)+across*(side*.3f),forward*(length*.5f+.02f),Vector3.up*.03f,across*.04f,
-                    Tone(boards,floor,floor),0);
+            {
+                var p = Surface(a+start*(side*.3f),.035f-Depth);
+                var q = Surface(b+end*(side*.3f),.035f-Depth);
+                Course(p,q,Vector3.up*.03f,Vector3.up*.03f,start.World(0)*.04f,end.World(0)*.04f,Tone(boards,0),0);
+            }
             int slats = Mathf.Max(1,Mathf.RoundToInt(length/.25f));
             for (int s = 0; s < slats; ++s)
             {
@@ -368,9 +418,8 @@ namespace Siltline
                 float t = (s+.5f)/slats;
                 var at = Vector2.Lerp(a,b,t);
                 float skew = (Roll(seed,i,300+s)-.5f)*.1f;
-                var slatAcross = (across+forward*skew).normalized;
-                Block(at.World(floor+.075f+Roll(seed,i,400+s)*.012f),slatAcross*(FloorHalf-.08f),Vector3.up*.016f,forward*.055f,
-                    Tone(boards,floor,floor),0);
+                var across = (Vector2.Lerp(start,end,t)+dir*skew)*(FloorHalf-.08f);
+                Board(at-across,at+across,.075f-Depth+Roll(seed,i,400+s)*.012f,.016f,.055f,Tone(boards,0));
             }
 
             for (int side = -1; side <= 1; side += 2)
@@ -378,63 +427,81 @@ namespace Siltline
                 var outward = left*side;
                 bool front = side == run.Front;
                 // Leave junctions open on the side the other trench comes in.
-                if (Open(mid,1.5f,outward)) continue;
-                // The outer face of a bend is longer than the centre line.
-                var lap=run.Ring && front ? dir*.13f : Vector2.zero;
-                Wall(a-lap,b+lap,outward,ground,floor,style,i,side);
-                if (bayStart || i%2 == 0) Post(a+outward*(FloorHalf-.1f),outward,ground,floor);
-                if (run.Ring && front) RingRim(a,b,outward,floor,i);
-                else Parapet(a,b,outward,ground,floor,front,i,side);
+                if (run.Open(run.Mid,1.5f,outward)) continue;
+                // Two turns can consume the inside crest of a short chord.
+                // Leave that bank bare instead of folding the wall back.
+                if (length+Vector2.Dot(end-start,dir)*side*(TopHalf-WallInset) <= 0) continue;
+                // Missing pieces on one side must not re-seed the other.
+                piece = (int)Hash(run.Mid+outward*FloorHalf);
+                Wall(a,b,start*side,end*side,style,i,side);
+                if (bayStart || i%2 == 0) Post(a+start*(side*(FloorHalf-.1f)),start*side);
+                if (run.Ring && front) RingRim(run,a,b,outward,i);
+                else Parapet(run,a,b,outward,front,i,side);
             }
-            if (bayStart && (!run.Ring || i%(Skirmish.PostRingSides/4)==1) && !Open(a,1.6f)) Props(run,i,a,dir,left,ground,floor);
-            if (run.Points[0]==run.Points[cuts]) return;
-            if (i == 0 && !Open(a,.6f)) Cap(a,-dir,field.Natural(a),run,i);
-            if (i == cuts-1 && !Open(b,.6f)) Cap(b,dir,field.Natural(b),run,i+1);
+            if (bayStart && (!run.Ring || i%(Skirmish.PostRingSides/4)==1) && !run.Open(a,1.6f)) Props(run,i,a,dir,left);
+            if (run.Points[0]!=run.Points[cuts])
+            {
+                if (i == 0 && !run.Open(a,.6f)) Cap(a,-dir,style);
+                if (i == cuts-1 && !run.Open(b,.6f)) Cap(b,dir,style);
+            }
+            run.Cuts[i] = (bay,run.Reach);
         }
 
-        // A wall follows the trough's slope from the floor to ground level.
-        void Wall(Vector2 a, Vector2 b, Vector2 outward, float ground, float floor, Revetment style, int i, int side)
+        // The floor and crest have different runs around a bend. Interpolate
+        // between their four actual heights, never a single slope for both ends.
+        void Wall(Vector2 a, Vector2 b, Vector2 start, Vector2 end, Revetment style, int i, int side)
         {
-            float length = (b-a).magnitude;
-            var dir = (b-a)/length;
-            const float inset = .06f;
-            var bottom = outward*(FloorHalf-inset);
-            var top = outward*(TopHalf-inset);
-            var low = (Vector2.Lerp(a,b,.5f)+bottom).World(floor);
-            var high = (Vector2.Lerp(a,b,.5f)+top).World(ground-.03f);
-            var slope = high-low;
-            var inward = Vector3.Cross(slope.normalized,dir.World(0)).normalized;
-            if (Vector3.Dot(inward,-outward.World(0)) < 0) inward = -inward;
-            var forward = dir.World(0);
+            var lowA = Surface(a+start*(FloorHalf-WallInset),-Depth);
+            var lowB = Surface(b+end*(FloorHalf-WallInset),-Depth);
+            var highA = Surface(a+start*(TopHalf-WallInset),-.03f);
+            var highB = Surface(b+end*(TopHalf-WallInset),-.03f);
+            var forward = (b-a).normalized.World(0);
+            var slopeA = highA-lowA;
+            var slopeB = highB-lowB;
+            var inA = -start.World(0);
+            var inB = -end.World(0);
+            float length = Vector3.Dot((highB-highA+lowB-lowA)*.5f,forward);
+            float floor = (lowA.y+lowB.y)*.5f;
             switch (style)
             {
                 case Revetment.Planks:
                 {
                     // A board now and then has gone, and the rest sag a little.
-                    int rows = 4;
+                    const int rows = 4;
                     for (int r = 0; r < rows; ++r)
                     {
                         if (Roll(seed,i*7+side,520+r) < .07f) continue;
                         float t = (r+.5f)/rows;
-                        var c = Vector3.Lerp(low,high,t)+inward*(.02f+Roll(seed,i*7+side,500+r)*.012f);
-                        var sag = slope.normalized*((Roll(seed,i*7+side,540+r)-.5f)*.05f);
-                        Block(c,forward*(length*.5f+.03f)+sag,slope*(.5f/rows*.94f),inward*.022f,Tone(timber,c.y,floor),0);
+                        // Sag and setback belong to the joint, too.
+                        Vector3 Offset(Vector2 at, Vector3 inward)
+                        {
+                            int key = (int)Hash(at)*side;
+                            float sag = (Roll(seed,key,540+r)-.5f)*.05f;
+                            return inward*(.02f+Roll(seed,key,500+r)*.012f)+Vector3.up*sag;
+                        }
+                        var p = lowA+slopeA*t+Offset(a,inA);
+                        var q = lowB+slopeB*t+Offset(b,inB);
+                        Course(p,q,slopeA*(.47f/rows),slopeB*(.47f/rows),inA*.022f,inB*.022f,
+                            Tone(timber,(p.y+q.y)*.5f,floor),0);
                     }
                     break;
                 }
                 case Revetment.Sheet:
                 {
-                    // Corrugated sheet: ridges about 7 cm apart, a seam where two sheets lap.
-                    var tint = Tone(sheets,low.y+.6f,floor,.06f);
-                    int ridges = Mathf.Max(2,Mathf.RoundToInt(length/.075f));
-                    var start = low-forward*(length*.5f);
-                    for (int k = 0; k < ridges; ++k)
+                    // Whole waves meet in a trough at both ends of every sheet.
+                    var tint = Tone(sheets,floor+.6f,floor,.06f);
+                    int ridges = 2*Mathf.Max(1,Mathf.RoundToInt(length/.15f));
+                    var p = lowA+inA*.03f;
+                    var q = p+slopeA*.97f;
+                    for (int k = 1; k <= ridges; ++k)
                     {
-                        float u0 = (float)k/ridges, u1 = (float)(k+1)/ridges;
-                        float d0 = k%2 == 0 ? 0 : .028f, d1 = k%2 == 0 ? .028f : 0;
-                        var p0 = start+forward*(length*u0)+inward*(.03f+d0);
-                        var p1 = start+forward*(length*u1)+inward*(.03f+d1);
-                        Panel(p0,p1,p1+slope*.97f,p0+slope*.97f,tint,new Vector2(u0*length,2),new Vector2(u1*length,2));
+                        float t = (float)k/ridges;
+                        var shift = Vector3.Lerp(inA,inB,t)*(k%2 == 0 ? .03f : .058f);
+                        var next = Vector3.Lerp(lowA,lowB,t)+shift;
+                        var top = next+Vector3.Lerp(slopeA,slopeB,t)*.97f;
+                        Panel(p,next,top,q,tint,new Vector2((k-1)*length/ridges,2),new Vector2(t*length,2));
+                        p = next;
+                        q = top;
                     }
                     break;
                 }
@@ -443,41 +510,45 @@ namespace Siltline
                     int stakes = Mathf.Max(1,Mathf.RoundToInt(length/.42f));
                     for (int k = 0; k < stakes; ++k)
                     {
-                        float t = (k+.5f)/stakes-.5f;
-                        var c = low+slope*.52f+forward*(t*length)+inward*.05f;
+                        float t = (k+.5f)/stakes;
+                        var slope = Vector3.Lerp(slopeA,slopeB,t);
+                        var inward = Vector3.Cross(slope,forward).normalized;
+                        var c = Vector3.Lerp(lowA,lowB,t)+slope*.52f+Vector3.Lerp(inA,inB,t)*.05f;
                         Block(c,slope*.56f,forward*.025f,inward*.025f,Tone(withies,c.y,floor),3);
                     }
                     for (int r = 0; r < 6; ++r)
                     {
                         float t = (r+.5f)/6;
-                        var c = Vector3.Lerp(low,high,t)+inward*(.03f+.012f*Mathf.Sin(r*1.7f+i));
-                        Block(c,forward*(length*.5f+.04f),slope*.045f,inward*.02f,Tone(withies,c.y,floor,.16f),3);
+                        var p = lowA+slopeA*t+inA*(.03f+.012f*Mathf.Sin(r*1.7f+i));
+                        var q = lowB+slopeB*t+inB*(.03f+.012f*Mathf.Sin(r*1.7f+i+1));
+                        Course(p,q,slopeA*.045f,slopeB*.045f,inA*.02f,inB*.02f,Tone(withies,(p.y+q.y)*.5f,floor,.16f),3);
                     }
                     break;
                 }
                 default:
                     if (Roll(seed,i,600+side) < .4f)
                     {
-                        var c = low+slope*.5f+inward*.04f;
-                        Block(c,slope*.55f,forward*.03f,inward*.03f,Tone(withies,c.y,floor),3);
+                        var slope = (slopeA+slopeB)*.5f;
+                        var c = (lowA+lowB+slope)*.5f+(inA+inB)*.02f;
+                        Block(c,slope*.55f,forward*.03f,Vector3.Cross(slope,forward).normalized*.03f,Tone(withies,c.y,floor),3);
                     }
                     break;
             }
         }
 
-        void Post(Vector2 at, Vector2 outward, float ground, float floor)
+        void Post(Vector2 at, Vector2 outward)
         {
             // Posts lean with the wall and stand a hand above the lip.
-            var foot = at.World(floor);
-            var head = (at+outward*(TopHalf-FloorHalf)).World(ground+.16f);
+            var foot = Surface(at,-Depth);
+            var head = Surface(at+outward*(TopHalf-FloorHalf),.16f);
             var axis = head-foot;
             var across = Vector3.Cross(axis.normalized,Vector3.up).normalized;
-            Block((foot+head)*.5f,axis*.5f,across*.05f,Vector3.Cross(axis.normalized,across).normalized*.05f,Tone(post,foot.y+.6f,floor),0);
+            Block((foot+head)*.5f,axis*.5f,across*.05f,Vector3.Cross(axis.normalized,across).normalized*.05f,Tone(post,.6f),0);
         }
 
         // Three staggered courses on the same four arcs as the preview.
         // Follow the crest, keeping the landing axes free even before a spur arrives.
-        void RingRim(Vector2 a,Vector2 b,Vector2 outward,float floor,int i)
+        void RingRim(Run run,Vector2 a,Vector2 b,Vector2 outward,int i)
         {
             const int quarter=Skirmish.PostRingSides/4;
             if (i%quarter>=quarter-2) return;
@@ -488,17 +559,18 @@ namespace Siltline
                 float t=.25f+k*.5f-(row%2)*.15f;
                 float lip=LipHalf-.035f*row;
                 var spot=(a+b)*.5f+(b-a)*((t-.5f)*(1+lip/Skirmish.PostRadius))+outward*lip;
-                if (Open(spot,1.15f)) continue;
+                if (run.Open(spot,1.15f)) continue;
+                piece = (int)Hash(spot);
                 float y=field.Elevation(spot)+.064f+row*.146f;
                 var along=Rotate(dir,(Roll(seed,i,220+row*2+k)-.5f)*.12f);
                 Bag(spot.World(y),along.World(0)*.34f,Vector3.up*.081f,Vector2.Perpendicular(along).World(0)*.205f,
-                    Tone(bags,y,floor,.1f));
+                    Tone(bags));
             }
         }
 
         // Bags in one or two courses along the front lip; a few loose ones and
         // spoil behind.
-        void Parapet(Vector2 a, Vector2 b, Vector2 outward, float ground, float floor, bool front, int i, int side)
+        void Parapet(Run run, Vector2 a, Vector2 b, Vector2 outward, bool front, int i, int side)
         {
             float length = (b-a).magnitude;
             var dir = (b-a)/length;
@@ -509,17 +581,17 @@ namespace Siltline
                 if (front ? gap < .07f : gap < .55f) continue;
                 float t = front ? (k+.5f)/count : Roll(seed,i,710+side);
                 var spot = Vector2.Lerp(a,b,t)+outward*(LipHalf+(Roll(seed,i,720+k)-.5f)*.14f);
-                if (Open(spot,1.4f)) continue;
-                float lip = field.Natural(spot)+LipRise;
+                if (run.Open(spot,1.4f)) continue;
+                piece = (int)Hash(spot);
                 float yaw = (Roll(seed,i,730+k)-.5f)*.35f;
                 var along = Rotate(dir,yaw);
-                LayBag(spot.World(lip+.06f),along,.27f,.065f,.15f,Tone(bags,lip,floor,.1f));
+                LayBag(Surface(spot,LipRise+.06f),along,.27f,.065f,.15f,Tone(bags));
                 if (!front || Roll(seed,i,740+k) < .38f) continue;
                 // A second course sits across the joints of the first.
                 var upper = spot+dir*.25f+outward*.04f;
-                if (Open(upper,1.4f)) continue;
+                if (run.Open(upper,1.4f)) continue;
                 along = Rotate(dir,(Roll(seed,i,750+k)-.5f)*.3f);
-                LayBag(upper.World(lip+.18f),along,.26f,.062f,.145f,Tone(bags,lip+.15f,floor,.1f));
+                LayBag(Surface(upper,LipRise+.18f),along,.26f,.062f,.145f,Tone(bags));
             }
             if (!front && Roll(seed,i,760+side) < .45f)
             {
@@ -527,11 +599,11 @@ namespace Siltline
                 for (int k = 0; k < 3; ++k)
                 {
                     var spot = Vector2.Lerp(a,b,Roll(seed,i,770+k))+outward*(LipHalf+.15f+Roll(seed,i,780+k)*.35f);
-                    float lip = field.Natural(spot)+LipRise*.5f;
+                    piece = (int)Hash(spot);
                     float size = .12f+Roll(seed,i,790+k)*.16f;
                     var along = Rotate(dir,Roll(seed,i,795+k)*3);
-                    Bag(spot.World(lip-size*.12f),along.World(0)*size*1.4f,Vector3.up*size*.5f,Vector2.Perpendicular(along).World(0)*size,
-                        Tone(soil,lip+.5f,floor,.1f),3);
+                    Bag(Surface(spot,LipRise*.5f-size*.12f),along.World(0)*size*1.4f,Vector3.up*size*.5f,Vector2.Perpendicular(along).World(0)*size,
+                        Tone(soil),3);
                 }
             }
         }
@@ -568,16 +640,18 @@ namespace Siltline
 
         // Bits of trench life at the start of some bays: a ladder up the back
         // wall, an ammunition crate, a shovel left in the parados, spare bags.
-        void Props(Run run, int i, Vector2 a, Vector2 dir, Vector2 left, float ground, float floor)
+        void Props(Run run, int i, Vector2 a, Vector2 dir, Vector2 left)
         {
+            piece = (int)Hash(a);
             var back = left*-run.Front;
             var front = left*run.Front;
             var forward = dir.World(0);
             if (Roll(seed,i,900) < .25f)
             {
                 var at = a+dir*.6f;
-                var foot = (at+back*(FloorHalf-.16f)).World(floor+.05f);
-                var head = (at+back*(TopHalf+.05f)).World(ground+.35f);
+                var foot = Surface(at+back*(FloorHalf-.16f),.05f-Depth);
+                var head = Surface(at+back*(TopHalf+.05f),.35f);
+                float floor = foot.y-.05f;
                 var axis = head-foot;
                 var depth = Vector3.Cross(axis.normalized,forward).normalized;
                 for (int s = -1; s <= 1; s += 2)
@@ -591,29 +665,29 @@ namespace Siltline
             if (Roll(seed,i,901) < .2f)
             {
                 var along = Rotate(dir,(Roll(seed,i,903)-.5f)*.5f);
-                var c = (a+dir*(.4f+Roll(seed,i,902)*.4f)+front*(FloorHalf-.32f)).World(floor+.27f);
+                var c = Surface(a+dir*(.4f+Roll(seed,i,902)*.4f)+front*(FloorHalf-.32f),.27f-Depth);
                 var side = Vector2.Perpendicular(along).World(0);
-                Block(c,along.World(0)*.28f,Vector3.up*.17f,side*.17f,Tone(Rgb(84,90,62),c.y,floor,.06f),0);
-                Block(c+Vector3.up*.17f,along.World(0)*.29f,Vector3.up*.012f,side*.18f,Tone(Rgb(70,76,52),c.y,floor,.04f),0);
+                Block(c,along.World(0)*.28f,Vector3.up*.17f,side*.17f,Tone(Rgb(84,90,62),.27f,0,.06f),0);
+                Block(c+Vector3.up*.17f,along.World(0)*.29f,Vector3.up*.012f,side*.18f,Tone(Rgb(70,76,52),.27f,0,.04f),0);
             }
             if (Roll(seed,i,904) < .14f)
             {
                 var spot = a+dir*.3f+back*(LipHalf-.1f);
-                float lip = field.Natural(spot)+LipRise;
                 var lean = (Vector3.up+back.World(0)*.35f).normalized;
                 var flat = Vector3.Cross(lean,forward).normalized;
-                var blade = spot.World(lip+.05f);
-                Block(blade+lean*.08f,lean*.14f,forward*.11f,flat*.01f,Tone(Rgb(92,94,92),lip,floor,.05f),2);
-                Block(blade+lean*.62f,lean*.42f,forward*.018f,flat*.018f,Tone(Rgb(132,104,70),lip,floor,.05f),0);
+                var blade = Surface(spot,LipRise+.05f);
+                Block(blade+lean*.08f,lean*.14f,forward*.11f,flat*.01f,Tone(Rgb(92,94,92),vary:.05f),2);
+                Block(blade+lean*.62f,lean*.42f,forward*.018f,flat*.018f,Tone(Rgb(132,104,70),vary:.05f),0);
             }
             if (Roll(seed,i,905) < .16f)
             {
                 var at = a+dir*.9f+front*(FloorHalf-.25f);
                 for (int k = 0; k < 3; ++k)
                 {
-                    var c = (at+dir*(k == 2 ? .26f : k*.52f)).World(floor+.13f+(k == 2 ? .15f : 0));
+                    float rise = .13f+(k == 2 ? .15f : 0);
+                    var c = Surface(at+dir*(k == 2 ? .26f : k*.52f),rise-Depth);
                     var along = Rotate(dir,(Roll(seed,i,906+k)-.5f)*.4f);
-                    Bag(c,along.World(0)*.25f,Vector3.up*.075f,Vector2.Perpendicular(along).World(0)*.15f,Tone(bags,c.y,floor,.12f));
+                    Bag(c,along.World(0)*.25f,Vector3.up*.075f,Vector2.Perpendicular(along).World(0)*.15f,Tone(bags,rise,0,.12f));
                 }
             }
         }
@@ -654,22 +728,22 @@ namespace Siltline
         }
 
         // A closed end: planks across, wider towards the top like the walls.
-        void Cap(Vector2 end, Vector2 dir, float ground, Run run, int i)
+        void Cap(Vector2 end, Vector2 dir, Revetment style)
         {
-            float floor = ground-Depth;
-            var across = Vector2.Perpendicular(dir).World(0);
-            var outward = dir.World(0);
-            var style = Style(run.Seed,run.Bays[Mathf.Min(i,run.Bays.Count-1)]);
+            piece = (int)Hash(end);
+            var across = Vector2.Perpendicular(dir);
             var tones = style == Revetment.Sheet ? sheets : style == Revetment.Wattle ? withies : timber;
             for (int r = 0; r < 4; ++r)
             {
                 float t = (r+.5f)/4;
                 float half = Mathf.Lerp(FloorHalf,TopHalf,t)-.05f;
-                var c = (end+dir*(Mathf.Lerp(.12f,.6f,t))).World(Mathf.Lerp(floor,ground-.03f,t));
-                Block(c,across*half,Vector3.up*(Depth/8*.92f),outward*.022f,Tone(tones,c.y,floor),style == Revetment.Sheet ? 2 : 0);
+                var c = end+dir*Mathf.Lerp(.12f,.6f,t);
+                float rise = (Depth-.03f)*t;
+                Board(c-across*half,c+across*half,rise-Depth,Depth/8*.92f,.022f,
+                    Tone(tones,rise),style == Revetment.Sheet ? 2 : 0);
             }
             for (int s = -1; s <= 1; s += 2)
-                Post(end+Vector2.Perpendicular(dir)*(s*(FloorHalf-.12f))+dir*.02f,dir,ground,floor);
+                Post(end+across*(s*(FloorHalf-.12f))+dir*.02f,dir);
         }
 
         static Vector2 Rotate(Vector2 v, float radians)
@@ -689,11 +763,40 @@ namespace Siltline
             Face(c-z,x,y,-z,tint,kind);
         }
 
+        // Each end of a course has its own slope and mitre. Its six faces
+        // still use the box grain, but their normals come from the cut edges.
+        void Course(Vector3 a, Vector3 b, Vector3 upA, Vector3 upB, Vector3 depthA, Vector3 depthB, Color32 tint, int kind)
+        {
+            var a0 = a-upA-depthA; var a1 = a+upA-depthA;
+            var a2 = a+upA+depthA; var a3 = a-upA+depthA;
+            var b0 = b-upB-depthB; var b1 = b+upB-depthB;
+            var b2 = b+upB+depthB; var b3 = b-upB+depthB;
+            Side(a0,a1,a2,a3,a-b);
+            Side(b0,b1,b2,b3,b-a);
+            Side(a0,a1,b1,b0,-depthA-depthB);
+            Side(a3,a2,b2,b3,depthA+depthB);
+            Side(a1,a2,b2,b1,upA+upB);
+            Side(a0,a3,b3,b0,-upA-upB);
+
+            void Side(Vector3 p, Vector3 q, Vector3 r, Vector3 s, Vector3 facing)
+            {
+                var n = Vector3.Cross(r-p,s-q).normalized;
+                if (Vector3.Dot(n,facing)<0) n = -n;
+                int k = positions.Count;
+                positions.Add(p); positions.Add(q); positions.Add(r); positions.Add(s);
+                FinishFace(k,(s-p)*.5f,(q-p)*.5f,n,tint,kind);
+            }
+        }
+
         void Face(Vector3 c, Vector3 u, Vector3 v, Vector3 facing, Color32 tint, int kind)
         {
-            var n = facing.normalized;
             int k = positions.Count;
             positions.Add(c-u-v); positions.Add(c-u+v); positions.Add(c+u+v); positions.Add(c+u-v);
+            FinishFace(k,u,v,facing.normalized,tint,kind);
+        }
+
+        void FinishFace(int k, Vector3 u, Vector3 v, Vector3 n, Color32 tint, int kind)
+        {
             for (int j = 0; j < 4; ++j)
             {
                 normals.Add(n);
