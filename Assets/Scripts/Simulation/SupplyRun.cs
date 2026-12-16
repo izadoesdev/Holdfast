@@ -64,7 +64,7 @@ namespace Siltline
         // The pad at the main yard this truck was first given.
         internal Vector2 Base { get; private set; }
         internal bool Decided;
-        internal int WaitKind=-1;
+        internal SupplyWait WaitKind;
         // Turned back from a road it could not get along; the dispatcher keeps
         // it off that road for a while.
         internal bool TurnedBack, Fighting;
@@ -630,6 +630,7 @@ namespace Siltline
     }
 
     internal enum SupplyStage : byte { Loading, Delivering, Unloading, Waiting, Blocked }
+    internal enum SupplyWait : byte { None, Stocked, Paused, Inbound, Contact, Rendezvous, NoStores, RoadRetry }
 
     // A player line uses a field unit and its own inventory. The automatic
     // freight fleet above keeps its independent drivers and dispatch policy.
@@ -642,7 +643,7 @@ namespace Siltline
         internal string Why;
         internal Site WaitSite;
         internal Group WaitGroup;
-        string waitPrefix;
+        internal SupplyWait Wait { get; private set; }
         public string Status => Stage switch
         {
             SupplyStage.Loading => "Loading",
@@ -673,18 +674,26 @@ namespace Siltline
             return prefix+(name.Length<=room ? name : name.Substring(0,room-1)+"…")+suffix;
         }
 
-        internal bool Set(SupplyStage stage,Site site=null,Group group=null,string reason=null)
+        internal bool Set(SupplyStage stage,Site site=null,Group group=null,SupplyWait wait=SupplyWait.None)
         {
-            if (Stage==stage && WaitSite==site && WaitGroup==group && waitPrefix==reason) return false;
+            if (Stage==stage && WaitSite==site && WaitGroup==group && Wait==wait) return false;
             Stage=stage;
             WaitSite=site;
             WaitGroup=group;
-            waitPrefix=reason;
+            Wait=wait;
             string name=site?.Name ?? group?.Call;
             Why=stage switch
             {
-                SupplyStage.Waiting when site==null && group==null => "No spare stores nearby",
-                SupplyStage.Waiting => reason==null ? Tag("",name," stocked") : Tag(reason,name),
+                SupplyStage.Waiting => wait switch
+                {
+                    SupplyWait.Stocked => Tag("",name," stocked"),
+                    SupplyWait.Paused => Tag("Road paused to ",name),
+                    SupplyWait.Inbound => Tag("Stores due at ",name),
+                    SupplyWait.Contact => Tag(site==null ? "Contact near " : "Fighting at ",name),
+                    SupplyWait.Rendezvous => Tag("Waiting for ",name),
+                    SupplyWait.NoStores => "No spare stores nearby",
+                    _ => null
+                },
                 SupplyStage.Delivering when group!=null => Tag("Meeting ",name," at halt"),
                 SupplyStage.Blocked => Tag("No route to ",name),
                 _ => null
@@ -692,7 +701,7 @@ namespace Siltline
             return true;
         }
 
-        internal void TakeOver(string call) => Why=Tag("Took over from ",call);
+        internal void TakeOver(string call) => Why??=Tag("Took over from ",call);
 
         internal SupplyLine(Group truck,Site source,Site destination,Group target,bool loading)
         {
@@ -873,6 +882,14 @@ namespace Siltline
             return error;
         }
 
+        // Preview and assignment use only what has reached headquarters.
+        internal SupplyWait DispatchWait(Site destination,Group target,bool loading)
+        {
+            if (destination?.Priority==Urgency.Paused) return SupplyWait.Paused;
+            bool stocked=destination!=null ? ReportedStores(destination)>=destination.Goal : !loading && !NeedsStores(target);
+            return stocked ? SupplyWait.Stocked : SupplyWait.None;
+        }
+
         public string AssignSupply(Group truck,Site source,Site destination=null,Group target=null)
         {
             if (!CanHaul(truck)) return "Select an available supply truck";
@@ -891,12 +908,8 @@ namespace Siltline
             // The board is also usable while paused. Show a known wait
             // immediately, without sending the driver or advancing the clock.
             var line=s.Supply;
-            if (destination?.Priority==Urgency.Paused)
-                line.Set(SupplyStage.Waiting,destination,reason:"Road paused to ");
-            else if (destination!=null && ReportedStores(destination)>=destination.Goal)
-                line.Set(SupplyStage.Waiting,destination);
-            else if (target!=null && !line.Loading && !NeedsStores(target))
-                line.Set(SupplyStage.Waiting,group:target);
+            var wait=DispatchWait(destination,target,line.Loading);
+            if (wait!=SupplyWait.None) line.Set(SupplyStage.Waiting,destination,target,wait);
             StopSupplyTravel(s,"Supply wait");
             return null;
         }
@@ -944,14 +957,14 @@ namespace Siltline
             Map.Routes.LeaveBay(line);
         }
 
-        void StandBy(Section s,SupplyLine line,Site site=null,Group group=null,string reason=null)
+        void StandBy(Section s,SupplyLine line,SupplyWait wait,Site site=null,Group group=null)
         {
-            if (!line.Set(SupplyStage.Waiting,site,group,reason)) return;
+            if (!line.Set(SupplyStage.Waiting,site,group,wait)) return;
             ReleaseStop(line);
             StopSupplyTravel(s,"Supply wait");
         }
 
-        static bool NeedsStores(Group group)
+        internal static bool NeedsStores(Group group)
         {
             var (stock,capacity)=group.ReportedSupply;
             if (stock>=0 && stock*4<capacity*3) return true;
@@ -979,7 +992,7 @@ namespace Siltline
             else if (Ticks>=line.ClearAt) line.ClearAt=0;
             if (target!=null && !line.Loading && !NeedsStores(target))
             {
-                StandBy(s,line,group:target);
+                StandBy(s,line,SupplyWait.Stocked,group:target);
                 return true;
             }
             if (line.ClearAt==0)
@@ -994,7 +1007,7 @@ namespace Siltline
             ReleaseStop(line);
             // Resuming a paused site route can land in its quiet period.
             var danger=unsafeSite ?? site;
-            line.Set(SupplyStage.Waiting,danger,danger==null ? target : null,danger==null ? "Contact near " : "Fighting at ");
+            line.Set(SupplyStage.Waiting,danger,danger==null ? target : null,SupplyWait.Contact);
             var point=s.Position;
             if (unsafeSite==null && fighting || Contested(Desk(s.Side),point,Ticks) ||
                 unsafeSite is { Capture:>0 } && DistanceSquared(point,unsafeSite.Position)<ContestRadius*ContestRadius)
@@ -1043,7 +1056,7 @@ namespace Siltline
             }
             if (site!=null && (site.Priority==Urgency.Paused || site.Ammo>=site.Goal))
             {
-                StandBy(s,line,site,reason:site.Priority==Urgency.Paused ? "Road paused to " : null);
+                StandBy(s,line,site.Priority==Urgency.Paused ? SupplyWait.Paused : SupplyWait.Stocked,site);
                 return;
             }
 
@@ -1070,8 +1083,8 @@ namespace Siltline
             if (line.Loading && !waiting)
             {
                 int want=site==null ? s.Capacity : Mathf.Min(s.Capacity,site.Goal-site.Ammo-Pending(s.Company,site));
-                if (want<=0) { StandBy(s,line,site,reason:"Stores due at "); return; }
-                if (source==null) { StandBy(s,line); return; }
+                if (want<=0) { StandBy(s,line,SupplyWait.Inbound,site); return; }
+                if (source==null) { StandBy(s,line,SupplyWait.NoStores); return; }
                 if (!SupplyStop(s,line,source,source.Position,s.Company.ResupplyReach,SupplyStage.Loading)) return;
                 int minimum=Floor(s.Company,source);
                 int available=source.Ammo-minimum;
@@ -1096,7 +1109,7 @@ namespace Siltline
                 // Keep room for loads which have already left an automatic
                 // pickup or are being carried back by the post's own runners.
                 int goal=site.Goal-Pending(s.Company,site,unloading:true);
-                if (site.Ammo>=goal) { StandBy(s,line,site,reason:"Stores due at "); return; }
+                if (site.Ammo>=goal) { StandBy(s,line,SupplyWait.Inbound,site); return; }
                 Transfer(ref s.Reserve,ref site.Ammo,goal,rate*FreightRate);
                 ReportStock(s.Company,site);
             }
@@ -1108,14 +1121,14 @@ namespace Siltline
                 if (DistanceSquared(s.Position,recipient.Position)>reach*reach || !recipient.Leader.Mobile ||
                     vehicle && recipient.Leader.TravelPending)
                 {
-                    if (!waiting) line.Set(SupplyStage.Waiting,group:target,reason:"Waiting for ");
+                    if (!waiting) line.Set(SupplyStage.Waiting,group:target,wait:SupplyWait.Rendezvous);
                     return;
                 }
                 if (ReceiveStores(recipient,ref s.Reserve,rate*TruckRate,true)==0)
                 {
                     if (waiting) return;
                     line.Loading=vehicle && recipient.Leader.NeedsVehicleAmmo && s.Reserve<recipient.Stats.RoundCost;
-                    if (!line.Loading) StandBy(s,line,group:target);
+                    if (!line.Loading) StandBy(s,line,SupplyWait.Stocked,group:target);
                     return;
                 }
                 if (vehicle) recipient.BeginTransfer(Ticks);
@@ -1219,7 +1232,7 @@ namespace Siltline
                         line.Set(leg,group:line.Target.EnRoute ? line.Target : null);
                         if (line.Bay is Vector2 held) Map.Routes.HoldBay(line,held);
                     }
-                    else line.Set(SupplyStage.Waiting,group:line.Target,reason:"Waiting for ");
+                    else line.Set(SupplyStage.Waiting,group:line.Target,wait:SupplyWait.Rendezvous);
                     return false;
                 }
             }

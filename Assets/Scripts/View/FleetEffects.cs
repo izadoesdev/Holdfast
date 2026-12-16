@@ -19,6 +19,11 @@ namespace Siltline
 
             public readonly Vector3 Lamp(Vector3 lens,int side=1) =>
                 Point+Frame*new Vector3(side*lens.x,lens.y,lens.z);
+
+            // Trace the actual axle sweep back to the birth of this puff.
+            // The sprung body's speed and yaw can linger after a stop.
+            public readonly Vector3 PatchAt(float x,float z,float age) =>
+                Point+Frame*new Vector3(x,0,z)-Rig.PatchStep(x,z).World(0)*(age/Rig.SampleStep);
         }
         readonly List<Wake> fleet=new(32);
 
@@ -70,6 +75,7 @@ namespace Siltline
             // Slow turns can scrub the ground even when the hubs are hidden.
             float scrub=Mathf.Abs(rig.YawRate)*rig.Track;
             float dust=Mathf.Clamp01((rig.Speed-.22f)*.19f+scrub*(rig.Hubs.Length>0 ? .47f : .16f)+rig.Brake*.31f);
+            if (!rig.Rolling) dust=0;
             if (pose.Dead ? age>=SmokeSeconds : pose.Wear==0 && pose.Speed<=.25f && work==0 &&
                 dust==0 && rig.DustUntil<=rig.LastPhase && rig.Brake<=.04f && role!=Role.Ambulance) return;
             // Motor runs before Render advances the event clocks. Capture the
@@ -200,7 +206,6 @@ namespace Siltline
             {
                 float speed=rig.ForwardSpeed+s*rig.YawRate*rig.Track;
                 var along=speed<0 ? -aft : aft;
-                var edge=v.Point+side*(s*rig.Track);
                 if (weather && size<24)
                     RoadSpray(v,clock,s,Mathf.Clamp(speed,-v.Speed-scrub,v.Speed+scrub),size,right,up);
                 for (int i=0;i<count;i++)
@@ -213,7 +218,7 @@ namespace Siltline
                     float age=Mathf.Repeat(clock+(i*.41f+s*.17f)*life,life);
                     if (age<rig.SampleStep && strength>0)
                     {
-                        var contact=edge+aft*(front ? rig.Front : rig.Rear)+along*(age*Mathf.Abs(speed));
+                        var contact=v.PatchAt(s*rig.Track,front ? rig.Front : rig.Rear,age);
                         var at=contact.Ground();
                         bool road=map.OnRoad(at);
                         if (map.Bridge(at) || front && road) continue;
@@ -255,13 +260,10 @@ namespace Siltline
             {
                 ref var jet=ref rig.Dust[(sign<0 ? 0 : 4)+i];
                 float age=Mathf.Repeat(clock+interval*(i*.25f+sign*.17f),interval);
-                if (pace>0 && age<rig.SampleStep)
+                if (pace>0 && rig.Rolling && age<rig.SampleStep)
                 {
-                    // Trace back to the tread at release, including the sweep
-                    // of the front and rear axles in opposite directions.
                     float axle=i%2==0 ? rig.Rear : rig.Front;
-                    float x=sign*(rig.Track+rig.PrintWidth*.7f)-axle*rig.YawRate*age;
-                    var at=(v.Point+v.Frame*new Vector3(x,0,axle+speed*age)).Ground();
+                    var at=v.PatchAt(sign*(rig.Track+rig.PrintWidth*.7f),axle,age).Ground();
                     jet.SprayBorn=rig.LastPhase-age;
                     jet.Spray=RoadWater(at,ContactWeather(at,jet.SprayBorn))*pace;
                     if (jet.Spray>0)

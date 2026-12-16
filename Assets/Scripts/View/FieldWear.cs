@@ -201,14 +201,14 @@ namespace Siltline
         {
             if (f==null)
             {
+                var layout=Chassis(enemy.Stats.ModelFor(game.Foe.Faction));
                 if (!unriggedWear.TryGetValue(enemy.Key,out var outside))
                 {
                     if (firstSight.Count==PendingCoats) unriggedWear.Remove(firstSight.Dequeue());
                     firstSight.Enqueue(enemy.Key);
-                    if (enemy.Stats.Family==Role.Mole)
-                        outside.BoomSide=Chassis(enemy.Stats.ModelFor(game.Foe.Faction)).BoomSide;
+                    outside.BoomSide=layout.BoomSide;
                 }
-                outside.Observe(game.Map,enemy.Key,enemy.Stats.Family,enemy.Motion,game.Ticks,wearPass,weather:wearWeather);
+                outside.Observe(game.Map,enemy.Key,enemy.Stats.Family,enemy.Motion,game.Ticks,wearPass,layout.WheelTrack,wearWeather);
                 unriggedWear[enemy.Key]=outside;
                 return;
             }

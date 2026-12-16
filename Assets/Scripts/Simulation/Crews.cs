@@ -24,9 +24,22 @@ namespace Siltline
             public bool Auto = true, Lost;
             public Crewing State = Crewing.Manned;
             public string Reason;
-            public Section Who;
             public int Need;
             public List<StaffRequest> Watch;
+
+            Section who;
+            bool relief;
+            string arrival;
+            public string Arrival(Section team,bool replacing)
+            {
+                if (who!=team || relief!=replacing)
+                {
+                    who=team;
+                    relief=replacing;
+                    arrival=replacing ? $"Crew down: re-manning ({team.Call})" : $"Manning: {team.Call} on the way";
+                }
+                return arrival;
+            }
         }
 
         readonly Dictionary<Structure,Crew> crews = new();
@@ -74,23 +87,40 @@ namespace Siltline
             if (b == null || !Crewed(b) || b.Collapsed || b.BuiltBy != side) return "Nothing to man";
             if (Staffed(b)) return "Already staffed";
             if (IncomingCrew(b)!=null) return "A crew is already on the way";
-            var c = CrewOf(b);
-            return Staff(b,c,automatic:false) ? null : c.Reason;
+            return Staff(b,CrewOf(b),automatic:false);
         }
 
         internal bool NeedsCrew(Structure b) => Winner==0 && ActiveCrewWork(b) &&
             crews.TryGetValue(b,out var crew) && crew.Watch==null &&
             crew.State is Crewing.Unmanned or Crewing.CrewDown;
 
-        // Label text: null when the work is manned and stocked.
+        // Requests, refunds and new orders can all happen between crew reviews.
         public string CrewStatus(Structure b)
         {
             if (!ActiveCrewWork(b) || !crews.TryGetValue(b,out var c)) return null;
-            // The outpost label already includes the last reported stock.
-            if (c.State == Crewing.Manned) return null;
-            if (c.State==Crewing.Unmanned && c.Watch is { Count: >0 })
-                return c.Watch[0].Waiting ?? c.Reason;
-            return c.Reason;
+            return c.Watch==null ? c.Reason : WatchStatus(b.Service,c).reason;
+        }
+
+        (Crewing state,string reason) WatchStatus(Site post,Crew c)
+        {
+            // A seat on the last roll call is not necessarily a working crew.
+            bool down=false;
+            foreach (var g in Desk(post.Side).Units)
+            {
+                if (g.Safe || g.Garrison!=post.Host.Id || g.Held==0) continue;
+                if (PostOccupancy(g,post).staffed) return (Crewing.Manned,null);
+                down=true;
+            }
+            if (IncomingCrew(post.Host) is { } team)
+                return (Crewing.OnTheWay,PostDelay(post,Desk(post.Side).Units[team.Id]) ?? c.Arrival(team,down));
+            // An order can be stuck behind another job at the same FOB.
+            if (PostPurchase(post) is { } order) return (Crewing.OnTheWay,PostStatus(post,order.Role));
+            if (c.Watch.Count==0) return (Crewing.Off,down ? "Crew down · Request relief" : "Unmanned · Request a team");
+            if (c.Auto)
+                foreach (var request in c.Watch)
+                    if (request.Waiting!=null && Ticks>=request.Due)
+                        return (Crewing.Unmanned,PostStatus(post,request.Role));
+            return (Crewing.Off,PostStatus(post,c.Watch[0].Role));
         }
 
         // One crewed work looked at per tick, so the search is spread out.
@@ -109,6 +139,12 @@ namespace Siltline
 
         void Review(Structure b,Crew c)
         {
+            if (c.Watch!=null)
+            {
+                var (state,reason)=WatchStatus(b.Service,c);
+                NotifyCrew(b,c,state,reason);
+                return;
+            }
             var team = c.Team;
             if (team!=null && (team.Wiped || Gone(team)))
             {
@@ -128,11 +164,6 @@ namespace Siltline
                 Set(b,c,Crewing.OnTheWay,null);
                 return;
             }
-            if (c.Watch!=null)
-            {
-                Set(b,c,c.Auto && c.Watch.Count>0 ? Crewing.Unmanned : Crewing.Off,null);
-                return;
-            }
             if (!c.Auto) { Set(b,c,Crewing.Off,null); return; }
             Staff(b,c,automatic:true);
         }
@@ -144,8 +175,9 @@ namespace Siltline
             int side=building.BuiltBy;
             foreach (var group in Desk(side).Units)
             {
-                if (group.Target!=building.Id || !group.Ready) continue;
+                if (!group.Ready) continue;
                 var team=Teams(side)[group.Id];
+                if (group.Target!=building.Id && team.ExitPost?.Host!=building) continue;
                 if (!team.Wiped && !Gone(team)) return team;
             }
             return null;
@@ -157,7 +189,7 @@ namespace Siltline
             return true;
         }
 
-        bool Staff(Structure b,Crew c,bool automatic)
+        string Staff(Structure b,Crew c,bool automatic)
         {
             int side = b.BuiltBy;
             var desk = Desk(side);
@@ -187,13 +219,17 @@ namespace Siltline
             }
             if (best == null)
             {
+                if (c.Watch!=null) return "No free team";
                 Set(b,c,c.Lost ? Crewing.CrewDown : Crewing.Unmanned,null);
-                return false;
+                return c.Reason;
             }
             HoldPosition(best,b,!PlayerSide(side) && b.Service==null ? "Man "+b.Name : null);
-            c.Team = best;
-            Set(b,c,Crewing.OnTheWay,best);
-            return true;
+            if (c.Watch==null)
+            {
+                c.Team = best;
+                Set(b,c,Crewing.OnTheWay,best);
+            }
+            return null;
         }
 
         // One radio notice when a work stops working or can't be manned, never a stream.
@@ -201,29 +237,28 @@ namespace Siltline
         // reviewed every tick and must not leave garbage behind each time.
         void Set(Structure b,Crew c,Crewing state,Section who)
         {
-            var old = c.State;
             int need = b.Capacity;
-            if (state != old || who != c.Who || need != c.Need || c.Reason == null && state != Crewing.Manned)
+            if (state==Crewing.OnTheWay) c.Reason=who==null ? "Reinforcements inbound" : c.Arrival(who,c.Lost);
+            else if (state!=c.State || need!=c.Need)
             {
-                c.Who = who;
                 c.Need = need;
                 c.Reason = state switch
                 {
-                    Crewing.OnTheWay when who==null => "Reinforcements inbound",
-                    Crewing.OnTheWay => c.Lost ? $"Crew down: re-manning ({who.Call})" : $"Manning: {who.Call} on the way",
                     Crewing.CrewDown => $"Crew down: needs {need}",
-                    Crewing.Unmanned when c.Watch!=null => "Waiting for requested teams",
                     Crewing.Unmanned => $"Unmanned: needs {need}",
-                    Crewing.Off when c.Watch!=null => "Manual staffing",
                     Crewing.Off => "Unmanned: auto-crew off",
                     _ => null
                 };
             }
-            c.State = state;
-            var reason = c.Reason;
+            NotifyCrew(b,c,state,c.Reason);
+        }
+
+        void NotifyCrew(Structure b,Crew c,Crewing state,string reason)
+        {
+            var old=c.State;
+            c.State=state;
             if (state == old || state is Crewing.Manned or Crewing.OnTheWay) return;
-            // An empty plan and the grace period after opening are normal.
-            if (c.Watch!=null && (state==Crewing.Off || c.Watch.Count>0 && Ticks<c.Watch[0].Due)) return;
+            if (c.Watch!=null && state==Crewing.Off) return;
             if (c.NotifiedAt >= 0 && Ticks - c.NotifiedAt < 1200) return;
             c.NotifiedAt = Ticks;
             Desk(b.BuiltBy).LogAt(Ticks,$"{b.Service?.Name ?? b.Name} / {reason}",true,b.Center);
