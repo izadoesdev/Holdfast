@@ -82,6 +82,7 @@ namespace Siltline
         internal readonly SnowSurface Snow;
         internal float Foliage=1, DrawDistance=1;
         const int Edges = Size * 2;
+        const int ApronColumns = 3, ApronRows = 4;
         readonly Battlefield field;
         readonly Transform parent;
         readonly Material turf, paint;
@@ -93,7 +94,8 @@ namespace Siltline
         readonly Dictionary<Vector2Int, List<Batch>> plants = new Dictionary<Vector2Int, List<Batch>>();
         readonly Dictionary<string, Kind> kinds = new Dictionary<string, Kind>();
         readonly Plane[] planes = new Plane[6];
-        static readonly int[] naturalTriangles = Triangles(Size), fineTriangles = Triangles(Edges);
+        static readonly int[] naturalTriangles = Triangles(Size,Size), fineTriangles = Triangles(Edges,Edges);
+        static readonly int[] endTriangles = Triangles(Size,1), sideTriangles = Triangles(1,Size), cornerTriangles = Triangles(1,1);
         // The mesh owns the finished tile. Share one staging buffer across all
         // patches, copying only complete vertex records from the edited rows.
         readonly GroundVertex[] vertices = new GroundVertex[(Edges+1)*(Edges+1)];
@@ -198,12 +200,12 @@ namespace Siltline
 
         // The source heightfield is one metre per sample. Only excavated
         // patches need half-metre vertices. Both meshes meet at the same rim.
-        static int[] Triangles(int edges)
+        static int[] Triangles(int width,int height)
         {
-            int side=edges+1;
-            var triangles=new int[edges*edges*6];
-            for (int z=0,t=0;z<edges;z++)
-            for (int x=0;x<edges;x++)
+            int side=width+1;
+            var triangles=new int[width*height*6];
+            for (int z=0,t=0;z<height;z++)
+            for (int x=0;x<width;x++)
             {
                 int i=x+z*side;
                 triangles[t++]=i;
@@ -273,8 +275,8 @@ namespace Siltline
         internal IEnumerable<string> Build()
         {
             var clock=System.Diagnostics.Stopwatch.StartNew();
-            for (int z = -4; z < Battlefield.Height/Size+4; ++z)
-            for (int x = -3; x < Battlefield.Width/Size+3; ++x)
+            for (int z = -ApronRows; z < Battlefield.Height/Size+ApronRows; ++z)
+            for (int x = -ApronColumns; x < Battlefield.Width/Size+ApronColumns; ++x)
             {
                 var key = new Vector2Int(x,z);
                 var mesh = new Mesh { name = $"Land {x}/{z}" };
@@ -417,14 +419,12 @@ namespace Siltline
 
         internal static Mesh RiverMesh(Battlefield field)
         {
-            const int rows=Battlefield.Height+129, columns=25;
+            const int apron=ApronRows*Size, rows=Battlefield.Height+2*apron+1, columns=25;
             var positions=new Vector3[rows*columns];
             var flow=new Vector4[rows*columns];
-            var indices=new int[(rows-1)*(columns-1)*6];
-            int j=0;
             for (int i=0;i<rows;++i)
             {
-                int z=i-64;
+                int z=i-apron;
                 int row=Mathf.Clamp(z,0,Battlefield.Height);
                 float x=field.Layout.middle[row], width=field.Layout.halfWidth[row];
                 // The current runs towards smaller z. Turbulence starts just
@@ -445,12 +445,9 @@ namespace Siltline
                     float depth=Mathf.Max(0,-field.Bed(new Vector2(x+across,row)));
                     float u=across+.17f*Mathf.Sin(z*.63f+across*.81f);
                     flow[k]=new Vector4(u,depth,wake,across);
-                    if (i==rows-1 || c==columns-1) continue;
-                    indices[j++]=k; indices[j++]=k+columns; indices[j++]=k+1;
-                    indices[j++]=k+1; indices[j++]=k+columns; indices[j++]=k+columns+1;
                 }
             }
-            var mesh=new Mesh { name="River channel", vertices=positions, triangles=indices };
+            var mesh=new Mesh { name="River channel", vertices=positions, triangles=Triangles(columns-1,rows-1) };
             mesh.SetUVs(0,flow);
             return mesh;
         }
@@ -595,27 +592,23 @@ namespace Siltline
         void Border(Vector2Int key, Mesh mesh)
         {
             Vector2 start = (Vector2)key*Size;
-            // The non-playable border needs a silhouette only. Keep dense
-            // shared edges and taper the rest of each tile towards its centre.
-            int n = 4*Edges;
-            var rim = new Vector3[n+1];
-            var fan = new int[n*3];
-            for (int i=0; i<n; ++i)
+            // Bed clamps each axis separately. Keep the metre profile along
+            // the bank and span the whole tile wherever the height is constant.
+            int dx=start.x>=0 && start.x<Battlefield.Width ? 1 : Size;
+            int dz=start.y>=0 && start.y<Battlefield.Height ? 1 : Size;
+            int count=0;
+            for (int z=0;z<=Size;z+=dz)
+            for (int x=0;x<=Size;x+=dx)
             {
-                float u=(i%Edges)*.5f;
-                Vector2 p=start+((i/Edges) switch {
-                    0 => new Vector2(0,u), 1 => new Vector2(u,Size),
-                    2 => new Vector2(Size,Size-u), _ => new Vector2(Size-u,0)
-                });
-                rim[i]=p.World(field.Bed(p));
-                fan[3*i]=n; fan[3*i+1]=i; fan[3*i+2]=(i+1)%n;
+                var p=start+new Vector2(x,z);
+                ref var vertex=ref vertices[count++];
+                vertex.Position=p.World(field.Bed(p));
+                vertex.Mask=default;
+                // Match Recompute's slope across the join, even on the long axis.
+                vertex.Normal=new Vector3(field.Bed(p-Vector2.right)-field.Bed(p+Vector2.right),2,
+                    field.Bed(p-Vector2.up)-field.Bed(p+Vector2.up)).normalized;
             }
-            var mid=start+Vector2.one*(Size*.5f);
-            rim[n]=mid.World(field.Bed(mid));
-            mesh.vertices=rim;
-            mesh.colors32=new Color32[n+1];
-            mesh.triangles=fan;
-            mesh.RecalculateNormals();
+            UploadGround(mesh,vertices,count,dx==1 ? endTriangles : dz==1 ? sideTriangles : cornerTriangles);
         }
 
         void Fill(Tile patch,bool fine)
@@ -629,11 +622,15 @@ namespace Siltline
         internal static void UploadGround(Mesh mesh,GroundVertex[] vertices,bool fine)
         {
             int side=(fine ? Edges : Size)+1;
-            int count=side*side;
+            UploadGround(mesh,vertices,side*side,fine ? fineTriangles : naturalTriangles);
+        }
+
+        static void UploadGround(Mesh mesh,GroundVertex[] vertices,int count,int[] triangles)
+        {
             mesh.Clear();
             mesh.SetVertexBufferParams(count,groundLayout);
             mesh.SetVertexBufferData(vertices,0,0,count,0,MeshUpdateFlags.DontRecalculateBounds);
-            mesh.SetTriangles(fine ? fineTriangles : naturalTriangles,0,false);
+            mesh.SetTriangles(triangles,0,false);
             // The raw vertex upload leaves zero bounds even with valid indices.
             // Without explicit bounds Unity culls the entire tile.
             mesh.RecalculateBounds();
