@@ -18,7 +18,7 @@ Use OpenAI Codex exclusively for Astra, including council seats. In T3 use `prov
 
 Find the root cause before patching a symptom. Trace consumers back to the owning rule, asset generator or shared state. Keep one implementation of the rule, simplify its callers and check both the failure and the recovery.
 
-While teams work, keep moving on independent fixes, profiling, review and integration. Send new evidence to the owner immediately and start checks on each viable combined revision. Never block on a thread while useful work is available.
+Handle incoming reports promptly. Check for duplicate work, then send each open issue to its existing owner with the action, checks and evidence to return. The integrator verifies the result and sends viable combinations to the sole QA team. Keep replies brief and move to the next report without waiting or repeating the team’s investigation.
 
 ## Handing work over
 
