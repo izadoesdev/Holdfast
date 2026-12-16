@@ -47,13 +47,16 @@ namespace Siltline
 
         public string Location(Vector2 at) => Location(at,Viewer);
 
+        static string KnownSiteName(Site site,int side) =>
+            site!=null && (site.Side==side || site.Seen) ? site.Name : null;
+
         string Location(Vector2 at,int side)
         {
             foreach (var town in towns)
                 if ((town.Center-at).sqrMagnitude<9*9) return town.Name;
             foreach (var f in sides)
                 foreach (var site in f.Sites)
-                    if ((site.Seen || f.Side==side) && (site.Position-at).sqrMagnitude < 9*9) return site.Name;
+                    if ((site.Position-at).sqrMagnitude < 9*9 && KnownSiteName(site,side) is string name) return name;
             foreach (var b in Map.Structures)
                 if ((b.Door-at).sqrMagnitude<2.5f || b.Contains(at)) return b.Name;
             return Grid(at);
@@ -492,16 +495,26 @@ namespace Siltline
             return nearest;
         }
 
+        static bool WorkInterrupted(Duty duty) =>
+            duty is Duty.Resting or Duty.SeekingShelter or Duty.Assisting or Duty.Carrying or Duty.Evacuated;
+
+        float BuilderRate(Force f,Blueprint plan,Role role,Vector2 at,float progress=0,bool conversion=false)
+        {
+            float rate=plan.Rate(role,progress)*f.WorkRate(plan.Type,role,conversion);
+            if (!(role==Role.Mole && plan.Type==Works.Trench) && WorkshopAt(f.Side,at)) rate*=f.WorkshopRate;
+            return rate;
+        }
+
         // Roughly how long a crew takes to walk over and build it, for the preview.
         public int BuildSeconds(Works type, float length, Group crew, Vector2 at)
         {
             var plan = Blueprint.Of(type);
             int hands = 0;
-            foreach (var p in crew.People) if (p.Condition != Condition.Dead && p.Duty != Duty.Evacuated) ++hands;
-            float rate = Of(crew.Side).WorkRate(type,crew.Role)*plan.Rate(crew.Role)*(crew.Role == Role.Mole ? 1 : Mathf.Max(1,hands));
+            foreach (ref readonly var p in crew.Reports)
+                if (p.OnField && p.Condition!=Condition.Unable && !WorkInterrupted(p.Duty) &&
+                    !(crew.Stats.Human && (p.UnderFire || p.Pinned))) ++hands;
+            float rate = BuilderRate(Of(crew.Side),plan,crew.Role,at)*hands;
             if (rate <= 0) return -1;
-            if (!(crew.Role==Role.Mole && type==Works.Trench) && WorkshopAt(crew.Side,at))
-                rate*=Of(crew.Side).WorkshopRate;
             float total = plan.Line ? plan.Work*Mathf.Max(1,length) : plan.Work;
             // An excavator only levels the first part of a building's ground.
             if (crew.Role == Role.Mole && !plan.Line) total *= .4f;
@@ -642,10 +655,10 @@ namespace Siltline
         static float Steepness(Blueprint plan) => Grade(plan)*Size(plan);
 
         // Why a point of ground can't take work: a building or scenery.
-        string Blocker(Vector2 p)
+        string Blocker(Force f,Vector2 p)
         {
             foreach (var b in Map.Structures)
-                if (!b.Collapsed && b.Contains(p,.3f)) return "Blocked by "+(b.Service?.Name ?? b.Name);
+                if (!b.Collapsed && b.Contains(p,.3f)) return "Blocked by "+(KnownSiteName(b.Service,f.Side) ?? b.Name);
             return "Blocked by rocks or fences";
         }
 
@@ -660,7 +673,7 @@ namespace Siltline
             if (error != null) return error;
             if (Map.Shore(p) < 1.3f || Map.Bridge(p,4)) return "Too near the water";
             if (!plan.Line && Map.OnRoad(p)) return "On a road";
-            if (!Map.Routes.Buildable(p)) return Blocker(p);
+            if (!Map.Routes.Buildable(p)) return Blocker(f,p);
             if (type != Works.Trench && Map.CutWeight(p) > .45f) return "A trench is in the way";
             if (Company.Inbound.Reserved(p,.2f) || Rival.Inbound.Reserved(p,.2f)) return "Leave the delivery road open";
             const float span = 1.5f;
@@ -683,7 +696,7 @@ namespace Siltline
             foreach (var side in sides)
                 foreach (var site in side.Sites)
                     if (!site.Lost && Footprint.Overlap(at,yaw,plan.Width,plan.Depth,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,1.2f))
-                        return "Blocked by "+(site.Seen || site.Side == f.Side ? site.Name : "another building");
+                        return "Blocked by "+(KnownSiteName(site,f.Side) ?? "another building");
             float hw = plan.Width*.5f+.4f, hd = plan.Depth*.5f+.4f;
             var right=Footprint.ToWorld(Vector2.right,Vector2.zero,yaw);
             var forward=Vector2.Perpendicular(right);
@@ -698,7 +711,7 @@ namespace Siltline
                 // Automatic searches only test eligibility. Avoid scanning every
                 // structure for a name at each rejected footprint.
                 if (clearGrowth ? !Map.Routes.Buildable(p) : !Map.Routes.Free(p,Travel.Foot))
-                    return clearGrowth ? Blocker(p) : "Obstructed";
+                    return clearGrowth ? Blocker(f,p) : "Obstructed";
                 if (Map.CutWeight(p) > .45f) return "A trench is in the way";
                 if (Company.Inbound.Reserved(p,.2f) || Rival.Inbound.Reserved(p,.2f)) return "Leave the delivery road open";
                 float h = Map.Natural(p);
@@ -780,14 +793,14 @@ namespace Siltline
                         if (area != null) return area;
                     }
                     if (Map.Shore(p) < 1.2f || Map.Bridge(p,4)) return "Too near the water";
-                    if (!Map.Routes.Buildable(p)) return Blocker(p);
+                    if (!Map.Routes.Buildable(p)) return Blocker(f,p);
                     if (!cut && Map.CutWeight(p) > .45f) return "A trench is in the way";
                     if (draft.HasValue && draft.Value.Contains(p,plan.Width*.5f)) return "Blocked by new building";
                     if (Company.Inbound.Reserved(p,0) || Rival.Inbound.Reserved(p,0)) return "Leave the delivery road open";
                     foreach (var side in sides)
                         foreach (var site in side.Sites)
                             if (!site.Lost && InRect(p,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,cut ? plan.Width*.5f : .6f))
-                                return "Blocked by "+(site.Seen || site.Side == f.Side ? site.Name : "another building");
+                                return "Blocked by "+(KnownSiteName(site,f.Side) ?? "another building");
                     // A line can't run through a building still being planned.
                     foreach (var job in f.Works)
                         if (!job.Line && job.Type != Works.Fortify && InRect(p,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,cut ? plan.Width*.5f : .4f))
@@ -1290,11 +1303,6 @@ namespace Siltline
             var leader = s.Leader;
             if (leader.Duty == Duty.SeekingShelter || leader.Duty == Duty.Resting) return;
             // Engineers learn who is inside only when they get there.
-            if (w.Building!=null && (w.Building.Collapsed || w.Conversion && w.Building.Stage>=3))
-            {
-                CancelJob(w);
-                return;
-            }
             if (w.Building!=null && w.Building.Side!=0 && w.Building.Side!=s.Side) return;
             if (w.ResumeAt>Ticks) return;
             bool digger = s.Role == Role.Mole && w.Type == Works.Trench;
@@ -1338,12 +1346,10 @@ namespace Siltline
             }
             else
             {
-                float rate = w.Plan.Rate(s.Role,w.Progress)*f.WorkRate(w.Type,s.Role,w.Conversion);
-                if (WorkshopAt(s.Side,w.Start)) rate*=f.WorkshopRate;
+                float rate = BuilderRate(f,w.Plan,s.Role,w.Start,w.Progress,w.Conversion);
                 foreach (var p in s.People)
                 {
-                    if (rate<=0 || !p.Mobile || p.TravelPending || !p.HasTeamOrder ||
-                        p.Duty is Duty.Resting or Duty.SeekingShelter or Duty.Assisting or Duty.Carrying or Duty.Evacuated ||
+                    if (rate<=0 || !p.Mobile || p.TravelPending || !p.HasTeamOrder || WorkInterrupted(p.Duty) ||
                         p.Inside && (w.Building!=p.Building || !p.AtPost) || w.Away(p.Position)>reach) continue;
                     if (s.Stats.Human && (p.UnderFire(Ticks) || p.Pinned || p.DiveUntil>Ticks || p.Helper!=null))
                     {
@@ -1397,6 +1403,8 @@ namespace Siltline
                 w.Type == Works.Fortify ? (w.Building.Fortification == Structure.Fortified ? w.Building.Name+" bunkered" : w.Building.Name+" sandbagged") :
                 w.Plan.Name+" complete";
             Release(w,response,true);
+            // Retire the winning job before refunding competing plans.
+            if (w.Conversion) CancelInvalidWork(w.Building);
             Desk(w.Side).LogAt(Ticks,$"{finisher.Call} / {response}");
         }
     }

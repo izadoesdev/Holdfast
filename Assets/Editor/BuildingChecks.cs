@@ -20,6 +20,7 @@ namespace Siltline.Editor
             report.Add(PostRing());
             report.Add(Placeable());
             report.Add(Reasons());
+            Conversions();
             foreach (var type in new[]{ Works.MGNest, Works.Bunker, Works.Outpost })
                 report.Add(Manned(type));
             report.Add(GunFires());
@@ -260,6 +261,53 @@ namespace Siltline.Editor
             found.Add("Enemy too close");
             found.Add(poor);
             return "reasons: "+string.Join(", ",found);
+        }
+
+        static void Conversions()
+        {
+            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,versus:true));
+            var crew=game.Groups[0];
+            var houses=game.Map.Structures.FindAll(b=>b.CanAdapt);
+            var first=houses[0];
+            var next=houses[1];
+            game.Company.Personnel=1;
+            Require(game.Fortify(first,crew)==null,"could not start shoring");
+            float supplies=game.Supplies;
+            Require(game.Adapt(next,Works.Clinic,new[]{crew},queue:true)==null && game.Queued(crew)==1,
+                "conversion not queued behind shoring");
+
+            var other=houses[2];
+            var rival=game.Rival;
+            rival.Personnel=1;
+            game.Stop(game.ResidentDesk.Units[0]);
+            Require(game.Adapt(other,Works.Depot,side:rival.Side)==null && !game.Claimed(rival.Works[0]),
+                "expected an unclaimed rival conversion");
+            var partial=rival.Works[0];
+            partial.Done=partial.Total*.5f;
+            float balance=rival.Supplies+partial.CancellationRefund;
+
+            first.Integrity=next.Integrity=other.Integrity=.25f;
+            game.Tick();
+            Require(game.Queued(crew)==1 && game.Personnel==0,"sound building lost its conversion");
+            first.PendingDamage=next.PendingDamage=other.PendingDamage=.004f;
+            game.Tick();
+            Require(game.Queued(crew)==0 && game.WorkAt(next.Center)==null &&
+                game.Supplies==supplies && game.Personnel==1,"unsafe conversion retained its crew or payment");
+            Require(rival.Works.Count==0 && rival.Supplies==balance && rival.Personnel==1,
+                "unclaimed work kept its staff or refunded completed work");
+            Require(game.WorkAt(first.Center)?.Type==Works.Fortify && game.AdaptError(next,Works.Clinic)!=null &&
+                game.Fortify(next,crew)==null,"damage blocked repair or allowed conversion");
+            first.Integrity=first.PendingDamage=.002f;
+            game.Tick();
+            Require(game.WorkAt(first.Center)==null && game.WorkAt(next.Center)?.Type==Works.Fortify &&
+                rival.Supplies==balance && game.Personnel==1,"collapse removed the wrong job or refunded twice");
+
+            var house=houses[3];
+            game.Complete(new Assignment { Type=Works.Relay, Side=-1, Building=house, Start=house.Center, Yaw=house.Yaw });
+            Require(game.AdaptError(house,Works.Clinic) is string hidden && !hidden.Contains(house.Service.Name),
+                "conversion disclosed an unseen service");
+            house.Service.Seen=true;
+            Require(game.AdaptError(house,Works.Clinic).Contains(house.Service.Name),"reported service went unnamed");
         }
 
         static int Until(Skirmish game,int seconds,Func<bool> done)

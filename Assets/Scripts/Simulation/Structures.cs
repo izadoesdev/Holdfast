@@ -70,6 +70,7 @@ namespace Siltline
         internal bool Rubble;
         public bool Collapsed => Integrity <= 0;
         public bool Damaged => Integrity < .5f;
+        internal bool AcceptsWork(Works type) => type==Works.Fortify ? !Collapsed : Stage<3 && Service==null;
         // Side and number of people inside right now. Physical truth: views
         // read it only for the player's own garrisons.
         public int Side { get; internal set; }
@@ -709,6 +710,7 @@ namespace Siltline
                 {
                     if (b.Stage>b.LastStage)
                     {
+                        CancelInvalidWork(b);
                         for (int i=0;i<b.Holders.Length;i++)
                             if (b.Holders[i] is Person holder && !b.Available(i)) holder.LosePost(Map,Ticks);
                         if (b.Side!=0) Desk(b.Side).LogAt(Ticks,$"{b.Name} damaged / {b.Capacity} spaces left",true,b.Center);
@@ -718,6 +720,18 @@ namespace Siltline
                     b.ResolveEntry(Map,Ticks);
                 }
             }
+        }
+
+        // A queued job may have no crew to notice damage or a new service.
+        // Reconcile both sides when the building itself changes.
+        void CancelInvalidWork(Structure b)
+        {
+            foreach (var force in sides)
+                for (int i=force.Works.Count-1;i>=0;--i)
+                {
+                    var job=force.Works[i];
+                    if (job.Building==b && !b.AcceptsWork(job.Type)) CancelJob(job);
+                }
         }
 
         void Collapse(Structure b)
@@ -735,9 +749,7 @@ namespace Siltline
                 b.Service.Lost=true;
                 Desk(b.Service.Side).LogAt(Ticks,b.Service.Name+" destroyed",true,b.Center);
             }
-            foreach (var force in sides)
-                for (int i=force.Works.Count-1;i>=0;--i)
-                    if (force.Works[i].Building==b) CancelJob(force.Works[i]);
+            CancelInvalidWork(b);
             // Everyone bound for it, not only those holding a post: the overflow
             // waiting outside and anyone still on the way.
             foreach (var p in people)
@@ -779,7 +791,7 @@ namespace Siltline
         string FortifyError(Force f,Structure b,Group selected)
         {
             if (Winner!=0) return "Battle over";
-            if (b == null || b.Collapsed) return "Nothing left to fortify";
+            if (b==null || !b.AcceptsWork(Works.Fortify)) return "Nothing left to fortify";
             if (selected!=null && (selected.Side!=f.Side || !Blueprint.Of(Works.Fortify).CanBuild(selected.Role) || !Orderable(selected))) return "Select available infantry";
             if (b.Fortification >= Structure.Fortified && b.Integrity>=1) return b.Name+" is fully fortified";
             foreach (var w in f.Works) if (w.Building == b) return "Work already in progress";
@@ -816,8 +828,11 @@ namespace Siltline
             var plan=Blueprint.Of(type);
             if (!plan.Adaptable || house==null || !house.CanAdapt || !Map.Structures.Contains(house))
                 return "Choose a house, mill, barn or hangar";
-            if (house.Collapsed || house.Stage>=3) return "Repair this building first";
-            if (house.Service!=null) return "Already fitted as "+house.Service.Name;
+            if (!house.AcceptsWork(type))
+            {
+                if (house.Service==null) return "Repair this building first";
+                return KnownSiteName(house.Service,f.Side) is string name ? "Already fitted as "+name : "Building unavailable";
+            }
             foreach (var job in f.Works)
                 if (job.Building==house) return "Work already in progress";
             if (f.Supplies<plan.ConversionCost) return $"Need {plan.ConversionCost-(int)f.Supplies} more supplies";
