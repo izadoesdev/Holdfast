@@ -1,8 +1,34 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Siltline
 {
     internal enum AidRoute { Road, Air, River, Rail }
+
+    internal sealed class AidLoad
+    {
+        internal readonly bool AddsPeople;
+        internal readonly int Benefit, Cost;
+        readonly Dictionary<AidRoute,DistrictAid[]> routes;
+
+        internal AidLoad((int recruits,int stores) change,IEnumerable<DistrictAid> services)
+        {
+            AddsPeople=change.recruits>0;
+            Benefit=AddsPeople ? change.recruits : change.stores;
+            Cost=AddsPeople ? -change.stores : -change.recruits;
+            routes=services.GroupBy(a=>a.Route).ToDictionary(r=>r.Key,r=>r.ToArray());
+        }
+
+        internal DistrictAid[] Vehicles(AidRoute route) => routes[route];
+
+        internal DistrictAid Resolve(AidRoute route,Vale layout,DistrictAid remembered,DistrictAid booked)
+        {
+            if (!routes.TryGetValue(route,out var vehicles) || !DistrictAid.Available(route,layout)) return null;
+            bool Matches(DistrictAid service) => service?.Load==this && service.Route==route;
+            if (Matches(remembered)) return remembered;
+            return Matches(booked) ? booked : vehicles[0];
+        }
+    }
 
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed class DistrictAid
@@ -12,10 +38,19 @@ namespace Siltline
         internal readonly AidRoute Route;
         internal readonly int Recruits, Stores;
         internal int Id { get; private set; }
-        internal DistrictAid[] Variants { get; private set; }
-        internal DistrictAid[] RouteVariants { get; private set; }
-        internal int VehicleIndex => System.Array.IndexOf(RouteVariants,this);
-        internal static readonly DistrictAid[] MorePeople, MoreSupplies;
+        internal AidLoad Load { get; private set; }
+        internal static readonly AidLoad[] MorePeople, MoreSupplies;
+        DistrictAid[] Vehicles => Load.Vehicles(Route);
+        internal int VehicleIndex => System.Array.IndexOf(Vehicles,this);
+        internal int VehicleCount => Vehicles.Length;
+
+        internal DistrictAid Step(int delta)
+        {
+            int index=(VehicleIndex+delta%VehicleCount)%VehicleCount;
+            var next=Vehicles[index<0 ? index+VehicleCount : index];
+            UnityEngine.Debug.Assert(next.Load==Load && next.Route==Route,"Changing vehicle changed the load or route");
+            return next;
+        }
 
         DistrictAid(AidRoute route,string model,string name,int seats,string building,string crew,string kit)
         {
@@ -136,25 +171,17 @@ namespace Siltline
         {
             for (int i=0;i<All.Length;i++) All[i].Id=i;
 
-            // Group by load, then route, without reordering the shared catalog.
-            var people=new List<DistrictAid>();
-            var supplies=new List<DistrictAid>();
-            foreach (var offer in All)
+            // Only the load rows are sorted. Vehicles keep their shared catalog order.
+            var loads=new List<AidLoad>();
+            foreach (var group in All.GroupBy(a=>(a.Recruits,a.Stores)))
             {
-                if (offer.Variants==null)
-                {
-                    var variants=System.Array.FindAll(All,a=>a.Recruits==offer.Recruits && a.Stores==offer.Stores);
-                    foreach (var variant in variants) variant.Variants=variants;
-                    (offer.Recruits>0 ? people : supplies).Add(offer);
-                }
-                if (offer.RouteVariants!=null) continue;
-                var vehicles=System.Array.FindAll(offer.Variants,a=>a.Route==offer.Route);
-                foreach (var vehicle in vehicles) vehicle.RouteVariants=vehicles;
+                var load=new AidLoad(group.Key,group);
+                foreach (var service in group) service.Load=load;
+                loads.Add(load);
             }
-            people.Sort((a,b)=>a.Recruits.CompareTo(b.Recruits));
-            supplies.Sort((a,b)=>a.Stores.CompareTo(b.Stores));
-            MorePeople=people.ToArray();
-            MoreSupplies=supplies.ToArray();
+            loads.Sort((a,b)=>a.Benefit.CompareTo(b.Benefit));
+            MorePeople=loads.Where(load=>load.AddsPeople).ToArray();
+            MoreSupplies=loads.Where(load=>!load.AddsPeople).ToArray();
         }
     }
 
