@@ -33,6 +33,15 @@ namespace Siltline
         internal int VisibleWallSectors(int id) => effects.VisibleWallSectors(id);
         internal bool HasPressureFront(int tick) => effects.HasPressureFront(tick);
         internal int ActiveWaves => effects.ActiveWaves;
+        internal Vector2 DeliveryPoint => inbound.DisplayPoint.Ground();
+        internal bool ThrowingWater()
+        {
+            var rig=inbound.Vehicle;
+            foreach (var jet in rig.Dust)
+                if (jet.Spray>0 && jet.SprayBorn<=rig.LastPhase && rig.LastPhase-jet.SprayBorn<rig.SampleStep)
+                    return true;
+            return false;
+        }
         internal bool HasGroundMark(Vector2 at) => effects.HasGroundMark(at);
         internal bool ShowsRescue(Person patient,Person helper)
         {
@@ -5836,36 +5845,42 @@ namespace Siltline
         // What the speakers play for `frames` frames at 30 a second, written as
         // name.wav next to the app, and a picture every `every` frames
         // (name000.jpg...; 1 films it). `each` runs once a frame.
-        static IEnumerator Recording(string name,int frames,int every,Camera lens,RenderTexture target,System.Action each=null)
+        static IEnumerator Recording(string name,int frames,int every,Camera lens,RenderTexture target,
+            System.Action each=null,DetailFilm film=null)
         {
             int channels=AudioSettings.speakerMode==AudioSpeakerMode.Mono ? 1 : 2;
             var sound=new System.Collections.Generic.List<float>(AudioSettings.outputSampleRate*channels*(frames/30+1));
             int pace=Time.captureFramerate;
             Time.captureFramerate=30;
             bool hearing=AudioRenderer.Start();
-            for (int i=0;i<frames;i++)
+            try
             {
-                yield return null;
-                if (every>0) yield return posed;
-                each?.Invoke();
-                if (hearing)
+                for (int i=0;i<frames;i++)
                 {
-                    using var buffer=new NativeArray<float>(AudioRenderer.GetSampleCountForCaptureFrame()*channels,Allocator.Temp);
-                    AudioRenderer.Render(buffer);
-                    sound.AddRange(buffer);
+                    yield return null;
+                    if (every>0 || film!=null) yield return posed;
+                    film?.Write();
+                    each?.Invoke();
+                    if (hearing)
+                    {
+                        using var buffer=new NativeArray<float>(AudioRenderer.GetSampleCountForCaptureFrame()*channels,Allocator.Temp);
+                        AudioRenderer.Render(buffer);
+                        sound.AddRange(buffer);
+                    }
+                    if (every>0 && i%every==0) Save(lens,target,$"{name}{i/every:000}",true);
                 }
-                if (every>0 && i%every==0) Save(lens,target,$"{name}{i/every:000}",true);
             }
-            Time.captureFramerate=pace;
-            if (hearing)
+            finally
             {
-                AudioRenderer.Stop();
-                Wave(Path.GetFullPath(Path.Combine(Application.dataPath,$"../../{name}.wav")),sound,AudioSettings.outputSampleRate,channels);
+                Time.captureFramerate=pace;
+                if (hearing) AudioRenderer.Stop();
             }
+            if (hearing)
+                Wave(Path.GetFullPath(Path.Combine(Application.dataPath,$"../../{name}.wav")),sound,AudioSettings.outputSampleRate,channels);
             float peak=0;
             foreach (float v in sound) peak=Mathf.Max(peak,Mathf.Abs(v));
             Debug.Log($"RECORDED {name}: {frames/30f:F0} s, audio {(hearing ? $"{sound.Count/channels/(float)AudioSettings.outputSampleRate:F1} s, peak {peak:F3}" : "unavailable")}");
-            if (Flag("-check-distant") || Flag("-check-radio"))
+            if (film!=null || Flag("-check-distant") || Flag("-check-radio"))
                 Require(hearing && channels==2 && peak>0 && peak<1 ? null : "Invalid stereo output: "+name);
         }
 
@@ -6066,6 +6081,59 @@ namespace Siltline
             field.SetPhase(wet);
             yield return posed;
             Require(frame==Shader.GetGlobalVector("_FieldWeatherUV") ? null : "Rain shifted on rewind");
+            using (var film=DetailFilm.Open(lens,target,"RiverRain"))
+            {
+                if (film!=null)
+                {
+                    field.Act(Action.Speed,1);
+                    field.Act(Action.Pause);
+                    yield return Recording("RiverRain",90,0,lens,target,film:film);
+                    field.Act(Action.Pause);
+                    Require(field.Phase>wet+2 && frame!=Shader.GetGlobalVector("_FieldWeatherUV") ?
+                        null : "River footage stayed frozen after resuming");
+                }
+            }
+            field.Rig.Frame(focus,span);
+        }
+
+        // Compare the same approach and brake on two scheduled deliveries.
+        // The weather clock also controls the sun, so the light can differ.
+        static IEnumerator RoadShower(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var truck=game.Inbound;
+            var fx=field.View.Effects;
+            var focus=field.Rig.Focus;
+            float span=field.Rig.Span;
+            int phase=0;
+            for (int pass=0;pass<2;pass++)
+            {
+                bool wet=pass==0;
+                string name=wet ? "RoadWet" : "RoadDry";
+                using var film=DetailFilm.Open(lens,target,name);
+                int start=Mathf.RoundToInt((DeliverySchedule.First-8+pass*DeliverySchedule.Period)/Skirmish.Step);
+                while (game.Ticks<start) game.Tick();
+                Require(truck.OnMap && truck.Loaded && truck.Speed>0 ? null : name+" missed the inbound truck");
+                var road=truck.Position+truck.Direction*20;
+                for (;phase<VideoSettings.Period;phase++)
+                {
+                    var local=fx.ContactWeather(road,phase);
+                    if (wet ? local.b>.9f : local.g==0 && local.b==0 && local.r==0) break;
+                }
+                Require(phase<VideoSettings.Period ? null : name+" could not find the requested road conditions");
+                field.SetPhase(phase);
+                field.Rig.Frame(truck.Position,10);
+                bool spray=false;
+                void Follow()
+                {
+                    spray|=field.View.ThrowingWater();
+                    field.Rig.Center(field.View.DeliveryPoint);
+                }
+                yield return Recording(name,30*6,0,lens,target,Follow,film);
+                Require(spray==wet && truck.State==Freight.Unloading ?
+                    null : $"{name} at {phase}s ended {truck.State}, spray {spray}");
+                Debug.Log($"{name} at {phase}s, tyre spray {spray}");
+            }
             field.Rig.Frame(focus,span);
         }
 
@@ -6142,6 +6210,7 @@ namespace Siltline
                 field.SetPhase(VideoSettings.Period);
                 yield return null;
                 Require(sun.transform.forward==morning && lens.backgroundColor==dawn ? null : "Lighting did not loop");
+                if (!winter && Flag("-capture-detail")) yield return RoadShower(field,lens,target);
                 if (Environment.GetEnvironmentVariable("SILTLINE_DAYLIGHT_REEL")=="1")
                 {
                     // A full orbit in 12 seconds at 30 fps, for inspecting
@@ -6159,6 +6228,22 @@ namespace Siltline
                         film.Write(frame,0,frame.Length);
                     }
                     Destroy(pixels);
+                }
+                if (!winter && Flag("-capture-detail"))
+                {
+                    // Turn from the low sun across lavender, the willows
+                    // and the open river before the winter district reset.
+                    using var bank=DetailFilm.Open(lens,target,"DawnBank");
+                    field.SetPhase(0);
+                    for (int n=0;n<240;n++)
+                    {
+                        float span=Mathf.SmoothStep(8,42,(n-60)/150f);
+                        field.Rig.Frame(new Vector2(105,304),span);
+                        field.Rig.Steer(1/60f,new CameraInput { Spin=-.75f });
+                        yield return null;
+                        yield return posed;
+                        bank.Frame();
+                    }
                 }
             }
             field.Act(Action.SettingsPage,Array.FindIndex(prefs.Pages,p=>p.rows.Contains(prefs.Lighting)));
@@ -6489,6 +6574,25 @@ namespace Siltline
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState());
             Require(drift<1.5f ? null : $"a key held across a focus change kept the view moving ({drift:F1} px)");
             Debug.Log($"ZOOM focus change: a held key stops panning ({drift:F2} px on screen in half a second)");
+            // Reverse just inside each layer transition, then return through
+            // the full margin. Freeze the march to isolate the mesh changes.
+            using var reversals=DetailFilm.Open(lens,target,"ZoomReversals");
+            if (reversals==null) yield break;
+            field.Act(Action.Pause);
+            var focus=field.View.Anchor(first).Ground();
+            foreach (float span in new[]{48f,64f,90f})
+            {
+                for (int n=0;n<120;n++)
+                {
+                    float t=n/119f;
+                    float offset=-1.5f-2*Mathf.Cos(2*Mathf.PI*t);
+                    field.Rig.Frame(focus,span+offset);
+                    yield return null;
+                    yield return posed;
+                    reversals.Frame();
+                }
+            }
+            field.Act(Action.Pause);
         }
 
         // Tries every way found to break the camera or its input, with real
