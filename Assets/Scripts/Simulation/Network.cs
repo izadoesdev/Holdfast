@@ -330,12 +330,13 @@ namespace Siltline
                 if (review && run.Decided && run.AtHome && run.Destination!=null &&
                     FightingAt(desk,run.Destination,run.Source)!=null) run.Decided=false;
 
-                // A pickup can fall even between parking and handing back the
-                // load. Keep the stores aboard until the truck reaches our yard.
+                // A pickup can fall between parking and handing back the load.
+                // With no pickup, only a truck carrying stores needs the yard.
                 var pickup=run.Home==run.Base ? yard : run.Source;
                 bool handoff=run.AtHome && (run.TurnedBack || run.Cargo>0 && !run.Decided);
                 bool returning=old==Freight.Homebound || old==Freight.Blocked && (run.TurnedBack || run.Destination==null);
-                if ((handoff || review && returning) && pickup!=yard && (!Friendly(pickup) || Contested(desk,pickup,Ticks)))
+                if ((handoff || review && returning) && pickup!=yard && (pickup!=null || run.Cargo>0) &&
+                    (!Friendly(pickup) || Contested(desk,pickup,Ticks)))
                 {
                     run.Reason=Friendly(pickup) ? $"Turned back: fighting at {pickup.Name}" : "Returning to the yard";
                     run.Source=yard;
