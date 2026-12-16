@@ -883,9 +883,10 @@ namespace Siltline
         // marks. Only smoke and dust large enough to resolve get a volume.
         struct Billow
         {
-            public Vector3 Center;
+            public Vector3 Center, Across, Rise;
             public float Radius, Depth, Phase;
             public Color Low, High;
+            public bool Clump;
         }
         readonly List<Billow> billows=new(256);
         Vector3 smokeForward;
@@ -902,18 +903,32 @@ namespace Siltline
             minRadius=steps==0 || zoom>=45 ? float.PositiveInfinity : pixel*8;
         }
 
-        void Volume(Vector3 center,float radius,Color low,Color high,int seed,float age)
+        // Keep airborne earth, the hot core and its smoke in the same
+        // depth order. The separate solid sprite mesh draws before all smoke.
+        void QueueBillow(Billow b)
+        {
+            b.Depth=Vector3.Dot(b.Center,smokeForward);
+            billows.Add(b);
+        }
+
+        void SortedPuff(Vector3 at,Vector3 across,Vector3 rise,Color tint) =>
+            QueueBillow(new Billow { Center=at, Across=across, Rise=rise, Low=tint, High=tint });
+
+        void Volume(Vector3 center,float radius,Color low,Color high,int seed,float age,bool sortFlat=false)
         {
             int turn=seed&(PuffCount-1);
             if (radius<minRadius || low.maxColorComponent>1)
             {
-                Puff(center,puffRight[turn]*radius,puffUp[turn]*radius,(low+high)*.5f);
+                var across=puffRight[turn]*radius;
+                var rise=puffUp[turn]*radius;
+                var tint=(low+high)*.5f;
+                if (sortFlat) SortedPuff(center,across,rise,tint);
+                else Puff(center,across,rise,tint);
                 return;
             }
             // Anchor turbulence to the moving parcel. Neither a camera turn
             // nor the wall clock can advance it while the field is paused.
-            billows.Add(new Billow { Center=center, Radius=radius, Low=low, High=high,
-                Depth=Vector3.Dot(center,smokeForward),Phase=turn*1.71f+age*.38f });
+            QueueBillow(new Billow { Center=center, Radius=radius, Low=low, High=high, Phase=turn*1.71f+age*.38f });
         }
 
         void DrawSmoke(Vector3 right,Vector3 up)
@@ -921,8 +936,22 @@ namespace Siltline
             if (billows.Count>1) billows.Sort((a,b)=>b.Depth.CompareTo(a.Depth));
             foreach (var b in billows)
             {
-                var edge=right*b.Radius;
-                var rise=up*b.Radius;
+                if (b.Clump)
+                {
+                    // Crop to the dense interior of the vapour texture so
+                    // the spinning face retains its broken, angular outline.
+                    if (vertices.Count>=60000) break;
+                    var p=b.Center;
+                    var u=b.Across;
+                    var v=b.Rise;
+                    vertices.Add(new(p-u-v*.52f,b.Low,new(.35f,.35f,0,0)));
+                    vertices.Add(new(p-u*.64f+v,b.Low,new(.35f,.65f,0,0)));
+                    vertices.Add(new(p+u+v*.38f,b.High,new(.65f,.65f,0,0)));
+                    vertices.Add(new(p+u*.47f-v,b.High,new(.65f,.35f,0,0)));
+                    continue;
+                }
+                var edge=b.Radius>0 ? right*b.Radius : b.Across;
+                var rise=b.Radius>0 ? up*b.Radius : b.Rise;
                 Vapour(b.Center-rise,edge,b.Center+rise,edge,b.Low,b.High,b.Radius,b.Phase);
             }
         }
@@ -1732,22 +1761,40 @@ namespace Siltline
 
         int ColumnFans => 3+Particles/3;
 
-        void DrawColumn(in Wave wave,float seconds,float pixel)
+        void BurstFlash(in Wave wave,Vector3 foot,Vector3 normal,Vector3 right,float r,float flash)
+        {
+            var core=new Color(5,3.1f,1.36f,flash);
+            var rim=new Color(4.6f,1.13f,.21f,flash*.76f);
+            if (wave.Medium==BurstMedium.Elevated)
+            {
+                SortedPuff(foot,puffRight[0]*r,puffUp[0]*r,core);
+                SortedPuff(foot,puffRight[1]*(r*1.6f),puffUp[1]*r,rim);
+                return;
+            }
+
+            // A centred billboard puts half the flash below the field.
+            // Spread the rim along the contact triangle and fold the core
+            // up from its near edge. The texture fades out before contact.
+            var tilt=Quaternion.FromToRotation(Vector3.up,normal);
+            var axis=tilt*wave.Fan(0).Ground().normalized.World(0);
+            SortedPuff(foot,axis*(1.6f*r),Vector3.Cross(axis,normal)*r,rim);
+            var side=tilt*right;
+            var near=foot-Vector3.Cross(side,normal)*r;
+            var tip=foot+tilt*Vector3.Cross(smokeForward,right)*r;
+            SortedPuff((near+tip)*.5f,side*r,(tip-near)*.5f,core);
+        }
+
+        void DrawColumn(in Wave wave,Vector3 normal,Vector3 right,float seconds,float pixel)
         {
             wave.Column(seconds,out float rise,out float fade);
             bool powder=wave.Medium==BurstMedium.Powder;
             float size=wave.Scale;
             var foot=wave.Center+Vector3.up*(.13f*size);
             float flash=Mathf.Clamp01(1-seconds/.16f);
-            if (flash>0)
-            {
-                float r=Mathf.Max(pixel*3,size*(1.52f-.83f*flash));
-                Puff(foot,puffRight[0]*r,puffUp[0]*r,new Color(5,3.1f,1.36f,flash));
-                Puff(foot,puffRight[1]*(r*1.6f),puffUp[1]*r,new Color(4.6f,1.13f,.21f,flash*.76f));
-            }
+            if (flash>0) BurstFlash(wave,foot,normal,right,Mathf.Max(pixel*3,size*(1.52f-.83f*flash)),flash);
 
-            float density=Mathf.Clamp01(seconds*11);
-            float stem=1-Mathf.SmoothStep(0,1,seconds/.86f);
+            float curl=Mathf.SmoothStep(0,1,seconds/.86f);
+            float stem=1-curl;
             var dark=wave.Loose ? new Color(.094f,.064f,.045f) : new Color(.115f,.112f,.105f);
             var dust=wave.Loose ? new Color(.37f,.29f,.205f) : new Color(.4f,.385f,.35f);
             var haze=powder ? new Color(.68f,.74f,.8f) : new Color(.43f,.405f,.37f);
@@ -1761,8 +1808,8 @@ namespace Siltline
                 float r=Mathf.Max(pixel*1.8f,size*(.24f+rise*(.54f+.53f*n)+seconds*.19f));
                 var shade=Color.Lerp(dark,haze,1-fade);
                 var top=Color.Lerp(dust,haze,powder ? .2f+.72f*n : .46f*n);
-                shade.a=density*opacity*(1-.48f*rise);
-                top.a=density*opacity*(.78f-.37f*rise);
+                shade.a=rise*opacity*(1-.48f*rise);
+                top.a=rise*opacity*(.78f-.37f*rise);
                 if (stem>0)
                 {
                     var tipAt=p+Vector3.up*r;
@@ -1771,15 +1818,16 @@ namespace Siltline
                     tip.a=stem;
                     var root=Color.Lerp(dark,new Color(3.3f,.72f,.12f),flash);
                     root.a=stem;
-                    Vapour(foot,edge*.46f,tipAt,edge*(1.12f-.63f*stem),root,tip);
+                    Vapour(foot,Vector3.ProjectOnPlane(edge,normal)*.46f,tipAt,edge*(1.12f-.63f*stem),root,tip);
                 }
-                if (density<=0) continue;
-                Volume(p,r,shade,top,i,seconds);
-                // A slower curl under each head trails toward the ground.
+                if (rise<=0) continue;
+                Volume(p,r,shade,top,i,seconds,sortFlat:true);
+                // The lower curl replaces the narrow jet as it breaks up.
+                // Filling both at once buries the lifting soil in the stem.
                 var tail=Vector3.Lerp(foot,p,.32f+n*.26f)+Wind*(seconds*.28f);
-                shade.a*=.79f;
-                top.a*=.8f;
-                Volume(tail,r*(1.08f+.39f*rise),shade,top,i+8,seconds*.7f);
+                shade.a*=.79f*curl;
+                top.a*=.8f*curl;
+                Volume(tail,r*(.39f+1.08f*rise),shade,top,i+8,seconds*.7f,sortFlat:true);
             }
         }
 
@@ -1810,9 +1858,15 @@ namespace Siltline
                 return;
             }
             if (center.y<floor+3) landscape.Stir(spot,born,Mathf.Min(6,size*6));
-            // The drifting column outlives the pressure front. Keep it in
-            // the smoke pool so the front can settle independently.
-            ref var column=ref Add(Kind.Column,center,default,born,wave.ColumnLife,size,default);
+            // Sample the same support as the returning clods once at birth.
+            // For a stationary column the launch direction is the surface normal.
+            var normal=Vector3.up;
+            if (medium!=BurstMedium.Elevated)
+            {
+                impactSurface.Sample(map,center,false,map.CutWeight(spot),true);
+                center.y=Mathf.Max(center.y,impactSurface.Support(center,0,out normal));
+            }
+            ref var column=ref Add(Kind.Column,center,normal,born,wave.ColumnLife,size,default);
             column.Medium=medium;
             // The solid pieces separate from the braked dust and tumble back
             // onto the actual surface. Only loose ground throws dark clumps.
@@ -1820,7 +1874,7 @@ namespace Siltline
             float speed=Mathf.Sqrt(size);
             for (int k=0;k<(wave.Loose ? 18 : 6)*size;k++)
             {
-                var fan=wave.Fan(k%ColumnFans);
+                var fan=wave.Fan(k);
                 var velocity=fan*(speed*(4+Noise()*3));
                 velocity.y*=1.55f;
                 bool ice=medium==BurstMedium.Powder && k%3==1;
@@ -2007,7 +2061,7 @@ namespace Siltline
                 if (age<0) continue;
                 if (m.Kind==Kind.Column)
                 {
-                    DrawColumn(new Wave(m.At,m.Born,m.Size,m.Medium),age,pixel);
+                    DrawColumn(new Wave(m.At,m.Born,m.Size,m.Medium),m.Velocity,right,age,pixel);
                     continue;
                 }
                 float k=age/m.Life;
@@ -2092,7 +2146,7 @@ namespace Siltline
                             var edge=Vector3.Cross(toward,across)*(.24f+.58f*Mathf.Abs(face));
                             var lit=c*(1+.37f*face);
                             lit.a=c.a;
-                            Quad(p-across-edge*.52f,p-across*.64f+edge,p+across+edge*.38f,p+across*.47f-edge,c,lit);
+                            QueueBillow(new Billow { Center=p, Across=across, Rise=edge, Low=c, High=lit, Clump=true });
                             break;
                         }
                         // Draw loose grit with the weather mesh so smoke can
