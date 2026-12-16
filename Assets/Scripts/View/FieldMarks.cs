@@ -212,16 +212,15 @@ namespace Siltline
             }
         }
 
-        void DrawOrder(Group g)
+        void DrawOrder(Group g,Color color)
         {
             if (g.Safe || g.ReportedAt < 0 || g.Id>=play.View.VisibleGroups) return;
+            bool focus=play.First==g && play.SelectedPerson>=0;
             for (int i = 0; i < g.Reports.Length; ++i)
             {
-                ref readonly var person=ref g.Reports[i];
-                if (person.Condition==Condition.Dead || person.Recovered || person.Duty==Duty.Evacuated) continue;
-                bool focus=play.First==g && play.SelectedPerson==i;
-                if (play.SelectedPerson>=0 && !focus) continue;
-                Ring(play.View.Member(g,i).Ground(),FieldView.Radius(g),focus?stroke*1.5f:stroke,focus?yellow:blue,5);
+                if (focus && i!=play.SelectedPerson) continue;
+                if (!g.Reports[i].OnField) continue;
+                Ring(play.View.Member(g,i).Ground(),FieldView.Radius(g),focus?stroke*1.5f:stroke,focus?yellow:color,5);
             }
             if ((!g.Pending && !g.EnRoute) || g.Course.Count==0) return;
             var tone = g.Pending ? yellow : blue;
@@ -323,12 +322,13 @@ namespace Siltline
             if (play.Display.FieldLayer==MapLayer.Supply) SupplyGround();
             // Ground routes fade out as the HUD's screen routes fade in.
             fade = 1-play.Rig.Wideness;
-            if (fade>.01f && (play.Selection.Count!=0 || play.Hovered!=null))
-                foreach (var g in units)
-                    if (play.Selection.Contains(g) || play.Hovered==g) DrawOrder(g);
+            if (fade>.01f)
+            {
+                foreach (var g in play.Selection) DrawOrder(g,blue);
+                if (!play.Dragging && play.Hovered!=null && !play.Selection.Contains(play.Hovered))
+                    DrawOrder(play.Hovered,Color.white);
+            }
             fade = 1;
-            if (play.Hovered != null && !play.Selection.Contains(play.Hovered))
-                Ring(play.View.Anchor(play.Hovered).Ground(), FieldView.Radius(play.Hovered), stroke, Color.white, 5);
             // Enemies in sight of our people, ringed in red once the view is wide
             // enough that a figure in the grass is a few pixels tall.
             float wide = Mathf.InverseLerp(18,32,play.Rig.Span);
@@ -339,16 +339,25 @@ namespace Siltline
                     Ring(at.Ground(), Mathf.Max(.6f,play.Rig.Span*.012f), stroke*1.2f,
                         new Color(red.r,red.g,red.b,.9f*alpha*wide));
             }
-            if (play.HoveredStructure!=null || play.OpenRoofs.Count!=0)
-                foreach (var b in field.Structures)
-                    if (!b.Collapsed && (play.HoveredStructure == b || play.OpenRoofs.Contains(b.Id)))
-                        Outline(b,play.HoveredStructure == b ? Color.white : blue);
+            // Draw each footprint once. A placement preview takes precedence over work and open roofs.
+            bool preview=!play.OverHud && (play.Mode is Tool.Build or Tool.Rally) && !play.Modal;
+            var conversion=preview ? play.Conversion : null;
+            foreach (int id in play.OpenRoofs)
+            {
+                var b=field.Structures[id];
+                if (!b.Collapsed && b!=conversion && play.HouseWork(b)==null)
+                    Outline(b,play.HoveredStructure==b ? Color.white : blue);
+            }
             foreach (var job in play.Game.WorksInProgress)
             {
-                if (job.Building!=null) Outline(job.Building,yellow);
-                else if (job.Type==Works.Outpost) Ring(job.Start,Skirmish.PostRadius,stroke*1.8f,yellow,6);
-                else if (!job.Line) Site(job.Start,yellow,job.Plan.Width,job.Plan.Depth,job.Yaw);
-                else Path(job.Path, job.Plan.Width, play.HoveredWork == job ? Color.white : yellow, false);
+                var tint=play.HoveredWork==job ? Color.white : yellow;
+                if (job.Building!=null)
+                {
+                    if (job.Building!=conversion) Outline(job.Building,tint);
+                }
+                else if (job.Type==Works.Outpost) Ring(job.Start,Skirmish.PostRadius,stroke*1.8f,tint,6);
+                else if (!job.Line) Site(job.Start,tint,job.Plan.Width,job.Plan.Depth,job.Yaw);
+                else Path(job.Path,job.Plan.Width,tint,false);
             }
             if (play.Mode==Tool.Select)
                 foreach (var site in play.Game.Sites)
@@ -365,15 +374,15 @@ namespace Siltline
                     }
                 }
             if (play.Pulse > 0) Ring(play.Marker, 2.95f-play.Pulse*2.81f, stroke*2, yellow, 10);
-            if (!play.OverHud && (play.Mode is Tool.Build or Tool.Rally) && !play.Modal)
+            if (preview)
             {
                 Vector2 p = play.WorldMouse;
                 Color c = play.Invalid == null ? green : red;
-                if (play.Mode == Tool.Build && play.Conversion == null) Ground();
+                if (play.Mode == Tool.Build && conversion == null) Ground();
                 // Who will build it: a dashed line from that crew to the site.
-                if (play.Builder != null && play.Conversion == null && play.Builder.Id < play.View.VisibleGroups)
+                if (play.Builder != null && conversion == null && play.Builder.Id < play.View.VisibleGroups)
                     Dashes(play.View.Anchor(play.Builder).Ground(),play.PreviewRoute?[0] ?? play.BuildPoint,stroke*1.2f,yellow);
-                if (play.Conversion!=null) Outline(play.Conversion,c);
+                if (conversion!=null) Outline(conversion,c);
                 else if (play.Mode == Tool.Build && play.Plan.Line)
                 {
                     // The path as it will be dug or laid: trenches already zigzag and join.

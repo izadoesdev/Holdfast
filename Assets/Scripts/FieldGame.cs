@@ -2388,6 +2388,7 @@ namespace Siltline
                 float reach = Mathf.Max(minimum, height * size / Rig.Span);
                 for (int m = 0; m < g.Reports.Length; ++m)
                 {
+                    if (!g.Reports[m].OnField) continue;
                     Vector3 basePos = View.Member(g, m);
                     var pos = Rig.Lens.WorldToScreenPoint(basePos + Vector3.up*1.14f);
                     if (pos.z <= 0) continue;
@@ -2417,6 +2418,7 @@ namespace Siltline
                 }
                 for (int m = 0; m < g.Reports.Length; ++m)
                 {
+                    if (!g.Reports[m].OnField) continue;
                     var pos = Rig.Lens.WorldToScreenPoint(View.Member(g, m)+Vector3.up);
                     if (pos.z <= 0 || !rect.Contains(pos)) continue;
                     Selection.Add(g);

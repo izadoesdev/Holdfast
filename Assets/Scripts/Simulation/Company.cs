@@ -295,6 +295,9 @@ namespace Siltline
         public int SawAt => direct?.Value.At ?? -1;
         public int HeardAt => shared?.Value.At ?? -1;
         public readonly bool Sheltered, Recovered, Running, Smoking, Pinned;
+        // A wounded member on the ground still has a position of their own.
+        // During a carry only the helper supplies a point for field interaction.
+        internal bool OnField => Condition!=Condition.Dead && !Recovered && Duty!=Duty.Evacuated;
         // Snapshot small, visible distinctions with the roll call. Cards
         // must never poll a person, their helper or a live route for updates.
         internal readonly bool EnRoute, HeldUp, Approaching, Dragging, Transferring, UnderFire, Suppressing, InTrench;

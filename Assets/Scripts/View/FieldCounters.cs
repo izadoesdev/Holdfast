@@ -73,19 +73,20 @@ namespace Siltline
         // central mobile member when the squad actually spans a large gap.
         Vector2 SquadCore(Group g)
         {
+            static bool Mobile(in PersonReport person) => person.OnField && person.Condition!=Condition.Unable;
+
             var core=play.View.Anchor(g).Ground();
             for (int i=0;i<g.Reports.Length;i++)
             {
-                if (g.Reports[i].Condition==Condition.Dead || g.Reports[i].Recovered ||
-                    (play.View.Member(g,i).Ground()-core).sqrMagnitude<=9*9) continue;
+                if (!g.Reports[i].OnField || (play.View.Member(g,i).Ground()-core).sqrMagnitude<=9*9) continue;
                 float best=float.PositiveInfinity;
                 for (int j=0;j<g.Reports.Length;j++)
                 {
-                    if (g.Reports[j].Condition is Condition.Unable or Condition.Dead) continue;
+                    if (!Mobile(g.Reports[j])) continue;
                     var candidate=play.View.Member(g,j).Ground();
                     float cost=0;
                     for (int k=0;k<g.Reports.Length;k++)
-                        if (g.Reports[k].Condition is not (Condition.Unable or Condition.Dead))
+                        if (Mobile(g.Reports[k]))
                             cost+=Vector2.Distance(candidate,play.View.Member(g,k).Ground());
                     if (cost>=best) continue;
                     best=cost;
@@ -109,8 +110,7 @@ namespace Siltline
             if (squad && fresh) track.Influence=new float[n];
             for (int i = 0; i < n; ++i)
             {
-                ref readonly var person=ref g.Reports[i];
-                if (person.Condition==Condition.Dead || person.Recovered || person.Duty==Duty.Evacuated) continue;
+                if (!g.Reports[i].OnField) continue;
                 var point=play.View.Member(g,i);
                 // Beyond even the outer station of a six-person line. Don't
                 // let one distant member drag the plate off the main body.
@@ -210,7 +210,7 @@ namespace Siltline
                 if (t.LabelVisible && g.Stats.Human)
                     for (int i = 0; i < g.Reports.Length; ++i)
                     {
-                        if (!Place(play.View.Member(g,i)+Vector3.up*1.92f,out var head)) continue;
+                        if (!g.Reports[i].OnField || !Place(play.View.Member(g,i)+Vector3.up*1.92f,out var head)) continue;
                         // A soft edge, so a soldier walking into the window lifts the label gradually.
                         float weight = Mathf.Clamp01((76-Mathf.Abs(head.x-t.Label.x))/24);
                         if (weight > 0 && t.Label.y-head.y < 132) rise = Mathf.Max(rise,weight*(t.Label.y-head.y)/perMetre);
@@ -416,28 +416,18 @@ namespace Siltline
                     Dot(t.Ground,3.5f,unitBlue);
                 }
             }
-            int over = -1;
-            if (live && !pointerOnPanel)
-            {
-                float best = float.MaxValue;
-                for (int k = 0; k < shownCount; ++k)
-                {
-                    var r = Grow(tracks[shown[k]].Rect,CounterPad);
-                    if (!r.Contains(mouse)) continue;
-                    float d = (r.center-mouse).sqrMagnitude;
-                    if (d < best) { best = d; over = shown[k]; }
-                }
-            }
+            var viewport = new Rect(0,0,w,h);
+            // The unit a click would pick: its counter, its close label or its people.
+            var hovered = play.Dragging ? null : play.Hovered;
             var units = Units;
             for (int k = 0; k < shownCount; ++k)
             {
                 int id = shown[k];
                 var g = units[id];
                 ref var t = ref tracks[id];
-                if (live) Hitbox(Grow(t.Rect,CounterPad),Action.Unit,null,id);
-                bool hot = over == id || play.Hovered == g;
-                Counter(g,t.Rect,play.Selection.Contains(g),hot);
-                if (over == id) hint = counterHint = Join(g.Call,"  /  ",TaskLine(g,w-Side-120,out _));
+                bool over = live && t.Rect.Overlaps(viewport) && Hitbox(Grow(t.Rect,CounterPad),Action.Unit,null,id);
+                Counter(g,t.Rect,play.Selection.Contains(g),over || hovered==g);
+                if (over) hint = counterHint = Join(g.Call,"  /  ",TaskLine(g,w-Side-120,out _));
             }
             opacity = 1;
             counterGlyphs += glyphs-drawn;
@@ -552,13 +542,24 @@ namespace Siltline
                 if (age < cluster.Age) { cluster.Age = age; cluster.First = c.Key; }
                 cluster.InSight |= seen;
             }
+            // Reports never claim a click. Only inspect the nearest one on unclaimed ground.
+            int over = -1;
+            if (hover.action==Action.Ground && !play.Dragging && play.Hovered==null)
+            {
+                float nearest = 15*15;
+                for (int m = clusters-1; m >= 0; --m)
+                {
+                    float d = (mouse-enemies[m].At).sqrMagnitude;
+                    if (d < nearest) { nearest = d; over = m; }
+                }
+            }
             opacity = wideness;
             for (int m = 0; m < clusters; ++m)
             {
                 ref var cluster=ref enemies[m];
                 var p = cluster.At;
                 var c = play.Picture[cluster.First];
-                bool hot = (mouse-p).sqrMagnitude < 15*15 && !pointerOnPanel;
+                bool hot = m == over;
                 Dot(p,27,ink);
                 Dot(p,25,Fade(accent,.28f),true);
                 float left = cluster.InSight ? 1 : 1-Mathf.Clamp01(cluster.Age/(float)CommandPost.Expiry);
@@ -580,8 +581,9 @@ namespace Siltline
                     for (int i = 0; i < pips; ++i) Block(p.x-row*.5f+i*6,p.y+16,4,4,accent);
                 if (hot && play.View.RevealEnemies)
                     hint=Join(cluster.Count>1 ? Phrase("{0} enemies",cluster.Count) : ContactName(c),"  /  Live view");
-                else if (hot) hint = (cluster.Count > 1 ? Phrase("{0} enemy reports  /  ",cluster.Count) : ContactName(c)+"  /  ")+c.Source+
-                    (cluster.InSight ? "  /  In sight" : "  /  Last seen at "+Clock(c.At));
+                else if (hot)
+                    hint=Join(cluster.Count>1 ? Phrase("{0} enemy reports",cluster.Count) : ContactName(c),"  /  ",c.Source,
+                        cluster.InSight ? "  /  In sight" : Join("  /  Last seen at ",Clock(c.At)));
             }
             opacity = 1;
             counterGlyphs = glyphs-drawn;

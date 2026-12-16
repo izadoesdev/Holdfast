@@ -415,7 +415,8 @@ namespace Siltline.Editor
             Require(down.AidPercent==50 && FieldHud.Status(down)=="Carried" &&
                 new PersonReport(point,26).AidPercent==0,"Care changed an old packet or failed to reset after recovery");
             point.Health=Condition.Dead;
-            Require(FieldHud.Status(new PersonReport(point,27))=="KIA","Death retained a live status");
+            var fallen=new PersonReport(point,27);
+            Require(!fallen.OnField && FieldHud.Status(fallen)=="KIA","Death retained a live status or field target");
 
             var forward=new Site { Type=Works.ForwardBase, Ammo=120 };
             Require(game.ReportedStores(forward)<0,"Missing stock report read as current");
@@ -437,6 +438,7 @@ namespace Siltline.Editor
             var patient=team.People[1];
             patient.Position=helper.Position;
             patient.Health=Condition.Unable;
+            Require(new PersonReport(patient,1).OnField,"A grounded casualty lost their field target");
             helper.Assist(game.Map,patient);
             Require(game.FriendlyHelper(card,1,out int id,out int member) && id==0 && member==0,
                 "An actual helper was not paired with the patient");
@@ -455,6 +457,8 @@ namespace Siltline.Editor
                 "An interrupted carry retained its helper");
             Require(card.Service[0].Latest.What==Milestone.Joined,"The card read a live rescue");
             game.Headquarters.Receive(packet,10);
+            Require(card.Reports[0].OnField && !card.Reports[1].OnField,
+                "The carry report left a second field target on the patient");
             Require(card.Service[0].Latest.What==Milestone.Carried && card.Service[0].Latest.Who==patient.Name &&
                 card.Service[1].Latest.What==Milestone.Evacuated && card.Service[1].Latest.Who==helper.Name,
                 "The delayed record lost the individuals involved");
@@ -466,7 +470,7 @@ namespace Siltline.Editor
             team.LocalReports[1]=new PersonReport(patient,20);
             game.Headquarters.Receive(new RollCall(team,21),26);
             game.Headquarters.Receive(packet,30);
-            Require(card.Service[1].Latest.What==Milestone.Mobile && card.Service[1].Metres==0,
+            Require(card.Reports[1].OnField && card.Service[1].Latest.What==Milestone.Mobile && card.Service[1].Metres==0,
                 "The ride counted as walking or an old packet rewound recovery");
             var next=new Person("Bell",team,patient.Position,802,1);
             var log=card.Service[1];
