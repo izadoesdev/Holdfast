@@ -1776,8 +1776,8 @@ namespace Siltline
         internal void Act(Action action, int id = 0)
         {
             if (action==Action.Training) { Train(id); return; }
-            if (hud.Station!=null && action is Action.Buy or Action.Fleet or Action.CancelProduction or
-                Action.PostTeam or Action.Route or Action.SupplyPost)
+            if (action is (Action.Buy or Action.Fleet or Action.CancelProduction or
+                Action.PostTeam or Action.Route or Action.SupplyPost) && hud.Station!=null)
             {
                 if (hud.StationPending) { Notify("Waiting for host"); return; }
                 if (!hud.StationAvailable || action==Action.Buy && Game.Own.Depot!=hud.Station ||
