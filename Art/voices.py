@@ -32,6 +32,7 @@ import struct
 import uuid
 
 import numpy as np
+import soundfile
 from scipy import signal
 
 OUT = Path(__file__).resolve().parents[1]/"Assets"/"Resources"/"Field"/"Voices"
@@ -67,10 +68,11 @@ FIELD = ["am_eric", "am_fenrir", "bm_fable", "am_liam", "bm_daniel", "am_michael
 COMMAND = "Command"
 
 # Spoken call signs: the player's units and the command post.
+# In both English accents, eSpeak reads "Eh" as the letter A and "ef" as F.
 CALLS = {
     "Squad": "Squad", "Scout": "Scout", "Crew": "Crew", "Excavator": "Excavator", "Medic": "Medic",
-    "Carrier": "Carrier", "Gunners": "Gunners", "AT": "Ay tee", "Tank": "Tank", "IFV": "Eye eff vee",
-    "AFV": "Ay eff vee", "Sniper": "Sniper", "Specialists": "Specialists", "Mortar": "Mortar",
+    "Carrier": "Carrier", "Gunners": "Gunners", "AT": "Eh tee", "Tank": "Tank", "IFV": "Eye ef vee",
+    "AFV": "Eh ef vee", "Sniper": "Sniper", "Specialists": "Specialists", "Mortar": "Mortar",
     "Drone": "Drone", "Freight": "Freight", "Ambulance": "Ambulance", "Workshop": "Workshop",
 }
 NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
@@ -188,10 +190,12 @@ def render(model, voice, text, rate):
     return signal.resample_poly(x, RATE, sr)
 
 
-def write(path, x):
-    import soundfile
+def write(path, x, pronunciation=""):
     path.parent.mkdir(parents=True, exist_ok=True)
-    soundfile.write(path, np.clip(x, -1, 1).astype(np.float32), RATE, format="OGG", subtype="VORBIS")
+    with soundfile.SoundFile(path, "w", RATE, channels=1, format="OGG", subtype="VORBIS") as take:
+        if pronunciation:
+            take.comment = pronunciation
+        take.write(np.clip(x, -1, 1).astype(np.float32))
     meta = path.with_name(path.name+".meta")
     if not meta.exists():
         # A stable importer per clip: decompressed on load, because the game
@@ -209,7 +213,6 @@ def folder_meta(path, kind="DefaultImporter", extra=""):
 
 
 def pack(table, target):
-    import soundfile
     if not target or OUT.parents[2] in target.resolve().parents:
         raise ValueError("choose --out outside Assets")
     chunks = [b"SLR1"]
@@ -247,12 +250,20 @@ def main():
     from kokoro_onnx import Kokoro
     model = Kokoro(str(options.model_dir/"kokoro-v1.0.onnx"), str(options.model_dir/"voices-v1.0.bin"))
     table = OUT/"Lines.txt"
-    previous = set(table.read_text().splitlines()) if options.changes_only and table.exists() else set()
+    previous_text = table.read_text() if table.exists() else ""
+    previous = set(previous_text.splitlines()) if options.changes_only else set()
     written = set()
     captions = []
-    def needs_take(path, row):
-        return ((options.refresh_command and path.parent.name == COMMAND)
-                or "|".join(map(str, row)) not in previous or not path.exists())
+    def needs_take(path, row, pronunciation=None):
+        if ((options.refresh_command and path.parent.name == COMMAND)
+                or "|".join(map(str, row)) not in previous or not path.exists()):
+            return True
+        if pronunciation is None:
+            return False
+        # Lines.txt carries the displayed name. The Vorbis comment records
+        # a spoken override, empty when the name is read as written.
+        with soundfile.SoundFile(path) as take:
+            return take.comment != pronunciation
     # Adjacent squads get different voices. Only Command and the speaker
     # need these takes. The comma cues the voice to keep speaking.
     for role, (name, pronunciation) in enumerate(CALLS.items()):
@@ -264,11 +275,12 @@ def main():
             row = (key, slot, caption, unit)
             captions.append(row)
             text = (pronunciation+" "+word).strip()+","
+            override = text if pronunciation != name else ""
             for folder, voice, variant, rate in (("Command", COMMAND, 0, 1.16),
                     (f"Field{slot}", FIELD[slot], 0, 1.16), (f"Field{slot}", FIELD[slot], 1, 1.36)):
                 path = OUT/folder/f"{key}{variant}.ogg"
-                if needs_take(path, row):
-                    write(path, render(model, voice, text, rate))
+                if needs_take(path, row, override):
+                    write(path, render(model, voice, text, rate), override)
                 written.add(path)
         print(name, "call signs")
     # Longer serials start with a connected name and first digit, then
@@ -295,7 +307,9 @@ def main():
     for folder in OUT.iterdir():
         if folder.is_dir():
             folder_meta(folder, "folderAsset: yes\nDefaultImporter")
-    table.write_text("".join("|".join(map(str, row))+"\n" for row in captions))
+    contents = "".join("|".join(map(str, row))+"\n" for row in captions)
+    if contents != previous_text:
+        table.write_text(contents)
     folder_meta(table, "TextScriptImporter")
 
 

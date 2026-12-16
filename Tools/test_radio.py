@@ -1,5 +1,6 @@
 """python3 -m unittest discover -s Tools -p test_radio.py (no editor launch)."""
 from collections import Counter
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -130,6 +131,26 @@ class MissingClips : ResourcesAPI
     protected override UnityEngine.Object Load(string path, Type type) { Last = path; return null; }
 }
 """
+
+
+class CallAudioTests(unittest.TestCase):
+    def test_different_call_signs_have_distinct_audio(self):
+        try:
+            import soundfile
+        except ImportError:
+            self.skipTest("Run with the Art/voices.py environment to decode the radio bank")
+
+        bank = cli.ROOT/"Assets/Resources/Field/Voices"
+        rows = (line.split("|") for line in (bank/"Lines.txt").read_text().splitlines())
+        captions = {row[0]: row[2] for row in rows if len(row) == 4}
+        heard = {}
+        for path in bank.glob("*/Call*.ogg"):
+            caption = captions[path.stem[:-1]]  # Last digit is the take variant.
+            # Ogg streams can have different serial numbers for identical audio.
+            pcm, _ = soundfile.read(path, dtype="float32")
+            digest = hashlib.sha256(pcm.tobytes()).digest()
+            self.assertEqual(heard.setdefault(digest, caption), caption, path)
+        self.assertTrue(heard)
 
 
 class RadioTests(unittest.TestCase):
