@@ -1542,10 +1542,15 @@ namespace Siltline
                 Phrase("Move {0} m closer to ",near.gap),near.name,Phrase("  ({0} m reach)",(int)near.radius));
         }
 
+        // Only the idle drawer has no target. Once a drag starts the order
+        // belongs to its starting point, including a rejected house.
+        bool QuoteConversion => play.Conversion!=null || play.OverHud && !play.Dragging &&
+            play.Plan.Adaptable && BuildQuote(play.Plan) is ({ Shortage:true },{ Success:true });
+
         internal string PlacementPrice(int length)
         {
             var plan=play.Plan;
-            if (play.Conversion!=null) return Phrase("{0} supplies  ·  1 person",plan.ConversionCost);
+            if (QuoteConversion) return Phrase("{0} supplies  ·  1 person",plan.ConversionCost);
             if (plan.Type==Works.Trench) return "No supplies needed";
             if (plan.Line) return length>0 ? Phrase("{0} supplies",Skirmish.Price(plan.Type,length)) :
                 Phrase("{0} supplies/m",Skirmish.Price(plan.Type,1));
@@ -1575,12 +1580,20 @@ namespace Siltline
             var plan=play.Plan;
             if (play.OverHud && play.Dragging)
                 return ("Return to the field to finish","Releasing over a panel cancels this drag");
-            if (plan.Adaptable && BuildQuote(plan) is ({ Shortage:true } quote,var convertOnly))
+            var (buildCheck,conversion)=BuildQuote(plan);
+            if (buildCheck.Shortage && conversion is OrderCheck fit)
             {
-                if (play.Conversion==null) return (Join(quote.Error," to build"),convertOnly ?
-                    Phrase("Click a house to convert · {0} supplies, 1 person",plan.ConversionCost) : ConversionPrice(plan));
-                if (PlacementBlocked) return (play.Invalid,convertOnly ? "Choose another house" : ConversionPrice(plan));
+                if (play.OverHud && fit.Success) return ("Click a house to convert it",Join("New build · ",buildCheck.Error));
+                if (play.Conversion==null)
+                    return (Join(buildCheck.Error," for a new building"),!fit.Success ?
+                        Join("To convert a house · ",fit.Error) : play.Dragging ?
+                        "Release, then click a house to convert it" : ConversionPrice(plan));
+                if (PlacementBlocked) return (play.Invalid,fit.Success ?
+                    "Choose another house" : Join("New build · ",buildCheck.Error));
             }
+            else if (!buildCheck.Success)
+                return (buildCheck.Error,!buildCheck.Shortage ? "Choose another blueprint" :
+                    play.Paused ? "Space resumes deliveries" : DeliveryTiming.hold ?? Phrase("Next delivery in {0}s",Game.Inbound.Remaining));
             if (PlacementBlocked)
             {
                 string reason=PlacementReason(play.Invalid);
@@ -1589,6 +1602,9 @@ namespace Siltline
                         Mathf.CeilToInt(Vector2.Distance(plot,play.BuildPoint))));
                 if (play.Conversion!=null) return (reason,"Choose another house or build on open ground");
                 if (play.Linking) return (reason,"Pick another endpoint  ·  Backspace clears the start");
+                if (plan.Line && plan.Cost>0 && Skirmish.Price(plan.Type,length)>Game.Supplies)
+                    return (reason,Phrase("Current supplies cover up to {0} m",(int)Game.Supplies/plan.Cost));
+                if (plan.Line && length>0) return (reason,"Adjust the endpoint or choose another starting point");
                 if (plan.Adaptable) return (reason,"Find open ground inside a base ring or convert a house");
                 return (reason,plan.NeedsBase ? "Build inside a base ring  ·  Find open ground in the sidebar" :
                     Phrase("Build near a base or within {0} m of a unit",(int)Skirmish.PresenceReach));
@@ -1610,14 +1626,14 @@ namespace Siltline
 
             if (play.Conversion!=null)
                 return (Join(play.Dragging ? "Release to convert " : "Click to convert ",play.Conversion.Name," to ",plan.Service),
-                    "Hold Shift to queue the conversion");
+                    "Hold Shift to queue and keep placing");
             string build=play.OverHud ? "Choose a site on the field" : play.Dragging ? "Release to build" : "Click to build";
             if (play.UsingPlot) build=Join(build,"  ·  Fits here");
             if (play.AccessLength>0)
                 return (Join(build,Phrase("  ·  {0} m trench to ",play.AccessLength),Label(play.To)),"Hold V for the building only");
             if (play.UsingPlot) return (build,"Release C to return  ·  Hold V for free placement");
             if (play.From.Attached) return (Join(build,"  ·  Connects to ",Label(play.From)),"Hold V for free placement");
-            string help=play.Fitted ? "Hold V for free placement" : plan.Adaptable ? "Or click a house to convert it" :
+            string help=play.Fitted ? "Hold V for free placement" : plan.Adaptable && !play.Dragging ? ConversionPrice(plan) :
                 "Drag to face  ·  Hold Q/E to turn  ·  R turns 90°";
             if (!play.OverHud && plan.Type is (Works.ForwardBase or Works.Outpost))
             {
@@ -1785,8 +1801,11 @@ namespace Siltline
             TopPlate(box);
             opacity=1;
             Block(middle-13,box.y+8,1,box.height-16,steel);
-            Text(length>0 ? Join(plan.Name,Phrase("  ·  {0} m",length)) : plan.Name,left,row,17,white,Type.Heavy,max:196);
-            Text(PlacementPrice(length),left,row+22,15,amber,Type.Heavy,max:196);
+            bool offField=play.OverHud && play.Dragging;
+            string label=length>0 ? Join(plan.Name,Phrase("  ·  {0} m",length)) :
+                plan.Adaptable && !offField ? Join(plan.Name,QuoteConversion?" · Conversion":" · New build") : plan.Name;
+            Text(label,left,row,17,white,Type.Heavy,max:196);
+            if (!offField) Text(PlacementPrice(length),left,row+22,15,amber,Type.Heavy,max:196);
             Text(action,middle,row,16,invalid ? accent : play.OverHud ? paper : color,Type.Heavy,max:right-middle-crewWidth);
             Text(help,middle,row+22,15,paper,max:right-middle-100);
             Text(crew,right,row,15,ice,Type.Heavy,Align.Right,max:200);

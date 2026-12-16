@@ -15,31 +15,28 @@ namespace Siltline
         {
             var unit=Profile.Orders[(int)Role.Line];
             var quote=RecruitQuote(unit);
-            if (!Game.Sites[0].Lost && quote.result.Shortage)
-                return Join(Phrase("Next load brings {0} people",Game.Own.NextRecruits),
-                    Phrase(" and {0} supplies.",Game.Own.NextStores));
-            if (!Game.Sites[0].Lost && quote.result.Success && Game.Personnel==quote.staff)
-                return Join(Game.Own.UnitName(unit),Phrase(" will use all {0} people.",quote.staff),
-                    Phrase(" Next load +{0}.",Game.Own.NextRecruits));
             return Join(Game.Own.UnitName(unit)," · ",OrderCost(quote.price,quote.staff)," · 1 slot");
         }
 
         internal string RecruitProgress()
         {
             var unit=Profile.Orders[(int)Role.Line];
-            var squadCheck=RecruitQuote(unit).result;
-            if (squadCheck.Shortage)
+            var quote=RecruitQuote(unit);
+            var check=quote.result;
+            if (check.Shortage)
             {
-                if (Game.Sites[0].Lost) return "Retake your main base for deliveries.";
-                if (play.Paused) return "Press Space to resume deliveries.";
-                return Join(squadCheck.Error,". ",DeliveryTiming.hold ?? Phrase("Delivery in {0}s.",Game.Inbound.Remaining));
+                int gain=check.Missing==MissingResource.Personnel?Game.Own.NextRecruits:Game.Own.NextStores;
+                string arrival=Game.Sites[0].Lost?"Retake main FOB":play.Paused?"Space to resume":
+                    DeliveryTiming.hold ?? Join(Phrase("+{0} in ",gain),Minutes(Game.Inbound.Remaining));
+                return Join(check.Error," · ",arrival);
             }
-            if (!squadCheck.Success) return squadCheck.Error;
+            if (!check.Success) return check.Error;
             if (play.Mode==Tool.Build) return "Press Esc to cancel placement.";
             if (OpenPanel is not (Action.Recruit or Action.Support)) return "Press R for Recruit · Infantry.";
             if (Cards[0].Id!=(int)Role.Line) return "Choose Infantry under the map.";
             string name=Game.Own.UnitName(unit);
-            return Keys ? Join("Press 1 to queue ",name,".") : Join("Click the ",name," card.");
+            string order=Keys ? Join("Press 1 to queue ",name) : Join("Click the ",name," card");
+            return Game.Personnel==quote.staff ? Join(order," · Uses all people") : order;
         }
 
         // The lane below the resource counters stays clear of the score,
