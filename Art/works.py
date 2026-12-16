@@ -260,38 +260,33 @@ def tent(m,f,x,z,w,d,h,medical=False,paired=False):
         m.block((x,2.712,front-.041),(.777,.778,.069),"cream",front="aid")
 
 
-def container(m,x,z,w,d,h,office=False,wing=0):
+def container(m,x,z,w,d,h,office=False):
     m.block((x,h*.5,z),(w,h,d),"rib",.042,top="roof")
     det = m.detail
     for s in SIDES:
         for t in SIDES:
             for y in (.08,h-.08):
                 det.rounded((x+s*(w*.5-.04),y,z+t*(d*.5-.05)),(.17,.17,.17),"trim",.02)
-        if wing and wing!=s:
-            continue
         for i in range(int(d/.5)):
             det.block((x+s*(w*.5+.009),h*.5,z-d*.5+.25+i*.5),(.023,h-.35,.06),"armor")
-    if not wing:
-        det.rounded((x,h+.054,z-d*.2),(.9,.133,.7),"alloy",.03)
-        for i in range(4):
-            det.block((x-.3+i*.2,h+.13,z-d*.2),(.08,.02,.62),"vent")
-        # Bend the service drop down the rear instead of through a side window.
-        rear=z+d*.5
-        a=x-w*.32
-        det.block((a,h*.71,rear+.045),(.34,.418,.12),"panel",.025)
-        det.tube([(a,h*.68,rear+.09),(a,h*.54,rear+.17),(a,.22,rear+.17),
-                  (a+.126,.07,rear+.19),(x,.064,rear+.19)],.032,"coal",6)
-        for y in (.35,1.23):
-            det.block((a,y,rear+.094),(.126,.044,.233),"steel")
+    det.rounded((x,h+.054,z-d*.2),(.9,.133,.7),"alloy",.03)
+    for i in range(4):
+        det.block((x-.3+i*.2,h+.13,z-d*.2),(.08,.02,.62),"vent")
+    # Bend the service drop down the rear instead of through a side window.
+    rear=z+d*.5
+    a=x-w*.32
+    det.block((a,h*.71,rear+.045),(.34,.418,.12),"panel",.025)
+    det.tube([(a,h*.68,rear+.09),(a,h*.54,rear+.17),(a,.22,rear+.17),
+              (a+.126,.07,rear+.19),(x,.064,rear+.19)],.032,"coal",6)
+    for y in (.35,1.23):
+        det.block((a,y,rear+.094),(.126,.044,.233),"steel")
     for s in SIDES:
         for t in SIDES:
             m.block((x+s*w*.487,h*.5,z+t*(d*.5-.055)),(.125,h,.13),"armor")
-        if wing and wing!=s:
-            continue
         m.block((x+s*w*.5,h*.811,z),(.055,.239,d-.137),"team")
         for y in (.081,h-.081):
             m.block((x+s*w*.5,y,z),(.113,.159,d),"armor")
-        if office or wing:
+        if office:
             for offset in (-.199,.199):
                 m.block((x+s*w*.5,h*.546,z+offset*d),(.126,.915,d*.272),"trim")
                 m.block((x+s*(w*.5+.056),h*.546,z+offset*d),(.066,.796,d*.243),"glass")
@@ -307,8 +302,6 @@ def container(m,x,z,w,d,h,office=False,wing=0):
             m.block((x+s*w*.238,h*.5,z-d*.5),(w*.457,h-.177,.098),"panel")
             for a in (.112,.376):
                 m.block((x+s*w*a,h*.5,z-d*.5-.068),(.062,h-.095,.063),"steel")
-    if wing:
-        return
     if office:
         m.block((x,1.041,z-d*.5),(1.093,2.081,.149),"armor",front="panel")
         m.block((x,1.49,z-d*.5-.086),(.783,.751,.058),"visor")
@@ -983,34 +976,116 @@ def works():
 
 def bunkhouse():
     m,frame=site("Bunkhouse",9,6)
-    m.block((0,.15,0),(8.7,.35,5.7),"crete")
-    for side in SIDES:
-        x=side*2.13
-        container(m,x,0,4.13,5.48,2.51,wing=side)
-        skeleton(frame,x,0,4,5.41,2.52)
-        m.block((x,2.77,0),(4.54,.17,6.05),"roof",.06,rotation(0,0,-side*6),top="roof")
-        for j in range(11):
-            m.block((x,2.88,-2.92+j*.58),(4.51,.06,.075),"steel",.012,rotation(0,0,-side*6))
-        # Close the triangular air gap above the prefabricated walls.
-        for end in SIDES:
-            m.block((x,2.563,end*2.737),(4.257,.486,.109),"armor",rot=rotation(0,0,-side*6))
-        m.block((side*.437,2.695,-2.808),(.561,.198,.074),"vent")
-        m.detail.block((side*4.372,2.577,0),(.147,.126,6.027),"steel")
-        m.detail.tube([(side*4.369,2.561,2.667),(side*4.299,2.392,2.667),
-                       (side*4.299,.436,2.667),(side*4.412,.369,2.667)],.054,"alloy",7)
-        m.block((x,1.45,-2.772),(1.43,.77,.113),"glass")
-        for dx in (-.74,0,.74):
-            m.block((x+dx,1.45,-2.85),(.07,.89,.1),"cream")
-        m.block((x,1.99,-2.88),(1.74,.08,.42),"team",.04,rotation(-12))
-        m.block((side*.66,1.2,-2.81),(1.02,2.1,.12),"wood")
-        m.block((side*.66,1.77,-2.89),(.65,.47,.05),"glass")
-        m.block((side*.31,1.1,-2.898),(.12,.09,.07),"silver")
-        m.block((side*.662,.161,-2.993),(1.198,.326,.544),"crete",.029)
-        for end in SIDES:
-            m.detail.block((x,1.45+end*.392,-2.847),(1.49,.07,.085),"cream")
-            m.detail.block((side*.66+end*.515,1.265,-2.89),(.058,1.89,.064),"trim")
-        m.detail.block((side*.66,2.26,-2.894),(1.116,.083,.113),"trim")
-    m.block((0,3.09,0),(.25,.13,6.09),"trim")
+    detail=m.detail
+    floor,head=.325,2.51
+    wall,end,jamb=4.195,2.74,1.19
+    bay,entry,landing=2.13,2.12,2.6
+
+    # Inside the same two construction bays, recess one shared entry. The
+    # shallower notch in the slab leaves a landing above the first tread.
+    def perimeter(x,z,recess,y):
+        rim=[(-x,-z),(-jamb,-z),(-jamb,-recess),(jamb,-recess),(jamb,-z),(x,-z),
+             (x,0),(x,z),(jamb,z),(-jamb,z),(-x,z),(-x,0)]
+        return [(a,y,b) for a,b in rim]
+
+    m.sweep([perimeter(4.35,2.85,landing,y) for y in (-.025,floor)],"crete")
+    walls=[perimeter(wall,end,entry,y) for y in (floor,floor+.033,head)]
+    m.sweep(walls,"rib",side={(0,i):"trim" for i in range(len(walls[0]))})
+    m.block((0,floor/4,-(3+landing)/2),(2*jamb,floor/2,3-landing),"crete")
+
+    # The gables meet the same pitch as the sheet, including over the porch.
+    # Paint a course of the roof itself so the band survives at field zoom.
+    span,eave,ridge=4.49,2.53,3.01
+    pitch=(ridge-eave)/span
+    shoulder=ridge-wall*pitch
+    gable=[(-wall,head),(-wall,shoulder),(0,ridge),(wall,shoulder),(wall,head)]
+    m.sweep([[(x,y,z) for x,y in gable] for z in (-end,end)],"armor")
+    fold=[(-span,eave-.07),(-span,eave+.07),(0,ridge+.07),
+          (span,eave+.07),(span,eave-.07),(0,ridge-.07)]
+    sheets=("steel","roof","team","roof","roof","steel")
+    m.sweep([[(x,y,z) for x,y in fold] for z in (-3,-2.9,-1.44,-.74,1.08,2.9,3)],"alloy",
+            side={(i,edge):tile for i,tile in enumerate(sheets) for edge in (1,2)})
+    m.hull([(ridge+.04,.36,5.98,0,0,0),(ridge+.11,.19,5.98,0,0,0)],"steel")
+
+    # Keep the study's lantern seat free. One low, hooded air outlet
+    # stands on flashing cut to the slope of the rear sheet.
+    x,z=2.68,1.79
+    y=ridge-x*pitch+.07
+    m.block((x,y,z),(1.28,.065,.97),"steel",.08,rotation(0,0,-degrees(atan2(pitch,1))))
+    m.block((x,y+.105,z),(1.02,.37,.76),"alloy",.05)
+    m.block((x,y+.36,z),(.96,.23,.7),"louver")
+    m.hull([(y+.46,1.26,.96,.06,x,z),(y+.53,1.26,.96,.06,x,z),
+            (y+.62,.98,.7,.04,x,z)],"armor",top="steel")
+    for h in (.335,.41):
+        detail.block((x,y+h,z),(1.051,.019,.788),"steel",.036)
+    for s in SIDES:
+        for t in SIDES:
+            detail.block((x+s*.47,y+.36,z+t*.34),(.055,.24,.055),"steel")
+
+    def window(x,z,turn,height=1.56):
+        # Set the glazing behind the sash and folded rain hood.
+        rot=rotation(0,turn)
+        def at(u,v,out):
+            return Vector((x,height,z))+rot @ Vector((u,v,-out))
+        m.block(at(0,0,.026),(1.6,.935,.083),"trim",rot=rot)
+        m.block(at(0,0,.071),(1.43,.801,.054),"glass",rot=rot)
+        for edge in (-.72,0,.72):
+            m.block(at(edge,0,.096),(.062,.79,.078),"cream",rot=rot)
+        for edge in (-.399,.399):
+            m.block(at(0,edge,.099),(1.51,.058,.091),"cream",rot=rot)
+        m.block(at(0,.501,.115),(1.74,.057,.272),"armor",rot=rot @ rotation(-14))
+        detail.block(at(0,-.449,.095),(1.68,.065,.21),"steel",rot=rot)
+        for edge in (-.743,.743):
+            detail.bar(at(edge,.286,.049),at(edge,.442,.212),.032,.032,"alloy")
+
+    for s in SIDES:
+        skeleton(frame,s*bay,0,4,5.41,2.52)
+        window(s*bay,-end,0)
+        window(s*bay,end,180,1.72)
+        for t in SIDES:
+            window(s*wall,t*end/2,-s*90)
+            m.block((s*wall,(floor+head)/2,t*end),(.133,head-floor,.133),"armor")
+            m.block((s*jamb,(floor+head)/2,t*end),(.122,head-floor,.126),"armor")
+        m.block((s*wall,(floor+head)/2,0),(.108,head-floor,.105),"armor")
+        m.block((0,2.677,s*(end+.035)),(1.36,.246,.098),"team" if s>0 else "steel")
+        m.block((0,2.678,s*(end+.087)),(.92,.168,.045),"louver")
+        # Collect runoff below the edge and drop it at the rear post.
+        a=s*(span-.065)
+        detail.block((a,eave-.116,0),(.139,.111,5.98),"steel")
+        detail.tube([(a,eave-.12,2.61),(s*4.29,2.2,2.61),(s*4.29,.54,2.61),
+                     (s*4.445,.43,2.61)],.052,"alloy",7)
+        for h in (.71,2.03):
+            detail.block((s*4.26,h,2.61),(.191,.045,.126),"steel")
+
+    # A glazed door with one narrow sidelight and a porch lamp.
+    m.block((0,floor+1.045,-entry-.031),(2.04,2.09,.091),"trim")
+    m.block((.34,floor+1.015,-entry-.089),(1.22,2.03,.072),"wood")
+    m.block((.34,1.764,-entry-.133),(.873,.719,.051),"cream")
+    m.block((.34,1.764,-entry-.162),(.758,.604,.038),"glass")
+    m.block((-.641,1.56,-entry-.094),(.536,1.14,.073),"glass")
+    m.block((0,head-.1,-(entry+3)/2),(2*jamb,.2,3-entry),"team")
+    detail.block((.34,.499,-entry-.131),(1.16,.25,.03),"alloy")
+    detail.block((-.134,1.273,-entry-.16),(.105,.211,.081),"trim")
+    detail.block((-.066,1.3,-entry-.215),(.235,.044,.047),"silver")
+    for y in (1.36,1.76):
+        detail.block((-.641,y,-entry-.143),(.541,.048,.046),"steel")
+    detail.block((.05-jamb,2.079,-end-.084),(.215,.326,.114),"trim",.025)
+    detail.rounded((.05-jamb,2.079,-end-.154),(.161,.238,.125),"lamp",.028)
+    detail.block((0,floor+.013,-landing+.042),(2*jamb,.026,.102),"steel")
+
+    # Run the service drop down the solid bay, clear of the rear sills.
+    detail.block((.71,1.43,end+.062),(.43,.563,.16),"alloy",.031)
+    detail.block((.71,1.43,end+.15),(.372,.497,.047),"panel")
+    detail.tube([(.71,1.23,end+.091),(.71,.574,end+.091),(.71,.493,end-.04)],.037,"trim")
+
+    # A blanket airing over the rear sill, with a woven stripe near the hem.
+    for a in (-2.66,-1.76):
+        detail.bar((a,1.122,end),(a,1.261,2.927),.048,.048,"steel")
+    cloth=[(2.82,1.367),(2.963,1.33),(2.981,1.248),(2.945,.874),(2.943,.801),
+           (2.939,.689),(2.898,.689),(2.921,1.238),(2.896,1.286),(2.82,1.305)]
+    folds=[(-1.842,.016,0),(-2.006,-.017,.014),(-2.26,-.033,-.021),(-2.576,0,.008)]
+    detail.sweep([[(a,h+drop,b+bow) for b,h in cloth] for a,drop,bow in folds],"bag",
+                 side={(i,3):"web" for i in range(len(folds)-1)})
     return m
 
 
