@@ -33,6 +33,7 @@ namespace Siltline.Editor
             BlindCorner(true);
             QueuedDriver();
             FreightQueue();
+            BlockedParking();
             BayTraffic();
             ChangingGround();
             TrenchArrival();
@@ -521,6 +522,46 @@ namespace Siltline.Editor
             }
             if (Follow(1,8.7f)>0 || Follow(2,12)<=0 || Follow(3,16)<1)
                 throw new InvalidOperationException("Hauler closed on a queued truck or failed to resume");
+        }
+
+        static void BlockedParking()
+        {
+            var game=OpenRoad();
+            var driver=game.StageCheck(1,Role.Hauler,Center).Leader;
+            var ahead=Center+Vector2.right*8.7f;
+            var lead=game.StageCheck(1,Role.Hauler,ahead).Leader;
+            var truck=game.Groups[driver.Team.Id];
+            var other=game.Groups[lead.Team.Id];
+            game.Stop(other);
+            if (!game.Move(truck,Center,arrival:Vector2.up)) throw new InvalidOperationException("Parking order refused");
+            for (int t=0;t<120 && !(driver.Aligning && driver.Headway==0);t++) game.Tick();
+            if (!driver.TravelPending || driver.Driver.Behind!=lead.Driver)
+                throw new InvalidOperationException("Truck did not wait to turn behind a held neighbour");
+
+            // A turn that cannot start must not reserve a truck already at its stop.
+            for (int t=0;t<300 && !game.AvailableTruck(truck);t++)
+            {
+                game.Tick();
+                if (driver.Position!=Center || driver.Facing!=Vector2.right || lead.Position!=ahead)
+                    throw new InvalidOperationException("Blocked parking moved a truck through its neighbour");
+            }
+            if (driver.TravelPending || !game.AvailableTruck(truck))
+                throw new InvalidOperationException("Blocked arrival bearing kept a parked truck out of service");
+
+            // Repeat while the lead truck pulls away. A brief wait must preserve the turn.
+            if (!game.Move(truck,Center,arrival:Vector2.up) || !game.Move(other,ahead+Vector2.right*30))
+                throw new InvalidOperationException("Could not clear the parking lane");
+            bool waited=false;
+            for (int t=0;t<400;t++)
+            {
+                game.Tick();
+                waited|=driver.Aligning && driver.Headway==0;
+                if (Routes.Overlap(Role.Hauler,driver.Position,driver.Facing,Role.Hauler,lead.Position,lead.Facing))
+                    throw new InvalidOperationException("Parking turn clipped a departing truck");
+                if (waited && !driver.TravelPending) break;
+            }
+            if (!waited || driver.TravelPending || driver.Facing.y<.999f || (driver.Position-Center).sqrMagnitude>1)
+                throw new InvalidOperationException($"Truck lost its arrival bearing after the lane cleared: {driver.Position}, {driver.Facing}");
         }
 
         // The near shoulder of the exit lane is the next delivery's bay.
