@@ -3,6 +3,7 @@
 const { chromium } = require('playwright-core');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
+const { createInterface } = require('node:readline');
 
 async function smoke() {
   const root = `Builds/${process.env.SILTLINE_RELEASE_FOLDER || 'Platforms'}`;
@@ -10,8 +11,12 @@ async function smoke() {
     { stdio: ['ignore', 'pipe', 'inherit'] });
   let browser;
   try {
-    const [line] = await once(server.stdout, 'data');
-    const url = line.toString().trim();
+    const [url] = await Promise.race([
+      once(createInterface({ input: server.stdout }), 'line'),
+      once(server, 'exit').then(([code, signal]) => {
+        throw Error(`serve_web.py exited before printing its URL (${signal ?? `code ${code}`})`);
+      }),
+    ]);
     if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) throw Error('Expected local Web release');
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM, headless: true,
       args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-webgl'] });
