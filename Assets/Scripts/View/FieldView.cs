@@ -452,9 +452,14 @@ namespace Siltline
             // One atlas mesh for both the build and the finished station.
             // The last four courses are store stacks, drawn down from the top.
             internal const float StationReady=.8f;
-            internal static float StationStock(int stock,int target)
+            internal static float StationProgress(Site post,int viewer,bool revealEnemies)
             {
-                int stacks=Mathf.Clamp(Mathf.CeilToInt(4f*stock/Mathf.Max(1,target)),0,4);
+                // The earthworks stay on the terrain. The service follows the chart.
+                if (!ShowsSite(post,viewer,revealEnemies)) return 0;
+                if (post.Host.Collapsed) return .18f;
+                // Capture suspends supply until recapture. The station stays intact.
+                if (post.Lost || post.Side!=viewer) return StationReady;
+                int stacks=Mathf.Clamp(Mathf.CeilToInt(4f*post.Stock/Mathf.Max(1,post.Goal)),0,4);
                 return StationReady+stacks*.05f;
             }
 
@@ -539,12 +544,13 @@ namespace Siltline
                 for (int i=0;i<4;i++)
                 {
                     int step=ready+5*(i+1);
-                    const float z=-.7f;
-                    float x=(i%2==0 ? 1 : -1)*.88f, y=.36f+i/2*.34f;
+                    const float z=-.7f, strapWidth=.54f;
+                    const float offset=Trenchworks.LandingHalfWidth+.04f+strapWidth*.5f;
+                    float x=(i%2==0 ? 1 : -1)*offset, y=.36f+i/2*.34f;
                     Box(step,Tile.Crate,x,y,z,.5f,.31f,.69f);
                     Box(step,Tile.Web,x,y+.16f,z,.53f,.04f,.72f);
                     for (int s=-1;s<=1;s+=2)
-                        Box(step,Tile.Hazard,x,y+.015f,z+s*.23f,.54f,.34f,.044f);
+                        Box(step,Tile.Hazard,x,y+.015f,z+s*.23f,strapWidth,.34f,.044f);
                 }
                 return new Build(this,body,null);
             }
@@ -1039,11 +1045,7 @@ namespace Siltline
                 var s = b.Data;
                 if (b.Station!=null)
                 {
-                    var site=s.Service;
-                    // Leave the deck behind when lost. Never reveal the
-                    // opposing side's live supply level through its props.
-                    b.Station.Show(s.Collapsed || site.Lost ? .18f :
-                        ConstructionKit.StationStock(site.Side==game.Viewer ? site.Stock : 0,site.Goal));
+                    b.Station.Show(ConstructionKit.StationProgress(s.Service,game.Viewer,RevealEnemies));
                     continue;
                 }
                 b.Settle(near);
@@ -1742,7 +1744,8 @@ namespace Siltline
 
         internal bool RevealEnemies { get; set; }
         internal IReadOnlyList<Grenade> GrenadePoses => RevealEnemies ? game.AllGrenades : game.Grenades;
-        internal bool ShowsRivalSite(int index) => RevealEnemies || game.Foe.Sites[index].Seen;
+        static bool ShowsSite(Site site,int viewer,bool revealEnemies) => site.Side==viewer || revealEnemies || site.Seen;
+        internal bool ShowsRivalSite(int index) => ShowsSite(game.Foe.Sites[index],game.Viewer,RevealEnemies);
         internal bool RivalSiteTaken(int index) => RevealEnemies ? game.Foe.Sites[index].Lost : game.ReportedTaken(index);
         internal IReadOnlyList<VisibleEnemy> EnemyPoses => visible;
         bool revealedLastFrame;
@@ -1920,7 +1923,7 @@ namespace Siltline
                 // The ring is already a complete structure with its own mast.
                 // Only a converted house needs a service sign at its doorway.
                 if (site.Type==Works.Outpost) continue;
-                bool shown=f==game.Own || ShowsRivalSite(i);
+                bool shown=ShowsSite(site,game.Viewer,RevealEnemies);
                 bool lost=shown && (f==game.Own ? site.Lost : RivalSiteTaken(i));
                 if (!shown || !lost && ruined.Contains(site))
                 {

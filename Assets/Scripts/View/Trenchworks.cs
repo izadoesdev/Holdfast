@@ -20,6 +20,7 @@ namespace Siltline
         // be up to half a metre from the chord that eventually spans it.
         const float JoinRadius = .501f;
         const int ChunkCuts = 10;
+        internal const float LandingHalfWidth = .57f;
 
         enum Revetment { Planks, Sheet, Wattle, Earth }
 
@@ -634,7 +635,7 @@ namespace Siltline
         {
             var d=sill-foot;
             int count=Mathf.CeilToInt(d.magnitude/.24f);
-            var across=Vector2.Perpendicular(d).normalized.World(0)*.57f;
+            var across=Vector2.Perpendicular(d).normalized.World(0)*LandingHalfWidth;
             var along=(d/(2*count)).World(0);
             float floor=field.Elevation(foot);
             float last=floor+.08f;

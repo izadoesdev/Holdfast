@@ -67,7 +67,6 @@ namespace Siltline.Editor
                 var bounds=new Bounds(copy.transform.position,Vector3.zero);
                 foreach (var r in copy.GetComponentsInChildren<Renderer>(true))
                     if (!r.name.EndsWith("_Site") && !r.name.EndsWith("_Frame")) bounds.Encapsulate(r.bounds);
-                if (plan.Type==Works.Outpost) Station(copy.transform);
                 UnityEngine.Object.DestroyImmediate(copy);
                 float x=bounds.size.x, z=bounds.size.z;
                 Require(x<=plan.Width+.8f && z<=plan.Depth+.8f && x>=plan.Width*.6f && z>=plan.Depth*.6f,
@@ -77,26 +76,57 @@ namespace Siltline.Editor
             return "footprints "+string.Join(", ",sizes);
         }
 
-        static void Station(Transform post)
+        static void Station(Site post,Faction faction)
         {
-            var station=new FieldView.ConstructionKit().Station(post);
+            var station=new FieldView.ConstructionKit().Station(null,faction);
             uint Draw(float progress)
             {
                 station.Show(progress);
                 return station.Mesh.GetIndexCount(0);
             }
+            uint View(int side,bool reveal=false) => Draw(FieldView.ConstructionKit.StationProgress(post,side,reveal));
             try
             {
+                int owner=post.Side;
                 uint frame=Draw(.35f);
-                uint empty=Draw(FieldView.ConstructionKit.StationReady);
-                uint half=Draw(FieldView.ConstructionKit.StationStock(120,240));
-                uint full=Draw(FieldView.ConstructionKit.StationStock(240,240));
-                Require(frame>0 && frame<empty && empty<half && half<full,"station or supplies failed to assemble");
-                Require(Draw(FieldView.ConstructionKit.StationStock(0,240))==empty,"station kept empty supply crates");
-                foreach (var v in station.Mesh.vertices)
+                uint almost=Draw(.99f*FieldView.ConstructionKit.StationReady);
+                uint empty=View(owner);
+                var fixedParts=new HashSet<int>(station.Mesh.triangles);
+                post.Ammo=post.Goal/2;
+                uint half=View(owner);
+                post.Ammo=post.Goal;
+                uint full=View(owner);
+                Require(frame>0 && frame<almost && almost<empty && empty<half && half<full,
+                    faction+" station or supplies failed to assemble");
+                var vertices=station.Mesh.vertices;
+                foreach (var v in vertices)
+                {
                     Require(new Vector2(v.x,v.z).magnitude<Skirmish.PostRadius-1.25f,"station overlaps the ring");
+                    Require(v.y<=post.Host.Height+.001f,faction+" station exceeds its host height");
+                }
+                foreach (int i in station.Mesh.triangles)
+                    if (!fixedParts.Contains(i))
+                        Require(Mathf.Abs(vertices[i].x)>Trenchworks.LandingHalfWidth,faction+" stores block the landing");
+
+                Require(View(-owner)==0 && !station.Panels.enabled,"unreported station visible");
+                Require(View(-owner,true)==empty && View(-owner)==0,"reveal leaked stores or marked a site seen");
+                post.Seen=true;
+                Require(View(-owner)==empty,"reported station missing or showing rival stores");
+                post.Lost=true;
+                Require(View(owner)==empty && View(-owner)==empty,"capture destroyed the station or left supplies on show");
+                post.Lost=false;
+                Require(View(owner)==full,"retaken station did not restore its stock");
+                post.Ammo=0;
+                Require(View(owner)==empty,"station kept empty supply crates");
+                post.Host.Integrity=0;
+                uint deck=View(owner);
+                Require(deck>0 && deck<frame && View(-owner)==deck,"collapsed station did not leave its deck");
             }
-            finally { UnityEngine.Object.DestroyImmediate(station.Mesh); }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(station.Panels.gameObject);
+                UnityEngine.Object.DestroyImmediate(station.Mesh);
+            }
         }
 
         static string PostRing()
@@ -133,7 +163,13 @@ namespace Siltline.Editor
             for (int i=0;i<2;i++)
                 for (int j=0;j<=20;j++)
                     Require(Dug(Vector2.Lerp(hub.Sill(clear[i]),hub.Port(clear[i]),j*.05f)),"break between the landing and ring");
-            return "walkable outpost, approaches before and after construction";
+            foreach (var faction in new[]{ Faction.Union,Faction.Frontier })
+            {
+                host.Integrity=1;
+                host.Service.Seen=false;
+                Station(host.Service,faction);
+            }
+            return "walkable outpost, both station layouts, reports, capture and collapse";
         }
 
         // Every blueprint goes up on ordinary ground: research and services
