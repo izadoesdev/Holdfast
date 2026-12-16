@@ -1191,7 +1191,7 @@ namespace Siltline
                 var color=tint?.GetColor("_BaseColor") ?? Color.white;
                 color.a=1-amount;
                 fade.SetColor("_BaseColor",color);
-                fade.SetTexture("_BaseMap",paint.GetTexture("_BaseMap"));
+                FadeMaps(fade,paint);
                 part.SetPropertyBlock(fade);
             }
             else if (tint!=null || part.HasPropertyBlock()) part.SetPropertyBlock(tint);
@@ -2400,7 +2400,8 @@ namespace Siltline
             if (preview.Valid == valid) return;
             preview.Valid=valid;
             ghostTint.SetColor("_BaseColor",valid ? new Color(.55f,1,.62f,.42f) : new Color(1,.38f,.3f,.42f));
-            ghostTint.SetTexture("_BaseMap",Texture2D.whiteTexture);
+            ghostTint.SetTexture(WearMap,Texture2D.whiteTexture);
+            ghostTint.SetTexture(WearNormal,Texture2D.normalTexture);
             foreach (var r in preview.Parts) r.SetPropertyBlock(ghostTint);
         }
 

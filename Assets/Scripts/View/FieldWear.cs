@@ -239,7 +239,19 @@ namespace Siltline
         }
 
         static readonly int WearColor=Shader.PropertyToID("_BaseColor"), WearMap=Shader.PropertyToID("_BaseMap"),
-            WearGloss=Shader.PropertyToID("_Smoothness");
+            WearGloss=Shader.PropertyToID("_Smoothness"), WearNormal=Shader.PropertyToID("_BumpMap"),
+            WearRelief=Shader.PropertyToID("_BumpScale");
+
+        // Faded has the kit's normal atlas by default. A different skin
+        // needs both of its maps for the duration of the material swap.
+        static void FadeMaps(MaterialPropertyBlock block,Material original,bool thermal=false)
+        {
+            var atlas=thermal ? Texture2D.whiteTexture : original.GetTexture(WearMap);
+            var normal=original.HasProperty(WearNormal) ? original.GetTexture(WearNormal) : null;
+            block.SetTexture(WearMap,atlas ?? Texture2D.whiteTexture);
+            block.SetTexture(WearNormal,normal ?? Texture2D.normalTexture);
+            block.SetFloat(WearRelief,normal && original.HasProperty(WearRelief) ? original.GetFloat(WearRelief) : 1);
+        }
 
         float thermalGain;
         void SetHeat(Figure f,in Motion pose)
@@ -265,6 +277,7 @@ namespace Siltline
             var layout=f.Panels;
             var across=Coating.Across(wear.First,wear.Second);
             var damage=rig?.Tint ?? Color.white;
+            bool wreck=rig is { WreckTick: >=0 };
             var previous=WearPart.Cloth;
             bool clearBlock=false;
             uint layers=0;
@@ -285,7 +298,7 @@ namespace Siltline
                     fade.Clear();
                     var paint=damage;
                     float strength=part==WearPart.Hull ? .38f : part==WearPart.Cloth ? .78f : 1;
-                    layers=rig!=null && rig.WreckTick>=0 ? 0u : coat.Layers(strength);
+                    layers=wreck ? 0u : coat.Layers(strength);
                     if (layers!=0 && (alpha<1 || f.Heat>0))
                     {
                         layers=0;
@@ -295,7 +308,7 @@ namespace Siltline
                     }
                     clearBlock=alpha>=1 && paint==Color.white && f.Heat==0;
                     paint.a=alpha;
-                    if (f.Heat>0 && rig is { WreckTick: >=0 })
+                    if (f.Heat>0 && wreck)
                     {
                         // Leave the charred atlas in place. The hull glows
                         // more strongly than the running gear and cargo.
@@ -321,8 +334,7 @@ namespace Siltline
                 {
                     f.Original??=System.Array.ConvertAll(f.Renderers,partRenderer=>partRenderer.sharedMaterial);
                     if (!wasFaded) r.sharedMaterial=faded;
-                    if (f.Heat==0 || rig is { WreckTick: >=0 })
-                        fade.SetTexture(WearMap,f.Original[i].GetTexture(WearMap) ?? Texture2D.whiteTexture);
+                    FadeMaps(fade,f.Original[i],f.Heat>0 && !wreck);
                 }
                 else
                 {
