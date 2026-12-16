@@ -320,15 +320,16 @@ namespace Siltline
 
         string NextCall(Force f,Role role)
         {
+            bool union=f.Faction==Faction.Union;
             string name=role switch
             {
                 Role.Drone=>"Drone", Role.AntiArmor=>"AT",
                 Role.Tank=>"Tank", Role.IFV=>"IFV", Role.AFV=>"AFV",
-                Role.Engineer=>f.Side>0?"Crew":"Sappers", Role.Mole=>Profile.Roster[(int)role].Name,
-                Role.Line=>f.Side>0?"Squad":"Rifles", Role.Scout=>f.Side>0?"Scout":"Pathfinders",
+                Role.Engineer=>union?"Crew":"Sappers", Role.Mole=>Profile.Roster[(int)role].Name,
+                Role.Line=>union?"Squad":"Rifles", Role.Scout=>union?"Scout":"Pathfinders",
                 Role.Sniper=>"Sniper", Role.Specialist=>"Specialists", Role.Mortar=>"Mortar",
-                Role.Medic=>f.Side>0?"Medic":"Aid", Role.Guard=>"Gunners",
-                Role.Warden=>f.Side>0?"Carrier":"Armour",
+                Role.Medic=>union?"Medic":"Aid", Role.Guard=>"Gunners",
+                Role.Warden=>union?"Carrier":"Armour",
                 Role.Hauler=>"Freight",Role.Ambulance=>"Ambulance",Role.Workshop=>"Workshop",
                 _=>throw new System.ArgumentOutOfRangeException(nameof(role))
             };
