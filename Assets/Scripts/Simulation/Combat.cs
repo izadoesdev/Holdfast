@@ -248,9 +248,9 @@ namespace Siltline
         internal int LookUntil;
         // When the camera next looks for this person while they are out of sight.
         internal int NextLook;
-        // Witness is the result of the current look. Remember it separately
-        // for events and live contacts, never for an unstepped preview.
-        internal Person EventWitness, LiveWitness;
+        // Only simulation observations carry over to the next event or tick.
+        // An unstepped preview can change Witness but never LiveWitness.
+        internal Person LiveWitness;
         public Stance Stance;
         public int FireUntil, ThrowUntil, DiveUntil, NextThrow, Grenades, NextRound, Burst, Bleeding;
         internal const int BurstInterval=3, PauseVariation=22;
@@ -527,6 +527,8 @@ namespace Siltline
                 var at=ContactPoint(target.Aperture);
                 LookFacing=(target.ContactPoint(at)-at).normalized;
                 LookUntil=tick+ContactInterval;
+                // Recheck a recent camera miss. The new view still needs a witness.
+                if (Target!=target) target.NextLook=tick;
             }
             if (Target==target) return;
             if (target!=null)
@@ -706,6 +708,12 @@ namespace Siltline
                 alarmUntil=tick+48;
             }
             bool alert=tick<alarmUntil || Strain>=.3f;
+            // Like a window lookout, turn toward the last report. Only a
+            // personal observation can confirm someone is still there.
+            if (!alert && Target==null && Duty==Duty.Waiting && !Walking && CanSetPosture &&
+                !Serving && Team.Work==null && Team.ArrivalOrder!=LastOrder && tick>=DiveUntil &&
+                RecentReport(tick) is Sighting report)
+                face=(report.Position-Position).normalized;
             bool cover=map.Sheltered(Position,out bool onFloor);
             InTrench=onFloor && !Inside && !Walking;
             Sheltered=Inside || InTrench || (cover || !Walking && map.NearBarrier(Position)) &&
@@ -834,7 +842,7 @@ namespace Siltline
         sealed class BattlePicture
         {
             internal readonly List<Person> Contacts=new(64);
-            internal int SampledAt=-1, RecordedAt=-1;
+            internal int SampledAt=-1;
             internal readonly List<Section> Drones=new();
             internal readonly List<Shot> Shots=new(512);
             internal readonly List<Grenade> Grenades=new(32);
@@ -934,18 +942,19 @@ namespace Siltline
             }
         }
 
-        // The live view also picks up the result of an event at its actual tick.
-        bool Visible(Person enemy)
+        // Events and live contacts share one uninterrupted witness history.
+        bool Visible(Person enemy,List<Look> batch=null,bool record=true)
         {
-            bool seen=FindWitness(enemy,enemy.EventWitness);
-            enemy.EventWitness=enemy.LiveWitness=enemy.Witness;
+            bool seen=FindWitness(enemy,batch);
+            if (record) enemy.LiveWitness=enemy.Witness;
             return seen;
         }
 
         // A single clear view is sufficient. Try the previous witness first.
         // Sorting by distance used to exclude a farther, unobstructed observer.
-        bool FindWitness(Person enemy,Person prior,List<Look> batch=null)
+        bool FindWitness(Person enemy,List<Look> batch)
         {
+            var prior=enemy.LiveWitness;
             enemy.Witness=prior;
             if (prior!=null && prior.Mobile && !prior.Team.Isolated && !prior.Team.Safe && new Look(prior,Ticks,true).Sees(Map,enemy)) return true;
             enemy.Witness=null;
@@ -974,16 +983,10 @@ namespace Siltline
             return false;
         }
 
-        void RecordContacts(BattlePicture picture,int side)
-        {
-            picture.RecordedAt=Ticks;
-            SampleContacts(picture,side);
-        }
-
         // Only a simulation step advances the live picture. The opening
         // formation and pose replays can also be sampled before a step exists.
         // Those samples provide an immediate witness but no retained sight.
-        void SampleContacts(BattlePicture picture,int side)
+        void SampleContacts(BattlePicture picture,int side,bool record)
         {
             picture.Contacts.Clear();
             observers.Clear();
@@ -992,12 +995,9 @@ namespace Siltline
                     foreach (var p in team.People)
                     {
                         if (p.Recovered || p.WreckExpired(Ticks) || p.LiveWitness==null && Ticks<p.NextLook) continue;
-                        bool seen=FindWitness(p,p.LiveWitness,observers);
-                        if (seen) picture.Contacts.Add(p);
-                        if (picture.RecordedAt!=Ticks) continue;
+                        if (Visible(p,observers,record)) picture.Contacts.Add(p);
                         // Revalidate live contacts every tick. Skip two ticks after a miss.
-                        p.LiveWitness=p.Witness;
-                        if (!seen) p.NextLook=Ticks+3;
+                        else if (record) p.NextLook=Ticks+3;
                     }
             picture.SampledAt=Ticks;
         }
@@ -1005,7 +1005,7 @@ namespace Siltline
         public void VisibleEnemies(float fraction,List<VisibleEnemy> samples)
         {
             var picture=Picture(Viewer);
-            if (picture.SampledAt!=Ticks) SampleContacts(picture,Viewer);
+            if (picture.SampledAt!=Ticks) SampleContacts(picture,Viewer,record:false);
             // VisibleHelper resolves a pair against the exact list just sampled.
             visibleAt=Ticks;
             visibleSide=Viewer;
@@ -1088,8 +1088,8 @@ namespace Siltline
             if (Company.Air.Active) StepAir(Company);
             if (Rival.Air.Active) StepAir(Rival);
             RecordWrecks();
-            RecordContacts(alderView,1);
-            if (thornView!=null) RecordContacts(thornView,-1);
+            SampleContacts(alderView,1,record:true);
+            if (thornView!=null) SampleContacts(thornView,-1,record:true);
         }
 
         Vector3 Point(Person p)

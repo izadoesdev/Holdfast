@@ -30,6 +30,7 @@ namespace Siltline.Editor
                 throw new InvalidOperationException("Scheduled review processed the opening batch twice");
             CaptureWithReport(baseline);
             RollCalls();
+            RidgeContacts();
             ConversionRace(1);
             ConversionRace(-1);
             Next(1);
@@ -86,6 +87,115 @@ namespace Siltline.Editor
                 if (game.Ticks<101 && game.Resident.Orders.Exists(d=>d.Kind!=Directive.Move && d.Kind!=Directive.Garrison))
                     throw new InvalidOperationException("Unscheduled spending");
             }
+        }
+
+        static void RidgeContacts()
+        {
+            var layout=Vale.Load(District.WhiteBasin);
+            layout.props=Array.Empty<Vale.Prop>();
+            Array.Clear(layout.levels,0,layout.levels.Length);
+            // A four-metre crest slopes down to West Spur.
+            for (int z=76;z<=156;z++)
+            for (int x=98;x<=118;x++)
+                layout.levels[z*(Battlefield.Width+1)+x]=10*(40-Math.Abs(z-116));
+            var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl,versus:true));
+            var map=game.Map;
+            var town=game.Towns[1].Center;
+            var crest=town-Vector2.up*40;
+            map.Excavate(crest-Vector2.right*8,crest+Vector2.right*8);
+            float eye=Profile.Roster[(int)Role.Line].Eye;
+            if (!map.ClearView(crest,eye,town,eye) || !map.ClearView(town,eye,crest,eye) ||
+                map.ClearView(town,eye,crest-Vector2.up*40,eye))
+                throw new InvalidOperationException("Lost the open slope or saw through the crest");
+
+            // Start with nobody on the ridge. A new observation must recheck
+            // the missed camera sample without giving the others rear vision.
+            var guests=game.StageCheck(-1,Role.Line,town);
+            foreach (var p in guests.People) p.NextRound=int.MaxValue;
+            game.Tick();
+            var watch=game.StageCheck(1,Role.Line,crest);
+            foreach (var p in watch.People)
+            {
+                p.Position=p.Previous=p.Goal=crest+Vector2.right*((p.Slot-2)*2);
+                p.NextRound=int.MaxValue;
+                p.Facing=p==watch.Leader ? Vector2.up : Vector2.down;
+            }
+            watch.Leader.NextCheck=0;
+            var listener=watch.People[1];
+            game.Tick();
+            var contact=watch.Leader.Target;
+            if (contact?.Team!=guests || contact.LiveWitness==null || listener.Heard.HasValue || listener.Seen.HasValue)
+                throw new InvalidOperationException("Missed a direct observation or shared it before delivery");
+            for (int i=0;i<Production.TicksPerSecond && !listener.Heard.HasValue;i++) game.Tick();
+            if (listener.Heard?.Key!=contact.Key || listener.Seen.HasValue || listener.Target!=null)
+                throw new InvalidOperationException("A local report was lost or granted a personal contact");
+            for (int i=0;i<Production.TicksPerSecond && listener.Target==null;i++) game.Tick();
+            if (listener.Target?.Team!=guests || listener.Seen?.Key!=listener.Target.Key)
+                throw new InvalidOperationException("A stationary listener never looked toward the report");
+            map.BlockSite((crest+town)*.5f,6,6);
+            game.Tick();
+            if (listener.Target!=null || contact.LiveWitness!=null || !listener.Seen.HasValue)
+                throw new InvalidOperationException("A new obstruction preserved sight or erased the report");
+
+            // A loss between frames still belongs to the last uninterrupted view.
+            var observer=game.StageCheck(1,Role.Hauler,new Vector2(550.5f,400.5f)).Leader;
+            var edge=game.StageCheck(-1,Role.Hauler,observer.Position+Vector2.down*(observer.Sight-1)).Leader;
+            game.Tick();
+            if (edge.LiveWitness!=observer) throw new InvalidOperationException("Missing witness at the sight boundary");
+            edge.Position+=Vector2.down*2;
+            edge.Wound(false,game.Ticks+1);
+            game.Tick();
+            if (!game.WitnessedLoss(edge.Key,game.Ticks))
+                throw new InvalidOperationException("An event discarded the current witness at the sight boundary");
+
+            SightCells(map);
+            ContactAge(map);
+        }
+
+        static void SightCells(Battlefield map)
+        {
+            void Both(Vector2 a,Vector2 b,float height,bool clear)
+            {
+                if (map.ClearView(a,height,b,height)!=clear || map.ClearView(b,height,a,height)!=clear)
+                    throw new InvalidOperationException($"Wrong visibility between {a} and {b}, expected clear={clear}");
+            }
+            var start=new Vector2(80,120);
+            var end=new Vector2(92,120);
+            map.Excavate(start,end);
+            Both(start,end,.8f,true);
+            map.BlockSite(new Vector2(86.5f,120.5f),.2f);
+            Both(start,end,.8f,false);
+
+            // The segment crosses the corner (108,156), never the cell to its northwest.
+            var a=new Vector2(28,142);
+            var b=new Vector2(228,177);
+            map.BlockSite(new Vector2(107.5f,156.5f),.2f);
+            Both(a,b,1.5f,true);
+            map.BlockSite(new Vector2(108.5f,156.5f),.2f);
+            Both(a,b,1.5f,false);
+        }
+
+        static void ContactAge(Battlefield map)
+        {
+            var team=new Section(0,1,Role.Line,"Watch",map.Yard,-1,map,0);
+            var desk=new CommandPost();
+            desk.Register(team);
+            var radio=new Radio(desk,map.Yard);
+            var group=desk.Units[0];
+            Sighting Seen(int tick) => new(42,tick,team.Call,map.Yard,Vector2.up,Role.Line);
+            team.Leader.Heard=Seen(17);
+            desk.Receive(Seen(17),18);
+            desk.Receive(new RollCall(team,18),19);
+            desk.ReviewPending=false;
+            radio.Advance(101);
+            if (!group.Contact || desk.ReviewPending) throw new InvalidOperationException("Contact expired early");
+            radio.Advance(102);
+            if (group.Contact || !desk.ReviewPending || group.People[0].Shared?.At!=17 || !desk.Contacts.ContainsKey(42))
+                throw new InvalidOperationException("A silent unit kept live contact or lost its last report");
+            desk.ReviewPending=false;
+            team.Leader.See(Seen(103));
+            desk.Receive(new RollCall(team,103),104);
+            if (!group.Contact || !desk.ReviewPending) throw new InvalidOperationException("Fresh contact went unnoticed");
         }
 
         static void CaptureWithReport(Skirmish game)
