@@ -385,7 +385,7 @@ namespace Siltline
             Dot(lamp,14,backing);
             Dot(lamp,10,play.Paused ? warning : phosphor);
             AirText(play.Paused ? "PAUSED" : "LIVE",68,51,21,phosphor);
-            AirText(Clock(Game.Ticks),169,51,21,phosphor);
+            AirText(Clock(),169,51,21,phosphor);
             string channel=Join(Phrase("AIR {0:00}",air.Ticket),"  /  ",Upper(Game.Map.Layout.Name),Join("  ",GridName(air.Station)));
             AirText(channel,w*.5f,51,19,dim,Align.Center,342);
             bool hot=Hitbox(new Rect(33,70,238,44),Action.Infrared);

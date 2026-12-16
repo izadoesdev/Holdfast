@@ -332,7 +332,7 @@ namespace Siltline
             Text(Season(layout),left,plate.y+68,17,quiet,Type.Heavy,max:212);
             Block(left,plate.y+88,210,1,steel);
             Icon(23,left,plate.y+103,20,amber);
-            Code(Join(Clock(Game.Ticks),"   /   2027"),left+28,plate.y+113,amber,15);
+            Code(Join(Clock(),"   /   2027"),left+28,plate.y+113,amber,15);
         }
 
         static readonly (string topic,int icon,int picture,string title,string first,string second,string third)[] news =

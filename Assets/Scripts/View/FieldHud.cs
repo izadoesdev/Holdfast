@@ -337,13 +337,15 @@ namespace Siltline
 
         void Code(string label,float x,float y,Color32 tint,float size = 12,Align align = Align.Left) =>
             Text(label,x,y,size,tint,Type.Mono,align,.22f);
-        readonly Dictionary<int,string> clocks = new();
-        string Clock(int ticks)
+
+        string Clock(int? ticks=null,bool showSeconds=true)
         {
-            int seconds=ticks/20;
-            if (!clocks.TryGetValue(seconds,out var text))
-                Store(clocks,seconds,text=$"{(6+(40+seconds/60)/60)%24:00}:{(40+seconds/60)%60:00}:{seconds%60:00}");
-            return text;
+            // Event times stay fixed. Only the live clock includes the fraction of a tick.
+            float phase=ticks.HasValue ? ticks.Value*Skirmish.Step : play.Phase;
+            int seconds=(int)(VideoSettings.Hour(phase)*3600);
+            string time=Minutes(seconds/60);
+            int second=seconds%60;
+            return showSeconds ? Join(time,second<10?":0":":",Number(second)) : time;
         }
 
         static void Store<TKey,TValue>(Dictionary<TKey,TValue> cache,TKey key,TValue value)

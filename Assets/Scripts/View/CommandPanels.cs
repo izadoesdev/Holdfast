@@ -1890,7 +1890,7 @@ namespace Siltline
                 var timer=new Rect(score.xMax+6,score.y,94,score.height);
                 TopPlate(timer,hot);
                 int seconds=timed?(rules.Deadline-Game.Ticks+19)/20:Game.Ticks/20;
-                string time=timed || elapsed ? TownTime(Mathf.Max(0,seconds)) : Minutes((int)(VideoSettings.Hour(play.Phase)*60));
+                string time=timed || elapsed ? TownTime(Mathf.Max(0,seconds)) : Clock(showSeconds:false);
                 Text(time,timer.center.x,21,19,timed && seconds<=60?accent:white,Type.Mono,Align.Center,max:82);
                 Text(timed?"TIME LEFT":elapsed?"ELAPSED":"LOCAL TIME",timer.center.x,40,13,ice,Type.Heavy,Align.Center,.45f);
             }
