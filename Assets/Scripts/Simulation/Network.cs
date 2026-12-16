@@ -288,6 +288,9 @@ namespace Siltline
         void SupplyTrucks(Force f)
         {
             var desk=Desk(f.Side);
+            var yard=f.Sites[0];
+            bool Friendly(Site site) => site!=null && !site.Lost && site.Side==f.Side;
+
             if (Ticks%20==(f.Side>0 ? 5 : 15)) Link(f);
             // The tick after new works change the ground, the first route search
             // renumbers the map's areas; let the builders' tick have it alone.
@@ -301,7 +304,7 @@ namespace Siltline
             {
                 var site=f.Sites[i];
                 var run=site.Run;
-                if (run==null || site.Lost || f.Sites[0].Lost || run.DamageTick==Ticks) continue;
+                if (run==null || site.Lost || yard.Lost || run.DamageTick==Ticks) continue;
                 // A truck that came with works finished this tick starts on the
                 // next: the builders' tick is busy enough.
                 if (run.Seen<0) { run.Seen=Ticks; continue; }
@@ -323,27 +326,31 @@ namespace Siltline
                 }
                 var old=run.State;
                 bool review=(Ticks+i)%10==0;
-                // The road can close during the loading clock. Release the
-                // reservation here, before the driver leaves the pickup.
+                // The road can close during loading, before the driver leaves.
                 if (review && run.Decided && run.AtHome && run.Destination!=null &&
                     FightingAt(desk,run.Destination,run.Source)!=null) run.Decided=false;
-                // An empty trip to a forward pickup has no cargo to return.
-                if (review && old==Freight.Homebound && !run.TurnedBack && run.Source!=null &&
-                    run.Destination!=null && run.Home!=run.Base && Contested(desk,run.Source,Ticks))
+
+                // A pickup can fall even between parking and handing back the
+                // load. Keep the stores aboard until the truck reaches our yard.
+                var pickup=run.Home==run.Base ? yard : run.Source;
+                bool handoff=run.AtHome && (run.TurnedBack || run.Cargo>0 && !run.Decided);
+                bool returning=old==Freight.Homebound || old==Freight.Blocked && (run.TurnedBack || run.Destination==null);
+                if ((handoff || review && returning) && pickup!=yard && (!Friendly(pickup) || Contested(desk,pickup,Ticks)))
                 {
-                    run.Reason=$"Turned back: fighting at {run.Source.Name}";
-                    run.Source=run.Destination=null;
+                    run.Reason=Friendly(pickup) ? $"Turned back: fighting at {pickup.Name}" : "Returning to the yard";
+                    run.Source=yard;
+                    // A failed delivery still needs its road marked on return.
+                    if (!run.TurnedBack) run.Destination=null;
                     run.ReplacePad(run.Base);
                 }
-                if (run.AtHome && (run.TurnedBack || run.Cargo>0 && !run.Decided))
+                else if (handoff)
                 {
-                    // Back at the pickup with the load it could not deliver.
-                    if (run.Source!=null && !run.Source.Lost && run.Source.Side==f.Side)
+                    if (run.Cargo>0)
                     {
-                        run.Source.Ammo+=run.Cargo;
-                        ReportStock(f,run.Source);
+                        pickup.Ammo+=run.Cargo;
+                        run.Cargo=0;
+                        ReportStock(f,pickup);
                     }
-                    run.Cargo=0;
                     if (run.TurnedBack)
                     {
                         run.TurnedBack=false;
@@ -357,10 +364,8 @@ namespace Siltline
                     }
                     run.Destination=null;
                     run.Decided=false;
-                    old=run.State;
                 }
-                if (old==Freight.Loading && run.Cargo==0 && !run.Decided && run.AtHome &&
-                    (!run.Idle || review)) Choose(f,run);
+                if (run.AtHome && run.Cargo==0 && !run.Decided && (!run.Idle || review)) Choose(f,run);
                 run.MayPlan=!settle && !planned;
                 run.Planned=false;
                 int shipment=run.Tick(Map);
@@ -380,10 +385,10 @@ namespace Siltline
                 if (shipment>0)
                 {
                     var target=run.Destination;
-                    if (target!=null && !target.Lost && target.Side==f.Side)
+                    if (Friendly(target))
                     {
                         // A runner or another truck can arrive first. Excess
-                        // cargo stays aboard until the actual return to source.
+                        // cargo stays aboard until the truck reaches a pickup.
                         int room=Mathf.Max(0,target.Goal-target.Ammo-target.RunnerCarry);
                         int cargo=Mathf.Min(room,run.Cargo);
                         run.Cargo-=cargo;
