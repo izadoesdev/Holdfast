@@ -405,6 +405,18 @@ namespace Siltline.Editor
                     Battlefield.DistanceToLine(walker.Position,a,b)>.6f,"walker jumped or clipped through sandbags");
             }
 
+            // A light sideways push in a queue must not steer the braking stride.
+            while (tick<6) Step();
+            var incoming=walker.Velocity;
+            walker.Headway=0;
+            walker.Steering=Vector2.Perpendicular(incoming).normalized*.25f;
+            Step();
+            Check(walker.Walking && walker.Velocity.normalized==incoming.normalized &&
+                walker.Velocity.sqrMagnitude<incoming.sqrMagnitude &&
+                walker.Position==walker.Previous+walker.Velocity*Skirmish.Step,"lost braking stride in queue");
+            walker.Headway=1;
+            walker.Steering=Vector2.zero;
+
             // Finish a diagonal wall while a walker is following the original straight route.
             while (tick<12) Step();
             Check(walker.Position!=start && nav.OpenSegment(walker.Position,goal,Travel.Foot),"approach stalled");

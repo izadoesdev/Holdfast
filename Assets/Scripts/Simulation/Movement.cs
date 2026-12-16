@@ -2310,6 +2310,13 @@ namespace Siltline
                 heading=MarchHeading(map,tick,next,heading,distance,ground);
                 if (ground==MarchGround.Road && map.OnRoad(Position)) speed*=1.12f;
             }
+            // Keep the lane choice current while waiting. Braking uses only the incoming stride.
+            if (WaitingForTraffic || Headway<.3f && Steering.sqrMagnitude<.12f && distance>1)
+            {
+                Velocity=Vector2.MoveTowards(Velocity,Vector2.zero,12*Skirmish.Step);
+                Coast(map);
+                return;
+            }
             // Let the feet catch up to a turn before opening the stride.
             // A rear glance or a contact behind can mean a few back steps.
             var facing=Target!=null && Duty!=Duty.SeekingShelter ? LookFacing : Facing;
@@ -2355,12 +2362,6 @@ namespace Siltline
             }
             if (stopShort<float.PositiveInfinity)
                 desired=Vector2.ClampMagnitude(desired,Mathf.Sqrt(2*7*stopShort));
-            if (WaitingForTraffic || Headway<.3f && Steering.sqrMagnitude<.12f && distance>1)
-            {
-                Velocity=Vector2.MoveTowards(Velocity,Vector2.zero,12*Skirmish.Step);
-                Coast(map);
-                return;
-            }
             // Don't stack the road and catch-up bonuses into an
             // unplayably fast sprint. Bound the fallback step as well.
             if (run>0) speed=Mathf.Min(speed,6.4f);
