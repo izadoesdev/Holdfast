@@ -15,7 +15,7 @@ namespace Siltline
         readonly Vector2[] wraps=new Vector2[Wrappers];
         int wrapNext,trackCuts,trackRevision;
         float trackTime,nextWeather;
-        bool wrappersChanged;
+        bool wrappersChanged,hasPaths;
 
         internal struct Patch
         {
@@ -72,6 +72,7 @@ namespace Siltline
             ref var patch=ref paths[slot];
             if (patch.Cell!=cell && patch.Printed>0) return;
             patch.Press(cell,p,along.normalized,wheel,trackTime);
+            hasPaths=true;
         }
 
         bool Intact(Vector2 p) => map.Routes.Free(p,Travel.Foot) && !map.Sheltered(p) &&
@@ -79,12 +80,34 @@ namespace Siltline
 
         void WeatherTracks(float time)
         {
+            bool due=time>=nextWeather || time<trackTime;
             trackTime=time;
             bool rebuilt=trackCuts!=map.Cuts.Count || trackRevision!=map.Routes.Revision;
-            if (time<nextWeather && !rebuilt && !wrappersChanged) return;
-            nextWeather=time+.24f;
-            trackCuts=map.Cuts.Count;
-            trackRevision=map.Routes.Revision;
+            if (due || rebuilt)
+            {
+                nextWeather=time+.24f;
+                if (hasPaths) WeatherPaths(time,rebuilt);
+            }
+            if (rebuilt)
+            {
+                trackCuts=map.Cuts.Count;
+                trackRevision=map.Routes.Revision;
+                for (int i=0;i<wraps.Length;i++)
+                    if (wraps[i]!=Vector2.zero && !Intact(wraps[i]))
+                    {
+                        System.Array.Clear(trackTint,WrapperStart+i*WrapperSize,WrapperSize);
+                        wraps[i]=default;
+                        wrappersChanged=true;
+                    }
+            }
+            if (!wrappersChanged) return;
+            Publish(WrapperStart,WrapperSize*Wrappers,true);
+            wrappersChanged=false;
+        }
+
+        void WeatherPaths(float time,bool rebuilt)
+        {
+            hasPaths=false;
             int first=Patches,end=0;
             bool geometry=false;
             for (int i=0;i<paths.Length;i++)
@@ -92,12 +115,17 @@ namespace Siltline
                 ref var patch=ref paths[i];
                 if (patch.Cell==0) continue;
                 float strength=patch.Pressure(time);
-                if (strength==0 && patch.Printed==0) { patch=default; continue; }
-                if (patch.Printed==0 && strength<=2) continue;
+                if (patch.Printed==0 && strength<=2)
+                {
+                    if (strength==0) patch=default;
+                    else hasPaths=true;
+                    continue;
+                }
                 int offset=Count*4+PatchSize*i;
                 Vector2 p=patch.Point, along=patch.Axis*(patch.Rut ? .89f : .78f);
                 if ((patch.Printed==0 || rebuilt) && (!Intact(p) || !Intact(p+along) || !Intact(p-along)))
                     strength=0;
+                hasPaths|=strength>0;
                 bool road=map.OnRoad(p);
                 float peak=patch.Rut ? (road ? 55 : 84) : road ? 25 : 64;
                 byte alpha=(byte)Mathf.RoundToInt(peak*Mathf.Clamp01((strength-1.9f)*.186f));
@@ -119,18 +147,6 @@ namespace Siltline
                 if (strength==0) patch=default;
             }
             if (end>first) Publish(Count*4+first*PatchSize,(end-first)*PatchSize,geometry);
-
-            if (rebuilt)
-                for (int i=0;i<wraps.Length;i++)
-                    if (wraps[i]!=Vector2.zero && !Intact(wraps[i]))
-                    {
-                        System.Array.Clear(trackTint,WrapperStart+i*WrapperSize,WrapperSize);
-                        wraps[i]=default;
-                        wrappersChanged=true;
-                    }
-            if (!wrappersChanged) return;
-            Publish(WrapperStart,WrapperSize*Wrappers,true);
-            wrappersChanged=false;
         }
 
         void Publish(int start,int length,bool geometry)

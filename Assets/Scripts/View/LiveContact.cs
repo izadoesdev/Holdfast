@@ -22,7 +22,7 @@ namespace Siltline
         // cached triangular height patch, but never the solver or its history.
         partial struct LiveContact
         {
-            public float Detail, Knee, Palm, Grade;
+            public float SampledDetail, Detail, Knee, Palm, Grade;
             public bool Low;
             public bool Arms => Low || stepWeight>0 || vault>0;
             Vector3 anchor, bend;
@@ -41,7 +41,7 @@ namespace Siltline
                     this=default;
                     return;
                 }
-                Detail=detail;
+                SampledDetail=Detail=detail;
                 Low=f.Flat>0 || LevelTake(f.ClipName) || f.ClipName=="Dive";
                 Grade=0;
                 // Keep the same floor when zooming through the IK cutoff.

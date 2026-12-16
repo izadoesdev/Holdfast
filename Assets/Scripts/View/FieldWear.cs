@@ -150,8 +150,8 @@ namespace Siltline
                     if (firstSight.Count==PendingCoats) unriggedWear.Remove(firstSight.Dequeue());
                     firstSight.Enqueue(enemy.Key);
                 }
-                outside.Observe(game.Map,enemy.Key,enemy.Role,enemy.Motion,game.Ticks,wearPass,
-                    Profile.Roster[(int)enemy.Role].Human ? 0 : 1.2f);
+                outside.Observe(game.Map,enemy.Key,enemy.Stats.Family,enemy.Motion,game.Ticks,wearPass,
+                    enemy.Stats.Human ? 0 : 1.2f);
                 unriggedWear[enemy.Key]=outside;
                 return;
             }
@@ -160,7 +160,7 @@ namespace Siltline
                 f.Wear=prior;
                 unriggedWear.Remove(enemy.Key);
             }
-            f.Wear.Observe(game.Map,enemy.Key,enemy.Role,enemy.Motion,game.Ticks,wearPass,f.Vehicle?.Track ?? 0);
+            f.Wear.Observe(game.Map,enemy.Key,f.ModelRole,enemy.Motion,game.Ticks,wearPass,f.Vehicle?.Track ?? 0);
         }
 
         void FreightWear(Figure truck,in Motion pose,Force incoming)
