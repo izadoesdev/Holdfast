@@ -798,7 +798,7 @@ namespace Siltline
             }
             else
             {
-                f.Vehicle = new VehicleRig(body,unit.Model,model,Chassis(model));
+                f.Vehicle = new VehicleRig(body,unit.Model,model,Chassis(model),side);
                 f.Panels = Panels(model,f);
             }
         }

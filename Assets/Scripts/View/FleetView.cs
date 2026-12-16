@@ -140,7 +140,8 @@ namespace Siltline
             readonly Transform step, bow, mast;
             Vector2 mastTilt,mastRate;
             readonly Vector3 bowTravel;
-            public readonly Vector3 TailLight, RoofLight;
+            public readonly Vector3 TailLight, LoadingLight, RoofLight;
+            public readonly int Livery;
             readonly Vector3 extended, tip;
             readonly (int Tick,Vector3 Point)[] launches;
             public Vector3 Muzzle => Emitter.TransformPoint(tip);
@@ -191,9 +192,10 @@ namespace Siltline
             internal static float BeltGauge(string model) =>
                 model switch { "Mole"=>1.127f, "IFV"=>1.255f, "Tank"=>1.49f, _=>0 };
 
-            public VehicleRig(Transform body,string model,string asset,VehicleLayout layout=null)
+            public VehicleRig(Transform body,string model,string asset,VehicleLayout layout=null,int livery=1)
             {
                 Body=body;
+                Livery=livery;
                 layout??=new VehicleLayout(body,asset);
                 Hull=layout.Hull;
                 tip=layout.Tip;
@@ -226,6 +228,10 @@ namespace Siltline
                     "Tank"=>new Vector3(1.27f,1.355f,3.7f),
                     _=>new Vector3(.91f,.98f,2.79f)
                 };
+                // Only the carriers have separate amber lenses. The truck
+                // flashes the same red pair it uses for braking.
+                LoadingLight=model!="IFV" ? TailLight : rival
+                    ? new Vector3(1.307f,1.327f,2.877f) : new Vector3(1.29f,1.94f,2.79f);
                 // Presentation tuning: longitudinal and lateral compliance,
                 // spring rate relative to the empty truck, tread half-width.
                 (PitchGain,RollGain,RideRate,PrintWidth)=model switch

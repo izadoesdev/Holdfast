@@ -94,8 +94,15 @@ namespace Siltline
                 if (size>36) continue;
                 if (v.Role==Role.Ambulance)
                 {
+                    // The roof lenses use the viewer's team paint on either body.
+                    var tint=v.Rig.Livery switch
+                    {
+                        <0 => new Color(3.8f,.64f,.24f),
+                        0 => new Color(2.6f,2.5f,2.2f),
+                        _ => new Color(.48f,1.39f,3.8f)
+                    };
                     for (int s=-1;s<=1;s+=2)
-                        Beacon(v.Lamp(v.Rig.RoofLight,s),right,up,.205f,offset*1.28f+s*.25f,new Color(.48f,1.39f,3.8f));
+                        Beacon(v.Lamp(v.Rig.RoofLight,s),right,up,.205f,offset*1.28f+s*.25f,tint);
                 }
                 else if (v.Work>0 && v.Role is Role.Workshop or Role.Mole)
                 {
@@ -109,23 +116,25 @@ namespace Siltline
                         if (v.Rig.Spill>0 && size<22) Spoil(teeth,v.Rig.Spill,offset,right,up);
                     }
                 }
-                if (v.Role!=Role.Mole && (v.Rig.Brake>.04f || v.Work>0 && v.Role is Role.Hauler or Role.IFV))
-                    TailLights(v,offset,right,up);
+                bool loading=v.Work>0 && v.Role is Role.Hauler or Role.IFV;
+                if (v.Role!=Role.Mole && (v.Rig.Brake>.04f || loading))
+                    TailLights(v,offset,right,up,loading);
                 RoadDust(v,offset,size,right,up,side);
             }
             fleet.Clear();
         }
 
-        void TailLights(in Wake v,float clock,Vector3 right,Vector3 up)
+        void TailLights(in Wake v,float clock,Vector3 right,Vector3 up,bool loading)
         {
             // Steady under braking, paired flashes during loading.
+            var red=new Color(3.8f,.15f,.045f,.88f*v.Rig.Brake);
+            var signal=v.Role==Role.IFV ? new Color(3.4f,1.42f,.26f) : red;
             for (int s=-1;s<=1;s+=2)
             {
-                var p=v.Lamp(v.Rig.TailLight,s);
                 if (v.Rig.Brake>.04f)
-                    Puff(p,right*.29f,up*.18f,new Color(3.8f,.15f,.045f,.88f*v.Rig.Brake));
-                if (v.Work>0 && v.Role is Role.Hauler or Role.IFV)
-                    Beacon(p,right,up,.156f*v.Work,clock,new Color(3.2f,.48f,.054f));
+                    Puff(v.Lamp(v.Rig.TailLight,s),right*.29f,up*.18f,red);
+                if (loading)
+                    Beacon(v.Lamp(v.Rig.LoadingLight,s),right,up,.156f*v.Work,clock,signal);
             }
         }
 
