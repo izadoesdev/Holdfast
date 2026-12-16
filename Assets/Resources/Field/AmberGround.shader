@@ -49,8 +49,6 @@ Shader "Siltline/Amber ground"
             SAMPLER(sampler_Canopy);
             TEXTURE2D(_SnowRelief);
             SAMPLER(sampler_SnowRelief);
-            TEXTURE2D(_FieldWeather);
-            float4 _FieldWeatherUV;
             float4 _SnowArea;
             half _PowderWeight;
             float _FieldTime;
@@ -124,19 +122,6 @@ Shader "Siltline/Amber ground"
             {
                 half cut=SAMPLE_TEXTURE2D(_ClearedCrowns,sampler_LinearClamp,root/_Vale.xy).r;
                 return saturate(density*1.56h)*(1-cut);
-            }
-
-            // A drop dimples only the water surface. Decay the ring before
-            // it reaches the edge of its cell or becomes smaller than a pixel.
-            float2 Dimple(float2 xy)
-            {
-                float2 p=xy*1.7;
-                float seed=frac(dot(floor(p),float2(.754878,.56984)));
-                float age=frac(_FieldTime*(1.63+.52*seed)+seed*17);
-                float2 d=frac(p)-.5-.36*(frac(seed*float2(41,53))-.5);
-                float r=length(d);
-                float wave=(r-.28*age)*21;
-                return d/max(r,.001)*wave*saturate(1-abs(wave))*(1-age);
             }
 
             Varyings Vert(float3 position : POSITION, half3 normal : NORMAL, half4 mask : COLOR)
@@ -233,11 +218,9 @@ Shader "Siltline/Amber ground"
                         wet=reliefWeight*exposed*(1-smoothstep(.035,.48,height));
                         albedo*=lerp(half3(1,1,1),half3(.56,.63,.71),wet);
                     }
-                    if (any(_FieldWeatherUV.xy!=0))
+                    half3 weather=SurfaceWeather(xy);
+                    if (any(weather.gb>0))
                     {
-                        float2 wind=_FieldWeatherUV.xy;
-                        float2 at=float2(dot(xy,wind)+_FieldWeatherUV.z,dot(xy,float2(-wind.y,wind.x)));
-                        half3 weather=SAMPLE_TEXTURE2D_LOD(_FieldWeather,sampler_LinearRepeat,at,0).rgb;
                         half earth=max(dug,lerp(soil,1,stones));
                         half damp=weather.g*lerp(.34h,1,earth);
                         albedo*=1-half3(.38,.32,.26)*damp*(1-wet);
@@ -254,9 +237,7 @@ Shader "Siltline/Amber ground"
                                 *(1-smoothstep(level-.046,level+.046,bed));
                             if (pool>0)
                             {
-                                float2 tilt=0;
-                                half drops=weather.r*(1-smoothstep(12,39,unity_OrthoParams.y));
-                                if (drops>0) tilt=Dimple(xy)*(.37*drops);
+                                float2 tilt=RainTilt(xy,_FieldTime,weather.r);
                                 n=normalize(lerp(n,float3(tilt.x,1,tilt.y),.94*pool));
                             }
                         }

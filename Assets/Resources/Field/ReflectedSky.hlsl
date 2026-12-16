@@ -45,6 +45,38 @@ half BorderVisibility(float2 at)
     return _Vale.w>0 ? 1-smoothstep(0,max(1,_Vale.w),max(side.x,side.y)) : 1;
 }
 
+TEXTURE2D(_FieldWeather);
+float4 _FieldWeatherUV;
+
+// Sample before branching on puddle coverage so the pixel footprint
+// spans continuous world coordinates even at a pool's edge.
+half3 SurfaceWeather(float2 xy)
+{
+    float2 wind=_FieldWeatherUV.xy;
+    if (all(wind==0)) return 0;
+    float2 at=float2(dot(xy,wind)+_FieldWeatherUV.z,dot(xy,float2(-wind.y,wind.x)));
+    half3 weather=SAMPLE_TEXTURE2D_LOD(_FieldWeather,sampler_LinearRepeat,at,0).rgb;
+    // A crest is about 28 mm wide. Filter out unresolved drops on oblique
+    // surfaces without fading the soil moisture or accumulated water.
+    float pixel=max(length(ddx(xy)),length(ddy(xy)));
+    weather.r*=(1-smoothstep(.012,.034,pixel))*(1-smoothstep(12,39,unity_OrthoParams.y));
+    return weather;
+}
+
+// Each impact stays in world space for its full life, on the field clock.
+float2 RainTilt(float2 xy,float seconds,half rain)
+{
+    if (rain<=0) return 0;
+    float2 p=xy*1.7;
+    float seed=frac(dot(floor(p),float2(.754878,.56984)));
+    float age=frac(seconds*(1.63+.52*seed)+seed*17);
+    float2 d=frac(p)-.5-.36*(frac(seed*float2(41,53))-.5);
+    float r=length(d);
+    float wave=(r-.28*age)*21;
+    float strength=.37*rain*smoothstep(0,.1,age)*(1-age);
+    return d/max(r,.001)*wave*saturate(1-abs(wave))*strength;
+}
+
 half3 ValleyMist(half3 colour, float3 world)
 {
     float border=_Vale.w;

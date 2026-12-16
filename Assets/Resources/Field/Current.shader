@@ -152,6 +152,11 @@ Shader "Siltline/Alder River"
                 water*=fill;
                 if (nearWater>0)
                 {
+                    // Keep the current and wakes intact below the reflection.
+                    // Drop rings scatter broad glints into smaller highlights.
+                    float2 drops=RainTilt(xy,t,SurfaceWeather(xy).r*(1-bank));
+                    tilt+=drops;
+                    glint*=1-saturate(4*length(drops));
                     half3 normal=normalize(float3(tilt.x,1,tilt.y));
                     half3 eye=GetWorldSpaceNormalizeViewDir(v.world);
                     half horizon=1-saturate(dot(eye,normal));
