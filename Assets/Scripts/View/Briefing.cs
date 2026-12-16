@@ -134,11 +134,16 @@ namespace Siltline
             Band(470,515,470,507,81,100);
         }
 
-        void DistrictChart(Rect box,Vale layout)
+        // The battle behind setup still has its old viewer. LocalSide defaults to Alder without a seat.
+        bool PreviewingBattle => play.AtTitle || play.Menu is Panel.Setup or Panel.Lan;
+        int BriefingSide => PreviewingBattle ? play.Lan.LocalSide : Game.Viewer;
+        Color32 BriefingTint(int side) => side==BriefingSide ? friendlyMark : accent;
+        static bool DefendsBase(BattleMode mode,int side) => mode==(side>0 ? BattleMode.Holdout : BattleMode.Breakthrough);
+
+        void DistrictChart(Rect box,Vale layout,MatchRules rules)
         {
             bool setup=play.Menu==Panel.Setup;
             Survey(box,layout);
-            bool towns=setup?play.Setup.Towns:Game.Rules.Towns;
             if (setup)
             {
                 for (int n=1;n<8;n++)
@@ -148,11 +153,11 @@ namespace Siltline
             }
             for (int i=0;i<2;i++)
             {
-                var f=i==0?Game.Company:Game.Rival;
+                int side=i==0?1:-1;
                 var p=i==0 ? layout.home : Battlefield.Mirror(layout.home);
                 var center=new Vector2(box.x+box.width*p.x/Battlefield.Width,box.yMax-box.height*p.y/Battlefield.Height);
-                var color=(setup ? f.Side>0 : f.Side==Game.Viewer)?friendlyMark:accent;
-                if (setup && !towns && (play.Setup.Mode==BattleMode.Conquest || (play.Setup.Mode==BattleMode.Holdout)==(i==0)))
+                var color=BriefingTint(side);
+                if (setup && (rules.Mode==BattleMode.Conquest || DefendsBase(rules.Mode,side)))
                 {
                     float pulse=Mathf.Repeat(play.MenuTime*.55f,1);
                     Dot(center,36+pulse*46,Fade(white,.9f*(1-pulse)),true);
@@ -160,8 +165,16 @@ namespace Siltline
                 }
                 Dot(center,22,color);
                 Icon(10,center.x-7,center.y-7,14,ink);
+                if (setup || play.Menu==Panel.Guide)
+                {
+                    var faction=rules.FactionFor(side);
+                    float left=box.x+(setup?6+i*215:i*207),top=box.yMax+(setup?13:10);
+                    Crest(faction,left,top,18,color);
+                    Text(Join(side>0?"FOB Alder  /  ":"FOB Thorn  /  ",FactionName(faction)),
+                        left+(setup?26:24),top+9,setup?18:17,paper,Type.Heavy,max:setup?176:169);
+                }
             }
-            if (!towns) return;
+            if (!rules.Towns) return;
             var district=Town.District(layout);
             for (int i=0;i<district.Length;++i)
             {
@@ -169,7 +182,8 @@ namespace Siltline
                 var center=new Vector2(box.x+box.width*place.point.x/Battlefield.Width,
                     box.yMax-box.height*place.point.y/Battlefield.Height);
                 Dot(center,16,ink);
-                Dot(center,10,setup ? amber : OwnerTint(Game.Towns[i].Owner),ring:!setup && Game.Towns[i].Owner==0);
+                int owner=PreviewingBattle ? 0 : Game.Towns[i].Owner;
+                Dot(center,10,setup ? amber : OwnerTint(owner),ring:!setup && owner==0);
                 if (setup) Tag(place.name,center+Vector2.up*19,paper,14,bounds:box);
             }
         }
@@ -269,11 +283,25 @@ namespace Siltline
             _ => "LOW WATER"
         };
 
-        // Only a LAN battle commanded from FOB Thorn reads the deadline modes in reverse.
-        string Objective(MatchRules rules,Vale layout) => rules.Towns && layout.OpenCountry
-            ? Phrase("Hold flags to score {0} points.",rules.TownTarget)
-            : Game.Viewer<0 && rules.Mode==BattleMode.Holdout ? "Take FOB Alder before time runs out."
-            : Game.Viewer<0 && rules.Mode==BattleMode.Breakthrough ? "Hold FOB Thorn until time runs out." : rules.Objective;
+        string Objective(MatchRules rules,Vale layout)
+        {
+            if (rules.Towns && layout.OpenCountry) return Phrase("Hold flags to score {0} points.",rules.TownTarget);
+            if (rules.Deadline==0 || BriefingSide>0) return rules.Objective;
+            return DefendsBase(rules.Mode,BriefingSide) ? "Hold FOB Thorn until time runs out." : "Take FOB Alder before time runs out.";
+        }
+
+        static string ControlPoint(Vale layout) => layout.OpenCountry?"flag":"town";
+
+        string ObjectiveDetail(MatchRules rules,Vale layout)
+        {
+            if (rules.Towns)
+                return Join("Each uncontested ",ControlPoint(layout)," scores 1/s. Hold three for ",Join(Minutes(rules.TownTarget/3),"."));
+            if (rules.Mode==BattleMode.Conquest)
+                return "You can retake a lost base while you still hold another.";
+            return DefendsBase(rules.Mode,BriefingSide)
+                ? Join("You lose if ",BriefingSide>0?"Alder":"Thorn"," falls. Take all enemy FOBs to win early.")
+                : "You lose if time expires or your last FOB falls.";
+        }
 
         string OpenCountryHelp => Phrase("Main FOB provides research and {0} extra unit slots.",Force.OpenSlots);
 
@@ -325,7 +353,7 @@ namespace Siltline
             var plate=new Rect(w-x-414,h-192,414,148);
             PanelPlate(plate,ink);
             var map=new Rect(plate.x+12,plate.y+12,155,124);
-            DistrictChart(map,layout);
+            DistrictChart(map,layout,Game.Rules);
             Border(map,steel);
             float left=map.xMax+18;
             Text(layout.Name,left,plate.y+38,27,white,Type.Heavy,max:212);
@@ -523,6 +551,17 @@ namespace Siltline
             else if (step==0 && lan.Stage==LanStage.Failed) play.Act(Action.LanRetry);
         }
 
+        string LanSummary(LanSession lan)
+        {
+            if (lan.Revision==0)
+                return "Play together against the AI, or put players on both sides. Each player has their own camera.";
+            var rules=lan.Rules;
+            string goal=rules.Towns ? Phrase(" / {0} points",rules.TownTarget) :
+                rules.Deadline>0 ? Phrase(" / {0} min",rules.Minutes) : " / No time limit";
+            string ai=lan.Versus ? Join(" / ",difficulties[(int)rules.Rival]," AI if Thorn disconnects") : " / Co-op against the AI";
+            return Join(lan.Summary,ai,goal,Phrase(" / {0} supplies per side",rules.Supplies));
+        }
+
         void LanLobby()
         {
             var lan=play.Lan;
@@ -533,10 +572,9 @@ namespace Siltline
             float x=r.x,y=r.y;
             PanelPlate(new Rect(x-30,y-28,r.width+60,height+56),ink);
             Text("LAN battle",x,y+23,46,white,Type.Heavy);
-            Code(lan.Hosting?"HOST":lan.Guest?Join("GUEST   /   SEAT ",Number(lan.LocalSeat+1)):
+            Code(lan.Hosting?"HOST":lan.LocalSeat>=0?Join("GUEST   /   SEAT ",Number(lan.LocalSeat+1)):
                 Join("UP TO ",Number(LanSession.MaxPlayers)," PLAYERS"),r.xMax,y+24,amber,16,Align.Right);
-            Text(browse || failed?"Play together against the AI, or put players on both sides. Each player has their own camera.":
-                lan.Versus ? lan.Summary : Join(lan.Summary,"   /   Co-op against the AI"),x,y+69,21,paper,max:r.width);
+            Text(LanSummary(lan),x,y+69,21,paper,max:r.width);
             Block(x,y+97,r.width,1,steel);
             Block(x,r.yMax-66,r.width,1,steel);
             Button(new Rect(x,r.yMax-48,154,48),"Back   [Esc]",Action.Back);
@@ -588,12 +626,12 @@ namespace Siltline
                 bool hot=editable && Hitbox(side,Action.LanSide,id:i);
                 if (editable) ControlFace(side,hot);
                 var faction=lan.Rules.FactionFor(seat.Side);
-                Crest(faction,side.x+10,side.center.y-9,18,alder?friendlyMark:accent);
+                Crest(faction,side.x+10,side.center.y-9,18,BriefingTint(seat.Side));
                 Text(Join(alder?"Alder  /  ":"Thorn  /  ",FactionName(faction)),side.x+36,side.center.y,18,
                     hot?white:paper,Type.Heavy,max:side.width-44);
                 string state=seat.Host?"HOST":seat.Ready?"READY":"NOT READY";
                 Code(state,x+590,row.center.y,seat.Host || seat.Ready?calm:amber,14);
-                if (!seat.Host || !mine) Code(Join(Number(seat.PingMs)," MS"),x+730,row.center.y,quiet,14,Align.Right);
+                if (!seat.Host) Code(Join(Number(seat.PingMs)," MS"),x+730,row.center.y,quiet,14,Align.Right);
                 if (lan.Hosting && !seat.Host)
                 {
                     var kick=new Rect(r.xMax-112,row.y+3,112,40);
@@ -766,18 +804,10 @@ namespace Siltline
             Text("Game mode",x,y+217,19,paper,Type.Heavy);
             var map=new Rect(w-x-424,y+54,424,339);
             Block(map.x,y+53,map.width,1,steel);
-            DistrictChart(map,layout);
+            DistrictChart(map,layout,rules);
             Border(map,steel);
             Text(layout.Name,map.x,map.y-27,27,white,Type.Heavy);
             Code($"{Battlefield.Width} x {Battlefield.Height} m",map.xMax,map.y-27,quiet,14,Align.Right);
-            for (int i=0;i<2;i++)
-            {
-                var faction=rules.FactionFor(i==0?1:-1);
-                float left=map.x+i*215;
-                Crest(faction,left+6,map.yMax+13,18,i==0?friendlyMark:accent);
-                Text(Join(i==0?"FOB Alder  /  ":"FOB Thorn  /  ",FactionName(faction)),
-                    left+32,map.yMax+22,18,paper,Type.Heavy,max:176);
-            }
             for (int i=0;i<FieldGame.DistrictCount;i++)
             {
                 var id=(District)i;
@@ -797,13 +827,7 @@ namespace Siltline
                 Option(new Rect(x+137*i,y+235,133,44),MatchRules.Title(mode),Action.ChangeMode,rules.Mode==mode,(int)mode);
             }
             Text(Objective(rules,layout),x,y+302,21,white,Type.Heavy,max:546);
-            Text(rules.Mode switch
-            {
-                BattleMode.TownControl => $"Each {(layout.OpenCountry ? "flag" : "town")} scores 1/s. Hold three for {Minutes(rules.TownTarget/3)} to win.",
-                BattleMode.Holdout => "Lose Alder and you lose. Take all enemy FOBs for an early win.",
-                BattleMode.Breakthrough => "You lose if time expires or your last FOB falls.",
-                _ => "You can retake a lost base while you still hold another."
-            },x,y+328,18,quiet,max:546);
+            Text(ObjectiveDetail(rules,layout),x,y+328,18,quiet,max:546);
             Block(x,y+350,546,1,steel);
             if (rules.Deadline>0)
                 Choices(x,y+361,"Minutes",Action.Duration,rules.Minutes,"",546,5,10,15,20,30);
@@ -820,7 +844,8 @@ namespace Siltline
             Text("Difficulty",x,y+484,20,paper,Type.Heavy);
             for (int i=0;i<difficulties.Length;i++)
                 Option(new Rect(x+186+i*121,y+463,116,42),difficulties[i],Action.Rival,(int)rules.Rival==i,i);
-            Text($"Rival reviews plans every {rules.ReviewInterval/20f:0.#}s and responds after {rules.StaffDelay/20}s.",
+            Text(play.Lan.Versus ? "Difficulty applies if the AI takes over for disconnected Thorn players." :
+                $"Rival reviews plans every {rules.ReviewInterval/20f:0.#}s and responds after {rules.StaffDelay/20}s.",
                 x,y+524,17,quiet,max:546);
             Button(new Rect(x,y+544,144,54),"Back   [Esc]",Action.Back);
             Button(new Rect(x+165,y+544,381,54),play.Lan.Hosting?"Host game    [Enter]":"Deploy    [Enter]",Action.Deploy,true);
@@ -1045,7 +1070,7 @@ namespace Siltline
                 ("Wheel / = / -","Zoom in or out"),
                 ("Num+ / Num-","Zoom with the keypad"),
                 ("Q / E","Rotate the view"),
-                ("Home / O","FOB Alder / FOB Thorn"),
+                ("Home / O","Your base / rival base"),
                 ("Backtick","Show the whole district"),
             }),
             ("Map, radio and Reaper Drone",new[] {
@@ -1148,34 +1173,20 @@ namespace Siltline
 
         void GuideEssentials(Rect box)
         {
-            var layout=Game.Map.Layout;
-            var rules=Game.Rules;
+            var layout=PreviewingBattle?play.SelectedLayout:Game.Map.Layout;
+            var rules=PreviewingBattle?play.Setup:Game.Rules;
+            bool hasLab=PreviewingBattle?layout.OpenCountry:Game.Own.HasLab;
             float x=box.x,y=box.y;
             const float width=400;
             Text(layout.Name,x,y+16,29,white,Type.Heavy,max:215);
             Text(MatchRules.Title(rules.Mode),x+width,y+17,22,ice,Type.Heavy,Align.Right,max:175);
             var map=new Rect(x,y+47,width,width*.8f);
-            DistrictChart(map,layout);
+            DistrictChart(map,layout,rules);
             Border(map,steel);
-            for (int i=0;i<2;i++)
-            {
-                int side=i==0?1:-1;
-                var faction=rules.FactionFor(side);
-                float origin=x+i*207;
-                Crest(faction,origin,map.yMax+10,18,side==Game.Viewer ? friendlyMark : accent);
-                Text(Join(side>0?"FOB Alder  /  ":"FOB Thorn  /  ",FactionName(faction)),origin+24,map.yMax+19,
-                    17,paper,Type.Heavy,max:169);
-            }
             Text(Objective(rules,layout),x,y+427,22,white,Type.Heavy,max:width);
-            Text(rules.Towns ? Phrase("Hold a neutral flag with infantry for {0}s to capture it.",Town.Seconds) :
-                Phrase("Infantry take an undefended base in {0} seconds.",Site.CaptureSeconds),x,y+456,18,paper,max:width);
-            Text(rules.Mode switch
-            {
-                BattleMode.TownControl => "Each flag earns 1 point/s. Contested flags stop scoring.",
-                BattleMode.Holdout => Game.Viewer<0 ? "Capture Alder before the deadline." : "Lose Alder and you lose. Take all bases to win early.",
-                BattleMode.Breakthrough => Game.Viewer<0 ? "Keep Thorn until time expires." : "Keep a base of your own until you take Thorn.",
-                _ => "You can retake a lost base while you still hold another."
-            },x,y+481,18,paper,max:width);
+            Text(ObjectiveDetail(rules,layout),x,y+456,18,paper,max:width);
+            Text(rules.Towns ? Join("Hold a neutral ",ControlPoint(layout)," with infantry for ",Phrase("{0}s to capture it.",Town.Seconds)) :
+                Phrase("Infantry take an undefended base in {0} seconds.",Site.CaptureSeconds),x,y+481,18,paper,max:width);
 
             float left=x+width+46,span=box.xMax-left;
             Block(left-23,y,1,box.height,steel);
@@ -1190,10 +1201,10 @@ namespace Siltline
             }
             Tip("Look around","Pan with WASD, scroll to zoom and turn with Q or E. Home and O show the bases.");
             Tip("Select units","Click a unit or drag a box around several. Shift-click to add or remove a unit.");
-            Tip("Move",rules.Towns ? "Right-click ground or a flag name on the map. Only infantry can claim flags." :
+            Tip("Move",rules.Towns ? Join("Right-click ground or a ",ControlPoint(layout)," name on the map. Only infantry can claim it.") :
                 "Right-click ground or an enemy base on the map. Send infantry to capture a base.");
             Tip("Build, recruit and research","Z opens Build. R opens Recruit. Click a card or press its number. U opens Research.",
-                Game.Own.HasLab ? "Choose a study or turn on Auto. Your lab handles one study at a time." :
+                hasLab ? "Choose a study or turn on Auto. Your lab handles one study at a time." :
                 layout.OpenCountry ? "Queue a study now. Retake your main FOB to restart research." :
                 "Queue a study now. Build a research lab in a base area to start work.");
             Tip("Pause and speed",play.Lan.Active ? "Space pauses or resumes for all players. [ and ] change the shared speed." :
