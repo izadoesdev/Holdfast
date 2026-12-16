@@ -4,21 +4,48 @@ namespace Siltline
 {
     public sealed partial class Trenchworks
     {
-        const float RopeHeight=10.6f, SupportHeight=12.8f, TrackOffset=2.04f, RopeRadius=.032f;
+        const float RopeHeight=10.6f, SupportHeight=12.8f, TrackOffset=2.04f, RopeRadius=.038f;
         const float CabinLength=2.89f, CabinWidth=1.97f, CabinDrop=3.685f;
-        Vector3 valley, saddle, summit;
+        Vector3 valley, summit;
         Transform uphill, downhill;
+        float cableSag, carTime=-1;
 
-        // Both cars and the drawn ropes use the same two sagging spans.
+        // One parabola through all three supports keeps the pitch continuous over the tower.
         Vector3 CablePoint(float x,int side)
         {
-            var a=x<saddle.x?valley:saddle;
-            var b=x<saddle.x?saddle:summit;
-            float t=Mathf.InverseLerp(a.x,b.x,x);
-            var p=Vector3.Lerp(a,b,t);
-            p.y-=3.32f*t*(1-t);
+            float t=Mathf.InverseLerp(valley.x,summit.x,x);
+            var p=Vector3.Lerp(valley,summit,t);
+            p.y-=cableSag*t*(1-t);
             p.z+=side*TrackOffset;
             return p;
+        }
+
+        // Share rings across the entire rope. No end caps or cracks at the metre joins.
+        void Cable(int side)
+        {
+            const int sides=6;
+            for (float x=valley.x;x<=summit.x;x++)
+            {
+                var at=CablePoint(x,side);
+                var along=CablePoint(x+.5f,side)-CablePoint(x-.5f,side);
+                var up=Vector3.Cross(Vector3.forward,along).normalized;
+                int start=positions.Count;
+                for (int i=0;i<sides;i++)
+                {
+                    float angle=i*(2*Mathf.PI/sides);
+                    var normal=up*Mathf.Cos(angle)+Vector3.forward*Mathf.Sin(angle);
+                    positions.Add(at+normal*RopeRadius);
+                    normals.Add(normal);
+                    colors.Add(black);
+                    grains.Add(new Vector2(0,2));
+                }
+                if (x==valley.x) continue;
+                for (int i=0;i<sides;i++)
+                {
+                    int a=start+i,b=start+(i+1)%sides;
+                    Quad(a-sides,b-sides,b,a,normals[a]);
+                }
+            }
         }
 
         // Hang each roller from its own axle height, including on the sloping saddle.
@@ -33,7 +60,10 @@ namespace Siltline
         {
             valley=Vale.LowerLift.World(field.Natural(Vale.LowerLift)+RopeHeight);
             summit=Vale.UpperLift.World(field.Natural(Vale.UpperLift)+RopeHeight);
-            saddle=Vale.LiftTower.World(field.Natural(Vale.LiftTower)+SupportHeight);
+            var saddle=Vale.LiftTower.World(field.Natural(Vale.LiftTower)+SupportHeight);
+            float tower=Mathf.InverseLerp(valley.x,summit.x,saddle.x);
+            cableSag=(Mathf.Lerp(valley.y,summit.y,tower)-saddle.y)/(tower*(1-tower));
+            Debug.Assert((CablePoint(saddle.x,0)-saddle).sqrMagnitude<.000001f);
             Terminal(valley,1,teal);
             Terminal(summit,-1,oxide);
             origin=saddle;
@@ -57,9 +87,8 @@ namespace Siltline
             }
             for (int k=0;k<32;k++) Box(0,-12+k*.36f,-.68f,.91f,.05f,.07f,ivory);
             origin=Vector3.zero;
-            for (int side=-1;side<=1;side+=2)
-            for (float x=valley.x;x<summit.x;x++)
-                Spar(CablePoint(x,side),CablePoint(x+1,side),RopeRadius,black);
+            Cable(-1);
+            Cable(1);
             FinishSection("East ridge · lift cables");
             uphill=Cabin("Ridge car 1",red,1);
             downhill=Cabin("Ridge car 2",gold,2);
@@ -134,16 +163,34 @@ namespace Siltline
             const float baseHeight=.15f;
             Box(0,-CabinDrop+baseHeight*.5f,0,2.66f,baseHeight,1.77f,black);
             for (int i=-2;i<=2;i++) Box(i*.66f,-2.12f,0,.068f,1.18f,1.83f,paint);
+            Box(0,-2.12f,0,2.71f,1.18f,.068f,paint);
             for (int i=0;i<number;i++) Box(.14f*i,-3.15f,0,.081f,.4f,1.86f,ivory);
             return FinishSection(name);
         }
 
         internal void LiftTime(float time)
         {
-            // Counterbalanced pair. Dwell at each platform before reversing.
-            float t=Mathf.SmoothStep(0,1,Mathf.InverseLerp(2,22,Mathf.PingPong(time,24)));
-            uphill.localPosition=CablePoint(Mathf.Lerp(valley.x,summit.x,t),-1);
-            downhill.localPosition=CablePoint(Mathf.Lerp(summit.x,valley.x,t),1);
+            const float trip=20, ramp=3, dwell=4;
+            float t=Mathf.Clamp(Mathf.PingPong(time,trip+dwell)-dwell*.5f,0,trip);
+            if (t==carTime) return;
+            carTime=t;
+
+            // Integrate a smooth speed ramp into a constant haul. The suspended
+            // body lags acceleration about the grip and settles before boarding.
+            float edge=Mathf.Min(t,trip-t);
+            float travel=edge-ramp*.5f, lean=0;
+            if (edge<ramp)
+            {
+                float u=edge/ramp;
+                travel=ramp*u*u*u*u*(2.5f+u*(u-3));
+                float acceleration=4*u*(1-u);
+                lean=2.5f*acceleration*acceleration;
+            }
+            float progress=travel/(trip-ramp);
+            if (t>trip*.5f) { progress=1-progress; lean=-lean; }
+            var swing=lean==0 ? Quaternion.identity : Quaternion.AngleAxis(lean,Vector3.forward);
+            uphill.SetLocalPositionAndRotation(CablePoint(Mathf.Lerp(valley.x,summit.x,progress),-1),Quaternion.Inverse(swing));
+            downhill.SetLocalPositionAndRotation(CablePoint(Mathf.Lerp(summit.x,valley.x,progress),1),swing);
         }
     }
 }

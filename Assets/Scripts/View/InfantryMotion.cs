@@ -255,6 +255,8 @@ namespace Siltline
             Dress(f,key,kit);
             f.Phase=MotionPhase(key);
             f.Prints=default;
+            f.Distant=default;
+            f.OverviewFrame=-1;
             // Never carry the previous occupant's fall, task or gesture into
             // a new roll call. Ordinary culling never comes through here.
             f.Placed=f.WindowBlend=f.Striding=false;
@@ -486,6 +488,113 @@ namespace Siltline
 
         const float MaxStepSquared=1.44f;
 
+        // The drag take walks backwards along the sampled path.
+        static Vector2 BodyFacing(in Motion pose) => pose.Dragging ? -pose.Facing : pose.DisplayFacing;
+        static bool Fallen(in Motion pose) => pose.Dead || pose.Health==Condition.Unable || pose.Pose==Duty.Evacuated;
+        static bool Peeking(in Motion pose,bool trench,bool moving) =>
+            trench && (pose.Exposed || pose.Aiming) && pose.Stance!=Stance.Prone && !moving && !pose.Low;
+        static float VerticalTravel(bool continuous,float dt,float speed) =>
+            continuous ? dt*(2.1f+speed*.68f) : float.PositiveInfinity;
+
+        // Keep turning the same way through the 180 degree seam at every zoom.
+        static float TurnError(Vector3 facing,Vector3 desired,float rate,float seed)
+        {
+            float error=Vector3.SignedAngle(facing,desired,Vector3.up);
+            if (Mathf.Abs(error)>171)
+            {
+                float sign=Mathf.Abs(rate)>12 ? Mathf.Sign(rate) : seed<.5f ? -1 : 1;
+                if (error*sign<0) error+=360*sign;
+            }
+            return error;
+        }
+
+        // Keep the rig's last sample intact for paused zoom reversals. Only
+        // consecutive displayed samples can carry a step through overview.
+        struct DistantMotion
+        {
+            public int NextPass;
+            public Vector2 Position;
+            public float Clock, Cycle, Height, Sway, TurnRate;
+            public bool Follows(int pass,float phase,float dt,Vector2 point) =>
+                NextPass==pass && phase>=Clock && phase-Clock<=dt+Skirmish.Step &&
+                (point-Position).sqrMagnitude<MaxStepSquared;
+        }
+
+        Matrix4x4 DistantPose(Figure f,in Motion pose,float floor,float phase,float dt)
+        {
+            ref var last=ref f.Distant;
+            if (f.Placed)
+            {
+                last.NextPass=wearPass;
+                last.Clock=f.PosedPhase;
+                last.Position=f.Point;
+                last.Cycle=FreeStride(f.ClipName) ? f.Clip.normalizedTime-Midstance(f.ClipName) : f.Phase;
+                last.TurnRate=f.Feet.Rate;
+                last.Height=1-.83f*Mathf.Max(f.Flat,LevelTake(f.ClipName) ? f.Depth : Depth(f.ClipName));
+                last.Sway=f.Striding ? 1 : 0;
+            }
+            bool continuous=last.Follows(wearPass,phase,dt,pose.Position);
+            bool fallen=Fallen(pose);
+            bool low=fallen || pose.Stance==Stance.Prone || pose.Diving;
+            var point=pose.Position;
+            var room=pose.Building>=0 ? game.Structures[pose.Building] : null;
+            bool window=PlaceAtPost(f,pose,room,fallen,continuous,phase,dt,ref point);
+            if (room is { CanAdapt:true } && pose.Post<0 && !low)
+            {
+                var steps=new StepRun(room,point,pose.Storey,game.Map.Natural(room.Center),game.Map.Elevation(point));
+                if (steps.Along!=Vector2.zero) floor=steps.Height;
+            }
+            else if (room==null && !fallen && f.SampleWeight>0)
+                floor=Mathf.Max(floor,f.SampleNatural+LandingSurface.Boards);
+            f.DisplayPoint=point.World(Mathf.MoveTowards(f.DisplayPoint.y,floor,VerticalTravel(continuous,dt,pose.Speed)));
+
+            var forward=BodyFacing(pose);
+            if (pose.ActionFacing.sqrMagnitude>.5f && (pose.Throwing || pose.Aiming && pose.Speed<.22f))
+                forward=pose.ActionFacing;
+            bool peeking=Peeking(pose,!pose.Indoors && f.SampleWeight>1.09f,pose.Speed>.22f);
+            float height=low ? .17f : window ? Mathf.Lerp(.72f,1,f.Rise) : peeking ? 1 :
+                pose.Low || pose.Indoors || pose.Stance==Stance.Crouch || pose.Pose is Duty.Resting or Duty.Working ? .72f : 1;
+            float sway=low ? 0 : Mathf.InverseLerp(.12f,1.36f,pose.Speed);
+            if (!continuous)
+            {
+                f.Bearing=forward.sqrMagnitude>.001f ? Quaternion.LookRotation(-forward.World(0)) : Quaternion.identity;
+                last.TurnRate=0;
+                last.Cycle=f.Phase;
+                last.Height=height;
+                last.Sway=sway;
+            }
+            else if (dt>0)
+            {
+                var facing=f.Bearing*Vector3.back;
+                var desired=forward.World(0);
+                if (!fallen && forward.sqrMagnitude>.001f && (facing-desired).sqrMagnitude>.000003f)
+                {
+                    float error=TurnError(facing,desired,last.TurnRate,f.Phase);
+                    float turn=Mathf.SmoothDamp(0,error,ref last.TurnRate,.15f,low ? 104 : 300,dt);
+                    f.Bearing=(Quaternion.AngleAxis(turn,Vector3.up)*f.Bearing).normalized;
+                }
+                else last.TurnRate=0;
+                last.Height=Mathf.MoveTowards(last.Height,height,dt*(fallen ? 1.9f : 1.14f));
+                last.Sway=Mathf.MoveTowards(last.Sway,sway,dt*6);
+                if (last.Sway>0)
+                    last.Cycle=Mathf.Repeat(last.Cycle+Vector2.Distance(pose.Position,last.Position)/(2*StepLength(pose,low,f.Stature)),1);
+            }
+            last.Clock=phase;
+            last.NextPass=wearPass+1;
+            last.Position=pose.Position;
+            var bearing=f.Bearing;
+            float stature=last.Height;
+            if (last.Sway>0)
+            {
+                // One weight transfer per stride, one compression per footfall.
+                float side=Mathf.Cos(last.Cycle*(2*Mathf.PI));
+                bearing*=Quaternion.AngleAxis(1.35f*side*last.Sway,Vector3.forward);
+                stature+=.021f*(1-2*side*side)*last.Sway;
+            }
+            Debug.Assert(stature>0 && float.IsFinite(stature) && float.IsFinite(f.DisplayPoint.y));
+            return Matrix4x4.TRS(f.DisplayPoint,bearing,new Vector3(f.Person.Width,stature,1.13f)*f.Stature);
+        }
+
         // Travel, pelvis heading and attention are independent. Only use
         // consecutive visible positions; never read a route or a target here.
         struct Footwork
@@ -513,7 +622,7 @@ namespace Siltline
             public float SolePin(bool right) => soleLoad[right ? 1 : 0];
             public float RecoveryHeight(bool right) => recovery[right ? 1 : 0];
 
-            public void Face(Figure f,in Motion pose,Vector2 forward,BearingStyle style,float phase,float dt)
+            public void Face(Figure f,in Motion pose,Vector2 forward,BearingStyle style,float phase,float dt,bool returning)
             {
                 // A pan away and back on pause is still the same sample.
                 // A later sighting must never close a step across the gap.
@@ -526,7 +635,11 @@ namespace Siltline
                 var travel=pose.Position-f.Point;
                 bool seen=f.Placed && f.RejoinOffset==Vector2.zero && travel.sqrMagnitude<MaxStepSquared &&
                     f.Action.Frame==Time.frameCount-1;
-                if (!seen) this=default;
+                if (!seen)
+                {
+                    this=default;
+                    if (returning) Rate=f.Distant.TurnRate;
+                }
                 sampled=phase;
                 Frozen=false;
                 Continuous=seen;
@@ -556,17 +669,12 @@ namespace Siltline
                     float twist=Mathf.Clamp(arc,-limit,limit)*(1-Mathf.SmoothStep(0,1,(Mathf.Abs(arc)-93)/73));
                     desired=Quaternion.AngleAxis(-twist,Vector3.up)*look;
                 }
-                if (!f.Placed)
+                if (!f.Placed && !returning)
                 {
                     f.Bearing=Quaternion.LookRotation(-desired);
                     facing=desired;
                 }
-                float error=Vector3.SignedAngle(facing,desired,Vector3.up);
-                if (Mathf.Abs(error)>171)
-                {
-                    float sign=Mathf.Abs(Rate)>12 ? Mathf.Sign(Rate) : f.Phase<.5f ? -1 : 1;
-                    if (error*sign<0) error+=360*sign;
-                }
+                float error=TurnError(facing,desired,Rate,f.Phase);
                 float cap=pose.Pose==Duty.Carrying ? 207 : 318-44*load;
                 cap=Mathf.Lerp(cap,104,f.Flat);
                 if (pose.Diving) cap=540;
@@ -579,7 +687,7 @@ namespace Siltline
                 bool brace=LevelTake(f.ClipName) && (still || f.Depth>KneeDepth && !pose.Diving) ||
                     still && !pose.Aiming && (f.Striding || Stop.Active || pose.Stance==Stance.Prone || f.Flat>0);
                 if (still && !pose.Aiming) cap=Mathf.Min(cap,211-37*load+21*style.Drive);
-                if (f.Placed)
+                if (f.Placed || returning && dt>0)
                 {
                     if (brace || Mathf.Abs(error)<(still && !pose.Aiming ? 7 : .09f) && Mathf.Abs(Rate)<1)
                         delta=Rate=0;

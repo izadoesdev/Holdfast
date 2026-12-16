@@ -59,7 +59,7 @@ namespace Siltline
             };
         }
 
-        void AdvanceStride(Figure f,Motion pose,float dt)
+        void AdvanceStride(Figure f,in Motion pose,float dt)
         {
             ref var beat=ref f.Action;
             bool seen=f.Placed && beat.Frame==Time.frameCount-1 && f.RejoinOffset==Vector2.zero &&
@@ -117,6 +117,10 @@ namespace Siltline
             public void Land(bool right) { Travel=0; Right=!right; }
         }
 
+        static float StepLength(in Motion pose,bool low,float stature) =>
+            stature*(low ? .24f : pose.Stance==Stance.Crouch ? .43f :
+                Mathf.Lerp(.57f,1.18f,Mathf.InverseLerp(1.36f,5.15f,pose.Speed)));
+
         void ObserveSnow(Figure f,in Motion pose,bool draw,float dt)
         {
             var snow=land.Snow;
@@ -139,9 +143,7 @@ namespace Siltline
             // Never stitch positions across an unseen interval or a relocation.
             if (begin || delta.sqrMagnitude>9) { path.Travel=0; return; }
             if (dt<=0 || delta==Vector2.zero || pose.Health==Condition.Unable && !pose.BeingDragged) return;
-            float step=low ? .24f : pose.Stance==Stance.Crouch ? .43f :
-                Mathf.Lerp(.57f,1.18f,Mathf.InverseLerp(1.36f,5.15f,pose.Speed));
-            step*=f.Stature;
+            float step=StepLength(pose,low,f.Stature);
             float distance=delta.magnitude;
             // Drawn feet land at the exact animation contacts. Carry their
             // progress out of frame without replaying completed footsteps.

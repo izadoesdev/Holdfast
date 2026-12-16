@@ -379,6 +379,7 @@ namespace Siltline
             public bool Gesturing => ReachWeight>0 || Hit.Active || MotionDetail.Detail>0 || Helping || Carry!=null;
             public Individual Person;
             public Footwork Feet;
+            public DistantMotion Distant;
             public bool Shouldered, Helping, CarryHidden;
             public AnimationState Carry;
             public Evacuation Load;
@@ -1346,7 +1347,7 @@ namespace Siltline
             return p.x>-x && p.x<1+x && p.y>-Mathf.Max(.4f,extent) && p.y<1+Mathf.Max(.25f,extent);
         }
 
-        void Count(Motion pose)
+        void Count(in Motion pose)
         {
             if (pose.Building < 0 || pose.Building >= buildings.Count) return;
             var b=buildings[pose.Building];
@@ -1426,33 +1427,27 @@ namespace Siltline
                     }
                     ObserveSnow(f,pose,draw,dt);
                     if (g.Stats.Human && (pose.InjuryTick>=0 || f.Wound.Active)) ObserveWound(f,pose,draw);
-                    Show(f,draw);
                     if (!draw)
                     {
-                        f.DisplayPoint=coordinate;
                         if (inFrame && !pose.Shouldered)
                         {
                             // One batch for all bodies. Pack wearers occupy the prefix
                             // so the bag draw can reuse the very same transforms.
-                            // No animation graphs, skinning or hidden transform updates.
-                            float stride=pose.Speed>.22f ? Mathf.Sin(phase*13/f.Stature+f.Phase*11) : 0;
-                            float stature=pose.Health==Condition.Unable || pose.Dead || pose.Stance==Stance.Prone ? .17f :
-                                (pose.Exposed || pose.Aiming) && !pose.Indoors && f.SampleWeight>1.09f ? 1 :
-                                pose.Stance==Stance.Crouch || pose.Pose==Duty.Resting || pose.Pose==Duty.Working ? .72f :
-                                1+(.024f+.032f*Mathf.Clamp01(pose.Speed/5))*stride;
                             int slot=distantCount++;
                             if (pose.Kit.Load!=FieldLoad.NoPack)
                             {
                                 if (slot!=packed) distantPoses[slot]=distantPoses[packed];
                                 slot=packed++;
                             }
-                            distantPoses[slot]=Matrix4x4.TRS(coordinate,
-                                Quaternion.LookRotation(-pose.DisplayFacing.World(0)),new Vector3(f.Person.Width,stature,1.13f)*f.Stature);
+                            distantPoses[slot]=DistantPose(f,pose,coordinate.y,phase,dt);
                             MarkDistantMuzzle(f,distantPoses[slot]);
                         }
+                        else f.DisplayPoint=coordinate;
+                        Show(f,false);
                         f.Placed=false;
                         continue;
                     }
+                    Show(f,true);
                     Animate(f,pose,coordinate.y,phase,dt,!pose.Dead && g.Pending && i==g.LeaderSlot);
                     if (NeedsHelp(f,pose))
                     {
@@ -1558,39 +1553,9 @@ namespace Siltline
             return at;
         }
 
-        void Animate(Figure f,Motion pose,float height,float phase,float dt,bool signal)
+        static bool PlaceAtPost(Figure f,in Motion pose,Structure building,bool fallen,bool continuous,
+            float phase,float dt,ref Vector2 point)
         {
-            var role=f.ModelRole;
-            bool human=Profile.Roster[(int)role].Human;
-            if (human)
-            {
-                if (!f.Person.Wearing(pose.Kit)) Dress(f,f.Person.Key,pose.Kit);
-                SetHeat(f,pose);
-                if (f.Wear.Dirty) Opacity(f,f.Opacity,true);
-            }
-            bool fallen=human && (pose.Dead || pose.Health==Condition.Unable || pose.Pose==Duty.Evacuated);
-            // A camera cut during a pause still shows the very same sample.
-            // Restore the rig's point before window smoothing or vehicle ride.
-            if (!f.Placed && !fallen && dt==0 && f.PosedPhase==phase && f.Point==pose.Position &&
-                (!human || f.ClipName!=null))
-            {
-                f.Placed=true;
-                f.DisplayPoint=f.Body.position;
-            }
-            if (fallen) f.RejoinOffset=Vector2.zero;
-            var point=pose.Position;
-            if (f.RejoinOffset!=Vector2.zero)
-            {
-                f.RejoinOffset=Vector2.MoveTowards(f.RejoinOffset,Vector2.zero,dt*6);
-                if (pose.Indoors || !game.Map.Routes.OpenSegment(point,point+f.RejoinOffset,Travel.Foot))
-                    f.RejoinOffset=Vector2.zero;
-                point+=f.RejoinOffset;
-                if (f.RejoinOffset!=Vector2.zero) height=Sample(f,pose,f.RejoinOffset).y;
-            }
-            // The drag take is authored walking backwards, while the motion sample
-            // always faces along the path.
-            var forward=pose.Dragging ? -pose.Facing : pose.DisplayFacing;
-            var building=pose.Building>=0 ? game.Structures[pose.Building] : null;
             bool window=building!=null && pose.Post>=0 && building.CanAdapt && !fallen &&
                 pose.Pose==Duty.Holding && !pose.Throwing && !pose.Diving;
             if (window)
@@ -1610,12 +1575,12 @@ namespace Siltline
                 var rest=post-building.Facing(pose.Post)*.34f;
                 var side=Vector2.ClampMagnitude(building.Cover(pose.Post)-post,.13f);
                 var desired=rest+side*(1-f.Rise);
-                point=f.Placed && (f.DisplayPoint.Ground()-desired).sqrMagnitude<1
+                point=continuous && (f.DisplayPoint.Ground()-desired).sqrMagnitude<1
                     ? Vector2.MoveTowards(f.DisplayPoint.Ground(),desired,dt*.65f) : desired;
             }
             else
             {
-                if (!fallen && building!=null && f.Placed && f.LastRoom==pose.Building &&
+                if (!fallen && building!=null && continuous && f.LastRoom==pose.Building &&
                     (point-f.DisplayPoint.Ground()).sqrMagnitude<1)
                     point=Vector2.MoveTowards(f.DisplayPoint.Ground(),point,dt*2.4f);
                 f.Rise=f.RiseVelocity=0;
@@ -1623,6 +1588,42 @@ namespace Siltline
             f.LastRoom=pose.Building;
             f.LastPost=pose.Post;
             f.LastFloor=pose.Storey;
+            return window;
+        }
+
+        void Animate(Figure f,in Motion pose,float height,float phase,float dt,bool signal)
+        {
+            var role=f.ModelRole;
+            bool human=Profile.Roster[(int)role].Human;
+            if (human)
+            {
+                if (!f.Person.Wearing(pose.Kit)) Dress(f,f.Person.Key,pose.Kit);
+                SetHeat(f,pose);
+                if (f.Wear.Dirty) Opacity(f,f.Opacity,true);
+            }
+            bool fallen=human && Fallen(pose);
+            // A camera cut during a pause still shows the very same sample.
+            // Restore the rig's point before window smoothing or vehicle ride.
+            if (!f.Placed && !fallen && dt==0 && f.PosedPhase==phase && f.Point==pose.Position &&
+                (!human || f.ClipName!=null))
+            {
+                f.Placed=true;
+                f.DisplayPoint=f.Body.position;
+            }
+            if (fallen) f.RejoinOffset=Vector2.zero;
+            var point=pose.Position;
+            if (f.RejoinOffset!=Vector2.zero)
+            {
+                f.RejoinOffset=Vector2.MoveTowards(f.RejoinOffset,Vector2.zero,dt*6);
+                if (pose.Indoors || !game.Map.Routes.OpenSegment(point,point+f.RejoinOffset,Travel.Foot))
+                    f.RejoinOffset=Vector2.zero;
+                point+=f.RejoinOffset;
+                if (f.RejoinOffset!=Vector2.zero) height=Sample(f,pose,f.RejoinOffset).y;
+            }
+            bool returning=!f.Placed && f.Distant.Follows(wearPass,phase,dt,pose.Position);
+            var forward=BodyFacing(pose);
+            var building=pose.Building>=0 ? game.Structures[pose.Building] : null;
+            bool window=PlaceAtPost(f,pose,building,fallen,f.Placed || returning,phase,dt,ref point);
             if (human && pose.ActionUntil!=0 && pose.Pose is not (Duty.Carrying or Duty.Assisting))
             {
                 // Body, head and both grips start to turn on the sighting.
@@ -1652,8 +1653,8 @@ namespace Siltline
                     if (pose.Pose==Duty.Evacuated)
                         Heading(f,f.Hit.FaceDown ? forward : -forward,dt,true);
                 }
-                else f.Feet.Face(f,pose,forward,style,phase,dt);
-                Walk(f,pose,f.Bearing,phase,dt,signal,point,height,building,window,style,role);
+                else f.Feet.Face(f,pose,forward,style,phase,dt,returning);
+                Walk(f,pose,f.Bearing,phase,dt,signal,point,height,building,window,style,role,returning);
                 AdvanceStride(f,pose,dt);
                 if (f.ClipName=="Carry") f.Carry=f.Clip;
                 else if (f.Carry!=null && !f.Carry.enabled) f.Carry=null;
@@ -2538,7 +2539,7 @@ namespace Siltline
         static float Envelope(float age,float peak,float end) =>
             Mathf.SmoothStep(0,1,age/peak)*(1-Mathf.SmoothStep(0,1,(age-peak)/(end-peak)));
 
-        void React(Figure f,Role role,Motion pose,bool fallen,float phase,float dt)
+        void React(Figure f,Role role,in Motion pose,bool fallen,float phase,float dt)
         {
             ref var h=ref f.Hit;
             bool carried=pose.Pose==Duty.Evacuated;
@@ -2826,7 +2827,7 @@ namespace Siltline
             // without a new Display to restore and sample the previous pose.
             if (!posePending) return;
             posePending=false;
-            contactScenery.Sync(game.Map);
+            if (contactBlend>0) contactScenery.Sync(game.Map);
             foreach (var f in gesturing)
             {
                 if (!f.Body || !f.Shown) continue;
@@ -3023,6 +3024,7 @@ namespace Siltline
                     strideEnd=goal;
                     strideTurn=rotation;
                 }
+                if (blend<=0 && !stepping) { plantedAt=-2; return; }
                 float sole=.095f*f.Stature;
                 float clearance=goal.y-origin.y-sole;
                 float load=1, recovery=0;
@@ -3333,8 +3335,8 @@ namespace Siltline
 
         static float StrideRate(Figure f,float gait) => Mathf.Clamp(f.Feet.Drive.Speed/(gait*f.Stature),0,1.85f);
 
-        void Walk(Figure f,Motion pose,Quaternion heading,float phase,float dt,bool signal,
-            Vector2 point,float height,Structure building,bool window,BearingStyle style,Role role)
+        void Walk(Figure f,in Motion pose,Quaternion heading,float phase,float dt,bool signal,
+            Vector2 point,float height,Structure building,bool window,BearingStyle style,Role role,bool returning)
         {
             var duty=pose.Pose;
             var health=pose.Health;
@@ -3342,10 +3344,10 @@ namespace Siltline
             float gaitSpeed=f.Feet.Drive.Gait;
             bool moving = f.Speed > .22f;
             bool trench = !pose.Indoors && f.SampleWeight>1.09f;
-            bool peeking=trench && (pose.Exposed || pose.Aiming) && pose.Stance!=Stance.Prone && !moving && !pose.Low;
+            bool peeking=Peeking(pose,trench,moving);
             f.Peek=Mathf.MoveTowards(f.Peek,peeking?1:0,dt*(peeking?6:4));
-            bool continuous=f.Placed && (point-f.Point).sqrMagnitude<1.44f;
-            float travel=continuous ? dt*(2.1f+f.Speed*.68f) : float.PositiveInfinity;
+            bool continuous=returning || f.Placed && (point-f.Point).sqrMagnitude<MaxStepSquared;
+            float travel=VerticalTravel(continuous,dt,f.Speed);
             float cut=pose.Indoors || f.Hit.Fallen ? 0 : f.SampleWeight;
             height=f.Fall.Surface.WalkHeight(game.Map,point.World(height),cut,f.DisplayPoint.y,travel,land.Trenches);
             if (moving && !trench && !pose.Indoors && !pose.Diving && !pose.Aiming && f.Flat<.1f && pose.Stance!=Stance.Prone &&
@@ -3475,6 +3477,7 @@ namespace Siltline
                 float start = f.Placed && state.enabled && state.weight>0 ? state.normalizedTime :
                     take=="Dive" ? .86f*f.Flat : once || take=="Signal" ? 0 :
                     take is "Stand" or "Crouch" ? Mathf.Repeat(f.Phase+phase*pace/state.length,1) :
+                    returning && moving && FreeStride(take) ? Mathf.Repeat(f.Distant.Cycle+Midstance(take),1) :
                     !f.Placed || !moving ? f.Phase :
                     GaitSpeed(previous)>0 ? MatchStride(previous,take,f.Clip.normalizedTime) :
                     // Individuals push off with a preferred foot; changes
