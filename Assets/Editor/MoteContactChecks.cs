@@ -208,6 +208,26 @@ namespace Siltline.Editor
                   (map.Natural(over.Ground())+LandingSurface.Boards+r))<.002f,
                 "freshly excavated ground did not land debris on the boardwalk");
 
+            // Compare the fragment's entire search bracket to the full pose
+            // patch across a slope, undisturbed ground, the lip and the floor.
+            var pose=new LandingSurface();
+            foreach (float x in new[]{37f,41f,43f,46f})
+            for (int j=-24;j<=24;j++)
+            {
+                var q=new Vector2(x,j*.125f+144);
+                float weight=map.CutWeight(q);
+                pose.Sample(map,q.World(0),false,weight,true);
+                surface.SampleImpact(map,q,weight);
+                for (int k=0;k<8;k++)
+                {
+                    float angle=k*Mathf.PI/4;
+                    var p=(q+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*.29f).World(0);
+                    float height=pose.Support(p,r,out var poseNormal);
+                    float chip=surface.Support(p,r,out var actual);
+                    Check(Mathf.Abs(height-chip)<.00001f && poseNormal==actual,"fragment support differs from occupied ground");
+                }
+            }
+
             var scene=new FieldView.ContactScenery();
             var at=start.Ground();
             map.Fence(Works.Sandbags,at,at);

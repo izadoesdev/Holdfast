@@ -1316,8 +1316,9 @@ namespace Siltline
                     float hi=Mathf.Min(limit,lo+step);
                     point=Arc(at,velocity,fall,hi);
                     var p=point.Ground();
-                    if (point.y>Mathf.Max(0,field.Elevation(p))+.28f+radius) continue;
-                    surface.Sample(field,point,false,field.CutWeight(p),true);
+                    float cut=field.CutWeight(p);
+                    if (point.y>Mathf.Max(0,field.Natural(p)+Battlefield.Deformation(cut))+.28f+radius) continue;
+                    surface.SampleImpact(field,p,cut);
                     if (point.y>Floor(point,out _,out _)) continue;
                     // The interval is at most 29 cm and lies in this patch.
                     for (int i=0;i<8;i++)
@@ -1908,7 +1909,7 @@ namespace Siltline
             var normal=Vector3.up;
             if (medium!=BurstMedium.Elevated)
             {
-                impactSurface.Sample(map,center,false,map.CutWeight(spot),true);
+                impactSurface.SampleImpact(map,spot,map.CutWeight(spot));
                 center.y=Mathf.Max(center.y,impactSurface.Support(center,0,out normal));
             }
             ref var column=ref Add(Kind.Column,center,normal,born,wave.ColumnLife,size,default);

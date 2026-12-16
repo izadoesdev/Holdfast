@@ -70,8 +70,30 @@ namespace Siltline
                     Wall=Vector2.Perpendicular(cut.b-cut.a).normalized.World(0);
                 }
             }
+            Fill(map,point,resolution,cells/2);
+            return true;
+        }
+
+        // A fragment sweeps at most 29 cm before the contact search. Even
+        // on half-metre ground its bracket fits in the cell and its eight
+        // neighbours. It needs the same triangles as a foot, not a full pose.
+        internal void SampleImpact(Battlefield map,Vector2 point,float weight)
+        {
+            const int size=4;
+            float resolution=weight>0 ? 2 : 1;
+            if (cells==size && cuts==map.Cuts.Count && density==resolution &&
+                (point.x-start.x)*density is >=1 and <2 &&
+                (point.y-start.y)*density is >=1 and <2) return;
+            cells=size;
+            cuts=map.Cuts.Count;
+            indoors=false;
+            Wall=Vector3.zero;
+            Fill(map,point,resolution,1);
+        }
+
+        void Fill(Battlefield map,Vector2 point,float resolution,int half)
+        {
             density=resolution;
-            int half=cells/2;
             start=new Vector2(Mathf.Floor(point.x*density)-half,Mathf.Floor(point.y*density)-half)/density;
             for (int z=0;z<cells;z++)
             for (int x=0;x<cells;x++)
@@ -80,7 +102,6 @@ namespace Siltline
                 float drop=cuts==0 ? 0 : Battlefield.Deformation(map.CutWeight(p));
                 heights[x+z*Side]=map.Natural(p)+Mathf.Max(Boards,drop);
             }
-            return true;
         }
 
         // The pelvis and both boots use the same triangles. On a steep
