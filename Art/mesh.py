@@ -76,6 +76,8 @@ class Part:
                 uv = self.atlas.quad(tile, self.verts, ids)
             else:
                 uv = [(.5 + .5*x, .5 + .5*y) for x, y in circle(len(ids))]
+        if len(uv) != len(ids):
+            raise ValueError(f"{self.name}: {len(ids)} corners but {len(uv)} UVs")
         tx, ty, w, h = self.atlas.region(tile)
         columns, rows = self.atlas.columns, self.atlas.rows
         self.faces.append(ids)
@@ -92,7 +94,8 @@ class Part:
                 distance.append(distance[-1]+sum((v-u).length for u,v in zip(a,b)))
             along = [1-d/distance[-1] for d in distance]
         for j, layer in enumerate(layers):
-            assert len(layer) == n
+            if len(layer) != n:
+                raise ValueError(f"{self.name}: mismatched sweep layers")
             index = len(self.verts)
             self.verts.extend(layer)
             if j==0:
@@ -234,15 +237,19 @@ class Part:
             material = material(self.atlas)
         data = bpy.data.meshes.new(self.name)
         data.from_pydata([blender(Vector(v)-self.pivot) for v in self.verts], [], self.faces)
-        assert not data.validate(verbose=False), f"Invalid geometry in {self.name}"
+        if data.validate(verbose=False):
+            raise ValueError(f"Invalid geometry in {self.name}")
         for i in self.smooth:
             data.polygons[i].use_smooth = True
         uv = data.uv_layers.new(name="Paint")
-        for item, xy in zip(uv.data, self.uvs):
+        for item, xy in zip(uv.data, self.uvs, strict=True):
             item.uv = xy
         data.materials.append(material)
         data.update()
         obj = bpy.data.objects.new(self.name, data)
+        # Unity binds moving parts and detail layers by exact FBX names.
+        if obj.name != self.name or data.name != self.name:
+            raise ValueError(f"Blender renamed {self.name}: object {obj.name}, mesh {data.name}")
         obj.location = blender(self.pivot)
         collection.objects.link(obj)
         return obj
@@ -255,6 +262,8 @@ class Model(Part):
 
     def joint(self, name, pivot):
         part = Part(f"{self.name}_{name}", pivot, self.atlas)
+        if any(existing.name == part.name for existing in self.parts):
+            raise ValueError(f"Duplicate joint {part.name}")
         self.parts.append(part)
         return part
 
@@ -271,20 +280,7 @@ class Model(Part):
         bpy.context.scene.collection.children.link(group)
         bpy.ops.object.select_all(action="DESELECT")
         for part in self.parts:
-            obj = part.object(material,group)
-            obj.select_set(True)
-            if part.name.endswith("_Detail"):
-                continue
-            if self.name in {"Warden","Hauler","Mole","Command","Depot","Clinic","Stores"}:
-                radius = obj.modifiers.new("Machined edges","BEVEL")
-                radius.width = .009 if "Wheel" not in part.name else .004
-                radius.segments = 2
-                radius.limit_method = "ANGLE"
-                radius.angle_limit = radians(57)
-                radius.use_clamp_overlap = True
-                radius.harden_normals = True
-                normals = obj.modifiers.new("Weighted highlights","WEIGHTED_NORMAL")
-                normals.keep_sharp = True
+            part.object(material, group).select_set(True)
         bpy.context.view_layer.update()
         bpy.ops.export_scene.fbx(
             filepath=str(MODELS / f"{self.name}.fbx"), use_selection=True,

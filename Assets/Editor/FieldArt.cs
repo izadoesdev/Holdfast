@@ -14,32 +14,9 @@ namespace Siltline.Editor
         [MenuItem("Siltline/Refresh field materials")]
         public static void Prepare()
         {
-            foreach (string image in new[] { "Models/kit", "Rival", "Neutral", "Ground", "Canopy", "Grit", "Wear", "Icons", "Print" })
-            {
-                var importer = (TextureImporter)AssetImporter.GetAtPath(Folder + image + ".png");
-                if (importer == null) continue;
-                // Block compression needs power-of-two sides here: the 2880 px
-                // vale map is stored at 4096 rather than left uncompressed.
-                var scale = image == "Ground" ? TextureImporterNPOTScale.ToLarger : TextureImporterNPOTScale.None;
-                int size = image == "Ground" || image == "Print" ? 4096 : 2048;
-                bool alpha = image != "Wear" && image != "Ground" && image != "Canopy" && image != "Grit";
-                // The HUD sheet keeps exact pixels. Colour atlases and the wear
-                // normals take BC7: a quarter of the memory, no visible loss.
-                var compression = image == "Icons" || image == "Print"
-                    ? TextureImporterCompression.Uncompressed : TextureImporterCompression.CompressedHQ;
-                if (importer.npotScale == scale && importer.anisoLevel == 4 && importer.maxTextureSize == size &&
-                    importer.alphaIsTransparency == alpha && importer.textureCompression == compression &&
-                    (image != "Wear" || importer.textureType == TextureImporterType.NormalMap) &&
-                    (image != "Print" || !importer.mipMapsPreserveCoverage)) continue;
-                importer.npotScale = scale;
-                importer.anisoLevel = 4;
-                importer.maxTextureSize = size;
-                if (image == "Wear") importer.textureType = TextureImporterType.NormalMap;
-                if (image == "Print") importer.mipMapsPreserveCoverage = false;
-                importer.alphaIsTransparency = alpha;
-                importer.textureCompression = compression;
-                importer.SaveAndReimport();
-            }
+            foreach (string image in new[] { "Models/kit", "Rival", "Neutral", "Ground", "Canopy",
+                                             "HollowGround", "HollowCanopy", "Grit", "Wear", "Icons", "Print" })
+                PrepareTexture(image);
             var main = SetMaterial("Company", "Models/kit");
             SetMaterial("Opposition", "Rival");
             SetMaterial("Unclaimed", "Neutral");
@@ -50,15 +27,7 @@ namespace Siltline.Editor
             // Remapped materials aren't embedded subassets. A clean import can have
             // the old remap but no generated material, leaving a magenta model.
             // Several models share each atlas. Import its team variants once per refresh.
-            var materials=new Dictionary<string,Material>();
-            Material Paint(string name)
-            {
-                if (!materials.TryGetValue(name,out var paint))
-                    materials.Add(name,paint=PreparePaint(name));
-                return paint;
-            }
-            var vehiclePaint=Paint("VehicleWorks");
-            if (!vehiclePaint) throw new InvalidOperationException("Missing VehicleWorks paint");
+            var materials = new Dictionary<string,Material> { ["Field colors"] = main };
             foreach (var id in AssetDatabase.FindAssets("t:Model", new[] { Folder + "Models" }))
             {
                 string path = AssetDatabase.GUIDToAssetPath(id);
@@ -89,20 +58,19 @@ namespace Siltline.Editor
                     });
                 }
                 var remaps = importer.GetExternalObjectMap();
-                void Bind(string name, Material paint)
+                void Bind(string name)
                 {
+                    if (!materials.TryGetValue(name, out var paint))
+                        materials.Add(name, paint = PreparePaint(name));
                     var key = new AssetImporter.SourceAssetIdentifier(typeof(Material), name);
                     if (remaps.TryGetValue(key, out var current) && current == paint) return;
                     importer.AddRemap(key, paint);
                     changed = true;
                 }
-                Bind("Field colors", main);
                 foreach (var slot in remaps.Keys)
-                    if (slot.type==typeof(Material) && slot.name=="VehicleWorks") Bind(slot.name,vehiclePaint);
-                // Any other material slot N is painted from Models/N.png (see PreparePaint below).
+                    if (slot.type == typeof(Material)) Bind(slot.name);
                 foreach (var embedded in AssetDatabase.LoadAllAssetRepresentationsAtPath(path))
-                    if (embedded is Material slot && slot.name != "Field colors" && Paint(slot.name) is Material own)
-                        Bind(slot.name, own);
+                    if (embedded is Material slot) Bind(slot.name);
                 if (changed) importer.SaveAndReimport();
             }
             AssetDatabase.SaveAssets();
@@ -124,45 +92,76 @@ namespace Siltline.Editor
             return true;
         }
 
+        static Texture2D PrepareTexture(string image, bool atlas = false)
+        {
+            string path = Folder + image + ".png";
+            if (!System.IO.File.Exists(path)) return null;
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (!importer)
+            {
+                // A freshly baked sheet can be on disk before Unity has imported it.
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                importer = AssetImporter.GetAtPath(path) as TextureImporter;
+                if (!importer) throw new InvalidOperationException($"Could not import {path}");
+            }
+
+            // Keep the source resolution. Both sides of a non-square swatch
+            // sheet must scale the same way for its colour and normal maps.
+            importer.GetSourceTextureWidthAndHeight(out int width, out int height);
+            int size = Mathf.NextPowerOfTwo(Mathf.Max(width, height));
+            bool npot = !Mathf.IsPowerOfTwo(width) || !Mathf.IsPowerOfTwo(height);
+            bool normal = image == "Wear" || image.EndsWith("_Normal", StringComparison.Ordinal);
+            bool ground = image is "Ground" or "HollowGround";
+            bool alpha = !normal && !ground && image is not ("Canopy" or "HollowCanopy" or "Grit");
+            bool cutout = atlas && !normal;
+            var scale = atlas || ground ? TextureImporterNPOTScale.ToLarger : TextureImporterNPOTScale.None;
+            var compression = image is "Icons" or "Print"
+                ? TextureImporterCompression.Uncompressed : TextureImporterCompression.CompressedHQ;
+            if ((npot && importer.npotScale != scale) || importer.maxTextureSize < size ||
+                importer.anisoLevel != 4 || importer.alphaIsTransparency != alpha || importer.textureCompression != compression ||
+                (normal && importer.textureType != TextureImporterType.NormalMap) ||
+                (cutout && (!importer.mipMapsPreserveCoverage || importer.alphaTestReferenceValue != .5f)) ||
+                (image == "Print" && (importer.mipMapsPreserveCoverage || !importer.ignoreMipmapLimit)))
+            {
+                if (normal) importer.textureType = TextureImporterType.NormalMap;
+                if (npot) importer.npotScale = scale;
+                if (importer.maxTextureSize < size) importer.maxTextureSize = size;
+                importer.anisoLevel = 4;
+                importer.alphaIsTransparency = alpha;
+                importer.textureCompression = compression;
+                if (cutout)
+                {
+                    importer.mipMapsPreserveCoverage = true;
+                    importer.alphaTestReferenceValue = .5f;
+                }
+                if (image == "Print")
+                {
+                    importer.mipMapsPreserveCoverage = false;
+                    importer.ignoreMipmapLimit = true;
+                }
+                importer.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
         // Model art contract: an FBX material slot named N uses Models/N.png (albedo, alpha
         // as cutout) and Models/N_Normal.png when present. N_Rival.png and N_Neutral.png
         // repaint opposing and unclaimed models; the runtime falls back to N otherwise.
         // Materials land in Resources/Field/Materials as N, N_Rival and N_Neutral.
         static Material PreparePaint(string name)
         {
-            const string models = Folder + "Models/", materials = Folder + "Materials/";
+            const string materials = Folder + "Materials/";
             if (!AssetDatabase.IsValidFolder(Folder + "Materials")) AssetDatabase.CreateFolder("Assets/Resources/Field","Materials");
+            string source = "Models/" + name;
+            var normal = PrepareTexture(source + "_Normal", atlas: true);
             Material first = null;
             foreach (var side in new[] { "", "_Rival", "_Neutral" })
             {
-                string image = models + name + side + ".png";
-                if (!System.IO.File.Exists(image)) continue;
-                var importer = (TextureImporter)AssetImporter.GetAtPath(image);
-                // Power-of-two sides, so BC7 applies (the village sheet is 1920x1600).
-                if (importer.npotScale != TextureImporterNPOTScale.ToLarger || importer.anisoLevel != 4 ||
-                    !importer.alphaIsTransparency || !importer.mipMapsPreserveCoverage ||
-                    importer.alphaTestReferenceValue != .5f || importer.textureCompression != TextureImporterCompression.CompressedHQ)
+                var image = PrepareTexture(source + side, atlas: true);
+                if (!image)
                 {
-                    importer.npotScale = TextureImporterNPOTScale.ToLarger;
-                    importer.anisoLevel = 4;
-                    importer.alphaIsTransparency = true;
-                    importer.mipMapsPreserveCoverage = true;
-                    importer.alphaTestReferenceValue = .5f;
-                    importer.textureCompression = TextureImporterCompression.CompressedHQ;
-                    importer.SaveAndReimport();
-                }
-                string normalPath = models + name + "_Normal.png";
-                if (System.IO.File.Exists(normalPath))
-                {
-                    var bump = (TextureImporter)AssetImporter.GetAtPath(normalPath);
-                    if (bump.textureType != TextureImporterType.NormalMap || bump.anisoLevel != 4 ||
-                        bump.textureCompression != TextureImporterCompression.CompressedHQ)
-                    {
-                        bump.textureType = TextureImporterType.NormalMap;
-                        bump.anisoLevel = 4;
-                        bump.textureCompression = TextureImporterCompression.CompressedHQ;
-                        bump.SaveAndReimport();
-                    }
+                    if (side == "") throw new InvalidOperationException($"Missing paint: {source}.png");
+                    continue;
                 }
                 string path = materials + name + side + ".mat";
                 var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
@@ -176,8 +175,7 @@ namespace Siltline.Editor
                     "Village" => "_VILLAGE", "VehicleWorks" => "_VEHICLES", "Uniform" => "_UNIFORM", _ => null
                 };
                 SetAtlas(mat, variant == null ? mat.shader : Resources.Load<Shader>("Field/Glazing"),
-                    AssetDatabase.LoadAssetAtPath<Texture2D>(image), AssetDatabase.LoadAssetAtPath<Texture2D>(normalPath),
-                    .2f, .5f, variant);
+                    image, normal, .2f, .5f, variant);
                 if (side == "") first = mat;
             }
             return first;

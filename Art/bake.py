@@ -1,5 +1,6 @@
 """Build the model library, Unity FBXs, team paint and in-game portraits in one pass."""
-import sys
+import argparse
+from itertools import chain, tee
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -8,8 +9,9 @@ import numpy as np
 from mathutils import Vector
 from PIL import Image
 
-from mesh import MODELS, RESOURCES, ROOT, paint
+from mesh import KIT, MODELS, RESOURCES, ROOT, paint
 from rig import export_character
+from uniform import UNIFORM, paint_uniform
 from wardrobe import FACES
 import district
 import landmarks
@@ -36,26 +38,50 @@ SOURCES = {"people": people.models, "machines": machines.models, "works": works.
 
 
 def selection():
-    if "--only" not in sys.argv:
-        return None
-    return set(sys.argv[sys.argv.index("--only")+1].split(","))
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--only", action="append", metavar="NAME[,NAME...]",
+                        help="Model names or families: " + ", ".join(SOURCES))
+    parser.add_argument("--skip-portraits", action="store_true")
+    args = parser.parse_args()
+    if args.only is not None:
+        args.only = {name.strip() for group in args.only for name in group.split(",")}
+        if "" in args.only:
+            parser.error("--only requires non-empty names")
+    return args
 
 
 def catalogue(chosen):
-    for key, generate in SOURCES.items():
-        if chosen and chosen.issubset(SOURCES) and key not in chosen:
+    # Resolve individual names before the first export. Keep whole families
+    # streaming so a full bake never holds the entire Python mesh library.
+    if chosen is None:
+        chosen = SOURCES.keys()
+    pending = chosen - SOURCES.keys()
+    groups = {key: generate() for key, generate in SOURCES.items() if key in chosen}
+    # Look up roster roles first for infantry, otherwise try the two fleets
+    # together. Only an actual generator result can satisfy a name.
+    first = "people" if any(n.removeprefix("Rival") in people.LIVERY for n in pending) else "machines"
+    for key in sorted(SOURCES, key=lambda k: (k not in chosen, k.removeprefix("rival_") != first)):
+        names = {n for n in pending if n.startswith("Rival") == key.startswith("rival_")}
+        if not names:
             continue
-        for model in generate():
-            if chosen is None or key in chosen or model.name in chosen:
-                yield model
+        if key in chosen:
+            # Overlapping selectors (works,Depot) must build the family only once.
+            groups[key], models = tee(groups[key])
+        else:
+            models = SOURCES[key]()
+        for model in models:
+            if model.name not in names:
+                continue
+            names.remove(model.name)
+            pending.remove(model.name)
+            if key not in chosen:
+                groups.setdefault(key, []).append(model)
+            if not names:
+                break
+    if pending:
+        raise SystemExit("Unknown --only names: " + ", ".join(sorted(pending)))
 
-
-def materials(refresh=True):
-    source = MODELS / "kit.png"
-    if refresh or not source.exists() or not (RESOURCES / "Wear.png").exists():
-        paint.paint_kit(MODELS)
-
-    return atlas_material("Field colors",source,RESOURCES / "Wear.png",.6)
+    return chain.from_iterable(groups[key] for key in SOURCES if key in groups)
 
 
 def atlas_material(name,source,normal_path,strength=1.):
@@ -85,14 +111,17 @@ def atlas_material(name,source,normal_path,strength=1.):
 
 class Paints:
     """One Blender material per atlas shared by the whole family."""
-    def __init__(self, kit):
-        self.cache = {"Field colors": kit}
+    def __init__(self):
+        self.cache = {}
 
     def __call__(self, atlas, suffix=""):
         name = getattr(atlas, "name", atlas)
         key = name+suffix
         if key not in self.cache:
-            self.cache[key] = atlas_material(key,MODELS / f"{key}.png",MODELS / f"{name}_Normal.png")
+            if key == KIT.name:
+                self.cache[key] = atlas_material(key, MODELS/"kit.png", RESOURCES/"Wear.png", .6)
+            else:
+                self.cache[key] = atlas_material(key,MODELS / f"{key}.png",MODELS / f"{name}_Normal.png")
         return self.cache[key]
 
 
@@ -126,22 +155,29 @@ def studio(scene):
     scene.camera.data.type = "ORTHO"
 
 
-def muster(scene, group):
-    """Render the same head choices as the two skins. Patch just this role
-    on a selective bake. Only the combined HUD sheet goes into the player."""
-    path = ROOT/"Art"/"Muster.png"
-    # Drone operators wear the scout uniform and share their head portraits.
-    if group.name=="Drone":
-        return
-    faces_by_role = [role for role in people.LIVERY if role!="Drone"]
-    rows = (len(faces_by_role)*len(FACES)+15)//16
-    sheet = Image.open(path).convert("RGBA") if path.exists() else Image.new("RGBA",(2048,rows*128))
-    if sheet.height < rows*128:
-        # A new role adds a row. Keep every face already on the sheet where it is.
-        grown = Image.new("RGBA",(2048,rows*128))
-        grown.paste(sheet,(0,0))
-        sheet = grown
-    first = faces_by_role.index(group.name)*len(FACES)
+# Drone operators share the scout's head portraits.
+MUSTER_ROLES = [role for role in people.LIVERY if role != "Drone"]
+MUSTER = ROOT/"Art"/"Muster.png"
+
+
+def muster_sheet(chosen):
+    roles = set(MUSTER_ROLES)
+    selected = roles if chosen is None or "people" in chosen else roles & chosen
+    if not selected:
+        return None
+    rows = (len(roles)*len(FACES)+15)//16
+    sheet = Image.new("RGBA",(2048,rows*128))
+    if selected != roles:
+        if not MUSTER.exists():
+            raise SystemExit("Missing Muster.png. Bake --only people before patching individual portraits.")
+        with Image.open(MUSTER) as previous:
+            sheet.paste(previous,(0,0))
+    return sheet
+
+
+def muster(scene, group, sheet):
+    """Patch this role's head choices on the shared HUD sheet."""
+    first = MUSTER_ROLES.index(group.name)*len(FACES)
     body = next(o for o in group.objects if o.type=="MESH" and not o.hide_render)
     faces = body.data.shape_keys.key_blocks
     cam = scene.camera
@@ -158,20 +194,23 @@ def muster(scene, group):
             render.filepath = str(Path(tmp)/"face.png")
             for n in range(len(FACES)):
                 if n:
-                    faces[f"Face{n}"].value = 1
-                bpy.ops.render.render(write_still=True)
+                    face = faces[f"Face{n}"]
+                    original_value = face.value
+                    face.value = 1
+                try:
+                    bpy.ops.render.render(write_still=True)
+                finally:
+                    if n:
+                        face.value = original_value
                 slot = first+n
                 with Image.open(render.filepath) as image:
                     sheet.paste(image.resize((120,120),Image.Resampling.LANCZOS),
                                 (4+slot%16*128,4+slot//16*128))
-                if n:
-                    faces[f"Face{n}"].value = 0
-        sheet.save(path)
     finally:
         render.resolution_x,render.resolution_y,render.filepath,scene.cycles.samples = original
 
 
-def portrait(scene, group):
+def portrait(scene, group, sheet):
     folder = RESOURCES / "Portraits"
     folder.mkdir(exist_ok=True)
     view = Vector((1.16, 1, .716))
@@ -198,10 +237,12 @@ def portrait(scene, group):
         scene.render.filepath = str(folder / f"Bust{group.name}.png")
         samples = scene.cycles.samples
         scene.cycles.samples = 32
-        bpy.ops.render.render(write_still=True)
-        scene.cycles.samples = samples
-        if group.name in people.LIVERY:
-            muster(scene,group)
+        try:
+            bpy.ops.render.render(write_still=True)
+        finally:
+            scene.cycles.samples = samples
+        if group.name in MUSTER_ROLES:
+            muster(scene,group,sheet)
 
 
 def triangles(group):
@@ -237,15 +278,24 @@ def display_model(group, offset):
 
 
 def bake():
+    args = selection()
+    chosen = args.only
+    models = catalogue(chosen)
+    sheet = None if args.skip_portraits else muster_sheet(chosen)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    chosen = selection()
-    mat = Paints(materials(refresh=chosen is None))
+    if chosen is None:
+        # Runtime fallback materials still use these sheets, even without a kit FBX.
+        paint.paint_kit(MODELS)
+    mat = Paints()
     studio(scene)
     groups = []
-    for m in catalogue(chosen):
-        if isinstance(m, machines.FieldModel):
-            m.refresh_paint = chosen is None or bool(chosen & {"machines","works","rival_machines"})
+    for m in models:
+        # Like the cached fleet, village and grove painters, refresh once per
+        # selected atlas. The unrigged distance model also needs this sheet.
+        if m.atlas is UNIFORM and UNIFORM.name not in mat.cache:
+            paint_uniform()
+            mat(UNIFORM)
         group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
         # Export the common material slot for Unity. Show the faction's own
         # paint in the editable Blender collection.
@@ -254,11 +304,16 @@ def bake():
                 if obj.type=="MESH":
                     obj.active_material=mat(m.atlas,"_Rival")
         groups.append(group)
-        if m.name in {*people.LIVERY,"Tank","IFV","AFV","Bunkhouse","Ambulance","Workshop","Mole","Warden",
-                      "Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"} and "--skip-portraits" not in sys.argv:
-            portrait(scene, group)
+        if not args.skip_portraits and m.name in {*people.LIVERY,"Tank","IFV","AFV","Bunkhouse","Ambulance","Workshop","Mole","Warden",
+                      "Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"}:
+            portrait(scene, group, sheet)
         group.hide_render = True
         print(triangles(group), flush=True)
+    if sheet is not None:
+        with TemporaryDirectory(dir=MUSTER.parent) as tmp:
+            ready = Path(tmp)/MUSTER.name
+            sheet.save(ready)
+            ready.replace(MUSTER)
     if chosen is not None:
         print(f"Exported {len(groups)} models to {MODELS}; Siltline.blend unchanged.")
         return
