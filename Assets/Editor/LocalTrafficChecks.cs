@@ -22,6 +22,8 @@ namespace Siltline.Editor
             Pairs();
             DepartedDriver();
             HullPileup();
+            NarrowGate();
+            NarrowLane();
             CornerSteps();
             PinchedWalker();
             RecessExit();
@@ -181,6 +183,78 @@ namespace Siltline.Editor
             game.Tick();
             if (Vector2.Distance(driver.Position,at+Vector2.right*.8f)>.001f)
                 throw new InvalidOperationException($"Skipped or repeated hull correction: {driver.Position-at}");
+        }
+
+        // The gap straddles two rows. Neither cell centre fits between the
+        // wall ends, but a walker can cross on the line between them.
+        static void NarrowGate()
+        {
+            var game=OpenRoad();
+            var map=game.Map;
+            var nav=map.Routes;
+            var gate=Center-Vector2.up*.5f;
+            var start=gate-Vector2.right*6;
+            var goal=gate+Vector2.right*6;
+            var back=goal+Vector2.right*6;
+            var span=Vector2.up*6;
+            foreach (int side in new[]{-1,1})
+            {
+                map.Fence(Works.Sandbags,gate+Vector2.up*(side*.75f),gate+span*side);
+                map.Fence(Works.Sandbags,gate+span*side,back+span*side);
+            }
+            map.Fence(Works.Sandbags,back-span,back+span);
+            var path=new List<Vector2>();
+            if (!nav.OpenSegment(start,goal,Travel.Foot) || nav.Cruise(start,goal,Travel.Foot) ||
+                nav.Reachable(start+Vector2.up,goal+Vector2.up,Travel.Foot) ||
+                nav.Reachable(start,goal,Travel.Wheel) || nav.Plan(start,goal,Travel.Wheel,path))
+                throw new InvalidOperationException("Expected a foot-only gate with no spare shoulder");
+
+            if (nav.Around(start,goal,gate,Vector2.up,Travel.Foot,path))
+                throw new InvalidOperationException("Walked through a vehicle blocking the only gate");
+            if (!nav.NearestReachable(start,goal,Travel.Foot,out var station) || station!=goal ||
+                !nav.Plan(start,goal,Travel.Foot,path) || path.Count!=1 || path[0]!=goal)
+                throw new InvalidOperationException("The cleared gate still cut off the requested station");
+
+            var walker=game.StageCheck(1,Role.Scout,start).Leader;
+            walker.Position=walker.Previous=start;
+            if (!walker.Accept(map,goal,1) || walker.Short) throw new InvalidOperationException("Gate order shortened");
+            for (int tick=1;tick<=300 && walker.Walking;tick++)
+            {
+                nav.NewTick(tick);
+                walker.Previous=walker.Position;
+                walker.CheckPassage(nav);
+                walker.Step(map,tick);
+                if (!nav.OpenSegment(walker.Previous,walker.Position,Travel.Foot))
+                    throw new InvalidOperationException("Walker crossed a wall end");
+            }
+            if (walker.TravelPending || walker.Position!=goal)
+                throw new InvalidOperationException("Walker stopped at the open gate: "+walker.Trace(nav));
+        }
+
+        static void NarrowLane()
+        {
+            var nav=new Routes();
+            for (int x=-8;x<=8;x++)
+            for (int side=-1;side<=1;side+=2)
+                nav.Block(Center+new Vector2(x,side),0,Travel.Foot|Travel.Wheel);
+            // The first centre is behind the start and the last is beyond the stop.
+            var start=Center+new Vector2(-4.75f,-.25f);
+            var goal=Center+new Vector2(4.75f,-.25f);
+            var path=new List<Vector2>();
+            foreach (var mode in new[]{Travel.Foot,Travel.Wheel})
+            {
+                if (!nav.Plan(start,goal,mode,path) || path.Count!=1 || path[0]!=goal)
+                    throw new InvalidOperationException($"{mode} reversed to visit a cell centre in a straight lane");
+                nav.Block(Center,0,mode);
+                if (!nav.Plan(start,goal,mode,path) || path.Count<2 || path[path.Count-1]!=goal)
+                    throw new InvalidOperationException($"{mode} lost the route around a closed lane");
+                var from=start;
+                foreach (var to in path)
+                {
+                    if (!nav.OpenSegment(from,to,mode)) throw new InvalidOperationException($"{mode} cut a lane corner");
+                    from=to;
+                }
+            }
         }
 
         // Two legal endpoints can still draw the walker through a corner

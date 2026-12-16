@@ -98,13 +98,44 @@ namespace Siltline.Editor
             if (error!=null || driver.Walking) throw new InvalidOperationException("Site displaced Hold "+error);
             game.Cancel(game.WorksInProgress[0]);
             Redirect(map,start,goal);
+            var approach=center-Vector2.right*8;
+            ReturnLeg(map,approach,canTurn:true);
             for (int y=-10; y<=10; ++y)
                 map.Routes.Block(center+Vector2.up*y,.51f,Travel.Wheel);
             if (map.Routes.OpenSegment(start,goal,Travel.Wheel))
                 throw new InvalidOperationException("Driving fixture failed to block the direct lane");
+            ReturnLeg(map,approach,canTurn:false);
             Drive(map,Role.Warden,start,goal,true);
             Drive(map,Role.IFV,start,goal,true);
             Replan(map,start-Vector2.up*24,goal-Vector2.up*24);
+        }
+
+        // The wall closes the turning circle but leaves the diagonal return leg open.
+        static void ReturnLeg(Battlefield map,Vector2 start,bool canTurn)
+        {
+            var truck=new Section(0,1,Role.Hauler,"Driver",start,-1,map,4).Leader;
+            truck.Facing=Vector2.up;
+            truck.Driver=new RoadUser(truck,null);
+            truck.Team.Reserve=0;
+            var goal=start+new Vector2(6,-15);
+            map.Routes.NewTick();
+            if (!truck.Accept(map,goal,1) || truck.RoadTarget!=goal)
+                throw new InvalidOperationException("Expected a direct return leg");
+            for (int tick=1;tick<=400 && truck.Walking;tick++)
+            {
+                map.Routes.NewTick();
+                var from=truck.Previous=truck.Position;
+                var facing=truck.Facing;
+                truck.Driver.Begin(from,facing,true,truck.RoadTarget,1);
+                truck.Step(map,tick);
+                float travel=Vector2.Dot(truck.Position-from,facing);
+                if (!map.Routes.OpenSegment(from,truck.Position,Travel.Wheel))
+                    throw new InvalidOperationException($"Truck crossed the wall at {truck.Position}");
+                if (truck.Walking && (canTurn ? travel<=0 : travel>=0))
+                    throw new InvalidOperationException($"Return leg stopped or changed gear at tick {tick}, turning room={canTurn}");
+            }
+            if (truck.Walking || (truck.Position-goal).sqrMagnitude>.01f)
+                throw new InvalidOperationException($"Truck missed return stop at {truck.Position}, turning room={canTurn}");
         }
 
         // Measure the wheel contact paths from the poses, independently of
