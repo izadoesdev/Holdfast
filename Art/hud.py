@@ -25,6 +25,9 @@ FREE_PRINT = FIELD/"Print_Free.png"
 FREE_SIZE = (2768,4096)
 MUSTER = ROOT/"Art"/"Muster.png"
 FREE_MUSTER = ROOT/"Art"/"FreeMuster.png"
+FREE_PREVIEWS = ROOT/"Builds"/"FreeTowns"
+AID_INDEX = FIELD/"AidPortraits.txt"
+AID_WORKS = {"FreeBarracks","FreeMotorPool","FreeWatchtower"}
 PORTRAIT_SIZE = (384,384)
 SIZE = (2048,4096)
 CLEAR = (255,255,255,0)
@@ -33,6 +36,11 @@ CLEAR = (255,255,255,0)
 models = ["Line","Scout","Medic","Engineer","Guard","Warden","Mole","Hauler",
           "Ambulance","Workshop","AntiArmor","Tank","IFV","AFV","Sniper","Specialist"]
 infantry = models[:5]+["AntiArmor","Sniper","Specialist"]
+# Soldier uses this order even if a model family changes its generation order.
+MUSTER_ROLES = infantry+["Mortar"]
+FACES_PER_ROLE = 12
+MUSTER_TOP = 3200
+MUSTER_SIZE = (SIZE[0],SIZE[1]-MUSTER_TOP)
 PORTRAITS = models+["Bust"+key for key in infantry]+[
     "Cut","Command","Clinic","Frame","Barracks","MotorPool","Watchtower","Bunker",
     "MGNest","Sandbags","Wire","TankTraps","Depot","Relay","Bunkhouse","Stores",
@@ -46,6 +54,7 @@ FREE_PORTRAITS = [
     "BustFree"+name[4:] if name.startswith("Bust") else "Free"+name
     for name in PORTRAITS
 ] + ["FreeBradley","FreeMarten","FreeBowser","FreeHighland"]
+FREE_EDITOR = (set(FREE_PORTRAITS)-SHARED) | AID_WORKS
 assert len(FREE_PORTRAITS)<=48, "portrait sheet overlaps icons"
 
 
@@ -91,11 +100,45 @@ def maps():
         yield name, (1612,y), image.resize((430,216),Image.Resampling.LANCZOS)
 
 
+def require_cutout(image, name):
+    low,high = image.getchannel("A").getextrema()
+    if low or not high:
+        raise SystemExit(f"{name}: expected a visible portrait on a transparent background")
+
+
+def cutout(path, size=PORTRAIT_SIZE):
+    image = load(path,size)
+    require_cutout(image,path.name)
+    return image
+
+
+def face_box(slot):
+    x,y = 4+slot%16*128,4+slot//16*128
+    return x,y,x+120,y+120
+
+
+def muster_portraits(path, names=()):
+    sheet = load(path,MUSTER_SIZE)
+    roles = {name.removeprefix("Bust").removeprefix("Free") for name in names} & set(MUSTER_ROLES)
+    for i,role in enumerate(MUSTER_ROLES):
+        if roles and role not in roles:
+            continue
+        for face in range(FACES_PER_ROLE):
+            box = face_box(i*FACES_PER_ROLE+face)
+            head = sheet.crop(box)
+            name = f"{path.stem} {role} {face}"
+            require_cutout(head,name)
+            if roles:
+                yield name,(box[0],MUSTER_TOP+box[1]),head
+    if not roles:
+        yield path.stem,(0,MUSTER_TOP),sheet
+
+
 def portraits(names, cards=PORTRAITS):
     for i,name in enumerate(cards):
         if names and name not in names:
             continue
-        image = load(PORTRAIT_DIR/(name+".png"),PORTRAIT_SIZE)
+        image = cutout(PORTRAIT_DIR/(name+".png"))
         yield name, (8+i%8*254,1196+i//8*254), image.resize((236,236),Image.Resampling.LANCZOS)
 
 
@@ -228,17 +271,42 @@ def background():
     return sheet
 
 
-def aid_portraits(files):
-    root = ROOT/"Builds"/"FreeTowns"
+def aid_portraits(names, rebuild, files, retained=None):
     families = ("air","cars","civic","crews","industry","municipal","props","rail","reserve","river","rural")
-    paths = [p for family in families for p in (root/family).glob("Free*.png") if p.stem!="FreeFieldBus"]
-    paths.extend(root/"works"/f"Free{name}.png" for name in ("Barracks","MotorPool","Watchtower"))
-    paths.sort(key=lambda p:p.stem)
-    if len(paths)!=169 or len({p.stem for p in paths})!=169:
-        raise SystemExit("Run bake.py --free-towns before --aid")
-    files[FIELD/"AidPortraits.txt"] = "".join(p.stem[4:]+"\n" for p in paths).encode()
-    for i,path in enumerate(paths):
-        yield path.stem, (2052+i%6*120,596+i//6*120), load(path).resize((112,112),Image.Resampling.LANCZOS)
+    paths = {name:PORTRAIT_DIR/(name+".png") for name in AID_WORKS}
+    for family in families:
+        for path in (FREE_PREVIEWS/family).glob("Free*.png"):
+            if path.stem=="FreeFieldBus" or (not rebuild and path.stem not in names):
+                continue
+            if path.stem in paths:
+                raise SystemExit(f"Duplicate aid portrait: {path.stem}")
+            paths[path.stem] = path
+    # A partial collection must use the same slots as AidPanel's binary search.
+    current = AID_INDEX.read_bytes() if AID_INDEX.exists() else b""
+    order = ["Free"+key for key in current.decode().splitlines()]
+    if rebuild:
+        changed = set(order)^paths.keys()
+        if order and changed:
+            raise SystemExit("Aid previews differ from AidPortraits.txt: " + ", ".join(sorted(changed)))
+        order = sorted(paths)
+        index = "".join(name[4:]+"\n" for name in order).encode()
+        if current!=index:
+            files[AID_INDEX] = index
+    if len(order)!=169 or order!=sorted(set(order)):
+        raise SystemExit("Expected 169 distinct, sorted aid portraits. Rebuild the Free Towns collection.")
+    unknown = names-set(order)
+    if unknown:
+        raise SystemExit("Unknown Free Towns portraits: " + ", ".join(sorted(unknown)))
+    for i,name in enumerate(order):
+        x,y = 2052+i%6*120,596+i//6*120
+        if not rebuild and name not in names:
+            # A fresh checkout has the embedded art but no collection previews.
+            if retained is not None:
+                require_cutout(retained.crop((x,y,x+112,y+112)),name)
+            continue
+        if name not in paths:
+            raise SystemExit(f"Missing preview for {name}. Run bake.py --free-towns before --aid.")
+        yield name, (x,y), cutout(paths[name]).resize((112,112),Image.Resampling.LANCZOS)
 
 
 def verify(sheet, regions, files, path):
@@ -255,13 +323,13 @@ def verify(sheet, regions, files, path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--free-towns",action="store_true",help="Repack only Free Towns from the current Print.png")
+    parser.add_argument("--free-towns",action="store_true",help="Refresh Free Towns only, optionally selecting portraits or muster")
     parser.add_argument("--aid",action="store_true",help="Refresh the aid strip from the Free Towns collection")
     parser.add_argument("--icons",action="store_true")
     parser.add_argument("--marks",action="store_true")
     parser.add_argument("--maps",action="store_true")
-    parser.add_argument("--portraits",nargs="*",action="extend",choices=PORTRAITS,metavar="NAME",
-                        help="Portrait file stems, or omit names for all portraits")
+    parser.add_argument("--portraits",nargs="*",action="extend",metavar="NAME",
+                        help="Editor file stems or Free Towns aid previews, e.g. --free-towns --portraits FreeHauler FreeTug")
     parser.add_argument("--muster",action="store_true")
     parser.add_argument("--fonts",action="store_true")
     parser.add_argument("--font-root",type=Path,default=FONTS,help="Path to @fontsource")
@@ -269,11 +337,16 @@ def main(argv=None):
     parser.add_argument("--verify",action="store_true",help="Report drift without writing any files")
     args = parser.parse_args(argv)
 
-    full = not (args.icons or args.marks or args.maps or args.portraits is not None or args.muster or args.fonts)
-    if args.free_towns and not full:
-        parser.error("--free-towns copies all shared regions from Print.png")
-    full = full and not args.free_towns
-    sheet = background() if full else load(PRINT,SIZE)
+    shared = args.icons or args.marks or args.maps or args.fonts
+    selected = args.portraits is not None or args.muster
+    if args.free_towns and shared:
+        parser.error("--free-towns cannot edit shared maps, marks, icons or fonts")
+    if not args.free_towns and args.portraits:
+        unknown = set(args.portraits)-set(PORTRAITS)
+        if unknown:
+            parser.error("Unknown portraits: " + ", ".join(sorted(unknown)))
+    full = not (shared or selected or args.free_towns or args.aid)
+    copy_shared = full or (args.free_towns and not selected)
     regions = []
     files = {}
     if full or args.icons:
@@ -282,41 +355,46 @@ def main(argv=None):
         regions.extend(marks.cells())
     if full or args.maps:
         regions.extend(maps())
-    if full or args.portraits is not None:
+    if full or (not args.free_towns and args.portraits is not None):
         regions.extend(portraits(args.portraits))
-    if full or args.muster:
-        regions.append(("Muster",(0,3200),load(MUSTER,(2048,896))))
+    if full or (not args.free_towns and args.muster):
+        regions.extend(muster_portraits(MUSTER))
     if full or args.fonts:
         glyphs,files = lettering(args.font_root)
         regions.append(("lettering",(0,0),glyphs))
         if args.sheet_only:
             files = {}
 
-    for name,(x,y),image in regions:
-        if x+image.width > sheet.width or y+image.height > sheet.height:
-            raise SystemExit(f"{name} exceeds the sheet")
-        sheet.paste(image,(x,y))
-    # Start with the current shared sheet, retaining the separate aid strip.
-    free = Image.new("RGBA",FREE_SIZE) if args.aid else load(FREE_PRINT,FREE_SIZE)
-    if full or args.free_towns:
+    if regions or copy_shared:
+        sheet = background() if full else load(PRINT,SIZE)
+        for name,(x,y),image in regions:
+            if x+image.width > sheet.width or y+image.height > sheet.height:
+                raise SystemExit(f"{name} exceeds the sheet")
+            sheet.paste(image,(x,y))
+
+    free = Image.new("RGBA",FREE_SIZE) if args.aid and copy_shared else load(FREE_PRINT,FREE_SIZE)
+    overrides = []
+    if copy_shared:
         free.paste(sheet)
-        overrides = list(portraits(set(FREE_PORTRAITS)-SHARED,FREE_PORTRAITS))
-        overrides.append(("FreeMuster",(0,3200),load(FREE_MUSTER,(2048,896))))
     else:
-        overrides = [region for region in regions if region[0] not in PORTRAITS or region[0] in SHARED]
-        overrides = [region for region in overrides if region[0]!="Muster"]
-        if args.aid:
-            free.paste(load(FREE_PRINT,FREE_SIZE).crop((0,0,*SIZE)))
-    if args.aid:
-        overrides.extend(aid_portraits(files))
+        overrides.extend(r for r in regions if r[0]!="Muster" and (r[0] not in PORTRAITS or r[0] in SHARED))
+    names = set()
+    if copy_shared or (args.free_towns and args.portraits is not None):
+        names = set(args.portraits or FREE_EDITOR)
+        overrides.extend(portraits(names,FREE_PORTRAITS))
+    if copy_shared or (args.free_towns and args.muster):
+        overrides.extend(muster_portraits(FREE_MUSTER,args.portraits or ()))
+    aid = (names-set(FREE_PORTRAITS)) | (names & AID_WORKS)
+    if args.aid or aid:
+        overrides.extend(aid_portraits(aid,args.aid,files,free if copy_shared else None))
     for _,at,image in overrides:
         free.paste(image,at)
     if args.verify:
-        if not args.free_towns:
+        if regions:
             verify(sheet,regions,files,PRINT)
         return verify(free,overrides,files,FREE_PRINT)
 
-    if not args.free_towns:
+    if regions:
         save(sheet,PRINT)
     if overrides:
         save(free,FREE_PRINT)
