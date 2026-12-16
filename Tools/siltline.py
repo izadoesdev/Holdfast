@@ -765,8 +765,7 @@ def verify_checks(names, text, log):
         raise Failure(f"{diagnose(text) or 'incomplete field checks'}; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
 
 
-def run_checks(names, timeout):
-    note = prepare()
+def run_checks(names, timeout, note):
     args = ["-buildTarget", "StandaloneOSX", "-check", ",".join(names)]
     text, timing = unity("Siltline.Editor.FieldChecks.Run", args, "check", timeout, CHECK_LINES)
     verify_checks(names, text, "check")
@@ -775,7 +774,7 @@ def run_checks(names, timeout):
 
 def cmd_check(options):
     with StageLock("check"):
-        return run_checks(options.names, options.timeout)
+        return run_checks(options.names, options.timeout, prepare())
 
 
 def digest(path):
@@ -872,9 +871,36 @@ def input_key(snapshot, args):
     return fingerprint([entries, args, runner]), generated
 
 
-def release_inputs(platform, hash_file, staged=False, args=None, *, before_stage=False):
+def release_inputs(platform, hash_file, staged=False, args=None):
     args = args or build_args(platform, PLATFORMS/TARGETS[platform][1], True, True, False)
-    return input_key(input_snapshot(platform, hash_file, staged=staged, before_stage=before_stage), args)
+    return input_key(input_snapshot(platform, hash_file, staged=staged), args)
+
+
+def staged_snapshot(platform, hashes):
+    hashes.seen.clear()
+    snapshot = input_snapshot(platform, hashes, staged=True)
+    hashes.verify()
+    hashes.seen.clear()  # Unity rewrites staged settings during import.
+    return snapshot
+
+
+def imported_snapshot(platform, hashes, before, *, building=False):
+    after = input_snapshot(platform, hashes)
+    saved, runner, generated = before
+    current, tool, imported = after
+    # FieldArt bakes materials and Unity supplies GUIDs during a fresh build.
+    # A reused player predates even those additions.
+    if saved != current or runner != tool or not generated.items() <= imported.items():
+        raise Failure("inputs changed during build or checks; retry the build")
+    for rel in imported.keys()-generated.keys():
+        if not building or (rel.startswith("Assets/") and not rel.endswith((".mat", ".meta"))):
+            raise Failure(f"inputs changed during import: new {rel}; retry the build")
+    # Importers rewrite settings, but a changed staged script could certify
+    # checks or a player compiled against code that was never saved.
+    for rel, expected in saved.items():
+        if rel.endswith(".cs") and hashes(STAGE/rel) != expected:
+            raise Failure(f"{rel} changed in staging; retry the build")
+    return after
 
 
 def release_folder(platform, app=None):
@@ -986,7 +1012,7 @@ def build_args(platform, app, release, fixed, dev):
     return args
 
 
-def publish_player(folder, pending, tmp, hashes, record):
+def publish_player(folder, pending, tmp, hashes, record, *, bundle_key=None):
     """Only discard a previous tree known in its entirety to be our own output."""
     folder.parent.mkdir(parents=True, exist_ok=True)
     owner = record.with_suffix(".tree")
@@ -994,7 +1020,10 @@ def publish_player(folder, pending, tmp, hashes, record):
     def tree_key(root):
         return output_key({str(p.relative_to(root)): p for p in root.rglob("*")}, hashes)
 
+    # The Mac output key covers the full tree, including symlinks and modes.
     new_key = tree_key(pending)
+    if bundle_key is not None and new_key != bundle_key:
+        raise Failure("verified player changed before publication")
     previous = None
     if folder.exists() or folder.is_symlink():
         if not folder.is_symlink() and folder.is_dir() and owner.exists() and matches(owner, tree_key(folder)):
@@ -1003,12 +1032,12 @@ def publish_player(folder, pending, tmp, hashes, record):
             previous = Path(tempfile.mkdtemp(prefix=".previous-", dir=record.parent))/folder.name
             say(f"Previous output saved at {previous}")
     hashes.verify()
-    if previous:
-        folder.rename(previous)
     try:
-        pending.rename(folder)
-    except OSError:
         if previous:
+            folder.rename(previous)
+        pending.rename(folder)
+    except BaseException:
+        if previous and os.path.lexists(previous) and not os.path.lexists(folder):
             previous.rename(folder)
         raise
     save_key(owner, new_key)
@@ -1078,14 +1107,11 @@ def cmd_build(options):
         return summary
 
 
-def check_reused_player(options, platform, settings, inputs, hashes):
-    # A fresh build can include newly generated assets. An existing player
-    # predates them, so even additions invalidate it after checks.
+def check_reused_player(options, snapshot, hashes, note):
     if not options.check:
         return ""
-    summary = run_checks(options.check, options.timeout)
-    if inputs != release_inputs(platform, hashes, args=settings):
-        raise Failure("inputs changed during checks; retry the build")
+    summary = run_checks(options.check, options.timeout, note)
+    imported_snapshot("mac", hashes, snapshot)
     return "; "+summary
 
 
@@ -1105,7 +1131,7 @@ def verify_mac_player(app):
     verify_player_version(version.rstrip("\n"), plist)
 
 
-def clone_check_player(last, app, record, settings, hashes, options):
+def clone_check_player(last, app, record, settings, hashes, options, snapshot, note):
     """A fresh capture directory need not mean another Mono build."""
     try:
         source = Path(last.read_text()).resolve()
@@ -1114,14 +1140,14 @@ def clone_check_player(last, app, record, settings, hashes, options):
             return None
         previous = source.with_name(record.name)
         source_args = build_args("mac", source, False, False, False)
-        before = release_inputs("mac", hashes, args=source_args, before_stage=True)
+        before = input_key(snapshot, source_args)
         output = output_key(release_files("mac", source, hashes), hashes)
         if not matches(previous, fingerprint([before, output])):
             return None
     except (Failure, OSError, ValueError):
         return None  # a removed or incomplete previous player is a cache miss
 
-    checks = check_reused_player(options, "mac", source_args, before, hashes)
+    checks = check_reused_player(options, snapshot, hashes, note)
     app.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=app.parent) as tmp:
         pending = Path(tmp)/app.name
@@ -1132,9 +1158,9 @@ def clone_check_player(last, app, record, settings, hashes, options):
         verify_mac_player(pending)
         # Check the source and certify the new path from the same saved files.
         after = input_snapshot("mac", hashes, before_stage=not options.check)
-        if before != input_key(after, source_args):
+        if snapshot != after:
             raise Failure("inputs changed while copying the player")
-        publish_player(app, pending, Path(tmp), hashes, record)
+        publish_player(app, pending, Path(tmp), hashes, record, bundle_key=output)
         save_key(record, fingerprint([input_key(after, settings), output]))
         hashes.save()
     return f"cloned verified Mono player to {app}{checks}"
@@ -1150,16 +1176,24 @@ def build_output(options, platform, app):
     log = "build-"+platform if options.platform else "build"
     hashes = ReleaseDigests() if reuse else None
     last = STAGE/"last-mono-player"
-    recovery = STAGE/"previous-mono-build"
-    if (local_check and reuse and not options.force and last.is_file()
-            and not app.exists() and not record.exists()):
+    recovery = record.with_suffix(".previous-build")
+    clone = local_check and last.is_file() and not app.exists() and not record.exists()
+    lookup = reuse and not options.force and (clone or record.is_file())
+    checked_lookup = lookup and bool(options.check)
+    if checked_lookup:
+        # Both a hit and a rebuild must check the same verified stage.
+        note = prepare()
+        snapshot = staged_snapshot(platform, hashes)
+    elif lookup:
         wait_until_not_playing()
-        cloned = clone_check_player(last, app, record, settings, hashes, options)
+        note = None
+        snapshot = input_snapshot(platform, hashes, before_stage=local_check)
+    if lookup and clone:
+        cloned = clone_check_player(last, app, record, settings, hashes, options, snapshot, note)
         if cloned:
             return cloned
-    if reuse and not options.force and record.is_file():
-        wait_until_not_playing()
-        inputs = release_inputs(platform, hashes, args=settings, before_stage=local_check)
+    elif lookup:
+        inputs = input_key(snapshot, settings)
         try:
             files = release_files(platform, app, hashes)
         except (Failure, FileNotFoundError):
@@ -1169,14 +1203,15 @@ def build_output(options, platform, app):
         if key and (restored or matches(record, key)):
             if restored:
                 verify_mac_player(app)
-            checks = check_reused_player(options, platform, settings, inputs, hashes)
+            checks = check_reused_player(options, snapshot, hashes, note)
             hashes.verify()
             hashes.save()
             if restored:
                 save_key(record, key)
                 recovery.unlink(missing_ok=True)
             return f"reused {app}{checks}"
-    note = prepare()
+    if not checked_lookup:
+        note = prepare()
     if options.platform or reuse:
         record.parent.mkdir(parents=True, exist_ok=True)
         # The old Mono bundle stays in place until publication succeeds.
@@ -1191,10 +1226,9 @@ def build_output(options, platform, app):
                     save_key(recovery, prior.decode("ascii"))
         save_key(record, "incomplete")
     if reuse:
-        hashes.seen.clear()
-        inputs = release_inputs(platform, hashes, staged=True, args=settings)
-        hashes.verify()
-        hashes.seen.clear()  # Unity rewrites staged settings during import
+        if not checked_lookup:
+            snapshot = staged_snapshot(platform, hashes)
+        hashes.seen.clear()  # Discard an unsuccessful lookup of the old bundle.
     with tempfile.TemporaryDirectory(dir=record.parent) if reuse else nullcontext() as tmp:
         dest = Path(tmp)/app.relative_to(record.parent) if tmp else app
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1205,16 +1239,15 @@ def build_output(options, platform, app):
             # complete signed bundle, project settings and this runner.
             if platform == "mac":
                 verify_mac_player(dest)
-            after = release_inputs(platform, hashes, args=settings)
-            # Unity can create new materials/GUIDs during a clean import.
-            if inputs[0] != after[0] or not inputs[1].items() <= after[1].items():
-                raise Failure("inputs changed during build; rebuild before packaging")
-            publish_player(release_folder(platform, app), release_folder(platform, dest), Path(tmp), hashes, record)
-            save_key(record, fingerprint([after, output]))
+            after = imported_snapshot(platform, hashes, snapshot, building=True)
+            publish_player(release_folder(platform, app), release_folder(platform, dest), Path(tmp), hashes, record,
+                           bundle_key=output if platform == "mac" else None)
+            save_key(record, fingerprint([input_key(after, settings), output]))
             hashes.save()
-            if local_check and app.is_relative_to(ROOT/"Builds"):
-                save_key(last, str(app))
+            if local_check:
                 recovery.unlink(missing_ok=True)
+                if app.is_relative_to(ROOT/"Builds"):
+                    save_key(last, str(app))
         elif options.platform:
             record.unlink()
     return f"built {backend} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({size} MB); {timing}; {note}"
