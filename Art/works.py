@@ -530,24 +530,29 @@ def clinic():
     m.block((0,.024,0),(9,.048,7),"gravel",.434)
     tent(m,f,-.71,.329,5.544,5.533,3.419,True)
     flag(m,-3.943,4.369,-2.743,1.506)
-    for z in (-1.72,1.249):
-        m.block((3.23,.753,z),(.829,.092,1.983),"tarp",.043)
+    # 1.87 m at ground scale. Keep the linen with the bed at every zoom.
+    center = 3.23
+    for z in (-2.05,.8):
+        m.block((center,.755,z),(.84,.09,2.4),"tarp")
+        m.block((center,.812,z+.285),(.83,.046,1.79),"cream",.045)
+        m.hull([(.79,.67,.42,.08,center,z-.9),(.86,.75,.51,.1,center,z-.9),
+                (1,.58,.33,.08,center,z-.95)],"white")
         for s in SIDES:
-            x = 3.23+s*.409
-            m.pipe((x,.767,z-1.206),(x,.767,z+1.206),.042,"steel",n=7)
-            for t in SIDES:
-                m.bar((x,.046,z+t*.692),(x,.73,z-t*.65),.047,.056,"alloy")
-        m.block((3.23,.86,z+.716),(.691,.149,.38),"cream",.069)
-    m.block((-2.969,.441,-2.974),(1.136,.813,.806),"cream",.047,top="aid",front="aid")
-    generator(m,3.492,2.924,0)
-    for z in (-1.72,1.249):
-        m.detail.rounded((3.23,.805,z-.162),(.76,.033,1.212),"cream",.01,top="aid")
-        for s in SIDES:
+            x = center+s*.42
+            m.pipe((x,.78,z-1.36),(x,.78,z+1.36),.042,"steel",n=6)
             for end in SIDES:
-                t=z+end*1.095
-                m.detail.pipe((3.23+s*.409,.767,t-.117),(3.23+s*.409,.767,t+.117),.05,"trim",n=7)
-            m.detail.pipe((3.23+s*.357,.404,z-.02),(3.23+s*.472,.404,z-.02),.057,"alloy",n=7)
-            m.detail.block((3.23,.824,z-.169+s*.489),(.879,.039,.075),"web",.017)
+                m.bar((x,.046,z+end*.81),(x,.76,z-end*.81),.047,.056,"alloy")
+                m.detail.pipe((x,.78,z+end*1.19),(x,.78,z+end*1.37),.05,"trim",n=6)
+            m.detail.pipe((x-.057,.403,z),(x+.057,.403,z),.057,"alloy",n=6)
+            m.detail.block((center,.84,z+.23+s*.55),(.89,.039,.08),"web",.017)
+    # A latched carry case beside the step. Leave the markings on the tent.
+    x,z = -2.969,-2.974
+    m.block((x,.34,z),(1.08,.59,.74),"cream",.055)
+    m.detail.block((x,.49,z),(1.1,.04,.76),"trim",.055)
+    m.detail.block((x,.66,z),(.42,.06,.12),"web",.028)
+    for s in SIDES:
+        m.detail.block((x+s*.33,.49,z-.38),(.092,.148,.04),"steel")
+    generator(m,3.44,2.84)
     return m
 
 
