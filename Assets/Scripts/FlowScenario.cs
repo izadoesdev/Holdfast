@@ -115,15 +115,18 @@ namespace Siltline
                     "settings not restored across processes");
 
             phase="settings";
-            Input(Key.DownArrow);
-            yield return null;
-            Frame(Panel.Main);
-            Input();
-            yield return null;
-            Frame(Panel.Main);
-            Input(Key.DownArrow);
-            yield return null;
-            Frame(Panel.Main);
+            Check(hud.FocusedMenuAction==Action.Setup,"title did not start on single player");
+            while (hud.FocusedMenuAction!=Action.Options)
+            {
+                int before=hud.MenuFocus;
+                Input(Key.DownArrow);
+                yield return null;
+                Frame(Panel.Main);
+                Check(hud.MenuFocus==before+1,"settings missing from title keyboard navigation");
+                Input();
+                yield return null;
+                Frame(Panel.Main);
+            }
             Input(Key.Enter);
             yield return null;
             Frame(Panel.Options);

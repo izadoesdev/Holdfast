@@ -180,7 +180,7 @@ namespace Siltline
         static bool ValidDifficulty(int id) => (uint)id<=(uint)Difficulty.Veteran;
         IEnumerator<string> loading;
         internal int LoadStage { get; private set; }
-        string Preparing => "Preparing "+Vale.Title(district);
+        const string Preparing="Preparing the district";
         internal string LoadingStep => loading?.Current ?? Preparing;
         internal string Performance { get; private set; }
         float sampleTime;

@@ -201,20 +201,20 @@ namespace Siltline
             if (MenuLinks==titleLinks) MenuFocus=MenuFocus==0 ? 1 : 0;
         }
         internal int MenuFocus;
+        internal Action FocusedMenuAction => MenuLinks[MenuFocus];
 
         int MenuLinkId(Action action) => action==Action.Training && play.Training.Completed==play.Training.Count ? 1 : 0;
 
         internal void NavigateMenu(int step)
         {
             if (play.Menu==Panel.Lan) { NavigateLan(step); return; }
-            var links=MenuLinks;
             if (step==0)
             {
-                var action=links[MenuFocus];
+                var action=FocusedMenuAction;
                 play.Act(action,MenuLinkId(action));
                 MenuFocus=0;
             }
-            else MenuFocus=(MenuFocus+step+links.Length)%links.Length;
+            else MenuFocus=(MenuFocus+step+MenuCount)%MenuCount;
         }
 
         void MenuLink(float x,float y,int index)
@@ -393,7 +393,7 @@ namespace Siltline
             }
             // The landscape, position and weather belong to the live title camera.
             float floor=h-90;
-            Shade(new Rect(w*.50f,floor-114,w*.5f,h-floor+114),Fade(ground,0),Fade(ground,.86f),true);
+            Shade(new Rect(0,floor-114,w,h-floor+114),Fade(ground,0),Fade(ground,.86f),true);
             RiverMark(right-284,floor-26);
             Text(layout.Name,right,floor-18,32,white,Type.Heavy,Align.Right,max:220);
             Code(Season(layout),right,floor+15,amber,16,Align.Right);
