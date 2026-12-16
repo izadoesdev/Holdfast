@@ -69,9 +69,13 @@ namespace Siltline
             public FreightPose Pose;
             public Vector2 Bay, Aft, RollDirection;
             public bool Handling, Received;
+            bool docked;
             int deliveries, due, cargo;
             Site receiver;
-            public bool Active => Handling || Received || Pose.Retained>0;
+            public bool Active => docked || Received || Pose.Retained>0;
+            // A split delivery can start home while the last skid still
+            // straddles the two rigs. Neither end can be culled on its own.
+            public bool Coupled => docked || Pose.Retained>0 && Pose.FrontAcross>0;
 
             public void Sample(Skirmish game,SupplyRun run,float fraction,Force owner=null)
             {
@@ -83,14 +87,15 @@ namespace Siltline
                 int count=edge ? arrival.Deliveries : run.Deliveries;
                 bool pickup=state==Freight.Loading;
                 bool online=!owner.Sites[0].Lost;
-                float left=edge ? 0 : run.HandlingLeft-fraction*Skirmish.Step;
-                // A truck can wait a long time at its pad. Bring out the
-                // lift only for the approach and the actual pickup.
-                Handling=online && (edge ? state==Freight.Unloading :
+                float left=edge ? 0 : run.HandlingLeft-(online ? fraction : 1)*Skirmish.Step;
+                // Closing the yard stops both clocks. Reprioritising a road
+                // invalidates dispatch, but the cargo stays until reassigned.
+                docked=edge ? state==Freight.Unloading :
                     !run.Idle && !run.TurnedBack && target!=null && !target.Lost && run.Cargo>0 &&
-                    (pickup ? run.Decided && left<=5.76f : state==Freight.Unloading && run.Loaded));
+                    (pickup ? left<=5.76f : state==Freight.Unloading && run.Loaded);
+                Handling=online && docked;
                 bool single=!edge && run.Payload is >0 and <=.5f;
-                if (Handling)
+                if (docked)
                 {
                     Bay=edge ? arrival.Position : run.Position;
                     RollDirection=Aft=edge ? -arrival.Direction : -run.Facing;
@@ -144,6 +149,7 @@ namespace Siltline
             readonly Transform body, engine;
             public Vector3 Position => body.position;
             readonly Vector2 half;
+            readonly WheelBed support;
             readonly bool drone;
             readonly List<(Transform part,Vector3 axis,float rate)> moving=new(8);
             Vector3 lastRail;
@@ -154,7 +160,8 @@ namespace Siltline
                 Order=order;
                 drone=order.Model is "Surveyor" or "Parcel";
                 body=view.Model("Free"+order.Model,side,out var pieces);
-                Bind(pieces);
+                var axles=order.Route==AidRoute.Road ? new List<Vector3>() : null;
+                Bind(pieces,axles);
                 if (order.Route==AidRoute.Rail && order.Model is not ("Shunter" or "RailBike" or "Trolley"))
                 {
                     engine=view.Model("FreeShunter",side,out var locomotive);
@@ -163,16 +170,33 @@ namespace Siltline
                 var bounds=new Bounds(body.position,Vector3.zero);
                 foreach (var piece in pieces) bounds.Encapsulate(piece.bounds);
                 half=bounds.extents.Ground();
+                if (axles!=null)
+                {
+                    // Tracked district machines have a single rigid undercarriage.
+                    if (axles.Count==0)
+                    {
+                        var edge=half*new Vector2(.8f,.62f);
+                        for (int s=-1;s<=1;s+=2)
+                        {
+                            axles.Add(new Vector3(s*edge.x,0,-edge.y));
+                            axles.Add(new Vector3(s*edge.x,0,edge.y));
+                        }
+                    }
+                    support=new WheelBed(axles.ToArray());
+                }
             }
 
-            void Bind(Renderer[] pieces)
+            void Bind(Renderer[] pieces,List<Vector3> axles=null)
             {
                 foreach (var piece in pieces)
                 {
                     var pivot=piece.transform;
                     string name=piece.name;
                     if (name.Contains("_Wheel") && pivot.localPosition.y>0)
+                    {
+                        axles?.Add(pivot.localPosition);
                         moving.Add((pivot,Vector3.right,-Mathf.Rad2Deg/pivot.localPosition.y));
+                    }
                     else if (name.Contains("_Prop")) moving.Add((pivot,Vector3.forward,8930));
                     else if (name.Contains("_TailRotor")) moving.Add((pivot,Vector3.right,7410));
                     else if (name.Contains("_Rotor"))
@@ -202,14 +226,10 @@ namespace Siltline
                         var at=Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
                         var facing=arrival.Direction;
                         travel=Vector2.Dot(at-yard,facing);
-                        var fore=facing*half.y*.62f;
-                        var side=Vector2.Perpendicular(facing)*half.x*.8f;
-                        float front=map.Natural(at+fore), rear=map.Natural(at-fore);
-                        var forward=facing.World((front-rear)/(2*fore.magnitude));
-                        var across=side.World((map.Natural(at+side)-map.Natural(at-side))*.5f);
-                        var rotation=Quaternion.LookRotation(-forward,Vector3.Cross(across,forward));
-                        var point=at.World((front+rear)*.5f);
-                        body.SetPositionAndRotation(point,rotation);
+                        var frame=view.VehicleTilt(at)*Quaternion.LookRotation(-facing.World(0));
+                        float ground=map.Natural(at);
+                        var bed=support.Fit(map,at,frame,ground);
+                        body.SetPositionAndRotation(at.World(ground+bed.z),frame*Quaternion.Euler(bed.x,0,bed.y));
                         view.footing.Add(map,body,half);
                         break;
                     case AidRoute.Air:
@@ -333,7 +353,7 @@ namespace Siltline
             var arrival=owner.Inbound;
             var lift=truck.Vehicle.Lift ??= new FreightLift(this,truck.Vehicle,game.Relative(owner.Side));
             var previous=lift.Stop.Pose;
-            bool transferring=truck.Placed && lift.Stop.Handling;
+            bool transferring=truck.Placed && lift.Stop.Coupled;
             lift.Stop.Sample(game,run,fraction,owner);
             bool edge=run==null;
             var state=edge ? arrival.State : run.State;
@@ -357,13 +377,13 @@ namespace Siltline
             bool apron=lift.OnScreen(camera,game.Map);
             var coordinate=Sample(truck,pose.Position);
             bool draw=(!edge || arrival.Visible) &&
-                (apron && lift.Stop.Handling || InFrame(camera,coordinate,Role.Hauler)) &&
+                (apron && lift.Stop.Coupled || InFrame(camera,coordinate,Role.Hauler)) &&
                 (!pose.Dead || game.Map.Routes.Free(pose.Position,Travel.Wheel));
             Show(truck,draw);
             if (draw) Animate(truck,pose,coordinate.y,phase,dt,false);
             else truck.Placed=false;
             lift.Display(this,truck.Phase,draw,apron,pose.Loaded);
-            if (transferring && dt>0 && (apron || draw && lift.Stop.Handling) && Foley!=null)
+            if (transferring && dt>0 && (apron || draw && lift.Stop.Active) && Foley!=null)
                 lift.Land(Foley,previous,truck.Phase);
         }
 
@@ -466,7 +486,7 @@ namespace Siltline
 
             public void Display(FieldView view,float seed,bool draw,bool apron,bool loaded)
             {
-                bool show=apron || draw && Stop.Handling;
+                bool show=apron || draw && Stop.Coupled;
                 if (cart.gameObject.activeSelf!=show) cart.gameObject.SetActive(show);
                 int retained=Stop.Pose.Retained;
                 bool visible=show || draw && loaded;

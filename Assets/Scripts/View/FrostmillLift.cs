@@ -5,7 +5,8 @@ namespace Siltline
     public sealed partial class Trenchworks
     {
         const float RopeHeight=10.6f, SupportHeight=12.8f, TrackOffset=2.04f, RopeRadius=.038f;
-        const float CabinLength=2.89f, CabinWidth=1.97f, CabinDrop=3.685f, GripRadius=.16f;
+        const float CabinLength=2.89f, CabinWidth=1.97f, CabinDrop=3.685f, CabinBase=.15f;
+        const float GripRadius=.16f, PinDrop=GripRadius+RopeRadius, MaxLean=2.5f;
         const float TerminalBack=2.74f, RollerSpacing=.62f;
         Vector3 valley, summit;
         (Transform grip,Transform body) uphill, downhill;
@@ -94,22 +95,23 @@ namespace Siltline
             Box(0,-SupportHeight,0,2,1.5f,2,steel);
             Box(0,.12f,0,1.29f,1.47f,1.29f,teal);
             Box(0,.93f,0,.52f,.32f,5.56f,steel);
+            const float leg=.58f, post=.15f;
             for (int s=-1;s<=1;s+=2)
             {
                 for (int d=-1;d<=1;d+=2)
-                    Box(.58f*s,-6.46f,d*.58f,.15f,12.32f,.15f,steel);
+                    Box(leg*s,-6.46f,d*leg,post,12.32f,post,steel);
                 for (int j=0;j<8;j++)
                 {
                     float h=-12.19f+j*1.46f;
-                    float w=j%2==0?.58f:-.58f;
-                    Spar(new Vector3(w,h,s*.58f),new Vector3(-w,h+1.46f,s*.58f),.051f,teal);
-                    Spar(new Vector3(s*.58f,h,w),new Vector3(s*.58f,h+1.46f,-w),.051f,teal);
+                    float w=j%2==0?leg:-leg;
+                    Spar(new Vector3(w,h,s*leg),new Vector3(-w,h+1.46f,s*leg),.051f,teal);
+                    Spar(new Vector3(s*leg,h,w),new Vector3(s*leg,h+1.46f,-w),.051f,teal);
                 }
                 const float beam=.88f;
                 Box(0,beam,s*TrackOffset,2.35f,.22f,1.03f,gold);
                 for (int k=-1;k<=1;k++) Sheave(k*RollerSpacing,s,.245f,beam,black);
             }
-            for (int k=0;k<32;k++) Box(0,-12+k*.36f,-.68f,.91f,.05f,.07f,ivory);
+            for (int k=0;k<32;k++) Box(0,-12+k*.36f,-leg-post*.5f,2*leg,.05f,.07f,ivory);
             origin=Vector3.zero;
             Cable(-1);
             Cable(1);
@@ -122,12 +124,17 @@ namespace Siltline
         void Terminal(Vector3 anchor,int direction,Color32 paint)
         {
             origin=anchor;
-            // Keep boarding level beside the tracks. The nose enters the bay
-            // while the grip is still half a cabin length outside the building.
-            const float halfLength=3.5f, halfBay=CabinWidth*.5f+.1f, boarding=-CabinDrop-.285f;
+            const float halfLength=3.5f, clearance=.1f, halfBay=CabinWidth*.5f+clearance, wall=1.25f;
             const float halfWidth=4, wing=halfWidth-TrackOffset-halfBay;
-            float approach=anchor.x+direction*(halfLength+CabinLength*.5f);
-            float well=boarding+Mathf.Min(0,CablePoint(approach,0,out _).y-anchor.y);
+            // Only the pin follows the rope pitch. Board at the top of the level cabin base.
+            CablePoint(anchor.x,0,out var parked);
+            float boarding=CabinBase-CabinDrop+PinDrop*(1-(parked*Vector3.up).y);
+            // Bound both ends of a swinging cabin, including the pin's sideways reach.
+            float lean=Mathf.Sin(MaxLean*Mathf.Deg2Rad);
+            float reach=PinDrop+CabinLength*.5f+(CabinDrop-PinDrop)*lean;
+            Debug.Assert(reach+clearance<TerminalBack-wall*.5f,"Swinging cabin reaches the back wall");
+            float approach=anchor.x+direction*(halfLength+reach);
+            float well=-CabinDrop-CabinLength*.5f*lean-clearance+Mathf.Min(0,CablePoint(approach,0,out _).y-anchor.y);
             void Platform(float z,float width,float top,float overhang=0)
             {
                 const float bottom=-10.675f, planks=.22f;
@@ -137,8 +144,8 @@ namespace Siltline
             Platform(0,2*(TrackOffset-halfBay),boarding);
             Box(0,-9.98f,0,6.94f,1.42f,7.98f,steel);
             const float lintel=.835f, roof=1.61f, run=2.24f, pitch=.75f/run;
-            Box(-direction*TerminalBack,(well+lintel)*.5f,0,1.25f,lintel-well,7.81f,paint,0);
-            Box(-direction*TerminalBack,(lintel+roof)*.5f,0,1.25f,roof-lintel,2*run,paint,0);
+            Box(-direction*TerminalBack,(well+lintel)*.5f,0,wall,lintel-well,7.81f,paint,0);
+            Box(-direction*TerminalBack,(lintel+roof)*.5f,0,wall,roof-lintel,2*run,paint,0);
             for (int side=-1;side<=1;side+=2)
             {
                 Platform(side*TrackOffset,2*halfBay,well);
@@ -150,9 +157,9 @@ namespace Siltline
                     Box(i,-8.5f,side*3.96f,.78f,1.35f,.08f,wood,0);
                 }
                 for (int i=-1;i<=1;i++) Box(i*3.28f,-1.59f,side*3.83f,.2f,4.85f,.22f,wood,0);
-                for (int j=0;j<2;j++) Box(0,-3.61f+j*.54f,side*3.83f,6.92f,.09f,.11f,ivory);
+                for (int j=0;j<2;j++) Box(0,boarding+.36f+j*.54f,side*3.83f,6.92f,.09f,.11f,ivory);
                 Box(0,.7f,side*3.93f,7.4f,.37f,.23f,paint);
-                Box(0,-4.3f,side*3.91f,7.27f,.23f,.36f,ivory);
+                Box(0,boarding-.33f,side*3.91f,7.27f,.23f,.36f,ivory);
                 Box(side*3.4f,-9.21f,0,.12f,2.86f,2.43f,wood);
                 Box(side*3.51f,-7.66f,0,.89f,.15f,3.01f,frost,3);
                 var slope=new Vector3(0,-pitch*run,side*run);
@@ -171,7 +178,7 @@ namespace Siltline
         (Transform grip,Transform body) Cabin(string name,Color32 paint,int number)
         {
             origin=Vector3.zero;
-            var pin=Vector3.down*(GripRadius+RopeRadius);
+            var pin=Vector3.down*PinDrop;
             Drum(pin,Vector3.forward,GripRadius,.22f,steel);
             var grip=FinishSection(name);
             origin=-pin;
@@ -182,8 +189,7 @@ namespace Siltline
             Box(0,-2.15f,0,2.68f,1.19f,1.79f,glass);
             Box(0,-3.14f,0,2.74f,.85f,1.83f,paint);
             Box(0,-2.73f,0,2.8f,.1f,1.87f,ivory);
-            const float baseHeight=.15f;
-            Box(0,-CabinDrop+baseHeight*.5f,0,2.66f,baseHeight,1.77f,black);
+            Box(0,-CabinDrop+CabinBase*.5f,0,2.66f,CabinBase,1.77f,black);
             for (int i=-2;i<=2;i++) Box(i*.66f,-2.12f,0,.068f,1.18f,1.83f,paint);
             Box(0,-2.12f,0,2.71f,1.18f,.068f,paint);
             for (int i=0;i<number;i++) Box(.14f*i,-3.15f,0,.081f,.4f,1.86f,ivory);
@@ -199,7 +205,7 @@ namespace Siltline
             var point=CablePoint(x,side,out var pitch);
             car.grip.SetLocalPositionAndRotation(point,pitch);
             car.body.localRotation=Quaternion.Inverse(pitch)*swing;
-            Debug.Assert((car.body.position-parent.TransformPoint(point-pitch*Vector3.up*(GripRadius+RopeRadius))).sqrMagnitude<.000001f,
+            Debug.Assert((car.body.position-parent.TransformPoint(point-pitch*Vector3.up*PinDrop)).sqrMagnitude<.000001f,
                 "Cabin swing pulled the grip pin off the cable normal");
         }
 
@@ -210,8 +216,8 @@ namespace Siltline
             if (t==carTime) return;
             carTime=t;
 
-            // Integrate a smooth speed ramp into a constant haul. The suspended
-            // body lags acceleration about the grip and settles before boarding.
+            // Mirror horizontal travel, even where the summit rope is steeper.
+            // Reversing time flips velocity but keeps the same acceleration and lean.
             float edge=Mathf.Min(t,trip-t);
             float travel=edge-ramp*.5f, lean=0;
             if (edge<ramp)
@@ -219,7 +225,7 @@ namespace Siltline
                 float u=edge/ramp;
                 travel=ramp*u*u*u*u*(2.5f+u*(u-3));
                 float acceleration=4*u*(1-u);
-                lean=2.5f*acceleration*acceleration;
+                lean=MaxLean*acceleration*acceleration;
             }
             float progress=travel/(trip-ramp);
             if (t>trip*.5f) { progress=1-progress; lean=-lean; }

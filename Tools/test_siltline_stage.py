@@ -223,6 +223,7 @@ class StageTests(unittest.TestCase):
         src = self.root/"Assets"/"a.cs"
         src.parent.mkdir()
         src.write_bytes(b"old")
+        os.utime(src, (1, 1))
         self.assertEqual(tool.stage(), (1, 0))
         dst = self.default/"Assets"/"a.cs"
         for path, content in ((src, b"new"), (dst, b"bad")):
@@ -231,13 +232,34 @@ class StageTests(unittest.TestCase):
             os.utime(path, ns=(stamp, stamp))
             self.assertEqual(tool.stage(), (1, 0))
             self.assertEqual(dst.read_bytes(), b"new")
+            self.assertNotEqual(dst.stat().st_mtime_ns, stamp)
         src = src.rename(src.with_name("b.cs"))
         self.assertEqual(tool.stage(), (1, 1))
         self.assertFalse(dst.exists())
         self.assertEqual(dst.with_name("b.cs").read_bytes(), b"new")
+        src = src.rename(src.with_name("B.cs"))
+        self.assertEqual(tool.stage(), (1, 1))
+        self.assertEqual([path.name for path in dst.parent.iterdir()], ["B.cs"])
         src.unlink()
         self.assertEqual(tool.stage(), (0, 1))
-        self.assertFalse(dst.with_name("b.cs").exists())
+        self.assertFalse(dst.with_name("B.cs").exists())
+
+    def test_partial_source_walk_does_not_remove_staged_inputs(self):
+        source = self.root/"Assets"/"Models"/"model"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"mesh")
+        tool.stage()
+        scan = os.scandir
+
+        def blocked(path):
+            if path == str(source.parent):
+                raise PermissionError("unreadable models")
+            return scan(path)
+
+        with patch("os.scandir", blocked), self.assertRaisesRegex(tool.Failure, "unreadable models"):
+            tool.stage()
+        self.assertEqual((self.default/"Assets/Models/model").read_bytes(), b"mesh")
+        self.assertEqual(tool.stage(), (0, 0))
 
     def test_interrupted_stage_recovers_only_checkout_files(self):
         added, changed, removed = (self.root/p for p in ("Assets/new.cs", "Packages/settings", "ProjectSettings/old"))
@@ -275,6 +297,10 @@ class StageTests(unittest.TestCase):
                 with patch.object(shutil, "copy2", interrupt_copy), patch.object(Path, "unlink", interrupt_delete), \
                      self.assertRaises(KeyboardInterrupt):
                     tool.stage()
+                if stop == changed:
+                    self.assertEqual((stage/"Packages/settings").read_text(), "before")
+                if stop == added:
+                    self.assertFalse((stage/"Assets/new.cs").exists())
                 added.unlink()
                 changed.write_text("final")
                 tool.stage()
@@ -291,7 +317,8 @@ class StageTests(unittest.TestCase):
         added.parent.mkdir()
         generated = self.default/"Assets"/"generated.mat"
         staged = self.default/"Assets"/added.name
-        player = tool.CHECK_APP/"Contents"/"MacOS"/"Siltline"
+        executable = Path("Contents/MacOS/Siltline")
+        player = tool.CHECK_APP/executable
 
         def editor(method, args, *_):
             if staged.exists():
@@ -299,12 +326,13 @@ class StageTests(unittest.TestCase):
             if method.endswith(".Run"):
                 return "Art passed in 0 s: ok", ""
             dest = Path(args[args.index("-buildOutput")+1])
-            binary = dest/player.relative_to(tool.CHECK_APP)
+            binary = dest/executable
             binary.parent.mkdir(parents=True)
             binary.write_bytes(generated.read_bytes())
             return f"Siltline build target StandaloneOSX -> {dest}\nSiltline build Succeeded Mono 1 MB", ""
 
-        (added.parent/"scene").write_text("scene")
+        scene = added.parent/"scene"
+        scene.write_text("scene")
         tool.stage()
         generated.write_bytes(b"original")
         with patch.object(tool, "unity", side_effect=editor) as run, patch.object(tool, "verify_mac_player") as verify:
@@ -312,31 +340,81 @@ class StageTests(unittest.TestCase):
             added.write_text("broken")
             self.assertEqual(tool.main(["build"]), 1)
             self.assertTrue(staged.exists())
+            # Forcing a different destination cannot revoke this app's recovery.
+            with patch.object(tool, "CHECK_APP", self.root/"Other.app"):
+                self.assertEqual(tool.main(["build", "--force"]), 1)
             added.unlink()
+            self.assertEqual(tool.main(["build"]), 0)
+            self.assertTrue(staged.exists())  # Reuse without a check does not need to stage.
+            verify.assert_called_with(tool.CHECK_APP)
             self.assertEqual(tool.main(["build", "--check", "Art"]), 0)
             self.assertFalse(staged.exists())
-            verify.assert_called_with(tool.CHECK_APP)
             self.assertEqual(player.read_bytes(), b"original")
+
+            def save_and_undo():
+                scene.write_text("other")
+                tool.stage()
+                scene.write_text("scene")
+                return "saved and undone"
+
+            with patch.object(tool, "prepare", side_effect=save_and_undo):
+                self.assertEqual(tool.main(["build", "--check", "Art"]), 1)
+            self.assertEqual(tool.main(["build", "--check", "Art"]), 0)
+            self.assertEqual((self.default/"Assets/scene").read_text(), "scene")
             generated.write_bytes(b"modified")
             self.assertEqual(tool.main(["build"]), 0)
             self.assertEqual(player.read_bytes(), b"modified")
             self.assertEqual([call.args[0].split(".")[-1] for call in run.call_args_list],
-                             ["Build", "Build", "Run", "Build"])
+                             ["Build", "Build", "Build", "Run", "Run", "Build"])
+
+    def test_player_swap_rejects_late_edits_and_restores_interrupted_move(self):
+        app = tool.CHECK_APP
+        pending = self.root/"pending"/app.name
+        record = app.with_name(".Check.app.build")
+        binary = Path("Contents/MacOS/Siltline")
+        for path, data in ((app, b"old"), (pending, b"new")):
+            (path/binary).parent.mkdir(parents=True)
+            (path/binary).write_bytes(data)
+        tool.save_key(record.with_suffix(".tree"), tool.output_key(tool.release_files("mac", app)))
+
+        def publish(edit=False):
+            hashes = tool.ReleaseDigests()
+            key = tool.output_key(tool.release_files("mac", pending, hashes), hashes)
+            if edit:
+                (pending/binary).write_bytes(b"edited after verification")
+            tool.publish_player(app, pending, pending.parent, hashes, record, bundle_key=key)
+
+        with self.assertRaises(tool.Failure):
+            publish(edit=True)
+        self.assertEqual((app/binary).read_bytes(), b"old")
+        (pending/binary).write_bytes(b"new")
+        rename = Path.rename
+
+        def interrupt(path, target):
+            rename(path, target)
+            if path == app:
+                raise KeyboardInterrupt
+
+        with patch.object(Path, "rename", interrupt), self.assertRaises(KeyboardInterrupt):
+            publish()
+        self.assertEqual((app/binary).read_bytes(), b"old")
+        publish()
+        self.assertEqual((app/binary).read_bytes(), b"new")
 
     def test_checked_reuse_accepts_reimports_but_refuses_new_generated_inputs(self):
-        source = self.root/"Assets/scene"
+        source = self.root/"Assets/scene.cs"
         source.parent.mkdir()
         source.write_text("scene")
         tool.stage()
         generated = self.default/"Assets/generated.mat"
         generated.write_text("material")
-        settings = tool.build_args("mac", tool.CHECK_APP, False, False, False)
         options = SimpleNamespace(check=["Art"], timeout=10)
 
         def check():
             hashes = tool.ReleaseDigests()
-            before = tool.release_inputs("mac", hashes, args=settings)
-            tool.check_reused_player(options, "mac", settings, before, hashes)
+            note = tool.prepare()
+            before = tool.staged_snapshot("mac", hashes)
+            tool.check_reused_player(options, before, hashes, note)
             hashes.verify()
 
         def reimport(*args):
@@ -349,10 +427,25 @@ class StageTests(unittest.TestCase):
             generated.with_suffix(".mat.meta").write_text("new guid")
             return reimport()
 
+        def change_staged_code(*args):
+            (generated.parent/source.name).write_text("stale")
+            return reimport()
+
         with patch.object(tool, "unity", side_effect=bake), self.assertRaisesRegex(tool.Failure, "inputs changed"):
+            check()
+        with patch.object(tool, "unity", side_effect=change_staged_code), self.assertRaisesRegex(tool.Failure, "changed in staging"):
             check()
         with patch.object(tool, "unity", side_effect=reimport):
             check()
+        self.assertEqual((generated.parent/source.name).read_text(), "scene")
+
+        hashes = tool.ReleaseDigests()
+        before = tool.staged_snapshot("mac", hashes)
+        (generated.parent/"fresh.mat").write_text("new material")
+        tool.imported_snapshot("mac", hashes, before, building=True)
+        (generated.parent/"late.cs").write_text("new script")
+        with self.assertRaisesRegex(tool.Failure, "late.cs"):
+            tool.imported_snapshot("mac", hashes, before, building=True)
 
     def test_executable_uses_literal_bundle_path(self):
         def bundle(name):

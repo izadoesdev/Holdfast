@@ -104,6 +104,7 @@ namespace Siltline
                 var side=v.Frame*Vector3.right;
                 float offset=time+v.Seed*4;
                 if (v.Wear>0) Damage(v,right,up,size,wind);
+                RoadDust(v,offset,size,right,up,side);
                 if (size>36) continue;
                 if (v.Role==Role.Ambulance)
                 {
@@ -132,7 +133,6 @@ namespace Siltline
                 bool loading=v.Work>0 && v.Role is Role.Hauler or Role.IFV;
                 if (v.Role!=Role.Mole && (v.Rig.Brake>.04f || loading))
                     TailLights(v,offset,right,up,loading);
-                RoadDust(v,offset,size,right,up,side);
             }
             fleet.Clear();
         }
@@ -200,15 +200,18 @@ namespace Siltline
             float strength=v.Dust;
             if (strength<=0 && rig.DustUntil<=rig.LastPhase) return;
             if (map.Bridge(v.Point.Ground())) strength=0;
-            int count=size>24 ? 1 : Particles/4;
+            // Zoom controls drawing, not which contacts happened. A paused
+            // close-up can reveal the same spray that left the tyre at range.
+            float detail=Mathf.InverseLerp(24,12,size);
+            float main=Mathf.InverseLerp(36,24,size);
             var aft=v.Frame*Vector3.forward;
             for (int s=-1;s<=1;s+=2)
             {
                 float speed=rig.ForwardSpeed+s*rig.YawRate*rig.Track;
                 var along=speed<0 ? -aft : aft;
-                if (weather && size<24)
-                    RoadSpray(v,clock,s,Mathf.Clamp(speed,-v.Speed-scrub,v.Speed+scrub),size,right,up);
-                for (int i=0;i<count;i++)
+                if (weather)
+                    RoadSpray(v,clock,s,Mathf.Clamp(speed,-v.Speed-scrub,v.Speed+scrub),detail,right,up);
+                for (int i=0;i<Particles/4;i++)
                 {
                     // Stagger births in simulation time. Once released the
                     // puff has no link to the next turn or stop of the tyre.
@@ -222,7 +225,7 @@ namespace Siltline
                         var at=contact.Ground();
                         bool road=map.OnRoad(at);
                         if (map.Bridge(at) || front && road) continue;
-                        contact.y=map.Bed(at);
+                        contact.y=map.Elevation(at);
                         puff.Wet=contact.y<0 && map.Shore(at)<1.28f;
                         puff.Powder=map.Layout.Winter && !puff.Wet && !road && map.CutWeight(at)<.1f;
                         if (puff.Wet) contact.y=.04f;
@@ -234,12 +237,14 @@ namespace Siltline
                         if (!puff.Wet && !puff.Powder) puff.Strength*=LooseDust(ContactWeather(at,puff.Born));
                         rig.DustUntil=Mathf.Max(rig.DustUntil,puff.Born+life);
                     }
+                    float fade=i==0 ? main : detail;
+                    if (fade==0) continue;
                     float t=(rig.LastPhase-puff.Born)/life;
                     if (puff.Strength<=0 || t<0 || t>=1) continue;
                     float r=(.2f+t*.83f)*(tracked ? 1.12f : .87f)*(.62f+puff.Strength*.54f);
                     var p=puff.Origin+puff.Drift*t+Wind*(t*t*.61f);
                     p.y+=.1f+t*(puff.Wet ? .72f : .47f);
-                    float opacity=puff.Strength*Mathf.Clamp01(t*9)*(1-t)*(1-t)*.64f;
+                    float opacity=puff.Strength*Mathf.Clamp01(t*9)*(1-t)*(1-t)*.64f*fade;
                     var tint=puff.Wet ? new Color(.69f,.82f,.86f,opacity) :
                         puff.Powder ? new Color(.83f,.91f,1,opacity*1.48f) : Soil(opacity);
                     if (puff.Wet) Puff(p,right*r,up*(r*.91f),tint);
@@ -250,12 +255,11 @@ namespace Siltline
 
         // Two short flights per axle and side. Even at low detail, sample
         // before the slower dust interval can carry a wheel past a hollow.
-        void RoadSpray(in Wake v,float clock,int sign,float speed,float size,Vector3 right,Vector3 up)
+        void RoadSpray(in Wake v,float clock,int sign,float speed,float fade,Vector3 right,Vector3 up)
         {
             const float interval=.32f, halfGravity=4.9f;
             var rig=v.Rig;
             float pace=Mathf.InverseLerp(.65f,6,Mathf.Abs(speed));
-            float fade=1-Mathf.InverseLerp(12,24,size);
             for (int i=0;i<4;i++)
             {
                 ref var jet=ref rig.Dust[(sign<0 ? 0 : 4)+i];
@@ -275,7 +279,7 @@ namespace Siltline
                         rig.DustUntil=Mathf.Max(rig.DustUntil,jet.SprayBorn+flight);
                     }
                 }
-                if (jet.Spray<=0) continue;
+                if (fade==0 || jet.Spray<=0) continue;
                 float elapsed=rig.LastPhase-jet.SprayBorn;
                 float t=elapsed*halfGravity/jet.SprayVelocity.y;
                 if (t<0 || t>=1) continue;

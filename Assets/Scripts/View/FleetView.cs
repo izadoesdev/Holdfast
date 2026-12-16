@@ -158,7 +158,9 @@ namespace Siltline
             }
             public readonly Vector3[] Axles;
             public readonly Tyre[] Tyres;
-            public readonly float AxleCentre, AxleMoment, RearCentre, PrintWidth;
+            public readonly WheelBed Support;
+            public float AxleMoment => Support.Longitudinal;
+            public readonly float RearCentre, PrintWidth;
             public readonly float PitchGain, RollGain, RideRate;
             readonly Ram liftRam, reachRam, curlRam;
             readonly float boomLength, stickLength, restBend;
@@ -186,8 +188,10 @@ namespace Siltline
             public SnowTrail LeftTrail, RightTrail;
             const float deployRate=1.3f, coverRate=1.72f;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover, CargoBlend;
-            float unfold;
-            bool freightAboard, trench;
+            enum ArmPose { Stowed, Pad, Trench }
+            ArmPose armPose;
+            float stroke;
+            bool freightAboard;
             public bool Latched, FreightChanged;
             public FreightLift Lift;
             public FieldEffects.TumblingPiece[] Fragments;
@@ -227,7 +231,6 @@ namespace Siltline
                         rival ? new Vector3(0,2.714f,-1.437f) : new Vector3(0,2.87f,-1.251f);
                 TailLight=model switch
                 {
-                    "Hauler" when free=>new Vector3(.951f,1.011f,4.24f),
                     "Hauler"=>new Vector3(.95f,1,4.29f),
                     "FieldBus"=>new Vector3(.95f,1,4.242f),
                     "Warden" when free=>new Vector3(1,1.48f,4.01f),
@@ -293,12 +296,10 @@ namespace Siltline
                     {
                         Front=Mathf.Min(Front,axle.z);
                         Rear=Mathf.Max(Rear,axle.z);
-                        AxleCentre+=axle.z;
                         if (axle.z>=0) { RearCentre+=axle.z; fixedWheels++; }
                     }
                     if (fixedWheels>0) RearCentre/=fixedWheels;
-                    AxleCentre/=Axles.Length;
-                    foreach (var axle in Axles) AxleMoment+=(axle.z-AxleCentre)*(axle.z-AxleCentre);
+                    Support=new WheelBed(Axles);
                     Dust=new FieldEffects.TyrePuff[8];
                 }
 
@@ -399,9 +400,15 @@ namespace Siltline
                 }
             }
 
-            void Arm(float yaw,float raise,float bend,float curl,float travel)
+            void Arm(float yaw,float raise,float bend,float curl,float travel,float dt=0)
             {
-                Cab.localRotation=Quaternion.Slerp(Cab.localRotation,Quaternion.AngleAxis(yaw,Vector3.up),travel);
+                var target=Quaternion.AngleAxis(yaw,Vector3.up);
+                // A new cut can be on the opposite side without a duty change.
+                // Keep the linkage together during a half-turn over one stroke.
+                float sweep=Quaternion.Angle(Cab.localRotation,target);
+                float limit=180*deployRate*dt;
+                if (dt>0 && sweep*travel>limit) travel=limit/sweep;
+                Cab.localRotation=Quaternion.Slerp(Cab.localRotation,target,travel);
                 Boom.localRotation=Quaternion.Slerp(Boom.localRotation,Quaternion.AngleAxis(raise,Vector3.right),travel);
                 Stick.localRotation=Quaternion.Slerp(Stick.localRotation,Quaternion.AngleAxis(bend,Vector3.right),travel);
                 Bucket.localRotation=Quaternion.Slerp(Bucket.localRotation,Quaternion.AngleAxis(curl,Vector3.right),travel);
@@ -410,7 +417,7 @@ namespace Siltline
                 curlRam.Align();
             }
 
-            void MoveBucket(Vector3 target,float pitch,float travel)
+            void MoveBucket(Vector3 target,float pitch,float travel,float dt)
             {
                 // The cab slews about the chassis centre, but the boom is mounted
                 // off-centre. Keep that lateral offset when aiming the wrist.
@@ -428,7 +435,7 @@ namespace Siltline
                 float bend=Mathf.Clamp(restBend-Mathf.Acos(Mathf.Clamp(cosine,-1,1))*Mathf.Rad2Deg,-58,35);
                 var wrist=Stick.localPosition+Quaternion.AngleAxis(bend,Vector3.right)*Bucket.localPosition;
                 float raise=Mathf.Clamp(Vector3.SignedAngle(wrist,reach,Vector3.right),-29,32);
-                Arm(yaw,raise,bend,Mathf.Clamp(pitch-raise-bend,-52,66),travel);
+                Arm(yaw,raise,bend,Mathf.Clamp(pitch-raise-bend,-52,66),travel,dt);
             }
 
             internal static Vector3 PadRake(float side,float curl,float swing) =>
@@ -453,27 +460,29 @@ namespace Siltline
                     // On a building pad rake a strip toward the tracks.
                     cut=Cab.parent.TransformPoint(PadRake(Boom.localPosition.x,curl,swing)).Ground();
                 }
-                MoveBucket(cut.World(map.Natural(cut)+.74f+1.68f*lift),12-53*curl+16*swing,travel);
+                MoveBucket(cut.World(map.Natural(cut)+.74f+1.68f*lift),12-53*curl+16*swing,travel,dt);
             }
 
             // Consume this frame's share of the remaining stroke from the
             // actual joints. A new cut can interrupt a fold at any angle.
-            void Excavator(in Motion pose,float dt,Battlefield map,bool placed,bool service,float previous,float collapse)
+            void Excavator(in Motion pose,float dt,Battlefield map,bool placed,bool service,float step)
             {
-                static float StrokeShare(float from,float to,float end) =>
-                    to==end ? 1 : Mathf.InverseLerp(Mathf.SmoothStep(0,1,from),end,Mathf.SmoothStep(0,1,to));
-
-                if (placed && dt<=0 && !pose.Dead) return;
-                if (service)
+                if (placed && dt<=0) return;
+                var target=!service ? ArmPose.Stowed : pose.BucketOffset.HasValue ? ArmPose.Trench : ArmPose.Pad;
+                if (target!=armPose)
                 {
-                    float start=placed ? unfold : 0;
-                    unfold=placed ? Mathf.MoveTowards(start,1,dt*deployRate) : Work;
-                    Dig(pose,dt,map,StrokeShare(start,unfold,1));
-                    return;
+                    armPose=target;
+                    stroke=DigCycle=Spill=0;
                 }
-                unfold=DigCycle=Spill=0;
-                if (pose.Dead) Arm(17,-3,0,23,collapse);
-                else if (!placed || previous>0) Arm(0,5,0,0,placed ? StrokeShare(previous,Work,0) : 1);
+                // Reversing a new slew can leave the arm fully extended while
+                // the work light is barely on. Give the fold its own full stroke.
+                if (placed && !service && stroke==1) return;
+                float start=stroke;
+                stroke=placed ? Mathf.MoveTowards(stroke,1,step) : 1;
+                float share=stroke==1 ? 1 : Mathf.InverseLerp(Mathf.SmoothStep(0,1,start),1,Mathf.SmoothStep(0,1,stroke));
+                Work=service ? stroke : placed ? Mathf.MoveTowards(Work,0,step) : 0;
+                if (service) Dig(pose,placed ? dt : 0,map,share);
+                else Arm(0,5,0,0,share);
             }
 
             void Transfer(in Motion pose,float dt,bool placed,float collapse)
@@ -533,27 +542,25 @@ namespace Siltline
                 }
                 if (!Cab && !Gate && !LeftDoor) return;
                 float previous=Work;
-                bool service=false;
                 if (!pose.Dead)
                 {
                     bool stopped=pose.Speed<.08f && pose.Pose!=Duty.Moving;
                     Stopped=stopped ? placed ? Mathf.Min(Stopped+dt,1) : 1 : 0;
-                    service=pose.Pose==Duty.Working || pose.Transferring && stopped ||
+                    bool service=pose.Pose==Duty.Working || pose.Transferring && stopped ||
                         Stopped>.7f && role is Role.Ambulance or Role.Workshop;
-                    // A pad can hand straight over to a cut beside the tracks
-                    // without a stow frame. Slew from the current joints.
-                    if (Cab && service && (!placed || dt>0) && trench!=pose.BucketOffset.HasValue)
-                    {
-                        trench=pose.BucketOffset.HasValue;
-                        if (unfold>0) Work=unfold=DigCycle=0;
-                    }
+                    float advance=dt*deployRate*(stopped || service ? 1 : 2);
                     float deployed=service ? 1 : 0;
-                    if (Lift is { Active:true }) Work=Lift.Stop.Pose.Gate;
-                    else Work=placed ? Mathf.MoveTowards(Work,deployed,dt*deployRate*(stopped || service ? 1 : 2)) : deployed;
+                    if (Cab) Excavator(pose,dt,map,placed,service,advance);
+                    else if (Lift is { Active:true }) Work=Lift.Stop.Pose.Gate;
+                    else Work=placed ? Mathf.MoveTowards(Work,deployed,advance) : deployed;
+                }
+                else if (Cab)
+                {
+                    DigCycle=Spill=0;
+                    Arm(17,-3,0,23,collapse);
                 }
                 Latched=placed && dt>0 && !pose.Dead && (Gate || LeftDoor) &&
                     (previous<.87f && Work>=.87f || previous>.075f && Work<=.075f);
-                if (Cab) Excavator(pose,dt,map,placed,service,previous,collapse);
                 const float stepDown=.27f;
                 if (Gate)
                 {
@@ -761,25 +768,47 @@ namespace Siltline
         // Fit the support plane through the tyre or track patches, relative to the
         // normal at the vehicle centre. Each axle encounters a rut at its own
         // time. The tyres follow it immediately; the load rides on springs.
-        Vector3 WheelBed(Figure f,Vector2 at,Quaternion heading)
+        internal readonly struct WheelBed
         {
-            var v=f.Vehicle;
-            var frame=f.GroundTilt*heading;
-            float sum=0,fore=0,side=0;
-            for (int i=0;i<v.Axles.Length;i++)
+            readonly Vector3[] axles;
+            readonly Vector2 centre;
+            readonly float lateral, skew;
+            public readonly float Longitudinal;
+
+            public WheelBed(Vector3[] points)
             {
-                var axle=v.Axles[i];
-                axle.y=0;
-                var patch=frame*axle;
-                float surface=Footing.Surface(game.Map,at+patch.Ground());
-                float rise=Mathf.Clamp(surface-f.GroundHeight-patch.y,-.18f,.18f);
-                sum+=rise;
-                fore-=rise*(axle.z-v.AxleCentre);
-                side+=rise*axle.x;
+                this=default;
+                axles=points;
+                foreach (var p in axles) centre+=p.Ground();
+                centre/=axles.Length;
+                foreach (var p in axles)
+                {
+                    var arm=p.Ground()-centre;
+                    Longitudinal+=arm.y*arm.y;
+                    lateral+=arm.x*arm.x;
+                    skew+=arm.x*arm.y;
+                }
             }
-            float pitch=fore/v.AxleMoment;
-            float roll=side/(v.Track*v.Track*v.Axles.Length);
-            return new Vector3(pitch*Mathf.Rad2Deg,roll*Mathf.Rad2Deg,sum/v.Axles.Length+pitch*v.AxleCentre);
+
+            public Vector3 Fit(Battlefield map,Vector2 at,Quaternion frame,float height)
+            {
+                float sum=0,fore=0,side=0;
+                foreach (var axle in axles)
+                {
+                    var patch=frame*new Vector3(axle.x,0,axle.z);
+                    float surface=Footing.Surface(map,at+patch.Ground());
+                    float rise=Mathf.Clamp(surface-height-patch.y,-.18f,.18f);
+                    sum+=rise;
+                    fore+=rise*(axle.z-centre.y);
+                    side+=rise*(axle.x-centre.x);
+                }
+                // District sidecars have an off-centre third wheel. A two-wheel
+                // bike has no lateral span, so keep the terrain bank.
+                float determinant=Longitudinal*lateral-skew*skew;
+                float roll=determinant>0 ? (Longitudinal*side-skew*fore)/determinant : 0;
+                float pitch=Longitudinal>0 ? (skew*roll-fore)/Longitudinal : 0;
+                return new Vector3(pitch*Mathf.Rad2Deg,roll*Mathf.Rad2Deg,sum/axles.Length+pitch*centre.y-roll*centre.x);
+            }
         }
 
         // Integrate each shoe independently. On a pivot the inner and outer
@@ -921,7 +950,7 @@ namespace Siltline
             // The same chassis and tyres remain visible through every zoom.
             if (!pose.Dead && (!f.Placed || turn!=0 || !pose.Position.Equals(f.Point) || v.BedCuts!=game.Map.Cuts.Count))
             {
-                v.Bed=WheelBed(f,pose.Position,heading);
+                v.Bed=v.Support.Fit(game.Map,pose.Position,f.GroundTilt*heading,f.GroundHeight);
                 v.BedCuts=game.Map.Cuts.Count;
                 changing=true;
             }
