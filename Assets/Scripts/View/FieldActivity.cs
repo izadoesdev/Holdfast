@@ -174,7 +174,7 @@ namespace Siltline
             var foot=(f.DisplayPoint+f.Feet.Course*lead+f.Bearing*new Vector3(right ? width : -width,0,-.052f)*f.Stature).Ground();
             f.Prints.Land(right);
             if (StepRun.OnStructure(game.Map,foot,f.LastRoom,f.LastFloor)) return;
-            effects.Bootprint(foot,(f.Bearing*Vector3.back).Ground(),f.Stature,null);
+            effects.Bootprint(foot,(f.Bearing*Vector3.back).Ground(),f.Stature,null,f.Feet.Course.Ground());
         }
 
         // Consume once, after animation, steering, support and glove IK. A
@@ -274,7 +274,8 @@ namespace Siltline
             f.Prints.Land(right);
             // The room's cached plane follows the pelvis up the step. Keep
             // a trailing yard print on the terrain underneath.
-            if (tone!=FoleyTone.Boards) effects.Bootprint(foot,forward,f.Stature,f.LastRoom<0 ? surface : null);
+            if (tone!=FoleyTone.Boards)
+                effects.Bootprint(foot,forward,f.Stature,f.LastRoom<0 ? surface : null,f.Feet.Course.Ground());
             if (surface==null) return;
             // A running catch is heavier than a quiet pivot or follow step.
             float load=settling ? .35f+.43f*Mathf.InverseLerp(.4f,3,f.Feet.Drive.Gait) : f.ClipName switch

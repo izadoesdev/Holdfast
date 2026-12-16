@@ -812,7 +812,7 @@ namespace Siltline
                     {
                         var at=rear-trail*((f.LastPrint+spacing*i)/distance);
                         if (!game.Map.Bridge(at))
-                            effects.Print(at,heading,true,v.Track,v.PrintWidth);
+                            effects.Print(at,heading,true,v.Track,v.PrintWidth,trail);
                     }
                 }
             }

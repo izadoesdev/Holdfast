@@ -196,31 +196,34 @@ namespace Siltline
                 new Vector3(Battlefield.Width+15,45,Battlefield.Height+14));
         }
 
-        public void Print(Vector2 point,Quaternion direction,bool truck,float track=1.176f,float halfWidth=.225f)
+        public void Print(Vector2 point,Quaternion direction,bool truck,float track=1.176f,float halfWidth=.225f,
+            Vector2 travel=default)
         {
             var forward=(direction*Vector3.back).Ground().normalized;
             if (!truck)
             {
-                Bootprint(point,forward,1,null);
+                Bootprint(point,forward,1,null,travel);
                 return;
             }
             var side=Vector2.Perpendicular(forward);
-            Mark(point-side*track,forward*.361f,side*halfWidth,1,null,true);
-            Mark(point+side*track,forward*.361f,side*halfWidth,1,null,true);
+            Mark(point-side*track,forward*.361f,side*halfWidth,1,null,true,travel);
+            Mark(point+side*track,forward*.361f,side*halfWidth,1,null,true,travel);
         }
 
-        internal void Bootprint(Vector2 point,Vector2 forward,float scale,LandingSurface surface)
+        internal void Bootprint(Vector2 point,Vector2 forward,float scale,LandingSurface surface,Vector2 travel)
         {
             // The actor owns both the handedness and yaw of this tread.
             // The global decal cursor has no relationship to a person's gait.
             if (snow?.Boot(point,forward,scale)==true) return;
-            Mark(point,forward*(.143f*scale),Vector2.Perpendicular(forward)*(.069f*scale),.71f,surface);
+            Mark(point,forward*(.143f*scale),Vector2.Perpendicular(forward)*(.069f*scale),.71f,surface,false,travel);
         }
 
-        void Mark(Vector2 p,Vector2 along,Vector2 side,float heel,LandingSurface surface,bool wheel=false)
+        void Mark(Vector2 p,Vector2 along,Vector2 side,float heel,LandingSurface surface,bool wheel,Vector2 travel)
         {
             if (map.Sheltered(p) || map.Bridge(p)) return;
-            Traffic(p,along,wheel);
+            // Reversing or sidestepping bends grass along the path while the
+            // sole or tread still prints in the direction it faces.
+            Traffic(p,along,wheel,travel);
             var n=cursor*4;
             imprints[n]=Corner(p+along+side);
             imprints[n+1]=Corner(p+along-side);
