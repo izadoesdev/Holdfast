@@ -1062,7 +1062,7 @@ namespace Siltline
                 bool changed=state!=b.Shown || near!=b.Near;
                 if (state != b.Shown)
                 {
-                    if (b.Glass) lampsChanged=true;
+                    if (b.Glass) fixturesChanged=true;
                     b.Shown = state;
                     bool broken = s.Damaged && !s.Collapsed;
                     foreach (var shell in b.Shells) Toggle(shell,!s.Collapsed && !(broken && b.ShellDamaged));
@@ -1247,7 +1247,7 @@ namespace Siltline
             Buildings(camera,Time.deltaTime,open,owner?.Display?.SupplyOpen==true);
             SyncGroups(displaying:true);
             Sites(camera,fraction,dt,phase);
-            if (lampsChanged) PaintLamps();
+            if (fixturesChanged) RefreshFixtures();
             t=Timings.Lap(Timings.Part.Buildings,t);
             bool overview=camera.orthographicSize>=45;
             bool prepared=false;
@@ -1995,7 +1995,7 @@ namespace Siltline
                     ruined.Remove(site);
                     if (bodies[i])
                     {
-                        lampsChanged=true;
+                        fixturesChanged=true;
                         Object.Destroy(bodies[i].gameObject);
                         bodies[i]=null;
                     }
@@ -2003,7 +2003,7 @@ namespace Siltline
                 }
                 if (bodies[i] == null)
                 {
-                    lampsChanged=true;
+                    fixturesChanged=true;
                     if (site.Host!=null)
                     {
                         var at=Footprint.ToWorld(new Vector2(0,-.72f),site.Host.Doorway,site.Yaw);
@@ -2013,7 +2013,7 @@ namespace Siltline
                 }
                 if (!lost || bodies[i] == null || ruined.Contains(site)) continue;
                 ruined.Add(site);
-                lampsChanged=true;
+                fixturesChanged=true;
                 if (site.Host!=null) bodies[i].gameObject.SetActive(false);
                 else
                 {
@@ -2024,16 +2024,17 @@ namespace Siltline
             }
         }
 
-        // Bake the short reach of window and entrance light once, then fade
-        // with the sky. Use the rendered houses and known bases so an unseen
-        // construction cannot give away its position on the ground.
-        bool lampsChanged=true;
+        // Cache light spill and stove mouths from the displayed buildings.
+        // An unseen construction must not give away its position.
+        internal readonly List<Vector3> Stoves=new();
+        internal static Transform Flue(Transform body,int index) => body.Find($"{body.name}_Flue{index}");
+        bool fixturesChanged=true;
         readonly Texture2D lamps=new(Battlefield.Width,Battlefield.Height,TextureFormat.RG16,false,true);
         readonly byte[] spill=new byte[2*Battlefield.Width*Battlefield.Height];
 
-        void PaintLamps()
+        void RefreshFixtures()
         {
-            lampsChanged=false;
+            fixturesChanged=false;
             System.Array.Clear(spill,0,spill.Length);
             foreach (var b in buildings)
             {
@@ -2046,20 +2047,23 @@ namespace Siltline
                     Stamp(house.Window(i)+normal*.5f,normal,3.35f,.53f);
                 }
             }
-            Entrances(game.Own,companySites);
-            Entrances(game.Foe,rivalSites);
+            Stoves.Clear();
+            Tents(game.Own,companySites);
+            Tents(game.Foe,rivalSites);
             lamps.SetPixelData(spill,0);
             lamps.Apply(false,false);
             Shader.SetGlobalTexture("_LampSpill",lamps);
 
-            void Entrances(Force force,List<Transform> bodies)
+            void Tents(Force force,List<Transform> bodies)
             {
                 for (int i=0;i<force.Sites.Count;i++)
                 {
                     var site=force.Sites[i];
-                    if (site.Type!=Works.ForwardBase || !bodies[i] || site.Host!=null || ruined.Contains(site)) continue;
-                    var tent=bodies[i];
-                    Stamp(tent.TransformPoint(.6f,0,-3.4f).Ground(),-tent.forward.Ground(),5,1);
+                    var body=bodies[i];
+                    if (!body || ruined.Contains(site)) continue;
+                    for (int j=0;Flue(body,j) is Transform mouth;j++) Stoves.Add(mouth.position);
+                    if (site.Type==Works.ForwardBase && site.Host==null)
+                        Stamp(body.TransformPoint(.6f,0,-3.4f).Ground(),-body.forward.Ground(),5,1);
                 }
             }
 

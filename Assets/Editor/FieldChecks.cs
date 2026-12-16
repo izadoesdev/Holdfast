@@ -740,6 +740,27 @@ namespace Siltline.Editor
             }
             foreach (var model in new[]{"Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
                 Require(Resources.Load<GameObject>("Field/Models/"+model),"missing "+model);
+            // Each imported smoke anchor must sit in its own octagonal pipe rim.
+            foreach (var (model,count) in new[]{("Command",1),("Clinic",1),("Barracks",2)})
+            {
+                var body=Resources.Load<GameObject>("Field/Models/"+model).transform;
+                var shell=body.Find(model);
+                var mesh=shell.GetComponent<MeshFilter>().sharedMesh;
+                using var data=MeshUtility.AcquireReadOnlyMeshData(mesh);
+                using var points=new Unity.Collections.NativeArray<Vector3>(mesh.vertexCount,Unity.Collections.Allocator.Temp);
+                data[0].GetVertices(points);
+                var rims=new HashSet<Vector3>();
+                for (int i=0;i<count;i++)
+                {
+                    var flue=FieldView.Flue(body,i);
+                    Require(flue,model+" missing flue "+i);
+                    var mouth=shell.InverseTransformPoint(flue.position);
+                    foreach (var p in points)
+                        if (Mathf.Abs(p.y-mouth.y)<.001f && Mathf.Abs((p-mouth).magnitude-.081f)<.001f) rims.Add(p);
+                    Require(rims.Count==8*(i+1),model+" smoke missed its stovepipe "+i);
+                }
+                Require(!FieldView.Flue(body,count),model+" surplus stove smoke");
+            }
             var overview=Resources.Load<GameObject>("Field/Models/DistantPerson").GetComponentsInChildren<MeshFilter>();
             Require(overview.Length==2 && Array.Exists(overview,m=>m.name.EndsWith("_Pack")),
                 "overview must be able to omit the rucksack");

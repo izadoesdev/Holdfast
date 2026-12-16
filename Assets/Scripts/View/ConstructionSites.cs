@@ -37,7 +37,12 @@ namespace Siltline
                     for (int i=0;i<4;i++)
                         Block(76+i*4,Tile.Roof,x,3.78f,3.15f-i*2,6.06f,.16f,1.98f);
                     // Flashing where the authored stove flue passes through.
-                    Block(80,Tile.Steel,-.897f,3.88f,2.644f,.5f,.06f,.5f);
+                    var command=Resources.Load<GameObject>("Field/Models/Command");
+                    if (command && Flue(command.transform,0) is Transform pipe)
+                    {
+                        var mouth=pipe.localPosition;
+                        Block(80,Tile.Steel,mouth.x,3.88f,mouth.z,.5f,.06f,.5f);
+                    }
                     Bars(x,3.86f,-3.85f,6.06f,3.48f,90,Clad);
                     return;
                 }

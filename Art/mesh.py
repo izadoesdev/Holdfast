@@ -290,12 +290,21 @@ class Model(Part):
         group = bpy.data.collections.new(self.name)
         bpy.context.scene.collection.children.link(group)
         bpy.ops.object.select_all(action="DESELECT")
+        types = {"MESH"}
         for part in self.parts:
-            part.object(material, group).select_set(True)
+            if part.verts:
+                obj = part.object(material, group)
+            else:
+                # Export a bare joint as a named FBX transform without a mesh.
+                types.add("EMPTY")
+                obj = bpy.data.objects.new(part.name, None)
+                obj.location = blender(part.pivot)
+                group.objects.link(obj)
+            obj.select_set(True)
         bpy.context.view_layer.update()
         bpy.ops.export_scene.fbx(
             filepath=str(MODELS / f"{self.name}.fbx"), use_selection=True,
             apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y",
-            object_types={"MESH"}, use_triangles=True, bake_anim=False,
+            object_types=types, use_triangles=True, bake_anim=False,
             bake_space_transform=True, path_mode="RELATIVE", add_leaf_bones=False)
         return group

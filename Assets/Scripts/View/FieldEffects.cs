@@ -128,10 +128,8 @@ namespace Siltline
             for (int i=0; i<Count*4; ++i) trackTint[i] = new Color32(24,21,19,(byte)(i%4<2 ? 76 : 47));
             Ring(tracks,imprints,trackTint);
             Ring(scars,scarAt,scarTint);
-            var home = map.Layout.home;
             if (map.Layout.Id==District.Frostmill)
                 vents.Add((Vale.Train.World(map.Natural(Vale.Train))+new Vector3(7,4.28f,0),false,null));
-            vents.Add((home.World(map.Natural(home)) + Quaternion.Euler(0,-17,0)*new Vector3(2.48f,5.24f,2.83f),false,null));
             foreach (var prop in map.Layout.props)
                 if (prop.model=="Ruin") vents.Add((prop.Point.World(map.Natural(prop.Point)+.24f),true,null));
             foreach (var house in map.Structures)
@@ -253,7 +251,7 @@ namespace Siltline
                 puffRight[i]=right*cos+up*sin;
                 puffUp[i]=up*cos-right*sin;
             }
-            Chimneys(camera,time,openRoofs);
+            Chimneys(camera,time,openRoofs,field.Stoves);
             foreach (var team in game.Drones)
             {
                 var g=game.OwnGroups[team.Id];
@@ -317,12 +315,10 @@ namespace Siltline
             if (tints!=null) mesh.SetVertexBufferData(tints,0,0,(pending-first)*4,1,keep);
         }
 
-        void Chimneys(Camera camera,float time,HashSet<int> openRoofs)
+        void Chimneys(Camera camera,float time,HashSet<int> openRoofs,List<Vector3> stoves)
         {
-            int index=0;
             foreach (var vent in vents)
             {
-                ++index;
                 var origin=vent.origin;
                 var house=vent.house;
                 bool chimney=!vent.ruin;
@@ -336,23 +332,31 @@ namespace Siltline
                     else if (house.Stage>=3 || openRoofs.Contains(house.Id) || house.Plan!=null && house.Damaged) continue;
                     else if (house.Damaged) origin.y-=1.2f;
                 }
+                Plume(origin,chimney);
+            }
+            foreach (var mouth in stoves) Plume(mouth,true);
+
+            void Plume(Vector3 origin,bool chimney)
+            {
                 var v = camera.WorldToViewportPoint(origin);
-                if (v.x < -.49f || v.x > 1.4f || v.y < -.63f || v.y > 1.1f) continue;
+                if (v.x < -.49f || v.x > 1.4f || v.y < -.63f || v.y > 1.1f) return;
+                // Revealing or losing a site must not rephase the other plumes.
+                int seed=Mathf.RoundToInt(origin.x*17+origin.z*31)&255;
                 var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
                 float opacity=color.a;
                 // Integrate the wind over each puff's lifetime. A gust carries
                 // the older smoke onward instead of swinging the whole column.
                 float phase=time*1.36f-origin.x*.23f-origin.z*.09f;
                 float now=Mathf.Cos(phase);
-                float eddy=time*.7f+index*2.4f;
+                float eddy=time*.7f+seed*2.4f;
                 if (chimney)
                 {
                     var foot=new Color(color.r,color.g,color.b,opacity*.48f);
-                    Volume(origin+Vector3.up*.07f,.155f,foot,color,index,time);
+                    Volume(origin+Vector3.up*.07f,.155f,foot,color,seed,time);
                 }
                 for (int i=0; i<Particles; ++i)
                 {
-                    float t=Mathf.Repeat(time*.144f+(float)i/Particles+index*.3f,1);
+                    float t=Mathf.Repeat(time*.144f+(float)i/Particles+seed*.3f,1);
                     // The stream accelerates out of the narrow pot. Keep the
                     // small, newly emitted parcels close enough to overlap.
                     if (chimney) t*=Mathf.Sqrt(t);
@@ -364,7 +368,7 @@ namespace Siltline
                         new Vector3(-.28f*curl,t*(8-2*t)+.24f*curl,.78f*curl);
                     float size=chimney ? .19f+t*2.92f+.145f*Mathf.Min(1,t*15) : (.23f+t*2.65f)*1.72f;
                     color.a=opacity*(1-t)*Mathf.Clamp01(t*(chimney ? 62 : 18));
-                    Volume(point,size,color,color,i+index*7,age);
+                    Volume(point,size,color,color,i+seed*7,age);
                 }
             }
         }

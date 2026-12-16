@@ -247,7 +247,8 @@ def tent(m,f,x,z,w,d,h,medical=False,paired=False):
             det.rounded((x+s*w*.51,.08,b),(.08,.16,.08),"wood",.015)
     # One stove per tent. The flue emerges through a boot on the sloping canvas.
     a,y,b=fly(.28,.875,.33)
-    m.pipe((a,y-.08,b),(a,h+.68,b),.081,"coal",n=8)
+    flue = m.joint("Flue1" if paired and x>0 else "Flue0",(a,h+.68,b))
+    m.pipe((a,y-.08,b),flue.pivot,.081,"coal",n=8)
     m.pipe((a,h+.735,b),(a,h+.833,b),.15,"steel",tip=.024,n=8)
     det.block((a,y+.011,b),(.44,.044,.44),"trim",.06,rotation(0,0,-degrees(atan2(.199*h,.294*w))))
     det.lathe((a,y-.035,b),(a,y+.18,b),[(0,.153),(.65,.1),(1,.1)],"alloy",8)
