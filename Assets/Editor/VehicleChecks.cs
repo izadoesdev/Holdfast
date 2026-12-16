@@ -51,9 +51,10 @@ namespace Siltline.Editor
                 }
                 int start=f.Count, cost=f.UnitCost(role), staff=f.Personnel;
                 float cash=f.Supplies;
-                Require(game.Enqueue(role)==null && game.Enqueue(model)==null &&
-                    f.Queue[1].Stats==model && f.Queue[1].Waiting && f.Queue[1].Name==model.NameFor(faction),
+                Require(game.Enqueue(role)==null && game.Enqueue(model)==null && f.Queue.Count==2 &&
+                    f.Queue[1].Stats==model && f.Queue[1].Waiting,
                     model.Model+" lost its second order");
+                Require(f.Queue[1].Name==f.UnitName(model),model.Model+" queue label differs from the recruit card");
                 game.CancelProduction(0);
                 Require(!f.Queue[0].Waiting && f.Supplies==cash-cost && f.Personnel==staff-model.Personnel,
                     model.Model+" lost its place or price after refund");

@@ -391,7 +391,8 @@ namespace Siltline
             bool paused=AudioListener.pause;
             if (paused) mixer.Suspended=true;
             mixer.MuteReturns=CombatVolume<=0 || AudioListener.volume<=0;
-            if (paused || lastEffects!=EffectsVolume) radio.volume=squelch*EffectsVolume;
+            // Suspended includes the first resumed frame. Volume may have changed back while paused.
+            if (mixer.Suspended || lastEffects!=EffectsVolume) radio.volume=squelch*EffectsVolume;
             // A shared pause freezes playback. A local menu can outlast the
             // events still in the match log, so advance the listener with it.
             if (now<heardTo || paused && now!=heardTo) Skip(rig,now,tick);
