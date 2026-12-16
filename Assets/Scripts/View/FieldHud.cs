@@ -276,7 +276,17 @@ namespace Siltline
         void Portrait(int slot,float x,float y,float size,float alpha = 1) =>
             Paint(new Rect(x,y,size,size),new Color(1,1,1,alpha),new Rect(8+slot%8*254,1196+slot/8*254,236,236));
 
-        static int Index(char c) => c >= ' ' && c <= '~' ? c-32 : c == '·' || c == '•' ? 14 : c=='×' ? 'x'-32 : 13;
+        // Art/hud.py reads this order after the 95 printable ASCII slots.
+        const string ExtraGlyphs = "°·×–’•…→−";
+        const int GlyphStride = 56;
+        const int GlyphColumns = (int)SheetWidth/GlyphStride;
+
+        static int Index(char c)
+        {
+            if (c>=' ' && c<='~') return c-' ';
+            int i=ExtraGlyphs.IndexOf(c);
+            return i<0 ? '?'-' ' : 95+i;
+        }
 
         float Length(string text,float size,Type type = Type.Book,float spacing = 0)
         {
@@ -316,7 +326,7 @@ namespace Siltline
                     const float padding=5;
                     float width=advance+2*padding;
                     Paint(new Rect(x-padding*s,top,width*s,64*s),tint,
-                        new Rect((n%32)*64,((int)type*3+n/32)*64,width,64));
+                        new Rect(n%GlyphColumns*GlyphStride,((int)type*3+n/GlyphColumns)*64,width,64));
                 }
                 x += advance*s+spacing;
             }

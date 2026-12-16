@@ -2,6 +2,7 @@
 import argparse
 import io
 import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -117,6 +118,17 @@ def lettering(folder):
     from PIL import ImageFont
     from scipy.ndimage import distance_transform_edt
 
+    # The runtime and the packer share the slot order, including editor previews.
+    hud = (ROOT/"Assets"/"Scripts"/"View"/"FieldHud.cs").read_text(encoding="utf8")
+    extra = re.search(r'\bconst\s+string\s+ExtraGlyphs\s*=\s*"([^"]+)"',hud)
+    step = re.search(r'\bconst\s+int\s+GlyphStride\s*=\s*(\d+)',hud)
+    if not extra or not step:
+        raise SystemExit("Expected ExtraGlyphs and GlyphStride constants in FieldHud.cs")
+    stride = int(step[1])
+    columns = SIZE[0]//stride
+    chars = "".join(map(chr,range(32,127)))+extra[1]
+    if len(set(chars)) != len(chars) or len(chars) > columns*3:
+        raise SystemExit("Duplicate glyph or lettering exceeds three rows per face")
     glyphs = Image.new("RGBA",(SIZE[0],marks.TOP),CLEAR)
     draw = ImageDraw.Draw(glyphs)
     metrics = {}
@@ -127,17 +139,32 @@ def lettering(folder):
         source = folder/name
         notices[name] = (source/"LICENSE").read_text(encoding="utf8")
         font = TTFont(source/"files"/f"{name}-latin-{weight}-normal.woff2")
+        missing = set(chars)-{"→"}-set(map(chr,font.getBestCmap()))
+        if missing:
+            raise SystemExit(f"{face} missing {missing}")
         font.flavor = None
         raw = io.BytesIO()
         font.save(raw)
         raw.seek(0)
         family = ImageFont.truetype(raw,48)
         metrics[face] = []
-        for code in range(32,127):
-            i = code-32
-            x,y = (i%32)*64,(n*3+i//32)*64
-            draw.text((x+5,y+47),chr(code),anchor="ls",font=family,fill="white")
-            metrics[face].append(round(family.getlength(chr(code)),3))
+        for i,char in enumerate(chars):
+            x,y = (i%columns)*stride,(n*3+i//columns)*64
+            if char == "→":
+                # Neither Latin subset has an arrow. Match the minus stroke and
+                # axis, keeping the mono advance on the numbers face.
+                advance = family.getlength("−") if face=="numbers" else 34.0
+                stroke = 5 if weight == 700 else 4
+                tip = x+5+advance-3
+                mid = y+32
+                draw.line((x+7,mid,tip-2,mid),"white",stroke)
+                draw.line((tip-10,mid-10,tip,mid,tip-10,mid+10),"white",stroke+1,joint="curve")
+            else:
+                advance = family.getlength(char)
+                draw.text((x+5,y+47),char,anchor="ls",font=family,fill="white")
+            if advance+10 > stride:
+                raise SystemExit(f"{face} {char} exceeds the glyph stride")
+            metrics[face].append(round(advance,3))
 
     # Keep distance to the letter edge, rather than baking a particular screen
     # resolution's antialiasing. The rest of the texture remains ordinary RGBA.
