@@ -251,17 +251,24 @@ namespace Siltline
                         s.MarchOrder=serial;
                         s.RunOrder=run ? serial : -1;
                         var forward=s.Heading==Vector2.zero ? s.Leader.Facing : s.Heading;
+                        int end=s.People.Length;
                         if (posts==null) AssignMarch(s,forward,at);
                         else
                         {
                             s.TrenchOrder=serial;
-                            int index=1;
+                            int index=0;
                             foreach (var p in s.People)
                             {
                                 p.MarchOffset=Vector2.zero;
-                                p.MarchGoal=p==s.Leader ? at : p.Mobile && index<posts.Length ? posts[index++] : p.Position;
+                                p.MarchGoal=p.Position;
+                                if (!p.Mobile) continue;
+                                // A recovered member may have rejoined since the
+                                // last report. Their waiting spot is not a post.
+                                if (index<posts.Length) p.MarchGoal=posts[index++];
+                                else end=Mathf.Min(end,p.Slot);
                             }
                         }
+                        UncrossMarch(s,end);
                     }
                     for (int i = 0; i < s.People.Length; ++i)
                     {
@@ -329,6 +336,10 @@ namespace Siltline
                     if (!taken) { p.MarchGoal=spot; break; }
                 }
             }
+        }
+
+        static void UncrossMarch(Section s,int end)
+        {
             // Keep the guide on the order point. Swap a pair of other
             // stations only when it shortens their combined squared travel.
             // Do this once, before anyone receives a route, so runners on
@@ -337,11 +348,11 @@ namespace Siltline
             do
             {
                 swapped=false;
-                for (int i=guide.Slot+1;i<s.People.Length;i++)
+                for (int i=s.Leader.Slot+1;i<end;i++)
                 {
                     var a=s.People[i];
                     if (!a.Mobile) continue;
-                    for (int j=i+1;j<s.People.Length;j++)
+                    for (int j=i+1;j<end;j++)
                     {
                         var b=s.People[j];
                         if (!b.Mobile || Vector2.Dot(a.Position-b.Position,a.MarchGoal-b.MarchGoal)>=-.01f) continue;
