@@ -2706,10 +2706,10 @@ namespace Siltline
             var enemy=game.StageCheck(-1,Role.Line,house.Door+front*11);
             foreach (var p in enemy.People) p.Facing=-front;
             field.Rig.Inspect(house.Center,true);
-            int most=0, fired=0, saved=0;
-            for (int frame=0;frame<2400 && saved<3;frame++)
+            int most=0, fired=0, firstFrame=-1;
+            for (int frame=0;frame<2400;frame++)
             {
-                if (frame%2==0) Point(mouse,Window(Find(saved==1)));
+                if (frame%2==0) Point(mouse,Window(Find(false)));
                 yield return null;
                 int ducked=0, firing=0;
                 float strain=0;
@@ -2722,14 +2722,30 @@ namespace Siltline
                 }
                 most=Mathf.Max(most,ducked);
                 fired=Mathf.Max(fired,firing);
-                if (ducked>=3 && firing>=1 && frame>=120+saved*150)
+                if (ducked>=3 && firing>=1 && frame>=120 && Level()==0)
                 {
-                    Save(lens,target,saved==0 ? "HouseFirefight" : saved==1 ? "HouseFirefightUpper" : "HouseFirefightLate");
-                    Debug.Log($"HOUSES firefight frame {frame}: {ducked} down below the sills, {firing} firing, most strain {strain:F2}");
-                    ++saved;
+                    if (firstFrame>=0)
+                    {
+                        if (frame-firstFrame<150) continue;
+                        Save(lens,target,"HouseFirefightLate");
+                        break;
+                    }
+                    // A second qualifying frame can precede even the next cursor
+                    // sample. Inspect both storeys of this same moment instead.
+                    firstFrame=frame;
+                    int tick=game.Ticks;
+                    Save(lens,target,"HouseFirefight");
+                    field.Act(Action.Pause);
+                    field.Rig.Center(house.Center+up);
+                    yield return Shot("HouseFirefightUpper",Window(Find(true)));
+                    Require(Level()==1 && game.Ticks==tick ? null :
+                        $"House cutaway at level {Level()}, tick {game.Ticks}, expected upstairs at {tick}");
+                    Debug.Log($"HOUSES firefight both floors at tick {tick}: {ducked} down below the sills, {firing} firing, most strain {strain:F2}");
+                    field.Rig.Center(house.Center);
+                    field.Act(Action.Pause);
                 }
             }
-            Require(saved>0 ? null : $"no firefight from cover: at most {most} ducked, {fired} firing, house {house.Inside}, winner {game.Winner}, span {field.Rig.Span}, time {game.Seconds}");
+            Require(firstFrame>=0 ? null : $"no firefight from cover: at most {most} ducked, {fired} firing, house {house.Inside}, winner {game.Winner}, span {field.Rig.Span}, time {game.Seconds}");
             // The staged visitors are near the yard. Freeze the simulation for
             // the architecture tour so a match-end panel cannot hide the rooms.
             Require(game.Winner==0 ? null : "House scenario ended before inspection");
