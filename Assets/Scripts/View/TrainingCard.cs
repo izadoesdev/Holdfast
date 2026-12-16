@@ -14,18 +14,20 @@ namespace Siltline
         internal string RecruitDetail()
         {
             if (Game.Sites[0].Lost) return null;
-            var quote=RecruitQuote(Profile.Orders[(int)Role.Line]);
+            var unit=Profile.Orders[(int)Role.Line];
+            var quote=RecruitQuote(unit);
             if (quote.result.Shortage)
                 return Join(Phrase("Next truck brings {0} people",Game.Own.NextRecruits),
-                    Phrase(" and {0} supplies.",Game.Own.DeliveryStores));
+                    Phrase(" and {0} supplies.",Game.Own.NextStores));
             if (!quote.result.Success || Game.Personnel!=quote.staff) return null;
-            return Join(Phrase("Infantry uses all {0} people.",quote.staff),
-                Phrase(" Next truck brings {0}.",Game.Own.NextRecruits));
+            return Join(Game.Own.UnitName(unit),Phrase(" will use all {0} people.",quote.staff),
+                Phrase(" Next truck +{0}.",Game.Own.NextRecruits));
         }
 
         internal string RecruitProgress()
         {
-            var squadCheck=RecruitQuote(Profile.Orders[(int)Role.Line]).result;
+            var unit=Profile.Orders[(int)Role.Line];
+            var squadCheck=RecruitQuote(unit).result;
             if (squadCheck.Shortage)
             {
                 if (Game.Sites[0].Lost) return "Retake your main base for deliveries.";
@@ -36,7 +38,8 @@ namespace Siltline
             if (play.Mode==Tool.Build) return "Press Esc to cancel placement.";
             if (OpenPanel is not (Action.Recruit or Action.Support)) return "Press R to open Recruit.";
             if (Cards[0].Id!=(int)Role.Line) return "Click the people icon for Infantry.";
-            return Keys ? "Press 1 to queue Infantry." : "Click the Infantry card.";
+            string name=Game.Own.UnitName(unit);
+            return Keys ? Join("Press 1 to queue ",name,".") : Join("Click the ",name," card.");
         }
 
         // The lane below the resource counters stays clear of the score,
