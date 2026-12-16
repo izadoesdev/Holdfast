@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Unity.Collections;
 using UnityEngine.SceneManagement;
+using UnityEngine.Rendering.Universal;
 
 namespace Siltline
 {
@@ -405,13 +406,13 @@ namespace Siltline
                     yield return null;
                     Save(lens,target,id+"Setup");
                     var small=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
-                    lens.targetTexture=small;
+                    CaptureTarget(lens,small);
                     for (int i=0;i<4;i++) yield return null;
                     for (int i=0;i<FieldGame.DistrictCount;i++)
                         Require(hud.Hit(hud.ControlCenter(Action.District,i),out _)==(Action.District,i)
                             ? null : "Covered map button "+i);
                     Save(lens,small,id+"Compact");
-                    lens.targetTexture=target;
+                    CaptureTarget(lens,target);
                     field.Act(Action.Deploy);
                     while (field.Menu==Panel.Loading) yield return null;
                     for (int i=0;i<12;i++) yield return null;
@@ -438,11 +439,11 @@ namespace Siltline
                     field.Act(Action.Restart);
                     field.Act(Action.Confirm);
                     while (field.Menu==Panel.Loading) yield return null;
-                    lens.targetTexture=small;
+                    CaptureTarget(lens,small);
                     for (int i=0;i<4;i++) yield return null;
                     CheckOpening(field);
                     Save(lens,small,id+"Restart");
-                    lens.targetTexture=target;
+                    CaptureTarget(lens,target);
                     small.Release();
                     Destroy(small);
                     Require(field.Game.Map.Layout==loaded && field.Game.Company.HasLab
@@ -494,10 +495,7 @@ namespace Siltline
             var target=Flag("-cinematic") ? new RenderTexture(1920,1080,24,RenderTextureFormat.ARGB32) :
                 new RenderTexture(1440,900,24,RenderTextureFormat.ARGB32);
             target.antiAliasing=2;
-            lens.targetTexture=target;
-            hud.canvas.renderMode=RenderMode.ScreenSpaceCamera;
-            hud.canvas.worldCamera=lens;
-            hud.canvas.planeDistance=1;
+            SetupCapture(lens,hud,target);
             // A reload can resume on either side of Update. Start at the same
             // simulation instant as a fresh process, including sub-tick motion.
             if (current!=null && startingPhase.HasValue)
@@ -1129,7 +1127,7 @@ namespace Siltline
                 yield return null;
                 Save(lens,target,"ResearchTree");
                 var small=new RenderTexture(1024,590,24,RenderTextureFormat.ARGB32);
-                lens.targetTexture=small;
+                CaptureTarget(lens,small);
                 for (int i=0;i<5;i++) yield return null;
                 IEnumerator CheckBranches()
                 {
@@ -1199,7 +1197,7 @@ namespace Siltline
                 Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Drones && f.Queue.Count==0
                     ? null : "Locked recruit missed its study");
                 var narrow=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
-                lens.targetTexture=narrow;
+                CaptureTarget(lens,narrow);
                 for (int i=0;i<5;i++) yield return null;
                 yield return CheckBranches();
                 foreach (var (tab,vehicles) in new[] {
@@ -1239,7 +1237,7 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,narrow,"ResearchNarrow");
-                lens.targetTexture=target;
+                CaptureTarget(lens,target);
                 narrow.Release();
                 Destroy(narrow);
                 small.Release();
@@ -1496,14 +1494,14 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.QuickSupply));
                 Require(game.SupplyFor(hauler)?.Target==sniper ? null : "Failed to resupply moving group");
                 var compactMap=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
-                lens.targetTexture=compactMap;
+                CaptureTarget(lens,compactMap);
                 for (int i=0;i<5;i++) yield return null;
                 Save(lens,compactMap,"SupplyNarrow");
                 Require(Vector2.Distance(hud.ToMap(Overhead(post.Position)),post.Position)<.05f?
                     null:"Supply map shifted on resize");
                 yield return Click(mouse,hud.ControlCenter(Action.CancelSupply));
                 Require(game.SupplyFor(hauler)==null ? null : "Failed to detach truck");
-                lens.targetTexture=target;
+                CaptureTarget(lens,target);
                 compactMap.Release();
                 Destroy(compactMap);
                 field.Act(Action.Chart);
@@ -1966,7 +1964,7 @@ namespace Siltline
                 Save(lens,target,"FullHUD");
                 yield return CompactRoster(field,hud,lens,target);
             }
-            lens.targetTexture=null;
+            CaptureTarget(lens,null);
             target.Release();
             Destroy(target);
             Passed("Headless check passed");
@@ -2573,7 +2571,7 @@ namespace Siltline
             {
                 foreach (var buffer in new[]{target,compact})
                 {
-                    lens.targetTexture=buffer;
+                    CaptureTarget(lens,buffer);
                     foreach (var site in new[]{lost,rival})
                     {
                         field.Rig.Frame(site.Position,30);
@@ -2595,7 +2593,7 @@ namespace Siltline
             }
             finally
             {
-                lens.targetTexture=target;
+                CaptureTarget(lens,target);
                 compact.Release();
                 Destroy(compact);
             }
@@ -4645,7 +4643,7 @@ namespace Siltline
                 if (compact>0 && --compact==0)
                 {
                     Save(lens,small,"RadioCompact");
-                    lens.targetTexture=target;
+                    CaptureTarget(lens,target);
                 }
                 if (spoken==net.Spoken || net.Caption==null) return;
                 spoken=net.Spoken;
@@ -4659,7 +4657,7 @@ namespace Siltline
                 {
                     urgent=true;
                     Save(lens,target,"RadioCall");
-                    lens.targetTexture=small;
+                    CaptureTarget(lens,small);
                     compact=5;
                 }
                 else if (urgent && net.Speaker==game.Groups[medic.Id].Call)
@@ -4671,7 +4669,7 @@ namespace Siltline
             int initial=net.Spoken,local=net.Recorded;
             yield return Recording("RadioExchange",30*34,0,lens,target,Observe);
             Debug.Log($"Radio playback: {net.Spoken-initial} transmissions, {net.Recorded-local} from local recordings. Data directory: {Application.persistentDataPath}");
-            lens.targetTexture=target;
+            CaptureTarget(lens,target);
             small.Release();
             Destroy(small);
             Require(order && ack && urgent && reply ? null :
@@ -5234,7 +5232,10 @@ namespace Siltline
             yield return PressKey(UnityEngine.InputSystem.Key.I);
             Require(field.View.Thermal && field.View.HullTintForCheck(wreck.Key)>cold ?
                 null : "Infrared missed a recently destroyed vehicle");
-            var post=lens.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+            var post=lens.GetUniversalAdditionalCameraData();
+            var overlay=hud.canvas.worldCamera;
+            Require(post.cameraStack.Contains(overlay) && !overlay.GetUniversalAdditionalCameraData().renderPostProcessing &&
+                (lens.cullingMask & overlay.cullingMask)==0 ? null : "Infrared also grades the HUD");
             field.Act(Action.Menu);
             field.Act(Action.Options);
             field.Act(Action.SettingsPage,Array.FindIndex(field.Prefs.Pages,p=>p.rows.Contains(field.Prefs.Post)));
@@ -5318,7 +5319,7 @@ namespace Siltline
         static IEnumerator CompactSupport(FieldHud hud,Camera lens,RenderTexture target,Action action,string name,string reach=null)
         {
             var small=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
-            lens.targetTexture=small;
+            CaptureTarget(lens,small);
             for (int i=0;i<5;i++) yield return null;
             var hit=hud.Hit(hud.ControlCenter(action),out bool label);
             Require(!label && hit.Item1==action ? null : "Covered support control: "+name);
@@ -5326,7 +5327,7 @@ namespace Siltline
             if (reach!=null)
                 Require(hud.ShowsReach(reach,ReachSurface.Map) && hud.ShowsReach(reach,ReachSurface.Field) ?
                     null : $"{name} missing {reach} on the minimap or field");
-            lens.targetTexture=target;
+            CaptureTarget(lens,target);
             small.Release();
             Destroy(small);
             for (int i=0;i<4;i++) yield return null;
@@ -7192,7 +7193,7 @@ namespace Siltline
             var shapes=new[]{ new RenderTexture(1000,900,24),new RenderTexture(1920,1080,24) };
             foreach (var shape in shapes)
             {
-                lens.targetTexture=shape;
+                CaptureTarget(lens,shape);
                 spot=Centre();
                 Mouse(spot,0,false,true);
                 yield return null;
@@ -7207,7 +7208,7 @@ namespace Siltline
             for (int i=0;i<5;i++) { Mouse(spot+new Vector2(i*9,0),.5f,false,true); yield return null; }
             field.SendMessage("OnApplicationFocus",true);
             lens.rect=new Rect(0,0,1,1);
-            lens.targetTexture=target;
+            CaptureTarget(lens,target);
             Mouse(spot);
             yield return null;
             foreach (var shape in shapes) shape.Release();
@@ -7389,7 +7390,7 @@ namespace Siltline
             var compact=new RenderTexture(585,338,24,RenderTextureFormat.ARGB32);
             try
             {
-                lens.targetTexture=compact;
+                CaptureTarget(lens,compact);
                 var bounds=new Rect(0,0,compact.width,compact.height);
                 Vector2 Button(Action action,int id)
                 {
@@ -7439,7 +7440,7 @@ namespace Siltline
             }
             finally
             {
-                lens.targetTexture=target;
+                CaptureTarget(lens,target);
                 compact.Release();
                 Destroy(compact);
             }
@@ -7449,13 +7450,14 @@ namespace Siltline
         {
             var original=lens.targetTexture;
             var compact=new RenderTexture(width,height,24,RenderTextureFormat.ARGB32);
-            lens.targetTexture=compact;
+            CaptureTarget(lens,compact);
             for (int i=0;i<5;i++) yield return null;
             var panel=FindAnyObjectByType<FieldHud>();
+            Require(panel.canvas.pixelRect.size==new Vector2(width,height) ? null : "HUD retained the previous resolution / "+name);
             var point=panel.ControlCenter(action,id);
             Require(panel.Hit(point,out _)==(action,id)?null:"Compact control unavailable / "+name);
             Save(lens,compact,name);
-            lens.targetTexture=original;
+            CaptureTarget(lens,original);
             compact.Release();
             Destroy(compact);
             for (int i=0;i<5;i++) yield return null;
@@ -7588,7 +7590,7 @@ namespace Siltline
             var small=new RenderTexture(1024,590,24,RenderTextureFormat.ARGB32);
             try
             {
-                lens.targetTexture=small;
+                CaptureTarget(lens,small);
                 for (int i=0;i<24;i++)
                     game.StageCheck(1,Role.Medic,game.Company.Yard+new Vector2(30+i%6*10,15+i/6*10),"Medic "+(i+1));
                 for (int i=0;i<60;i++) game.Tick();
@@ -7705,10 +7707,40 @@ namespace Siltline
             }
             finally
             {
-                lens.targetTexture=original;
+                CaptureTarget(lens,original);
                 small.Release();
                 Destroy(small);
             }
+        }
+
+        // A render texture misses ScreenSpaceOverlay. Keep the HUD after the
+        // field grade, otherwise infrared also recolors the timer and controls.
+        internal static void SetupCapture(Camera lens,FieldHud hud,RenderTexture target)
+        {
+            var overlay=new GameObject("Capture HUD",typeof(Camera)).GetComponent<Camera>();
+            overlay.transform.SetParent(lens.transform,false);
+            overlay.orthographic=true;
+            var data=overlay.GetUniversalAdditionalCameraData();
+            data.renderType=CameraRenderType.Overlay;
+            data.renderShadows=false;
+            data.renderPostProcessing=false;
+            int layer=LayerMask.NameToLayer("UI");
+            hud.canvas.gameObject.layer=hud.gameObject.layer=layer;
+            overlay.cullingMask=1<<layer;
+            lens.cullingMask&=~overlay.cullingMask;
+            lens.GetUniversalAdditionalCameraData().cameraStack.Add(overlay);
+            CaptureTarget(lens,target);
+            hud.canvas.renderMode=RenderMode.ScreenSpaceCamera;
+            hud.canvas.worldCamera=overlay;
+            hud.canvas.planeDistance=1;
+        }
+
+        internal static void CaptureTarget(Camera lens,RenderTexture target)
+        {
+            lens.targetTexture=target;
+            // Canvas layout reads its own camera's pixel rect on compact shots.
+            foreach (var overlay in lens.GetUniversalAdditionalCameraData().cameraStack)
+                overlay.targetTexture=target;
         }
 
         static void Capture(Camera camera,RenderTexture buffer,Texture2D pixels)

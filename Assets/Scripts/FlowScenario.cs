@@ -88,10 +88,7 @@ namespace Siltline
             keyboard.MakeCurrent();
             mouse.MakeCurrent();
             var lens=Camera.main;
-            lens.targetTexture=new RenderTexture(1440,900,24);
-            hud.canvas.renderMode=RenderMode.ScreenSpaceCamera;
-            hud.canvas.worldCamera=lens;
-            hud.canvas.planeDistance=1;
+            PlayerCheck.SetupCapture(lens,hud,new RenderTexture(1440,900,24));
             var args=Environment.GetCommandLineArgs();
             int stamp=Array.IndexOf(args,"-flow-start-ms"), read=Array.IndexOf(args,"-flow-read")>=0?1:0;
             yield return null;
@@ -472,7 +469,7 @@ namespace Siltline
 
             foreach (var (target,suffix) in new[]{(compact,"Compact"),(small,"Small"),(desktop,"")})
             {
-                lens.targetTexture=target;
+                PlayerCheck.CaptureTarget(lens,target);
                 yield return FieldView(target,"TownTerritory"+suffix,Action.Ground);
                 yield return Tap(click:Action.Recruit);
                 yield return FieldView(target,"TownRecruit"+suffix,Action.Recruit);
@@ -764,7 +761,7 @@ namespace Siltline
             var small=new RenderTexture(585,338,24,RenderTextureFormat.ARGB32);
             try
             {
-                lens.targetTexture=narrow;
+                PlayerCheck.CaptureTarget(lens,narrow);
                 for (int i=0;i<4;i++) yield return null;
                 Frame(Panel.Field);
                 for (int i=0;i<game.Towns.Count;i++)
@@ -777,7 +774,7 @@ namespace Siltline
             }
             finally
             {
-                lens.targetTexture=wide;
+                PlayerCheck.CaptureTarget(lens,wide);
                 narrow.Release();
                 Destroy(narrow);
                 small.Release();
