@@ -800,6 +800,31 @@ namespace Siltline.Editor
                 int parts=root.hierarchyCount;
                 Frame(center);
                 Check(root.hierarchyCount==parts,"additional models built after the first view");
+
+                // A camera cut must keep the person's floor even when the
+                // overview replaces the animated rig with a batched mesh.
+                var farm=new Structure(game.Structures.Count,"Farm","Orchard",center,0,4,game.Map.Routes);
+                game.Map.Structures.Add(farm);
+                var residents=game.StageCheck(1,Role.Line,farm.Door);
+                foreach (var person in residents.People)
+                {
+                    person.Previous=person.Position=farm.Door;
+                    Check(person.Hold(game.Map,farm,1),"could not enter the farmhouse");
+                }
+                var upstairs=Array.Find(residents.People,p=>p.Post>=0 && farm.Storey(p.Post)>0);
+                Check(upstairs!=null,"no upper-floor resident");
+                for (int tick=1;tick<=20*Production.TicksPerSecond && !upstairs.AtPost;++tick)
+                    upstairs.Step(game.Map,tick);
+                Check(upstairs.AtPost && upstairs.Lift>0,"resident did not reach the upper floor");
+                var group=game.Groups[residents.Id];
+                float floor=game.Map.Natural(farm.Center)+farm.Floor+upstairs.Lift;
+                Frame(center);
+                float close=view.Member(group,upstairs.Slot).y;
+                lens.orthographicSize=50;
+                Frame(center);
+                float wide=view.Member(group,upstairs.Slot).y;
+                Check(Mathf.Abs(close-floor)<.15f && Mathf.Abs(wide-floor)<.15f,
+                    $"upper-floor anchor at {close}/{wide} instead of {floor} across zoom");
             }
             finally
             {
