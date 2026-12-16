@@ -111,7 +111,8 @@ namespace Siltline
 
             // Exchange whole squads over the last metre before overview.
             // Their order stays fixed through pans, replacements and replays.
-            public bool Overview(int group) => OverviewSize-heldSize<=MotionPhase(group);
+            public bool Overview(int group) => OverviewAt(MotionPhase(group));
+            public bool OverviewAt(float phase) => OverviewSize-heldSize<=phase;
 
             public void Apply(Camera camera,float now,bool air,bool survey)
             {

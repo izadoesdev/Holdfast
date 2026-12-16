@@ -196,7 +196,7 @@ namespace Siltline
                 (!pose.Dead || game.Map.Routes.Free(pose.Position,Travel.Wheel));
             Show(truck,draw);
             if (draw) Drive(truck,Role.Hauler,pose,phase,dt);
-            lift.Display(this,camera,draw,apron,pose.Loaded);
+            lift.Display(this,truck.Phase,draw,apron,pose.Loaded);
             if (transferring && dt>0 && (apron || draw && lift.Stop.Handling) && Foley!=null)
                 lift.Land(Foley,previous,truck.Phase);
             truck.Point=pose.Position;
@@ -300,7 +300,7 @@ namespace Siltline
             public bool OnScreen(Camera camera,Battlefield map) =>
                 Active && InFrame(camera,CentrePoint.World(map.Natural(CentrePoint)),Role.Hauler);
 
-            public void Display(FieldView view,Camera camera,bool draw,bool apron,bool loaded)
+            public void Display(FieldView view,float seed,bool draw,bool apron,bool loaded)
             {
                 bool show=apron || draw && Stop.Handling;
                 if (cart.gameObject.activeSelf!=show) cart.gameObject.SetActive(show);
@@ -325,7 +325,7 @@ namespace Siltline
                     view.FadePart(back,wrapping,retained==2 ? 0 : cargoFade);
                     view.FadePart(front,wrapping,retained>0 ? 0 : cargoFade);
                 }
-                if (show) Position(view.game.Map,apron ? camera.orthographicSize : float.PositiveInfinity);
+                if (show) Position(view.game.Map,apron && !view.levels.OverviewAt(seed),view.levels.Detail);
                 if (!pose.Single) Slide(back.transform,pose.Back,.54f,pose.BackAcross);
                 Slide(front.transform,pose.Front,pose.Single ? 0 : -.54f,pose.FrontAcross);
             }
@@ -356,7 +356,7 @@ namespace Siltline
             }
 
             float deckHeight;
-            void Position(Battlefield map,float zoom)
+            void Position(Battlefield map,bool near,bool detail)
             {
                 var p=Stop.Pose;
                 var at=CentrePoint;
@@ -387,7 +387,6 @@ namespace Siltline
                 float press=4*p.Raise*(1-p.Raise);
                 var handle=new Vector3(0,.85f-.045f*press,1.273f);
                 Centre(handrail,handle,Quaternion.identity);
-                bool near=zoom<45;
                 if (worker.gameObject.activeSelf!=near) worker.gameObject.SetActive(near);
                 if (!near) return;
                 // Drag has a stowed prop and a backwards, weight-bearing step.
@@ -396,7 +395,7 @@ namespace Siltline
                 var foot=cart.TransformPoint(new Vector3(0,0,1.62f));
                 foot.y=map.Elevation(foot.Ground());
                 worker.position=foot;
-                if (!upper.Valid || zoom>=DetailSize) return;
+                if (!upper.Valid || !detail) return;
                 var bones=upper.Bones;
                 var axis=worker.right;
                 bones[1].rotation=Quaternion.AngleAxis(-6-8*press,axis)*bones[1].rotation;
