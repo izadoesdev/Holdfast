@@ -152,6 +152,30 @@ namespace Siltline.Editor
                 team.People[2]!=first && game.Personnel==0,"Newer vacancy took the first recruit");
         }
 
+        static void LastReturn()
+        {
+            var game=new Skirmish(Vale.Load());
+            game.StageEncounter(0);
+            var unit=game.Sections(1)[0];
+            var group=game.Groups[unit.Id];
+            foreach (var member in unit.People) member.Health=Condition.Dead;
+            Advance(game,80);
+            var final=group.People;
+            int last=group.ReportedAt, lost=group.LostAt;
+            Require(unit.Wiped && lost>=0 && group.Fallen.Count==final.Length,"missing final roll call");
+            var person=unit.People[0];
+            var medic=game.StageCheck(1,Role.Medic,person.Position).Leader;
+            foreach (var member in medic.Team.People) member.NextCheck=int.MaxValue;
+            medic.Assist(game.Map,person,tick:game.Ticks);
+            for (int i=0;i<400 && !person.Recovered;i++) game.Tick();
+            Require(person.Recovered && !group.Reports[0].Recovered,"late recovery missed the radio delay");
+            Advance(game,80);
+            Require(!final[0].Recovered && group.Reports[0].Recovered && group.ReportedAt==last &&
+                group.LostAt==lost && group.Dead==final.Length && game.Headquarters.Fatalities==final.Length &&
+                group.Fallen.Count==final.Length && group.Fallen[0].Key==person.Key && group.Fallen[0].Recovered &&
+                group.Service[0].Latest.What==Milestone.Recovered,"late recovery changed losses or revived the unit");
+        }
+
         public static void Run()
         {
             var game=new Skirmish(Vale.Load());
@@ -235,6 +259,7 @@ namespace Siltline.Editor
             TrainedRelief();
             CommandHandover();
             TwoVacancies();
+            LastReturn();
             BaseReports(false);
             BaseReports(true);
             Debug.Log("Replacement checks passed");

@@ -392,9 +392,14 @@ namespace Siltline
                     BaseCare(f,person);
                 if (!digging)
                 {
+                    var passenger=person.Passenger;
                     long t0 = Timings.Now;
                     person.Step(Map,Ticks);
                     long end = Timings.Lap(Timings.Part.Walking,t0);
+                    // A retired section cannot send another roll call. The
+                    // returning medic reports just this person's recovery.
+                    if (passenger is { Recovered:true } && passenger.Team.Wiped)
+                        radio.ReportRecovery(s,passenger,Supported(s));
 #if UNITY_EDITOR
                     // Reuse the measured interval. Another clock call per member
                     // would itself affect the load check.

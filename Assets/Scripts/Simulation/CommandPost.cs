@@ -416,7 +416,8 @@ namespace Siltline
                 }
                 else if (Team != null)
                 {
-                    if (Status.Key==Team.People[Slot].Key && Status.At > Team.LocalReports[Slot].At)
+                    if (Slot<0) desk.Units[Team.Id].ConfirmRecovery(Status);
+                    else if (Status.Key==Team.People[Slot].Key && Status.At > Team.LocalReports[Slot].At)
                         Team.LocalReports[Slot] = Status;
                     Team = null;
                     Status = default;
@@ -505,6 +506,21 @@ namespace Siltline
         }
 
         internal int ReportsSent, FreshArrays, FreshSlots;
+
+        internal void ReportRecovery(Section medic,Person passenger,bool supported)
+        {
+            int due=ReserveChannel(medic,supported);
+            // The medic's channel can be faster than the last roll call.
+            // Equal deadlines are delivered newest first, so wait one tick more.
+            foreach (var pending in messages)
+                if (pending.Packet.People!=null && pending.Packet.Id==passenger.Team.Id &&
+                    pending.Packet.Dead==pending.Packet.People.Length)
+                    due=Mathf.Max(due,pending.Due+1);
+            var entry=Enqueue(due);
+            entry.Team=passenger.Team;
+            entry.Slot=-1; // Desk update by identity, never a local slot report.
+            entry.Status=new PersonReport(passenger,now);
+        }
 
         public void Report(Section s, bool supported)
         {

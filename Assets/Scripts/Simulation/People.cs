@@ -143,6 +143,7 @@ namespace Siltline
         bool yardTail;
         Vector2 destination;
         Person patient;
+        internal Person Passenger => Duty==Duty.Carrying ? patient : null;
         // A roll call can name the other person once they make contact.
         // An assigned or approaching helper is not a recorded intervention.
         internal string CarePartner => Duty==Duty.Carrying || Duty==Duty.Assisting && !Walking ? patient?.Name :

@@ -557,6 +557,22 @@ namespace Siltline
             return true;
         }
 
+        // The medic's receipt changes neither the last unit fix nor the loss count.
+        internal void ConfirmRecovery(in PersonReport report)
+        {
+            if (LostAt<0 || !report.Recovered) return;
+            for (int i=0;i<people.Length;i++)
+            {
+                if (people[i].Key!=report.Key || people[i].Recovered) continue;
+                // Leave previously published roll calls intact.
+                if (!privateReports) SetReports((PersonReport[])people.Clone(),true);
+                people[i]=report;
+                if (Service!=null) Service[i].Receive(report,report.At,false);
+                RecordDeath(report);
+                return;
+            }
+        }
+
         public int LostAt { get; internal set; }=-1;
         public bool Archived(int tick) => LostAt>=0 && tick-LostAt>=200;
         public int Present { get; internal set; }

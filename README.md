@@ -636,7 +636,8 @@ they divert to another open service. With no destination they treat the
 wounded in place and leave recovery of the fallen for a later attempt.
 The field puts no label over the wounded. A unit's hurt count is on its counter and card, and
 the radio log reports each unit's first casualties and its losses once per
-report rather than each soldier. Death is permanent. After recovery
+report rather than each soldier. Medics can still report a recovery after
+the unit's final roll call. Death is permanent. After recovery
 and reporting, a depleted foot unit can take a replacement after 10 quiet
 seconds together at an active, supplied FOB. **Relief crews** cuts this to
 five seconds. A capture in progress or a recent enemy report near the FOB
