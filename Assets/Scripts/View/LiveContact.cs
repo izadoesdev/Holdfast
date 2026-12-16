@@ -251,18 +251,57 @@ namespace Siltline
             void Boot(Leg leg)
             {
                 var foot=leg.boot.position;
-                var toe=leg.toe ? leg.toe.position : foot;
-                if (f.Contact.Tread(f,(foot+toe)*.5f,out var at))
-                {
-                    contactPlane.Sample(game.Map,at,true,0,true);
-                    effects.Contact(contactPlane,foot,toe,.084f*scale,.09f*scale,amount*.58f);
-                }
-                else Shadow(foot,toe,.136f,.09f,.58f);
+                Sole(leg,foot);
                 if (!f.Contact.Low && f.Contact.Knee<=0) return;
                 var knee=leg.knee.position;
                 Shadow(knee,Vector3.Lerp(knee,foot,.45f),.154f,.115f,.55f);
                 if (f.Flat>0)
                     Shadow(leg.hip.position,knee,.183f,.114f,.49f*f.Flat);
+            }
+
+            void Sole(Leg leg,Vector3 ankle)
+            {
+                // Follow the two pads of the fitted sole, including toe flex.
+                // The ankle joint sits well above the heel during push-off.
+                var angle=leg.boot.rotation;
+                var front=angle*new Vector3(0,.885f,.466f);
+                var bottom=ankle-angle*new Vector3(0,-.466f,.885f)*(.092f*scale);
+                var heel=bottom-front*(.06f*scale);
+                var toe=leg.toe ? leg.toe.position+leg.toe.rotation*new Vector3(0,.052f,-.032f)*scale :
+                    bottom+front*(.164f*scale);
+                var mid=(heel+toe)*.5f;
+                var ground=surface;
+                bool tread=f.Contact.Tread(f,mid,out var at);
+                if (!tread && f.LastRoom<0)
+                {
+                    // The walk solver can stand on a raised trench lip.
+                    // A lost sighting must not query newly built supports.
+                    float floor=surface.Floor(mid);
+                    at.y=f.Missing>0 ? floor : surface.WalkFloor(mid);
+                    at.y+=Footing.BoardLift(game.Map,mid.Ground());
+                    tread=at.y>floor+.01f;
+                }
+                if (tread)
+                {
+                    contactPlane.Sample(game.Map,at,true,0,true);
+                    ground=contactPlane;
+                }
+
+                // Shorten one patch towards the loaded end. Comparing both
+                // clearances keeps a planted sole full length on a slope.
+                float back=Mathf.Max(0,heel.y-ground.Floor(heel))/scale;
+                float tip=Mathf.Max(0,toe.y-ground.Floor(toe))/scale;
+                float load=1-Mathf.SmoothStep(0,1,(Mathf.Min(back,tip)-.012f)/.09f);
+                if (load<=0) return;
+                float roll=(back-tip)/.085f;
+                var rear=Vector3.Lerp(heel,toe,roll);
+                var fore=Vector3.Lerp(toe,heel,-roll);
+                if (tread)
+                {
+                    rear=Vector3.Lerp(mid,rear,.4f);
+                    fore=Vector3.Lerp(mid,fore,.4f);
+                }
+                effects.Contact(ground,rear,fore,(tread ? .078f : .112f)*scale,0,amount*.58f*load*footing.Contrast);
             }
 
             void Shadow(Vector3 a,Vector3 b,float radius,float depth,float alpha) =>

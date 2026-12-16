@@ -80,7 +80,6 @@ namespace Siltline
         internal sealed class VehicleLayout
         {
             public readonly Bounds Hull;
-            public readonly Vector2 Half;
             public readonly Vector3 Tip;
             public readonly int[] Wheels,Hubs;
 
@@ -125,7 +124,6 @@ namespace Siltline
                     }
                 }
                 Hull=found ? hull : extent;
-                Half=new Vector2(Mathf.Clamp(extent.extents.x,.6f,3),Mathf.Clamp(extent.extents.z,.9f,6));
             }
         }
 
@@ -157,8 +155,6 @@ namespace Siltline
             readonly Ram liftRam, reachRam, curlRam;
             readonly float boomLength, stickLength, restBend;
             public readonly float Radius, Track, Pitch, Front, Rear;
-            // Half the hull's width and length on the ground, for its contact shadow.
-            public readonly Vector2 Half;
             public readonly Bounds Hull;
             public readonly Transform Body;
             public int ContactTick=-1;
@@ -190,7 +186,6 @@ namespace Siltline
                 Body=body;
                 layout??=new VehicleLayout(body,asset);
                 Hull=layout.Hull;
-                Half=layout.Half;
                 tip=layout.Tip;
                 // Resolve sibling indices on the clone before reparenting.
                 Transform[] Bind(int[] indices)
@@ -553,9 +548,7 @@ namespace Siltline
             {
                 // Retain the exact final pose through visibility changes.
                 f.DisplayPoint=f.Body.position;
-                var wreck=f.Body.position;
-                footing.Add(new Vector3(wreck.x,f.GroundHeight,wreck.z),
-                    f.GroundTilt*Quaternion.Euler(0,f.Body.eulerAngles.y,0),rig.Half,.7f*f.Opacity);
+                footing.Add(game.Map,rig,f.GroundTilt,f.Opacity);
                 if (age<FieldEffects.SmokeSeconds)
                     effects.Motor(role,f.DisplayPoint,f.Body.rotation,pose,f.Phase,age,0,rig);
                 return;
@@ -614,7 +607,7 @@ namespace Siltline
             rig.Sunk=impact;
             f.DisplayPoint=pose.Position.World(height);
             f.Body.SetPositionAndRotation(f.DisplayPoint,rotation);
-            footing.Add(pose.Position.World(f.GroundHeight),f.GroundTilt*heading,rig.Half,f.Opacity*(pose.Dead ? .7f : 1));
+            footing.Add(game.Map,rig,f.GroundTilt,f.Opacity);
             if (rig.Turret) Traverse(f,role,pose,rotation,phase,dt,impact);
             if (pose.Dead && age>.8f) rig.Work=0;
             rig.Deploy(role,pose,dt,impact,f.Placed,game.Map);
