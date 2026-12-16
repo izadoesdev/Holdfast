@@ -23,7 +23,7 @@ namespace Siltline
         AutoResearch, PrioritizeStudy, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
-        TrenchShape, Support, Aid, AidRoute, AidNext, AidSelect, BookAid, LocateAid
+        TrenchShape, Support, Aid, AidRoute, AidNext, AidSelect, BookAid, LocateAid, RefundOnly
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -1425,9 +1425,9 @@ namespace Siltline
             {
                 if (Game.Winner != 0) return;
                 if (Modal || Mode != Tool.Select || Dragging || draggingMap) { Cancel(); return; }
-                if (hit.action==Action.Buy || hit.action==Action.Fleet)
+                if (hit.action is Action.Buy or Action.Fleet or Action.RefundOnly)
                 {
-                    int ticket=hud.RefundFor(hit.value,hit.action==Action.Fleet);
+                    int ticket=hit.action==Action.RefundOnly ? hit.value : hud.RefundFor(hit.value,hit.action==Action.Fleet);
                     if (ticket!=0) Act(Action.CancelProduction,ticket);
                     return;
                 }

@@ -223,8 +223,11 @@ namespace Siltline
             string help=error ?? (fleet?ConvoyHint():
                 Join(Station.Name,Phrase(" · {0}s preparation · 1 unit slot",Game.Own.DispatchSeconds(role))));
             if (first!=null) help=Join(first.Left<=0?BlockReason(first):help,"  /  Right-click cancels last");
-            var action=!here || quote.complete ? Action.Block : fleet?Action.Fleet:Action.Buy;
-            StationRow(row,fleet?"Convoy truck":unit.NameFor(Game.Own.Faction),action,unit.OrderId,help,
+            // A teammate can move muster while this base still has orders.
+            var action=fleet ? Action.Fleet : Action.Buy;
+            if (!here || quote.complete) action=first==null ? Action.Block : Action.RefundOnly;
+            int id=action==Action.RefundOnly ? entry.lastTicket : unit.OrderId;
+            StationRow(row,fleet?"Convoy truck":unit.NameFor(Game.Own.Faction),action,id,help,
                 quote.price,quote.staff,note,error!=null && first==null?quiet:white,quote.complete?"Max":null);
         }
 

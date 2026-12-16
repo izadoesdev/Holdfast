@@ -7306,9 +7306,9 @@ namespace Siltline
                     null : $"Opening {site.Name} moved {focus}/{span} to {field.Rig.Focus}/{field.Rig.Span}");
                 Require(hud.HasPanelControl(Action.Fleet,truck)==(site==home) ? null : "Convoy offered at the wrong base");
             }
-            IEnumerator CancelRow(Action row)
+            IEnumerator CancelRow(Action row,int id=truck)
             {
-                var at=hud.ControlCenter(row,truck);
+                var at=hud.ControlCenter(row,id);
                 var state=new UnityEngine.InputSystem.LowLevel.MouseState { position=at };
                 UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
                 yield return null;
@@ -7363,6 +7363,19 @@ namespace Siltline
             yield return CancelRow(Action.Buy);
             Require(f.Queue.Count==2 && f.Queue.Contains(other) && f.Supplies==supplies-other.Cost &&
                 f.Personnel==staff-other.Staff ? null : "Refund crossed bases or changed the wrong balance");
+            // A co-op partner can switch muster without closing this player's panel.
+            yield return Click(mouse,hud.ControlCenter(Action.Buy,truck));
+            var local=f.Queue[^1];
+            game.SetBase(siteId);
+            yield return null;
+            yield return posed;
+            yield return Click(mouse,hud.ControlCenter(Action.RefundOnly,local.Ticket));
+            Require(f.Depot==forward && f.Queue.Count==3 && f.Queue.Contains(local) ?
+                null : "Left-click changed an order after muster moved");
+            yield return CancelRow(Action.RefundOnly,local.Ticket);
+            Require(f.Depot==forward && f.Queue.Count==2 && f.Queue.Contains(other) && f.Supplies==supplies-other.Cost &&
+                f.Personnel==staff-other.Staff ? null : "Moved muster prevented a local refund or cancelled the other truck");
+            game.SetBase(0);
             int ticks=f.Queue[0].Left;
             for (int i=0;i<ticks;i++) game.Tick();
             Require(game.Inbound.Fleet==fleet+1 && game.Inbound.Interval<interval ?

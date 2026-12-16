@@ -633,15 +633,12 @@ namespace Siltline
             var depot=Game.Own.Depot;
             var (hold,time)=DeliveryTiming;
             var head=new Rect(r.x,r.y,r.width,r.height*.57f);
-            bool hot=Hitbox(head,Action.LocateBase,null,Game.Sites.IndexOf(depot));
-            if (hot)
+            if (Hitbox(head,Action.LocateBase,null,Game.Sites.IndexOf(depot)))
             {
-                int orders=0;
-                foreach (var job in Game.Own.Queue) if (job.Source==depot) ++orders;
-                hint=Join(Join(depot.Name," / ",StockReport(depot)),Phrase(" / {0} queued",orders),
+                Paint(head,raised);
+                hint=Join(Join(depot.Name," / ",StockReport(depot)),Phrase(" / {0} queued",Game.Own.QueueDepth(depot)),
                     depot==Game.Sites[0]?Join(" / ",hold??Phrase("Delivery in {0}s",Game.Inbound.Remaining)):null);
             }
-            if (hot) Paint(head,raised);
             Text(depot.Name,r.x+8,head.y+15,17,white,Type.Heavy,max:r.width-16);
             NetworkLabel(Game.NetworkTier,r.x+8,head.center.y,ice);
             int stores=Game.ReportedStores(depot);
@@ -651,12 +648,14 @@ namespace Siltline
             var inbound=Game.Inbound;
             var clock=new Rect(r.x,head.yMax+3,r.width,r.yMax-head.yMax-3);
             string fleetSize=Join("Fleet ",Pair(inbound.Fleet,DeliverySchedule.FleetLimit));
-            hot=Hitbox(clock,Action.LocateBase,null,0);
-            if (hot) Paint(clock,raised);
-            if (hot)
+            if (Hitbox(clock,Action.LocateBase,null,0))
+            {
+                Paint(clock,raised);
                 hint=hold!=null ? Join(hold," / Delivery clock stopped") :
                     Join(fleetSize,Phrase(" / Next delivery in {0}s",inbound.Remaining),
-                        Phrase(" / Then every {0}s",inbound.Interval)," / Add trucks under Support");
+                        Phrase(" / Then every {0}s / ",inbound.Interval),
+                        Game.FleetError() is string reason ? Join("Upgrade / ",reason) : "Add trucks under Support");
+            }
             string leg=hold!=null || !inbound.Visible ? fleetSize :
                 inbound.State==Freight.Unloading ? "Unloading" : inbound.State==Freight.Homebound ? "Returning" : "Inbound";
             Text(leg,r.x+8,clock.center.y-10,15,quiet,max:r.width-16);
