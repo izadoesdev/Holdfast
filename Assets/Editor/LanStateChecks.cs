@@ -36,6 +36,52 @@ namespace Siltline.Editor
                 game.Company.Supplies==stock,"late refund took the replacement");
         }
 
+        static void DelayedStudyCancel(Vale vale)
+        {
+            var a=new Skirmish(vale);
+            var b=new Skirmish(vale);
+            var f=a.Company;
+            foreach (var game in new[]{a,b})
+            {
+                game.Company.CreditLoss(Role.Line);
+                game.Company.Personnel=Profile.Roster[(int)Role.Line].Personnel;
+                Require(game.Prebuild(Works.Research)!=null && game.Research(Tech.Guards)==null,"could not start study");
+            }
+            BattleOrder Cancel() => new(Request.CancelStudy,value:(int)f.ActiveStudy.Id){Ticket=f.StudyTicket};
+            void Send(BattleOrder order,string error=null)
+            {
+                var copy=Transfer(a,b,order);
+                Require(order.Apply(a).Error==error && copy.Apply(b).Error==error && a.LanFingerprint()==b.LanFingerprint(),
+                    $"unexpected result or peer mismatch for {order.Kind} ticket {order.Ticket}");
+            }
+
+            // Direct, automatic and queued starts of the same study, all on one tick.
+            var direct=Cancel();
+            Send(direct);
+            Send(direct,BattleOrder.Stale);
+            Require(f.ActiveStudy==null && f.ResearchPoints==1,"study did not refund exactly once");
+            Send(new(Request.Auto,flag:true));
+            var automatic=Cancel();
+            Require(automatic.Value==direct.Value,"auto chose a different study");
+            Send(direct,BattleOrder.Stale);
+            Send(automatic);
+            Send(new(Request.Study,value:(int)Tech.Muster));
+            Send(new(Request.Study,value:(int)Tech.Signals));
+            Send(new(Request.Auto,flag:true));
+            var queued=Cancel();
+            // A later purchase advances LastTicket without invalidating this study.
+            Send(new(Request.Recruit,value:(int)Role.Line));
+            uint before=a.LanFingerprint();
+            Send(automatic,BattleOrder.Stale);
+            Send(new(Request.CancelStudy,value:(int)Tech.Signals){Ticket=queued.Ticket},BattleOrder.Stale);
+            Require(a.LanFingerprint()==before && f.ActiveStudy?.Id==Tech.Guards && f.ResearchPoints==0 &&
+                f.PlannedStudies.Count==2 && f.PlannedStudies[0].Id==Tech.Muster && f.PlannedStudies[1].Id==Tech.Signals &&
+                !f.StudyQueuePaused && f.AutoResearch,"stale cancellation changed the restarted study or queue");
+            Send(queued);
+            Require(f.ResearchPoints==1 && f.StudyQueuePaused && !f.AutoResearch &&
+                f.PlannedStudies.Count==1 && f.NextProject.Id==Tech.Signals,"fresh cancel lost the unrelated plan");
+        }
+
         static int Versus(Vale vale)
         {
             var rules=new MatchRules(BattleMode.TownControl,supplies:300,versus:true);
@@ -272,6 +318,7 @@ namespace Siltline.Editor
             long allocations=counter.Stop();
             Require(allocations==0,$"{allocations} GC.Alloc events across 32 samples");
             DelayedRefund(new Skirmish(vale,new MatchRules(BattleMode.Conquest,supplies:300)));
+            DelayedStudyCancel(vale);
             Require(!rules.Versus && a.Viewer==1 && a.LastCommandTick>0,"solo commander stood down");
             return $"{a.Ticks} solo and {Versus(vale)} Versus ticks with independent views, {allocations} GC.Alloc events across 32 samples";
         }

@@ -122,7 +122,8 @@ namespace Siltline
                 case Request.Auto: result.Error=game.SetAutoResearch(Flag,side); break;
                 case Request.Resume: result.Error=game.ResumeStudies(side); break;
                 case Request.CancelStudy:
-                    result.Error=force.ActiveStudy?.Id==(Tech)Value ? game.CancelResearch(side) : Stale;
+                    result.Error=force.ActiveStudy?.Id==(Tech)Value && force.StudyTicket==Ticket
+                        ? game.CancelResearch(side) : Stale;
                     break;
                 default: throw new InvalidDataException();
             }

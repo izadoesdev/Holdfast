@@ -140,7 +140,7 @@ namespace Siltline
                     new Vector2(bounds.x+half,bounds.y+i*size*2);
                 var box=new Rect(p.x-half,p.y-size,half*2,size*2);
                 if (box.xMin<bounds.x || box.xMax>bounds.xMax || box.yMin<bounds.y || box.yMax>bounds.yMax ||
-                    !Clear(box) || !map && (box.Overlaps(card) || box.Overlaps(ticker))) continue;
+                    !Clear(box)) continue;
                 reserved.Add(box);
                 Tag(text,p,tint,size,false,bounds);
                 return;
@@ -173,7 +173,7 @@ namespace Siltline
                 issue ?? Join(g.Stats.Name,"  /  ",Metres(team.People[0].Range));
             string first=mortar ? "Red dashes   Too close" : !drone ? "Blue dashes   Range" :
                 g.Scouting ? "White dashes   Patrol" : Activity(g);
-            string second=mortar ? CoversDistrict(g.Position) ? DistrictReach : "Gold line   Target" :
+            string second=mortar ? Game.MissionPoint(g)==null && CoversDistrict(g.Position) ? DistrictReach : "Gold line   Target" :
                 drone ? "Blue rings   In view" : "White ring   Last report";
             float step=Mathf.Min(23,slot.height/4);
             void Line(string text,float row,Color32 tint) =>
@@ -297,7 +297,7 @@ namespace Siltline
             bool mini=map && !ExpandedMap;
             if (mission && SpanIn(bounds,origin,spot,out var start,out var end))
                 Trace(start,end,color,mini?2:3.5f);
-            if (bounds.Contains(spot) && (map || !card.Contains(spot) && !ticker.Contains(spot) && !roster.Contains(spot)))
+            if (bounds.Contains(spot) && (map || OnField(spot)))
             {
                 float size=mini?17:34;
                 bool live=false;
@@ -315,7 +315,8 @@ namespace Siltline
             }
             else if (!map)
             {
-                var safe=Rect.MinMaxRect(25,Mathf.Max(100,ticker.yMax+10),w-Side-28,card.y-30);
+                float top=Mathf.Max(ticker.yMax,companyHidden?fieldControls.yMax:roster.yMax);
+                var safe=Rect.MinMaxRect(25,top+10,w-Side-28,card.y-30);
                 if (safe.height>0 && SpanIn(safe,safe.center,spot,out _,out var edge))
                 {
                     var direction=(spot-safe.center).normalized;

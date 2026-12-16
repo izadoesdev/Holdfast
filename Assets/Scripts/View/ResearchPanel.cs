@@ -9,7 +9,8 @@ namespace Siltline
         internal Tech? ResearchFocus;
         internal ResearchNode DisplayedStudy { get; private set; }
         const int StudyPageInset=46;
-        int studyAnchor,studyFirst,studySlots=1;
+        (int index,Tech? goal) studyAnchor;
+        int studyFirst,studySlots=1;
         string discipline;
         Rect? hoveredStudy;
         static readonly string rewardHelp=$"Enemy losses earn {ResearchNode.PersonPoints} RP per person and {ResearchNode.VehiclePoints} per vehicle.";
@@ -22,7 +23,7 @@ namespace Siltline
 
         internal void OpenStudies()
         {
-            studyAnchor=0;
+            studyAnchor=default;
             var f=Game.Own;
             if ((f.ActiveStudy??f.NextProject) is ResearchNode item) SelectResearch(item,true);
         }
@@ -30,13 +31,11 @@ namespace Siltline
         internal void ShowStudy(ResearchNode item,bool first=false)
         {
             SelectResearch(item,true);
-            // A LAN guest sees a new goal only after the host confirms it.
-            // New goals join the end, so keep that page until then.
-            int index=Game.Own.StudyIndex(item);
-            studyAnchor=first ? 0 : index<0 ? int.MaxValue : index;
+            // A LAN guest waits on the last page until the host confirms the goal.
+            studyAnchor=first ? (0,null) : (int.MaxValue,item.Id);
         }
 
-        internal void PageStudies(int step) => studyAnchor=studyFirst+step*studySlots;
+        internal void PageStudies(int step) => studyAnchor=(studyFirst+step*studySlots,null);
 
         // Adding a path can bring up the arrows and shrink the page. Locate
         // the chosen study using the new capacity, not the previous frame's.
@@ -45,7 +44,14 @@ namespace Siltline
             const int cardWidth=202;
             studySlots=Mathf.Max(1,Mathf.FloorToInt(span/cardWidth));
             if (count>studySlots) studySlots=Mathf.Max(1,Mathf.FloorToInt((span-2*StudyPageInset)/cardWidth));
-            studyFirst=Mathf.Clamp(studyAnchor,0,Mathf.Max(0,count-1))/studySlots*studySlots;
+            // Starting a prerequisite shifts the remaining studies one slot left.
+            if (studyAnchor.goal is Tech goal)
+            {
+                int index=Game.Own.StudyIndex(ResearchNode.For(goal));
+                if (index>=0) studyAnchor.index=index;
+                else if (studyAnchor.index!=int.MaxValue) studyAnchor.goal=null;
+            }
+            studyFirst=Mathf.Clamp(studyAnchor.index,0,Mathf.Max(0,count-1))/studySlots*studySlots;
             return (studyFirst,studySlots);
         }
 
@@ -251,7 +257,7 @@ namespace Siltline
             string wait=StudyWait(f);
             var color=wait!=null?amber:ice;
             var cancel=new Rect(r.xMax-148,r.y,148,r.height);
-            bool hot=Hitbox(cancel,Action.CancelResearch,"Refund RP, drop dependent goals, pause the queue and turn off auto");
+            bool hot=Hitbox(cancel,Action.CancelResearch,"Refund RP, drop dependent goals, pause the queue and turn off auto",f.StudyTicket);
             ControlFace(cancel,hot);
             Border(cancel,hot?accent:steel);
             Icon(15,cancel.x+9,cancel.center.y-9,18,hot?accent:quiet);
@@ -292,7 +298,7 @@ namespace Siltline
                 for (int i=0;i<branch.Count;i++)
                     Block(start+i*dx,compact?y-2:y+8,dx-2,4,i<done?calm:steel);
                 if (f.ActiveStudy?.Branch==node.Branch)
-                    Code(Minutes(f.StudySecondsLeft),r.xMax-10,y,ice,15,Align.Right);
+                    Code(Minutes(f.StudySecondsLeft),r.xMax-10,y,StudyWait(f)!=null?amber:ice,15,Align.Right);
                 else if (f.NextProject?.Branch==node.Branch)
                     Text("Next",r.xMax-10,y,16,ice,Type.Heavy,Align.Right);
                 else if (ready>0) Text(Phrase("{0} ready",ready),r.xMax-10,y,16,amber,Type.Heavy,Align.Right);
@@ -424,7 +430,7 @@ namespace Siltline
             if (!learned)
             {
                 var duration=Minutes(running?f.StudySecondsLeft:study.Seconds);
-                Code(duration,left+icon+5,iconY+icon/2,running?ice:paper,compact?13:15);
+                Code(duration,left+icon+5,iconY+icon/2,running?tone:paper,compact?13:15);
             }
             Text(study.Name,left,art.yMax-(shortCard?31:compact?34:40),compact?18:21,white,Type.Heavy,max:room);
             Text(study.BenefitFor(Game.Own.Faction),left,art.yMax-(shortCard?11:compact?13:15),compact?15:17,paper,max:room);
@@ -444,8 +450,9 @@ namespace Siltline
             }
             else if (running)
             {
-                string progress=compact ? Phrase("{0}%",Mathf.RoundToInt(100*f.StudyProgress)) : Percent(f.StudyProgress);
-                Text(progress,r.xMax-inset,y,compact?13:15,ice,align:Align.Right);
+                float share=Mathf.Min(.99f,f.StudyProgress);
+                string progress=compact ? Phrase("{0}%",Mathf.RoundToInt(100*share)) : Percent(share);
+                Text(progress,r.xMax-inset,y,compact?13:15,tone,align:Align.Right);
                 reserve=compact?44:76;
                 Block(r.x,r.yMax-3,r.width*f.StudyProgress,3,tone);
             }

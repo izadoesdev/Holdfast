@@ -28,6 +28,7 @@ namespace Siltline
         internal void ResetPanels()
         {
             detailGroup=null;
+            discipline=null;
             award=lastEarned=0;
         }
 

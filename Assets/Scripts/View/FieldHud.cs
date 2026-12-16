@@ -489,10 +489,12 @@ namespace Siltline
             // Panels claim their places first; field labels keep clear of them.
             Measure();
             ReadSupport();
-            if (!ExpandedMap && !ResearchOpen)
+            if (!ExpandedMap && !ResearchOpen && play.Mode is Tool.Select or Tool.AimMission)
             {
+                ReserveFieldPanels();
                 if (play.Mode==Tool.Select) FieldLabels();
-                else if (play.Mode==Tool.AimMission) { reserved.Clear(); SupportOverlay(false); }
+                else SupportOverlay(false);
+                panelCount=0;
             }
             Timings.Lap(Timings.Part.Counters,counted);
             if (!ExpandedMap && play.ShowTrench)

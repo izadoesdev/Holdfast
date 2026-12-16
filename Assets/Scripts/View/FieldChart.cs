@@ -902,7 +902,7 @@ namespace Siltline
             return true;
         }
 
-        void FieldLabels()
+        void ReserveFieldPanels()
         {
             reserved.Clear();
             reserved.Add(roster);
@@ -911,6 +911,10 @@ namespace Siltline
             reserved.Add(ticker);
             if (Dispatches) reserved.Add(objectiveBounds);
             panelCount=reserved.Count;
+        }
+
+        void FieldLabels()
+        {
             float wide=wideness, near=1-wide;
             var bounds=new Rect(6,6,FieldArea.width-14,h-12);
             if (Game.Rules.Towns) TownBounds();
@@ -1145,7 +1149,6 @@ namespace Siltline
             // Enemy reports first, so the company's own counters stay whole on top.
             EnemyCounters();
             Counters();
-            panelCount=0;
             if (!play.Boxing) return;
             var origin=ToHud(play.DragStart);
             var start=Vector2.Min(origin,mouse);

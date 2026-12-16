@@ -1781,8 +1781,8 @@ namespace Siltline
                     Result(Order(new(Request.Resume)).Error,"Research queue resumed");
                     break;
                 case Action.CancelResearch:
-                    if (Game.Own.ActiveStudy!=hud.DisplayedStudy) break;
-                    Result(Order(new(Request.CancelStudy,value:(int)(Game.Own.ActiveStudy?.Id ?? default))).Error,"Points refunded / auto off");
+                    Result(Order(new(Request.CancelStudy,value:(int)hud.DisplayedStudy.Id){Ticket=id}).Error,
+                        "Points refunded / auto off");
                     break;
                 case Action.Outpost:
                     if (id<0 || id>=Game.Sites.Count || Game.Sites[id].Type!=Works.Outpost || Game.Sites[id].Lost) break;

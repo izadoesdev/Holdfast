@@ -179,6 +179,7 @@ namespace Siltline
         internal int LabTicks { get; private set; }
         public int LabSecondsLeft => ResearchNode.LabSeconds-LabTicks/Production.TicksPerSecond;
         public ResearchNode ActiveStudy { get; private set; }
+        internal int StudyTicket { get; private set; }
         // Save the actual choices separately from the steps they require.
         // Removing a goal leaves shared prerequisites in place for other goals.
         readonly List<ResearchNode> goals=new(), studies=new();
@@ -362,7 +363,7 @@ namespace Siltline
             var finished=ActiveStudy;
             learned[(int)finished.Id]=true;
             ++CompletedStudies;
-            ActiveStudy=null;
+            ClearActiveStudy();
             StartNextStudy();
             return finished;
         }
@@ -414,8 +415,15 @@ namespace Siltline
         void StartStudy(ResearchNode item)
         {
             ActiveStudy=item;
+            StudyTicket=++LastTicket;
             ResearchPoints-=ActiveStudy.Cost;
             StudyTicksLeft=ActiveStudy.Seconds*Production.TicksPerSecond;
+        }
+
+        void ClearActiveStudy()
+        {
+            ActiveStudy=null;
+            StudyTicket=StudyTicksLeft=0;
         }
 
         // The catalogue breaks equal cost and duration ties. Pick only once
@@ -551,8 +559,7 @@ namespace Siltline
             SetAutoResearch(false);
             StudyQueuePaused=studies.Count>0;
             ResearchPoints+=ActiveStudy.Cost;
-            ActiveStudy=null;
-            StudyTicksLeft=0;
+            ClearActiveStudy();
         }
 
         public string ResearchError(Role role) => Profile.Retired(role) ? "Unit retired" : CanRecruit(role) ? null :

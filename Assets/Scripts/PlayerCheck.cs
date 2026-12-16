@@ -1034,7 +1034,7 @@ namespace Siltline
                 yield return null;
                 Save(lens,target,"ResearchPriority");
                 yield return Click(mouse,hud.ControlCenter(Action.Research));
-                Require(!hud.ResearchOpen && f.ActiveStudy==snipers && !hud.HasPanelControl(Action.CancelResearch,0)
+                Require(!hud.ResearchOpen && f.ActiveStudy==snipers && !hud.HasPanelControl(Action.CancelResearch,f.StudyTicket)
                     ? null : "Closing research lost the project or left its control active");
                 Save(lens,target,"ResearchRunning");
                 yield return Click(mouse,hud.ControlCenter(Action.Research));
@@ -1046,7 +1046,7 @@ namespace Siltline
                 yield return null;
                 Save(lens,target,"ResearchSuspended");
                 int beforeCancel=f.ResearchPoints;
-                yield return Click(mouse,hud.ControlCenter(Action.CancelResearch));
+                yield return Click(mouse,hud.ControlCenter(Action.CancelResearch,f.StudyTicket));
                 Require(f.ActiveStudy==null && !f.CanRecruit(Role.Sniper) && f.ResearchPoints==beforeCancel+snipers.Cost
                     ? null : "Study cancellation failed to restore points");
                 Point(mouse,new Vector2(10,50));
