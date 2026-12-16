@@ -786,8 +786,9 @@ namespace Siltline
         string NoFreeTruck => manual>0 ? "Select a truck to dispatch" : TruckOrderPending ? "Waiting for host" :
             truckOrder!=null ? Join("Truck · ",truckWait) : truckWait??(fleet.Count==0?"No trucks yet":"All trucks busy");
 
-        string OrderCost(int cost,int staff) =>
-            Join(Phrase("{0} supplies",cost),staff==1?" · 1 person":Phrase(" · {0} people",staff));
+        string PeopleCount(int count) => count==1 ? "1 person" : Phrase("{0} people",count);
+
+        string OrderCost(int cost,int staff) => Join(Phrase("{0} supplies · ",cost),PeopleCount(staff));
 
         void SupplyButton(Rect r,SupplyChoice choice,bool primary)
         {

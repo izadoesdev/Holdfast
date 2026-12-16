@@ -238,7 +238,7 @@ namespace Siltline
             if (people>0)
             {
                 string supplies=Phrase("{0} supplies",cost);
-                string staff=people==1?"1 person":Phrase("{0} people",people);
+                string staff=PeopleCount(people);
                 if (refund!=null) { supplies=Join("+",supplies); staff=Join("+",staff); }
                 // Reserve the + sign and three digits even before a purchase.
                 const float peopleWidth=70, supplyWidth=96, gap=8;

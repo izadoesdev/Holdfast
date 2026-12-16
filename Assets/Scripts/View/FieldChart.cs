@@ -1558,7 +1558,7 @@ namespace Siltline
             string price=play.AccessLength>0 ?
                 Phrase("{0} supplies total",plan.Cost+Skirmish.Price(Works.Trench,play.AccessLength)) :
                 Phrase("{0} supplies",plan.Cost);
-            return plan.Staff==0 ? price : Join(price,plan.Staff==1 ? "  ·  1 person" : Phrase("  ·  {0} people",plan.Staff));
+            return plan.Staff==0 ? price : Join(price,"  ·  ",PeopleCount(plan.Staff));
         }
 
         string PlacementCrew(int length)

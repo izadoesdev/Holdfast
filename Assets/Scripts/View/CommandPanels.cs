@@ -363,8 +363,7 @@ namespace Siltline
             return left<0 ? reason : Join(reason,Phrase(" / Refund in {0}s if still blocked",left));
         }
 
-        string RefundAmount(Production job) =>
-            Join(Phrase("{0} supplies, ",job.Cost),job.Staff==1?"1 person":Phrase("{0} people",job.Staff));
+        string RefundAmount(Production job) => Join(Phrase("{0} supplies, ",job.Cost),PeopleCount(job.Staff));
 
         string RefundHint(Production job,bool waiting)
         {
@@ -496,11 +495,12 @@ namespace Siltline
                 Text(value,left,y+21,20,tint,Type.Heavy,max:right-left);
                 return r;
             }
+            string incoming=PeopleCount(f.NextRecruits);
             Stock(0,105,"SUPPLIES",Number((int)Game.Supplies),11,white,
-                Join(Phrase("Next delivery brings {0} supplies",f.NextStores),
-                    Phrase(" and {0} people",f.NextRecruits),Phrase(" / Then every {0}s",Game.Inbound.Interval)));
+                Join(Phrase("Next delivery brings {0} supplies and ",f.NextStores),
+                    incoming,Phrase(" / Then every {0}s",Game.Inbound.Interval)));
             Stock(105,94,"PEOPLE",Number(Game.Personnel),12,white,
-                Join(Phrase("Next delivery brings {0} people",f.NextRecruits),
+                Join("Next delivery brings ",incoming,
                     Phrase(" / Standard load {0}",f.DeliveryRecruits)," / Shared by buildings, units and replacements"));
             Stock(199,74,"SLOTS",Pair(used,Game.Slots),-1,used>=Game.Slots?accent:white,
                 Join(Phrase("{0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
