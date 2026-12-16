@@ -7,6 +7,7 @@ namespace Siltline
         // Throws on the first broken rule, like the other field checks.
         internal static string Run(Vale vale)
         {
+            (string union,string frontier)? opening=null;
             foreach (var alder in new[]{Faction.Union,Faction.Frontier})
             {
                 var rules=new MatchRules(BattleMode.Conquest,versus:true,alderFaction:alder);
@@ -18,6 +19,16 @@ namespace Siltline
                     rules.FactionFor(-side)!=Faction.Frontier || frontier.Faction!=Faction.Frontier)
                     throw new System.InvalidOperationException($"Factions: Alder {alder}: side {side} rules/force "+
                         $"{rules.FactionFor(side)}/{union.Faction}, side {-side} {rules.FactionFor(-side)}/{frontier.Faction}");
+
+                string Crew(Force force)
+                {
+                    var crew=game.Teams(force.Side).Find(s=>s.Role==Role.Engineer);
+                    return game.Desk(force.Side).Units[crew.Id].Call;
+                }
+                var calls=(union:Crew(union),frontier:Crew(frontier));
+                if (calls.union==calls.frontier || (opening.HasValue && opening.Value!=calls))
+                    throw new System.InvalidOperationException($"Factions: crew calls changed with map end or collided: {opening} / {calls}");
+                opening=calls;
 
                 string error=Slots(union,frontier) ?? Workshops(game,union) ?? Workshops(game,frontier)
                     ?? Stations(game,union,frontier);
