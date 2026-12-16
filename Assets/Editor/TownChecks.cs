@@ -169,6 +169,10 @@ namespace Siltline.Editor
             float returning=FieldHud.ControlFade(225,wide,1);
             Require(returning>0 && returning<wide && FieldHud.ControlFade(42,returning,1f/60)==0,
                 "zooming back to a unit left control over close play");
+            float pinned=FieldHud.ControlFade(42,0,1f/60,pinned:true);
+            float released=FieldHud.ControlFade(225,pinned,1f/60);
+            Require(pinned==1 && released>returning && released<pinned && FieldHud.ControlFade(42,pinned,1f/60)==0,
+                "unpinning flashed an old zoom level or left close control on");
 
             (byte own,byte foe) claim=default;
             (byte own,byte foe) Survey(byte own,byte foe) => FieldHud.HoldGround(ref claim,own,foe);
@@ -179,6 +183,19 @@ namespace Siltline.Editor
             Require(Survey(0,0)==friendly,"a vanished contest erased or replaced the last owner");
             Require(Survey(0,159)==(0,159) && Survey(0,0)==(0,159),"enemy advance did not take and hold ground");
             Require(Survey(160,0)==(160,0),"friendly return left a stale enemy claim");
+
+            // Opposing reports can approach the edge of a cell without ever contesting it.
+            var left=Survey(160,127);
+            var right=Survey(127,160);
+            Require(FieldHud.Zone((left.own+right.own)*.5f,(left.foe+right.foe)*.5f)!=3,
+                "uncontested reports left a permanent contested strip between them");
+            var entering=new Color32(160,160,160,0);
+            var interrupted=FieldHud.NextFront(entering,160,0,.5f,switched:false);
+            Require(interrupted.a>0 && FieldHud.Zone(interrupted.b,interrupted.a)==1 &&
+                FieldHud.Zone(interrupted.r,interrupted.g)==1,"an unrelated flag change flashed a contest");
+            var switched=FieldHud.NextFront(entering,0,0,.5f,switched:true);
+            Require(FieldHud.Zone(switched.b,switched.a)==0 && FieldHud.Zone(switched.r,switched.g)==0,
+                "the next viewer inherited the previous observer's frontier");
         }
 
         static void Flags(Skirmish game)
