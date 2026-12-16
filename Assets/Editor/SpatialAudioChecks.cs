@@ -526,6 +526,16 @@ namespace Siltline.Editor
             drying.Ground(FoleyTone.Grit,new Color(0,.15f,0),0,.5f,0);
             Check(drying.Soft>0 && drying.Soft<raised.Soft && drying.Spray<raised.Spray,
                 "gravel did not return as the road dried");
+
+            var phase=new FieldFoley.WheelPhase(.25f);
+            phase.Advance(.5f,FieldFoley.DeckSpeed,.75f);
+            float spray=phase.Seek(2,false), boards=phase.Seek(2,true);
+            Check(spray>.25f && boards>spray,"spray and timber restarted at the same place after dry ground");
+            phase.Advance(1,0,.75f);
+            Check(phase.Seek(2,false)==spray && phase.Seek(2,true)==boards,"stationary wheels advanced");
+            phase.Advance(2,FieldFoley.DeckSpeed,1);
+            Check(Mathf.Approximately(phase.Seek(2,false),spray) && Mathf.Approximately(phase.Seek(2,true),boards),
+                "re-entering the surface failed to wrap the rolling position");
         }
 
         public static void Run()

@@ -122,6 +122,7 @@ namespace Siltline
         {
             public Role Role;
             public float Pan, Load, Cutoff, Speed, SpeedFraction;
+            public float TyrePitch => Mathf.Lerp(.55f,1.25f,SpeedFraction);
             public bool Digging, Watching, Wheeled;
             public FieldAcoustics.WheelContact Wheels;
         }
@@ -133,6 +134,7 @@ namespace Siltline
             public BattleBus.Channel Engine, Gear, Work, Deck, Powder, Spray, Reflection;
             public int Key = int.MinValue;
             public Rumble Now;
+            public FieldFoley.WheelPhase Phase;
             public float Level, Target, Throttle, WorkLevel, TurretFrom, TurretUntil;
         }
 
@@ -389,11 +391,7 @@ namespace Siltline
             bool paused=AudioListener.pause;
             if (paused) mixer.Suspended=true;
             mixer.MuteReturns=CombatVolume<=0 || AudioListener.volume<=0;
-            if (lastEffects!=EffectsVolume)
-            {
-                lastEffects=EffectsVolume;
-                radio.volume=squelch*EffectsVolume;
-            }
+            if (paused || lastEffects!=EffectsVolume) radio.volume=squelch*EffectsVolume;
             // A shared pause freezes playback. A local menu can outlast the
             // events still in the match log, so advance the listener with it.
             if (now<heardTo || paused && now!=heardTo) Skip(rig,now,tick);
@@ -403,9 +401,9 @@ namespace Siltline
             heightSq=height*height;
             panWidth=Mathf.Max(18,rig.SoundSpan*.75f);
             float time = (float)(AudioSettings.dspTime-epoch);
-            bool rewound=skipped || time<lastTime;
-            bool cut=mixer.Suspended || rewound || Ear is { Cut:true };
-            float dt = Mathf.Clamp(time-lastTime,0,.1f);
+            bool cut=skipped || time<lastTime || Ear is { Cut:true };
+            float elapsed=Mathf.Max(0,time-lastTime);
+            float dt=Mathf.Min(elapsed,.1f);
             lastTime = time;
             duckPass = Mathf.MoveTowards(duckPass,0,dt*3);
             // Display sampled this same tick and fraction. InSight counts the
@@ -482,15 +480,18 @@ namespace Siltline
                 if (item.Lane==Pass) duckPass=Mathf.Max(duckPass,Mathf.Min(1,item.Gain*item.Path.Gain*1.8f));
             }
             PeakOverlap=Mathf.Max(PeakOverlap,playing.Count);
-            Gather(rig,fraction,seen,inSight);
-            Fire(rig,burning,dt,cut);
-            Radio();
+            Gather(rig,fraction,seen,inSight,elapsed);
             bool retrace=cut || Ear is { WallsChanged:true } ||
                 !lastListener.focus.Equals(rig.SoundFocus) || lastListener.span!=rig.SoundSpan;
             bool turned=!lastListener.right.Equals(listenerRight);
+            // A pause without a move should also hold a crossfade halfway through.
+            cut|=mixer.Suspended && (retrace || turned || lastEffects!=EffectsVolume);
+            Fire(rig,burning,dt,cut);
+            Radio();
             bool changed=retrace || turned || CombatVolume!=lastVolume;
             lastListener=(rig.SoundFocus,rig.SoundSpan,listenerRight);
             lastVolume=CombatVolume;
+            lastEffects=EffectsVolume;
             for (int i=0;i<playing.Count;i++)
             {
                 var p=playing[i];
@@ -760,9 +761,14 @@ namespace Siltline
         }
 
         // Persistent keys, independent of camera range or relative loudness.
-        void Gather(FieldCamera rig,float fraction,IReadOnlyList<VisibleEnemy> seen,int inSight)
+        void Gather(FieldCamera rig,float fraction,IReadOnlyList<VisibleEnemy> seen,int inSight,float elapsed)
         {
-            foreach (var bed in beds) bed.Target=0;
+            foreach (var bed in beds)
+            {
+                if (bed.Target>0 && bed.Now.Wheeled)
+                    bed.Phase.Advance(elapsed,bed.Now.Speed,bed.Now.TyrePitch);
+                bed.Target=0;
+            }
             float duck=quiet=Mathf.Lerp(1,.82f,Mathf.Max(intensity,duckPass)*CombatVolume);
             var groups = game.OwnDesk.Units;
             for (int i = 0; i < groups.Count; ++i)
@@ -821,6 +827,7 @@ namespace Siltline
                 bed.Level=bed.WorkLevel=bed.Throttle=bed.TurretUntil=0;
                 bed.TurretFrom=lastTime+1+Roll()*3;
                 Start(bed.Engine,Clip(machine.engine));
+                bed.Phase=new FieldFoley.WheelPhase(bed.Engine.Source.Seek);
                 Start(bed.Gear,Clip(machine.gear));
                 Start(bed.Work,role==Role.Mole ? Clip("Hydraulic") : Profile.Armored(role) ? Clip("Turret") : null);
             }
@@ -980,7 +987,7 @@ namespace Siltline
             tyre.Pan=tyre.Gain==0 ? path.Pan : Mathf.Lerp(tyre.Pan,path.Pan,blend);
             tyre.Cutoff=tyre.Gain==0 ? cutoff : Mathf.Lerp(tyre.Cutoff,cutoff,blend);
             tyre.Gain=Mathf.Lerp(tyre.Gain,level*amount,blend);
-            tyre.Pitch=Mathf.Lerp(.55f,1.25f,now.SpeedFraction);
+            tyre.Pitch=now.TyrePitch;
 
             var foley=view?.Foley;
             Layer(ref bed.Deck,foley?.Deck,tread.Deck*.87f,path.Pan,now.Speed/FieldFoley.DeckSpeed,path.Cutoff);
@@ -1000,9 +1007,7 @@ namespace Siltline
                 layer??=mixer.Create();
                 if (!layer.Playing)
                 {
-                    // Reuse the engine's random start, independent of the
-                    // direct tyre recording and without another cue shuffle.
-                    float seek=sound.Length>0 ? bed.Engine.Source.Seek%sound.Length : 0;
+                    float seek=bed.Phase.Seek(sound.Length,layer==bed.Deck);
                     layer.Gain=0;
                     layer.Pan=pan;
                     mixer.StartVoice(layer,sound,delay,seek,true);
