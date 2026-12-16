@@ -284,8 +284,9 @@ namespace Siltline
                 "CrouchWalk"=>.41f, "Vault"=>1, _=>.51f+.4f*Mathf.InverseLerp(1.45f,5,f.Speed)
             };
             var at=foot.World(floor);
-            Foley?.Offer(tone,at,load*f.Opacity,f.Phase+(right ? .39f : 0));
-            float drag=load-(tone==FoleyTone.Snow ? .36f : .63f);
+            var (sound,scuff)=effects.Footfall(foot,tone,wearWeather.phase);
+            Foley?.Offer(sound,at,load*f.Opacity,f.Phase+(right ? .39f : 0));
+            float drag=scuff*(load-(tone==FoleyTone.Snow ? .36f : .63f));
             if (tone!=FoleyTone.Boards && drag>0)
                 effects.Scuff(at,f.Feet.Course,tone,game.Ticks+tickFraction,drag*f.Contact.Detail);
         }
@@ -293,6 +294,15 @@ namespace Siltline
 
     public sealed partial class FieldEffects
     {
+        // Wet ground sounds like the riverbank. Moisture binds loose grit
+        // but a boot can still turn up a clod of wet turf.
+        internal (FoleyTone sound,float scuff) Footfall(Vector2 foot,FoleyTone surface,float phase)
+        {
+            if (surface is not (FoleyTone.Grit or FoleyTone.Turf)) return (surface,1);
+            float loose=LooseDust(ContactWeather(foot,phase));
+            return (loose<.5f ? FoleyTone.Bank : surface,surface==FoleyTone.Grit ? loose : 1);
+        }
+
         internal void Scuff(Vector3 at,Vector3 course,FoleyTone surface,float tick,float force)
         {
             if (Particles<=0) return;

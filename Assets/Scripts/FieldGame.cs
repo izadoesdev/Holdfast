@@ -1059,7 +1059,7 @@ namespace Siltline
             // before any of the view's contact offers, including the late pass.
             stopped|=Modal;
             AudioListener.pause=stopped;
-            ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast);
+            ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast,View.Effects);
             if (!InAir && hud.SupplyOpen) hud.PrepareSupplyShot(remainder/Skirmish.Step);
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,InAir ? 0 : Rig.Inset,this);
             long speechStart=Timings.Now;

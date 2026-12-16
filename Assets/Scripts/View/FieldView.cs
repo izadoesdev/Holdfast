@@ -18,6 +18,7 @@ namespace Siltline
         readonly Skirmish game;
         readonly Landscape land;
         readonly FieldEffects effects;
+        internal FieldEffects Effects => effects;
         readonly Footing footing;
         internal int EffectSprites => effects.Sprites;
         internal void CheckGround() => land.CheckGround();

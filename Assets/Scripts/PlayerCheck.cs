@@ -5923,6 +5923,57 @@ namespace Siltline
             Debug.Log("SESSION: constructed research lab, paid for and selected all three ground vehicles");
         }
 
+        // Sample the real passing front at the northern pool and on its bank.
+        // Keep the match paused so the same camera can revisit a shower exactly.
+        static IEnumerator RiverShower(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var map=field.Game.Map;
+            var fx=field.View.Effects;
+            const int row=462;
+            var edge=new Vector2(map.Layout.middle[row]+map.Layout.halfWidth[row],row);
+            var pool=edge-Vector2.right*4;
+            var path=edge+Vector2.right*5;
+            int wet=-1,dry=-1;
+            for (int t=0;t<VideoSettings.Period && dry<0;t++)
+            {
+                var sky=fx.WeatherAt(pool,t);
+                var soil=fx.ContactWeather(path,t);
+                if (wet<0 && sky.r>.7f && soil.g>.6f) wet=t;
+                if (wet>=0 && sky.r==0 && soil.g==0 && soil.r==0) dry=t;
+            }
+            Require(dry>=0 ? null : "Alder shower never reached the river or its bank never dried");
+            var muddy=new FieldView.Coating();
+            var clean=new FieldView.Coating();
+            muddy.Sample(map,path,.2f,true,1,0,false,(fx,wet));
+            clean.Sample(map,path,.2f,true,1,0,false,(fx,dry));
+            var step=fx.Footfall(path,FoleyTone.Grit,wet);
+            Require(muddy.Damp>clean.Damp && muddy.Mud>clean.Mud && muddy.Dust<clean.Dust &&
+                step.sound==FoleyTone.Bank && step.scuff==0 &&
+                fx.Footfall(path,FoleyTone.Grit,dry)==(FoleyTone.Grit,1f) &&
+                fx.Footfall(path,FoleyTone.Boards,wet).sound==FoleyTone.Boards ?
+                null : "Wet contact, dry gravel or raised boards did not follow the shower");
+
+            var focus=field.Rig.Focus;
+            float span=field.Rig.Span;
+            field.Rig.Frame(pool,7);
+            field.SetPhase(wet);
+            yield return null;
+            yield return posed;
+            var frame=Shader.GetGlobalVector("_FieldWeatherUV");
+            yield return posed;
+            Require(frame!=Vector4.zero && frame==Shader.GetGlobalVector("_FieldWeatherUV") ?
+                null : "Paused shower missing or still moving");
+            Save(lens,target,"RiverShower");
+            field.SetPhase(dry);
+            yield return posed;
+            Require(frame!=Shader.GetGlobalVector("_FieldWeatherUV") ? null : "Weather missed the dry interval");
+            Save(lens,target,"RiverClear");
+            field.SetPhase(wet);
+            yield return posed;
+            Require(frame==Shader.GetGlobalVector("_FieldWeatherUV") ? null : "Rain shifted on rewind");
+            field.Rig.Frame(focus,span);
+        }
+
         static IEnumerator Daylight(FieldGame field,Camera lens,RenderTexture target)
         {
             var sun=RenderSettings.sun;
@@ -5942,6 +5993,7 @@ namespace Siltline
             var direction=sun.transform.forward;
             for (int i=0;i<8;i++) yield return null;
             Require(field.Phase==frozen && sun.transform.forward==direction ? null : "Light drifted while paused");
+            yield return RiverShower(field,lens,target);
             field.Act(Action.Speed,1);
             field.Act(Action.Pause);
             foreach (int district in new[]{0,1})
@@ -5954,6 +6006,9 @@ namespace Siltline
                     field.Restart(field.Setup);
                     Require(field.Game.Map.Layout.Winter && field.Phase==0 && Vector3.Angle(start,sun.transform.forward)<.1f
                         ? null : $"District {field.Game.Map.Layout.Id} opened at {field.Phase}s with light {sun.transform.forward}, expected {start}");
+                    Require(Shader.GetGlobalVector("_FieldWeatherUV")==Vector4.zero &&
+                        field.View.Effects.WeatherAt(field.Rig.Focus,field.Phase)==Color.clear ?
+                        null : "Alder rain carried into winter");
                 }
                 if (!winter)
                 {
