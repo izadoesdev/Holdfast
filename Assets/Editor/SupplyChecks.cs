@@ -819,12 +819,12 @@ namespace Siltline.Editor
 
         internal static (Site fob,Site post) Network(Skirmish game,Force f) => Network(game,f,PostRoster.Infantry);
 
-        static (Site fob,Site post) Network(Skirmish game,Force f,PostRoster watch)
+        static (Site fob,Site post) Network(Skirmish game,Force f,PostRoster watch,Vector2? near=null)
         {
             var fob=game.Prebuild(f,Works.ForwardBase);
             // A forward post, clear of the yard's loading road.
             float yaw=f.Side>0 ? 0 : 180;
-            var spot=game.FindSite(f,Works.Outpost,f.Yard+new Vector2(f.Side*50,8),yaw,4);
+            var spot=game.FindSite(f,Works.Outpost,near ?? f.Yard+new Vector2(f.Side*50,8),yaw,4);
             Require(spot.HasValue,"no room for an outpost");
             game.Complete(new Assignment { Type=Works.Outpost, Side=f.Side, Start=spot.Value, End=spot.Value, Yaw=yaw, Watch=watch });
             var post=f.Sites[f.Sites.Count-1];
@@ -1267,22 +1267,33 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
-            var (_,post)=Network(game,f);
+            // The radio order follows the exit walk. The main FOB starts that walk at the map edge.
+            var (fob,post)=Network(game,f,PostRoster.Infantry,f.Yard+Vector2.down*50);
+            Require(post.Parent==fob,"recovery watch needs a forward dispatch base");
+            game.SetPriority(fob,Urgency.Paused); // Keep delivery credits out of the refund balance.
             f.Supplies=600;
             f.Personnel=30;
             int first=game.Groups.Count;
-            for (int i=0;i<90*20 && (game.Groups.Count==first || !game.Groups[first].Pending);++i) game.Tick();
-            Require(game.Groups.Count==first+1 && game.Groups[first].Target==post.Host.Id,"missing watch order");
+            int remaining=90*20;
+            while (game.Groups.Count==first && remaining-- > 0) game.Tick();
+            Require(game.Groups.Count==first+1,"missing watch team");
             var group=game.Groups[first];
             var team=game.Sections(1)[first];
+            Require(team.Role==Role.Line && team.ExitPost==post && team.MembersInTransit && group.Issued==0 && group.Staffing!=null,
+                "watch skipped the FOB exit");
+            while (group.Issued==0 && remaining-- > 0) game.Tick();
+            Require(game.Groups.Count==first+1 && group.Pending && group.Target==post.Host.Id && team.LastReceived==0,
+                "missing pending watch order");
             // Nobody can accept the radio order. Relief is due once the refusal arrives.
+            float supplies=f.Supplies;
+            int staff=f.Personnel;
             foreach (var member in team.People) member.Health=Condition.Unable;
             for (int i=0;i<10*20 && f.Queue.Count==0;++i) game.Tick();
             Require(group.Target<0 && group.Reply==OrderReply.Refused && group.Staffing!=null && f.Queue.Count==1 &&
                 f.Queue[0].Request==group.Staffing && f.Reserved==1,"refused watch did not request relief");
             var relief=f.Queue[0];
-            float supplies=f.Supplies+relief.Cost;
-            int staff=f.Personnel+relief.Staff;
+            Require(relief.Source==fob && f.Supplies==supplies-f.UnitCost(Role.Line) && f.Personnel==staff-team.Stats.Personnel,
+                "relief charged the wrong base, supplies or personnel");
             relief.Source.Capture=1;
             relief.Source.Lost=true;
             game.Tick();
@@ -1292,7 +1303,9 @@ namespace Siltline.Editor
             relief.Source.Capture=0;
             relief.Source.Lost=false;
             Advance(game,1);
-            Require(f.Queue.Count==1 && f.Queue[0].Request==relief.Request,"watch did not resume after recapture");
+            Require(f.Queue.Count==1 && f.Queue[0].Request==relief.Request && f.Queue[0].Source==fob &&
+                f.Reserved==1 && f.Supplies==supplies-relief.Cost && f.Personnel==staff-relief.Staff,
+                "watch did not resume at the same cost after recapture");
             f.Queue[0].Left=1;
             team.People[^1].ReceiveAid(1);
             game.Tick();
