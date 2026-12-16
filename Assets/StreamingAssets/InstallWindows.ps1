@@ -9,13 +9,14 @@ $apply = Join-Path $Stage 'apply'
 $cancel = Join-Path $Stage 'cancel'
 $installed = @()
 $complete = $false
-$reason = 'File verification failed. Check for updates again.'
+$reason = 'Windows could not install the game. Check disk space and folder permissions.'
+$incompatible = "Game data changed. Download the full update.`nfull"
 try {
     $parent = Get-Process -Id $Game
-    if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Digest) {
+    if (![IO.File]::Exists($Archive) -or (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Digest) {
+        $reason = "File verification failed. Check for updates again.`ncheck"
         throw $reason
     }
-    $reason = 'Windows could not install the game. Check disk space and folder permissions.'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     if (Test-Path -LiteralPath $next) { throw 'Staging folder already in use.' }
     $preparing = $true
@@ -24,10 +25,11 @@ try {
         $src = Join-Path $Root "Siltline_Data\$name"
         $dst = Join-Path $next "Siltline_Data\$name"
         if (![IO.File]::Exists("$dst.reuse")) { continue }
-        $reason = 'Game data changed. Download the full update.'
-        if (![IO.File]::Exists($src) -or ((Get-Item -LiteralPath $src).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw $reason }
+        if (![IO.File]::Exists($src) -or ((Get-Item -LiteralPath $src).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            $reason = $incompatible
+            throw $reason
+        }
         if ([IO.File]::Exists("$dst.blocks")) {
-            $reason = 'Could not rebuild game data. Download the full update.'
             $plan = $base = $pieces = $output = $null
             try {
                 $plan = [IO.BinaryReader]::new([IO.File]::OpenRead("$dst.blocks"))
@@ -40,31 +42,34 @@ try {
                     $kind = $plan.ReadByte()
                     $at = $plan.ReadInt64()
                     $n = $plan.ReadInt32()
-                    if ($kind -gt 1 -or $n -le 0 -or $n -gt $buffer.Length -or $n -gt $left) { throw $reason }
+                    if ($kind -gt 1 -or $at -lt 0 -or $n -le 0 -or $n -gt $buffer.Length -or $n -gt $left) { throw [IO.InvalidDataException]::new() }
                     if ([IO.File]::Exists($cancel)) { exit 1 }
                     $source = $base
                     if ($kind) { $source = $pieces }
                     $source.Position = $at
-                    if ($source.Read($buffer, 0, $n) -ne $n) { throw $reason }
+                    if ($source.Read($buffer, 0, $n) -ne $n) { throw [IO.InvalidDataException]::new() }
                     $output.Write($buffer, 0, $n)
                     $left -= $n
                 }
-                if ($plan.BaseStream.Position -ne $plan.BaseStream.Length) { throw $reason }
+                if ($plan.BaseStream.Position -ne $plan.BaseStream.Length) { throw [IO.InvalidDataException]::new() }
+            } catch [IO.InvalidDataException], [IO.EndOfStreamException] {
+                $reason = $incompatible
+                throw
             } finally {
                 foreach ($file in @($output, $pieces, $base, $plan)) { if ($null -ne $file) { $file.Dispose() } }
             }
             [IO.File]::Delete("$dst.blocks")
             [IO.File]::Delete("$dst.pieces")
         } else {
-            $reason = 'Could not copy game data. Check free disk space.'
             [IO.File]::Copy($src, $dst)
         }
-        $reason = 'Game data changed. Download the full update.'
-        if ((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash -ne [IO.File]::ReadAllText("$dst.reuse")) { throw $reason }
+        if ((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash -ne [IO.File]::ReadAllText("$dst.reuse")) {
+            $reason = $incompatible
+            throw $reason
+        }
         [IO.File]::Delete("$dst.reuse")
         if ([IO.File]::Exists($cancel)) { exit 1 }
     }
-    $reason = 'Windows could not install the game. Check disk space and folder permissions.'
     foreach ($file in @('Siltline.exe','Siltline_Data/Managed/Assembly-CSharp.dll','MonoBleedingEdge','UnityPlayer.dll')) {
         if (!(Test-Path -LiteralPath (Join-Path $next $file))) { throw 'Incomplete Windows release.' }
     }

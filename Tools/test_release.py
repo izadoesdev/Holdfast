@@ -98,38 +98,44 @@ class MacInstaller(unittest.TestCase):
         self.game = subprocess.Popen(["/bin/sleep", "30"])
         self.addCleanup(self.game.wait)
         self.addCleanup(self.game.kill)
+        self.download = (archive, digest, version)
+        self.start_helper()
+
+    def start_helper(self):
         self.helper = subprocess.Popen(["/bin/sh", tool.ROOT/"Assets/StreamingAssets/InstallMac.sh",
-                                        self.stage, self.current, archive, digest, version, str(self.game.pid)])
+                                        self.stage, self.current, *self.download, str(self.game.pid)])
         self.addCleanup(self.helper.wait)
         self.addCleanup(self.helper.kill)
 
-    def wait_ready(self, **options):
-        self.prepare(**options)
+    def wait_ready(self):
         end = time.monotonic()+10
         while not (self.stage/"ready").exists():
             self.assertIsNone(self.helper.poll(), "helper exited before staging the game")
             self.assertLess(time.monotonic(), end, "helper did not offer the update")
             time.sleep(.01)
 
-    def check_exit(self, reason=None):
+    def check_exit(self, reason=None, recovery=None):
         self.assertEqual(self.helper.wait(timeout=10), 1)
         self.assertTrue(os.path.samestat(self.original, self.contents.stat()))
         if reason:
             self.assertEqual({p.name for p in self.stage.iterdir()}, {"finished", "failed"})
-            self.assertIn(reason, (self.stage/"failed").read_text().lower())
+            message, *actions = (self.stage/"failed").read_text().splitlines()
+            self.assertIn(reason, message.lower())
+            self.assertEqual(actions, [recovery] if recovery else [])
         else:
             self.assertFalse(self.stage.exists())
 
     def test_corrupt_archive(self):
         self.prepare(corrupt=True)
-        self.check_exit("verification")
+        self.check_exit("verification", "check")
 
     def test_changed_local_data_rejects_compact_update_before_swap(self):
         self.prepare(compact=True, corrupt=True)
-        self.check_exit("full update")
+        self.check_exit("full update", "full")
 
     def test_shifted_and_repeated_data_rebuild_before_swap(self):
-        self.wait_ready(compact=True, changed=True)
+        self.prepare(compact=True, changed=True)
+        self.wait_ready()
         data = self.stage/"new/Siltline.app/Contents/Resources/Data/resources.assets"
         self.assertEqual(data.read_bytes(), self.expected)
         (self.stage/"cancel").touch()
@@ -137,7 +143,22 @@ class MacInstaller(unittest.TestCase):
 
     def test_missing_block_rejects_update_before_swap(self):
         self.prepare(compact=True, changed=True, corrupt=True)
-        self.check_exit("full update")
+        self.check_exit("full update", "full")
+
+    def test_local_install_error_keeps_compact_download(self):
+        app = self.root/"Original.app"
+        self.current.rename(app)
+        self.current.symlink_to(app, target_is_directory=True)
+        self.prepare(compact=True)
+        self.check_exit("writable folder")
+        self.current.unlink()
+        app.rename(self.current)
+        self.stage = self.root/"retry"
+        self.stage.mkdir()
+        self.start_helper()
+        self.wait_ready()
+        (self.stage/"cancel").touch()
+        self.check_exit()
 
     def test_wrong_identifier(self):
         self.prepare(identifier="org.example.other")
@@ -148,11 +169,13 @@ class MacInstaller(unittest.TestCase):
         self.check_exit("version")
 
     def test_cancel_when_ready(self):
+        self.prepare()
         self.wait_ready()
         (self.stage/"cancel").touch()
         self.check_exit()
 
     def test_game_exits_before_acknowledging(self):
+        self.prepare()
         self.wait_ready()
         self.game.terminate()
         self.game.wait(timeout=5)

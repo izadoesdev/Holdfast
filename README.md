@@ -82,7 +82,8 @@ on the title screen to see the download size, pause or resume a download, or
 turn on automatic downloads. The menu shows transfer speed, estimated time
 remaining and automatic retries. If the connection stays down, resume later.
 A smaller update can reuse parts of installed files. If those files fail
-verification, choose **Download** for the full game.
+verification, choose **Download** for the full game. A local installation
+error leaves the verified download ready to try again.
 **Install and restart** checks the package again, backs up the current game
 and starts the new version. Back cancels preparation.
 Every computer in a LAN game needs the same build. Copies without

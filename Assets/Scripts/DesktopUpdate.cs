@@ -121,10 +121,10 @@ namespace Siltline
             Stop(Phase.Available);
         }
 
-        internal void InstallFailed()
+        internal void InstallFailed(string recovery)
         {
-            if (offer?.Full!=null) OfferFull();
-            else Check();
+            if (recovery=="full" && offer?.Full!=null) OfferFull();
+            else if (recovery=="check") Check();
         }
 
         void OfferFull()

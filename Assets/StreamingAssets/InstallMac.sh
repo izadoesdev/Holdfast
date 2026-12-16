@@ -11,7 +11,8 @@ digest=$4
 version=$5
 game=$6
 cd "$stage"
-failed() { printf '%s\n' "$1" > failed; exit 1; }
+failed() { printf '%s\n' "$@" > failed; exit 1; }
+incompatible() { failed "Game data changed. Download the full update." full; }
 prepared=no
 installed=no
 finish() {
@@ -41,8 +42,9 @@ finish() {
 }
 trap finish EXIT
 [ -d "$app/Contents" ] && [ ! -L "$app" ] || failed "Move Siltline to a writable folder first."
+[ -f "$archive" ] || failed "Download missing. Check for updates again." check
 actual=$(shasum -a 256 < "$archive")
-[ "${actual%% *}" = "$digest" ] || failed "File verification failed. Download again."
+[ "${actual%% *}" = "$digest" ] || failed "File verification failed. Check for updates again." check
 mkdir new
 prepared=yes
 ditto -x -k "$archive" new || failed "Could not unpack the update. Check free disk space."
@@ -53,7 +55,7 @@ for name in resources.assets resources.assets.resS; do
     src="$app/Contents/Resources/Data/$name"
     dst="$next/Contents/Resources/Data/$name"
     [ -f "$dst.reuse" ] || continue
-    [ -f "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ] && [ ! -L "$dst" ] || failed "Game data changed. Download the full update."
+    [ -f "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ] && [ ! -L "$dst" ] || incompatible
     if [ -f "$dst.blocks" ]; then
         # Little-endian size followed by (source, offset, length). Only fixed local files are read.
         /usr/bin/perl -e '
@@ -63,26 +65,35 @@ for name in resources.assets resources.assets.resS; do
             open my $base,"<:raw",$old or die;
             open my $pieces,"<:raw","$dst.pieces" or die;
             open my $out,">:raw",$dst or die;
-            read($plan,my $header,8)==8 or die;
-            my $left=unpack("Q<",$header);
+            sub block {
+                my ($stream,$length)=@_;
+                my $n=read($stream,my $data,$length);
+                defined $n or die;
+                exit 65 if $n!=$length;
+                return $data;
+            }
+            my $left=unpack("Q<",block($plan,8));
             while ($left) {
-                read($plan,my $row,13)==13 or die;
-                my ($kind,$at,$n)=unpack("CQ<V",$row);
-                die if $kind>1 || !$n || $n>1048576 || $n>$left || -f "cancel";
+                my ($kind,$at,$n)=unpack("CQ<V",block($plan,13));
+                exit 65 if $kind>1 || !$n || $n>1048576 || $n>$left;
+                exit 1 if -f "cancel";
                 my $in=$kind ? $pieces : $base;
                 seek($in,$at,0) or die;
-                read($in,my $data,$n)==$n or die;
-                print {$out} $data or die;
+                print {$out} block($in,$n) or die;
                 $left-=$n;
             }
-            eof($plan) && close($out) or die;
-        ' "$src" "$dst" || failed "Could not rebuild game data. Download the full update."
+            eof($plan) or exit 65;
+            close($out) or die;
+        ' "$src" "$dst" || {
+            if [ "$?" = 65 ]; then incompatible; fi
+            failed "Could not rebuild game data. Check free disk space and folder permissions."
+        }
         rm "$dst.blocks" "$dst.pieces"
     else
         cp -c "$src" "$dst" 2>/dev/null || cp "$src" "$dst" || failed "Could not copy game data. Check free disk space."
     fi
     actual=$(openssl dgst -sha256 -r < "$dst")
-    [ "${actual%% *}" = "$(cat "$dst.reuse")" ] || failed "Game data changed. Download the full update."
+    [ "${actual%% *}" = "$(cat "$dst.reuse")" ] || incompatible
     rm "$dst.reuse"
     [ ! -f cancel ] || exit 1
 done

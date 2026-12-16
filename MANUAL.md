@@ -13,8 +13,9 @@ counts toward a win. Press **F1** for the Field guide or jump to the
 You can leave the menu while the download continues, or pause and resume it
 later. The game retries short interruptions automatically. If it pauses,
 choose **Resume download** when you're back online. Smaller updates reuse
-parts of the installed game. If verification fails, choose **Download** for
-the full game.
+parts of the installed game. If the installer reports a folder or disk space
+problem, fix it and choose **Install and restart** again. If the installed
+data has changed, choose **Download** for the full game.
 
 On the title screen, choose **Learn to play** for a guided solo battle.
 Choose **New battle** to pick your faction, district, mode, supplies and difficulty

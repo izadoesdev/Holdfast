@@ -83,8 +83,10 @@ namespace Siltline
                 if (stopped || File.Exists(Path.Combine(stage,"finished")))
                 {
                     string failed=Path.Combine(stage,"failed");
-                    string reason=File.Exists(failed) ? File.ReadAllText(failed).Trim() : "";
-                    Abort(reason.Length>0 ? reason : "Could not run the installer. Use View releases to get the ZIP.",stopped);
+                    var lines=File.Exists(failed) ? File.ReadAllLines(failed) : Array.Empty<string>();
+                    Abort(lines.Length>0 ? lines[0] : "Could not run the installer. Use View releases to get the ZIP.",stopped);
+                    // Only a rejected input invalidates the download. Local errors can retry installation offline.
+                    if (lines.Length>1) update.InstallFailed(lines[1]);
                 }
                 else if (Time.realtimeSinceStartupAsDouble>deadline)
                     Abort("Installer timed out. Your game is unchanged.");
@@ -99,8 +101,6 @@ namespace Siltline
             }
             catch (IOException) { Abort("Could not verify the update. Your game is unchanged.",stopped); }
             catch (UnauthorizedAccessException) { Abort("The game folder is read-only.",stopped); }
-            // A verified download may have changed or disappeared on disk.
-            if (Error!=null) update.InstallFailed();
         }
 
         internal void Abort(string reason=null,bool stopped=false)
