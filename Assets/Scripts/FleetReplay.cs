@@ -6,6 +6,11 @@ using UnityEngine;
 
 namespace Siltline
 {
+    public sealed partial class FieldView
+    {
+        internal static (float cutoff,int mask) ReplayDetail => (DetailSize,1<<DetailLayer);
+    }
+
     public sealed partial class Skirmish
     {
         internal void ReplayShot(Person actor,Person subject) =>
@@ -83,6 +88,41 @@ namespace Siltline
                 else Photo(lens,target,"Fleet"+model+state,body);
             }
 
+            void ZoomShots()
+            {
+                var rig=field.Rig;
+                var focus=rig.Focus;
+                var home=lens.transform.position;
+                float span=rig.Span,closeSize=lens.orthographicSize;
+                var at=body.position.Ground();
+                var (cutoff,mask)=FieldView.ReplayDetail;
+                try
+                {
+                    // Hold the last sample of the tick at opening zoom and twice its span.
+                    rig.Center(at,fieldZoom:true);
+                    foreach (bool near in new[]{true,false})
+                    {
+                        if (!near) rig.Frame(at,rig.Span*2);
+                        display(-1);
+                        string name="Fleet"+model+(near ? "Play" : "Wide");
+                        float size=lens.orthographicSize;
+                        bool detailed=(lens.cullingMask & mask)!=0;
+                        Require(size*2==rig.Span && (near ? size<cutoff : size>cutoff) && detailed==near
+                            ? null : $"{name}: span {rig.Span}, size {size}, detail layer {detailed}");
+                        Require(Drawn(body,lens) ? null : $"{name}: invisible at span {rig.Span}");
+                        Save(lens,target,name);
+                    }
+                }
+                finally
+                {
+                    // ModelChecks offsets the close lens independently of the rig.
+                    rig.Frame(focus,span);
+                    lens.orthographicSize=closeSize;
+                    lens.transform.position=home;
+                    display(-1);
+                }
+            }
+
             for (int frame=0;frame<(armored ? 240 : 150);frame++)
             {
                 if (frame%3==0)
@@ -121,6 +161,7 @@ namespace Siltline
                         Require(game.FriendlyMotion(group,0,1).Loaded && Drawn(Part("Freight"),lens) &&
                             Part("Canopy").localScale.z>.99f
                             ? null : "Loaded hauler has no freight");
+                    ZoomShots();
                 }
                 if (frame==143)
                 {

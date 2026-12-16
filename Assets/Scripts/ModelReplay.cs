@@ -123,7 +123,27 @@ namespace Siltline
                 int count=Math.Min(batch,models.Length-first);
                 var actors=new Person[count];
                 var bodies=new Transform[count];
-                lens.orthographicSize=fleet ? (models[first].Family==Role.Mole ? 5.6f : 4.2f) : 3.15f;
+                float size=fleet ? (models[first].Family==Role.Mole ? 5.6f : 4.2f) : 3.15f;
+                if (!fleet && first>0)
+                {
+                    // Move left by a full plot so every earlier injury and parked
+                    // squad stays to the right. Keep the close view on open turf.
+                    int reach=Mathf.CeilToInt(size*lens.aspect);
+                    center=field.Game.OpenField(axis,q=>{
+                        if (Vector2.Dot(center-q,axis)<2*Skirmish.OpenFieldRadius) return false;
+                        for (int z=-reach;z<=reach;z++)
+                        for (int x=-reach;x<=reach;x++)
+                        {
+                            var at=q+new Vector2(x,z);
+                            if (field.Game.Map.OnRoad(at) || field.Game.Map.Sheltered(at)) return false;
+                        }
+                        return true;
+                    },district:true);
+                    field.Rig.Center(center);
+                    cameraHome=lens.transform.position;
+                }
+                var parking=center+axis*(2*Skirmish.OpenFieldRadius);
+                lens.orthographicSize=size;
                 lens.transform.position=cameraHome+Vector3.up*(fleet ? 1.2f : .8f);
                 for (int i=0;i<count;i++)
                 {
@@ -131,7 +151,7 @@ namespace Siltline
                     var role=model.Family;
                     var team=field.Game.StageCheck(1,model,center,"Photo"+model.Model);
                     foreach (var person in team.People)
-                        person.Previous=person.Position=center+axis*24;
+                        person.Previous=person.Position=parking;
                     var p=actors[i]=team.People[0];
                     var heading=role is Role.Ambulance or Role.Workshop or Role.Hauler or Role.IFV
                         ? (axis+field.Rig.North*.85f).normalized : facing;
@@ -180,7 +200,7 @@ namespace Siltline
                     }
                     yield return UnitCheck(field,lens,target,actors,bodies,rival,i=>Display(i,null));
                 }
-                foreach (var p in actors) p.Previous=p.Position=center+axis*24;
+                foreach (var p in actors) p.Previous=p.Position=parking;
             }
             Require(fleet || packless ? null : "No packless squadmate with a non-default bag exercised");
             Debug.Log($"MODELS verified {meshes.Count} distinct {(fleet ? "vehicles" : "human roles")}");

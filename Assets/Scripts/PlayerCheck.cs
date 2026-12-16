@@ -6538,6 +6538,7 @@ namespace Siltline
         internal (int fresh,int sent,int slots) RollCallCounts =>
             (outbound.FreshArrays+inland.FreshArrays,outbound.ReportsSent+inland.ReportsSent,
                 outbound.FreshSlots+inland.FreshSlots);
+        internal const float OpenFieldRadius=12;
         internal Vector2 OpenField(Vector2 axis,System.Func<Vector2,bool> fits=null,bool district=false)
         {
             int top=district ? Battlefield.Height-32 : 216;
@@ -6546,7 +6547,7 @@ namespace Siltline
             for (int x=32;x<right;x+=2)
             {
                 var q=new Vector2(x,z);
-                if ((q-Map.Layout.home).sqrMagnitude<45*45 || !Map.ClearPlot(q,12)) continue;
+                if ((q-Map.Layout.home).sqrMagnitude<45*45 || !Map.ClearPlot(q,OpenFieldRadius)) continue;
                 if (!Map.ClearView(q-axis*10,1.5f,q+axis*10,1.5f)) continue;
                 if (fits!=null && !fits(q)) continue;
                 return q;

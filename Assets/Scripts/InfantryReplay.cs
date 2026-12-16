@@ -223,6 +223,13 @@ namespace Siltline
                     };
                     Require(valid ? null : $"{p.Team.Role}: invalid {shot}, head {height:F2}, stride {strides[i]:F2}, lowering {lowering[i]}");
                 }
+                if (shot is "Idle" or "Walk")
+                {
+                    // Check the submitted pools and landed drops, including their rims.
+                    var scars=GameObject.Find("Scars").GetComponent<MeshFilter>().sharedMesh;
+                    Require(!scars.vertices.Any(v=>(v.Ground()-field.Rig.Focus).sqrMagnitude<Skirmish.OpenFieldRadius*Skirmish.OpenFieldRadius)
+                        ? null : $"{label}{shot}: earlier ground marks at {field.Rig.Focus}");
+                }
                 if (shot!=null) Photo(lens,target,label+shot,bodies);
                 if (frame==188) Photo(lens,target,label+"Injury",bodies);
             }
