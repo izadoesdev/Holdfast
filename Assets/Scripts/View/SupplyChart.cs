@@ -90,7 +90,7 @@ namespace Siltline
             {
                 Include(destination.Position);
                 if (truck!=null) Include(truck.Position);
-                if (pickup!=null) Include(pickup.Position);
+                if (Pickup is Site source) Include(source.Position);
                 if (Operating?.Bay is Vector2 bay) Include(bay);
             }
             else
@@ -158,7 +158,7 @@ namespace Siltline
             }
             if (!released) return true;
             if (!draggingTruck) RouteAction(Action.SupplyUnit,dragTruck.Id);
-            else if (dropTarget.Valid && (IdleTruck(dragTruck) || Game.SupplyFor(dragTruck)!=null))
+            else if (dropTarget.Valid && (Game.SupplyFor(dragTruck)!=null || Dispatchable(dragTruck)))
             {
                 // Release only edits the draft. An active line keeps running
                 // through a drag, including when the pointer misses its target.
@@ -178,7 +178,7 @@ namespace Siltline
 
         void DrawTruckDrag()
         {
-            bool busy=!IdleTruck(dragTruck) && Game.SupplyFor(dragTruck)==null;
+            bool busy=Game.SupplyFor(dragTruck)==null && !Dispatchable(dragTruck);
             var tint=busy?accent:dropTarget.Valid?calm:amber;
             var a=OnSupplyMap(TruckPosition(dragTruck));
             var b=dropTarget.Valid?OnSupplyMap(dropTarget.Position):mouse;
@@ -268,8 +268,8 @@ namespace Siltline
             for (int i=0;i<3;i++) Block(350+i*10,cy-2,6,4,ice);
             Text("Selected",384,cy,15,paper,Type.Heavy);
             ViewToggle(new Rect(476,cy-15,110,30),1,"Coverage",showCoverage,
-                Join(Phrase("Stocked sites refill groups within {0} m.",Game.Own.ResupplyReach),
-                    Phrase(" Parked trucks supply infantry within {0} m.",Game.Own.TruckReach)));
+                Join(Phrase("Sites supply within {0} m",Game.Own.ResupplyReach),
+                    Phrase(", parked trucks {0} m",Game.Own.TruckReach),Phrase(", parked IFVs {0} m.",Game.Own.IfvReach)));
             ViewToggle(new Rect(594,cy-15,108,30),0,"All labels",allLabels,"Show names and reserves for healthy groups too");
             float room=strip.width>=980 && fleet.Count>0?920:774;
             while (scale+room>strip.width && step%2==0) { step/=2; scale*=.5f; }
@@ -402,18 +402,20 @@ namespace Siltline
             RouteSegment(from,stop,color,manual,active);
         }
 
+        bool PreviewTrip => DraftReady && !draggingTruck;
+        bool ShowTerminals => destination.Valid && Pickup!=null && (PreviewTrip || Operating is { Stage:not SupplyStage.Waiting });
+
         void SupplyRoutes()
         {
             supplyLanes.Clear();
             selectedLeg.Clear();
             selectedStop=null;
-            bool preview=DraftReady && !draggingTruck;
+            bool preview=PreviewTrip;
             // Only the selected trip gets a quiet reference between terminals.
             // It has no arrows: the truck's current leg owns the direction.
-            if (truck!=null && pickup!=null && destination.Valid &&
-                (preview || Operating is { Stage:not SupplyStage.Waiting }))
+            if (ShowTerminals)
             {
-                var a=OnSupplyMap(pickup.Position);
+                var a=OnSupplyMap(Pickup.Position);
                 var b=OnSupplyMap(destination.Position);
                 if (ClipSegment(NetworkBounds,ref a,ref b)) Stroke(a,b,2,Fade(ice,.32f));
             }
@@ -426,43 +428,25 @@ namespace Siltline
                 }
             foreach (var owner in Game.Sites)
             {
-                if (owner.Lost || owner.Run is not { Idle:false, Wrecked:false } run) continue;
-                if (run.Moving) TruckCourse(run.Position,run.Bay??run.LegEnd,run.Road,calm,false,false);
-                SupplyBay(run.Bay,calm);
+                if (!hasRoadTruck || owner.Lost || owner.Run is not { Idle:false, Wrecked:false } run) continue;
+                var color=InterruptedRoad(run)?accent:calm;
+                if (run.Moving) TruckCourse(run.Position,run.Bay??run.LegEnd,run.Road,color,false,false);
+                SupplyBay(run.Bay,color);
             }
             foreach (var vehicle in fleet)
             {
                 var g=vehicle.Group;
                 if (g.ReportedAt<0 || draggingTruck && g==dragTruck) continue;
-                var line=vehicle.Service;
                 bool selected=g==truck, draft=selected && preview;
-                var start=TruckPosition(g);
+                // Only an unconfirmed trip needs an estimate. Never probe for
+                // a free bay here: that would consult traffic and expire leases.
+                var next=draft ? Game.PickupFirst(vehicle.Stock,vehicle.Goal,g.Position,draftPickup,destination.Group)
+                    ? draftPickup.Position : destination.Position : Report(g).NextStop;
+                if (next is not Vector2 stop) continue;
                 var color=selected?ice:amber;
-                if (!draft && line==null)
-                {
-                    if (g.ActiveOrder && g.Order==Intent.Move)
-                    {
-                        TruckCourse(start,g.Destination,g.Course,color,true,selected);
-                        if (selected) selectedStop=g.Destination;
-                    }
-                    continue;
-                }
-                if (!draft)
-                {
-                    // A wait can send a truck to a safe point. Never extend
-                    // that leg past its bay, even before an order arrives.
-                    if (line.Stage==SupplyStage.Waiting ? !line.Bay.HasValue :
-                        line.Stage is SupplyStage.Loading or SupplyStage.Unloading or SupplyStage.Blocked) continue;
-                }
-                bool loading=draft?Game.PickupFirst(vehicle.Stock,vehicle.Goal,g.Position,pickup,destination.Group):line.Loading;
-                var site=draft?(loading?pickup:destination.Site):line.BaySite;
-                var bay=draft?null:line.Bay;
-                // Until a bay is reported, aim at the known stop. Probing for
-                // a free bay would consult live traffic and expire leases.
-                var stop=bay??site?.Position??(draft?destination.Position:line.Target.Position);
                 if (selected) selectedStop=stop;
-                TruckCourse(start,stop,!draft && g.ActiveOrder?g.Course:null,color,true,selected);
-                SupplyBay(bay,color);
+                TruckCourse(TruckPosition(g),stop,!draft && g.ActiveOrder?g.Course:null,color,true,selected);
+                if (!draft) SupplyBay(vehicle.Service?.Bay,color);
             }
         }
 
@@ -522,8 +506,7 @@ namespace Siltline
                 if (destination.Valid)
                 {
                     var end=Point(destination.Position);
-                    if (pickup!=null && truck!=null && Operating?.Stage!=SupplyStage.Waiting)
-                        Stroke(Point(pickup.Position),end,1.4f,Fade(ice,.32f));
+                    if (ShowTerminals) Stroke(Point(Pickup.Position),end,1.4f,Fade(ice,.32f));
                     if (truck!=null)
                     {
                         var vehicle=Point(TruckPosition(truck));
@@ -579,24 +562,24 @@ namespace Siltline
             {
                 foreach (var stop in stops)
                     if (stop.Site!=null && stop.Stock>0) SupplyRange(stop.Position,Game.Own.ResupplyReach);
+                    else if (stop.Group is { Role:Role.IFV, ActiveOrder:false } && stop.Stock>0) SupplyRange(stop.Position,Game.Own.IfvReach);
                 foreach (var vehicle in fleet)
                     if (vehicle.Stock>0 && IdleTruck(vehicle.Group)) SupplyRange(TruckPosition(vehicle.Group),Game.Own.TruckReach);
             }
             SupplyRoutes();
             foreach (var owner in Game.Sites)
             {
-                if (owner.Lost || owner.Run is not { Idle:false } run) continue;
+                if (Game.Sites[0].Lost || owner.Lost || owner.Run is not { Idle:false } run) continue;
                 var at=OnSupplyMap(run.Position);
                 if (!bounds.Contains(at)) continue;
                 if (run.Destination!=null && !run.Wrecked)
                 {
                     var badge=new Rect(at.x-13,at.y-13,26,26);
-                    var tint=run.State==Freight.Blocked?accent:calm;
+                    var tint=InterruptedRoad(run)?accent:calm;
                     Dot(at,26,ink);
                     Dot(at,25,tint,true);
                     Icon(9,at.x-8,at.y-8,16,tint);
-                    if (run.Destination==destination.Site && run.Cargo>0 && !run.TurnedBack &&
-                        run.State is Freight.Outbound or Freight.Unloading)
+                    if (run.Destination==destination.Site && InboundCargo(run))
                     {
                         var label=new Rect(at.x-36,at.y-44,72,26);
                         if (bounds.Contains(label.min) && bounds.Contains(label.max) && Clear(label))

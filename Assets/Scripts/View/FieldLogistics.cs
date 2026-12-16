@@ -5,35 +5,51 @@ namespace Siltline
     public sealed partial class FieldView
     {
         // The two skids queue on the bed, then cross the lowered gate in order.
-        // At the main yard the truck turns for the first 80% of its stop. Keep
-        // the load on the turning bed until the tail lines up with the lift.
         internal readonly struct FreightPose
         {
             public static readonly FreightPose Stowed=new(0,false,false);
             public static readonly FreightPose HalfBed=new(0,false,false,single:true);
             public readonly bool Single;
+            public readonly int Retained;
             public readonly float Back, Front, BackAcross, FrontAcross;
             public readonly float Gate, Cover, Raise, Roll, CartFade, CargoFade;
             public float Weight => Single ? 1-FrontAcross : 1-(BackAcross+FrontAcross)*.5f;
 
-            public FreightPose(float t,bool edge,bool pickup,float received=0,bool single=false)
+            public FreightPose(float t,bool edge,bool pickup,float received=0,bool single=false,int retained=0)
             {
                 // Run the path backwards for pickup. A returning truck can
                 // spend 17 s at the pad; the last 3 s are common to all loads.
                 float first=edge ? .74f : pickup ? .36f : .44f;
                 float second=edge ? .79f : pickup ? .46f : .58f;
                 Single=single;
+                Retained=retained;
                 Back=Mathf.Lerp(3.08f,4.14f,Ease(.18f,first,t));
                 Front=Mathf.Lerp(single ? 2.08f : 1.08f,single ? 3.59f : 3.04f,Ease(.23f,second,t));
                 BackAcross=single ? 0 : Ease(first,edge ? .94f : pickup ? .59f : .78f,t);
                 FrontAcross=Ease(second,pickup ? .72f : 1,t);
-                Gate=Mathf.Clamp01(Mathf.Min(1,t*5.5f)-received*2.6f);
+                float close=retained>0 ? Mathf.Max(0,received-.6f) : received;
+                Gate=Mathf.Clamp01(Mathf.Min(1,t*5.5f)-close*2.6f);
                 if (pickup) Gate*=Mathf.Clamp01((1-t)*4.5f);
                 Cover=Mathf.Clamp01(1-t*6);
-                Raise=Ease(.06f,first-.025f,t)*(1-(pickup ? Ease(.73f,1,t) : Ease(0,1.18f,received)));
+                Raise=Ease(.06f,first-.025f,t)*(1-(pickup ? Ease(.73f,1,t) : Ease(0,1.18f,close)));
                 Roll=.59f*(1-Ease(0,.24f,t))+1.86f*(pickup ? Ease(1,1.92f,t) : Ease(1.16f,4.5f,received));
+                if (edge && received>0) Roll=2*RoadUser.HalfWidth*Ease(0,.85f,received);
                 CargoFade=pickup ? Ease(1.73f,1.92f,t) : Ease(4.5f,5.5f,received);
                 CartFade=Mathf.Max(CargoFade,1-Ease(0,.16f,t));
+                // Roll any surplus back before the gate closes. The front
+                // skid is nearest the bed and stays aboard on a split load.
+                if (retained>0)
+                {
+                    float stow=Ease(0,.6f,received);
+                    FrontAcross=1-stow;
+                    Front=Mathf.Lerp(Front,retained==1?HalfBed.Front:Stowed.Front,stow);
+                    if (retained==2)
+                    {
+                        BackAcross=1-stow;
+                        Back=Mathf.Lerp(Back,Stowed.Back,stow);
+                    }
+                    Cover=Ease(0,1,close);
+                }
             }
 
             static float Ease(float a,float b,float t) => Mathf.SmoothStep(0,1,(t-a)/(b-a));
@@ -49,13 +65,11 @@ namespace Siltline
         internal struct FreightStop
         {
             public FreightPose Pose;
-            public Vector2 Bay, Aft;
+            public Vector2 Bay, Aft, RollDirection;
             public bool Handling, Received;
-            int deliveries, due;
+            int deliveries, due, cargo;
             Site receiver;
-
-            // Even with no extra stores, a regular FOB run brings supplies.
-            public static bool HasLoad(SupplyRun run) => run.Cargo>0 || run.Destination?.Type==Works.ForwardBase;
+            public bool Active => Handling || Received || Pose.Retained>0;
 
             public void Sample(Skirmish game,SupplyRun run,float fraction,Force owner=null)
             {
@@ -71,14 +85,15 @@ namespace Siltline
                 // A truck can wait a long time at its pad. Bring out the
                 // lift only for the approach and the actual pickup.
                 Handling=online && (edge ? state==Freight.Unloading :
-                    !run.Idle && !run.TurnedBack && target!=null && !target.Lost && HasLoad(run) &&
+                    !run.Idle && !run.TurnedBack && target!=null && !target.Lost && run.Cargo>0 &&
                     (pickup ? run.Decided && left<=5.76f : state==Freight.Unloading && run.Loaded));
                 bool single=!edge && run.Payload is >0 and <=.5f;
                 if (Handling)
                 {
                     Bay=edge ? arrival.Position : run.Position;
-                    Aft=edge ? Vector2.right*owner.Side : -run.Facing;
+                    RollDirection=Aft=edge ? -arrival.Direction : -run.Facing;
                     receiver=pickup ? null : target;
+                    cargo=edge ? 0 : run.Cargo;
                     deliveries=count;
                     Received=false;
                     // Age a confirmed receipt from the transfer, not from
@@ -88,18 +103,30 @@ namespace Siltline
                     Pose=new FreightPose(pickup ? Mathf.Max(0,t) : Mathf.Clamp01(t),edge,pickup,single:single);
                     return;
                 }
+                int retained=Pose.Retained;
                 if (receiver!=null)
                 {
-                    Received=online && !receiver.Lost && count==deliveries+1;
+                    // Deliveries counts completed stops, including a full
+                    // destination that took nothing. Only the cargo delta
+                    // records what was accepted, even with concurrent arrivals.
+                    bool complete=online && !receiver.Lost && count==deliveries+1;
+                    Received=complete && (edge || run.Cargo<cargo);
+                    // The scheduled truck reverses down its own spur. Pull
+                    // the cart clear on the side away from the yard.
+                    if (edge && Received)
+                    {
+                        var side=Vector2.Perpendicular(Aft);
+                        RollDirection=side*Mathf.Sign(Vector2.Dot(side,Bay-receiver.Position));
+                    }
+                    if (complete && !edge && run.Cargo>0) retained=single?1:2;
                     receiver=null;
                 }
-                if (Received)
+                if (online && (Received || retained>0))
                 {
-                    // Stock has left the truck. Keep the same skids on the cart.
                     float age=Mathf.Max(0,game.Ticks-due+fraction)*Skirmish.Step;
-                    Received=online && age<5.5f;
-                    if (Received) { Pose=new FreightPose(1,edge,false,age,Pose.Single); return; }
+                    if (age<5.5f) { Pose=new FreightPose(1,edge,false,age,Pose.Single,retained); return; }
                 }
+                Received=false;
                 Pose=single ? FreightPose.HalfBed : FreightPose.Stowed;
             }
         }
@@ -149,7 +176,7 @@ namespace Siltline
             var facing=edge ? arrival.Direction : idle ? run.Facing :
                 Vector2.Lerp(run.PreviousFacing,run.Facing,fraction).normalized;
             var pose=new Motion(at,facing,idle ? 0 : edge ? arrival.Speed : run.Speed,
-                state,edge ? arrival.Loaded : run.Loaded && FreightStop.HasLoad(run),edge ? -1 : run.DamageTick,idle,
+                state,edge ? arrival.Loaded : run.Loaded && run.Cargo>0,edge ? -1 : run.DamageTick,idle,
                 edge ? 0 : run.Rack,edge ? 1 : run.Payload);
             if (!edge || arrival.Visible)
             {
@@ -177,7 +204,7 @@ namespace Siltline
         internal sealed class FreightLift
         {
             public FreightStop Stop;
-            public bool Active => Stop.Handling || Stop.Received;
+            public bool Active => Stop.Active;
             const float Dock=5.92f, WheelRadius=.12f;
             readonly Transform body, cart, table, handrail, worker;
             readonly Transform[] wheels=new Transform[4], braces=new Transform[4];
@@ -264,7 +291,7 @@ namespace Siltline
             static void Centre(Transform panel,Vector3 point,Quaternion turn) =>
                 panel.SetLocalPositionAndRotation(point-turn*new Vector3(0,.31f*panel.localScale.y,0),turn);
 
-            Vector2 CentrePoint => Stop.Bay+Stop.Aft*(Dock+Stop.Pose.Roll);
+            Vector2 CentrePoint => Stop.Bay+Stop.Aft*Dock+Stop.RollDirection*Stop.Pose.Roll;
 
             public bool OnScreen(Camera camera,Battlefield map) =>
                 Active && InFrame(camera,CentrePoint.World(map.Natural(CentrePoint)),Role.Hauler);
@@ -273,12 +300,14 @@ namespace Siltline
             {
                 bool show=apron || draw && Stop.Handling;
                 if (cart.gameObject.activeSelf!=show) cart.gameObject.SetActive(show);
+                int retained=Stop.Pose.Retained;
                 bool visible=show || draw && loaded;
-                Toggle(back,visible && !Stop.Pose.Single);
-                Toggle(front,visible);
-                if (!visible || !show && stowed && single==Stop.Pose.Single) return;
+                bool one=Stop.Pose.Single || !show && retained==1;
+                Toggle(back,!one && (retained==2 ? draw && loaded : visible));
+                Toggle(front,retained>0 ? draw && loaded : visible);
+                if (!visible || !show && stowed && single==one) return;
                 stowed=!show;
-                single=Stop.Pose.Single;
+                single=one;
                 var pose=show ? Stop.Pose : single ? FreightPose.HalfBed : FreightPose.Stowed;
                 float dim=show ? pose.CartFade : 0;
                 if (dim!=cartFade)
@@ -289,8 +318,8 @@ namespace Siltline
                 if (pose.CargoFade!=cargoFade)
                 {
                     cargoFade=pose.CargoFade;
-                    view.FadePart(back,wrapping,cargoFade);
-                    view.FadePart(front,wrapping,cargoFade);
+                    view.FadePart(back,wrapping,retained==2 ? 0 : cargoFade);
+                    view.FadePart(front,wrapping,retained>0 ? 0 : cargoFade);
                 }
                 if (show) Position(view.game.Map,apron ? camera.orthographicSize : float.PositiveInfinity);
                 if (!pose.Single) Slide(back.transform,pose.Back,.54f,pose.BackAcross);
@@ -342,12 +371,13 @@ namespace Siltline
                 Centre(table,new Vector3(0,deckHeight-.039f,0),Quaternion.Euler(90,0,0));
                 float span=deckHeight-.24f;
                 float angle=Mathf.Asin(span/1.62f)*Mathf.Rad2Deg;
+                var spin=Quaternion.Euler(p.Roll*Mathf.Rad2Deg/WheelRadius,Vector2.SignedAngle(Stop.RollDirection,Stop.Aft),0);
                 for (int i=0;i<4;i++)
                 {
                     int side=i<2 ? -1 : 1;
                     float tilt=i%2==0 ? -angle : angle;
                     Centre(braces[i],new Vector3(side*(.78f+.074f*(i%2)),.18f+span*.5f,0),Quaternion.Euler(0,90,tilt));
-                    wheels[i].localRotation=Quaternion.Euler(p.Roll*Mathf.Rad2Deg/WheelRadius,0,0);
+                    wheels[i].localRotation=spin;
                 }
 
                 float press=4*p.Raise*(1-p.Raise);
