@@ -353,27 +353,56 @@ namespace Siltline.Editor
             var barrier=new Vector2(18.5f,18.5f);
             nav.Block(barrier,2,Travel.Foot);
             fresh.Block(barrier,2,Travel.Foot);
-            Check(nav.Plan(start,goal,Travel.Foot,path),"could not prime diagonal guide");
+            long Plan(Routes routes,Travel mode,System.Collections.Generic.List<Vector2> points)
+            {
+                routes.NewTick();
+                long before=routes.Expanded;
+                Check(routes.Plan(start,goal,mode,points) && routes.Expanded>before,"did not search the "+mode+" guide");
+                return routes.Expanded-before;
+            }
+            void Compare(Routes edited,Routes reference,Travel mode)
+            {
+                long cells=Plan(edited,mode,path), other=Plan(reference,mode,expected);
+                Check(cells==other,$"{mode} guide expanded {cells} vs {other} cells after terrain change");
+                Check(path.Count==expected.Count,$"{mode} guide returned {path.Count} vs {expected.Count} points");
+                for (int i=0;i<path.Count;i++) Check(path[i].Equals(expected[i]),"guide changed the route");
+                Check(edited.Largest==reference.Largest,"stale guide after terrain change");
+            }
             void Wall(Routes routes,bool remove)
             {
                 for (int y=32;y<80;y++)
                     routes.Scenery(new Vector2(51.5f,y+.5f),.51f,Travel.Foot,remove);
             }
-            void Compare(Routes reference)
-            {
-                nav.NewTick();
-                reference.NewTick();
-                Check(nav.Plan(start,goal,Travel.Foot,path) && reference.Plan(start,goal,Travel.Foot,expected) &&
-                    nav.Largest==reference.Largest && path.Count==expected.Count,"stale guide after terrain change");
-                for (int i=0;i<path.Count;i++) Check(path[i]==expected[i],"guide changed the route");
-            }
+            Plan(nav,Travel.Foot,path);
             Wall(nav,false);
             Wall(fresh,false);
-            Compare(fresh);
+            Compare(nav,fresh,Travel.Foot);
             Wall(nav,true);
+            Wall(fresh,true);
             var clear=new Routes();
             clear.Block(barrier,2,Travel.Foot);
-            Compare(clear);
+            Compare(nav,clear,Travel.Foot);
+
+            // An obstacle just west of x=24 changes wheel clearance in the
+            // next block. Only nav previews before the obstacle goes in.
+            start=new Vector2(9.5f,23.5f);
+            goal=new Vector2(52.5f,22.5f);
+            var edge=new Vector2(23.5f,20.5f);
+            foreach (var routes in new[]{nav,fresh,clear})
+            {
+                routes.Block(new Vector2(26.5f,23.5f),.51f,Travel.Wheel);
+                if (routes==nav) Plan(routes,Travel.Wheel,path);
+                routes.Scenery(edge,.51f,Travel.Wheel,false);
+            }
+            Compare(nav,fresh,Travel.Wheel);
+
+            // Unlike clear, fresh planned with the obstacle in place. A stale
+            // guide can change the return route even with equal search work.
+            fresh.Scenery(edge,.51f,Travel.Wheel,true);
+            clear.Scenery(edge,.51f,Travel.Wheel,true);
+            start=new Vector2(52.5f,20.5f);
+            goal=new Vector2(6.5f,27.5f);
+            Compare(fresh,clear,Travel.Wheel);
         }
 
         static void ResidentOrders(Vale flat)
