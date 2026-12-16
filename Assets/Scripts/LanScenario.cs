@@ -71,6 +71,7 @@ namespace Siltline
             {
                 var match=field.Game;
                 int deadline=match.Rules.Deadline;
+                field.Act(Action.Overview);
                 // Hold the shared clock through the trip to Main. Once admitted, the
                 // guest needs multiple 32-entry batches even at 256 ticks per frame.
                 // The host has just three 4x frames left to play.
@@ -78,9 +79,13 @@ namespace Siltline
                     "pause before victory",180);
                 int pausedAt=match.Ticks;
                 Verify(match.Winner==0 && lan.Speed==4,"missed the pause before victory");
+                if (host) field.Act(Action.Pause);
+                // Both sides have this same frozen tick before the returning guest gives up the seat.
+                Verify(lan.Paused && !field.Rig.Gliding && field.Rig.Span>=300 && !field.View.RevealEnemies &&
+                    hud.TerritoryOpacity==1 && hud.GroundOpacity==hud.TerritoryOpacity,"district control at maximum zoom");
+                Capture(role+"District"+pausedAt);
                 if (host)
                 {
-                    field.Act(Action.Pause);
                     yield return Until(()=>!lan.Seats[1].Connected,"guest departure");
                     yield return Until(AllSeated,"guest readmission",90);
                     Verify(lan.Paused && lan.HandoverTick==pausedAt,"lost the paused handover");

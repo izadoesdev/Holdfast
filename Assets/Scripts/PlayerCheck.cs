@@ -667,13 +667,16 @@ namespace Siltline
                 yield return null;
                 Require(field.Menu==Panel.Guide && field.GuidePage==0 ? null : "Expected guide essentials");
                 Save(lens,target,"FieldGuide");
+                yield return CompactStation(lens,"FieldGuideSmall",Action.GuidePage,1,585,338);
                 yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
                 Require(field.GuidePage==1 ? null : "Guide did not advance to controls");
                 Save(lens,target,"FieldGuideControls");
+                yield return CompactStation(lens,"FieldGuideControlsSmall",Action.GuidePage,2,585,338);
                 yield return Click(mouse,hud.ControlCenter(Action.GuidePage,2));
                 Canvas.ForceUpdateCanvases();
                 Require(field.GuidePage==2 && hud.HasPanelControl(Action.Training,0) ? null : "Missing training in guide");
                 Save(lens,target,"FieldGuideTraining");
+                yield return CompactStation(lens,"FieldGuideTrainingSmall",Action.Training,0,585,338);
                 yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
                 Require(field.GuidePage==0 ? null : "Guide did not wrap to essentials");
                 yield return PressKey(UnityEngine.InputSystem.Key.LeftArrow);
