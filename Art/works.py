@@ -737,45 +737,59 @@ def watchtower():
 
 def bunker():
     m,f = site("Bunker",5,4,"bag")
+    soffit,slab,roof = .923,1.09,1.217
     for s in SIDES:
         f.block((s*1.809,.503,0),(.168,1.006,3.187),"wood")
         for z in (-1.355,0,1.355):
             f.block((s*1.688,.568,z),(.176,1.136,.173),"log")
             f.bar((s*1.688,.472,z),(s*1.147,1.026,z),.126,.128,"wood")
-        m.block((s*1.203,.332,-1.436),(1.239,.664,.622),"crete",.047)
+        # The inner posts frame the open doorway all the way down to the sill.
+        m.block((s*.62,soffit/2,-1.56),(.16,soffit,.46),"log")
+        m.block((s*1.779,.789,-1.478),(.161,.30,.421),"log")
         m.block((s*1.207,.789,-1.356),(1.241,.271,.441),"night")
-        m.block((s*1.827,.534,.049),(.293,1.068,3.068),"crete")
-        for x in (.621,1.779):
-            m.block((s*x,.711,-1.478),(.161,.603,.421),"log")
+        m.hull([(0,1.24,.62,.05,s*1.2,-1.44),
+                (.664,1.24,.62,.28 if s>0 else .05,s*1.2,-1.44)],"crete")
         m.hull([(0,1.239,3.717,.281,s*1.853,.03),(1.121,.527,3.222,.188,s*1.885,.03)],"earth","sod")
-        bags(m,(s*.61,-1.731),(s*1.781,-1.731),2)
+        bags(m,(s*.7,-1.71),(s*1.781,-1.71),2,length=.68)
     for j in range(10):
         z = -1.564+j*.347
         f.pipe((-1.888,1.04,z),(1.888,1.04,z),.166,"log",n=8)
     m.block((0,.018,.096),(3.236,.036,2.462),"night")
-    for j in range(5):
-        m.pipe((-1.95,1.061,-1.721+j*.362),(1.95,1.061,-1.721+j*.362),.147,"log",cap="plank",n=9)
-    m.block((0,1.036,0),(4.058,.226,3.606),"crete",.104)
-    m.hull([(1.123,4.462,3.479,.283,0,.141),(1.217,3.846,2.907,.274,0,.198)],"earth","sod")
-    bags(m,(-1.976,-1.603),(1.976,-1.603),1,1.091,.162)
-    bags(m,(-1.976,1.623),(1.976,1.623),1,1.091,.162)
+    m.block((0,.04,-1.5),(1.12,.08,.90),"wood",.04,top="plank")
+
+    # Only the exposed lintel remains once the frame gives way to the slab.
+    m.pipe((-1.95,1.04,-1.70),(1.95,1.04,-1.70),.14,"log",cap="plank",n=10)
+    m.block((0,(soffit+slab)/2,.09),(4.058,slab-soffit,3.42),"crete",.104)
+    # Pull back the turf and expose the earth above the worn concrete shoulder.
+    m.hull([(slab-.02,4.2,3.38,.28,0,.1),(1.15,3.99,3.23,.33,0,.1),
+            (roof,3.15,2.63,.48,-.12,.1)],"earth","sod",side={(1,i):"sod" for i in range(2,8)})
+    bags(m,(-1.91,-1.61),(.44,-1.66),1,1.16,.14)
+    bags(m,(-1.95,1.61),(1.94,1.66),1,1.12,.17)
     for s in SIDES:
-        bags(m,(s*1.863,-1.344),(s*1.863,1.353),1,1.091,.162)
-    m.block((0,1.227,0),(1.021,.036,.772),"team",.027,top="band")
-    # Field face (+Z): earth wall under the roof, three firing slits at kneeling height.
-    m.block((0,.55,1.52),(3.50,1.10,.55),"earth",.05,top="sod")
-    for x in (-1.05,0,1.05):
-        m.block((x,.78,1.52),(.58,.12,.62),"night")
-        m.block((x,.90,1.78),(.70,.055,.10),"log")
-        m.block((x,.66,1.78),(.70,.055,.10),"wood")
+        bags(m,(s*1.82,-1.32),(s*1.91,1.34),1,1.13,.15)
+    m.block((0,roof+.01,0),(1.021,.036,.772),"team",.027,top="band")
+
+    # Return the field wall behind each frame. The dark face is part of the wall.
+    half,back,face = 1.75,1.245,1.795
+    slit,jamb,recess = .78,.32,1.68
+    low,high = slit-.10,slit+.10
+    for bottom,top in ((0,low),(high,soffit)):
+        m.block((0,(bottom+top)/2,(back+face)/2),(2*half,top-bottom,face-back),"earth")
+    rim = [(-half,back),(half,back),(half,face)]
+    shade = {}
+    for x in (1.05,0,-1.05):
+        shade[0,len(rim)+1] = "night"
+        rim.extend([(x+jamb,face),(x+jamb,recess),(x-jamb,recess),(x-jamb,face)])
+        m.block((x,slit+.12,1.75),(.70,.055,.18),"log")
+        m.block((x,slit-.12,1.75),(.70,.055,.18),"wood")
         for s in SIDES:
-            m.block((x+s*.32,.78,1.78),(.055,.20,.08),"log")
+            m.block((x+s*jamb,slit,1.75),(.055,high-low,.15),"log")
+    rim.append((-half,face))
+    m.sweep([[(x,y,z) for x,z in rim] for y in (low,high)],"earth",side=shade)
     m.block((0,.99,1.80),(2.2,.07,.06),"team")
-    det = m.detail
-    det.pipe((1.2,1.1,.6),(1.2,1.85,.6),.07,"alloy",cap="night",n=8)
-    det.lathe((1.2,1.85,.6),(1.2,1.95,.6),[(0,.14),(.7,.14),(1,.02)],"steel",8,smooth=False)
-    for i in range(3):
-        det.rounded((0,.08+i*.13,-1.9-i*.2),(1.0,.08,.26),"plank",.02)
+    m.detail.lathe((1.2,roof-.01,.6),(1.2,1.95,.6),
+                   [(0,.13),(.08,.07),(.86,.07),(.86,.14),(.95,.14),(1,.02)],
+                   "steel",8,side={(1,i):"alloy" for i in range(8)},smooth=False)
     return m
 
 
