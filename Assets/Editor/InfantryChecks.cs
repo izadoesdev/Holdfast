@@ -564,6 +564,32 @@ namespace Siltline.Editor
                 for (int i=0;i<hz;i++) turn.Advance(0,0,0,load,dt);
                 Check(Mathf.Abs(turn.Gaze)+Mathf.Abs(turn.Twist)+Mathf.Abs(turn.Bank)<.05f && turn.Arms.magnitude<.05f,
                     "turn did not settle");
+
+                var moving=new FieldView.StrideLoad();
+                var facing=Quaternion.Euler(0,67,0);
+                var travel=facing*Vector3.back*2;
+                var at=travel*dt;
+                moving.Sample(Vector3.zero,facing,1,travel,load,FieldView.Beat.None,dt);
+                moving.Sample(at,facing,1,travel,load,FieldView.Beat.None,dt);
+                Check(moving.Arms.magnitude<.01f && moving.Waist.magnitude<.01f,"steady travel dragged the sleeves");
+                var left=moving;
+                var right=moving;
+                left.Sample(at*2,facing,1,travel,load,FieldView.Beat.Left,dt);
+                right.Sample(at*2,facing,1,travel,load,FieldView.Beat.Right,dt);
+                Check(left.Waist.z<0 && right.Waist.z>0 && left.Arms.x<0 && right.Arms.x<0,
+                    "foot contact failed to load the supporting side");
+
+                moving.Sample(at,facing,1,Vector3.zero,load,FieldView.Beat.None,dt);
+                Check(moving.Waist.x<0 && moving.Arms.x>0,"braking lost forward momentum");
+                var held=moving;
+                moving.Sample(at,facing,1,Vector3.zero,load,FieldView.Beat.Left,0);
+                Check(moving.Waist==held.Waist && moving.Arms==held.Arms,"pause replayed a landing");
+                for (int i=0;i<hz;i++) moving.Sample(at,facing,1,Vector3.zero,load,FieldView.Beat.None,dt);
+                Check(moving.Waist.magnitude+moving.Arms.magnitude<.05f,"braking never settled");
+                moving.Sample(at,Quaternion.AngleAxis(160*dt,Vector3.up)*facing,1,Vector3.zero,load,FieldView.Beat.None,dt);
+                Check(moving.Arms.y<0 && moving.Waist.z<0,"a planted pivot swung the sleeves ahead of the turn");
+                held.Sample(at+Vector3.up*3,facing,1,Vector3.zero,load,FieldView.Beat.None,dt);
+                Check(held.Waist==Vector3.zero && held.Arms==Vector2.zero,"floor change carried an old impulse");
             }
         }
 
