@@ -12,6 +12,10 @@ MODELS = RESOURCES / "Models"
 
 IDENTITY = Matrix.Identity(3)
 
+# Leave a gutter on each edge of a swatch for texture filtering.
+UV_INSET = .068
+UV_SPAN = 1-2*UV_INSET
+
 
 class Atlas:
     """Square swatches on one sheet. Each atlas becomes one FBX material named after it;
@@ -25,6 +29,10 @@ class Atlas:
 
     def quad(self, tile, verts, ids):
         return [(1, 1), (1, 0), (0, 0), (0, 1)]
+
+    def side(self, tile, verts, ids):
+        """Unwrapped sweep wall. Keep the caps on their own projection."""
+        return self.quad(tile, verts, ids)
 
     def region(self, tile):
         x, y = self.tiles[tile]
@@ -81,7 +89,8 @@ class Part:
         tx, ty, w, h = self.atlas.region(tile)
         columns, rows = self.atlas.columns, self.atlas.rows
         self.faces.append(ids)
-        self.uvs.extend([((tx+.068*w+u*.864*w)/columns, 1-(ty+.068*h+v*.864*h)/rows) for u, v in uv])
+        self.uvs.extend([((tx+UV_INSET*w+u*UV_SPAN*w)/columns,
+                          1-(ty+UV_INSET*h+v*UV_SPAN*h)/rows) for u, v in uv])
 
     def sweep(self, layers, tile, top=None, side=None, wrap=False):
         n = len(layers[0])
@@ -104,11 +113,13 @@ class Part:
                 for i in range(n):
                     a, b = index+i, index+(i+1) % n
                     color = side.get((j-1, i), tile) if side else tile
-                    uv = None
+                    ids = (a-n, a, b, b-n)
                     if wrap:
                         uv = ((i/n,along[j-1]),(i/n,along[j]),
                               ((i+1)/n,along[j]),((i+1)/n,along[j-1]))
-                    self.face((a-n, a, b, b-n), color, uv)
+                    else:
+                        uv = self.atlas.side(color, self.verts, ids)
+                    self.face(ids, color, uv)
         uv = None
         if wrap:
             uv = [(.5+.5*x,.5+.5*y) for x,y in circle(n)][::-1]

@@ -9,7 +9,7 @@ from mathutils import Vector
 from PIL import Image
 
 from interior import STAIRS, TOP, UPPER, UPPER_WINDOWS, furnish_barn, furnish_house
-from mesh import Atlas, Model, MODELS, Part, rotation
+from mesh import Atlas, Model, MODELS, Part, UV_INSET, UV_SPAN, rotation
 from paint import SWATCHES, image, noise, rgb
 from valley import brush
 
@@ -74,7 +74,7 @@ def village_sheet():
     y,x = np.mgrid[:n,:n]/n
     # Work in the visible part of each swatch. Continue the pattern into the
     # padding so downsampling never adds a contrasting line at an edge.
-    u0,v0 = (x-.068)/.864,(y-.068)/.864
+    u0,v0 = (x-UV_INSET)/UV_SPAN,(y-UV_INSET)/UV_SPAN
     edge = np.minimum.reduce([u0,v0,1-u0,1-v0])
 
     def grain(cols,rows=None):
@@ -191,7 +191,7 @@ def village_sheet():
             tone += weave*9
             height += .064*weave
             if name=="rug":
-                edge = np.minimum.reduce([x,y,1-x,1-y])-.068
+                edge = np.minimum.reduce([x,y,1-x,1-y])-UV_INSET
                 border = (edge>.035)&(edge<.13)
                 diamonds = np.abs((x*9)%1-.5)+np.abs((y*9)%1-.5)
                 tone += np.where(border,32,-6)*(diamonds<.42)

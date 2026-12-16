@@ -4,9 +4,10 @@ from math import cos, sin, pi, radians
 
 import numpy as np
 from mathutils import Vector
+from mathutils.geometry import normal
 from PIL import Image, ImageDraw
 
-from mesh import Atlas, Model, MODELS, circle, paint, rotation
+from mesh import Atlas, Model, MODELS, UV_INSET, UV_SPAN, circle, paint, rotation
 
 SIDES = (-1, 1)
 # Enamel in sun, shade and road dust, then identification paint and canvas.
@@ -33,10 +34,74 @@ COLORS = {
 ATLAS = Atlas("VehicleWorks", COLORS)
 ATLAS.rows = ATLAS.columns  # Square texture, including the unused rows.
 
+GUTTER = round(256*UV_INSET)
+SCREW_INSET = 28
+SCREW_RADIUS = 5
+FRAMED = ("panel", "cargo", "pad", "flap", "grille", "serial", "louver")
+
+
+class FleetAtlas(Atlas):
+    """Project wear in metres, keeping rain vertical even on tapered bodywork."""
+    def side(self, tile, verts, ids):
+        if (tile in FRAMED and tile != "panel") or tile in (
+                "glass", "visor", "lamp", "red", "amber", "hub", "vent", "crate",
+                "team", "aid", "band", "flag", "hazard", "canvasroll"):
+            return self.quad(tile, verts, ids)
+
+        points = [Vector(verts[i]) for i in ids]
+        n = normal(points)
+        u = n.cross(Vector((0, -1, 0)))
+        grain = tile in ("plank", "wood")
+        if tile == "panel":
+            # A tilted plate carries its fasteners with it.
+            u = points[0]-points[3]
+        elif grain or not u.length_squared:
+            u = max(points[1]-points[0], points[3]-points[0], key=lambda e: e.length_squared)
+        u.normalize()
+        v = u.cross(n)
+        across = [p.dot(u) for p in points]
+        down = [p.dot(v) for p in points]
+        w, h = max(across)-min(across), max(down)-min(down)
+        if not w or not h:
+            return self.quad(tile, verts, ids)
+
+        # One swatch per metre. Fit longer sheets uniformly, except
+        # across wood grain. Offset adjacent sheets in model space.
+        span = max(1, w, h)
+        x, y, z = sum(points, Vector())*.25
+
+        def project(coords, length, scale, phase):
+            size = length/scale
+            start = (1-size)*phase
+            if tile == "panel":
+                # Keep a full frame or one complete screw row where it fits.
+                # Thin returns need bare metal on both axes. Oversize panels
+                # can keep the frame ends but would magnify the screws.
+                margin = (SCREW_INSET+SCREW_RADIUS+1-GUTTER)/(256-2*GUTTER)
+                inner = 1-2*margin
+                if min(w,h) < 2*margin*span:
+                    start, size = margin+inner*start, inner*size
+                elif size >= inner:
+                    start, size = 0, 1
+                elif span == 1:
+                    start = 1-size
+                else:
+                    start = margin+(inner-size)*phase
+            origin = min(coords)
+            return [start+(value-origin)*size/length for value in coords]
+
+        us = project(across, w, span, ((x+y+z)*.5)%1)
+        vs = project(down, h, max(1,h) if grain else span, ((x+y-z)*.5)%1)
+        # Mirror alternate courses of stacked plates without inverting the drips.
+        if tile == "panel" and round(y/h)%2:
+            us = [1-s for s in us]
+        return list(zip(us, vs))
+
+
 # Vehicles and buildings keep a single material. Remap only the vehicles'
 # worn surfaces to the spare rows, preserving the construction mesh UVs.
 # Glazing.shader uses these same offsets for the underlying finishes.
-FLEET = Atlas(ATLAS.name, COLORS)
+FLEET = FleetAtlas(ATLAS.name, COLORS)
 FLEET.rows = ATLAS.rows
 FLEET_TILES = dict(hull=53, armor=54, dust=55, team=56, canvas=57, panel=58, aid=59,
                    glass=61, alloy=62, steel=63)
@@ -73,15 +138,9 @@ def field_wear(key, x, y, edge):
         # A narrow pass of overlapping welds, clear of the corner screws.
         d = edge-8+.6*np.sin(x*.92)
         height += np.exp(-d*d*.42)*(.57+.14*np.cos(x*.92))*(abs(x-128)<90)
-        r = np.hypot(np.minimum(x,256-x)-28,np.minimum(y,256-y)-28)
-        height -= .42*np.clip(1-abs(r-5),0,1)
+        r = np.hypot(np.minimum(x,256-x)-SCREW_INSET, np.minimum(y,256-y)-SCREW_INSET)
+        height -= .42*np.clip(1-abs(r-SCREW_RADIUS),0,1)
     return height
-
-
-# Part.face insets both ends of each UV axis.
-INSET = .068
-GUTTER = round(256*INSET)
-FRAMED = ("panel", "cargo", "pad", "flap", "grille", "serial", "louver")
 
 
 def relief(key, x, y, edge, wrap_u):
@@ -236,8 +295,9 @@ def surface(key, livery, vehicle, coords, texture, damage):
         draw.rectangle((48,101,208,155), "#b23124")
         draw.rectangle((101,48,155,208), "#b23124")
     if key in ("panel", "crate", "cargo", "flap", "serial", "louver"):
-        for a in (28, 228):
-            for b in (28, 228):
+        corners = (SCREW_INSET, 256-SCREW_INSET)
+        for a in corners:
+            for b in corners:
                 draw.ellipse((a-4,b-4,a+4,b+4), "#403e34")
                 draw.ellipse((a-3,b-3,a+2,b+1), "#b1aa90")
     if key == "crate":
@@ -321,8 +381,8 @@ def finish_height(key, coords, texture, damage):
     if key in FRAMED:
         height += np.clip((edge-2)*.42,0,1.2)
         if key in ("panel","cargo","flap","serial","louver"):
-            radius = np.hypot(np.minimum(x,256-x)-28,np.minimum(y,256-y)-28)
-            height += np.clip((5-radius)*.31,0,1)
+            radius = np.hypot(np.minimum(x,256-x)-SCREW_INSET, np.minimum(y,256-y)-SCREW_INSET)
+            height += np.clip((SCREW_RADIUS-radius)*.31,0,1)
     if key in ("vent","grille"):
         height += np.interp(y%18,[0,3,6,9,15,18], [0,.9,.9,0,0,0])
     if key in ("canvas","flap","bag","flag") and damage is None:
@@ -341,11 +401,11 @@ def finish_height(key, coords, texture, damage):
 
 
 def swatch_image(data, wrap_u, wrap_v):
-    """Part.face uses the inner .864 of a tile. Continue a full cycle of
-    paint.noise through the gutter, or mirror the edge of a discrete panel."""
+    """Continue a full cycle of paint.noise through the gutter, or mirror
+    the edge of a discrete panel."""
     for axis, repeat in enumerate((wrap_v,wrap_u)):
         if repeat:
-            u = (np.arange(256)+.5-256*INSET)/(1-2*INSET)
+            u = (np.arange(256)+.5-256*UV_INSET)/UV_SPAN
             i = np.floor(u).astype(int)
             src = np.moveaxis(data,axis,-1)
             a,b = src[...,i%256],src[...,(i+1)%256]
