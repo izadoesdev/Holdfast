@@ -2191,7 +2191,8 @@ namespace Siltline
                 // retry only once the route is secured and home has a guard.
                 // Keep the same personnel budget and the usual opening pair.
                 int limit=2;
-                if (objectiveKey>0 && secured==stops.Length && defender!=null && !danger.HasValue)
+                if (objectiveKey>0 && secured==stops.Length && !danger.HasValue &&
+                    defender!=null && AtHome(defender.Position))
                     foreach (var failure in failures)
                         if (failure.key==objectiveKey) { limit=4; break; }
 
@@ -2519,6 +2520,8 @@ namespace Siltline
             return false;
         }
 
+        bool AtHome(Vector2 point) => (point-home).sqrMagnitude<=60*60;
+
         // The first section holds an outpost, bunker or gun pit near the FOB,
         // falling back to the trench line in front of it.
         void Defend(Group g, int tick,CommandPost reports)
@@ -2528,7 +2531,7 @@ namespace Siltline
             {
                 if (b.BuiltBy!=own.Side || b.Collapsed || (claimed.Contains(b.Id) && g.Garrison != b.Id) || Hostile(b,reports,tick)) continue;
                 if (!b.CrewWork || b.Service?.Lost==true) continue;
-                if ((b.Center-home).sqrMagnitude > 60*60) continue;
+                if (!AtHome(b.Center)) continue;
                 if (Blocked(g,b,tick)) continue;
                 if (best==null || Mathf.Min(b.Capacity,g.Present)>Mathf.Min(best.Capacity,g.Present)) best=b;
             }
