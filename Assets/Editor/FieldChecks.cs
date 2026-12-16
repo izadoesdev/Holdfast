@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -369,6 +370,7 @@ namespace Siltline.Editor
             string combat=Combat();
             Construction(vale);
             TrenchLinks(vale);
+            TrenchMeshes();
             TrenchOrders(vale);
             AutoAccess(vale);
             string works=Labour(vale);
@@ -2385,6 +2387,157 @@ namespace Siltline.Editor
                 unit.OrderedAt==orderedAt && unit.Task==task && unit.Place==place && !unit.AvailableForWork(game.Ticks),
                 "cancelled replacement lost the original station or changed its dispatch clock");
             return "12 distinct positions, short and linked cuts, watch, recovery, departure and rotated Dig in";
+        }
+
+        // Read back the same cuts as Landscape, including connections dug by a finished post.
+        static string TrenchMeshes()
+        {
+            var game=new Skirmish(Vale.Load(District.DryHollow));
+            var map=game.Map;
+
+            (Vector3[] points,Vector3[] normals,int[] triangles,Color32[] colors,Vector2[] uv)[] Draw(int first,System.Action later=null)
+            {
+                Require(first<map.Cuts.Count,"no trench cuts to draw");
+                var root=new GameObject("Trench mesh check");
+                try
+                {
+                    var works=new Trenchworks(map,root.transform);
+                    void Flush()
+                    {
+                        while (first<map.Cuts.Count)
+                        {
+                            var cut=map.Cuts[first++];
+                            works.Add(cut.a,cut.b);
+                        }
+                        works.Update();
+                    }
+                    Flush();
+                    if (later!=null) { later(); Flush(); }
+
+                    var filters=root.GetComponentsInChildren<MeshFilter>();
+                    Require(filters.Length>0,"no trench meshes");
+                    return Array.ConvertAll(filters,f=>
+                    {
+                        var m=f.sharedMesh;
+                        var data=(m.vertices,m.normals,m.triangles,m.colors32,m.uv);
+                        Require(data.triangles.Length>0 && data.normals.Length==data.vertices.Length &&
+                            data.colors32.Length==data.vertices.Length && data.uv.Length==data.vertices.Length,
+                            "incomplete trench mesh");
+                        return data;
+                    });
+                }
+                finally
+                {
+                    // Dispose needs a player frame. Here each chunk owns one mesh
+                    // and all chunks share the same material.
+                    var paint=root.GetComponentInChildren<MeshRenderer>(true)?.sharedMaterial;
+                    foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+                        if (filter.sharedMesh) UnityEngine.Object.DestroyImmediate(filter.sharedMesh);
+                    if (paint) UnityEngine.Object.DestroyImmediate(paint);
+                    UnityEngine.Object.DestroyImmediate(root);
+                }
+            }
+
+            void Line(Vector2 a,Vector2 step,int metres)
+            {
+                for (int i=0;i<metres;i++) map.Excavate(a+step*i,a+step*(i+1));
+            }
+
+            // A climb into a 30 degree left turn with timber on both banks.
+            var start=new Vector2(185,144);
+            var slope=start+Vector2.right;
+            var bend=start+Vector2.right*3;
+            Line(start,Vector2.right,3);
+            map.Excavate(bend,Footprint.ToWorld(Vector2.right,bend,-30));
+            var run=Draw(0);
+
+            // Only indexed timber ends facing along the run, within half a metre
+            // of this joint. Opposing normals distinguish the two adjoining cuts.
+            IEnumerable<(Vector3 point,float along,float across,bool forward)> Ends(Vector2 at,Vector2 axis)
+            {
+                foreach (var mesh in run)
+                foreach (var i in mesh.triangles)
+                {
+                    var p=mesh.points[i];
+                    var d=p.Ground()-at;
+                    float along=Vector2.Dot(d,axis), facing=Vector2.Dot(mesh.normals[i].Ground(),axis);
+                    if (mesh.uv[i].y==0 && Mathf.Abs(along)<.5f && Mathf.Abs(facing)>.9f)
+                        yield return (p,along,Vector2.Dot(d,-Vector2.Perpendicular(axis)),facing>0);
+                }
+            }
+
+            // A centimetre allows a rough joint but is less than a slat's thickness.
+            const float fit=.01f;
+            float rise=map.Natural(slope+Vector2.right*.5f)-map.Natural(slope-Vector2.right*.5f);
+            Require(rise>.1f,"trench fixture lost its survey slope");
+            foreach (int side in new[]{-1,1})
+            {
+                // The runners are inside the central metre, clear of slat ends and posts.
+                var runner=Ends(slope,Vector2.right).Where(e=>e.across*side>0 && e.across*side<.5f)
+                    .ToLookup(e=>e.forward,e=>e.point.y);
+                Require(runner.Contains(true) && runner.Contains(false),"missing runner end on slope");
+                float step=Mathf.Abs(runner[true].Max()-runner[false].Max());
+                Require(step<=fit,$"sloping trench runner {side} steps {step*100:F1} cm");
+            }
+
+            // Measure the open span across the outside of the turn, halfway up
+            // the wall so the heads and feet of posts cannot bridge the gap.
+            var tangent=Footprint.ToWorld(Vector2.right,Vector2.zero,-15);
+            var wall=Ends(bend,tangent).Where(e=>e.across>Battlefield.TrenchFloorRadius &&
+                map.Natural(e.point.Ground())-e.point.y is >.2f and <1f).ToLookup(e=>e.forward,e=>e.along);
+            Require(wall.Contains(true) && wall.Contains(false),"missing timber wall end at bend");
+            float gap=wall[false].Min()-wall[true].Max();
+            Require(gap<=fit,$"outer trench wall at bend has a {gap*100:F1} cm gap");
+
+            IEnumerable<Vector3> Compare(string where,System.Action initial,System.Action later)
+            {
+                int first=map.Cuts.Count;
+                initial();
+                var live=Draw(first,later);
+                var fresh=Draw(first);
+                Require(live.Length==fresh.Length,where+" changed trench mesh count");
+                for (int i=0;i<live.Length;i++)
+                {
+                    var a=live[i]; var b=fresh[i];
+                    Require(a.points.SequenceEqual(b.points) && a.triangles.SequenceEqual(b.triangles) &&
+                        a.normals.SequenceEqual(b.normals) && a.colors.SequenceEqual(b.colors) && a.uv.SequenceEqual(b.uv),
+                        $"{where} left stale geometry or finish in trench mesh {i}");
+                }
+                return live.SelectMany(m=>m.triangles.Select(i=>m.points[i]));
+            }
+
+            // Face 2 straddles the seam between the last and first meshes of the ring.
+            var plan=Blueprint.Of(Works.Outpost);
+            var site=ClearSite(game,Works.Outpost,game.Company.Yard,
+                also:p=>game.PortOpen(new TrenchHub(plan,p,0,game.Company.Side),2));
+            Compare("late outpost spur",()=>game.Complete(new Assignment
+                { Type=Works.Outpost,Side=game.Company.Side,Start=site,End=site }),()=>
+            {
+                var hub=map.TrenchHubs.Find(h=>h.Center==site);
+                var port=hub.Port(2);
+                map.Excavate(port+hub.Normal(2),port);
+                Require(map.Cuts[^1].b==hub.Sill(2),"outpost spur did not reach the ring");
+            });
+
+            foreach (bool branchFirst in new[]{false,true})
+            {
+                var fork=new Vector2(185,branchFirst ? 128 : 136);
+                void Trunk() => Line(fork-Vector2.right*4,Vector2.right,8);
+                void Branch() => Line(fork,Vector2.up,4);
+                var points=branchFirst ? Compare("T branch first",Branch,Trunk) : Compare("T trunk first",Trunk,Branch);
+
+                // Matching builds could both leave a wall across the through path.
+                // Allow a step of clearance for boards down the middle of the floor.
+                float high=0;
+                foreach (var p in points)
+                {
+                    var d=p.Ground()-fork;
+                    if (Mathf.Abs(d.x)<1.5f && Mathf.Abs(d.y)<Battlefield.TrenchFloorRadius*.5f)
+                        high=Mathf.Max(high,p.y-map.Elevation(p.Ground()));
+                }
+                Require(high>0 && high<.2f,$"T at {fork} has {high*100:F1} cm above the through floor");
+            }
+            return "sloped runners, outer bend, late outpost spur and both T digging orders";
         }
 
         static string TrenchLinks(Vale vale)
