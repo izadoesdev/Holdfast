@@ -613,7 +613,7 @@ namespace Siltline
             // One waiting for a driver to pass, or pulled over for one, is passed
             // too once this driver has been held ten seconds behind it: a queue
             // behind a yield that never clears would otherwise never move.
-            if ((other.Moving && ((other.Still<QueuedTicks && Still<200) || Still<40 || ((other.Waiting || other.YieldingTo!=null) && Still<200))) ||
+            if (other.Moving && (Still<40 || Still<200 && (!other.Parked || other.Waiting || other.YieldingTo!=null)) ||
                 YieldingTo!=null || Waiting || tick<retry || !roads.Spare) return;
             retry=tick+40;
             if (vehicle!=null) vehicle.PassVehicle(roads,other.At,other.Facing,tick);
@@ -1947,6 +1947,10 @@ namespace Siltline
                     TurnOnFoot(danger-Position);
                 else if (mode==Travel.Wheel && !Tracked)
                 {
+                    // Already at the stop. Keep the bearing through a crossing
+                    // or an agreed pass, but settle here if the turn is boxed in.
+                    if (Headway<=0 && Driver is { Parked:true, Waiting:false } &&
+                        (Driver.Behind is { Parked:true } || Driver.HeldBy is { Walking:false })) face=Vector2.zero;
                     if (face==Vector2.zero) wheels=default;
                     else if (Headway>0 && Driver?.Waiting!=true)
                     {
@@ -2073,7 +2077,7 @@ namespace Siltline
                     PassVehicle(nav,WreckContact.Position,WreckContact.Facing,tick);
                 // A vehicle under way but queued as long holds the road as a
                 // parked one: pass it too, rather than replan back behind it.
-                else if (mode==Travel.Wheel && Driver?.Behind is { } parked && (!parked.Moving || parked.Still>=60))
+                else if (mode==Travel.Wheel && Driver?.Behind is { Parked:true } parked)
                     PassVehicle(nav,parked.At,parked.Facing,tick);
                 // A long vehicle may spend most of the first five seconds
                 // turning onto a bypass. Don't send it back into the queue
