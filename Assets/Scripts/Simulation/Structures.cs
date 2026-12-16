@@ -1059,42 +1059,36 @@ namespace Siltline
             }
         }
 
-        // No post free: crouch out of the way on the side of the building away from the
-        // threat, against its walls or behind sandbags close by, clear of the others
-        // already waiting there.
+        // Keep the entrance clear. Use the same live claims as other walkers
+        // so separate squads heading to a full house don't pick the same spot.
         Vector2 Outside(Battlefield map, int tick)
         {
             var b = Building;
             var threat = tick < alarmUntil ? danger : Team.Side > 0 ? map.Opposite : map.Yard;
             var away = (b.Center-threat).sqrMagnitude > .01f ? (b.Center-threat).normalized : -b.Facing(0);
-            float Score(Vector2 at)
-            {
-                float value = 3*Vector2.Dot((at-b.Center).normalized,away)-.12f*(at-b.Door).magnitude;
-                if (map.Sheltered(at)) value += 1.5f;
-                foreach (var mate in Team.People)
-                {
-                    if (mate == this || !mate.Mobile) continue;
-                    var slot = mate.Walking ? mate.destination : mate.Position;
-                    if ((slot-at).sqrMagnitude < 1.6f) value -= 4;
-                }
-                return value;
-            }
+            float Score(Vector2 at) => 3*Vector2.Dot((at-b.Center).normalized,away)
+                -.12f*(at-b.Door).magnitude+(map.Sheltered(at) ? 1.5f : 0);
+            bool Open(Vector2 at) => (at-b.Door).sqrMagnitude>4 && !b.Contains(at,.5f) &&
+                map.RoomFor(this,at,reserved:true) && map.Routes.Reachable(Position,at,Travel.Foot);
             var best = map.Shelter(b.Door,Key);
-            float top = b.Contains(best,.5f) ? float.MinValue : Score(best);
+            float top = Open(best) ? Score(best) : float.MinValue;
             for (int i = 0; i < 24; ++i)
             {
                 var direction = new Vector2(Mathf.Cos(i*Mathf.PI/12),Mathf.Sin(i*Mathf.PI/12));
                 for (float r = b.Radius+.95f; r < b.Radius+2.7f; r += .8f)
                 {
                     var at = b.Center+direction*r;
-                    if (!Battlefield.Inside(at,1) || b.Contains(at,.5f) || !map.Routes.Free(at,Travel.Foot) || map.Rail(at)) continue;
+                    if (!Battlefield.Inside(at,1) || !map.Routes.Free(at,Travel.Foot) || map.Rail(at)) continue;
                     float value = Score(at)-.4f*(r-b.Radius);
-                    if (value > top && (at-b.Door).sqrMagnitude>4 && map.Routes.Reachable(Position,at,Travel.Foot))
-                    { top = value; best = at; }
+                    if (value<=top) break;
+                    if (!Open(at)) continue;
+                    top = value;
+                    best = at;
                     break;
                 }
             }
-            return best;
+            // If every stop is taken, wait here until a post opens.
+            return top==float.MinValue ? Position : best;
         }
 
         // Outside with a building to hold: step in when at the door and a post
@@ -1118,7 +1112,7 @@ namespace Siltline
                 if (atDoor || exposed)
                 {
                     Goal=Outside(map,tick);
-                    if ((Goal-Position).sqrMagnitude > 2.2f) Route(map,Goal,Duty.Moving);
+                    if (atDoor ? Goal!=Position : (Goal-Position).sqrMagnitude>2.2f) Route(map,Goal,Duty.Moving);
                 }
                 return;
             }

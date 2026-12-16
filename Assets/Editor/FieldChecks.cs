@@ -2050,8 +2050,44 @@ namespace Siltline.Editor
                     Require(!house.IsRoof(i),"ruined terrace still offers posts");
                 }
             Require(count==house.Capacity && !house.RoofAccess,"damaged capacity disagrees with openings");
+
+            // Send two squads together. Walk their routes without body separation
+            // so a shared destination can't be disguised by a last-second push.
+            var arrivals=new List<Person>();
+            for (int i=0;i<2;i++)
+            {
+                var squad=new Section(2+i,1,Role.Line,"Relief",house.Door+Vector2.down*(10+i*6),-1,map,40+i*10)
+                    { Garrison=house, LastOrder=1 };
+                arrivals.AddRange(squad.People);
+                foreach (var member in squad.People) Require(member.Hold(map,house,squad.LastOrder),"relief refused");
+            }
+            var waiting=arrivals.FindAll(m=>m.Post<0);
+            Require(waiting.Count==arrivals.Count-count && waiting.Count>1 && waiting[0].Team!=waiting[^1].Team &&
+                waiting.TrueForAll(m=>m.Walking),
+                "missing overflow from both squads");
+            void WalkWhile(Predicate<Person> pending)
+            {
+                for (int i=0;i<30*Production.TicksPerSecond && waiting.Exists(pending);i++)
+                {
+                    map.Routes.NewTick(++tick);
+                    foreach (var member in arrivals) member.Step(map,tick);
+                }
+            }
+            WalkWhile(m=>m.Walking);
+            foreach (var member in waiting)
+            {
+                var spot=member.Position;
+                Require(!member.TravelPending && spot==member.Destination && !member.WaitingAtDoor(map) && map.Routes.Free(spot,Travel.Foot),
+                    "overflow blocked the entrance or stopped short");
+                foreach (var other in waiting)
+                    if (member.Key<other.Key)
+                        Require((spot-other.Position).sqrMagnitude>=Battlefield.SlotGapSquared,
+                            $"overflow converged at {spot} and {other.Position}");
+            }
             house.Integrity=1;
             Require(house.RoofAccess && house.Available(old),"repair failed to restore the terrace");
+            WalkWhile(m=>!m.Inside);
+            Require(waiting.TrueForAll(m=>m.Inside && house.Holders[m.Post]==m),"repair left relief outside");
         }
 
         static void WindowWatch(Vale vale)
