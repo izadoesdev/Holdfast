@@ -6,12 +6,18 @@ Set-Location -LiteralPath $Root
 $next = Join-Path $Stage 'new'
 $backup = Join-Path $Stage 'previous'
 $ready = Join-Path $Stage 'ready'
+$progress = Join-Path $Stage 'progress'
 $apply = Join-Path $Stage 'apply'
 $cancel = Join-Path $Stage 'cancel'
 $installed = @()
 $complete = $false
 $reason = 'Windows could not install the game. Check disk space and folder permissions.'
 $incompatible = "Game data changed. Download the full update.`nfull"
+# DesktopInstall reads the byte count, never the file contents.
+function Advance-Step {
+    if ([IO.File]::Exists($cancel)) { exit 1 }
+    [IO.File]::AppendAllText($progress, '.')
+}
 try {
     $parent = Get-Process -Id $Game
     if (![IO.File]::Exists($Archive) -or (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Digest) {
@@ -19,6 +25,7 @@ try {
         throw $reason
     }
     if (Test-Path -LiteralPath $next) { throw 'Staging folder already in use.' }
+    Advance-Step
     $preparing = $true
     if ($Format -eq 'xz') {
         [void][IO.Directory]::CreateDirectory($next)
@@ -36,8 +43,8 @@ try {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $next)
     }
-    if ([IO.File]::Exists($cancel)) { exit 1 }
     foreach ($name in @('resources.assets', 'resources.assets.resS')) {
+        Advance-Step
         $src = Join-Path $Root "Siltline_Data\$name"
         $dst = Join-Path $next "Siltline_Data\$name"
         if (![IO.File]::Exists("$dst.reuse")) { continue }
@@ -85,8 +92,8 @@ try {
             throw $reason
         }
         [IO.File]::Delete("$dst.reuse")
-        if ([IO.File]::Exists($cancel)) { exit 1 }
     }
+    Advance-Step
     $localError = $reason
     if ($Format -eq 'xz') { $reason = "The game files do not match the release. Download the ZIP instead.`nfull" }
     foreach ($file in @('Siltline.exe','Siltline_Data/Managed/Assembly-CSharp.dll','MonoBleedingEdge','UnityPlayer.dll')) {
@@ -112,12 +119,11 @@ try {
             }
             break
         }
-        Start-Sleep -Milliseconds 200
+        Start-Sleep -Milliseconds 50
     }
     $end = [DateTime]::UtcNow.AddSeconds(60)
-    while (!$parent.HasExited) {
+    while (!$parent.WaitForExit(200)) {
         if ([IO.File]::Exists($cancel) -or [DateTime]::UtcNow -ge $end) { exit 1 }
-        Start-Sleep -Milliseconds 200
     }
     if ([IO.File]::Exists($cancel)) { exit 1 }
     [void][IO.Directory]::CreateDirectory($backup)
@@ -138,18 +144,21 @@ try {
     if ($swapping) {
         Get-ChildItem -LiteralPath $backup | Move-Item -Destination $Root
         $preparing = $true
+        Start-Process -FilePath (Join-Path $Root 'Siltline.exe') -WorkingDirectory $Root -ArgumentList '-siltline-update-restored' -ErrorAction SilentlyContinue
     }
     [IO.File]::WriteAllText((Join-Path $Stage 'failed'),$reason)
     exit 1
 } finally {
     $ErrorActionPreference = 'SilentlyContinue'
-    Remove-Item -LiteralPath $ready -Force
+    Remove-Item -LiteralPath $ready,$progress -Force
     if ($preparing -and (Test-Path -LiteralPath $next)) {
         Remove-Item -LiteralPath $next -Recurse -Force
     }
     if ($complete) {
         Remove-Item -LiteralPath $apply -Force
         [IO.Directory]::Delete($next)
+        # Let the new game load ahead of the cache cleanup.
+        [Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
         if ((Split-Path $Archive -Leaf) -eq 'Siltline-windows.zip' -and
             (Split-Path (Split-Path $Archive -Parent) -Leaf) -eq 'Updates' -and
             (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -eq $Digest) {

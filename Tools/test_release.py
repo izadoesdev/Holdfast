@@ -122,6 +122,7 @@ class MacInstaller(unittest.TestCase):
             self.assertIsNone(self.helper.poll(), "helper exited before staging the game")
             self.assertLess(time.monotonic(), end, "helper did not offer the update")
             time.sleep(.01)
+        self.assertEqual((self.stage/"progress").stat().st_size, 4)
 
     def check_exit(self, reason=None, recovery=None):
         self.assertEqual(self.helper.wait(timeout=10), 1)

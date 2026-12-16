@@ -38,12 +38,17 @@ namespace Siltline
         }
         internal string ArchivePath => State==Phase.Ready ? archive : null;
         internal string Sha256 => State==Phase.Ready ? offer.Hash : null;
+        internal bool NewsPending { get; private set; }
+        internal bool OfferPending => !fixture && Version!=seenOffer &&
+            State is Phase.Available or Phase.Downloading or Phase.Ready;
 
         const string Repository="izadoesdev/Siltline";
         const string Latest="https://api.github.com/repos/"+Repository+"/releases/latest";
         const string Downloads="https://github.com/"+Repository+"/releases/download/";
         readonly string installed, archive;
         readonly bool fixture;
+        string seenOffer;
+        double nextCheck;
         Asset offer;
         Request active;
 
@@ -76,10 +81,7 @@ namespace Siltline
             internal string Hash => digest.Substring(7).ToLowerInvariant();
         }
 
-        // Only cache a negative answer. A download on disk always needs a fresh
-        // digest from GitHub before the menu can offer to install it.
-        string CacheKey => "UpdateChecked-"+installed;
-        static int Minute => (int)(DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60);
+        string NewsKey => "UpdateNews-"+installed;
 
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
         // Explicit headless check with a previously packaged, read-only ZIP.
@@ -104,9 +106,30 @@ namespace Siltline
             if (name==null || !Path.IsPathRooted(Application.persistentDataPath)) return;
             installed=Application.version;
             archive=Path.Combine(Application.persistentDataPath,"Updates",name);
-            int age=Minute-SavedOptions.Read(CacheKey,0);
+            NewsPending=SavedOptions.Read(NewsKey,0)==0;
             State=Phase.Current;
-            if (age<0 || age>=15) Check();
+            Check();
+        }
+
+        internal void MarkNewsSeen()
+        {
+            if (!NewsPending) return;
+            NewsPending=false;
+            SavedOptions.Write(NewsKey,1);
+            SavedOptions.Save();
+        }
+
+        internal void MarkOfferSeen()
+        {
+            if (OfferPending) seenOffer=Version;
+        }
+
+        // A fresh launch always checks. At the title retry a failed lookup
+        // sooner, without replacing a paused transfer or a verified download.
+        internal void Refresh()
+        {
+            if (!fixture && offer==null && State is (Phase.Current or Phase.Failed) &&
+                Time.realtimeSinceStartupAsDouble>=nextCheck) Check();
         }
 
         internal void Check()
@@ -167,11 +190,7 @@ namespace Siltline
             {
                 var choices=await Task.Run(()=>Process(request,selected),stop.Token);
                 if (active!=request) return;
-                if (!download)
-                {
-                    offer=Choose(choices);
-                    SavedOptions.Write(CacheKey,offer==null ? Minute : 0);
-                }
+                if (!download) offer=Choose(choices);
                 State=offer==null ? Phase.Current : download || offer.Verified ? Phase.Ready : Phase.Available;
             }
             catch (Exception e)
@@ -199,7 +218,11 @@ namespace Siltline
             }
             finally
             {
-                if (active==request) active=null;
+                if (active==request)
+                {
+                    active=null;
+                    if (!download) nextCheck=Time.realtimeSinceStartupAsDouble+(State==Phase.Failed ? 120 : 900);
+                }
             }
         }
 

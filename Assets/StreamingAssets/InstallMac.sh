@@ -13,6 +13,8 @@ game=$6
 format=${7:-zip}
 cd "$stage"
 failed() { printf '%s\n' "$@" > failed; exit 1; }
+# DesktopInstall reads the byte count, never the file contents.
+advance() { [ ! -f cancel ] || exit 1; printf . >> progress; }
 incompatible() { failed "Game data changed. Download the full update." full; }
 invalid_bundle() {
     if [ "$format" = xz ]; then failed "$1 Download the ZIP instead." full; fi
@@ -22,7 +24,7 @@ prepared=no
 installed=no
 finish() {
     set +e
-    rm -f ready
+    rm -f ready progress
     if [ "$installed" = no ] && [ ! -f cancel ] && [ ! -f failed ]; then
         printf '%s\n' 'Could not prepare this update.' > failed
     fi
@@ -34,7 +36,7 @@ finish() {
         # Leave manual archives and any newer download alone.
         case "$archive" in
             */Updates/Siltline-mac.zip)
-                current=$(shasum -a 256 < "$archive" 2>/dev/null)
+                current=$(nice -n 15 openssl dgst -sha256 -r < "$archive" 2>/dev/null)
                 if [ "${current%% *}" = "$digest" ]; then rm -f "$archive"; fi ;;
         esac
     else
@@ -48,8 +50,9 @@ finish() {
 trap finish EXIT
 [ -d "$app/Contents" ] && [ ! -L "$app" ] || failed "Move Siltline to a writable folder first."
 [ -f "$archive" ] || failed "Download missing. Check for updates again." check
-actual=$(shasum -a 256 < "$archive")
+actual=$(openssl dgst -sha256 -r < "$archive")
 [ "${actual%% *}" = "$digest" ] || failed "File verification failed. Check for updates again." check
+advance
 mkdir new
 prepared=yes
 if [ "$format" = xz ]; then
@@ -68,6 +71,7 @@ next="$stage/new/Siltline.app"
 data="$next/Contents/Resources/Data"
 # Compress newly unpacked data where supported. Keep reused files as copy-on-write clones.
 for name in resources.assets resources.assets.resS; do
+    advance
     src="$app/Contents/Resources/Data/$name"
     dst="$data/$name"
     if [ ! -f "$dst.reuse" ]; then
@@ -77,7 +81,6 @@ for name in resources.assets resources.assets.resS; do
             mv -f "new/$name" "$dst"
         fi
         rm -f "new/$name"
-        [ ! -f cancel ] || exit 1
         continue
     fi
     [ "$format" != xz ] || invalid_bundle "Incomplete game data."
@@ -121,8 +124,8 @@ for name in resources.assets resources.assets.resS; do
     actual=$(openssl dgst -sha256 -r < "$dst")
     [ "${actual%% *}" = "$(cat "$dst.reuse")" ] || incompatible
     rm "$dst.reuse"
-    [ ! -f cancel ] || exit 1
 done
+advance
 codesign --verify --strict --deep -R='identifier "game.siltline.vale"' "$next" || invalid_bundle "The Mac game failed its signature check."
 [ "$(plutil -extract CFBundleShortVersionString raw -o - "$next/Contents/Info.plist")" = "$version" ] ||
     invalid_bundle "The game version does not match the release."
@@ -131,29 +134,30 @@ touch ready
 i=0
 while [ ! -f apply ]; do
     [ -d "$stage" ] && [ ! -f cancel ] || exit 1
-    if [ "$i" -ge 300 ] || ! kill -0 "$game" 2>/dev/null; then
+    if [ "$i" -ge 1200 ] || ! kill -0 "$game" 2>/dev/null; then
         rm -f ready
         [ -f apply ] || failed "Installer timed out. Your game is unchanged."
         break
     fi
     i=$((i+1))
-    sleep .2
+    sleep .05
 done
 i=0
 while kill -0 "$game" 2>/dev/null; do
-    [ ! -f cancel ] && [ "$i" -lt 300 ] || exit 1
+    [ ! -f cancel ] && [ "$i" -lt 1200 ] || exit 1
     i=$((i+1))
-    sleep .2
+    sleep .05
 done
 [ ! -f cancel ] || exit 1
+restore() {
+    mv previous.app "$app" || failed "Could not restore the previous game. The backup is in previous.app."
+    open "$app" --args -siltline-update-restored || :
+    failed "$1"
+}
 mv "$app" previous.app || failed "Could not move the old game."
-if ! mv "$next" "$app"; then
-    mv previous.app "$app"
-    failed "Could not replace the game."
-fi
+mv "$next" "$app" || restore "Could not replace the game."
 if ! open "$app"; then
     mv "$app" "$next"
-    mv previous.app "$app"
-    failed "Could not start the update. The previous game was restored."
+    restore "Could not start the update. The previous game was restored."
 fi
 installed=yes

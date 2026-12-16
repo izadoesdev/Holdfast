@@ -10,9 +10,18 @@ namespace Siltline
     internal sealed class DesktopInstall
     {
         string stage;
-        double deadline;
-        internal bool Busy => stage!=null;
-        internal string Error { get; private set; }
+        double deadline,nextPoll;
+        FileInfo progress;
+        // The helper appends one byte after each step. Only ready can authorize a restart.
+        static readonly string[] steps={"Checking the download","Unpacking the update","Preparing game data",
+            "Preparing media files","Verifying the new game","Restarting Siltline"};
+        int step;
+        internal string Status => steps[step];
+        internal float Progress => (float)step/(steps.Length-1);
+        internal bool Restarting => step==steps.Length-1;
+        internal bool Busy => stage!=null || Restarting;
+        internal string Error { get; private set; }=!SavedOptions.Check && SavedOptions.Flag("-siltline-update-restored")
+            ? "The update failed to start. Your previous version was restored." : null;
         internal bool Auto { get; private set; }=SavedOptions.Read("DownloadUpdates",0)==1;
         bool started;
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
@@ -68,12 +77,16 @@ namespace Siltline
 
         internal void Tick(DesktopUpdate update,bool main)
         {
+            if (main && !Busy) update.Refresh();
             if (!started && main && Auto && update.State==DesktopUpdate.Phase.Available)
             {
                 started=true;
                 update.Download();
             }
-            if (!Busy) return;
+            if (stage==null) return;
+            double now=Time.realtimeSinceStartupAsDouble;
+            if (!Restarting && now<nextPoll) return;
+            nextPoll=now+.1;
             bool stopped=WorkerExited;
             try
             {
@@ -88,15 +101,23 @@ namespace Siltline
                     // Only a rejected input invalidates the download. Local errors can retry installation offline.
                     if (lines.Length>1) update.InstallFailed(lines[1]);
                 }
-                else if (Time.realtimeSinceStartupAsDouble>deadline)
+                else if (now>deadline)
                     Abort("Installer timed out. Your game is unchanged.");
                 else if (File.Exists(ready))
                 {
+                    // Draw the handoff before quitting. Back can still cancel on the next frame.
+                    if (!Restarting) { step=steps.Length-1; return; }
                     // Claim the helper's live invitation. If it expires first,
                     // the rename fails and the current game stays open.
                     File.Move(ready,Path.Combine(stage,"apply"));
                     stage=null;
                     Application.Quit();
+                }
+                else if (step<steps.Length-2)
+                {
+                    progress??=new FileInfo(Path.Combine(stage,"progress"));
+                    progress.Refresh();
+                    if (progress.Exists) step=(int)Math.Min(progress.Length,steps.Length-2);
                 }
             }
             catch (IOException) { Abort("Could not verify the update. Your game is unchanged.",stopped); }
@@ -106,6 +127,8 @@ namespace Siltline
         internal void Abort(string reason=null,bool stopped=false)
         {
             Error=reason;
+            step=0;
+            progress=null;
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
             // Reap a cancelled helper off the game thread. After a restart
             // claim the helper needs us to exit, so never wait for it there.
@@ -127,7 +150,7 @@ namespace Siltline
                 // recursively delete a stage that may contain a backup.
                 if (stopped || File.Exists(Path.Combine(stage,"finished")))
                 {
-                    foreach (var file in new[]{"cancel","failed","ready","finished"})
+                    foreach (var file in new[]{"cancel","failed","ready","progress","finished"})
                         File.Delete(Path.Combine(stage,file));
                     Directory.Delete(stage);
                 }
