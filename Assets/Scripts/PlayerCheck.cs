@@ -1216,11 +1216,15 @@ namespace Siltline
                 var waiting=f.Queue[1];
                 float reservedSupplies=f.Supplies;
                 int reservedPeople=f.Personnel;
-                yield return Click(mouse,hud.ControlCenter(Action.CancelProduction,1));
+                yield return Click(mouse,hud.ControlCenter(Action.CancelProduction,waiting.Ticket));
                 Require(f.Queue.Count==1 && f.Queue[0].Role==Role.Sniper && f.Supplies==reservedSupplies+waiting.Cost &&
                     f.Personnel==reservedPeople+waiting.Staff ? null : "Could not refund the waiting truck separately");
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Hauler));
                 Require(f.Queue.Count==2 && f.Queue[1].Waiting ? null : "Could not requeue the truck");
+                var replacement=f.Queue[1];
+                field.Act(Action.CancelProduction,waiting.Ticket);
+                Require(f.Queue.Count==2 && f.Queue[1]==replacement && f.Supplies==reservedSupplies &&
+                    f.Personnel==reservedPeople ? null : "A stale cancel button refunded the replacement order");
                 int firstArrival=f.Count;
                 foreach (var role in new[]{Role.Sniper,Role.Hauler})
                 {

@@ -74,24 +74,26 @@ namespace Siltline
             var unit=Profile.Roster[(int)role];
             bool plan=post==null;
             bool requested=plan?watch.Has(role):Game.PostRequested(post,role);
-            bool locked=!Game.Own.CanRecruit(role);
             var team=plan?null:Game.PostGroup(post,role);
             string cost=Join(Phrase("{0} supplies, ",Game.Own.UnitCost(role)),Phrase("{0} people",unit.Personnel));
-            string state=locked?ResearchNode.RequiredFor(role).Name:plan?null:Game.PostStatus(post,role);
-            if (!plan && !locked && state!=null)
+            string state=UnlockNote(role,out var next);
+            bool locked=next!=null;
+            var tint=requested?calm:quiet;
+            if (!plan && !locked)
             {
+                state=Game.PostStatus(post,role);
                 int eta=Game.PostEta(post,role);
                 if (eta>0) state=Join(state,"  ",Minutes(eta));
-                else if (eta==0) state=team.Call;
+                else if (eta<0 && requested && team==null) tint=amber;
             }
             string label=locked?(plan?"Locked":"Research"):plan?(requested?"Remove":"Add"):
                 requested?(team==null?"Cancel":"Stop"):"Request";
-            string help=locked?Join("Requires ",state):requested?
+            string help=locked?Join("Requires ",next.Name):requested?
                 (plan?"Remove this team from the plan":"Cancel replacements and recall any team sent by this request."):
                 Join(cost," and 1 unit slot. Replacements cost the same.");
             float y=row.center.y, height=Mathf.Min(32,row.height-4);
             Text(unit.Name,row.x+4,y,15,locked?quiet:paper,Type.Heavy,max:84);
-            Text(state??cost,row.x+88,y,14,requested?calm:quiet,max:team==null?132:86);
+            Text(state??cost,row.x+88,y,14,tint,max:team==null?132:86);
             if (team!=null)
                 StationButton(new Rect(row.xMax-134,y-height/2,46,height),"Find",Action.LocateTeam,team.Id,ice,team.Call);
             StationButton(new Rect(row.xMax-84,y-height/2,84,height),label,Action.PostTeam,(int)role,
@@ -155,13 +157,16 @@ namespace Siltline
             var medic=Profile.Roster[(int)Role.Medic];
             Portrait(Bust(Role.Medic),x,y+131,48);
             Text("Medic team",x+54,y+144,17,white,Type.Heavy);
-            string status=ward.Order==null?ward.Status:Join(ward.Status,"  /  ",Minutes(ward.Order.Seconds));
-            Text(status,x+54,y+165,14,ward.Requested?ice:quiet,max:r.width-58);
+            var order=ward.Order;
+            string status=ward.Status;
+            if (order!=null && !order.Waiting)
+                status=order.Left<=0 ? BlockReason(order) : Join(status,"  /  ",Minutes(order.Seconds));
+            Text(status,x+54,y+165,14,order?.Left<=0?accent:ward.Requested?ice:quiet,max:r.width-58);
             if (ward.Team!=null)
                 StationButton(new Rect(r.xMax-110,y+127,110,29),ward.Team.Call,Action.LocateTeam,ward.Team.Id,ice,"Locate team");
-            if (ward.Order!=null) Block(x+54,y+176,(r.width-60)*ward.Order.Progress,3,calm);
+            if (order!=null) Block(x+54,y+176,(r.width-60)*order.Progress,3,calm);
             var b=new Rect(x,y+185,r.width,37);
-            StationButton(b,ward.Requested?ward.Order!=null?"Cancel and refund":"End automatic cover":"Request medic team",
+            StationButton(b,ward.Requested?order!=null?"Cancel and refund":"End automatic cover":"Request medic team",
                 Action.CareTeam,0,ward.Requested?amber:calm,
                 ward.Requested?"Stop replacement orders and release this squad":"Train a squad at the FOB and send it here");
             Text(Join(Phrase("{0} supplies",Game.Own.UnitCost(Role.Medic)),Phrase("   /   {0} people",medic.Personnel),"   /   1 slot per team"),

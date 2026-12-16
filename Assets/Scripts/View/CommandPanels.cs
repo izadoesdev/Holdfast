@@ -98,9 +98,8 @@ namespace Siltline
         internal bool DetailsOpen => ResearchOpen || Outpost!=null || WatchJob!=null || Clinic!=null;
         bool PlanningWatch => play.Mode==Tool.Build && play.Construction==Works.Outpost;
         readonly Dictionary<Site,int> busy = new();
-        readonly List<int> lanes = new();
         readonly List<List<int>> orders = new();
-        readonly Dictionary<(Profile,bool),(Production first,int count,bool waiting)> queued = new();
+        readonly Dictionary<(Profile,bool),(Production first,int count)> queued = new();
         Rect roster, card, ticker, objectiveBounds;
         const int RosterPitch=40, PageBar=30;
         int rosterStart, rosterRows;
@@ -158,91 +157,85 @@ namespace Siltline
             g.Party>=0 || g.Pending || g.Contact || g.Damaged ? amber : g.ActiveOrder ? calm : unitBlue;
 
 
-        // Rebuild from queue order, including while paused: cancelling a head
-        // promotes the next order before the simulation updates its Waiting flag.
-        float ProductionRows(float x,float top,float bottom)
+        // Bind refunds to tickets and draw in site order so
+        // promoting a waiting order doesn't swap the positions of two FOBs.
+        void ProductionRows(Rect area)
         {
             var jobs=Game.Own.Queue;
             busy.Clear();
-            lanes.Clear();
             queued.Clear();
             for (int i=0;i<jobs.Count;i++)
             {
                 var job=jobs[i];
                 if (!busy.TryGetValue(job.Source,out int lane))
                 {
-                    lane=lanes.Count;
+                    lane=busy.Count;
                     busy.Add(job.Source,lane);
-                    lanes.Add(-1);
                     if (lane==orders.Count) orders.Add(new());
                     orders[lane].Clear();
                 }
                 orders[lane].Add(i);
-                if (job.Outpost!=Outpost) continue;
+                if (job.Outpost!=null) continue;
                 var key=(job.Stats,job.Fleet);
                 queued.TryGetValue(key,out var entry);
-                if (entry.first==null || !job.Waiting && entry.waiting)
-                    (entry.first,entry.waiting)=(job,job.Waiting);
+                if (entry.first==null || !job.Waiting && entry.first.Waiting) entry.first=job;
                 ++entry.count;
                 queued[key]=entry;
             }
-            if (lanes.Count==0) return bottom;
-            for (int i=0;i<Game.Sites.Count;i++)
-                if (busy.TryGetValue(Game.Sites[i],out int lane)) lanes[lane]=i;
-            // Share a line between FOBs only on short displays. The longest
-            // list must still have a usable target for every order.
-            float room=bottom-top-26*tabs[2].cards.Length;
-            int rowsAvailable=Mathf.Max(1,Mathf.FloorToInt(room/24));
-            int columns=1+(lanes.Count-1)/rowsAvailable;
-            int rows=(lanes.Count+columns-1)/columns;
-            float pitch=Mathf.Clamp(room/rows,24,34);
-            float width=(Side-22)/columns;
-            float start=bottom-pitch*rows;
-            for (int rowIndex=0;rowIndex<lanes.Count;rowIndex++)
+            if (busy.Count==0) return;
+            bool paired=busy.Count*24>area.height;
+            int columns=paired?2:1;
+            int rows=(busy.Count+columns-1)/columns;
+            float pitch=Mathf.Min(area.height/rows,34);
+            float width=(area.width+2)/columns;
+            int index=0;
+            for (int siteIndex=0;siteIndex<Game.Sites.Count;siteIndex++)
             {
-                int siteIndex=lanes[rowIndex];
-                if (siteIndex<0) continue;
                 var source=Game.Sites[siteIndex];
-                var row=new Rect(x+12+(rowIndex%columns)*width,start+(rowIndex/columns)*pitch+2,width-2,pitch-2);
-                bool hot=Hitbox(row,Action.LocateBase,null,siteIndex);
-                Paint(row,hot?raised:slate);
-                float label=columns==1?84:row.width*.46f;
-                Text(source.Name,row.x+7,row.center.y,14,paper,Type.Heavy,max:label-8);
-                var indices=orders[rowIndex];
-                int first=indices[0],depth=indices.Count;
-                var job=jobs[first];
-                string name=job.Name;
+                if (!busy.TryGetValue(source,out int lane)) continue;
+                var row=new Rect(area.x+index%columns*width,area.yMax-(rows-index/columns)*pitch+2,width-2,pitch-2);
+                ++index;
+                var indices=orders[lane];
+                int depth=indices.Count;
+                var job=jobs[indices[0]];
                 bool blocked=job.Left<=0;
+                string clock=blocked?BlockClock(job):Phrase("{0}s",job.Seconds);
+                float button=paired?18:22;
+                var cancel=new Rect(row.xMax-button-2,row.y,button+2,row.height);
+                var label=new Rect(row.x,row.y,cancel.x-row.x-button*(depth-1),row.height);
+                bool hot=Hitbox(label,Action.LocateBase,null,siteIndex);
+                Paint(row,hot?raised:slate);
                 if (hot)
                 {
                     string status=blocked ? BlockReason(job) : "Click to locate";
                     string route=job.Outpost==null ? source.Name : Join(source.Name," to ",job.Outpost.Name);
-                    hint=Join(route," / ",name,Join(Phrase(" / {0} ordered / ",depth),status));
+                    hint=Join(route," / ",job.Name,Join(Phrase(" / {0} ordered / ",depth),status));
                 }
-                float progress=blocked ? Mathf.Clamp01(job.RefundIn(Game.Ticks)/(float)Production.RefundSeconds) :
-                    Mathf.Clamp01(1-job.Left/(float)job.DurationTicks);
+                float progress=blocked ? Mathf.Clamp01(job.RefundIn(Game.Ticks)/(float)Production.RefundSeconds) : job.Progress;
                 Block(row.x+2,row.yMax-2,(row.width-4)*progress,2,blocked?accent:calm);
-                if (columns==1)
+                if (paired)
                 {
-                    Text(name,row.x+label,row.center.y,14,white,max:row.width-label-82-22*(depth-1));
-                    for (int slot=1;slot<depth;slot++)
-                    {
-                        int j=indices[slot];
-                        var next=jobs[j];
-                        var waiting=new Rect(row.xMax-80-22*(depth-slot),row.y,22,row.height);
-                        bool hover=Hitbox(waiting,Action.CancelProduction,null,j);
-                        if (hover) hint=RefundHint(next,true);
-                        Icon(hover?15:next.Fleet?11:Insignia(next.Role),waiting.x+3,waiting.center.y-8,16,hover?accent:quiet);
-                    }
+                    Text(Join(source.Name,"  ",clock),row.x+3,row.center.y-5,10,blocked?accent:amber,Type.Heavy,max:label.width-6);
+                    Text(job.Name,row.x+3,row.center.y+4,10,white,max:label.width-6);
                 }
-                Text(blocked?BlockClock(job):Phrase("{0}s",job.Seconds),row.xMax-27,row.center.y,12,
-                    blocked?accent:amber,Type.Mono,Align.Right,max:columns==1?52:row.width-label-27);
-                var cancel=new Rect(row.xMax-24,row.y,24,row.height);
-                bool over=Hitbox(cancel,Action.CancelProduction,null,first);
+                else
+                {
+                    Text(source.Name,row.x+7,row.center.y,14,paper,Type.Heavy,max:76);
+                    Text(job.Name,row.x+84,row.center.y,14,white,max:label.width-142);
+                    Text(clock,label.xMax-3,row.center.y,12,blocked?accent:amber,Type.Mono,Align.Right,max:52);
+                }
+                for (int slot=1;slot<depth;slot++)
+                {
+                    var next=jobs[indices[slot]];
+                    var waiting=new Rect(label.xMax+button*(slot-1),row.y,button,row.height);
+                    bool hover=Hitbox(waiting,Action.CancelProduction,null,next.Ticket);
+                    if (hover) hint=RefundHint(next,true);
+                    Icon(hover?15:next.Fleet?11:Insignia(next.Role),waiting.center.x-8,waiting.center.y-8,16,hover?accent:quiet);
+                }
+                bool over=Hitbox(cancel,Action.CancelProduction,null,job.Ticket);
                 if (over) hint=RefundHint(job,false);
-                Icon(15,cancel.x+4,cancel.center.y-8,16,over?accent:paper);
+                Icon(15,cancel.center.x-8,cancel.center.y-8,16,over?accent:paper);
             }
-            return start;
         }
 
         string BlockClock(Production job)
@@ -496,7 +489,12 @@ namespace Siltline
                 PanelTab(r,tabs[i].name,Action.Tab,i,Tab==i && !ResearchOpen,tabs[i].help);
             }
             body.yMin+=40;
-            body.yMax=ProductionRows(x,body.y,body.yMax);
+            // The queue owns the bottom quarter even when empty. Leave at
+            // least one full target per vehicle on the shortest display.
+            var queue=body;
+            body.height=Mathf.Max(40*tabs[3].cards.Length,body.height*.75f);
+            queue.yMin=body.yMax;
+            ProductionRows(queue);
             if (ResearchOpen) ResearchBranches(body);
             else ShowCards(body,Game.Count+Game.Own.Reserved>=Game.Slots);
         }
@@ -583,9 +581,7 @@ namespace Siltline
             }
         }
 
-        // Keep the same column count when the first queue appears so a
-        // second click still lands in the same column. Vehicle rows need
-        // the full width for the model selector.
+        // Vehicle rows use the full width. Other cards share rows in pairs.
         internal readonly struct OrderGrid
         {
             readonly Rect area;
@@ -660,8 +656,8 @@ namespace Siltline
         // Ask the simulation for the wording only when its inputs change.
         // The forward-base limit also depends on lost and unfinished posts.
         readonly ((int supplies,int people)? key,OrderCheck result)[] buildChecks=new ((int,int)?,OrderCheck)[Blueprint.Catalog.Length];
-        readonly ((int supplies,int people,bool full,Site source,int depth,int limit,int fleet,int price,bool lost,bool ordered,Tech? need,Site post,int places) key,OrderCheck result,bool valid)[] recruitChecks=
-            new ((int,int,bool,Site,int,int,int,int,bool,bool,Tech?,Site,int),OrderCheck,bool)[Profile.Orders.Length+1];
+        readonly ((int supplies,int people,bool full,Site source,int depth,int limit,int fleet,int price,bool ordered,ResearchNode need)? key,OrderCheck result)[] recruitChecks=
+            new ((int,int,bool,Site,int,int,int,int,bool,ResearchNode)?,OrderCheck)[Profile.Orders.Length+1];
 
         void BuildCard(Rect c,Works type,int index,bool over)
         {
@@ -706,47 +702,47 @@ namespace Siltline
             return unit.Family==Role.Workshop ? Join(Phrase("+{0}% construction speed. ",Game.Own.WorkshopPercent),description) : description;
         }
 
+        string UnlockNote(Role role,out ResearchNode step)
+        {
+            var f=Game.Own;
+            step=f.CanRecruit(role)?null:ResearchNode.For(f.NextStudy(ResearchNode.RequiredFor(role).Id));
+            if (step==null) return null;
+            if (f.ActiveStudy==step) return Join(StudyWait(f)??"Studying"," ",Minutes(f.StudySecondsLeft));
+            int at=f.StudyIndex(step);
+            return at>=0 ? Phrase("Queued {0}",at+1) : step.Name;
+        }
+
         void RecruitCard(Rect c,Profile unit,int index,bool full,bool fleet,bool over)
         {
             var role=unit.Family;
             var f=Game.Own;
-            var source=f.ProductionSite(out int depth,fleet,Outpost);
-            Tech? next=f.CanRecruit(role)?null:f.NextStudy(ResearchNode.RequiredFor(role).Id);
-            int places=Outpost==null ? 0 : Game.PostVacancies(f,Outpost);
+            var source=f.ProductionSite(out int depth,fleet);
+            string unlock=UnlockNote(role,out var next);
             queued.TryGetValue((unit,fleet),out var entry);
-            var (first,n,waiting)=entry;
+            var (first,n)=entry;
             int price=fleet?Game.FleetPrice:f.UnitCost(role);
-            var key=((int)Game.Supplies,Game.Personnel,full,source,depth,f.QueueLimit,Game.Inbound.Fleet,price,source?.Lost!=false,n>0,next,Outpost,places);
+            var key=((int)Game.Supplies,Game.Personnel,full,source,depth,f.QueueLimit,Game.Inbound.Fleet,price,fleet && n>0,next);
             ref var check=ref recruitChecks[fleet?Profile.Orders.Length:unit.OrderId];
-            if (!check.valid || check.key!=key)
-                check=(key,Game.CheckRecruit(f,fleet?Role.Hauler:role,fleet,fleet?null:Outpost,out _),true);
-            string error=check.result.Error;
+            if (check.key!=key) check=(key,Game.CheckRecruit(f,role,fleet,null,out _));
             int seconds=fleet?f.ConvoySeconds:f.DispatchSeconds(role);
             bool complete=fleet && Game.Inbound.Fleet>=4;
             if (over)
             {
-                string purpose=fleet?"Convoy truck / Shortens the next delivery cycle":UnitDescription(unit);
-                hint=complete?Phrase("Fleet complete / {0}s deliveries",Game.Inbound.Interval):
-                    first!=null && first.Left<=0?Join(first.Name," / ",BlockReason(first)," / Right-click cancels last"):
-                    Join(purpose,"  /  ",n>0?"Right-click cancels last":error??Join(Number(seconds),"s at ",source?.Name));
+                if (complete) hint=Phrase("Fleet complete / {0}s deliveries",Game.Inbound.Interval);
+                else if (next!=null) hint=Join(check.result.Error,"  /  Click to view research");
+                else
+                {
+                    hint=first?.Left<=0 ? Join(first.Name," / ",BlockReason(first)) :
+                        fleet?"Convoy truck / Shortens the next delivery cycle":UnitDescription(unit);
+                    hint=Join(hint,"  /  ",check.result.Error??Join(Number(seconds),"s at ",source?.Name));
+                    if (first!=null) hint=Join(hint,"  /  Right-click cancels last");
+                }
             }
-            string note=complete?Phrase("{0}s cycle",Game.Inbound.Interval):first==null?Phrase("{0}s",seconds):waiting?Phrase("{0} waiting",n):
-                first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds);
-            if (next.HasValue)
-            {
-                var step=ResearchNode.For(next.Value);
-                int at=f.StudyIndex(step);
-                note=f.ActiveStudy?.Id==next ? Join(StudyWait(f)??"Studying"," ",Minutes(f.StudySecondsLeft))
-                    : at>=0 ? Phrase("Queued {0}",at+1) : step.Name;
-                if (over) hint=Join(error,"  /  Click to view research");
-            }
-            else if (n==0 && !fleet)
-            {
-                if (Outpost!=null && places<unit.Members) note="No space";
-                else if (full) note="No unit slots";
-            }
+            string note=unlock??(complete?Phrase("{0}s cycle",Game.Inbound.Interval):
+                first==null?full && !fleet?"No unit slots":Phrase("{0}s",seconds):
+                first.Waiting?Phrase("{0} waiting",n):first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds));
             Card(c,Picture(unit),fleet?"More deliveries":unit.NameFor(f.Faction),complete?"MAX":Number(price),
-                complete?0:fleet?3:unit.Personnel,check.result.Missing,over,n>0,index,note,next.HasValue,bust:unit.Human);
+                complete?0:fleet?3:unit.Personnel,check.result.Missing,over,n>0,index,note,next!=null,bust:unit.Human);
         }
 
         void Card(Rect c,int picture,string name,string cost,int staff,MissingResource missing,bool over,bool active,int index,string note,
@@ -837,7 +833,8 @@ namespace Siltline
         // Keep the follow caption below the town progress bars and above incoming messages.
         float FollowSpace => play.Following ? 32 : 0;
         float TrafficTop => objectiveBounds.yMax+FollowSpace;
-        bool ShortCard => play.SelectedPerson<0 && detailGroup==null;
+        bool PersonCard => play.SelectedPerson>=0 && play.Selection.Count==1 && play.First.Stats.Human;
+        bool ShortCard => !PersonCard && detailGroup==null;
         const int RosterTop=DrawerTop+54;
         void Measure()
         {
@@ -870,7 +867,7 @@ namespace Siltline
                 bool singleSquad=play.Selection.Count==1 && first.Stats.Human;
                 float ph=play.Selection.Count>6 ? 166 : singleSquad ? 160 : 138;
                 if (digControls) ph+=34;
-                if (singleSquad && play.SelectedPerson>=0) ph+=20;
+                if (PersonCard) ph+=20;
                 if (ShowSupport(first)) ph+=SupportHeight;
                 card = new Rect(0,h-ph-18,Mathf.Min(610,w-Side-106)+90,ph+18);
             }
@@ -999,12 +996,9 @@ namespace Siltline
                 Block(row.x,row.y,row.width,1,Fade(steel,.65f));
                 UnitBadge(g,new Rect(row.x+9,row.center.y-11,22,22),active);
                 Icon(Insignia(g.Role),row.x+38,row.center.y-12,24,tint);
-                string warning=g.Pending || !g.Ready || g.Wounded>0 ? null : StockAlert(g);
                 float space=row.width-76;
-                var activity=TaskLine(g,space,out bool waiting);
-                if (!waiting && warning!=null) activity=warning;
                 Text(g.Call,row.x+69,row.y+11,16,active?amber:white,Type.Heavy,max:space);
-                Text(activity,row.x+69,row.y+28,14,waiting||warning!=null?amber:g.ActiveOrder||g.Wounded>0||g.Damaged?tint:quiet,max:space);
+                TaskSummary(g,row.x+69,row.y+28,space,14);
                 y+=RosterPitch;
             }
         }
@@ -1018,19 +1012,29 @@ namespace Siltline
         // The selected unit's task as the player reads it everywhere: an order
         // still on the radio, or one the unit could not carry out, needs attention.
         // The reply note is dropped rather than shrinking the line where it does not fit.
-        internal string TaskLine(Group g,float width,out bool waiting)
+        internal string TaskLine(Group g,float width,out bool waiting,float size=15)
         {
             waiting=true;
             if (g.Pending)
             {
                 string task=Activity(g);
                 string line=Join(task,"  /  Awaiting reply");
-                return Length(line,15)<=width ? line : task;
+                return Length(line,size)<=width ? line : task;
             }
             if (g.Ready && !g.Safe && g.Issued>0 && g.Feedback!=null && g.Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short)
                 return g.Feedback;
             waiting=false;
             return Activity(g);
+        }
+
+        // Compact cards share one line for the reply, supply warning and task.
+        // The expanded card has its own supply readout.
+        void TaskSummary(Group g,float x,float y,float width,float size,Align align=Align.Left,string rounds=null)
+        {
+            string task=TaskLine(g,width,out bool waiting,size);
+            string alert=waiting || g.Wounded>0 ? null : StockAlert(g);
+            var tint=waiting || alert!=null ? amber : g.ActiveOrder || g.Wounded>0 || g.Damaged ? UnitTint(g) : quiet;
+            Text(waiting?task:alert??rounds??task,x,y,size,tint,align:align,max:width);
         }
 
         string OrderInfo(Group g)
@@ -1128,7 +1132,7 @@ namespace Siltline
             var r = new Rect(12,card.y+6,card.width-20,card.height-18);
             if (ShortCard) { SelectionSummary(r,g); return; }
             r.width-=70;
-            if (play.SelectedPerson<0)
+            if (!PersonCard)
                 StationButton(new Rect(r.xMax+2,r.y,68,36),"Close",Action.ToggleUnit,0,paper,"Hide unit details");
             PanelPlate(r,ink);
             Block(r.x,r.y,106,3,amber);
@@ -1178,7 +1182,7 @@ namespace Siltline
                 r.height-=34;
             }
             if (play.Selection.Count>1) { Several(r); return; }
-            if (play.SelectedPerson>=0 && g.Stats.Human) { Soldier(r,g,play.SelectedPerson); return; }
+            if (PersonCard) { Soldier(r,g,play.SelectedPerson); return; }
             if (ShowSupport(g))
             {
                 r.height-=SupportHeight;
@@ -1621,8 +1625,7 @@ namespace Siltline
                 Code(g.Number,cell.x+12,cell.center.y,UnitTint(g),11,Align.Center);
                 Icon(Insignia(g.Role),cell.x+22,cell.center.y-7,14,paper);
                 Text(g.Call,cell.x+41,cell.center.y,13,white,Type.Heavy,max:70);
-                string alert=StockAlert(g);
-                Text(alert??Activity(g),cell.xMax-5,cell.center.y,12,alert==null?quiet:amber,align:Align.Right,max:cw-120);
+                TaskSummary(g,cell.xMax-5,cell.center.y,cw-120,12,Align.Right);
             }
             StationButton(new Rect(r.xMax-152,r.y+8,68,34),"Hold   X",Action.Halt,0,paper);
             StationButton(new Rect(r.xMax-78,r.y+8,70,34),"Focus   F",Action.Frame,0,paper);
@@ -1642,14 +1645,14 @@ namespace Siltline
             if (over) Paint(name,slate);
             Block(name.x,name.y,3,name.height,unitBlue);
             Icon(Insignia(g.Role),r.x+12,r.center.y-13,26,UnitTint(g));
-            string alert=single && g.Ready && !g.Pending && g.Wounded==0 ? StockAlert(g) : null;
             Text(single?g.Call:Phrase("{0} units",play.Selection.Count),r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-56);
-            string rounds=single && !ShowSupport(g) && g.Wounded==0?AmmoReadout(g):null;
-            if (over && rounds!=null) hint=g.Role==Role.Tank?Join(rounds," / ",TankPolicy):UnitStores(g);
-            bool waiting=false;
-            string activity=single ? TaskLine(g,name.width-56,out waiting) : "Group selected";
-            if (single && !waiting) activity=alert??rounds??activity;
-            Text(activity,r.x+48,r.y+35,15,alert!=null||waiting?amber:single && g.Wounded>0?accent:quiet,max:name.width-56);
+            if (single)
+            {
+                string rounds=!ShowSupport(g) && g.Wounded==0?AmmoReadout(g):null;
+                if (over && rounds!=null) hint=g.Role==Role.Tank?Join(rounds," / ",TankPolicy):UnitStores(g);
+                TaskSummary(g,r.x+48,r.y+35,name.width-56,15,rounds:rounds);
+            }
+            else Text("Group selected",r.x+48,r.y+35,15,quiet,max:name.width-56);
             if (!single || Game.CanOrder(g))
                 StationButton(new Rect(name.xMax+2,r.y+6,77,38),"Hold   X",Action.Halt,0,paper);
             StationButton(new Rect(r.xMax-88,r.y+6,80,38),"Details",Action.ToggleUnit,0,ice,"Show people, supplies and orders");

@@ -1106,11 +1106,14 @@ namespace Siltline
             return result;
         }
 
-        internal Receipt Refund(int index)
+        internal Receipt RefundTicket(int ticket)
         {
-            if ((uint)index>=Game.Own.Queue.Count) return new Receipt { Error=BattleOrder.Stale };
-            var item=Game.Own.Queue[index];
-            return Order(new BattleOrder(Request.Refund,value:index) { Ticket=item.Ticket });
+            // The queue can advance between drawing a button and handling its click.
+            var queue=Game.Own.Queue;
+            for (int i=0;i<queue.Count;i++)
+                if (queue[i].Ticket==ticket)
+                    return Order(new BattleOrder(Request.Refund,value:i) { Ticket=ticket });
+            return new Receipt { Error=BattleOrder.Stale };
         }
 
         void OrderSupply(Site site,Group group,Group selected=null)
@@ -1347,7 +1350,7 @@ namespace Siltline
                     {
                         var item=Game.Own.Queue[i];
                         if (item.Outpost!=hud.Outpost || item.Fleet!=(hit.action==Action.Fleet) || !item.Fleet && item.Stats.OrderId!=hit.value) continue;
-                        Act(Action.CancelProduction,i);
+                        Act(Action.CancelProduction,item.Ticket);
                         break;
                     }
                     return;
@@ -2176,7 +2179,7 @@ namespace Siltline
 #endif
                     break;
                 case Action.CancelProduction:
-                    Result(Refund(id).Error,"Order cancelled / resources refunded");
+                    Result(RefundTicket(id).Error,"Order cancelled / resources refunded");
                     break;
                 case Action.Fleet:
                     Result(Order(new(Request.Fleet)).Error,$"Convoy truck ordered / {Game.Own.ConvoySeconds}s at {Game.Sites[0].Name}");

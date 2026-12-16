@@ -417,7 +417,7 @@ namespace Siltline
                 case Action.SupplyPage: routePage=Mathf.Max(0,routePage+id); return;
                 case Action.SupplyStep: routeStep=id; routePage=0; return;
                 case Action.SupplyOrder:
-                    if (truckOrder!=null) play.Refund(Game.Own.Queue.IndexOf(truckOrder));
+                    if (truckOrder!=null) play.RefundTicket(truckOrder.Ticket);
                     else routeNotice=play.Order(new(Request.Recruit,value:(int)Role.Hauler)).Error;
                     return;
                 case Action.CancelSupply:
