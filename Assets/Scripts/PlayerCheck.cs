@@ -3535,6 +3535,8 @@ namespace Siltline
             Timings.Reset();
             var start=game.RollCallCounts;
             var frames=new System.Collections.Generic.List<double>(4000);
+            var peak=new double[(int)Timings.Part.Counters+1];
+            int over=0;
             var clock=System.Diagnostics.Stopwatch.StartNew();
             double last=0, captureMs=0;
             const int captureFrame=1800;
@@ -3553,6 +3555,11 @@ namespace Siltline
                 double now=clock.Elapsed.TotalMilliseconds;
                 frames.Add(now-last);
                 last=now;
+                // The per-system maxima usually belong to different frames.
+                double drawn=Timings.Last(Timings.Part.View);
+                if (drawn>4) ++over;
+                if (drawn>peak[(int)Timings.Part.View])
+                    for (var p=Timings.Part.View;p<=Timings.Part.Counters;p++) peak[(int)p]=Timings.Last(p);
                 if (frame==captureFrame)
                 {
                     // Save forces a second render and a synchronous pixel readback.
@@ -3572,6 +3579,9 @@ namespace Siltline
             Debug.Log($"LOAD radio buffers with live view: {end.fresh-start.fresh} fresh arrays for {end.sent-start.sent} roll calls");
             Debug.Log("LOAD simulation per tick "+Timings.Report(Timings.Part.Tick,Timings.Part.Routes));
             Debug.Log("LOAD view per frame "+Timings.Report(Timings.FirstView,Timings.Part.Counters));
+            Debug.Log($"LOAD view over 4 ms: {over}/{frames.Count}. Peak frame ms: "+
+                string.Join(", ",Enum.GetValues(typeof(Timings.Part)).Cast<Timings.Part>()
+                    .Where(p=>peak[(int)p]>0).Select(p=>$"{p} {peak[(int)p]:F3}")));
             // Budgets are main-thread CPU time, so a busy Mac can't fail them.
             // Waiting shows up here instead, as freeze candidates to look at.
             int frozen=0;
