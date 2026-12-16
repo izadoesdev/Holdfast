@@ -68,8 +68,9 @@ def output(path):
 
 def save(image, path):
     try:
-        with load(path) as current:
-            if current.size == image.size and not ImageChops.difference(image,current).getbbox(alpha_only=False):
+        with Image.open(path) as current:
+            if (current.mode == image.mode and current.size == image.size and
+                    not ImageChops.difference(image,current).getbbox(alpha_only=False)):
                 return
     except FileNotFoundError:
         pass
