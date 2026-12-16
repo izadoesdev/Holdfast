@@ -402,9 +402,9 @@ namespace Siltline
                 "Press U to see the queue and estimated finish times.",
                 "Do first moves a study and its prerequisites to the front.",
                 "The lab finishes its current study before switching."),
-            ("Updates",46,Picture(Role.Workshop),"Resume a download",
-                "Open Updates to see the size and time remaining.",
-                "Brief interruptions retry automatically. You can pause too.",
+            ("Updates",46,Picture(Role.Workshop),"Smaller downloads",
+                "The updater picks the smallest remaining download.",
+                "Pause and resume without losing your progress.",
                 "Choose Install and restart when you're ready.")
         };
 
