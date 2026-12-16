@@ -815,20 +815,34 @@ namespace Siltline
             Shade(face,over?raised:slate,dark,true);
 
             // A short row puts the art to the left, leaving both lines clear.
-            float art=beside?Mathf.Min(face.height*1.1f,face.width-100):Mathf.Min(face.width*1.06f,face.height*1.24f);
+            float art=beside?Mathf.Min(face.height*1.1f,face.width-100):Mathf.Min(face.width*1.04f,face.height*1.09f);
             float cx=beside?face.x+art*.5f:face.center.x;
-            float cy=face.center.y;
+            float cy=face.center.y+(beside?0:3);
+            // Align heads below the price. A centred full-height figure puts
+            // its helmet behind the personnel count on three-across cards.
+            if (!beside && insignia>=0)
+            {
+                art=face.height;
+                cx+=6;
+                cy=face.y+19+art*.5f;
+            }
             float size=annex>=0?art*.73f:art;
             float offset=annex>=0?size*.24f:0;
             var tint=new Color32(255,240,210,255);
             if (dim) tint=Fade(tint,.62f);
-            if (annex>=0) OrderPortrait(annex,face,cx+offset,cy-offset*.34f,size,Fade(tint,.77f));
-            if (ring) RingPortrait(new Vector2(cx,cy),Mathf.Min(size,face.width));
-            else OrderPortrait(picture,face,cx-offset,cy+offset*.34f,size,tint);
+            if (beside && insignia>=0)
+                Icon(insignia,cx-16,cy-16,32,dim?quiet:paper);
+            else if (ring) RingPortrait(new Vector2(cx,cy),Mathf.Min(size,face.width));
+            else
+            {
+                if (annex>=0) OrderPortrait(annex,face,cx+offset,cy-offset*.34f,size,Fade(tint,.77f));
+                OrderPortrait(picture,face,cx-offset,cy+offset*.34f,size,tint);
+            }
             if (!beside)
             {
-                Shade(new Rect(face.x,face.y,face.width,32),dark,Fade(dark,0),true);
-                float depth=note!=null || locked?30:14;
+                Block(face.x,face.y,face.width,12,dark);
+                Shade(new Rect(face.x,face.y+12,face.width,17),dark,Fade(dark,0),true);
+                float depth=note!=null?30:14;
                 Shade(new Rect(face.x,face.yMax-depth-26,face.width,26),Fade(dark,0),dark,true);
                 Block(face.x,face.yMax-depth,face.width,depth,dark);
                 if (insignia>=0) Icon(insignia,face.x+5,face.y+25,19,paper);
@@ -854,15 +868,12 @@ namespace Siltline
             float right=wide?face.xMax-110:face.xMax-6;
             float label=wide?face.center.y-(note==null?0:8):face.yMax-inset;
             float status=wide?face.center.y+8:beside?face.center.y:label-16;
-            float start=left;
-            if (locked)
-            {
-                Padlock(left,beside?label:status,paper);
-                if (beside) left+=16;
-                else start+=16;
-            }
-            Text(name,left,label,17,dim?quiet:white,Type.Heavy,max:right-left);
-            Text(note,start,status,13,active?amber:paper,Type.Heavy,max:right-start);
+            float nameLeft=beside && locked?left+16:left;
+            float statusRight=!beside && locked?right-16:right;
+            if (locked) Padlock(beside?left:right-12,beside?label:status,paper);
+            if (beside) Text(name,nameLeft,label,17,dim?quiet:white,Type.Heavy,max:right-nameLeft);
+            else Text(Upper(name),left,label,15,dim?quiet:white,Type.Heavy,spacing:.65f,max:right-left);
+            Text(note,left,status,13,active?amber:paper,Type.Heavy,max:statusRight-left);
             if (active || over) Block(face.x,face.yMax-2,face.width,2,amber);
         }
 

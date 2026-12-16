@@ -103,6 +103,7 @@ the unit. [More about units](README.md#watching-the-units).
 ## Building and digging
 
 Press **Z** for **Build → Base**. Press it again for **Defence**.
+Under the small map, the tent opens **Base** and the shield opens **Defence**.
 Choose a card and point at the field. Green means you can place the order.
 If the preview is red, read the reason. **Find open ground** moves the
 camera to a possible site. Click to commit.
@@ -125,8 +126,9 @@ job and press **Delete** or **Backspace**. [How crews take work](README.md#autom
 
 ## Recruiting
 
-Open **Recruit**. Choose **Infantry**, **Ground** or **Support**, then
-click a card. Each order reserves supplies, people and a unit slot at
+Open **Recruit**. Under the small map, choose the people icon for **Infantry**,
+the tracked vehicle for **Ground** or the truck for **Support**. Click a card.
+Each unit order reserves supplies, people and a unit slot at
 once. The first delivery brings six people. A new Infantry squad needs
 all six and 85 supplies. Allow 16 seconds for dispatch, then travel time.
 
