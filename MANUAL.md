@@ -139,7 +139,7 @@ front. Your current study continues and a paused queue stays paused.
 The queue estimates when each study will finish using lab income and
 earlier work. Earning extra RP can shorten the wait.
 
-If progress stops, check the message beside the study. **Game paused**
+If progress stops, check the message beside the study. **Paused**
 means the match clock has stopped. **Queue paused** means you can pick
 **Resume queue** to start the next study. A shortfall appears as the
 number of RP you still need. If the lab goes offline, rebuild or retake
