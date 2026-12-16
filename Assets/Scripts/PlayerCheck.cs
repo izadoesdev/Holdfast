@@ -6032,6 +6032,8 @@ namespace Siltline
                 if (wholeUnit) Need(squad.Archived(game.Ticks),"the wiped-out unit was never archived");
                 yield return Frames(3);
                 Need(!field.Following,wholeUnit ? "following survived the unit's loss" : "following survived the person's death");
+                // Measure the stop before selecting the squad starts a new camera glide.
+                yield return Calm(wholeUnit ? "followed unit destroyed" : "followed person died");
                 if (!wholeUnit)
                 {
                     int leader=squad.LeaderSlot;
@@ -6060,9 +6062,9 @@ namespace Siltline
                     }
                     Debug.Log($"CAMERA Follow and I picked slot {leader} after handover and cycled {count} people");
                     field.Act(Action.Group,squad.Id);
+                    Need(!field.Following,"returning to the squad did not end Follow");
                     if (hud.UnitDetails) field.Act(Action.ToggleUnit);
                 }
-                yield return Calm(wholeUnit ? "followed unit destroyed" : "followed person died");
             }
 
             // 13. Menus opened mid-gesture.
