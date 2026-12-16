@@ -12,7 +12,8 @@ namespace Siltline
         {
             var lan=field.Lan;
             const string local="127.0.0.1";
-            bool countSet=Flag("-lan-players"), versus=Flag("-lan-versus"), multi=countSet || versus;
+            bool victoryReplay=Flag("-lan-victory-replay");
+            bool countSet=Flag("-lan-players"), versus=victoryReplay || Flag("-lan-versus"), multi=countSet || versus;
             int players=2,seat=host ? 0 : 1;
             if (multi && (countSet && !int.TryParse(Value("-lan-players"),out players) || players is <2 or >4 ||
                 !host && (!Flag("-lan-guest") || !int.TryParse(Value("-lan-seat"),out seat) || seat<1 || seat>=players)))
@@ -63,14 +64,64 @@ namespace Siltline
                 Save(lens,target,"Lan"+name);
             }
 
+            IEnumerator VictoryReplay()
+            {
+                var match=field.Game;
+                int deadline=match.Rules.Deadline;
+                // Hold the shared clock through the trip to Main. Once admitted, the
+                // guest needs multiple 32-entry batches even at 256 ticks per frame.
+                // The host has just three 4x frames left to play.
+                yield return Until(()=>match.Winner!=0 || match.Ticks>=deadline-12 && (host || lan.Paused),
+                    "pause before victory",180);
+                int pausedAt=match.Ticks;
+                Verify(match.Winner==0 && lan.Speed==4,"missed the pause before victory");
+                if (host)
+                {
+                    field.Act(Action.Pause);
+                    yield return Until(()=>!lan.Seats[1].Connected,"guest departure");
+                    yield return Until(AllSeated,"guest readmission",90);
+                    Verify(lan.Paused && lan.HandoverTick==pausedAt,"lost the paused handover");
+                    field.Act(Action.Pause);
+                }
+                else
+                {
+                    yield return Leave();
+                    field.Act(Action.Lan);
+                    lan.Join(local);
+                }
+
+                // Sample the first winning frame, before the guest can apply Play.
+                uint frozen=0;
+                yield return Until(()=>{
+                    if (field.Game.Winner==0) return false;
+                    Verify(host ? lan.Seats[1].Connected && !lan.Seats[1].Ready :
+                        lan.Stage==LanStage.Loading && field.Game!=match,"victory missed the replay");
+                    frozen=field.Game.LanFingerprint();
+                    return true;
+                },"winning frame during replay",120);
+
+                // Only the host marks the seat ready when Caught completes after victory.
+                yield return Until(()=>field.Menu==Panel.Report && (!host || lan.Seats[1].Ready),"replay report",120);
+                var report=field.Game;
+                Verify(lan.Active && lan.LocalSeat==seat && report.Viewer==match.Viewer && lan.HandoverTick==pausedAt &&
+                    lan.Confirmed==deadline && !lan.Paused && lan.Speed==4,"lost the seat, handover or clock");
+                Verify(report.Ticks==deadline && report.Result==Ending.Held && report.Winner==1 &&
+                    report.LanFingerprint()==frozen,"winning frame changed");
+                Debug.Log($"LAN {role} victory replay tick {report.Ticks}, winner {report.Winner}, hash {frozen:X8}");
+                Capture(role+"VictoryReplayReport");
+                yield return Leave();
+            }
+
             field.Act(Action.Lan);
             yield return null;
             Verify(field.Menu==Panel.Lan && lan.Stage==LanStage.Browse,"no lobby");
             if (multi)
             {
-                int last=players-1;
+                Verify(!victoryReplay || players==2,"victory replay needs two players");
+                int last=players-1,minutes=victoryReplay ? 5 : 10;
                 var district=players==2 ? District.DryHollow : players==3 ? District.WhiteBasin : District.Alder;
                 var mode=players==2 ? BattleMode.Conquest : players==3 ? BattleMode.Breakthrough : BattleMode.TownControl;
+                if (victoryReplay) mode=BattleMode.Holdout;
                 if (host)
                 {
                     field.Act(Action.LanHost);
@@ -91,7 +142,7 @@ namespace Siltline
                     field.Act(Action.ChooseFaction,(int)Faction.Frontier);
                     field.Act(Action.District,(int)district);
                     field.Act(Action.ChangeMode,(int)mode);
-                    field.Act(Action.Duration,10);
+                    field.Act(Action.Duration,minutes);
                     field.Act(Action.Deploy);
                     Verify(lan.Revision>revision && lan.StartBlocker!=null,"start remained enabled");
                     for (int i=1;i<players;i++) Verify(!lan.Seats[i].Ready,"stale ready for seat "+i);
@@ -124,7 +175,7 @@ namespace Siltline
                 Verify(match.Own.Faction==(side>0 ? Faction.Frontier : Faction.Union) &&
                     match.Own.Faction!=match.Foe.Faction,"factions lost in transit");
                 foreach (var unit in match.OwnGroups) Verify(unit.Side==lan.LocalSide,"another side in own groups");
-                Verify(match.Rules.Mode==mode && match.Rules.Minutes==10 && match.Rules.Equals(lan.Rules) &&
+                Verify(match.Rules.Mode==mode && match.Rules.Minutes==minutes && match.Rules.Equals(lan.Rules) &&
                     match.Map.Layout.Id==district && lan.Map==district,"settings differed");
                 if (host)
                 {
@@ -144,6 +195,11 @@ namespace Siltline
                     && field.MatchSpeed==4,"shared orders");
                 Verify(field.Selection.Count==(command ? 1 : 0) && (!command || field.First==match.OwnGroups[2]),"selection leaked");
                 yield return Until(()=>lan.Confirmed>=500,"shared clock");
+                if (victoryReplay)
+                {
+                    yield return VictoryReplay();
+                    yield break;
+                }
                 if (seat==last)
                 {
                     int before=match.Ticks;
