@@ -114,16 +114,26 @@ namespace Siltline.Editor
             return info.ToString();
         }
 
-        static string PublicBoard(Skirmish game)
+        // Older recordings labelled the last point paid. Replay their exact
+        // observations and preference lifetimes, including the capture second.
+        static int BoardIncome(Town town,bool legacy) => legacy ? town.Scoring : town.Income;
+
+        static string PublicBoard(Skirmish game,bool legacy)
         {
             if (!game.Rules.Towns) return EconomyBoard(game);
             var board=new System.Text.StringBuilder();
             board.Append($"t={game.Ticks/20} us={game.RivalScore} them={game.CompanyScore} goal={game.Rules.TownTarget}");
+            if (!legacy)
+            {
+                var (blue,red,winner,seconds)=Town.Forecast(game.Towns,game.Rules.TownTarget,game.CompanyScore,game.RivalScore);
+                string forecast=winner<0?"us":winner>0?"them":seconds>0?"tie":"none";
+                board.Append($" usRate={red} themRate={blue} forecast={forecast} forecastSeconds={seconds}");
+            }
             for (int i=0;i<game.Towns.Count;++i)
             {
                 var town=game.Towns[i];
                 string owner=town.Owner<0?"ours":town.Owner>0?"theirs":"neutral";
-                string state=town.Contested?"contested":town.Scoring==0?"idle":"scoring";
+                string state=town.Contested?"contested":BoardIncome(town,legacy)==0?"idle":"scoring";
                 board.Append($" | {i+1} {town.Name} {owner} {state}");
             }
             return board.ToString();
@@ -422,11 +432,31 @@ namespace Siltline.Editor
             return $"{count} trials, rival wins={wins}, unfinished={unfinished}";
         }
 
+        // Capture actual resources before either commander can spend them.
+        static string Opening(Skirmish game,int limit) =>
+            $"map={game.Map.Layout.Id} mode={game.Rules.Mode} difficulty={game.Rules.Rival} faction={game.Rules.AlderFaction} "+
+            $"target={game.Rules.TownTarget} deadline={game.Rules.Deadline} hz={Production.TicksPerSecond} limit={limit} "+
+            $"supplies={game.Company.Supplies} staff={game.Company.Personnel} rivalSupplies={game.Rival.Supplies} rivalStaff={game.Rival.Personnel}";
+
+        static string Outcome(Skirmish game) =>
+            $"ticks={game.Ticks} winner={game.Winner} ending={game.Result} hash={game.StateHash():X16}";
+
+        static string RunInfo(string runner) =>
+            $"runner={runner} revision={Environment.GetEnvironmentVariable("SILTLINE_REVISION")??"unknown"}";
+
         static string Play(string folder,bool guided,bool replay,District map,BattleMode mode,Difficulty level,out int winner)
         {
-            Directory.CreateDirectory(folder);
-            if (!replay && Directory.GetFileSystemEntries(folder).Length!=0)
-                throw new InvalidOperationException("Use a fresh match directory");
+            string end=Path.Combine(folder,"result.txt");
+            string recorded=replay ? File.ReadAllText(end) : null;
+            bool legacy=recorded?.StartsWith($"{map} seed=",StringComparison.Ordinal)==true;
+            if (!replay)
+            {
+                Directory.CreateDirectory(folder);
+                if (Directory.GetFileSystemEntries(folder).Length!=0)
+                    throw new InvalidOperationException("Use a fresh match directory");
+            }
+            // Only an explicitly recorded stock game can replay without picks.
+            else if (recorded.StartsWith("controller=stock ",StringComparison.Ordinal)) guided=false;
             int offset=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_SEED_OFFSET")??"0");
             int seed=checked(new[]{17,43,89,137}[(int)map]+offset);
             int supplies=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_SUPPLIES")??"100");
@@ -438,14 +468,18 @@ namespace Siltline.Editor
             var company=new BaseProgress();
             var rival=new BaseProgress();
             game.EnableDuel();
+            const int limit=Production.TicksPerSecond*7200;
+            string opening=$"controller={(guided?"jev":"stock")} {Opening(game,limit)} seed={seed}";
+            if (replay && !legacy && !recorded.StartsWith(opening+" ",StringComparison.Ordinal))
+                throw new InvalidOperationException("Replay opening differs: "+opening);
             var activity=rules.Towns ? new Activity(game) : null;
             var simulation=new Stopwatch();
             var decisions=new Stopwatch();
             int rounds=0, expired=0;
-            while (game.Winner==0 && game.Ticks<20*7200)
+            while (game.Winner==0 && game.Ticks<limit)
             {
                 string file=Path.Combine(folder,(game.Ticks/20).ToString());
-                string board=PublicBoard(game);
+                string board=PublicBoard(game,legacy);
                 Debug.Log("JEV "+board);
                 if (replay)
                 {
@@ -458,7 +492,7 @@ namespace Siltline.Editor
                 }
                 Town watched=null;
                 Review review=Review.Periodic;
-                (int owner,bool contested,int scoring) snapshot=default;
+                (int owner,bool contested,int income) snapshot=default;
                 if (guided)
                 {
                     decisions.Start();
@@ -469,7 +503,7 @@ namespace Siltline.Editor
                         if (choice>=0 && untilChange)
                         {
                             watched=game.Towns[choice];
-                            snapshot=(watched.Owner,watched.Contested,watched.Scoring);
+                            snapshot=(watched.Owner,watched.Contested,BoardIncome(watched,legacy));
                         }
                     }
                     else game.Resident.PreferredStudy=choice<0 ? (Tech?)null : Studies[choice];
@@ -477,13 +511,13 @@ namespace Siltline.Editor
                 }
                 ++rounds;
                 simulation.Start();
-                for (int i=0;i<20*180 && game.Winner==0;++i)
+                for (int i=0;i<20*180 && game.Winner==0 && game.Ticks<limit;++i)
                 {
                     long start=activity==null ? 0 : Timings.Cpu;
                     game.Tick();
                     bool changed=activity?.Observe(game,Timings.Cpu-start)??false;
                     if (game.Ticks%20!=0) continue;
-                    if (watched!=null && snapshot!=(watched.Owner,watched.Contested,watched.Scoring))
+                    if (watched!=null && snapshot!=(watched.Owner,watched.Contested,BoardIncome(watched,legacy)))
                     {
                         game.Resident.PreferredTown=-1;
                         watched=null;
@@ -502,32 +536,39 @@ namespace Siltline.Editor
             // A Conquest game has no clock. Record uncompleted trials separately.
             if (game.Winner==0 && mode!=BattleMode.Conquest)
                 throw new InvalidOperationException("No result after two game hours");
-            string result=$"{map} seed={seed} rounds={rounds} {game.Result} {PublicBoard(game)} hash={game.StateHash():X16}";
-            string end=Path.Combine(folder,"result.txt");
+            string match=$"{opening} rounds={rounds} {Outcome(game)}";
+            string finalBoard=PublicBoard(game,legacy);
+            string result=legacy ? $"{map} seed={seed} rounds={rounds} {game.Result} {finalBoard} hash={game.StateHash():X16}" :
+                $"{match} | {finalBoard}";
             if (replay)
             {
-                if (File.ReadAllText(end)!=result) throw new InvalidOperationException("Replay result differs: "+result);
+                if (recorded!=result) throw new InvalidOperationException("Replay result differs: "+result);
             }
-            else File.WriteAllText(end,result);
-            activity?.Save(folder);
+            else
+            {
+                activity?.Save(folder);
+                File.WriteAllText(end,result);
+            }
             winner=game.Winner;
-            var stats=$"winner={winner} mode={mode} difficulty={level} studies={game.Resident.PreferredStarts} "+
+            string runner=RunInfo(replay?"JevReplay":guided?"Jev":"JevStock");
+            if (guided && !replay) runner+=$" version={Environment.GetEnvironmentVariable("SILTLINE_JEV_VERSION")??"unknown"}";
+            var stats=$"{runner} {match} studies={game.Resident.PreferredStarts} expired={expired} "+
                 $"simMs={simulation.ElapsedMilliseconds} waitMs={decisions.ElapsedMilliseconds}";
-            stats+=$" supplies={supplies} expired={expired}";
             if (mode==BattleMode.Conquest)
                 stats+=" "+company.Summary("company",game.Company)+" "+rival.Summary("rival",game.Rival);
             if (activity!=null)
             {
                 string objectives=activity.Summary(game);
                 stats+=" "+objectives;
-                Debug.Log($"OBJECTIVES map={map} difficulty={level} seed={seed} winner={winner} {objectives}");
+                Debug.Log($"OBJECTIVES {runner} {match} {objectives}");
             }
             File.WriteAllText(Path.Combine(folder,replay?"replay.txt":"timing.txt"),stats);
-            return $"{stats} {result}";
+            return $"{stats} | {finalBoard}";
         }
 
         public static string Run()
         {
+            const int rivalSeed=0, limit=20*60*Production.TicksPerSecond;
             var vale=Vale.Load();
             foreach (int seed in new[]{17,43,89,137,317,911})
             {
@@ -535,18 +576,17 @@ namespace Siltline.Editor
                 // draw order; no global RNG or dependence on wall time.
                 var random=new System.Random(seed);
                 int supplies=random.Next(0,121), staff=random.Next(0,13);
-                var game=new Skirmish(vale);
+                var game=new Skirmish(vale,new MatchRules(BattleMode.Conquest),rivalSeed);
                 game.EnableDuel();
                 foreach (var force in new[]{game.Company,game.Rival})
                 {
                     force.Supplies+=supplies;
                     force.Personnel+=staff;
                 }
+                string opening=Opening(game,limit);
                 var west=new Ledger();
                 var east=new Ledger();
-                // 20 Hz simulation at 4x: 80 steps per virtual second.
-                for (int second=0;second<300 && game.Winner==0;second++)
-                for (int i=0;i<80 && game.Winner==0;i++)
+                while (game.Ticks<limit && game.Winner==0)
                 {
                     game.Tick();
                     west.Observe(game,1,game.Headquarters,game.Rival);
@@ -556,8 +596,9 @@ namespace Siltline.Editor
                     throw new InvalidOperationException($"Inactive commander in duel {seed}");
                 west.Checkpoints=game.CompanyCheckpoints;
                 east.Checkpoints=game.Resident.Secured;
+                Debug.Log($"DUEL {seed} game {RunInfo("Duel")} rivalSeed={rivalSeed} {opening} {Outcome(game)}");
                 Debug.Log($"DUEL {seed} west {west.Summary(east)}");
-                Debug.Log($"DUEL {seed} east {east.Summary(west)} ticks={game.Ticks} hash={game.StateHash():X16}");
+                Debug.Log($"DUEL {seed} east {east.Summary(west)}");
             }
             return "6 seeded games, both sides, 20 simulated minutes or victory";
         }

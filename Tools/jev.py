@@ -22,7 +22,8 @@ import time
 MODEL = "jev-latest"
 HOST = "api.typesafe.ai"
 CHECKS = {"stock": "JevStock", "live": "Jev", "replay": "JevReplay"}
-RULES = ("Siltline Town Control is a five-flag points game. First to the goal wins. "
+RULES = ("Siltline Town Control is a five-flag points game. A lead at or above the goal wins. "
+         "Ties play on. The forecast accounts for empty flags expiring. "
          "Each scoring flag earns its owner one point per second. Contested and idle flags "
          "earn zero. We play as 'us'. Pick one flag to favour for the next 180 game seconds "
          "or leave the normal game AI in control. A preference does not guarantee ownership.")
@@ -42,19 +43,20 @@ def effect(flag):
     return "Add a currently idle flag to our score."
 
 
-def score_trend(score, flags, previous):
-    def read(text):
-        return {k: int(v) for k, v in (s.split("=") for s in text.split())}
+def score_trend(score, previous):
+    # The public HUD forecast includes the next payment, expiry and tiebreak.
+    def read(board):
+        return {k: v if k == "forecast" else int(v)
+                for k, v in (item.split("=") for item in board.split(" | ", 1)[0].split())}
 
     now = read(score)
-    trend = {"lead": now["us"] - now["them"]}
-    for side, owner in (("us", "ours"), ("them", "theirs")):
-        rate = sum(f.endswith(f" {owner} scoring") for f in flags)
-        remaining = now["goal"] - now[side]
-        trend[side] = {"pointsPerSecond": rate, "pointsNeeded": remaining,
-                       "secondsToGoalAtCurrentRate": math.ceil(remaining / rate) if rate else None}
+    trend = {"lead": now["us"] - now["them"],
+             "forecast": now["forecast"], "forecastSeconds": now["forecastSeconds"]}
+    for side in ("us", "them"):
+        trend[side] = {"pointsPerSecond": now[side + "Rate"],
+                       "pointsNeeded": max(0, now["goal"] - now[side])}
     if previous:
-        before = read(previous["board"].split(" | ", 1)[0])
+        before = read(previous["board"])
         trend["elapsedSeconds"] = now["t"] - before["t"]
         trend["leadChange"] = trend["lead"] - (before["us"] - before["them"])
     return trend
@@ -83,7 +85,7 @@ def town_prompt(board, version, previous):
             state["previousBoard"] = previous["board"]
             state["previousPick"] = previous["applied"]
     if version >= 5:
-        state["scoreTrend"] = score_trend(score, flags, previous)
+        state["scoreTrend"] = score_trend(score, previous)
         questions["priority"]["instructions"] = (
             "Choose the option most likely to improve our final score margin. Compare current scoring "
             "rates with the recent change in lead. An owned idle flag earns zero. If the standard "
@@ -273,7 +275,8 @@ def play(args):
     folder = args.folder.resolve()
     if args.mode != "replay" and folder.exists() and any(folder.iterdir()):
         raise ValueError("Use a new folder for each match")
-    env = dict(os.environ, SILTLINE_JEV_DIR=str(folder), SILTLINE_JEV_MAP=args.map,
+    env = dict(os.environ, SILTLINE_JEV_VERSION=str(args.version),
+               SILTLINE_JEV_DIR=str(folder), SILTLINE_JEV_MAP=args.map,
                SILTLINE_JEV_TARGET=str(args.target),
                SILTLINE_JEV_SUPPLIES=str(args.supplies), SILTLINE_JEV_SEED_OFFSET=str(args.seed_offset),
                SILTLINE_JEV_MODE=args.battle, SILTLINE_JEV_LEVEL=args.level, SILTLINE_JEV_BATCH=args.suite)
@@ -292,7 +295,7 @@ if __name__ == "__main__":
     parser.add_argument("--battle", choices=["TownControl", "Holdout", "Breakthrough", "Conquest"], default="TownControl")
     parser.add_argument("--level", choices=["Easy", "Regular", "Veteran"], default="Veteran")
     parser.add_argument("--supplies", type=int, choices=[100, 200, 300], default=100)
-    parser.add_argument("--seed-offset", type=int, default=0, help="add to each map seed for paired trials")
+    parser.add_argument("--seed-offset", type=int, default=0, help="add to each map's rival commander seed for paired trials")
     parser.add_argument("--target", type=int, choices=[2400, 3600, 4500, 5400], default=2400,
                         help="Town Control score target (4500 for standard length)")
     batch = parser.add_mutually_exclusive_group()

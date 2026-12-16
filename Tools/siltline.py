@@ -673,12 +673,22 @@ def stop(process, helpers):
 PRIORITY = ["-siltline-priority"] if os.environ.get("SILTLINE_PRIORITY") == "1" else []
 
 
+def revision():
+    try:
+        return subprocess.check_output(
+            ["git", "describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"],
+            cwd=ROOT, text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"  # A source export can still run and replay offline.
+
+
 def unity(method, args, log_name, timeout, show, watch=None):
     """Run a static editor method in a windowless editor on the staged project."""
     log = LOGS/f"{log_name}.log"
     code, text = run_logged([str(editor()), "-batchmode", "-quit", "-nographics", "-timestamps",
                              "-projectPath", str(STAGE), "-logFile", str(log), "-executeMethod", method]+args+PRIORITY,
-                            log, timeout, show, done=re.compile(r"Batchmode quit successfully invoked"), watch=watch)
+                            log, timeout, show, done=re.compile(r"Batchmode quit successfully invoked"), watch=watch,
+                            env=dict(os.environ, SILTLINE_REVISION=revision()))
     errors = dict.fromkeys(line.strip() for line in text.splitlines() if re.search(r"error CS\d{4}", line))
     if not watch:  # watch already reported each compiler error next to its save
         for line in list(errors)[:30]:
