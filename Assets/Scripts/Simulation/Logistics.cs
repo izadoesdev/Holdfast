@@ -20,7 +20,9 @@ namespace Siltline
         internal const int FleetLimit=4;
         public int Fleet { get; internal set; }=1;
         internal bool FleetFull => Fleet>=FleetLimit;
-        public int Interval => Fleet switch { 1=>Period,2=>36,3=>31,_=>28 };
+        static int IntervalFor(int fleet) => fleet switch { 1=>Period,2=>36,3=>31,_=>28 };
+        public int Interval => IntervalFor(Fleet);
+        internal int UpgradedInterval => IntervalFor(Fleet+1);
         public int Truck => (State==Freight.Homebound?Deliveries-1:Deliveries)%Fleet+1;
         public int Deliveries { get; private set; }
         public int Remaining => Mathf.CeilToInt((Due-tick)*Skirmish.Step);

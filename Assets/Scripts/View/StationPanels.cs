@@ -218,7 +218,7 @@ namespace Siltline
             string error=here?quote.result.Error:"Muster here first";
             string note=first==null ? null : first.Left<=0 ? BlockClock(first) :
                 Join(entry.count>1?Phrase("{0} × ",entry.count):null,first.Waiting?"Queued":Minutes(first.Seconds));
-            string help=error ?? (fleet?"Expand the main convoy. Shortens the next delivery cycle.":
+            string help=error ?? (fleet?ConvoyHint():
                 Join(Station.Name,Phrase(" · {0}s preparation · 1 unit slot",Game.Own.DispatchSeconds(role))));
             if (first!=null) help=Join(first.Left<=0?BlockReason(first):help,"  /  Right-click cancels last");
             var action=!here || quote.complete ? Action.Block : fleet?Action.Fleet:Action.Buy;

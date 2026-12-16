@@ -778,6 +778,13 @@ namespace Siltline
             return unit.Family==Role.Workshop ? Join(Phrase("+{0}% construction speed. ",Game.Own.WorkshopPercent),description) : description;
         }
 
+        string ConvoyHint()
+        {
+            var inbound=Game.Inbound;
+            return Join(Phrase("Convoy only  /  {0}s → ",inbound.Interval),
+                Phrase("{0}s  /  Next arrival unchanged",inbound.UpgradedInterval));
+        }
+
         string UnlockNote(Role role,out ResearchNode step)
         {
             var f=Game.Own;
@@ -820,7 +827,7 @@ namespace Siltline
                 else
                 {
                     hint=first?.Left<=0 ? Join(first.Name," / ",BlockReason(first)) :
-                        fleet?"Convoy truck / Shortens the next delivery cycle":UnitDescription(unit);
+                        fleet?ConvoyHint():UnitDescription(unit);
                     hint=Join(hint,"  /  ",check.Error??Join(Number(seconds),"s at ",source?.Name));
                     if (first!=null) hint=Join(hint,"  /  Right-click cancels last");
                 }
