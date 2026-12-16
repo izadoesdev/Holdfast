@@ -641,18 +641,20 @@ namespace Siltline.Editor
             foreach (var (count,vehicles,room) in new[] { (3,false,90), (4,false,90),
                 (8,false,0), (5,true,0), (4,true,0) })
             foreach (float height in new[]{208f,266f,423f,662f})
+            foreach (float scale in new[]{.5f,.58f,.75f,1f,1.4f})
             {
                 var area=new Rect(12,346,312,height-room);
-                var grid=new FieldHud.OrderGrid(area,count,vehicles);
+                var grid=new FieldHud.OrderGrid(area,count,vehicles,scale);
                 Require(grid.Bottom<=area.yMax+.01f,"Orders cover the queue or placement help");
                 for (int i=0;i<count;i++)
                 {
                     var slot=grid.Slot(i);
                     Require(area.Contains(slot.center) && slot.xMin>=area.x && slot.xMax<=area.xMax &&
                         slot.yMin>=area.y && slot.yMax<=grid.Bottom+.01f && slot.height>=40 &&
-                        slot.width>=(vehicles?250:150),"Order target out of bounds or too small");
+                        slot.width*scale>=75 && (scale>=.75f || slot.width>=(vehicles?250:150)),
+                        "Order target out of bounds or too small");
                     for (int j=0;j<i;j++)
-                        Require(!grid.Slot(j).Contains(slot.center),"One order covers another");
+                        Require(!grid.Slot(j).Overlaps(slot),"One order covers another");
                 }
             }
         }

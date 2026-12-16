@@ -615,7 +615,8 @@ namespace Siltline
             }
         }
 
-        // Vehicle rows use the full width. Other cards share rows in pairs.
+        // Three across needs at least the target width of a paired card at
+        // half scale (585 x 338), and enough height for art between labels.
         internal readonly struct OrderGrid
         {
             readonly Rect area;
@@ -623,26 +624,32 @@ namespace Siltline
             readonly float pitch;
             public readonly float Bottom;
 
-            public OrderGrid(Rect area,int count,bool vehicles)
+            public OrderGrid(Rect area,int count,bool vehicles,float scale)
             {
                 this.area=area;
-                columns=vehicles?1:2;
+                int portraitRows=(count+2)/3;
+                if (area.width*scale<3*78) columns=vehicles?1:2;
+                else columns=count==4 || area.height<portraitRows*78 ? 2 : 3;
                 int rows=(count+columns-1)/columns;
-                pitch=Mathf.Min(area.height/rows,vehicles?96:168);
+                pitch=Mathf.Min(area.height/rows,columns==1?96:columns==2?168:128);
                 Bottom=area.y+rows*pitch;
             }
 
-            public Rect Slot(int index) => new Rect(area.x+index%columns*area.width/columns,
-                area.y+(index/columns)*pitch,area.width/columns,pitch);
+            public Rect Slot(int index)
+            {
+                int row=index/columns;
+                float x=area.x+index%columns*area.width/columns;
+                return Rect.MinMaxRect(x,area.y+row*pitch,x+area.width/columns,area.y+(row+1)*pitch);
+            }
         }
 
         void ShowCards(Rect area,bool full)
         {
             bool plans=Cards[0].Command==Action.Blueprint;
             bool placing=plans && play.Mode==Tool.Build;
-            float room=plans ? (placing?90:62) : 0;
-            area.height-=room;
-            var grid=new OrderGrid(area,Cards.Length,Tab>=3);
+            // Showing Find open ground must not move the selected blueprint.
+            if (plans) area.height-=90;
+            var grid=new OrderGrid(area,Cards.Length,Tab>=3,Scale);
             Works? focus=placing?play.Construction:null;
             // Share scans across cards, never across HUD updates (even when paused).
             if (plans)
@@ -717,6 +724,7 @@ namespace Siltline
             }
             int building=buildCounts[(int)type];
             string note=building>0?Phrase("{0} in progress",building):
+                !over && !active?null:
                 type==Works.Research?Phrase("+1 RP every {0}s",ResearchNode.LabSeconds):
                 type==Works.Clinic?Phrase("Treats within {0} m",Game.Own.MedbayReach):
                 type==Works.Outpost?Phrase("{0} seats / assign teams",PostRoster.Capacity):
@@ -783,59 +791,72 @@ namespace Siltline
                     if (first!=null) hint=Join(hint,"  /  Right-click cancels last");
                 }
             }
-            string note=unlock??(complete?Phrase("{0}s cycle",Game.Inbound.Interval):
-                first==null?full && !fleet?"No unit slots":Phrase("{0}s",seconds):
-                first.Waiting?Phrase("{0} waiting",n):first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds));
-            Card(c,Picture(unit),fleet?"More deliveries":unit.NameFor(f.Faction),complete?"MAX":Number(price),
-                staff,check.Missing,over,n>0,index,note,next!=null,bust:unit.Human);
+            string note=null;
+            if (next!=null) note=over || f.ActiveStudy==next ? unlock : null;
+            else if (complete) note=Phrase("{0}s cycle",Game.Inbound.Interval);
+            else if (first!=null) note=first.Waiting?Phrase("{0} waiting",n):
+                first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds);
+            else if (full && !fleet) note="No unit slots";
+            else if (over) note=Phrase("{0}s",seconds);
+            Card(c,Picture(unit),fleet?"Convoy truck":unit.NameFor(f.Faction),complete?"MAX":Number(price),
+                staff,check.Missing,over,n>0,index,note,next!=null);
         }
 
         void Card(Rect c,int picture,string name,string cost,int staff,MissingResource missing,bool over,bool active,int index,string note,
-            bool locked=false,int annex=-1,bool bust=false,bool ring=false)
+            bool locked=false,int annex=-1,bool ring=false)
         {
-            bool tile=c.width<200;
-            bool tall=tile && c.height>=92;
             var face=new Rect(c.x+2,c.y+2,c.width-4,c.height-4);
-            Shade(face,over?raised:active?slate:Fade(slate,.72f),over?slate:ink,true);
-            Block(face.x,face.y,face.width,1,over?white:steel);
-            if (active) Block(face.x,face.y,3,face.height,amber);
+            bool wide=c.width>200;
+            bool beside=c.width>2*c.height;
+            bool dim=locked && !over;
+            Shade(face,over?raised:Fade(slate,.86f),over?slate:ink,true);
 
-            // Large tiles put prices beside the illustration. On a short
-            // screen move them below the caption to keep all orders visible.
-            float art=tile ? tall?83:Mathf.Min(48,face.height-18) : 68;
-            float artHeight=face.height-(tile?tall?41:18:0);
-            float cy=face.y+artHeight/2;
-            float size=Mathf.Min(art*(annex>=0?.64f:1),artHeight*(bust?.96f:1));
-            float x=face.x+3+(art-size)/2;
-            float top=cy-size*.5f;
-            float alpha=locked && !over?.58f:1;
-            if (annex>=0) Portrait(annex,x+size*.24f,top,size,alpha);
-            if (ring) RingPortrait(new Vector2(x+size*.5f,cy),size);
-            else Portrait(picture,annex>=0?x-size*.24f:x,top,size,alpha);
-            if (Keys && index<10) KeyCap(Number((index+1)%10),face.x+1,face.y+1,17);
+            // Keep the art below the price, or beside both lines on short cards.
+            float art=beside?Mathf.Min(face.height,face.width-102):Mathf.Min(face.width,face.height-20);
+            float cx=beside?face.x+art/2:face.center.x;
+            float cy=face.center.y+(beside?0:9);
+            float size=annex>=0?art*.66f:art;
+            float offset=annex>=0?size*.24f:0;
+            if (annex>=0) Portrait(annex,cx-size/2+offset,cy-size/2,size);
+            if (ring) RingPortrait(new Vector2(cx,cy),size);
+            else Portrait(picture,cx-size/2-offset,cy-size/2,size,dim?.65f:1);
+            if (!beside)
+            {
+                var foot=shadow;
+                foot.a=235;
+                float depth=note==null?6:19;
+                Shade(new Rect(face.x,face.yMax-depth-28,face.width,28),Fade(foot,0),foot,true);
+                Block(face.x,face.yMax-depth,face.width,depth,foot);
+            }
 
-            float left=face.x+(tall?9:art+7);
-            float right=face.xMax-(tile?5:102);
-            float mid=tall?face.yMax-22:cy;
-            bool slim=artHeight<36 && !tall;
-            Text(name,left,mid-(slim?7:9),slim?15:18,locked&&!over?quiet:white,Type.Heavy,max:right-left);
-            float line=mid+(slim?7:10);
-            if (locked) { Padlock(left,line,ice); left+=18; }
-            Text(note,left,line,slim?12:14,locked?ice:active?amber:quiet,max:right-left);
-
-            float price=tile ? tall?face.xMax-59:face.x+9 : right+4;
-            float y=tall ? cy-(staff>0?10:0) : tile?face.yMax-9:cy;
-            bool cash=missing!=MissingResource.Supplies;
-            Icon(11,price,y-8,16,cash?amber:accent);
-            Code(cost,price+19,y,cash?paper:accent,14);
+            float left=beside?face.x+art+5:face.x+6;
+            float price=wide?face.xMax-104:left;
+            float inset=beside?Mathf.Max(10,face.height/2-14):12;
+            float y=wide?face.center.y:face.y+inset;
+            var supplies=missing==MissingResource.Supplies?accent:amber;
+            Icon(11,price,y-7,14,supplies);
+            Text(cost,price+16,y,15,supplies,Type.Heavy);
             if (staff>0)
             {
-                bool people=missing!=MissingResource.Personnel;
-                if (tall) y+=21;
-                else price+=tile?78:59;
-                Icon(12,price,y-8,16,people?ice:accent);
-                Code(Number(staff),price+18,y,people?paper:accent,14);
+                var people=missing==MissingResource.Personnel?accent:paper;
+                Icon(12,price+48,y-7,14,people);
+                Text(Number(staff),price+64,y,15,people,Type.Heavy);
             }
+            if (Keys && index<10) KeyCap(Number((index+1)%10),face.xMax-18,face.y+1,17);
+
+            float right=wide?price-6:face.xMax-6;
+            float label=wide?face.center.y-(note==null?0:8):face.yMax-inset;
+            float status=wide?face.center.y+8:beside?face.center.y:label-16;
+            float start=left;
+            if (locked)
+            {
+                Padlock(left,beside?label:status,paper);
+                if (beside) left+=16;
+                else start+=16;
+            }
+            Text(name,left,label,beside?17:16,dim?quiet:white,Type.Heavy,max:right-left);
+            Text(note,start,status,13,active?amber:paper,Type.Heavy,max:right-start);
+            if (active || over) Block(face.x,face.yMax-2,face.width,2,amber);
         }
 
         // An overhead miniature of the same earth bank, open entrances and
