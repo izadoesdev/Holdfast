@@ -3,6 +3,7 @@ from functools import cache
 from math import sin, cos, pi
 from random import Random
 
+import bmesh
 import numpy as np
 from PIL import Image, ImageDraw
 from mathutils import Vector
@@ -383,6 +384,7 @@ class Cards:
     def __init__(self,*args):
         super().__init__(*args)
         self.cards=set()
+        self.bowed=set()
 
     def frond(self,p,tip,side,tile,bow=0):
         start = len(self.faces)
@@ -399,6 +401,7 @@ class Cards:
                 k=len(self.verts)
                 self.verts.extend((a-v*.8,a+v*.8,mid+v,mid-v,b+tip_side,b-tip_side))
                 for ids,t in (((k,k+1,k+2,k+3),1),((k+3,k+2,k+4,k+5),.5)):
+                    self.bowed.add(len(self.faces))
                     self.face(ids[::sign],tile,[(0,t),(1,t),(1,t-.5),(0,t-.5)][::sign])
         self.cards.update(range(start,len(self.faces)))
 
@@ -407,14 +410,22 @@ class Cards:
         if not self.cards:
             return obj
         data = obj.data
-        normals = [Vector((0,0,0)) for _ in data.loops]
+        normals = [(0,0,0)] * len(data.vertices)
         for index in self.cards:
             face = data.polygons[index]
             face.use_smooth = True
-            for corner in face.loop_indices:
-                p = data.vertices[data.loops[corner].vertex_index].co
-                normals[corner] = Vector((p.x,p.y,1.45)).normalized()
-        data.normals_split_custom_set(normals)
+            for i in face.vertices:
+                p = data.vertices[i].co
+                normals[i] = Vector((p.x,p.y,1.45)).normalized()
+        if self.bowed:
+            # Splitting twisted cards changes the local frame of each corner.
+            # Use the FBX exporter's triangulation before encoding split normals.
+            bm = bmesh.new()
+            bm.from_mesh(data)
+            bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if f.index in self.bowed])
+            bm.to_mesh(data)
+            bm.free()
+        data.normals_split_custom_set([normals[loop.vertex_index] for loop in data.loops])
         return obj
 
 
