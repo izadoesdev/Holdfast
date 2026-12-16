@@ -123,6 +123,7 @@ namespace Siltline
         static readonly int FieldTime = Shader.PropertyToID("_FieldTime");
         static readonly int PowderWeight = Shader.PropertyToID("_PowderWeight");
         static readonly int ContactWeight = Shader.PropertyToID("_ContactWeight");
+        static readonly Vector4 cutBlend=new(.045f,.46f,0,0);
         static readonly int NorthWake = Shader.PropertyToID("_NorthWake");
         static readonly int SouthWake = Shader.PropertyToID("_SouthWake");
         static readonly int OuterRipple = Shader.PropertyToID("_OuterRipple");
@@ -235,6 +236,7 @@ namespace Siltline
             Shader.SetGlobalFloat("_Frostmill",map.Layout.Winter?1:0);
             paint = company;
             turf = new Material(Resources.Load<Material>("Field/Meadow"));
+            turf.SetVector("_CutBlend",cutBlend);
             if (map.Layout.OpenCountry) turf.SetFloat("_Uplands",1);
             if (map.Layout.Winter)
                 turf.SetTexture("_Canopy",Resources.Load<Texture2D>(map.Layout.Id==District.WhiteBasin
@@ -689,7 +691,8 @@ namespace Siltline
                     var p=start+new Vector2(x,z)*.5f;
                     var edge=new Vector2(x%2,-(z%2))*.5f;
                     float depth=Battlefield.Deformation(field.CutWeight(p));
-                    float y=depth!=0 ? field.Bed(p)+depth : SurveyHeight(field,p);
+                    float y=SurveyHeight(field,p)+depth;
+                    if (depth<0) y=Mathf.Lerp(y,field.Bed(p)+depth,depth/FloorDrop);
                     if (points[i]!=p.World(y) || normals[i]!=vertices[i].Normal || !mask[i].Equals(vertices[i].Mask))
                         throw new System.InvalidOperationException($"Ground disagrees with survey or fresh cut at {p}");
                     if (mask[i].r!=0 && (x==0 && !tiles[patch.Key+Vector2Int.left].Fine ||
@@ -747,6 +750,10 @@ namespace Siltline
             }
         }
 
+        static readonly float FloorDrop=Battlefield.Deformation(Battlefield.TrenchFloor);
+        static byte SoilMask(float weight) => (byte)(Mathf.Clamp01(weight*.88f)*255+.5f);
+        internal static bool BareSoil(float weight) => SoilMask(weight)>=cutBlend.y*255;
+
         void Excavate(Vector2 start,int x0,int z0,int x1,int z1)
         {
             const int side=Edges+1;
@@ -757,11 +764,15 @@ namespace Siltline
                 var p=start+new Vector2(x,z)*.5f;
                 float weight=field.CutWeight(p);
                 float depth=Battlefield.Deformation(weight);
+                // Only diagonal midpoints differ from the bilinear bed. Start
+                // on the survey face and meet the boards at full depth.
+                if (depth<0 && (x&1)!=0 && (z&1)!=0)
+                    depth+=(field.Bed(p)-SurveyHeight(field,p))*(depth/FloorDrop);
                 heights[(z-z0+1)*span+x-x0+1]=depth;
                 if (weight==0 || x<x0 || x>x1 || z<z0 || z>z1) continue;
                 ref var vertex=ref vertices[z*side+x];
-                vertex.Mask.r=(byte)(Mathf.Clamp01(weight*.88f)*255+.5f);
-                if (depth!=0) vertex.Position.y=field.Bed(p)+depth;
+                vertex.Mask.r=SoilMask(weight);
+                vertex.Position.y+=depth;
             }
             // Add the half-metre change in grade to the original triangle's slope.
             for (int z=z0;z<=z1;z++)
@@ -771,7 +782,7 @@ namespace Siltline
                 float dx=heights[c-1]-heights[c+1], dz=heights[c-span]-heights[c+span];
                 if (dx==0 && dz==0) continue;
                 ref var n=ref vertices[z*side+x].Normal;
-                n=(n+new Vector3(dx,0,dz)*n.y).normalized;
+                n=(n+new Vector3(dx,0,dz)*n.y).normalized*n.magnitude;
             }
         }
 

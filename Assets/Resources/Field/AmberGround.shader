@@ -55,6 +55,7 @@ Shader "Siltline/Amber ground"
             half4 _ContactWeight;
             float _FieldTime;
             float _Frostmill, _Uplands;
+            half4 _CutBlend;
             float4 _RainRetention;
 
             struct Varyings
@@ -164,7 +165,7 @@ Shader "Siltline/Amber ground"
                 half3 grade = normalize(i.normal);
                 half3 n = grade;
                 half wet = 0, pool = 0;
-                half dug = smoothstep(.045,.46,i.dirtFog.x);
+                half dug = smoothstep(_CutBlend.x,_CutBlend.y,i.dirtFog.x);
                 half4 ground = 0;
                 half3 weather = 0;
                 half earth = 0;
@@ -230,7 +231,7 @@ Shader "Siltline/Amber ground"
                     albedo *= 1+breeze*(1-soil)*(1-stones)*(.045h+.23h*cover.b);
                     // The grain breaks up only the close edge. The distant blend
                     // must reach the same brush mask when the scans drop out.
-                    half cut = smoothstep(.045,.46,i.dirtFog.x*(.84h+.64h*loam.g));
+                    half cut = smoothstep(_CutBlend.x,_CutBlend.y,i.dirtFog.x*(.84h+.64h*loam.g));
                     albedo = lerp(albedo,half3(.36,.235,.157)*loam,cut);
                     earth=lerp(max(cut,lerp(soil,1,stones)),earth,distant);
                     if (reliefWeight>0)

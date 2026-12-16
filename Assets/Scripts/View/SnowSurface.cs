@@ -112,7 +112,7 @@ namespace Siltline
             float strength=1,float travel=0,float trackPitch=.26f)
         {
             if (!field.Layout.Winter || !Battlefield.Inside(at) || field.Bridge(at) || field.Shore(at)<.28f ||
-                field.Bed(at)<.15f || field.CutWeight(at)>.13f ||
+                field.Bed(at)<.15f || Landscape.BareSoil(field.CutWeight(at)) ||
                 width<=0 || length<=0 || strength<=0) return false;
             forward=forward.sqrMagnitude>.0001f ? forward.normalized : Vector2.up;
             var side=Vector2.Perpendicular(forward);
