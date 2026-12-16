@@ -23,7 +23,9 @@ namespace Siltline
         static int IntervalFor(int fleet) => fleet switch { 1=>Period,2=>36,3=>31,_=>28 };
         public int Interval => IntervalFor(Fleet);
         internal int UpgradedInterval => IntervalFor(Fleet+1);
-        public int Truck => (State==Freight.Homebound?Deliveries-1:Deliveries)%Fleet+1;
+        // Fleet upgrades affect the next dispatch, never the rig already on the road.
+        int tripTruck;
+        public int Truck => Visible ? tripTruck : Deliveries%Fleet+1;
         public int Deliveries { get; private set; }
         internal bool Blocked { get; private set; }
         public int Remaining => Mathf.CeilToInt((Due-tick)*Skirmish.Step);
@@ -118,6 +120,7 @@ namespace Siltline
                 due+=Interval*20;
             }
             Position=next;
+            if (visible && !Visible) tripTruck=Truck;
             Visible=visible;
             Loaded=!leaving && left>0;
             State=leaving ? Freight.Homebound : !visible ? Freight.Loading :

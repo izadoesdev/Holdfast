@@ -287,15 +287,16 @@ namespace Siltline
                 int side=game.Relative(owner.Side);
                 incoming??=Create(stats,side,0);
                 var aid=owner.AidInTransit;
+                bool useTruck=owner.RoadCarrier==null;
                 if (owner.FreeTowns && aidTrip?.Order!=aid)
                 {
                     aidTrip?.Clear();
                     aidTrip=aid==null ? null : new AidTrip(this,aid,side);
-                    incoming.Body.gameObject.SetActive(aid?.Route!=AidRoute.Road);
+                    incoming.Body.gameObject.SetActive(useTruck);
                     incoming.Placed=false;
                 }
                 if (aid!=null) aidTrip.Display(this,owner.Inbound,phase,fraction);
-                if (aid?.Route!=AidRoute.Road) Hauler(owner,incoming,camera,phase,dt,fraction);
+                if (useTruck) Hauler(owner,incoming,camera,phase,dt,fraction);
             }
             else if (incoming!=null)
             {

@@ -17,11 +17,11 @@ namespace Siltline
             var unit=Profile.Orders[(int)Role.Line];
             var quote=RecruitQuote(unit);
             if (quote.result.Shortage)
-                return Join(Phrase("Next truck brings {0} people",Game.Own.NextRecruits),
+                return Join(Phrase("Next load brings {0} people",Game.Own.NextRecruits),
                     Phrase(" and {0} supplies.",Game.Own.NextStores));
             if (!quote.result.Success || Game.Personnel!=quote.staff) return null;
             return Join(Game.Own.UnitName(unit),Phrase(" will use all {0} people.",quote.staff),
-                Phrase(" Next truck +{0}.",Game.Own.NextRecruits));
+                Phrase(" Next load +{0}.",Game.Own.NextRecruits));
         }
 
         internal string RecruitProgress()

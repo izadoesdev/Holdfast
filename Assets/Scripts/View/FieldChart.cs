@@ -253,7 +253,7 @@ namespace Siltline
             {
                 var truck=MapPoint(Game.Inbound.Position);
                 Vehicle(truck,null);
-                if ((truck-mouse).sqrMagnitude<81) hint=InboundLabel();
+                if ((truck-mouse).sqrMagnitude<81) hint=Join(InboundName," / ",InboundLabel());
             }
             if(Game.HasRally)
             {
@@ -427,6 +427,7 @@ namespace Siltline
             return (status,supply ? (low?accent:calm) : (low?amber:ice));
         }
 
+        string InboundName => Game.Own.RoadCarrier?.Name ?? Phrase("Truck {0}",Game.Inbound.Truck);
         string InboundLabel() => DeliveryTiming.hold ?? (Game.Inbound.State==Freight.Homebound ?
             Game.Inbound.Activity : Join(Game.Inbound.Activity,Phrase(" / {0}s",Game.Inbound.Remaining)));
 
@@ -1175,7 +1176,7 @@ namespace Siltline
             }
             if(Game.Inbound.OnMap && Project(Game.Inbound.Position.World(Game.Map.Natural(Game.Inbound.Position)+3.7f),out var dock))
             {
-                if (near>.01f) Marker(dock,Phrase("Truck {0}",Game.Inbound.Truck),InboundLabel(),9,amber,Action.Block,0,bounds,ConvoyKey,alpha:near);
+                if (near>.01f) Marker(dock,InboundName,InboundLabel(),9,amber,Action.Block,0,bounds,ConvoyKey,alpha:near);
                 if (wide>.01f) { opacity=wide; Vehicle(dock,null,true); opacity=1; }
             }
             if(Game.HasRally && Project(Game.Rally.World(Game.Map.Elevation(Game.Rally)),out var rally))

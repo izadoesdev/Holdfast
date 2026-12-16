@@ -703,7 +703,7 @@ namespace Siltline.Editor
                 "inbound load changed or paid before unloading");
             game.Tick();
             Require(f.Supplies==start+stores+bus.Stores && f.Personnel==crew+bus.Recruits &&
-                f.AidInTransit==bus && f.NextAid==freight && f.NextRecruits==f.DeliveryRecruits+freight.Recruits &&
+                f.RoadCarrier==bus && f.NextAid==freight && f.NextRecruits==f.DeliveryRecruits+freight.Recruits &&
                 f.NextStores==f.DeliveryStores+freight.Stores,"wrong load credited or forecast");
             for (int i=0;trip.Visible && i<DeliverySchedule.First*Production.TicksPerSecond;i++) game.Tick();
             Require(!trip.Visible && f.AidInTransit==null && f.BookedAid==freight && game.BookAid(-1,2,freight)==null &&

@@ -135,6 +135,7 @@ namespace Siltline
     public sealed partial class Force
     {
         internal DistrictAid BookedAid, AidInTransit;
+        internal DistrictAid RoadCarrier => AidInTransit is { Route:AidRoute.Road } ? AidInTransit : null;
         internal DistrictAid NextAid => Inbound.BookingDelivery==Inbound.Deliveries+1 ? BookedAid : AidInTransit;
         internal int NextStores => DeliveryStores+(NextAid?.Stores ?? 0);
 

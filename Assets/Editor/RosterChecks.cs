@@ -745,8 +745,23 @@ namespace Siltline.Editor
             Require(Mathf.Approximately(progress,10f/DeliverySchedule.Period) && schedule.CycleProgress==progress &&
                 schedule.Remaining==DeliverySchedule.Period-10,"Fleet change moved a delivery already scheduled");
             for (int i=0;i<(DeliverySchedule.Period-10)*hz;i++) schedule.Advance();
-            Require(schedule.Deliveries==2 && schedule.CycleProgress==0 && schedule.Remaining==schedule.Interval,
+            Require(schedule.Deliveries==2 && schedule.Truck==2 && schedule.CycleProgress==0 && schedule.Remaining==schedule.Interval,
                 "Next delivery missed the fleet upgrade");
+
+            const int due=(DeliverySchedule.First+DeliverySchedule.Period)*hz;
+            foreach (int upgrade in new[]{due-DeliverySchedule.TravelTicks-DeliverySchedule.UnloadTicks,due+1})
+            {
+                var run=new DeliverySchedule(home);
+                for (int i=0;i<upgrade;i++) run.Advance();
+                run.Advance(null,offline:true);
+                run.Fleet=2;
+                Require(run.Blocked && run.Visible && run.Truck==1,"Fleet upgrade replaced a blocked truck");
+                for (int i=upgrade;i<due+DeliverySchedule.TravelTicks;i++)
+                {
+                    run.Advance();
+                    Require(!run.Blocked && run.Visible && run.Truck==1,"Convoy changed trucks before returning");
+                }
+            }
         }
 
         static void OrderTargets()

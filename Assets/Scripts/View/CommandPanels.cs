@@ -639,7 +639,7 @@ namespace Siltline
                 int orders=0;
                 foreach (var job in Game.Own.Queue) if (job.Source==depot) ++orders;
                 hint=Join(Join(depot.Name," / ",StockReport(depot)),Phrase(" / {0} queued",orders),
-                    depot==Game.Sites[0]?Join(" / ",hold??Phrase("Truck in {0}s",Game.Inbound.Remaining)):null);
+                    depot==Game.Sites[0]?Join(" / ",hold??Phrase("Delivery in {0}s",Game.Inbound.Remaining)):null);
             }
             if (hot) Paint(head,raised);
             Text(depot.Name,r.x+8,head.y+15,17,white,Type.Heavy,max:r.width-16);
