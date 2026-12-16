@@ -10,6 +10,10 @@ counts toward a win. Press **F1** for the Field guide or jump to the
 **Install** — Unzip the [latest release](https://github.com/izadoesdev/Siltline/releases/latest) for your computer and open Siltline. Keep the Windows game files together. For browser play, follow the [web instructions](Tools/Web-README.md).
 
 **Updates** — On Mac and Windows, open **Updates**, choose **Download**, then **Install and restart** when ready.
+You can pause a download and resume it later. After a lost connection, choose
+**Check again** and **Resume download**. The game reuses unchanged files when
+a smaller update is available. If a local file fails verification, download
+the full update from the same menu.
 
 On the title screen, choose **Learn to play** for a guided solo battle.
 Choose **New battle** to pick your faction, district, mode, supplies and difficulty

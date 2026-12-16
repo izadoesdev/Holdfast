@@ -48,6 +48,18 @@ prepared=yes
 ditto -x -k "$archive" new || failed "Could not unpack the update. Check free disk space."
 next="$stage/new/Siltline.app"
 [ -d "$next/Contents" ] && [ ! -L "$next" ] || failed "Missing Siltline app."
+# Reuse only these two sealed files. Never link the new app to its backup.
+for name in resources.assets resources.assets.resS; do
+    src="$app/Contents/Resources/Data/$name"
+    dst="$next/Contents/Resources/Data/$name"
+    [ -f "$dst.reuse" ] || continue
+    [ -f "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ] || failed "Game data changed. Download the full update."
+    cp -c "$src" "$dst" 2>/dev/null || cp "$src" "$dst" || failed "Could not copy game data. Check free disk space."
+    actual=$(openssl dgst -sha256 -r < "$dst")
+    [ "${actual%% *}" = "$(cat "$dst.reuse")" ] || failed "Game data changed. Download the full update."
+    rm "$dst.reuse"
+    [ ! -f cancel ] || exit 1
+done
 codesign --verify --strict --deep -R='identifier "game.siltline.vale"' "$next" || failed "The Mac game failed its signature check."
 [ "$(plutil -extract CFBundleShortVersionString raw -o - "$next/Contents/Info.plist")" = "$version" ] ||
     failed "The game version does not match the release."

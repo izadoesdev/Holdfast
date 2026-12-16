@@ -20,6 +20,20 @@ try {
     if (Test-Path -LiteralPath $next) { throw 'Staging folder already in use.' }
     $preparing = $true
     [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $next)
+    foreach ($name in @('resources.assets', 'resources.assets.resS')) {
+        $src = Join-Path $Root "Siltline_Data\$name"
+        $dst = Join-Path $next "Siltline_Data\$name"
+        if (![IO.File]::Exists("$dst.reuse")) { continue }
+        $reason = 'Game data changed. Download the full update.'
+        if (![IO.File]::Exists($src) -or ((Get-Item -LiteralPath $src).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw $reason }
+        $reason = 'Could not copy game data. Check free disk space.'
+        [IO.File]::Copy($src, $dst)
+        $reason = 'Game data changed. Download the full update.'
+        if ((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash -ne [IO.File]::ReadAllText("$dst.reuse")) { throw $reason }
+        [IO.File]::Delete("$dst.reuse")
+        if ([IO.File]::Exists($cancel)) { exit 1 }
+    }
+    $reason = 'Windows could not install the game. Check disk space and folder permissions.'
     foreach ($file in @('Siltline.exe','Siltline_Data/Managed/Assembly-CSharp.dll','MonoBleedingEdge','UnityPlayer.dll')) {
         if (!(Test-Path -LiteralPath (Join-Path $next $file))) { throw 'Incomplete Windows release.' }
     }

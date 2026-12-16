@@ -1,4 +1,5 @@
 """Run with python3 -m unittest discover -s Tools -p test_release.py."""
+import hashlib
 import os
 from functools import partial
 from http.client import HTTPConnection
@@ -57,7 +58,7 @@ class MacInstaller(unittest.TestCase):
         self.contents.mkdir(parents=True)
         self.original = self.contents.stat()
 
-    def prepare(self, identifier="game.siltline.vale", version="2.0", corrupt=False):
+    def prepare(self, identifier="game.siltline.vale", version="2.0", corrupt=False, compact=False):
         # Only stage a signed dummy. No test acknowledges the restart.
         with patch.object(tool, "PLATFORMS", self.root):
             app = tool.release_folder("mac")
@@ -67,11 +68,25 @@ class MacInstaller(unittest.TestCase):
             (macos.parent/"Info.plist").write_bytes(plistlib.dumps(dict(
                 CFBundleExecutable="Dummy", CFBundlePackageType="APPL",
                 CFBundleIdentifier=identifier, CFBundleShortVersionString="2.0")))
+            if compact:
+                data = Path("Contents/Resources/Data/resources.assets")
+                (app/data).parent.mkdir(parents=True)
+                (app/data).write_bytes(os.urandom(16384))
+                (self.current/data).parent.mkdir(parents=True)
+                shutil.copyfile(app/data, self.current/data)
+                old = self.root/"old.zip"
+                with zipfile.ZipFile(old, "w") as base:
+                    base.writestr("Siltline.app/Contents/Info.plist", plistlib.dumps(dict(CFBundleShortVersionString="1.0")))
+                    base.write(app/data, "Siltline.app/"+str(data))
             subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", app], check=True)
             archive = self.root/"Siltline-mac.zip"
             tool.write_archive("mac", {}, archive)
+            if compact:
+                archive = tool.compact_update("mac", old, archive)
+                if corrupt:
+                    (self.current/data).write_bytes(b"damaged")
         digest = tool.digest(archive)
-        if corrupt:
+        if corrupt and not compact:
             archive.write_bytes(b"interrupted download")
         self.game = subprocess.Popen(["/bin/sleep", "30"])
         self.addCleanup(self.game.wait)
@@ -101,6 +116,10 @@ class MacInstaller(unittest.TestCase):
     def test_corrupt_archive(self):
         self.prepare(corrupt=True)
         self.check_exit("verification")
+
+    def test_changed_local_data_rejects_compact_update_before_swap(self):
+        self.prepare(compact=True, corrupt=True)
+        self.check_exit("full update")
 
     def test_wrong_identifier(self):
         self.prepare(identifier="org.example.other")
@@ -180,6 +199,32 @@ class Release(unittest.TestCase):
 
     def package(self, expected=0):
         self.assertEqual(tool.main(["package", "windows", "--reuse"]), expected)
+
+    def test_compact_update_omits_only_matching_resources(self):
+        self.outputs.mkdir(parents=True)
+        old = self.outputs/"old.zip"
+        data = "Siltline_Data/resources.assets"
+        shared = os.urandom(16384)
+        for path, version in ((old, "2.3.3"), (self.archive, "2.3.4")):
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("Siltline_Data/StreamingAssets/version.txt", version)
+                z.writestr(data, shared)
+                z.writestr(data+".resS", version)
+        target = tool.digest(self.archive)
+        self.assertEqual(tool.main(["package", "windows", "--previous", str(self.archive)]), 1)
+        update = tool.compact_update("windows", old, self.archive)
+        self.assertEqual(update.name, f"Siltline-windows-from-2.3.3-{target[:16]}.update")
+        with zipfile.ZipFile(update) as z:
+            self.assertNotIn(data, z.namelist())
+            self.assertEqual(z.read(data+".reuse").decode(), hashlib.sha256(shared).hexdigest())
+            self.assertEqual(z.read(data+".resS"), b"2.3.4")
+        self.assertEqual(tool.digest(self.archive), target)
+        with self.assertRaises(tool.Failure):
+            tool.compact_update("windows", self.archive, old)
+        with zipfile.ZipFile(old, "w") as z:
+            z.writestr("Siltline_Data/StreamingAssets/version.txt", "2.3.3")
+            z.writestr(data, b"different")
+        self.assertIsNone(tool.compact_update("windows", old, self.archive))
 
     def test_windows_package_requires_complete_installable_payload(self):
         self.build()

@@ -21,6 +21,7 @@ Library/WebBuild. Each costs disk and a first import per checkout, but switching
 back keeps imports warm. Changed code still needs a new player build.
 """
 from contextlib import contextmanager, nullcontext, ExitStack
+from copy import copy
 from datetime import datetime
 from pathlib import Path
 import argparse
@@ -29,6 +30,7 @@ import glob
 import hashlib
 import json
 import os
+import plistlib
 import re
 import select
 import shutil
@@ -1200,11 +1202,72 @@ def write_archive(platform, files, archive):
             raise Failure(f"ZIP integrity failure: {bad}")
 
 
+def compact_update(platform, previous, archive):
+    """The desktop helpers can restore these large Unity files from an older install."""
+    mac = platform == "mac"
+    data = "Siltline.app/Contents/Resources/Data/" if mac else "Siltline_Data/"
+
+    def version(z):
+        if mac:
+            return plistlib.loads(z.read("Siltline.app/Contents/Info.plist"))["CFBundleShortVersionString"]
+        return z.read(data+"StreamingAssets/version.txt").decode("utf-8-sig").strip()
+
+    with zipfile.ZipFile(previous) as old, zipfile.ZipFile(archive) as new:
+        base, target = version(old), version(new)
+        if not all(re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", v) for v in (base, target)) or \
+                tuple(map(int, base.split("."))) >= tuple(map(int, target.split("."))):
+            raise Failure("the update base must be an older desktop release")
+        reuse = {}
+        for name in (data+"resources.assets", data+"resources.assets.resS"):
+            if name not in old.namelist() or name not in new.namelist():
+                continue
+            a, b = old.getinfo(name), new.getinfo(name)
+            if (a.file_size, a.CRC) == (b.file_size, b.CRC):
+                sha = digest(zipfile.Path(new, name))
+                if digest(zipfile.Path(old, name)) == sha:
+                    reuse[name] = sha
+        if not reuse:
+            return None
+        # A rebuilt full ZIP must never pick up a stale companion from an earlier build.
+        dest = archive.with_name(f"{archive.stem}-from-{base}-{digest(archive)[:16]}.update")
+        with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
+            pending = Path(tmp)/dest.name
+            with zipfile.ZipFile(pending, "w") as out:
+                for item in new.infolist():
+                    if item.filename in reuse:
+                        out.writestr(item.filename+".reuse", reuse[item.filename])
+                    else:
+                        # Keep Unix modes, including the executable bit on the Mac.
+                        with new.open(item) as source, out.open(copy(item), "w") as dest_file:
+                            shutil.copyfileobj(source, dest_file, 1024*1024)
+            with zipfile.ZipFile(pending) as rebuilt:
+                if rebuilt.testzip():
+                    raise Failure("invalid compact update")
+            if pending.stat().st_size >= archive.stat().st_size:
+                return None
+            pending.replace(dest)
+        return dest
+
+
 def cmd_package(options):
     platform = options.platform
     archive = PLATFORMS/f"Siltline-{platform}.zip"
     record = PLATFORMS/f".{platform}.build"
     stamp = PLATFORMS/f".{platform}.zip.sha256"
+
+    def report(message):
+        if not options.previous:
+            return message
+        try:
+            update = compact_update(platform, options.previous, archive)
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile, plistlib.InvalidFileException) as error:
+            raise Failure(f"cannot prepare desktop update: {error}") from error
+        return message+(f", {update} ({update.stat().st_size/1e6:.1f} MB)" if update else ", full ZIP only")
+
+    if options.previous and platform == "web":
+        raise Failure("--previous is for desktop releases only")
+    if options.previous and options.previous.resolve() == archive.resolve():
+        raise Failure("keep the previous ZIP outside the new package's output path")
     with StageLock("package"):
         wait_until_not_playing()
         if matches(record, "incomplete"):
@@ -1221,7 +1284,7 @@ def cmd_package(options):
             if options.reuse and archive.is_file() and matches(stamp, fingerprint([key, hashes(archive)])):
                 hashes.verify()
                 hashes.save()
-                return f"reused verified {archive}"
+                return report(f"reused verified {archive}")
         with tempfile.TemporaryDirectory(dir=PLATFORMS) as tmp:
             pending = Path(tmp)/archive.name
             write_archive(platform, files, pending)
@@ -1235,7 +1298,7 @@ def cmd_package(options):
         if options.reuse:
             save_key(stamp, verified)
             hashes.save()
-    return f"verified {archive} ({archive.stat().st_size//1048576} MB)"
+        return report(f"verified {archive} ({archive.stat().st_size//1048576} MB)")
 
 
 def executable(app):
@@ -1840,6 +1903,8 @@ def main(argv=None):
     build.add_argument("--platform", choices=TARGETS, help="release to Builds/Platforms (Mac universal, Windows x64 Mono or Web)")
     package = sub.add_parser("package", help="archive and test a platform release")
     package.add_argument("platform", choices=TARGETS)
+    package.add_argument("--previous", type=Path, metavar="ZIP",
+                         help="also package a smaller desktop update against a previous release ZIP")
     build.add_argument("--check", type=check_names, metavar="NAMES",
                        help="run Mac editor checks before building (all or comma-separated, even on reuse)")
     build.add_argument("--scenarios", type=check_names, metavar="NAMES",

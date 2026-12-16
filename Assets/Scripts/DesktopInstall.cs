@@ -100,7 +100,7 @@ namespace Siltline
             catch (IOException) { Abort("Could not verify the update. Your game is unchanged.",stopped); }
             catch (UnauthorizedAccessException) { Abort("The game folder is read-only.",stopped); }
             // A verified download may have changed or disappeared on disk.
-            if (Error!=null) update.Check();
+            if (Error!=null) update.InstallFailed();
         }
 
         internal void Abort(string reason=null,bool stopped=false)

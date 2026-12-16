@@ -77,10 +77,12 @@ from. The notes ship with the game and are available offline.
 
 ### Desktop updates
 
-Mac and Windows builds check for newer public versions at launch. **Updates**
-on the title screen lets you check again, download a verified ZIP, or turn on
-automatic downloads. **Install and restart** verifies the package again, backs
-up the current game and starts the new version. Back cancels preparation.
+Mac and Windows builds check for newer public versions at launch. Open **Updates**
+on the title screen to see the download size, pause or resume a download, or
+turn on automatic downloads. A matching smaller update reuses unchanged game
+data. If those files fail verification, choose **Download** for the full game.
+**Install and restart** checks the package again, backs up the current game
+and starts the new version. Back cancels preparation.
 Every computer in a LAN game needs the same build. Copies without
 the Updates menu need one manual upgrade from the
 [releases page](https://github.com/izadoesdev/Siltline/releases/latest).
@@ -496,6 +498,21 @@ Unity; a matching verified ZIP skips compression too. If packaging reports
 stale files, rerun both steps. Rebuilds with `--reuse` keep the last player
 in place until success. Modified or untracked old output is saved under
 `Builds/Platforms/.previous-*` for manual removal after verification.
+
+For desktop updates, pass the previous published ZIP for the same platform
+when packaging the new build. Keep that ZIP outside the output folder.
+
+```sh
+python3 Tools/siltline.py package mac --reuse --previous Builds/Release110Final/Siltline-mac.zip
+python3 Tools/siltline.py package windows --reuse --previous Builds/Release110Final/Siltline-windows.zip
+```
+
+Upload the full ZIP and any `.update` file reported by that command to the
+same GitHub release. Keep both filenames intact. The updater checks the
+installed version and the full ZIP's digest before choosing the smaller file.
+It verifies each reused file against the new build during installation.
+If both large Unity resources changed, the command reports only the full ZIP.
+Clients through 1.1.0 always take the full ZIP.
 
 ## Reports and decisions
 

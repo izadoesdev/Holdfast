@@ -469,11 +469,12 @@ namespace Siltline
             Text(status,x,y+112,30,white,Type.Heavy,max:page.width);
             string note=installer.Error ?? check.Error ?? (installer.Busy ? "Verifying the game before restart. Back cancels installation." :
                 ready ? "The game will close and reopen. Your previous version is kept as a backup." :
-                available || download ? $"{check.Size/1048576f:F0} MB from GitHub. Install from this menu when you are ready." :
+                (available || download) && check.SavedBytes>0 ? $"{check.Size/1e6:F0} MB download. Reusing game files saves {check.SavedBytes/1e6:F0} MB." :
+                available || download ? $"{check.Size/1e6:F0} MB from GitHub. Install from this menu when you are ready." :
                 "The game checks for new desktop releases when you open it.");
             Text(note,x,y+151,20,installer.Error!=null?amber:paper,max:page.width);
             Block(x,y+190,page.width,3,steel);
-            if (download || ready) Block(x,y+190,page.width*check.Progress,3,amber);
+            if (available || download || ready) Block(x,y+190,page.width*check.Progress,3,amber);
             Text("Download updates automatically",x,y+232,22,white,Type.Heavy);
             Text("Installation always waits for you.",x,y+263,19,quiet);
             if (!installer.Busy)
@@ -482,8 +483,9 @@ namespace Siltline
                 Button(new Rect(x+167,y+343,142,52),"What's new [N]",Action.WhatsNew);
                 Button(new Rect(x+321,y+343,129,52),"View releases",Action.ReleasePage);
                 if (state is not (DesktopUpdate.Phase.Disabled or DesktopUpdate.Phase.Checking))
-                    Button(new Rect(page.xMax-298,y+343,298,52),ready?"Install and restart":available?"Download":
-                        download?"Cancel download":"Check again",Action.GetUpdate,!download,(int)state);
+                    Button(new Rect(page.xMax-298,y+343,298,52),ready?"Install and restart":
+                        available ? (check.Progress>0?"Resume download":"Download") :
+                        download?"Pause download":"Check again",Action.GetUpdate,!download,(int)state);
             }
             Block(x,y+311,page.width,1,steel);
             Button(new Rect(x,y+343,155,52),installer.Busy?"Cancel":"Back   [Esc]",Action.Back);
