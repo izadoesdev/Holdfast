@@ -160,6 +160,16 @@ namespace Siltline.Editor
 
         static void Territory()
         {
+            Require(FieldHud.ControlFade(62,0,1)==0 && FieldHud.ControlFade(120,0,1)==0,
+                "control covered the field as soon as unit counters appeared");
+            float first=FieldHud.ControlFade(300,0,1f/60);
+            float wide=FieldHud.ControlFade(300,first,1);
+            Require(first>0 && first<wide && wide==1 && FieldHud.ControlFade(Battlefield.Width,wide,1)==wide,
+                "control snapped on or faded away at district zoom");
+            float returning=FieldHud.ControlFade(225,wide,1);
+            Require(returning>0 && returning<wide && FieldHud.ControlFade(42,returning,1f/60)==0,
+                "zooming back to a unit left control over close play");
+
             (byte own,byte foe) claim=default;
             (byte own,byte foe) Survey(byte own,byte foe) => FieldHud.HoldGround(ref claim,own,foe);
 
