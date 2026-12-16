@@ -187,6 +187,80 @@ namespace Siltline
             }
         }
 
+        // Share one cross-section at each bend. Limit the mitre to half
+        // of either leg so neighbouring cross-sections can't overlap.
+        static Vector2 Bank(Vector2 run,Vector2 next,float half)
+        {
+            var along=run.normalized;
+            if (next==Vector2.zero) return Vector2.Perpendicular(along)*half;
+            var tangent=along+next.normalized;
+            var edge=Vector2.Perpendicular(tangent)*(half/Mathf.Max(1,Vector2.Dot(tangent,along)));
+            float reach=Mathf.Abs(Vector2.Dot(edge,along));
+            float limit=Mathf.Min(run.magnitude,next.magnitude)*.5f;
+            return reach>limit ? edge*(limit/reach) : edge;
+        }
+
+        void Trench(List<Vector2> path,Color color,int? dug=null)
+        {
+            float half=Blueprint.Of(Works.Trench).Radius;
+            float skip=dug ?? 0;
+            var wash=color;
+            wash.a=dug.HasValue ? .15f : .36f;
+            Vector2? previous=null;
+            for (int i=1;i<path.Count;i++)
+            {
+                var a=path[i-1];
+                var b=path[i];
+                // Start square at the last actual cut. A partial leg has
+                // less room for its next corner than the original plan.
+                float length=(b-a).magnitude;
+                if (length<=skip) { skip-=length; continue; }
+                if (skip>0) { a=Vector2.Lerp(a,b,skip/length); skip=0; }
+                var start=previous ?? Vector2.Perpendicular((b-a).normalized)*half;
+                var edge=Bank(b-a,i+1<path.Count ? path[i+1]-b : default,half);
+                previous=edge;
+                var left=Lift(a-start);
+                var right=Lift(a+start);
+                var endLeft=Lift(b-edge);
+                var endRight=Lift(b+edge);
+                // At a hairpin, keep the diagonal inside the concave quad.
+                var cross=Vector2.Perpendicular(b-a+start+edge);
+                if (Vector2.Dot(cross,start)<0 || Vector2.Dot(cross,edge)<0)
+                    Quad(right,endRight,endLeft,left,wash,fill:true);
+                else Quad(left,right,endRight,endLeft,wash,fill:true);
+                if (dug.HasValue) { Dashes(a,b,stroke*2,color); continue; }
+                float inner=1-stroke*2/half;
+                Quad(left,Lift(a-start*inner),Lift(b-edge*inner),endLeft,color);
+                Quad(right,Lift(a+start*inner),Lift(b+edge*inner),endRight,color);
+                if (i+1<path.Count) Band(b-edge*.32f,b+edge*.32f,stroke*2,color);
+            }
+        }
+
+        void TrenchPreview(Color color)
+        {
+            foreach (var hub in field.TrenchHubs)
+                if (hub.Side==play.Game.Own.Side && hub.Active) Sockets(hub,ivory);
+            foreach (var job in play.Game.WorksInProgress)
+                if (!job.Line && job.Building==null && job.Plan.Placeable)
+                    Sockets(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side),amber);
+            if (play.PreviewLength>0)
+            {
+                Trench(play.PreviewRoute,color);
+                if (play.From.Attached) Landing(play.From,color);
+                else Ring(play.From.Point,Mathf.Max(.6f,stroke*4),stroke*2,amber);
+            }
+            var tip=play.PreviewRoute==null ? play.From : play.To;
+            if (!tip.Attached) Ring(tip.Point,Mathf.Max(.65f,stroke*4),stroke*1.8f,color);
+            else
+            {
+                // One target at the actual join. A short lead shows what
+                // snapped, without a second target at the raw mouse position.
+                if (!play.DiggingIn && (play.WorldMouse-tip.Point).sqrMagnitude>1)
+                    Dashes(play.WorldMouse,tip.Point,stroke*1.5f,color);
+                Landing(tip,color);
+            }
+        }
+
         void Landing(TrenchEnd end,Color color)
         {
             if (!end.Attached) return;
@@ -200,7 +274,8 @@ namespace Siltline
             for (int i=0;i<4;i++)
             {
                 var p=hub.Port(i);
-                if (!play.Game.PortOpen(hub,i)) continue;
+                if (play.From.Attached && p==play.From.Point || play.To.Attached && p==play.To.Point ||
+                    !play.Game.PortOpen(hub,i)) continue;
                 Ring(p,Mathf.Max(.44f,stroke*3),stroke,color);
                 Band(hub.Sill(i),p,stroke,color);
             }
@@ -334,6 +409,7 @@ namespace Siltline
                 }
                 else if (job.Type==Works.Outpost) Ring(job.Start,Skirmish.PostRadius,stroke*1.8f,tint,6);
                 else if (!job.Line) Site(job.Start,tint,job.Plan.Width,job.Plan.Depth,job.Yaw);
+                else if (job.Type==Works.Trench) Trench(job.Path,tint,job.Dug);
                 else Path(job.Path,job.Plan.Width,tint,false);
             }
             if (play.Mode==Tool.Select)
@@ -360,21 +436,10 @@ namespace Siltline
                 if (play.Builder != null && conversion == null && play.Builder.Id < play.View.VisibleGroups)
                     Dashes(play.View.Anchor(play.Builder).Ground(),play.PreviewRoute?[0] ?? play.BuildPoint,stroke*1.2f,amber);
                 if (conversion!=null) Outline(conversion,c);
+                else if (play.Mode==Tool.Build && play.Construction==Works.Trench) TrenchPreview(c);
                 else if (play.Mode == Tool.Build && play.Plan.Line)
                 {
-                    // The path as it will be dug or laid: trenches already zigzag and join.
-                    if (play.Construction==Works.Trench)
-                    {
-                        foreach (var hub in field.TrenchHubs)
-                            if (hub.Side==play.Game.Own.Side && hub.Active) Sockets(hub,ivory);
-                        foreach (var job in play.Game.WorksInProgress)
-                            if (!job.Line && job.Building==null && job.Plan.Placeable)
-                                Sockets(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side),amber);
-                    }
                     if (play.PreviewRoute!=null) Path(play.PreviewRoute, play.Plan.Width, c, true);
-                    Landing(play.From,c);
-                    Landing(play.To,c);
-                    if (play.Linking && !play.From.Attached) Ring(play.From.Point,.8f,stroke*2,amber);
                     Ring(p, .65f, stroke*1.8f, c);
                 }
                 else if (play.Mode == Tool.Rally) Ring(p, 1.8f, stroke, amber);
@@ -383,7 +448,7 @@ namespace Siltline
                     if (play.Construction!=Works.Outpost) Site(play.BuildPoint,c,play.Plan.Width,play.Plan.Depth,play.BuildYaw);
                     if (play.AccessLength>0)
                     {
-                        Path(play.AccessRoute,Blueprint.Of(Works.Trench).Width,c,true);
+                        Trench(play.AccessRoute,c);
                         Landing(play.To,c);
                     }
                     Landing(play.From,c);

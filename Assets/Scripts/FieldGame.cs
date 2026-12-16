@@ -118,7 +118,8 @@ namespace Siltline
         // Gun pits and bunkers (and outposts, built as bunkers) face +z.
         public int Front => Plan.Model is "MGNest" or "Bunker" or "Outpost" ? 1 : -1;
         // The path being drawn for a line of work, and the job under the cursor.
-        public readonly List<Vector2> Path = new List<Vector2>();
+        const float SampleStep = 2.4f;
+        public readonly List<Vector2> Path = new(40);
         readonly List<Vector2> drawing = new(40);
         readonly List<Vector2> trenchPreview = new(24);
         internal readonly List<Vector2> AccessRoute = new(12);
@@ -958,14 +959,7 @@ namespace Siltline
             else if (Mode!=Tool.Build) Invalid=null;
             else if (Conversion!=null) Invalid=Game.AdaptError(Conversion,Construction);
             else if (!Plan.Line) PreviewSite();
-            else if (Dragging || (Linking || DiggingIn) && !OverHud)
-            {
-                var path=Dragging || Linking ? Drawn() : DigPath(WorldMouse,Rig.Right);
-                var problem=Game.PlanLine(Game.Own,Construction,path,out var route,out From,out To,trenchPreview);
-                PreviewRoute=route;
-                PreviewLength=Mathf.CeilToInt(Assignment.PathLength(PreviewRoute));
-                Invalid=Linking && PreviewLength==0 ? null : Game.BuildError(Construction) ?? problem;
-            }
+            else if (Construction==Works.Trench ? !OverHud : Dragging) PreviewLine();
             else Invalid=OverHud ? null : Game.BuildError(Construction) ?? Game.GroundAt(Construction,WorldMouse);
             SuggestPlot();
             Builder = Mode==Tool.Build && !OverHud ?
@@ -1504,8 +1498,7 @@ namespace Siltline
                 }
             }
             // A line of work follows the cursor: a point every couple of metres.
-            if (Dragging && Mode == Tool.Build && Plan.Line && !Linking && (WorldMouse-Path[Path.Count-1]).sqrMagnitude > 2.4f*2.4f)
-                Path.Add(WorldMouse);
+            if (Dragging && Mode==Tool.Build && Plan.Line) TraceLine();
             if (Dragging && Mode==Tool.Build && !Plan.Line && (Pointer-DragStart).sqrMagnitude>144)
             {
                 if (!rotatingSite) { DigFrom=BuildPoint; rotatingSite=true; }
@@ -1568,13 +1561,12 @@ namespace Siltline
                 // The selected builders take the job (after their current one with
                 // Shift); with none selected the nearest idle crew picks it up.
                 bool shift = k != null && k.shiftKey.isPressed;
-                if (Construction==Works.Trench && !DiggingIn && !Linking &&
-                    Path.Count==1 && (Pointer-DragStart).sqrMagnitude<=Prefs.Drag.Value*Prefs.Drag.Value)
+                if (Construction==Works.Trench && !DiggingIn && !Linking && LineClick)
                 {
                     trenchStart=DigFrom;
                     return;
                 }
-                var path = Plan.Line ? Drawn() : null;
+                var path = Plan.Line ? Drawn(releasing:true) : null;
                 var at = Plan.Line ? path[0] : BuildPoint;
                 int crews = 0;
                 string builder=null;
@@ -1694,14 +1686,48 @@ namespace Siltline
             }
         }
 
-        // The dragged path with the cursor's current spot as its end.
-        public List<Vector2> Drawn()
+        bool LineClick => Path.Count==1 && (Pointer-DragStart).sqrMagnitude<=Prefs.Drag.Value*Prefs.Drag.Value;
+
+        void TraceLine()
         {
-            if (DiggingIn && Path.Count<=1 && (WorldMouse-DigFrom).sqrMagnitude<2.4f*2.4f)
-                return DigPath(WorldMouse,Rig.Right);
+            if (Construction==Works.Trench && OverHud) return;
+            if (Linking && Path.Count==1)
+            {
+                // A second click ends the link. Dragging from that click instead
+                // makes it a bend, preserving the anchor from the last order.
+                if (LineClick || (WorldMouse-DigFrom).sqrMagnitude<=SampleStep*SampleStep) return;
+                if ((DigFrom-Path[0]).sqrMagnitude>SampleStep*SampleStep) Path.Add(DigFrom);
+            }
+            if ((WorldMouse-Path[Path.Count-1]).sqrMagnitude>SampleStep*SampleStep) Path.Add(WorldMouse);
+        }
+
+        void PreviewLine()
+        {
+            var problem=Game.PlanLine(Game.Own,Construction,Drawn(),out var route,out From,out To,trenchPreview);
+            if (Construction==Works.Trench && !Linking && !DiggingIn && (!Dragging || LineClick))
+            {
+                // Before the first click, resolve just the landing with the same
+                // snap rules. A roof can be blocked while its port is clear.
+                settledAt=From.Point;
+                To=default;
+                Invalid=Game.BuildError(Construction) ?? Game.GroundAt(Construction,settledAt);
+                return;
+            }
+            PreviewRoute=route;
+            PreviewLength=Mathf.CeilToInt(Assignment.PathLength(route));
+            Invalid=Linking && PreviewLength==0 ? null : Game.BuildError(Construction) ?? problem;
+        }
+
+        // Only the active stroke contributes samples. A rejected or Shift-queued
+        // stroke leaves the next preview at its anchor.
+        public List<Vector2> Drawn(bool releasing=false)
+        {
+            bool trace=Dragging || releasing;
+            if (DiggingIn && (!trace || Path.Count<=1 && (WorldMouse-DigFrom).sqrMagnitude<SampleStep*SampleStep))
+                return DigPath(WorldMouse,Rig.Right,drawing);
             drawing.Clear();
-            if (trenchStart is Vector2 anchor) drawing.Add(anchor);
-            else drawing.AddRange(Path);
+            if (trace) drawing.AddRange(Path);
+            else drawing.Add(trenchStart ?? WorldMouse);
             if (drawing.Count<2 || (WorldMouse-drawing[drawing.Count-1]).sqrMagnitude>.0001f) drawing.Add(WorldMouse);
             // Smooth pen jitter without moving either landing or cutting sharp corners.
             if (Construction==Works.Trench && drawing.Count>2)
@@ -1710,8 +1736,14 @@ namespace Siltline
             return drawing;
         }
 
-        internal static List<Vector2> DigPath(Vector2 point,Vector2 right) =>
-            new List<Vector2>(2) { point-right*4, point+right*4 };
+        internal static List<Vector2> DigPath(Vector2 point,Vector2 right,List<Vector2> result=null)
+        {
+            result ??= new List<Vector2>(2);
+            result.Clear();
+            result.Add(point-right*4);
+            result.Add(point+right*4);
+            return result;
+        }
 
         void Cancel()
         {
