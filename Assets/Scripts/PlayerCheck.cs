@@ -2915,9 +2915,11 @@ namespace Siltline
                         break;
                     }
                     field.Act(Action.Pause);
+                    // This pause lands after the canvas drew. Refresh it without advancing the pose.
+                    field.Display.SetVerticesDirty();
                     Save(lens,target,"HouseFirefightUpper");
                     yield return ShowFloor(false);
-                    Require(Showing(0) && game.Ticks==tick ? null :
+                    Require(field.Paused && Showing(0) && game.Ticks==tick ? null :
                         $"House cutaway at level {Level()}, tick {game.Ticks}, expected downstairs at {tick}");
                     Save(lens,target,"HouseFirefight");
                     firstFrame=frame;
