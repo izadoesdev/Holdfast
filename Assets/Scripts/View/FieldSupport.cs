@@ -156,10 +156,10 @@ namespace Siltline
         }
 
         // A change of leader does not give the next person the missing kit.
-        static string SpecialistStatus(Group g)
+        string SpecialistStatus(Group g)
         {
             if (!g.HasReports || g.Reports[0].Condition is Condition.Dead or Condition.Unable || g.Reports[0].Recovered)
-                return g.Role==Role.AntiArmor ? "Launcher unavailable" : "Marksman unavailable";
+                return Join(MemberJob(g.Stats.Member(0))," unavailable");
             return g.Reports[0].Ammo==0 ? "Out of ammo" : null;
         }
 

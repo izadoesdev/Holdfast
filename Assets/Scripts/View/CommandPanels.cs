@@ -859,9 +859,12 @@ namespace Siltline
                 ring:type==Works.Outpost,purpose:purpose,conversion:conversion is OrderCheck fit ? (plan.ConversionCost,fit.Missing) : null);
         }
 
-        string UnitDescription(Profile unit)
+        internal string UnitDescription(Profile unit)
         {
             string description=unit.Description;
+            if (unit.Family==Role.Sniper) return Join(PairRoles(unit),". ",description);
+            if (Game.Own.FreeTowns && unit.Family==Role.Guard) return "Two town guards and three volunteers.";
+            if (Game.Own.FreeTowns && unit.Family==Role.AntiArmor) return "One launcher, one town guard and one volunteer.";
             if (unit==Profile.FieldBus && Game.Rules.Towns)
                 return Join(description," Park at a town to ring its bell without losing the flag.");
             if (unit.Family==Role.Hauler && Game.Own.Faction==Faction.Frontier)
@@ -1334,6 +1337,27 @@ namespace Siltline
 
         string PersonName(in PersonReport p) => Join(p.Grade," ",p.Name);
 
+        // A replacement takes the job of the slot, even when another member leads.
+        internal string MemberJob(Profile member)
+        {
+            bool free=Game.Own.FreeTowns;
+            return member.Family switch
+            {
+                Role.Line => free ? "Volunteer" : "Rifleman",
+                Role.Scout => free ? "Ranger" : "Scout",
+                Role.Medic => free ? "Rescue medic" : "Medic",
+                Role.Engineer => free ? "Road worker" : "Engineer",
+                Role.Guard => free ? "Town guard" : "Gunner",
+                Role.Sniper => free ? "Warden" : "Marksman",
+                Role.Specialist => free ? "Civil engineer" : "Specialist",
+                Role.Drone => free ? "Surveyor" : "Drone operator",
+                Role.Mortar => "Mortar crew", Role.AntiArmor => "Launcher",
+                _ => member.NameFor(Game.Own.Faction)
+            };
+        }
+
+        string PairRoles(Profile unit) => Join(MemberJob(unit.Member(0))," + ",MemberJob(unit.Member(1)));
+
         internal static string Status(in PersonReport p) => p.Condition==Condition.Dead ? p.Recovered?"Returned":"KIA" :
             p.Duty==Duty.Evacuated ? p.Dragging?"Dragged":"Carried" : p.Condition==Condition.Unable ? "Down" :
             p.Transferring ? "Transfer" : p.HeldUp ? "Held up" :
@@ -1374,7 +1398,7 @@ namespace Siltline
             string gear=p.Kit.Load switch
             {
                 FieldLoad.NoPack=>"No rucksack", FieldLoad.NoBelt=>"No belt",
-                FieldLoad.NoVest=>"No vest", _=>"Full kit"
+                FieldLoad.NoVest=>Game.Own.FreeTowns ? "No jacket" : "No vest", _=>"Full kit"
             };
             string item=p.Kit.Issued switch
             {
@@ -1599,7 +1623,7 @@ namespace Siltline
                     issue==null ? Join("  /  ",Metres(team.People[0].Range)," reach") : "",
                     report.HasValue ? "  /  Last reported target" : "  /  No reported target");
                 detail=report is Sighting focus ? ReportDetail(focus) : issue!=null ? "Select a team member for details." :
-                    g.Role==Role.Sniper ? "One marksman and one rifleman." : "The launcher targets armor. The others cover the team.";
+                    g.Role==Role.Sniper ? PairRoles(g.Stats) : "The launcher targets armor. The others cover the team.";
                 action=locate ? Action.FindReport : issue==null ? Action.MapLayer : Action.Frame;
                 label=locate ? "Find report" : issue==null ? "Show range" : "Find team";
                 tip=locate ? "Go to the last reported target position" : issue==null ? "Show range on the map" : "Center on the team";
@@ -1811,7 +1835,8 @@ namespace Siltline
                         Paint(cell,raised);
                         var pose=Posture(p);
                         var info=pose==null ? PersonLine(p) : Join(PersonLine(p),"  /  ",pose);
-                        hint=Join(PersonName(p),"  /  ",info,Join("  /  ",KitLine(p),"  /  ",ReportLabel(p.At)));
+                        var who=Join(PersonName(p),"  /  ",MemberJob(g.Stats.Member(i)));
+                        hint=Join(who,"  /  ",info,Join("  /  ",KitLine(p),"  /  ",ReportLabel(p.At)));
                         if (p.LastSuppression>=0) hint=Join(hint,"  /  Last suppressive fire ",Clock(p.LastSuppression));
                     }
                     // Keep each gauge with its rank so it doesn't underline the whole team.
@@ -1850,14 +1875,10 @@ namespace Siltline
             StationButton(new Rect(frame.x,frame.yMax+5,frame.width,34),"Unit   F",Action.Frame,0,paper,"Back to the unit   F");
             float left = r.x+120;
             Text(Upper(p.Grade),left,r.y+22,20,white,Type.Heavy,spacing:.6f,max:54);
-            Text(Upper(p.Name),left+60,r.y+22,20,white,Type.Heavy,spacing:.6f,max:176);
-            Text(g.Call,left+250,r.y+23,14,quiet,max:94);
-            string job=member.Family switch
-            {
-                Role.AntiArmor => "Launcher", Role.Guard => "Gunner", Role.Sniper => "Marksman",
-                Role.Line => Game.Own.FreeTowns ? "Volunteer" : "Rifleman", _ => member.NameFor(Game.Own.Faction)
-            };
-            Text(job,left+352,r.y+23,14,quiet,max:120);
+            Text(Upper(p.Name),left+60,r.y+22,20,white,Type.Heavy,spacing:.6f,max:156);
+            float callX=left+230,jobX=callX+138;
+            Text(g.Call,callX,r.y+23,14,quiet,max:jobX-callX-10);
+            Text(MemberJob(member),r.xMax-14,r.y+23,14,quiet,align:Align.Right,max:r.xMax-14-jobX);
             Text(PersonLine(p),left,r.y+46,15,StatusTint(p),max:r.xMax-left-130);
             Code(ReportLabel(p.At),r.xMax-16,r.y+46,quiet,10,Align.Right);
             // Rank ladder and experience toward the next grade.

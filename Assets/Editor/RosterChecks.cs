@@ -400,14 +400,16 @@ namespace Siltline.Editor
             },Vector2.one);
             Require(crew.Activity=="Sent to A1","Move summary depended on its label");
 
-            var game=new Skirmish(Vale.Load());
+            var vale=Vale.Load();
+            var game=new Skirmish(vale);
             var group=game.Groups[0];
             var root=new GameObject("Roster task check",typeof(RectTransform),typeof(CanvasRenderer));
             root.SetActive(false);
             try
             {
                 var field=root.AddComponent<FieldGame>();
-                typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
+                var match=typeof(FieldGame).GetProperty(nameof(FieldGame.Game));
+                match.SetValue(field,game);
                 var hud=root.AddComponent<FieldHud>();
                 hud.BindSupplyCheck(field);
                 var caption=new FieldHud.WrappedLine();
@@ -450,6 +452,21 @@ namespace Siltline.Editor
                 Require(game.Move(group,goal) && group.Pending && ReadLine(true)==pending,
                     "New order still showed the previous refusal");
                 CheckOrderDrawer(game,hud);
+
+                var district=new Skirmish(vale,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Faction.FreeTowns));
+                match.SetValue(field,district);
+                var pair=Profile.Roster[(int)Role.Sniper];
+                var warden=hud.MemberJob(pair.Member(0));
+                var volunteer=hud.MemberJob(pair.Member(1));
+                foreach (var side in new[]{1,-1,1})
+                {
+                    district.Viewer=side;
+                    string first=hud.MemberJob(pair.Member(0)),second=hud.MemberJob(pair.Member(1));
+                    string offer=hud.UnitDescription(pair);
+                    Require(first!=second && offer.Contains(first) && offer.Contains(second) &&
+                        (first==warden)==district.Own.FreeTowns && (second==volunteer)==district.Own.FreeTowns,
+                        "Mixed squad offer and individual roles disagreed after changing seats");
+                }
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
         }

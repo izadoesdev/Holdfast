@@ -130,7 +130,7 @@ namespace Siltline
             new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,4.6f,4),
             new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
             new Profile("Swift relay", "Fast mobile relay.", Travel.Wheel,1,160,8.1f,2,relay:35),
-            new Profile("Marksmen", $"One marksman and a rifleman. Pins exposed infantry out to {Person.SniperRange:0} m.", Travel.Foot,2,155,1.95f),
+            new Profile("Marksmen", $"Pins exposed infantry out to {Person.SniperRange:0} m.", Travel.Foot,2,155,1.95f),
             new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
             new Profile("Mortars", $"Halts to fire on enemies reported {Skirmish.MortarMinimum:0} to {Skirmish.MortarMaximum:0} m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,120,2.3f),
