@@ -558,40 +558,66 @@ def clinic():
 
 def depot():
     m,f = site("Depot",10,8,"steel")
-    m.block((0,.026,0),(10,.052,8),"gravel",.307)
-    for x in (-3.491,-.845):
-        container(m,x,1.077,2.392,5.073,2.479)
+    grade=.052
+    bay=-.845
+    for x in (-3.491,bay):
+        container(m,x,1.077,2.392,5.073,2.479-grade)
         skeleton(f,x,1.077,2.373,4.976,2.497)
-        stores(m,x,-2.301,.827)
-        flysheet(m,x,-1.4595,2.317,1.51,2.152)
-    # Each tie follows the fabric bladder's actual shoulders. Anchor the tails
-    # on the pad, with clearance for the pallets and the inspection cap.
-    bladder=[(.075,3.799,3.731,.337,2.667,1.477),(.426,3.733,3.69,.469,2.667,1.477),
-             (.926,3.089,2.93,.613,2.667,1.477),(1.121,2.293,2.186,.529,2.667,1.477)]
-    m.hull(bladder,"tarp")
+    # A single corrugated loading hood, braced outside the door swing.
+    m.block((bay,2.56,-2.26),(2.64,.1,2.04),"alloy",rot=rotation(-4),top="rib")
+    m.block((bay,2.5,-1.4),(2.32,.16,.14),"alloy")
+    m.block((bay,2.44,-3.29),(2.1,.21,.24),"team")
     for s in SIDES:
-        a=2.667+s*.488
-        for end in SIDES:
-            path=[(a,y+.016,1.477+end*(d*.5+.015)) for y,_,d,*_ in bladder]
-            for low,high in zip(path,path[1:]):
-                m.bar(low,high,.107,.044,"web")
-            m.detail.block((a,.099,path[0][2]),(.213,.122,.105),"steel")
-            m.detail.block((a,.281,path[0][2]),(.155,.122,.041),"alloy")
-        m.block((a,1.137,1.477),(.107,.044,2.24),"web")
-    m.pipe((2.667,1.091,1.477),(2.667,1.231,1.477),.259,"alloy",cap="steel")
-    m.detail.bar((2.51,1.255,1.477),(2.82,1.255,1.477),.063,.064,"trim")
-    m.detail.pipe((4.47,.371,1.21),(4.714,.371,1.21),.136,"steel",n=9)
-    m.detail.tube([(4.68,.371,1.21),(4.828,.356,1.21),(4.909,.233,1.32),
-                   (4.9,.124,1.59),(4.736,.123,2.892),(4.49,.123,3.32),
-                   (4.093,.123,3.589),(3.477,.123,3.639),(3.306,.124,3.47)],.063,"rubber",7)
+        a=bay+s*1.19
+        m.block((a,2.44,-3.29),(.28,.21,.24),"alloy",front="hazard")
+        m.bar((a,2.506,-1.33),(a,2.37,-3.27),.105,.16,"alloy")
+        m.bar((a,1.63,-1.46),(a,2.41,-2.74),.084,.087,"steel")
+
+    # Keep the two strapped loads beside the bay, clear of both doors.
     for z in (-1.126,-2.649):
         stores(m,1.911,z,.901)
-        for a in (0,.668):
-            drum(m,3.689+a,z)
-    flag(m,3.239,3.951,3.411,1.592)
-    generator(m,-2.2,-3.46,0)
-    for z in (-1.126,-2.649):
-        jerrycan(m.detail,(4.814,.23,z),90)
+    # The bottom hoops sit on a steel tray between two raised lips.
+    x,z=3.8,-3.59
+    m.block((x,.0085,z),(1.42,.017,.66),"steel")
+    for s in SIDES:
+        m.block((x,.06,z+s*.345),(1.42,.12,.03),"alloy")
+        drum(m,x+s*.34,z)
+
+    # Each tie follows the fabric bladder's actual shoulders. Anchor the tails
+    # on the pad, with clearance for the pallets and the inspection cap.
+    x,z=2.667,1.477
+    bladder=[(0,3.799,3.731,.337),(.35,3.733,3.69,.469),
+             (.85,3.089,2.93,.613),(1.045,2.293,2.186,.529)]
+    m.hull([(*ring,x,z) for ring in bladder],"tarp")
+    top,_,depth,_=bladder[-1]
+    for s in SIDES:
+        a=x+s*.39
+        for end in SIDES:
+            path=[(a,y+.016,z+end*(d*.5+.015)) for y,_,d,_ in bladder]
+            for low,high in zip(path,path[1:]):
+                m.bar(low,high,.107,.044,"web")
+            m.block((a,.061,path[0][2]),(.213,.122,.105),"steel")
+        m.block((a,top+.016,z),(.107,.044,depth+.06),"web")
+    m.pipe((x,top-.025,z),(x,top+.115,z),.259,"alloy",cap="steel")
+    m.detail.block((x,top+.139,z),(.31,.063,.064),"trim")
+    flag(m,3.239,3.951-grade,3.411,1.592)
+
+    # The skid cable and the short return hose meet at the pump cabinet.
+    generator(m,4,-2.16,90)
+    m.block((4.5,.41,-.66),(.59,.82,.46),"alloy",.04,top="steel",front="vent")
+    m.detail.pipe((4,.3,-1.5),(4,.3,-1.4),.058,"trim",n=8)
+    m.detail.pipe((4.47,.32,1.21),(4.714,.32,1.21),.136,"steel",n=9)
+    m.detail.pipe((4.5,.32,-.45),(4.5,.32,-.32),.108,"steel",n=8)
+    r=.063
+    m.detail.tube([(4.68,.32,1.21),(4.82,.32,1.21),(4.89,.32,1.14),(4.89,.32,1.01),
+                   (4.89,.32,.88),(4.89,.16,.71),(4.89,r,.51),(4.89,r,.33),(4.89,r,.17),
+                   (4.7,r,-.04),(4.5,.24,-.2),(4.5,.32,-.36)],r,"rubber",8)
+
+    # Author the finished installation from its floor. Site and Frame stay
+    # at the terrain origin, and the slab meets ConstructionKit.Grade.
+    for part in (m,m.detail):
+        part.verts=[(x,y+grade,z) for x,y,z in part.verts]
+    m.block((0,grade*.5,0),(10,grade,8),"gravel",.307)
     return m
 
 
