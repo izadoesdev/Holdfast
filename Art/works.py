@@ -323,31 +323,43 @@ def container(m,x,z,w,d,h,office=False):
     m.block((x,h+.008,z+.177*d),(w,.021,.159*d),"team")
 
 
+MAST_BAYS = 8
+
+
+def mast_tier(h,i):
+    """Height and leg offset at a fractional bay index."""
+    t = i/MAST_BAYS
+    return .04+t*(h-.04),.529-.336*t
+
+
 def mast(m,x,z,h,partial=False):
+    bottom,foot = mast_tier(h,0)
+    top,tip = mast_tier(h,MAST_BAYS)
     for s in SIDES:
         for t in SIDES:
-            m.pipe((x+s*.529,.04,z+t*.529),(x+s*.193,h,z+t*.193),.071,"alloy",.039,n=6)
-    for j in range(8):
-        y = .04+j*(h-.04)/8
-        a,b = .529-j*.042,.529-(j+1)*.042
+            m.pipe((x+s*foot,bottom,z+t*foot),(x+s*tip,top,z+t*tip),.071,"alloy",.039,n=6)
+    for j in range(MAST_BAYS):
+        y,a = mast_tier(h,j)
+        upper,b = mast_tier(h,j+1)
         for s in SIDES:
             t = (-1)**j*s
-            m.bar((x+s*a,y,z-t*a),(x+s*b,y+(h-.04)/8,z+t*b),.049,.051,"steel")
-            m.bar((x+t*a,y,z+s*a),(x-t*b,y+(h-.04)/8,z+s*b),.049,.051,"steel")
+            m.bar((x+s*a,y,z-t*a),(x+s*b,upper,z+t*b),.049,.051,"steel")
+            m.bar((x+t*a,y,z+s*a),(x-t*b,upper,z+s*b),.049,.051,"steel")
             m.block((x+s*a,y,z),(.065,.061,2*a),"alloy")
             m.block((x,y,z+s*a),(2*a,.061,.065),"alloy")
     if partial:
         return
     # Feed cable is lashed to a tapered leg, with a service loop at the foot.
     def leg(t):
-        r=.529-.336*t
-        return Vector((x-r,.04+t*(h-.04),z-r-.083))
+        y,r = mast_tier(h,t*MAST_BAYS)
+        return Vector((x-r,y,z-r-.083))
     m.detail.tube([(x-.32,.076,z-.64),leg(.03),leg(.92),(x,h-.36,z)],.036,"coal",6)
-    for i in range(1,8):
-        m.detail.pipe(leg(i/8-.006),leg(i/8+.006),.059,"alloy",n=6)
+    for i in range(1,MAST_BAYS):
+        t = i/MAST_BAYS
+        m.detail.pipe(leg(t-.006),leg(t+.006),.059,"alloy",n=6)
     for s in SIDES:
         for t in SIDES:
-            m.detail.block((x+s*.529,.093,z+t*.529),(.271,.159,.271),"crete",.03)
+            m.detail.block((x+s*foot,.093,z+t*foot),(.271,.159,.271),"crete",.03)
     m.pipe((x,h-.19,z),(x,h+.128,z),.296,"team",cap="steel",n=10)
     m.pipe((x,h+.105,z),(x,h+1.085,z),.035,"steel",n=6)
     m.bulb((x,h+1.12,z),(.088,.104,.088),"red",8,4)
@@ -644,12 +656,9 @@ def relay():
     d.tube([(left,top-.08,front+.25),(left-.14,gravel+.03,front),
             (left-.14,gravel+.03,gz+.38),(gx-.72,.3,gz),(gx-.64,.3,gz)],.03,"coal",5)
 
-    # Height and leg offset along the eight tapering bays of mast().
-    def tier(i):
-        return .04+(height-.04)*i/8,.529-i*.042
-    foot,reach=tier(3)
-    deck,r=tier(4)
-    rail,rim=tier(4.85)
+    foot,reach=mast_tier(height,3)
+    deck,r=mast_tier(height,4)
+    rail,rim=mast_tier(height,4.85)
     span,run,stile=.86,1.18,.24
     mid,outer=x+r+span/2,x+r+span
     ladder=z-run/2-.04
@@ -670,8 +679,8 @@ def relay():
     for i in range(1,15):
         d.block((mid,top+(deck-top)*i/15,ladder),(2*stile,.051,.067),"steel")
 
-    mount,arm=tier(5)
-    high,radius=tier(6)
+    mount,arm=mast_tier(height,5)
+    high,radius=mast_tier(height,6)
     for s in SIDES:
         anchor=(x+s*1.35,gravel+.08,-s*2.16)
         m.block(anchor,(.24,.16,.24),"crete",.04)
