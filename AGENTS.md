@@ -8,7 +8,7 @@ Siltline is a hyperrealistic warfare RTS. Keep scale, weight, motion, sight, sou
 
 ## One integrator
 
-- `main` is the integration branch. Only the lead thread moves it ("Modern RTS Warfare Game Stack", T3 thread `532ac837-995c-48ea-880d-1167ec8c30e2`). Every other session hands its work over.
+- During the local audit the lead integrates on `integrate/playability-101`. Leave `main`, publishing and promotion on hold. Every other session hands its work to the lead.
 - The shared checkout at `/Users/iza/.t3/scratch/2026-12-12-i-wanna-create-a-rts-ec8c30e2/Siltline` belongs to the lead. It is what T3's Play and Build buttons use. Don't edit, commit, stash or reset there.
 - Start each task in your own T3 worktree. Use the lead's integration commit for dependent work.
 
@@ -20,7 +20,9 @@ Find the root cause before patching a symptom. Trace consumers back to the ownin
 
 Run independent items in parallel with one writer per surface. Implement small changes quickly and hand them over as soon as the diff is ready. During iteration use source and diff review. Run a narrow functional check only when needed to unblock implementation. Skip routine suites, repeated compiles, individual player builds and test-only assignments. Defer all performance work, including profiling, load tests, shader timing, benchmarks and budget investigations, until the changes are integrated at the very end.
 
-Return one handoff per item with the change and any existing evidence. Interrupt the lead sooner only for a blocker or a decision that changes the work. The integrator archives a thread once its entire assignment is verified and no work remains. Keep active, blocked and partially verified threads open. Preserve branches, worktrees and evidence.
+Return one handoff per item with the change and any existing evidence. Interrupt the lead sooner only for a blocker or a decision that changes the work.
+
+The integrator checks both the Siltline project and its parent workspace for stopped or waiting assignments, including child threads. Compare each handoff with current source. Resume useful unfinished work with one owner, or record the specific dependency and owner. Archive finished assignments and superseded attempts after confirming the replacement. Never count a stopped attempt as verification. Keep active, blocked and partially verified work open. Preserve branches, worktrees and evidence.
 
 ## Handing work over
 
