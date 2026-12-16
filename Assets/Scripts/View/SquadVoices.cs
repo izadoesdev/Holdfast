@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.IO;
 using UnityEngine;
@@ -906,6 +907,7 @@ namespace Siltline
             return total;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static float Tanh(float x)
         {
             if (x > 4) return 1;
@@ -931,6 +933,7 @@ namespace Siltline
                 x1 = x2 = y1 = y2 = 0;
             }
 
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public float Run(float x)
             {
                 float y = b0*x+b1*x1+b2*x2-a1*y1-a2*y2;

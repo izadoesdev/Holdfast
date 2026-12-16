@@ -76,6 +76,15 @@ namespace Siltline
         {
             control=default;
             Shader.SetGlobalFloat(territoryWeight,0);
+            if (!territory)
+            {
+                territory=new Texture2D(Across,Down,TextureFormat.RGBA32,false,true)
+                    { name="Reported control", wrapMode=TextureWrapMode.Clamp, filterMode=FilterMode.Bilinear };
+                Shader.SetGlobalTexture(territoryMap,territory);
+                Shader.SetGlobalVector("_TerritoryOwn",((Color)territoryFriendly).linear);
+                Shader.SetGlobalVector("_TerritoryRival",((Color)territoryEnemy).linear);
+                Shader.SetGlobalVector("_TerritoryDisputed",((Color)amber).linear);
+            }
             var map=Game.Map;
             for (int y=0;y<Down;y++)
             for (int x=0;x<Across;x++)
@@ -213,15 +222,6 @@ namespace Siltline
             if (Game.Rules.Towns)
                 foreach (var town in Game.Towns) Flag(town);
 
-            if (!territory)
-            {
-                territory=new Texture2D(Across,Down,TextureFormat.RGBA32,false,true)
-                    { name="Reported control", wrapMode=TextureWrapMode.Clamp, filterMode=FilterMode.Bilinear };
-                Shader.SetGlobalTexture(territoryMap,territory);
-                Shader.SetGlobalVector("_TerritoryOwn",((Color)territoryFriendly).linear);
-                Shader.SetGlobalVector("_TerritoryRival",((Color)territoryEnemy).linear);
-                Shader.SetGlobalVector("_TerritoryDisputed",((Color)amber).linear);
-            }
             territory.SetPixels32(influence);
             territory.Apply(false);
         }

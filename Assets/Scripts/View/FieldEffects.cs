@@ -688,10 +688,11 @@ namespace Siltline
 
         // Match AmberGround's texel centres. Use field seconds at the contact,
         // never the individually staggered clock of a wheel or a falling drop.
-        internal Color WeatherAt(Vector2 point,float seconds)
+        internal Color WeatherAt(Vector2 point,float seconds) =>
+            weather ? WeatherAt(point,WeatherFrame(seconds)) : Color.clear;
+
+        Color WeatherAt(Vector2 point,Vector4 frame)
         {
-            if (!weather) return Color.clear;
-            var frame=WeatherFrame(seconds);
             return weather.GetPixelBilinear(point.x*frame.x+point.y*frame.y+frame.z-HalfTexel,
                                             point.y*frame.x-point.x*frame.y-HalfTexel);
         }
@@ -742,6 +743,7 @@ namespace Siltline
             const float spacing=1.5f;
             float reach=Mathf.Min(44,air.Width+air.Height+9);
             var origin=center.Ground();
+            var frame=WeatherFrame(time);
             rainRoofs.Clear();
             foreach (var house in map.Structures)
             {
@@ -763,9 +765,11 @@ namespace Siltline
                 float cycle=Mathf.Floor(clock), age=clock-cycle;
                 var at=spacing*new Vector2(x+Mathf.Repeat(seed*41+cycle*.754878f,1),
                                            z+Mathf.Repeat(seed*53+cycle*.56984f,1));
-                float rain=WeatherAt(at,time).r;
+                float distance2=(at-origin).sqrMagnitude;
+                if (distance2>=reach*reach) continue;
+                float rain=WeatherAt(at,frame).r;
                 if (rain<=0) continue;
-                float alpha=rain*fade*Mathf.Clamp01((reach-(at-origin).magnitude)*.15f);
+                float alpha=rain*fade*Mathf.Clamp01((reach-Mathf.Sqrt(distance2))*.15f);
                 if (alpha<=0) continue;
 
                 // Anchor the whole slant to its landing. A lifted roof is a
@@ -773,23 +777,23 @@ namespace Siltline
                 float arrival=time+(1-age)/rate;
                 var startWind=RainWind(at,arrival-1/rate);
                 var endWind=RainWind(at,arrival);
+                var landing=at.World(map.Elevation(at));
+                if (landing.y<0 && InRiver(landing)) landing.y=0;
+                // Integrate the changing gust back from the fixed impact.
+                // The streak follows the current velocity as the gust passes.
+                var wind=Vector3.LerpUnclamped(startWind,endWind,age);
+                var head=landing+(Vector3.up*8-(wind+endWind)*(.5f/rate))*(1-age);
+                if (!air.Contains(head,.6f)) continue;
                 var drift=(startWind+endWind)*(.5f/rate);
                 var mid=at-drift.Ground()*.5f;
                 float margin=.16f+.5f*drift.magnitude;
-                var landing=at.World(map.Elevation(at));
-                if (landing.y<0 && InRiver(landing)) landing.y=0;
                 // Keep the streak above a roof. Clipping the falling head to
                 // the highest surface avoids a dry column stretching into the sky.
                 float stop=landing.y;
                 foreach (var (house,top) in rainRoofs)
                     if (top>stop && house.Contains(mid,margin)) stop=top;
-                // Integrate the changing gust back from the fixed impact.
-                // The streak follows the current velocity as the gust passes.
-                var wind=Vector3.LerpUnclamped(startWind,endWind,age);
-                var head=landing+(Vector3.up*8-(wind+endWind)*(.5f/rate))*(1-age);
                 if (head.y<=stop) continue;
                 var velocity=wind+Vector3.down*(8*rate);
-                if (!air.Contains(head,.6f)) continue;
                 var edge=Vector3.Cross(velocity,toward).normalized*Mathf.Max(.009f,pixel*.92f);
                 alpha*=Mathf.Clamp01(Mathf.Min(age*8,(head.y-stop)*3));
                 var tint=new Color(.46f,.54f,.6f,alpha*.34f);

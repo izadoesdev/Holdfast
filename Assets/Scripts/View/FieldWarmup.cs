@@ -37,13 +37,18 @@ namespace Siltline
             foreach (var type in typeof(Skirmish).Assembly.GetTypes())
                 if (!type.ContainsGenericParameters) Compile(type);
 #else
-            // Only the types behind first moves, detours and trench meshes
-            // need to be prepared at player startup.
+            // Prepare the first connected build, combat effects and overview
+            // alongside the first move, before any of them interrupt a frame.
+            Compile(typeof(Skirmish));
+            Compile(typeof(TrenchHub));
             Compile(typeof(Commander));
             Compile(typeof(RoadUser));
             Compile(typeof(Routes));
             Compile(typeof(Landscape));
             Compile(typeof(Trenchworks));
+            Compile(typeof(FieldEffects));
+            Compile(typeof(FieldHud));
+            Compile(typeof(FieldMarks));
 #endif
             compiled = true;
         }
