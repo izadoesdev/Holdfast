@@ -127,9 +127,18 @@ namespace Siltline
             }
         }
 
-        internal static bool Open(Battlefield map,Vector2 from,Vector2 to,RoadUser obstacle=null) =>
+        // A walker already pressed against a body can back out of contact.
+        static bool ClearsBody(Vector2 from,Vector2 to,Vector2 body)
+        {
+            const float gap=Skirmish.BodyGap*Skirmish.BodyGap;
+            return (to-body).sqrMagnitude>=gap &&
+                (Battlefield.NearestOnLine(body,from,to)-body).sqrMagnitude>=Mathf.Min(gap,(from-body).sqrMagnitude);
+        }
+
+        internal static bool Open(Battlefield map,Vector2 from,Vector2 to,RoadUser obstacle=null,Vector2? body=null) =>
             OnFloor(map,from,to) && map.Routes.OpenSegment(from,to,Travel.Foot) &&
-            (obstacle==null || !obstacle.BlocksStep(from,to));
+            (obstacle==null || !obstacle.BlocksStep(from,to)) &&
+            (!body.HasValue || ClearsBody(from,to,body.Value));
 
         internal void Begin(Vector2 at)
         {
@@ -143,7 +152,7 @@ namespace Siltline
 
         Vector2 Point(Vector2Int key) => key==root ? origin : (Vector2)key/SamplesPerMetre;
 
-        internal bool Next(Battlefield map,out Vector2Int key,out Vector2 point,RoadUser obstacle=null)
+        internal bool Next(Battlefield map,out Vector2Int key,out Vector2 point,RoadUser obstacle=null,Vector2? body=null)
         {
             if (!frontier.TryDequeue(out key)) { point=default; return false; }
             point=Point(key);
@@ -151,7 +160,7 @@ namespace Siltline
             for (int x=-1;x<=1;x++)
             {
                 var near=key+new Vector2Int(x,y);
-                if (parent.ContainsKey(near) || !Open(map,point,Point(near),obstacle)) continue;
+                if (parent.ContainsKey(near) || !Open(map,point,Point(near),obstacle,body)) continue;
                 parent.Add(near,key);
                 frontier.Enqueue(near);
             }
@@ -160,29 +169,29 @@ namespace Siltline
 
         // Search back from the exact post. Only straighten a bend if the
         // entire shortcut is both on the floor and clear of foot obstacles.
-        internal bool Plan(Battlefield map,Vector2 from,Vector2 to,List<Vector2> path,RoadUser obstacle=null)
+        internal bool Plan(Battlefield map,Vector2 from,Vector2 to,List<Vector2> path,RoadUser obstacle=null,Vector2? body=null)
         {
             if (map.CutWeight(from)<Battlefield.TrenchFloor || map.CutWeight(to)<Battlefield.TrenchFloor ||
-                obstacle!=null && obstacle.Contains(to) ||
+                obstacle!=null && obstacle.Contains(to) || body.HasValue && !ClearsBody(to,to,body.Value) ||
                 !map.Routes.Free(to,Travel.Foot) || !map.Routes.Free(from,Travel.Foot)) return false;
-            if (Open(map,from,to,obstacle))
+            if (Open(map,from,to,obstacle,body))
             {
                 path?.Clear();
                 path?.Add(to);
                 return true;
             }
             Begin(to);
-            while (Next(map,out var key,out var point,obstacle))
+            float join=body.HasValue ? Skirmish.BodyGap+1f/SamplesPerMetre : Battlefield.TrenchFloorRadius;
+            while (Next(map,out var key,out var point,obstacle,body))
             {
-                if ((point-from).sqrMagnitude>Battlefield.TrenchFloorRadius*Battlefield.TrenchFloorRadius ||
-                    !Open(map,from,point,obstacle)) continue;
+                if ((point-from).sqrMagnitude>join*join || !Open(map,from,point,obstacle,body)) continue;
                 if (path==null) return true;
                 path.Clear();
                 while (key!=root)
                 {
                     key=parent[key];
                     var next=Point(key);
-                    if (!Open(map,from,next,obstacle))
+                    if (!Open(map,from,next,obstacle,body))
                     {
                         path.Add(point);
                         from=point;
@@ -207,18 +216,68 @@ namespace Siltline
     internal sealed partial class Person
     {
         bool trenchRoute;
-        internal bool FollowingTrench => trenchRoute && Duty==Duty.Moving && Walking;
+        (int cuts,int foot) triedTrench;
+        int postOrder=-1;
+        bool OwnPost => postOrder==LastOrder || Team.TrenchOrder==LastOrder && Goal==MarchGoal;
+        internal bool FollowingTrench => trenchRoute && Walking;
+
+        void FollowTrench()
+        {
+            cursor=0;
+            tailCursor=-1;
+            trenchRoute=InPassage=true;
+            Leg=(steps[0]-Position).normalized;
+            Blocker=null;
+        }
 
         // InTrench describes a stationary pose. Check the actual ground
         // instead, including a new order received halfway round a bend.
         bool UseTrenchRoute(Battlefield map,Vector2 point,Duty next)
         {
             trenchRoute=false;
-            if (next!=Duty.Moving || point!=Goal || Team.TrenchPaths==null || !OnMarch) return false;
+            triedTrench=default;
+            if (next is not (Duty.Assisting or Duty.Carrying) &&
+                (next!=Duty.Moving || point!=Goal || !OwnPost && !OnMarch)) return false;
+            if (map.CutWeight(Position)<Battlefield.TrenchFloor) return false;
+            triedTrench=(map.Cuts.Count,map.Routes.RevisionOf(Travel.Foot));
+            if (map.CutWeight(point)<Battlefield.TrenchFloor) return false;
+            // A post can close in transit. The ordinary stalled-order retry
+            // keeps the claim and clears the report when it reopens.
+            if (next==Duty.Moving && OwnPost && !map.Routes.Free(point,Travel.Foot))
+            {
+                steps.Clear();
+                destination=point;
+                heldDuty=next;
+                Duty=Duty.Waiting;
+                Stalled=true;
+                return true;
+            }
+            // A helper can set out before the team's first movement order.
+            Team.TrenchPaths ??= new TrenchWalk();
             if (!Team.TrenchPaths.Plan(map,Position,point,steps)) return false;
-            trenchRoute=true;
+            FollowTrench();
             Duty=next;
             return true;
+        }
+
+        // An approach may enter the right cut before its last turn, or the
+        // excavator may join two runs while a normal foot route is queued.
+        void RejoinTrench(Battlefield map)
+        {
+            if (map.CutWeight(Position)<Battlefield.TrenchFloor)
+            {
+                triedTrench=default;
+                return;
+            }
+            var target=Duty==Duty.Moving ? Goal : destination;
+            if (triedTrench==(map.Cuts.Count,map.Routes.RevisionOf(Travel.Foot)) ||
+                !UseTrenchRoute(map,target,Duty)) return;
+            pendingFoot=startingOrder=false;
+            if (!trenchRoute) return;
+            destination=target;
+            Short=false;
+            plannedAt=triedTrench.foot;
+            if (patient!=null) aidDistance=float.PositiveInfinity;
         }
 
         internal Vigil Vigil { get; private set; }
@@ -473,6 +532,7 @@ namespace Siltline
         readonly Dictionary<Vector2Int,Vector2> trenchLine=new();
         readonly TrenchWalk trenchPaths=new();
         readonly List<Vector2> reservedLine=new();
+        readonly List<Vector2> postOptions=new();
         int indexedCuts;
 
         // Cuts that touch share a run, so a watch can span squads on one line.
@@ -499,7 +559,11 @@ namespace Siltline
                 {
                     var p=Vector2.Lerp(a,b,i/(float)count);
                     var key=Vector2Int.RoundToInt(p*SamplesPerMetre);
-                    trenchLine[key]=p;
+                    // Keep the closest survey sample, independent of which
+                    // end was dug first. Half-cell ties otherwise skew spacing.
+                    var center=(Vector2)key/SamplesPerMetre;
+                    if (!trenchLine.TryGetValue(key,out var prior) ||
+                        (p-center).sqrMagnitude<(prior-center).sqrMagnitude) trenchLine[key]=p;
                     if (key==last) continue;
                     last=key;
                     for (int y=-1;y<=1;y++)
@@ -633,23 +697,44 @@ namespace Siltline
                     watcher.SharesOutlook(watchRoll[i])) watchRoll[i].Watched=true;
         }
 
-        bool NearestPost(Vector2 at,out Vector2Int start,int run=-1)
+        bool NearestPost(Vector2 at,out Vector2Int start,List<Group> selection=null,int run=-1)
         {
             var center=Vector2Int.RoundToInt(at*SamplesPerMetre);
             start=center;
             const int reach=2, radius=reach*SamplesPerMetre;
-            float best=reach*reach;
+            float best=float.PositiveInfinity;
+            // A blocked click can have two free ends. Prefer the side the
+            // nearest reported occupant can reach without crossing a bank.
+            Vector2? anchor=null;
+            if (run>=0)
+                foreach (var g in selection)
+                {
+                    if (!Orderable(g) || !g.Stats.Human) continue;
+                    foreach (ref readonly var person in g.Reports)
+                    {
+                        var p=person.Position;
+                        if (!person.OnField || person.Building>=0 || person.Condition==Condition.Unable ||
+                            Map.CutWeight(p)<Battlefield.TrenchFloor || !Map.Routes.Free(p,Travel.Foot) ||
+                            anchor.HasValue && (p-at).sqrMagnitude>=(anchor.Value-at).sqrMagnitude) continue;
+                        int line=RunAt(p);
+                        if (line>=0 && Run(line)==run) anchor=p;
+                    }
+                }
             for (int y=-radius;y<=radius;y++)
             for (int x=-radius;x<=radius;x++)
             {
                 var key=center+new Vector2Int(x,y);
                 if (!trenchLine.TryGetValue(key,out var p)) continue;
                 float d=(p-at).sqrMagnitude;
-                if (d>=best || run>=0 && (Run(lineRun[key])!=run || !Map.Routes.Free(p,Travel.Foot))) continue;
+                if (d>=reach*reach || d>=best ||
+                    run>=0 && (Run(lineRun[key])!=run || !Map.Routes.Free(p,Travel.Foot) ||
+                    !CanReachPosts(selection,p))) continue;
+                if (anchor.HasValue && !trenchPaths.Plan(Map,anchor.Value,p,null)) d+=reach*reach;
+                if (d>=best) continue;
                 start=key;
                 best=d;
             }
-            return best<reach*reach;
+            return best<float.PositiveInfinity;
         }
 
         const float CloseGapSquared=1.15f*1.15f;
@@ -667,23 +752,34 @@ namespace Siltline
             if (!NearestPost(at,out var start)) return 0;
             // A footprint can cover the nearest sample. Stay on the clicked
             // line when looking for a usable place beside it.
-            if (!Map.Routes.Free(trenchLine[start],Travel.Foot))
+            if (!Map.Routes.Free(trenchLine[start],Travel.Foot) || !CanReachPosts(selection,trenchLine[start]))
             {
                 int run=Run(lineRun[start]);
-                if (!NearestPost(at,out start,run)) return needed;
+                if (!NearestPost(at,out start,selection,run)) return needed;
             }
-            if (!CanReachPosts(selection,trenchLine[start])) return needed;
             ReservePosts(selection);
 
-            // Use the usual personal space when the connected run permits
-            // it. Only pack closer if the whole selection would not fit.
             int occupied=reservedLine.Count;
-            FillPosts(start,needed,places,Battlefield.SlotGapSquared);
-            if (places.Count<needed)
+            postOptions.Clear();
+            trenchPaths.Begin(trenchLine[start]);
+            while (places.Count<needed && trenchPaths.Next(Map,out var key,out var floor))
+            {
+                if (!trenchLine.TryGetValue(key,out var point) || !TrenchWalk.Open(Map,floor,point)) continue;
+                postOptions.Add(point);
+                if (ClaimPost(point,Battlefield.SlotGapSquared)) places.Add(point);
+            }
+            // On a short stub a centre post can leave half a place unused
+            // at each end. Pack inwards as well before refusing the order.
+            for (int pass=0;pass<2 && places.Count<needed;pass++)
             {
                 reservedLine.RemoveRange(occupied,reservedLine.Count-occupied);
+                if (pass==1) postOptions.Reverse();
+                foreach (var point in postOptions)
+                    if (ClaimPost(point,CloseGapSquared) && reservedLine.Count-occupied==needed) break;
+                if (reservedLine.Count-occupied<=places.Count) continue;
                 places.Clear();
-                FillPosts(start,needed,places,CloseGapSquared);
+                for (int i=occupied;i<reservedLine.Count;i++) places.Add(reservedLine[i]);
+                if (pass==1) places.Reverse();
             }
             return needed;
         }
@@ -711,11 +807,30 @@ namespace Siltline
             {
                 if (g.Safe) continue;
                 bool moving=selection.Contains(g);
-                if (!moving && g.TrenchPosts!=null && g.Ready) reservedLine.AddRange(g.TrenchPosts);
+                if (!moving && g.TrenchPosts!=null && g.Ready && KeepClaims(g)) reservedLine.AddRange(g.TrenchPosts);
+                // ResolveBodies still sees a casualty until a carrier takes them away.
                 foreach (ref readonly var person in g.Reports)
-                    if ((!moving || person.Condition==Condition.Unable) && person.Building<0 && person.OnField &&
-                        Map.CutWeight(person.Position)>1.09f) reservedLine.Add(person.Position);
+                    if ((!moving || person.Condition is Condition.Unable or Condition.Dead) && person.Building<0 &&
+                        !person.Recovered && person.Duty!=Duty.Evacuated && Map.CutWeight(person.Position)>1.09f)
+                        reservedLine.Add(person.Position);
             }
+        }
+
+        // Until the whole surviving file reports in, an empty post can
+        // still have a walker on the way. A settled casualty's post reopens.
+        static bool KeepClaims(Group g)
+        {
+            if (g.Pending || g.EnRoute || g.Present>=g.TrenchPosts.Length) return true;
+            foreach (ref readonly var person in g.Reports)
+            {
+                if (person.Condition==Condition.Dead) continue;
+                if (person.At<g.OrderedAt || !person.InTrench || person.Duty!=Duty.Waiting) return true;
+                bool settled=false;
+                foreach (var post in g.TrenchPosts)
+                    if ((person.Position-post).sqrMagnitude<Person.AtPostSquared) { settled=true; break; }
+                if (!settled) return true;
+            }
+            return false;
         }
 
         bool ClaimPost(Vector2 point,float gapSquared)
@@ -724,17 +839,6 @@ namespace Siltline
                 if ((point-taken).sqrMagnitude<gapSquared) return false;
             reservedLine.Add(point);
             return true;
-        }
-
-        void FillPosts(Vector2Int start,int needed,List<Vector2> places,float gapSquared)
-        {
-            trenchPaths.Begin(trenchLine[start]);
-            while (places.Count<needed && trenchPaths.Next(Map,out var key,out var floor))
-            {
-                if (!trenchLine.TryGetValue(key,out var point) ||
-                    !TrenchWalk.Open(Map,floor,point)) continue;
-                if (ClaimPost(point,gapSquared)) places.Add(point);
-            }
         }
 
         int InfantryCount(List<Group> selection)

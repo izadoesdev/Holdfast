@@ -53,6 +53,8 @@ namespace Siltline.Editor
             if (motor.Reversing || at!=stopped) throw new InvalidOperationException("Did not select forward at rest");
             motor.Step(map.Routes,null,ref at,ref facing,ref speed,reverse,true,false,AxleLayout.Truck,0,0,3.2f,out _);
             if (!motor.Reversing || at!=stopped) throw new InvalidOperationException("Obsolete turn trapped a blocked driver");
+            BackingShortcut(center);
+            ChangePickup(layout,center);
             FreightTurn(map,start,goal);
             ReverseBay(map,center,Vector2.right);
             ReverseBay(map,center,Vector2.left);
@@ -110,6 +112,86 @@ namespace Siltline.Editor
             Replan(map,start-Vector2.up*24,goal-Vector2.up*24);
         }
 
+        static void BackingShortcut(Vector2 start)
+        {
+            var roads=new Routes();
+            var motor=new WheelSteer();
+            var axis=new Vector2(11,10).normalized;
+            var at=start;
+            float speed=0;
+            motor.Step(roads,null,ref at,ref axis,ref speed,start-axis*6,true,false,AxleLayout.Truck,3,1,3.2f,out _);
+            var bend=start+new Vector2(1,-3);
+            var next=start+Vector2.down*10;
+            bool Skip() => motor.CanSkip(roads,at,axis,bend,next);
+            if (!motor.Reversing || at!=start || !Skip()) throw new InvalidOperationException("Missing clear reverse shortcut");
+
+            // Only the movement to the projected point clips the gatepost.
+            var post=start+Vector2.left;
+            roads.Scenery(post,0,Travel.Wheel,false);
+            if (Skip()) throw new InvalidOperationException("Skipped across a closed corner in reverse");
+            roads.Scenery(post,0,Travel.Wheel,true);
+            if (!Skip()) throw new InvalidOperationException("Kept the bend after the gate reopened");
+
+            // The straight shortcut clears this truck, the projected one doesn't.
+            var parked=start+new Vector2(-3.25f,-9);
+            var truck=new SupplyRun(parked);
+            roads.Traffic.Add(truck.Driver);
+            truck.Driver.Begin(parked,Vector2.down,false,parked,1);
+            if (truck.Driver.BlocksStep(at,next,RoadUser.HalfWidth) || Skip())
+                throw new InvalidOperationException("Cut the bend into a parked truck");
+            // A long bypass can clear the local meeting range before it
+            // clears the parked vehicle at the far end of the shortcut.
+            var distant=start+Vector2.down*(RoadUser.MeetingRange+2);
+            truck.Driver.Begin(distant,Vector2.down,false,distant,1);
+            if (motor.CanSkip(roads,at,axis,bend,distant+Vector2.down*8))
+                throw new InvalidOperationException("Dropped a bypass across the parked queue");
+            truck.Lose(1);
+            truck.Driver.Begin(parked,Vector2.down,false,parked,0);
+            roads.Wrecks.Add(truck.Driver);
+            if (Skip()) throw new InvalidOperationException("Cut the bend into a wreck");
+            roads.Wrecks.Clear();
+            roads.Traffic.Clear();
+            if (!Skip()) throw new InvalidOperationException("Kept the bend after the wreck cleared");
+        }
+
+        static void ChangePickup(Vale layout,Vector2 start)
+        {
+            var game=new Skirmish(layout);
+            var truck=new SupplyRun(start);
+            truck.ReplacePad(start-Vector2.right*6);
+            game.Sites.Add(new Site { Type=Works.Depot,Position=start+Vector2.right*40,Run=truck });
+            var verge=start+Vector2.up*20;
+            var person=game.StageCheck(1,Role.Sniper,verge).Leader;
+            for (int i=0;i<60 && !truck.Moving;i++) game.Tick();
+            if (!truck.Moving) throw new InvalidOperationException("No route to the pickup");
+            person.Position=person.Previous=start-Vector2.right*5;
+            person.Wound(true,game.Ticks);
+            game.Tick();
+            if (!truck.Backing || truck.Position!=start) throw new InvalidOperationException("Backed on forward clearance");
+            game.Tick();
+            if (truck.Driver.HeldBy!=person || truck.Position!=start) throw new InvalidOperationException("Missed the person behind the truck");
+            person.Position=person.Previous=verge;
+            for (int i=0;i<60 && truck.Speed<1.5f;i++) game.Tick();
+            if (!truck.Backing || truck.Speed<1.5f) throw new InvalidOperationException("Failed to resume in reverse");
+
+            // A distant replacement pad has room to turn. Brake in reverse
+            // before pulling forward, even though both stops are behind us.
+            var pad=start-Vector2.right*30;
+            truck.ReplacePad(pad);
+            bool forward=false;
+            for (int i=0;i<600 && !truck.AtHome;i++)
+            {
+                float before=truck.Speed;
+                game.Tick();
+                float travel=Vector2.Dot(truck.Position-truck.Previous,truck.PreviousFacing);
+                if (!forward && (before-truck.Speed>.33f || travel>0 && before>0))
+                    throw new InvalidOperationException("Changed direction without braking to a stop");
+                forward|=travel>0;
+            }
+            if (!forward || !truck.AtHome || (truck.Position-pad).sqrMagnitude>.01f)
+                throw new InvalidOperationException($"Did not turn for the new pickup at {pad}, stopped at {truck.Position}");
+        }
+
         // The wall closes the turning circle but leaves the diagonal return leg open.
         static void ReturnLeg(Battlefield map,Vector2 start,bool canTurn)
         {
@@ -131,7 +213,11 @@ namespace Siltline.Editor
                 float travel=Vector2.Dot(truck.Position-from,facing);
                 if (!map.Routes.OpenSegment(from,truck.Position,Travel.Wheel))
                     throw new InvalidOperationException($"Truck crossed the wall at {truck.Position}");
-                if (truck.Walking && (canTurn ? travel<=0 : travel>=0))
+                if (!canTurn && tick==1)
+                {
+                    if (!truck.Backing || truck.Position!=from) throw new InvalidOperationException("Missing stationary shift into reverse");
+                }
+                else if (truck.Walking && (canTurn ? travel<=0 : travel>=0))
                     throw new InvalidOperationException($"Return leg stopped or changed gear at tick {tick}, turning room={canTurn}");
             }
             if (truck.Walking || (truck.Position-goal).sqrMagnitude>.01f)

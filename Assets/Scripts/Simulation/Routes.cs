@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -22,7 +23,7 @@ namespace Siltline
         // that is near and straight over a cut that is long.
         const byte Ditch=16, Slope=32;
         const int DitchCost=50;
-        const float Clearance=.64f;
+        const float Clearance=.64f, WallReach=Clearance+.708f;
         const int PassageReach=3;
         readonly bool[] checkPassage=new bool[Blocks];
         readonly List<(Vector2 a,Vector2 b)>[] walls=new List<(Vector2,Vector2)>[Blocks];
@@ -121,7 +122,7 @@ namespace Siltline
                 {
                     int cell=j*Width+i;
                     float d=Distance2(Center(cell),a,b);
-                    if (d>(Clearance+.708f)*(Clearance+.708f)) continue;
+                    if (d>WallReach*WallReach) continue;
                     if (!added)
                     {
                         // The crew extends a single straight span in small
@@ -286,9 +287,11 @@ namespace Siltline
                 (blocked[cell]&near)!=0 && !ClearWalls(cell,a,b,ref last)) return false;
             if (x == ex && y == ey) return true;
             int stepX = b.x >= a.x ? 1 : -1, stepY = b.y >= a.y ? 1 : -1;
-            float dx = Mathf.Abs(b.x-a.x), dy = Mathf.Abs(b.y-a.y);
-            float toX = (stepX > 0 ? x+1-a.x : a.x-x) * dy;
-            float toY = (stepY > 0 ? y+1-a.y : a.y-y) * dx;
+            // Rounding each crossing to a float can split an exact corner
+            // into two steps, skipping one of the two neighbouring cells.
+            double dx = Math.Abs((double)b.x-a.x), dy = Math.Abs((double)b.y-a.y);
+            double toX = (stepX > 0 ? x+1d-a.x : (double)a.x-x) * dy;
+            double toY = (stepY > 0 ? y+1d-a.y : (double)a.y-y) * dx;
             int row=stepY*Width;
             while (x != ex && y != ey)
             {
@@ -353,15 +356,18 @@ namespace Siltline
             if (wheel) ++modeRevision[1];
         }
 
-        // A free point beside a wall can have a blocked cell centre. Connect
-        // it to the closest open centre we can actually walk to on this side.
-        int Anchor(Vector2 at,Travel mode)
+        // In a narrow gate the closest centre can be on the wrong side.
+        // Keep all visible neighbours, trying the closest one first.
+        int Anchors(Vector2 at,Travel mode,Span<int> cells)
         {
             int cell=Cell(at);
-            if (mode!=Travel.Foot || (blocked[cell]&NearWall)==0) return cell;
+            if (mode!=Travel.Foot || (blocked[cell]&NearWall)==0)
+            {
+                cells[0]=cell;
+                return 1;
+            }
             int mask=GridMask(mode);
-            if ((blocked[cell]&mask)==0 && OpenSegment(at,Center(cell),mode)) return cell;
-            int nearest=-1;
+            int count=0, nearest=0;
             float best=float.MaxValue;
             for (int y=Mathf.Max(0,cell/Width-1);y<=Mathf.Min(Height-1,cell/Width+1);y++)
             for (int x=Mathf.Max(0,cell%Width-1);x<=Mathf.Min(Width-1,cell%Width+1);x++)
@@ -370,21 +376,97 @@ namespace Siltline
                 if ((blocked[i]&mask)!=0) continue;
                 var point=Center(i);
                 float d=(point-at).sqrMagnitude;
-                if (d>=best || !OpenSegment(at,point,mode)) continue;
-                best=d;
-                nearest=i;
+                if (!OpenSegment(at,point,mode)) continue;
+                if (d<best || d==best && i==cell)
+                {
+                    nearest=count;
+                    best=d;
+                }
+                cells[count++]=i;
             }
-            return nearest;
+            if (nearest!=0) (cells[0],cells[nearest])=(cells[nearest],cells[0]);
+            return count;
         }
 
-        // Wall ends can leave a clear stride between two disconnected
-        // sets of cell centres. Only the exact foot segment can bridge them.
-        public bool Reachable(Vector2 a, Vector2 b, Travel mode)
+        // A gap between wall ends can be narrower than a row of centres.
+        // Look for a single opening near either endpoint, on its true axis.
+        readonly List<(Vector2 a,Vector2 b)> nearbyWalls=new();
+        bool FootPassage(Vector2 from,Vector2 to,List<Vector2> path)
         {
-            if (!Free(a,mode) || !Free(b,mode)) return false;
-            int first=Anchor(a,mode), last=Anchor(b,mode);
-            return Layer(mode).Connected(first,last) || mode==Travel.Foot && OpenSegment(a,b,mode);
+            bool Open(Vector2 a,Vector2 b) => OpenSegment(a,b,Travel.Foot);
+            if (Open(from,to)) return true;
+            nearbyWalls.Clear();
+            Gather(from);
+            Gather(to);
+            foreach (var span in nearbyWalls)
+            foreach (var other in nearbyWalls)
+                if (span!=other && (GapAt(span.a,other) || GapAt(span.b,other))) return true;
+            return false;
+
+            void Gather(Vector2 at)
+            {
+                int block=BlockOf(Cell(at));
+                for (int y=Mathf.Max(0,block/Across-1);y<=Mathf.Min(Down-1,block/Across+1);y++)
+                for (int x=Mathf.Max(0,block%Across-1);x<=Mathf.Min(Across-1,block%Across+1);x++)
+                {
+                    var spans=walls[y*Across+x];
+                    if (spans==null) continue;
+                    foreach (var wall in spans)
+                        if (!nearbyWalls.Contains(wall)) nearbyWalls.Add(wall);
+                }
+            }
+
+            bool GapAt(Vector2 cap,(Vector2 a,Vector2 b) wall)
+            {
+                var across=Battlefield.NearestOnLine(cap,wall.a,wall.b)-cap;
+                float width2=across.sqrMagnitude;
+                if (width2<4*Clearance*Clearance || width2>4*WallReach*WallReach) return false;
+                var mid=cap+across*.5f;
+                if (!Free(mid,Travel.Foot)) return false;
+                var axis=Vector2.Perpendicular(across).normalized;
+                return Cross(mid,axis) || Cross(mid,-axis);
+            }
+
+            bool Join(Vector2 at,Vector2 mid,Vector2 axis,out Vector2 turn)
+            {
+                turn=mid;
+                for (int i=0;i<=Side*2;i++)
+                {
+                    turn=mid+axis*(i*.5f);
+                    if (i>0 && !Open(mid,turn)) break;
+                    if (Open(at,turn)) return true;
+                }
+                return false;
+            }
+
+            bool Cross(Vector2 mid,Vector2 axis)
+            {
+                if (!Join(from,mid,-axis,out var enter) || !Join(to,mid,axis,out var leave) ||
+                    !Open(enter,leave)) return false;
+                if (path==null) return true;
+                if (Open(from,leave)) path.Add(leave);
+                else
+                {
+                    path.Add(enter);
+                    if (!Open(enter,to)) path.Add(leave);
+                }
+                return true;
+            }
         }
+
+        enum Connection { Closed, Local, Grid }
+
+        Connection Connect(Vector2 a,Vector2 b,Travel mode,Pieces layer,out int first,out int last,List<Vector2> path=null)
+        {
+            Span<int> starts=stackalloc int[9], ends=stackalloc int[9];
+            int n=Anchors(a,mode,starts), m=Anchors(b,mode,ends);
+            if (layer.Connected(starts.Slice(0,n),ends.Slice(0,m),temporary.Count!=0,out first,out last))
+                return Connection.Grid;
+            return mode==Travel.Foot && FootPassage(a,b,path) ? Connection.Local : Connection.Closed;
+        }
+
+        public bool Reachable(Vector2 a, Vector2 b, Travel mode) =>
+            Free(a,mode) && Free(b,mode) && Connect(a,b,mode,Layer(mode),out _,out _)!=Connection.Closed;
 
         internal void Prepare()
         {
@@ -433,21 +515,23 @@ namespace Siltline
             if (!Nearest(from, mode, out var start, 8)) return false;
             if (Reachable(start,result,mode)) return true;
             var layer = Layer(mode);
-            int first=Anchor(start,mode);
-            if (first<0) return false;
-            return NearestCenter(to,mode,Cell(result),radius,ref result,layer,layer.Area(first));
+            Span<int> homes=stackalloc int[9];
+            int count=Anchors(start,mode,homes);
+            // With no grid anchor the only way out is an exact passage.
+            if (count==0) return !Free(result,mode) && Nearest(to,mode,out result,radius) && Reachable(start,result,mode);
+            for (int i=0;i<count;i++) homes[i]=layer.Area(homes[i]);
+            return NearestCenter(to,mode,Cell(result),radius,ref result,layer,homes.Slice(0,count));
         }
 
-        // Nearest used a row-major scan. Keep its first cell on a tie, even
-        // across rings: a centre in ring r can be as close as r - .5 metres.
-        // Reachable stations retain their original ring cutoff and tie order.
-        bool NearestCenter(Vector2 at,Travel mode,int cell,int radius,ref Vector2 result,Pieces layer=null,int home=0)
+        // A centre in ring r can be as close as r - .5 metres. On a tie,
+        // displacement prefers row order and a station keeps the earlier ring.
+        bool NearestCenter(Vector2 at,Travel mode,int cell,int radius,ref Vector2 result,Pieces layer=null,ReadOnlySpan<int> homes=default)
         {
             int cx = cell % Width, cy = cell / Width, mask=GridMask(mode), nearest=-1;
             float best = float.PositiveInfinity;
             for (int r = 0; r <= radius; ++r)
             {
-                if (layer==null ? (r-.5f)*(r-.5f)>best : r*r>=best) break;
+                if ((r-.5f)*(r-.5f)>best) break;
                 for (int j = cy-r; j <= cy+r; ++j)
                 {
                     if ((uint)j>=Height) continue;
@@ -456,7 +540,7 @@ namespace Siltline
                     {
                         if ((uint)i>=Width) continue;
                         int index=i+j*Width;
-                        if (layer==null ? (blocked[index]&mask)!=0 : layer.Area(index)!=home) continue;
+                        if (layer==null ? (blocked[index]&mask)!=0 : homes.IndexOf(layer.Area(index))<0) continue;
                         float d=(Center(index)-at).sqrMagnitude;
                         if (d<best || layer==null && d==best && index<nearest)
                         {
@@ -486,7 +570,7 @@ namespace Siltline
                     path.AddRange(leg.path);
                     return true;
                 }
-            if (!Plan(from,to,Travel.Wheel,path)) return false;
+            if (PlanExact(from,to,Travel.Wheel,path,immediate,false)!=true) return false;
             var saved=yardLegs[nextYardLeg].path ?? new List<Vector2>(path.Count);
             saved.Clear();
             saved.AddRange(path);
@@ -652,20 +736,18 @@ namespace Siltline
         readonly List<int> temporary=new(128);
         internal bool Around(Vector2 start,Vector2 goal,Vector2 center,Vector2 facing,Travel mode,List<Vector2> result,bool pedestrian=false,RoadUser driver=null)
         {
+            result.Clear();
             // Don't pay for several speculative detours in one tick.
             if (spent>=Blocks/4 || mode==Travel.Foot && !FootSpare) return false;
             if (!Reachable(start,goal,mode)) return false;
             byte mask=(byte)mode;
             int first=Cell(start),last=Cell(goal);
             var layer=Layer(mode);
-            bool touched=false, avoidGoalCenter=false;
+            bool touched=false, avoidGoalCenter=false, found=false;
+            bool Obstacle(RoadUser user) => user!=driver &&
+                (!pedestrian && user.At==center || user.At!=start && user.Parked && (user.At-start).sqrMagnitude<=32*32);
             try
             {
-                RoadUser obstacle=null;
-                if (!pedestrian)
-                    foreach (var wreck in Wrecks)
-                        if (wreck.At==center) { obstacle=wreck; break; }
-                if (!Reserve(center,facing,pedestrian,obstacle)) return false;
                 // Turning away from one casualty can put the other back in
                 // the lane. Keep both clear until the driver makes progress.
                 if (pedestrian && driver?.OtherBody is { Mobile:false, Recovered:false, Inside:false } other &&
@@ -673,30 +755,45 @@ namespace Siltline
                     !Reserve(other.Position,facing,true)) return false;
                 // Route around the whole queue, not alternately through each
                 // of two parked neighbours. Ignore the requesting driver.
+                bool reserved=false;
                 foreach (var user in Traffic)
                 {
-                    if (user==driver || user.At==start || user.At==center || (user.At-start).sqrMagnitude>32*32 ||
-                        (user.Moving && user.Still<60)) continue;
-                    if (!Reserve(user.At,user.Facing,false,user.Wreck ? user : null)) return false;
+                    if (!Obstacle(user)) continue;
+                    if (!Reserve(user.At,user.Facing,false,user)) return false;
+                    reserved|=!pedestrian && user.At==center;
                 }
+                if (!reserved && !Reserve(center,facing,pedestrian)) return false;
                 // The pieces see the bodies too, so a way they close fails at
                 // once and a way round them is steered like any other route.
                 touched=temporary.Count>0;
                 foreach (int cell in temporary) layer.Touch(cell);
-                if (mode==Travel.Foot) return TryFootDetour(start,goal,result);
-                if (!Plan(start,goal,mode,result)) return false;
+                if (PlanExact(start,goal,mode,result,immediate,mode==Travel.Foot)!=true) return false;
                 // Search can leave the last cell centre just before the exact
                 // stop. Only bypass it if the approach is clear on this grid.
                 int bend=result.Count-2;
-                if (avoidGoalCenter && bend>=0 && result[bend]==Center(last))
+                if (avoidGoalCenter && bend>=0 && result[bend].Equals(Center(last)))
                 {
-                    if (!OpenSegment(bend==0 ? start : result[bend-1],goal,mode)) return false;
+                    if (!OpenSegment(bend==0 ? start : result[bend-1],goal,mode,avoidTrench:true)) return false;
                     result.RemoveAt(bend);
                 }
+                // The two endpoint cells stay open for escape and arrival.
+                // An outward diagonal can still cross a corner of the hull.
+                foreach (var user in Traffic)
+                {
+                    if (!Obstacle(user)) continue;
+                    var from=start;
+                    foreach (var to in result)
+                    {
+                        if (user.BlocksStep(from,to)) return false;
+                        from=to;
+                    }
+                }
+                found=true;
                 return true;
             }
             finally
             {
+                if (!found) result.Clear();
                 // A failed reservation never changed the connectivity layer.
                 foreach (int cell in temporary)
                 {
@@ -711,14 +808,16 @@ namespace Siltline
                 temporary.Clear();
             }
 
-            bool Reserve(Vector2 at,Vector2 axis,bool person,RoadUser wreck=null)
+            bool Reserve(Vector2 at,Vector2 axis,bool person,RoadUser body=null)
             {
+                if (body!=null && body.Contains(goal)) return false;
                 float margin=mode==Travel.Wheel ? 4.65f : .55f;
                 // On a straight approach the wheels can run alongside a
                 // hull. The full overhang is only needed at either end.
-                float flank=wreck!=null && mode==Travel.Wheel && driver!=null
+                bool wreck=body is { Wreck:true };
+                float flank=wreck && mode==Travel.Wheel && driver!=null
                     ? WreckSize(driver.Chassis).y+1 : margin;
-                var half=wreck!=null ? WreckSize(wreck.Chassis) : new Vector2(3,1.5f);
+                var half=wreck ? WreckSize(body.Chassis) : new Vector2(Mathf.Max(3,body?.HalfLength??0),1.5f);
                 var away=start-at;
                 var side=Vector2.Perpendicular(axis);
                 float gap=away.sqrMagnitude;
@@ -727,7 +826,8 @@ namespace Siltline
                 // heading. Rounding out leaves at least half a cell to spare.
                 const float pedestrianRadius=5.2f;
                 float length=half.x+margin, width=half.y+flank, norm2=axis.sqrMagnitude;
-                bool Covers(Vector2 d) => Mathf.Abs(Vector2.Dot(d,axis))<=length &&
+                bool Covers(Vector2 d) => person ? d.sqrMagnitude<=pedestrianRadius*pedestrianRadius :
+                    Mathf.Abs(Vector2.Dot(d,axis))<=length &&
                     Mathf.Abs(Vector2.Dot(d,side))<=width;
                 int rx=person ? Mathf.CeilToInt(pedestrianRadius) : 10, ry=rx;
                 if (!person && norm2>0)
@@ -742,21 +842,18 @@ namespace Siltline
                 for (int x=x0;x<=x1;x++)
                 {
                     int cell=x+y*Width;
-                    if (cell==first || (blocked[cell]&mask)!=0) continue;
+                    if ((blocked[cell]&mask)!=0) continue;
                     var d=new Vector2(x+.5f-at.x,y+.5f-at.y);
-                    // A wreck can cover the cell centre while leaving the
-                    // actual stop clear, or cover just the stop.
-                    if (cell==last && wreck!=null && mode==Travel.Wheel)
+                    // Test the stop itself, even when it shares the start cell.
+                    if (cell==last)
                     {
+                        var stop=goal-at;
+                        if (Covers(stop) && Vector2.Dot(stop,away)<gap) return false;
                         avoidGoalCenter|=Covers(d);
-                        d=goal-at;
+                        continue;
                     }
-                    // A truck can pivot on a bend. Reserve its half-diagonal
-                    // plus half a grid cell around a person who can't step away.
-                    if (person ? d.sqrMagnitude>pedestrianRadius*pedestrianRadius : !Covers(d)) continue;
                     // When already inside the buffer leave a way to back out.
-                    if (Vector2.Dot(d,away)>=gap) continue;
-                    if (cell==last) return false;
+                    if (cell==first || !Covers(d) || Vector2.Dot(d,away)>=gap) continue;
                     temporary.Add(cell);
                     blocked[cell]|=mask;
                 }
@@ -779,15 +876,24 @@ namespace Siltline
             return ((blocked[cell-1]|blocked[cell+1]|blocked[cell-Width]|blocked[cell+Width])&(byte)Travel.Wheel)!=0;
         }
 
-        public bool Plan(Vector2 from, Vector2 to, Travel mode, List<Vector2> path) =>
-            Plan(from,to,mode,path,immediate,false)==true;
+        // A click may land on solid ground. A resolved station, pickup or
+        // handoff belongs to its caller and must never drift to another cell.
+        public bool Plan(Vector2 from, Vector2 to, Travel mode, List<Vector2> path)
+        {
+            if (Nearest(to,mode,out var end)) return PlanExact(from,end,mode,path,immediate,false)==true;
+            path.Clear();
+            return false;
+        }
 
         // Local alternatives are disposable: never resume a search through
         // temporary vehicle footprints after those vehicles have moved.
         bool FootSpare => waiting.Count==0 && FootSpent<WalkSlice;
-        internal bool TryFootDetour(Vector2 from,Vector2 to,List<Vector2> path) =>
-            FootSpare &&
-            Plan(from,to,Travel.Foot,path,immediate,true)==true;
+        internal bool TryFootDetour(Vector2 from,Vector2 to,List<Vector2> path)
+        {
+            if (FootSpare) return PlanExact(from,to,Travel.Foot,path,immediate,true)==true;
+            path.Clear();
+            return false;
+        }
 
         internal void Enqueue(Person walker,int request) => waiting.Enqueue((walker,request));
 
@@ -797,15 +903,16 @@ namespace Siltline
             PrepareFoot();
             if (!queued && waiting.Count!=0)
             {
-                if (!Free(from,Travel.Foot) || !Cruise(from,to,Travel.Foot)) return null;
                 path.Clear();
+                if (!Free(to,Travel.Foot)) return false;
+                if (!Cruise(from,to,Travel.Foot)) return null;
                 path.Add(to);
                 return true;
             }
-            return Plan(from,to,Travel.Foot,path,foot,true,resume);
+            return PlanExact(from,to,Travel.Foot,path,foot,true,resume);
         }
 
-        bool? Plan(Vector2 from,Vector2 to,Travel mode,List<Vector2> path,Frontier work,bool limited,bool resume=false)
+        bool? PlanExact(Vector2 from,Vector2 to,Travel mode,List<Vector2> path,Frontier work,bool limited,bool resume=false)
         {
             long t = Timings.Now;
             long before = Expanded;
@@ -821,28 +928,30 @@ namespace Siltline
             return found;
         }
 
-        bool? Search(Vector2 from, Vector2 to, Travel mode, List<Vector2> path,Frontier work,int limit)
+        bool? Search(Vector2 from, Vector2 end, Travel mode, List<Vector2> path,Frontier work,int limit)
         {
             path.Clear();
-            if (!Nearest(to, mode, out var end) || !Nearest(from, mode, out var start)) return false;
-            bool Direct()
+            if (!Free(end,mode) || !Nearest(from, mode, out var start)) return false;
+            bool FinishLocal()
             {
-                if (start!=from && start!=end) path.Add(start);
+                if (!start.Equals(from) && !start.Equals(end)) path.Insert(0,start);
                 path.Add(end);
                 return true;
             }
-            if (!work.Paused && Cruise(start,end,mode,avoidTrench:true)) return Direct();
-            int target=Anchor(end,mode), first=Anchor(start,mode);
+            if (work.Paused && (!work.Start.Equals(start) || !work.End.Equals(end))) work.Paused=false;
+            int first=work.First, target=work.Target;
             var layer=layers[mode==Travel.Foot ? 0 : 1];
             if (!work.Paused)
             {
+                if (Cruise(start,end,mode,avoidTrench:true)) return FinishLocal();
                 // A temporary footprint is used for just this pair. Rebuild
                 // its pieces, but don't relabel every island in the district.
                 bool detour=temporary.Count!=0;
                 layer.Refresh(relabel:!detour);
-                if (!layer.Connected(first,target,detour))
+                var connection=Connect(start,end,mode,layer,out first,out target,path);
+                if (connection==Connection.Local) return FinishLocal();
+                if (connection==Connection.Closed)
                 {
-                    if (mode==Travel.Foot && OpenSegment(start,end,mode)) return Direct();
                     ++Failures;
                     return false;
                 }
@@ -858,7 +967,7 @@ namespace Siltline
             {
                 if (spent>=limit) return null;
                 ++Searches;
-                work.Begin(RevisionOf(mode));
+                work.Begin(RevisionOf(mode),start,end,first,target);
                 if (guided) work.BeginGuide(layer,first,target);
             }
             if (guided && !work.FinishGuide(ref spent,limit)) return null;
@@ -892,7 +1001,7 @@ namespace Siltline
                 {
                     lastCost = nodes[target].Cost;
                     var finish = Center(target);
-                    if (finish != end) path.Add(end);
+                    if (!finish.Equals(end)) path.Add(end);
                     path.Add(finish);
                     int lastDir = 0;
                     for (int i = here; i != first; i = nodes[i].Parent)
@@ -905,7 +1014,7 @@ namespace Siltline
                     path.Reverse();
                     Smooth(start,mode,path);
                     if (mode==Travel.Wheel && path.Count>1) RoundCorners(start,path);
-                    if (start!=from && start!=path[0]) path.Insert(0,start);
+                    if (!start.Equals(from) && !start.Equals(path[0])) path.Insert(0,start);
                     return true;
                 }
                 int x = here % Width, y = here / Width;
@@ -1312,24 +1421,43 @@ namespace Siltline
                 for (int k = 0; k < parts[b]; ++k)
                 {
                     int seed = b*Parts+k;
-                    if ((visited[b] & (1 << k)) != 0) continue;
+                    if (Visited(seed)) continue;
                     Flood(seed,++label,-1);
                 }
             }
 
-            internal bool Connected(int first,int last,bool detour=false)
+            bool Visited(int node) => (visited[node/Parts] & (1 << (node%Parts)))!=0;
+
+            internal bool Connected(ReadOnlySpan<int> starts,ReadOnlySpan<int> ends,bool detour,out int first,out int last)
             {
-                if (first<0 || last<0) return false;
-                if (!detour) return Area(first)==Area(last);
-                int a=Node(first),b=Node(last);
-                if (a==b) return true;
-                System.Array.Clear(visited,0,visited.Length);
-                return Flood(a,0,b);
+                first=last=-1;
+                if (ends.IsEmpty) return false;
+                if (detour) System.Array.Clear(visited,0,visited.Length);
+                foreach (int start in starts)
+                {
+                    // Temporary obstacles invalidate area labels. A failed
+                    // flood already checked every anchor in that component.
+                    if (detour)
+                    {
+                        int node=Node(start);
+                        if (Visited(node)) continue;
+                        Flood(node,0,Node(ends[0]));
+                    }
+                    foreach (int end in ends)
+                    {
+                        if (detour ? !Visited(Node(end)) : Area(start)!=Area(end)) continue;
+                        first=start;
+                        last=end;
+                        return true;
+                    }
+                }
+                return false;
             }
 
-            bool Flood(int seed,int label,int target)
+            void Flood(int seed,int label,int target)
             {
                 visited[seed/Parts] |= (ushort)(1 << (seed%Parts));
+                if (seed==target) return;
                 int top = 0, goal = target/Parts;
                 stack[top++] = seed;
                 while (top > 0)
@@ -1358,12 +1486,11 @@ namespace Siltline
                         for (int j = 0; bits != 0; ++j, bits >>= 1)
                             if ((bits & 1) != 0)
                             {
-                                if (other+j==target) return true;
+                                if (other+j==target) return;
                                 stack[top++] = other+j;
                             }
                     }
                 }
-                return false;
             }
         }
 
@@ -1439,13 +1566,18 @@ namespace Siltline
         sealed class Frontier
         {
             public readonly SearchHeap Cells=new(Count);
-            public int Revision, EstimateAtStart;
+            public int Revision, First, Target, EstimateAtStart;
+            public Vector2 Start, End;
             public bool Paused;
 
-            public void Begin(int revision)
+            public void Begin(int revision,Vector2 start,Vector2 end,int first,int target)
             {
                 Cells.Begin();
                 Revision = revision;
+                Start = start;
+                End = end;
+                First = first;
+                Target = target;
                 Paused = true;
             }
 

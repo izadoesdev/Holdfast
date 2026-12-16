@@ -85,7 +85,10 @@ namespace Siltline
         static bool CareEntry(Battlefield map,Force force,Site site,Vector2 from,out Vector2 at)
         {
             var door=site.Position+(from-site.Position).normalized*(site.Plan.Radius+2);
-            return map.Routes.NearestReachable(from,door,Travel.Foot,out at,6) &&
+            if (map.Routes.NearestReachable(from,door,Travel.Foot,out at,6) &&
+                InCareRange(force,site,at,out _)) return true;
+            // A blocked approach can leave another side of the same site accessible.
+            return map.Routes.NearestReachable(from,site.Position,Travel.Foot,out at,force.CareReach(site)) &&
                 InCareRange(force,site,at,out _);
         }
 
@@ -107,7 +110,7 @@ namespace Siltline
             return best;
         }
 
-        static bool InCareRange(Force f,Site site,Vector2 at,out float distance)
+        internal static bool InCareRange(Force f,Site site,Vector2 at,out float distance)
         {
             distance=DistanceSquared(at,site.Position);
             int reach=f.CareReach(site);

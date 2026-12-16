@@ -24,6 +24,7 @@ namespace Siltline.Editor
             HullPileup();
             NarrowGate();
             NarrowLane();
+            InterruptedRoute();
             CornerSteps();
             PinchedWalker();
             RecessExit();
@@ -205,7 +206,7 @@ namespace Siltline.Editor
             map.Fence(Works.Sandbags,back-span,back+span);
             var path=new List<Vector2>();
             if (!nav.OpenSegment(start,goal,Travel.Foot) || nav.Cruise(start,goal,Travel.Foot) ||
-                nav.Reachable(start+Vector2.up,goal+Vector2.up,Travel.Foot) ||
+                nav.OpenSegment(start+Vector2.up,goal+Vector2.up,Travel.Foot) ||
                 nav.Reachable(start,goal,Travel.Wheel) || nav.Plan(start,goal,Travel.Wheel,path))
                 throw new InvalidOperationException("Expected a foot-only gate with no spare shoulder");
 
@@ -214,6 +215,59 @@ namespace Siltline.Editor
             if (!nav.NearestReachable(start,goal,Travel.Foot,out var station) || station!=goal ||
                 !nav.Plan(start,goal,Travel.Foot,path) || path.Count!=1 || path[0]!=goal)
                 throw new InvalidOperationException("The cleared gate still cut off the requested station");
+
+            // From the gate the nearest centre is outside. The room is
+            // reachable by stepping inside before turning past the wall end.
+            var room=gate+new Vector2(3,4);
+            void Turn(Vector2 a,Vector2 b)
+            {
+                if (nav.OpenSegment(a,b,Travel.Foot) || !nav.NearestReachable(a,b,Travel.Foot,out var stop) ||
+                    stop!=b || !nav.Plan(a,b,Travel.Foot,path) || path.Count<2 || path[path.Count-1]!=b)
+                    throw new InvalidOperationException("A gate turn lost the exact foot station");
+                foreach (var step in path)
+                {
+                    if (!nav.OpenSegment(a,step,Travel.Foot)) throw new InvalidOperationException("Cut a wall end at the gate");
+                    a=step;
+                }
+            }
+            Turn(gate,room);
+            Turn(room,gate);
+            Turn(start+Vector2.up,goal+Vector2.up);
+            var outside=gate+new Vector2(-6,4.5f);
+            var inside=gate+new Vector2(6.25f,-4.375f);
+            Turn(outside,inside);
+            var post=gate+new Vector2(-3,1.5f);
+            nav.Scenery(post,0,Travel.Foot,false);
+            Turn(outside,inside);
+            nav.Scenery(post,0,Travel.Foot,true);
+            nav.Scenery(gate+Vector2.up*.5f,0,Travel.Foot,false);
+            nav.Scenery(gate-Vector2.up*.5f,0,Travel.Foot,false);
+            if (nav.Reachable(outside,inside,Travel.Foot) || nav.Plan(outside,inside,Travel.Foot,path) || path.Count!=0)
+                throw new InvalidOperationException("A closed gate kept its previous turns");
+            nav.Scenery(gate+Vector2.up*.5f,0,Travel.Foot,true);
+            nav.Scenery(gate-Vector2.up*.5f,0,Travel.Foot,true);
+            Turn(inside,outside);
+            var blocked=room+Vector2.up*.5f;
+            nav.Scenery(blocked,0,Travel.Foot,false);
+            if (!nav.NearestReachable(gate,blocked,Travel.Foot,out var partial,1) ||
+                (partial-blocked).sqrMagnitude!=1 || !nav.Plan(gate,partial,Travel.Foot,path))
+                throw new InvalidOperationException("The gate lost the nearest partial stop inside");
+            nav.Scenery(blocked,0,Travel.Foot,true);
+
+            // No neighbouring cell centre fits between these parallel walls.
+            var slot=gate+Vector2.up*20;
+            foreach (int side in new[]{-1,1})
+            {
+                var wall=slot+Vector2.up*(side*.95f);
+                nav.Wall(wall-Vector2.right*4,wall+Vector2.right*4);
+            }
+            var exit=slot+new Vector2(7.25f,3.125f);
+            Turn(slot,exit);
+            Turn(exit,slot);
+            nav.Block(slot+new Vector2(7,3.5f),0,Travel.Foot);
+            if (!nav.NearestReachable(slot,exit,Travel.Foot,out partial,1) ||
+                !nav.Plan(slot,partial,Travel.Foot,path) || path[path.Count-1]!=partial)
+                throw new InvalidOperationException("A walker with no nearby grid centre lost the exit");
 
             var walker=game.StageCheck(1,Role.Scout,start).Leader;
             walker.Position=walker.Previous=start;
@@ -234,6 +288,17 @@ namespace Siltline.Editor
         static void NarrowLane()
         {
             var nav=new Routes();
+            // A 3:1 ray touches (5,2) relative to the start cell's lower
+            // corner. Both side cells must count, in both directions.
+            var far=Center+new Vector2(3,1)*100.22f;
+            var corner=Center+new Vector2(5,1);
+            nav.Scenery(corner,0,Travel.Foot,false);
+            if (nav.OpenSegment(Center,far,Travel.Foot) || nav.OpenSegment(far,Center,Travel.Foot) ||
+                !nav.OpenSegment(Center,far,Travel.Wheel))
+                throw new InvalidOperationException("Long diagonal missed a closed corner");
+            nav.Scenery(corner,0,Travel.Foot,true);
+            if (!nav.OpenSegment(Center,far,Travel.Foot)) throw new InvalidOperationException("Corner stayed closed");
+
             for (int x=-8;x<=8;x++)
             for (int side=-1;side<=1;side+=2)
                 nav.Block(Center+new Vector2(x,side),0,Travel.Foot|Travel.Wheel);
@@ -257,6 +322,40 @@ namespace Siltline.Editor
             }
         }
 
+        static void InterruptedRoute()
+        {
+            var nav=new Routes();
+            var path=new List<Vector2>();
+            var goal=Center+Vector2.right*16;
+            var gate=Center+Vector2.right*8;
+            var isolated=Center-Vector2.right*8;
+            foreach (var side in new[]{Vector2.left,Vector2.right,Vector2.up,Vector2.down})
+                nav.Block(isolated+side,0,Travel.Foot);
+            // A short order with a long detour keeps the cell search suspended.
+            for (int y=0;y<240;y++) nav.Scenery(new Vector2(gate.x,y+.5f),0,Travel.Foot,false);
+            void Pause()
+            {
+                nav.NewTick();
+                if (nav.PlanFoot(Center,goal,path,false)!=null || path.Count!=0)
+                    throw new InvalidOperationException("Expected a deferred walk around the closed gate");
+                nav.NewTick();
+            }
+            Pause();
+            if (nav.PlanFoot(isolated,goal,path,true,true)!=false || path.Count!=0)
+                throw new InvalidOperationException("Resumed a different walker's route from a sealed cell");
+
+            Pause();
+            nav.Scenery(gate,0,Travel.Foot,true);
+            nav.Scenery(goal,0,Travel.Foot,false);
+            if (nav.PlanFoot(Center,goal,path,true,true)!=false || path.Count!=0)
+                throw new InvalidOperationException("A blocked handoff silently moved to another cell");
+            if (!nav.Plan(Center,goal,Travel.Foot,path) || path[path.Count-1]==goal)
+                throw new InvalidOperationException("A click on solid ground lost its nearby station");
+            nav.Scenery(goal,0,Travel.Foot,true);
+            if (nav.PlanFoot(Center,goal,path,false)!=true || path.Count!=1 || path[0]!=goal)
+                throw new InvalidOperationException("Reopened gate retained a stale detour");
+        }
+
         // Two legal endpoints can still draw the walker through a corner
         // between ticks. Keep the stride along the face, then clear the end.
         static void CornerSteps()
@@ -266,6 +365,28 @@ namespace Siltline.Editor
             var walker=game.StageCheck(1,Role.Engineer,Center+Vector2.up*20).Leader;
             var driver=new SupplyRun(Center).Driver;
             nav.Traffic.Add(driver);
+            // Two points share a cell at the nose of a parked hauler.
+            var parked=Center+Vector2.right*.4f;
+            driver.Begin(parked,Vector2.right,false,parked,1);
+            var clear=Center+Vector2.right*5.4f;
+            var inside=Center+Vector2.right*4.55f;
+            var path=new List<Vector2>();
+            if (!driver.Contains(inside) || driver.Contains(clear) ||
+                nav.Around(clear,inside,parked,driver.Facing,Travel.Foot,path))
+                throw new InvalidOperationException("Detour ended inside the parked cab");
+            nav.NewTick();
+            if (!nav.Around(Center+Vector2.right*12,clear,parked,driver.Facing,Travel.Foot,path) ||
+                path.Count!=1 || path[0]!=clear)
+                throw new InvalidOperationException("Clear stop beside the cab was lost");
+            // Both points are outside and the stop is farther from the
+            // centre, but the short diagonal still passes through the cab.
+            parked=Center-new Vector2(driver.HalfLength,RoadUser.HalfWidth);
+            driver.Begin(parked,Vector2.right,false,parked,1);
+            var flank=Center+new Vector2(-.15f,.07f);
+            var front=Center+new Vector2(.07f,-.15f);
+            nav.NewTick();
+            if (!driver.BlocksStep(flank,front) || nav.Around(flank,front,parked,driver.Facing,Travel.Foot,path) ||
+                path.Count!=0) throw new InvalidOperationException("Escape path cut the cab corner");
             foreach (var axis in new[]{Vector2.right,new Vector2(.8f,.6f)})
             {
                 driver.Begin(Center,axis,false,Center,1);
@@ -754,7 +875,15 @@ namespace Siltline.Editor
             roads.Scenery(wall,.51f,Travel.Wheel,true);
             if (Move()!=WheelSteer.Result.Rolled) throw new InvalidOperationException("Reopened road refused");
 
-            var path=new List<Vector2>{end};
+            var path=new List<Vector2>();
+            if (!roads.YardRoute(Center,end,path)) throw new InvalidOperationException("Open pickup refused");
+            roads.Scenery(end,0,Travel.Wheel,false);
+            if (roads.YardRoute(Center,end,path) || path.Count!=0)
+                throw new InvalidOperationException("Closed pickup reused a road or silently moved");
+            roads.Scenery(end,0,Travel.Wheel,true);
+            if (!roads.YardRoute(Center,end,path) || path.Count!=1 || path[0]!=end)
+                throw new InvalidOperationException("Reopened pickup lost its last leg");
+
             float Limit(float offset) => roads.RoadSpeed(path,0,wall+axis*offset,7,3,2.6f);
             float cruise=Limit(0);
             roads.Steep((int)wall.x,(int)wall.y);
@@ -771,6 +900,15 @@ namespace Siltline.Editor
             if (!roads.Nearest(blocked,Travel.Wheel,out var free) || free!=blocked+Vector2.left*1.5f ||
                 !roads.NearestReachable(end,blocked,Travel.Wheel,out var goal) || goal!=blocked+Vector2.right*1.5f)
                 throw new InvalidOperationException("A tied exit changed sides at a blocked destination");
+
+            // An off-centre click is closer to the second ring on the west
+            // than either of the first ring's open diagonal cells on the east.
+            roads.Block(Center,1,Travel.Foot);
+            roads.Block(Center+new Vector2(-1,1),0,Travel.Foot);
+            roads.Block(Center+new Vector2(-1,-1),0,Travel.Foot);
+            if (!roads.NearestReachable(end,Center-Vector2.right*.4f,Travel.Foot,out goal) ||
+                goal!=Center-Vector2.right*2)
+                throw new InvalidOperationException("Partial walk missed the nearest reachable station");
         }
 
         // The order ends off-centre in a trench cell. Backing the last metre

@@ -100,6 +100,8 @@ namespace Siltline.Editor
             map.Excavate(bend+rise,bend+rise+across);
             map.Excavate(bend+rise*2,bend+rise*2+across);
             var start=bend+Vector2.right*9;
+            var stub=start-rise;
+            map.Excavate(stub-Vector2.right*3.25f,stub+Vector2.right*3.25f);
             var squad=game.StageCheck(1,Role.Line,start);
             var group=game.Groups[squad.Id];
             var selected=new System.Collections.Generic.List<Group>{group};
@@ -110,10 +112,16 @@ namespace Siltline.Editor
                 Check(game.PlanOccupation(selected,at,posts)==squad.People.Length &&
                     posts.Count==squad.People.Length,"missing trench posts");
             }
-            void Shift(Vector2 at,bool connected)
+            void Shift(Vector2 at,bool connected,Vector2? reverse=null,bool closeEnd=false)
             {
                 Preview(at);
                 Check(game.OccupyTrench(selected,posts,true,Vector2.left*3),"trench shift refused");
+                var end=posts[0];
+                if (closeEnd)
+                {
+                    foreach (var post in posts) if (post.x>end.x) end=post;
+                    map.Routes.Scenery(end,.5f,Travel.Foot,false);
+                }
                 bool left=false;
                 for (int tick=0;tick<800;tick++)
                 {
@@ -126,9 +134,24 @@ namespace Siltline.Editor
                         left|=map.CutWeight(p.Position)<Battlefield.TrenchFloor ||
                             map.CutWeight((p.Previous+p.Position)*.5f)<Battlefield.TrenchFloor;
                         Check(!connected || !left,$"left cover at {p.Position} towards {p.Goal}");
+                        if (closeEnd && p.LastOrder==group.Issued && p.Goal==end && p.HeldUp)
+                        {
+                            map.Routes.Scenery(end,.5f,Travel.Foot,true);
+                            closeEnd=false;
+                        }
                         settled&=p.LastOrder==group.Issued && !p.Stalled && p.AtTrench && posts.Contains(p.Goal);
                     }
+                    if (reverse is Vector2 back && squad.Leader.Walking && squad.Leader.LastOrder==group.Issued &&
+                        squad.Leader.Position.x<bend.x+1)
+                    {
+                        Preview(back);
+                        Check(game.OccupyTrench(selected,posts,true,Vector2.left),"mid-bend reversal refused");
+                        reverse=null;
+                        continue;
+                    }
                     if (!settled) continue;
+                    Check(reverse==null,"missed the mid-bend reversal");
+                    Check(!closeEnd,"walker ignored a closed post");
                     Check(left!=connected && squad.Heading==Vector2.left && squad.ArrivalOrder==group.Issued,
                         "wrong crossing or lost trench facing");
                     foreach (var p in squad.People)
@@ -147,9 +170,18 @@ namespace Siltline.Editor
             squad.People[0]=new Person("Vacancy",squad,start,recruit.Key,0) { Health=Condition.Dead };
             squad.AdmitRecruit(recruit,game.Ticks);
             Check(squad.Leader!=recruit,"missing acting leader");
+            var stations=posts.ToArray();
             Shift(start-Vector2.right*1.5f,true);
+            foreach (var p in squad.People)
+                Check(p.Goal==stations[p.Slot]-Vector2.right*1.5f,"walkers crossed during a one-post shift");
+            Shift(start,true);
+            foreach (var p in squad.People) Check(p.Goal==stations[p.Slot],"changed places on the return shift");
             // A clear shortcut between these parallel arms crosses the bank.
+            Shift(start+rise,true,start);
+            Shift(start+rise,true,closeEnd:true);
+            Shift(start+rise-Vector2.right*1.5f,true);
             Shift(start+rise,true);
+            Shift(start,true);
             // The next line has no protected link. Reject a stale preview
             // after a footprint closes the target, then use the nearby floor.
             var last=start+rise*2;
@@ -158,6 +190,102 @@ namespace Siltline.Editor
             int order=group.Issued;
             Check(!game.OccupyTrench(selected,posts,false) && group.Issued==order,"accepted a blocked trench post");
             Shift(last,false);
+
+            // Six fit only if the middle click leaves enough space at both ends.
+            // Two are lost before delivery, leaving their new posts truly vacant.
+            Preview(stub);
+            Check(game.OccupyTrench(selected,posts,false),"could not occupy the short stub");
+            squad.People[4].ResolveInjury(map,true,0,game.Ticks);
+            squad.People[5].ResolveInjury(map,true,0,game.Ticks);
+            for (int i=0;i<600;i++) game.Tick();
+            var pair=game.StageCheck(1,Role.Sniper,stub-rise);
+            selected[0]=game.Groups[pair.Id];
+            var body=squad.People[4].Position;
+            Check(game.PlanOccupation(selected,body,posts)==2 && posts.Count==2 &&
+                posts.TrueForAll(p=>(body-p).sqrMagnitude>=Skirmish.BodyGap*Skirmish.BodyGap),
+                "assigned a post still occupied by a casualty");
+            Check(group.Present==4 && game.PlanOccupation(selected,stub,posts)==2 && posts.Count==2 &&
+                (posts[0].x-stub.x)*(posts[1].x-stub.x)<0,"empty posts stayed reserved after the loss");
+            Check(game.OccupyTrench(selected,posts,false),"could not reclaim the two empty posts");
+            var wounded=pair.People[1];
+            wounded.Wound(true,game.Ticks);
+            for (int t=0;t<120 && pair.TrenchOrder<0;t++) game.Tick();
+            Check(pair.TrenchOrder>=0 && posts.Contains(wounded.MarchGoal) &&
+                wounded.MarchGoal!=pair.Leader.MarchGoal,"wounded walker lost their place during delivery");
+
+            // The nearer free sample across this footprint requires a climb.
+            var closed=start+rise*3;
+            map.Excavate(bend+rise*3,bend+rise*3+across);
+            map.Routes.Block(closed,1,Travel.Foot);
+            var near=game.StageCheck(1,Role.Sniper,closed-Vector2.right*4);
+            selected[0]=game.Groups[near.Id];
+            Check(game.PlanOccupation(selected,closed,posts)==2 && posts.Count==2 &&
+                posts.TrueForAll(p=>p.x<closed.x),"preferred the far bank at a blocked end");
+            var reported=selected[0];
+            Check(game.PlanOccupation(selected,reported.Position-rise,posts)==2 &&
+                game.OccupyTrench(selected,posts,false),"failed to issue a crossing");
+            game.UpdateCourse(reported);
+            map.Excavate(bend+rise*2,bend+rise*3);
+            game.UpdateCourse(reported);
+            var previous=reported.Position;
+            foreach (var point in reported.Course)
+            {
+                Check(TrenchWalk.Open(map,previous,point),"course still showed the old crossing");
+                previous=point;
+            }
+            Check(previous==reported.Destination,"missing the new approach on the map");
+
+            // The helper starts with a direct walk over the bank. A newly
+            // completed link must take over before that stale first stride.
+            var from=bend+rise+Vector2.right*3;
+            var helper=new Section(100,1,Role.Medic,"Helper",from,-1,map,1000).Leader;
+            var injured=new Section(101,1,Role.Line,"Patient",from+rise,-1,map,1010).Leader;
+            injured.Wound(true);
+            helper.Assist(map,injured,tick:game.Ticks);
+            Check(injured.Helper==helper && helper.Walking && !helper.FollowingTrench,"expected an open crossing");
+            map.Excavate(bend+rise,bend+rise*2);
+            int rescueTick=game.Ticks;
+            while (rescueTick<game.Ticks+600 && injured.Aid==0)
+            {
+                map.Routes.NewTick(++rescueTick);
+                helper.Previous=helper.Position;
+                helper.Step(map,rescueTick);
+                Check(TrenchWalk.Open(map,helper.Previous,helper.Position),"helper left the new protected walk");
+            }
+            Check(injured.Aid>0,"helper never reached the far side of the bend");
+
+            // The usual tight turn is occupied, but there is room to pass
+            // through the inside of the elbow in either direction.
+            var blocked=bend+Vector2.one*.75f;
+            var east=bend+Vector2.right*2;
+            var north=bend+Vector2.up*2;
+            void Pass(Vector2 a,Vector2 b)
+            {
+                Check(squad.TrenchPaths.Plan(map,a,b,posts,body:blocked),"no route round an occupied bend");
+                foreach (var point in posts)
+                {
+                    Check(Battlefield.DistanceToLine(blocked,a,point)>=Skirmish.BodyGap &&
+                        TrenchWalk.Open(map,a,point),"smoothed through an occupied bend");
+                    a=point;
+                }
+                Check(a==b,"stopped before the occupied bend");
+            }
+            Pass(east,north);
+            Pass(north,east);
+
+            // Resume a stationary post between the guide's order and local delivery.
+            var walker=injured.Team.People[1];
+            walker.Team.LastOrder=walker.Team.MarchOrder=walker.Team.TrenchOrder=1;
+            walker.MarchGoal=walker.Position=north;
+            walker.Accept(map,north,1);
+            walker.Position=walker.Previous=east;
+            walker.Duty=Duty.Resting;
+            walker.CheckPassage(map.Routes);
+            walker.Team.LastOrder=walker.Team.MarchOrder=walker.Team.TrenchOrder=2;
+            walker.MarchGoal=east;
+            map.Routes.NewTick(++rescueTick);
+            walker.Step(map,rescueTick);
+            Check(walker.FollowingTrench && walker.Goal==north,"rest resumed across a bank during radio delivery");
         }
 
         static void ConstructionCrossing(Vale flat)
