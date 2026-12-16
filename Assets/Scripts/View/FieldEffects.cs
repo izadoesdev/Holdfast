@@ -43,9 +43,10 @@ namespace Siltline
 
         internal readonly struct CloudVertex
         {
-            public readonly TintVertex Corner;
+            public readonly Vector3 Position;
+            public readonly Color Tint;
             public readonly Vector4 UV;
-            public CloudVertex(Vector3 point,Color tint,Vector4 uv) { Corner=new(point,tint); UV=uv; }
+            public CloudVertex(Vector3 point,Color tint,Vector4 uv) { Position=point; Tint=tint; UV=uv; }
         }
 
         readonly List<TintVertex> sparks=new(8192),contactPoints=new(8192);
@@ -362,9 +363,11 @@ namespace Siltline
                     var foot=new Color(color.r,color.g,color.b,opacity*.48f);
                     Volume(origin+Vector3.up*.07f,.155f,foot,color,seed,time);
                 }
+                float clock=time*rate, offset=seed*.3f;
                 for (int i=0; i<Particles; ++i)
                 {
-                    float t=Mathf.Repeat(time*rate+(float)i/Particles+seed*.3f,1);
+                    float t=clock+(float)i/Particles+offset;
+                    t-=Mathf.Floor(t);
                     // The stream accelerates out of the narrow pot. Keep the
                     // small, newly emitted parcels close enough to overlap.
                     if (chimney) t*=Mathf.Sqrt(t);
@@ -372,11 +375,15 @@ namespace Siltline
                     float gust=(Mathf.Cos(phase-frequency*age)-now)/frequency;
                     float travel=(age+.24f*gust)*(.28f+.72f*t);
                     float curl=Mathf.Sin(eddy-9*t)*t;
-                    var point=origin+Landscape.Breeze*travel+
-                        new Vector3(-.28f*curl,t*(8-2*t)+.24f*curl,.78f*curl);
+                    var point=new Vector3(origin.x+Landscape.Breeze.x*travel-.28f*curl,
+                        origin.y+(t*(8-2*t)+.24f*curl),origin.z+Landscape.Breeze.z*travel+.78f*curl);
                     float size=chimney ? .19f+t*2.92f+.145f*Mathf.Min(1,t*15) : (.23f+t*2.65f)*1.72f;
                     color.a=opacity*(1-t)*Mathf.Clamp01(t*(chimney ? 62 : 18));
-                    Volume(point,size,color,color,i+seed*7,age);
+                    // At map scale all the puffs are flat. Avoid building a
+                    // second tint and averaging it with itself for each one.
+                    int turn=(i+seed*7)&(PuffCount-1);
+                    if (size<minRadius) Puff(point,puffRight[turn]*size,puffUp[turn]*size,color);
+                    else Volume(point,size,color,color,turn,age);
                 }
             }
         }
