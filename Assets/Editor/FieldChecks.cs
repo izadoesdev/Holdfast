@@ -651,6 +651,15 @@ namespace Siltline.Editor
         public static string CheckArt()
         {
             MarkLayers();
+            static void HudSource(string name) =>
+                Require(AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Editor/"+name+".png"),"missing HUD source: "+name);
+
+            // Catch old bakes of any portrait, including buildings outside the roster.
+            foreach (string name in new[]{"Icons","Chart","SnowChart","Portraits"})
+            {
+                Require(Resources.LoadAll<Texture2D>("Field/"+name).Length==0,"loose HUD source in player: "+name);
+                if (name!="Portraits") HudSource(name);
+            }
             // At map zoom the symbol can be the only way to tell two sites apart.
             var symbols=new Dictionary<int,string>();
             foreach (var plan in Blueprint.Catalog)
@@ -667,8 +676,10 @@ namespace Siltline.Editor
                 var variant=free ? unit.FreeModel : unit.RivalModel;
                 var model=Resources.Load<GameObject>("Field/Models/"+unit.Model);
                 var rival=Resources.Load<GameObject>("Field/Models/"+variant);
-                Require(model && Resources.Load<Texture2D>("Field/Portraits/"+(free ? variant : unit.Model)),"missing art: "+unit.Model);
+                Require(model,"missing art: "+unit.Model);
                 Require(rival && rival!=model,"missing opposing art: "+variant);
+                string portrait=free ? variant : unit.Model;
+                HudSource("Portraits/"+portrait);
                 if (!unit.Human)
                 {
                     void Pivot(string part)
@@ -709,7 +720,7 @@ namespace Siltline.Editor
                     if (role==Role.Hauler) { Pivot("Freight"); Pivot("Canopy"); Pivot("Bow_Detail"); }
                     continue;
                 }
-                Require(Resources.Load<Texture2D>("Field/Portraits/Bust"+(free ? variant : unit.Model)),"missing bust: "+role);
+                HudSource("Portraits/Bust"+portrait);
                 var skins=model.GetComponentsInChildren<SkinnedMeshRenderer>();
                 var uniforms=FieldView.LoadUniform(variant);
                 var opposing=rival.GetComponentsInChildren<SkinnedMeshRenderer>();
@@ -745,7 +756,8 @@ namespace Siltline.Editor
                     Require(animation && animation[clip]!=null && animation[clip].length>.3f,role+" missing "+clip);
             }
             var bus=Resources.Load<GameObject>("Field/Models/"+Profile.FieldBus.FreeModel);
-            Require(bus && Resources.Load<Texture2D>("Field/Portraits/"+Profile.FieldBus.FreeModel),"missing Branik command bus");
+            Require(bus,"missing Branik command bus");
+            HudSource("Portraits/"+Profile.FieldBus.FreeModel);
             foreach (string part in new[]{"Wheel00","Wheel01","Wheel10","Wheel11","Mast","Debris","Breach"})
                 Require(bus.transform.Find(Profile.FieldBus.FreeModel+"_"+part),"Branik bus missing "+part);
             foreach (var model in new[]{"FreeCommand","FreeBunkhouse","FreeClinic","FreeRelay","FreeDepot","Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})

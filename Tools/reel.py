@@ -338,7 +338,7 @@ def match(source):
 
 def boards(take, samples):
     red, blue, dim, line = "#ff8662", "#83d5ff", "#a9bbbc", "#344648"
-    chart = Image.open(ROOT/"Assets/Resources/Field/Chart.png").convert("RGB").resize((430,344))
+    chart = Image.open(ROOT/"Assets/Editor/Chart.png").convert("RGB").resize((430,344))
     chart = Image.blend(chart, Image.new("RGB",chart.size,INK), .36)
     paths = {}
     idle = take.endswith("Idle")

@@ -240,7 +240,7 @@ def muster(scene, group, sheet):
         render.resolution_x,render.resolution_y,render.filepath,scene.cycles.samples = original
 
 
-def portrait(scene, group, sheet=None, folder=RESOURCES / "Portraits", view=None):
+def portrait(scene, group, sheet=None, folder=hud.PORTRAIT_DIR, view=None):
     folder.mkdir(parents=True, exist_ok=True)
     role = group.name.removeprefix("Free")
     view = view or Vector((1.16, 1, .716))
@@ -259,7 +259,7 @@ def portrait(scene, group, sheet=None, folder=RESOURCES / "Portraits", view=None
     cam.location = q @ Vector(center) + view.normalized()*38
     cam.data.ortho_scale = max(np.ptp(bounds, axis=0)[:2])*1.092
     render_still(scene,folder / f"{group.name}.png")
-    if folder==RESOURCES / "Portraits" and role in people.LIVERY:
+    if folder==hud.PORTRAIT_DIR and role in people.LIVERY:
         # Frame the eyes and the chest patch rather than the outstretched hands.
         cam.data.ortho_scale = .806
         cam.location = Vector((0,.056,1.476)) + view.normalized()*38

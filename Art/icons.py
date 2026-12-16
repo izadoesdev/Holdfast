@@ -1,6 +1,7 @@
 """Monochrome 24-unit insignia drawn on an oversampled sheet for the field HUD."""
-from pathlib import Path
 from PIL import Image, ImageDraw
+
+from hud import ICONS
 
 N = 288
 sheet = Image.new("RGBA", (8*N, 4*N))
@@ -132,11 +133,10 @@ for i in range(32):
               20.25,22,3.75,22,2.5,20.75,2.5,19.5,9,9,9,5,8,5,7.5,4.5,7.5,2.75)
         shape(8.875,14.25,15.125,14.25,16.75,16.75,7.25,16.75,fill=(0,0,0,0))
 
-folder = Path(__file__).resolve().parents[1] / "Assets" / "Resources" / "Field"
 sheet = sheet.resize((1024, 512), Image.Resampling.LANCZOS)
 # Clear Lanczos fringes from the two-unit margin on the filled site marks.
 d = ImageDraw.Draw(sheet)
 for i in (7,8,11,25):
     x,y = i%8*128,i//8*128
     d.rectangle((x,y,x+127,y+127), outline=(0,0,0,0), width=round(2*128/24))
-sheet.save(folder / "Icons.png")
+sheet.save(ICONS)
