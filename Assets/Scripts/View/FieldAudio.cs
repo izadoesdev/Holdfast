@@ -180,8 +180,10 @@ namespace Siltline
             return (dice&0xffffff)/16777216f;
         }
 
-        // Unseen sources always use the same anonymous distant cue.
-        internal static string Report(in Shot shot,Faction faction) => !shot.Seen ? "Rifle" : shot.Weapon switch
+        // The air feed can narrow the picture. Reveal must never widen the mix.
+        static bool Visible(in Shot shot,FieldView view) => shot.Seen && (view==null || view.ShowsLaunch(shot));
+
+        internal static string Report(in Shot shot,Faction faction,FieldView view=null) => !Visible(shot,view) ? "Rifle" : shot.Weapon switch
         {
             Weapon.Rifle when faction==Faction.Frontier => "RifleAK",
             Weapon.Marksman when shot.Sniper => "Sniper",
@@ -275,16 +277,17 @@ namespace Siltline
 
         // Project the ear onto the visible segment. A shot fired from outside
         // sight has no segment at all: no direction, delay or gain from its origin.
-        void Fired(FieldCamera rig,in Shot shot,float speed)
+        void Fired(FieldCamera rig,in Shot shot,float speed,float tick)
         {
             var end = shot.Impact.Ground();
-            var weapon = shot.Seen ? shot.Weapon : Weapon.Rifle;
-            string report = Report(shot,game.Of(shot.Side).Faction);
+            bool visible=Visible(shot,view);
+            var weapon = visible ? shot.Weapon : Weapon.Rifle;
+            string report = Report(shot,game.Of(shot.Side).Faction,view);
             bool heavy = weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
             Vector2 closest = end;
             Vector2 path=default;
-            float along=.75f, separation=1;
-            if (shot.Seen)
+            float along=1, separation=1;
+            if (visible)
             {
                 var source=view != null ? view.LaunchPoint(shot) : shot.Muzzle;
                 var start=source.Ground();
@@ -307,7 +310,10 @@ namespace Siltline
             float near=1/(1+(closest-rig.SoundFocus).sqrMagnitude/(width*width));
             bool trail = weapon == Weapon.Launcher;
             float onset = trail ? .045f : heavy ? .038f : sniper ? .065f : .023f;
-            float delay = Mathf.Max(0,Mathf.Min(along,.78f)*shot.Flight/speed-onset);
+            // A frame can already contain several ticks of flight. Only the
+            // visible segment has a crossing before its public landing.
+            float crossing=visible ? shot.Tick+Mathf.Min(along,.78f)*shot.FlightTicks : shot.LandingTick;
+            float delay=Mathf.Max(0,(crossing-tick)*Skirmish.Step/speed-onset);
             Hear(rig,closest,trail ? "Trail" : heavy ? "Rush" : sniper ? "SniperPass" : "Snap",
                 near*separation*(trail ? .55f : heavy ? .67f : sniper ? .76f : .46f),Pass,delay,path,along);
         }
@@ -315,13 +321,14 @@ namespace Siltline
         // The strike belongs to the hull, independent of muzzle volume. A
         // short metallic attack leads the lower, slower body of the impact.
         // Only a visible source gets the lighter, quicker repeating cue.
-        internal static void HeavyLanding(in Shot shot,Heard cue,float span,List<Heard> output)
+        internal static void HeavyLanding(in Shot shot,Heard cue,float span,List<Heard> output,FieldView view=null)
         {
+            var weapon=Visible(shot,view) ? shot.Weapon : Weapon.Cannon;
             if (shot.Hit && shot.Strike==Strike.Armor)
             {
                 // Share one position, occlusion trace and propagation delay.
                 // Only the body feeds the room return.
-                bool rapid=shot.Seen && shot.Weapon==Weapon.Autocannon;
+                bool rapid=weapon==Weapon.Autocannon;
                 float detail=Mathf.Lerp(1,.3f,Perspective(cue.Ground,span));
                 cue.PitchShift=rapid ? .09f : -.14f;
                 cue.Sound="Plate";
@@ -335,7 +342,7 @@ namespace Siltline
             else
             {
                 cue.Sound="Burst";
-                cue.Gain=cue.ListenerGain*Strength(shot.Weapon);
+                cue.Gain=cue.ListenerGain*Strength(weapon);
             }
             cue.Lane=Heavy;
             output.Add(cue);
@@ -349,9 +356,9 @@ namespace Siltline
             if (heavy)
             {
                 var contact=shot.Impact;
-                if (armor && view!=null)
+                if (armor && view!=null && Visible(shot,view))
                     view.HullContact(shot,view.LaunchPoint(shot),out contact,out _);
-                HeavyLanding(shot,Locate(rig,contact.Ground(),Heavy,armor ? contact.y : null),rig.SoundSpan,heard);
+                HeavyLanding(shot,Locate(rig,contact.Ground(),Heavy,armor ? contact.y : null),rig.SoundSpan,heard,view);
                 if (!wall) return;
             }
 
@@ -433,14 +440,14 @@ namespace Siltline
             // motion alone cannot cross one until the next whole tick.
             if (now>heardTo || Mathf.FloorToInt(tick)>Mathf.FloorToInt(landedTo))
             {
+                var events=new FieldEffects.FrameEvents(heardTo,landedTo,now,tick);
                 var shots = game.Shots;
                 for (int i = shots.Count-1; i >= 0; --i)
                 {
                     var shot = shots[i];
                     if (shot.Tick+Shot.MaxFlight <= landedTo) break;
-                    if (shot.Tick > heardTo && shot.Tick<=now) Fired(rig,shot,speed);
-                    float lands=shot.LandingTick;
-                    if (lands>landedTo && lands<=tick) Landed(rig,shot);
+                    if (events.Launch(shot.Tick)) Fired(rig,shot,speed,tick);
+                    if (events.Landing(shot.LandingTick)) Landed(rig,shot);
                 }
             }
             landedTo=tick;
@@ -654,7 +661,8 @@ namespace Siltline
         {
             if (round.Flight>0 && round.Tick > heardTo && round.Tick <= now)
             {
-                if (round.Launch) Hear(rig,round.Muzzle.Ground(),"MortarLaunch",.78f,elevation:round.Muzzle.y);
+                if (round.Launch && (view is not { AirFeed:true } || game.AirSeesPoint(round.Muzzle)))
+                    Hear(rig,round.Muzzle.Ground(),"MortarLaunch",.78f,elevation:round.Muzzle.y);
                 else Anonymous("MortarLaunch",.78f,0);
             }
             int warn = round.Explosion-WarningTicks(speed);

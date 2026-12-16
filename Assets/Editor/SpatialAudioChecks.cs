@@ -216,6 +216,14 @@ namespace Siltline.Editor
                 Check(audio.PlayingSounds.Single(Distant).Pan<0 && audio.Scheduled==scheduled,
                     "delayed report arrived on the old side or repeated after a move");
 
+                var across=rig.SoundRight*25;
+                game.AudioCheckShot((middle-across).World(1),(middle+across).World(1),Weapon.Launcher);
+                var flight=game.Shots[^1];
+                while (game.Ticks<flight.LandingTick-1) game.AdvancePoseClock();
+                Move(middle);
+                Check(audio.PlayingSounds.Any(v=>v.Sound.Clip.name.StartsWith("Trail",StringComparison.Ordinal)),
+                    "a late frame waited a second time for the already visible crossing");
+
                 var radio=host.GetComponentsInChildren<AudioSource>().Single(s=>!s.GetComponent<BattleBus>());
                 AudioClip Dispatch()
                 {
@@ -375,6 +383,10 @@ namespace Siltline.Editor
             {
                 Land(weapon,true,false);
                 Check(cues.Count==1 && cues[0].Sound=="Burst","miss sounded like a vehicle hit");
+                Land(weapon,false,false);
+                float hiddenLevel=cues[0].Gain;
+                Land(Weapon.Cannon,false,false);
+                Check(cues[0].Gain==hiddenLevel,"unseen source identified by burst level");
                 Land(weapon,true,true);
                 Check(cues.Count==2 && cues[0].Sound=="Plate" && cues[1].Sound=="Crush","missing hull layers");
                 var ring=cues[0];
