@@ -1787,19 +1787,41 @@ namespace Siltline
             const string help="Show people, supplies and orders";
             bool over=Hitbox(name,Action.ToggleUnit,help);
             if (over) Paint(name,slate);
-            Icon(single?Insignia(g.Role):12,r.x+12,r.center.y-13,26,single?UnitTint(g):paper);
-            Text(single?g.Call:Phrase("{0} units",play.Selection.Count),r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-56);
             if (single)
             {
+                Icon(Insignia(g.Role),r.x+12,r.center.y-13,26,UnitTint(g));
+                Text(g.Call,r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-56);
                 string rounds=!support && g.Wounded==0?AmmoReadout(g):null;
                 if (over && rounds!=null) hint=g.Role==Role.Tank?Join(rounds," / ",TankPolicy):UnitStores(g);
                 TaskSummary(g,r.x+48,r.y+35,name.width-56,15,rounds:rounds);
             }
             else
             {
+                // These are roster IDs, even when the number keys belong to orders.
+                int count=play.Selection.Count;
+                float x=name.x+8;
+                for (int i=0;i<count;i++)
+                {
+                    var unit=play.Selection[i];
+                    string id=unit.Number==null ? null : Join("#",unit.Number);
+                    float end=x+20+(id==null?0:2+Length(id,15,Type.Heavy));
+                    int left=count-i-1;
+                    float reserve=left==0?0:8+Length(Phrase("+{0}",left),15,Type.Heavy);
+                    if (end+reserve>name.xMax-8)
+                    {
+                        Text(Phrase("+{0}",count-i),x,name.y+15,15,paper,Type.Heavy);
+                        break;
+                    }
+                    Icon(Insignia(unit.Role),x,name.y+5,20,UnitTint(unit));
+                    Text(id,x+22,name.y+15,15,white,Type.Heavy);
+                    if (over && mouse.x>=x && mouse.x<end && mouse.y<name.y+26)
+                        hint=Join(unit.Call,"  /  ",help);
+                    x=end+8;
+                }
                 string state=awaitingReplies>0 ? Phrase("{0} awaiting reply",awaitingReplies) :
-                    orderableUnits==play.Selection.Count ? "Ready for orders" : Phrase("{0} can take orders",orderableUnits);
-                Text(state,r.x+48,r.y+35,15,awaitingReplies>0?amber:ice,max:name.width-56);
+                    orderableUnits==count ? "Ready for orders" : Phrase("{0} can take orders",orderableUnits);
+                Text(Join(Phrase("{0} units",count),"  ·  ",state),name.x+8,name.y+36,15,
+                    awaitingReplies>0?amber:ice,max:name.width-16);
             }
             if (digControls) TrenchOrders(orders);
             if (!single || orderableUnits>0) TextLink(hold,"Hold   X",Action.Halt,0,paper);
