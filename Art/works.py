@@ -5,7 +5,7 @@ from random import Random
 from mathutils import Vector
 
 from machines import ATLAS, FieldModel, SIDES, jerrycan, studs
-from mesh import rotation
+from mesh import circle, rotation
 
 
 def stores(m, x, z, scale=1):
@@ -963,61 +963,73 @@ def mortar():
 
 
 def wire():
-    """A concertina coil between screw pickets, one 4 m segment, barbed close up."""
+    """A continuous coil and three evenly spaced pairs of pickets per 4 m repeat."""
     m = FieldModel("Wire",ATLAS)
     det = m.detail
-    for z in (-1.8,0,1.8):
-        for s in SIDES:
-            # Angle-iron screw picket leaning into the coil, with eyes for the strand.
-            top = (s*.5,1.05,z)
-            m.bar((s*.48,-.05,z),top,.05,.05,"rust")
-            m.bar((s*.48,-.05,z),top,.012,.07,"rust")
-            for y in (.35,.75):
-                det.lathe((s*.49,y,z-.03),(s*.49,y,z+.03),[(0,.03),(1,.03)],"alloy",6)
-            m.block((s*.5,1.0,z),(.03,.12,.1),"team",.01)
-    # The coil: one strand winding along the line, every loop pinched where it is clipped.
-    loops, samples = 24, 12
-    strand = []
-    for i in range(loops*samples+1):
-        a = 2*pi*i/samples
-        k = 1-.06*cos(2*a)
-        along = -1.98+3.96*i/(loops*samples)+.05*sin(a)
-        strand.append((.44*k*cos(a),.46+.44*k*sin(a),along))
-        if i % 3 == 0:
-            q = Vector(strand[-1])
-            for t in (1,-1):
-                det.block(q,(.07,.008,.008),"alloy",rot=rotation(t*45,i*31,t*45))
-    m.tube(strand,.008,"steel",4,smooth=False)
+    posts = (-4/3,0,4/3)
     for s in SIDES:
-        m.tube([(s*.47,.2,-1.98),(s*.47,.2,1.98)],.006,"steel",4,smooth=False)
-        m.tube([(s*.47,.8,-1.98),(s*.47,.8,1.98)],.006,"steel",4,smooth=False)
+        for z in posts:
+            m.bar((s*.47,-.05,z),(s*.45,.96,z),.06,.075,"rust")
+            m.block((s*.45,.975,z),(.09,.16,.11),"team",.012)
+        x = s*.405
+        for y in (.32,.6):
+            m.tube([(x,y,-2),(x,y,2)],.014,"steel",5)
+            for z in posts:
+                det.lathe((x,y,z-.045),(x,y,z+.045),[(0,.043),(1,.043)],"alloy",6)
+
+    # Centre a straight facet across the join. A radial rim keeps the same
+    # orientation every turn, including where the next copy starts.
+    loops, samples = 12, 16
+    rim = [(.02*u,.02*v) for u,v in circle(5)]
+    rings = []
+    for i in range(loops*samples):
+        a = 2*pi*(i+.5)/samples
+        radial = Vector((cos(a),sin(a),0))
+        z = -2+4*(i+.5)/(loops*samples)+.06*sin(a)
+        center = Vector((0,.46,z))+radial*(.44*(1-.06*cos(2*a)))
+        rings.append([center+radial*u+Vector((0,0,v)) for u,v in rim])
+        if i % samples == 3:
+            for t in SIDES:
+                offset = radial*.04+Vector((0,0,t*.04))
+                det.pipe(center-offset,center+offset,.011,"alloy",n=3)
+
+    # Cut the shared facet once at the repeat plane so both rims meet exactly.
+    step = Vector((0,0,4))
+    seam = [a.lerp(b+step,(2-a.z)/(b.z+4-a.z)) for a,b in zip(rings[-1],rings[0])]
+    first = len(m.faces)
+    m.sweep([[v-step for v in seam],*rings,seam],"steel",wrap=True)
+    m.smooth.extend(range(first+1,len(m.faces)-1))
     return m
 
 
 def tank_traps():
-    """Two steel hedgehogs per 4 m segment: three angle-iron beams riveted through
-    gusset plates, resting on three feet."""
+    """Two silhouettes per segment, each resting on three points at both zoom levels."""
     m = FieldModel("TankTraps",ATLAS)
     det = m.detail
-    tilt = rotation(35.26,45,0)
-    length = 1.75
-    axes = [tilt @ Vector(v) for v in ((1,0,0),(0,1,0),(0,0,1))]
-    low = min(min(a.y,-a.y) for a in axes)*length*.5
-    for z in (-1,1):
-        center = Vector((0,-low+.02,z))
-        for i,a in enumerate(axes):
-            other = axes[(i+1)%3]
-            side = a.cross(other).normalized()
-            for flange in (other,side):
-                q = center+flange*.045
-                m.bar(q-a*length*.5,q+a*length*.5,.012,.1,"alloy" if flange is other else "rust")
-            for t in (-1,1):
-                tip = center+a*length*.5*t
-                det.rounded(tip,(.12,.12,.12),"rust",.02)
-        det.rounded(center,(.26,.26,.26),"steel",.03)
-        for a in axes:
-            studs(det,center-a*.2,center+a*.2,3,.022,"alloy",a.cross(axes[0]).normalized() if a is not axes[0] else axes[1])
-        m.block((0,.86,z),(.07,.07,.07),"team",.01)
+    # Sweep one folded profile. Rotating it about Y preserves the lowest corner.
+    end = Vector((.61,.72,0))
+    normal = Vector((-end.y,end.x,0)).normalized()
+    profile = [Vector((0,0,w))+normal*h for w,h in (
+        (-.09,.045),(0,-.045),(.09,.045),(.075,.06),(0,-.015),(-.075,.06))]
+    rings = [[end*t+p for p in profile] for t in (-1,.8,1)]
+    height = -min(p.y for p in rings[0])
+    paint = {(1,i):"team" for i in range(len(profile))}
+    paint[0,2] = paint[0,5] = "steel"
+    radius = .21
+    flat = radius*cos(pi/6)
+    for z in SIDES:
+        center = Vector((0,height,z))
+        yaw = z*15
+        for i in range(3):
+            turn = rotation(0,yaw+120*i)
+            m.sweep([[center+turn @ p for p in ring] for ring in rings],"alloy","rust",paint)
+            # The six highlights sit on the exposed facets between the arms.
+            for sign in SIDES:
+                side = turn @ Vector((0,0,sign))
+                det.pipe(center+side*(flat-.003),center+side*(flat+.023),.038,"steel",n=6)
+        rim = Vector((0,.13,0))
+        det.lathe(center-rim,center+rim,[(0,.18),(.11,radius),(.89,radius),(1,.18)],
+                  "alloy",6,top="steel",smooth=False,phase=radians(-yaw))
     return m
 
 
