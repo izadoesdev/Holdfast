@@ -347,12 +347,18 @@ namespace Siltline
             using var guest=new LanSession("test");
             var peer=StartLocal(guest);
             var token=guest.ticket;
-            Drop(peer);
+            // The last Ack and EOF reach the host together, just before the guest returns.
+            game.Tick();
+            Publish();
+            guest.Poll();
+            guest.Advance(Skirmish.Step);
             guest.Dispose();
+            Poll();
+            Check(peer.Ack==game.Ticks && !seats[peer.Seat].Connected);
             Check(game.Computer==-1 && token!=Guid.Empty);
             // A guest still loading at victory must cross more than one replay batch.
             int ticks=loaded ? Hz : 33*Hz;
-            for (int i=0;i<ticks;i++) { game.Tick(); Publish(); }
+            for (int i=game.Ticks;i<ticks;i++) { game.Tick(); Publish(); }
             peer=ConnectLocal(guest);
             Poll();
             guest.Poll();
@@ -412,7 +418,9 @@ namespace Siltline
         {
             using var guest=new LanSession("test");
             var peer=StartLocal(guest);
-            Drop(peer);
+            Drop(peer,Reason.Started);
+            guest.Poll();
+            Check(guest.Stage==LanStage.Failed && guest.CanRetry && guest.CanRejoin(guest.Address));
             guest.Dispose();
             peer=ConnectLocal(guest);
             Poll();
@@ -515,6 +523,7 @@ namespace Siltline
                 browser.Join(Address,port);
                 Until(()=>browser.Stage==LanStage.Failed,"manual join",()=>{ browser.Poll(); Pump(); });
                 Require(browser.Status.Contains("version"),"version rejection without discovery");
+                Require(!browser.CanRetry,"retry offered after direct version rejection");
             }
             browser.Browse(port);
             Require(browser.Discovering && browser.Scanning && !browser.CanRetry,"initial scan");
@@ -532,10 +541,20 @@ namespace Siltline
             browser.JoinOffer(Index());
             Until(()=>browser.Stage==LanStage.Failed,"listed game join",Browse);
             Require(browser.Status.Contains("version") && browser.Address==Address,"listed game chose a different host or port");
+            Require(!browser.CanRetry,"retry offered after listed game version rejection");
             Join(1); Join(2); Join(3);
+            browser.Browse(port);
+            Until(()=>Index()>=0 && browser.Offer(Index()).Open==0,"full listing",Browse);
+            browser.Rescan();
+            browser.JoinOffer(Index());
+            Require(browser.Stage==LanStage.Browse && browser.Address==Address,"refresh offered a full lobby");
+            string full=browser.Status;
             Host.Kick(2);
             Until(()=>!Host.Seats[2].Connected && players[2].Stage==LanStage.Failed,"kick");
             Require(players[2].Status.Contains("removed"),"kick message");
+            Require(!players[2].CanRetry,"retry offered after removal");
+            Until(()=>Index()>=0 && browser.Offer(Index()).Open==1,"seat reopened",Browse);
+            Require(browser.Status!=full,"stale full listing after a seat opened");
             Join(2);
             players[1].RequestSide(-1);
             Until(()=>players.All(p=>p.Versus && p.Seats[1].Side==-1),"guest side request");
@@ -557,7 +576,6 @@ namespace Siltline
             Until(()=>players.All(p=>p.Active && p.Paused),"start");
             players[2].Clock(false,4);
             Until(()=>players.All(p=>!p.Paused && p.Speed==4),"shared clock");
-            browser.Browse(port);
             Until(()=>Index()>=0 && browser.Offer(Index()).Battle,"battle advertisement",Browse);
             browser.JoinOffer(Index());
             Require(browser.Stage==LanStage.Browse && browser.Discovering,"spectator joined without a return ticket");
@@ -653,10 +671,14 @@ namespace Siltline
             stranger.Join(Address,port);
             Until(()=>stranger.Stage==LanStage.Failed,"stranger",()=>{ stranger.Poll(); Pump(); });
             Require(stranger.Status.Contains("already started"),"no ticket");
+            Require(!stranger.CanRetry,"retry offered without a return ticket");
             using var probe=new TcpClient(AddressFamily.InterNetwork);
             probe.Connect(IPAddress.Loopback,port);
+            int hostNotices=notices[0].Count,otherNotices=notices[3].Count;
             Rejoin(1);
             Require(games.All(g=>g.Computer==0) && replayMax<=256,"reclaim");
+            Require(notices[0].Count==hostNotices+1 && notices[3].Count==otherNotices+1 &&
+                notices[0].Last()==notices[3].Last(),"missing or duplicate return notice");
             Console.WriteLine($"PASS continuation, AI handover, token-only rejoin, replay and reclaim (max {replayMax} replay ticks/call)");
         }
 

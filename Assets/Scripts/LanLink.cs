@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4;
         internal const int MaxControlPacket = 512;
-        // Older peers don't include pending order payloads in their sync checks.
-        internal const uint Protocol = 0x534C000E;
+        // Trench orders now carry a facing and peers compare protected movement.
+        internal const uint Protocol = 0x534C000F;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;
@@ -82,6 +82,7 @@ namespace Siltline
 
         const int MaxPacket = 1024 * 1024, MaxBytes = 4 * MaxPacket, MaxPackets = 256;
         const int HeaderSize = sizeof(int);
+        const string Disconnected = "The other player disconnected.";
         static readonly byte[] Query = Encoding.ASCII.GetBytes("Siltline?");
         static readonly byte[] Prefix = Encoding.ASCII.GetBytes("Siltline!");
         byte[] advertisement;
@@ -216,31 +217,34 @@ namespace Siltline
                     listener.Listen(MaxPlayers);
                 }
             }
-            catch (SocketException e) { Fail(e.Message); return; }
+            catch (SocketException e) { SocketFailure(e); return; }
             PollDiscovery(Now);
         }
 
         internal void Rescan()
         {
             if (closed || port == 0 || listener != null || peer != null) return;
-            PollDiscovery(Now, rescan: true);
+            // Discard replies queued on the old network. Keep recent rows until their usual expiry.
+            StopDiscovery();
+            nextRefresh = 0;
+            PollDiscovery(Now);
         }
 
-        void PollDiscovery(double now, bool rescan = false)
+        void PollDiscovery(double now)
         {
             try
             {
-                if (rescan || now >= nextRefresh)
+                if (now >= nextRefresh)
                 {
                     RefreshInterfaces();
                     nextRefresh = now + 5;
-                    if (listener == null && (rescan || udp == null))
-                    {
-                        scanUntil = now + 3;
-                        nextQuery = now;
-                    }
                     if (udp == null)
                     {
+                        if (listener == null)
+                        {
+                            scanUntil = now + 3;
+                            nextQuery = now;
+                        }
                         udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
                         udp.Blocking = false;
                         udp.EnableBroadcast = listener == null && bindAddress == IPAddress.Any;
@@ -284,7 +288,16 @@ namespace Siltline
         bool SocketFailure(SocketException e)
         {
             RemoteClosed = e.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.Shutdown;
-            return Fail(e.Message);
+            return Fail(e.SocketErrorCode switch
+            {
+                SocketError.AddressAlreadyInUse when listener != null => "The LAN port is in use. Close the other lobby or app and host again.",
+                SocketError.AccessDenied => "Allow Siltline to use the local network, then try again.",
+                SocketError.ConnectionRefused => "The host refused the connection. Check the lobby is open and the address is correct.",
+                SocketError.NetworkUnreachable or SocketError.HostUnreachable => "Cannot reach the other player",
+                SocketError.TimedOut when !Connected => "The host did not answer.",
+                _ when RemoteClosed => Disconnected,
+                _ => e.Message
+            });
         }
 
         internal LanLink Accept()
@@ -356,7 +369,7 @@ namespace Siltline
                     return;
                 }
                 if (error != SocketError.Success) throw new SocketException((int)error);
-                if (n == 0) { RemoteClosed = true; Fail("The other player disconnected."); return; }
+                if (n == 0) { RemoteClosed = true; Fail(Disconnected); return; }
                 writeDeadline = now + 15;
                 BytesSent += n;
                 written += n;
@@ -384,7 +397,7 @@ namespace Siltline
                     // A FIN can follow the final score in the same read loop.
                     // Let the consumer drain complete frames before reporting it.
                     RemoteClosed = true;
-                    if (incoming.Count == 0) Fail("The other player disconnected.");
+                    if (incoming.Count == 0) Fail(Disconnected);
                     return;
                 }
                 readDeadline = now + 15;
@@ -420,7 +433,12 @@ namespace Siltline
         internal bool Receive(out byte[] packet)
         {
             packet = incoming.Count == 0 ? null : incoming.Dequeue();
-            if (packet == null) return false;
+            if (packet == null)
+            {
+                // Finish a deferred FIN before the host accepts a returning guest this poll.
+                if (RemoteClosed && Connected) Fail(Disconnected);
+                return false;
+            }
             incomingBytes -= packet.Length;
             // The host consumes guest packets before the next Poll. Guests can
             // retain host packets until their simulation reaches the packet tick.

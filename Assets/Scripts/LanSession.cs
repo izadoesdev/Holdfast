@@ -120,7 +120,12 @@ namespace Siltline
         internal bool CanRetry { get; private set; }
         internal string[] Found => link?.Found ?? Array.Empty<string>();
         internal LanOffer Offer(int index) => link?.Offer(index) ?? default;
-        internal string Status { get; private set; }="";
+        string status="", blockedHost;
+        internal string Status
+        {
+            get => status==BrowsePrompt && Found.Length>0 && Scanning ? "Refreshing nearby games..." : status;
+            private set { status=value; blockedHost=null; }
+        }
         internal string Summary { get; private set; }="";
         internal District Map { get; private set; }
         internal MatchRules Rules { get; private set; }
@@ -140,8 +145,13 @@ namespace Siltline
         {
             get
             {
-                if (!Lobby || Count()==1) return "Waiting for a guest";
-                if (Count(1)==0) return "Assign a player to the company";
+                if (!Lobby || Count()==1)
+                {
+                    if (Stage==LanStage.Waiting && !Discovering && LocalAddress!="127.0.0.1")
+                        return "Discovery is unavailable. Copy the address for your guests.";
+                    return "Waiting for a guest";
+                }
+                if (Count(1)==0) return "Assign a player to the Alder company";
                 foreach (var seat in seats)
                     if (seat.Connected && !seat.Ready) return "Waiting for guests to ready up";
                 return null;
@@ -187,12 +197,20 @@ namespace Siltline
             Set(LanStage.Idle,"");
         }
 
-        void Fail(string message)
+        void Fail(string message,bool retry=true)
         {
-            bool retry=Guest;
+            bool canRetry=Guest && retry;
             Dispose();
-            CanRetry=retry;
+            CanRetry=canRetry;
             Set(LanStage.Failed,message);
+        }
+
+        void Fail(Reason reason)
+        {
+            // The host may still see the old connection while a seat is being reclaimed.
+            if ((reason is Reason.Full or Reason.Started) && CanRejoin(Address))
+                Fail("Your seat is unavailable. Check with the host, then try reconnecting.");
+            else Fail(Message(reason),reason is Reason.Timeout or Reason.Invalid);
         }
 
         internal void Retry()
@@ -278,27 +296,40 @@ namespace Siltline
 #endif
         internal bool CanRejoin(string address) => address==ticketAddress && port==ticketPort && ticket!=Guid.Empty;
 
+        string OfferBlocker(int index)
+        {
+            var offer=Offer(index);
+            if (!offer.Compatible) return "Everyone needs the same version. Check Updates on the main menu.";
+            if (offer.Battle) return CanRejoin(Found[index]) ? null : Message(Reason.Started);
+            return offer.Open==0 ? Message(Reason.Full) : null;
+        }
+
         internal void JoinOffer(int index)
         {
             if (Stage!=LanStage.Browse) return;
             if ((uint)index>=Found.Length) { Status="That host is no longer listed. Scan again."; return; }
-            var offer=Offer(index);
-            string address=Found[index];
-            if (!offer.Compatible) Status="Both players need the same version. Check Updates on the main menu.";
-            else if (offer.Battle && !CanRejoin(address)) Status="Only returning players can join a battle in progress.";
-            else if (!offer.Battle && offer.Open==0) Status="All seats are taken. Choose another game.";
-            else Join(address,port);
+            string blocker=OfferBlocker(index);
+            if (blocker==null) { Join(Found[index],port); return; }
+            Status=blocker;
+            blockedHost=Found[index];
         }
 
         internal void Join(string address,int port=LanLink.Port)
         {
             if (!LanLink.TryAddress(address,out _)) { Status="Type the host's IPv4 address"; return; }
+            var connection=new LanLink();
+            connection.Join(address,port);
+            if (Stage==LanStage.Browse && connection.Error!=null)
+            {
+                Status=connection.Error;
+                connection.Dispose();
+                return;
+            }
             Dispose();
             Guest=true;
             Address=address;
             this.port=port;
-            link=new LanLink();
-            link.Join(address,port);
+            link=connection;
             server=new Peer(link);
             Set(LanStage.Connecting,"Connecting to "+address);
         }
@@ -461,7 +492,8 @@ namespace Siltline
             var (map,rules)=ReadSettings(r);
             Check(revision>0 && (Revision==0 || revision==Revision || Lobby && revision==Revision+1));
             if (revision==Revision) Check(Map==map && Rules.Equals(rules));
-            string left=null;
+            bool reset=Lobby && revision!=Revision && seats[LocalSeat].Ready;
+            string notice=null;
             for (int i=0;i<MaxPlayers;i++)
             {
                 ref var seat=ref seats[i];
@@ -479,7 +511,8 @@ namespace Siltline
                 if (Active || Stage==LanStage.Loading)
                 {
                     Check(seat.Name==name && seat.Side==side);
-                    if (seat.Connected && !connected) left=name+" left";
+                    if (seat.Connected && !connected) notice=name+" left";
+                    else if (Active && i!=LocalSeat && !seat.Ready && ready && connected) notice=name+" rejoined";
                 }
                 seat=new LanSeat { Name=name, Side=side, Ready=ready, Connected=connected, Host=i==0, PingMs=seat.PingMs };
             }
@@ -488,8 +521,10 @@ namespace Siltline
             Revision=revision;
             Setup(map,rules);
             if (rejoining && Stage==LanStage.Connecting) Set(LanStage.Loading,"Rebuilding the field");
-            else if (Stage==LanStage.Connecting || Lobby) Set(LanStage.Ready,"Connected / waiting for the host");
-            if (left!=null) Feedback?.Invoke(left);
+            else if (Stage==LanStage.Connecting || Lobby)
+                Set(LanStage.Ready,seats[LocalSeat].Ready ? StartBlocker ?? "Waiting for the host to start" :
+                    reset ? "Teams or settings changed. Select Ready again." : "Choose your team, then select Ready.");
+            if (notice!=null) Feedback?.Invoke(notice);
         }
 
         internal void Start(bool paused)
@@ -669,12 +704,13 @@ namespace Siltline
             if (Finished) return;
             Roster();
             if (aiSide==seats[p.Seat].Side) Handover(aiSide,true);
+            Feedback?.Invoke(seats[p.Seat].Name+" rejoined");
         }
 
         static string Message(Reason reason) => reason switch
         {
-            Reason.Full => "The game is full",
-            Reason.Started => "The battle has already started",
+            Reason.Full => "All seats are taken. Choose another game.",
+            Reason.Started => "The battle has already started. Only returning players can join.",
             Reason.Removed => "The host removed you from the game",
             Reason.Invalid => "Invalid LAN packet or unexpected message",
             Reason.Version => "Use the same game version on every computer",
@@ -702,7 +738,8 @@ namespace Siltline
             if (Lobby && Versus!=(Count(-1)>0)) Configure(Map,Rules);
             else Roster();
             string notice=seat.Name+" left";
-            if (reason.HasValue) notice+=" / "+Message(reason.Value);
+            if (reason==Reason.Removed) notice=seat.Name+" was removed";
+            else if (reason.HasValue) notice+=" / "+Message(reason.Value);
             Status=notice;
             Feedback?.Invoke(notice);
             if (Active && Versus && !p.Rejoining && Count(seat.Side,true)==0) Handover(seat.Side);
@@ -741,7 +778,13 @@ namespace Siltline
                 return;
             }
             if (link.Error!=null) { Fail(link.Error); return; }
-            if (!Hosting) return;
+            if (!Hosting)
+            {
+                if (blockedHost==null) return;
+                int index=Array.IndexOf(Found,blockedHost);
+                if (index<0 || OfferBlocker(index)!=status) Status=BrowsePrompt;
+                return;
+            }
             for (int i=1;i<MaxPlayers;i++)
             {
                 var guest=link.Accept();
@@ -774,7 +817,7 @@ namespace Siltline
             catch (Exception e) when (Malformed(e))
             {
                 if (Hosting) Drop(p,Reason.Invalid);
-                else Fail(Message(Reason.Invalid));
+                else Fail(Reason.Invalid);
                 return;
             }
             if (p.Link.Error!=null)
@@ -795,7 +838,7 @@ namespace Siltline
             if (now-p.Received>timeout || p.Stalled!=0 && now-p.Stalled>timeout)
             {
                 if (Hosting) Drop(p,Reason.Timeout);
-                else Fail(Message(Reason.Timeout));
+                else Fail(Reason.Timeout);
                 return;
             }
             if (p.Rejoining) Replay(p);
@@ -910,10 +953,10 @@ namespace Siltline
                 case Packet.Disconnect:
                     var reason=(Reason)r.ReadByte();
                     End();
-                    Fail(Message(reason));
+                    Fail(reason);
                     return;
                 case Packet.Setup when Stage==LanStage.Connecting && LocalSeat<0:
-                    if (!SameBuild(r)) { Fail(Message(Reason.Version)); return; }
+                    if (!SameBuild(r)) { Fail(Reason.Version); return; }
                     LocalSeat=r.ReadByte();
                     Check(LocalSeat>0 && LocalSeat<MaxPlayers);
                     Seed=r.ReadInt32();
@@ -1074,7 +1117,7 @@ namespace Siltline
                     if (!Guest || game==null) return steps;
                 }
             }
-            catch (Exception e) when (Malformed(e)) { Fail(Message(Reason.Invalid)); return steps; }
+            catch (Exception e) when (Malformed(e)) { Fail(Reason.Invalid); return steps; }
             if (rejoining)
             {
                 if (steps>0) Status=$"Catching up / {game.Ticks} of {Math.Max(lastSent,goal)} ticks";
