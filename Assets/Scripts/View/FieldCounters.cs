@@ -38,15 +38,15 @@ namespace Siltline
             public Vector2 Velocity;   // of Offset, for the critically damped glide
             public Vector2 Last;       // Target last frame
             public Rect Rect;          // counter drawn this frame
-            public int Cluster, Previous, Slot, Hops;
+            public int Cluster, Previous, Slot, LastSlot, Hops;
             public float Hold;         // seconds this counter's cluster stays as it is after a change
             public bool Known, Shown, Picked;
         }
 
         Track[] tracks = new Track[64];
-        struct ClusterSum { public Vector2 Centre; public int Size, Next; }
+        struct ClusterSum { public Vector2 Centre; public int Size, Next, Columns, Rows; }
         ClusterSum[] sums = new ClusterSum[64];
-        int[] shown = new int[64], parent = new int[64], lastSlot = new int[64];
+        int[] shown = new int[64], parent = new int[64];
         Skirmish trackedGame;
         int trackedFrame = -1;
         int shownCount;
@@ -172,7 +172,6 @@ namespace Siltline
                 System.Array.Resize(ref sums,size);
                 System.Array.Resize(ref shown,size);
                 System.Array.Resize(ref parent,size);
-                System.Array.Resize(ref lastSlot,size);
             }
             float perMetre = h/Mathf.Max(1,play.Rig.Span);
             float settle = 1-Mathf.Exp(-14*frameDt);
@@ -260,7 +259,9 @@ namespace Siltline
             lastSpan=span;
             for (int k = 0; k < shownCount; ++k)
             {
-                ref var t = ref tracks[shown[k]];
+                int id=shown[k];
+                parent[id]=id;
+                ref var t = ref tracks[id];
                 t.Hold = zoomingIn ? 0 : Mathf.Max(0,t.Hold-frameDt);
             }
             // At map scale the clickable plates are wider than their artwork.
@@ -274,7 +275,6 @@ namespace Siltline
             float halo=approach*(clusterGrace>0 ? 1 : wideness);
             const float previousMargin=10;
             float maxReach=clusterWidth+3+(halo+previousMargin+(clusterGrace>0 ? approach : 0));
-            for (int k = 0; k < shownCount; ++k) parent[shown[k]] = shown[k];
             for (int a = 0; a < shownCount; ++a)
             for (int b = a+1; b < shownCount; ++b)
             {
@@ -299,17 +299,20 @@ namespace Siltline
             // A grown cluster can cover a neighbour: merge and lay out again.
             for (int round = 0; round < shownCount; ++round)
             {
-                // Accumulate in roster order once per round, preserving the
-                // exact sum and slot order even as clusters merge.
-                for (int k = 0; k < shownCount; ++k) sums[shown[k]]=default;
+                // Join keeps the lowest roster id as root, so it always
+                // starts the sum before the rest of its grid arrives.
                 for (int k = 0; k < shownCount; ++k)
                 {
                     int id=shown[k];
-                    ref var sum=ref sums[Root(id)];
+                    int root=Root(id);
+                    parent[id]=root;
+                    ref var sum=ref sums[root];
+                    if (id==root) sum=default;
                     sum.Centre+=tracks[id].Anchor;
                     ++sum.Size;
                 }
                 for (int k = 0; k < shownCount; ++k) Arrange(shown[k]);
+                if (sums[shown[0]].Size==shownCount) break;
                 bool merged = false;
                 for (int a = 0; a < shownCount; ++a)
                 {
@@ -342,24 +345,29 @@ namespace Siltline
                 bool fresh = t.Rect.width == 0;
                 // A hop: the counter changed its place in the layout (joined,
                 // left or was reordered in a cluster) since the last frame.
-                if (!fresh && frameDt > 0 && t.Slot != lastSlot[shown[k]])
+                bool same = t.Slot == t.LastSlot;
+                if (!fresh && frameDt > 0 && !same)
                 {
                     ++t.Hops;
                     t.Hold = Settle;
                 }
-                if (fresh) { t.Offset = t.Target; t.Velocity = Vector2.zero; }
+                // Settled counters follow their grid exactly, even between pixels.
+                if (fresh || (same && t.Offset.Equals(t.Last) && t.Velocity == Vector2.zero))
+                {
+                    t.Offset = t.Target;
+                    t.Velocity = Vector2.zero;
+                }
                 else
                 {
-                    // Same place in the layout: follow it exactly (the cluster's
-                    // centre moves with its units and the zoom). A new place glides.
-                    if (t.Slot == lastSlot[shown[k]]) t.Offset += t.Target-t.Last;
+                    // Carry an unfinished glide along with its moving grid.
+                    if (same) t.Offset += t.Target-t.Last;
                     if (frameDt > 0) t.Offset = Vector2.SmoothDamp(t.Offset,t.Target,ref t.Velocity,Glide,GlideSpeed,frameDt);
+                    if ((t.Offset-t.Target).sqrMagnitude < .0025f && t.Velocity.sqrMagnitude < .01f) { t.Offset = t.Target; t.Velocity = Vector2.zero; }
                 }
                 t.Last = t.Target;
-                lastSlot[shown[k]] = t.Slot;
-                if ((t.Offset-t.Target).sqrMagnitude < .0025f && t.Velocity.sqrMagnitude < .01f) { t.Offset = t.Target; t.Velocity = Vector2.zero; }
+                t.LastSlot = t.Slot;
                 var c = t.Anchor+t.Offset;
-                t.Rect = Snap(new Rect(c.x-CounterWidth*.5f,c.y-CounterHeight*.5f,CounterWidth,CounterHeight));
+                t.Rect = new Rect(c.x-CounterWidth*.5f,c.y-CounterHeight*.5f,CounterWidth,CounterHeight);
             }
             for (int id = 0; id < tracks.Length; ++id) if (!tracks[id].Shown) tracks[id].Rect = default;
         }
@@ -368,20 +376,23 @@ namespace Siltline
         void Arrange(int id)
         {
             ref var t = ref tracks[id];
-            int root = Root(id);
+            int root = parent[id];
             ref var sum=ref sums[root];
             int size=sum.Size, index=sum.Next++;
-            Vector2 centre=sum.Centre;
             Vector2 target = Vector2.zero;
             if (size > 1)
             {
-                centre /= size;
-                int columns = size <= 3 ? size : Mathf.CeilToInt(Mathf.Sqrt(size));
-                int rows = (size+columns-1)/columns;
+                if (index==0)
+                {
+                    sum.Centre /= size;
+                    sum.Columns = size <= 3 ? size : Mathf.CeilToInt(Mathf.Sqrt(size));
+                    sum.Rows = (size+sum.Columns-1)/sum.Columns;
+                }
+                int columns = sum.Columns;
                 int row = index/columns, inRow = Mathf.Min(columns,size-row*columns);
                 // The last row can sit half a column across. Leave enough
                 // room that its padded targets don't reach the row above.
-                var place = centre+new Vector2((index%columns-(inRow-1)*.5f)*(CounterWidth+6),(row-(rows-1)*.5f)*(CounterHeight+10));
+                var place = sum.Centre+new Vector2((index%columns-(inRow-1)*.5f)*(CounterWidth+6),(row-(sum.Rows-1)*.5f)*(CounterHeight+10));
                 target = place-t.Anchor;
                 t.Cluster = root;
             }
@@ -545,7 +556,7 @@ namespace Siltline
                 ref var cluster=ref enemies[m];
                 if (m == clusters)
                 {
-                    cluster=new EnemyCluster { At=Snap(new Rect(q.x,q.y,0,0)).position, Age=int.MaxValue };
+                    cluster=new EnemyCluster { At=q, Age=int.MaxValue };
                     ++clusters;
                 }
                 ++cluster.Count;
