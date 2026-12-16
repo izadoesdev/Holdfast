@@ -597,46 +597,67 @@ def depot():
 
 def relay():
     m,f = site("Relay",6,5,"steel")
-    m.block((0,.027,0),(6,.054,5),"gravel",.312)
-    container(m,-1.374,.239,2.423,3.526,2.478,True)
-    skeleton(f,-1.374,.239,2.379,3.427,2.448)
-    mast(f,1.437,.456,3.346,partial=True)
-    mast(m,1.437,.456,8.893)
-    m.block((1.437,.17,.456),(1.942,.337,1.948),"crete",.187)
-    m.block((1.437,.967,-.683),(1.466,1.766,.767),"panel",.056,front="vent")
-    # Service landing on the open flank. Keep the ladder opening above the
-    # edge of the plinth and the guard rails clear of both dish faces.
-    m.block((2.238,4.534,.456),(.957,.113,1.076),"alloy",.036,top="pad")
-    m.block((2.695,4.565,.456),(.067,.152,1.054),"hazard")
+    gravel=.054
+    m.block((0,gravel/2,0),(6,gravel,5),"gravel",.312)
+    cx,cz,length=-1.374,.239,3.526
+    container(m,cx,cz,2.423,length,2.478,True)
+    skeleton(f,cx,cz,2.379,3.427,2.448)
+    flysheet(m,cx,cz-length/2,2.08,.83,2.22)
+
+    x,z,height=1.437,.456,8.893
+    mast(f,x,z,3.346,partial=True)
+    mast(m,x,z,height)
     d=m.detail
-    d.block((2.457,.189,-.125),(.255,.297,.236),"crete",.03)
+    base,w,h,depth=.17,1.942,.337,1.948
+    m.block((x,base,z),(w,h,depth),"crete",.187)
+    top,left,front=base+h/2,x-w/2,z-depth/2
+    cabinet=(1.466,1.766,.767)
+    m.block((x,gravel+cabinet[1]/2,front-cabinet[2]/2),cabinet,"panel",.056,front="vent")
+    gx,gz=1.49,-1.779
+    generator(m,gx,gz)
+    d.tube([(left,top-.08,front+.25),(left-.14,gravel+.03,front),
+            (left-.14,gravel+.03,gz+.38),(gx-.72,.3,gz),(gx-.64,.3,gz)],.03,"coal",5)
+
+    # Height and leg offset along the eight tapering bays of mast().
+    def tier(i):
+        return .04+(height-.04)*i/8,.529-i*.042
+    foot,reach=tier(3)
+    deck,r=tier(4)
+    rail,rim=tier(4.85)
+    span,run,stile=.86,1.18,.24
+    mid,outer=x+r+span/2,x+r+span
+    ladder=z-run/2-.04
+    m.block((mid,deck+.056,z),(span+.1,.112,run),"alloy",.036,top="pad")
+    m.block((outer+.03,deck+.08,z),(.067,.152,run-.02),"hazard")
+    d.block((x+w/2+.1,(top+gravel)/2,ladder),(.2,top-gravel,.24),"crete",.03)
+    # Return each stile to its own corner. Only the back and side have rails.
+    for s,end in ((-1,x+rim),(1,outer)):
+        edge=z+s*rim
+        m.bar((x+reach,foot,z+s*reach),(outer,deck+.04,edge),.08,.08,"steel")
+        m.bar((outer,deck,edge),(outer,rail,edge),.068,.068,"steel")
+        a=mid+s*stile
+        d.tube([(a,top,ladder),(a,rail-.17,ladder),(a,rail,ladder+.1),
+                (end,rail,z-rim)],.037,"steel",6)
+    for y in (deck+.52,rail):
+        m.bar((x+rim,y,z+rim),(outer,y,z+rim),.054,.054,"steel")
+        m.bar((outer,y,z-rim),(outer,y,z+rim),.054,.054,"steel")
+    for i in range(1,15):
+        d.block((mid,top+(deck-top)*i/15,ladder),(2*stile,.051,.067),"steel")
+
+    mount,arm=tier(5)
+    high,radius=tier(6)
     for s in SIDES:
-        z=.456+s*.398
-        m.bar((1.828,3.731,z),(2.588,4.51,z),.073,.083,"steel")
-        d.pipe((2.665,4.571,z),(2.665,5.412,z),.034,"steel",n=6)
-        d.pipe((1.797,4.571,z),(1.797,5.412,z),.034,"steel",n=6)
-        for y in (4.987,5.407):
-            d.bar((1.793,y,z),(2.69,y,z),.049,.054,"steel")
-        x=2.245+s*.24
-        d.block((x,2.424,-.125),(.074,4.245,.089),"alloy")
-        d.tube([(x,4.518,-.125),(x,5.237,-.125),(x,5.407,-.024),
-                (2.665 if s>0 else 1.797,5.407,.058)],.036,"steel",6)
-    for y in (4.987,5.407):
-        d.bar((2.665,y,.037),(2.665,y,.874),.054,.049,"steel")
-    for i in range(14):
-        d.block((2.245,.591+i*.288,-.145),(.532,.051,.067),"steel")
-    for s in SIDES:
-        m.pipe((1.437,6.667,.456),(1.437+s*1.378,.14,2.312),.021,"steel",n=5)
+        anchor=(x+s*1.35,gravel+.08,-s*2.16)
+        m.block(anchor,(.24,.16,.24),"crete",.04)
+        m.pipe((x+s*radius,high,z-s*radius),anchor,.021,"steel",n=5)
         def dish(a=0,b=0,c=0):
-            return (1.437+a,5.703+b,.456+s*c)
-        m.pipe(dish(),dish(c=.65),.104,"alloy",n=8)
+            return (x+a,mount+b,z+s*c)
+        m.pipe(dish(c=arm),dish(c=.65),.104,"alloy",n=8)
         m.lathe(dish(c=.51),dish(c=.951),[(0,.148),(.47,.428),(.88,.545),
                 (.94,.54),(.58,.396),(.34,.063)],"cream",16,top="steel")
         for dx,dy in ((0,.49),(.425,-.245),(-.425,-.245)):
-            m.detail.pipe(dish(dx,dy,.855),dish(c=1.222),.017,"steel",n=5)
-        m.detail.pipe(dish(c=1.174),dish(c=1.279),.063,"trim",n=7)
-    generator(m,1.49,-1.779,0)
-    m.detail.tube([(1.437,.9,.0),(.5,.25,-.6),(.33,.096,-1.444),(.849,.34,-1.725)],.03,"coal",5)
+            d.pipe(dish(dx,dy,.855),dish(c=1.222),.017,"steel",n=5)
+        d.pipe(dish(c=1.174),dish(c=1.279),.063,"trim",n=7)
     return m
 
 
