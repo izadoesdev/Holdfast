@@ -165,15 +165,15 @@ namespace Siltline
             Anchor=new("ZoomAnchor","Wheel zoom target","Following a person always keeps them in focus.",0,
                 new[]{0,1},new[]{"Pointer","View center"}),
 
-            Tips=Toggle("OpeningTips","Opening tips","Briefly show how to give the first order."),
+            Tips=Toggle("OpeningTips","Opening tips","Show how to give the first order. For solo training, press F1 and choose Training."),
             Hints=Toggle("HoverHints","Tooltips","Show explanations when hovering over field controls and buildings."),
             Roster=Toggle("UnitRoster","Unit roster","Show the unit list under Units. Number keys still work when hidden."),
             Radio=Toggle("RadioPopup","Radio popups","Show recent reports under the objective. L always opens the full log."),
             Notices=Numbers("NoticeSeconds","Order messages","How long a confirmation or error stays on screen.",3," s",2,3,5,8),
             Clock=Toggle("BattleClock","Elapsed timer","Show time played beside the objective. Timed modes always show their countdown.",false),
 
-            StartPaused=Toggle("StartPaused","Start paused","Pause new battles and rematches for planning. Press Space to begin.",false),
-            FocusPause=Toggle("FocusPause","Pause on focus loss","Pause when switching away from the game. Resume manually with Space.",false),
+            StartPaused=Toggle("StartPaused","Start paused","Pause new battles and rematches until Space. In LAN the host chooses for everyone.",false),
+            FocusPause=Toggle("FocusPause","Pause on focus loss","Pause solo battles when switching away. Press Space to resume. LAN play continues.",false),
             Fast=Numbers("FastFactor","Fast forward","Press period (.) to toggle between 1x and this speed.",4,"x",2,3,4),
             DoubleClick=Numbers("DoubleClickMs","Double-click window","Select all visible units of the same kind by clicking twice within this interval.",400," ms",250,400,550,700),
             Drag=Numbers("DragPixels","Box selection","Pointer travel needed to start a selection rectangle.",7," px",4,7,10,14),
