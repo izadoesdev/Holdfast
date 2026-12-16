@@ -402,10 +402,10 @@ namespace Siltline
                 "Press U to see the queue and estimated finish times.",
                 "Do first moves a study and its prerequisites to the front.",
                 "The lab finishes its current study before switching."),
-            ("Updates",46,Picture(Role.Workshop),"Choose when to restart",
-                "Open Updates to check for a newer desktop version.",
-                "Automatic downloads are optional. You decide when to install.",
-                "The installer checks the download and backs up your game.")
+            ("Updates",46,Picture(Role.Workshop),"Resume a download",
+                "Open Updates to see the size and time remaining.",
+                "Brief interruptions retry automatically. You can pause too.",
+                "Choose Install and restart when you're ready.")
         };
 
         internal int NewsIndex;
