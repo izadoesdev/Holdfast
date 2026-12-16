@@ -651,7 +651,7 @@ namespace Siltline
         void Fill(Tile patch,bool fine)
         {
             patch.Fine=fine;
-            Recompute(patch,0,0,Size,Size,patch.Pending);
+            Recompute(patch,0,0,Size,Size);
             UploadGround(patch.Mesh,vertices,fine);
         }
 
@@ -729,7 +729,7 @@ namespace Siltline
 
         // Subdivide the survey before digging. A cut at one corner must not move
         // an untouched midpoint or give it the slope of that corner's new bank.
-        void Recompute(Tile patch, int x0, int z0, int x1, int z1, bool excavated)
+        void Recompute(Tile patch, int x0, int z0, int x1, int z1, bool fullExcavation=false)
         {
             Vector2 start = (Vector2)patch.Key*Size;
             int scale = patch.Fine ? 2 : 1;
@@ -754,7 +754,9 @@ namespace Siltline
                 if (z>z0) Midpoint(i-side,side);
                 if (x>x0 && z>z0) Midpoint(i-side-1,side-1);
             }
-            if (excavated) Excavate(start,2*x0,2*z0,2*x1,2*z1);
+            // First refinement needs the whole survey. Mark already covers the cut and its normals.
+            if (fullExcavation) Excavate(start,2*x0,2*z0,2*x1,2*z1);
+            else if (patch.Pending) Excavate(start,2*patch.X0,2*patch.Z0,2*patch.X1,2*patch.Z1);
 
             void Midpoint(int i,int offset)
             {
@@ -827,7 +829,7 @@ namespace Siltline
 
         void UpdateGround(Tile patch)
         {
-            Recompute(patch,patch.X0,patch.Z0,patch.X1,patch.Z1,true);
+            Recompute(patch,patch.X0,patch.Z0,patch.X1,patch.Z1);
             const int side=Edges+1;
             const MeshUpdateFlags keep=MeshUpdateFlags.DontRecalculateBounds;
             int width=2*(patch.X1-patch.X0)+1;
