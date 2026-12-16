@@ -137,11 +137,30 @@ namespace Siltline.Editor
             if (listener.Target!=null || contact.LiveWitness!=null || !listener.Seen.HasValue)
                 throw new InvalidOperationException("A new obstruction preserved sight or erased the report");
 
-            // A loss between frames still belongs to the last uninterrupted view.
+            // A driver can report an approaching contact without acquiring a target.
             var observer=game.StageCheck(1,Role.Hauler,new Vector2(550.5f,400.5f)).Leader;
-            var edge=game.StageCheck(-1,Role.Hauler,observer.Position+Vector2.down*(observer.Sight-1)).Leader;
+            observer.Facing=Vector2.down;
+            var hidden=observer.Position+Vector2.down*(observer.Sight+1);
+            var edge=game.StageCheck(-1,Role.Hauler,hidden).Leader;
             game.Tick();
-            if (edge.LiveWitness!=observer) throw new InvalidOperationException("Missing witness at the sight boundary");
+            if (edge.LiveWitness!=null) throw new InvalidOperationException("Saw beyond the sight boundary");
+            edge.Position+=Vector2.up*2;
+            observer.NextCheck=0;
+            game.Tick();
+            if (observer.Target!=null || observer.Seen?.Key!=edge.Key || edge.LiveWitness!=observer)
+                throw new InvalidOperationException("The first report after a miss had no live view");
+            edge.Previous=hidden;
+            var samples=new System.Collections.Generic.List<VisibleEnemy>();
+            game.Viewer=-1;
+            game.VisibleEnemies(0,samples);
+            if (samples.Exists(e=>e.Key==edge.Key) || !samples.Exists(e=>e.Key==observer.Key))
+                throw new InvalidOperationException("Switching sides reused the other view");
+            game.Viewer=1;
+            game.VisibleEnemies(0,samples);
+            if (!samples.Exists(e=>e.Key==edge.Key && e.Motion.Position==edge.Position))
+                throw new InvalidOperationException("Reacquisition showed the previous hidden position");
+
+            // A loss between frames still belongs to the last uninterrupted view.
             edge.Position+=Vector2.down*2;
             edge.Wound(false,game.Ticks+1);
             game.Tick();
@@ -150,6 +169,7 @@ namespace Siltline.Editor
 
             SightCells(map);
             ContactAge(map);
+            SimultaneousReports(map,town);
         }
 
         static void SightCells(Battlefield map)
@@ -196,6 +216,51 @@ namespace Siltline.Editor
             team.Leader.See(Seen(103));
             desk.Receive(new RollCall(team,103),104);
             if (!group.Contact || !desk.ReviewPending) throw new InvalidOperationException("Fresh contact went unnoticed");
+            var observer=team.Leader;
+            observer.Health=Condition.Unable;
+            team.LocalReports[observer.Slot]=new PersonReport(observer,105);
+            desk.Receive(new RollCall(team,106),107);
+            if (group.Contact || group.People[observer.Slot].Direct?.At!=103)
+                throw new InvalidOperationException("An incapacitated observer kept a live contact or lost its history");
+
+            // The map keeps the original fix even after the unit falls silent.
+            int expiry=17+CommandPost.Expiry;
+            radio.Advance(expiry-1);
+            if (desk.Contacts[42].At!=17) throw new InvalidOperationException("A roll call moved the map marker");
+            radio.Advance(expiry);
+            if (desk.Contacts.ContainsKey(42)) throw new InvalidOperationException("A map marker outlived its report");
+        }
+
+        static void SimultaneousReports(Battlefield map,Vector2 town)
+        {
+            var team=new Section(0,1,Role.Line,"Watch",map.Yard,-1,map,0);
+            var desk=new CommandPost();
+            desk.Register(team);
+            var radio=new Radio(desk,map.Yard);
+            radio.Advance(1);
+            void Call(int slot,Vector2 point)
+            {
+                var p=team.People[slot];
+                p.See(new Sighting(40+slot,1,team.Call,point,Vector2.up,Role.Line));
+                radio.Share(p,false);
+            }
+            var far=town+Vector2.right*35;
+            Call(1,town);
+            Call(2,far);
+            team.People[3].Position=team.Position+Vector2.right*30;
+            Call(3,town+Vector2.left);
+            radio.Advance(20);
+            if (desk.Contacts.Count!=0 || team.Leader.Heard?.Position!=far || team.Leader.Seen.HasValue)
+                throw new InvalidOperationException("A local call bypassed the radio or granted direct sight");
+            // Only the two calls already forwarded can survive loss of the relay.
+            team.Leader.See(new Sighting(44,20,team.Call,town,Vector2.up,Role.Line));
+            radio.Share(team.Leader,false);
+            foreach (var member in team.People) member.Health=Condition.Unable;
+            radio.Advance(40);
+            radio.Advance(100);
+            if (desk.Contacts.Count!=2 || desk.Contacts[41].Position!=town ||
+                desk.Contacts[42].Position!=far)
+                throw new InvalidOperationException("Simultaneous reports lost a caller or included an unheard one");
         }
 
         static void CaptureWithReport(Skirmish game)
