@@ -434,7 +434,8 @@ namespace Siltline
             if (run.Wrecked) return run.ReplacementRemaining>0 ?
                 Phrase("Lost / replace in {0}s",(run.ReplacementRemaining+19)/20) : "Awaiting clear bay";
             if (run.Idle) return run.Reason ?? "Waiting for work";
-            if (run.TurnedBack && run.State!=Freight.Blocked) return "Road blocked / returning";
+            if (run.TurnedBack && run.State!=Freight.Blocked)
+                return run.Fighting && run.Reason!=null ? run.Reason : "Road blocked / returning";
             return run.State switch
             {
                 Freight.Outbound=>Join("To ",run.Destination?.Name ?? site.Name),

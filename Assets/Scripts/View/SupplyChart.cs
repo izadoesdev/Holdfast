@@ -592,8 +592,7 @@ namespace Siltline
                     }
                     reserved.Add(badge);
                     if (Hitbox(badge,Action.SupplySite,null,Game.Sites.IndexOf(run.Destination)))
-                        hint=Join("Automatic truck  /  ",run.TurnedBack && run.Fighting && run.State!=Freight.Blocked ?
-                            run.Reason : FreightLabel(owner),Phrase("  /  {0} stores",run.Cargo));
+                        hint=Join("Automatic truck  /  ",FreightLabel(owner),Phrase("  /  {0} stores",run.Cargo));
                 }
                 else Vehicle(at,run);
             }
