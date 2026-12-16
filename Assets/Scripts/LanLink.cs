@@ -1,11 +1,11 @@
 using System;
+using System.Net;
+using System.Net.Sockets;
 #if !UNITY_WEBGL
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Net;
 using System.Net.NetworkInformation;
-using System.Net.Sockets;
 using System.Text;
 #endif
 
@@ -32,6 +32,13 @@ namespace Siltline
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;
+
+        internal static bool TryAddress(string address, out IPAddress ip)
+        {
+            ip = null;
+            return address?.Length <= 15 && IPAddress.TryParse(address, out ip) &&
+                ip.AddressFamily == AddressFamily.InterNetwork && ip.ToString() == address;
+        }
 
         internal static string CleanName(string name)
         {
@@ -63,7 +70,7 @@ namespace Siltline
         internal void Browse(int port = Port) => Host();
         internal bool Send(ReadOnlySpan<byte> packet) => false;
         internal bool Receive(out byte[] packet) { packet = null; return false; }
-        internal void Poll() { }
+        internal void Poll(bool receive = true) { }
         public void Dispose() { }
 #else
         internal static bool Supported => Socket.OSSupportsIPv4;
@@ -157,7 +164,7 @@ namespace Siltline
             {
                 if (address != null)
                 {
-                    if (!IPAddress.TryParse(address, out var ip) || ip.ToString() != address || !Local(ip))
+                    if (!TryAddress(address, out var ip) || !Local(ip))
                     {
                         Fail("Enter an IPv4 address on this network.");
                         return;
@@ -192,7 +199,7 @@ namespace Siltline
             }
         }
 
-        internal void Poll()
+        internal void Poll(bool receive = true)
         {
             if (closed) return;
             try
@@ -216,7 +223,7 @@ namespace Siltline
                 }
                 if (!Connected) return;
                 Flush(now);
-                if (Connected) Read(now);
+                if (receive && Connected) Read(now);
             }
             catch (SocketException e) { SocketFailure(e); }
         }

@@ -138,13 +138,17 @@ namespace Siltline.Editor
                 game.StageCheck(1,Role.Line,game.ResidentDesk.Units[0].Position+Vector2.up*3);
             var visible=new List<VisibleEnemy>();
             var smoke=new SmokeCloud(home.Position.World(1),0,-1,0);
+            // A replacement reuses a slot, while the previous key can still be visible.
+            var sideByKey=new Dictionary<int,int>();
             void Look(int side)
             {
                 a.Viewer=side;
                 a.VisibleEnemies(.5f,visible);
                 if (a.Ticks==0) Require(visible.Count>0,"nearby opposing team missing");
+                foreach (var person in a.People) sideByKey[person.Key]=person.Team.Side;
                 foreach (var contact in visible)
-                    Require(a.People[contact.Key].Team.Side==-side,"view showed a friendly as an enemy");
+                    Require(sideByKey.TryGetValue(contact.Key,out int owner) && owner==-side,
+                        $"unknown or friendly contact {contact.Key} shown as an enemy");
                 a.FriendlyMotion(a.OwnGroups[0],0,.5f);
                 a.VisibleSmoke(smoke);
                 a.ReportedTaken(0);

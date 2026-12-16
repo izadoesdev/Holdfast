@@ -11,6 +11,9 @@ namespace Siltline
 {
     internal enum LanStage { Idle, Browse, Waiting, Connecting, Ready, Loading, Playing, Failed }
 
+    internal enum LanOrderState { Pending, Applied, Failed, Refused, Cleared }
+    internal interface ILanOrder { LanOrderState State { get; } }
+
     internal struct LanSeat
     {
         internal string Name;
@@ -28,6 +31,11 @@ namespace Siltline
         }
         enum Reason : byte { Full, Started, Removed, Invalid, Version, Map, Timeout }
 
+        sealed class Submission : ILanOrder
+        {
+            public LanOrderState State { get; set; }
+        }
+
         sealed class Peer
         {
             internal readonly LanLink Link;
@@ -35,12 +43,12 @@ namespace Siltline
             internal double Received=Now, PingAt, Stalled;
             internal uint? Hash, Checksum;
             internal int Cursor, Boundary=-1;
-            internal bool Rejoining;
+            internal bool Rejoining, FinalSync;
             internal Peer(LanLink link) => Link=link;
         }
 
         internal const int MaxPlayers=LanLink.MaxPlayers;
-        const int Hz=(int)(1f/Skirmish.Step);
+        const int Hz=(int)(1f/Skirmish.Step), MaxPlayLag=Hz/2;
         static readonly int DistrictCount=Enum.GetValues(typeof(District)).Length;
         static double Now => (double)Stopwatch.GetTimestamp()/Stopwatch.Frequency;
         readonly LanSeat[] seats=new LanSeat[MaxPlayers];
@@ -53,6 +61,7 @@ namespace Siltline
         int ticketPort, port, goal, aiSide;
         bool rejoining, playReceived;
         readonly Queue<(int tick,byte[] data)> pending=new();
+        readonly Queue<Submission> awaitingReply=new(), awaitingTick=new();
         readonly MemoryStream output=new(), input=new();
         readonly BinaryWriter writer;
         readonly BinaryReader reader;
@@ -83,7 +92,15 @@ namespace Siltline
         internal bool Active => Stage==LanStage.Playing;
         bool Lobby => Stage is LanStage.Waiting or LanStage.Ready;
         internal bool NeedsBuild => Stage==LanStage.Loading && game==null;
-        internal bool Behind => Active && Hosting && game.Ticks-Confirmed>=Hz;
+        internal bool Behind
+        {
+            get
+            {
+                if (!Active || !Hosting) return false;
+                foreach (var p in peers) if (p.FinalSync) return true;
+                return game.Ticks-Confirmed>=Hz;
+            }
+        }
         internal int Confirmed
         {
             get
@@ -106,6 +123,8 @@ namespace Siltline
         internal bool Paused { get; private set; }
         internal float Speed { get; private set; }=1;
         internal event System.Action<string> Feedback;
+        // Capture immediately after Order returns Pending, before the next submission.
+        internal ILanOrder LastSubmission { get; private set; }
         internal int Revision { get; private set; }
         internal bool Versus => Rules.Versus;
         internal IReadOnlyList<LanSeat> Seats => seats;
@@ -143,6 +162,7 @@ namespace Siltline
             foreach (var p in peers) p.Link.Dispose();
             peers.Clear();
             pending.Clear();
+            ClearOrders();
             history.Clear();
             Array.Clear(tickets,0,tickets.Length);
             goal=aiSide=0;
@@ -207,7 +227,7 @@ namespace Siltline
             if (keyboard.vKey.wasPressedThisFrame && (keyboard.ctrlKey.isPressed || keyboard.leftMetaKey.isPressed))
             {
                 var text=GUIUtility.systemCopyBuffer?.Trim();
-                if (ValidAddress(text)) Address=text;
+                if (LanLink.TryAddress(text,out _)) Address=text;
                 else Status="Paste an IPv4 address";
             }
             if (Address.Length>=15) return;
@@ -219,19 +239,9 @@ namespace Siltline
         }
 
 #endif
-        static bool ValidAddress(string address)
-        {
-            if (string.IsNullOrEmpty(address) || address.Length>15) return false;
-            var parts=address.Split('.');
-            if (parts.Length!=4) return false;
-            foreach (var part in parts)
-                if (!byte.TryParse(part,out byte value) || value.ToString()!=part) return false;
-            return true;
-        }
-
         internal void Join(string address,int port=LanLink.Port)
         {
-            if (!ValidAddress(address)) { Status="Type the host's IPv4 address"; return; }
+            if (!LanLink.TryAddress(address,out _)) { Status="Type the host's IPv4 address"; return; }
             Dispose();
             Guest=true;
             Address=address;
@@ -282,6 +292,8 @@ namespace Siltline
             writer.Write(LanLink.Protocol);
             writer.Write(Version);
         }
+
+        bool SameBuild(BinaryReader r) => r.ReadUInt32()==LanLink.Protocol && r.ReadString()==Version;
 
         void Broadcast(bool remember=false,bool roster=false)
         {
@@ -349,6 +361,28 @@ namespace Siltline
                 if (p.Seat==seat) { Drop(p,Reason.Removed); return; }
         }
 
+        void WriteSettings(BinaryWriter w)
+        {
+            w.Write((byte)Map); w.Write((byte)Rules.Mode); w.Write((byte)Rules.Rival);
+            w.Write(Rules.Minutes); w.Write(Rules.Supplies); w.Write(Rules.TownTarget); w.Write(Versus);
+            w.Write((byte)Rules.AlderFaction);
+        }
+
+        static (District,MatchRules) ReadSettings(BinaryReader r)
+        {
+            var map=(District)r.ReadByte();
+            var mode=(BattleMode)r.ReadByte();
+            var difficulty=(Difficulty)r.ReadByte();
+            int minutes=r.ReadInt32(), supplies=r.ReadInt32(), target=r.ReadInt32();
+            bool versus=Bit(r);
+            var faction=(Faction)r.ReadByte();
+            Check(faction is Faction.Union or Faction.Frontier);
+            var rules=new MatchRules(mode,minutes,supplies,difficulty,target,versus,faction);
+            Check((uint)map<DistrictCount && mode<=BattleMode.TownControl && difficulty<=Difficulty.Veteran &&
+                minutes>=5 && minutes<=30 && supplies>=100 && supplies<=300 && rules.TownTarget==target);
+            return (map,rules);
+        }
+
         void Roster(bool changed=false)
         {
             if (changed)
@@ -360,9 +394,7 @@ namespace Siltline
             link.Advertise(new LanOffer(seats[0].Name,Lobby ? MaxPlayers-Count() : 0,!Lobby));
             var w=Begin(Packet.Roster);
             w.Write(Revision);
-            w.Write((byte)Map); w.Write((byte)Rules.Mode); w.Write((byte)Rules.Rival);
-            w.Write(Rules.Minutes); w.Write(Rules.Supplies); w.Write(Rules.TownTarget); w.Write(Versus);
-            w.Write((byte)Rules.AlderFaction);
+            WriteSettings(w);
             foreach (var s in seats)
             {
                 w.Write(s.Name!=null);
@@ -375,17 +407,8 @@ namespace Siltline
         void ReadRoster(BinaryReader r)
         {
             int revision=r.ReadInt32();
-            var map=(District)r.ReadByte();
-            var mode=(BattleMode)r.ReadByte();
-            var difficulty=(Difficulty)r.ReadByte();
-            int minutes=r.ReadInt32(), supplies=r.ReadInt32(), target=r.ReadInt32();
-            bool versus=Bit(r);
-            var faction=(Faction)r.ReadByte();
-            Check(faction is Faction.Union or Faction.Frontier);
-            var rules=new MatchRules(mode,minutes,supplies,difficulty,target,versus,faction);
-            Check(revision>0 && (Revision==0 || revision==Revision || Lobby && revision==Revision+1) &&
-                (uint)map<DistrictCount && mode<=BattleMode.TownControl && difficulty<=Difficulty.Veteran &&
-                minutes>=5 && minutes<=30 && supplies>=100 && supplies<=300 && rules.TownTarget==target);
+            var (map,rules)=ReadSettings(r);
+            Check(revision>0 && (Revision==0 || revision==Revision || Lobby && revision==Revision+1));
             if (revision==Revision) Check(Map==map && Rules.Equals(rules));
             string left=null;
             for (int i=0;i<MaxPlayers;i++)
@@ -461,6 +484,15 @@ namespace Siltline
 
         static bool ValidSpeed(float speed) => speed is .5f or 1f or 2f or 3f or 4f;
 
+        (bool,float) ReadClock(BinaryReader r)
+        {
+            bool paused=Bit(r);
+            float speed=r.ReadSingle();
+            Check(ValidSpeed(speed));
+            End();
+            return (paused,speed);
+        }
+
         internal void Clock(bool pause,float speed)
         {
             if (!Active || !ValidSpeed(speed)) return;
@@ -474,11 +506,36 @@ namespace Siltline
 
         internal Receipt Submit(BattleOrder order)
         {
+            LastSubmission=null;
             if (!Active) return new Receipt { Error="Waiting for players" };
             order.Side=LocalSide;
             if (Hosting) return Commit(order,0);
+            if (game.Winner!=0) return new Receipt { Error="Battle over" };
             order.Write(Begin(Packet.Ask),game);
-            return link.Send(Payload) ? new Receipt { Pending=true } : new Receipt { Error="Lost connection to the host" };
+            return link.Send(Payload) ? SentAsk() : new Receipt { Error="Lost connection to the host" };
+        }
+
+        Receipt SentAsk()
+        {
+            var order=new Submission();
+            awaitingReply.Enqueue(order);
+            LastSubmission=order;
+            return new Receipt { Pending=true };
+        }
+
+        // One reply per Ask on this stream. Match on receipt: a Refused can
+        // finish before a previous Commit reaches its simulation tick.
+        Submission Reply()
+        {
+            Check(awaitingReply.TryDequeue(out var order));
+            return order;
+        }
+
+        void ClearOrders()
+        {
+            LastSubmission=null;
+            while (awaitingReply.TryDequeue(out var sent)) sent.State=LanOrderState.Cleared;
+            while (awaitingTick.TryDequeue(out var queued)) queued.State=LanOrderState.Cleared;
         }
 
         Receipt Commit(BattleOrder order,int seat)
@@ -529,6 +586,9 @@ namespace Siltline
                 bytes+=entry.data.Length;
             }
             bool tail=p.Cursor==history.Count;
+            // Only a verified tail can leave a checksum here. If it went stale
+            // in transit, hold this retry at its tick. Bulk replay never waits.
+            p.FinalSync=tail && p.Checksum.HasValue;
             p.Boundary=tail ? game.Ticks : history[p.Cursor-1].tick;
             p.Checksum=tail ? game.LanFingerprint() : null;
             Begin(Packet.Sync).Write(p.Boundary);
@@ -546,13 +606,13 @@ namespace Siltline
             End();
             p.Ack=p.Boundary;
             p.Boundary=-1;
-            if (!p.Checksum.HasValue || game.Ticks-p.Ack>Hz/2 || p.Cursor!=history.Count) return;
+            if (!p.Checksum.HasValue || game.Ticks-p.Ack>MaxPlayLag || p.Cursor!=history.Count) return;
             // Anchor any last fraction of a second before joining live traffic.
             Publish();
             Begin(Packet.Play).Write(game.Ticks);
             writer.Write(game.LanFingerprint()); writer.Write(Paused); writer.Write(Speed);
-            p.Link.Send(Payload);
-            p.Rejoining=false;
+            if (!p.Link.Send(Payload)) { Drop(p); return; }
+            p.Rejoining=p.FinalSync=false;
             seats[p.Seat].Ready=true;
             Roster();
             if (aiSide==seats[p.Seat].Side) Handover(aiSide,true);
@@ -597,7 +657,13 @@ namespace Siltline
 
         internal void Poll()
         {
-            if (link==null || Active && game.Winner!=0) return;
+            if (link==null) return;
+            if (Active && game.Winner!=0)
+            {
+                // The winning frame may still be queued behind a partial send.
+                foreach (var p in peers) p.Link.Poll(receive:false);
+                return;
+            }
             link.Poll();
             if (Guest)
             {
@@ -666,12 +732,12 @@ namespace Siltline
             }
             double now=Now;
             // Answering pings without advancing must not freeze the other seats.
-            if (Hosting && p.Seat>=0 && !p.Rejoining && Active && game.Ticks-p.Ack>=Hz)
+            if (p.FinalSync || Hosting && p.Seat>=0 && !p.Rejoining && Active && game.Ticks-p.Ack>=Hz)
             {
                 if (p.Stalled==0) p.Stalled=now;
             }
             else p.Stalled=0;
-            double timeout=Stage==LanStage.Loading || p.Rejoining ? 120 : Hosting && p.Seat<0 ? 5 : 15;
+            double timeout=Stage==LanStage.Loading || p.Rejoining && !p.FinalSync ? 120 : Hosting && p.Seat<0 ? 5 : 15;
             if (now-p.Received>timeout || p.Stalled!=0 && now-p.Stalled>timeout)
             {
                 if (Hosting) Drop(p,Reason.Timeout);
@@ -693,7 +759,7 @@ namespace Siltline
             if (i<0)
             {
                 Check(type==Packet.Hello);
-                if (r.ReadUInt32()!=LanLink.Protocol || r.ReadString()!=Version) { Drop(p,Reason.Version); return; }
+                if (!SameBuild(r)) { Drop(p,Reason.Version); return; }
                 string name=Name(r);
                 var token=new Guid(r.ReadBytes(16));
                 End();
@@ -706,7 +772,7 @@ namespace Siltline
                 }
                 else
                 {
-                    i=Array.IndexOf(tickets,token);
+                    i=token==Guid.Empty ? -1 : Array.IndexOf(tickets,token);
                     if (!Active || i<=0 || seats[i].Connected) { Drop(p,Reason.Started); return; }
                     p.Rejoining=true;
                     seats[i].Connected=true;
@@ -730,21 +796,23 @@ namespace Siltline
                     seats[i].PingMs=(int)Math.Round((Now-p.PingAt)*1000);
                     p.Ping=0;
                     return;
-                case Packet.Ready when Lobby:
-                case Packet.Side when Lobby:
+                case Packet.Ready or Packet.Side:
+                    // Start can cross a lobby edit. Loaded on this stream ends that window.
+                    Check(!p.Rejoining && p.Hash==null && (Lobby || Stage==LanStage.Loading));
                     int revision=r.ReadInt32();
                     Check(revision>0 && revision<=Revision);
+                    bool current=Lobby && revision==Revision;
                     if (type==Packet.Side)
                     {
                         int side=Side(r);
                         End();
-                        if (revision==Revision) SetSide(i,side);
+                        if (current) SetSide(i,side);
                     }
                     else
                     {
                         bool ready=Bit(r);
                         End();
-                        if (revision==Revision && seats[i].Ready!=ready) { seats[i].Ready=ready; Roster(); }
+                        if (current && seats[i].Ready!=ready) { seats[i].Ready=ready; Roster(); }
                     }
                     return;
                 case Packet.Loaded when (Stage==LanStage.Loading || p.Rejoining) && p.Hash==null:
@@ -764,10 +832,7 @@ namespace Siltline
                     p.Stalled=0;
                     return;
                 case Packet.Clock when Active && !p.Rejoining:
-                    bool paused=Bit(r);
-                    float speed=r.ReadSingle();
-                    End();
-                    Check(ValidSpeed(speed));
+                    var (paused,speed)=ReadClock(r);
                     Clock(paused,speed);
                     return;
                 case Packet.Ask when Active && !p.Rejoining:
@@ -794,7 +859,7 @@ namespace Siltline
                     Fail(Message(reason));
                     return;
                 case Packet.Setup when Stage==LanStage.Connecting && LocalSeat<0:
-                    if (r.ReadUInt32()!=LanLink.Protocol || r.ReadString()!=Version) { Fail(Message(Reason.Version)); return; }
+                    if (!SameBuild(r)) { Fail(Message(Reason.Version)); return; }
                     LocalSeat=r.ReadByte();
                     Check(LocalSeat>0 && LocalSeat<MaxPlayers);
                     Seed=r.ReadInt32();
@@ -832,6 +897,7 @@ namespace Siltline
                     return;
                 case Packet.Refused when Active:
                     End();
+                    Reply().State=LanOrderState.Refused;
                     Feedback?.Invoke("Order refused / wrong side");
                     return;
                 case Packet.Sync or Packet.Play when rejoining && game!=null && !playReceived:
@@ -851,13 +917,16 @@ namespace Siltline
                     else Check(replay || tick==lastSent);
                     if (type==Packet.Play)
                     {
-                        Check(tick-game.Ticks<=Hz/2);
+                        Check(tick-game.Ticks<=MaxPlayLag);
                         playReceived=true;
                     }
                     if (type==Packet.Sync) { goal=r.ReadInt32(); Check(goal>=tick); }
                     lastSent=tick;
                     queuedBytes+=packet.Length;
                     Check(queuedBytes<=4*1024*1024 && pending.Count<256);
+                    // History includes this seat's old orders. Only live commits
+                    // answer a submission on the current connection.
+                    if (type==Packet.Commit && !replay && r.ReadByte()==LocalSeat) awaitingTick.Enqueue(Reply());
                     pending.Enqueue((tick,packet));
                     return;
                 default: throw new InvalidDataException();
@@ -874,9 +943,10 @@ namespace Siltline
             switch (type)
             {
                 case Packet.Frame:
-                    if (Bit(r) && r.ReadUInt32()!=game.LanFingerprint())
-                        Fail("Battles fell out of sync / use matching builds");
-                    break;
+                    bool mismatch=Bit(r) && r.ReadUInt32()!=game.LanFingerprint();
+                    End();
+                    if (mismatch) Fail("Battles fell out of sync / use matching builds");
+                    return;
                 case Packet.Commit:
                     int seat=r.ReadByte();
                     Check(seat<MaxPlayers && seats[seat].Name!=null);
@@ -884,23 +954,22 @@ namespace Siltline
                     End();
                     Check(order.Side==seats[seat].Side);
                     var result=order.Apply(game);
-                    if (seat==LocalSeat && Active) Feedback?.Invoke(result.Error ?? "Order confirmed");
-                    break;
+                    if (seat==LocalSeat && Active)
+                    {
+                        awaitingTick.Dequeue().State=result.Error==null ? LanOrderState.Applied : LanOrderState.Failed;
+                        Feedback?.Invoke(result.Error ?? "Order confirmed");
+                    }
+                    return;
                 case Packet.Clock:
-                    bool paused=Bit(r);
-                    float speed=r.ReadSingle();
-                    End();
-                    Check(ValidSpeed(speed));
-                    Paused=paused;
-                    Speed=speed;
-                    break;
+                    (Paused,Speed)=ReadClock(r);
+                    return;
                 case Packet.Handover:
                     int side=Side(r);
                     bool reclaim=Bit(r);
                     End();
                     Check(Versus && (reclaim ? aiSide==side : aiSide==0));
                     Handover(side,reclaim);
-                    break;
+                    return;
                 case Packet.Sync:
                     Check(r.ReadInt32()>=game.Ticks);
                     int cursor=r.ReadInt32();
@@ -912,19 +981,16 @@ namespace Siltline
                     writer.Write(cursor);
                     if (tail) writer.Write(hash);
                     link.Send(Payload);
-                    break;
+                    return;
                 case Packet.Play:
                     if (r.ReadUInt32()!=game.LanFingerprint()) { Fail("Battle replay fell out of sync"); return; }
-                    Paused=Bit(r);
-                    Speed=r.ReadSingle();
-                    Check(ValidSpeed(Speed));
+                    (Paused,Speed)=ReadClock(r);
                     rejoining=false;
                     confirmed=game.Ticks;
                     Set(LanStage.Playing,"Reconnected");
-                    break;
+                    return;
                 default: throw new InvalidDataException();
             }
-            End();
         }
 
         internal int Advance(float dt)
@@ -951,7 +1017,7 @@ namespace Siltline
                     }
                     queuedBytes-=pending.Dequeue().data.Length;
                     Apply(next.data);
-                    if (!Guest) return steps;
+                    if (!Guest || game==null) return steps;
                 }
             }
             catch (Exception e) when (Malformed(e)) { Fail(Message(Reason.Invalid)); return steps; }
@@ -960,6 +1026,8 @@ namespace Siltline
                 if (steps>0) Status=$"Catching up / {game.Ticks} of {Math.Max(lastSent,goal)} ticks";
                 return steps;
             }
+            // Poll stops reading replies once the winning frame has landed.
+            if (game.Winner!=0) ClearOrders();
             credit=Math.Max(0,credit-steps);
             if (pending.Count==0) credit=Math.Min(1,credit);
             if (game.Ticks>confirmed)

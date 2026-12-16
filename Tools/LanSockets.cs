@@ -6,6 +6,7 @@
 // mkdir -p Logs/LanSockets
 // "$sdk/dotnet" "$roslyn/csc.dll" -nologo -langversion:9 -nostdlib+ -optimize+ "${refs[@]}" -out:Logs/LanSockets/LanSockets.dll Assets/Scripts/{LanLink,LanSession,Simulation/MatchRules}.cs Tools/LanSockets.cs &&
 // "$sdk/dotnet" exec --runtimeconfig "$roslyn/csc.runtimeconfig.json" Logs/LanSockets/LanSockets.dll
+// Pass --offline to run just the packet checks without opening sockets.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -33,12 +34,16 @@ namespace Siltline
     {
         internal const float Step=.05f;
         internal int Ticks, Computer;
-        internal int Winner => 0;
+        internal int WinAt;
+        internal int Winner => WinAt>0 && Ticks>=WinAt ? 1 : 0;
         uint hash;
         internal Skirmish(LanSession lan)
         {
             hash=(uint)lan.Seed;
-            Mix(lan.Rules.Minutes); Mix(lan.Rules.Supplies); Mix(lan.Rules.Versus ? 1 : 0); Mix((int)lan.Rules.AlderFaction);
+            var rules=lan.Rules;
+            Mix((int)lan.Map); Mix((int)rules.Mode); Mix((int)rules.Rival);
+            Mix(rules.Minutes); Mix(rules.Supplies); Mix(rules.TownTarget);
+            Mix(rules.Versus ? 1 : 0); Mix((int)rules.AlderFaction);
         }
         internal void Mix(int value) => hash=unchecked((hash^(uint)value)*16777619u);
         internal void Tick() { Mix(++Ticks); Mix(Computer); }
@@ -59,6 +64,7 @@ namespace Siltline
         }
         internal Receipt Apply(Skirmish game)
         {
+            if (Value==int.MaxValue) return new Receipt { Error="Order expired" };
             game.Mix(Side); game.Mix(Value);
             return default;
         }
@@ -67,12 +73,212 @@ namespace Siltline
     // Test-only access to each client's real stream, below the trusted UI.
     internal sealed partial class LanSession
     {
+        internal void CheckTransitions()
+        {
+            ConfigureHost();
+            link=new LanLink();
+            LocalSeat=0;
+            seats[0]=new LanSeat { Name="Host", Side=1, Host=true, Ready=true, Connected=true };
+            Set(LanStage.Waiting,"");
+            Configure(District.Alder,new MatchRules(BattleMode.Conquest));
+            var peer=new Peer(new LanLink());
+            void Deliver()
+            {
+                var r=Read(Payload.ToArray());
+                FromGuest(peer,(Packet)r.ReadByte(),r);
+            }
+            void Hello(Guid token)
+            {
+                peers.Add(peer);
+                Begin(Packet.Hello);
+                Identify();
+                writer.Write("Guest");
+                writer.Write(token.ToByteArray());
+                Deliver();
+            }
+            void Edit(Packet type,int revision,sbyte value,bool reject=false,bool extra=false)
+            {
+                Begin(type).Write(revision);
+                writer.Write(value);
+                if (extra) writer.Write((byte)0);
+                try { Deliver(); }
+                catch (InvalidDataException) when (reject) { return; }
+                if (reject) throw new InvalidOperationException($"Accepted {type} in {Stage} at revision {revision}");
+            }
+
+            Hello(Guid.Empty);
+            Edit(Packet.Side,Revision,-1);
+            Edit(Packet.Ready,Revision,1);
+            int start=Revision;
+            Start(false);
+            Edit(Packet.Ready,start,0);
+            Edit(Packet.Side,start,1);
+            Edit(Packet.Ready,start-1,0);
+            Edit(Packet.Side,start-1,1);
+            Edit(Packet.Side,start,0,reject:true);
+            Edit(Packet.Ready,start,2,reject:true);
+            Edit(Packet.Side,start+1,1,reject:true);
+            Edit(Packet.Ready,start,0,reject:true,extra:true);
+            Check(NeedsBuild && Revision==start && seats[1].Ready && seats[1].Side==-1);
+            var match=new Skirmish(this);
+            Begin(Packet.Loaded).Write(match.LanFingerprint());
+            Deliver();
+            Edit(Packet.Ready,start,1,reject:true);
+            Loaded(match);
+            Check(Active && match.Computer==0);
+            Edit(Packet.Side,start,1,reject:true);
+
+            var token=tickets[1];
+            Drop(peer);
+            Check(match.Computer==-1);
+            int entries=history.Count;
+            peer=new Peer(new LanLink());
+            Hello(token);
+            Edit(Packet.Ready,start,1,reject:true);
+            Begin(Packet.Loaded).Write(firstHash);
+            Deliver();
+            peer.Cursor=history.Count;
+            peer.Boundary=match.Ticks;
+            peer.Checksum=match.LanFingerprint();
+            Begin(Packet.Caught).Write(peer.Boundary);
+            writer.Write(peer.Cursor);
+            writer.Write(peer.Checksum.Value);
+            peer.Link.Dispose();
+            Deliver();
+            Check(!seats[1].Connected && !seats[1].Ready && tickets[1]==token &&
+                match.Computer==-1 && history.Count==entries);
+            peer=new Peer(new LanLink());
+            Hello(token);
+            Check(peer.Rejoining && peer.Seat==1);
+        }
+
+        internal void CheckSubmissions()
+        {
+            using var host=new LanSession("test");
+            host.ConfigureHost();
+            host.link=new LanLink();
+            host.LocalSeat=0;
+            host.seats[0]=new LanSeat { Name="Host", Side=1, Ready=true, Connected=true };
+            host.seats[1]=new LanSeat { Name="Guest", Side=-1, Ready=true, Connected=true };
+            host.seats[2]=new LanSeat { Name="Peer", Side=1, Ready=true, Connected=true };
+            host.Revision=1;
+            host.Setup(District.Alder,new MatchRules(BattleMode.Conquest,versus:true));
+            host.Set(LanStage.Playing,"");
+            host.game=new Skirmish(host);
+            var guest=new Peer(new LanLink()) { Seat=1 };
+            host.peers.Add(guest);
+            var notices=new List<string>();
+            Feedback+=notices.Add;
+
+            void Deliver(byte[] packet=null)
+            {
+                packet??=host.Payload.ToArray();
+                var r=Read(packet);
+                FromHost((Packet)r.ReadByte(),r,packet);
+            }
+            void Connect(bool replay=false)
+            {
+                Dispose();
+                Guest=true;
+                link=new LanLink();
+                LocalSeat=guest.Seat;
+                rejoining=replay;
+                Set(LanStage.Connecting,"");
+                host.Roster();
+                Deliver();
+                game=new Skirmish(this);
+                if (!replay) { Set(LanStage.Playing,""); return; }
+                foreach (var entry in host.history) Deliver(entry.data);
+                host.Begin(Packet.Play).Write(host.game.Ticks);
+                host.writer.Write(host.game.LanFingerprint());
+                host.writer.Write(false);
+                host.writer.Write(1f);
+                Deliver();
+                Advance(0);
+            }
+            // Only the successful socket write is skipped. Feed each Ask to the
+            // real host later so several submissions can be in flight at once.
+            ILanOrder Send()
+            {
+                Check(SentAsk().Pending && LastSubmission.State==LanOrderState.Pending);
+                return LastSubmission;
+            }
+            void Respond(int value,bool wrongSide=false)
+            {
+                new BattleOrder { Side=wrongSide ? -LocalSide : LocalSide, Value=value }.Write(Begin(Packet.Ask),game);
+                var r=host.Read(Payload.ToArray());
+                host.FromGuest(guest,(Packet)r.ReadByte(),r);
+                Deliver();
+            }
+
+            Connect();
+            var first=Send();
+            var second=Send();
+            var failed=Submit(default); // Disconnected test link.
+            Check(!failed.Pending && failed.Error!=null && LastSubmission==null);
+            host.seats[2].Connected=false;
+            host.Roster();
+            Deliver();
+            Check(!host.Submit(new BattleOrder { Value=1 }).Pending && host.LastSubmission==null);
+            Deliver();
+            Advance(0);
+            Check(notices.Single()=="Peer left" && first.State==LanOrderState.Pending && second.State==LanOrderState.Pending);
+            Respond(2);
+            host.game.Tick();
+            host.Publish();
+            Deliver();
+            Respond(int.MaxValue);
+            Advance(0);
+            Check(first.State==LanOrderState.Applied && second.State==LanOrderState.Pending);
+            Advance(Skirmish.Step);
+            Check(second.State==LanOrderState.Failed && notices.SequenceEqual(new[]{"Peer left","Order confirmed","Order expired"}));
+
+            var queued=Send();
+            var refused=Send();
+            Respond(3);
+            Respond(4,wrongSide:true);
+            Check(queued.State==LanOrderState.Pending && refused.State==LanOrderState.Refused && notices.Last()=="Order refused / wrong side");
+            Advance(0);
+            Check(queued.State==LanOrderState.Applied && refused.State==LanOrderState.Refused && notices.Count==5);
+
+            var committed=Send();
+            var unanswered=Send();
+            Respond(5);
+            host.Begin(Packet.Disconnect).Write((byte)Reason.Timeout);
+            Deliver();
+            Check(Stage==LanStage.Failed && LastSubmission==null && committed.State==LanOrderState.Cleared &&
+                unanswered.State==LanOrderState.Cleared && queued.State==LanOrderState.Applied);
+            Connect(replay:true);
+            Check(Active && notices.Count==5 && LastSubmission==null);
+            var fresh=Send();
+            Advance(0);
+            Check(fresh.State==LanOrderState.Pending && committed.State==LanOrderState.Cleared && unanswered.State==LanOrderState.Cleared);
+            var abandoned=Send();
+            Respond(6);
+            Feedback+=_=>Dispose();
+            Advance(0);
+            Check(Stage==LanStage.Idle && notices.Count==6 && fresh.State==LanOrderState.Applied &&
+                abandoned.State==LanOrderState.Cleared);
+
+            Connect(replay:true);
+            Check(Active && fresh.State==LanOrderState.Applied && abandoned.State==LanOrderState.Cleared);
+            var late=Send();
+            game.WinAt=host.game.WinAt=game.Ticks+1;
+            host.game.Tick();
+            host.Publish();
+            Deliver();
+            Advance(Skirmish.Step);
+            Check(Active && game.Winner!=0 && late.State==LanOrderState.Cleared && LastSubmission==null);
+            Check(Submit(default).Error=="Battle over");
+        }
+
         internal long Traffic => link.BytesSent+link.BytesReceived;
         internal void Inject(int side,int value,bool trailing=false)
         {
             new BattleOrder { Side=side, Value=value }.Write(Begin(Packet.Ask),game);
             if (trailing) writer.Write((byte)0);
             if (!link.Send(Payload)) throw new IOException("Injection failed");
+            SentAsk();
         }
     }
 
@@ -236,7 +442,14 @@ namespace Siltline
                 if (Game.Ticks%7==0) Host.Submit(new BattleOrder { Value=Game.Ticks });
                 Host.Publish();
             });
-            Until(()=>p.Active,"replay");
+            // At 4x, 150 ms between guest polls lets the host advance 12 ticks
+            // on each round trip, beyond the half-second Play window.
+            int frames=0;
+            Until(()=>p.Active,"delayed replay",()=>{
+                for (int j=0;j<4;j++) if (j!=i) Update(j);
+                if (!Host.Behind) { Game.Tick(); Host.Publish(); }
+                if (++frames%12==0) Update(i);
+            });
             Require(p.LocalSeat==i && Host.Seats[i].Ready,"token reclaim");
             Aligned();
         }
@@ -325,8 +538,13 @@ namespace Siltline
             Require(lead<=21 && steps.Last()<=8,"pacing");
         }
 
-        static void Main()
+        static void Main(string[] args)
         {
+            using (var session=new LanSession("test")) session.CheckTransitions();
+            Console.WriteLine("PASS lobby edits across start and failed rejoin with ticket recovery");
+            using (var session=new LanSession("test")) session.CheckSubmissions();
+            Console.WriteLine("PASS local order matching, application errors, early refusal, disconnect, replay, victory and reentrant leave");
+            if (args.Contains("--offline")) return;
             using (var probe=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp))
             {
                 probe.Bind(new IPEndPoint(IPAddress.Loopback,0));
