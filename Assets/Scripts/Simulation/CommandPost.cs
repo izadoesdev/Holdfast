@@ -381,7 +381,7 @@ namespace Siltline
     }
 
     // The two sides never share a queue. Only immutable observations travel upstream.
-    internal sealed class Radio
+    internal sealed partial class Radio
     {
         // Only move references when compacting the queue. A member update
         // or roll call stays in its own envelope until delivery.
@@ -392,13 +392,27 @@ namespace Siltline
             public Section Team;
             public PersonReport Status;
             public RollCall Packet;
+            // Local reports keep the observer until the relay. A drone report
+            // keeps its team until receipt. A forwarded report needs neither.
+            public Sighting.Snapshot Contact;
+            public Person Observer;
+            public bool Spotter, Supported;
 
-            public void Deliver(CommandPost desk, int now)
+            public void Deliver(Radio radio)
             {
+                var desk=radio.desk;
                 if (Callback != null)
                 {
                     Callback();
                     Callback = null;
+                }
+                else if (Contact!=null)
+                {
+                    if (Observer!=null) radio.Relay(Observer,Contact,Spotter,Supported);
+                    else radio.DeliverContact(Contact.Value,Team);
+                    Observer=null;
+                    Team=null;
+                    Contact=null;
                 }
                 else if (Team != null)
                 {
@@ -409,7 +423,7 @@ namespace Siltline
                 }
                 else
                 {
-                    desk.Receive(Packet,now,fromRadio:true);
+                    desk.Receive(Packet,radio.now,fromRadio:true);
                     Packet = default;
                 }
             }
@@ -461,7 +475,7 @@ namespace Siltline
             while (arrived.Count > 0)
             {
                 var entry = arrived.Pop();
-                entry.Deliver(desk,now);
+                entry.Deliver(this);
                 spare.Push(entry);
             }
             if (tick % 10 == 0) desk.Expire(now);
@@ -513,29 +527,53 @@ namespace Siltline
             s.NextReport = now + s.ReportInterval;
         }
 
-        public void Share(Person observer, Sighting sighting, bool supported)
+        public void Share(Person observer, bool supported)
         {
-            var s = observer.Team;
-            bool spotter = observer.Spotter;
-            int localDelay = spotter ? 1 : 4 + Mathf.RoundToInt(observer.Fatigue*10) + (2-s.Radio)*4;
-            Enqueue(now + localDelay, () =>
+            if (observer.DirectReport is not { } contact) return;
+            bool spotter=observer.Spotter;
+            int localDelay=spotter ? 1 : 4 + Mathf.RoundToInt(observer.Fatigue*10) + (2-observer.Team.Radio)*4;
+            var entry=Enqueue(now+localDelay);
+            entry.Contact=contact;
+            entry.Observer=observer;
+            entry.Spotter=spotter;
+            entry.Supported=supported;
+        }
+
+        void Relay(Person observer,Sighting.Snapshot contact,bool spotter,bool supported)
+        {
+            var s=observer.Team;
+            var sighting=contact.Value;
+            if (s.Safe || desk.Surrendered(sighting.Key)) return;
+            foreach (var p in s.People)
             {
-                if (s.Safe || desk.Surrendered(sighting.Key)) return;
-                // All recipients hear the same observation, even if the
-                // observer has moved on by the time the message arrives.
-                Sighting.Snapshot broadcast=null;
-                foreach (var p in s.People)
-                {
-                    if (p == observer || !p.Mobile) continue;
-                    if (s.Radio > 0 || (p.Position-observer.Position).sqrMagnitude < 20*20)
-                        p.Hear(broadcast ??= new Sighting.Snapshot(sighting));
-                }
-                if (spotter && !s.Isolated)
-                    Enqueue(now + Mathf.Max(2,Delay(s,camp,true)/2),() => desk.Receive(sighting,now));
-                else if (!s.Isolated && (s.Leader == observer ||
-                    (s.Leader.Heard?.Key == sighting.Key && s.Leader.Heard?.At == sighting.At)))
-                    Send(s,supported,() => desk.Receive(sighting,now));
-            });
+                if (p==observer || !p.Mobile) continue;
+                if (s.Radio>0 || (p.Position-observer.Position).sqrMagnitude<20*20) p.Hear(contact);
+            }
+            if (s.Isolated) return;
+            if (spotter)
+                Enqueue(now+Mathf.Max(2,Delay(s,camp,true)/2)).Contact=contact;
+            else if (s.Leader==observer || (s.Leader.Heard?.Key==sighting.Key && s.Leader.Heard?.At==sighting.At))
+                Enqueue(ReserveChannel(s,supported)).Contact=contact;
+        }
+
+        internal void ReportDrone(Section team,Sighting sighting,bool supported)
+        {
+            if (!desk.PendingDroneReports.Add(sighting.Key)) return;
+            var entry=Enqueue(ReserveChannel(team,supported));
+            entry.Contact=new Sighting.Snapshot(sighting);
+            entry.Team=team;
+        }
+
+        void DeliverContact(Sighting report,Section drone)
+        {
+            if (drone!=null)
+            {
+                desk.PendingDroneReports.Remove(report.Key);
+                if (drone.Safe || desk.Surrendered(report.Key)) return;
+            }
+            desk.Receive(report,now);
+            if (drone!=null && (!drone.LastDroneReport.HasValue || report.At>drone.LastDroneReport.Value.At))
+                drone.LastDroneReport=report;
         }
 
         public void Local(Person p, int slot, int serial, System.Action order)

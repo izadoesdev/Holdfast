@@ -8,6 +8,50 @@ namespace Siltline
         internal uint DecisionState => luck;
     }
 
+    internal sealed partial class Radio
+    {
+        // Sample queued snapshots in send order. Advance uses that order to
+        // break ties. Never invoke a callback or read a newer observation.
+        internal uint PendingFingerprint()
+        {
+            var h=Skirmish.LanHash.Start;
+            h.Add(messages.Count);
+            foreach (var entry in messages)
+            {
+                h.Add(entry.Due);
+                h.Add(entry.Callback!=null);
+                if (entry.Callback!=null) continue;
+                h.Add(entry.Contact!=null);
+                if (entry.Contact!=null)
+                {
+                    h.Contact(entry.Contact.Value);
+                    h.Add(entry.Team?.Id ?? -1);
+                    h.Add(entry.Observer?.Key ?? -1);
+                    if (entry.Observer!=null)
+                    {
+                        h.Add(entry.Spotter);
+                        if (!entry.Spotter) h.Add(entry.Supported);
+                    }
+                    continue;
+                }
+                h.Add(entry.Team!=null);
+                if (entry.Team!=null)
+                {
+                    h.Add(entry.Team.Id); h.Add(entry.Slot); h.Status(entry.Status);
+                    continue;
+                }
+                ref readonly var call=ref entry.Packet;
+                h.Add(call.Id); h.Add(call.Number); h.Add(call.At); h.Add(call.LeaderSlot);
+                h.Order(call.Accepted); h.Add((int)call.Reply);
+                h.Add(call.Safe); h.Add(call.Surrendered); h.Add(call.Working); h.Add(call.Paused);
+                h.Add(call.OnMission); h.Add(call.FieldStation); h.Add(call.AtPoint); h.Add(call.Destination);
+                h.Add(call.People.Length);
+                for (int i=0;i<call.People.Length;i++) h.Status(call.People[i]);
+            }
+            return h.Value;
+        }
+    }
+
     public sealed partial class Skirmish
     {
         // Compare at the same completed tick. StateHash uses exact float bits for local replays.
@@ -27,7 +71,7 @@ namespace Siltline
             h.Add(seed); h.Add(resident.DecisionState); h.Add((int)resident.Chosen);
             h.Add(resident.Phase); h.Add(resident.Secured); h.Add(resident.Mark);
             h.Add(LastCommandTick); h.Add(reactionDue); h.Add(replacementKey);
-            h.Add(outbound.Backlog); h.Add(inland.Backlog);
+            h.Add(outbound.PendingFingerprint()); h.Add(inland.PendingFingerprint());
             h.Add(CompanyScore); h.Add(RivalScore); h.Add(towns.Length);
             foreach (var town in towns)
             {
@@ -109,7 +153,7 @@ namespace Siltline
 
         // FNV-style word mixing in a stack value. Round world coordinates to
         // 1/32 m and keep finer precision for fractional progress and health.
-        struct LanHash
+        internal struct LanHash
         {
             public uint Value;
             public static LanHash Start => new LanHash { Value=2166136261u };
@@ -187,6 +231,20 @@ namespace Siltline
                 }
             }
 
+            internal void Contact(Sighting? value)
+            {
+                Add(value.HasValue);
+                if (value is not Sighting report) return;
+                Add(report.Key); Add(report.At); Add(report.Position); Add(report.Facing); Add(report.Stats.OrderId);
+            }
+
+            internal void Status(in PersonReport report)
+            {
+                Add(report.Key); Add(report.At); Add((int)report.Condition); Add(report.Recovered);
+                Add((int)report.Duty); Add(report.CarePartner!=null); Add(report.Position);
+                Add(report.Building); Add(report.EnRoute); Contact(report.Direct); Contact(report.Shared);
+            }
+
             public void Reports(CommandPost desk)
             {
                 Add(desk.Fatalities); Add(desk.ReviewPending); Add(desk.Units.Count); Add(desk.PendingDroneReports.Count);
@@ -195,8 +253,7 @@ namespace Siltline
                 foreach (var pair in desk.Contacts)
                 {
                     var entry=Start;
-                    entry.Add(pair.Key); entry.Add(pair.Value.At); entry.Add(pair.Value.Position);
-                    entry.Add(pair.Value.Facing); entry.Add(pair.Value.Stats.OrderId);
+                    entry.Contact(pair.Value);
                     contacts=unchecked(contacts+entry.Value);
                 }
                 foreach (var pair in desk.KnownBases)
@@ -208,7 +265,7 @@ namespace Siltline
                 Add(desk.Contacts.Count); Add(contacts); Add(desk.KnownBases.Count); Add(bases);
             }
 
-            void Order(in OrderDetails order)
+            internal void Order(in OrderDetails order)
             {
                 Add(order.Kind.HasValue ? (int)order.Kind.Value : -1); Add((int)order.Purpose);
                 Add(order.OrderedAt); Add(order.Building ?? -1); Add(order.TrenchPosts?.Length ?? -1);
@@ -262,7 +319,7 @@ namespace Siltline
                 Add(p.Helper?.Key ?? -1); Add(p.ReturningPatient); Add(p.Dragging); Add(p.Scrapped); Add(p.DamageTick);
                 Add(p.Target?.Key ?? -1); Add(p.LookUntil); Add(p.LookFacing); Add(p.TurretFacing);
                 Add(p.ThreatenedKey); Add(p.ThreatUntil); Add(p.PendingArmorDamage);
-                Add(p.Seen?.Key ?? -1); Add(p.Seen?.At ?? -1); Add(p.Heard?.Key ?? -1); Add(p.Heard?.At ?? -1);
+                Contact(p.Seen); Contact(p.Heard);
                 Add(p.NextCheck); Add(p.NextBroadcast); Add(p.Sheltered); Add(p.InTrench); Add(p.Ducked); Add(p.Exposed);
                 Add(p.FireUntil); Add(p.ThrowUntil); Add(p.DiveUntil); Add(p.NextThrow); Add(p.NextRound); Add(p.Burst);
                 if (tick<p.DiveUntil) Add(p.DiveGoal);

@@ -311,7 +311,7 @@ namespace Siltline
             observer.See(report);
             if (Ticks < observer.NextBroadcast) return;
             observer.NextBroadcast = Ticks + (observer.Spotter ? 16 : 64 + observer.Key%17);
-            (s.Side > 0 ? outbound : inland).Share(observer,report,Supported(s));
+            (s.Side > 0 ? outbound : inland).Share(observer,Supported(s));
         }
 
         void FinishArrival(Section s)
@@ -889,6 +889,9 @@ namespace Siltline
                 Real(cloud.Origin.x); Real(cloud.Origin.y); Real(cloud.Origin.z);
             }
             Mix(Headquarters.Contacts.Count); Mix(ResidentDesk.Contacts.Count);
+            // Use the same radio precision as the peers for in-flight reports.
+            Mix(unchecked((int)outbound.PendingFingerprint()));
+            Mix(unchecked((int)inland.PendingFingerprint()));
             Mix(Map.Routes.Revision); Mix(shots.Count); Mix(live.Count); Mix(shells.Count);
             return h;
         }

@@ -94,28 +94,16 @@ namespace Siltline
                 if (seen>=oldest || !ClearDroneView(s.DronePoint,p)) continue;
                 if (seen<0)
                 {
-                    ReportDrone(s,radio,desk,p);
+                    ReportDrone(p);
                     return;
                 }
                 found=p;
                 oldest=seen;
             }
-            if (found!=null) ReportDrone(s,radio,desk,found);
-        }
+            if (found!=null) ReportDrone(found);
 
-        // Keep the radio callback out of the per-tick flight update.
-        void ReportDrone(Section s,Radio radio,CommandPost desk,Person found)
-        {
-            var report=new Sighting(found.Key,Ticks,s.Call,found.Position,found.Facing,found.Team.Stats);
-            desk.PendingDroneReports.Add(report.Key);
-            radio.Send(s,Supported(s),()=>
-            {
-                desk.PendingDroneReports.Remove(report.Key);
-                if (s.Safe || desk.Surrendered(report.Key)) return;
-                desk.Receive(report,Ticks);
-                if (!s.LastDroneReport.HasValue || report.At>s.LastDroneReport.Value.At)
-                    s.LastDroneReport=report;
-            });
+            void ReportDrone(Person contact) => radio.ReportDrone(s,
+                new Sighting(contact.Key,Ticks,s.Call,contact.Position,contact.Facing,contact.Team.Stats),Supported(s));
         }
 
         internal bool DroneSees(Section s,Person p) =>

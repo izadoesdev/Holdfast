@@ -1013,13 +1013,27 @@ namespace Siltline.Editor
             var report=new RollCall(source,0);
             first.Receive(report,0);
             second.Receive(report,0);
-            var radio=new Radio(first,home);
+            // Compare the same observer and channel before any recipient hears
+            // the message. Later looks cannot change an earlier transmission.
+            Radio Send(Sighting seen)
+            {
+                var channel=new Radio(first,home);
+                source.Leader.See(seen);
+                channel.Share(source.Leader,false);
+                return channel;
+            }
             var sighting=new Sighting(3,1,"Observer",at+Vector2.right*7,Vector2.right,Role.Line);
-            source.Leader.See(sighting);
-            radio.Share(source.Leader,sighting,false);
+            var radio=Send(sighting);
+            uint pending=radio.PendingFingerprint();
+            var renamed=Send(new Sighting(3,1,"Other",sighting.Position,Vector2.right,Role.Line));
+            var shifted=Send(new Sighting(3,1,"Observer",sighting.Position+Vector2.right*3,Vector2.right,Role.Line));
+            Require(renamed.PendingFingerprint()==pending && shifted.PendingFingerprint()!=pending &&
+                radio.PendingFingerprint()==pending,"queued sighting ignored its position or included the speaker label");
             Require(!source.People[1].Heard.HasValue && first.Contacts.Count==0,"instant omniscience");
             radio.Advance(11);
             Require(source.People[1].Heard.HasValue && !source.People[1].Seen.HasValue && first.Contacts.Count==0,"local reports");
+            Require(source.People[1].Heard.Value.Position==sighting.Position && radio.Backlog==1,
+                "relay used a later observation or lost the pending report");
             var own=new Force(-1,home,"Test",0);
             string Plan(Commander c) { var text=""; foreach (var d in c.Orders) text+=d.Kind+" "+d.Point+" "+d.Reason+";"; return text; }
             var general=new Commander(own,vale.relays);
