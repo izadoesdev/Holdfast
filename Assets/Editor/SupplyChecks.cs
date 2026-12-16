@@ -51,6 +51,7 @@ namespace Siltline.Editor
             HoldRoute(true);
             Docks();
             OccupiedPickup();
+            ReturnRetry();
             PickupBesideWreck();
             DisconnectedPickup();
             OccupiedApproach();
@@ -466,6 +467,51 @@ namespace Siltline.Editor
             Require(parked.Holding && (parked.Position-pad).sqrMagnitude<1 &&
                 run.Home!=pad && run.AtHome && run.Base==run.Home,
                 $"truck did not find a clear loading pad: {run.State} at {run.Position}, pickup {pad} -> {run.Home}, parked {parked.Position}");
+        }
+
+        static void ReturnRetry()
+        {
+            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,versus:true));
+            var start=new Vector2(185.5f,60.5f);
+            var pad=start+Vector2.right*22;
+            var run=new SupplyRun(start);
+            game.Sites.Add(new Site { Type=Works.Depot,Position=pad+Vector2.right*40,Run=run });
+            run.ReplacePad(pad);
+            for (int t=0;t<Production.TicksPerSecond && !run.Moving;t++) game.Tick();
+            Require(run.RoadTarget==pad,"No straight return to obstruct");
+
+            // A bend already in place when traffic looks should still be refitted.
+            var obstacle=start+Vector2.right*8;
+            run.PassVehicle(game.Map.Routes,obstacle,Vector2.right,pedestrian:true);
+            var bend=run.RoadTarget;
+            Require(bend!=pad,"No existing detour to retry");
+            const int retry=5*Production.TicksPerSecond;
+            run.Driver.Still=retry-1;
+            game.Tick();
+            Require(run.Driver.Target==bend && run.Planned && run.RoadTarget==pad,"Unchanged return approach was not refitted");
+
+            // This time traffic finds the bend during the retry tick itself.
+            var person=game.StageCheck(1,Role.Sniper,start+Vector2.up*45).Leader;
+            person.Position=person.Previous=obstacle;
+            person.Wound(true,game.Ticks);
+            run.Driver.Still=retry-1;
+            game.Tick();
+            Require(run.Driver.Still==retry && run.Driver.Target==pad && run.Driver.Forward.y!=0 &&
+                run.Driver.HeldBy==null && run.Throttle>0 && run.MayPlan,"Expected a turn on the return retry");
+            Require(!run.Planned && run.Detour.center==obstacle && run.RoadTarget!=pad,"Return retry discarded the new detour");
+            // Reproduce a later retry while the cab is moving into the same
+            // bend but has not cleared its one-metre anchor yet.
+            bend=run.RoadTarget;
+            float remaining=run.RouteLeft;
+            for (int t=0;t<Production.TicksPerSecond && run.RouteLeft>=remaining;t++) game.Tick();
+            Require(run.RoadTarget==bend && run.RouteLeft<remaining,"No approach to the detour");
+            run.Driver.Still=2*retry-1;
+            game.Tick();
+            Require(run.Driver.Still==2*retry && run.Driver.Target==bend && run.Throttle>0 && run.MayPlan &&
+                !run.Planned && run.RoadTarget==bend,"Return retry interrupted a moving turn");
+            for (int t=0;t<30*Production.TicksPerSecond && !run.AtHome;t++) game.Tick();
+            Require(run.AtHome && run.Home==pad && person.Position==obstacle,
+                "Truck failed to return to its pickup without displacing the obstruction");
         }
 
         static void PickupBesideWreck()

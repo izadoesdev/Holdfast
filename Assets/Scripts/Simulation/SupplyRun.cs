@@ -439,6 +439,16 @@ namespace Siltline
                 revision=-1;
             }
             if (committedTicks>0) --committedTicks;
+            // Still measures travel within a metre. Traffic may have just
+            // found a detour, or the truck may be inching into its turn.
+            // Check the last step before rolling the position sample forward.
+            if (State==Freight.Homebound && !OnPad && Driver.Still>0 && Driver.Still%retryAfter==0 && LaneClear)
+            {
+                var target=RoadTarget;
+                if (!Detour.center.HasValue || target==Driver.Target &&
+                    (target-Position).sqrMagnitude>=(target-Previous).sqrMagnitude)
+                    revision=-1;
+            }
             Previous = Position;
             PreviousFacing=Facing;
             bool exhausted=false;
@@ -467,11 +477,6 @@ namespace Siltline
             if (outbound && State==Freight.Outbound &&
                 (exhausted || Driver.Still>=240 && Driver.HeldBy is { Mobile: false } || Driver.Still>=TurnBackTicks || DeliveryDelayed()))
                 TurnBack(map.Routes);
-            // A valid shortcut to a waypoint can still leave no turning
-            // room for the rear axle. Refit the return approach from the
-            // actual pose if the driver has a clear lane but cannot move.
-            if (State==Freight.Homebound && !OnPad && Driver.Still>0 && Driver.Still%retryAfter==0 && LaneClear)
-                revision=-1;
             int roadRevision=map.Routes.RevisionOf(Travel.Wheel);
             // Removing a wreck doesn't change the terrain revision. Resume
             // the same leg when it expires or its replacement takes over.
