@@ -93,31 +93,51 @@ namespace Siltline
         // soldier skin) sit on their own layers and the lens draws a layer only
         // inside its range, so zoomed out the field costs what the base meshes cost.
         const int DetailLayer = 8, NearLayer = 9, FarLayer = 10;
-        const float DetailSize = 32, PersonSize = 24;
-        (Camera lens,bool air,bool survey) levelView;
-        Vector3 detailForward;
-        int levelTick;
+        const float DetailSize = 32, PersonSize = 24, OverviewSize = 45, ReturnMargin = .5f;
+        readonly ZoomLevels levels=new();
+        Vector3 detailForward => levels.DetailForward;
 
-        bool Levels(Camera camera,bool survey)
+        internal sealed class ZoomLevels
         {
-            var view=(camera,AirFeed,survey);
-            bool continuous=levelView==view && game.Ticks>=levelTick;
-            levelView=view;
-            levelTick=game.Ticks;
+            (Camera lens,bool air,bool survey) view;
+            Vector3 position,forward;
+            float tick,size,heldSize;
+            public bool Detail => heldSize<DetailSize;
+            public Vector3 DetailForward => Detail ? forward : Vector3.zero;
 
-            // Keep the outward cutoffs. On the way back in, let the lens
-            // travel another half metre before restoring a hidden layer.
-            float size=camera.orthographicSize;
-            int previous=camera.cullingMask;
-            bool ShowLayer(int layer,float limit) => size<limit &&
-                (!continuous || (previous & (1<<layer))!=0 || size<limit-.5f);
-            bool detail=ShowLayer(DetailLayer,DetailSize);
-            detailForward=detail ? camera.transform.forward : Vector3.zero;
-            int mask=previous & ~(1<<DetailLayer | 1<<NearLayer | 1<<FarLayer);
-            if (detail) mask |= 1<<DetailLayer;
-            mask |= 1<<(ShowLayer(NearLayer,PersonSize) ? NearLayer : FarLayer);
-            if (previous!=mask) camera.cullingMask=mask;
-            return detail;
+            // Fine poses fade to zero before either skin can take over.
+            // Use the real size so reversing the zoom never changes a held pose.
+            public float FineBlend(float range) => Mathf.InverseLerp(PersonSize-ReturnMargin,PersonSize-range,size);
+
+            // Exchange whole squads over the last metre before overview.
+            // Their order stays fixed through pans, replacements and replays.
+            public bool Overview(int group) => OverviewSize-heldSize<=MotionPhase(group);
+
+            public void Apply(Camera camera,float now,bool air,bool survey)
+            {
+                var next=(camera,air,survey);
+                var lens=camera.transform;
+                var at=lens.position;
+                var direction=lens.forward;
+                float radius=camera.orthographicSize;
+                // The same lens can jump across the map or cut to a replay shot.
+                bool continuous=view==next && now>=tick && (position-at).sqrMagnitude<radius*radius &&
+                    Vector3.Dot(forward,direction)>.9f && Mathf.Abs(size-radius)<radius*.25f;
+                view=next;
+                tick=now;
+                position=at;
+                forward=direction;
+                size=radius;
+
+                // One held size gives every cutoff the same return margin.
+                // Zooming out crosses the original thresholds immediately.
+                heldSize=continuous ? Mathf.Clamp(heldSize,size,size+ReturnMargin) : size;
+                int previous=camera.cullingMask;
+                int mask=previous & ~(1<<DetailLayer | 1<<NearLayer | 1<<FarLayer);
+                if (Detail) mask |= 1<<DetailLayer;
+                mask |= 1<<(heldSize<PersonSize ? NearLayer : FarLayer);
+                if (previous!=mask) camera.cullingMask=mask;
+            }
         }
 
         // Each job owns its temporary geometry. Compound sites have two builds
@@ -1334,28 +1354,26 @@ namespace Siltline
                 f.Right.Restore();
             }
             grounded.Clear();
-            groundBlend=Mathf.Clamp01((PersonSize-camera.orthographicSize)/7);
-            // Keep the silhouette through the opening zoom. Only the fine
-            // skin needs the full joint pass, just as for foot placement.
-            gestureBlend=Mathf.SmoothStep(0,1,(PersonSize-camera.orthographicSize)/4);
-            contactBlend=1-Mathf.SmoothStep(0,1,(camera.orthographicSize-9)/7);
             long t=Timings.Now;
             bool survey=AirFeed || owner?.Display?.SupplyOpen==true;
-            bool detail=Levels(camera,survey);
+            levels.Apply(camera,game.Ticks+fraction,AirFeed,survey);
+            groundBlend=levels.FineBlend(7);
+            gestureBlend=Mathf.SmoothStep(0,1,levels.FineBlend(4));
+            contactBlend=1-Mathf.SmoothStep(0,1,(camera.orthographicSize-9)/7);
             land.Render(camera,inset,phase,game.Ticks+fraction,game.Viewer);
             t=Timings.Lap(Timings.Part.Ground,t);
-            Buildings(camera,AirFeed ? 1 : Time.deltaTime,open,survey,detail);
+            Buildings(camera,AirFeed ? 1 : Time.deltaTime,open,survey,levels.Detail);
             SyncGroups(displaying:true);
             Sites(camera,fraction,dt,phase);
             if (fixturesChanged) RefreshFixtures();
             t=Timings.Lap(Timings.Part.Buildings,t);
-            bool overview=camera.orthographicSize>=45;
             bool prepared=false;
             int distantCount=0,packed=0;
             for (int id = 0; id < groups.Count; ++id)
             {
                 Group g = game.OwnGroups[id];
                 bool visible = g.ReportedAt >= 0 && !g.Safe;
+                bool overview=g.Stats.Human && levels.Overview(g.Id);
                 var team = groups[id];
                 for (int i=0; i<team.Length; ++i)
                 {
@@ -1374,7 +1392,7 @@ namespace Siltline
                     Count(pose);
                     Vector3 coordinate=Sample(f,pose);
                     bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);
-                    bool draw=inFrame && !(overview && g.Stats.Human);
+                    bool draw=inFrame && !overview;
                     // As with contacts, prepare at most one unseen rig per pass.
                     // Anyone in view gets their full rig before this frame's pose.
                     if (f.Renderers==null && (draw || !prepared))

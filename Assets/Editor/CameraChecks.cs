@@ -112,6 +112,7 @@ namespace Siltline.Editor
                         }
                     }
                 }
+                ZoomTransitions(Rig());
                 Impact(Rig());
                 Motion(Rig());
                 Response(Rig());
@@ -133,6 +134,62 @@ namespace Siltline.Editor
                 RenderSettings.fogStartDistance = start;
                 RenderSettings.fogEndDistance = end;
             }
+        }
+
+        static void ZoomTransitions(FieldCamera rig)
+        {
+            var levels=new FieldView.ZoomLevels();
+            var lens=rig.Lens;
+            int original=lens.cullingMask;
+            const int count=8,all=(1<<count)-1;
+            int Frame(float size,float tick=1,bool survey=false,bool air=false)
+            {
+                rig.Frame(Middle,2*size);
+                levels.Apply(lens,tick,air,survey);
+                return lens.cullingMask;
+            }
+            int Squads()
+            {
+                int mask=0;
+                for (int i=0;i<count;i++) if (levels.Overview(i)) mask|=1<<i;
+                return mask;
+            }
+
+            // Reverse small trackpad steps while paused, then cross back fully.
+            int close=Frame(23);
+            Require(Frame(23.8f)==close && levels.FineBlend(7)==0,"fine pose survived the skin transition");
+            int far=Frame(24);
+            lens.cullingMask=original;
+            Require(close!=far && Frame(23.8f)==far && levels.FineBlend(7)==0 &&
+                Frame(23.4f)==close && levels.FineBlend(7)>0,
+                "uniform changed twice at a shallow zoom reversal");
+            int wide=Frame(32);
+            Require(wide!=far && Frame(31.8f)==wide && !levels.Detail && levels.DetailForward==Vector3.zero &&
+                Frame(31.4f)==far && levels.Detail && levels.DetailForward==lens.transform.forward,
+                "building, glass and vehicle detail separated during zoom");
+
+            Frame(44.5f);
+            int split=Squads();
+            Require(split!=0 && split!=all,"all squads switched to overview together");
+            Frame(44.3f);
+            Require(Squads()==split,"squads flickered on a small zoom reversal");
+            Frame(45);
+            Frame(44.75f);
+            Require(Squads()==all,"animated squads returned before leaving the margin");
+            Frame(44.5f,tick:.5f);
+            Require(Squads()==split,"rewind inherited overview detail");
+            Frame(43.4f);
+            Require(Squads()==0,"a squad stayed in overview after zooming in");
+
+            Frame(32);
+            Require(Frame(31.8f,survey:true)==far,"survey inherited the field cutoff");
+            Frame(32,survey:true);
+            Require(Frame(31.8f,survey:true,air:true)==far,"Air View inherited the survey cutoff");
+            Frame(32);
+            rig.Frame(Vector2.zero,63.6f);
+            levels.Apply(lens,1,false,false);
+            Require(lens.cullingMask==far,"map jump inherited detail from the previous location");
+            lens.cullingMask=original;
         }
 
         static void Approach(FieldCamera rig)
