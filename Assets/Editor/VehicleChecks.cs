@@ -726,14 +726,19 @@ namespace Siltline.Editor
             WreckAt(spur.Position);
             var incoming=new DeliverySchedule(f.Yard);
             for (int i=0;i<due;i++) incoming.Advance(game);
-            Require(incoming.Deliveries==0 && incoming.Speed==0 && incoming.Position!=spur.Position,
+            Require(incoming.Blocked && incoming.Deliveries==0 && incoming.Speed==0 && incoming.Position!=spur.Position,
                 "incoming freight drove through a wreck or credited the load");
+            int held=incoming.UnloadLeft;
+            Require(!incoming.Advance(game) && incoming.Blocked && incoming.UnloadLeft==held,
+                "blocked convoy advanced its delivery clock");
             while (game.Ticks<Person.WreckTicks-1) game.AdvancePoseClock();
             Require(!game.FindBay(f,Role.Hauler,out var other) || other!=bay,"wreck released the bay early");
             Require(!game.TryExit(f,recruit,out _) || recruit.Start(0)!=gate,"recruits spawned through a wreck");
             game.AdvancePoseClock();
             Require(game.FindBay(f,Role.Hauler,out var reopened) && reopened==bay,"expired wreck kept the bay");
             Require(game.TryExit(f,recruit,out _) && recruit.Start(0)==gate,"expired wreck kept the recruit gate");
+            incoming.Advance(game);
+            Require(!incoming.Blocked && incoming.UnloadLeft==held-1,"convoy clock did not resume with the road");
             for (int i=0;i<due && incoming.Deliveries==0;i++) incoming.Advance(game);
             Require(incoming.Deliveries==1 && incoming.Position==spur.Position,"freight failed to resume after expiry");
         }

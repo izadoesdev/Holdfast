@@ -585,7 +585,7 @@ namespace Siltline
             if (p.Road?.State==Freight.Loading) return p.Road.Cargo>0?Phrase("Loading {0} stores",p.Road.Cargo):"Truck at pickup";
             if (p.Inbound>0) return Phrase("{0} inbound",p.Inbound);
             if (p.Stock<0) return "Awaiting stock report";
-            if (p.Site==Game.Sites[0]) return Phrase("Next FOB delivery in {0}s",Game.Inbound.Remaining);
+            if (p.Site==Game.Sites[0]) return DeliveryTiming.hold ?? Phrase("Next FOB delivery in {0}s",Game.Inbound.Remaining);
             if (AmmoShort(p.Group)) return p.Group.EmptyAmmo?"Out of ammo":"Low ammo";
             if (p.Missing==0) return "Fully stocked";
             return Phrase("Needs {0} stores",p.Missing);
@@ -779,7 +779,7 @@ namespace Siltline
                     var inbound=Game.Inbound;
                     Text(Join(Phrase("{0} supplies · ",Game.Own.DeliveryStores),Phrase("{0} people",Game.Own.NextRecruits)),
                         x+5,y+14,16,paper,Type.Heavy,max:width-90);
-                    Code(Minutes(inbound.Remaining),r.xMax-5,y+14,amber,16,Align.Right);
+                    Code(DeliveryTiming.clock,r.xMax-5,y+14,amber,16,Align.Right);
                     Block(x+5,y+29,width-10,3,steel);
                     Block(x+5,y+29,(width-10)*inbound.CycleProgress,3,amber);
                     y+=39;

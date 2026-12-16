@@ -427,8 +427,8 @@ namespace Siltline
             return (status,supply ? (low?accent:calm) : (low?amber:ice));
         }
 
-        string InboundLabel() => Game.Sites[0].Lost ? "Main FOB lost" : Game.Inbound.State==Freight.Homebound ?
-            Game.Inbound.Activity : Join(Game.Inbound.Activity,Phrase(" / {0}s",Game.Inbound.Remaining));
+        string InboundLabel() => DeliveryTiming.hold ?? (Game.Inbound.State==Freight.Homebound ?
+            Game.Inbound.Activity : Join(Game.Inbound.Activity,Phrase(" / {0}s",Game.Inbound.Remaining)));
 
         string FreightLabel(Site site)
         {

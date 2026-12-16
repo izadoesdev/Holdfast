@@ -30,7 +30,7 @@ namespace Siltline
             {
                 if (Game.Sites[0].Lost) return "Retake your main base for deliveries.";
                 if (play.Paused) return "Press Space to resume deliveries.";
-                return Join(squadCheck.Error,Phrase(". Delivery in {0}s.",Game.Inbound.Remaining));
+                return Join(squadCheck.Error,". ",DeliveryTiming.hold ?? Phrase("Delivery in {0}s.",Game.Inbound.Remaining));
             }
             if (!squadCheck.Success) return squadCheck.Error;
             if (play.Mode==Tool.Build) return "Press Esc to cancel placement.";

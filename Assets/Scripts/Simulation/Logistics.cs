@@ -25,6 +25,7 @@ namespace Siltline
         internal int UpgradedInterval => IntervalFor(Fleet+1);
         public int Truck => (State==Freight.Homebound?Deliveries-1:Deliveries)%Fleet+1;
         public int Deliveries { get; private set; }
+        internal bool Blocked { get; private set; }
         public int Remaining => Mathf.CeilToInt((Due-tick)*Skirmish.Step);
         internal int UnloadLeft => Due-tick;
         internal float UnloadProgress(float fraction) => Mathf.Clamp01(1-(UnloadLeft-fraction)/UnloadTicks);
@@ -98,7 +99,8 @@ namespace Siltline
                 visible ? Vector2.Lerp(terminus,bay,TravelProgress(TravelTicks+UnloadTicks-left)) : terminus;
             // Hold the schedule as well as the cab. No credit while blocked,
             // and no jump ahead to catch up when the spur opens again.
-            if (visible && game!=null && game.WreckInWay(Role.Hauler,next,next,approach)) return false;
+            Blocked=visible && game!=null && game.WreckInWay(Role.Hauler,next,next,approach);
+            if (Blocked) return false;
 
             ++tick;
             if (unload)

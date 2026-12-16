@@ -115,7 +115,8 @@ namespace Siltline
             if (Station.Capture>0) return ("Contested",accent);
             if (stop.Paused) return ("Paused",amber);
             if (stop.Interrupted || stop.Service?.Blocked==true) return ("Blocked",accent);
-            if (Station==Game.Sites[0]) return (Game.Inbound.State==Freight.Unloading?"Unloading":"Scheduled",calm);
+            if (Station==Game.Sites[0]) return DeliveryTiming.hold is string hold ? (hold,accent) :
+                (Game.Inbound.State==Freight.Unloading?"Unloading":"Scheduled",calm);
             if (Game.RadioCut(Station)) return ("Radio cut",amber);
             if (Station.Parent==null) return ("No link",amber);
             if (stop.Stock<0) return ("Awaiting report",quiet);
@@ -141,8 +142,9 @@ namespace Siltline
             var inbound=Game.Inbound;
             if (home)
             {
-                Line("NEXT LOAD",Join(Phrase("+{0} supplies",Game.Own.DeliveryStores),
-                    Phrase(" · {0} people    ",Game.Own.NextRecruits),Minutes(inbound.Remaining)),83);
+                var (hold,clock)=DeliveryTiming;
+                Line("NEXT LOAD",Join("+",OrderCost(Game.Own.DeliveryStores,Game.Own.NextRecruits),
+                    hold==null?Join("    ",clock):null),83);
                 Paint(bar,steel);
                 Block(x,bar.y,bar.width*inbound.CycleProgress,bar.height,paper);
             }

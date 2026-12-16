@@ -341,9 +341,9 @@ namespace Siltline
             var force=Game.Own;
             var air=force.Air;
             Text("Support",r.x+6,r.y+16,21,white,Type.Heavy);
-            bool offline=Game.Sites[0].Lost;
-            Text(offline ? "Deliveries stopped" : Join("Next delivery   ",Minutes(Game.Inbound.Remaining)),
-                r.xMax-6,r.y+16,15,offline ? accent : quiet,align:Align.Right);
+            var (hold,clock)=DeliveryTiming;
+            Text(hold??Join("Next delivery   ",clock),
+                r.xMax-6,r.y+16,15,hold!=null ? accent : quiet,align:Align.Right);
             r.yMin+=34;
             bool locked=!force.Learned(Tech.Reaper);
             bool ready=air.OnStation(Game.Ticks);

@@ -599,9 +599,13 @@ namespace Siltline
             Text(label,r.center.x,r.center.y-1,16,selected||hot?white:quiet,Type.Heavy,Align.Center,max:r.width-7);
         }
 
+        (string hold,string clock) DeliveryTiming => Game.Sites[0].Lost ? ("Main FOB lost","OFFLINE") :
+            Game.Inbound.Blocked ? ("Convoy blocked","BLOCKED") : (null,Minutes(Game.Inbound.Remaining));
+
         void BaseReport(Rect r)
         {
             var depot=Game.Own.Depot;
+            var (hold,time)=DeliveryTiming;
             var head=new Rect(r.x,r.y,r.width,r.height*.57f);
             bool hot=Hitbox(head,Action.LocateBase,null,Game.Sites.IndexOf(depot));
             if (hot)
@@ -609,7 +613,7 @@ namespace Siltline
                 int orders=0;
                 foreach (var job in Game.Own.Queue) if (job.Source==depot) ++orders;
                 hint=Join(Join(depot.Name," / ",StockReport(depot)),Phrase(" / {0} queued",orders),
-                    depot==Game.Sites[0]?Phrase(" / Truck in {0}s",Game.Inbound.Remaining):null);
+                    depot==Game.Sites[0]?Join(" / ",hold??Phrase("Truck in {0}s",Game.Inbound.Remaining)):null);
             }
             if (hot) Paint(head,raised);
             Text(depot.Name,r.x+8,head.y+15,17,white,Type.Heavy,max:r.width-16);
@@ -620,20 +624,19 @@ namespace Siltline
                 Code(Phrase("{0} KIA",Game.OwnDesk.Fatalities),r.xMax-6,head.yMax-14,accent,10,Align.Right);
             var inbound=Game.Inbound;
             var clock=new Rect(r.x,head.yMax+3,r.width,r.yMax-head.yMax-3);
-            bool offline=Game.Sites[0].Lost;
             string fleetSize=Join("Fleet ",Pair(inbound.Fleet,DeliverySchedule.FleetLimit));
             hot=Hitbox(clock,Action.LocateBase,null,0);
             if (hot) Paint(clock,raised);
             if (hot)
-                hint=offline ? "Main FOB lost / Delivery clock stopped" :
+                hint=hold!=null ? Join(hold," / Delivery clock stopped") :
                     Join(fleetSize,Phrase(" / Next delivery in {0}s",inbound.Remaining),
                         Phrase(" / Then every {0}s",inbound.Interval)," / Add trucks under Support");
-            string leg=offline || !inbound.Visible ? fleetSize :
+            string leg=hold!=null || !inbound.Visible ? fleetSize :
                 inbound.State==Freight.Unloading ? "Unloading" : inbound.State==Freight.Homebound ? "Returning" : "Inbound";
             Text(leg,r.x+8,clock.center.y-10,15,quiet,max:r.width-16);
-            Code(offline?"OFFLINE":Minutes(inbound.Remaining),r.x+8,clock.center.y+9,offline?accent:white,17);
+            Code(time,r.x+8,clock.center.y+9,hold!=null?accent:white,17);
             Block(r.x,r.yMax-3,r.width,3,steel);
-            Block(r.x,r.yMax-3,r.width*inbound.CycleProgress,3,offline?quiet:ice);
+            Block(r.x,r.yMax-3,r.width*inbound.CycleProgress,3,hold!=null?quiet:ice);
         }
 
         void DistrictMap(Rect area)
