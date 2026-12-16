@@ -2863,31 +2863,48 @@ namespace Siltline
                 Require(field.View.VisibleWallSectors(house.Id)==0 ? null : "Wall marks floating in cutaway");
             }
 
-            // HouseBunkered already settled the cutaway. The overlap can end before a second glide finishes.
-            Require(Level()==0 ? null : "Expected the ground floor before the house encounter");
-            var front=(house.Door-house.Center).normalized;
-            // Keep the offscreen fixture within the house scene. The old
-            // spawn could land behind the yard or trigger the loss screen.
-            var enemy=game.StageCheck(-1,Role.Line,house.Door+front*11);
+            bool Showing(int level) => field.OpenRoofs.Contains(house.Id) && Level()==level;
+            Require(Showing(0) ? null : "Expected the ground floor before the house encounter");
+            // The downstairs cut hides the upper figures and stops sampling their poses.
+            // Open both storeys before the encounter, then cut downstairs on pause.
+            IEnumerator ShowFloor(bool upper)
+            {
+                field.Rig.Center(upper ? house.Center+up : house.Center);
+                Point(mouse,Window(Find(upper)));
+                for (int i=0;i<40;i++) yield return null;
+                yield return posed;
+            }
+            field.Act(Action.Pause);
+            yield return ShowFloor(true);
+            Require(Showing(1) ? null : "Expected the upper floor before the house encounter");
+            field.Act(Action.Pause);
+
+            // Only four windows face the doorstep. A front corner brings two walls into the scene.
+            var corner=house.Corner(1);
+            var front=(corner-house.Center).normalized;
+            var enemy=game.StageCheck(-1,Role.Line,corner+front*11);
             foreach (var p in enemy.People) p.Facing=-front;
             int most=0, fired=0, together=0, firstFrame=-1;
             for (int frame=0;frame<2400;frame++)
             {
-                if (frame%2==0) Point(mouse,Window(Find(false)));
                 yield return null;
+                yield return posed;
+                int tick=game.Ticks;
                 int ducked=0, firing=0;
                 float strain=0;
                 foreach (var h in house.Holders)
                 {
-                    if (h==null || !h.AtPost) continue;
-                    if (h.Ducked) ++ducked;
-                    if (game.Ticks<h.FireUntil) ++firing;
+                    if (h is not { AtPost:true, Mobile:true } || h.Team.Side!=game.Viewer || house.IsRoof(h.Post)) continue;
+                    var pose=game.FriendlyMotion(game.OwnGroups[h.Team.Id],h.Slot,1);
+                    if (pose.Pose!=Duty.Holding || pose.Diving || pose.Throwing) continue;
+                    if (pose.Ducked) ++ducked;
+                    else if (pose.Firing) ++firing;
                     strain=Mathf.Max(strain,h.Strain);
                 }
                 most=Mathf.Max(most,ducked);
                 fired=Mathf.Max(fired,firing);
                 if (firing>0) together=Mathf.Max(together,ducked);
-                if (ducked>=3 && firing>=1 && Level()==0)
+                if (ducked>=3 && firing>=1 && Showing(firstFrame<0 ? 1 : 0))
                 {
                     if (firstFrame>=0)
                     {
@@ -2895,18 +2912,14 @@ namespace Siltline
                         Save(lens,target,"HouseFirefightLate");
                         break;
                     }
-                    // A second qualifying frame can precede even the next cursor
-                    // sample. Inspect both storeys of this same moment instead.
-                    firstFrame=frame;
-                    int tick=game.Ticks;
-                    Save(lens,target,"HouseFirefight");
                     field.Act(Action.Pause);
-                    field.Rig.Center(house.Center+up);
-                    yield return Shot("HouseFirefightUpper",Window(Find(true)));
-                    Require(Level()==1 && game.Ticks==tick ? null :
-                        $"House cutaway at level {Level()}, tick {game.Ticks}, expected upstairs at {tick}");
+                    Save(lens,target,"HouseFirefightUpper");
+                    yield return ShowFloor(false);
+                    Require(Showing(0) && game.Ticks==tick ? null :
+                        $"House cutaway at level {Level()}, tick {game.Ticks}, expected downstairs at {tick}");
+                    Save(lens,target,"HouseFirefight");
+                    firstFrame=frame;
                     Debug.Log($"HOUSES firefight both floors at tick {tick}: {ducked} down below the sills, {firing} firing, most strain {strain:F2}");
-                    field.Rig.Center(house.Center);
                     field.Act(Action.Pause);
                 }
             }
