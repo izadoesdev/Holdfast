@@ -385,8 +385,10 @@ namespace Siltline
             string progress=Percent(Mathf.Min(.99f,job.Progress));
             if (job.ResumeAt>Game.Ticks) return Join("Sheltering / ",progress);
             if (workers>0) return Join(progress,Phrase(" / {0} working",workers));
-            return job.Progress>0 ? Join("Waiting / ",progress) :
-                Game.Claimed(job,helpers:true,queued:false) ? "Crew on the way" : "Waiting for builders";
+            bool assigned=Game.Claimed(job,helpers:true,queued:false);
+            if (!assigned && Game.Claimed(job,helpers:true))
+                return job.Progress>0 ? Join("Queued / ",progress) : "Queued";
+            return job.Progress>0 ? Join("Waiting / ",progress) : assigned ? "Crew on the way" : "Waiting for builders";
         }
 
         // A bright cab gives the heading; a hollow bed marks an empty return.
@@ -431,10 +433,11 @@ namespace Siltline
             // corners would move the visible crossings when panning off a bank.
             var input=footprint;
             var output=clipping;
-            input[0]=MapPoint(play.Rig.ViewCorner(Vector2.zero));
-            input[1]=MapPoint(play.Rig.ViewCorner(Vector2.right));
-            input[2]=MapPoint(play.Rig.ViewCorner(Vector2.one));
-            input[3]=MapPoint(play.Rig.ViewCorner(Vector2.up));
+            var field=FieldCamera.OpenField(Inset);
+            input[0]=MapPoint(play.Rig.ViewCorner(field.min));
+            input[1]=MapPoint(play.Rig.ViewCorner(new Vector2(field.xMax,field.yMin)));
+            input[2]=MapPoint(play.Rig.ViewCorner(field.max));
+            input[3]=MapPoint(play.Rig.ViewCorner(new Vector2(field.xMin,field.yMax)));
             int count=4;
             for (int edge=0;edge<4;edge++)
             {
@@ -465,16 +468,24 @@ namespace Siltline
             }
         }
 
-        bool Project(Vector3 pos,out Vector2 screen)
+        // The HUD has already measured this draw's drawer. Point marks need
+        // an exposed anchor. Lines still need both untrimmed endpoints.
+        Rect FieldArea => new Rect(0,0,w*FieldCamera.OpenField(Inset).width,h);
+        bool OnField(Vector2 p)
         {
-            Vector3 p=play.Rig.Lens.WorldToScreenPoint(pos);
-            screen=ToHud(p);
-            return p.z>0 && screen.x>=2 && screen.x<w-2 && screen.y>=2 && screen.y<h-2;
+            if (!Grow(FieldArea,-2).Contains(p)) return false;
+            for (int i=0;i<panelCount;i++) if (reserved[i].Contains(p)) return false;
+            return true;
         }
+        bool Project(Vector3 pos,out Vector2 screen) => Place(pos,out screen) && OnField(screen);
 
-        bool Clear(Rect r)
+        // Keep panels first. A moving label or a bearing must avoid the HUD
+        // even when it can pass over an ordinary field mark.
+        int panelCount;
+        bool Clear(Rect r,bool panelsOnly=false)
         {
-            for(int i=0;i<reserved.Count;i++) if (reserved[i].Overlaps(r)) return false;
+            int count=panelsOnly ? panelCount : reserved.Count;
+            for(int i=0;i<count;i++) if (reserved[i].Overlaps(r)) return false;
             return true;
         }
 
@@ -514,34 +525,32 @@ namespace Siltline
             if (g.Course.Count==0 || (!g.Pending && !g.EnRoute)) return;
             bool focused=play.Selection.Contains(g) || play.Hovered==g;
             var tint=g.Pending?amber:focused?white:calm;
-            Project(play.View.Anchor(g),out var a);
+            Place(play.View.Anchor(g),out var a);
+            var field=FieldArea;
+            field.yMin=roster.yMax;
             bool visible=false;
             foreach (var point in g.Course)
             {
-                visible=Project(point.World(Game.Map.Elevation(point)),out var b);
-                if (Mathf.Max(a.x,b.x)>0 && Mathf.Min(a.x,b.x)<w && Mathf.Max(a.y,b.y)>0 && Mathf.Min(a.y,b.y)<h)
+                visible=Place(point.World(Game.Map.Elevation(point)),out var b);
+                if (SpanIn(field,a,b,out var from,out var to))
                 {
-                    var delta=b-a;
+                    var delta=to-from;
                     float length=delta.magnitude;
-                    var step=length>Vector2.kEpsilon ? delta/length : Vector2.zero;
-                    float first=0,last=length;
-                    // Offscreen endpoints can be arbitrarily far away. Keep
-                    // the dash phase anchored to the original course.
-                    if (length>0 && !float.IsInfinity(length) &&
-                        ClipAxis(a.x,step.x,w,ref first,ref last) && ClipAxis(a.y,step.y,h,ref first,ref last))
+                    if (length>Vector2.kEpsilon && float.IsFinite(length))
                     {
-                        Stroke(a+first*step,a+last*step,focused?4.6f:3.7f,shadow);
-                        float start=Mathf.Floor(first/15)*15;
-                        for (int i=0;vertexCount<MaxVertices && i*15<last-start;i++)
+                        var step=delta/length;
+                        Stroke(from,to,focused?4.6f:3.7f,shadow);
+                        // Keep the dash phase anchored to the unclipped course.
+                        float start=-Mathf.Repeat(Vector2.Dot(from-a,step),15);
+                        for (float d=start;vertexCount<MaxVertices && d<length;d+=15)
                         {
-                            float d=start+i*15;
-                            Stroke(a+d*step,a+Mathf.Min(d+10,length)*step,focused?2.7f:2,tint);
+                            if (d+10>0) Stroke(from+Mathf.Max(d,0)*step,from+Mathf.Min(d+10,length)*step,focused?2.7f:2,tint);
                         }
                     }
                 }
                 a=b;
             }
-            if (visible) Destination(a,g,bounds);
+            if (visible && OnField(a)) Destination(a,g,bounds);
         }
 
         // A label keeps the place it had last frame while that place is clear
@@ -673,8 +682,7 @@ namespace Siltline
             if (action!=Action.Unit) r=Snap(r);
             // The destination can be clear while the gliding rectangle is
             // still behind a newly opened panel. Don't draw or register it.
-            if (!onChart && (r.Overlaps(roster) || r.Overlaps(card) || r.Overlaps(ticker) ||
-                r.Overlaps(objectiveBounds) || r.Overlaps(fieldControls)))
+            if (!onChart && !Clear(r,panelsOnly:true))
             {
                 slot.Drawn=default;
                 slots[key]=slot;
@@ -702,10 +710,12 @@ namespace Siltline
             opacity=1;
         }
 
+        bool LabelHit(Rect r,Action action,int id) => opacity>=.5f && action!=Action.Block && Hitbox(r,action,null,id);
+
         void PaintLabel(Rect r,string title,string status,string number,int icon,Color32 tint,Action action,int id,float alpha)
         {
             opacity=alpha;
-            bool over=action!=Action.Block && alpha>=.5f && Hitbox(r,action,null,id);
+            bool over=LabelHit(r,action,id);
             if (over && action==Action.Base) hint=Join(StockReport(Game.Sites[id]),"  /  Muster at ",title," and clear the rally point");
             else if (over && action==Action.Outpost)
             {
@@ -773,15 +783,14 @@ namespace Siltline
         void Bearing(Vector2 target,Group group,int index)
         {
             if (bearingCount>=bearings.Length) return;
-            var centre=new Vector2((w-Side)*.5f,h*.5f);
+            var centre=FieldArea.center;
             var dir=(target-centre).normalized;
             if (dir==Vector2.zero) return;
             float distance=Mathf.Min((centre.x-18)/Mathf.Max(.001f,Mathf.Abs(dir.x)),
                                      (centre.y-18)/Mathf.Max(.001f,Mathf.Abs(dir.y)));
-            for (int i=0;i<3;i++)
+            for (int i=0;i<panelCount;i++)
             {
-                var panel=i==0?roster:i==1?card:ticker;
-                if (panel.width<=0) continue;
+                var panel=reserved[i];
                 var start=centre-panel.min+Vector2.one*14;
                 float enter=0,exit=distance;
                 if (ClipAxis(start.x,dir.x,panel.width+28,ref enter,ref exit) &&
@@ -811,7 +820,8 @@ namespace Siltline
                 // Constant screen clearance even when a person is only a pixel tall.
                 bool front=Place(mark.point+Vector3.up*height,out var at);
                 at.y-=6;
-                if (!front || !bounds.Contains(at) || roster.Contains(at) || card.Contains(at) || ticker.Contains(at))
+                var area=new Rect(at.x-7,at.y-7,14,14);
+                if (!front || !bounds.Contains(at) || !Clear(area,panelsOnly:true))
                 {
                     if (mark.picked && mark.apart) Bearing(at,g,mark.index);
                     continue;
@@ -827,7 +837,7 @@ namespace Siltline
                     Dot(at,size,ink);
                     Dot(at,size-3,focus?amber:white);
                 }
-                reserved.Add(new Rect(at.x-7,at.y-7,14,14));
+                reserved.Add(area);
             }
         }
 
@@ -835,12 +845,13 @@ namespace Siltline
         {
             reserved.Clear();
             reserved.Add(roster);
-            reserved.Add(companyHidden ? fieldControls : new Rect(w-Side-8,0,Side+8,h));
+            reserved.Add(fieldControls);
             if (card.width>0) reserved.Add(card);
             reserved.Add(ticker);
             if (Dispatches) reserved.Add(objectiveBounds);
+            panelCount=reserved.Count;
             float wide=wideness, near=1-wide;
-            var bounds=new Rect(6,6,w-Side-14,h-12);
+            var bounds=new Rect(6,6,FieldArea.width-14,h-12);
             if (Game.Rules.Towns) TownBounds();
             SupportOverlay(false);
             foreach (var team in play.Selection)
@@ -887,7 +898,7 @@ namespace Siltline
                     if (selected != (pass==0)) continue;
                     ref var track=ref tracks[g.Id];
                     var p=track.Label;
-                    if(!track.LabelVisible || p.x<2 || p.x>w-2 || p.y<2 || p.y>h-2) continue;
+                    if(!track.LabelVisible || !OnField(p)) continue;
                     var color=selected && !g.Pending && g.Wounded==0?white:UnitTint(g);
                     string detail=g.Pending || g.Wounded>0 || g.ActiveOrder && play.Hovered==g ? Activity(g):null;
                     if (FieldLayer==MapLayer.Supply && g.Reports is { Length:>0 } && StockLimit(g)>0)
@@ -1073,6 +1084,7 @@ namespace Siltline
             // Enemy reports first, so the company's own counters stay whole on top.
             EnemyCounters();
             Counters();
+            panelCount=0;
             if (!play.Boxing) return;
             var origin=ToHud(play.DragStart);
             var start=Vector2.Min(origin,mouse);
@@ -1191,7 +1203,7 @@ namespace Siltline
             var r=new Rect(p.x-width*.5f,p.y-10,width,19);
             if (!Clear(r)) { Dot(p,8,ink); Dot(p,5,tint); return; }
             reserved.Add(r);
-            bool over=Hitbox(r,Action.Structure,null,b.Id);
+            bool over=LabelHit(r,Action.Structure,b.Id);
             if (over) hint=StructureHint(b);
             Paint(r,over?raised:Fade(ink,side==0?.72f:1));
             Block(r.x,r.y,2,r.height,tint);
@@ -1283,7 +1295,7 @@ namespace Siltline
 
         void Tag(string text,Vector2 position,Color32 color,int size,bool hover=false,Rect? bounds=null)
         {
-            var area=bounds ?? new Rect(0,0,w-Side,h);
+            var area=bounds ?? FieldArea;
             float width=Mathf.Min(area.width-12,Length(text,size,Type.Heavy)+18);
             position.x=Mathf.Clamp(position.x,area.xMin+width*.5f+6,area.xMax-width*.5f-6);
             var r=new Rect(position.x-width*.5f,position.y-size*.82f,width,size*1.66f);
@@ -1430,8 +1442,8 @@ namespace Siltline
             if (play.AimHeading==Vector2.zero) return;
             var p=play.AimPoint;
             float y=Game.Map.Natural(p)+.2f;
-            Project(p.World(y),out var a);
-            Project((p+play.AimHeading).World(y),out var b);
+            Place(p.World(y),out var a);
+            Place((p+play.AimHeading).World(y),out var b);
             DirectionArrow(a,(b-a).normalized,amber,68);
         }
 
@@ -1466,18 +1478,22 @@ namespace Siltline
                 var center=play.BuildPoint;
                 var front=Footprint.ToWorld(new Vector2(0,play.Front*plan.Depth*.5f),center,play.BuildYaw);
                 float y=Game.Map.Natural(center)+.35f;
-                Project(center.World(y),out var a);
-                Project(front.World(y),out var b);
+                Place(center.World(y),out var a);
+                Place(front.World(y),out var b);
                 Vector2 Corner(int i) => plan.Type==Works.Outpost ? Skirmish.PostRingPoint(center,play.BuildYaw,i) :
                     Footprint.ToWorld(new Vector2((i==1 || i==2 ? .5f:-.5f)*plan.Width,(i>=2 ? .5f:-.5f)*plan.Depth),center,play.BuildYaw);
                 int sides=plan.Type==Works.Outpost?Skirmish.PostRingSides:4;
                 var previous=Corner(sides-1);
-                bool visible=Project(previous.World(Game.Map.Natural(previous)+.3f),out var last);
+                bool visible=Place(previous.World(Game.Map.Natural(previous)+.3f),out var last);
                 for (int i=0;i<sides;i++)
                 {
                     var next=Corner(i);
-                    bool seen=Project(next.World(Game.Map.Natural(next)+.3f),out var q);
-                    if (visible && seen) { Stroke(last,q,5,shadow); Stroke(last,q,2.8f,color); }
+                    bool seen=Place(next.World(Game.Map.Natural(next)+.3f),out var q);
+                    if (visible && seen && SpanIn(FieldArea,last,q,out var start,out var end))
+                    {
+                        Stroke(start,end,5,shadow);
+                        Stroke(start,end,2.8f,color);
+                    }
                     visible=seen;
                     last=q;
                 }

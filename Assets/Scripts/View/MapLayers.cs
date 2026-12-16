@@ -76,25 +76,23 @@ namespace Siltline
         }
 
         bool Current(Group g) => g.ReportedAt>=0 && g.LostAt<0 && !g.Safe && Game.Ticks-g.ReportedAt<=ReportLife;
+        bool Current(Sighting report) => Game.Ticks-report.At<=ReportLife;
 
         internal const int ZoneStep=Cell;
         internal byte ZoneAt(Vector2 p) => influence[Mathf.Clamp((int)p.y/Cell,0,Down-1)*Across+
             Mathf.Clamp((int)p.x/Cell,0,Across-1)];
         internal bool ContestedAt(Vector2 position) => ZoneAt(position)==3;
 
-        int controlTick=-1;
-        bool controlRevealed;
-        Skirmish controlGame;
+        (Skirmish game,int tick,int? observer,bool revealed) control;
         internal void RefreshFieldControl()
         {
-            if (controlGame!=Game || controlRevealed!=play.View.RevealEnemies || Game.Ticks-controlTick>=5) ReadControl();
-        }
-
-        void ReadControl()
-        {
-            controlTick=Game.Ticks;
-            controlRevealed=play.View.RevealEnemies;
-            controlGame=Game;
+            // Paused inspection can change the reporting person without a tick.
+            // Otherwise reread every five ticks, or at once after a rewind.
+            bool revealed=play.View.RevealEnemies;
+            int? observer=revealed || play.SelectedPerson<0 ? null : play.First.Reports[play.SelectedPerson].Key;
+            if (control.game==Game && control.revealed==revealed && control.observer==observer &&
+                (uint)(Game.Ticks-control.tick)<5) return;
+            control=(Game,Game.Ticks,observer,revealed);
             System.Array.Clear(influence,0,influence.Length);
             System.Array.Clear(totals,0,totals.Length);
             foreach (var site in Game.Sites)
@@ -107,7 +105,7 @@ namespace Siltline
             foreach (var g in Units)
                 if (Current(g)) Influence(g.Position,Skirmish.PresenceReach,1);
             foreach (var report in play.Picture.Values)
-                if (Game.Ticks-report.At<=ReportLife) Influence(report.Position,Skirmish.PresenceReach,2);
+                if (Current(report)) Influence(report.Position,Skirmish.PresenceReach,2);
             if (Game.Rules.Towns)
                 foreach (var town in Game.Towns)
                     Influence(town.Center,Town.Radius,(byte)(town.Contested?3:town.Owner==Game.Viewer?1:town.Owner!=0?2:0),true);
@@ -116,6 +114,7 @@ namespace Siltline
 
         void ControlOverlay()
         {
+            RefreshFieldControl();
             // Merge equal neighbours into one strip. Most rows take only a few quads.
             float dx=chart.width*Cell/Battlefield.Width, dy=chart.height*Cell/Battlefield.Height;
             for (int y=0;y<Down;y++)
@@ -159,7 +158,7 @@ namespace Siltline
                     if ((mouse-p).sqrMagnitude<64) hint=g.Call;
                 }
             foreach (var report in play.Picture.Values)
-                if (Game.Ticks-report.At<=ReportLife)
+                if (Current(report))
                 {
                     var p=MapPoint(report.Position);
                     Dot(p,11,ink); Dot(p,8,accent,true);
@@ -169,7 +168,8 @@ namespace Siltline
         void LayerPanel(Rect r)
         {
             if (layer==MapLayer.Supply) { RoutePanel(r); return; }
-            ReadControl();
+            RefreshFieldControl();
+            bool controlRevealed=control.revealed;
             Text("Map control",r.x+4,r.y+21,24,white,Type.Heavy);
             Text(controlRevealed?"Live enemy positions and friendly reports":"Estimated from the latest reports",r.x+4,r.y+47,16,quiet);
             float x=r.x;
@@ -201,7 +201,7 @@ namespace Siltline
             foreach (var g in Units)
                 if (Current(g) && (g.Position-point).sqrMagnitude<radius*radius) own++;
             foreach (var report in play.Picture.Values)
-                if (Game.Ticks-report.At<=ReportLife && (report.Position-point).sqrMagnitude<radius*radius)
+                if (Current(report) && (report.Position-point).sqrMagnitude<radius*radius)
                 {
                     ++foe;
                     latest=Mathf.Max(latest,report.At);

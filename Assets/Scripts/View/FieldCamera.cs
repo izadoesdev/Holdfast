@@ -66,13 +66,14 @@ namespace Siltline
 
         const float Opening = 42, Closest = 4.3f;
         readonly Battlefield map;
+        readonly float groundTop, groundBottom;
         readonly Vector2 home;
         readonly int side;
         Vector2 goal, lastPointer;
         Vector3 held;
         float spanGoal, bearingGoal, pivot;
         Vector2? zoomAt;
-        bool gliding, turning, optionDrag;
+        bool gliding, turning, optionDrag, overview;
         // A trackpad keeps scrolling after the fingers lift. That tail is swallowed
         // for a moment after a window switch or a scroll over a panel, never longer,
         // so zooming on the field can't go dead while a gesture winds down.
@@ -97,6 +98,7 @@ namespace Siltline
         {
             Lens = lens;
             this.map = map;
+            (groundBottom,groundTop) = GroundRange(map);
             this.side = side > 0 ? 1 : -1;
             home = side > 0 ? map.Layout.home : Battlefield.Mirror(map.Layout.home);
             current = this;
@@ -146,6 +148,7 @@ namespace Siltline
         // Smoothly keep a moving target in view until the player steers away.
         public void Follow(Vector2 at)
         {
+            overview = false;
             zoomAt = null;
             goal = Bound(at);
             gliding = true;
@@ -162,10 +165,10 @@ namespace Siltline
         public void Overview()
         {
             StopMotion();
+            overview = true;
             bearingGoal = 0;
             turning = true;
             goal = new Vector2(Battlefield.Width,Battlefield.Height)*.5f;
-            spanGoal = Farthest(0);
             gliding = true;
             sinceCommand = 0;
         }
@@ -194,7 +197,7 @@ namespace Siltline
             float b = bearing*Mathf.Deg2Rad, c = Mathf.Abs(Mathf.Cos(b)), s = Mathf.Abs(Mathf.Sin(b));
             float across = Battlefield.Width*c+Battlefield.Height*s;
             float depth = Battlefield.Width*s+Battlefield.Height*c;
-            return Mathf.Max(across/Mathf.Max(.6f,Aspect()*(1-Inset)),depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
+            return Mathf.Max(across/Mathf.Max(.6f,Aspect()*FieldViewport.width),depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
         }
 
         float Aspect()
@@ -235,10 +238,9 @@ namespace Siltline
                     pivot = applied.pivot;
                 }
                 else SetOpening();
-                gliding = turning = Grabbing = false;
-                zoomAt = null;
+                StopMotion();
             }
-            float shift = Inset*Span*Aspect()*.5f;
+            float shift = (.5f-FieldViewport.center.x)*Span*Aspect();
             if (!float.IsFinite(shift)) shift = 0;
             var pose = (Focus,pivot,Bearing,Span,shift);
             if (applied.Equals(pose)) return;
@@ -346,7 +348,7 @@ namespace Siltline
         {
             var uv = Lens.ScreenToViewportPoint(screen);
             float pitch = Pitch(Span)*Mathf.Deg2Rad;
-            float across = (uv.x-(1-Inset)*.5f)*Span*Aspect();
+            float across = (uv.x-FieldViewport.center.x)*Span*Aspect();
             float along = ((uv.y-.5f)*Span+Lift(Span)-(held.y-pivot)*Mathf.Cos(pitch))/Mathf.Sin(pitch);
             return held.Ground()-Right*across-North*along;
         }
@@ -376,32 +378,84 @@ namespace Siltline
             return Sample(Lens.ViewportPointToRay(uv),ref corners[index]).Ground();
         }
 
-        // March the ray from above the highest ground to below the lowest, then
-        // bisect the crossing. Fixed-point iteration oscillated on steep banks.
+        // Bed interpolates the loaded survey, including the river. Get the
+        // extremes in world units from Bed itself. A full cut is deeper than
+        // the spoil it raises, so one margin covers both, even after digging.
+        static (float bottom,float top) GroundRange(Battlefield map)
+        {
+            var levels = map.Layout.levels;
+            int low = 0, high = 0;
+            for (int i=1;i<levels.Length;i++)
+            {
+                if (levels[i]<levels[low]) low=i;
+                if (levels[i]>levels[high]) high=i;
+            }
+            const int stride = Battlefield.Width+1;
+            float Bed(int i) => map.Bed(new Vector2(i%stride,i/stride));
+            float depth = -Battlefield.Deformation(Battlefield.TrenchFloor);
+            return (Mathf.Min(Bed(low),Battlefield.DeckHeight)-depth,
+                    Mathf.Max(Bed(high),Battlefield.DeckHeight)+depth);
+        }
+
+        // Visit the edges of each intersected survey cell in order. Even a
+        // short uniform step can jump clean over the lip of a steep bank.
         Vector3 GroundPoint(Ray ray)
         {
-            const float top = 10.5f, bottom = -3.5f;
-            float dy = Mathf.Min(-1e-4f,ray.direction.y);
-            float near = (top-ray.origin.y)/dy, far = (bottom-ray.origin.y)/dy;
-            float before = near;
-            for (int i = 1; i <= 24; ++i)
+            var dir = ray.direction;
+            if (dir.y>=0 || ray.origin.y<=groundBottom) return ray.origin;
+            float near = Mathf.Max(0,(groundTop-ray.origin.y)/dir.y);
+            float far = Mathf.Min((groundBottom-ray.origin.y)/dir.y,Lens.farClipPlane-Lens.nearClipPlane);
+            if (near>=far) return ray.GetPoint(far);
+            float cell = map.Cuts.Count==0 ? 1 : .5f;
+            (float next,float step) Edge(float at,float speed)
             {
-                float t = Mathf.Lerp(near,far,i/24f);
-                if (Above(ray,t)) { before = t; continue; }
-                for (int k = 0; k < 12; ++k)
+                if (speed==0) return (float.PositiveInfinity,float.PositiveInfinity);
+                float grid = at/cell;
+                float edge = speed>0 ? Mathf.Floor(grid)+1 : Mathf.Ceil(grid)-1;
+                return (near+(edge-grid)*cell/speed,cell/Mathf.Abs(speed));
+            }
+            var start = ray.GetPoint(near);
+            var x = Edge(start.x,dir.x);
+            var z = Edge(start.z,dir.z);
+            float before = near, gap = Clearance(ray,near);
+            if (gap<=0) return start;
+            while (before<far)
+            {
+                float t = Mathf.Min(far,Mathf.Min(x.next,z.next));
+                if (t==x.next) x.next+=x.step;
+                if (t==z.next) z.next+=z.step;
+                float end = Clearance(ray,t);
+                if (end>0)
+                {
+                    // Over a bilinear cell the gap is quadratic. A diagonal
+                    // can touch ground between two clear edges. Test its
+                    // minimum against the real surface, including any cuts.
+                    float mid = (before+t)*.5f;
+                    float middle = Clearance(ray,mid);
+                    float bend = 2*(gap+end-2*middle);
+                    if (middle>0 && bend>Mathf.Abs(gap-end))
+                    {
+                        mid+=(t-before)*.5f*(gap-end)/bend;
+                        middle=Clearance(ray,mid);
+                    }
+                    if (middle>0) { before=t; gap=end; continue; }
+                    t=mid;
+                }
+                // Stop when the two ray distances are adjacent floats.
+                while (true)
                 {
                     float mid = (before+t)*.5f;
-                    if (Above(ray,mid)) before = mid; else t = mid;
+                    if (!(before<mid && mid<t)) return ray.GetPoint(t);
+                    if (Clearance(ray,mid)>0) before = mid; else t = mid;
                 }
-                return ray.GetPoint(t);
             }
             return ray.GetPoint(far);
         }
 
-        bool Above(Ray ray, float t)
+        float Clearance(Ray ray, float t)
         {
             var p = ray.GetPoint(t);
-            return p.y > map.Elevation(p.Ground());
+            return p.y-map.Elevation(p.Ground());
         }
 
         // Focus moved to another window and back: drop any momentum, drag or
@@ -437,7 +491,7 @@ namespace Siltline
         {
             Grabbing = false;
             goal = Focus;
-            gliding = turning = false;
+            gliding = turning = overview = false;
             spanGoal = Span;
             bearingGoal = Bearing;
             zoomAt = null;
@@ -617,7 +671,7 @@ namespace Siltline
             input.Wheel = Mathf.Abs(input.Wheel) >= .005f ? Mathf.Clamp(input.Wheel,-3,3) : 0;
             if (!(float.IsFinite(input.Pointer.x) && float.IsFinite(input.Pointer.y)))
             {
-                input.Pointer = new Vector2(Lens.pixelWidth*(1-Inset),Lens.pixelHeight)*.5f;
+                input.Pointer = Lens.ViewportToScreenPoint(FieldViewport.center);
                 input.Grab = false;
             }
             if (SpinLocked || input.Grab) input.Spin = 0;
@@ -634,12 +688,7 @@ namespace Siltline
             sawInput |= (input.Wheel != 0 && !input.Tail) || input.KeyZoom != 0 || Steered;
             if ((Steered || (zoom && !ZoomOnFocus)) && (gliding || turning))
                 StopMotion();
-            if (!zoom && !input.Grab && (input.Pan!=Vector2.zero || input.Spin!=0))
-                spanGoal=Span;
-
-            // Releasing a drag mid-zoom keeps the last held point, not the
-            // cursor's subsequent motion, as the remaining zoom's anchor.
-            if (Grabbing && !input.Grab && Span != spanGoal) zoomAt = lastPointer;
+            if (Steered || zoom) overview = false;
             if (Steered || ZoomOnFocus || input.KeyZoom != 0) zoomAt = null;
             if (input.Grab && !Grabbing)
                 held = PointerPoint(input.Pointer);
@@ -664,8 +713,9 @@ namespace Siltline
                 Bearing = bearingGoal = Mathf.Repeat(Bearing+input.Spin*76*TurnSpeed*dt,360);
 
             if (zoom) spanGoal = Span*Mathf.Exp((-.18f*input.Wheel-2.4f*input.KeyZoom*dt)*ZoomSpeed);
-            if (zoom || turning || input.Spin != 0 || Span != spanGoal)
-                spanGoal = Mathf.Clamp(spanGoal,Closest,Farthest(bearingGoal));
+            // The window or drawer can change even while steering is idle.
+            float limit = Farthest(bearingGoal);
+            spanGoal = overview ? limit : Mathf.Clamp(spanGoal,Closest,limit);
             bool resizing = Span != spanGoal;
             // Manual input is applied entirely this frame. Only deliberate
             // camera commands interpolate across frames.
