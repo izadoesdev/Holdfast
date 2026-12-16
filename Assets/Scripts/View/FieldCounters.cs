@@ -400,7 +400,6 @@ namespace Siltline
             if (wideness <= 0) return;
             int drawn = glyphs;
             opacity = wideness;
-            bool live = wideness >= .5f;
             // Ticks from a pushed counter back to its unit go under every plate.
             for (int k = 0; k < shownCount; ++k)
             {
@@ -416,7 +415,6 @@ namespace Siltline
                     Dot(t.Ground,3.5f,unitBlue);
                 }
             }
-            var viewport = new Rect(0,0,w,h);
             // The unit a click would pick: its counter, its close label or its people.
             var hovered = play.Dragging ? null : play.Hovered;
             var units = Units;
@@ -425,7 +423,7 @@ namespace Siltline
                 int id = shown[k];
                 var g = units[id];
                 ref var t = ref tracks[id];
-                bool over = live && t.Rect.Overlaps(viewport) && Hitbox(Grow(t.Rect,CounterPad),Action.Unit,null,id);
+                bool over = CounterShown(id) && Hitbox(Grow(t.Rect,CounterPad),Action.Unit,null,id);
                 Counter(g,t.Rect,play.Selection.Contains(g),over || hovered==g);
                 if (over) hint = counterHint = Join(g.Call,"  /  ",TaskLine(g,w-Side-120,out _));
             }
@@ -589,8 +587,10 @@ namespace Siltline
             counterGlyphs = glyphs-drawn;
         }
 
-        // Read by picking, box selection and the player checks.
-        internal bool CounterShown(int id) => wideness >= .5f && id < tracks.Length && tracks[id].Shown;
+        // Track a margin beyond the screen so clusters can glide into view.
+        // Only the visible plates count for picking, box selection and hover.
+        internal bool CounterTracked(int id) => wideness >= .5f && (uint)id < tracks.Length && tracks[id].Shown;
+        internal bool CounterShown(int id) => CounterTracked(id) && tracks[id].Rect.Overlaps(new Rect(0,0,w,h));
         public bool CounterOverlaps(int id,Rect screen)
         {
             if (!CounterShown(id)) return false;
@@ -610,7 +610,15 @@ namespace Siltline
         internal Vector2 CounterPlace(int id) => (tracks[id].Anchor+tracks[id].Target)*Scale;
         internal int CounterHops(int id) => tracks[id].Hops;
         internal bool CounterGliding(int id) => tracks[id].Offset != tracks[id].Target;
-        internal int Counted => shownCount;
+        internal int Counted
+        {
+            get
+            {
+                int count=0;
+                for (int k=0;k<shownCount;k++) if (CounterShown(shown[k])) ++count;
+                return count;
+            }
+        }
         internal int CounterGlyphs => counterGlyphs;
         internal string CounterHint => counterHint;
     }

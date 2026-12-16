@@ -5326,8 +5326,8 @@ namespace Siltline
                     yield return null;
                     for (int id=0;id<game.Groups.Count;id++)
                     {
-                        zoom.Add(id,hud.CounterShown(id),hud.CounterCentre(id),hud.CounterPlace(id),hud.CounterHops(id),hud.CounterGliding(id));
-                        zoomUnits.Add(id,hud.CounterShown(id),hud.CounterCentre(id),hud.UnitCentre(id),hud.CounterHops(id),hud.CounterGliding(id));
+                        zoom.Add(id,hud.CounterTracked(id),hud.CounterCentre(id),hud.CounterPlace(id),hud.CounterHops(id),hud.CounterGliding(id));
+                        zoomUnits.Add(id,hud.CounterTracked(id),hud.CounterCentre(id),hud.UnitCentre(id),hud.CounterHops(id),hud.CounterGliding(id));
                     }
                     Capture(lens,target,pixels);
                     byte[] frame=pixels.EncodeToJPG(88);
@@ -5354,7 +5354,7 @@ namespace Siltline
             {
                 yield return null;
                 for (int id=0;id<game.Groups.Count;id++)
-                    counters.Add(id,hud.CounterShown(id),hud.CounterCentre(id),hud.UnitCentre(id),hud.CounterHops(id),hud.CounterGliding(id));
+                    counters.Add(id,hud.CounterTracked(id),hud.CounterCentre(id),hud.UnitCentre(id),hud.CounterHops(id),hud.CounterGliding(id));
             }
             counters.Report(1.45f,1);
 
@@ -5461,14 +5461,27 @@ namespace Siltline
             Point(mouse,rest);
             for (int i=0;i<30;i++) yield return null;
             var hovered=game.Groups.First(g=>g.Role==Role.Medic);
-            Point(mouse,At(hovered));
+            // The fast-forward can take the column outside the old box-selection view.
+            // A plate still tracked for animation off screen must not take input.
+            var prior=hud.CounterCentre(hovered.Id);
+            prior.y=lens.pixelHeight-prior.y;
+            var priorHit=hud.Hit(prior,out _);
+            Debug.Log($"ZOOM before framing {hovered.Call} at {prior} on {lens.pixelWidth}x{lens.pixelHeight}, tracked {hud.CounterTracked(hovered.Id)}, visible {hud.CounterShown(hovered.Id)}, hit {priorHit}");
+            if (hud.CounterTracked(hovered.Id) && !hud.CounterShown(hovered.Id))
+                Require(priorHit!=(Action.Unit,hovered.Id) ? null : "Off-screen counter retained its padded hit area");
+            field.Rig.Center(field.View.Anchor(hovered).Ground());
+            for (int i=0;i<30;i++) yield return null;
+            var pointer=At(hovered);
+            Require(lens.pixelRect.Contains(pointer) && hud.Hit(pointer,out var label) == (Action.Unit,hovered.Id) && label
+                ? null : $"{hovered.Call} counter at {pointer} resolves to {hud.Hit(pointer,out _)}");
+            Point(mouse,pointer);
             for (int i=0;i<20;i++) yield return null;
             // From afar the counters and enemy reports carry no words, picked
             // or not; the name and activity are on the unit under the pointer.
             Require(hud.Counted>=field.Selection.Count && hud.CounterGlyphs==0 ? null :
                 $"{hud.CounterGlyphs} letters on {hud.Counted} distant counters");
             Require(hud.CounterHint!=null && hud.CounterHint.StartsWith(hovered.Call) ? null :
-                $"hovering {hovered.Call}'s counter gave '{hud.CounterHint}'");
+                $"hovering {hovered.Call} at {field.Pointer} gave '{hud.CounterHint}', hit {hud.Hit(field.Pointer,out _)}, counter now at {At(hovered)}");
             Debug.Log($"ZOOM counters: {hud.Counted} icon counters without words, hover reads '{hud.CounterHint}'");
             Save(lens,target,"ZoomWide");
             Point(mouse,rest);
