@@ -1559,6 +1559,7 @@ namespace Siltline
             linkKey=link;
             bool trench=play.Mode==Tool.Build && play.Construction==Works.Trench;
             string Label(TrenchEnd end) => end.Planned ? "Planned "+end.Name : end.Name ?? "Ground";
+            string Duration() => eta<60 ? eta+" s" : eta/60f+" min";
             string text=play.Mode==Tool.Rally?"Place rally marker":
                 play.DiggingIn?"Click to dig in or drag a trench":trench?"Click two points or drag   /   Join a trench, outpost or FOB":
                 plan.Line?"Drag to lay "+plan.Name.ToLowerInvariant():"Place "+plan.Name.ToLowerInvariant();
@@ -1572,8 +1573,10 @@ namespace Siltline
                 else if(play.Mode==Tool.Build && plan.Line)
                 {
                     string ends=trench && (play.From.Attached || play.To.Attached) ? $"{Label(play.From)}  →  {Label(play.To)}   /   " : "";
-                    text=(play.DiggingIn?"Click or drag   /   ":"")+ends+$"{length} m"+
-                        (trench ? "   /   Free" : $"   /   {Skirmish.Price(play.Construction,length)} supplies");
+                    text=(play.DiggingIn?"Click or drag   /   ":"")+ends+$"{length} m"+(trench?" · ":"   /   ")+
+                        $"{Skirmish.Price(play.Construction,length)} supplies";
+                    // BuildSeconds models one crew's travel and work, excluding any queue.
+                    if (trench && length>0 && eta>=0) text+=$" · ~{Duration()} with 1 crew";
                     if (play.Linking) text+="   /   Shift chains";
                 }
                 else if (play.AccessLength>0)
@@ -1594,8 +1597,10 @@ namespace Siltline
                 text+=play.AccessLength>0?"   /   Hold V for building only":play.Fitted?"   /   Hold V for free placement":
                     plan.Adaptable?"   /   Or click a house to convert":"   /   Drag to face   Hold Q/E   R 90°";
             if (play.Mode==Tool.Build && play.Invalid==null && !play.OverHud && play.Conversion==null && play.AccessLength==0)
-                text+=crew==null ? "   /   Next free crew builds" :
-                    eta<0 ? $"   /   {crew.Call} builds" : $"   /   {crew.Call} builds, about {(eta<60 ? eta+" s" : eta/60f+" min")}";
+            {
+                if (crew==null) text+=trench ? "   /   Waiting for crew" : "   /   Next free crew builds";
+                else if (!trench) text+=eta<0 ? $"   /   {crew.Call} builds" : $"   /   {crew.Call} builds, about {Duration()}";
+            }
             return placementText=text+"    [Esc]";
         }
 
