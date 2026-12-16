@@ -168,6 +168,10 @@ namespace Siltline
             }
         }
 
+        // Lifting the roof for the camera never changes the physical shelter.
+        internal static bool RoofRemains(Structure house) =>
+            !house.Collapsed && (house.Stage<3 || house.HasTerrace);
+
         // One enterable building: its shell, roof, sandbags, timber and damage
         // are separate meshes from the same Blender model, switched by state. A
         // farmhouse or mill repeats them for its upper storey (`_Upper_` parts), which
@@ -196,7 +200,7 @@ namespace Siltline
             public readonly List<Renderer> Trim=new();
             public bool Faded, Near;
             public int Shown = -1, Upstairs, Downstairs, OnRoof;
-            public Renderer StandingRoof => Data.Collapsed || Data.Stage>=3 && !Data.HasTerrace ? null :
+            public Renderer StandingRoof => !RoofRemains(Data) ? null :
                 Data.Damaged && RoofDamaged ? RoofDamaged : Roof;
             public Renderer StandingLower => Data.Damaged && ShellDamaged ? ShellDamaged : Data.TwoStorey ? Ground : Whole;
             public Renderer StandingUpper => Data.Damaged && UpperDamaged ? UpperDamaged : UpperShell;

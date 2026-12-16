@@ -696,14 +696,22 @@ namespace Siltline
                                             point.y*frame.x-point.x*frame.y-HalfTexel);
         }
 
-        static bool StopsRain(Structure house) => house is { Collapsed:false, Model:not "Ruin" };
+        // Height above the ground floor, in the same coordinates as Motion.Storey.
+        // After roof loss the upper floor still shelters the room below.
+        internal static float RainCover(Structure house)
+        {
+            if (house==null || house.Collapsed || house.Model=="Ruin") return 0;
+            if (house.CanAdapt && !FieldView.RoofRemains(house))
+                return house.TwoStorey ? Structure.Upstairs : 0;
+            return house.HasTerrace ? Structure.RoofLevel : house.WallHeight-house.Floor;
+        }
 
         // Contacts can be outside the camera's rain patch, or under a
         // different roof from the centre of the rig.
         internal Color ContactWeather(Vector2 point,float seconds)
         {
             var local=WeatherAt(point,seconds);
-            if ((local.r>0 || local.g>0) && StopsRain(map.StructureAt(point,0))) return Color.clear;
+            if ((local.r>0 || local.g>0 || local.b>0) && RainCover(map.StructureAt(point,0))>0) return Color.clear;
             return local;
         }
 
@@ -727,7 +735,7 @@ namespace Siltline
         static Vector3 RainWind(Vector2 at,float seconds) =>
             Landscape.Breeze*(.68f+.51f*Landscape.Gust(seconds,at.x,at.y));
 
-        readonly List<Structure> rainRoofs=new();
+        readonly List<(Structure house,float top)> rainRoofs=new();
 
         void Rain(in AirView air,Vector3 center,float time,Vector3 toward,float pixel,float fade)
         {
@@ -737,9 +745,10 @@ namespace Siltline
             rainRoofs.Clear();
             foreach (var house in map.Structures)
             {
-                if (!StopsRain(house)) continue;
                 float radius=reach+house.Half.magnitude+3;
-                if ((house.Center-origin).sqrMagnitude<radius*radius) rainRoofs.Add(house);
+                if ((house.Center-origin).sqrMagnitude>=radius*radius) continue;
+                float cover=RainCover(house);
+                if (cover>0) rainRoofs.Add((house,map.Natural(house.Center)+house.Floor+cover));
             }
 
             int left=Mathf.FloorToInt((center.x-reach)/spacing);
@@ -767,21 +776,22 @@ namespace Siltline
                 var drift=(startWind+endWind)*(.5f/rate);
                 var mid=at-drift.Ground()*.5f;
                 float margin=.16f+.5f*drift.magnitude;
-                bool sheltered=false;
-                foreach (var roof in rainRoofs)
-                    if (roof.Contains(mid,margin)) { sheltered=true; break; }
-                if (sheltered) continue;
-
                 var landing=at.World(map.Elevation(at));
                 if (landing.y<0 && InRiver(landing)) landing.y=0;
+                // Keep the streak above a roof. Clipping the falling head to
+                // the highest surface avoids a dry column stretching into the sky.
+                float stop=landing.y;
+                foreach (var (house,top) in rainRoofs)
+                    if (top>stop && house.Contains(mid,margin)) stop=top;
                 // Integrate the changing gust back from the fixed impact.
                 // The streak follows the current velocity as the gust passes.
                 var wind=Vector3.LerpUnclamped(startWind,endWind,age);
                 var head=landing+(Vector3.up*8-(wind+endWind)*(.5f/rate))*(1-age);
+                if (head.y<=stop) continue;
                 var velocity=wind+Vector3.down*(8*rate);
                 if (!air.Contains(head,.6f)) continue;
                 var edge=Vector3.Cross(velocity,toward).normalized*Mathf.Max(.009f,pixel*.92f);
-                alpha*=Mathf.Clamp01(Mathf.Min(age*8,(1-age)*24));
+                alpha*=Mathf.Clamp01(Mathf.Min(age*8,(head.y-stop)*3));
                 var tint=new Color(.46f,.54f,.6f,alpha*.34f);
                 Vapour(head,edge,head-velocity*.063f,edge*.48f,tint,tint);
             }

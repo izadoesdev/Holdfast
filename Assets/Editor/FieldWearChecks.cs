@@ -16,6 +16,15 @@ namespace Siltline.Editor
             layout.props=Array.Empty<Vale.Prop>();
             layout.bridges=new[]{108};
             var map=new Battlefield(layout);
+            var house=map.Structures[0];
+            float intact=FieldEffects.RainCover(house);
+            house.Integrity=.2f;
+            Check(intact>Structure.Upstairs && FieldEffects.RainCover(house)==Structure.Upstairs,
+                "roof loss left the upper room dry or drenched the lower one");
+            house.Integrity=0;
+            Check(FieldEffects.RainCover(house)==0,"rubble still sheltered the ground");
+            house.Integrity=1;
+            Check(FieldEffects.RainCover(house)==intact,"a restored roof still leaked");
             var dry=new Vector2(25.5f,139.5f);
             var bank=new Vector2(layout.middle[80]+layout.halfWidth[80]+.7f,80);
             var bridge=new Vector2(layout.middle[108],108);

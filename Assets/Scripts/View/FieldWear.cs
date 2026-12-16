@@ -135,9 +135,10 @@ namespace Siltline
                 bool ground=observed && !pose.Indoors && !pose.Shouldered;
                 if (human)
                 {
-                    // A terrace is an indoor post in Motion, but it is above
-                    // the shelter tested by ContactWeather. No soil up there.
-                    if (observed && pose.Indoors && pose.Storey>=Structure.RoofLevel && weather.source!=null)
+                    // Terraces and open upper floors can catch rain without
+                    // transferring any of the soil below the building.
+                    if (observed && pose.Indoors && weather.source!=null &&
+                        pose.Storey>=FieldEffects.RainCover(map.Structures[pose.Building]))
                     {
                         Dirty|=First.Deposit(map,anchor,elapsed,false,0,0,false,weather.source.WeatherAt(anchor,weather.phase));
                         return;
