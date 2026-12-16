@@ -62,9 +62,11 @@ namespace Siltline
                 orders.TryGetValue(call.Unit,out int at) && orders.TryGetValue(waiting.Unit,out int batch) && at==batch;
         }
 
+        internal static bool Essential(Say say,int priority) => priority>=4 || say is Say.Silent or Say.Unable;
+
         public bool Admit(Say say,int unit,int at,int priority,float now,bool reserved=false,bool replacingOrder=false)
         {
-            if (priority>=4 || say is Say.Silent or Say.Unable) return true;
+            if (Essential(say,priority)) return true;
             var last = recent[(int)say];
             bool update = unit==last.unit && CanUpdate(say);
             // Track orders even when the player has muted routine calls.

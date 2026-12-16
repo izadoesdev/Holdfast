@@ -90,6 +90,7 @@ namespace Siltline.Editor
             {
                 SquadVoices.Chatter=Chatter.Reduced;
                 Interruptions();
+                Overlap();
                 string recording=Exchanges();
                 var full=Busy(Chatter.Full);
                 var reduced=Busy(Chatter.Reduced);
@@ -107,11 +108,20 @@ namespace Siltline.Editor
             for (int i=0;i<frames;i++) voices.Update(false,elapsed);
         }
 
+        static void StartFiltering(SquadVoices voices)
+        {
+            voices.Update(false,0);
+            // A short personal take could finish in the very first block.
+            if (!voices.PreparingRecording) voices.Update(false,0);
+            Check(voices.Caption==null,"line aired before the interruption");
+        }
+
         static void Interruptions()
         {
             var game=Flat();
             var start=Start(game);
-            var first=game.Groups[game.StageCheck(1,Role.Line,start,"Squad 20").Id];
+            var team=game.StageCheck(1,Role.Line,start,"Squad 20");
+            var first=game.Groups[team.Id];
             var other=game.Groups[game.StageCheck(1,Role.Line,OpenGround(game,start+Vector2.up*18),"Squad 02").Id];
             var net=game.Headquarters.Net;
             var host=new GameObject("Interrupted radio");
@@ -192,15 +202,111 @@ namespace Siltline.Editor
                 net.Order(other,401,Tasking.Hold);
                 game.AdvancePoseClock();
                 voices.Update(true,0);
+                int held=voices.Held;
                 net.Answer(first,402,default);
                 int reply=net.Serial;
                 net.Answer(other,403,default);
+                Listen(voices,30,0);
+                Check(aired.Count==9 && aired[8]==reply && voices.Speaker==first.Call && voices.Held==held+1,
+                    "menu split one selection into multiple replies");
+
+                // Reorder while the old reply is actually on air. This unit's
+                // new order is held, but its answer must follow Command.
+                net.Order(other,404,Tasking.Move);
+                int command=net.Serial;
+                net.Order(first,404,Tasking.Move);
+                voices.Update(true,0);
+                Check(voices.Speaker==null && voices.Caption==null,"obsolete reply stayed up during pause");
+                net.Answer(first,405,default);
+                Listen(voices,30,0);
+                Check(voices.Speaker=="Command" && aired.Count==10 && aired[9]==command,"answer preceded the new order");
+                voices.Update(false,7);
+                Listen(voices,30,0);
+                Check(voices.Speaker==first.Call && aired.Count==11 && aired[10]==net.Serial,"wrong or duplicate group answer");
+
+                // A later failure can replace an acknowledgement. Supersede
+                // the trip as Command is preparing to answer that failure.
+                team.Respond("Route blocked",OrderReply.Unreachable);
+                net.Answer(first,406,new RollCall(team,406));
+                Listen(voices,30,0);
+                Check(aired.Count==12 && aired[11]==net.Serial && voices.Transmission.call.Say==Say.Unable,
+                    "obsolete acknowledgement masked the refusal");
+                voices.Update(false,7);
+                net.Order(first,407,Tasking.Hold);
                 Listen(voices);
-                Check(aired.Count==9 && aired[8]==reply,"menu split one selection into multiple replies");
+                Check(aired.Count==13 && aired[12]==net.Serial && voices.Caption==null,
+                    "Command answered the old refusal after the order changed");
+
+                net.Order(other,408,Tasking.Move);
+                Listen(voices,30,0);
+                Check(voices.Caption!=null && aired[^1]==net.Serial,"missing routine call before changing chatter");
+                net.Order(first,409,Tasking.Move);
+                voices.Update(true,0);
+                int before=aired.Count;
+                SquadVoices.Chatter=Chatter.Urgent;
+                voices.Update(true,0);
+                Check(voices.Caption==null,"Urgent only retained a routine caption");
+                net.Incoming(other,610);
+                Listen(voices,30,0);
+                Check(voices.Urgent && aired[^1]==net.Serial,"switching chatter silenced the new warning");
+                SquadVoices.Chatter=Chatter.Reduced;
+                Listen(voices);
+                Check(aired.Count==before+1 && voices.Caption==null,"switching back replayed a held order");
             }
             finally
             {
                 voices.Dispose();
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        static void Overlap()
+        {
+            var game=Flat();
+            var start=Start(game);
+            var team=game.StageCheck(1,Role.Line,start,"Squad 20");
+            var other=game.StageCheck(1,Role.Line,OpenGround(game,start+Vector2.up*18),"Squad 02");
+            var desk=game.Headquarters;
+            other.Leader.Strain=.5f;
+            desk.Receive(new RollCall(other,200),200);
+            var host=new GameObject("Overlapping reports");
+            var early=new SquadVoices(game,host.transform);
+            var together=new SquadVoices(game,host.transform);
+            try
+            {
+                // Keep the optional Command reply out of this exchange.
+                desk.Net.Order(game.Groups[other.Id],300,Tasking.Hold);
+                Listen(early,30,0);
+                Listen(together,30,0);
+                early.Update(false,7);
+                together.Update(false,7);
+
+                // One handset starts filtering the lower priority report.
+                // The other sees both calls together. Compare the actual mix,
+                // including the reported fight behind the next speaker.
+                team.Leader.Strain=.5f;
+                desk.Receive(new RollCall(team,400),400);
+                int report=desk.Net.Serial;
+                StartFiltering(early);
+                desk.Incoming(other,401);
+                float[] samples=null;
+                early.Heard=(_,_,pcm,n)=>samples=pcm.AsSpan(0,n).ToArray();
+                together.Heard=(_,_,pcm,n)=>Check(pcm.AsSpan(0,n).SequenceEqual(samples),"interrupted filtering changed the mix");
+                Listen(early,30,0);
+                Listen(together,30,0);
+                Check(early.Spoken==2 && together.Spoken==2 && early.Transmission.call.Say==Say.Incoming &&
+                    early.Speaker==other.Call && early.Caption==together.Caption,"a one-step escalation lost to an unplayed report");
+                early.Update(false,7);
+                together.Update(false,7);
+                Listen(early,30,0);
+                Listen(together,30,0);
+                Check(early.Spoken==3 && together.Spoken==3 && early.Transmission.call.Serial==report &&
+                    early.Transmission.call.Say==Say.TakingFire && early.Caption==together.Caption,"interrupted report lost its place");
+            }
+            finally
+            {
+                early.Dispose();
+                together.Dispose();
                 UnityEngine.Object.DestroyImmediate(host);
             }
         }
@@ -256,10 +362,7 @@ namespace Siltline.Editor
                 var group=game.Groups[squad.Id];
                 // Only one listener starts filtering Hold before Move replaces it.
                 game.Stop(group);
-                beforeFilter.Update(false,0);
-                voices.Update(false,0);
-                voices.Update(false,0);
-                Check(heard.Count==0 && voices.Caption==null,"order aired before it could be replaced");
+                StartFiltering(voices);
                 Check(game.Move(group,Open(start+new Vector2(0,24))),"move refused");
                 int move=net.Serial;
                 voices.Update(true,0);
