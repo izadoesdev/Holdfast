@@ -871,7 +871,11 @@ Save edits and run from the project root. Install Mac Build Support
 [Tools/siltline.py](Tools/siltline.py) waits while the game is in front.
 It stages saved Unity files and removes deleted inputs automatically.
 Mac checks use `Library/AlderBuild`. Windows and Web releases keep separate
-imports in `Library/WindowsBuild` and `Library/WebBuild`.
+imports in `Library/WindowsBuild` and `Library/WebBuild`. If an old stage
+contains extra assets missing from both the checkout and its file list,
+the runner moves them and their import settings to a sibling folder such
+as `Library/AlderBuild-untracked-…` and prints its path. Generated materials
+and their IDs stay in the project.
 
 For a series of C# edits, start a foreground watch session after the first
 Mac editor check. Leave it in a terminal while you save scripts.

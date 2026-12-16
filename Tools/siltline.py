@@ -375,7 +375,7 @@ def start_guard():
 
 # ------------------------------------------------------------------- staging
 
-def input_directories(root):
+def input_directories(root, folders=INPUTS):
     """Staging, release verification and watch follow the same saved files."""
     def unreadable(error):
         # An absent input root is normal in a fresh stage. A partial walk
@@ -383,7 +383,7 @@ def input_directories(root):
         if not isinstance(error, FileNotFoundError) or error.filename != str(root/folder):
             raise Failure(f"cannot enumerate project inputs: {error}") from error
 
-    for folder in INPUTS:
+    for folder in folders:
         for directory, _, names in os.walk(root/folder, onerror=unreadable):
             yield directory, (name for name in names if not name.startswith("."))
 
@@ -426,6 +426,32 @@ def stage_file(src, dst, new, previous):
     return [new.st_ino, new.st_ctime_ns, old.st_ino, old.st_ctime_ns], 1
 
 
+def untracked_asset(rel):
+    # Unity supplies materials and GUIDs. A renamed parent can retain the
+    # old spelling in a case-insensitive stage while still naming a saved file.
+    return rel.startswith("Assets/") and not rel.endswith((".mat", ".meta")) and not (ROOT/rel).is_file()
+
+
+def preserve_untracked_assets(sources):
+    # Older mirrors can contain retired Resources without a staged.txt entry.
+    # Keep them recoverable outside Unity, together with their importer settings.
+    spare = None
+    for directory, names in input_directories(STAGE, ("Assets",)):
+        prefix = os.path.relpath(directory, STAGE)
+        for name in names:
+            rel = os.path.join(prefix, name)
+            if rel in sources or not untracked_asset(rel):
+                continue
+            if spare is None:
+                spare = Path(tempfile.mkdtemp(prefix=STAGE.name+"-untracked-", dir=STAGE.parent))
+                say(f"Preserving untracked staged assets at {spare}")
+            (spare/rel).parent.mkdir(parents=True, exist_ok=True)
+            meta = rel+".meta"
+            if meta not in sources and (STAGE/meta).is_file():
+                (STAGE/meta).rename(spare/meta)
+            (STAGE/rel).rename(spare/rel)
+
+
 def stage():
     """Mirror the saved Unity inputs into the staged project.
 
@@ -459,6 +485,7 @@ def stage():
     gone = before-sources.keys()
     for rel in gone:
         (STAGE/rel).unlink(missing_ok=True)
+    preserve_untracked_assets(sources)
     now, copied = {}, 0
     for rel, (src, new) in sources.items():
         now[rel], changed = stage_file(src, os.path.join(STAGE, rel), new, previous.get(rel))
@@ -859,7 +886,13 @@ def input_snapshot(platform, hash_file, *, staged=False, before_stage=False):
         raise Failure("inputs changed while staging; retry the build")
     # Before staging, a deleted checkout file can still be in the mirror.
     # stage() will remove it. Unity's own materials and GUIDs stay inputs.
-    generated = {rel: hash_file(STAGE/rel) for rel in paths(STAGE) if rel not in entries and rel not in mirrored}
+    generated = {}
+    for rel in paths(STAGE):
+        if rel in entries or rel in mirrored:
+            continue
+        if staged and untracked_asset(rel):
+            raise Failure(f"unexpected {rel} after staging; retry the build")
+        generated[rel] = hash_file(STAGE/rel)
     if platform == "web":
         for name in ("serve_web.py", "Web-README.md"):
             entries[name] = hash_file(ROOT/"Tools"/name)
@@ -893,7 +926,7 @@ def imported_snapshot(platform, hashes, before, *, building=False):
     if saved != current or runner != tool or not generated.items() <= imported.items():
         raise Failure("inputs changed during build or checks; retry the build")
     for rel in imported.keys()-generated.keys():
-        if not building or (rel.startswith("Assets/") and not rel.endswith((".mat", ".meta"))):
+        if not building or untracked_asset(rel):
             raise Failure(f"inputs changed during import: new {rel}; retry the build")
     # Importers rewrite settings, but a changed staged script could certify
     # checks or a player compiled against code that was never saved.

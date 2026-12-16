@@ -219,6 +219,37 @@ class StageTests(unittest.TestCase):
         self.assertFalse(dst.exists())
         self.assertEqual(cache.read_text(), "warm")
 
+    def test_untracked_stage_assets_stay_recoverable_outside_unity(self):
+        source = self.root/"Assets/current.cs"
+        source.parent.mkdir()
+        source.write_text("current")
+        tool.stage()
+        field = self.default/"Assets/Resources/Field"
+        field.mkdir(parents=True)
+        retired = field/"Portraits/retired.png"
+        retired.parent.mkdir()
+        meta = retired.with_suffix(".png.meta")
+        retired.write_bytes(b"portrait")
+        meta.write_text("retired guid")
+        material = field/"kit.mat"
+        material.write_text("generated")
+        guid = self.default/"Assets/current.cs.meta"
+        guid.write_text("current guid")
+
+        with self.assertRaisesRegex(tool.Failure, "retired.png"):
+            tool.staged_snapshot("mac", tool.ReleaseDigests())
+        tool.stage()
+        self.assertFalse(retired.exists())
+        self.assertFalse(meta.exists())
+        spare, = self.default.parent.glob("AlderBuild-untracked-*")
+        self.assertEqual((spare/retired.relative_to(self.default)).read_bytes(), b"portrait")
+        self.assertEqual((spare/meta.relative_to(self.default)).read_text(), "retired guid")
+        self.assertEqual(material.read_text(), "generated")
+        self.assertEqual(guid.read_text(), "current guid")
+        self.assertEqual(tool.stage(), (0, 0))
+        tool.staged_snapshot("mac", tool.ReleaseDigests())
+        self.assertEqual(list(self.default.parent.glob("AlderBuild-untracked-*")), [spare])
+
     def test_restored_mtime_rename_and_delete(self):
         src = self.root/"Assets"/"a.cs"
         src.parent.mkdir()
