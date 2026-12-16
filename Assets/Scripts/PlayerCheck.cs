@@ -6248,7 +6248,7 @@ namespace Siltline
                     Debug.Log($"Box {corner} to {far}: {g.Call} {g.Activity} at {hud.UnitCentre(g.Id)}, orderable {game.CanOrder(g)}");
             Require(field.Selection.Count==orderable ? null : $"a box around the counters picked {field.Selection.Count} of {orderable}");
             Debug.Log($"ZOOM box around the counters picked all {orderable} units");
-
+            Save(lens,target,"ZoomGroup");
 
             // The enemy comes into view; reports age once it is out of sight.
             for (int i=0;i<20*120 && game.Headquarters.Contacts.Count<2;i++) game.Tick();
