@@ -962,6 +962,7 @@ namespace Siltline
             PreviewLength=0;
             AccessLength=0;
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
+            else if (Mode==Tool.AirStation) Invalid=OverHud ? null : Game.AirStationError(Game.Own,WorldMouse);
             else if (Mode!=Tool.Build) Invalid=null;
             else if (Conversion!=null) Invalid=Game.AdaptError(Conversion,Construction);
             else if (!Plan.Line) PreviewSite();
@@ -1476,7 +1477,7 @@ namespace Siltline
             {
                 if (Mode==Tool.AirStation && !OverHud)
                 {
-                    if (Game.ProtectedYard(Game.Own,WorldMouse)) { OrderSound(false); return; }
+                    if (Game.AirStationError(Game.Own,WorldMouse)!=null) { OrderSound(false); return; }
                     SendAir(Request.CallAir,WorldMouse);
                     return;
                 }

@@ -565,8 +565,7 @@ namespace Siltline
                     Phrase(play.Mode==Tool.Occupy ? "Click to occupy trench  /  {0} infantry  /  Shift to run" :
                         "Right-click to occupy trench  /  {0} infantry  /  Shift to run",play.TrenchNeeded);
             }
-            if (play.Mode==Tool.AirStation)
-                Toast(!play.OverHud && Game.ProtectedYard(Game.Own,play.WorldMouse) ? Skirmish.YardNotice : airPlacement);
+            if (play.Mode==Tool.AirStation) Toast(play.Invalid ?? airPlacement);
             else if (play.Mode==Tool.Occupy) Toast(hint);
             else if (play.Aiming) MoveArrow();
             else if (play.House!=null) HouseOrders(play.House);

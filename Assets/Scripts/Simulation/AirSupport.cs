@@ -50,14 +50,18 @@ namespace Siltline
 
         internal const string YardNotice="Enemy main FOB protected";
 
+        internal string AirStationError(Force f,Vector2 point)
+        {
+            if (!Battlefield.Inside(point)) return "Choose a point inside the district";
+            return ProtectedYard(f,point) ? YardNotice : null;
+        }
+
         // The previous ticket also travels with a call. A delayed duplicate
         // can't buy a second flight, even after recall on the same paused tick.
         internal string CallAir(Force f,int ticket,Vector2 point)
         {
             if (f.Air.Ticket!=ticket) return "Reaper Drone order expired";
-            if (FlightError(f) is string error) return error;
-            if (!Battlefield.Inside(point)) return "Choose a point inside the district";
-            if (ProtectedYard(f,point)) return YardNotice;
+            if ((FlightError(f) ?? AirStationError(f,point)) is string error) return error;
             f.Supplies-=Sortie.Price;
             f.Air=new Sortie { Ticket=ticket+1, Station=point, End=Ticks+Sortie.Travel+Sortie.Duration };
             Desk(f.Side).LogAt(Ticks,"Reaper Drone en route",position:point);

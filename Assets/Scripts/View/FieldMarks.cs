@@ -434,7 +434,7 @@ namespace Siltline
                 if (!play.OverHud)
                 {
                     var point=play.WorldMouse;
-                    bool valid=!play.Game.ProtectedYard(play.Game.Own,point);
+                    bool valid=play.Invalid==null;
                     Ring(point,Mathf.Max(1,stroke*7),stroke*2,valid ? amber : risk);
                     if (valid) Ring(point,Skirmish.DroneRadius,stroke*2,ivory,4);
                 }
