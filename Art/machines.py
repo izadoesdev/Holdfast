@@ -49,17 +49,16 @@ def field_wear(key, x, y, edge):
     """Height of the exposed surface, in texels. Use the same damage in every livery."""
     rng = np.random.default_rng(551 + list(COLORS).index(key))
     if key in ("canvas", "canvasroll"):
-        # Fabric gathers at the two stitched hems. The roll wraps in U.
-        u = (x-17.408)*(2*pi/221.184)
-        hem = np.minimum(y,255-y)-17
-        crease = np.sin(6*u+.9*np.sin(y*.055+3*u)) + .45*np.sin(13*u+y*.041)
-        fold = np.clip(1-hem/52,0,1)
-        height = .42*crease*(.6+fold) - .36*(hem==8) + .24*((hem==10)&(x%7<4))
-        if key == "canvasroll":
-            # A wrapped edge with a double-stitched overlap along the roll.
-            lap = x-147+3*np.sin(.075*y)
-            height += np.interp(lap,[-8,-4,-2,0,3,12],[0,.13,.54,-.7,-.35,0])
-            height += .34*((abs(lap+8)<1) | (abs(lap+13)<1))*(y%7<4)
+        # The canopy is continuous in both directions. Only the roll has hems.
+        u,v = x*(2*pi/256), y*(2*pi/256)
+        crease = np.sin(6*u+.9*np.sin(2*v+3*u)) + .45*np.sin(13*u+2*v)
+        if key == "canvas":
+            return .42*crease
+        height = .42*crease*(.6+np.clip(1-edge/52,0,1)) - .36*(edge==8)
+        height += .24*((edge==10)&(x%8<4))
+        lap = x-147+3*np.sin(.075*y)
+        height += np.interp(lap,[-8,-4,-2,0,3,12],[0,.13,.54,-.7,-.35,0])
+        height += .34*((abs(lap+8)<1) | (abs(lap+13)<1))*(y%7<4)
         return height
     if key in ("steel","alloy"):
         # Scoring across the grain and run-out at the edges of rolled stock.
@@ -80,7 +79,13 @@ def field_wear(key, x, y, edge):
     return height
 
 
-def relief(key, x, y, edge):
+# Part.face insets both ends of each UV axis.
+INSET = .068
+GUTTER = round(256*INSET)
+FRAMED = ("panel", "cargo", "pad", "flap", "grille", "serial", "louver")
+
+
+def relief(key, x, y, edge, wrap_u):
     """Shared by albedo and normals. The direction of light comes from the scene."""
     if key in ("rib","roof"):
         # Vertical flutes in the cladding, downhill flutes on the fly roofs.
@@ -92,7 +97,7 @@ def relief(key, x, y, edge):
     if key=="pad":
         # Expansion cuts divide a concrete slab. Leave the surface between
         # the pours smooth enough to keep painted bay lines clear.
-        cut = np.minimum(abs((x-17)%111-55),abs((y-17)%55-27))
+        cut = np.minimum(abs((x-GUTTER)%111-55),abs((y-GUTTER)%55-27))
         return -.53*np.clip(1.25-cut,0,1)
     if key in ("steel", "alloy", "silver", "rim", "rust"):
         # Rolled steel with pits and narrow scuffs across the brushing.
@@ -101,6 +106,9 @@ def relief(key, x, y, edge):
         oxide = paint.noise(rng,256,256,22)+.46*paint.noise(rng,256,256,116)
         return .086*brush-.36*np.maximum(0,oxide-(.2 if key=="rust" else .78))
     if key in ("bag","canvas","tarp","flap","web","strap","rope","canvasroll"):
+        if wrap_u:
+            u,v = x*(2*pi/256), y*(2*pi/256)
+            return .078*np.sin(51*u)*np.sin(51*v)+.04*np.sin(26*(u-v))
         warp = np.sin(x*1.45)*np.sin(y*1.45)
         seam = (edge==10)&((x+y)%8<5)
         return .078*warp+.04*np.sin((x-y)*.73)+.22*seam
@@ -108,15 +116,16 @@ def relief(key, x, y, edge):
         grille = np.hypot((x+5*(y//10%2))%10-5,y%10-5)
         return -.35*np.clip(4-grille,0,1)*(y%18>=7)
     if key in ("lamp","red","amber"):
-        return .18*np.cos(.8*x)+.12*np.cos(y*.76)
+        return .18*np.cos(28*2*pi*x/256)+.12*np.cos(y*.76)
     if key=="hub":
-        r = np.hypot(x-128,y-128)
-        return .65*np.clip(np.minimum(102-r,r-94)*.5,0,1)-.35*((r>75)&(r<94))
+        # Both fixed and spinning caps use this pressing. The studs are meshes.
+        r = np.hypot(x-127.5,y-127.5)
+        return np.interp(r,[75,77,93,95,98,102,104],[0,-.35,-.35,.65,.65,-.5,0])
     if key=="tire":
         # Sipes and thin moulded rings continue around the shoulder in the cylindrical UV.
-        shoulder = np.minimum(y,255-y)
-        rib = (x-17.408)*40/221.184+.036*abs(y-128)
-        return .11*np.cos(y*.43)-.34*np.clip(1-abs(rib%1-.5)*5,0,1)*(shoulder<72)
+        rib = x*40/256+.036*abs(y-128)
+        depth = np.clip(abs(y-128)/56,0,1)
+        return .11*np.cos(y*.43)-.34*depth*np.clip(1-abs(rib%1-.5)*5,0,1)
     if key=="rubber":
         return np.interp(y%13,[0,2,4,9,11,13],[-.46,-.46,.16,.24,.06,-.46])
     if key=="louver":
@@ -125,29 +134,33 @@ def relief(key, x, y, edge):
     return 0.
 
 
-def surface(key, livery, vehicle=False):
-    """Swatch UVs cover pixels 17..239. Wear falls off into a matching mip gutter."""
+def surface(key, livery, vehicle, coords, texture, damage):
     rival = livery==LIVERIES["_Rival"]
+    canopy = vehicle and key=="canvas"
+    field_finish = vehicle or key in ("fleck","canvasroll","hub")
     tint = COLORS[key]
     base = paint.rgb(livery[tint] if isinstance(tint, int) else tint)
     rng = np.random.default_rng(271 + list(COLORS).index(key))
-    y, x = np.mgrid[:256, :256]
+    x,y,edge = coords
     def noise(n, m=None):
         return paint.noise(rng, 256, 256, n, m)
-    edge = np.minimum.reduce((x, y, 255-x, 255-y)) - 17
     grain = rng.normal(0, 4, x.shape)
-    wear = 7*noise(5) + 4*noise(26) + grain + 45*relief(key,x,y,edge)
-    wear += np.where((edge <= 3) & (noise(73) > .12), 25, 0)
-    wear -= np.clip(19-edge, 0, 19)*.65
-    if key in ("panel", "cargo", "pad", "flap", "grille", "serial", "louver"):
+    wear = 7*noise(5) + 4*noise(26) + grain + 45*texture
+    speckle = noise(73)
+    if field_finish:
+        wear += 3*speckle
+    else:
+        wear += np.where((edge <= 3) & (speckle > .12), 25, 0)
+        wear -= np.clip(19-edge, 0, 19)*.65
+    if key in FRAMED:
         wear += np.where(edge < 4, -48, np.where(edge < 6, 19, 0))
-    if key in ("bag", "canvas", "tarp", "flap", "cream", "canvasroll"):
+    if key in ("bag", "canvas", "flap") and not canopy:
         folds = np.sin(x*.075 + 3*noise(3, 2) + y*.009)
         wear += 2*folds + 3*np.sin(x*2) + 3*np.sin(y*2) - 4*(folds < -.87)
         wear += 7*noise(8, 4) - .08*y + 4
     if key in ("bag", "tarp"):
         wear += 7*noise(15) + grain - 12
-    if key in ("hull", "armor", "panel", "canvas", "cargo", "dust", "fleck"):
+    if key in ("hull", "armor", "panel", "canvas", "cargo", "dust", "fleck") and not canopy:
         wear += 7*noise(13,6) + 4*noise(12,46)
         wear -= np.maximum(y-122,0) * (.17 + .1*noise(14, 3))
         wear += np.where(noise(63)+.35*noise(8) > .92, 22, 0)
@@ -159,7 +172,7 @@ def surface(key, livery, vehicle=False):
     if key in ("earth", "gravel", "sod", "crete", "pad"):
         wear += 11*noise(8) + 11*noise(106) + grain*1.5
         wear+=10*noise(21)+14*noise(142)-22*(grain<-6)
-    if key in ("canvas","flap","tarp","flag","bag"):
+    if key in ("canvas","flap","tarp","flag","bag") and not canopy:
         # Folded hems and intermittent thread catches inside the UV gutter.
         wear+=12*(edge==8)-17*((edge==6)|(edge==13))
         wear+=24*((edge==10)&((x+y)%8<5))
@@ -184,9 +197,7 @@ def surface(key, livery, vehicle=False):
     if key in ("vent", "grille"):
         wear += np.where(y % 18 < 6, 35, -14)
     if key == "hazard":
-        wear += np.where((x+y*.48) % 63 < 31, 0, -130)
-    if key == "rim":
-        wear += 7*np.cos(np.hypot(x-128, y-128)*.92)
+        wear += np.where((x+y*.48) % 64 < 32, 0, -130)
     tile = Image.new("RGB", (256, 256), tuple(base.astype(int)))
     draw = ImageDraw.Draw(tile)
     if key == "serial" and rival:
@@ -236,21 +247,15 @@ def surface(key, livery, vehicle=False):
         draw.rectangle((42,50,102,83), "#cbc4a4")
         for i in range(57,81,6):
             draw.line((47,i,93,i), "#514632", 3)
-    if key == "hub":
-        for r, color in ((103,"#363632"), (98,"#aaa08b"), (94,"#575649"), (75,tuple(base.astype(int)))):
-            draw.ellipse((128-r,128-r,128+r,128+r),color)
-        for u,v in circle(10):
-            for radius, size, tint in ((85,7,"#21241f"), (53,8,"#373933"), (53,5,"#afaa96")):
-                a,b = 128+u*radius,128+v*radius
-                draw.ellipse((a-size,b-size,a+size,b+size),tint)
     color = np.asarray(tile) + wear[:,:,None]
     if rival and (key=="fleck" or vehicle and key in ("hull","armor","canvas")):
-        # Broken blocks of spruce and light lichen. Let large patches carry
-        # the pattern through the mip chain and reserve fine flecks for zoom.
+        # Keep the broad spruce and lichen patches crisp through the mip chain.
         field = noise(5,4)+.4*noise(13,9)+.16*noise(32)
-        patch = field[(y//7)*7,(x//6)*6]
         opacity = {"fleck":.96, "hull":.55, "armor":.42, "canvas":.35}[key]
-        for match, pigment in ((patch<-.38,"293629"),((patch>.36)&(patch<=.76),"88896b"),(patch>.76,"aba985")):
+        light = np.clip((field-.36)*11+.5,0,1)
+        pale = np.clip((field-.76)*11+.5,0,1)
+        dark = np.clip((-.38-field)*11+.5,0,1)
+        for match, pigment in ((dark,"293629"),(light-pale,"88896b"),(pale,"aba985")):
             color += (paint.rgb(pigment)-base)*(opacity*match[:,:,None])
     elif key == "fleck":
         # Broad patches remain distinct when several plates share a handful of pixels.
@@ -259,7 +264,7 @@ def surface(key, livery, vehicle=False):
         olive = paint.rgb(livery[1])*.54 + paint.rgb("545b42")*.46
         color += (olive-base)*shade[:,:,None]
         color += (paint.rgb(livery[2])*.61-base)*np.clip((-islands-.45)*10,0,1)[:,:,None]
-    if key in ("hull", "armor", "panel", "cargo", "cream", "dust", "team", "olive", "fleck"):
+    if key in ("hull", "armor", "panel", "cargo", "cream", "dust", "olive", "fleck") or (key=="team" and not vehicle):
         # Mineral splashes and rain streaks collect below the seams. Keep the
         # pigments separate from the underlying side colours and markings.
         runs = np.maximum(0, noise(47, 3)+.34*noise(109, 8)-.38)
@@ -267,37 +272,34 @@ def surface(key, livery, vehicle=False):
         flecks = noise(96)+noise(24)*.36 > .76
         deposits = np.clip(.31*mud**2 + .42*mud*flecks + .14*runs, 0, .68)
         color += (paint.rgb("826646")-color)*deposits[:,:,None]
-        chip = (edge<2+noise(21)*3) & (noise(87)+.48*noise(12)>.38)
-        color[chip] = paint.rgb("66635a") + grain[chip,None]*2
+        if not field_finish:
+            chip = (edge<2+noise(21)*3) & (noise(87)+.48*noise(12)>.38)
+            color[chip] = paint.rgb("66635a") + grain[chip,None]*2
     if key in ("glass", "visor"):
         # A cool sky band above a darker, broken horizon and rubber seal.
         sky = np.clip((126-y-.19*x+6*noise(16, 3))/28,0,1)
         color += sky[:,:,None]*np.array([4,14,22])
         color += np.clip(1-abs(x+.46*y-126)/14,0,1)[:,:,None]*13
         color *= np.clip(.56+edge*.055,.56,1)[:,:,None]
-        if vehicle:
-            # Salt at the seal and the arch swept clear by the cab wiper.
-            arc = np.hypot(x-93,y-252)
-            film = np.clip((arc-191)/8,0,1)+np.clip((77-arc)/18,0,1)
-            color += (film*np.clip(.53+noise(39)*.58,0,1))[:,:,None]*[30,23,11]
-            color += np.exp(-((x+.41*y-127)/3)**2)[:,:,None]*[12,18,20]
     if key in ("tire", "coal", "rim", "rubber"):
         color += np.maximum(0,noise(14)+.6*noise(65)-.22)[:,:,None]*np.array([23,16,10])
-    if key in ("steel","alloy","rust","hull","armor","dust","panel","rib","roof"):
+    if not vehicle and key in ("steel","alloy","rust","hull","armor","dust","panel","rib","roof"):
         # Flaked primer at exposed edges and narrow oxide tails below chips.
         exposed = np.clip(1-edge/12,0,1)
         worn = noise(21)+noise(79)*.44+exposed*.75
         chip = np.clip((worn-1.04)*6,0,1)
-        stain = np.maximum.reduce([np.roll(chip,k,axis=0)*(1-k/25) for k in range(1,25)])
+        stain = np.zeros_like(chip)
+        for k in range(1,25):
+            stain[GUTTER+k:] = np.maximum(stain[GUTTER+k:], chip[GUTTER:-k]*(1-k/25))
         color += (paint.rgb("844c2c")-color)*(.29*stain)[:,:,None]
         color += (paint.rgb("635e51")+grain[:,:,None]*3-color)*(.82*chip)[:,:,None]
-    if vehicle or key in ("fleck","canvasroll"):
-        height = field_wear(key,x,y,edge)
+    if damage is not None:
         if key in ("alloy","steel"):
-            color += height[:,:,None]*41
+            color += damage[:,:,None]*41
             color += (10*noise(3,9)+5*noise(5,102))[:,:,None]
         elif key in ("canvas","canvasroll"):
-            color += height[:,:,None]*(38 if key=="canvasroll" else 28)
+            color *= .9
+            color += damage[:,:,None]*(38 if key=="canvasroll" else 28)
             color += np.maximum(0,noise(7,3)+.45*noise(17,13))[:,:,None]*[23,20,15]
         elif key!="glass":
             # Chalky sun fade on exposed flats, long dirty runs dragged
@@ -307,26 +309,24 @@ def surface(key, livery, vehicle=False):
             runs = np.clip(noise(31,4)+.51*noise(93,7)-.38,0,1)
             color -= (runs*np.clip((y-39)/143,0,1))[:,:,None]*[22,23,24]
             primer = paint.rgb("726453")+grain[:,:,None]*2
-            color += (primer-color)*np.clip(-height*2,0,1)[:,:,None]
-            color += np.maximum(0,height)[:,:,None]*32
-    return paint.image(color)
+            color += (primer-color)*np.clip(-damage*2,0,1)[:,:,None]
+            color += np.maximum(0,damage)[:,:,None]*32
+    return color
 
 
-def finish_normal(key, vehicle=False):
-    """Tangent-space relief shared by all liveries. Paint, shadows and glass
-    reflections aren't height, so build this from physical features only."""
+def finish_height(key, coords, texture, damage):
+    """Paint, shadows and reflections aren't height. Only emboss physical features."""
     rng = np.random.default_rng(2539 + list(COLORS).index(key))
-    y,x = np.mgrid[:256,:256]
-    edge = np.minimum.reduce((x,y,255-x,255-y))-17
-    height = .05*paint.noise(rng,256,256,76)+relief(key,x,y,edge)
-    if key in ("panel","cargo","flap","pad","grille","serial","louver"):
+    x,y,edge = coords
+    height = .05*paint.noise(rng,256,256,76)+texture
+    if key in FRAMED:
         height += np.clip((edge-2)*.42,0,1.2)
         if key in ("panel","cargo","flap","serial","louver"):
             radius = np.hypot(np.minimum(x,256-x)-28,np.minimum(y,256-y)-28)
             height += np.clip((5-radius)*.31,0,1)
     if key in ("vent","grille"):
         height += np.interp(y%18,[0,3,6,9,15,18], [0,.9,.9,0,0,0])
-    if key in ("canvas","tarp","flap","bag","web","flag"):
+    if key in ("canvas","flap","bag","flag") and damage is None:
         height += .46*np.sin(.075*x+paint.noise(rng,256,256,4)*3)
         height += .055*(np.sin(x*2)+np.sin(y*2))
         height += .36*((edge>6)&(edge<13))
@@ -334,31 +334,66 @@ def finish_normal(key, vehicle=False):
         height+=.23*paint.noise(rng,256,256,95)+.12*paint.noise(rng,256,256,158)
     if key in ("plank","wood","log","crate"):
         height+=.22*paint.noise(rng,256,256,6,92)
-    if key in ("hub","rim"):
-        radius = np.hypot(x-128,y-128)
-        height += .24*np.cos(radius*.64) * np.clip((radius-80)/16,0,1)
     if key in ("glass","visor","night"):
         height *= 0
-    if vehicle or key in ("fleck","canvasroll"):
-        height += field_wear(key,x,y,edge)
-    dy,dx = np.gradient(height)
-    normal = np.stack([-dx,dy,np.ones_like(dx)],axis=2)
-    normal /= np.linalg.norm(normal,axis=2,keepdims=True)
-    return paint.image(127.5+127.5*normal)
+    if damage is not None:
+        height += damage
+    return height
+
+
+def swatch_image(data, wrap_u, wrap_v):
+    """Part.face uses the inner .864 of a tile. Continue a full cycle of
+    paint.noise through the gutter, or mirror the edge of a discrete panel."""
+    for axis, repeat in enumerate((wrap_v,wrap_u)):
+        if repeat:
+            u = (np.arange(256)+.5-256*INSET)/(1-2*INSET)
+            i = np.floor(u).astype(int)
+            src = np.moveaxis(data,axis,-1)
+            a,b = src[...,i%256],src[...,(i+1)%256]
+            data = np.moveaxis(a+(b-a)*(u-i),-1,axis)
+    if data.ndim==2:
+        # Differentiate the continuous height before mirroring the normals,
+        # so the rim of a plate doesn't acquire a reversed highlight.
+        dy,dx = np.gradient(data)
+        normal = np.stack([-dx,dy,np.ones_like(dx)],axis=2)
+        normal /= np.linalg.norm(normal,axis=2,keepdims=True)
+        data = 127.5+127.5*normal
+    mirror = np.pad(np.arange(GUTTER,256-GUTTER),GUTTER,mode="symmetric")
+    if not wrap_v:
+        data = data[mirror]
+    if not wrap_u:
+        data = data[:,mirror]
+    return paint.image(data)
 
 
 @lru_cache(maxsize=1)
 def paint_fleet():
     normals = Image.new("RGB", (2048, 2048), (128,128,255))
+    sheets = {suffix: Image.new("RGB", normals.size, "#"+livery[1]) for suffix,livery in LIVERIES.items()}
+    y,x = np.mgrid[:256,:256]
+    ends = np.minimum(y,255-y)-GUTTER
+    frame = np.minimum(ends,np.minimum(x,255-x)-GUTTER)
     tiles = [(key,xy,False) for key,xy in ATLAS.tiles.items()]
     tiles.extend((key,FLEET.tiles[key],True) for key in FLEET_TILES)
     for key, (column, row), vehicle in tiles:
-        normals.paste(finish_normal(key,vehicle), (column*256, row*256))
+        # A finish shared by plates and cylinders can wear at the ends,
+        # but has no physical edge where the cylinder closes.
+        wrap_u = (key in ("coal","tire","silver","web","rope","lamp","red","amber","hazard",
+                          "trim","olive","cream","tarp","rim","rubber","canvasroll") or
+                  vehicle and key in ("hull","armor","dust","team","canvas","alloy","steel"))
+        wrap_v = vehicle and key=="canvas"
+        coords = x,y,ends if wrap_u else frame
+        texture = relief(key,*coords,wrap_u)
+        worn = (vehicle and key not in ("team","aid")) or key in ("fleck","canvasroll")
+        damage = field_wear(key,*coords) if worn else None
+        at = column*256, row*256
+        height = finish_height(key,coords,texture,damage)
+        normals.paste(swatch_image(height,wrap_u,wrap_v),at)
+        for suffix,livery in LIVERIES.items():
+            color = surface(key,livery,vehicle,coords,texture,damage)
+            sheets[suffix].paste(swatch_image(color,wrap_u,wrap_v),at)
     normals.save(MODELS / f"{ATLAS.name}_Normal.png")
-    for suffix, livery in LIVERIES.items():
-        sheet = Image.new("RGB", (2048, 2048))
-        for key, (column, row), vehicle in tiles:
-            sheet.paste(surface(key,livery,vehicle), (column*256, row*256))
+    for suffix, sheet in sheets.items():
         sheet.save(MODELS / f"{ATLAS.name}{suffix}.png")
 
 
@@ -369,8 +404,11 @@ class FieldModel(Model):
         self.refresh_paint = True
 
     def export(self, material):
-        if self.refresh_paint or not all((MODELS / f"{ATLAS.name}{suffix}.png").exists()
-                                         for suffix in LIVERIES):
+        complete = all((MODELS / f"{ATLAS.name}{suffix}.png").is_file()
+                       for suffix in (*LIVERIES, "_Normal"))
+        if not complete:
+            paint_fleet.cache_clear()
+        if self.refresh_paint or not complete:
             paint_fleet()
         group = bpy.data.collections.new(self.name)
         bpy.context.scene.collection.children.link(group)
