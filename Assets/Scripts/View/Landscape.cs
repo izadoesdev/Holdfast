@@ -620,11 +620,11 @@ namespace Siltline
             UploadGround(mesh,vertices,count,dx==1 ? endTriangles : dz==1 ? sideTriangles : cornerTriangles);
         }
 
-        void Fill(Tile patch,bool fine)
+        void Fill(Tile patch,bool fine,bool undug=false)
         {
             patch.Fine=fine;
             int edges=fine ? Edges : Size;
-            Recompute(patch,0,0,edges,edges);
+            Recompute(patch,0,0,edges,edges,fine && !undug);
             UploadGround(patch.Mesh,vertices,fine);
         }
 
@@ -666,7 +666,7 @@ namespace Siltline
 
         // Heights, colours and normals for lattice points x0..x1, z0..z1.
         // Sample one point beyond the rim so both sides see the same slope.
-        void Recompute(Tile patch, int x0, int z0, int x1, int z1)
+        void Recompute(Tile patch, int x0, int z0, int x1, int z1, bool excavated)
         {
             Vector2 start = (Vector2)patch.Key*Size;
             float step = patch.Fine ? .5f : 1;
@@ -676,8 +676,12 @@ namespace Siltline
             for (int x = x0-1; x <= x1+1; ++x)
             {
                 var p = start+new Vector2(x*step,z*step);
-                float mask = patch.Fine ? field.CutWeight(p) : 0;
-                float h = field.Bed(p)+Battlefield.Deformation(mask);
+                float mask = 0, h = field.Bed(p);
+                if (excavated)
+                {
+                    mask = field.CutWeight(p);
+                    h += Battlefield.Deformation(mask);
+                }
                 heights[(z-z0+1)*span+(x-x0+1)] = h;
                 if (x < x0 || x > x1 || z < z0 || z > z1) continue;
                 ref var vertex = ref vertices[z*side+x];
@@ -694,7 +698,7 @@ namespace Siltline
 
         void UpdateGround(Tile patch)
         {
-            Recompute(patch,patch.X0,patch.Z0,patch.X1,patch.Z1);
+            Recompute(patch,patch.X0,patch.Z0,patch.X1,patch.Z1,true);
             const int side=Edges+1;
             const MeshUpdateFlags keep=MeshUpdateFlags.DontRecalculateBounds;
             int width=patch.X1-patch.X0+1;
@@ -783,7 +787,9 @@ namespace Siltline
                 }
                 var patch = ahead[nearest];
                 ahead.RemoveAt(nearest);
-                if (!patch.Fine) Fill(patch,true);
+                // Mark includes the halo used by normals. Any cut reaching
+                // that halo would already have refined this patch above.
+                if (!patch.Fine) Fill(patch,true,undug:true);
             }
         }
 

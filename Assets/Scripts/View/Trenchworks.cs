@@ -33,6 +33,8 @@ namespace Siltline
             public readonly List<List<Vector2>> BagPositions = new();
             public readonly List<bool> Dirty = new List<bool>();
             public readonly List<(Vector2 at,Vector2 toward)> Openings = new();
+            // Where the last cut begins in its mesh, before the end cap and steps.
+            public (int cut,int vertices,int indices,int bags) Tail;
             public Vector2 Mid;
             public float Reach;
             public readonly List<(int chunk,Vector2 foot,Vector2 sill)> Steps = new();
@@ -319,30 +321,56 @@ namespace Siltline
 
         void Build(Run run, int chunk)
         {
-            positions.Clear(); normals.Clear(); colors.Clear(); grains.Clear(); triangles.Clear();
+            int cuts = run.Points.Count-1;
+            int from = chunk*ChunkCuts, to = Mathf.Min(cuts,from+ChunkCuts);
+            var mesh = run.Meshes[chunk];
+            // Extending an open run changes the old tip's mitre and cap. The
+            // earlier cuts still fit. Junctions and closed runs rebuild in full.
+            bool open = !run.Ring && run.Openings.Count == 0 && run.Points[0] != run.Points[cuts];
+            var tail = run.Tail;
+            int kept = 0;
+            if (open && tail.cut > from && tail.cut < to)
+            {
+                mesh.GetVertices(positions);
+                mesh.GetNormals(normals);
+                mesh.GetColors(colors);
+                mesh.GetUVs(0,grains);
+                mesh.GetTriangles(triangles,0);
+                int trim = positions.Count-tail.vertices;
+                positions.RemoveRange(tail.vertices,trim);
+                normals.RemoveRange(tail.vertices,trim);
+                colors.RemoveRange(tail.vertices,trim);
+                grains.RemoveRange(tail.vertices,trim);
+                triangles.RemoveRange(tail.indices,triangles.Count-tail.indices);
+                from = tail.cut;
+                kept = tail.bags;
+            }
+            else
+            {
+                positions.Clear(); normals.Clear(); colors.Clear(); grains.Clear(); triangles.Clear();
+            }
             // A new junction can remove part of a parapet. Retire the old
             // contacts together with the mesh, including its upper course.
             laying=run.BagPositions[chunk];
-            foreach (var point in laying)
+            for (int j=kept;j<laying.Count;j++)
             {
+                var point=laying[j];
                 var cell=parapets[Vector2Int.FloorToInt(point)];
                 for (int i=cell.Count-1;i>=0;i--)
                     if (cell[i].At.Equals(point)) { cell.RemoveAt(i); break; }
             }
-            laying.Clear();
+            laying.RemoveRange(kept,laying.Count-kept);
             seed = run.Seed;
-            int cuts = run.Points.Count-1;
-            int from = chunk*ChunkCuts, to = Mathf.Min(cuts,from+ChunkCuts);
             var start = Joint(run,from);
             for (int i = from; i < to; ++i)
             {
+                if (i == cuts-1) run.Tail = open ? (i,positions.Count,triangles.Count,laying.Count) : default;
                 var end = Joint(run,i+1);
                 Segment(run,i,cuts,start,end);
                 start = end;
             }
             foreach (var step in run.Steps)
                 if (step.chunk==chunk) Landing(step.foot,step.sill,run.Ring);
-            var mesh = run.Meshes[chunk];
             Upload(mesh);
         }
 

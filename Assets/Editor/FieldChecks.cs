@@ -2608,6 +2608,16 @@ namespace Siltline.Editor
                 return live.SelectMany(m=>m.triangles.Select(i=>m.points[i]));
             }
 
+            // Extending the tip changes the previous cut's mitre, even when
+            // the next cut starts a new mesh.
+            foreach (int length in new[]{8,10})
+            {
+                var a=new Vector2(185,100+length*2);
+                var tip=a+Vector2.right*length;
+                Compare("extending a bend at "+length,()=>Line(a,Vector2.right,length),
+                    ()=>Line(tip,new Vector2(.8f,.6f),2));
+            }
+
             // Face 2 straddles the seam between the last and first meshes of the ring.
             var plan=Blueprint.Of(Works.Outpost);
             var site=ClearSite(game,Works.Outpost,game.Company.Yard,
@@ -2639,7 +2649,7 @@ namespace Siltline.Editor
                 }
                 Require(high>0 && high<.2f,$"T at {fork} has {high*100:F1} cm above the through floor");
             }
-            return "sloped runners, outer bend, late outpost spur and both T digging orders";
+            return "sloped runners, outer bend, extended tips, late outpost spur and both T digging orders";
         }
 
         static string TrenchLinks(Vale vale)
