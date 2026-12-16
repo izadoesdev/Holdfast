@@ -4,10 +4,19 @@
     python3 Tools/stage.py --guard         = python3 Tools/siltline.py guard
     python3 Tools/stage.py --import-meta   = python3 Tools/siltline.py import-meta
 """
+import argparse
 import sys
 
 from siltline import main
 
+
+def command(argv):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    modes = parser.add_mutually_exclusive_group()
+    for name in ("guard", "import-meta"):
+        modes.add_argument("--"+name, dest="command", action="store_const", const=name)
+    return parser.parse_args(argv).command or "stage"
+
+
 if __name__ == "__main__":
-    flag = sys.argv[1] if len(sys.argv) > 1 else ""
-    sys.exit(main([{"--guard": "guard", "--import-meta": "import-meta"}.get(flag, "stage")]))
+    sys.exit(main([command(sys.argv[1:])]))

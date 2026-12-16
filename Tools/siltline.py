@@ -68,6 +68,7 @@ WINDOWED = {"bench": ["-siltline-bench"], "hitch": ["-siltline-hitch"]}
 # Fresh process state is part of startup, persistence, input and timing checks.
 ISOLATED = {"updates", "lan", "daylight", "flow", "towns", "menus", "snow", "session", "load", "soak", "overview", "distant", "radio", "mortar", *WINDOWED}
 BATCH_FLAG = "-siltline-scenarios"
+SCENARIO_TIMEOUT = 900
 SCENARIO_LINES = re.compile(r"passed|FAILED|Exception|BENCH|Bench complete|hitch", re.I)
 
 
@@ -130,8 +131,12 @@ def playing(table=None):
         return None
 
 
+def play_blocks_launch():
+    return os.environ.get("SILTLINE_IGNORE_PLAY") != "1" and playing()
+
+
 def wait_until_not_playing():
-    if os.environ.get("SILTLINE_IGNORE_PLAY") == "1" or not playing():
+    if not play_blocks_launch():
         return
     say("Siltline is being played (its window is in front): waiting until it is closed or in the background. "
         "SILTLINE_IGNORE_PLAY=1 skips the wait.")
@@ -174,29 +179,14 @@ def idle_seconds():
         return 0.0
 
 
-def wait_until_user_away():
-    """A windowed player takes focus: open one only while nobody is using the Mac.
-
-    Windows that pop up every few seconds steal focus from the game being
-    played and from whatever else the user is doing, which reads as freezes.
-    Wait until there has been no input for five minutes or the screen is
-    locked (windowed players hang while the display sleeps, so locked waits
-    too). SILTLINE_ALLOW_WINDOW=1 skips the wait.
-    """
+def can_open_window():
+    """A player takes focus and can hang on a sleeping display."""
     if os.environ.get("SILTLINE_ALLOW_WINDOW") == "1":
-        return
-    announced = False
-    while True:
-        front = subprocess.run(["lsappinfo", "info", "-only", "name", subprocess.run(
-            ["lsappinfo", "front"], capture_output=True, text=True, timeout=10).stdout.strip()],
-            capture_output=True, text=True, timeout=10).stdout
-        if idle_seconds() >= 300 and "loginwindow" not in front:
-            return
-        if not announced:
-            say("A windowed scenario takes focus: waiting until the Mac has been idle for 5 minutes "
-                "(and the screen is unlocked). SILTLINE_ALLOW_WINDOW=1 skips the wait.")
-            announced = True
-        time.sleep(20)
+        return True
+    front = subprocess.run(["lsappinfo", "info", "-only", "name", subprocess.run(
+        ["lsappinfo", "front"], capture_output=True, text=True, timeout=10).stdout.strip()],
+        capture_output=True, text=True, timeout=10).stdout
+    return idle_seconds() >= 300 and "loginwindow" not in front
 
 
 def tree(roots, table):
@@ -237,12 +227,12 @@ def unity_slots():
 
 
 @contextmanager
-def unity_slot(count=1):
-    """Reserve a whole LAN session together. Never hold partial groups while
-    waiting. A session larger than the pool uses all slots exclusively."""
+def unity_slot(count=1, *, windowed=False):
+    """Reserve all seats together. Recheck focus and idle time on admission,
+    releasing every lock before waiting for slots, the game or the user."""
     GUARD_DIR.mkdir(parents=True, exist_ok=True)
     slots = unity_slots()
-    waiting = False
+    waiting = announced = False
     while True:
         needed = min(slots, count)
         with ExitStack() as locks:
@@ -253,17 +243,27 @@ def unity_slot(count=1):
                 except BlockingIOError:
                     continue
                 needed -= 1
-                if needed:
-                    continue
-                if waiting:
-                    wait_until_not_playing()
+                if not needed:
+                    break
+            if not needed:
+                blocked = play_blocks_launch()
+                if not blocked and (not windowed or can_open_window()):
                     start_guard()
-                yield
-                return
-        if not waiting:
-            say(f"Waiting for {min(slots, count)} of {slots} Unity slots")
-            waiting = True
-        time.sleep(.25)
+                    yield
+                    return
+        if needed:
+            if not waiting:
+                say(f"Waiting for {min(slots, count)} of {slots} Unity slots")
+                waiting = True
+            time.sleep(.25)
+        elif blocked:
+            wait_until_not_playing()
+        else:
+            if not announced:
+                say("A windowed scenario takes focus: waiting until the Mac has been idle for 5 minutes "
+                    "(and the screen is unlocked). SILTLINE_ALLOW_WINDOW=1 skips the wait.")
+                announced = True
+            time.sleep(20)
 
 
 def waiting_runs(runs, table, slots):
@@ -372,6 +372,13 @@ def start_guard():
 
 # ------------------------------------------------------------------- staging
 
+def input_directories(root):
+    """Staging, release verification and watch follow the same saved files."""
+    for folder in INPUTS:
+        for directory, _, names in os.walk(root/folder):
+            yield directory, (name for name in names if not name.startswith("."))
+
+
 def same_bytes(src, dst):
     # filecmp caches by size and mtime, which can both survive an edit.
     with open(src, "rb") as a, open(dst, "rb") as b:
@@ -412,26 +419,29 @@ def stage():
         previous = json.loads(cache.read_bytes())
     except (FileNotFoundError, ValueError):
         previous = {}
+    sources = {}
+    for directory, files in input_directories(ROOT):
+        prefix = os.path.relpath(directory, ROOT)
+        for name in files:
+            src = os.path.join(directory, name)
+            new = os.stat(src)
+            if stat.S_ISREG(new.st_mode):
+                sources[os.path.join(prefix, name)] = src, new
+
+    # Claim additions before the first copy. After an interruption every
+    # possible leftover is still ours, even if its source has since gone.
+    if not before.issuperset(sources) or not record.exists():
+        STAGE.mkdir(parents=True, exist_ok=True)
+        save_key(record, "\n".join(sorted(before | sources.keys())))
     now, copied = {}, 0
-    for folder in INPUTS:
-        for directory, _, files in os.walk(ROOT/folder):
-            prefix = os.path.relpath(directory, ROOT)
-            target = os.path.join(STAGE, prefix)
-            for name in files:
-                if name.startswith("."):
-                    continue
-                rel = os.path.join(prefix, name)
-                src, dst = os.path.join(directory, name), os.path.join(target, name)
-                new = os.stat(src)
-                if stat.S_ISREG(new.st_mode):
-                    now[rel], changed = stage_file(src, dst, new, previous.get(rel))
-                    copied += changed
+    for rel, (src, new) in sources.items():
+        now[rel], changed = stage_file(src, os.path.join(STAGE, rel), new, previous.get(rel))
+        copied += changed
     gone = before-now.keys()
     for rel in gone:
         (STAGE/rel).unlink(missing_ok=True)
-    if before != now.keys() or not record.exists():
-        STAGE.mkdir(parents=True, exist_ok=True)
-        record.write_text("\n".join(sorted(now)))
+    if gone:
+        save_key(record, "\n".join(sorted(now)))
     if previous != now:
         cache.write_bytes(json.dumps(now).encode())
     return copied, len(gone)
@@ -541,12 +551,14 @@ def diagnose(log_text):
     return None
 
 
-def run_logged(*args, reserved=False, **kwargs):
-    with nullcontext() if reserved else unity_slot():
-        return _run_logged(*args, **kwargs)
+def run_logged(command, *args, reserved=False, **kwargs):
+    with nullcontext() if reserved else unity_slot(windowed="-batchmode" not in command):
+        if "-check-flow" in command:
+            command = [*command, "-flow-start-ms", str(time.time_ns()//1_000_000)]
+        return _run_logged(command, *args, **kwargs)
 
 
-def _run_logged(command, log, timeout, show, done=None, grace=60, progress=None, watch=None):
+def _run_logged(command, log, timeout, show, done=None, grace=60, progress=None, watch=None, env=None, cancel=None):
     """Run a command at nice 12, following its log, and return (exit code, log text).
 
     Prints the log lines `show` matches while it runs. Once a line matches
@@ -555,18 +567,15 @@ def _run_logged(command, log, timeout, show, done=None, grace=60, progress=None,
     for minutes freeing memory at exit after a cold import.) On timeout or
     Ctrl-C everything it started is stopped.
     """
-    if "-batchmode" not in command:
-        wait_until_user_away()
-        wait_until_not_playing()
     log.parent.mkdir(parents=True, exist_ok=True)
     log.unlink(missing_ok=True)
     process = subprocess.Popen(NICE+command, stdin=subprocess.PIPE if watch else subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, start_new_session=True)
+                               stderr=subprocess.DEVNULL, start_new_session=True, env=env)
     deadline, offset, partial, text = time.monotonic()+timeout, 0, "", []
     helpers = {}  # helpers: pid -> command, so a reused pid is never signalled
     finished = None
 
-    def follow():
+    def follow(final=False):
         nonlocal offset, partial, finished, deadline
         try:
             with open(log, errors="replace") as handle:
@@ -577,6 +586,8 @@ def _run_logged(command, log, timeout, show, done=None, grace=60, progress=None,
             return
         lines = (partial+chunk).split("\n")
         partial = lines.pop()
+        if final and partial:
+            lines.append(partial)
         for line in lines:
             line = STAMP.sub("", line)
             text.append(line)
@@ -590,6 +601,8 @@ def _run_logged(command, log, timeout, show, done=None, grace=60, progress=None,
     next_scan = 0
     try:
         while process.poll() is None:
+            if cancel and cancel.is_set():
+                raise Failure("LAN session cancelled")
             try:  # remember every helper it starts; some leave its process group
                 if time.monotonic() >= next_scan:
                     next_scan = time.monotonic()+2
@@ -603,7 +616,7 @@ def _run_logged(command, log, timeout, show, done=None, grace=60, progress=None,
             if finished and time.monotonic() > finished+grace:
                 say(f"  (stopped after {grace:.0f} s stuck in shutdown; the work had finished)")
                 stop(process, helpers)
-                follow()
+                follow(final=True)
                 return None, "\n".join(text)
             if time.monotonic() > deadline:
                 raise RunTimeout(f"timed out after {seconds(timeout)}; see {log.relative_to(ROOT)}")
@@ -621,12 +634,12 @@ def _run_logged(command, log, timeout, show, done=None, grace=60, progress=None,
         raise Failure("interrupted; everything it started was stopped")
     except Exception:
         stop(process, helpers)
-        follow()
+        follow(final=True)
         raise
     finally:
         if watch and process.stdin:
             process.stdin.close()
-    follow()
+    follow(final=True)
     stop(process, helpers)  # helpers that outlived it
     return process.returncode, "\n".join(text)
 
@@ -697,12 +710,8 @@ def phases(log):
 # ------------------------------------------------------------------ commands
 
 def cmd_stage(_):
-    wait_until_not_playing()
-    start_guard()
     with StageLock("stage"):  # never under a running check or build
-        require_closed_stage()
-        copied, removed = stage()
-    return f"staged {copied} changed, {removed} removed: {STAGE}"
+        return f"{prepare()}: {STAGE}"
 
 
 CHECK_LINES = re.compile(r"passed in \d+ s|Alder passed|Exception:|"+FIELD_FAILURE.pattern)
@@ -801,13 +810,11 @@ class ReleaseDigests:
 def release_inputs(platform, hash_file, staged=False, args=None):
     """Hash saved inputs (including ProjectVersion), not Git state or timestamps."""
     def paths(root):
-        for folder in INPUTS:
-            for directory, _, names in os.walk(root/folder):
-                hash_file.watch(Path(directory))
-                prefix = os.path.relpath(directory, root)
-                for name in names:
-                    if not name.startswith("."):
-                        yield os.path.join(prefix, name)
+        for directory, names in input_directories(root):
+            hash_file.watch(Path(directory))
+            prefix = os.path.relpath(directory, root)
+            for name in names:
+                yield os.path.join(prefix, name)
 
     entries = {}
     for rel in paths(ROOT):
@@ -977,18 +984,19 @@ def cmd_build(options):
         Path(options.out).resolve() if options.out else (RELEASE_APP if options.release else CHECK_APP))
     if platform == "mac" and app.suffix != ".app":
         raise Failure("Mac player output must end in .app")
+    # Keep another build from replacing this app between scenario launches.
     with StageLock("build"):
         summary = build_output(options, platform, app)
         if options.scenarios:
             say(summary)
             return cmd_scenario(argparse.Namespace(app=app, names=options.scenarios, isolated=False,
-                                                  extra=options.extra, timeout=900))
+                                                  extra=options.extra, timeout=SCENARIO_TIMEOUT))
         return summary
 
 
 def check_reused_player(options, platform, settings, inputs, hashes):
-    # A player hit never reuses a test result. Unity can generate assets
-    # during checks so validate the inputs again before publishing a copy.
+    # A fresh build can include newly generated assets. An existing player
+    # predates them, so even additions invalidate it after checks.
     if not options.check:
         return ""
     summary = run_checks(options.check, options.timeout)
@@ -1168,10 +1176,10 @@ def cmd_package(options):
 
 
 def executable(app):
-    found = glob.glob(str(app/"Contents"/"MacOS"/"*"))
-    if not found:
-        raise Failure(f"no player at {app}; run `python3 Tools/siltline.py build` first")
-    return found[0]
+    for path in (app/"Contents"/"MacOS").glob("*"):
+        if not path.name.startswith(".") and path.is_file():
+            return str(path)
+    raise Failure(f"no player at {app}; run `python3 Tools/siltline.py build` first")
 
 
 def scenario_support(app, names):
@@ -1225,8 +1233,6 @@ def batch_results(names, text):
 
 
 def run_batch(player, names, timeout):
-    wait_until_not_playing()
-    start_guard()
     log = LOGS/"scenario-batch.log"
     for name in names:
         (LOGS/f"scenario-{name}.log").unlink(missing_ok=True)
@@ -1249,6 +1255,78 @@ def run_batch(player, names, timeout):
     return passed
 
 
+def scenario_complete(name, text, extra):
+    if name == "bench":
+        return bool(re.search(r"^Bench complete$", text, re.M))
+    if name == "hitch":
+        # The tour prints its total before attempting the optional trace save.
+        return bool(re.search(r"^HITCH total \d+ frames: ", text, re.M) and
+                    ("-hitch-trace" not in extra or re.search(r"^HITCH trace saved True to ", text, re.M)))
+    return bool(re.search(r"^Headless check passed(?::|$)", text, re.M))
+
+
+def run_lan(log, extra, launch):
+    """Hold all seats until every guest finishes or the host fails."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    players = 2
+    if "-lan-players" in extra:
+        i = extra.index("-lan-players")+1
+        if extra[i:i+1] not in (["2"], ["3"], ["4"]):
+            raise Failure("use -lan-players 2, 3 or 4, including the host")
+        players = int(extra[i])
+    with unity_slot(players), ThreadPoolExecutor(max_workers=players-1) as pool:
+        cancelled = Event()
+        try:
+            guests = {}
+            for seat in range(1, players):
+                path = LOGS/("scenario-lan-guest.log" if seat == 1 else f"scenario-lan-guest{seat}.log")
+                guests[path] = pool.submit(launch, path, ["-lan-guest","-lan-seat",str(seat)], cancel=cancelled)
+            if not launch(log, ["-lan-host"]):
+                return False
+            ok = True
+            for path, guest in guests.items():
+                if not guest.result():
+                    say(f"  guest failed: {path.relative_to(ROOT)}")
+                    ok = False
+            return ok
+        finally:
+            cancelled.set()  # before the executor joins any remaining guests
+
+
+def run_scenario(player, name, options):
+    log = LOGS/f"scenario-{name}.log"
+    args = SCENARIOS.get(name) or WINDOWED[name]
+    clock = time.monotonic()
+    def launch(path, extra, **kwargs):
+        command = [player, *args, "-logFile", str(path), *options.extra, *extra, *PRIORITY]
+        code, text = run_logged(command, path, options.timeout, SCENARIO_LINES, reserved=name=="lan", **kwargs)
+        return code == 0 and scenario_complete(name, text, options.extra)
+
+    try:
+        if name == "updates":
+            fixture = PLATFORMS/"Siltline-mac.zip"
+            if not fixture.is_file():
+                raise Failure("updates needs the published Mac ZIP in SILTLINE_RELEASE_FOLDER")
+            ok = launch(log, ["-update-archive", str(fixture)])
+        elif name == "lan":
+            ok = run_lan(log, options.extra, launch)
+        elif name == "flow":
+            with tempfile.TemporaryDirectory() as folder:
+                env = dict(os.environ, SILTLINE_FLOW_DIR=folder)
+                ok = launch(log, [], env=env)
+                if ok:
+                    log = LOGS/"scenario-flow-read.log"
+                    ok = launch(log, ["-flow-read"], env=env)
+        else:
+            ok = launch(log, [])
+    except Failure as failure:
+        say(f"  {name}: {failure}")
+        ok = False
+    say(f"{name}: {'passed' if ok else 'FAILED'} in {seconds(time.monotonic()-clock)} ({log.relative_to(ROOT)})")
+    return ok
+
+
 def cmd_scenario(options):
     names = options.names or ["smoke"]
     unknown = [n for n in names if n not in SCENARIOS and n not in WINDOWED]
@@ -1262,72 +1340,30 @@ def cmd_scenario(options):
     failed = []
     batch = supported and not options.isolated and not options.extra
     groups = list(scenario_groups(names, batch))
+    LOGS.mkdir(parents=True, exist_ok=True)
     while groups:
         group = groups.pop(0)
-        if len(group) > 1:
+        # Keep the public log paths stable for tools like flow.py. A batch
+        # also writes each individual log, so lock overlapping sets in order.
+        with ExitStack() as locks:
+            logs = set(group)
+            if len(group) > 1:
+                logs.add("batch")
+            for name in sorted(logs):
+                lock = locks.enter_context((LOGS/f".scenario-{name}.lock").open("a"))
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    say(f"Waiting for another run using scenario-{name}.log")
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+            if len(group) == 1:
+                if not run_scenario(player, group[0], options):
+                    failed.append(group[0])
+                continue
             passed = run_batch(player, group, options.timeout)
             if passed < len(group):
                 failed.append(group[passed])
                 groups[:0] = [[n] for n in group[passed+1:]]
-            continue
-        name = group[0]
-        wait_until_not_playing()
-        if name in WINDOWED:
-            wait_until_user_away()
-        start_guard()
-        log = LOGS/f"scenario-{name}.log"
-        args = SCENARIOS.get(name) or WINDOWED[name]
-        clock = time.monotonic()
-        try:
-            def launch(path, extra):
-                code, text = run_logged([player]+args+["-logFile", str(path)]+options.extra+extra+PRIORITY, path, options.timeout,
-                                        SCENARIO_LINES, reserved=name=="lan")
-                return code == 0 and ("Headless check passed" in text or name in WINDOWED)
-
-            if name == "updates":
-                fixture = PLATFORMS/"Siltline-mac.zip"
-                if not fixture.is_file():
-                    raise Failure("updates needs the published Mac ZIP in SILTLINE_RELEASE_FOLDER")
-                ok = launch(log, ["-update-archive", str(fixture)])
-            elif name == "lan":
-                # Independent players share only real sockets. Keep guest logs
-                # separate and require every seat to pass, including a rejoin.
-                from concurrent.futures import ThreadPoolExecutor
-                players = 2
-                if "-lan-players" in options.extra:
-                    i = options.extra.index("-lan-players")+1
-                    if options.extra[i:i+1] not in (["2"], ["3"], ["4"]):
-                        raise Failure("use -lan-players 2, 3 or 4, including the host")
-                    players = int(options.extra[i])
-                with unity_slot(players), ThreadPoolExecutor(max_workers=players-1) as pool:
-                    guests = {}
-                    for seat in range(1, players):
-                        path = LOGS/("scenario-lan-guest.log" if seat == 1 else f"scenario-lan-guest{seat}.log")
-                        guests[path] = pool.submit(launch, path, ["-lan-guest","-lan-seat",str(seat)])
-                    ok = launch(log, ["-lan-host"])
-                    for path, guest in guests.items():
-                        if not guest.result():
-                            say(f"  guest failed: {path.relative_to(ROOT)}")
-                            ok = False
-            elif name == "flow":
-                with tempfile.TemporaryDirectory() as folder:
-                    os.environ["SILTLINE_FLOW_DIR"] = folder
-                    try:
-                        ok = launch(log, ["-flow-start-ms", str(time.time_ns()//1_000_000)])
-                        if ok:
-                            wait_until_not_playing()
-                            ok = launch(LOGS/"scenario-flow-read.log",
-                                        ["-flow-read", "-flow-start-ms", str(time.time_ns()//1_000_000)])
-                    finally:
-                        del os.environ["SILTLINE_FLOW_DIR"]
-            else:
-                ok = launch(log, [])
-        except Failure as failure:
-            say(f"  {name}: {failure}")
-            ok = False
-        say(f"{name}: {'passed' if ok else 'FAILED'} in {seconds(time.monotonic()-clock)} ({log.relative_to(ROOT)})")
-        if not ok:
-            failed.append(name)
     if failed:
         raise Failure(f"{len(failed)} of {len(names)} scenarios failed: {', '.join(failed)}")
     return f"{len(names)} scenario{'s'*(len(names)>1)} passed on {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app}"
@@ -1366,7 +1402,7 @@ VALUE_OPTION = re.compile(
     r"^[-/](?:define|d|target|t|debug|optimize|o|warn|w|nowarn|warnaserror|langversion|"
     r"deterministic|nostdlib|unsafe|nullable|nologo|noconfig|utf8output|preferreduilang|highentropyva|"
     r"filealign|skipanalyzers|checked|platform|pathmap|fullpaths|errorendlocation|"
-    r"reportanalyzer|features|codepage|checksumalgorithm|parallel|refonly)[+-]?(?::.*)?$", re.I)
+    r'reportanalyzer|features|codepage|checksumalgorithm|parallel|refonly)[+-]?(?::(?:[^\s"]|"[^"]*")*)?$', re.I)
 
 
 def dependencies(settings):
@@ -1441,15 +1477,12 @@ def watch_compiler(folder):
 def watch_inputs():
     """Only existing script contents can change without a Unity import."""
     files = {}
-    for name in INPUTS:
-        for directory, _, names in os.walk(ROOT/name):
-            files[directory] = None
-            for item in names:
-                if item.startswith("."):
-                    continue
-                path = os.path.join(directory, item)
-                info = os.stat(path)
-                files[path] = info.st_ino, info.st_ctime_ns
+    for directory, names in input_directories(ROOT):
+        files[directory] = None
+        for item in names:
+            path = os.path.join(directory, item)
+            info = os.stat(path)
+            files[path] = info.st_ino, info.st_ctime_ns
     return files
 
 
@@ -1757,7 +1790,7 @@ def main(argv=None):
     scenario.add_argument("names", nargs="*")
     scenario.add_argument("--isolated", action="store_true", help="start a fresh player for every scenario")
     scenario.add_argument("--app", help=f"player to run (default {CHECK_APP.relative_to(ROOT)})")
-    scenario.add_argument("--timeout", type=float, default=900, help="seconds per scenario")
+    scenario.add_argument("--timeout", type=float, default=SCENARIO_TIMEOUT, help="seconds per scenario")
     play = sub.add_parser("play", help="open the release player")
     play.add_argument("--app")
     sub.add_parser("stage", help="only stage the Unity inputs")

@@ -1,15 +1,27 @@
 """Run with python3 -m unittest discover -s Tools -p test_siltline_stage.py."""
+from contextlib import redirect_stderr, redirect_stdout
+import fcntl
+import io
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import siltline as tool
+import stage as legacy_stage
+
+
+def finished(command, body, code=0):
+    """A finished process with a real log for the runner to follow."""
+    Path(command[command.index("-logFile")+1]).write_text(body)
+    return SimpleNamespace(returncode=code, poll=lambda: code)
 
 
 class PlayGuardTests(unittest.TestCase):
@@ -63,10 +75,11 @@ class PlayGuardTests(unittest.TestCase):
                 raise ValueError("job failure")
 
         with tempfile.TemporaryDirectory() as folder, patch.object(tool, "GUARD_DIR", Path(folder)), \
-             patch.dict(os.environ, SILTLINE_UNITY_SLOTS="1"), patch.object(tool, "start_guard"), \
-             patch.object(tool, "wait_until_not_playing") as foreground, \
+             patch.dict(os.environ, SILTLINE_UNITY_SLOTS="1", SILTLINE_IGNORE_PLAY="0"), patch.object(tool, "start_guard"), \
+             patch.object(tool, "playing", return_value=None) as foreground, \
              patch.object(tool, "say", side_effect=lambda _: waiting.set()), ThreadPoolExecutor(1) as workers:
             with tool.unity_slot():
+                foreground.reset_mock()
                 job = workers.submit(contender)
                 self.assertTrue(waiting.wait(2))
                 self.assertFalse(job.done())
@@ -75,7 +88,38 @@ class PlayGuardTests(unittest.TestCase):
                 job.result(timeout=2)
             foreground.assert_called_once()
             with tool.unity_slot():
-                foreground.assert_called_once()
+                self.assertEqual(foreground.call_count, 2)
+
+    def test_windowed_wait_releases_slot_and_rechecks_both_conditions(self):
+        active = True
+        idle = False
+
+        def release_game():
+            nonlocal active
+            with (tool.GUARD_DIR/"slot-0").open("a") as slot:
+                fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            active = False
+
+        def leave_mac(_):
+            nonlocal idle, active
+            # A headless job can use the pool during the idle wait.
+            with tool.unity_slot():
+                idle = True
+                active = True
+
+        def launched(*args):
+            self.assertTrue(idle)
+            self.assertFalse(active)
+            return 0, ""
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(tool, "GUARD_DIR", Path(folder)), \
+             patch.dict(os.environ, SILTLINE_UNITY_SLOTS="1", SILTLINE_IGNORE_PLAY="0", SILTLINE_ALLOW_WINDOW="0"), \
+             patch.object(tool, "playing", side_effect=lambda: active), patch.object(tool, "say"), \
+             patch.object(tool, "start_guard"), patch.object(tool, "wait_for_focus_change", release_game), \
+             patch.object(tool, "idle_seconds", side_effect=lambda: 300 if idle else 0), \
+             patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout="Finder")), \
+             patch("time.sleep", side_effect=leave_mac), patch.object(tool, "_run_logged", launched):
+            tool.run_logged(["fixture", "-siltline-bench"], Path(folder)/"log", 10, tool.SCENARIO_LINES)
 
     def test_wait_for_departing_worker_but_refuse_an_open_editor(self):
         editor = "/Applications/Unity Hub/Editor/Unity.app/Contents/MacOS/Unity -projectPath "+str(tool.STAGE)
@@ -115,12 +159,23 @@ class StageTests(unittest.TestCase):
         self.root = Path(folder.name)
         self.default = self.root/"Library"/"AlderBuild"
         for mock in (patch.multiple(tool, ROOT=self.root, STAGE=self.default,
+                                    LOGS=self.root, GUARD_DIR=self.root, playing=lambda: None,
                                     CHECK_APP=self.root/"Check.app", RELEASE_APP=self.root/"Release.app"),
                      patch.object(tool, "say"), patch.object(tool, "start_guard"), patch.object(tool, "processes", return_value={}),
                      patch.object(tool, "wait_until_not_playing"),
                      patch("subprocess.Popen", side_effect=AssertionError("unexpected process"))):
             mock.start()
             self.addCleanup(mock.stop)
+
+    def test_legacy_flags_cannot_accidentally_stage(self):
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            for flags in (["--bad"], ["--guard", "extra"], ["--guard", "--import-meta"], ["--help"]):
+                with self.subTest(flags=flags), self.assertRaises(SystemExit) as result:
+                    legacy_stage.command(flags)
+                self.assertEqual(result.exception.code, 0 if flags == ["--help"] else 2)
+        self.assertEqual(legacy_stage.command([]), "stage")
+        self.assertEqual(legacy_stage.command(["--import-meta"]), "import-meta")
+        self.assertEqual(legacy_stage.command(["--guard"]), "guard")
 
     def test_dispatch_and_shared_lock(self):
         for command, stage in (("build --release --platform windows", "WindowsBuild"),
@@ -183,6 +238,98 @@ class StageTests(unittest.TestCase):
         self.assertEqual(tool.stage(), (0, 1))
         self.assertFalse(dst.with_name("b.cs").exists())
 
+    def test_interrupted_stage_recovers_only_checkout_files(self):
+        added, changed, removed = (self.root/p for p in ("Assets/new.cs", "Packages/settings", "ProjectSettings/old"))
+        for path in (added, changed, removed):
+            path.parent.mkdir()
+
+        def bake():
+            assets = tool.STAGE/"Assets"
+            assets.mkdir(exist_ok=True)
+            (assets/"baked.mat").write_text("material")
+            (assets/"baked.mat.meta").write_text("guid")
+
+        copy, unlink = shutil.copy2, Path.unlink
+        for stop in (added, changed, removed):
+            stage = self.default/stop.name
+            with self.subTest(after=stop.name), patch.object(tool, "STAGE", stage):
+                changed.write_text("before")
+                removed.write_text("old")
+                tool.stage()
+                bake()
+                added.write_text("temporary script")
+                changed.write_text("replacement")
+                removed.unlink()
+
+                def interrupt_copy(src, dst):
+                    copy(src, dst)
+                    if Path(src) == stop:
+                        raise KeyboardInterrupt
+
+                def interrupt_delete(path, **kwargs):
+                    unlink(path, **kwargs)
+                    if path == stage/stop.relative_to(self.root):
+                        raise KeyboardInterrupt
+
+                with patch.object(shutil, "copy2", interrupt_copy), patch.object(Path, "unlink", interrupt_delete), \
+                     self.assertRaises(KeyboardInterrupt):
+                    tool.stage()
+                added.unlink()
+                changed.write_text("final")
+                tool.stage()
+                self.assertFalse((stage/"Assets/new.cs").exists())
+                self.assertEqual(tool.stage(), (0, 0))
+                recovered = tool.release_inputs("mac", tool.ReleaseDigests(), staged=True)
+                with patch.object(tool, "STAGE", stage/"clean"):
+                    tool.stage()
+                    bake()
+                    self.assertEqual(recovered, tool.release_inputs("mac", tool.ReleaseDigests(), staged=True))
+
+    def test_checked_reuse_accepts_reimports_but_refuses_new_generated_inputs(self):
+        source = self.root/"Assets/scene"
+        source.parent.mkdir()
+        source.write_text("scene")
+        tool.stage()
+        generated = self.default/"Assets/generated.mat"
+        generated.write_text("material")
+        settings = tool.build_args("mac", tool.CHECK_APP, False, False, False)
+        options = SimpleNamespace(check=["Art"], timeout=10)
+
+        def check():
+            hashes = tool.ReleaseDigests()
+            before = tool.release_inputs("mac", hashes, args=settings)
+            tool.check_reused_player(options, "mac", settings, before, hashes)
+            hashes.verify()
+
+        def reimport(*args):
+            replacement = generated.with_suffix(".tmp")
+            replacement.write_bytes(generated.read_bytes())
+            replacement.replace(generated)
+            return "Art passed in 0 s: ok", ""
+
+        def bake(*args):
+            generated.with_suffix(".mat.meta").write_text("new guid")
+            return reimport()
+
+        with patch.object(tool, "unity", side_effect=bake), self.assertRaisesRegex(tool.Failure, "inputs changed"):
+            check()
+        with patch.object(tool, "unity", side_effect=reimport):
+            check()
+
+    def test_executable_uses_literal_bundle_path(self):
+        def bundle(name):
+            path = self.root/name/"Contents/MacOS/Siltline"
+            path.parent.mkdir(parents=True)
+            path.touch()
+            return path
+
+        bundle("CaptureA.app")
+        app = self.root/"Capture[AB].app"
+        with self.assertRaises(tool.Failure):
+            tool.executable(app)
+        player = bundle(app.name)
+        self.assertEqual(Path(tool.executable(app)), player)
+
     def test_metadata_once_per_run(self):
         data = self.root/"Contents"/"Resources"/"Data"
         mono = data/"Managed"/"Assembly-CSharp.dll"
@@ -208,20 +355,71 @@ class StageTests(unittest.TestCase):
         self.assertEqual(list(tool.scenario_groups(names, True)),
                          [["research","drone"],["load"],["smoke"],["flow"],["towns"],["zoom","camera"]])
 
+    def test_windowed_completion_and_unterminated_log_lines(self):
+        def finish(command, **kwargs):
+            return finished(command, "2026-12-16T01:02:03.000Z|0x123|"+body, code)
+
+        total = "HITCH total 123 frames: p50 12.0 ms"
+        trace = ["--", "-hitch-trace", "out.graphicsstate"]
+        with patch.object(tool, "executable", return_value="fixture"), patch("subprocess.Popen", side_effect=finish), \
+             patch.dict(os.environ, SILTLINE_ALLOW_WINDOW="1"):
+            for name, extra, body, code, expected in (
+                ("bench", [], "BENCH sim", 0, 1),
+                ("bench", [], "Bench complete", 1, 1),
+                ("bench", [], "Bench complete", 0, 0),
+                ("hitch", [], "HITCH leg open", 0, 1),
+                ("hitch", [], total, 0, 0),
+                ("hitch", trace, total, 0, 1),
+                ("hitch", trace, total+"\nHITCH trace saved False to out.graphicsstate", 0, 1),
+                ("hitch", trace, total+"\nHITCH trace saved True to out.graphicsstate", 0, 0),
+            ):
+                with self.subTest(name=name, body=body, code=code):
+                    self.assertEqual(tool.main(["scenario", name, *extra]), expected)
+
+    def test_flow_times_each_launch_after_admission_and_reports_read_failure(self):
+        clock = 0
+        launches = []
+
+        def admit():
+            nonlocal clock
+            clock += 1
+
+        def finish(command, **kwargs):
+            self.assertEqual(int(command[command.index("-flow-start-ms")+1]), clock)
+            folder = Path(kwargs["env"]["SILTLINE_FLOW_DIR"])
+            self.assertEqual(os.environ["SILTLINE_FLOW_DIR"], "original")
+            launches.append(folder)
+            if "-flow-read" in command:
+                self.assertEqual((folder/"saved").read_text(), "settings")
+                result = "read failed" if fail else "Headless check passed: FLOW passed"
+            else:
+                (folder/"saved").write_text("settings")
+                result = "Headless check passed: FLOW passed"
+            return finished(command, result+"\n")
+
+        with patch.object(tool, "executable", return_value="fixture"), patch("subprocess.Popen", side_effect=finish), \
+             patch.object(tool, "start_guard", side_effect=admit), patch("time.time_ns", side_effect=lambda: clock*1_000_000), \
+             patch.dict(os.environ, SILTLINE_FLOW_DIR="original"):
+            for fail in (True, False):
+                self.assertEqual(tool.main(["scenario", "flow"]), int(fail))
+                self.assertFalse(launches[-1].exists())
+                self.assertEqual(os.environ["SILTLINE_FLOW_DIR"], "original")
+            self.assertTrue(any("flow: FAILED" in str(call) and "scenario-flow-read.log" in str(call)
+                                for call in tool.say.call_args_list))
+
     def test_lan_waits_for_every_player_and_reports_guest_failure(self):
         from threading import Barrier
         joined = Barrier(4, timeout=5)
         paths = set()
 
-        def launch(command, path, *args, reserved=False):
+        def launch(command, path, *args, reserved=False, cancel=None):
             self.assertTrue(reserved)
             seat = command[command.index("-lan-seat")+1] if "-lan-guest" in command else "host"
             paths.add((seat, path))
             joined.wait()
             return (1, "") if seat == "2" else (0, "Headless check passed")
 
-        with patch.object(tool, "LOGS", self.root), patch.object(tool, "executable", return_value="player"), \
-             patch.object(tool, "GUARD_DIR", self.root), patch.dict(os.environ, SILTLINE_UNITY_SLOTS="3"), \
+        with patch.object(tool, "executable", return_value="player"), patch.dict(os.environ, SILTLINE_UNITY_SLOTS="3"), \
              patch.object(tool, "scenario_support", return_value=([], True)), patch.object(tool,"run_logged",side_effect=launch):
             command = ["scenario", "lan", "--", "-lan-players"]
             self.assertEqual(tool.main(command+["4"]), 1)
@@ -236,8 +434,64 @@ class StageTests(unittest.TestCase):
                 self.assertEqual(tool.main(command+extra), 1)
             self.assertFalse(paths)
 
+    def test_failed_lan_host_stops_its_waiting_guest_and_releases_the_pool(self):
+        running, stopped = Event(), Event()
+
+        def wait(timeout):
+            running.set()
+            if not stopped.wait(timeout):
+                raise subprocess.TimeoutExpired("guest", timeout)
+
+        def launch(command, **kwargs):
+            if fail and "-lan-guest" in command:
+                return SimpleNamespace(pid="guest", poll=lambda: -1 if stopped.is_set() else None,
+                                       wait=wait, send_signal=lambda sig: stopped.set())
+            if fail:
+                self.assertTrue(running.wait(2))
+                return finished(command, "host failed\n", 1)
+            return finished(command, "Headless check passed: LAN\n")
+
+        with patch.object(tool, "executable", return_value="fixture"), patch("subprocess.Popen", side_effect=launch), \
+             patch.dict(os.environ, SILTLINE_UNITY_SLOTS="1"), ThreadPoolExecutor(1) as pool:
+            fail = True
+            self.assertEqual(pool.submit(tool.main, ["scenario", "lan", "--timeout", "5"]).result(timeout=3), 1)
+            self.assertTrue(stopped.is_set())
+            fail = False
+            self.assertEqual(tool.main(["scenario", "lan"]), 0)
+
+    def test_overlapping_batch_and_single_runs_cannot_share_a_log(self):
+        running, waiting, release = Event(), Event(), Event()
+
+        def launch(command, path, *args, **kwargs):
+            if tool.BATCH_FLAG in command:
+                running.set()
+                self.assertTrue(release.wait(5))
+                return 1, "Siltline scenario begin smoke\nexception\n"
+            path.write_text("Headless check passed")
+            return 0, path.read_text()
+
+        def report(message):
+            if message.startswith("Waiting"):
+                waiting.set()
+
+        with patch.object(tool, "executable", return_value="fixture"), patch.object(tool, "say", report), \
+             patch.object(tool, "scenario_support", return_value=([], True)), \
+             patch.object(tool, "run_logged", side_effect=launch), ThreadPoolExecutor(2) as pool:
+            batch = pool.submit(tool.main, ["scenario", "smoke", "camera"])
+            try:
+                self.assertTrue(running.wait(2))
+                single = pool.submit(tool.main, ["scenario", "smoke"])
+                self.assertTrue(waiting.wait(2))
+                self.assertFalse(single.done())
+                self.assertEqual(tool.main(["scenario", "zoom"]), 0)
+            finally:
+                release.set()
+            self.assertEqual(batch.result(timeout=2), 1)
+            self.assertEqual(single.result(timeout=2), 0)
+            self.assertEqual((self.root/"scenario-smoke.log").read_text(), "Headless check passed")
+
     def test_batch_failure_does_not_skip_unstarted_checks_or_reuse_old_logs(self):
-        with patch.object(tool, "LOGS", self.root), patch.object(tool, "executable", return_value="player"), \
+        with patch.object(tool, "executable", return_value="player"), \
              patch.object(tool, "scenario_support", return_value=([], True)):
             one = "Siltline scenario begin smoke\nHeadless check passed\nSiltline scenario passed smoke\n"
             two = one.replace("smoke", "camera")

@@ -160,9 +160,13 @@ if not Path("no-output").exists():
         self.compile()
 
     def test_unknown_inputs_disable_reuse(self):
-        self.graph(2, game="@extra.rsp")
-        for _ in range(2):
-            self.compile("player", "editor", "tools")
+        for age, setting in enumerate(("@extra.rsp", '-define:X /resource:"extra.bin"'), 2):
+            self.graph(age, game=setting)
+            for _ in range(2):
+                self.compile("player", "editor", "tools")
+        self.graph(4, game="-define:X")
+        self.compile("player", "editor", "tools")
+        self.compile()
 
     def test_unity_runtime_metadata_version_is_part_of_the_key(self):
         targets = ("player", "editor", "tools")
