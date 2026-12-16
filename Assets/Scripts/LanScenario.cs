@@ -209,7 +209,14 @@ namespace Siltline
                     int before=match.Ticks;
                     yield return Leave();
                     field.Act(Action.Lan);
-                    lan.Join(local);
+                    if (loopback)
+                    {
+                        yield return Until(()=>lan.Found.Length==1 && lan.Found[0]==local && lan.Offer(0).Battle,"return listing");
+                        Verify(lan.CanRejoin(local),"lost the returning seat");
+                        Capture("Rejoin");
+                        field.Act(Action.LanChoose,0);
+                    }
+                    else lan.Join(local);
                     yield return Until(()=>lan.Active && field.Menu==Panel.Field,"live replay");
                     Verify(lan.LocalSeat==last && field.Game.Viewer==side && field.Game.Ticks>=before &&
                         field.Game!=match && field.Game.Rules.Equals(match.Rules),"seat or replay mismatch");
@@ -244,7 +251,11 @@ namespace Siltline
                 else
                 {
                     yield return Until(()=>lan.Stage==LanStage.Failed,"host departure");
-                    Verify(lan.Status=="The host left the battle" && field.Menu==Panel.Lan,"host departure not reported");
+                    Verify(lan.Status=="The host left the battle" && field.Menu==Panel.Lan && lan.CanRetry,"host departure not reported");
+                    Capture(role+"LostHost");
+                    field.Act(Action.LanScan);
+                    Verify(lan.Stage==LanStage.Browse && !lan.CanRetry && lan.Address==local && lan.CanRejoin(local),
+                        "finding other games lost the return address or ticket");
                 }
                 yield break;
             }
@@ -287,9 +298,13 @@ namespace Siltline
                     if (direct)
                     {
                         Verify(lan.Address==local,"lost the address from the first game");
+                        lan.Join(local,0); // Rejected before a socket opens.
+                        Verify(lan.Stage==LanStage.Browse && MyTurn(),"invalid endpoint closed the browser");
                         hud.NavigateMenu(1); // Move to host setup before refocusing the unchanged address.
                         var mouse=Mouse.current ?? InputSystem.AddDevice<Mouse>();
                         yield return Click(mouse,hud.ControlCenter(Action.LanAddress));
+                        yield return PressKey(Key.F5);
+                        Verify(lan.Stage==LanStage.Browse && lan.Address==local,"refresh lost the address");
                         yield return PressKey(Key.Enter);
                         Verify(lan.Guest && lan.Address==local,"Enter ignored the clicked address");
                     }
