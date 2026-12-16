@@ -186,17 +186,21 @@ namespace Siltline.Editor
             foreach (bool blue in new[]{true,false})
             {
                 int side=blue?1:-1;
-                for (int i=1;i<Town.Seconds;++i) flag.Advance(blue,!blue);
+                for (int i=1;i<Town.Seconds;++i)
+                {
+                    flag.Advance(blue,!blue);
+                    Require(flag.Claimant==side && flag.PhaseLeft==Town.Seconds-i,"capture switched sides during countdown");
+                }
                 flag.Advance(true,true);
                 Require(flag.Contested && flag.Owner==0 && flag.Claim==side*(Town.Seconds-1) && flag.PhaseLeft==1,"contest did not freeze");
                 flag.Advance(blue,!blue);
-                Require(flag.Owner==side && flag.Scoring==0 && flag.Income==side,"capture boundary");
+                Require(flag.Owner==side && flag.Claimant==0 && flag.Scoring==0 && flag.Income==side,"capture boundary");
                 flag.Advance(false,false);
                 Require(flag.Scoring==side,"empty owned flag");
                 flag.Advance(true,true);
                 Require(flag.Scoring==0 && flag.Owner==side && flag.Income==0,"contested income");
                 for (int i=1;i<Town.Seconds;++i) flag.Advance(!blue,blue);
-                Require(flag.Owner==side && flag.Scoring==0 && flag.Income==0 && flag.PhaseLeft==1,"neutralization timing");
+                Require(flag.Owner==side && flag.Claimant==-side && flag.Scoring==0 && flag.Income==0 && flag.PhaseLeft==1,"neutralization timing");
                 flag.Advance(!blue,blue);
                 Require(flag.Owner==0 && flag.Claim==0 && !flag.Abandoned,"skipped neutral phase");
                 for (int i=0;i<Town.Seconds;i++) flag.Advance(blue,!blue);

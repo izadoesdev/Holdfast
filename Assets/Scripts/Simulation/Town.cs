@@ -52,6 +52,7 @@ namespace Siltline
         public int Owner { get; private set; }
         public bool Contested { get; private set; }
         public int Claim { get; private set; } // signed seconds of the current phase
+        internal int Claimant => System.Math.Sign(Claim);
         public float Progress => Mathf.Abs(Claim)/(float)Seconds;
         public int Scoring { get; private set; }
         public int VacantSeconds { get; private set; }
@@ -177,7 +178,7 @@ namespace Siltline
             {
                 // Allow a handover between squads, but no permanent income
                 // from flags a single scout visited on its way across the map.
-                Claim-=System.Math.Sign(Claim);
+                Claim-=Claimant;
                 if (Owner!=0 && side==0 && ++VacantSeconds>Grace)
                 {
                     Abandoned=true;

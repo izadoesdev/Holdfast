@@ -15,7 +15,7 @@ namespace Siltline
                 return Phrase(town.Owner!=0 ? "Recovery {0}s" : "Fading {0}s",town.PhaseLeft);
             if (town.Owner!=0)
                 return Phrase(town.Owner==Game.Viewer ? "Lost in {0}s" : "Clear in {0}s",town.PhaseLeft);
-            return Phrase(town.Claim==Game.Viewer ? "Yours in {0}s" : "Rival in {0}s",town.PhaseLeft);
+            return Phrase(town.Claimant==Game.Viewer ? "Yours in {0}s" : "Rival in {0}s",town.PhaseLeft);
         }
 
         string TownStatus(Town town) => town.Contested || town.Claim!=0 && town.Owner!=0
@@ -45,6 +45,17 @@ namespace Siltline
             return "Scoring paused. Hold a flag without opposition to score.";
         }
 
+        // The same bar appears on the scoreboard and the district map.
+        // When defenders are scoring again, show their recovery towards full control.
+        void TownProgress(Town town,float x,float y,float width,float height)
+        {
+            Block(x,y,width,height,steel);
+            if (town.Claim==0) return;
+            bool recovering=town.Scoring!=0;
+            float progress=recovering ? 1-town.Progress : town.Progress;
+            Block(x,y,width*progress,height,OwnerTint(recovering ? town.Owner : town.Claimant));
+        }
+
         void TownBoard(float cx)
         {
             var r=new Rect(cx-215,10,430,92);
@@ -70,16 +81,11 @@ namespace Siltline
                 bool hot=Hitbox(cell,Action.Town,TownHint(town),i);
                 ControlFace(cell,hot);
                 var owner=OwnerTint(town.Owner);
-                var state=town.Contested || town.VacantSeconds>0 ? amber : town.Scoring==0 && town.Claim!=0 ? OwnerTint(town.Claim) : owner;
+                var state=town.Contested || town.VacantSeconds>0 ? amber : town.Scoring==0 && town.Claim!=0 ? OwnerTint(town.Claimant) : owner;
                 Block(cell.x,cell.y,cell.width,2,owner);
                 Text(town.Name,cell.center.x,cell.y+12,15,owner,Type.Heavy,Align.Center,max:width-5);
                 Text(TownState(town),cell.center.x,cell.y+28,13,state,align:Align.Center,max:width-5);
-                if (town.Claim!=0)
-                {
-                    Block(cell.x+4,cell.yMax-3,cell.width-8,3,steel);
-                    float progress=town.Scoring==0 ? town.Progress : 1-town.Progress;
-                    Block(cell.x+4,cell.yMax-3,(cell.width-8)*progress,3,town.Scoring==0?OwnerTint(town.Claim):owner);
-                }
+                if (town.Claim!=0) TownProgress(town,cell.x+4,cell.yMax-3,cell.width-8,3);
             }
             float y=r.y+15;
             Text("YOU",r.x+10,y,14,unitBlue,Type.Heavy);

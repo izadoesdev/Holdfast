@@ -636,8 +636,9 @@ namespace Siltline
             phase="control";
             // Fast-forward only the sim between frames. The first flag must be
             // reached on foot via the order above, not awarded by the fixture.
-            while (town.Claim<=0 && game.Ticks<2400) game.Tick();
-            Check(town.Claim>0 && town.Income==0,"missing capture phase");
+            // Capture after the first second, when elapsed time no longer equals the side ID.
+            while (town.Claim<2 && game.Ticks<2400) game.Tick();
+            Check(town.Claimant==game.Viewer && town.Claim>=2 && town.Income==0,"missing friendly capture phase");
             Input();
             yield return null;
             Frame(Panel.Field);
