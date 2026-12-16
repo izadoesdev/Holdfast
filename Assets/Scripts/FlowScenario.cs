@@ -408,6 +408,107 @@ namespace Siltline
             yield return null;
         }
 
+        // The opening orders have scored for both sides. Keep this same public
+        // picture for all three sizes, before the contest fixture changes it.
+        IEnumerator TownTerritory(RenderTexture desktop,RenderTexture compact,RenderTexture small)
+        {
+            phase="town territory";
+            var game=field.Game;
+            var rig=field.Rig;
+            var lens=rig.Lens;
+            var unit=field.First;
+            var focus=rig.Focus;
+            float span=rig.Span,bearing=rig.Bearing;
+            bool details=hud.UnitDetails;
+            int tab=hud.Tab;
+
+            IEnumerator Tap(Key key=Key.None,Action click=Action.Ground,int id=0)
+            {
+                Input(key,click,id);
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard,new KeyboardState());
+                InputSystem.QueueStateEvent(mouse,new MouseState{position=new Vector2(8,8)});
+                yield return null;
+            }
+
+            Check(field.Paused && field.Selection.Count==1 && hud.OpenPanel==Action.ToggleScore,"missing paused flag order");
+            var state=game.StateHash();
+            yield return Tap(Key.Escape);
+            if (details) yield return Tap(Key.Escape);
+            yield return Tap(Key.Escape);
+            Check(field.First==null && hud.OpenPanel==Action.Ground && hud.TerritoryOpacity==0,
+                "close view did not return to plain terrain");
+
+            // Turn the two home flags across the screen, then undo the same
+            // camera input so the existing close-ups keep their original angle.
+            void Turn(float spin)
+            {
+                for (int i=0;i<42;i++) rig.Steer(.05f,new CameraInput{Spin=spin});
+            }
+            Turn(-1);
+            var center=game.Towns[2].Center+rig.North*Town.Radius;
+            IEnumerator FieldView(RenderTexture target,string name,Action panel)
+            {
+                // Leave room for the floating map on the right. With Recruit
+                // open, the camera already centres the field beside the drawer.
+                float aspect=(float)target.width/target.height*rig.FieldViewport.width;
+                bool open=panel==Action.Ground;
+                rig.Frame(open ? center+rig.Right*(2*Town.Radius) : center,Mathf.Max(300,(open?600:540)/aspect));
+                for (int i=0;i<4;i++) yield return null;
+                Check(hud.OpenPanel==panel && hud.Pinned==MapLayer.Field && hud.TerritoryOpacity>0 &&
+                    !field.View.RevealEnemies,"missing automatic territory under fog in "+name);
+                bool friendly=false,enemy=false;
+                for (int i=0;i<game.Towns.Count;i++)
+                {
+                    var flag=game.Towns[i];
+                    var hit=hud.Hit(hud.ControlCenter(Action.TownLabel,i),out bool label);
+                    Check(label && hit==(Action.TownLabel,i),"covered field flag "+flag.Name+" in "+name);
+                    friendly|=flag.Owner==game.Viewer && hud.ZoneAt(flag.Center)==1;
+                    enemy|=flag.Owner==-game.Viewer && hud.ZoneAt(flag.Center)==2;
+                }
+                Check(friendly && enemy,"missing occupied territory in "+name);
+                PlayerCheck.Save(lens,target,name);
+            }
+
+            foreach (var (target,suffix) in new[]{(compact,"Compact"),(small,"Small"),(desktop,"")})
+            {
+                lens.targetTexture=target;
+                yield return FieldView(target,"TownTerritory"+suffix,Action.Ground);
+                yield return Tap(click:Action.Recruit);
+                yield return FieldView(target,"TownRecruit"+suffix,Action.Recruit);
+                var recruit=hud.ControlCenter(Action.Buy,(int)Role.Line);
+                Check(hud.Hit(recruit,out _)==(Action.Buy,(int)Role.Line),"covered recruit order "+suffix);
+                if (target==desktop && hud.Tab!=tab) yield return Tap(click:Action.Tab,id:tab);
+                yield return Tap(click:Action.MapLayer,id:(int)MapLayer.Control);
+                Check(hud.ExpandedMap && hud.TerritoryOpacity==0 && hud.HasPanelControl(Action.PinLayer,(int)MapLayer.Control),
+                    "Control map unavailable "+suffix);
+                PlayerCheck.Save(lens,target,"TownControlMap"+suffix);
+                if (target!=desktop) yield return Tap(Key.Escape);
+            }
+
+            yield return Tap(click:Action.PinLayer,id:(int)MapLayer.Control);
+            Check(!hud.ExpandedMap && hud.Pinned==MapLayer.Control && hud.TerritoryOpacity>0,"wide pin ignored");
+            yield return Tap(click:Action.TownLabel);
+            for (int i=0;i<24;i++) yield return null;
+            Check(Vector2.Distance(rig.Focus,game.Towns[0].Center)<1 && rig.Span<62 && hud.TerritoryOpacity>0,
+                "flag click lost the pinned close overlay");
+            yield return Tap(click:Action.PinLayer);
+            Check(hud.Pinned==MapLayer.Field && hud.TerritoryOpacity==0,"unpin left close territory visible");
+            Turn(1);
+            rig.Frame(focus,62);
+            yield return null;
+            Check(hud.TerritoryOpacity>0,"automatic territory did not return at strategic zoom");
+            rig.Frame(focus,span);
+            yield return Tap(click:Action.ToggleRoster);
+            yield return Tap(click:Action.Group,id:unit.Id);
+            if (details) yield return Tap(click:Action.ToggleUnit);
+            yield return Tap(click:Action.ToggleScore);
+            Check(field.Paused && game.StateHash()==state && field.First==unit && hud.UnitDetails==details &&
+                hud.OpenPanel==Action.ToggleScore && hud.Tab==tab && rig.Focus==focus && rig.Span==span &&
+                Mathf.Abs(Mathf.DeltaAngle(bearing,rig.Bearing))<.01f,
+                "territory inspection changed the battle or selection");
+        }
+
         IEnumerator TownBattle()
         {
             phase="new battle";
@@ -651,6 +752,7 @@ namespace Siltline
             var wide=lens.targetTexture;
             PlayerCheck.Save(lens,wide,"TownPace");
             var narrow=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+            var small=new RenderTexture(585,338,24,RenderTextureFormat.ARGB32);
             try
             {
                 lens.targetTexture=narrow;
@@ -659,14 +761,23 @@ namespace Siltline
                 for (int i=0;i<game.Towns.Count;i++)
                     Check(hud.Hit(hud.ControlCenter(Action.Town,i),out _)==(Action.Town,i),"compact flag covered "+i);
                 PlayerCheck.Save(lens,narrow,"TownPaceCompact");
+                Input(Key.Space);
+                yield return null;
+                yield return TownTerritory(wide,narrow,small);
+                Input(Key.Space);
             }
             finally
             {
                 lens.targetTexture=wide;
                 narrow.Release();
                 Destroy(narrow);
+                small.Release();
+                Destroy(small);
             }
             yield return null;
+            Input();
+            Check(!field.Paused && field.MatchSpeed==shortcut,"territory inspection changed the clock");
+            phase="control";
             game.StageTownContest();
             Check(town.Contested && town.Scoring==0,"contest did not interrupt income");
             yield return null;
