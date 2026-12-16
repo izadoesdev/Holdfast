@@ -191,7 +191,7 @@ namespace Siltline
                 var yard=map.Layout.home;
                 const int arrivalTick=DeliverySchedule.TravelTicks+DeliverySchedule.UnloadTicks;
                 const int tripTicks=arrivalTick+DeliverySchedule.TravelTicks;
-                float tick=arrival.TripProgress(fraction)*tripTicks;
+                float tick=arrival.TripTick(fraction);
                 // Both vehicles wait if a blockage stops the dispatch clock.
                 float leg=Mathf.SmoothStep(0,1,Mathf.Min(tick,tripTicks-tick)/DeliverySchedule.TravelTicks);
                 float travel=phase;

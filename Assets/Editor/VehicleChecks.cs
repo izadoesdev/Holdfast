@@ -731,8 +731,10 @@ namespace Siltline.Editor
             Require(incoming.Blocked && incoming.Deliveries==0 && incoming.Speed==0 && incoming.Position!=spur.Position,
                 "incoming freight drove through a wreck or credited the load");
             int held=incoming.UnloadLeft;
+            float frozen=incoming.TripTick(0);
             Require(!incoming.Advance(game) && incoming.Blocked && incoming.UnloadLeft==held,
                 "blocked convoy advanced its delivery clock");
+            Require(incoming.TripTick(.75f)==frozen,"district service moved between blocked ticks");
             while (game.Ticks<Person.WreckTicks-1) game.AdvancePoseClock();
             Require(!game.FindBay(f,Role.Hauler,out var other) || other!=bay,"wreck released the bay early");
             Require(!game.TryExit(f,recruit,out _) || recruit.Start(0)!=gate,"recruits spawned through a wreck");
@@ -741,6 +743,8 @@ namespace Siltline.Editor
             Require(game.TryExit(f,recruit,out _) && recruit.Start(0)==gate,"expired wreck kept the recruit gate");
             incoming.Advance(game);
             Require(!incoming.Blocked && incoming.UnloadLeft==held-1,"convoy clock did not resume with the road");
+            Require(incoming.TripTick(0)==frozen && incoming.TripTick(1)==frozen+1,
+                "district service jumped when the road reopened");
             for (int i=0;i<due && incoming.Deliveries==0;i++) incoming.Advance(game);
             Require(incoming.Deliveries==1 && incoming.Position==spur.Position,"freight failed to resume after expiry");
         }
@@ -810,6 +814,10 @@ namespace Siltline.Editor
             Require(reentry.Pose.BackAcross==pose.BackAcross && stop.Pose.FrontAcross==pose.FrontAcross,
                 "re-entry or pause advanced a skid");
             game.Sites[0].Lost=true;
+            float stopped=game.Inbound.UnloadProgress(1);
+            game.Tick();
+            Require(game.Inbound.UnloadProgress(0)==stopped && game.Inbound.UnloadProgress(.75f)==stopped,
+                "offline handover advanced between frames");
             reentry.Sample(game,null,.5f);
             Require(!reentry.Handling && !reentry.Received,"offline yard still unloading");
             game.Sites[0].Lost=false;

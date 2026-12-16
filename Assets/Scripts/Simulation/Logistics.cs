@@ -32,9 +32,11 @@ namespace Siltline
         internal int BookingDelivery => Deliveries+(Visible && State!=Freight.Homebound ? 2 : 1);
         internal int BookingSeconds => Mathf.CeilToInt((UnloadLeft+(BookingDelivery-Deliveries-1)*Interval*Production.TicksPerSecond-
             TravelTicks-UnloadTicks)*Skirmish.Step);
-        internal float TripProgress(float fraction) => Mathf.Clamp01(
-            (TravelTicks+UnloadTicks+(State==Freight.Homebound ? tick-last : -UnloadLeft)+fraction)/(2*TravelTicks+UnloadTicks));
-        internal float UnloadProgress(float fraction) => Mathf.Clamp01(1-(UnloadLeft-fraction)/UnloadTicks);
+        // Match the cab's previous-to-current tick interpolation. A stopped
+        // schedule has no fractional travel, even while the battle continues.
+        internal float TripTick(float fraction) => TravelTicks+UnloadTicks+
+            (State==Freight.Homebound ? tick-last : -UnloadLeft)+(Blocked ? 0 : fraction-1);
+        internal float UnloadProgress(float fraction) => Mathf.Clamp01((TripTick(fraction)-TravelTicks)/UnloadTicks);
         // Adding a truck shortens the next cycle. This load keeps its
         // original due date, including while the main yard is offline.
         internal float CycleProgress => Mathf.InverseLerp(Deliveries==0 ? 0 : last,Due,tick);
@@ -94,7 +96,7 @@ namespace Siltline
 
         public bool Advance() => Advance(null);
 
-        internal bool Advance(Skirmish game)
+        internal bool Advance(Skirmish game,bool offline=false)
         {
             Previous=Position;
             int left=Due-(tick+1), since=tick+1-last;
@@ -105,7 +107,7 @@ namespace Siltline
                 visible ? Vector2.Lerp(terminus,bay,TravelProgress(TravelTicks+UnloadTicks-left)) : terminus;
             // Hold the schedule as well as the cab. No credit while blocked,
             // and no jump ahead to catch up when the spur opens again.
-            Blocked=visible && game!=null && game.WreckInWay(Role.Hauler,next,next,approach);
+            Blocked=offline || visible && game!=null && game.WreckInWay(Role.Hauler,next,next,approach);
             if (Blocked) return false;
 
             ++tick;
@@ -619,7 +621,7 @@ namespace Siltline
                 desk.LogAt(Ticks,"Research complete / "+completed.Name);
             int recruits=f.NextRecruits, stores=f.NextStores;
             bool visible=f.Inbound.Visible;
-            bool received=!f.Sites[0].Lost && f.Inbound.Advance(this);
+            bool received=f.Inbound.Advance(this,offline:f.Sites[0].Lost);
             if (f.FreeTowns && f.Inbound.Visible!=visible) f.AdvanceAid();
             if (received)
             {
