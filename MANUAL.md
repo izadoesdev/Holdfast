@@ -57,10 +57,13 @@ step. **Replay training** starts the checklist over.
 Open **Towns**, **Flags** or **Bases** beside the score. Click a flag name
 to look there. Right-click it with a unit selected to send the unit there.
 
-- **Town Control** — There are five flags. Each one you hold earns one point per second. Reach the chosen goal with a lead. A tie plays on.
+- **Town Control** — Choose **Point goal** in **New battle**. The default is 4,500 points. Each of the five flags earns one point per second while you hold it uncontested. Reach the goal with a lead to win. A tie plays on.
 - **Conquest** — Take every enemy FOB while keeping at least one of yours. There is no time limit.
-- **Holdout** — Keep FOB Alder until time runs out. Taking all enemy FOBs wins early. Losing Alder ends the match.
-- **Breakthrough** — Take FOB Thorn before the deadline. Keep at least one FOB of your own.
+- **Holdout** — Defend FOB Alder until time runs out. If you play as Thorn, take it before the deadline.
+- **Breakthrough** — Take FOB Thorn before the deadline. If you play as Thorn, defend it until time runs out.
+
+In both timed modes, either side can win early by taking every enemy FOB.
+You play as Alder in solo and co-op. In versus, check your assigned FOB in the lobby.
 
 One person able to move on foot can claim a neutral flag. A rival flag
 takes 20 seconds to clear first. Both sides in the circle stop capture and

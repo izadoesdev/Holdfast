@@ -67,7 +67,7 @@ Losing the main FOB removes those services until you retake it.
 Set starting supplies for both sides (100, 200 or 300)
 and, for timed modes, choose 5, 10, 15, 20 or 30 minutes. **Deploy** starts the clock.
 
-- **Town Control** (default): Hold towns to score 4,500 points. No time limit.
+- **Town Control** (default) — Hold flags and reach the [point goal](#town-control) with a lead. The default is 4,500 points. There is no time limit.
 - **Conquest:** Take every enemy FOB. There is no deadline.
 - **Holdout:** Keep FOB Alder until time expires, or take all enemy FOBs early.
   Losing Alder ends the battle even if you hold other bases.
@@ -118,7 +118,7 @@ or **Golden hour** for a fixed look.
 
 ### Town Control
 
-Choose 2,400, 3,600, 4,500 or 5,400 points in New battle. Holding three towns
+Choose 2,400, 3,600, 4,500 or 5,400 under **New battle → Point goal**. Holding three towns
 without interruption takes 13:20, 20:00, 25:00 or 30:00 respectively, plus the time
 to reach and capture them. The point goal is saved separately from time limits.
 
