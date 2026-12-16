@@ -568,16 +568,21 @@ namespace Siltline.Editor
             var lead=game.StageCheck(1,Role.Hauler,Center+Vector2.right*8.7f).Leader;
             var driver=new RoadUser(car,null);
             var other=new RoadUser(lead,null);
-            var end=Center+Vector2.right*30;
-            float Follow(int tick,float gap)
+            float Follow(int tick,float gap,float travel=30)
             {
-                driver.Begin(Center,Vector2.right,true,end,1);
-                other.Begin(Center+Vector2.right*gap,Vector2.right,true,end,1);
+                var step=Vector2.right*travel;
+                var ahead=Center+Vector2.right*gap;
+                driver.Begin(Center,Vector2.right,true,Center+step,1);
+                other.Begin(ahead,Vector2.right,true,ahead+step,1);
                 driver.Meet(other,game.Map.Routes,tick);
                 return driver.Pace;
             }
             if (Follow(1,8.7f)>0 || Follow(2,12)<=0 || Follow(3,16)<1)
                 throw new InvalidOperationException("Hauler closed on a queued truck or failed to resume");
+            // Both trucks are backing up to their stops. Only the truck
+            // behind our tail should stop the last eight centimetres.
+            if (Follow(4,-8.7f,-.08f)>0 || Follow(5,8.7f,-.08f)<1)
+                throw new InvalidOperationException("Short reverse braked for the wrong end of the queue");
         }
 
         static void BlockedParking()

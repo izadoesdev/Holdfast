@@ -275,6 +275,10 @@ namespace Siltline
         internal static Vector2 LaneTarget(Vector2 at,System.Collections.Generic.List<Vector2> steps,int cursor) =>
             cursor+1<steps.Count && (steps[cursor]-at).sqrMagnitude<1 ? steps[cursor+1] : steps[cursor];
 
+        // The driver owns arrival. Even the last few centimetres of an
+        // active leg can be in reverse. Only a coincident target has no bearing.
+        Vector2 LaneDirection(Vector2 next) => Moving && next!=At ? (next-At).normalized : TravelAxis;
+
         internal bool BlockedStop(Vector2 goal) => Behind is { Moving:false } blocker &&
             Routes.Overlap(Chassis,goal,(goal-At).normalized,blocker.Chassis,blocker.At,blocker.Facing);
         float eyeAt;
@@ -382,7 +386,7 @@ namespace Siltline
             Moving=moving;
             Speed=!moving ? 0 : vehicle!=null ? vehicle.Velocity.magnitude : truck.Speed;
             crossingLimit=float.PositiveInfinity;
-            Forward=moving && (next-at).sqrMagnitude>.01f ? (next-at).normalized : facing;
+            Forward=LaneDirection(next);
             Pace=pace;
             Waiting=false;
             PairHead=0;
@@ -458,8 +462,7 @@ namespace Siltline
             retry=tick+40;
             if (vehicle!=null) vehicle.PassVehicle(roads,at,Facing,tick,true);
             else truck.PassVehicle(roads,at,Facing,true);
-            var next=vehicle!=null ? vehicle.RoadTarget : truck.RoadTarget;
-            if ((next-At).sqrMagnitude>.01f) Forward=(next-At).normalized;
+            Forward=LaneDirection(vehicle!=null ? vehicle.RoadTarget : truck.RoadTarget);
             return Parked && vehicle!=null && vehicle.DetourFailed(tick);
         }
 
