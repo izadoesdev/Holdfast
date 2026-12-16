@@ -890,27 +890,32 @@ def digger_cab(frame,m):
         m.block((s*.686,2.473,1.212),(1.213,.067,1.543),"panel",.082,top="vent" if s>0 else "hull")
         m.block((s*1.043,1.782,2.344),(.205,.143,.095),"red")
     m.block((-.764,1.916,-.752),(1.304,.614,1.934),"hull",.105)
-    m.hull([(2.061,1.29,1.884,.109,-.765,-.76),(3.315,1.26,1.691,.076,-.765,-.68)],
-           "glass",side={(0,i):"trim" for i in (1,3,4,5,7)})
-    for x in (-1.371,-.168):
-        for z in (-1.601,-.539,.066):
-            m.block((x,2.698,z),(.086,1.318,.092),"armor",rot=rotation(8 if z< -1 else 0))
+    # Raked windscreen. Sill and header locate both the seals and the uprights.
+    sill,head,post = 2.205,3.291,.61
+    front,back,rake = -1.684,.159,.148
+    m.hull([(y,2*post-.027,back-z,.071,-.764,(back+z)/2) for y,z in ((sill,front),(head,front+rake))],
+           "trim",side={(0,i):"glass" for i in (0,2,6)})
+    for s in SIDES:
+        x = -.764+s*post
+        for z,lean in ((front+.055,rake),(-.539,0),(back-.064,0)):
+            m.bar((x,sill,z),(x,head,z+lean),.096,.109,"armor")
+        m.block((x,2.235,-.761),(.103,.087,1.753),"armor")
     m.block((-.759,3.356,-.692),(1.398,.162,1.873),"hull",.086,top="panel")
     m.block((-1.419,1.902,-1.067),(.042,.464,.973),"panel",.024)
     m.block((-1.456,2.009,-.688),(.046,.064,.185),"trim")
     m.block((-1.443,1.354,-1.063),(.151,.057,.958),"steel",.021,top="vent")
     for z in (-1.494,-.642):
         m.block((-1.435,1.511,z),(.053,.311,.062),"alloy")
-    m.bar((-1.315,2.076,-1.722),(-.558,2.762,-1.654),.033,.036,"coal")
     m.block((-.76,3.24,-1.553),(1.27,.062,.065),"armor")
     for z in (-1.18,-.812,-.444):
         m.block((1.447,1.921,z),(.041,.401,.237),"vent")
     for x in (-1.209,-.367):
         m.block((x,3.371,-1.645),(.281,.149,.119),"trim",.028,front="lamp")
     m.block((-.759,3.451,-.982),(1.23,.064,.623),"team")
-    m.block((1.104,1.953,-.667),(.67,.639,1.731),"panel",.064,top="vent")
+    m.block((1.144,1.953,-.667),(.59,.639,1.731),"panel",.064,top="vent")
     m.pipe((1.099,2.245,.499),(1.099,2.986,.499),.092,"coal",cap="night")
-    m.pipe((-1.19,3.407,.016),(-1.19,3.638,.016),.099,"amber",cap="lamp")
+    m.pipe((-1.19,3.426,.016),(-1.19,3.493,.016),.121,"trim")
+    m.pipe((-1.19,3.493,.016),(-1.19,3.653,.016),.099,"amber",cap="lamp")
     for z in (-1.375,-.158):
         m.pipe((1.385,2.117,z),(1.385,2.82,z),.027,"alloy",n=6)
     m.pipe((1.385,2.82,-1.375),(1.385,2.82,-.158),.026,"alloy",n=6)
@@ -926,12 +931,13 @@ def digger_cab(frame,m):
     for y in (1.35,1.7):
         d.rounded((-1.515,y,-.2),(.26,.04,.4),"alloy",.01,top="vent")
     d.tube([(-1.342,2.0,-1.65),(-1.47,2.0,-1.75),(-1.5,3.2,-1.7),
-            (-1.5,3.2,-.4),(-1.333,3.2,-.4)],.022,"hazard")
+            (-1.5,3.2,-.539),(-1.404,3.2,-.539)],.022,"hazard")
     d.tube([(-1.376,3.32,-1.459),(-1.679,3.268,-1.561),(-1.67,2.95,-1.656)],.022,"trim")
     d.rounded((-1.67,2.976,-1.66),(.173,.309,.076),"coal",.032,rotation(0,-23))
     d.rounded((-1.687,2.976,-1.626),(.148,.277,.02),"visor",.009,rotation(0,-23))
     d.pipe((-1.315,2.076,-1.682),(-1.315,2.076,-1.746),.044,"trim")
-    d.bar((-.767,2.391,-1.693),(-.341,3.145,-1.587),.029,.039,"trim")
+    d.bar((-1.315,2.076,-1.738),(-.558,2.762,-1.638),.033,.036,"coal")
+    d.bar((-.767,2.391,-1.683),(-.341,3.145,-1.581),.029,.039,"trim")
     for z in (-1.368,-1.115,-.862,-.609,-.356,-.103):
         d.rounded((1.15,2.281,z),(.484,.046,.073),"armor",.014,rotation(-16))
     d.lathe((1.099,2.414,.499),(1.099,2.95,.499),
@@ -944,106 +950,128 @@ def digger_cab(frame,m):
 def mole(cabin=digger_cab,straight=False):
     frame = FieldModel("Mole")
     frame.block((0,.626,0),(2.279,.653,3.495),"alloy",.18)
+    segments,pitch = 16,.231
+    rollers = [(.58,j*.602,.472) if abs(j)==3 else (.38,j*.602,.289) for j in range(-3,4)]
     for s in SIDES:
         x = s*1.127
         frame.block((x,.588,0),(.537,.982,3.654),"coal",.053)
-        for j in range(7):
-            z = (j-3)*.602
-            r = .472 if j in (0,6) else .289
-            y = .58 if j in (0,6) else .38
+        for y,z,r in rollers:
             frame.pipe((s*.816,y,z),(s*1.463,y,z),r,"tire",cap="alloy",n=14)
             frame.pipe((s*1.46,y,z),(s*1.488,y,z),r*.786,"dust",cap="hub",n=14)
-        for j in range(16):
+        for j in range(segments):
+            z = (j-(segments-1)*.5)*pitch
             for y in (.073,1.087):
-                frame.block((x,y,(j-7.5)*.231),(.788,.146,.211),"tire")
-                frame.block((x,y+(.074 if y>1 else -.054),(j-7.5)*.231),(.776,.038,.055),"alloy")
+                frame.block((x,y,z),(.788,.146,.211),"tire")
+            frame.block((x,1.17,z),(.776,.041,.055),"alloy")
         for end in SIDES:
             for a in range(-75,76,25):
                 frame.block((x,.58+.499*sin(radians(a)),end*(1.832+.499*cos(radians(a)))),
                             (.783,.204,.129),"tire",rot=rotation(-a*end))
-    running_gear(frame, [(.58 if j in (0,6) else .38, (j-3)*.602, .235) for j in range(7)],
-                 1.509,16,.231,.104)
+    running_gear(frame,[(y,z,.235) for y,z,_ in rollers],1.509,segments,pitch,.104)
     # The turntable clears the upper shoes on both track runs.
     frame.pipe((0,.921,0),(0,1.223,0),.708,"alloy",n=18)
     frame.pipe((0,1.204,0),(0,1.339,0),1.067,"trim",cap="alloy",n=22)
     frame.detail.pipe((0,1.243,0),(0,1.287,0),1.089,"steel",n=32)
-    m = frame.joint("Cab",(0,1.313,0))
-    d=cabin(frame,m)
+    y,z,_ = rollers[-1]
     for s in SIDES:
-        x = s*1.127
-        for j in range(16):
-            for y in (.0,1.16):
-                frame.detail.block((x,y,(j-7.5)*.231),(.8,.05,.03),"coal")
-        for j in range(12):
-            a = j*pi/6
-            frame.detail.block((s*1.49,.58+.5*sin(a),-1.832+.5*cos(a)),(.04,.09,.09),"alloy",rot=rotation(-a*180/pi))
-    offset_x=-.427 if straight else .381
-    # The heel, knuckle and wrist are independent pivots. The arm and
-    # dipper carry the pin centres used by the two-link solver in FleetView.
+        for a in range(0,360,30):
+            frame.detail.block((s*1.49,y+.5*sin(radians(a)),z+.5*cos(radians(a))),
+                               (.04,.09,.09),"alloy",rot=rotation(-a))
+    m = frame.joint("Cab",(0,1.313,0))
+    d = cabin(frame,m)
+
+    # The heel, knuckle and wrist define FleetView's two links. Each spine
+    # carries its own cylinder mounts, including the moving end of the reach ram.
     def point(y,z):
         return Vector((offset_x,y,z))
 
     def across(x):
         return Vector((x,0,0))
 
+    offset_x,shoulder_y,saddle_y,horn_z = (
+        (-.427,3.033,3.518,-4.90) if straight else (.381,3.762,4.642,-5.13))
     pivot = point(1.94,-1.147)
     tip = point(3.85,-5.05)
     wrist = point(1.215,-6.653)
+    down = wrist-tip
+    lift,shoulder = point(1.767,-1.672),point(shoulder_y,-3.347)
+    saddle,horn = point(saddle_y,-2.9),point(4.51,horn_z)
+    clevis,ear = point(3.635,-6.057),point(1.261,-7.211)
+    if straight:
+        # Taper the heel clear of the deck at full extension.
+        sections = ((.432,.464),(.424,.493),(.56,.486),(.665,.464),
+                    (.656,.456),(.581,.425),(.479,.387),(.391,.344))
+        stations = [(pivot.y+(tip.y-pivot.y)*i/7,pivot.z+(tip.z-pivot.z)*i/7,h,w)
+                    for i,(h,w) in enumerate(sections)]
+    else:
+        stations = ((pivot.y,pivot.z,.45,.4),(2.465,-1.56,.78,.472),(3.718,-2.55,.91,.478),
+                    (4.005,-2.929,.805,.472),(4.025,-3.28,.704,.46),
+                    (3.978,-3.755,.632,.446),(3.925,-4.2,.542,.418),(tip.y,tip.z,.36,.336))
     arm = frame.joint("Boom",pivot)
     stick = frame.joint("Stick",tip)
     bucket = frame.joint("Bucket",wrist)
     upper = frame.joint("Boom_Detail",pivot)
     lower = frame.joint("Stick_Detail",tip)
-    # Folded box section, deep under the bend and narrow at the wrist.
-    # Cross sections run down -Z. Draw the two bands directly on the skin.
-    stations = ((pivot.y,pivot.z,.45,.4),(2.465,-1.56,.78,.472),(3.718,-2.55,.91,.478),
-                (4.005,-2.929,.805,.472),(4.025,-3.28,.704,.46),
-                (3.978,-3.755,.632,.446),(3.925,-4.2,.542,.418),(tip.y,tip.z,.36,.336))
-    if straight:
-        # Use the same wrist travel with a straight spine and a broad heel.
-        stations=[(pivot.y+(tip.y-pivot.y)*i/7,pivot.z+(tip.z-pivot.z)*i/7,h,w)
-                  for i,(h,w) in enumerate(((.696,.464),(.771,.493),(.761,.486),(.713,.464),
-                                             (.656,.456),(.581,.425),(.479,.387),(.391,.344)))]
     arm.hull([(-z,w,h,.04,0,y) for y,z,h,w in stations],"hull",rot=rotation(-90),origin=point(0,0),
              side={(j,k):tile for j,tile in ((4,"hazard"),(5,"team")) for k in (2,6)})
-    down = wrist-tip
-    stick.hull([(0,.294,.40,.038,0,0),(.56,.364,.514,.046,0,0),
-                (1.95,.321,.431,.045,0,0),(down.length,.246,.27,.032,0,0)],"hull",
-               rot=Vector((0,1,0)).rotation_difference(down),origin=tip)
+    rake = Vector((0,1,0)).rotation_difference(down)
+    stick.hull([(.475,.342,.313,.038,0,.084),(.758,.364,.514,.046,0,0),
+                (1.95,.321,.431,.045,0,0),(down.length,.246,.27,.032,0,0)],"hull",rot=rake,origin=tip)
 
-    def pin(part,p,width,r):
-        part.pipe(p-across(width),p+across(width),r,"armor",cap="alloy",n=12)
+    # Hoses feed the two rotating collars. Both halves meet the same ring
+    # through the full swing without spanning two independently animated links.
+    def pin(part,detail,p,width,r):
+        end = across(width)
+        part.pipe(p-end,p+end,r,"armor",cap="alloy",n=12)
         end = across(width+.024)
         part.pipe(p-end,p+end,r*.61,"alloy",cap="steel",n=10)
-
-    hose=[(y+.5*h+.031,z) for y,z,h,w in stations] if straight else (
-        (2.092,-1.158),(2.301,-1.074),(3.025,-1.593),(4.242,-2.54),
-        (4.475,-2.932),(4.45,-3.244),(4.284,-4.217),(4.133,-4.82),(4.01,-4.946))
-    pin(m,pivot,.307,.235)
-    pin(arm,tip,.294,.218)
-    pin(stick,wrist,.356,.134)
-    for s in SIDES:
-        # Cheeks straddle the central web. Hose clips land on the folds.
-        m.bar(pivot+across(s*.263),point(1.614,-1.072)+across(s*.263),.09,.415,"armor",.022)
-        side = across(s*.214)
-        stick.bar(tip+side,tip+down*.246+side*.68,.094,.314,"armor",.019)
-        for part,p,width,r in ((d,pivot,.331,.145),(upper,tip,.318,.132)):
+        if not detail:
+            return
+        for s in SIDES:
+            detail.lathe(p+across(s*(width-.006)),p+across(s*(width+.021)),
+                         ((0,r*.92),(.6,r*.92),(1,r*.78)),"steel",12,top="coal")
             for u,v in circle(6):
-                a = p+across(s*(width-.004))+Vector((0,u*r*.731,v*r*.731))
-                part.pipe(a,a+across(s*.02),.018,"trim",n=6)
-        offset = across(s*.162)
-        upper.tube([point(y,z)+offset for y,z in hose],.028,"trim")
-        for index in (2,4,6):
-            y,z,h,w = stations[index]
-            upper.rounded(point(y+h*.5+.037,z)+offset,(.101,.084,.075),"steel",.014)
-        for x in (.093,.130):
-            lower.tube([tip+down*t+across(s*x)+Vector((0,y,z))
-                        for t,y,z in ((.094,.107,-.19),(.26,.163,-.232),(.76,.126,-.195),
-                                      (.87,.094,-.156),(.888,.064,-.089))],.016,"trim",5)
+                a = p+across(s*(width+.02))+Vector((0,u*r*.445,v*r*.445))
+                detail.pipe(a,a+across(s*.02),.018,"trim",n=6)
 
-    # Moving barrels and polished rods overlap through the whole stroke.
-    # Pin both ends independently, with the paired lift rams on one axis.
-    def hydraulic(name,start,end,length,rod_length,offsets=(0,)):
+    collar = .326
+    pin(m,d,pivot,collar,.235)
+    pin(arm,upper,tip,collar,.218)
+    pin(stick,None,wrist,.286,.134)
+    heel = max(w for _,_,_,w in stations[:2])/2+.05
+    y,z,h,_ = min(stations,key=lambda row: abs(row[1]-saddle.z))
+    foot = point(y+h/2-.107,z)
+    for s in SIDES:
+        side = across(s*heel)
+        m.bar(pivot+side,point(1.614,-1.072)+side,.07,.38,"armor",.017)
+        # Put the load-bearing webs on the silhouette, outside the rod travel.
+        side = across(s*.239)
+        stick.hull([(0,.079,.327,.016,side.x,0),(.41,.079,.36,.016,side.x,.04),
+                    (.85,.079,.29,.016,s*.173,0)],"armor",rot=rake,origin=tip)
+        stick.bar(tip+side,horn+side,.079,.238,"hull",.016)
+        v = across(s*.152)
+        arm.bar(saddle+v,foot+v,.076,.31,"armor",.015)
+        stick.bar(clevis+v,tip+down*.16+v,.076,.249,"armor",.016)
+        lower.bar(clevis+v,tip+down*.33+v,.067,.119,"hull",.014)
+        a = lift+across(s*.354)
+        d.bar(a+Vector((0,-.025,.031)),a+Vector((0,-.181,.092)),.162,.117,"armor",.022)
+
+        side = across(s*(collar-.014))
+        d.tube([point(1.631,-.576)+side,point(1.86,-.601)+side,
+                point(2.005,-.708)+side,pivot+side+Vector((0,.058,.192))],.03,"rubber")
+        line = [point(y+h/2+.01,z)+across(s*(w/2+.032)) for y,z,h,w in stations[1:-1]]
+        port = tip+side+Vector((0,.096,.157))
+        bend = line[-1].lerp(port,.52)+across(s*.04)
+        upper.tube([pivot+side+Vector((0,.181,-.087)),pivot+side+Vector((0,.332,-.128)),
+                    *line,bend,port],.026,"rubber")
+        for clip in line[1::2]:
+            upper.block(clip,(.115,.103,.073),"steel",.014)
+        lower.tube([tip+side+Vector((0,-.036,-.183)),tip+side+Vector((0,-.058,-.382)),
+                    clevis+across(s*.256)+Vector((0,.028,.29)),clevis+across(s*.196)],.026,"rubber")
+
+    # Each end of a cylinder follows its own link. Only the eyes cross the
+    # cheeks; the slimmer hard line runs on the barrel, not on the stick.
+    def hydraulic(name,start,end,length,rod_length,offsets=(0,),pins=(.2,.2)):
         barrel = frame.joint(name+"Ram_Detail",start)
         rod = frame.joint(name+"Rod_Detail",end)
         axis = (end-start).normalized()
@@ -1056,52 +1084,46 @@ def mole(cabin=digger_cab,straight=False):
                 barrel.pipe(a+axis*length*t,a+axis*(length*t+.044),.102,"steel")
             rod.pipe(b-axis*rod_length,b,.057,"silver")
             rod.pipe(b-axis*.18,b-axis*.068,.074,"alloy")
-            for part,p in ((barrel,a),(rod,b)):
+            for part,p,width in ((barrel,a,pins[0]),(rod,b,pins[1])):
                 part.pipe(p-across(.074),p+across(.074),.123,"alloy",n=10)
-                part.pipe(p-across(.096),p+across(.096),.063,"steel",n=8)
+                part.pipe(p-across(width),p+across(width),.063,"steel",n=8)
+            if not x:
+                top = Vector((0,-axis.z,axis.y))
+                barrel.tube([a+axis*(t*length)+top*r for t,r in
+                             ((.139,.088),(.18,.136),(.811,.136),(.847,.088))],.017,"steel",5)
 
-    lift = point(1.767,-1.672)
-    shoulder = point(3.033 if straight else 3.762,-3.347)
-    saddle = point(3.518 if straight else 4.642,-2.9)
-    horn = point(4.51,-5.13)
-    clevis = point(3.635,-6.057)
-    ear = point(1.261,-7.211)
-    hydraulic("Lift",lift,shoulder,1.635,1.47,(-.354,.354))
-    hydraulic("Reach",saddle,horn,1.55,1.665)
+    hydraulic("Lift",lift,shoulder,1.635,1.47,(-.354,.354),(.096,.096))
+    hydraulic("Reach",saddle,horn,1.55,1.665,pins=(.2,.291))
     hydraulic("Curl",clevis,ear,1.71,1.505)
-    upper.pipe(shoulder-across(.409),shoulder+across(.409),.087,"steel")
-    for s in SIDES:
-        a = lift+across(s*.354)
-        d.bar(a,a+Vector((0,-.181,.092)),.162,.19,"armor",.027)
-        # Fixed ears on each link support the free ends of the cylinders.
-        v = across(s*.124)
-        upper.bar(saddle+v,point(3.019 if straight else 4.28,-2.92)+v,.085,.31,"armor",.015)
-        lower.bar(tip+v,horn+v,.085,.238,"hull",.016)
-        lower.bar(clevis+v,tip+down*.16+v,.085,.249,"armor",.016)
-        lower.bar(clevis+v,tip+down*.33+v,.072,.119,"hull",.014)
-        bucket.bar(ear+v,wrist+across(s*.228),.117,.163,"alloy",.024)
-        bucket.bar(ear+v,point(.785,-7.014)+v,.091,.151,"steel",.018)
-        bucket.bar(wrist+across(s*.228),point(.991,-6.938)+across(s*.228),.101,.191,"alloy",.016)
+    upper.pipe(shoulder-across(.274),shoulder+across(.274),.081,"steel")
 
-    # Rolled back, replaceable cutting lip and five tapered teeth pointing
-    # in the direction of the scoop. The effects attach at their leading edge.
-    profile = ((1.24,-6.883),(.967,-6.98),(.713,-7.014),(.488,-6.939),
-               (.332,-6.758),(.3,-6.517),(.3,-5.988))
-    for a,b in zip(profile,profile[1:]):
-        bucket.bar(point(*a),point(*b),1.214,.122,"alloy")
+    # One rolled shell from the hanger to the lip. Sweep the return face
+    # back up inside the bucket so the dark throat has no gaps between bars.
+    outer = ((1.216,-6.975),(.96,-7.04),(.708,-7.075),(.45,-6.995),
+             (.278,-6.785),(.24,-6.54),(.24,-6.01))
+    inner = ((.36,-6.01),(.36,-6.517),(.391,-6.734),(.519,-6.887),
+             (.721,-6.953),(.942,-6.923),(1.216,-6.853))
+    bucket.sweep([[(offset_x+x,y,z) for y,z in outer+inner] for x in (-.549,.549)],
+                 "alloy",side={(0,i):"steel" if i<9 else "coal" for i in range(5,13)})
+    bucket.block(point(1.123,-6.982),(1.119,.158,.194),"alloy",.035)
+    wall = list(zip(map(Vector,outer),map(Vector,reversed(inner))))[1:5]
+    rib = [a.lerp(b,-.32) for a,b in wall]+[a.lerp(b,.28) for a,b in reversed(wall)]
+    outline = (*outer, (.675,-6.231),(1.215,-6.653))
     for s in SIDES:
-        outline = (*profile, (.675,-6.231),(1.215,-6.653))
-        bucket.sweep([[(x,y,z) for y,z in outline] for x in (offset_x+s*.598-.049,offset_x+s*.598+.049)],
-                     "dust","alloy")
+        v = across(s*.146)
+        lug = wrist+across(s*.228)
+        bucket.bar(ear+v,lug,.107,.163,"alloy",.024)
+        bucket.bar(ear+v,point(.785,-7.014)+v,.091,.151,"steel",.018)
+        bucket.bar(lug,point(.991,-6.938)+across(s*.228),.101,.191,"alloy",.016)
+        bucket.sweep([[(offset_x+s*x,y,z) for y,z in outline[::-s]] for x in (.647,.549)],
+                     "dust","coal")
         bucket.rounded((offset_x+s*.622,.42,-6.117),(.067,.25,.31),"steel",.02,rotation(-12))
-        offset = across(s*.45)
-        for a,b in zip(profile[1:4],profile[2:5]):
-            bucket.bar(point(*a)+offset,point(*b)+offset,.095,.171,"steel",.014)
+        bucket.sweep([[(offset_x+s*.45+x,y,z) for y,z in rib] for x in (-.048,.048)],"steel")
     bucket.rounded((offset_x,.303,-6.013),(1.31,.158,.149),"steel",.024)
     for i in range(5):
         x = offset_x+(i-2)*.273
         bucket.hull([(-.05,.147,.126,.022,0,0),(.084,.136,.116,.02,0,0),(.239,.063,.043,.012,0,0)],
-                    "steel","silver",rot=rotation(105),origin=(x,.315,-6.023))
+                    "alloy","silver",{(1,j):"steel" for j in range(8)},rot=rotation(105),origin=(x,.315,-6.023))
     return frame
 
 
