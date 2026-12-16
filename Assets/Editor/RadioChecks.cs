@@ -111,6 +111,8 @@ namespace Siltline.Editor
         static void StartFiltering(SquadVoices voices)
         {
             voices.Update(false,0);
+            for (int i=0;i<30 && voices.PreparingClips;i++) voices.Update(false,0);
+            Check(!voices.PreparingClips,"clip preparation stalled");
             // A short personal take could finish in the very first block.
             if (!voices.PreparingRecording) voices.Update(false,0);
             Check(voices.Caption==null,"line aired before the interruption");
@@ -131,6 +133,19 @@ namespace Siltline.Editor
             try
             {
                 net.Order(first,1,Tasking.Hold);
+                voices.Update(false,0);
+                if (!voices.PreparingRecording)
+                {
+                    // Squad Two, Zero, then the order. Pause between the name
+                    // and digit and replace the order before its first sample.
+                    Check(voices.PreparingClips,"cold order loaded in one frame");
+                    voices.Update(true,30);
+                    voices.Update(false,0);
+                    Check(voices.PreparingClips && voices.Caption==null,"paused order ran ahead");
+                    net.Order(first,1,Tasking.Hold);
+                    voices.Update(false,0);
+                    Check(!voices.PreparingClips,"replacement stalled on a cached name or digit");
+                }
                 int original=net.Serial;
                 Listen(voices,30,0);
                 string caption=voices.Caption;
