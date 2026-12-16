@@ -82,7 +82,8 @@ namespace Siltline
         internal readonly SnowSurface Snow;
         internal float Foliage=1, DrawDistance=1;
         const int Edges = Size * 2;
-        const int ApronColumns = 3, ApronRows = 4;
+        const int ApronColumns = 3;
+        internal const int ApronRows = 4;
         readonly Battlefield field;
         readonly Transform parent;
         readonly Material turf, paint;
@@ -98,7 +99,8 @@ namespace Siltline
         static readonly int[] endTriangles = Triangles(Size,1), sideTriangles = Triangles(1,Size), cornerTriangles = Triangles(1,1);
         // The mesh owns the finished tile. Share one staging buffer across all
         // patches, copying only complete vertex records from the edited rows.
-        readonly GroundVertex[] vertices = new GroundVertex[(Edges+1)*(Edges+1)];
+        internal static GroundVertex[] GroundBuffer() => new GroundVertex[(Edges+1)*(Edges+1)];
+        readonly GroundVertex[] vertices = GroundBuffer();
         // Heights of a patch's half-metre lattice and one point beyond each edge, for normals.
         readonly float[] heights = new float[(Edges+3)*(Edges+3)];
         readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
@@ -283,7 +285,7 @@ namespace Siltline
                 var patch = new Tile { Key = key, Mesh = mesh };
                 tiles.Add(key, patch);
                 if (Battlefield.Inside((Vector2)key*Size)) Fill(patch,field.Cuts.Count>0);
-                else Border(key,mesh);
+                else Border(field,key,mesh,vertices);
                 var tile = MeshObject(mesh, turf, $"Land {x}/{z}", parent);
                 var renderer=tile.GetComponent<MeshRenderer>();
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
@@ -589,7 +591,7 @@ namespace Siltline
             return mask;
         }
 
-        void Border(Vector2Int key, Mesh mesh)
+        internal static void Border(Battlefield field,Vector2Int key,Mesh mesh,GroundVertex[] vertices)
         {
             Vector2 start = (Vector2)key*Size;
             // Bed clamps each axis separately. Keep the metre profile along

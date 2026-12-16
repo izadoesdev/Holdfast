@@ -14,7 +14,7 @@ namespace Siltline.Editor
             var mesh=new Mesh();
             try
             {
-                var data=new Landscape.GroundVertex[(Landscape.Size*2+1)*(Landscape.Size*2+1)];
+                var data=Landscape.GroundBuffer();
                 foreach (var fine in new[]{false,true})
                 {
                     int edges=Landscape.Size*(fine ? 2 : 1);
@@ -92,7 +92,7 @@ namespace Siltline.Editor
                     CheckOpening();
                     Approach(rig);
                     Canopy(rig,field.Layout);
-                    if (field.Layout.HasRiver) River(field);
+                    River(field);
                     // No nearer ground can hide the highest point of the survey.
                     var crest=Vector3.negativeInfinity;
                     for (int z=0;z<=Battlefield.Height;z++)
@@ -224,6 +224,11 @@ namespace Siltline.Editor
 
         static void River(Battlefield field)
         {
+            if (!field.Layout.HasRiver)
+            {
+                RiverExits(field,Array.Empty<Vector3>(),Array.Empty<int>());
+                return;
+            }
             var mesh=Landscape.RiverMesh(field);
             try
             {
@@ -248,8 +253,90 @@ namespace Siltline.Editor
                     wakes.RemoveWhere(row=>Mathf.Abs(row-bridge)<12);
                 }
                 Require(wakes.Count==0,"river turbulence without a crossing");
+                RiverExits(field,points,mesh.triangles);
             }
             finally { UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
+        // Sample inside the metre strips, clear of waterlines at whole or half metres.
+        const float AcrossOffset=.25f;
+        static void ApronProfile(Vector3[] points,int[] indices,float z,float[] heights)
+        {
+            // A gap or a back face must not count as water at height zero.
+            Array.Fill(heights,float.NaN);
+            for (int i=0;i<indices.Length;i+=3)
+            {
+                var a=points[indices[i]];
+                var b=points[indices[i+1]];
+                var c=points[indices[i+2]];
+                if ((a.z<z && b.z<z && c.z<z) || (a.z>z && b.z>z && c.z>z)) continue;
+                var u=b-a;
+                var v=c-a;
+                float area=Vector3.Cross(u,v).y;
+                if (area<=0) continue;
+                int first=Mathf.Max(0,Mathf.FloorToInt(Vector3.Min(a,Vector3.Min(b,c)).x));
+                float end=Mathf.Min(heights.Length,Vector3.Max(a,Vector3.Max(b,c)).x);
+                for (int x=first;x<end;x++)
+                {
+                    var d=new Vector3(x+AcrossOffset-a.x,0,z-a.z);
+                    float s=Vector3.Cross(d,v).y,t=Vector3.Cross(u,d).y;
+                    if (s>=0 && t>=0 && s+t<=area) heights[x]=a.y+(s*u.y+t*v.y)/area;
+                }
+            }
+        }
+
+        static void RiverExits(Battlefield field,Vector3[] points,int[] indices)
+        {
+            const int size=Landscape.Size;
+            var layout=field.Layout;
+            var data=Landscape.GroundBuffer();
+            var ground=new float[Battlefield.Width];
+            var water=new float[Battlefield.Width];
+            var tile=new Mesh();
+            try
+            {
+                foreach (int edge in new[]{0,Battlefield.Height})
+                {
+                    int direction=edge==0 ? -1 : 1;
+                    for (int row=0;row<Landscape.ApronRows;row++)
+                    {
+                        int tileZ=edge==0 ? -1-row : edge/size+row;
+                        int rim=edge+direction*(row+1)*size;
+                        // Cut inside a water cell near the tile centre (where
+                        // a fan can bury the river), then right at the far rim.
+                        Section(edge,tileZ,rim-direction*(size-1)*.5f);
+                        Section(edge,tileZ,rim);
+                    }
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(tile); }
+
+            void Section(int edge,int tileZ,float z)
+            {
+                float centre=layout.HasRiver ? layout.middle[edge] : Middle.x;
+                float width=layout.HasRiver ? layout.halfWidth[edge] : 0;
+                ApronProfile(points,indices,z,water);
+                bool left=false,right=false;
+                for (int col=(int)(centre-width)/size;col<=(int)(centre+width)/size;col++)
+                {
+                    Landscape.Border(field,new Vector2Int(col,tileZ),tile,data);
+                    ApronProfile(tile.vertices,tile.triangles,z,ground);
+                    for (int x=col*size;x<(col+1)*size;x++)
+                    {
+                        var p=new Vector2(x+AcrossOffset,z);
+                        if (field.Bed(p)>=0)
+                        {
+                            Require(ground[x]>=0,$"{layout.Name} apron lost dry ground at {p}");
+                            continue;
+                        }
+                        Require(water[x]==0,$"{layout.Name} missing river water at {p}");
+                        Require(ground[x]<0,$"{layout.Name} apron hides the river at {p}, ground {ground[x]}");
+                        left|=p.x<centre;
+                        right|=p.x>centre;
+                    }
+                }
+                Require(!layout.HasRiver || left && right,$"{layout.Name} expected a channel on both sides at z={z}");
+            }
         }
 
         static void Atmosphere(Camera lens)
