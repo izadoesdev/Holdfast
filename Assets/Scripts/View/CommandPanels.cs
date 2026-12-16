@@ -792,8 +792,7 @@ namespace Siltline
                 insignia:unit.Human?Insignia(role):-1);
         }
 
-        // Crop the atlas region with the tile, so a large model stays in
-        // proportion even when the short layout cuts into the background.
+        // Clip the quad and its atlas coordinates together at the art bounds.
         void OrderPortrait(int picture,Rect face,float cx,float cy,float size,Color32 tint)
         {
             float x=cx-size*.5f,y=cy-size*.5f;
@@ -814,53 +813,68 @@ namespace Siltline
             var dark=new Color32(15,13,11,245);
             Shade(face,over?raised:slate,dark,true);
 
-            // A short row puts the art to the left, leaving both lines clear.
-            float art=beside?Mathf.Min(face.height*1.1f,face.width-100):Mathf.Min(face.width*1.04f,face.height*1.09f);
-            float cx=beside?face.x+art*.5f:face.center.x;
-            float cy=face.center.y+(beside?0:3);
-            // Align heads below the price. A centred full-height figure puts
-            // its helmet behind the personnel count on three-across cards.
+            float inset=beside?Mathf.Max(10,face.height/2-16):13;
+            float y=wide?face.center.y:face.y+inset;
+            // Reserve the price icons and name before fitting the art. A
+            // temporary queue or hover note must not move the model.
+            var art=face;
+            const float nameDepth=14;
+            const float priceRadius=7;
+            if (!beside)
+            {
+                float edge=y+priceRadius;
+                Block(face.x,face.y,face.width,edge-face.y,dark);
+                Shade(new Rect(face.x,edge,face.width,9),dark,Fade(dark,0),true);
+                // Keep the existing helmet crop. Other cards also need
+                // room for the descender in a per-metre price.
+                art.yMin=insignia>=0?edge:edge+4;
+                art.yMax-=nameDepth;
+            }
+            float side=beside?Mathf.Min(face.height*1.1f,face.width-100):0;
+            float cx=beside?face.x+side*.5f:art.center.x;
+            float cy=art.center.y;
+            // Art/bake.py frames the longest axis at 1.092x. Fit both
+            // silhouettes when the tile shows a staggered pair.
+            const float silhouette=1/1.092f;
+            float spread=annex>=0?.24f:0;
+            float rise=spread*.34f;
+            float size=beside ? (annex>=0?side*.73f:side) :
+                Mathf.Min(art.width/(silhouette+2*spread),art.height/(silhouette+2*rise));
             if (!beside && insignia>=0)
             {
-                art=face.height;
+                size=face.height;
                 cx+=6;
-                cy=face.y+19+art*.5f;
+                cy=face.y+19+size*.5f;
             }
-            float size=annex>=0?art*.73f:art;
-            float offset=annex>=0?size*.24f:0;
             var tint=new Color32(255,240,210,255);
             if (dim) tint=Fade(tint,.62f);
             if (beside && insignia>=0)
                 Icon(insignia,cx-16,cy-16,32,dim?quiet:paper);
-            else if (ring) RingPortrait(new Vector2(cx,cy),Mathf.Min(size,face.width));
+            else if (ring) RingPortrait(new Vector2(cx,cy),beside?side:Mathf.Min(art.width,art.height/(2*.34f)));
             else
             {
-                if (annex>=0) OrderPortrait(annex,face,cx+offset,cy-offset*.34f,size,Fade(tint,.77f));
-                OrderPortrait(picture,face,cx-offset,cy+offset*.34f,size,tint);
+                if (annex>=0) OrderPortrait(annex,art,cx+size*spread,cy-size*rise,size,Fade(tint,.77f));
+                OrderPortrait(picture,art,cx-size*spread,cy+size*rise,size,tint);
             }
             if (!beside)
             {
-                Block(face.x,face.y,face.width,12,dark);
-                Shade(new Rect(face.x,face.y+12,face.width,17),dark,Fade(dark,0),true);
-                float depth=note!=null?30:14;
+                float depth=note!=null?nameDepth+16:nameDepth;
                 Shade(new Rect(face.x,face.yMax-depth-26,face.width,26),Fade(dark,0),dark,true);
                 Block(face.x,face.yMax-depth,face.width,depth,dark);
                 if (insignia>=0) Icon(insignia,face.x+5,face.y+25,19,paper);
             }
 
-            float left=beside?face.x+art+5:face.x+7;
+            float left=beside?face.x+side+5:face.x+7;
             float price=wide?face.xMax-104:left;
-            float inset=beside?Mathf.Max(10,face.height/2-16):13;
-            float y=wide?face.center.y:face.y+inset;
             var supplies=missing==MissingResource.Supplies?accent:white;
             Text(cost,price,y,16,supplies,Type.Heavy);
             price+=Length(cost,16,Type.Heavy)+2;
-            if (cost!="FREE" && cost!="MAX") Icon(11,price,y-7,14,supplies);
+            if (cost!="FREE" && cost!="MAX") Icon(11,price,y-priceRadius,priceRadius*2,supplies);
             if (staff>0)
             {
                 var people=missing==MissingResource.Personnel?accent:paper;
                 Text(Number(staff),price+20,y,16,people,Type.Heavy);
-                Icon(12,price+31,y-7,14,people);
+                Icon(12,price+31,y-priceRadius,priceRadius*2,people);
             }
             if (Keys && index<10)
                 Text(Number((index+1)%10),face.xMax-6,face.y+11,14,amber,Type.Heavy,Align.Right);
