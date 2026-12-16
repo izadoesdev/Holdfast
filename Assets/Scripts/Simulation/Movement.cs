@@ -790,12 +790,13 @@ namespace Siltline
                         if (Vector2.Dot(af,-axis)>.78f) a.Headway=Mathf.Min(a.Headway,room);
                         if (Vector2.Dot(bf,axis)>.78f) b.Headway=Mathf.Min(b.Headway,room);
                     }
-                    if (walking!=otherWalking && a.Team==b.Team && mobile && b.Mobile)
+                    bool inTrench=a.FollowingTrench || b.FollowingTrench;
+                    if (walking!=otherWalking && (inTrench || a.Team==b.Team && mobile && b.Mobile))
                     {
                         if (walking) a.PassStationary(-d,range-dist);
                         else b.PassStationary(d,range-dist);
                     }
-                    float gap = !walking && !otherWalking ? .8f : queue || a.Team!=b.Team ? 1.24f :
+                    float gap = !walking && !otherWalking ? .8f : inTrench ? BodyGap : queue || a.Team!=b.Team ? 1.24f :
                         1.38f+.12f*(int)a.Temper+a.Team.Spacing*.52f;
                     if (alignment<-.3f && Vector2.Dot(af,-axis)>0 &&
                         (queue || (a.Team!=b.Team && dist<gap)))
@@ -923,7 +924,7 @@ namespace Siltline
                     var next=a.Position+dir*Mathf.Min(d<.55f?.18f:.075f,(reach-d)*(mobile?.52f:1));
                     // Interpolation draws a straight segment across the entire
                     // tick, including every separation correction at this corner.
-                    if (a.ClearStep(a.Position,next,Map.Routes) &&
+                    if (a.KeepsTrench(Map,next) && a.ClearStep(a.Position,next,Map.Routes) &&
                         (a.Position.Equals(a.Previous) || a.ClearStep(a.Previous,next,Map.Routes))) a.Position=next;
                 }
             }
@@ -1136,7 +1137,7 @@ namespace Siltline
             var next=steps[cursor];
             var delta=next-Position;
             Leg=delta.normalized;
-            InPassage=Delayed;
+            InPassage=Delayed || FollowingTrench;
             if (InPassage || nav.ClearStrideArea(Position)) return true;
             var side=Vector2.Perpendicular(Leg)*1.65f;
             // Reuse the unit leg for the two-metre probe, stopping at the waypoint.
@@ -1161,12 +1162,13 @@ namespace Siltline
         // shoulder before the normal separation push would stop us head-on.
         internal void PassStationary(Vector2 ahead,float proximity)
         {
-            if (InPassage || Duty!=Duty.Moving || !OnMarch) return;
+            bool trench=FollowingTrench;
+            if (InPassage && !trench || Duty!=Duty.Moving || !OnMarch) return;
             float along=Vector2.Dot(ahead,Leg);
-            if (along<=0 || (steps[cursor]-Position).sqrMagnitude<=along*along) return;
+            if (along<=0 || (!trench || cursor==steps.Count-1) && (steps[cursor]-Position).sqrMagnitude<=along*along) return;
             var side=Vector2.Perpendicular(Leg);
             float offset=Vector2.Dot(ahead,side);
-            float clearance=1.25f-Mathf.Abs(offset);
+            float clearance=(trench ? Skirmish.BodyGap : 1.25f)-Mathf.Abs(offset);
             if (clearance>0)
                 Steering-=side*(Mathf.Sign(offset)*clearance*Mathf.Min(1.7f,proximity*3));
         }
@@ -1216,6 +1218,16 @@ namespace Siltline
 
         internal bool TrenchDuty => Team.TrenchOrder==LastOrder && OnMarch;
         internal bool AtTrench => TrenchDuty && InTrench && (Position-Goal).sqrMagnitude<.25f;
+
+        // A sideways step must leave a clear return to the next bend. The
+        // last body correction can happen after the route has finished.
+        internal bool KeepsTrench(Battlefield map,Vector2 point)
+        {
+            if (Walking ? !FollowingTrench : !TrenchDuty || map.CutWeight(Position)<Battlefield.TrenchFloor) return true;
+            return TrenchWalk.OnFloor(map,Position,point) &&
+                (Previous==Position || TrenchWalk.OnFloor(map,Previous,point)) &&
+                (!Walking || TrenchWalk.Open(map,point,steps[cursor]));
+        }
 
         int nextRegroup, catchUpUntil;
         bool regrouped;
@@ -1506,6 +1518,20 @@ namespace Siltline
                 }
                 if (parked && walking)
                 {
+                    if (FollowingTrench)
+                    {
+                        // A shoulder probe can reach the bank even when the
+                        // actual hull is clear. Only leave a fully blocked run.
+                        if (!driver.BlocksStep(Position,steps[cursor])) continue;
+                        if (Team.TrenchPaths.Plan(map,Position,destination,steps,driver))
+                        {
+                            cursor=0;
+                            tailCursor=-1;
+                            detourAt=tick+40;
+                            continue;
+                        }
+                        trenchRoute=false;
+                    }
                     if (ApproachParked(map,driver,continuing ? previousAxis : Leg,previousShoulder,continuing,eyeAt,tick))
                     {
                         passing=driver;
@@ -1849,14 +1875,25 @@ namespace Siltline
             !pendingFoot && !Inside && Health==Condition.Fit && !Pinned;
         bool Covering => Team.Overwatch && Slot%2==Team.Bound && CanBound;
 
-        void Brace(Routes nav,Vector2 toward)
+        bool Coast(Battlefield map)
         {
+            var coast=Position+Velocity*Skirmish.Step;
+            if (!map.Routes.OpenSegment(Position,coast,Travel.Foot)) return false;
+            coast=OutsideHull(coast,map.Routes);
+            if (!KeepsTrench(map,coast)) return false;
+            Position=coast;
+            return true;
+        }
+
+        void Brace(Battlefield map,Vector2 toward)
+        {
+            var nav=map.Routes;
             if (Team.OrderedStance==null && Stance==Stance.Stand) Stance=Stance.Crouch;
             TurnOnFoot(toward);
             if (Velocity==Vector2.zero) return;
             Velocity=Vector2.MoveTowards(Velocity,Vector2.zero,9*Skirmish.Step);
             var step=OutsideHull(Position+Velocity*Skirmish.Step,nav);
-            if (nav.OpenSegment(Position,step,Travel.Foot)) Position=step;
+            if (KeepsTrench(map,step) && nav.OpenSegment(Position,step,Travel.Foot)) Position=step;
             else Velocity=Vector2.zero;
         }
 
@@ -1872,7 +1909,7 @@ namespace Siltline
             // later only if both sides of the replacement are walkable.
             bool skip=(next-armorAt).sqrMagnitude<=12*12 && cursor+1<steps.Count;
             if (skip) next=steps[cursor+1];
-            if (tick>=detourAt && (next-armorAt).sqrMagnitude>12*12)
+            if (!FollowingTrench && tick>=detourAt && (next-armorAt).sqrMagnitude>12*12)
             {
                 var side=Vector2.Perpendicular(toward.normalized)*14;
                 if (Vector2.Dot(next-armorAt,side)<0) side=-side;
@@ -1894,13 +1931,14 @@ namespace Siltline
             return toward.sqrMagnitude<12*12;
         }
 
-        void Shuffle(Routes nav,Vector2 prior,Vector2 steering)
+        void Shuffle(Battlefield map,Vector2 prior,Vector2 steering)
         {
+            var nav=map.Routes;
             var step=Vector2.MoveTowards(Vector2.ClampMagnitude(prior,.7f),
                 Vector2.ClampMagnitude(steering*.5f,.7f),5*Skirmish.Step);
             var shuffle=OutsideHull(Position+step*Skirmish.Step,nav);
             Velocity=Vector2.zero;
-            if (!nav.OpenSegment(Position,shuffle,Travel.Foot)) return;
+            if (!KeepsTrench(map,shuffle) || !nav.OpenSegment(Position,shuffle,Travel.Foot)) return;
             Velocity=Vector2.ClampMagnitude((shuffle-Position)/Skirmish.Step,.7f);
             Position=shuffle;
         }
@@ -2020,7 +2058,7 @@ namespace Siltline
                 // zero-length step and finds the closest open edge.
                 if (mode==Travel.Foot && Duty!=Duty.Recovering &&
                     (Steering.sqrMagnitude>.0004f || HullGap<25 && hull.Contains(Position)))
-                    Shuffle(nav,prior,Steering);
+                    Shuffle(map,prior,Steering);
                 return;
             }
 
@@ -2040,7 +2078,7 @@ namespace Siltline
                     map.ClearViewAt(Position,map.Elevation(Position)+Team.Stats.Eye,hull.At,hull.EyeAt(map)) &&
                     ChooseShoulder(map,hull,along,side,false,Mathf.Sign(side),float.NaN))
                 {
-                    Shuffle(nav,Velocity,shoulder*(shoulderError*2.3f));
+                    Shuffle(map,Velocity,shoulder*(shoulderError*2.3f));
                     if (Velocity!=Vector2.zero) return;
                 }
             }
@@ -2055,12 +2093,12 @@ namespace Siltline
             }
             if (mode==Travel.Foot && PauseToAim(tick))
             {
-                Brace(nav,Target==null ? ShotFacing : LookFacing);
+                Brace(map,Target==null ? ShotFacing : LookFacing);
                 return;
             }
             if (mode==Travel.Foot && Duty==Duty.Moving && ArmorAlert(tick) && BlockedByArmor(nav,tick))
             {
-                Brace(nav,armorAt-Position);
+                Brace(map,armorAt-Position);
                 return;
             }
             float remaining=Remaining();
@@ -2069,7 +2107,7 @@ namespace Siltline
             if (Covering && !Withdrawing(tick) && remaining>6)
             {
                 var watch=tick<alarmUntil ? danger : RecentReport(tick)?.Position ?? steps[cursor];
-                Brace(nav,watch-Position);
+                Brace(map,watch-Position);
                 return;
             }
             // Count progress around bends as well as towards the goal. Shuffling
@@ -2098,7 +2136,7 @@ namespace Siltline
                 confined=0;
             }
             ++confined;
-            if (mode==Travel.Foot && confined>=30 && Blocker!=null && tick>=nextBypass && tick>=detourAt &&
+            if (mode==Travel.Foot && confined>=30 && Blocker!=null && !FollowingTrench && tick>=nextBypass && tick>=detourAt &&
                 (Duty==Duty.Moving || Duty==Duty.Returning) && (steps[cursor]-Position).sqrMagnitude>2.25f)
                 StepAround(nav,tick);
             if (confined>=100) independentUntil=tick+140;
@@ -2212,7 +2250,7 @@ namespace Siltline
             }
             // Cut corners whenever the waypoint after next is in clear sight, so
             // a borrowed or grid-shaped path straightens out as people walk it.
-            if (mode!=Travel.Wheel && tick>=detourAt && cursor + 1 < steps.Count && ((steps[cursor]-Position).sqrMagnitude < 6 || (tick+Key)%5 == 0) &&
+            if (mode!=Travel.Wheel && !FollowingTrench && tick>=detourAt && cursor + 1 < steps.Count && ((steps[cursor]-Position).sqrMagnitude < 6 || (tick+Key)%5 == 0) &&
                 nav.Cruise(Position,steps[cursor+1],mode)) ++cursor;
             Vector2 next = steps[cursor], delta = next-Position;
             float distance = delta.magnitude;
@@ -2244,7 +2282,7 @@ namespace Siltline
             }
             var heading = distance > .0001f ? delta/distance : Facing;
             bool marching=Duty==Duty.Moving && OnMarch;
-            if (marching)
+            if (marching && !FollowingTrench)
             {
                 var ground=UnderFire(tick) || HasNews(tick) || Target!=null || Team.Overwatch
                     ? MarchGround.Cover : Team.PreferredGround;
@@ -2299,8 +2337,7 @@ namespace Siltline
             if (WaitingForTraffic || Headway<.3f && Steering.sqrMagnitude<.12f && distance>1)
             {
                 Velocity=Vector2.MoveTowards(Velocity,Vector2.zero,12*Skirmish.Step);
-                var coast=Position+Velocity*Skirmish.Step;
-                if (nav.OpenSegment(Position,coast,mode)) Position=OutsideHull(coast,nav);
+                Coast(map);
                 return;
             }
             // Don't stack the road and catch-up bonuses into an
@@ -2328,12 +2365,12 @@ namespace Siltline
             Velocity = Vector2.MoveTowards(Velocity,desired,acceleration*Skirmish.Step);
             var candidate = Position+Velocity*Skirmish.Step;
             bool reached=distance < Mathf.Max(final ? .013f : .055f,Velocity.magnitude*Skirmish.Step) &&
-                nav.OpenSegment(Position,next,mode);
+                nav.OpenSegment(Position,next,mode) && (!FollowingTrench || TrenchWalk.OnFloor(map,Position,next));
             if (reached)
             {
                 candidate = next;
             }
-            else if (!nav.OpenSegment(Position,candidate,mode) ||
+            else if (!KeepsTrench(map,candidate) || !nav.OpenSegment(Position,candidate,mode) ||
                      (InPassage && !nav.OpenSegment(candidate,Vector2.MoveTowards(Position,next,2),mode)) ||
                      (candidate-next).sqrMagnitude >= distance*distance-.0001f)
             {
@@ -2346,14 +2383,12 @@ namespace Siltline
                 if (budget<=0)
                 {
                     Velocity=Vector2.MoveTowards(incoming,Vector2.zero,acceleration*Skirmish.Step);
-                    var brake=Position+Velocity*Skirmish.Step;
-                    if (nav.OpenSegment(Position,brake,mode)) Position=OutsideHull(brake,nav);
-                    else Velocity=Vector2.zero;
+                    if (!Coast(map)) Velocity=Vector2.zero;
                     return;
                 }
                 float stride=Mathf.MoveTowards(along,speed*(InPassage ? Headway : 1),budget);
                 candidate = Vector2.MoveTowards(Position,next,stride*Skirmish.Step);
-                if (!nav.OpenSegment(Position,candidate,mode))
+                if (!nav.OpenSegment(Position,candidate,mode) || !KeepsTrench(map,candidate))
                 {
                     // Clipped a corner: plan again from here at once, then give a
                     // fresh plan a few steps before planning again.
@@ -2365,8 +2400,9 @@ namespace Siltline
             }
             jammed = 0;
             var clear = OutsideHull(candidate,nav);
+            if (clear!=candidate && !KeepsTrench(map,clear)) clear=Position;
             // Pressed against a parked vehicle in the way: walk round it.
-            if (clear != candidate && (clear-Position).sqrMagnitude < .0004f && tick >= detourAt)
+            if (!FollowingTrench && clear != candidate && (clear-Position).sqrMagnitude < .0004f && tick >= detourAt)
             {
                 detourAt = tick+40;
                 RoundHull(nav,hull);

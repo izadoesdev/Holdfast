@@ -17,6 +17,7 @@ namespace Siltline.Editor
             Array.Clear(flat.levels,0,flat.levels.Length);
             ConstructionCrossing(flat);
             BarrierDetour(flat);
+            TrenchShift();
             Approach(flat);
             MarchSurface(flat);
             Recovery(flat);
@@ -79,6 +80,84 @@ namespace Siltline.Editor
             var held=tail.Position;
             for (int t=0;t<100;t++) game.Tick();
             Check((tail.Position-held).sqrMagnitude<.01f && !tail.Walking,"regroup overwrote hold");
+        }
+
+        static void TrenchShift()
+        {
+            var ridge=Vale.Load();
+            ridge.props=Array.Empty<Vale.Prop>();
+            for (int y=130;y<=160;y++)
+            for (int x=20;x<=45;x++)
+                ridge.levels[y*(Battlefield.Width+1)+x]=Mathf.Max(0,y-139)*20;
+            var game=new Skirmish(ridge);
+            game.StageEncounter(0);
+            var map=game.Map;
+            var bend=new Vector2(25.5f,139.5f);
+            var across=Vector2.right*15;
+            var rise=Vector2.up*4;
+            map.Excavate(bend+across,bend);
+            map.Excavate(bend,bend+rise);
+            map.Excavate(bend+rise,bend+rise+across);
+            map.Excavate(bend+rise*2,bend+rise*2+across);
+            var start=bend+Vector2.right*9;
+            var squad=game.StageCheck(1,Role.Line,start);
+            var group=game.Groups[squad.Id];
+            var selected=new System.Collections.Generic.List<Group>{group};
+            var posts=new System.Collections.Generic.List<Vector2>();
+
+            void Preview(Vector2 at)
+            {
+                Check(game.PlanOccupation(selected,at,posts)==squad.People.Length &&
+                    posts.Count==squad.People.Length,"missing trench posts");
+            }
+            void Shift(Vector2 at,bool connected)
+            {
+                Preview(at);
+                Check(game.OccupyTrench(selected,posts,true,Vector2.left*3),"trench shift refused");
+                bool left=false;
+                for (int tick=0;tick<800;tick++)
+                {
+                    game.Tick();
+                    bool settled=true;
+                    foreach (var p in squad.People)
+                    {
+                        Check((p.Position-p.Previous).sqrMagnitude<.36f &&
+                            map.Routes.OpenSegment(p.Previous,p.Position,Travel.Foot),"jump or blocked step in trench");
+                        left|=map.CutWeight(p.Position)<Battlefield.TrenchFloor ||
+                            map.CutWeight((p.Previous+p.Position)*.5f)<Battlefield.TrenchFloor;
+                        Check(!connected || !left,$"left cover at {p.Position} towards {p.Goal}");
+                        settled&=p.LastOrder==group.Issued && !p.Stalled && p.AtTrench && posts.Contains(p.Goal);
+                    }
+                    if (!settled) continue;
+                    Check(left!=connected && squad.Heading==Vector2.left && squad.ArrivalOrder==group.Issued,
+                        "wrong crossing or lost trench facing");
+                    foreach (var p in squad.People)
+                        foreach (var q in squad.People)
+                            Check(p==q || p.Goal!=q.Goal,"two walkers share one post");
+                    return;
+                }
+                throw new InvalidOperationException("Trench shift stalled towards "+at);
+            }
+
+            Preview(start);
+            foreach (var p in squad.People) p.Position=p.Previous=p.Goal=posts[p.Slot];
+            // Put a returning first slot under the command of the next
+            // survivor. Keep the original walkers in the motion grid.
+            var recruit=squad.People[0];
+            squad.People[0]=new Person("Vacancy",squad,start,recruit.Key,0) { Health=Condition.Dead };
+            squad.AdmitRecruit(recruit,game.Ticks);
+            Check(squad.Leader!=recruit,"missing acting leader");
+            Shift(start-Vector2.right*1.5f,true);
+            // A clear shortcut between these parallel arms crosses the bank.
+            Shift(start+rise,true);
+            // The next line has no protected link. Reject a stale preview
+            // after a footprint closes the target, then use the nearby floor.
+            var last=start+rise*2;
+            Preview(last);
+            map.Routes.Block(last,.5f,Travel.Foot);
+            int order=group.Issued;
+            Check(!game.OccupyTrench(selected,posts,false) && group.Issued==order,"accepted a blocked trench post");
+            Shift(last,false);
         }
 
         static void ConstructionCrossing(Vale flat)
