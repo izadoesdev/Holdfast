@@ -62,6 +62,7 @@ namespace Siltline
         internal int PeakOverlap { get; private set; }
         internal int Rendered => mixer.Rendered;
         internal int ActiveMachines => machines.Count;
+        internal int ActiveWarnings => warnings.Count;
         internal IEnumerable<BattleBus.Voice> PlayingSounds
         {
             get { foreach (var p in playing) if (p.Voice.Playing && p.Voice.Started) yield return p.Voice.Source; }
@@ -85,7 +86,7 @@ namespace Siltline
         uint dice = 0x9e3779b9;
         int heardTo, radioAt = -1, losses, bursts;
         string radioText;
-        bool primed, radioPrimed;
+        bool primed, radioPrimed, skipped;
         float lastTime, intensity, quiet = 1, duckPass;
 
         // How hard the fighting is around the middle of the view, 0 to 1.
@@ -127,7 +128,7 @@ namespace Siltline
             var host = new GameObject("Field sounds");
             host.transform.SetParent(parent,false);
             mixer=host.AddComponent<BattleBus>();
-            mixer.Open();
+            if (Application.isPlaying) mixer.Open();
             var groups = new Dictionary<string,List<BattleBus.Sound>>();
             foreach (var clip in Resources.LoadAll<AudioClip>("Field/Sounds"))
             {
@@ -362,17 +363,21 @@ namespace Siltline
         // multiplier, so the incoming clip keeps its real-time duration.
         public void Listen(FieldCamera rig,float speed,float fraction,IReadOnlyList<Vector3> burning)
         {
-            // Delayed playback and the limiter must freeze together on pause.
+            int now=game.Ticks;
+            float tick=now+fraction;
             bool paused=AudioListener.pause;
             mixer.Suspended=paused;
             mixer.MuteReturns=CombatVolume<=0 || AudioListener.volume<=0;
+            // A shared pause freezes playback. A local menu can outlast the
+            // events still in the match log, so advance the listener with it.
+            if (now<heardTo || paused && now!=heardTo) Skip(rig,now,tick);
             if (paused) return;
             listenerRight=rig.SoundRight;
             float height=rig.SoundSpan*.9f;
             heightSq=height*height;
             panWidth=Mathf.Max(18,rig.SoundSpan*.75f);
             float time = (float)(AudioSettings.dspTime-epoch);
-            bool rewound=time<lastTime;
+            bool rewound=skipped || time<lastTime;
             float dt = Mathf.Clamp(time-lastTime,0,.1f);
             lastTime = time;
             duckPass = Mathf.MoveTowards(duckPass,0,dt*3);
@@ -393,16 +398,6 @@ namespace Siltline
                 inSight=filtered.Count;
             }
             Measure(rig,dt,seen,inSight);
-            int now = game.Ticks;
-            float tick=now+fraction;
-            if (now < heardTo)
-            {
-                rewound=true;
-                heardTo = now;
-                landedTo=tick;
-                foreach (var p in playing) mixer.StopVoice(p.Voice);
-                warnings.Clear();
-            }
             // Return a source only when its last PCM sample was consumed.
             for (int i=playing.Count-1;i>=0;--i)
             {
@@ -443,7 +438,7 @@ namespace Siltline
                 Anonymous("MortarBlast",1.85f,WreckBoom);
                 Anonymous("Crush",.95f,WreckMetal,.046f);
             }
-            if (now>heardTo || speed>lastSpeed)
+            if (skipped || now>heardTo || speed>lastSpeed)
             {
                 var shells=game.Shells;
                 for (int i=0;i<shells.Count;++i) Mortar(rig,shells[i],now,speed,fraction);
@@ -475,6 +470,29 @@ namespace Siltline
                 FollowListener(rig,p,time,dt,moved && i<continuing,turned && i<continuing);
             }
             UpdateMachines(time,dt,rewound || Ear is { Cut:true });
+            skipped=false;
+        }
+
+        void Skip(FieldCamera rig,int now,float tick)
+        {
+            if (!skipped)
+            {
+                skipped=true;
+                foreach (var p in playing) mixer.StopVoice(p.Voice);
+                warnings.Clear();
+                foreach (var bed in beds) if (bed.Key!=int.MinValue) Park(bed);
+                foreach (var fire in fires) StopLayer(fire);
+                mixer.ResetMix();
+                radio.Stop();
+                intensity=duckPass=0;
+            }
+            heardTo=now;
+            landedTo=tick;
+            losses=game.UnseenLosses;
+            bursts=game.UnseenBursts;
+            primed=radioPrimed=false;
+            Collapses(rig);
+            Radio();
         }
 
         // Our people strained around the middle of the view, and enemies in
@@ -619,7 +637,7 @@ namespace Siltline
             }
             int warn = round.Explosion-WarningTicks(speed);
             bool incoming=round.Tick<=now && warn<=now && now<round.Explosion &&
-                (round.Tick>heardTo || warn>heardTo || speed>lastSpeed && round.Explosion-WarningTicks(lastSpeed)>heardTo);
+                (skipped || round.Tick>heardTo || warn>heardTo || speed>lastSpeed && round.Explosion-WarningTicks(lastSpeed)>heardTo);
             bool hit=round.Explosion>heardTo && round.Explosion<=now;
             if (!incoming && !hit) return;
             // An enemy's intended landing is not a visible event. Only a
@@ -960,6 +978,17 @@ namespace Siltline
             }
         }
 
+        void Park(Bed bed)
+        {
+            machines.Remove(bed.Key);
+            bed.Key=int.MinValue;
+            StopWheels(bed);
+            mixer.StopVoice(bed.Engine);
+            mixer.StopVoice(bed.Gear);
+            mixer.StopVoice(bed.Work);
+            parked.Push(bed);
+        }
+
         void UpdateMachines(float time,float dt,bool cut)
         {
             // Shorter crossings at fast forward need a quicker crossfade,
@@ -971,13 +1000,7 @@ namespace Siltline
                 // Never follow an enemy into fog, even for a fading tail.
                 if (bed.Target==0 && (bed.Key<0 || bed.Level==0))
                 {
-                    machines.Remove(bed.Key);
-                    bed.Key=int.MinValue;
-                    StopWheels(bed);
-                    mixer.StopVoice(bed.Engine);
-                    mixer.StopVoice(bed.Gear);
-                    mixer.StopVoice(bed.Work);
-                    parked.Push(bed);
+                    Park(bed);
                     continue;
                 }
                 bed.Level = Mathf.MoveTowards(bed.Level,bed.Target,dt*(bed.Target > bed.Level ? 1.2f : 2.5f));

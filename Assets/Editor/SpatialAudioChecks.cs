@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -106,6 +107,66 @@ namespace Siltline.Editor
                 Check(!voice.Playing && Array.TrueForAll(actual,x=>x==0),"stopped voice leaked into the next block");
             }
             finally { UnityEngine.Object.DestroyImmediate(host); }
+        }
+
+        static void ListenerResume()
+        {
+            bool paused=AudioListener.pause;
+            var fog=(RenderSettings.fog,RenderSettings.fogMode,RenderSettings.fogColor,
+                RenderSettings.fogStartDistance,RenderSettings.fogEndDistance);
+            var host=new GameObject("Listener resume");
+            try
+            {
+                var game=new Skirmish(Vale.Load());
+                var lens=host.AddComponent<Camera>();
+                lens.enabled=false;
+                var rig=new FieldCamera(lens,game.Map);
+                var audio=new FieldAudio(game,host.transform);
+                var bus=host.GetComponentInChildren<BattleBus>();
+                bus.Configure(48000,2400);
+                var block=new float[4800];
+                void Listen(bool stop)
+                {
+                    AudioListener.pause=stop;
+                    audio.Listen(rig,1,0,null);
+                    bus.Mix(block,2);
+                }
+
+                game.AudioCheckPair(rig.SoundFocus);
+                int end=game.Shells[0].Explosion;
+                int start=end-FieldAudio.WarningTicks(1);
+                for (int i=0;i<start;i++) game.Tick();
+                Listen(false);
+                int scheduled=audio.Scheduled;
+                Listen(true);
+                Listen(false);
+                Check(audio.ActiveWarnings==2 && audio.Scheduled==scheduled,"shared pause lost or repeated audio");
+
+                game.Tick();
+                Listen(true);
+                Check(audio.ActiveWarnings==0 && audio.ActiveMachines==0,"local menu kept stale audio");
+                Listen(false);
+                Check(audio.ActiveWarnings==2 && audio.PlayingSounds.Count(v=>v.Seek==Skirmish.Step)==2,
+                    "current sounds did not resume at their elapsed time");
+                scheduled=audio.Scheduled;
+                // The event is still retained at +80 and gone on the next tick.
+                for (int i=game.Ticks;i<end+81;i++) game.Tick();
+                Listen(true);
+                Listen(false);
+                Check(game.Shells.Count==0 && audio.ActiveWarnings==0 && !audio.PlayingSounds.Any() &&
+                    audio.Scheduled==scheduled,"expired events replayed on menu close");
+                game.AudioCheckPair(rig.SoundFocus);
+                game.Tick();
+                Listen(false);
+                Check(audio.Scheduled==scheduled+2,"new audio lost after menu close");
+            }
+            finally
+            {
+                AudioListener.pause=paused;
+                (RenderSettings.fog,RenderSettings.fogMode,RenderSettings.fogColor,
+                    RenderSettings.fogStartDistance,RenderSettings.fogEndDistance)=fog;
+                UnityEngine.Object.DestroyImmediate(host);
+            }
         }
 
         static void Reports()
@@ -371,6 +432,7 @@ namespace Siltline.Editor
             Rain();
             MonoPan();
             Reports();
+            ListenerResume();
             HullContact();
             float previous=FieldAudio.RangeGain(0);
             for (int metres=1;metres<=700;metres++)

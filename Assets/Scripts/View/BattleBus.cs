@@ -271,7 +271,7 @@ namespace Siltline
         }
 
         static readonly Dictionary<AudioClip,Sound> library=new();
-        enum Op { Create, Start, Stop, Retime }
+        enum Op { Create, Start, Stop, Retime, ResetMix }
         readonly object gate=new();
         List<(Op op,Channel channel,Voice voice,float remaining)> pending=new(128), batch=new(128);
         Channel firstChannel, lastChannel;
@@ -344,6 +344,15 @@ namespace Siltline
             lock (gate) pending.Add((Op.Retime,channel,null,remaining));
         }
 
+        internal void ResetMix()
+        {
+            // Drop the old tail after the queued stops, before any new sounds.
+            lock (gate) pending.Add((Op.ResetMix,null,null,0));
+#if UNITY_WEBGL && !UNITY_EDITOR
+            FieldClose(stream);
+#endif
+        }
+
         // Only swap buffers under the lock. Growth is on the producer,
         // and no game thread waits for cursor updates or sample rendering.
         void Drain()
@@ -356,6 +365,12 @@ namespace Siltline
                     if (lastChannel==null) firstChannel=channel;
                     else lastChannel.Next=channel;
                     lastChannel=channel;
+                    continue;
+                }
+                if (op==Op.ResetMix)
+                {
+                    room.Clear();
+                    limiter=1;
                     continue;
                 }
                 var v=channel.Active;
