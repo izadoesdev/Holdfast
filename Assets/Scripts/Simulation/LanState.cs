@@ -318,7 +318,8 @@ namespace Siltline
                     if (line==null) return;
                     SiteRef(f,line.Source); SiteRef(f,line.Destination); Add(line.Target?.Id ?? -1);
                     Add((int)line.Stage); Add(line.Delivered); Add(line.Loading); Add(line.RetryAt); Point(line.Bay);
-                    // The wait subject and timer distinguish safety stops from standby.
+                    // A different wait at the same stop can release the reserved bay.
+                    Add((int)line.Wait);
                     SiteRef(f,line.WaitSite); Add(line.WaitGroup?.Id ?? -1); Add(line.ClearAt); Point(line.Anchor);
                 }
                 if (s.Role!=Role.Mortar) return;

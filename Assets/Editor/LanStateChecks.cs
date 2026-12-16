@@ -451,6 +451,15 @@ namespace Siltline.Editor
                 a.Rival.ResearchGoals.Count==1 && a.Company.ResearchGoals.Count==0 &&
                 truck.Supply?.Target==red && a.Groups[truck.Id].Supply==null,"red orders crossed sides");
 
+            var line=truck.Supply;
+            var prior=(line.Stage,line.WaitSite,line.WaitGroup,line.Wait);
+            line.Set(SupplyStage.Waiting,group:red,wait:SupplyWait.Rendezvous);
+            uint waiting=a.LanFingerprint();
+            line.Set(SupplyStage.Waiting,group:red,wait:SupplyWait.Stocked);
+            Require(a.LanFingerprint()!=waiting,"same recipient masked a different supply wait");
+            line.Set(prior.Stage,prior.WaitSite,prior.WaitGroup,prior.Wait);
+            Require(Synced(),"restoring the dispatch wait did not restore agreement");
+
             foreach (var game in new[]{a,b}) game.Company.Personnel=game.Rival.Personnel=20;
             Send(new(Request.Recruit,value:(int)Role.Line));
             var recruit=new BattleOrder(Request.Recruit,value:(int)Role.Line) { Side=-1 };
