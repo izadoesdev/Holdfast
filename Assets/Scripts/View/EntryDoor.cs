@@ -109,7 +109,7 @@ namespace Siltline
         }
 
         float doorTime;
-        readonly Dictionary<string,Mesh> doorPanels=new();
+        readonly Dictionary<(string style,float halfWidth,float height,float sash),Mesh> doorPanels=new();
 
         void MoveDoors(float tick)
         {
@@ -128,20 +128,22 @@ namespace Siltline
         EntryDoor FitDoor(Building b)
         {
             var s=b.Data;
-            string panelKey=s.Plan==null ? s.Model : s.HasPorch ? "Shop" : s.Plan.wall=="timber" ? "Barn" : "Industrial";
-            if (!doorPanels.TryGetValue(panelKey,out var mesh))
+            string style=s.Plan==null ? s.Model : s.HasPorch ? "Shop" : s.Plan.wall=="timber" ? "Barn" : "Industrial";
+            float w=s.DoorHalfWidth, h=s.DoorHeight, sash=s.DoorSashX;
+            var key=(style,w,h,sash);
+            if (!doorPanels.TryGetValue(key,out var mesh))
             {
                 kit.StartDistrict();
-                float w=s.DoorHalfWidth;
                 if (s.HasPorch)
                 {
                     // Recessed timber panels, rails, iron straps and latch.
-                    kit.Box(s.Model=="Mill" ? Finish.Timber : Finish.Plank,w,.98f,0,2*w-.018f,1.94f,.056f);
+                    float mid=h*.5f, height=h-.02f;
+                    kit.Box(s.Model=="Mill" ? Finish.Timber : Finish.Plank,w,mid,0,2*w-.018f,height,.056f);
                     for (int side=-1;side<=1;side+=2)
                     {
-                        kit.Box(Finish.Wood,w+side*(w-.067f),.98f,0,.11f,1.94f,.083f);
-                        kit.Box(Finish.Log,w,.98f+side*.722f,0,2*w-.025f,.156f,.085f);
-                        kit.Box(Finish.Steel,w*.43f,.98f+side*.722f,-.051f,w*.86f,.056f,.019f);
+                        kit.Box(Finish.Wood,w+side*(w-.067f),mid,0,.11f,height,.083f);
+                        kit.Box(Finish.Log,w,mid+side*.722f,0,2*w-.025f,.156f,.085f);
+                        kit.Box(Finish.Steel,w*.43f,mid+side*.722f,-.051f,w*.86f,.056f,.019f);
                     }
                     kit.Box(Finish.Wood,w,.92f,0,2*w-.031f,.1f,.074f);
                     kit.Box(Finish.Steel,2*w-.14f,.99f,0,.052f,.19f,.102f);
@@ -151,10 +153,10 @@ namespace Siltline
                 {
                     // Cut a real opening over each front post. The two halves
                     // share one mesh and part just far enough for a person.
-                    bool barn=panelKey=="Barn";
+                    bool barn=style=="Barn";
                     var panel=barn ? Finish.Plank : Finish.Cargo;
                     var rim=barn ? Finish.Wood : Finish.Steel;
-                    float top=s.DoorHeight-.01f, left=s.DoorSashX-.35f, right=s.DoorSashX+.35f;
+                    float top=h-.01f, left=sash-.35f, right=sash+.35f;
                     kit.Box(panel,w*.5f,.445f,0,w-.01f,.87f,.057f);
                     kit.Box(panel,w*.5f,(top+1.78f)*.5f,0,w-.01f,top-1.78f,.057f);
                     kit.Box(rim,left*.5f,1.33f,0,left-.01f,.9f,.073f);
@@ -164,8 +166,8 @@ namespace Siltline
                     kit.Box(Finish.Steel,.061f,top*.5f,0,.072f,top-.02f,.081f);
                     kit.Box(Finish.Alloy,.11f,1.13f,-.072f,.038f,.32f,.067f);
                 }
-                mesh=kit.EndDistrict(panelKey+" door");
-                doorPanels.Add(panelKey,mesh);
+                mesh=kit.EndDistrict(style+" door");
+                doorPanels.Add(key,mesh);
             }
             return new EntryDoor(this,b,mesh);
         }

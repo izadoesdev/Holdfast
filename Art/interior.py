@@ -5,10 +5,7 @@ window post, the way a soldier walks to it from the doorway and the spot beside 
 window where they keep low. Furniture stands off those ways and spots, and furnish()
 refuses a layout that blocks one. Model space: x across, y up, z deep, door at -z."""
 from collections import namedtuple
-from math import cos, pi, sin
 from random import Random
-
-from mesh import rotation
 
 GROUND, SPLIT, UPPER, TOP = .46, 3.1, 3.25, 5.75  # floor, underside and top of the upper floor, eaves
 STAIRS = (-.6, .08, -.55, 2.25)  # x from, x to, z at the top step, z at the foot: rising toward the door
@@ -165,12 +162,16 @@ class Room:
             fx = hx-sign*.62
             self.box(min(fx, x1 if sign < 0 else x0), .48, z0+.02, max(fx, x1 if sign < 0 else x0), .55, z1-.02, blanket)
 
-    def cabinet(self, rect, height, tile="wood", top=None, doors=True):
-        """Wardrobes, dressers, counters, cupboards: a carcass with a dark seam between doors."""
-        self.claim(rect, "cabinet")
+    def on_plinth(self, rect, height, tile):
         x0, z0, x1, z1 = rect
         self.box(x0, .06, z0, x1, height, z1, tile)
         self.box(x0+.03, 0, z0+.03, x1-.03, .06, z1-.03, "night")
+
+    def cabinet(self, rect, height, tile="wood", top=None, doors=True):
+        """Wardrobes, dressers, counters, cupboards: a carcass with a dark seam between doors."""
+        self.claim(rect, "cabinet")
+        self.on_plinth(rect, height, tile)
+        x0, z0, x1, z1 = rect
         if top:
             self.box(x0-.02, height, z0-.02, x1+.02, height+.04, z1+.02, top)
         if doors:
@@ -201,7 +202,7 @@ class Room:
             while k < span-.14:
                 w = rng.uniform(.08, .2)
                 h = rng.uniform(.1, min(.3, (height-.12)/(boards-1)-.06))
-                tile_ = rng.choice(["crate", "cream", "glass", "canvas", "red", "bag", "zinc"])
+                tile_ = rng.choice(["crate", "cream", "alloy", "canvas", "red", "bag", "zinc"])
                 if rng.random() < .8:
                     if long_x:
                         self.box(x0+k, y+.03, z0+.03, x0+k+w, y+.03+h, z1-.03, tile_)
@@ -221,7 +222,7 @@ class Room:
     def sofa(self, rect, face, tile="fabric"):
         self.claim(rect, "sofa")
         x0, z0, x1, z1 = rect
-        self.box(x0, .06, z0, x1, .42, z1, tile)
+        self.on_plinth(rect, .42, tile)
         d = {"+x": (x0, x0+.18, z0, z1), "-x": (x1-.18, x1, z0, z1),
              "+z": (x0, x1, z0, z0+.18), "-z": (x0, x1, z1-.18, z1)}[face]
         self.box(d[0], .42, d[2], d[1], .85, d[3], tile)
@@ -235,15 +236,14 @@ class Room:
     def crates(self, rect, rng, high=2):
         self.claim(rect, "crates")
         x0, z0, x1, z1 = rect
-        y = 0
+        tops = [0, 0] if x1-x0 > .9 else [0]
+        width = (x1-x0)/len(tops)
         for level in range(high):
             inset = .04*level
-            for k in range(2 if x1-x0 > .9 else 1):
-                a = x0+inset+k*(x1-x0)/2
-                b = a+(x1-x0)/(2 if x1-x0 > .9 else 1)-inset-.03
-                h = rng.uniform(.38, .55)
-                self.box(a, y, z0+inset, b, y+h, z1-inset, rng.choice(["crate", "crate", "cargo"]))
-            y += .42
+            for k, y in enumerate(tops):
+                a = x0+k*width
+                tops[k] = y+rng.uniform(.38, .55)
+                self.box(a+inset, y, z0+inset, a+width-.03, tops[k], z1-inset, rng.choice(["crate", "crate", "cargo"]))
             if rng.random() < .4:
                 break
 
@@ -261,23 +261,33 @@ class Room:
     def sacks(self, rect, rng):
         self.claim(rect, "sacks")
         x0, z0, x1, z1 = rect
-        for i in range(5):
-            x, z = rng.uniform(x0+.2, x1-.2), rng.uniform(z0+.18, z1-.18)
-            self.m.bulb((x, self.floor+.14+.1*(i // 3), z), (.2, .15, .16), rng.choice(["bag", "canvas"]), 7, 4,
-                        rotation(0, rng.uniform(0, 180), 0))
+        # Lay two across the seams of three. Flat, soft shoulders meet the tier above.
+        width, depth = x1-x0, z1-z0
+        stride, height = max(width, depth)/3, .18
+        for layer, count in enumerate((3, 2)):
+            y = self.floor+height*(layer+.5)
+            for i in range(count):
+                along = (i-(count-1)/2)*stride
+                x, z = (along, 0) if width>depth else (0, along)
+                w, d = stride*rng.uniform(.88, 1), min(width, depth, .4)*rng.uniform(.86, 1)
+                size = (w, height, d) if width>depth else (d, height, w)
+                self.m.rounded(((x0+x1)/2+x, y, (z0+z1)/2+z), size,
+                               rng.choice(["bag", "canvas"]), w*rng.uniform(.1, .16))
 
     def bales(self, rect, rng, high=2):
         self.claim(rect, "hay")
         x0, z0, x1, z1 = rect
         along_x = x1-x0 >= z1-z0
         n = max(1, round(((x1-x0) if along_x else (z1-z0))/.9))
+        height = .4
         for level in range(high):
+            base = level*height
             for i in range(n-level % 2):
                 t0, t1 = (i+.5*(level % 2))/n, (i+1+.5*(level % 2))/n
                 if along_x:
-                    self.box(x0+(x1-x0)*t0+.02, level*.42, z0, x0+(x1-x0)*t1-.02, level*.42+.4, z1, "straw")
+                    self.box(x0+(x1-x0)*t0+.02, base, z0, x0+(x1-x0)*t1-.02, base+height, z1, "straw")
                 else:
-                    self.box(x0, level*.42, z0+(z1-z0)*t0+.02, x1, level*.42+.4, z0+(z1-z0)*t1-.02, "straw")
+                    self.box(x0, base, z0+(z1-z0)*t0+.02, x1, base+height, z0+(z1-z0)*t1-.02, "straw")
 
     def bench(self, rect, rng):
         """A workbench with a vice, a tool board above it on the wall side."""
@@ -293,9 +303,10 @@ class Room:
     def sawhorse(self, x, z):
         self.claim((x-.5, z-.25, x+.5, z+.25), "sawhorse")
         self.box(x-.5, .62, z-.04, x+.5, .68, z+.04, "timber")
-        for dx in (-.42, .38):
-            self.box(x+dx, 0, z-.2, x+dx+.04, .62, z-.16, "timber")
-            self.box(x+dx, 0, z+.16, x+dx+.04, .62, z+.2, "timber")
+        for dx in (-.4, .4):
+            for side in (-1, 1):
+                self.m.hull([(self.floor, .04, .04, 0, x+dx, z+side*.18),
+                             (self.floor+.62, .04, .04, 0, x+dx, z+side*.02)], "timber")
         self.box(x-.3, .68, z-.12, x+.45, .72, z+.12, "plank")
 
     def timber(self, rect, rng):
@@ -308,18 +319,18 @@ class Room:
                 self.box(x0+(x1-x0)*k-.04, 0, z0, x0+(x1-x0)*k+.04, .08, z1, "log")
             else:
                 self.box(x0, 0, z0+(z1-z0)*k-.04, x1, .08, z0+(z1-z0)*k+.04, "log")
-        y = .08
+        thickness = .05
         for layer in range(rng.randint(5, 8)):
+            y = .08+layer*thickness
             span = (z1-z0) if along_x else (x1-x0)
             n = max(2, int(span/.2))
             for i in range(n):
                 a = i*span/n+.01
                 b = (i+1)*span/n-.01
                 if along_x:
-                    self.box(x0+rng.uniform(0, .1), y, z0+a, x1-rng.uniform(0, .1), y+.05, z0+b, "plank")
+                    self.box(x0+rng.uniform(0, .1), y, z0+a, x1-rng.uniform(0, .1), y+thickness, z0+b, "plank")
                 else:
-                    self.box(x0+a, y, z0+rng.uniform(0, .1), x0+b, y+.05, z1-rng.uniform(0, .1), "plank")
-            y += .055
+                    self.box(x0+a, y, z0+rng.uniform(0, .1), x0+b, y+thickness, z1-rng.uniform(0, .1), "plank")
 
     def cart(self, rect):
         self.claim(rect, "cart")
@@ -329,9 +340,10 @@ class Room:
             self.box(x0, .52, side, x1, .85, side+.05, "wood")
         self.box(x0, .52, z0, x0+.05, .85, z1, "wood")
         self.box(x1-.05, .52, z0, x1, .85, z1, "wood")
-        mid = (x0+x1)/2
+        mid, radius = (x0+x1)/2, .38
+        axle = self.floor+radius
         for z in (z0-.02, z1+.02):
-            self.m.lathe((mid, self.floor+.4, z-.03), (mid, self.floor+.4, z+.03), [(0, .38), (1, .38)], "wood", 12)
+            self.m.lathe((mid, axle, z-.03), (mid, axle, z+.03), [(0, radius), (1, radius)], "wood", 12)
         self.box(x1, .45, (z0+z1)/2-.03, x1+.01, .5, (z0+z1)/2+.03, "wood")
 
     def trough(self, rect):
@@ -341,27 +353,23 @@ class Room:
         self.box(x0+.05, .3, z0+.05, x1-.05, .44, z1-.05, "straw")
 
 
-def wall_x(m, x, z0, z1, floor, height, gaps, tile):
-    """A partition along z at x, .1 thick, with door gaps (z0, z1) and lintels over them."""
-    cuts = [z0]+[c for g in sorted(gaps) for c in g]+[z1]
-    for i in range(0, len(cuts), 2):
-        if cuts[i+1]-cuts[i] > 1e-3:
-            m.block((x, floor+height/2, (cuts[i]+cuts[i+1])/2), (.1, height, cuts[i+1]-cuts[i]), tile)
-    for a, b in gaps:
-        m.block((x, floor+(height+2.05)/2, (a+b)/2), (.1, height-2.05, b-a), tile)
-        for c in (a, b):
-            m.block((x, floor+1.02, c), (.14, 2.04, .06), "timber")
+def partition(m, axis, at, start, end, floor, height, gaps, tile):
+    """Place the wall on a fixed x or z, with jambs up to each lintel."""
+    def block(s, y, length, h, depth, paint):
+        if axis=="x":
+            m.block((at, floor+y, s), (depth, h, length), paint)
+        else:
+            m.block((s, floor+y, at), (length, h, depth), paint)
 
-
-def wall_z(m, z, x0, x1, floor, height, gaps, tile):
-    cuts = [x0]+[c for g in sorted(gaps) for c in g]+[x1]
-    for i in range(0, len(cuts), 2):
-        if cuts[i+1]-cuts[i] > 1e-3:
-            m.block(((cuts[i]+cuts[i+1])/2, floor+height/2, z), (cuts[i+1]-cuts[i], height, .1), tile)
+    head = 2.05
+    cuts = [start]+[c for gap in sorted(gaps) for c in gap]+[end]
+    for a, b in zip(cuts[::2], cuts[1::2]):
+        if b-a > 1e-3:
+            block((a+b)/2, height/2, b-a, height, .1, tile)
     for a, b in gaps:
-        m.block(((a+b)/2, floor+(height+2.05)/2, z), (b-a, height-2.05, .1), tile)
-        for c in (a, b):
-            m.block((c, floor+1.02, z), (.06, 2.04, .14), "timber")
+        block((a+b)/2, (height+head)/2, b-a, height-head, .1, tile)
+        for edge in (a, b):
+            block(edge, head/2, .06, head, .14, "timber")
 
 
 def stairs(m):
@@ -382,15 +390,16 @@ def stairs(m):
 def landing_rail(m, through=False):
     """The rail round the stairwell on the upper floor."""
     x0, x1, top, foot = STAIRS
-    m.block((x1+.02, UPPER+.95, (top+foot)/2), (.05, .05, foot-top), "wood")
+    height = .95
+    m.block((x1+.02, UPPER+height, (top+foot)/2), (.05, .05, foot-top), "wood")
     for i in range(9):
         z = top+.1+i*(foot-top-.2)/8
-        m.block((x1+.02, UPPER+.47, z), (.035, .95, .035), "timber")
+        m.block((x1+.02, UPPER+height/2, z), (.035, height, .035), "timber")
     if through:
         return  # A second flight starts here.
-    m.block(((x0+x1)/2, UPPER+.95, foot+.02), (x1-x0, .05, .05), "wood")
+    m.block(((x0+x1)/2, UPPER+height, foot+.02), (x1-x0, .05, .05), "wood")
     for k in (.25, .5, .75):
-        m.block((x0+(x1-x0)*k, UPPER+.47, foot+.02), (.035, .95, .035), "timber")
+        m.block((x0+(x1-x0)*k, UPPER+height/2, foot+.02), (.035, height, .035), "timber")
 
 
 def furnish_house(m, mill, hx, storey, variant):
@@ -405,11 +414,11 @@ def furnish_house(m, mill, hx, storey, variant):
     if storey == 0:
         floor, height = GROUND, SPLIT-GROUND
         if not mill:
-            wall_x(m, -.65, -iz, iz, floor, height, [(-2.1, -1.3)], wall)
-            wall_x(m, .65, -iz, iz, floor, height, [(-2.1, -1.3), (1.4, 2.2)], wall)
-        wall_z(m, 1.0, -ix, -.7, floor, height, [(-ix+.67-.42, -ix+.67+.42)], wall)
+            partition(m, "x", -.65, -iz, iz, floor, height, [(-2.1, -1.3)], wall)
+            partition(m, "x", .65, -iz, iz, floor, height, [(-2.1, -1.3), (1.4, 2.2)], wall)
+        partition(m, "z", 1.0, -ix, -.7, floor, height, [(-ix+.67-.42, -ix+.67+.42)], wall)
         if not mill:
-            wall_z(m, 1.0, .7, ix, floor, height, [], wall)
+            partition(m, "z", 1.0, .7, ix, floor, height, [], wall)
         stairs(m)
         partitions = [((-.7, -iz, -.6, iz), "hall wall"), ((.6, -iz, .7, iz), "hall wall"),
                       ((-ix, .95, -.7, 1.05), "divider"), ((.7, .95, ix, 1.05), "divider")]
@@ -420,9 +429,9 @@ def furnish_house(m, mill, hx, storey, variant):
             ground_floor(room, ix, variant, rng)
     else:
         floor, height = UPPER, TOP-UPPER
-        wall_x(m, -.65, -iz, iz, floor, height, [(-2.1, -1.3)], wall)
-        wall_x(m, .65, -iz, iz, floor, height, [(-2.1, -1.3), (1.0, 1.8)], wall)
-        wall_z(m, .5, .7, ix, floor, height, [], wall)
+        partition(m, "x", -.65, -iz, iz, floor, height, [(-2.1, -1.3)], wall)
+        partition(m, "x", .65, -iz, iz, floor, height, [(-2.1, -1.3), (1.0, 1.8)], wall)
+        partition(m, "z", .5, .7, ix, floor, height, [], wall)
         landing_rail(m)
         partitions = [((-.7, -iz, -.6, iz), "hall wall"), ((.6, -iz, .7, iz), "hall wall"), ((.7, .45, ix, .55), "divider")]
         room = Room(m, plan, 1, floor, (-ix, -iz, ix, iz), door, [stair]+partitions)

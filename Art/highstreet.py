@@ -9,23 +9,31 @@ from interior import Room, UPPER
 from mesh import rotation
 
 
-def _flues(m, x, y, z, top, count=2):
-    width = .27*count+.13
+def _flues(m, p, y, peak, count):
+    # The smoke point is the middle pot (right of centre for an even count).
+    pitch = .27
+    first = p.flue["x"]-pitch*(count//2)
+    x = first+pitch*(count-1)/2
+    z, top = p.flue["y"], peak-.35
+    width = pitch*count+.13
     m.block((x, (y+top)/2, z), (width, top-y, .43), "brick")
     m.block((x, top-.18, z), (width+.06, .08, .49), "brick")
     m.block((x, top, z), (width+.115, .12, .55), "crete")
     for i in range(count):
-        cx = x+.27*(i-(count-1)/2)
-        m.lathe((cx, top+.04, z), (cx, top+.35, z),
+        cx = first+i*pitch
+        m.lathe((cx, top+.04, z), (cx, peak, z),
                 [(0,.11), (.2,.117), (.28,.087), (.86,.085), (.88,.108), (1,.108), (1,.067), (.65,.067)],
                 "clay", n=8, top="night", smooth=False)
+    return x,z
 
 
-def _cornice(m, p, y, tile, damaged, depth=.14):
+def _cornice(m, p, y, tile, damaged, depth=.14, opening=0):
     # Return the moulding around all four corners, stopping at the broken bay.
     for side in (-1, 1):
-        limit = .95 if damaged and side < 0 else p.x+depth
-        m.block(((limit-p.x-depth)/2,y,side*(p.z+.45*depth)), (limit+p.x+depth,.115,1.1*depth),tile)
+        left, right = -p.x-depth, .95 if damaged and side < 0 else p.x+depth
+        spans = ((left,-opening),(opening,right)) if opening and side < 0 else ((left,right),)
+        for a,b in spans:
+            m.block(((a+b)/2,y,side*(p.z+.45*depth)), (b-a,.115,1.1*depth),tile)
         start = -.32 if damaged and side > 0 else -p.z
         m.block((side*(p.x+.45*depth),y,(start+p.z)/2),(1.1*depth,.115,p.z-start),tile)
 
@@ -142,12 +150,13 @@ def _mansard(m,p,damaged):
         m.hull([(6.89,1.128,1,0,cx,-z+.4),(7.245,.046,1,0,cx,-z+.4)],"cream")
         for j in (-1,1):
             m.block((cx+j*.32,7.083,-z+.413),(.771,.109,1.303),"roof",rot=rotation(z=-j*32))
-    _flues(m,-1.63,7.335,1.63,8.04,3)
+    _flues(m,p,7.335,p.height,3)
 
 
 def _hall(m,p,damaged,upstairs):
     # Columns sit either side of the sash bays and meet across the floor split.
     y0,y1 = (p.split,5.499) if upstairs else (.6,p.split)
+    projection = .205
     for s in (-1,1):
         if not (damaged and s>0):
             for offset in (1.16,p.x-.43):
@@ -165,11 +174,13 @@ def _hall(m,p,damaged,upstairs):
             if damaged and corner<0 and s>0:
                 continue
             m.block((s*(p.x-.128),(y0+y1)/2,corner*(p.z-.128)),(.405,y1-y0,.405),"plaster")
-    _cornice(m,p,5.579 if upstairs else .572,"plaster",damaged,.205)
     if upstairs:
+        _cornice(m,p,5.579,"plaster",damaged,projection)
         end = 1.56 if damaged else p.x+.1
         m.block(((end-p.x-.1)/2,5.659,-p.z-.383),(p.x+.1+end,.19,.998),"plaster")
     else:
+        # Stop the plinth one return short of each jamb so the stile can swing past.
+        _cornice(m,p,.572,"plaster",damaged,projection,opening=p.door+projection)
         m.block((0,2.717,-p.z-.122),(1.761,.213,.316),"plaster",top="cream")
 
 
@@ -203,7 +214,7 @@ def _clock(m,p,damaged):
     m.pipe((0,8.38,0),(0,8.531,0),1.078,"plaster",n=8,phase=pi/8)
     m.lathe((0,8.503,0),(0,9.852,0),[(0,1.154),(.1,1.149),(.18,.97),(.48,.789),(.7,.644),(.93,.25),(1,.107)],
             "cargo",n=8,phase=pi/8,smooth=False)
-    m.pipe((0,9.79,0),(0,10.594,0),.062,"alloy",tip=.021,n=6)
+    m.pipe((0,9.79,0),(0,p.height,0),.062,"alloy",tip=.021,n=6)
     m.bulb((0,10,0),(.151,.151,.151),"straw",8,4)
 
 
@@ -280,7 +291,7 @@ def _inn_roof(m,p,damaged):
         edge = 0 if damaged and z<0 else p.x
         m.block(((edge-p.x)/2,5.768,z),(edge+p.x,.166,.209),"wood")
     m.pipe((0,ridge+.095,f-.056),(0,ridge+.095,b+.056),.136,"clay",n=8)
-    _flues(m,-1.75,6.622,1.816,8.527,2)
+    _flues(m,p,6.622,p.height,2)
 
 
 def trim(m,p,damaged):
@@ -296,8 +307,8 @@ _FACADES = {"Tenement": _tenement, "Drapers": _drapers, "TownHall": _hall, "Inn"
 
 def roof(m,p,damaged):
     if p.name=="Tenement":
-        _flues(m,2.165,6.037,2.035,6.837 if damaged else 7.349,4)
-        m.block((2.165,6.104,2.035),(1.45,.134,.694),"zinc")
+        x,z = _flues(m,p,6.037,7.187 if damaged else p.height,4)
+        m.block((x,6.104,z),(1.45,.134,.694),"zinc")
     elif p.name=="Drapers":
         _mansard(m,p,damaged)
     elif p.name=="TownHall":

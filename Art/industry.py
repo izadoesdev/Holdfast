@@ -1,7 +1,13 @@
 """Workshops and mills. Each roof lifts with its vents, stacks and trusses."""
 from math import atan2, cos, degrees, hypot, pi, sin
 
+from district import box, crates, porch_light
 from mesh import rotation
+
+
+def doorpost(p):
+    """Centre line and section shared by the jamb and its fittings."""
+    return p.door+.235, -p.z-.029, (.193, 3.02, .195)
 
 
 def trim(m, p, damaged):
@@ -11,18 +17,21 @@ def trim(m, p, damaged):
                   "Creamery": ("cream", "brick"), "GoodsHall": ("trim", "crete")}[p.name]
     # Masonry piers or timber bents between the side lights. Leave the broken
     # corner open, including the cornice and projecting lintel above it.
-    bays = 4 if z > 5 else 2
+    bays = 2*len(p.bays)
+    seat, edge = top-.22, z+.133
+    post, centre, size = doorpost(p)
     for s in (-1, 1):
         cut = damaged and s > 0
         for i in range(1 if cut else 0, bays+1):
             at = (z-.16)*(2*i/bays-1)
-            m.block((s*x, top/2, at), (.29, top, .245), pier)
+            m.block((s*x, seat/2, at), (.29, seat, .245), pier)
             for h in (.37, top-.32):
                 m.block((s*x, h, at), (.37, .19, .325), foot)
-        start = -.32 if cut else -z
-        m.block((s*x, top-.11, (z+start)/2), (.31, .22, z-start), pier)
+        # The shell owns the wall top in cutaway. Return the fascia outside it.
+        start = -.32 if cut else -edge
+        box(m, (s*x, seat, start), (s*(x+.155), top, edge), pier)
         left, right = -x, .5 if damaged and s < 0 else x
-        m.block(((left+right)/2, top-.115, s*(z+.048)), (right-left, .21, .17), pier)
+        box(m, (left, seat, s*z), (right, top, s*edge), pier)
         if p.name == "LoomWorks":
             # Two oversailing courses and dog-tooth brickwork above the windows.
             m.block(((left+right)/2, top-.33, s*(z+.067)), (right-left, .093, .213), "plaster")
@@ -36,7 +45,7 @@ def trim(m, p, damaged):
                     continue
                 m.bar((s*(x+.078), 2.39, end*1.16), (s*(x+.078), top-.13, end*.13), .14, .13, "wood")
         if not cut:
-            m.block((s*(p.door+.235), 1.51, -z-.029), (.193, 3.02, .195), pier)
+            m.block((s*post, size[1]/2, centre), size, pier)
     if damaged:
         return
     # The hall's cantilevered hoist projects from the arch above this beam.
@@ -52,10 +61,10 @@ def trim(m, p, damaged):
 
 
 def detail(m, p):
-    from district import porch_light
-
     z = -p.z
-    porch_light(m, -1.56, 2.7, z-.03)
+    post, centre, size = doorpost(p)
+    face = centre-size[2]/2
+    porch_light(m, -post, 2.7, face)
     if p.name == "Smithy":
         # A woodpile under the low end of the pentice and a forged shoe sign.
         for j in range(3):
@@ -63,8 +72,8 @@ def detail(m, p):
                 x = -2.46+(i-(5-j)/2)*.202
                 m.pipe((x, .13+j*.177, z), (x+.019, .135+j*.177, z-.33-.057*((i+j)%3)),
                        .104, "bark", cap="wood", n=7)
-        m.block((1.62, 2.21, z-.106), (.51, .66, .076), "plank", .035)
-        m.tube([(1.62+.171*sin(i*.41), 2.265-.206*cos(i*.41), z-.18)
+        m.block((post, 2.21, face-.076/2), (2*(post-p.door), .66, .076), "plank", .035)
+        m.tube([(post+.171*sin(i*.41), 2.265-.206*cos(i*.41), face-.076)
                 for i in range(-6, 7)], .039, "trim")
     elif p.name == "GoodsHall":
         # Chafing plates and rubber stops for the loading bay.
@@ -136,8 +145,8 @@ def northlights(m, p, damaged):
                 m.bar((x, high-.12, z), (x, low, z), .114, .11, "trim")
             slope(m, 1.1, 2.1, (low-.58, z+2.8), (low, z+pitch), "roof")
     # A tapered brick stack with an oversailing lip and a black throat.
-    x, z = -2.73, 4.86
-    top = 7.06 if damaged else 8.36
+    x, z = p.flue["x"], p.flue["y"]
+    top = 7.06 if damaged else p.height-.008
     m.block((x, p.top+.54, z), (1.19, 1.08, 1.24), "brick", .086)
     m.pipe((x, p.top+.91, z), (x, top-.19, z), .526, "brick", tip=.344, n=14)
     for t in (.14, .44, .75):
@@ -208,7 +217,7 @@ def pentice(m, p, damaged):
     for h, z in (eave, knee):
         m.block(((stop-x)/2, h-.03, z), (x+stop, .19, .14), "web")
     # Flared flashing, stone flue, soot-black cap on four small corbels.
-    a, b = -1.59, .71
+    a, b = p.flue["x"], p.flue["y"]
     m.hull([(p.top, 1.32, 1.37, .061, a, b), (4.88, .89, 1.03, .052, a, b),
             (5.27, .78, .84, .054, a, b), (5.91, .78, .84, .054, a, b)], "crete")
     for h in (5.04, 5.83):
@@ -216,7 +225,7 @@ def pentice(m, p, damaged):
     for i in (-1, 1):
         for j in (-1, 1):
             m.block((a+i*.33, 5.99, b+j*.36), (.127, .226, .135), "web")
-    m.block((a, 6.13, b), (1.04, .105, 1.117), "alloy", .053)
+    m.block((a, p.height-.105/2, b), (1.04, .105, 1.117), "alloy", .053)
 
 
 def dairy(m, p, damaged):
@@ -274,8 +283,6 @@ def loom(m, x, z, y, cloth):
 
 
 def furnish(m, p, level):
-    from district import crates
-
     y = p.floor
     if p.name == "LoomWorks":
         for s in (-1, 1):
@@ -299,7 +306,7 @@ def furnish(m, p, level):
                 crates(m, x, z, y+.18)
     elif p.name == "Smithy":
         # Cold hearth and hood under the chimney, pleated bellows beside it.
-        x, z = -1.59, .71
+        x, z = p.flue["x"], p.flue["y"]
         m.block((x, y+.386, z), (1.46, .772, 1.42), "brick", .077, top="night")
         m.hull([(y+1.6, 1.45, 1.48, .12, x, z), (y+2.2, 1.08, 1.124, .07, x, z),
                 (p.top, 1.08, 1.124, .07, x, z)], "alloy")
@@ -308,7 +315,7 @@ def furnish(m, p, level):
         m.lathe((x, y+.82, -1.45), (x, y+.82, .13),
                 [(i/12, .073+(.328 if i%2 else .251)*(1-i/12)) for i in range(13)], "rust", 8, smooth=False)
         m.block((1.61, y+.405, -.714), (1.18, .81, 1.27), "timber", .033, top="steel")
-        m.block((1.435, y+.264, .779), (1.12, .526, 1.33), "wood", .074, top="glass")
+        m.block((1.435, y+.264, .779), (1.12, .526, 1.33), "wood", .074, top="alloy")
     else:
         for s in (-1, 1):
             x = s*1.36

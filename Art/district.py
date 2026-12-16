@@ -344,25 +344,24 @@ class Wall:
     def slab(self, m, s0, s1, y0, y1, n0, n1, tile, paint=None):
         box(m, self.at(s0, y0, n0), self.at(s1, y1, n1), tile, paint)
 
-    def build(self, m, holes, bottom, top, broken, tile, paint):
-        """Lay the wall around its holes: piers where nothing is cut, sills and lintels elsewhere."""
+    def solids(self, holes, bottom, top):
+        """Continuous rectangles of wall left after cutting openings and broken edges."""
         lo, hi = self.span
-        cuts = sorted({lo, hi, *(c for h in holes for c in h[:2]), *(c for b in broken for c in b[:2])})
-        cuts = [c for c in cuts if lo <= c <= hi]
+        cuts = sorted({lo, hi, *(c for h in holes for c in h[:2] if lo < c < hi)})
         laid = {}
         for a, b in zip(cuts, cuts[1:]):
             mid = (a+b)/2
-            solid = [(bottom, next((h for s0, s1, h in broken if s0 <= mid <= s1), top))]
+            solid = [(bottom, top)]
             for s0, s1, h0, h1 in holes:
                 if s0 < mid < s1:
                     solid = [piece for y0, y1 in solid
                              for piece in ((y0, min(y1, h0)), (max(y0, h1), y1)) if piece[1]-piece[0] > 1e-3]
             for span in [k for k in laid if k not in solid]:
-                self.slab(m, laid.pop(span), a, *span, -self.t/2, self.t/2, tile, paint)
+                yield laid.pop(span), a, *span
             for span in solid:
                 laid.setdefault(span, a)
         for span, a in laid.items():
-            self.slab(m, a, hi, *span, -self.t/2, self.t/2, tile, paint)
+            yield a, hi, *span
 
 
 class Shell:
@@ -396,12 +395,26 @@ class Shell:
         self.windows.append((wall, s, width, low, high, frame, bars))
 
     def door(self, wall, s, width, height):
-        self.holes[wall].append((s-width/2, s+width/2, self.floor, self.floor+height))
-        self.doorway = wall, s, width
+        head = self.floor+height
+        opening = (s-width/2, s+width/2, self.floor, head)
+        self.holes[wall].append(opening)
+        self.doorway = self.walls[wall], opening
+        return head
 
-    def height(self, wall, s, damage):
-        """Top of a wall at s once damage has broken it."""
-        return next((h for s0, s1, h in damage.broken.get(wall, ()) if s0 <= s <= s1), self.top)
+    def door_frame(self, m, jamb=0):
+        """Fit the head between existing posts, or give it its own pair of jambs."""
+        wall, (a, b, base, head) = self.doorway
+        out = self.t/2
+        if jamb:
+            for edge, side in ((a, -1), (b, 1)):
+                wall.slab(m, edge, edge+side*jamb, base, head, out, out+.06, "timber")
+        wall.slab(m, a-jamb, b+jamb, head, head+.075, out, out+.08, "timber")
+
+    def height(self, wall, s, damage, width=0):
+        """Lowest surviving wall top across a fitting, or at a single point."""
+        top = self.storey[2] if self.storey else self.top
+        return min((h for a, b, h in damage.broken.get(wall, ())
+                    if a < s+width/2 and b > s-width/2), default=top)
 
     def assemble(self, m, trim, roof, ruin, damage, shores, seed):
         """The root shell and the parts the game toggles, all sharing the model origin. A
@@ -442,11 +455,7 @@ class Shell:
         strips = round(2*iz/.9)
         for i in range(strips):
             box(m, (-ix, self.floor-.06, iz*(2*i/strips-1)), (ix, self.floor, iz*(2*(i+1)/strips-1)), "plank")
-        for name, wall in self.walls.items():
-            blasts = [r for w, s, y, a, b in damage.blasts if w == name for r in ragged(s, y, a, b)]
-            wall.build(m, self.holes[name]+blasts, self.floor, self.top, damage.broken.get(name, ()),
-                       self.tile, self.solid)
-        self.glaze(m, damage, 0, panes)
+        self.masonry(m, damage, 0, self.solid, panes)
         trim(m, damage)
         if damage is not INTACT:
             self.strew(m, damage.debris, rng)
@@ -461,23 +470,30 @@ class Shell:
         sx0, sx1, sz0, sz1 = STAIRS
         for lo, hi in (((-ix, -iz), (sx0, iz)), ((sx1, -iz), (ix, iz)), ((sx0, -iz), (sx1, sz0)), ((sx0, sz1), (sx1, iz))):
             box(m, (lo[0], under, lo[1]), (hi[0], floor, hi[1]), "plank")
-        e = PROUD+.05
-        for s in (-1, 1):
-            box(m, (-x-e, under-.02, s*z), (x+e, under+.16, s*(z+e)), "timber")
-            box(m, (s*x, under-.02, -z), (s*(x+e), under+.16, z), "timber")
-        paint = ((-x, under, -z), (x, top, z))
-        for name, wall in self.walls.items():
-            blasts = [r for w, s, y, a, b in damage.blasts if w == name for r in ragged(s, y, a, b)]
-            gone = [(s0, s1, under) for s0, s1, h in damage.broken.get(name, ())]
-            wall.build(m, self.holes[name]+blasts, under, top, gone, self.tile, paint)
-        self.glaze(m, damage, 1, panes)
+        self.masonry(m, damage, 1, ((-x, under, -z), (x, top, z)), panes)
         if self.upper_trim:
             self.upper_trim(m, damage)
 
+    def masonry(self, m, damage, storey, paint, panes):
+        """Run the wall and its floor beam only where the wall reaches this storey."""
+        bottom, top = (self.storey[0], self.storey[2]) if storey else (self.floor, self.top)
+        for name, wall in self.walls.items():
+            blasts = [r for w, s, y, a, b in damage.blasts if w == name for r in ragged(s, y, a, b)]
+            lost = [(a, b, h, top) for a, b, h in damage.broken.get(name, ())]
+            for rect in wall.solids(self.holes[name]+blasts+lost, bottom, top):
+                wall.slab(m, *rect, -self.t/2, self.t/2, self.tile, paint)
+            if storey:
+                # Return around intact corners only. Side walls stop inside the end walls.
+                lo, hi = wall.span
+                e = PROUD+.05
+                extra = self.t if wall.along==2 else e
+                for a, b, _, _ in wall.solids(lost, bottom, self.storey[1]):
+                    wall.slab(m, a-extra if a==lo else a, b+extra if b==hi else b,
+                              bottom-.02, bottom+.16, self.t/2, self.t/2+e, "timber")
+        self.glaze(m, damage, storey, panes)
+
     def fittings(self, m, storey):
-        """Close-up joinery on the intact building: a sill and lintel at every window,
-        shutters where the house has them, a framed door, and gutters
-        with downpipes along the eaves (on the top storey)."""
+        """Window joinery and rainwater fittings on the intact building."""
         out = self.t/2
         top_storey = 1 if self.storey else 0
         for name, s, width, low, high, tile, bars in self.windows:
@@ -505,36 +521,34 @@ class Shell:
                         y=low+k*(high-low)
                         wall.slab(m,left+.016,right-.016,y-.028,y+.028,out+.041,out+.064,"trim")
                         wall.slab(m,a-.026,a+.026,y-.064,y+.064,out+.041,out+.085,"steel")
-        for y0,z,x0,x1 in self.eaves:
-            # Keep the lower run in place when the upper floor is lifted.
-            side = 1 if z>0 else -1
-            face = (self.depth/2+.157)*side
+        for name, y0, reach, run in self.eaves:
+            wall = self.walls[name]
+            at, side = wall.at, wall.along==2
+            # Stand the pipes clear of the projecting side cornices.
+            gutter = out+reach
+            face = out+(.27 if side else .157)
             if storey==top_storey:
-                m.pipe((x0,y0,z),(x1,y0,z),.075,"zinc",n=8)
-                for i in range(7):
-                    at=x0+.34+(x1-x0-.68)*i/6
-                    m.bar((at,y0-.05,z),(at,y0+.074,side*self.depth/2),.05,.049,"trim")
-            for x in (x0+.286,x1-.286):
-                path = [(x,y0,z),(x,y0-.24,face)] if storey==top_storey else [(x,self.top,face)]
-                if storey:
-                    path.append((x,self.top,face))
-                elif self.shutters and z<0 and x<0:
-                    path.extend([(x,1.11,face),(-2.65,.99,-3.38),(-2.65,.88,-3.38)])
-                else:
-                    path.extend([(x,.3,face),(x,.095,face+side*.148)])
+                m.pipe(at(-run,y0,gutter), at(run,y0,gutter), .075, "zinc", n=8)
+                for i in range(-3,4):
+                    s = (run-.34)*i/3
+                    m.bar(at(s,y0-.05,gutter), at(s,y0+.074,out), .05, .049, "trim")
+            # Keep side pipes in the pier between the corner and the first window.
+            end = self.depth/2-.68 if side else run-.286
+            for s in (-end, end):
+                path = []
+                if storey==top_storey:
+                    path.extend([at(s,y0,gutter), at(s,y0-.24,face)])
+                if self.storey:
+                    path.append(at(s,self.top,face))  # both halves meet at the cut
+                if not storey:
+                    if self.shutters and name=="front" and s<0:
+                        path.extend([at(s,1.11,face), (-2.65,.99,-3.38), (-2.65,.88,-3.38)])
+                    else:
+                        path.extend([at(s,.3,face), at(s,.095,face+.148)])
                 m.tube(path,.045,"zinc",7)
                 for y in (self.floor_of(storey)+.83,path[0][1]-.48):
-                    m.block((x,y,face-side*.08),(.078,.06,.181),"steel")
-                    m.pipe((x,y-.038,face),(x,y+.038,face),.062,"trim",n=7)
-        if storey:
-            return
-        name, s, width = self.doorway
-        wall = self.walls[name]
-        top = self.floor+2.0 if self.floor > .3 else min(self.top-.2, 2.95)
-        for side in (-1, 1):
-            a = s+side*width/2
-            wall.slab(m, min(a, a+side*.11), max(a, a+side*.11), max(self.floor-.05, 0), top+.1, out, out+.06, "timber")
-        wall.slab(m, s-width/2-.13, s+width/2+.13, top, top+.13, out, out+.08, "timber")
+                    wall.slab(m, s-.039, s+.039, y-.03, y+.03, out, face, "steel")
+                    m.pipe(at(s,y-.038,face),at(s,y+.038,face),.062,"trim",n=7)
 
     def glaze(self, m, damage, storey, panes=None):
         """Frames lining each window with a pane near the outer face. In a wrecked building each
@@ -544,7 +558,7 @@ class Shell:
         only the surrounding jambs, sill and lintel belong to the wall."""
         t, f = self.t, FRAME
         for i, (name, s, width, low, high, tile, bars) in enumerate(self.windows):
-            if (name, s) in damage.blown or self.level(low) != storey:
+            if self.level(low) != storey or (name, s) in damage.blown or high > self.height(name, s, damage, width):
                 continue
             wall, a, b = self.walls[name], s-width/2, s+width/2
             harm = i % 3 if damage is not INTACT else -1
@@ -595,9 +609,8 @@ class Shell:
             sandbags(m, wall.at(s-width/2-.1, 0, -t/2-.19), wall.at(s+width/2+.1, 0, -t/2-.19), base, 2, rng)
         if storey:
             return
-        name, s, width = self.doorway
-        wall = self.walls[name]
-        side, end, near, far = s-width/2-.6, s+width/2+.2, t/2+.3, t/2+1.6
+        wall, (a, b, _, _) = self.doorway
+        side, end, near, far = a-.6, b+.2, t/2+.3, t/2+1.6
         sandbags(m, wall.at(side, 0, near), wall.at(side, 0, far-.22), 0, 3, rng)
         sandbags(m, wall.at(side-.2, 0, far), wall.at(end, 0, far), 0, 3, rng)
 
@@ -670,7 +683,7 @@ def shed():
             shell.window(side, z, 1.64, 2.005, 3.205, "alloy", bars)
     shell.door("front", 0, 2.6, 2.88)
     shell.standoff = {"left": .185, "right": .185}
-    shell.eaves = [(3.72, -6.5, -4.3, 4.3), (3.72, 6.5, -4.3, 4.3)]
+    shell.eaves = [(side, 3.72, .15, 4.3) for side in ("front", "back")]
     damage = Damage(blasts=[("right", -5, 1, 1.25, 1), ("left", 1, 1, 1.2, 1.1), ("back", -1.5, 1.8, 1.6, 1.4)],
                     broken={"right": [(1.9, 2.6, 3.45), (2.6, 4, 2.4), (4, 5.3, 1.6), (5.3, 6.13, 2.2)],
                             "back": [(2.4, 3.3, 3.2), (3.3, 4.1, 2.2)]},
@@ -749,6 +762,7 @@ def shed():
     shell.assemble(m, trim, roof, ruin, damage,
                    [(side, z) for side in ("left", "right") for z in (-3.98, .02, 4.02)]
                    + [("back", -2), ("back", 2)], seed=53)
+    shell.door_frame(m.detail)
     # Carriages on the sheltered rail, with separate rollers and grab bars.
     m.detail.block((0,3.338,-6.532),(7.032,.082,.096),"trim")
     for side in (-1,1):
@@ -1280,9 +1294,9 @@ def farm_front(m):
         flowers(m,cx,1.446,-3.041,.986)
     # Coopered water butt, rolled hoops and an inlet under the downspout.
     x,z=-2.65,-3.38
-    m.lathe((x,-.04,z),(x,.91,z),[(0,.31),(.5,.36),(1,.31)],"plank",14,top="glass",smooth=False)
+    m.lathe((x,-.04,z),(x,.91,z),[(0,.31),(.5,.36),(1,.31)],"plank",14,top="night",smooth=False)
     for y,r in ((.12,.341),(.69,.346),(.88,.321)):
-        m.pipe((x,y,z),(x,y+.046,z),r,"trim",n=14,cap="glass")
+        m.pipe((x,y,z),(x,y+.046,z),r,"trim",n=14,cap="night")
     porch_light(m,.96,2.96,-2.87)
 
 
@@ -1311,7 +1325,8 @@ def barn():
             shell.window(side, z, .9, 1.3, 2.4, "wood", cross)
     for x in (-2.4, 0, 2.4):
         shell.window("back", x, .9, 1.3, 2.4, "wood", cross)
-    shell.door("front", 0, 2.2, 2.7)
+    door = 2.2
+    shell.door("front", 0, door, 2.7)
     damage = Damage(blasts=[("left", 0, 1.5, 1.3, 1.1), ("right", 1, .75, 1, .6), ("back", 1.2, 1, .9, .9)],
                     broken={"front": [(2.5, 3.2, 2.6), (3.2, 3.9, 1.7)],
                             "right": [(-3.15, -2.2, 1.7), (-2.2, -1, 2.55), (-1, -.2, 3)]},
@@ -1319,7 +1334,7 @@ def barn():
     edge = 1.6  # the front slope is torn off beyond x = edge, over the broken corner
 
     def trim(part, damage):
-        for x, z in [(x, -1) for x in (-3, -1.18, 1.18, 3)] + [(x, 1) for x in (-3, -1.8, -.6, .6, 1.8, 3)]:
+        for x, z in [(x, -1) for x in (-3, -door/2-.07, door/2+.07, 3)] + [(x, 1) for x in (-3, -1.8, -.6, .6, 1.8, 3)]:
             top = min(3.3745, shell.height("front" if z < 0 else "back", x, damage)-.05)
             box(part, (x-.07, -.0525, z*3.3065), (x+.07, top, z*3.4975), "log")
         for s in (-1, 1):
@@ -1385,10 +1400,11 @@ def barn():
         part.block((4.6, .14, -4.3), (1.6, .05, 1.2), "roof", rot=rotation(8, 32, -6))
         part.block((3.3, .3, -4.6), (1.3, .05, .9), "roof", rot=rotation(-12, -24, 15))
 
-    shell.eaves = [(3.3, -3.62, -4.1, 4.1), (3.3, 3.62, -4.1, 4.1)]
+    shell.eaves = [(side, 3.3, .25, 4.1) for side in ("front", "back")]
     barn_cover="roof"
     shell.assemble(m, trim, roof, ruin, damage,
                    [("left", 0), ("right", 0), ("back", 1.2), ("front", -2.65), ("front", 2.65)], seed=47)
+    shell.door_frame(m.detail)
     barn_tools(m.detail)
     for s in (-1,1):
         # A sheltered hay rack and a braced loft door mark working barns.
@@ -1438,7 +1454,10 @@ def house(mill):
         shell.window("back", 1.5*s, .98, 1.203, 2.523, "web", sash)
     for side, s in UPPER_WINDOWS:
         shell.window(side, s, .9, UPPER+.9, UPPER+2.1, "web" if side != "front" else "wood", sash)
-    shell.door("front", 0, door, 1.96)
+    head = shell.door("front", 0, door, 1.96)
+    # Keep the porch inside the flanking awnings, with its lowest edge at the door head.
+    canopy, lip = door+1.1, .072
+    fascia = head+lip/2
     # The mill's log pile fills the back, so its third blast hole is in the -X wall instead.
     third = ("left", -.8, .85, .95, .6) if mill else ("back", 0, 1.75, 1.2, 1)
     damage = Damage(blasts=[("front", -1.75, .86, 1, .62), ("right", .8, .8, .95, .6), third, ("left", 0, 4.5, 1, .8)],
@@ -1466,18 +1485,18 @@ def house(mill):
         for s in (-1, 1):
             box(part, (1.947*s-.6055, 1.124, -3.0905), (1.947*s+.6055, 1.26, -2.8), "crete")
             if mill:
-                box(part, (s*.66, .47, -2.92), (s*1.33, 2.43, -2.85), "plank")
+                box(part, (s*door/2, shell.floor, -2.91), (s*1.33, head, -2.85), "plank")
             else:
-                box(part, (s*.55, .46, -2.89), (s*.63, 2.5, -2.85), "plank")
+                box(part, (s*door/2, shell.floor, -2.89), (s*(door/2+.08), head, -2.85), "plank")
                 box(part, (s*.57, .47, -2.63), (s*1.1, 2.38, -2.58), "plank")
         if mill:
-            box(part, (-1.4, 2.43, -2.95), (1.4, 2.49, -2.85), "steel")
+            box(part, (-1.4, head, -2.95), (1.4, head+.06, -2.85), "steel")
             for i in range(9):
                 y, z = .214+(i//4)*.34, 3.16+(i % 4)*.338
                 part.pipe((-2.12, y, z), (1.99+.042*i, y, z), .181, "bark", cap="wood", n=9)
         else:
-            box(part, (-.63, 2.42, -2.89), (.63, 2.5, -2.85), "plank")
-        part.block((0, 2.524, -3.1), (2.81, .097, .81), "alloy", rot=rotation(-12))
+            box(part, (-door/2-.08, head, -2.89), (door/2+.08, head+.08, -2.85), "plank")
+        part.block((0, fascia+.11, -3.1), (canopy, .097, .81), "alloy", rot=rotation(-12))
         box(part, (-door/2-.2, -.05, -3.33), (door/2+.2, .23, -2.93), "crete")
 
     def slopes(part, keep):
@@ -1573,16 +1592,16 @@ def house(mill):
 
     shell.shutters = not mill
     shell.upper_trim = eaves
-    shell.eaves = [(3.0+rise, -3.12, -x-.25, x+.25), (3.0+rise, 3.12, -x-.25, x+.25)]
+    shell.eaves = [(side, 3.0+rise, .27, x+.25) for side in ("front", "back")]
     style=0
     shores = [(side, z) for side in ("left", "right") for z in (-.802, .802)] + ([] if mill else [("back", 0)])
     shell.assemble(m, trim, roof, ruin, damage, shores, seed=43 if mill else 41)
     for s in (-1,1):
         # The canopy returns to the jambs. Keep both braces outside the doorway.
-        at=s*1.126
-        m.detail.bar((at,2.076,-2.875),(at,2.442,-3.357),.062,.067,"alloy")
-        m.detail.block((at,2.21,-2.926),(.077,.49,.071),"trim")
-    m.detail.block((0,2.414,-3.491),(2.858,.072,.071),"rust")
+        at=s*(canopy/2-.12)
+        m.detail.bar((at,fascia-.338,-2.875),(at,fascia+.028,-3.357),.062,.067,"alloy")
+        m.detail.block((at,fascia-.204,-2.886),(.077,.49,.072),"trim")
+    m.detail.block((0,fascia,-3.491),(canopy+.048,lip,.071),"rust")
     for style,cover in enumerate(("clay" if mill else "roof","zinc"),1):
         roof(m.joint(f"Style{style}_Roof",ORIGIN))
         ruin(m.joint(f"Style{style}_RoofDamaged",ORIGIN))

@@ -1,10 +1,12 @@
 """Two flat-roofed premises on the commercial street."""
 from math import pi, sin, cos
 
+from district import box
 from interior import UPPER
 
 
-def piers(m, p, bottom, top, damaged):
+def piers(m, p, damaged, upstairs):
+    bottom, top = (p.split,p.top) if upstairs else (.025,p.split)
     post = p.name == "PostOffice"
     pier, cap = ("cream", "crete") if post else ("brick", "steel")
     for side in (-1, 1):
@@ -14,7 +16,8 @@ def piers(m, p, bottom, top, damaged):
             x, z = side*(p.x-.117), end*(p.z-.117)
             m.block((x,(top+bottom)/2,z),(.39,top-bottom,.39),pier)
             m.block((x,top-.22,z),(.477,.19,.477),cap)
-            m.block((x,bottom+.174,z),(.45,.348,.45),cap)
+            if not upstairs:
+                m.block((x,bottom+.174,z),(.45,.348,.45),cap)
         loss = 1.64 if damaged and side < 0 else 0
         m.block((-loss/2,top-.089,side*p.z),(2*p.x+.23-loss,.172,.23),cap)
         m.block((-side*p.x,top-.089,loss/2),(.23,.172,2*p.z-loss),cap)
@@ -26,7 +29,7 @@ def piers(m, p, bottom, top, damaged):
 
 
 def trim(m,p,damaged):
-    piers(m,p,.025,p.split,damaged)
+    piers(m,p,damaged,False)
     z = -p.z
     if p.name == "PostOffice":
         # Fan-shaped copper hood and a freestanding pillar box.
@@ -53,7 +56,7 @@ def trim(m,p,damaged):
 
 
 def upper(m,p,damaged):
-    piers(m,p,p.split,p.top,damaged)
+    piers(m,p,damaged,True)
     if p.name == "PostOffice":
         # Fluted centre bay with a carved, enamelled envelope.
         for i in range(-3,4):
@@ -84,7 +87,7 @@ def roof(m,p,damaged):
         # paths to all four parapets clear, even with a watch on the roof.
         x,z = 1.95,1.77
         m.block((x,y+.224,z),(.68,.448,.68),"crete",.058)
-        top = 7.087 if damaged else 8.63
+        top = 7.087 if damaged else p.height
         m.pipe((x,y+.36,z),(x,top,z),.109,"log",tip=.069,n=8)
         if not damaged:
             for h in (7.92,8.401):
@@ -96,8 +99,8 @@ def roof(m,p,damaged):
             m.block((side*(p.x-.146),7.057,p.z-.146),(.612,.101,.612),"crete")
     else:
         # Offset flue and a riveted ventilation cowl.
-        x,z = 2.34,2.13
-        top = 7.14 if damaged else 8.23
+        x,z = p.flue["x"],p.flue["y"]
+        top = 7.14 if damaged else p.height-.147/2
         m.hull([(y,.742,.742,.049,x,z),(top,.548,.548,.033,x,z)],"brick")
         m.block((x,top,z),(.71,.147,.71),"crete",top="night")
         m.pipe((1.486,y,1.654),(1.486,6.859,1.654),.316,"zinc")
@@ -115,30 +118,38 @@ def detail(m,p):
 
 def furnish(m,p,level):
     y = UPPER if level else p.floor
+    mid, thickness = y+.867, .105
+    counter = mid+thickness/2
     for side in (-1,1):
         x = side*1.292
-        m.block((x,y+.411,0),(.646,.817,1.985),"timber")
-        m.block((x,y+.867,0),(.771,.105,2.101),"wood")
+        box(m,(x-.323,y,-.9925),(x+.323,mid-thickness/2,.9925),"timber")
+        m.block((x,mid,0),(.771,thickness,2.101),"wood")
         if p.name == "PostOffice":
+            spacing, board = .21, .047
             for i in range(4):
-                m.block((x,y+.957+i*.21,.365),(.681,.047,1.156),"plank")
+                m.block((x,counter+board/2+i*spacing,.365),(.681,board,1.156),"plank")
             for i in range(5):
-                m.block((x,y+1.269,-.192+i*.278),(.646,.655,.039),"timber")
+                z = -.192+i*.278
+                box(m,(x-.323,counter+board,z-.0195),(x+.323,counter+3*spacing,z+.0195),"timber")
             for i in range(3):
-                m.block((x,y+.999+i*.125,-.673),(.436-i*.052,.129,.29),
+                m.block((x,counter+(i+.5)*.129,-.673),(.436-i*.052,.129,.29),
                         ("crate","cream","canvas")[(i+level)%3])
         elif level:
+            radius = .187
+            axis = counter+radius
             for i in range(5):
                 a = (i-2)*.387
-                m.pipe((x-.31,y+1.109,a),(x+.31,y+1.109,a),.187,"cream",cap="plaster")
-                m.pipe((x-.323,y+1.109,a),(x+.323,y+1.109,a),.057,"log")
+                m.pipe((x-.31,axis,a),(x+.31,axis,a),radius,"cream",cap="plaster")
+                m.pipe((x-.323,axis,a),(x+.323,axis,a),.057,"log")
         else:
+            radius = .274
+            axis = counter+radius
             for a in (-.69,-.12):
-                m.pipe((x-.294,y+1.198,a),(x+.294,y+1.198,a),.274,"steel",cap="alloy",n=12)
-            m.block((x,y+.994,.615),(.54,.112,.65),"cream")
+                m.pipe((x-.294,axis,a),(x+.294,axis,a),radius,"steel",cap="alloy",n=12)
+            m.block((x,counter+.112/2,.615),(.54,.112,.65),"cream")
             hub = x+side*.334
             for i in range(8):
                 angle = i*pi/4
-                m.bar((hub,y+1.198,-.69),(hub,y+1.198+.309*cos(angle),-.69+.309*sin(angle)),
+                m.bar((hub,axis,-.69),(hub,axis+radius*cos(angle),-.69+radius*sin(angle)),
                       .046,.048,"rust")
-            m.pipe((hub-.044,y+1.198,-.69),(hub+.044,y+1.198,-.69),.084,"alloy")
+            m.pipe((hub-.044,axis,-.69),(hub+.044,axis,-.69),.084,"alloy")

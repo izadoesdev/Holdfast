@@ -12,6 +12,11 @@ import parish
 
 DESIGNS = {"highstreet": highstreet, "industry": industry, "parish": parish, "exchange": exchange}
 
+# Gables, barrel vaults and the two pedimented hips drain to the sides.
+# Gutter centres measured down and out from the wall head, in metres.
+SIDE_EAVES = {"Lodge": (.55,.66), "Chapel": (.28,.38), "Inn": (.105,.45),
+              "GoodsHall": (.075,.23), "Schoolhouse": (.125,.4), "TownHall": (.08,.32)}
+
 
 def terrace(m, p, damaged):
     """Walkable deck around the second stair. Its front-right pier can be lost."""
@@ -89,7 +94,12 @@ def street_building(p, data):
         shell.storey=(top,UPPER,p.top)
         shell.upper_trim=lambda part,state: design.upper(part,p,state is not INTACT)
     shell.door("front",0,2*p.door,2.7 if p.sliding else 1.96)
-    shell.eaves=[(p.top-.055,s*(z+.24),-x-.065,x+.065) for s in (-1,1)]
+    if not p.terrace:  # decks already drain through the parapet scuppers
+        if p.name in SIDE_EAVES:
+            drop, reach = SIDE_EAVES[p.name]
+            shell.eaves = [(side, p.top-drop, reach, z) for side in ("left","right")]
+        else:
+            shell.eaves = [(side, p.top-.055, .24, x+.065) for side in ("front","back")]
     metal = p.sliding or p.name=="Printworks"
     frame = "steel" if metal else "wood"
     bars = [("h",.66,frame),("v",.5,frame)]
@@ -126,6 +136,7 @@ def street_building(p, data):
         blown={("front",p.front)},debris=("crete",p.wall,"brick","plank"))
     shell.assemble(m,trim,lambda part: roof(part,False),lambda part: roof(part,True),damage,
                    [("left",0), ("right",0), ("back",0)],seed=sum(map(ord,p.name)))
+    shell.door_frame(m.detail, jamb=.05)
     design.detail(m.detail,p)
     if p.upper and design is highstreet:
         highstreet.balconies(m.upper_detail,p)
