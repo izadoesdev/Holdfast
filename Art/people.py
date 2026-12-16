@@ -749,7 +749,9 @@ def stowage(chest,role,kit,width,top,z):
         for s in (-1,1):
             chest.bar((u+s*.068,y+.068,v-.043),(u+s*.068,y-.032,v+.042),.027,.018,"web")
     u,v = fold
-    with option(chest,"Pack",(3,5)), mounted(chest,(u,rack,v)):
+    # The paired cases on Mortar Pack5 need the right corner clear.
+    blankets = (3,) if role=="Mortar" else (3,5)
+    with option(chest,"Pack",blankets), mounted(chest,(u,rack,v)):
         # Folded blanket, cinched down off-centre.
         kit.box(chest,(u,rack+.033,v),(.227,.108,.148),"canvas",.024,rotation(-7,0,-5))
         for strap in (u-.064,u+.069):
@@ -1116,15 +1118,23 @@ def carrier(m,role,kit):
 
 
 def mortar_load(chest,kit,width,back,z):
-    """The team's weapon split across the crew's backs: the round baseplate
-    strapped flat to the pack, the tube slung corner to corner over it with
-    its muzzle above the right shoulder, and two round carriers on the sides."""
+    """Pack 0–2 follow crew slots. Pack 3–5 repeat them with different clothing.
+    As with stowage, clear Pack to zero when Load1 folds the whole bag."""
+    with option(chest,"Pack",(1,4)), mounted(chest,(0,1.24,back)):
+        mortar_plate(chest,kit,back)
+    with option(chest,"Pack",(0,3)), mounted(chest,(0,1.28,back)):
+        mortar_sling(chest,kit,back)
+    with option(chest,"Pack",(2,5)), mounted(chest,(0,1.25,z)):
+        mortar_cases(chest,kit,width,z)
+
+
+def mortar_plate(chest,kit,back):
     plate=back+.052
     chest.lathe((0,1.24,plate),(0,1.24,plate+.03),[(0,.19),(.55,.19),(1,.168)],
                 "metal",20 if kit.fine else 10,top="steel")
     chest.lathe((0,1.24,plate+.03),(0,1.24,plate+.07),[(0,.056),(1,.042)],"carbon",10 if kit.fine else 6,top="grille")
     for y in (1.128,1.352):
-        chest.block((0,y,plate+.034),(.37,.04,.012),"web")
+        chest.block((0,y,plate+.034),(.28,.04,.012),"web")
     if kit.fine:
         for i in range(6):
             a=2*pi*i/6+pi/6
@@ -1132,8 +1142,10 @@ def mortar_load(chest,kit,width,back,z):
                       .014,.012,"metal")
         for x in (-.12,.12):
             chest.block((x,1.24,plate+.036),(.034,.05,.012),"buckle")
-    # Slung across the plate, clear of the raised socket in its centre.
-    a,b=Vector((-.243,.958,plate+.083)),Vector((.19,1.878,plate+.083))
+
+
+def mortar_sling(chest,kit,back):
+    a,b=Vector((-.243,.958,back+.135)),Vector((.19,1.878,back+.135))
     profile=[(0,.042),(.035,.047),(.07,.044),(.36,.044),(.38,.037),(.94,.037),(.955,.041),(1,.04)]
     chest.lathe(a,b,profile if kit.fine else profile[1:3]+profile[-3:],"carbon",
                 12 if kit.fine else 7,top="lens")
@@ -1145,13 +1157,17 @@ def mortar_load(chest,kit,width,back,z):
         handle=a.lerp(b,.58)
         chest.tube([handle+Vector((.02,-.04,.03)),handle+Vector((.032,-.015,.062)),
                     handle+Vector((.012,.03,.062)),handle+Vector((0,.045,.03))],.008,"metal",5)
-    for t in (.24,.62):
+    # Both returns land on the bag itself, even without the round plate.
+    for t in (.24,.46):
         q=a.lerp(b,t)
         if kit.fine:
             chest.pipe(a.lerp(b,t-.016),a.lerp(b,t+.016),.046,"web",n=10)
-        chest.bar((q.x,q.y,back+.01),(q.x,q.y,q.z),.03,.01,"web")
+        chest.bar((q.x,q.y,back-.04),(q.x,q.y,q.z),.03,.01,"web")
+
+
+def mortar_cases(chest,kit,width,z):
     for s in (-1,1):
-        x=s*(width*.5+.047)
+        x=s*(width*.5+.037)
         chest.lathe((x,1.07,z+.037),(x,1.44,z+.037),[(0,.04),(.03,.046),(.97,.046),(1,.04)],
                     "radio",12 if kit.fine else 7,top="metal")
         for y in (1.15,1.36) if kit.fine else (1.25,):

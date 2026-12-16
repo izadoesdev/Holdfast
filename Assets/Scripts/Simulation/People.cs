@@ -13,17 +13,22 @@ namespace Siltline
 
     internal readonly struct PersonalKit
     {
+        internal const int CrewPackGroups=3;
+        internal readonly byte? CrewPackGroup;
         public readonly FieldLoad Load;
         public readonly Special Issued;
         public readonly bool Spent;
         public Special Carried => Spent && Issued!=Special.Thermos ? Special.None : Issued;
 
-        internal PersonalKit(FieldLoad load,Special issued,bool spent=false)
+        internal PersonalKit(FieldLoad load,Special issued,bool spent=false,byte? crewPackGroup=null)
         {
+            CrewPackGroup=crewPackGroup;
             Load=load;
             Issued=issued;
             Spent=spent;
         }
+
+        internal PersonalKit AfterUse() => new(Load,Issued,true,CrewPackGroup);
 
         internal static uint MixKey(uint key)
         {
@@ -57,7 +62,9 @@ namespace Siltline
                 5 => Special.None,
                 _ => (Special)((int)Special.Dressing+((index-1+(int)(draw>>16))%4))
             };
-            return new PersonalKit(load,item);
+            // Only this crew has a distinct pack silhouette for each roster slot.
+            byte? group=role==Role.Mortar ? (byte)(slot%CrewPackGroups) : null;
+            return new PersonalKit(load,item,crewPackGroup:group);
         }
     }
 
@@ -196,7 +203,7 @@ namespace Siltline
 
         void Spend(int tick)
         {
-            Kit=new PersonalKit(Kit.Load,Kit.Issued,true);
+            Kit=Kit.AfterUse();
             Team.NextReport=Mathf.Min(Team.NextReport,tick+1);
         }
 

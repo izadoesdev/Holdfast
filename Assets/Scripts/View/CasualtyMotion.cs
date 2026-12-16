@@ -322,10 +322,15 @@ namespace Siltline
                 // Rounded back, upper rim (half width, height above the ribs,
                 // depth) and loose kit. A tall case tips onto its upper edge
                 // before the centre of the pack touches (Art/people.py).
-                longPack=role==Role.Mortar;
+                // The two clothing cuts in each crew slot have the same contact
+                // profile. Only the tall pack needs both ends fitted to a slope.
+                int crewPack=role==Role.Mortar ? f.Person.Pack%PersonalKit.CrewPackGroups : -1;
+                longPack=crewPack==0 && f.Person.Load!=FieldLoad.NoPack;
                 (pack,packRim,kitWidth)=role switch
                 {
                     Role.Drone=>(.39f,new Vector3(.144f,.222f,.385f),.05f),
+                    Role.Mortar when crewPack==1=>(.405f,new Vector3(.14f,.132f,.375f),.047f),
+                    Role.Mortar when crewPack==2=>(.355f,new Vector3(.122f,.168f,.341f),.047f),
                     Role.Mortar=>(.483f,new Vector3(.19f,.639f,.458f),.047f),
                     Role.Scout=>(.299f,new Vector3(.095f,.134f,.288f),.044f),
                     Role.Medic=>(.445f,new Vector3(.127f,.253f,.438f),.044f),

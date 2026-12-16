@@ -1518,10 +1518,9 @@ namespace Siltline
         {
             var role=f.ModelRole;
             bool human=Profile.Roster[(int)role].Human;
-            if (human && (f.Person.Item!=pose.Kit.Carried || f.Person.Load!=pose.Kit.Load))
-                Dress(f,f.Person.Key,pose.Kit);
             if (human)
             {
+                if (!f.Person.Wearing(pose.Kit)) Dress(f,f.Person.Key,pose.Kit);
                 SetHeat(f,pose);
                 if (f.Wear.Dirty) Opacity(f,f.Opacity,true);
             }

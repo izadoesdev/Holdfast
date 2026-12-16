@@ -121,11 +121,16 @@ namespace Siltline
 
         internal readonly struct Individual
         {
-            const int Faces=12, Cuts=6, Packs=6;
+            const int Faces=12, Cuts=6, Packs=2*PersonalKit.CrewPackGroups;
             public readonly int Key, Face, Dress, Pack;
-            public readonly FieldLoad Load;
-            public readonly Special Item;
+            readonly PersonalKit kit;
+            public FieldLoad Load => kit.Load;
+            public Special Item => kit.Carried;
             public readonly float Height, Drive, Bias, Curiosity;
+
+            // A first report can keep the provisional key but supply the crew slot.
+            public bool Wearing(PersonalKit next) => Load==next.Load && Item==next.Carried &&
+                kit.CrewPackGroup==next.CrewPackGroup;
 
             // 12 bins, .618 cycles per person. Even the closest pair in
             // any six consecutive identities is >1/12 of a cycle apart.
@@ -136,12 +141,14 @@ namespace Siltline
                 Key=key;
                 Face=Head(key);
                 Dress=(int)(Cuts*SampleKey(key,0x2e39dc85u,0x10d39199u));
-                Load=kit.Load;
-                Item=kit.Carried;
-                // Load1 folds the whole pack, including its stowage. Pack3
-                // and Pack5 add cross straps which need the vest underneath.
+                this.kit=kit;
+                // The key still chooses between the two cuts of a crew pack.
                 int bag=(int)(Packs*SampleKey(key,0xbb67ae85u,0x82d98319u));
-                Pack=Load==FieldLoad.NoPack || Load==FieldLoad.NoVest && bag is 3 or 5 ? 0 : bag;
+                if (kit.CrewPackGroup is byte group)
+                    bag=bag<PersonalKit.CrewPackGroups ? group : group+PersonalKit.CrewPackGroups;
+                // Pack3 and Pack5 need a vest. Load1 folds all stowage.
+                if (kit.Load==FieldLoad.NoVest && bag is 3 or 5) bag=kit.CrewPackGroup ?? 0;
+                Pack=kit.Load==FieldLoad.NoPack ? 0 : bag;
                 Height=.939f+.122f*SampleKey(key,0x5e63152fu,0x76a5de43u);
                 // Keep mannerisms independent of appearance. Recruits with
                 // the same face needn't favour the same foot or look around
