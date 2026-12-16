@@ -102,7 +102,7 @@ namespace Siltline
             for (int i=0;i<Game.Foe.Sites.Count;i++)
             {
                 var site=Game.Foe.Sites[i];
-                if (site.Node && play.View.ShowsRivalSite(i) && !play.View.RivalSiteTaken(i)) Influence(site.Position,Skirmish.BaseReach(site),2);
+                if (site.Node && play.View.ShowsSite(site) && !play.View.RivalSiteTaken(i)) Influence(site.Position,Skirmish.BaseReach(site),2);
             }
             foreach (var g in Units)
                 if (Current(g)) Influence(g.Position,Skirmish.PresenceReach,1);
@@ -146,7 +146,7 @@ namespace Siltline
                 for (int i=0;i<sites.Count;i++)
                 {
                     var site=sites[i];
-                    if (!site.Node || (side==0 ? site.Lost : !play.View.ShowsRivalSite(i) || play.View.RivalSiteTaken(i))) continue;
+                    if (!site.Node || (side==0 ? site.Lost : !play.View.ShowsSite(site) || play.View.RivalSiteTaken(i))) continue;
                     Marker(MapPoint(site.Position),site.Name,null,Glyph(site.Type),side==0?unitBlue:accent,
                         side==0?Action.LocateBase:Action.Enemy,i,space,(side==0?SiteKey:EnemySiteKey)|i,true);
                 }

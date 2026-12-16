@@ -161,7 +161,7 @@ namespace Siltline
             for(int i=0;i<Game.Sites.Count;++i)
             {
                 var site=Game.Sites[i];
-                if (site.Host?.Collapsed==true) continue;
+                if (!play.View.ShowsSite(site)) continue;
                 bool muster=site.Type==Works.ForwardBase && !site.Lost;
                 var p=MapPoint(site.Position);
                 var badge=new Rect(p.x-8,p.y-8,16,16);
@@ -197,7 +197,7 @@ namespace Siltline
             for (int i=0;i<Game.Foe.Sites.Count;i++)
             {
                 var site=Game.Foe.Sites[i];
-                if (!play.View.ShowsRivalSite(i)) continue;
+                if (!play.View.ShowsSite(site)) continue;
                 var p=MapPoint(site.Position);
                 var badge=new Rect(p.x-8,p.y-8,16,16);
                 reserved.Add(badge);
@@ -917,7 +917,7 @@ namespace Siltline
             for(int i=0;i<Game.Sites.Count;++i)
             {
                 var site=Game.Sites[i];
-                if (site.Host?.Collapsed==true) continue;
+                if (!play.View.ShowsSite(site)) continue;
                 var type=site.Type;
                 float alpha=type is Works.ForwardBase or Works.Research || site.Host!=null?1:district;
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+(site.Host?.Height??4.23f)),out var p))
@@ -977,7 +977,7 @@ namespace Siltline
             for(int i=0;i<Game.Foe.Sites.Count;++i)
             {
                 var site=Game.Foe.Sites[i];
-                if (!play.View.ShowsRivalSite(i)) continue;
+                if (!play.View.ShowsSite(site)) continue;
                 float alpha=site.Type==Works.ForwardBase?1:district;
                 bool taken=play.View.RivalSiteTaken(i);
                 string status=taken?"Taken":site.Capture>0?Phrase("{0}% taken",Mathf.Min(99,Mathf.RoundToInt(site.Capture*100))):"Enemy";
@@ -1006,7 +1006,7 @@ namespace Siltline
                     var known=Known(b);
                     if (known.entry.Active) DoorMeter(b,known.entry,bounds,near);
                     if (!Roof(b,out var top)) continue;
-                    var namedSite=b.Service is Site site && (!Game.Rules.Versus || site.Side==Game.Viewer || site.Seen) ? site : null;
+                    var namedSite=b.Service is Site site && play.View.ShowsSite(site) ? site : null;
                     int icon=namedSite!=null ? Glyph(namedSite.Type) : 30;
                     Marker(top,namedSite?.Name ?? b.Name,crew ?? StructureStatus(b,known),icon,
                         crew!=null||known.entry.Active?amber:known.side>0?unitBlue:known.side<0?accent:quiet,

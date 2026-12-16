@@ -84,7 +84,12 @@ namespace Siltline.Editor
                 station.Show(progress);
                 return station.Mesh.GetIndexCount(0);
             }
-            uint View(int side,bool reveal=false) => Draw(FieldView.ConstructionKit.StationProgress(post,side,reveal));
+            uint View(int side,int expectedPaint=1,bool reveal=false)
+            {
+                var (progress,paint)=FieldView.ConstructionKit.StationState(post,side,reveal);
+                Require(paint==expectedPaint,faction+" station shows the wrong colours");
+                return Draw(progress);
+            }
             try
             {
                 int owner=post.Side;
@@ -108,19 +113,25 @@ namespace Siltline.Editor
                     if (!fixedParts.Contains(i))
                         Require(Mathf.Abs(vertices[i].x)>Trenchworks.LandingHalfWidth,faction+" stores block the landing");
 
-                Require(View(-owner)==0 && !station.Panels.enabled,"unreported station visible");
-                Require(View(-owner,true)==empty && View(-owner)==0,"reveal leaked stores or marked a site seen");
+                Require(View(-owner,0)==empty && !FieldView.ShowsSite(post,-owner,false),
+                    "unreported station lost its shell or showed its service");
+                Require(View(-owner,-1,true)==empty && View(-owner,0)==empty,
+                    "reveal leaked stores or marked a site seen");
                 post.Seen=true;
-                Require(View(-owner)==empty,"reported station missing or showing rival stores");
+                Require(View(-owner,-1)==empty,"reported station missing or showing rival stores");
                 post.Lost=true;
-                Require(View(owner)==empty && View(-owner)==empty,"capture destroyed the station or left supplies on show");
+                Require(View(owner,0)==empty && View(-owner,0)==empty && FieldView.ShowsSite(post,-owner,false),
+                    "capture destroyed the station or left supplies on show");
                 post.Lost=false;
                 Require(View(owner)==full,"retaken station did not restore its stock");
                 post.Ammo=0;
                 Require(View(owner)==empty,"station kept empty supply crates");
+                post.Lost=true;
                 post.Host.Integrity=0;
-                uint deck=View(owner);
-                Require(deck>0 && deck<frame && View(-owner)==deck,"collapsed station did not leave its deck");
+                uint deck=View(owner,0);
+                Require(deck>0 && deck<frame && View(-owner,0)==deck,"collapsed station did not leave its deck");
+                Require(!FieldView.ShowsSite(post,owner,false) && !FieldView.ShowsSite(post,-owner,false) &&
+                    !FieldView.ShowsSite(post,-owner,true),"destroyed station labelled as taken");
             }
             finally
             {
@@ -166,7 +177,7 @@ namespace Siltline.Editor
             foreach (var faction in new[]{ Faction.Union,Faction.Frontier })
             {
                 host.Integrity=1;
-                host.Service.Seen=false;
+                host.Service.Seen=host.Service.Lost=false;
                 Station(host.Service,faction);
             }
             return "walkable outpost, both station layouts, reports, capture and collapse";

@@ -452,15 +452,15 @@ namespace Siltline
             // One atlas mesh for both the build and the finished station.
             // The last four courses are store stacks, drawn down from the top.
             internal const float StationReady=.8f;
-            internal static float StationProgress(Site post,int viewer,bool revealEnemies)
+            // As with other finished structures the shell is public. Its service
+            // colours follow reports, and only the owner can see the supply stacks.
+            internal static (float progress,int paint) StationState(Site post,int viewer,bool revealEnemies)
             {
-                // The earthworks stay on the terrain. The service follows the chart.
-                if (!ShowsSite(post,viewer,revealEnemies)) return 0;
-                if (post.Host.Collapsed) return .18f;
-                // Capture suspends supply until recapture. The station stays intact.
-                if (post.Lost || post.Side!=viewer) return StationReady;
+                if (post.Host.Collapsed) return (.18f,0);
+                if (!ShowsSite(post,viewer,revealEnemies) || post.Lost) return (StationReady,0);
+                if (post.Side!=viewer) return (StationReady,-1);
                 int stacks=Mathf.Clamp(Mathf.CeilToInt(4f*post.Stock/Mathf.Max(1,post.Goal)),0,4);
-                return StationReady+stacks*.05f;
+                return (StationReady+stacks*.05f,1);
             }
 
             internal Build Station(Transform body,Faction faction=Faction.Frontier)
@@ -807,8 +807,7 @@ namespace Siltline
                 post.SetPositionAndRotation(data.Center.World(game.Map.Natural(data.Center)),Quaternion.Euler(0,data.Yaw,0));
                 SeatPost(post);
                 var station=kit.Station(post,game.Of(data.BuiltBy).Faction);
-                if (data.BuiltBy!=game.Viewer) station.Panels.sharedMaterial=Team(kit.Paint,-1);
-                return new Building { Data=data,Body=post,Station=station };
+                return new Building { Data=data,Body=post,Station=station,Shown=1 };
             }
             // The two search sites keep their unclaimed paint.
             var body = Place(data.Model,data.Center,data.Id < 2 ? 0 : 1,data.Yaw,out var parts);
@@ -1045,7 +1044,13 @@ namespace Siltline
                 var s = b.Data;
                 if (b.Station!=null)
                 {
-                    b.Station.Show(ConstructionKit.StationProgress(s.Service,game.Viewer,RevealEnemies));
+                    var (progress,paint)=ConstructionKit.StationState(s.Service,game.Viewer,RevealEnemies);
+                    if (b.Shown!=paint)
+                    {
+                        b.Station.Panels.sharedMaterial=paint==1 ? kit.Paint : Team(kit.Paint,paint);
+                        b.Shown=paint;
+                    }
+                    b.Station.Show(progress);
                     continue;
                 }
                 b.Settle(near);
@@ -1744,8 +1749,9 @@ namespace Siltline
 
         internal bool RevealEnemies { get; set; }
         internal IReadOnlyList<Grenade> GrenadePoses => RevealEnemies ? game.AllGrenades : game.Grenades;
-        static bool ShowsSite(Site site,int viewer,bool revealEnemies) => site.Side==viewer || revealEnemies || site.Seen;
-        internal bool ShowsRivalSite(int index) => ShowsSite(game.Foe.Sites[index],game.Viewer,RevealEnemies);
+        internal static bool ShowsSite(Site site,int viewer,bool revealEnemies) =>
+            site.Host?.Collapsed!=true && (site.Side==viewer || revealEnemies || site.Seen);
+        internal bool ShowsSite(Site site) => ShowsSite(site,game.Viewer,RevealEnemies);
         internal bool RivalSiteTaken(int index) => RevealEnemies ? game.Foe.Sites[index].Lost : game.ReportedTaken(index);
         internal IReadOnlyList<VisibleEnemy> EnemyPoses => visible;
         bool revealedLastFrame;
@@ -1923,7 +1929,7 @@ namespace Siltline
                 // The ring is already a complete structure with its own mast.
                 // Only a converted house needs a service sign at its doorway.
                 if (site.Type==Works.Outpost) continue;
-                bool shown=ShowsSite(site,game.Viewer,RevealEnemies);
+                bool shown=ShowsSite(site);
                 bool lost=shown && (f==game.Own ? site.Lost : RivalSiteTaken(i));
                 if (!shown || !lost && ruined.Contains(site))
                 {

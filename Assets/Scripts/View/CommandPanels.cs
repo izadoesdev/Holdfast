@@ -1738,7 +1738,7 @@ namespace Siltline
                 for (int j=0;j<f.Sites.Count;j++)
                 {
                     var site=f.Sites[j];
-                    if (site.Type!=Works.ForwardBase || (i==0 ? site.Lost : !play.View.ShowsRivalSite(j) || play.View.RivalSiteTaken(j))) continue;
+                    if (site.Type!=Works.ForwardBase || (i==0 ? site.Lost : !play.View.ShowsSite(site) || play.View.RivalSiteTaken(j))) continue;
                     ++held;
                     danger = Mathf.Max(danger,site.Capture);
                 }
