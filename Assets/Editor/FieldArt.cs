@@ -174,8 +174,9 @@ namespace Siltline.Editor
                 {
                     "Village" => "_VILLAGE", "VehicleWorks" => "_VEHICLES", "Uniform" => "_UNIFORM", _ => null
                 };
-                SetAtlas(mat, variant == null ? mat.shader : Resources.Load<Shader>("Field/Glazing"),
-                    image, normal, .2f, .5f, variant);
+                var shader = name == "Grove" ? Resources.Load<Shader>("Field/Grove") :
+                    variant == null ? mat.shader : Resources.Load<Shader>("Field/Glazing");
+                SetAtlas(mat, shader, image, normal, .2f, .5f, variant);
                 if (side == "") first = mat;
             }
             return first;
