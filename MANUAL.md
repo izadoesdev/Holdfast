@@ -1,7 +1,7 @@
 # Siltline player manual
 
-In solo play you command the blue company at **FOB Alder**. The red
-company starts at **FOB Thorn**. Click the objective at the top to see what
+In solo play you start at **FOB Alder** and your rival starts at
+**FOB Thorn**. Click the objective at the top to see what
 counts toward a win. Press **F1** for the Field guide or jump to the
 [controls](#controls).
 
@@ -18,10 +18,9 @@ up to 4 desktop players. **What's new** opens the release notes.
 
 ## Factions
 
-You command FOB Alder in solo play. Choose **Union** or **Frontier** in
-**New battle**. Your opponent gets the other faction. The bars and chevrons
-on the map and scoreboard identify each faction. Friendly forces always use
-blue, even when you play the other side.
+Choose **Union** or **Frontier** in **New battle**. Your opponent gets the
+other faction. On the map and scoreboard, two bars mark Union and chevrons
+mark Frontier. Friendly highlights are ivory for either faction.
 
 - **Union** builders work faster near stocked, uncontested bases, depots and
   outposts. This gives the same benefit as a workshop. Parking a workshop there
@@ -38,13 +37,13 @@ Press **Space** to pause while you look around or give orders. Press it
 again so teams can move and deliveries can arrive.
 
 1. **Look around.** Pan with **WASD** and zoom with the wheel. Press **Home** if you lose sight of FOB Alder.
-2. **Select a unit.** Click a blue unit on the field or choose one in **Units**. Its name appears on the unit card.
+2. **Select a unit.** Click one of your units near **FOB Alder** or choose one in **Units**. Its name appears on the unit card.
 3. **Move your selection.** Right-click open ground nearby. Watch for the order marker and the unit's reply.
 4. **Recruit a squad.** Wait for the first delivery, about 15 seconds into play. Press **R** for **Recruit → Infantry**, then **1** for the six-person squad. Look for it in the queue.
 5. **Start construction.** Press **T** and drag a short line across clear ground near the base. Release when the preview is green. A trench costs work time alone.
 6. **Plan research.** Press **U**, pick a branch and click a study. You can queue it before you have a lab. **Auto** also counts. Press **U** again to see the next step.
 7. **Read the radio log.** Press **L**. Choose **Show** to visit a report with a location, or press **L** again to close the log.
-8. **Take a flag.** Select infantry, open **Map** with **M** and right-click a neutral flag's name. Let the clock run. The flag turns blue once your side holds it alone for 20 seconds.
+8. **Take a flag.** Select infantry, open **Map** with **M** and right-click a neutral flag's name. Let the clock run. The flag label reads **Yours** once your side holds it alone for 20 seconds.
 
 Finish the checklist and keep playing for the win. **F1 → Training** shows
 your progress and lets you start training in an existing solo battle.
@@ -215,7 +214,7 @@ Select a team and open the district map with **M** to see its reach.
 
 - **Mortars** cover 70–750 m. Inside the red ring is too close. If the
   outer limit falls beyond the map, everything outside the ring is in range.
-- **Marksmen** have a dashed blue ring at 190 m. A report can appear
+- **Marksmen** have a dashed ring at 190 m. A report can appear
   beyond the ring or behind cover.
 - **Drones** survey a 144 m radius around the aircraft. White dashes show
   the patrol route. **Find drone** centers the view on the moving circle.

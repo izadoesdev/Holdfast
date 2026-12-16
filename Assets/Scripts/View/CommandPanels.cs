@@ -1268,13 +1268,13 @@ namespace Siltline
                         Phrase("{0} in view",droneContacts.Count));
                 state=Join(state,"  /  ",DroneReach);
                 detail=report is Sighting seen ? ReportDetail(seen) :
-                    g.Scouting ? "Dashes show the patrol. Blue rings mark current contacts." :
+                    g.Scouting ? "Dashes trace the patrol. Small rings show live contacts." :
                     "Patrols around the team when it stops outdoors.";
                 bool airborne=Game.DronePose(g,1,out _);
                 bool stop=!airborne && g.EnRoute && !g.Busy && !g.Posted;
                 label=airborne ? "Find drone" : stop ? "Stop here" : "Find team";
                 action=airborne ? Action.FindDrone : stop ? Action.Halt : Action.Frame;
-                tip=airborne ? Join("Center on the drone. The blue circle shows its ",DroneReach,". Dashes show patrol.") :
+                tip=airborne ? Join("Center on the drone. On patrol, the solid circle shows its ",DroneReach,".") :
                     Join(stop ? "Halt the team here to start scouting" : "Center on the team","  /  ",DroneReach);
             }
             else if (g.Role is Role.Sniper or Role.AntiArmor)

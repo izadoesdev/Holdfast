@@ -124,8 +124,8 @@ Both sides start with an extra six-person infantry squad. Each district has five
 including a central flag about the same walk from either base.
 Open **Towns** or **Flags** beside the score, or press **M** for the map.
 Click a name to look at it. Select a squad and right-click the name to send
-it there. The circle on the ground shows the 20 m boundary. Blue is yours,
-red is the rival's and white is neutral.
+it there. The circle on the ground shows the 20 m boundary. Check the flag
+label for **Yours**, **Rival** or **Neutral**.
 
 The forecast above the flags shows who would win and how soon if the
 current scoring rates hold. It accounts for empty flags expiring. It
@@ -294,10 +294,11 @@ collect stores there. The truck resumes once the area stays quiet.
 ends the job and keeps the truck out of suggestions. Neither discards
 its cargo. Select a held truck to send it out again.
 
-The map highlights the selected trip in blue. Other trucks have yellow
-paths. Green lines show automatic roads. An incoming load appears
-separately until it unloads and the next report arrives. Construction
-supplies and recruits arrive separately at the main FOB.
+Dashed lines show truck routes. Thicker ivory dashes and moving arrows
+show the selected truck's route to its next stop. Solid lines show
+automatic roads. An incoming load appears separately until it unloads
+and the next report arrives. Construction supplies and recruits arrive
+separately at the main FOB.
 
 * **Track** follows the selected truck. Click the destination header or the
   arrow at the edge to see the whole trip.
@@ -466,7 +467,7 @@ out of the defenders' sight where the ground allows. Only then do both go in.
 
 In open ground, most units spot a standing character at about 130 m.
 Vehicles see 145 m, scouts and the marksman's teammate 170 m, and the
-marksman 220 m. The marksman's dashed blue ring shows the shorter 190 m
+marksman 220 m. The marksman's dashed ring shows the shorter 190 m
 action range. Someone crouched, prone or dug in is seen only
 closer, and anyone firing much further. Rifles reach 80 m and machine guns
 100 m, but hits fall off steeply with distance, so long-range fire mostly
@@ -483,9 +484,9 @@ The Veles IFV and Sova relay fill the same roles as the Badger and Swift.
 Look for the Sova's round dish and the Veles's low bow and twin rear doors.
 The rival's supply trucks carry exposed crates behind slatted sides.
 
-Select a drone team to see its patrol around the team. White dashes show
-the route. The blue circle moves with the drone and shows its 144 m
-scouting radius. Blue rings mark contacts currently in view. **Find drone**
+Select a drone team to see the patrol route around it in white dashes.
+The solid circle moves with the drone and shows its 144 m
+scouting radius. Small rings mark contacts in view. **Find drone**
 frames the scouting circle.
 **Find report** takes you to the last reported position. Check its age on
 the card. Moving the team recalls the drone. It launches again when the
@@ -633,8 +634,8 @@ Select infantry, click an ordinary building and choose **Reinforce**.
 The first person through the door claims the building. If the other side
 arrives, one occupant walks back through the rooms to meet them. An amber
 **!** marks the contest. Zoom in to see the balance above the doorway.
-The white mark moves toward blue when your side gains ground and toward
-red when it loses ground. The percentage shows how close one person is
+The marker moves right when your side gains ground and left when it
+loses ground. The percentage shows how close one person is
 to giving way. A building changes hands only after the last occupant leaves.
 
 Fatigue, injuries, strain and teammates who have arrived can turn a contest.

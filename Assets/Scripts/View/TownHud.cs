@@ -4,7 +4,7 @@ namespace Siltline
 {
     public sealed partial class FieldHud
     {
-        Color32 OwnerTint(int side) => side==Game.Viewer ? friendlyMark : side!=0 ? accent : paper;
+        Color32 OwnerTint(int side) => side==Game.Viewer ? friendlyMark : side!=0 ? accent : quiet;
         string OwnerName(int side) => side==Game.Viewer ? "Yours" : side!=0 ? "Rival" : "Neutral";
         string TownState(Town town)
         {
@@ -117,7 +117,7 @@ namespace Siltline
                     if (!ExpandedMap)
                     {
                         Dot(p,12,ink);
-                        Dot(p,8,OwnerTint(town.Owner));
+                        Dot(p,8,OwnerTint(town.Owner),ring:town.Owner==0);
                         if (town.Contested) Text("!",p.x,p.y,13,ink,Type.Heavy,Align.Center);
                         if (Hitbox(new Rect(p.x-7,p.y-7,14,14),Action.TownLabel,id:i)) hint=TownHint(town);
                         continue;

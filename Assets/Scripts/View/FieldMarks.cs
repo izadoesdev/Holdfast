@@ -17,10 +17,18 @@ namespace Siltline
         bool hadGrid;
         readonly Mesh mesh;
         readonly Material material;
-        readonly Color blue = new Color(.033f,.425f,.564f,.965f);
-        readonly Color yellow = new Color(.91f,.705f,.317f,.8f);
-        readonly Color red = new Color(1,.043f,.027f);
-        readonly Color green = new Color(.045f,1,.21f);
+        // The Orders shader takes linear vertex colours. Convert the HUD's
+        // sRGB swatches once, including the chart washes.
+        static Color GroundTint(Color32 tint,float alpha=1)
+        {
+            var linear=((Color)tint).linear;
+            linear.a=alpha;
+            return linear;
+        }
+        static readonly Color ink=GroundTint(FieldHud.ink), highlight=GroundTint(FieldHud.white);
+        static readonly Color ivory=GroundTint(FieldHud.friendlyMark), amber=GroundTint(FieldHud.amber);
+        static readonly Color opposing=GroundTint(FieldHud.accent), risk=GroundTint(new(226,83,54,255));
+        static readonly Color sage=GroundTint(new(181,203,144,255)), quiet=GroundTint(new(159,153,140,255));
         readonly List<(Vector3 at,float alpha)> contacts = new List<(Vector3,float)>(64);
         float stroke, fade = 1;
 
@@ -42,19 +50,23 @@ namespace Siltline
             renderer.shadowCastingMode = ShadowCastingMode.Off;
         }
 
-        void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color)
+        void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color, bool fill=false)
         {
+            // One dark edge against snow, one light edge against soil, using
+            // the same four vertices even when replaying a cached ring.
+            var edge=fill ? color : ink;
             color.a *= fade;
+            edge.a=color.a;
             points.Add(a); points.Add(b); points.Add(c); points.Add(d);
-            colors.Add(color); colors.Add(color); colors.Add(color); colors.Add(color);
+            colors.Add(edge); colors.Add(color); colors.Add(color); colors.Add(edge);
         }
 
         Vector3 Lift(Vector2 point) => point.World(field.Elevation(point)+.112f);
 
-        void Band(Vector2 a, Vector2 b, float width, Color color)
+        void Band(Vector2 a, Vector2 b, float width, Color color, bool fill=false)
         {
             Vector2 edge = Vector2.Perpendicular(b-a).normalized * (width*.5f);
-            Quad(Lift(a-edge), Lift(a+edge), Lift(b+edge), Lift(b-edge), color);
+            Quad(Lift(a-edge), Lift(a+edge), Lift(b+edge), Lift(b-edge), color, fill);
         }
 
         void Dashes(Vector2 a, Vector2 b, float width, Color color)
@@ -123,7 +135,8 @@ namespace Siltline
         void Ground()
         {
             var plan=play.Plan;
-            var tint=new Color(.10f,.87f,.40f,.78f);
+            var tint=sage;
+            tint.a=.78f;
             foreach (var site in play.Game.Own.Sites)
             {
                 float r=Skirmish.BaseReach(site);
@@ -137,13 +150,13 @@ namespace Siltline
             if (plan.Line) return;
             if (!play.UsingPlot && play.NearbyPlot is Vector2 plot)
             {
-                Dashes(play.BuildPoint,plot,stroke*2,green);
-                if (plan.Type==Works.Outpost) Ring(plot,Skirmish.PostRadius,stroke*2.4f,green,6);
-                else Site(plot,green,plan.Width,plan.Depth,play.BuildYaw);
-                Ring(plot,.6f,stroke*2,green);
+                Dashes(play.BuildPoint,plot,stroke*2,sage);
+                if (plan.Type==Works.Outpost) Ring(plot,Skirmish.PostRadius,stroke*2.4f,sage,6);
+                else Site(plot,sage,plan.Width,plan.Depth,play.BuildYaw);
+                Ring(plot,.6f,stroke*2,sage);
             }
-            if (plan.Type==Works.Clinic) Ring(play.BuildPoint,play.Game.Own.MedbayReach,stroke*2,blue,6);
-            var wash=play.Invalid==null ? green : red;
+            if (plan.Type==Works.Clinic) Ring(play.BuildPoint,play.Game.Own.MedbayReach,stroke*2,ivory,6);
+            var wash=play.Invalid==null ? sage : risk;
             if (plan.Type==Works.Outpost)
             {
                 wash.a=.48f;
@@ -154,7 +167,7 @@ namespace Siltline
                     return Lift(p+(p-play.BuildPoint).normalized*offset);
                 }
                 for (int i=0;i<Skirmish.PostRingSides;i++)
-                    Quad(Edge(i,-half),Edge(i,half),Edge(i+1,half),Edge(i+1,-half),wash);
+                    Quad(Edge(i,-half),Edge(i,half),Edge(i+1,half),Edge(i+1,-half),wash,fill:true);
                 return;
             }
             wash.a=.43f;
@@ -163,14 +176,14 @@ namespace Siltline
                 (x/(float)nx-.5f)*plan.Width,(z/(float)nz-.5f)*plan.Depth),play.BuildPoint,play.BuildYaw));
             for (int z=0;z<nz;z++)
             for (int x=0;x<nx;x++)
-                Quad(Sample(x,z),Sample(x+1,z),Sample(x+1,z+1),Sample(x,z+1),wash);
+                Quad(Sample(x,z),Sample(x+1,z),Sample(x+1,z+1),Sample(x,z+1),wash,fill:true);
         }
 
         void Path(System.Collections.Generic.List<Vector2> path, float width, Color color, bool band)
         {
             for (int i = 1; i < path.Count; ++i)
             {
-                if (band) Band(path[i-1], path[i], width, new Color(color.r, color.g, color.b, .3f));
+                if (band) Band(path[i-1], path[i], width, new Color(color.r, color.g, color.b, .3f),fill:true);
                 Dashes(path[i-1], path[i], stroke*2, color);
             }
         }
@@ -212,18 +225,20 @@ namespace Siltline
             }
         }
 
-        void DrawOrder(Group g,Color color)
+        void DrawOrder(Group g,bool hovered=false)
         {
             if (g.Safe || g.ReportedAt < 0 || g.Id>=play.View.VisibleGroups) return;
             bool focus=play.First==g && play.SelectedPerson>=0;
+            var color=focus ? amber : hovered ? highlight : ivory;
+            float width=stroke*(focus ? 1.5f : hovered ? 1.25f : 1);
             for (int i = 0; i < g.Reports.Length; ++i)
             {
                 if (focus && i!=play.SelectedPerson) continue;
                 if (!g.Reports[i].OnField) continue;
-                Ring(play.View.Member(g,i).Ground(),FieldView.Radius(g),focus?stroke*1.5f:stroke,focus?yellow:color,5);
+                Ring(play.View.Member(g,i).Ground(),FieldView.Radius(g),width,color,5);
             }
             if ((!g.Pending && !g.EnRoute) || g.Course.Count==0) return;
-            var tone = g.Pending ? yellow : blue;
+            var tone = g.Pending ? amber : ivory;
             var from=play.View.Anchor(g).Ground();
             foreach (var next in g.Course)
             {
@@ -237,7 +252,8 @@ namespace Siltline
         // keeping the amount of terrain work bounded by the viewport.
         static readonly Color[] influence =
         {
-            Color.clear, new(.02f,.43f,.92f,.29f), new(.97f,.07f,.03f,.31f), new(1,.46f,.01f,.39f)
+            Color.clear, GroundTint(FieldHud.washes[1],.29f), GroundTint(FieldHud.washes[2],.31f),
+            GroundTint(FieldHud.washes[3],.39f)
         };
         void ControlGround()
         {
@@ -275,10 +291,11 @@ namespace Siltline
             {
                 if (!game.CanSupplyTo(site)) continue;
                 int stores=game.ReportedStores(site);
-                var color=site.Priority==Urgency.Paused || stores<0?Color.gray:
-                    site.Run?.State==Freight.Blocked || Siltline.Site.LowSupply(stores,site.Goal)?red:green;
-                Ring(site.Position,site.Plan.Radius+1,stroke*2,color);
-                if (stores>0) Ring(site.Position,game.Own.ResupplyReach,stroke,blue,3);
+                bool inactive=site.Priority==Urgency.Paused || stores<0;
+                var color=inactive?quiet:
+                    site.Run?.State==Freight.Blocked || Siltline.Site.LowSupply(stores,site.Goal)?risk:sage;
+                Ring(site.Position,site.Plan.Radius+1,stroke*2,color,inactive?3:0);
+                if (stores>0) Ring(site.Position,game.Own.ResupplyReach,stroke,ivory,3);
                 if (site.Parent is { Lost:false }) Dashes(site.Parent.Position,site.Position,stroke*1.8f,color);
                 if (site.Run is { Idle:false } run)
                 {
@@ -292,10 +309,10 @@ namespace Siltline
                 if (game.SupplyFor(g) is not SupplyLine line)
                 {
                     if (game.CanHaul(g) && !g.ActiveOrder && g.ReportedReserve>0)
-                        Ring(g.Position,game.Own.TruckReach,stroke,blue,3);
+                        Ring(g.Position,game.Own.TruckReach,stroke,ivory,3);
                     continue;
                 }
-                var tint=line.Destination?.Priority==Urgency.Paused?Color.gray:yellow;
+                var tint=line.Destination?.Priority==Urgency.Paused?quiet:amber;
                 Dashes(line.Source.Position,line.Target?.Position??line.Destination.Position,stroke*3,tint);
                 if (line.Bay is Vector2 bay) Ring(bay,2,stroke*2,tint);
                 if (g.ActiveOrder) Path(g.Course,stroke*2,tint,false);
@@ -324,12 +341,12 @@ namespace Siltline
             fade = 1-play.Rig.Wideness;
             if (fade>.01f)
             {
-                foreach (var g in play.Selection) DrawOrder(g,blue);
+                foreach (var g in play.Selection) DrawOrder(g);
                 if (!play.Dragging && play.Hovered!=null && !play.Selection.Contains(play.Hovered))
-                    DrawOrder(play.Hovered,Color.white);
+                    DrawOrder(play.Hovered,hovered:true);
             }
             fade = 1;
-            // Enemies in sight of our people, ringed in red once the view is wide
+            // Enemies in sight of our people, ringed in coral once the view is wide
             // enough that a figure in the grass is a few pixels tall.
             float wide = Mathf.InverseLerp(18,32,play.Rig.Span);
             if (wide > 0)
@@ -337,7 +354,7 @@ namespace Siltline
                 play.View.ShownContacts(contacts);
                 foreach (var (at,alpha) in contacts)
                     Ring(at.Ground(), Mathf.Max(.6f,play.Rig.Span*.012f), stroke*1.2f,
-                        new Color(red.r,red.g,red.b,.9f*alpha*wide));
+                        new Color(opposing.r,opposing.g,opposing.b,.9f*alpha*wide));
             }
             // Draw each footprint once. A placement preview takes precedence over work and open roofs.
             bool preview=!play.OverHud && (play.Mode is Tool.Build or Tool.Rally) && !play.Modal;
@@ -346,11 +363,11 @@ namespace Siltline
             {
                 var b=field.Structures[id];
                 if (!b.Collapsed && b!=conversion && play.HouseWork(b)==null)
-                    Outline(b,play.HoveredStructure==b ? Color.white : blue);
+                    Outline(b,play.HoveredStructure==b ? highlight : ivory);
             }
             foreach (var job in play.Game.WorksInProgress)
             {
-                var tint=play.HoveredWork==job ? Color.white : yellow;
+                var tint=play.HoveredWork==job ? highlight : amber;
                 if (job.Building!=null)
                 {
                     if (job.Building!=conversion) Outline(job.Building,tint);
@@ -366,22 +383,22 @@ namespace Siltline
                     bool focus=play.Display.Clinic==site;
                     if (!focus && (play.Rig.Span>=95 || site.Capture>0)) continue;
                     Ring(site.Position,play.Game.Own.CareReach(site),stroke*(focus?2.8f:1.4f),
-                        site.Capture>0?red:focus?green:blue,focus?0:5);
+                        site.Capture>0?risk:focus?sage:ivory,focus?0:5);
                     if (focus && play.Game.Medbay(site).Team is Group team && team.ReportedAt>=0 && team.LostAt<0)
                     {
-                        Ring(team.Position,1.6f,stroke*2,green);
-                        if (team.ActiveOrder) Path(team.Course,stroke*2,green,false);
+                        Ring(team.Position,1.6f,stroke*2,sage);
+                        if (team.ActiveOrder) Path(team.Course,stroke*2,sage,false);
                     }
                 }
-            if (play.Pulse > 0) Ring(play.Marker, 2.95f-play.Pulse*2.81f, stroke*2, yellow, 10);
+            if (play.Pulse > 0) Ring(play.Marker, 2.95f-play.Pulse*2.81f, stroke*2, amber, 10);
             if (preview)
             {
                 Vector2 p = play.WorldMouse;
-                Color c = play.Invalid == null ? green : red;
+                Color c = play.Invalid == null ? sage : risk;
                 if (play.Mode == Tool.Build && conversion == null) Ground();
                 // Who will build it: a dashed line from that crew to the site.
                 if (play.Builder != null && conversion == null && play.Builder.Id < play.View.VisibleGroups)
-                    Dashes(play.View.Anchor(play.Builder).Ground(),play.PreviewRoute?[0] ?? play.BuildPoint,stroke*1.2f,yellow);
+                    Dashes(play.View.Anchor(play.Builder).Ground(),play.PreviewRoute?[0] ?? play.BuildPoint,stroke*1.2f,amber);
                 if (conversion!=null) Outline(conversion,c);
                 else if (play.Mode == Tool.Build && play.Plan.Line)
                 {
@@ -389,18 +406,18 @@ namespace Siltline
                     if (play.Construction==Works.Trench)
                     {
                         foreach (var hub in field.TrenchHubs)
-                            if (hub.Side==play.Game.Own.Side && hub.Active) Sockets(hub,blue);
+                            if (hub.Side==play.Game.Own.Side && hub.Active) Sockets(hub,ivory);
                         foreach (var job in play.Game.WorksInProgress)
                             if (!job.Line && job.Building==null && job.Plan.Placeable)
-                                Sockets(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side),yellow);
+                                Sockets(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side),amber);
                     }
                     if (play.PreviewRoute!=null) Path(play.PreviewRoute, play.Plan.Width, c, true);
                     Landing(play.From,c);
                     Landing(play.To,c);
-                    if (play.Linking && !play.From.Attached) Ring(play.From.Point,.8f,stroke*2,yellow);
+                    if (play.Linking && !play.From.Attached) Ring(play.From.Point,.8f,stroke*2,amber);
                     Ring(p, .65f, stroke*1.8f, c);
                 }
-                else if (play.Mode == Tool.Rally) Ring(p, 1.8f, stroke, yellow);
+                else if (play.Mode == Tool.Rally) Ring(p, 1.8f, stroke, amber);
                 else
                 {
                     if (play.Construction!=Works.Outpost) Site(play.BuildPoint,c,play.Plan.Width,play.Plan.Depth,play.BuildYaw);
@@ -410,7 +427,7 @@ namespace Siltline
                         Landing(play.To,c);
                     }
                     Landing(play.From,c);
-                    if (play.Fitted && !play.Dragging) Ring(p,.36f,stroke,yellow);
+                    if (play.Fitted && !play.Dragging) Ring(p,.36f,stroke,amber);
                 }
             }
             // Only the control grid shares vertices. All remaining marks

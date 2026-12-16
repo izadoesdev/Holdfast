@@ -2426,7 +2426,7 @@ namespace Siltline
             var hud=FindAnyObjectByType<FieldHud>();
             Point(mouse,new Vector2(8,24));
 
-            void CheckBadge(Site site)
+            void CheckBadge(Site site,bool detail=true)
             {
                 var mesh=hud.canvasRenderer.GetMesh();
                 var uv=mesh.uv;
@@ -2446,8 +2446,9 @@ namespace Siltline
                     }
                     return i;
                 }
-                string title=site.Name+(site==rival?" / Enemy":" / Lost");
-                string report=$"No report / {site.Host.Capacity} posts, bunker";
+                string claim=site==rival?"Enemy":"Lost";
+                string title=detail ? $"{site.Name} / {claim}" : site.Name;
+                string report=detail ? $"No report / {site.Host.Capacity} posts, bunker" : claim;
                 int first=-1,count=0;
                 for (int i=0;i<uv.Length;i+=4)
                     if (After(i,site.Name,heavy)>=0) { first=i; ++count; }
@@ -2455,6 +2456,8 @@ namespace Siltline
                 int second=After(first,title,heavy);
                 Require(second>=0 && After(second,report,book)>=0 && vertices[first].y>vertices[second].y ?
                     null : $"Expected {title} above {report} at {lens.pixelWidth}");
+                var colors=mesh.colors32;
+                Require(colors[first].a==colors[second].a ? null : $"{report} faded separately from {title}");
 
                 void CheckRow(int i,(Action,int) expected)
                 {
@@ -2466,8 +2469,9 @@ namespace Siltline
                     Debug.Log($"{row} hits {hit}");
                 }
                 var host=(Action.Structure,site.Host.Id);
-                CheckRow(first,site==rival ? (Action.Enemy,game.Foe.Sites.IndexOf(site)) : host);
-                CheckRow(second,host);
+                var nameHit=site==rival ? (Action.Enemy,game.Foe.Sites.IndexOf(site)) : host;
+                CheckRow(first,nameHit);
+                CheckRow(second,detail ? host : nameHit);
             }
 
             // At this scale a 14-unit report is about 8.9 screen pixels high.
@@ -2488,11 +2492,12 @@ namespace Siltline
                         CheckBadge(site);
                     }
                 }
-                foreach (int span in new[]{60,62})
+                foreach (int span in new[]{54,60,62})
                 {
                     field.Rig.Frame(rival.Position,span);
                     for (int i=0;i<5;i++) yield return null;
                     Save(lens,compact,"RivalPostSpan"+span);
+                    CheckBadge(rival,detail:false);
                 }
             }
             finally
@@ -6694,8 +6699,12 @@ namespace Siltline
             Point(mouse,new Vector2(8,24));
             yield return null;
             Save(lens,target,"SitePaused");
+            Require(!hud.HasPanelControl(Action.SupplyPost,siteId) &&
+                hud.HasPanelControl(Action.MapLayer,(int)MapLayer.Supply) ?
+                null : "Paused road still offers dispatch or hides the supply map");
             yield return Click(mouse,hud.ControlCenter(Action.Route,siteId));
-            Require(forward.Priority==Urgency.Normal ? null : "Road failed to resume");
+            Require(forward.Priority==Urgency.Normal && hud.HasPanelControl(Action.SupplyPost,siteId) ?
+                null : "Resuming the road did not restore dispatch");
             yield return Click(mouse,hud.ControlCenter(Action.Buy,truck));
             var other=f.Queue[^1];
             Require(f.Queue.Count==3 && other.Source==forward && other.Role==Role.Hauler && !other.Fleet ?

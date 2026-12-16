@@ -169,7 +169,7 @@ namespace Siltline
                 var center=new Vector2(box.x+box.width*place.point.x/Battlefield.Width,
                     box.yMax-box.height*place.point.y/Battlefield.Height);
                 Dot(center,16,ink);
-                Dot(center,10,setup ? amber : OwnerTint(Game.Towns[i].Owner));
+                Dot(center,10,setup ? amber : OwnerTint(Game.Towns[i].Owner),ring:!setup && Game.Towns[i].Owner==0);
                 if (setup) Tag(place.name,center+Vector2.up*19,paper,14,bounds:box);
             }
         }
@@ -932,7 +932,7 @@ namespace Siltline
                 {
                     var town=Game.Towns[i];
                     float x=r.x+35+i*174;
-                    Dot(new Vector2(x+5,r.y+110),10,OwnerTint(town.Owner));
+                    Dot(new Vector2(x+5,r.y+110),10,OwnerTint(town.Owner),ring:town.Owner==0);
                     Text(town.Name+" / "+TownState(town),x+16,r.y+110,15,town.Contested?amber:OwnerTint(town.Owner),max:151);
                 }
             for (int i=0; i<2; i++)

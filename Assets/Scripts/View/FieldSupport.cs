@@ -171,10 +171,10 @@ namespace Siltline
             string title=mortar ? Join("Mortars  /  ",missionReach) :
                 drone ? Join("Drone  /  ",DroneReach,g.Scouting ? Phrase("  /  {0} in view",droneContacts.Count) : null) :
                 issue ?? Join(g.Stats.Name,"  /  ",Metres(team.People[0].Range));
-            string first=mortar ? "Red dashes   Too close" : !drone ? "Blue dashes   Range" :
+            string first=mortar ? "Red dashes   Too close" : !drone ? "Dashed ring   Range" :
                 g.Scouting ? "White dashes   Patrol" : Activity(g);
             string second=mortar ? Game.MissionPoint(g)==null && CoversDistrict(g.Position) ? DistrictReach : "Gold line   Target" :
-                drone ? "Blue rings   In view" : "White ring   Last report";
+                drone ? "Small rings   In view" : "White ring   Last report";
             float step=Mathf.Min(23,slot.height/4);
             void Line(string text,float row,Color32 tint) =>
                 Text(text,slot.center.x,slot.center.y+row*step,15,tint,Type.Heavy,Align.Center,max:slot.width-8);

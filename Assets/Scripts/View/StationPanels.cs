@@ -97,8 +97,11 @@ namespace Siltline
             {
                 TextLink(new Rect(foot.x,foot.y,99,38),stop.Paused?"Resume road":"Pause road",
                     Action.Route,stop.Id,paper,PriorityHelp(stop));
-                var supply=TruckAction(Station,null);
-                TextLink(new Rect(foot.x+99,foot.y,94,38),supply.label,Action.SupplyPost,stop.Id,paper,supply.help);
+                if (!stop.Paused)
+                {
+                    var supply=TruckAction(Station,null);
+                    TextLink(new Rect(foot.x+99,foot.y,94,38),supply.label,Action.SupplyPost,stop.Id,paper,supply.help);
+                }
                 foot.xMin+=193;
             }
             float half=foot.width*.5f;
@@ -216,7 +219,7 @@ namespace Siltline
             string note=first==null ? null : first.Left<=0 ? BlockClock(first) :
                 Join(entry.count>1?Phrase("{0} × ",entry.count):null,first.Waiting?"Queued":Minutes(first.Seconds));
             string help=error ?? (fleet?"Expand the main convoy. Shortens the next delivery cycle.":
-                Join("Dispatch from ",Station.Name,Phrase(" in {0}s · 1 unit slot",Game.Own.DispatchSeconds(role))));
+                Join(Station.Name,Phrase(" · {0}s preparation · 1 unit slot",Game.Own.DispatchSeconds(role))));
             if (first!=null) help=Join(first.Left<=0?BlockReason(first):help,"  /  Right-click cancels last");
             var action=!here || quote.complete ? Action.Block : fleet?Action.Fleet:Action.Buy;
             StationRow(row,fleet?"Convoy truck":unit.NameFor(Game.Own.Faction),action,unit.OrderId,help,

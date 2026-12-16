@@ -59,7 +59,7 @@ namespace Siltline
         readonly int[] totals=new int[4];
         static readonly string[] zones={"Unclaimed","Friendly","Enemy","Contested"};
         static readonly Color32[] zoneInk={new(137,132,122,255),new(248,240,207,255),new(242,140,112,255),new(236,193,114,255)};
-        static readonly Color32[] washes={new(32,30,27,153),new(223,212,169,148),new(184,67,52,163),new(222,149,49,201)};
+        internal static readonly Color32[] washes={new(32,30,27,153),new(223,212,169,148),new(184,67,52,163),new(222,149,49,201)};
 
         void Influence(Vector2 at,float radius,byte side,bool flag=false)
         {
@@ -231,7 +231,7 @@ namespace Siltline
                     var b=new Rect(r.x,y0+16+pitch*i,r.width,pitch);
                     if (Hitbox(b,Action.TownLabel,TownHint(town),i)) Paint(b,raised);
                     var tint=town.Contested?amber:OwnerTint(town.Owner);
-                    Dot(new Vector2(r.x+10,b.center.y),9,tint);
+                    Dot(new Vector2(r.x+10,b.center.y),9,tint,ring:town.Owner==0);
                     Text(town.Name,r.x+25,b.center.y,15,paper,Type.Heavy,max:125);
                     Text(TownStatus(town),r.xMax-4,b.center.y,14,tint,Type.Heavy,Align.Right,max:155);
                     TownProgress(town,r.x,b.yMax-2,r.width,2);

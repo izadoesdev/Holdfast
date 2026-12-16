@@ -9,7 +9,6 @@ namespace Siltline
         readonly List<(Rect rect,string title,string status,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)> labels=new(48);
         readonly HashSet<int> labeledHosts=new();
         readonly Color32 landLine=new Color32(240,236,218,48);
-        readonly Color32 friendlyMark=new Color32(239,229,202,255);
         readonly Vector2[] footprint=new Vector2[10], clipping=new Vector2[10];
         static readonly string[] columns={"A","B","C","D","E","F","G","H"};
         readonly Dictionary<Vector2,string> gridNames=new();
@@ -601,10 +600,10 @@ namespace Siltline
         }
 
         const float BadgeWidth=26, LabelHitAlpha=.5f;
-        void Marker(Vector2 point,string title,string status,int icon,Color32 tint,Action action,int id,
+        bool Marker(Vector2 point,string title,string status,int icon,Color32 tint,Action action,int id,
                     Rect bounds,int key,bool onChart=false,float rise=16,float alpha=1,HostLine? host=null)
         {
-            if (alpha<=.01f) return;
+            if (alpha<=.01f) return false;
             string number=action==Action.Unit || (action==Action.Group && onChart) ? Game.OwnGroups[id].Number : null;
             bool tall=status!=null;
             float offset=number!=null?22:0;
@@ -658,7 +657,7 @@ namespace Siltline
                 slot.Frame=labelFrame;
                 slot.Drawn=default;
                 slots[key]=slot;
-                return;
+                return false;
             }
             // Back towards the point once a nearer place has stayed clear: after
             // 1.2 s for a label beside its unit, after a quarter second for one
@@ -708,7 +707,7 @@ namespace Siltline
                 slot.Drawn=default;
                 slots[key]=slot;
                 opacity=1;
-                return;
+                return false;
             }
             slot.Drawn=r;
             slot.Attach=new Vector2(Mathf.Clamp(point.x,r.x,r.xMax),Mathf.Clamp(point.y,r.y,r.yMax));
@@ -720,8 +719,7 @@ namespace Siltline
             Dot(point,4,tint);
             opacity=1;
             labels.Add((r,title,status,number,icon,tint,action,id,alpha,host));
-            // A dot or a label behind a panel still leaves the roof available.
-            if (host is HostLine line) labeledHosts.Add(line.Id);
+            return true;
         }
 
         void PaintLabels()
@@ -742,8 +740,7 @@ namespace Siltline
             // the report underneath targets the building.
             var target=r;
             bool over=false;
-            float statusAlpha=host.HasValue?1-wideness:alpha;
-            if (host is HostLine line && action==Action.Enemy && statusAlpha>=LabelHitAlpha)
+            if (host is HostLine line && action==Action.Enemy)
             {
                 target.height=20;
                 over=LabelHit(new Rect(r.x,target.yMax,r.width,r.height-target.height),line.Action,line.Id);
@@ -787,7 +784,6 @@ namespace Siltline
             if (number!=null) Text(number,r.x+14,r.center.y,14,tint,Type.Heavy,Align.Center);
             Icon(icon,r.x+6+offset,r.y+5,14,tint);
             Text(title,r.x+25+offset,r.y+12,14,white,Type.Heavy,max:r.width-29-offset);
-            opacity=statusAlpha;
             if(status!=null) Text(status,r.x+8+offset,r.y+29,14,host?.Tint??tint,max:r.width-14-offset);
         }
 
@@ -993,21 +989,24 @@ namespace Siltline
                 int key=(action==Action.Enemy?EnemySiteKey:SiteKey)|i;
                 int id=action==Action.Structure?site.Host.Id:i;
                 string title=site.Name;
+                var building=OwnService(site)?null:site.Host;
                 HostLine? host=null;
-                if (near>.01f && site.Host is Structure b && !OwnService(site) &&
-                    StructureLabel(b,out _,out var line))
+                // The roof badge takes the building click as soon as it reaches the hit threshold.
+                if (wide<LabelHitAlpha && building!=null && StructureLabel(building,out _,out var line))
                 {
                     host=line;
                     title=Join(title," / ",status);
                     status=line.Status;
-                    if (near>=LabelHitAlpha && (action==Action.Block || alpha<LabelHitAlpha))
+                    if (action==Action.Block || alpha<LabelHitAlpha)
                     {
                         action=line.Action;
                         id=line.Id;
                     }
                     alpha=Mathf.Max(alpha,near);
                 }
-                Marker(p,title,status,Glyph(site.Type),tint,action,id,bounds,key,alpha:alpha,host:host);
+                // A placed site already names its building. A dot or a blocked label leaves the roof available.
+                if (Marker(p,title,status,Glyph(site.Type),tint,action,id,bounds,key,alpha:alpha,host:host) && building!=null)
+                    labeledHosts.Add(building.Id);
             }
             for(int i=0;i<Game.Sites.Count;++i)
             {

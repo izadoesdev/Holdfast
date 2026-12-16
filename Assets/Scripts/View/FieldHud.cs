@@ -59,16 +59,17 @@ namespace Siltline
         // whole group of marks can fade in or out together.
         float opacity = 1;
         readonly Color32 ground = new(26,24,21,255);
-        readonly Color32 ink = new(32,30,27,246);
+        internal static readonly Color32 ink = new(32,30,27,246);
         readonly Color32 paper = new(242,237,227,255);
-        readonly Color32 white = new(255,252,245,255);
+        internal static readonly Color32 white = new(255,252,245,255);
+        internal static readonly Color32 friendlyMark = new(239,229,202,255);
         readonly Color32 quiet = new(193,187,176,255);
         readonly Color32 slate = new(48,45,40,255);
         readonly Color32 raised = new(77,72,64,255);
         readonly Color32 steel = new(221,214,198,47);
-        readonly Color32 amber = new(244,210,144,255);
+        internal static readonly Color32 amber = new(244,210,144,255);
         readonly Color32 ice = new(230,225,213,255);
-        readonly Color32 accent = new(251,149,119,255);
+        internal static readonly Color32 accent = new(251,149,119,255);
         readonly Color32 calm = new(204,211,183,255);
         readonly Color32 shadow = new(12,10,8,104);
 
