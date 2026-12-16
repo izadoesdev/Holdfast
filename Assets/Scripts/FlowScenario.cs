@@ -48,8 +48,8 @@ namespace Siltline
 
         void Frame(Panel expected)
         {
-            Canvas.ForceUpdateCanvases();
-            Camera.main.Render(); // batch mode does not present a window
+            var lens=Camera.main;
+            PlayerCheck.Capture(lens,lens.targetTexture);
             double now=clock.Elapsed.TotalMilliseconds;
             peaks.TryGetValue(phase,out double worst);
             peaks[phase]=Math.Max(worst,now-last);

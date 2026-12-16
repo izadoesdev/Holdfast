@@ -6,8 +6,9 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Unity.Collections;
-using UnityEngine.SceneManagement;
+using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.SceneManagement;
 
 namespace Siltline
 {
@@ -7750,14 +7751,32 @@ namespace Siltline
                 overlay.targetTexture=target;
         }
 
-        static void Capture(Camera camera,RenderTexture buffer,Texture2D pixels)
+        // A batch frame has no display pass to finish the HUD. Request the
+        // whole URP stack and verify the overlay ran before reading its target.
+        internal static void Capture(Camera lens,RenderTexture target,Texture2D pixels=null)
         {
             Canvas.ForceUpdateCanvases();
-            camera.Render();
+            var stack=lens.GetUniversalAdditionalCameraData().cameraStack;
+            bool rendered=false;
+            void Completed(ScriptableRenderContext _,Camera camera)
+            {
+                if (camera.targetTexture==target && stack.Contains(camera)) rendered=true;
+            }
             var previous=RenderTexture.active;
-            RenderTexture.active=buffer;
-            try { pixels.ReadPixels(new Rect(0,0,buffer.width,buffer.height),0,0,false); }
-            finally { RenderTexture.active=previous; }
+            RenderPipelineManager.endCameraRendering+=Completed;
+            try
+            {
+                RenderPipeline.SubmitRenderRequest(lens,new RenderPipeline.StandardRequest { destination=target });
+                Require(rendered ? null : "HUD camera did not render to the capture target");
+                if (!pixels) return;
+                RenderTexture.active=target;
+                pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0,false);
+            }
+            finally
+            {
+                RenderPipelineManager.endCameraRendering-=Completed;
+                RenderTexture.active=previous;
+            }
         }
 
         // At most one PNG is in flight. Wait before reusing its bytes, and
