@@ -258,7 +258,7 @@ namespace Siltline
             f.Wear.Dirty=true;
         }
 
-        void PaintWear(Figure f,float alpha)
+        void PaintWear(Figure f,float opacity)
         {
             ref var wear=ref f.Wear;
             var rig=f.Vehicle;
@@ -271,6 +271,10 @@ namespace Siltline
             for (int i=0;i<f.Renderers.Length;i++)
             {
                 var part=layout==null ? WearPart.Cloth : layout[i];
+                // A handoff and a fading sighting can coincide. The empty
+                // bed disables the stack and leaves its material ready for reuse.
+                bool cargo=part==WearPart.Cargo;
+                float alpha=cargo && rig.CargoBlend>0 ? opacity*Mathf.SmoothStep(0,1,rig.CargoBlend) : opacity;
                 if (i==0 || part!=previous)
                 {
                     previous=part;
@@ -312,14 +316,17 @@ namespace Siltline
                     else if (!clearBlock) fade.SetColor(WearColor,paint);
                 }
                 var r=f.Renderers[i];
+                bool wasFaded=cargo ? r.sharedMaterial==faded : f.Opacity<1;
                 if (alpha<1)
                 {
-                    if (f.Opacity==1) r.sharedMaterial=faded;
-                    fade.SetTexture(WearMap,f.Original[i].GetTexture(WearMap) ?? Texture2D.whiteTexture);
+                    f.Original??=System.Array.ConvertAll(f.Renderers,partRenderer=>partRenderer.sharedMaterial);
+                    if (!wasFaded) r.sharedMaterial=faded;
+                    if (f.Heat==0 || rig is { WreckTick: >=0 })
+                        fade.SetTexture(WearMap,f.Original[i].GetTexture(WearMap) ?? Texture2D.whiteTexture);
                 }
                 else
                 {
-                    if (f.Opacity<1) r.sharedMaterial=f.Original[i];
+                    if (wasFaded) r.sharedMaterial=f.Original[i];
                     if (r is SkinnedMeshRenderer skin) skin.SetShaderUserValue(layers);
                     else if (r is MeshRenderer mesh) mesh.SetShaderUserValue(layers);
                 }

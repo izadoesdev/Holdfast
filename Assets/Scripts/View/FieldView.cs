@@ -1803,11 +1803,6 @@ namespace Siltline
         void Opacity(Figure f,float alpha,bool repaint=false)
         {
             if (!repaint && Mathf.Abs(alpha-f.Opacity)<.001f && (alpha<1 || f.Opacity==1)) return;
-            if (alpha<1 && f.Original==null)
-            {
-                f.Original=new Material[f.Renderers.Length];
-                for (int i=0;i<f.Renderers.Length;i++) f.Original[i]=f.Renderers[i].sharedMaterial;
-            }
             PaintWear(f,alpha);
             f.Opacity=alpha;
         }

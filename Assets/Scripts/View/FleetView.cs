@@ -176,7 +176,10 @@ namespace Siltline
             public Vector2 Roll, EndRoll, Run;
             public bool TracksDirty;
             public SnowTrail LeftTrail, RightTrail;
-            public float Stopped, Work, Yaw, LastYaw, Sunk, Cover;
+            const float deployRate=1.3f, coverRate=1.72f;
+            public float Stopped, Work, Yaw, LastYaw, Sunk, Cover, CargoBlend;
+            float unfold;
+            bool freightAboard;
             public bool Latched, FreightChanged;
             public FreightLift Lift;
             public FieldEffects.TumblingPiece[] Fragments;
@@ -371,7 +374,18 @@ namespace Siltline
                 }
             }
 
-            void MoveBucket(Vector3 target,float pitch,float blend)
+            void Arm(float yaw,float raise,float bend,float curl,float travel)
+            {
+                Cab.localRotation=Quaternion.Slerp(Cab.localRotation,Quaternion.AngleAxis(yaw,Vector3.up),travel);
+                Boom.localRotation=Quaternion.Slerp(Boom.localRotation,Quaternion.AngleAxis(raise,Vector3.right),travel);
+                Stick.localRotation=Quaternion.Slerp(Stick.localRotation,Quaternion.AngleAxis(bend,Vector3.right),travel);
+                Bucket.localRotation=Quaternion.Slerp(Bucket.localRotation,Quaternion.AngleAxis(curl,Vector3.right),travel);
+                liftRam.Align();
+                reachRam.Align();
+                curlRam.Align();
+            }
+
+            void MoveBucket(Vector3 target,float pitch,float travel)
             {
                 // The cab slews about the chassis centre, but the boom is mounted
                 // off-centre. Keep that lateral offset when aiming the wrist.
@@ -380,7 +394,7 @@ namespace Siltline
                 float forward=Mathf.Sqrt(Mathf.Max(0,local.x*local.x+local.z*local.z-pivot.x*pivot.x));
                 // Stop short of the tracks if the vehicle crosses its own cut.
                 var aim=new Vector3(pivot.x,local.y,-Mathf.Max(3.8f,forward));
-                Cab.localRotation=Quaternion.AngleAxis(blend*Vector2.SignedAngle(local.Ground(),aim.Ground()),Vector3.up);
+                float yaw=Vector2.SignedAngle(local.Ground(),aim.Ground());
                 var reach=aim-pivot;
                 // Fold the rigid stick to the required length, then lift the
                 // whole linkage onto the target. Pin travel limits also keep
@@ -389,15 +403,13 @@ namespace Siltline
                 float bend=Mathf.Clamp(restBend-Mathf.Acos(Mathf.Clamp(cosine,-1,1))*Mathf.Rad2Deg,-58,35);
                 var wrist=Stick.localPosition+Quaternion.AngleAxis(bend,Vector3.right)*Bucket.localPosition;
                 float raise=Mathf.Clamp(Vector3.SignedAngle(wrist,reach,Vector3.right),-29,32);
-                Boom.localRotation=Quaternion.AngleAxis(Mathf.Lerp(5,raise,blend),Vector3.right);
-                Stick.localRotation=Quaternion.AngleAxis(blend*bend,Vector3.right);
-                Bucket.localRotation=Quaternion.AngleAxis(blend*Mathf.Clamp(pitch-raise-bend,-52,66),Vector3.right);
+                Arm(yaw,raise,bend,Mathf.Clamp(pitch-raise-bend,-52,66),travel);
             }
 
             internal static Vector3 PadRake(float side,float curl,float swing) =>
                 Quaternion.Euler(0,32*swing-9,0)*new Vector3(side,0,-6.65f+1.25f*curl);
 
-            void Dig(in Motion pose,float dt,Battlefield map,float weight)
+            void Dig(in Motion pose,float dt,Battlefield map,float travel)
             {
                 // Start with an empty scoop. Curl into the cut, lift clear
                 // of the lip, slew to the spoil bank and tip before returning.
@@ -406,7 +418,7 @@ namespace Siltline
                 float lift=Ramp(.24f,.53f)-Ramp(.8f,1);
                 float swing=Ramp(.42f,.65f)-Ramp(.72f,.96f);
                 float curl=Ramp(.09f,.32f)-Ramp(.61f,.76f);
-                Spill=weight*(Ramp(.64f,.71f)-Ramp(.75f,.84f));
+                Spill=Mathf.SmoothStep(0,1,Work)*(Ramp(.64f,.71f)-Ramp(.75f,.84f));
 
                 Vector2 cut;
                 if (pose.BucketOffset is Vector2 offset)
@@ -416,7 +428,59 @@ namespace Siltline
                     // On a building pad rake a strip toward the tracks.
                     cut=Cab.parent.TransformPoint(PadRake(Boom.localPosition.x,curl,swing)).Ground();
                 }
-                MoveBucket(cut.World(map.Natural(cut)+.74f+1.68f*lift),12-53*curl+16*swing,weight);
+                MoveBucket(cut.World(map.Natural(cut)+.74f+1.68f*lift),12-53*curl+16*swing,travel);
+            }
+
+            // Consume this frame's share of the remaining stroke from the
+            // actual joints. A new cut can interrupt a fold at any angle.
+            void Excavator(in Motion pose,float dt,Battlefield map,bool placed,bool service,float previous,float collapse)
+            {
+                static float StrokeShare(float from,float to,float end) =>
+                    to==end ? 1 : Mathf.InverseLerp(Mathf.SmoothStep(0,1,from),end,Mathf.SmoothStep(0,1,to));
+
+                if (placed && dt<=0 && !pose.Dead) return;
+                if (service)
+                {
+                    float start=placed ? unfold : 0;
+                    unfold=placed ? Mathf.MoveTowards(start,1,dt*deployRate) : Work;
+                    if (!placed && unfold<1) Arm(0,5,0,0,1);
+                    Dig(pose,dt,map,StrokeShare(start,unfold,1));
+                    return;
+                }
+                unfold=DigCycle=Spill=0;
+                if (pose.Dead) Arm(17,-3,0,23,collapse);
+                else if (!placed || previous>0) Arm(0,5,0,0,placed ? StrokeShare(previous,Work,0) : 1);
+            }
+
+            void Transfer(in Motion pose,float dt,bool placed,float collapse)
+            {
+                float target=pose.Loaded && !pose.Transferring ? 1 : 0;
+                if (pose.Dead) Cover*=1-collapse;
+                else if (Lift is { Active:true }) Cover=Lift.Stop.Pose.Cover;
+                else Cover=placed ? Mathf.MoveTowards(Cover,target,dt*coverRate) : target;
+                // Gather the canvas behind the cab. The end roller keeps
+                // its round section, even with the sheet fully retracted.
+                float slack=4*Cover*(1-Cover);
+                Canopy.localScale=new Vector3(1,1+.032f*slack,Mathf.SmoothStep(.065f,1,Cover));
+                Canopy.localRotation=Quaternion.Euler(-1.1f*slack,0,0);
+                var roller=Canopy.localPosition+Canopy.localRotation*Vector3.Scale(bowTravel,Canopy.localScale);
+                bow.localPosition=roller;
+                bow.localRotation=Quaternion.Euler((1-Cover)*720,0,0);
+
+                // The lift owns its own skids and landing sounds. On a plain
+                // bed keep the last stack until the roller clears its centre.
+                float before=CargoBlend;
+                float load=pose.Loaded ? 1 : 0;
+                if (!placed || Lift!=null) CargoBlend=load;
+                else if (pose.Dead) CargoBlend*=1-collapse;
+                else if (pose.Loaded || roller.z<=Cargo.localPosition.z)
+                    CargoBlend=Mathf.MoveTowards(CargoBlend,load,dt*2*coverRate);
+                // A reversal back to the same load is not a second landing.
+                if (!placed || Lift!=null || pose.Dead) freightAboard=pose.Loaded;
+                FreightChanged=dt>0 && freightAboard!=pose.Loaded && FreightPose.Landed(before,CargoBlend);
+                if (FreightChanged) freightAboard=pose.Loaded;
+                bool present=CargoBlend>0;
+                if (Cargo.gameObject.activeSelf!=present) Cargo.gameObject.SetActive(present);
             }
 
             public void Deploy(Role role,in Motion pose,float dt,float impact,bool placed,Battlefield map)
@@ -434,78 +498,39 @@ namespace Siltline
                     }
                     mast.localRotation=Quaternion.Euler(mastTilt.x,0,mastTilt.y);
                 }
+                float collapse=Mathf.InverseLerp(Sunk,1,impact);
+                Sunk=impact;
                 if (!Cab && !Gate && !LeftDoor) return;
-                bool stopped=pose.Speed<.08f && pose.Pose!=Duty.Moving;
-                Stopped=stopped ? placed ? Mathf.Min(Stopped+dt,1) : 1 : 0;
-                bool service=pose.Pose==Duty.Working || pose.Transferring && stopped ||
-                    Stopped>.7f && role is Role.Ambulance or Role.Workshop;
                 float previous=Work;
-                float deployed=service && !pose.Dead ? 1 : 0;
-                Work=!placed && !Cab ? deployed : Mathf.MoveTowards(Work,deployed,dt*(stopped || service ? 1.3f : 2.6f));
-                if (Lift is { Active:true } && !pose.Dead) Work=Lift.Stop.Pose.Gate;
+                bool service=false;
+                if (!pose.Dead)
+                {
+                    bool stopped=pose.Speed<.08f && pose.Pose!=Duty.Moving;
+                    Stopped=stopped ? placed ? Mathf.Min(Stopped+dt,1) : 1 : 0;
+                    service=pose.Pose==Duty.Working || pose.Transferring && stopped ||
+                        Stopped>.7f && role is Role.Ambulance or Role.Workshop;
+                    float deployed=service ? 1 : 0;
+                    if (Lift is { Active:true }) Work=Lift.Stop.Pose.Gate;
+                    else Work=!placed && !Cab ? deployed : Mathf.MoveTowards(Work,deployed,dt*deployRate*(stopped || service ? 1 : 2));
+                }
                 Latched=placed && dt>0 && !pose.Dead && (Gate || LeftDoor) &&
                     (previous<.87f && Work>=.87f || previous>.075f && Work<=.075f);
-                float w=Mathf.SmoothStep(0,1,Work);
-                if (Cab)
-                {
-                    if (!service || pose.Dead) DigCycle=Spill=0;
-                    // When the cut goes away, fold from the last actual reach,
-                    // not a fresh sweep around the chassis centre.
-                    if (!service && !pose.Dead && placed && previous<=0) return;
-                    if (!service && !pose.Dead && previous>0)
-                    {
-                        if (dt<=0) return;
-                        float fold=1-w/Mathf.SmoothStep(0,1,previous);
-                        Cab.localRotation=Quaternion.Slerp(Cab.localRotation,Quaternion.identity,fold);
-                        Boom.localRotation=Quaternion.Slerp(Boom.localRotation,Quaternion.Euler(5,0,0),fold);
-                        Stick.localRotation=Quaternion.Slerp(Stick.localRotation,Quaternion.identity,fold);
-                        Bucket.localRotation=Quaternion.Slerp(Bucket.localRotation,Quaternion.identity,fold);
-                    }
-                    else if (!service || pose.Dead)
-                    {
-                        Cab.localRotation=Quaternion.Euler(0,17*impact,0);
-                        Boom.localRotation=Quaternion.Euler(5-8*impact,0,0);
-                        Stick.localRotation=Quaternion.identity;
-                        Bucket.localRotation=Quaternion.Euler(23*impact,0,0);
-                    }
-                    else Dig(pose,dt,map,w);
-                    liftRam.Align();
-                    reachRam.Align();
-                    curlRam.Align();
-                }
+                if (Cab) Excavator(pose,dt,map,placed,service,previous,collapse);
                 const float stepDown=.27f;
                 if (Gate)
                 {
                     float open=role==Role.Workshop || Lift!=null ? 90 : role==Role.Hauler ? 104 : 88;
                     float travel=role==Role.IFV && LeftDoor ? Work/stepDown : Work;
-                    Gate.localRotation=Quaternion.Euler(open*Hinge(travel)+59*impact,0,0);
+                    Gate.localRotation=Quaternion.Euler(Mathf.Lerp(open*Hinge(travel),59,impact),0,0);
                 }
-                if (Cargo)
-                {
-                    bool change=Cargo.gameObject.activeSelf!=pose.Loaded;
-                    // Lift-equipped haulers sound each skid as it lands.
-                    FreightChanged=Lift==null && change && placed && dt>0 && !pose.Dead;
-                    if (change) Cargo.gameObject.SetActive(pose.Loaded);
-                    float target=pose.Loaded && !pose.Transferring ? 1 : 0;
-                    Cover=placed && !pose.Dead ? Mathf.MoveTowards(Cover,target,dt*1.72f) : target;
-                    if (Lift is { Active:true } && !pose.Dead) Cover=Lift.Stop.Pose.Cover;
-                    // The leading hoop clears the stack before the fabric
-                    // pulls taut. The crates themselves stay rigid on the bed.
-                    float slack=4*Cover*(1-Cover);
-                    // Gather the canvas behind the cab. The end roller keeps
-                    // its round section, even with the sheet fully retracted.
-                    Canopy.localScale=new Vector3(1,1+.032f*slack,Mathf.SmoothStep(.065f,1,Cover));
-                    Canopy.localRotation=Quaternion.Euler(-1.1f*slack,0,0);
-                    bow.localPosition=Canopy.localPosition+Canopy.localRotation*Vector3.Scale(bowTravel,Canopy.localScale);
-                    bow.localRotation=Quaternion.Euler((1-Cover)*720,0,0);
-                }
+                if (Cargo) Transfer(pose,dt,placed,collapse);
                 if (LeftDoor)
                 {
                     float hand=Mathf.Sign(LeftDoor.localPosition.x);
                     if (role==Role.Workshop)
                     {
                         // The two side covers hinge down to form workbenches.
-                        float opening=hand*(90*Hinge(Work)+32*impact);
+                        float opening=hand*Mathf.Lerp(90*Hinge(Work),32,impact);
                         LeftDoor.localRotation=Quaternion.Euler(0,0,-opening);
                         RightDoor.localRotation=Quaternion.Euler(0,0,opening);
                     }
@@ -513,11 +538,12 @@ namespace Siltline
                     {
                         // The IFV's low tailboard clears the twin doors first.
                         float swing=Gate ? Mathf.InverseLerp(stepDown,1,Work) : Work;
-                        LeftDoor.localRotation=Quaternion.Euler(0,hand*(112*Hinge(swing*1.24f)+57*impact),0);
-                        RightDoor.localRotation=Quaternion.Euler(0,-hand*(103*Hinge((swing-.18f)*1.22f)+23*impact),0);
-                        if (step) step.localRotation=Quaternion.Euler(-90*Hinge((Work-.32f)*1.48f),0,0);
+                        LeftDoor.localRotation=Quaternion.Euler(0,hand*Mathf.Lerp(112*Hinge(swing*1.24f),57,impact),0);
+                        RightDoor.localRotation=Quaternion.Euler(0,-hand*Mathf.Lerp(103*Hinge((swing-.18f)*1.22f),23,impact),0);
+                        if (step) step.localRotation=Quaternion.Euler(-90*Hinge((Work-.32f)*1.48f)*(1-impact),0,0);
                     }
                 }
+                if (impact>=1) Work=0;
             }
 
             // Take up the latch, swing, hit the stop, then settle. A reversal
@@ -614,12 +640,11 @@ namespace Siltline
             height-=Mathf.Abs(recoil)*.019f;
             height+=Mathf.Abs(shock)*.046f-impact*(rig.Wheels.Length==0 ? .115f : .225f);
             RunningGear(f,pose,rotation,height,moved || rolling,impact);
-            rig.Sunk=impact;
             f.DisplayPoint=pose.Position.World(height);
             f.Body.SetPositionAndRotation(f.DisplayPoint,rotation);
             footing.Add(game.Map,rig,f.GroundTilt,f.Opacity);
             if (rig.Turret) Traverse(f,role,pose,rotation,phase,dt,impact);
-            if (pose.Dead && age>.8f) rig.Work=0;
+            float cargo=rig.CargoBlend;
             rig.Deploy(role,pose,dt,impact,f.Placed,game.Map);
             if (pose.Dead)
             {
@@ -634,7 +659,7 @@ namespace Siltline
             }
             var tint=pose.Dead ? Color.Lerp(new Color(.69f,.6f,.49f),new Color(.31f,.31f,.33f),impact)
                 : Color.Lerp(Color.white,new Color(.54f,.47f,.39f),pose.Wear);
-            if (rig.Tint!=tint || f.Wear.Dirty)
+            if (rig.Tint!=tint || f.Wear.Dirty || cargo!=rig.CargoBlend)
             {
                 rig.Tint=tint;
                 Opacity(f,f.Opacity,true);
