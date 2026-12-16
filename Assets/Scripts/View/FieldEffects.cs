@@ -123,6 +123,7 @@ namespace Siltline
             if (map.Layout.Id==District.Alder)
             {
                 weather=Showers();
+                rainCells=new RainCell[RainSide*RainSide];
                 Shader.SetGlobalVector("_RainRetention",RainRetention);
             }
             Shader.SetGlobalTexture(WeatherMap,weather ? weather : Texture2D.blackTexture);
@@ -754,11 +755,69 @@ namespace Siltline
         static Vector3 RainWind(Vector2 at,float seconds) =>
             Landscape.Breeze*(.68f+.51f*Landscape.Gust(seconds,at.x,at.y));
 
+        // The 88 m window spans at most 60 cells. Tag each slot with its
+        // world coordinates so panning or returning to a shower keeps its phase.
+        const int RainSide=64;
+        const float RainSpacing=1.5f;
+        readonly RainCell[] rainCells;
         readonly List<(Structure house,float top)> rainRoofs=new();
+
+        internal struct RainCell
+        {
+            int column,row,cuts;
+            float seed,cycle,arrival,ground;
+            public float Rate;
+            public Vector2 At;
+            public Vector3 StartWind,EndWind;
+
+            public bool Sample(int x,int z,float time,int particles,out float age)
+            {
+                if (Rate==0 || column!=x || row!=z)
+                {
+                    column=x;
+                    row=z;
+                    seed=Mathf.Repeat(Mathf.Sin(x*12.38f+z*57.17f)*753.3f,1);
+                    Rate=.9f+.36f*Mathf.Repeat(seed*29,1);
+                    cycle=float.NaN;
+                }
+                age=0;
+                if (seed*16>=particles) return false;
+                float clock=time*Rate+seed*73;
+                float next=Mathf.Floor(clock);
+                age=clock-next;
+                if (cycle!=next)
+                {
+                    cycle=next;
+                    At=RainSpacing*new Vector2(x+Mathf.Repeat(seed*41+cycle*.754878f,1),
+                                               z+Mathf.Repeat(seed*53+cycle*.56984f,1));
+                    cuts=-1;
+                    arrival=float.NaN;
+                }
+                return true;
+            }
+
+            public Vector3 Trace(Battlefield map,float time,float age)
+            {
+                // Cuts only append. A new trench can open under a falling drop.
+                if (cuts!=map.Cuts.Count)
+                {
+                    cuts=map.Cuts.Count;
+                    ground=map.Elevation(At);
+                }
+                // The same fall can round to different arrival times.
+                float next=time+(1-age)/Rate;
+                if (arrival!=next)
+                {
+                    arrival=next;
+                    StartWind=RainWind(At,arrival-1/Rate);
+                    EndWind=RainWind(At,arrival);
+                }
+                return At.World(ground);
+            }
+        }
 
         void Rain(in AirView air,Vector3 center,float time,Vector3 toward,float pixel,float fade)
         {
-            const float spacing=1.5f;
             float reach=Mathf.Min(44,air.Width+air.Height+9);
             var origin=center.Ground();
             if (!RainInReach(origin,reach,time)) return;
@@ -772,18 +831,15 @@ namespace Siltline
                 if (cover>0) rainRoofs.Add((house,map.Natural(house.Center)+house.Floor+cover));
             }
 
-            int left=Mathf.FloorToInt((center.x-reach)/spacing);
-            int bottom=Mathf.FloorToInt((center.z-reach)/spacing);
-            for (int x=left;x*spacing<center.x+reach;x++)
-            for (int z=bottom;z*spacing<center.z+reach;z++)
+            int left=Mathf.FloorToInt((center.x-reach)/RainSpacing);
+            int bottom=Mathf.FloorToInt((center.z-reach)/RainSpacing);
+            float width=Mathf.Max(.009f,pixel*.92f);
+            for (int x=left;x*RainSpacing<center.x+reach;x++)
+            for (int z=bottom;z*RainSpacing<center.z+reach;z++)
             {
-                float seed=Mathf.Repeat(Mathf.Sin(x*12.38f+z*57.17f)*753.3f,1);
-                if (seed*16>=Particles) continue;
-                float rate=.9f+.36f*Mathf.Repeat(seed*29,1);
-                float clock=time*rate+seed*73;
-                float cycle=Mathf.Floor(clock), age=clock-cycle;
-                var at=spacing*new Vector2(x+Mathf.Repeat(seed*41+cycle*.754878f,1),
-                                           z+Mathf.Repeat(seed*53+cycle*.56984f,1));
+                ref var cell=ref rainCells[(x&(RainSide-1))*RainSide+(z&(RainSide-1))];
+                if (!cell.Sample(x,z,time,Particles,out float age)) continue;
+                var at=cell.At;
                 float distance2=(at-origin).sqrMagnitude;
                 if (distance2>=reach*reach) continue;
                 float rain=WeatherAt(at,frame).r;
@@ -793,27 +849,30 @@ namespace Siltline
 
                 // Anchor the whole slant to its landing. A lifted roof is a
                 // cutaway for the viewer and still shelters the room below.
-                float arrival=time+(1-age)/rate;
-                var startWind=RainWind(at,arrival-1/rate);
-                var endWind=RainWind(at,arrival);
-                var landing=at.World(map.Elevation(at));
+                var landing=cell.Trace(map,time,age);
                 if (landing.y<0 && InRiver(landing)) landing.y=0;
+                float rate=cell.Rate;
+                var startWind=cell.StartWind;
+                var endWind=cell.EndWind;
                 // Integrate the changing gust back from the fixed impact.
                 // The streak follows the current velocity as the gust passes.
                 var wind=Vector3.LerpUnclamped(startWind,endWind,age);
                 var head=landing+(Vector3.up*8-(wind+endWind)*(.5f/rate))*(1-age);
                 if (!air.Contains(head,.6f)) continue;
-                var drift=(startWind+endWind)*(.5f/rate);
-                var mid=at-drift.Ground()*.5f;
-                float margin=.16f+.5f*drift.magnitude;
                 // Keep the streak above a roof. Clipping the falling head to
                 // the highest surface avoids a dry column stretching into the sky.
                 float stop=landing.y;
-                foreach (var (house,top) in rainRoofs)
-                    if (top>stop && house.Contains(mid,margin)) stop=top;
+                if (rainRoofs.Count!=0)
+                {
+                    var drift=(startWind+endWind)*(.5f/rate);
+                    var mid=at-drift.Ground()*.5f;
+                    float margin=.16f+.5f*drift.magnitude;
+                    foreach (var (house,top) in rainRoofs)
+                        if (top>stop && house.Contains(mid,margin)) stop=top;
+                }
                 if (head.y<=stop) continue;
                 var velocity=wind+Vector3.down*(8*rate);
-                var edge=Vector3.Cross(velocity,toward).normalized*Mathf.Max(.009f,pixel*.92f);
+                var edge=Vector3.Cross(velocity,toward).normalized*width;
                 alpha*=Mathf.Clamp01(Mathf.Min(age*8,(head.y-stop)*3));
                 var tint=new Color(.46f,.54f,.6f,alpha*.34f);
                 Vapour(head,edge,head-velocity*.063f,edge*.48f,tint,tint);
