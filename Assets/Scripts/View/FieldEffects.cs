@@ -902,16 +902,51 @@ namespace Siltline
         }
         // Sort only depth and emission order. Leave the colour and geometry
         // in place, including on equal-depth frames during a pause.
-        readonly struct Depth : System.IComparable<Depth>
+        internal readonly struct Depth : System.IComparable<Depth>
         {
-            readonly float distance;
+            readonly uint key;
             public readonly int Index;
-            public Depth(float distance,int index) { this.distance=distance; Index=index; }
+            public Depth(float distance,int index)
+            {
+                // Far to near, including positions behind the world origin.
+                // Reverse positive floats and fold both zeros into one key.
+                int bits=distance==0 ? 0 : System.BitConverter.SingleToInt32Bits(distance);
+                key=unchecked((uint)(bits<0 ? bits : bits^int.MaxValue));
+                Index=index;
+            }
             public int CompareTo(Depth other) =>
-                distance>other.distance ? -1 : distance<other.distance ? 1 : Index-other.Index;
+                key<other.key ? -1 : key>other.key ? 1 : Index-other.Index;
+
+            internal static void Sort(Depth[] order,int count,Depth[] scratch,int[] offsets)
+            {
+                if (count<256)
+                {
+                    if (count>1) System.Array.Sort(order,0,count);
+                    return;
+                }
+                // Each frame starts in emission order. Four stable passes
+                // preserve ties and put the result back in the original array.
+                for (int shift=0;shift<32;shift+=8)
+                {
+                    System.Array.Clear(offsets,0,256);
+                    for (int i=0;i<count;i++) offsets[(order[i].key>>shift)&255]++;
+                    int start=0;
+                    for (int i=0;i<256;i++)
+                    {
+                        int n=offsets[i];
+                        offsets[i]=start;
+                        start+=n;
+                    }
+                    for (int i=0;i<count;i++)
+                        scratch[offsets[(order[i].key>>shift)&255]++]=order[i];
+                    (order,scratch)=(scratch,order);
+                }
+            }
         }
         Billow[] billows=new Billow[256];
-        readonly List<Depth> smokeOrder=new(256);
+        Depth[] smokeOrder=new Depth[256], smokeScratch=new Depth[256];
+        readonly int[] smokeOffsets=new int[256];
+        int smokeCount;
         Vector3 smokeForward;
         float minRadius;
         static readonly int Steps=Shader.PropertyToID("_VolumeSteps");
@@ -919,7 +954,7 @@ namespace Siltline
 
         void BeginSmoke(Vector3 forward,float zoom,float pixel)
         {
-            smokeOrder.Clear();
+            smokeCount=0;
             smokeForward=forward;
             int steps=SmokeSteps(Particles);
             smoke.SetFloat(Steps,steps);
@@ -930,10 +965,15 @@ namespace Siltline
         // depth order. The separate solid sprite mesh draws before all smoke.
         void QueueBillow(in Billow b)
         {
-            int index=smokeOrder.Count;
-            if (index==billows.Length) System.Array.Resize(ref billows,index*2);
+            int index=smokeCount++;
+            if (index==billows.Length)
+            {
+                System.Array.Resize(ref billows,index*2);
+                System.Array.Resize(ref smokeOrder,index*2);
+                smokeScratch=new Depth[billows.Length];
+            }
             billows[index]=b;
-            smokeOrder.Add(new Depth(Vector3.Dot(b.Center,smokeForward),index));
+            smokeOrder[index]=new Depth(Vector3.Dot(b.Center,smokeForward),index);
         }
 
         void SortedPuff(Vector3 at,Vector3 across,Vector3 rise,Color tint) =>
@@ -960,10 +1000,10 @@ namespace Siltline
 
         void DrawSmoke(Vector3 right,Vector3 up)
         {
-            if (smokeOrder.Count>1) smokeOrder.Sort();
-            foreach (var key in smokeOrder)
+            Depth.Sort(smokeOrder,smokeCount,smokeScratch,smokeOffsets);
+            for (int i=0;i<smokeCount;i++)
             {
-                ref readonly var b=ref billows[key.Index];
+                ref readonly var b=ref billows[smokeOrder[i].Index];
                 if (b.Clump)
                 {
                     // Crop to the dense interior of the vapour texture so
@@ -1720,9 +1760,11 @@ namespace Siltline
                 Seed=Mathf.Repeat(at.x*.16f+at.z*.31f+born*.047f,1);
             }
 
+            float FrontLife => .51f+1.11f*Scale;
+
             internal bool Sample(float tick,out float age,out float radius)
             {
-                age=(tick-Born)*Skirmish.Step/(.51f+1.11f*Scale);
+                age=(tick-Born)*Skirmish.Step/FrontLife;
                 float tail=1-age;
                 radius=Scale*(.22f+5.7f*(1-tail*tail*tail*tail));
                 return Medium!=BurstMedium.Elevated && age>=0 && age<1;
@@ -1739,6 +1781,13 @@ namespace Siltline
             }
 
             internal float ColumnLife => Medium==BurstMedium.Wake ? 0 : 2.1f+3.7f*Scale;
+
+            // Keep the bright area proportional to the scale of large sprays.
+            internal float FlashRadius(float rise) => Mathf.Min(Scale,Mathf.Sqrt(Scale))*(.86f+.66f*rise);
+
+            // Dust near the ground loses its lift with the passing front.
+            // The hotter crown continues to rise and drift independently.
+            internal float GroundDust(float seconds) => 1-Mathf.SmoothStep(0,1,seconds/(1.5f*FrontLife));
 
             internal void Column(float seconds,out float rise,out float fade)
             {
@@ -1852,15 +1901,16 @@ namespace Siltline
             float size=wave.Scale;
             var foot=wave.Center+Vector3.up*(.13f*size);
             float flash=ImpactHeat(seconds);
-            if (flash>0) BurstFlash(wave,foot,normal,right,Mathf.Max(pixel*3,size*(.86f+.66f*rise)),flash);
+            if (flash>0) BurstFlash(wave,foot,normal,right,Mathf.Max(pixel*3,wave.FlashRadius(rise)),flash);
             if (seconds==0) return;
 
             float curl=Mathf.SmoothStep(0,1,(seconds-.16f)/.7f);
             float stem=1-curl;
+            float lowDust=curl*wave.GroundDust(seconds);
             var dark=wave.Loose ? new Color(.028f,.016f,.009f) : new Color(.062f,.057f,.052f);
             var dust=wave.Loose ? new Color(.285f,.186f,.102f) : new Color(.4f,.385f,.35f);
             var haze=powder ? new Color(.68f,.74f,.8f) : new Color(.43f,.405f,.37f);
-            var shadow=Color.Lerp(dark,haze,1-fade);
+            var shadow=Color.Lerp(dark,haze,(1-fade)*(1-fade));
             var root=Color.Lerp(dark,new Color(3.3f,.72f,.12f),flash);
             root.a=stem;
             var shear=Wind*(seconds*rise);
@@ -1878,7 +1928,7 @@ namespace Siltline
                 var p=wave.Head(fan,seconds,rise);
                 float r=Mathf.Max(pixel*1.8f,size*(.18f+rise*(.43f+.45f*n)+seconds*.14f*opacity));
                 var shade=shadow;
-                var top=Color.Lerp(dust,haze,powder ? .2f+.72f*n : .46f*n);
+                var top=Color.Lerp(dust,haze,powder ? .2f+.72f*n : .26f*n);
                 shade.a=thickness*opacity;
                 top.a=shade.a*(.92f-.32f*rise);
                 if (stem>HalfAlphaStep)
@@ -1893,14 +1943,15 @@ namespace Siltline
                 Volume(p,r,shade,top,turn,seconds,impact:true);
                 // The lower curl peels away along the surface. It takes
                 // longer to catch the wind than the exposed crown.
-                if (curl*opacity<HalfAlphaStep) continue;
-                float width=r*(.8f+(.16f+.35f*n)*curl);
+                float low=lowDust*opacity;
+                if (low<HalfAlphaStep) continue;
+                float width=r*(.8f+.25f*n*curl);
                 var tail=foot+new Vector3(fan.x,0,fan.z)*(size*rise*(1+curl))+shear*(.32f+.42f*n);
                 tail.y+=width*(.44f+.5f*fan.y);
-                shade=Color.Lerp(dust,haze,curl*n);
-                shade.a=(.34f+.28f*n)*curl*opacity;
+                shade=Color.Lerp(dust,haze,curl*n*.55f);
+                shade.a=(.34f+.28f*n)*low;
                 top=haze;
-                top.a=.36f*curl*opacity;
+                top.a=.36f*low;
                 Volume(tail,width,shade,top,turn+8,seconds*.7f,impact:true);
             }
         }

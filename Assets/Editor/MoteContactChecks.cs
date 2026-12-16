@@ -83,6 +83,37 @@ namespace Siltline.Editor
                 "catch-up lost the published burst, repeated a landing or emitted a future event");
         }
 
+        static void SmokeOrder()
+        {
+            // Compare every emitted quad's place in the draw against a
+            // back-to-front reference, reusing buffers across camera turns.
+            var order=new FieldEffects.Depth[1536];
+            var scratch=new FieldEffects.Depth[order.Length];
+            var offsets=new int[256];
+            var distances=new float[order.Length];
+            var expected=new int[order.Length];
+            var compare=Comparer<int>.Create((a,b) =>
+            {
+                int depth=distances[b].CompareTo(distances[a]);
+                return depth!=0 ? depth : a-b;
+            });
+            foreach (int count in new[]{1389,1,255,256,513,0,1389})
+            foreach (float sign in new[]{1f,-1f})
+            {
+                for (int i=0;i<count;i++)
+                {
+                    float distance=i%11<2 ? (i%2==0 ? 0f : -0f) : i%3==0 ? 11 : Mathf.Sin(i)*430;
+                    distances[i]=sign*distance;
+                    expected[i]=i;
+                    order[i]=new FieldEffects.Depth(distances[i],i);
+                }
+                Array.Sort(expected,0,count,compare);
+                FieldEffects.Depth.Sort(order,count,scratch,offsets);
+                for (int i=0;i<count;i++)
+                    Check(order[i].Index==expected[i],"smoke or debris changed depth order during a turn");
+            }
+        }
+
         static void BurstMotion()
         {
             var at=new Vector3(28,2,144);
@@ -122,6 +153,11 @@ namespace Siltline.Editor
                 "smoke must rise, separate from the ground and thin downwind");
             float age=9*Skirmish.Step;
             earth.Column(age,out float lift,out _);
+            float radius=earth.FlashRadius(lift);
+            Check(snow.FlashRadius(lift)>radius && snow.FlashRadius(lift)<radius*snow.Scale &&
+                earth.GroundDust(age)>earth.GroundDust(2) && earth.GroundDust(2)>0 &&
+                earth.GroundDust(3)==0 && earth.ColumnLife>3,
+                "oversized flash or low dust persisted with the rising column");
             Check(road.Head(fan,age,lift).y<high.y && snow.Head(fan,age,lift).y>high.y &&
                 Head(509,out float replay)==high && replay==dense,
                 "material, scale or replay changed the motion unexpectedly");
@@ -131,6 +167,7 @@ namespace Siltline.Editor
         {
             FrameEvents();
             BurstMotion();
+            SmokeOrder();
             SpriteLayers();
             var wave=new FieldEffects.Wave(Vector3.zero,500,1);
             Check(!wave.Sample(499,out _,out _) && wave.Sample(500,out _,out float origin) &&
