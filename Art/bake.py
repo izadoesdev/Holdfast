@@ -14,6 +14,7 @@ from rig import export_character
 from uniform import UNIFORM, paint_uniform
 from wardrobe import FACES
 import district
+import hud
 import landmarks
 import machines
 import people
@@ -132,8 +133,7 @@ def studio(scene):
     # Rays cross many transparent cutouts before reaching the far leaves.
     scene.cycles.transparent_max_bounces = 64
     scene.cycles.use_denoising = True
-    scene.render.resolution_x = 384
-    scene.render.resolution_y = 384
+    scene.render.resolution_x, scene.render.resolution_y = hud.PORTRAIT_SIZE
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
     scene.render.film_transparent = True
@@ -157,7 +157,6 @@ def studio(scene):
 
 # Drone operators share the scout's head portraits.
 MUSTER_ROLES = [role for role in people.LIVERY if role != "Drone"]
-MUSTER = ROOT/"Art"/"Muster.png"
 
 
 def muster_sheet(chosen):
@@ -166,13 +165,18 @@ def muster_sheet(chosen):
     if not selected:
         return None
     rows = (len(roles)*len(FACES)+15)//16
-    sheet = Image.new("RGBA",(2048,rows*128))
-    if selected != roles:
-        if not MUSTER.exists():
-            raise SystemExit("Missing Muster.png. Bake --only people before patching individual portraits.")
-        with Image.open(MUSTER) as previous:
-            sheet.paste(previous,(0,0))
-    return sheet
+    size = (2048,rows*128)
+    if selected == roles:
+        return Image.new("RGBA",size)
+    if not hud.MUSTER.exists():
+        raise SystemExit("Missing Muster.png. Bake --only people before patching individual portraits.")
+    return hud.load(hud.MUSTER,size)
+
+
+def render_still(scene, path):
+    scene.render.filepath = str(path)
+    if "FINISHED" not in bpy.ops.render.render(write_still=True):
+        raise SystemExit(f"Could not render {path.name}")
 
 
 def muster(scene, group, sheet):
@@ -191,19 +195,19 @@ def muster(scene, group, sheet):
         render.resolution_x = render.resolution_y = 180
         scene.cycles.samples = 16
         with TemporaryDirectory() as tmp:
-            render.filepath = str(Path(tmp)/"face.png")
+            path = Path(tmp)/"face.png"
             for n in range(len(FACES)):
                 if n:
                     face = faces[f"Face{n}"]
                     original_value = face.value
                     face.value = 1
                 try:
-                    bpy.ops.render.render(write_still=True)
+                    render_still(scene,path)
                 finally:
                     if n:
                         face.value = original_value
                 slot = first+n
-                with Image.open(render.filepath) as image:
+                with hud.load(path,(render.resolution_x,render.resolution_y)) as image:
                     sheet.paste(image.resize((120,120),Image.Resampling.LANCZOS),
                                 (4+slot%16*128,4+slot//16*128))
     finally:
@@ -228,21 +232,22 @@ def portrait(scene, group, sheet):
     center = (bounds.min(0)+bounds.max(0))*.5
     cam.location = q @ Vector(center) + view.normalized()*38
     cam.data.ortho_scale = max(np.ptp(bounds, axis=0)[:2])*1.092
-    scene.render.filepath = str(folder / f"{group.name}.png")
-    bpy.ops.render.render(write_still=True)
+    render_still(scene,folder / f"{group.name}.png")
     if any(o.type=="ARMATURE" for o in group.objects):
         # Frame the eyes and the chest patch rather than the outstretched hands.
         cam.data.ortho_scale = .806
         cam.location = Vector((0,.056,1.476)) + view.normalized()*38
-        scene.render.filepath = str(folder / f"Bust{group.name}.png")
+        bust = "Bust"+group.name
         samples = scene.cycles.samples
         scene.cycles.samples = 32
         try:
-            bpy.ops.render.render(write_still=True)
+            render_still(scene,folder / f"{bust}.png")
         finally:
             scene.cycles.samples = samples
         if group.name in MUSTER_ROLES:
             muster(scene,group,sheet)
+        return group.name,bust
+    return (group.name,)
 
 
 def triangles(group):
@@ -290,6 +295,7 @@ def bake():
     mat = Paints()
     studio(scene)
     groups = []
+    rendered = []
     for m in models:
         # Like the cached fleet, village and grove painters, refresh once per
         # selected atlas. The unrigged distance model also needs this sheet.
@@ -304,20 +310,23 @@ def bake():
                 if obj.type=="MESH":
                     obj.active_material=mat(m.atlas,"_Rival")
         groups.append(group)
-        if not args.skip_portraits and m.name in {*people.LIVERY,"Tank","IFV","AFV","Bunkhouse","Ambulance","Workshop","Mole","Warden",
-                      "Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"}:
-            portrait(scene, group, sheet)
+        if not args.skip_portraits and m.name in hud.PORTRAITS:
+            rendered.extend(portrait(scene, group, sheet))
         group.hide_render = True
         print(triangles(group), flush=True)
-    if sheet is not None:
-        with TemporaryDirectory(dir=MUSTER.parent) as tmp:
-            ready = Path(tmp)/MUSTER.name
-            sheet.save(ready)
-            ready.replace(MUSTER)
-    if chosen is not None:
-        print(f"Exported {len(groups)} models to {MODELS}; Siltline.blend unchanged.")
-        return
+    if chosen is None:
+        save_library(scene,groups)
+    if rendered:
+        regions = ["--portraits", *rendered]
+        if sheet is not None:
+            hud.save(sheet,hud.MUSTER)
+            regions.append("--muster")
+        hud.main(regions)
+    suffix = "; Siltline.blend unchanged" if chosen is not None else ""
+    print(f"Exported {len(groups)} models to {MODELS}{suffix}.")
 
+
+def save_library(scene, groups):
     # Store full-size, fully editable source objects together in a packed .blend.
     columns = 8
     rows = -(-len(groups)//columns)
@@ -346,9 +355,11 @@ def bake():
     scene.frame_set(0)
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.object.select_all(action="DESELECT")
-    bpy.ops.file.pack_all()
-    bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "Art" / "Siltline.blend"), compress=True)
-    print(f"Exported {len(groups)} textured models to {MODELS}.")
+    if "FINISHED" not in bpy.ops.file.pack_all():
+        raise SystemExit("Could not pack the model library")
+    path = ROOT / "Art" / "Siltline.blend"
+    if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=True):
+        raise SystemExit(f"Could not save {path.name}")
 
 
 if __name__ == "__main__":

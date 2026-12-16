@@ -901,11 +901,16 @@ Use `Art/bake.py --only people,machines` for the player and
 Rebuild both after changing shared joints. Each rival uniform uses its
 role's animation clips and has its own two meshes and wardrobe shapes.
 `Art/bake.py --only Mole,RivalMole` rebuilds the excavator models for both sides.
-Targeted bakes leave `Art/Siltline.blend` unchanged. Baking player infantry
-also updates the corresponding faces in `Art/Muster.png`. Run
-`Art/hud.py --portraits --muster` after changing portraits, then
-**Siltline → Refresh field materials** in Unity. A full `Art/hud.py` run
-includes lettering. Add `--sheet-only` to leave widths and licenses alone.
+Targeted bakes leave `Art/Siltline.blend` unchanged. A successful bake updates
+the existing `Print.png` with just the portraits and busts it rendered. New
+infantry faces update both `Art/Muster.png` and its region on the sheet.
+`--skip-portraits` leaves the portraits, faces and sheet untouched.
+
+Run `Art/hud.py --portraits --muster` after editing those images by hand.
+A full `Art/hud.py` run rebuilds the sheet, including lettering. Add
+`--sheet-only` to leave widths and licenses alone. After updating the sheet, use
+**Siltline → Refresh field materials** in Unity.
+
 `Art/sounds.py` layers edited recordings in `Art/Field takes.wav` with synthetic
 effects and writes the bank to `Assets/Resources/Field/Sounds` using NumPy and
 SciPy. Keep the recording credits in `Assets/StreamingAssets/Sound credits.txt`

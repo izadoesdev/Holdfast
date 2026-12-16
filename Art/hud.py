@@ -3,6 +3,7 @@ import argparse
 import io
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageChops, ImageDraw
 
@@ -12,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FIELD = ROOT/"Assets"/"Resources"/"Field"
 FONTS = ROOT/".art-tools"/"node_modules"/"@fontsource"
 PRINT = FIELD/"Print.png"
+MUSTER = ROOT/"Art"/"Muster.png"
+PORTRAIT_SIZE = (384,384)
 SIZE = (2048,4096)
 CLEAR = (255,255,255,0)
 
@@ -34,6 +37,13 @@ def load(path, size=None):
         return image.convert("RGBA")
 
 
+def save(image, path):
+    with TemporaryDirectory(dir=path.parent, prefix=".") as tmp:
+        ready = Path(tmp)/path.name
+        image.save(ready)
+        ready.replace(path)
+
+
 def maps():
     yield "Alder Reach", (1040,640), load(FIELD/"Chart.png",(640,512))
     yield "Frostmill", (1040,2732), load(FIELD/"SnowChart.png",(560,448))
@@ -47,7 +57,7 @@ def portraits(names):
     for i,name in enumerate(PORTRAITS):
         if names and name not in names:
             continue
-        image = load(FIELD/"Portraits"/(name+".png"))
+        image = load(FIELD/"Portraits"/(name+".png"),PORTRAIT_SIZE)
         yield name, (8+i%8*254,1196+i//8*254), image.resize((236,236),Image.Resampling.LANCZOS)
 
 
@@ -193,7 +203,7 @@ def main(argv=None):
     if full or args.portraits is not None:
         regions.extend(portraits(args.portraits))
     if full or args.muster:
-        regions.append(("Muster",(0,3200),load(ROOT/"Art"/"Muster.png",(2048,896))))
+        regions.append(("Muster",(0,3200),load(MUSTER,(2048,896))))
     if full or args.fonts:
         glyphs,files = lettering(args.font_root)
         regions.append(("lettering",(0,0),glyphs))
@@ -207,7 +217,7 @@ def main(argv=None):
     if args.verify:
         return verify(sheet,regions,files)
 
-    sheet.save(PRINT)
+    save(sheet,PRINT)
     for path,data in files.items():
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(data)
