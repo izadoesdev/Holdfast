@@ -45,6 +45,7 @@ namespace Siltline.Editor
             PlannedWatch(true);
             StandingWatch();
             BlockedWatch();
+            RecoverWatch();
             RedirectWatch();
             ManualWatch();
             HauledDelivery();
@@ -1262,6 +1263,49 @@ namespace Siltline.Editor
                 "redirect left an old obstruction on the field label");
         }
 
+        static void RecoverWatch()
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            var (_,post)=Network(game,f);
+            f.Supplies=600;
+            f.Personnel=30;
+            int first=game.Groups.Count;
+            for (int i=0;i<90*20 && (game.Groups.Count==first || !game.Groups[first].Pending);++i) game.Tick();
+            Require(game.Groups.Count==first+1 && game.Groups[first].Target==post.Host.Id,"missing watch order");
+            var group=game.Groups[first];
+            var team=game.Sections(1)[first];
+            // Nobody can accept the radio order. Relief is due once the refusal arrives.
+            foreach (var member in team.People) member.Health=Condition.Unable;
+            for (int i=0;i<10*20 && f.Queue.Count==0;++i) game.Tick();
+            Require(group.Target<0 && group.Reply==OrderReply.Refused && group.Staffing!=null && f.Queue.Count==1 &&
+                f.Queue[0].Request==group.Staffing && f.Reserved==1,"refused watch did not request relief");
+            var relief=f.Queue[0];
+            float supplies=f.Supplies+relief.Cost;
+            int staff=f.Personnel+relief.Staff;
+            relief.Source.Capture=1;
+            relief.Source.Lost=true;
+            game.Tick();
+            Require(f.Queue.Count==0 && f.Reserved==0 && f.Supplies==supplies && f.Personnel==staff &&
+                game.PostEta(post,Role.Line)<0 && game.CrewStatus(post.Host)==game.RecruitError(Role.Line,post) &&
+                game.PostRequested(post,Role.Line),"lost FOB kept its charge or hid the interruption");
+            relief.Source.Capture=0;
+            relief.Source.Lost=false;
+            Advance(game,1);
+            Require(f.Queue.Count==1 && f.Queue[0].Request==relief.Request,"watch did not resume after recapture");
+            f.Queue[0].Left=1;
+            team.People[^1].ReceiveAid(1);
+            game.Tick();
+            Require(f.Queue.Count==0 && f.Reserved==0 && f.Supplies==supplies && f.Personnel==staff &&
+                game.Groups.Count==first+1 && group.Staffing==relief.Request,"recovery at dispatch bought a second watch");
+            // A crew already in the field can walk without a supply link.
+            f.Sites[0].Capture=1;
+            f.Sites[0].Lost=true;
+            Advance(game,5);
+            Require(post.Parent==null && game.PostGroup(post,Role.Line)==group && group.Target==post.Host.Id &&
+                group.Issued==2 && f.Queue.Count==0,"the recovered watch needed a new dispatch base to retry");
+        }
+
         static void RedirectWatch()
         {
             var game=new Skirmish(Vale.Load());
@@ -1273,10 +1317,25 @@ namespace Siltline.Editor
             for (int t=0;t<90*20 && game.Groups.Count==before;t++) game.Tick();
             Require(game.Groups.Count==before+1 && game.Sections(1)[before].ExitPost==post,
                 "Missing reinforcement on the approach");
+            var crew=game.Sections(1)[before];
+            float supplies=f.Supplies;
+            int staff=f.Personnel;
+            foreach (var member in crew.People) member.Health=Condition.Unable;
+            for (int t=0;t<20 && f.Queue.Count==0;++t) game.Tick();
+            Require(f.Queue.Count==1 && f.Queue[0].Request==game.Groups[before].Staffing,"missing relief on the approach");
+            foreach (var member in crew.People) member.ReceiveAid(1);
+            game.Headquarters.Receive(new RollCall(crew,game.Ticks),game.Ticks);
             Require(game.Move(game.Groups[before],f.Yard),"Could not redirect incoming team");
             Require(!game.PostRequested(post,Role.Line) && game.PostGroup(post,Role.Line)==null,
                 "redirect left a live replacement request until the next review");
-            Advance(game,120);
+            var refund=f.DispatchEstimate(f.Queue[0]);
+            Require(refund.seconds<0 && refund.blocked!=null && game.PostEta(post,Role.Line)<0 &&
+                game.PostStatus(post,Role.Line)==refund.blocked && game.CrewStatus(post.Host)==refund.blocked,
+                "cancelled relief still promised a crew before the refund");
+            Advance(game,1);
+            Require(f.Queue.Count==0 && f.Reserved==0 && f.Supplies==supplies && f.Personnel==staff &&
+                game.PostVacancies(f,post)==post.Host.Capacity,"redirect kept a relief order or its reservations");
+            Advance(game,119);
             Require(!game.PostRequested(post,Role.Line) && f.Queue.Count==0 && game.Groups.Count==before+1,
                 "Reassigning a living team silently purchased a replacement");
             Require(game.SetPostRequest(post,Role.Line,true)==null && f.Queue.Count==1,

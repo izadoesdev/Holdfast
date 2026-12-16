@@ -146,7 +146,7 @@ namespace Siltline
                 return;
             }
             var team = c.Team;
-            if (team!=null && (team.Wiped || Gone(team)))
+            if (team!=null && !CanServe(team))
             {
                 c.Lost = true;
                 c.Team = null;
@@ -178,16 +178,13 @@ namespace Siltline
                 if (!group.Ready) continue;
                 var team=Teams(side)[group.Id];
                 if (group.Target!=building.Id && team.ExitPost?.Host!=building) continue;
-                if (!team.Wiped && !Gone(team)) return team;
+                if (CanServe(team)) return team;
             }
             return null;
         }
 
-        static bool Gone(Section team)
-        {
-            foreach (var p in team.People) if (p.Mobile) return false;
-            return true;
-        }
+        // The acting leader falls back to the first mobile member.
+        static bool CanServe(Section team) => team is { Wiped:false, Leader:{ Mobile:true } };
 
         string Staff(Structure b,Crew c,bool automatic)
         {
@@ -202,7 +199,7 @@ namespace Siltline
                 if (!g.Ready || g.ReportedAt<0 || g.ActiveOrder || g.Reserved || g.Party>=0 || !g.Stats.Human ||
                     g.Posted || g.Role==Role.Medic || g.FlightState!=DroneState.Grounded || g.OnMission) continue;
                 var s = Teams(side)[g.Id];
-                if (s.Wiped || s.InboundOrder || s.Work!=null || s.Mission!=null || s.Queue.Count>0 || Gone(s)) continue;
+                if (s.InboundOrder || s.Work!=null || s.Mission!=null || s.Queue.Count>0 || !CanServe(s)) continue;
                 float d = Vector2.Distance(g.Position,b.Door);
                 // Builders only on an explicit order, so construction carries on.
                 if (g.Role is Role.Engineer or Role.Specialist)

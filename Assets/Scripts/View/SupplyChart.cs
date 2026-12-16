@@ -441,14 +441,7 @@ namespace Siltline
                 bool selected=g==truck, draft=selected && preview;
                 // Only an unconfirmed trip needs an estimate. Never probe for
                 // a free bay here: that would consult traffic and expire leases.
-                Vector2? next;
-                if (draft)
-                {
-                    bool pickup=Game.PickupFirst(vehicle.Stock,vehicle.Goal,g.Position,draftPickup,destination.Group);
-                    if (Game.DispatchWait(destination.Site,destination.Group,pickup)!=SupplyWait.None) continue;
-                    next=pickup ? draftPickup.Position : destination.Position;
-                }
-                else next=Report(g).NextStop;
+                var next=draft ? Draft.next : Report(g).NextStop;
                 if (next is not Vector2 stop) continue;
                 var color=selected?ice:amber;
                 if (selected) selectedStop=stop;
@@ -837,11 +830,15 @@ namespace Siltline
             if (point.Truck) return TruckHint(point.Group,Report(point.Group));
             string stock=point.Site!=null?StockReport(point.Site):UnitStores(point.Group);
             string service=ServiceText(point);
-            if (!point.Paused && NeedsTruck(point))
+            if (point.Same(destination) && DraftReady)
+                service=Draft.wait ?? (pickedTruck ? TruckSummary(truck) : service);
+            else if (!point.Paused && NeedsTruck(point))
             {
-                if (Game.SupplyPickup(point.Site,point.Position,point.Group)==null) service=NoPickup;
-                else if (point.Same(destination) && pickedTruck) service=TruckSummary(truck);
-                else if (available==0) service=NoFreeTruck;
+                var source=Game.SupplyPickup(point.Site,point.Position,point.Group);
+                if (source==null) service=NoPickup;
+                else if (Game.SupplyTruck(source,point.Position,point.Group) is Group driver)
+                    service=Shipment(point.Site,point.Group,source,driver).wait ?? service;
+                else service=NoFreeTruck;
             }
             return Join(point.Name,"  /  ",stock,Join("  /  ",service));
         }
@@ -1011,6 +1008,14 @@ namespace Siltline
             InspectStop(FindStop(site,null));
             var choice=StopChoice(destination,true,out _);
             return choice.Command==Action.SendSupply ? choice.Id : -1;
+        }
+
+        internal (Vector2? next,string wait,string row,string hint,string help) CheckDraft()
+        {
+            if (!DraftReady) return default;
+            var draft=Draft;
+            var action=StopChoice(destination,false,out string row);
+            return (draft.next,draft.wait,row,SupplyHint(destination),action.Help);
         }
 
         internal (bool field,bool overlay,bool board) CheckLowStock(Site site)

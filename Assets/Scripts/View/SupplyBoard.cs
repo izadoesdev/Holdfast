@@ -145,6 +145,8 @@ namespace Siltline
             if (source==null) return ("Trucks",Join("A friendly FOB or depot is needed for pickup.",total));
             var driver=Game.SupplyTruck(source,to,group);
             if (driver==null) return ("Trucks",Join("No free truck. Open Supply to choose another route.",total));
+            if (Shipment(site,group,source,driver).wait is string wait)
+                return ("Assign",Join(driver.Call," · ",wait,total));
             string task=site==null?" to follow this group.":Join(" to keep ",site.Name," stocked.");
             return ("Send truck",Join("Send ",driver.Call,task,Join(" Refills at ",source.Name,".",total)));
         }
@@ -201,9 +203,13 @@ namespace Siltline
                 return new("Resuming",Join("Checking route to ",to),cargo,capacity,true,TruckFix.None);
             if (line.Target is { Ready:false } target)
                 return new("Waiting",Join(to," · ",target.Activity),cargo,capacity,true,TruckFix.Reassign);
+            // The driver can stop before the runner's stock report reaches HQ.
+            if (line.Wait==SupplyWait.Stocked && Game.DispatchWait(line.Destination,line.Target,line.Loading)!=SupplyWait.Stocked)
+                return new("Waiting",Join("Awaiting report · ",to),cargo,capacity,true,TruckFix.None);
             if (line.Loading && (line.Wait==SupplyWait.NoStores || line.WaitSite==line.Source || line.Stage==SupplyStage.Loading)
                 && !Game.CanSupplyFrom(line.Source))
-                return new("Pickup lost",Join(from," unavailable"),cargo,capacity,true,TruckFix.None);
+                return new("Pickup lost",Join(from," unavailable"),cargo,capacity,true,TruckFix.None,
+                    line.Wait==SupplyWait.Contact ? line.Bay : null);
             if (line.Wait==SupplyWait.Contact && line.ClearAt>Game.Ticks)
                 return new("Waiting",Phrase("All clear in {0}s",SecondsUntil(line.ClearAt)),
                     cargo,capacity,true,TruckFix.None,line.Bay);
@@ -213,6 +219,10 @@ namespace Siltline
             if (g is { Pending:false, Order:Intent.Supply, Reply:OrderReply.HeldUp } &&
                 line.Stage is SupplyStage.Loading or SupplyStage.Delivering)
                 return new("Held up",g.Feedback??"Waiting for a clear route",cargo,capacity,true,TruckFix.None,line.Bay);
+            // A confirmed assignment can still be waiting for its first dispatch tick.
+            if (line.Bay==null && line.Why==null && line.Stage is (SupplyStage.Loading or SupplyStage.Delivering) &&
+                Shipment(line.Destination,line.Target,line.Source,g).wait is string wait)
+                return new("Waiting",wait,cargo,capacity,true,TruckFix.None);
             TruckReport Describe(string state,string fallback,bool waiting=false,TruckFix fix=TruckFix.None,Vector2? stop=null) =>
                 new(state,line.Why??fallback,cargo,capacity,waiting,fix,stop);
             // The simulation names the cause; these words only cover a
@@ -260,7 +270,7 @@ namespace Siltline
                 {
                     if (route.Destination!=site || route.Target!=group) continue;
                     count++;
-                    if (site!=null && site.Priority!=Urgency.Paused && !route.Loading && !route.Blocked)
+                    if (site!=null && !route.Loading && !Report(route.Truck).Waiting)
                         coming+=Mathf.Max(0,route.Truck.ReportedSupply.stock);
                     if (selected==null || route.Truck==truck) selected=route;
                 }
@@ -710,9 +720,13 @@ namespace Siltline
             }
         }
 
-        SupplyChoice SendChoice(SupplyPoint stop,Site source,Group driver,bool fromRoster)
+        SupplyChoice SendChoice(SupplyPoint stop,Site source,Group driver,bool fromRoster,out string wait)
         {
             offers.Add((stop,source,driver,fromRoster));
+            wait=Shipment(stop.Site,stop.Group,source,driver).wait;
+            if (wait!=null)
+                return new(fromRoster?Join("Assign to ",stop.Name):Join("Assign ",driver.Call),Action.SendSupply,offers.Count-1,
+                    Join(driver.Holding?"End hold · ":null,driver.Call,Join(" to ",stop.Name," · ",wait)));
             string label=fromRoster?Join("Send to ",stop.Name):Join("Send ",driver.Call);
             return new(label,Action.SendSupply,offers.Count-1,
                 Join(driver.Order==Intent.Hold?"End hold and send ":"Send ",driver.Call,Join(" from ",source.Name," to ",stop.Name)));
@@ -730,7 +744,7 @@ namespace Siltline
                 case TruckFix.Send:
                     var need=destination.Valid && !destination.Paused && NeedsTruck(destination) ? destination : FirstNeed();
                     if (need.Valid && Game.SupplyPickup(need.Site,need.Position,need.Group) is Site source)
-                        return SendChoice(need,source,driver,true);
+                        return SendChoice(need,source,driver,true,out _);
                     break;
             }
             return default;
@@ -743,7 +757,11 @@ namespace Siltline
             if (stop.Paused && (selected || stop.Missing>0))
                 return new("Resume road",Action.Route,stop.Id);
             if (selected && Operating!=null) return TruckChoice(truck,Report(truck),true);
-            if (selected && pickedTruck && DraftReady) return new(Join("Send ",truck.Call),Action.QuickSupply);
+            if (selected && pickedTruck && DraftReady)
+            {
+                string wait=Draft.wait;
+                return new(Join(wait==null?"Send ":"Assign ",truck.Call),Action.QuickSupply,help:wait);
+            }
             if (!NeedsTruck(stop))
             {
                 if (!selected && stop.Service!=null && stop.Missing>0)
@@ -756,8 +774,10 @@ namespace Siltline
             if (driver!=null)
             {
                 if (!IdleTruck(driver)) { detail=Report(driver).Why; return new("Choose truck",Action.SupplyStep,Trucks); }
+                var choice=SendChoice(stop,source,driver,false,out var wait);
                 if (selected) detail=TruckSummary(driver);
-                return SendChoice(stop,source,driver,false);
+                else detail=wait??detail;
+                return choice;
             }
             detail=NoFreeTruck;
             return selected && manual>0 ? new("Choose truck",Action.SupplyStep,Trucks) : default;
@@ -846,7 +866,7 @@ namespace Siltline
                     float cancel=width*.27f;
                     StationButton(new Rect(x,y,cancel,bar),"Cancel",Action.CancelSupply,0,quiet,"Discard the preview and keep the current route");
                     var replace=new Rect(x+cancel+4,y,width-cancel-4,bar);
-                    if (DraftReady) SupplyButton(replace,new("Replace route",Action.QuickSupply),true);
+                    if (DraftReady) SupplyButton(replace,new("Replace route",Action.QuickSupply,help:Draft.wait),true);
                     else if (destination.Paused) StationButton(replace,"Resume road",Action.Route,destination.Id,ice);
                     else if (routeStep!=Destinations) StationButton(replace,"Choose destination",Action.SupplyStep,Destinations,ice);
                     else Text(draftPickup==null?"No FOB or depot to load from":"Select a new stop",
@@ -893,7 +913,7 @@ namespace Siltline
                 if (recent!=null && !roster)
                 {
                     float size=width*.24f;
-                    Text(Join(recent.Truck.Call," sent to ",recent.Recipient),x+5,y+bar*.5f,14,calm,Type.Heavy,max:width-size-12);
+                    Text(Join(recent.Truck.Call," assigned to ",recent.Recipient),x+5,y+bar*.5f,14,calm,Type.Heavy,max:width-size-12);
                     StationButton(new Rect(r.xMax-size,y,size,bar),"Detach",Action.CancelSupply,0,quiet,"Stop the delivery you just started");
                     y+=bar+4;
                 }
@@ -955,7 +975,7 @@ namespace Siltline
             string note=null;
             if (editing!=null)
             {
-                detail=Join(truck.Call," · ",report.State," · Preview");
+                detail=Join(truck.Call," · Preview · ",DraftReady ? Draft.wait??report.State : report.State);
                 note=Join("Still serving ",editing.Recipient);
             }
             else if (line!=null)
@@ -963,11 +983,11 @@ namespace Siltline
                 detail=Join(truck.Call," · ",report.State,Join(" · ",CargoText(report),report.Cargo<0?null:" cargo"));
                 note=report.Why;
             }
-            else if (truck!=null && DraftReady)
-                note=truck.Holding || truck.Stats==Profile.FieldBus ? report.Why :
-                    stop.Covered?"A delivery is already on the way":
-                    stop.Standby?"Truck waits until stores run low":
-                    stop.Missing>0?ShipmentEstimate():stop.Group!=null?"A truck can follow this group":null;
+            else if (DraftReady)
+            {
+                var draft=Draft;
+                note=draft.wait ?? (truck.Holding || truck.Stats==Profile.FieldBus ? report.Why : ShipmentEstimate(draft.load));
+            }
             if (note==null && stop.Group!=null) note=AmmoReadout(stop.Group);
             Text(detail,left,y+step,15,paper,Type.Heavy,max:space);
             Text(note,left,y+step*2,14,line!=null && report.Waiting?amber:quiet,max:space);
@@ -994,25 +1014,41 @@ namespace Siltline
                 StationButton(new Rect(x,r.y,cell-3,r.height),tracking?"Tracking":"Track",Action.SupplyView,2,tracking?amber:ice);
                 x+=cell;
             }
-            if (send) StationButton(new Rect(x,r.y,cell,r.height),destination.Group!=null?"Follow":"Send",Action.QuickSupply,0,ice,
-                Join("Send ",truck.Call," to ",destination.Name));
+            if (send) StationButton(new Rect(x,r.y,cell,r.height),destination.Group!=null?"Follow":"Assign",Action.QuickSupply,0,ice,
+                Draft.wait??Join("Send ",truck.Call," to ",destination.Name));
             return r.yMax+5;
         }
 
-        string ShipmentEstimate()
+        // Only reported stock goes into a draft. The quoted load and the
+        // map arrow must agree even when a pickup cannot supply a full round.
+        (Vector2? next,int load,string wait) Draft => Shipment(destination.Site,destination.Group,draftPickup,truck);
+
+        (Vector2? next,int load,string wait) Shipment(Site site,Group target,Site source,Group driver)
         {
-            var (stock,capacity)=truck.ReportedSupply;
-            if (stock<0) return "Waiting for a cargo report.";
-            int load=stock;
-            if (Game.PickupFirst(stock,capacity,truck.Position,draftPickup,destination.Group))
-            {
-                if (Game.ReportedStores(draftPickup)<0) return "Waiting for pickup stock report.";
-                load=Mathf.Min(capacity,stock+Game.ReportedSurplus(draftPickup));
-            }
+            var (stock,capacity)=driver.ReportedSupply;
+            if (stock<0) return (null,0,"Waiting for a cargo report");
+            int minimum=Skirmish.MinimumLoad(target);
+            bool pickup=Game.PickupFirst(stock,capacity,driver.Position,source,target);
+            if (pickup && stock>=minimum && (Game.ReportedSurplus(source)==0 || Game.Contested(source)))
+                pickup=false;
+            if (Game.DispatchWait(site,target,pickup)!=SupplyWait.None)
+                return (null,0,"Truck waits until stores run low");
+            var anchor=site?.Position ?? (target.EnRoute ? target.Destination : target.Position);
+            if (Game.ContactAtStop(site,target,pickup?source:null,anchor,out var danger))
+                return (null,0,Join("Contact near ",danger?.Name??target?.Call));
+            if (!pickup) return (anchor,stock,null);
+            if (Game.ReportedStores(source)<0) return (null,0,"Waiting for pickup stock report");
+            int load=Mathf.Min(capacity,stock+Game.ReportedSurplus(source));
+            return load<minimum ? (null,0,"Waiting for spare stores before pickup") : (source.Position,load,null);
+        }
+
+        string ShipmentEstimate(int load)
+        {
+            if (destination.Standby) return "Loads first, then waits for demand";
+            if (destination.Stock<0) return "Awaiting stock report";
+            if (destination.Missing==0) return "Incoming loads cover the shortage";
             int first=Mathf.Min(destination.Missing,load);
-            if (destination.Group is Group target && !target.Stats.Human && target.Stats.Cargo==0)
-                first-=first%target.Stats.RoundCost;
-            if (first<=0) return "Waiting for spare stores before pickup.";
+            first-=first%Skirmish.MinimumLoad(destination.Group);
             return first==destination.Missing?Phrase("One trip can cover the {0} missing stores.",first):
                 Join(Phrase("{0} on the first trip",first),Phrase("  /  {0} still needed",destination.Missing-first));
         }
