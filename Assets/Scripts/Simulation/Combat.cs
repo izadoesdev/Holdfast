@@ -976,8 +976,13 @@ namespace Siltline
                 }
             }
             if (batch!=null)
+            {
+                // Only the prior witness can retain sight beyond its radius.
+                var point=enemy.Aperture;
                 foreach (var look in batch)
-                    if (look.TryWitness(Map,enemy,prior)) return true;
+                    if (DistanceSquared(look.Eye,point)<=look.Radius*look.Radius &&
+                        look.TryWitness(Map,enemy,prior)) return true;
+            }
             return false;
         }
 

@@ -166,8 +166,13 @@ namespace Siltline.Editor
             if (!samples.Exists(e=>e.Key==edge.Key && e.Motion.Position==edge.Position))
                 throw new InvalidOperationException("Reacquisition showed the previous hidden position");
 
+            edge.Position=hidden;
+            game.Tick();
+            if (edge.LiveWitness!=observer)
+                throw new InvalidOperationException("An uninterrupted view lost its release margin");
+
             // A loss between frames still belongs to the last uninterrupted view.
-            edge.Position+=Vector2.down*2;
+            edge.Position+=Vector2.down;
             edge.Wound(false,game.Ticks+1);
             game.Tick();
             if (!game.WitnessedLoss(edge.Key,game.Ticks))
