@@ -63,18 +63,21 @@ namespace Siltline
 
         // A section waiting for relief still holds the flag. Leave its post
         // open in the plan until another section actually reports in there.
-        bool AwaitRelief(Group guard,CommandPost reports)
+        bool AwaitRelief(Group guard,CommandPost reports,int tick,Vector2? destination=null)
         {
+            if (towns.Count==0 || !TownSection(guard.Role)) return false;
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
                 if (town.Owner!=own.Side || !OnPost(guard,town)) continue;
+                if (destination is Vector2 at && town.Contains(at)) return false;
                 foreach (var g in reports.Units)
                 {
-                    if (g==guard || !TownSection(g.Role) || g.Party>=0 || !g.Ready || g.Pending || g.Busy ||
-                        g.Reserved || g.LowAmmo || g.ReportedAt<0 || now-g.ReportedAt>=CommandPost.Expiry ||
+                    if (g==guard || !TownSection(g.Role) || g.Party>=0 || !g.Ready || !g.AllowsDispatch || g.Busy ||
+                        g.LowAmmo || g.ReportedAt<0 || tick-g.ReportedAt>=CommandPost.Expiry ||
                         recovering.ContainsKey(g.Id)) continue;
-                    if (OnPost(g,town) && (!NeedsRest(g) || g.Id<guard.Id)) return false;
+                    // Break a tie only when both sections need rest.
+                    if (OnPost(g,town) && (!NeedsRest(g) || g.Id<guard.Id && NeedsRest(guard))) return false;
                 }
                 return true;
             }

@@ -409,6 +409,87 @@ namespace Siltline.Editor
             }
         }
 
+        static void GuardStaffing()
+        {
+            var layout=Vale.Load(Siltline.District.DryHollow);
+            Check(BattleMode.TownControl);
+            Check(BattleMode.TownControl,local:true);
+            Check(BattleMode.Conquest);
+
+            void Check(BattleMode mode,bool local=false)
+            {
+                var game=new Skirmish(layout,new MatchRules(mode,versus:true));
+                var desk=game.ResidentDesk;
+                var town=game.Rules.Towns ? game.Towns[2] : new Town(game.Map,2);
+                if (!game.Rules.Towns) game.StageEncounter(0);
+                game.Tick();
+                var team=game.StageCheck(-1,Role.Line,town.Center+Vector2.left*8);
+                team.NextReport=game.Ticks+1;
+                var guard=desk.Units[team.Id];
+                Require(game.Move(guard,town.Center),"guard could not take the post");
+                game.Handover(-1);
+                int sent=game.Ticks, expires=sent+60*Production.TicksPerSecond;
+                while (game.Ticks<expires-Production.TicksPerSecond && game.Winner==0) game.Tick();
+                Require(guard.OrderedAt==sent && guard.Issued==1 && !guard.ActiveOrder && guard.AllowsDispatch &&
+                    !guard.Posted && town.Contains(guard.Position) && (!game.Rules.Towns || town.SecureFor(-1)),
+                    $"{mode} guard never settled at the flag, order {guard.Issued} at {guard.OrderedAt}, {guard.Activity}");
+
+                // Keep crew reviews and radio traffic running between field decisions.
+                if (game.Rules.Towns) game.StageEncounter(0);
+                Structure Raise()
+                {
+                    var at=game.FindSite(game.Rival,Works.Bunker,town.Center,0,local?10:Town.Radius+6);
+                    Require(at.HasValue,"no space for crew assignment");
+                    game.Complete(new Assignment { Side=-1,Type=Works.Bunker,Start=at.Value,End=at.Value });
+                    var b=game.Map.Structures[^1];
+                    Require(town.Contains(b.Door)==local,"unexpected crew destination");
+                    return b;
+                }
+                void Review()
+                {
+                    for (int i=0;i<game.Map.Structures.Count;i++) game.Tick();
+                }
+                void AwaitReply()
+                {
+                    for (int i=0;guard.Pending && i<CommandPost.Expiry;i++) game.Tick();
+                    Require(!guard.Pending,"no reply to the guard order");
+                    Review();
+                }
+                var first=Raise();
+                while (game.Ticks<expires-1 && game.Winner==0) game.Tick();
+                Require(guard.Issued==1 && game.NeedsCrew(first),"automatic staffing ignored the recent move");
+                Review();
+                if (local || !game.Rules.Towns)
+                {
+                    Require(guard.Target==first.Id && guard.OrderedAt>=expires,
+                        local ? "guard could not staff its own flag" : "automatic staffing stopped outside Town Control");
+                    return;
+                }
+                Require(guard.Issued==1 && game.NeedsCrew(first),
+                    $"automatic staffing took the only guard after {guard.OrderedAt-sent} ticks, target {guard.Target}");
+
+                // StageCheck marks the new section busy until its next roll call.
+                var relief=game.StageCheck(-1,Role.Line,town.Center+(town.Center-first.Door).normalized*10);
+                var other=desk.Units[relief.Id];
+                Review();
+                Require(guard.Issued==1,"busy relief released the guard");
+                desk.Receive(new RollCall(relief,game.Ticks),game.Ticks);
+                Review();
+                Require(guard.Target==first.Id && other.Issued==0,"reported relief did not release the nearer guard");
+                var second=Raise();
+                Review();
+                Require(guard.Pending && other.Issued==0 && game.NeedsCrew(second),"pending transfer counted as relief");
+                AwaitReply();
+                Require(guard.EnRoute && town.Contains(guard.Position) && !town.Contains(guard.Destination) &&
+                    other.Issued==0 && game.NeedsCrew(second),"a guard already leaving counted as relief");
+                game.Stop(guard);
+                AwaitReply();
+                Require(guard.Holding && guard.Target<0 && other.Issued==0 && game.NeedsCrew(first),
+                    "cancelling the first assignment took the last guard");
+                Require(game.Man(second,-1)==null && other.Target==second.Id,"explicit crew order blocked");
+            }
+        }
+
         static void Handover(Skirmish game)
         {
             var near=new Town(game.Map,4);
@@ -565,6 +646,7 @@ namespace Siltline.Editor
             Require(game.Towns.Count==5 && game.Rules.Deadline==0,"setup");
             SettledTowns(game);
             TownTrips(game);
+            GuardStaffing();
             Handover(game);
             while (game.Seconds<DeliverySchedule.First+DeliverySchedule.Period) { game.Tick(); replay.Tick(); }
             Require(game.Rival.Serials[(int)Role.Line]==2,"first truck failed to put a second squad in the field");

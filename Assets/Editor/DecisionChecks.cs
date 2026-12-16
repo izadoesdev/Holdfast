@@ -681,8 +681,9 @@ namespace Siltline.Editor
         static void ContestedCheckpoint()
         {
             const int seed=89,contact=10000;
+            // The reported contact contests this stop. ContestedProgression
+            // exercises a live opponent with its own orders and timing.
             var game=new Skirmish(Vale.Load(District.DryHollow),new MatchRules(BattleMode.Conquest),seed);
-            game.EnableDuel();
             var own=game.Rival;
             // Start with enough for the first trip and a guard at home.
             for (int i=0;i<3;i++)
@@ -700,7 +701,7 @@ namespace Siltline.Editor
                 "No opening checkpoint toward the known FOB");
             var blocked=ops[0].Objective;
             float span=Vector2.Distance(own.Yard,game.Company.Yard), closest=span;
-            int retry=-1,reviews=0,guard=0,attempts=0;
+            int heldAt=-1,retry=-1,reviews=0,guard=0,attempts=0;
             while (game.Ticks<8*60*Production.TicksPerSecond && game.Winner==0 && ai.Secured==0)
             {
                 // Keep the original stop contested through the next decision,
@@ -708,12 +709,22 @@ namespace Siltline.Editor
                 if (retry<0 && game.Ticks%game.Rules.ReviewInterval==0)
                     desk.Receive(new Sighting(contact,game.Ticks,"Test",blocked,Vector2.right,Role.Line),game.Ticks);
                 game.Tick();
-                if (game.LastCommandTick!=game.Ticks || !ops[0].Failed || ai.Secured>0) continue;
-                // A live opponent can intercept a second approach as well.
+                if (game.LastCommandTick!=game.Ticks || ai.Secured>0) continue;
+                if (!ops[0].Failed)
+                {
+                    // A route failure before anyone reached the stop would
+                    // also cause a retry, without exercising the contest.
+                    if (heldAt<0 && desk.Contacts.ContainsKey(contact) && desk.Units.Exists(g=>
+                        ai.Committed(g.Id) && g.Ready && !g.ActiveOrder && Vector2.Distance(g.Position,blocked)<30))
+                        heldAt=game.Ticks;
+                    continue;
+                }
                 // Track each new leg, including the one that actually secured the stop.
                 for (int i=Math.Max(1,retry+1);i<ops.Count;i++)
                     if (ops[i].Kind==Approach.Stop && (ops[i].End<0 || !ops[i].Failed))
                     {
+                        if (retry<0) Require(heldAt>=0 && desk.Contacts.ContainsKey(contact),
+                            "First retry did not follow a hold at the contested checkpoint");
                         retry=i;
                         ++attempts;
                         Require(Vector2.Distance(blocked,ops[i].Objective)>30,
@@ -738,7 +749,7 @@ namespace Siltline.Editor
             float shift=retry<0 ? 0 : Vector2.Distance(blocked,ops[retry].Objective);
             string result=$"Conquest seed {seed} at {game.Seconds:F0}s, retry moved {shift:F0} m, {reviews} reviews, "+
                 $"{ai.Secured} stops, {span-closest:F0} m from home toward FOB after contact faded, minimum home groups {guard}";
-            result+=$", {attempts} retries, base known {desk.KnownBases.ContainsKey(0)}";
+            result+=$", {attempts} retries, first stop held at tick {heldAt}, failed at {ops[0].End}, base known {desk.KnownBases.ContainsKey(0)}";
             Debug.Log(result);
             Require(retry>=0 && shift>30 && !ops[retry].Failed && ops[retry].End>=0 && ai.Secured>0 &&
                 reviews>=2 && guard>0 && closest<span*.8f && desk.KnownBases.ContainsKey(0),result);
