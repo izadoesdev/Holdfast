@@ -114,7 +114,7 @@ namespace Siltline
         // and the work it does, so they can have a different acoustic path.
         sealed class Bed
         {
-            public BattleBus.Channel Engine, Gear, Work, Deck, Powder, Reflection;
+            public BattleBus.Channel Engine, Gear, Work, Deck, Powder, Spray, Reflection;
             public int Key = int.MinValue;
             public Rumble Now;
             public float Level, Target, Throttle, WorkLevel, TurretFrom, TurretUntil;
@@ -902,6 +902,7 @@ namespace Siltline
             bed.Gear.Gain=0;
             StopLayer(bed.Deck);
             StopLayer(bed.Powder);
+            StopLayer(bed.Spray);
             StopLayer(bed.Reflection);
         }
 
@@ -930,6 +931,8 @@ namespace Siltline
             var foley=view?.Foley;
             Layer(ref bed.Deck,foley?.Deck,tread.Deck*.87f,path.Pan,now.Speed/FieldFoley.DeckSpeed,path.Cutoff);
             Layer(ref bed.Powder,foley?.Powder,tread.Snow*.76f,path.Pan,tyre.Pitch,path.Cutoff);
+            // The tyre still rolls at a crawl, but throws little water.
+            Layer(ref bed.Spray,foley?.Spray,tread.Spray*.85f*now.SpeedFraction,tread.SprayPan,tyre.Pitch,path.Cutoff);
             // A diffuse, darker copy of continuous tread noise from the
             // strongest wall. Keep it off the combat-only impulse return.
             Layer(ref bed.Reflection,tyre.Source.Sound,path.Echo*amount,path.EchoPan,tyre.Pitch,

@@ -307,13 +307,12 @@ namespace Siltline.Editor
             finally { UnityEngine.Object.DestroyImmediate(clip); }
         }
 
-        static void Rain()
+        static void WaterLoop(AudioClip clip)
         {
-            var clip=FieldAmbience.Synthesize(FieldAmbience.Sound.Rain,6);
             try
             {
                 var samples=new float[clip.samples];
-                Check(clip.GetData(samples,0),"unreadable rain loop");
+                Check(clip.GetData(samples,0),"unreadable "+clip.name);
                 // Short impacts stand above a continuous, unclipped wash.
                 int window=clip.frequency/100;
                 float low=float.MaxValue,high=0;
@@ -322,15 +321,21 @@ namespace Siltline.Editor
                     float energy=0;
                     for (int j=i;j<i+window;j++)
                     {
-                        Check(Mathf.Abs(samples[j])<1,"clipped or invalid raindrop");
+                        Check(Mathf.Abs(samples[j])<1,"clipped or invalid water sound");
                         energy+=samples[j]*samples[j];
                     }
                     low=Mathf.Min(low,energy);
                     high=Mathf.Max(high,energy);
                 }
-                Check(low>0 && high>2*low,"rain lost its background or distinct drops");
+                Check(low>0 && high>2*low,clip.name+" lost its background or distinct drops");
             }
             finally { UnityEngine.Object.DestroyImmediate(clip); }
+        }
+
+        static void Rain()
+        {
+            WaterLoop(FieldAmbience.Synthesize(FieldAmbience.Sound.Rain,6));
+            WaterLoop(FieldFoley.Make(FoleyTone.Bank,true));
 
             var storm=new Color(1,1,1);
             var puddles=new Color(0,1,1);
@@ -343,6 +348,18 @@ namespace Siltline.Editor
                 FieldAmbience.RainMix(storm,storm,0,1).gain==0,"muted or distant rain still audible");
             Check(FieldAmbience.BirdSong(1)==0 && FieldAmbience.BirdSong(.3f)>0 &&
                 FieldAmbience.BirdSong(.3f)<FieldAmbience.BirdSong(0),"birds ignored the passing shower");
+
+            // The shower has passed. Only the right wheel is in a rut.
+            var wheels=new FieldAcoustics.WheelContact();
+            wheels.Ground(FoleyTone.Grit,Color.clear,.5f,-.7f);
+            Check(wheels.Soft==0 && wheels.Spray==0,"dry gravel sounded wet");
+            wheels.Ground(FoleyTone.Grit,puddles,.5f,.7f);
+            Check(wheels.Soft>0 && wheels.Soft<1 && wheels.Spray>0 && wheels.SprayPan>0,
+                "water on one side softened the whole axle or lost direction");
+            var drying=new FieldAcoustics.WheelContact();
+            drying.Ground(FoleyTone.Grit,new Color(0,.15f,0),1,0);
+            Check(drying.Soft>0 && drying.Soft<wheels.Soft && drying.Spray<wheels.Spray,
+                "gravel did not return as the road dried");
         }
 
         public static void Run()
@@ -417,6 +434,10 @@ namespace Siltline.Editor
             Check(ear.Cut,"resume retained stale sounds");
             ear.Listen(map,at,Vector2.left,7,false);
             Check(!ear.Cut,"continuous listener reset");
+            ear.Listen(map,at,Vector2.left,7,false,weather:(null,12));
+            Check(!ear.Cut,"advancing weather interrupted the mix");
+            ear.Listen(map,at,Vector2.left,7,false,weather:(null,3));
+            Check(ear.Cut,"rewind blended tyre noise from a later shower");
             ear.Listen(map,at,Vector2.left,150,false);
             Check(ear.Silent,"district retained local sounds");
 

@@ -24,6 +24,7 @@ namespace Siltline
         readonly Wall[] walls=new Wall[96];
         int count;
         Battlefield map;
+        (FieldEffects source,float phase) weather;
         Structure house;
         Vector2 right;
         float height, widthSq, detail, ceiling;
@@ -32,10 +33,13 @@ namespace Siltline
         public bool Silent { get; private set; }=true;
         public bool Cut { get; private set; }
 
-        public void Listen(Battlefield field,Vector2 focus,Vector2 across,float span,bool quiet,List<Site> sites=null,int viewer=1)
+        public void Listen(Battlefield field,Vector2 focus,Vector2 across,float span,bool quiet,List<Site> sites=null,
+            int viewer=1,(FieldEffects source,float phase) weather=default)
         {
-            Cut=map!=field || Silent || (Focus-focus).sqrMagnitude>64 || span>Span*2 || Span>span*2;
+            Cut=map!=field || Silent || weather.phase<this.weather.phase ||
+                (Focus-focus).sqrMagnitude>64 || span>Span*2 || Span>span*2;
             map=field;
+            this.weather=weather;
             Focus=focus;
             right=across;
             Span=span;
@@ -185,7 +189,20 @@ namespace Siltline
         internal struct WheelContact
         {
             public Path Sound;
-            public float Soft, Deck, Snow;
+            public float Soft, Deck, Snow, Spray, SprayPan;
+
+            // Damp grit settles with the dust. Water in the ruts keeps
+            // hissing under a tyre after the rain itself has moved on.
+            internal void Ground(FoleyTone tone,Color surface,float weight,float pan)
+            {
+                bool gravel=tone==FoleyTone.Grit;
+                float damp=1-FieldEffects.LooseDust(surface);
+                Soft+=weight*(gravel ? damp : 1);
+                float spray=weight*(gravel ? 1 : .35f)*(.24f*damp+.76f*surface.b);
+                if (spray<=0) return;
+                Spray+=spray;
+                SprayPan=Mathf.Lerp(SprayPan,pan,spray/Spray);
+            }
         }
 
         // A tyre can be behind a low wall while the engine is clear. Trace
@@ -210,9 +227,14 @@ namespace Siltline
 
             void Sample(Vector2 at)
             {
-                switch (FieldView.Tread(map,at,false))
+                var tone=FieldView.Tread(map,at,false);
+                switch (tone)
                 {
-                    case FoleyTone.Grit: break; // The tyre recording is a gravel road.
+                    case FoleyTone.Grit:
+                    case FoleyTone.Turf:
+                        var surface=weather.source?.ContactWeather(at,weather.phase) ?? Color.clear;
+                        contact.Ground(tone,surface,weight,Pan(at));
+                        break;
                     case FoleyTone.Boards when map.Bridge(at): contact.Deck+=weight; break;
                     case FoleyTone.Snow: contact.Snow+=weight; break;
                     default: contact.Soft+=weight; break;

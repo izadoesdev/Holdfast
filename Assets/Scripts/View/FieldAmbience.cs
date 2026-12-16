@@ -197,7 +197,7 @@ namespace Siltline
             bool airborne=rig.AirCenter.HasValue;
             // Combat shares the listener, but has its own volume control.
             bool quiet=stopped || muted;
-            Ear.Listen(map,at,rig.SoundRight,span,quiet,game.Sites,game.Viewer);
+            Ear.Listen(map,at,rig.SoundRight,span,quiet,game.Sites,game.Viewer,(effects,phase));
             float volume=FieldAudio.EffectsVolume;
             quiet|=volume<=0;
             Foley.Begin(phase,fast,quiet);
