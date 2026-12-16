@@ -7,7 +7,7 @@ counts toward a win. Press **F1** for the Field guide or jump to the
 
 ## Starting out
 
-**Install** — Unzip the [latest release](https://github.com/izadoesdev/Siltline/releases/latest) for your computer and open Siltline. Keep the Windows game files together. For browser play, follow the [web instructions](Tools/Web-README.md).
+**Install** — Download the [latest release](https://github.com/izadoesdev/Siltline/releases/latest) for your computer. Choose the ZIP or, when offered, the smaller `.tar.xz` archive. Both contain the full game. Extract one archive into an empty folder and open Siltline. Keep the Windows game files together. The in-game updater handles `.update` files. For browser play, follow the [web instructions](Tools/Web-README.md).
 
 **Updates** — On Mac and Windows, open **Updates**, choose **Download**, then **Install and restart** when ready.
 You can leave the menu while the download continues, or pause and resume it
@@ -38,7 +38,8 @@ Frontier and three horizontal bars mark Free Towns.
   patients faster.
 - **Free Towns** start with a Dorna pickup and convert buildings 25% faster.
   Press **K** to book [mutual aid](README.md#mutual-aid) for the next available
-  delivery. Change or cancel it until dispatch. In Town Control, hold a flag
+  delivery. Change or cancel it until dispatch. If a wreck blocks the convoy,
+  the booking countdown pauses until the road clears. In Town Control, hold a flag
   uncontested and choose **Ring the bell** on the map to call six volunteers
   on the next delivery. The flag goes neutral. To keep scoring, park a
   **Branik Command** bus from **Support** inside the circle with your infantry

@@ -127,7 +127,8 @@ namespace Siltline
                 return;
             }
             Text(booked?.Name ?? "No booking",x,y+59,15,booked==null?quiet:calm,Type.Heavy,max:width-122);
-            Code(Join("Locks ",Minutes(trip.BookingSeconds)),r.xMax,y+59,amber,12,Align.Right);
+            Code(hold==null ? Join("Locks ",Minutes(trip.BookingSeconds)) : "Lock paused",
+                r.xMax,y+59,amber,12,Align.Right);
             var button=new Rect(x,y+73,booked==null?width:width-99,38);
             if (booked==offer)
             {
