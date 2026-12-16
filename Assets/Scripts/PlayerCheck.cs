@@ -5964,6 +5964,24 @@ namespace Siltline
             Require(frame!=Vector4.zero && frame==Shader.GetGlobalVector("_FieldWeatherUV") ?
                 null : "Paused shower missing or still moving");
             Save(lens,target,"RiverShower");
+            // Isolate drop impacts in the same frame. Keep the airborne
+            // streaks, ground moisture, current, sun and camera identical.
+            var weather=(Texture2D)Shader.GetGlobalTexture("_FieldWeather");
+            var still=Instantiate(weather);
+            try
+            {
+                var pixels=still.GetPixels32();
+                for (int i=0;i<pixels.Length;i++) pixels[i].r=0;
+                still.SetPixels32(pixels);
+                still.Apply(false);
+                Shader.SetGlobalTexture("_FieldWeather",still);
+                Save(lens,target,"RiverWithoutImpacts");
+            }
+            finally
+            {
+                Shader.SetGlobalTexture("_FieldWeather",weather);
+                Destroy(still);
+            }
             field.SetPhase(dry);
             yield return posed;
             Require(frame!=Shader.GetGlobalVector("_FieldWeatherUV") ? null : "Weather missed the dry interval");
