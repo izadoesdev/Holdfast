@@ -24,6 +24,7 @@ namespace Siltline
         {
             foreach (var mesh in districtMeshes.Values) Object.Destroy(mesh);
             districtMeshes.Clear();
+            windowSkies.Clear();
             if (roofFlight) Object.Destroy(roofFlight);
             if (gallery) Object.Destroy(gallery);
         }
@@ -135,6 +136,7 @@ namespace Siltline
         }
 
         readonly Plane[] roomPlanes=new Plane[6];
+        readonly Dictionary<Structure,WindowSky> windowSkies=new();
         readonly MaterialPropertyBlock roomLight=new();
         readonly SphericalHarmonicsL2[] roomProbe=new SphericalHarmonicsL2[1];
         (Color sky,Color horizon,Color ground,Vector3 ray,Color sun,float night) daylight;
@@ -160,13 +162,19 @@ namespace Siltline
             if (b.Lowered) Cast(b.StandingLower);
             if (b.Inspecting || b.Cut>.02f) Cast(b.StandingUpper);
 
-            if (b.LightVersion==lightVersion || !GeometryUtility.TestPlanesAABB(roomPlanes,b.RoomBounds)) return;
+            if (!GeometryUtility.TestPlanesAABB(roomPlanes,b.RoomBounds)) return;
+            if (!windowSkies.TryGetValue(b.Data,out var street))
+            {
+                street=new WindowSky(buildings,b);
+                windowSkies.Add(b.Data,street);
+            }
+            if (!street.Refresh(game.Map,b.Data) && b.LightVersion==lightVersion) return;
             b.LightVersion=lightVersion;
-            roomProbe[0]=RoomProbe(b,false);
+            roomProbe[0]=RoomProbe(b,false,street);
             Fill(b.Rooms);
             if (b.Lowered) Fill(b.LowerFloor.Bind(b.StandingLower));
             if (!b.Data.TwoStorey || b.Cut>=.98f) return;
-            roomProbe[0]=RoomProbe(b,true);
+            roomProbe[0]=RoomProbe(b,true,street);
             Fill(b.Loft);
             Fill(b.RoofStairs);
             if (b.Inspecting) Fill(b.UpperFloor.Bind(b.StandingUpper));
@@ -188,7 +196,92 @@ namespace Siltline
             }
         }
 
-        SphericalHarmonicsL2 RoomProbe(Building b,bool upper)
+        // The same street can cover a downstairs window but leave the loft
+        // looking over the opposite roof. Use the district buildings alone,
+        // so a hidden construction or a camera cut cannot change the light.
+        sealed class WindowSky
+        {
+            readonly List<(Building building,int stage)> neighbours=new();
+            readonly Vector3[] horizon;
+
+            public WindowSky(List<Building> district,Building room)
+            {
+                var street=room.RoomBounds;
+                street.Expand(32); // sixteen metres beyond each wall
+                foreach (var other in district)
+                    if (other!=room && other.Data.CanAdapt && street.Intersects(other.RoomBounds))
+                        neighbours.Add((other,-1));
+                if (neighbours.Count>0) horizon=new Vector3[room.Data.Holders.Length];
+            }
+
+            public (float cover,float beam) Exposure(int window,Vector2 facing,Vector3 ray)
+            {
+                var toward=-ray.Ground();
+                float beam=Mathf.Max(0,Vector2.Dot(toward,facing));
+                if (horizon==null) return (0,beam);
+                var edge=horizon[window];
+                // Interpolate between the centre and the 45-degree side
+                // sample as the sun moves past the edge of a roof.
+                if (beam>0)
+                {
+                    float across=Vector2.Dot(toward,Vector2.Perpendicular(facing))/beam;
+                    float ridge=Mathf.Lerp(edge.y,across<0 ? edge.x : edge.z,Mathf.Abs(across));
+                    if (ridge>0) beam*=Mathf.SmoothStep(0,1,Mathf.InverseLerp(ridge-.1f,ridge+.1f,-ray.y));
+                }
+                return ((edge.x+2*edge.y+edge.z)*.25f,beam);
+            }
+
+            public bool Refresh(Battlefield map,Structure room)
+            {
+                bool changed=false;
+                for (int n=0;n<neighbours.Count;n++)
+                {
+                    var (other,stage)=neighbours[n];
+                    if (stage==other.Data.Stage) continue;
+                    neighbours[n]=(other,other.Data.Stage);
+                    changed=true;
+                }
+                if (!changed) return false;
+
+                // Cache the sine of the elevation at three bearings across
+                // each pane. A gap between buildings still admits side light.
+                System.Array.Clear(horizon,0,horizon.Length);
+                float floor=map.Natural(room.Center)+room.Floor;
+                foreach (var (other,_) in neighbours)
+                {
+                    var house=other.Data;
+                    if (house.Collapsed) continue;
+                    float height=house.WallHeight;
+                    if (house.Damaged && !house.HasTerrace)
+                    {
+                        float lintel=house.Floor+(house.TwoStorey ? Structure.Upstairs : 0)+house.DoorHeight;
+                        height=other.StandingRoof ? Mathf.Lerp(lintel,height,.5f) : lintel;
+                    }
+                    float top=map.Natural(house.Center)+height;
+                    var footprint=new Bounds(Vector3.zero,house.Half.World(1)*2);
+                    for (int i=0;i<horizon.Length;i++)
+                    {
+                        if (room.IsRoof(i)) continue;
+                        float rise=top-(floor+room.Storey(i)+1.45f);
+                        if (rise<=0) continue;
+                        var start=house.ToLocal(room.Window(i)).World(0);
+                        var forward=house.ToLocal(house.Center+room.Facing(i));
+                        // ToLocal mirrors X, reversing the world-space perpendicular.
+                        var side=-Vector2.Perpendicular(forward);
+                        for (int j=0;j<3;j++)
+                        {
+                            var ray=new Ray(start,(forward+side*(j-1)).World(0));
+                            if (!footprint.IntersectRay(ray,out float distance)) continue;
+                            float elevation=rise/Mathf.Sqrt(rise*rise+distance*distance);
+                            horizon[i][j]=Mathf.Max(horizon[i][j],elevation);
+                        }
+                    }
+                }
+                return true;
+            }
+        }
+
+        SphericalHarmonicsL2 RoomProbe(Building b,bool upper,WindowSky street)
         {
             var s=b.Data;
             var (sky,horizon,ground,ray,sun,night)=daylight;
@@ -211,10 +304,11 @@ namespace Siltline
                 if (!upper && s.Plan is { display: > 0 } plan && s.ToLocal(window).y < -s.Half.y)
                     area*=plan.display;
                 float weight=area/(window-s.Center).sqrMagnitude;
-                float incidence=Mathf.Max(0,-Vector2.Dot(ray.Ground(),facing));
+                var (cover,beam)=street.Exposure(i,facing,ray);
                 var direction=facing.World(.48f+(upper ? 0 : s.Storey(i))).normalized;
-                light.AddDirectionalLight(direction,sky*.62f+sun*(.16f*incidence),weight);
-                windows+=weight;
+                var diffuse=Color.Lerp(sky*.62f,horizon*.24f,cover);
+                light.AddDirectionalLight(direction,diffuse+sun*(.16f*beam),weight);
+                windows+=weight*(1-.8f*cover);
             }
             if (s.Damaged)
             {
