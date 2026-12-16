@@ -4084,16 +4084,21 @@ namespace Siltline
             // Both ends clear the old trench. The press is 8 m off their chord,
             // so the automatic zigzag on a two-click line cannot pass for the bend.
             if (hud.UnitDetails) yield return Escape();
+            order=group.Issued;
+            yield return PressKey(UnityEngine.InputSystem.Key.T);
+            // The build drawer moves the centre of the playable field. Project
+            // the whole gesture through the lens the player now sees.
             var north=field.Rig.North;
             field.Rig.Frame(center-north*6,18);
             Vector2 ScreenPoint(Vector2 p) => lens.WorldToScreenPoint(p.World(game.Map.Elevation(p)));
+            var start=ScreenPoint(center-axis*10-north*2);
             var bend=center-north*10;
             var finish=center+axis*10-north*2;
             var corner=ScreenPoint(bend);
             var end=ScreenPoint(finish);
-            order=group.Issued;
-            yield return PressKey(UnityEngine.InputSystem.Key.T);
-            yield return Click(mouse,ScreenPoint(center-axis*10-north*2));
+            Require(hud.Hit(start,out _).action==Action.Ground && hud.Hit(corner,out _).action==Action.Ground &&
+                hud.Hit(end,out _).action==Action.Ground ? null : $"Trench gesture outside field: {start} / {corner} / {end}");
+            yield return Click(mouse,start);
             var anchor=field.WorldMouse;
             Point(mouse,corner);
             yield return null;
@@ -4114,7 +4119,7 @@ namespace Siltline
             float radius=Battlefield.DistanceToLine(bend,anchor,field.WorldMouse)*.5f;
             Require(field.Dragging && group.Issued==order && field.Invalid==null && preview is { Length: >2 } &&
                 preview[0]==anchor && preview[^1]==field.WorldMouse && preview.Any(p=>Vector2.Distance(p,bend)<radius) ?
-                null : $"Trench preview missed bend at {bend}: {field.Invalid}");
+                null : $"Trench preview missed {bend}: press {field.DigFrom}, end {field.WorldMouse}, HUD {field.OverHud}, points {preview?.Length}, {field.Invalid}");
             Save(lens,target,"TrenchBendPreview");
 
             int cuts=game.Map.Cuts.Count;
