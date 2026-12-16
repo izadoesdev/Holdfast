@@ -363,7 +363,8 @@ namespace Siltline
             }
             internal float Silhouette { get=>silhouette; set { silhouette=value; Update(); } }
             internal float Canopy { get=>canopy; set { canopy=value; Update(); } }
-            void Update() => Top=Mathf.Max(Ceiling,Mathf.Max(canopy,silhouette));
+            internal float Obstacle => Mathf.Max(canopy,silhouette);
+            void Update() => Top=Mathf.Max(Ceiling,Obstacle);
         }
         readonly SightCell[] sight=new SightCell[Width*Height];
         int sightRevision=1;
@@ -393,7 +394,7 @@ namespace Siltline
         const float Spoil = .23f;
         readonly bool[] dugTiles = new bool[(Width/4)*(Height/4)];
         readonly bool[] crossingRows = new bool[Height];
-        static int Tile(Vector2 p) => ((int)p.y>>2)*(Width/4)+((int)p.x>>2);
+        static int Tile(int x,int z) => (z>>2)*(Width/4)+(x>>2);
         // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
         readonly float[,] brush = new float[Width * 2 + 1, Height * 2 + 1];
         bool hasExcavation;
@@ -438,7 +439,7 @@ namespace Siltline
                     if (!OnRoad(point) && !Bridge(point)) Routes.Steep(x,z);
                 }
                 foreach (int crossing in layout.bridges)
-                    if (Mathf.Abs(z+.5f-crossing) < 3.75f && Mathf.Abs(x+.5f-layout.middle[crossing]) <= 12.3f)
+                    if (Mathf.Abs(z+.5f-crossing)<BridgeWidth+.5f && Mathf.Abs(x+.5f-layout.middle[crossing])<=BridgeReach+.5f)
                         high = Mathf.Max(high,DeckHeight);
                 sight[z*Width+x] = new SightCell(high+Spoil);
             }
@@ -871,6 +872,14 @@ namespace Siltline
             }
         }
 
+        // Room floors stay level across a slope. Callers supply the floor and storey.
+        float SightBase(Vector2 point,Structure room) =>
+            room is { CanAdapt:true } ? Natural(room.Center) : Elevation(point);
+
+        // Trace from the lower end so terrain and haze agree on the return view.
+        static bool ReverseSight(Vector2 a,float start,Vector2 b,float end) =>
+            start>end || start==end && (a.x>b.x || a.x==b.x && a.y>b.y);
+
         // Only live observations see the haze. Static map queries (road
         // planning, solid obstructions, etc.) keep using ClearView.
         internal bool ClearSight(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
@@ -878,8 +887,9 @@ namespace Siltline
             // A moving cloud changes the haze, not the solid terrain underneath.
             if (!ClearView(a,aHeight,b,bHeight,from,into)) return false;
             if (Smoke.Count==0) return true;
-            var eye=a.World(Elevation(a)+aHeight);
-            var point=b.World(Elevation(b)+bHeight);
+            var eye=a.World(SightBase(a,from)+aHeight);
+            var point=b.World(SightBase(b,into)+bHeight);
+            if (ReverseSight(a,eye.y,b,point.y)) (eye,point)=(point,eye);
             const float obscured=1.55f;
             var line=point-eye;
             float length=line.magnitude;
@@ -894,8 +904,8 @@ namespace Siltline
             return true;
         }
 
-        // Walls of the building someone looks out of, or into, don't block that
-        // look: a window does. Every other building, rise and treeline still does.
+        static bool AtWindow(Structure building,Vector2 p) => building!=null && building.Contains(p,.8f);
+
         const float SightDensity=1.5f;
         // Observation, tracking and the camera can ask about the same ground.
         // Reuse only the terrain trace. Facing, range and posture are always
@@ -927,18 +937,18 @@ namespace Siltline
             return line.Clear;
         }
 
-        // `density` samples per metre: 1.5 for anyone looking; planning a route
-        // or a post can make do with a sample every two metres.
+        // Live sight follows the grid. Route and post planning keep their sparse samples.
         public bool ClearView(Vector2 a, float aHeight, Vector2 b, float bHeight, float density, Structure from = null, Structure into = null) =>
-            ClearViewAt(a,Elevation(a)+aHeight,b,Elevation(b)+bHeight,density,from,into);
+            ClearViewAt(a,SightBase(a,from)+aHeight,b,SightBase(b,into)+bHeight,density,from,into);
 
         // Absolute endpoint heights can be reused across the motion snapshot.
         internal bool ClearViewAt(Vector2 a,float start,Vector2 b,float end,float density=SightDensity,Structure from=null,Structure into=null)
         {
+            bool edge=!Inside(a) || !Inside(b);
+            if (density==SightDensity && !edge)
+                return a.Equals(b) || ClearCells(a,start,b,end,from,into);
             int steps=Mathf.CeilToInt((b-a).magnitude*density);
             if (steps<=1) return true;
-            // A segment between interior points cannot cross a map edge.
-            bool edge=!Inside(a) || !Inside(b);
             // Cover near the subject often blocks a long view. Start there
             // and probe every fourth sample first, then fill in the gaps.
             // A clear line still visits every original sample exactly once.
@@ -957,11 +967,104 @@ namespace Siltline
                 ref readonly var cell=ref sight[(int)y*Width+(int)x];
                 if (cell.Top<=h) continue;
                 var p=new Vector2((float)x,(float)y);
-                if ((cell.Silhouette > h || cell.Canopy > h) &&
-                    !((from != null && from.Contains(p,.8f)) || (into != null && into.Contains(p,.8f)))) return false;
+                if (cell.Obstacle>h && !AtWindow(from,p) && !AtWindow(into,p)) return false;
                 if (cell.Ceiling > h && Elevation(p) > h) return false;
             }
             return true;
+        }
+
+        bool ClearCells(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into)
+        {
+            if (ReverseSight(a,start,b,end))
+            {
+                (a,b)=(b,a);
+                (start,end)=(end,start);
+            }
+            double dx=(double)b.x-a.x, dz=(double)b.y-a.y, rise=(double)end-start;
+            double CrossX(double edge) => dx==0 ? double.PositiveInfinity : (edge-a.x)/dx;
+            double CrossZ(double edge) => dz==0 ? double.PositiveInfinity : (edge-a.y)/dz;
+            Vector2 Point(double t) => new((float)(a.x+dx*t),(float)(a.y+dz*t));
+            double HeightAt(double t) => start+rise*t;
+            int x=(int)a.x,z=(int)a.y;
+            double enter=0;
+            while (enter<1)
+            {
+                // Recompute crossings from the original endpoints. At a corner advance
+                // both axes, since neither of the other two cells has any length here.
+                double tx=CrossX(dx>0 ? x+1 : x), tz=CrossZ(dz>0 ? z+1 : z);
+                double leave=Math.Min(1,Math.Min(tx,tz));
+                ref readonly var cell=ref sight[z*Width+x];
+                double low=HeightAt(enter);
+                if (leave>enter && cell.Top>low)
+                {
+                    float top=cell.Obstacle;
+                    if (top>low)
+                    {
+                        if (from==null && into==null) return false;
+                        var p=Point(enter);
+                        var q=Point(HeightAt(leave)<=top ? leave : (top-(double)start)/rise);
+                        // The padded footprint is convex, so its two ends suffice.
+                        bool Opening(Structure s) => AtWindow(s,p) && AtWindow(s,q);
+                        if (!Opening(from) && !Opening(into)) return false;
+                    }
+                    if (cell.Ceiling>low)
+                    {
+                        // The bed is bilinear within a metre, the trench brush within
+                        // half a metre. A bridge replaces the bed only inside its deck.
+                        bool cut=hasExcavation && dugTiles[Tile(x,z)];
+                        void Split(double t) { if (t>enter && t<leave) leave=t; }
+                        if (cut)
+                        {
+                            Split(CrossX(x+.5));
+                            Split(CrossZ(z+.5));
+                        }
+                        if (crossingRows[z])
+                            foreach (int row in Layout.bridges)
+                            {
+                                double center=Layout.middle[row];
+                                Split(CrossX(center-BridgeReach));
+                                Split(CrossX(center+BridgeReach));
+                                Split(CrossZ(row-BridgeWidth));
+                                Split(CrossZ(row+BridgeWidth));
+                            }
+                        bool deck=crossingRows[z] && Bridge(Point((enter+leave)*.5));
+                        if (!ClearGround(enter,leave,cut,deck)) return false;
+                    }
+                }
+                if (leave==tx) x+=Math.Sign(dx);
+                if (leave==tz) z+=Math.Sign(dz);
+                enter=leave;
+            }
+            return true;
+
+            bool ClearGround(double lo,double hi,bool cut,bool deck)
+            {
+                double mid=(lo+hi)*.5;
+                var p=Point(lo);
+                var q=Point(mid);
+                var r=Point(hi);
+                double left=HeightAt(lo)-(deck ? DeckHeight : Bed(p));
+                double middle=HeightAt(mid)-(deck ? DeckHeight : Bed(q));
+                double right=HeightAt(hi)-(deck ? DeckHeight : Bed(r));
+                double gap=Minimum(left,middle,right);
+                if (!cut || gap>=Spoil) return gap>=0;
+
+                // Spoil rises to one crest then falls into the cut. Bound it over
+                // the entire brush interval and split only if clearance is uncertain.
+                float u=CutWeight(p),v=CutWeight(q),w=CutWeight(r);
+                if (left<Deformation(u) || middle<Deformation(v) || right<Deformation(w)) return false;
+                float peak=Mathf.Clamp(SpoilCrest,(float)Minimum(u,v,w),(float)-Minimum(-u,-v,-w));
+                if (gap>=Deformation(peak) || p.Equals(q) || q.Equals(r)) return true;
+                return ClearGround(lo,mid,true,deck) && ClearGround(mid,hi,true,deck);
+            }
+        }
+
+        // Along a straight segment a bilinear field is quadratic. Its minimum
+        // is at an edge unless the derivative changes from negative to positive.
+        static double Minimum(double left,double middle,double right)
+        {
+            double bend=2*(left+right-2*middle), delta=left-right;
+            return bend>Math.Abs(delta) ? middle-delta*delta/(4*bend) : Math.Min(left,right);
         }
 
         static float Smooth(float low, float high, float x)
@@ -979,11 +1082,12 @@ namespace Siltline
                  - Mathf.Lerp(Layout.halfWidth[i],Layout.halfWidth[i+1],z-i);
         }
 
-        public bool Bridge(Vector2 p,float width = 3.25f)
+        const float BridgeWidth=3.25f, BridgeReach=11.8f;
+        public bool Bridge(Vector2 p,float width = BridgeWidth)
         {
             if (width<=5 && p.y>=0 && p.y<Height && !crossingRows[(int)p.y]) return false;
             foreach (int crossing in Layout.bridges)
-                if (Mathf.Abs(p.y-crossing)<width && Mathf.Abs(p.x-Layout.middle[crossing])<=11.8f)
+                if (Mathf.Abs(p.y-crossing)<width && Mathf.Abs(p.x-Layout.middle[crossing])<=BridgeReach)
                     return true;
             return false;
         }
@@ -1009,7 +1113,7 @@ namespace Siltline
 
         public float CutWeight(Vector2 p)
         {
-            if (!hasExcavation || !Inside(p) || !dugTiles[Tile(p)]) return 0;
+            if (!hasExcavation || !Inside(p) || !dugTiles[Tile((int)p.x,(int)p.y)]) return 0;
             float x = p.x*2, z = p.y*2;
             int i = (int)x, j = (int)z;
             return Mathf.Lerp(Mathf.Lerp(brush[i,j], brush[i+1,j], x-i),
@@ -1021,9 +1125,10 @@ namespace Siltline
         // The brush rounds the end of a cut. The timber cap is at the
         // endpoint, one floor radius before that rounded surface runs out.
         internal const float TrenchFloorRadius=CutRadius-TrenchFloor;
+        const float SpoilCrest=.776f;
         public static float Deformation(float w) =>
             w <= .13f ? 0f :
-            .225f * (Smooth(.13f, .776f, w) - Smooth(.776f, 1.15f, w)) - 1.23f*Smooth(.945f, TrenchFloor, w);
+            .225f * (Smooth(.13f, SpoilCrest, w) - Smooth(SpoilCrest, 1.15f, w)) - 1.23f*Smooth(.945f, TrenchFloor, w);
         public float Elevation(Vector2 p) => Natural(p) + Deformation(CutWeight(p));
         public bool Sheltered(Vector2 p) => Sheltered(p,out _);
 

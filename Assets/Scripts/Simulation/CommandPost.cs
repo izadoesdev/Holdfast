@@ -74,13 +74,16 @@ namespace Siltline
         bool HasContact(ReadOnlySpan<PersonReport> people,int now)
         {
             foreach (ref readonly var p in people)
+            {
+                if (!p.CanFollow || p.Condition==Condition.Unable) continue;
                 if (p.Direct is { } direct && IsContact(direct,now) ||
                     p.Shared is { } shared && IsContact(shared,now)) return true;
+            }
             return false;
         }
 
         // The last roll call stays on file even when its contact goes quiet.
-        internal void RefreshContacts(int now)
+        void RefreshContacts(int now)
         {
             foreach (var g in Units)
                 if (g.Contact && !HasContact(g.Reports,now))
@@ -202,6 +205,7 @@ namespace Siltline
 
         internal void Expire(int now)
         {
+            RefreshContacts(now);
             for (int i=WhiteFlags.Count-1;i>=0;i--)
                 if (WhiteFlags[i].until<=now) WhiteFlags.RemoveAt(i);
             expired.Clear();
@@ -222,7 +226,7 @@ namespace Siltline
                 return;
             }
             bool first = g.ReportedAt < 0;
-            bool contact = HasContact(report.People,now);
+            bool contact = !report.Safe && HasContact(report.People,now);
             // Strength and movement follow from member conditions and duties below.
             ReviewPending = ReviewPending || first || report.Safe || report.At-g.ReportedAt>=240 ||
                 report.Number!=g.Acknowledged || report.LeaderSlot!=g.LeaderSlot || report.AtPoint!=g.Position || contact!=g.Contact ||
@@ -497,8 +501,7 @@ namespace Siltline
                 entry.Deliver(this);
                 spare.Push(entry);
             }
-            desk.RefreshContacts(now);
-            if (tick % 10 == 0) desk.Expire(now);
+            desk.Expire(now);
         }
 
         public static int Delay(Section s, Vector2 camp, bool supported)
@@ -587,15 +590,20 @@ namespace Siltline
             var s=observer.Team;
             var sighting=contact.Value;
             if (s.Safe || desk.Surrendered(sighting.Key)) return;
+            var leader=s.Leader;
+            bool reachedLeader=leader==observer && leader.Mobile;
             foreach (var p in s.People)
             {
                 if (p==observer || !p.Mobile) continue;
-                if (s.Radio>0 || (p.Position-observer.Position).sqrMagnitude<20*20) p.Hear(contact);
+                if (s.Radio<=0 && (p.Position-observer.Position).sqrMagnitude>=20*20) continue;
+                p.Hear(contact);
+                if (p==leader) reachedLeader=true;
             }
             if (s.Isolated) return;
+            // The leader can hear two calls in one tick but remembers only one.
             if (spotter)
                 Enqueue(now+Mathf.Max(2,Delay(s,camp,true)/2)).Contact=contact;
-            else if (s.Leader==observer || (s.Leader.Heard?.Key==sighting.Key && s.Leader.Heard?.At==sighting.At))
+            else if (reachedLeader)
                 Enqueue(ReserveChannel(s,supported)).Contact=contact;
         }
 

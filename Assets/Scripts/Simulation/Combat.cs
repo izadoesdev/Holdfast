@@ -246,7 +246,7 @@ namespace Siltline
             return tracking && Mathf.Abs(angle)<=step;
         }
         internal int LookUntil;
-        // When the camera next looks for this person while they are out of sight.
+        // First possible sight after a miss. The preceding pose was hidden.
         internal int NextLook;
         // Only simulation observations carry over to the next event or tick.
         // An unstepped preview can change Witness but never LiveWitness.
@@ -527,8 +527,6 @@ namespace Siltline
                 var at=ContactPoint(target.Aperture);
                 LookFacing=(target.ContactPoint(at)-at).normalized;
                 LookUntil=tick+ContactInterval;
-                // Recheck a recent camera miss. The new view still needs a witness.
-                if (Target!=target) target.NextLook=tick;
             }
             if (Target==target) return;
             if (target!=null)
@@ -994,10 +992,10 @@ namespace Siltline
                 if (!team.Isolated && !team.Safe)
                     foreach (var p in team.People)
                     {
-                        if (p.Recovered || p.WreckExpired(Ticks) || p.LiveWitness==null && Ticks<p.NextLook) continue;
+                        if (p.Recovered || p.WreckExpired(Ticks) || Ticks<p.NextLook) continue;
                         if (Visible(p,observers,record)) picture.Contacts.Add(p);
-                        // Revalidate live contacts every tick. Skip two ticks after a miss.
-                        else if (record) p.NextLook=Ticks+3;
+                        // A new view need not produce a target or even a report.
+                        else if (record) p.NextLook=Ticks+1;
                     }
             picture.SampledAt=Ticks;
         }
@@ -1011,7 +1009,8 @@ namespace Siltline
             visibleSide=Viewer;
             samples.Clear();
             fraction=Mathf.Clamp01(fraction);
-            foreach (var p in picture.Contacts) samples.Add(new VisibleEnemy(p,fraction,Ticks));
+            foreach (var p in picture.Contacts)
+                samples.Add(new VisibleEnemy(p,p.NextLook==Ticks ? 1 : fraction,Ticks));
         }
 
         // Independent of rendering and UnityEngine.Random, including in captures.
