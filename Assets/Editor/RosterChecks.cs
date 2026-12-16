@@ -413,11 +413,17 @@ namespace Siltline.Editor
                 var hud=root.AddComponent<FieldHud>();
                 hud.BindSupplyCheck(field);
                 var caption=new FieldHud.WrappedLine();
-                var description=Profile.Roster[(int)Role.Hauler].Description;
+                var description=Profile.Roster[(int)Role.Ambulance].Description;
                 var wide=caption.Fit(hud,description,402);
                 var narrow=caption.Fit(hud,description,240);
                 Require(wide.second==null && narrow.second!=null && narrow.first+" "+narrow.second==description &&
                     caption.Fit(hud,description,402)==wide,"Resizing lost words or kept a stale line break");
+                // The truck adds its cargo count. Both lines fit at full size only at the right space.
+                var truck=Profile.Roster[(int)Role.Hauler].Description;
+                var split=caption.Fit(hud,truck,240);
+                Require(split.second!=null && split.first+" "+split.second==truck &&
+                    caption.Fit(hud,split.first,240).second==null && caption.Fit(hud,split.second,240).second==null,
+                    "Truck description dropped words or shrank a line unnecessarily");
                 string ReadLine(bool waiting)
                 {
                     var line=hud.TaskLine(group,1000f,out bool attention);

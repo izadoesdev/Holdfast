@@ -2321,13 +2321,23 @@ namespace Siltline
             }
         }
 
-        // A caption on one line, or two split at the space nearest the middle.
+        // Balance the printed widths so neither line shrinks if both can fit.
         (string first,string second) SplitLine(string text,float width)
         {
-            if (Length(text,15)<=width) return (text,null);
+            float total=Length(text,48);
+            if (total*(15f/48)<=width) return (text,null);
+            var face=widths[(int)Type.Book];
+            float middle=(total-face[0])*.5f,left=0,nearest=float.PositiveInfinity;
             int best=-1;
             for (int i=0;i<text.Length;i++)
-                if (text[i]==' ' && (best<0 || Mathf.Abs(i-text.Length/2)<Mathf.Abs(best-text.Length/2))) best=i;
+            {
+                if (text[i]==' ' && Mathf.Abs(left-middle)<nearest)
+                {
+                    nearest=Mathf.Abs(left-middle);
+                    best=i;
+                }
+                left+=face[Index(text[i])];
+            }
             return best<0 ? (text,null) : (text.Substring(0,best),text.Substring(best+1));
         }
     }
