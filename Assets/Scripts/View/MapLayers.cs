@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline
@@ -19,7 +20,7 @@ namespace Siltline
         void PinButton(Rect r)
         {
             bool on=Pinned==layer;
-            string name=layer==MapLayer.Control ? (on?"Unpin control":"Keep control at close zoom") :
+            string name=layer==MapLayer.Control ? (on?"Unpin control":"Keep control visible") :
                 (on?"Remove field overlay":"Show supply on the field");
             StationButton(new Rect(r.x,r.yMax-37,r.width,36),name,
                 Action.PinLayer,on?0:(int)layer,on?amber:ice,"Close the map and toggle the live ground overlay");
@@ -52,29 +53,40 @@ namespace Siltline
             }
         }
 
-        // The same two report fields drive the terrain, the chart and its readout.
-        // A pin keeps the estimate visible below strategic zoom. Supply, the
-        // placement guides and the separate observer picture take precedence.
         internal float TerritoryOpacity => play.Minimal || play.InAir || play.Modal || ExpandedMap ||
-            play.Mode!=Tool.Select || Pinned==MapLayer.Supply ? 0 : Pinned==MapLayer.Control ? 1 : play.Rig.Wideness;
+            play.Mode!=Tool.Select || Pinned==MapLayer.Supply ? 0 : Pinned==MapLayer.Control ? 1 : zoomControl;
+        // Keep the overview map useful after the field has faded to unobstructed terrain.
+        internal float GroundOpacity => Pinned==MapLayer.Control ? TerritoryOpacity :
+            TerritoryOpacity*Mathf.SmoothStep(1,0,Mathf.InverseLerp(62,88,play.Rig.Span));
 
         const int Cell=4, Across=Battlefield.Width/Cell, Down=Battlefield.Height/Cell;
-        const int ReportLife=600, InspectReach=60, BorderLevel=128;
+        const int ReportLife=600, InspectReach=60, BorderLevel=128, SurveyTicks=5;
         readonly Color32[] influence=new Color32[Across*Down];
+        readonly Color32[] fronts=new Color32[Across*Down];
+        readonly (byte own,byte foe)[] commandClaims=new (byte,byte)[Across*Down], localClaims=new (byte,byte)[Across*Down];
+        List<(int cell,int strength)> seeds=new(256), previousSeeds=new(256);
         readonly int[] totals=new int[4];
-        bool totalsCurrent;
+        bool totalsCurrent,territoryDirty;
+        int lastControlTick,frontStart;
+        float zoomControl;
+        float FrontBlend => Mathf.SmoothStep(0,1,(play.AirTick-frontStart)/SurveyTicks);
         static readonly string[] zones={"Unclaimed","Friendly","Enemy","Contested"};
         internal static readonly Color32 territoryFriendly=new(129,229,172,255), territoryEnemy=new(255,144,120,255);
         static readonly Color32[] zoneInk={new(182,174,159,255),territoryFriendly,territoryEnemy,new(244,210,144,255)};
         static readonly int territoryMap=Shader.PropertyToID("_TerritoryMap"), territoryWeight=Shader.PropertyToID("_TerritoryWeight");
+        static readonly int territoryBlend=Shader.PropertyToID("_TerritoryBlend");
         Texture2D territory;
-        (int tick,int viewer,int? observer,bool revealed,int flags) control;
+        (int tick,int viewer,int seat,int? observer,bool revealed,int flags) control;
 
         // Blue holds a static crossing cost. Use only the published district,
         // never pathfinding obstacles, live traffic or unseen construction.
         void ResetControl()
         {
             control=default;
+            lastControlTick=0;
+            zoomControl=0;
+            System.Array.Clear(fronts,0,fronts.Length);
+            totalsCurrent=false;
             Shader.SetGlobalFloat(territoryWeight,0);
             if (!territory)
             {
@@ -114,13 +126,20 @@ namespace Siltline
             for (int y=Mathf.Max(0,bottom);y<=Mathf.Min(Down-1,bottom+1);y++)
             for (int x=Mathf.Max(0,left);x<=Mathf.Min(Across-1,left+1);x++)
             {
-                ref var sample=ref influence[y*Across+x];
-                if (sample.b==255) continue;
+                int cell=y*Across+x;
+                if (influence[cell].b==255) continue;
                 var delta=new Vector2((x+.5f)*Cell,(y+.5f)*Cell)-at;
                 int strength=BorderLevel+Mathf.RoundToInt(2*(reach-delta.magnitude));
-                if (friendly) sample.r=(byte)Mathf.Max(sample.r,strength);
-                else sample.g=(byte)Mathf.Max(sample.g,strength);
+                seeds.Add((cell,friendly ? strength : -strength));
             }
+        }
+
+        bool SameSeeds()
+        {
+            if (seeds.Count!=previousSeeds.Count) return false;
+            for (int i=0;i<seeds.Count;i++)
+                if (seeds[i]!=previousSeeds[i]) return false;
+            return true;
         }
 
         // Two sweeps over the district approximate travel across it. Adjacent
@@ -154,7 +173,7 @@ namespace Siltline
 
         // Inside a public flag its result wins, including a neutral flag.
         // Preserve a signed distance right through the capture boundary.
-        void Flag(Town town)
+        void Flag(Town town,bool changed)
         {
             bool own=town.Contested || town.Owner==Game.Viewer;
             bool foe=town.Contested || town.Owner==-Game.Viewer;
@@ -165,25 +184,40 @@ namespace Siltline
                 float distance=(new Vector2((x+.5f)*Cell,(y+.5f)*Cell)-town.Center).magnitude;
                 if (distance>reach) continue;
                 int depth=Mathf.FloorToInt(2*(Town.Radius-distance));
-                ref var s=ref influence[y*Across+x];
+                ref var s=ref fronts[y*Across+x];
                 s.r=(byte)(own ? Mathf.Max(s.r,BorderLevel+depth) : Mathf.Min(s.r,BorderLevel-1-depth));
                 s.g=(byte)(foe ? Mathf.Max(s.g,BorderLevel+depth) : Mathf.Min(s.g,BorderLevel-1-depth));
+                if (changed) { s.b=s.r; s.a=s.g; }
             }
         }
 
-        bool Current(Group g) => g.ReportedAt>=0 && g.LostAt<0 && !g.Safe && Game.Ticks-g.ReportedAt<=ReportLife;
-        bool Current(Sighting report) => Game.Ticks-report.At<=ReportLife;
+        // Only a live overlap is contested. Keep the last uncontested field,
+        // including its sub-cell edge, but never feed it back into Spread.
+        internal static (byte own,byte foe) HoldGround(ref (byte own,byte foe) claim,byte own,byte foe)
+        {
+            if (own>=BorderLevel && foe>=BorderLevel) return (own,foe);
+            if ((own>=BorderLevel && claim.foe>=BorderLevel) || (foe>=BorderLevel && claim.own>=BorderLevel))
+                claim=default;
+            if (own>claim.own) claim.own=own;
+            if (foe>claim.foe) claim.foe=foe;
+            return claim;
+        }
+
+        bool Current(Group g) => g.ReportedAt>=0 && g.LostAt<0 && !g.Safe && (uint)(Game.Ticks-g.ReportedAt)<=ReportLife;
+        bool Current(Sighting report) => report.At>=0 && (uint)(Game.Ticks-report.At)<=ReportLife;
         static byte Zone(float own,float foe) => (byte)((own>=BorderLevel-.5f?1:0) | (foe>=BorderLevel-.5f?2:0));
         internal byte ZoneAt(Vector2 p)
         {
             // Match the bilinear texture lookup on either side of a frontier.
             float x=Mathf.Clamp(p.x/Cell-.5f,0,Across-1), y=Mathf.Clamp(p.y/Cell-.5f,0,Down-1);
             int i=(int)y*Across+(int)x, dx=(int)x==Across-1?0:1, dy=(int)y==Down-1?0:Across;
-            var a=influence[i]; var b=influence[i+dx];
-            var c=influence[i+dy]; var d=influence[i+dy+dx];
+            var a=fronts[i]; var b=fronts[i+dx];
+            var c=fronts[i+dy]; var d=fronts[i+dy+dx];
             float u=x-(int)x,v=y-(int)y;
             float Blend(float l,float r,float t,float s) => Mathf.Lerp(Mathf.Lerp(l,r,u),Mathf.Lerp(t,s,u),v);
-            return Zone(Blend(a.r,b.r,c.r,d.r),Blend(a.g,b.g,c.g,d.g));
+            float mix=FrontBlend;
+            return Zone(Mathf.Lerp(Blend(a.b,b.b,c.b,d.b),Blend(a.r,b.r,c.r,d.r),mix),
+                        Mathf.Lerp(Blend(a.a,b.a,c.a,d.a),Blend(a.g,b.g,c.g,d.g),mix));
         }
         internal bool ContestedAt(Vector2 position) => ZoneAt(position)==3;
 
@@ -191,16 +225,22 @@ namespace Siltline
         {
             bool revealed=play.View.RevealEnemies;
             int? observer=revealed || play.SelectedPerson<0 ? null : play.First.Reports[play.SelectedPerson].Key;
+            bool reset=Game.Ticks<lastControlTick || control.viewer!=Game.Viewer || control.seat!=play.Lan.LocalSeat;
+            lastControlTick=Game.Ticks;
+            bool switched=reset || control.revealed!=revealed || control.observer!=observer;
             // Public claims can change immediately before the player pauses.
             int flags=0;
             if (Game.Rules.Towns)
-                foreach (var town in Game.Towns)
+                for (int i=0;i<Game.Towns.Count;i++)
+                {
+                    var town=Game.Towns[i];
                     flags=flags*4+(town.Contested ? 3 : town.Owner+1);
-            if (control.flags==flags && control.viewer==Game.Viewer && control.revealed==revealed && control.observer==observer &&
-                (uint)(Game.Ticks-control.tick)<5) return;
-            control=(Game.Ticks,Game.Viewer,observer,revealed,flags);
-            totalsCurrent=false;
-            for (int i=0;i<influence.Length;i++) influence[i].r=influence[i].g=0;
+                }
+            bool flagsChanged=control.flags!=flags;
+            if (!switched && !flagsChanged && Game.Ticks-control.tick<(play.Paused ? 1 : SurveyTicks)) return;
+            control=(Game.Ticks,Game.Viewer,play.Lan.LocalSeat,observer,revealed,flags);
+
+            seeds.Clear();
             foreach (var site in Game.Sites)
                 if (site.Node && !site.Lost) Presence(site.Position,Skirmish.BaseReach(site),true);
             for (int i=0;i<Game.Foe.Sites.Count;i++)
@@ -214,28 +254,62 @@ namespace Siltline
             foreach (var report in play.Picture.Values)
                 if (Current(report)) Presence(report.Position,Skirmish.PresenceReach,false);
             if (Game.Rules.Towns)
-                foreach (var town in Game.Towns)
+                for (int i=0;i<Game.Towns.Count;i++)
+                {
+                    var town=Game.Towns[i];
                     if (town.Owner!=0 && !town.Contested)
                         Presence(town.Center,Town.Radius+Skirmish.PresenceReach,town.Owner==Game.Viewer);
+                }
+            if (!switched && !flagsChanged && SameSeeds()) return;
+            for (int i=0;i<influence.Length;i++) influence[i].r=influence[i].g=0;
+            foreach (var (cell,strength) in seeds)
+            {
+                ref var s=ref influence[cell];
+                if (strength>0) s.r=(byte)Mathf.Max(s.r,strength);
+                else s.g=(byte)Mathf.Max(s.g,-strength);
+            }
+            (seeds,previousSeeds)=(previousSeeds,seeds);
             Spread(1);
             Spread(-1);
-            if (Game.Rules.Towns)
-                foreach (var town in Game.Towns) Flag(town);
 
-            territory.SetPixels32(influence);
-            territory.Apply(false);
+            // A local observer or a no-fog survey cannot write to headquarters.
+            var claims=observer.HasValue || revealed ? localClaims : commandClaims;
+            if (reset) System.Array.Clear(commandClaims,0,commandClaims.Length);
+            if (switched) System.Array.Clear(localClaims,0,localClaims.Length);
+            for (int i=0;i<fronts.Length;i++)
+            {
+                ref var f=ref fronts[i];
+                var (own,foe)=HoldGround(ref claims[i],influence[i].r,influence[i].g);
+                f=new Color32(own,foe,switched ? own : f.r,switched ? foe : f.g);
+            }
+            if (Game.Rules.Towns)
+                for (int i=0;i<Game.Towns.Count;i++) Flag(Game.Towns[i],switched || flagsChanged);
+            frontStart=Game.Ticks;
+            totalsCurrent=false;
+            territoryDirty=true;
         }
 
         internal void GroundControl()
         {
-            float weight=TerritoryOpacity;
-            if (weight>0) RefreshFieldControl();
-            Shader.SetGlobalFloat(territoryWeight,weight);
+            // Record the journey even at close zoom. Upload only for a visible survey.
+            RefreshFieldControl();
+            if (play.Paused) frontStart=Game.Ticks-SurveyTicks;
+            // Start beyond opening zoom. Ease even a wheel step that skips the band.
+            float target=Mathf.SmoothStep(0,1,Mathf.InverseLerp(42,50,play.Rig.Span));
+            zoomControl=Mathf.Min(target,zoomControl+Time.unscaledDeltaTime*10);
+            Shader.SetGlobalFloat(territoryWeight,GroundOpacity);
+            if (TerritoryOpacity==0 && !(ExpandedMap && layer==MapLayer.Control)) return;
+            if (territoryDirty)
+            {
+                territory.SetPixels32(fronts);
+                territory.Apply(false);
+                territoryDirty=false;
+            }
+            Shader.SetGlobalFloat(territoryBlend,FrontBlend);
         }
 
         void ControlOverlay()
         {
-            RefreshFieldControl();
             // Negative U selects the same survey in Ink without touching the
             // portrait atlas or spending one canvas quad per row of cells.
             Paint(chart,Fade(white,ExpandedMap?1:TerritoryOpacity),new Rect(-2*sheetWidth,0,sheetWidth,SheetHeight));
@@ -273,23 +347,22 @@ namespace Siltline
         void LayerPanel(Rect r)
         {
             if (layer==MapLayer.Supply) { RoutePanel(r); return; }
-            RefreshFieldControl();
             // Only this panel needs area shares. It can open on a cached field while paused.
             if (!totalsCurrent)
             {
                 System.Array.Clear(totals,0,totals.Length);
-                foreach (var s in influence) totals[Zone(s.r,s.g)]++;
+                foreach (var s in fronts) totals[Zone(s.r,s.g)]++;
                 totalsCurrent=true;
             }
             bool controlRevealed=control.revealed;
             Text("Map control",r.x+4,r.y+21,24,white,Type.Heavy);
-            Text(controlRevealed?"Live enemy positions and friendly reports":"Estimated from the latest reports",r.x+4,r.y+47,16,quiet);
+            Text(controlRevealed?"Live enemy positions and friendly reports":"Reported control holds until contested",r.x+4,r.y+47,16,quiet);
             float x=r.x;
             int total=0,rounded=0;
             for (int i=1;i<=4;i++)
             {
                 int k=i%4;
-                float fraction=(float)totals[k]/influence.Length;
+                float fraction=(float)totals[k]/fronts.Length;
                 float y=r.y+104+(i-1)*34;
                 Block(x,r.y+74,r.width*fraction,12,zoneInk[k]);
                 x+=r.width*fraction;
@@ -298,7 +371,7 @@ namespace Siltline
                 total+=totals[k];
                 // A contested town alone is less than 1% of this district.
                 // Never print zero beside a visible patch of occupied ground.
-                int cumulative=Mathf.RoundToInt(1000f*total/influence.Length);
+                int cumulative=Mathf.RoundToInt(1000f*total/fronts.Length);
                 int tenths=cumulative-rounded;
                 string share=tenths==0 && totals[k]>0?"<0.1%":
                     Join(Number(tenths/10),".",Number(tenths%10),"%");

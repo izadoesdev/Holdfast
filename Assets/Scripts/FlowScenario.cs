@@ -518,7 +518,7 @@ namespace Siltline
                 rig.Frame(open ? center+rig.Right*(2*Town.Radius) : center,Mathf.Max(300,(open?600:540)/aspect));
                 for (int i=0;i<4;i++) yield return null;
                 Check(hud.OpenPanel==panel && hud.Pinned==MapLayer.Field && hud.TerritoryOpacity>0 &&
-                    !field.View.RevealEnemies,"missing automatic territory under fog in "+name);
+                    hud.GroundOpacity==0 && !field.View.RevealEnemies,"wide control should stay on the map only in "+name);
                 bool friendly=false,enemy=false;
                 for (int i=0;i<game.Towns.Count;i++)
                 {
@@ -568,7 +568,7 @@ namespace Siltline
             Turn(1);
             rig.Frame(focus,62);
             yield return null;
-            Check(hud.TerritoryOpacity>0,"automatic territory did not return at strategic zoom");
+            Check(hud.GroundOpacity>0,"automatic territory did not return at strategic zoom");
             rig.Frame(focus,span);
             yield return Tap(click:Action.ToggleRoster);
             yield return Tap(click:Action.Group,id:unit.Id);

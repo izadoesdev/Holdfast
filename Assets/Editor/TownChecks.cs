@@ -158,6 +158,19 @@ namespace Siltline.Editor
             return map.Layout.Name+":"+summary+Yards(game);
         }
 
+        static void Territory()
+        {
+            (byte own,byte foe) claim=default;
+            (byte own,byte foe) Survey(byte own,byte foe) => FieldHud.HoldGround(ref claim,own,foe);
+
+            var friendly=Survey(170,0);
+            Require(Survey(0,0)==friendly,"departure erased friendly ground");
+            Require(Survey(160,150)==(160,150),"overlap missed a contest");
+            Require(Survey(0,0)==friendly,"a vanished contest erased or replaced the last owner");
+            Require(Survey(0,159)==(0,159) && Survey(0,0)==(0,159),"enemy advance did not take and hold ground");
+            Require(Survey(160,0)==(160,0),"friendly return left a stale enemy claim");
+        }
+
         static void Flags(Skirmish game)
         {
             var flag=new Town(game.Map,0);
@@ -787,6 +800,7 @@ namespace Siltline.Editor
             while (game.Seconds<100) { game.Tick(); replay.Tick(); }
             Require(game.StateHash()==replay.StateHash() && game.RivalScore>0,"opening stalled or diverged");
             ReportResponse(replay);
+            Territory();
             Flags(replay);
             Forecast(game.Map);
             var loss=new Skirmish(vale,rules,17);
