@@ -90,13 +90,14 @@ namespace Siltline
         internal bool Hosting { get; private set; }
         internal bool Guest { get; private set; }
         internal bool Active => Stage==LanStage.Playing;
+        bool Finished => Active && game.Winner!=0;
         bool Lobby => Stage is LanStage.Waiting or LanStage.Ready;
         internal bool NeedsBuild => Stage==LanStage.Loading && game==null;
         internal bool Behind
         {
             get
             {
-                if (!Active || !Hosting) return false;
+                if (!Active || !Hosting || Finished) return false;
                 foreach (var p in peers) if (p.FinalSync) return true;
                 return game.Ticks-Confirmed>=Hz;
             }
@@ -495,7 +496,7 @@ namespace Siltline
 
         internal void Clock(bool pause,float speed)
         {
-            if (!Active || !ValidSpeed(speed)) return;
+            if (!Active || Finished || !ValidSpeed(speed)) return;
             Publish();
             var w=Begin(Packet.Clock);
             if (Hosting) { Paused=pause; Speed=speed; w.Write(game.Ticks); }
@@ -508,9 +509,9 @@ namespace Siltline
         {
             LastSubmission=null;
             if (!Active) return new Receipt { Error="Waiting for players" };
+            if (Finished) return new Receipt { Error="Battle over" };
             order.Side=LocalSide;
             if (Hosting) return Commit(order,0);
-            if (game.Winner!=0) return new Receipt { Error="Battle over" };
             order.Write(Begin(Packet.Ask),game);
             return link.Send(Payload) ? SentAsk() : new Receipt { Error="Lost connection to the host" };
         }
@@ -614,6 +615,8 @@ namespace Siltline
             if (!p.Link.Send(Payload)) { Drop(p); return; }
             p.Rejoining=p.FinalSync=false;
             seats[p.Seat].Ready=true;
+            // The winning fingerprint includes AI ownership. Play completes the report.
+            if (Finished) return;
             Roster();
             if (aiSide==seats[p.Seat].Side) Handover(aiSide,true);
         }
@@ -645,6 +648,7 @@ namespace Siltline
             if (Lobby || reason==Reason.Removed) tickets[i]=Guid.Empty;
             if (Lobby) seats[i]=default;
             else seats[i].Connected=seats[i].Ready=false;
+            if (Finished) return;
             if (Lobby && Versus!=(Count(-1)>0)) Configure(Map,Rules);
             else Roster();
             string notice=seat.Name+" left";
@@ -655,15 +659,22 @@ namespace Siltline
             if (Stage==LanStage.Loading) TryStart();
         }
 
+        // Only admitted rejoiners still owe us Loaded or Caught after victory.
+        bool CanReceive(Peer p) => !Finished || p.Rejoining;
+
         internal void Poll()
         {
-            if (link==null) return;
-            if (Active && game.Winner!=0)
+            for (int i=peers.Count-1;i>=0;i--)
             {
-                // The winning frame may still be queued behind a partial send.
-                foreach (var p in peers) p.Link.Poll(receive:false);
-                return;
+                if (i>=peers.Count) continue;
+                var p=peers[i];
+                if (Finished && p.Seat<0) { Drop(p,Reason.Started); continue; }
+                // Keep flushing a queued winning Frame or Play on every stream.
+                bool receive=CanReceive(p);
+                p.Link.Poll(receive);
+                if (receive) Poll(p);
             }
+            if (link==null || Finished) return;
             link.Poll();
             if (Guest)
             {
@@ -681,13 +692,6 @@ namespace Siltline
             }
             if (link.Error!=null) { Fail(link.Error); return; }
             if (!Hosting) return;
-            for (int i=peers.Count-1;i>=0;i--)
-            {
-                if (i>=peers.Count) continue;
-                var p=peers[i];
-                p.Link.Poll();
-                Poll(p);
-            }
             for (int i=1;i<MaxPlayers;i++)
             {
                 var guest=link.Accept();
@@ -714,7 +718,7 @@ namespace Siltline
                     if (type is not (Packet.Ask or Packet.Commit)) Check(packet.Length<=LanLink.MaxControlPacket);
                     if (Hosting) FromGuest(p,type,r);
                     else FromHost(type,r,packet);
-                    if (!p.Link.Connected) return;
+                    if (!p.Link.Connected || !CanReceive(p)) return;
                 }
             }
             catch (Exception e) when (Malformed(e))
@@ -745,7 +749,7 @@ namespace Siltline
                 return;
             }
             if (p.Rejoining) Replay(p);
-            if (!Hosting || p.Seat<0 || p.Ping!=0 || now-p.PingAt<1) return;
+            if (!Hosting || Finished || p.Seat<0 || p.Ping!=0 || now-p.PingAt<1) return;
             p.PingAt=now;
             p.Ping=++ping;
             Begin(Packet.Ping).Write(p.Ping);

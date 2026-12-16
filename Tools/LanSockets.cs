@@ -6,7 +6,7 @@
 // mkdir -p Logs/LanSockets
 // "$sdk/dotnet" "$roslyn/csc.dll" -nologo -langversion:9 -nostdlib+ -optimize+ "${refs[@]}" -out:Logs/LanSockets/LanSockets.dll Assets/Scripts/{LanLink,LanSession,Simulation/MatchRules}.cs Tools/LanSockets.cs &&
 // "$sdk/dotnet" exec --runtimeconfig "$roslyn/csc.runtimeconfig.json" Logs/LanSockets/LanSockets.dll
-// Pass --offline to run just the packet checks without opening sockets.
+// Pass --offline to run just the packet checks (local Unix streams, no TCP/UDP).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -14,6 +14,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Threading;
 
 namespace Siltline
@@ -73,7 +74,7 @@ namespace Siltline
     // Test-only access to each client's real stream, below the trusted UI.
     internal sealed partial class LanSession
     {
-        internal void CheckTransitions()
+        void PrepareLobby()
         {
             ConfigureHost();
             link=new LanLink();
@@ -81,6 +82,11 @@ namespace Siltline
             seats[0]=new LanSeat { Name="Host", Side=1, Host=true, Ready=true, Connected=true };
             Set(LanStage.Waiting,"");
             Configure(District.Alder,new MatchRules(BattleMode.Conquest));
+        }
+
+        internal void CheckTransitions()
+        {
+            PrepareLobby();
             var peer=new Peer(new LanLink());
             void Deliver()
             {
@@ -271,6 +277,162 @@ namespace Siltline
             Check(Active && game.Winner!=0 && late.State==LanOrderState.Cleared && LastSubmission==null);
             Check(Submit(default).Error=="Battle over");
         }
+
+#if !UNITY_WEBGL
+        // Exercise LanLink's real framing, backpressure and Poll without a network listener.
+        Peer ConnectLocal(LanSession guest)
+        {
+            static LanLink Stream(Socket socket,bool fromGuest)
+            {
+                // Ready also sets TCP-only options, which Unix sockets reject.
+                const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+                socket.Blocking=false;
+                socket.SendBufferSize=4096;
+                var stream=new LanLink();
+                typeof(LanLink).GetField("peer",flags).SetValue(stream,socket);
+                typeof(LanLink).GetField("fromGuest",flags).SetValue(stream,fromGuest);
+                typeof(LanLink).GetProperty("Connected",flags).SetValue(stream,true);
+                return stream;
+            }
+
+            using var listener=new Socket(AddressFamily.Unix,SocketType.Stream,ProtocolType.Unspecified);
+            var address=new UnixDomainSocketEndPoint(Path.Combine("Logs/LanSockets",Path.GetRandomFileName()));
+            listener.Bind(address);
+            listener.Listen(1);
+            var client=new Socket(AddressFamily.Unix,SocketType.Stream,ProtocolType.Unspecified);
+            client.Connect(address);
+            var peer=new Peer(Stream(listener.Accept(),true));
+            peers.Add(peer);
+            guest.link=Stream(client,false);
+            guest.server=new Peer(guest.link);
+            guest.Guest=true;
+            guest.Set(LanStage.Connecting,"");
+            guest.Poll(); // Hello carries the saved ticket on reconnect.
+            return peer;
+        }
+
+        Peer StartLocal(LanSession guest)
+        {
+            PrepareLobby();
+            var peer=ConnectLocal(guest);
+            Poll();
+            SetSide(peer.Seat,-1);
+            guest.Poll();
+            guest.SetReady(true);
+            Poll();
+            Start(false);
+            Loaded(new Skirmish(this));
+            guest.Poll();
+            guest.Loaded(new Skirmish(guest));
+            Poll();
+            guest.Poll();
+            Check(Active && guest.Active && guest.LocalSide==-1);
+            return peer;
+        }
+
+        void ReceiveVictory(LanSession guest,Peer peer,LanStage stage=LanStage.Playing)
+        {
+            for (int i=0;i<100;i++)
+            {
+                Poll();
+                guest.Poll();
+                guest.Advance(Skirmish.Step);
+                if (guest.Stage==stage && guest.game?.Winner==game.Winner && guest.pending.Count==0) return;
+            }
+            throw new InvalidOperationException($"Victory stalled at {peer.Cursor}/{history.Count} entries, guest {guest.Stage} tick {guest.game?.Ticks}/{game.Ticks}");
+        }
+
+        internal void CheckReplayVictory(bool loaded)
+        {
+            using var guest=new LanSession("test");
+            var peer=StartLocal(guest);
+            var token=guest.ticket;
+            Drop(peer);
+            guest.Dispose();
+            Check(game.Computer==-1 && token!=Guid.Empty);
+            // A guest still loading at victory must cross more than one replay batch.
+            int ticks=loaded ? Hz : 33*Hz;
+            for (int i=0;i<ticks;i++) { game.Tick(); Publish(); }
+            peer=ConnectLocal(guest);
+            Poll();
+            guest.Poll();
+            Check(peer.Rejoining && guest.NeedsBuild && guest.ticket==token);
+            game.WinAt=game.Ticks+1;
+            guest.Loaded(new Skirmish(guest) { WinAt=game.WinAt });
+            if (loaded)
+            {
+                Poll(); // The host wins while the previous tail's Sync is in flight.
+                Check(peer.Checksum.HasValue && peer.Boundary==game.Ticks);
+            }
+            game.Tick();
+            Publish();
+            int entries=history.Count;
+            uint final=game.LanFingerprint();
+            ReceiveVictory(guest,peer,LanStage.Loading);
+            Check(guest.rejoining && peer.Boundary==game.Ticks && peer.Cursor==entries && !Behind);
+            var last=history[entries-1];
+            Check(last.tick==game.Ticks && (Packet)last.data[0]==Packet.Frame);
+            // A second packet in the very same read as Caught must not revive gameplay.
+            guest.Inject(-1,42);
+            guest.Begin(Packet.Clock).Write(true);
+            guest.writer.Write(4f);
+            Check(guest.link.Send(guest.Payload));
+            ReceiveVictory(guest,peer);
+            Check(guest.Confirmed==game.Ticks &&
+                guest.game.LanFingerprint()==final && game.LanFingerprint()==final && history.Count==entries);
+            Check(!Paused && Speed==1 && !peer.Rejoining && !peer.FinalSync && seats[peer.Seat].Ready &&
+                guest.LastSubmission==null && tickets[peer.Seat]==token && game.Computer==-1);
+            Console.WriteLine($"PASS victory with {(loaded?"Sync":"Loaded")} in flight, replayed {entries} entries through tick {guest.Confirmed}, matching hash {final:X8}, AI and ticket retained");
+        }
+
+        internal void CheckBufferedVictory()
+        {
+            using var guest=new LanSession("test");
+            var peer=StartLocal(guest);
+            Check(guest.Submit(new BattleOrder { Value=1 }).Pending);
+            var late=guest.LastSubmission;
+            guest.Clock(true,4);
+            // Fill the stream with valid packets until the winning frame must queue.
+            for (int i=0;i<4096 && peer.Link.Writable;i++) Roster();
+            Check(peer.Link.Connected && !peer.Link.Writable);
+            long sent=peer.Link.BytesSent;
+            game.WinAt=guest.game.WinAt=1;
+            game.Tick();
+            Publish();
+            Check(peer.Link.BytesSent==sent);
+            uint final=game.LanFingerprint();
+            ReceiveVictory(guest,peer);
+            Check(peer.Link.BytesSent>sent &&
+                guest.game.LanFingerprint()==final && late.State==LanOrderState.Cleared && guest.LastSubmission==null);
+            Clock(true,4);
+            Check(Submit(default).Error=="Battle over" && !Paused && Speed==1 && game.LanFingerprint()==final);
+        }
+
+        internal void CheckVictoryTimeout()
+        {
+            using var guest=new LanSession("test");
+            var peer=StartLocal(guest);
+            Drop(peer);
+            guest.Dispose();
+            peer=ConnectLocal(guest);
+            Poll();
+            guest.Poll();
+            Poll(); // Drain the Pong but withhold Loaded.
+            Check(peer.Rejoining && peer.Hash==null && guest.NeedsBuild);
+            using var late=new LanSession("test");
+            var handshake=ConnectLocal(late);
+            game.WinAt=1;
+            game.Tick();
+            Publish();
+            Poll();
+            Check(!handshake.Link.Connected && peer.Link.Connected && peers.Count==1);
+            peer.Received=Now-121;
+            Poll();
+            guest.Poll();
+            Check(peers.Count==0 && !seats[peer.Seat].Connected && tickets[peer.Seat]==guest.ticket &&
+                guest.Stage==LanStage.Failed && guest.Status==Message(Reason.Timeout) && game.Computer==-1);
+        }
+#endif
 
         internal long Traffic => link.BytesSent+link.BytesReceived;
         internal void Inject(int side,int value,bool trailing=false)
@@ -544,6 +706,13 @@ namespace Siltline
             Console.WriteLine("PASS lobby edits across start and failed rejoin with ticket recovery");
             using (var session=new LanSession("test")) session.CheckSubmissions();
             Console.WriteLine("PASS local order matching, application errors, early refusal, disconnect, replay, victory and reentrant leave");
+#if !UNITY_WEBGL
+            using (var session=new LanSession("test")) session.CheckReplayVictory(loaded:true);
+            using (var session=new LanSession("test")) session.CheckReplayVictory(loaded:false);
+            using (var session=new LanSession("test")) session.CheckBufferedVictory();
+            using (var session=new LanSession("test")) session.CheckVictoryTimeout();
+            Console.WriteLine("PASS queued victory drains, late gameplay ignored, pending order cleared, unfinished handshake closed and stalled rebuild timed out");
+#endif
             if (args.Contains("--offline")) return;
             using (var probe=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp))
             {
