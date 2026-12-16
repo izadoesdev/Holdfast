@@ -753,11 +753,13 @@ namespace Siltline
             return fallback;
         }
 
+        const int LineLimit=90;
+
         string PathError(Force f, Works type, List<Vector2> path,bool link=false,TrenchHub? draft=null)
         {
             float length=Assignment.PathLength(path);
             if (length < (link ? .5f : 3)) return "Drag a longer line";
-            if (length > 90) return "Keep it under 90 m";
+            if (length > LineLimit) return "Keep it under 90 m";
             bool cut = type == Works.Trench;
             var plan = Blueprint.Of(type);
             float checkedAt = -10, walked = 0;
@@ -806,17 +808,19 @@ namespace Siltline
         // Player placement: a building at a point or a line along a dragged path,
         // for the selected builders (after their current job with queue), or for
         // whichever idle crew picks it up.
-        public string Commission(Works type, Vector2 at, List<Vector2> path, float yaw, IList<Group> builders, bool queue, int side=1)
+        public string Commission(Works type, Vector2 at, List<Vector2> path, float yaw, IList<Group> builders, bool queue,
+            int side=1, TrenchShape shape=TrenchShape.Zigzag)
         {
             var crews = new List<Section>();
             var plan = Blueprint.Of(type);
             if (builders != null)
                 foreach (var g in builders)
                     if (g.Side==side && Orderable(g) && plan.CanBuild(g.Role)) crews.Add(Team(g));
-            return Commission(Of(side),type,at,path,yaw,crews,queue).Error;
+            return Commission(Of(side),type,at,path,yaw,crews,queue,shape).Error;
         }
 
-        internal OrderCheck Commission(Force f, Works type, Vector2 at, List<Vector2> path, float yaw, List<Section> crews, bool queue)
+        internal OrderCheck Commission(Force f, Works type, Vector2 at, List<Vector2> path, float yaw, List<Section> crews,
+            bool queue, TrenchShape shape=TrenchShape.Zigzag)
         {
             var plan = Blueprint.Of(type);
             var result=CheckBuild(f,type);
@@ -824,7 +828,7 @@ namespace Siltline
             var job = new Assignment { Type = type, Side = f.Side, Yaw = yaw, Start = at, End = at };
             if (plan.Line)
             {
-                result=CheckLine(f,type,path,out var route,out _,out _);
+                result=CheckLine(f,type,path,out var route,out _,out _,shape:shape);
                 if (!result.Success) return result;
                 job.Path.AddRange(route);
                 job.Measure();
@@ -882,6 +886,49 @@ namespace Siltline
             return route;
         }
 
+        // Carry the bay spacing across drag samples. Shift a whole span together
+        // so a bend within it survives and the two returns stay parallel.
+        static void TrenchBays(List<Vector2> path,List<Vector2> result)
+        {
+            const float span=4, depth=1.5f;
+            float length=Assignment.PathLength(path);
+            result.Clear();
+            if (length>LineLimit || length<2*span)
+            {
+                result.AddRange(path);
+                return;
+            }
+            result.Add(path[0]);
+            int edges=2*Mathf.FloorToInt(length/(2*span)), first=-1;
+            float walked=0, next=span*.5f;
+            for (int i=1;i<path.Count;i++)
+            {
+                var delta=path[i]-path[i-1];
+                float leg=delta.magnitude;
+                while (edges>0 && next<=walked+leg)
+                {
+                    var point=path[i-1]+delta*((next-walked)/leg);
+                    result.Add(point);
+                    if (first<0)
+                    {
+                        first=result.Count;
+                        result.Add(point);
+                    }
+                    else
+                    {
+                        var shift=Vector2.Perpendicular(point-result[first]).normalized*depth;
+                        for (int j=first;j<result.Count;j++) result[j]+=shift;
+                        result.Add(point);
+                        first=-1;
+                    }
+                    next+=span;
+                    edges--;
+                }
+                walked+=leg;
+                if (!result[result.Count-1].Equals(path[i])) result.Add(path[i]);
+            }
+        }
+
         // Fighting trenches zigzag, so nobody can fire straight down their length.
         // Each line gets its own uneven rhythm from where it starts: bays of 3.4 to
         // 5.8 m, set 0.75 to 1.7 m off the drawn line, mostly alternating sides.
@@ -891,6 +938,11 @@ namespace Siltline
         {
             float length=Assignment.PathLength(path);
             result.Clear();
+            if (!float.IsFinite(length))
+            {
+                result.AddRange(path);
+                return;
+            }
             result.Add(path[0]);
             Vector2 Along(float metres, out Vector2 tangent)
             {
@@ -915,10 +967,18 @@ namespace Siltline
             }
             int side = Next() < .5f ? 1 : -1;
             if (mirror) side=-side;
+            float walked=0;
             for (float at = Mathf.Lerp(3.4f,5.8f,Next()); at < length-2.2f; at += Mathf.Lerp(3.4f,5.8f,Next()))
             {
                 var p = Along(at,out var tangent);
                 result.Add(p+Vector2.Perpendicular(tangent)*side*Mathf.Lerp(.75f,1.7f,Next()));
+                // A long stroke can shorten around bends. Stop only once the
+                // generated line itself is already too long to commission.
+                if (length>LineLimit)
+                {
+                    walked+=(result[result.Count-1]-result[result.Count-2]).magnitude;
+                    if (walked>LineLimit) break;
+                }
                 if (Next() > .2f) side = -side;
             }
             result.Add(path[path.Count-1]);

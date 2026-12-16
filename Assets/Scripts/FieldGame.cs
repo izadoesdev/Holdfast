@@ -22,7 +22,8 @@ namespace Siltline
         FindReport, VisitReport, NextAlert, ReturnView,
         AutoResearch, PrioritizeStudy, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
-        GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter
+        GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
+        TrenchShape
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -126,6 +127,7 @@ namespace Siltline
         internal int AccessLength { get; private set; }
         internal bool FreePlacement => Mode==Tool.Build && !Plan.Line && !CommandHeld && Keyboard.current?.vKey.isPressed==true;
         Vector2? trenchStart;
+        internal TrenchShape Shape { get; private set; }
         internal bool Linking => trenchStart.HasValue;
         internal TrenchEnd From, To;
         internal bool Fitted => Mode==Tool.Build && !Plan.Line && Conversion==null &&
@@ -1601,7 +1603,7 @@ namespace Siltline
                 var receipt=Order(new(Request.Commission,value:(int)Construction,flag:shift)
                 {
                     Teams=Selection,Point=at,Yaw=BuildYaw,Connect=connect,
-                    Path=connect ? AccessRoute : path,Watch=Watch
+                    Path=connect ? AccessRoute : path,Watch=Watch,Shape=Shape
                 });
                 string error=receipt.Error;
                 bool linked=receipt.Linked;
@@ -1709,7 +1711,7 @@ namespace Siltline
 
         void PreviewLine()
         {
-            var problem=Game.PlanLine(Game.Own,Construction,Drawn(),out var route,out From,out To,trenchPreview);
+            var problem=Game.PlanLine(Game.Own,Construction,Drawn(),out var route,out From,out To,trenchPreview,shape:Shape);
             if (Construction==Works.Trench && !Linking && !DiggingIn && (!Dragging || LineClick))
             {
                 // Before the first click, resolve just the landing with the same
@@ -1736,7 +1738,7 @@ namespace Siltline
             else drawing.Add(trenchStart ?? WorldMouse);
             if (drawing.Count<2 || (WorldMouse-drawing[drawing.Count-1]).sqrMagnitude>.0001f) drawing.Add(WorldMouse);
             // Smooth pen jitter without moving either landing or cutting sharp corners.
-            if (Construction==Works.Trench && drawing.Count>2)
+            if (Construction==Works.Trench && Shape!=TrenchShape.Drawn && drawing.Count>2)
                 for (int i=1;i<drawing.Count-1;i++)
                     drawing[i]+=Vector2.ClampMagnitude((drawing[i-1]+drawing[i+1]-2*drawing[i])*.2f,.35f);
             return drawing;
@@ -1755,6 +1757,7 @@ namespace Siltline
         {
             House=null;
             DiggingIn=false;
+            Shape=TrenchShape.Zigzag;
             AccessLength=0;
             NearbyPlot=null;
             searchIndex=0;
@@ -2382,6 +2385,14 @@ namespace Siltline
                     var post=buy.Site;
                     string route=post!=null ? $"{post.Parent?.Name} to {post.Name}" : Game.DepotName;
                     Result(Order(buy).Error,$"{model.Name} / {route} / {Game.Own.DispatchSeconds(role)}s");
+                    break;
+                case Action.TrenchShape:
+                    if (Mode==Tool.Build && Construction==Works.Trench && !DiggingIn && !Dragging &&
+                        (uint)id<=(uint)TrenchShape.Straight)
+                    {
+                        Shape=(TrenchShape)id;
+                        Message=null;
+                    }
                     break;
                 case Action.Trench: BeginBuild(Works.Trench); break;
                 case Action.ForwardBase: BeginBuild(Works.ForwardBase); break;

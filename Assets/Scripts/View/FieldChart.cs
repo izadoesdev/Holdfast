@@ -1517,8 +1517,7 @@ namespace Siltline
             if (!ExpandedMap && play.Mode!=Tool.Select)
             {
                 // Never cover the live price or a selection control while comparing cards.
-                float price=card.width>0?card.y-26:h-40;
-                y=Mathf.Min(y,price-34);
+                y=Mathf.Min(y,PlacementY(out _)-34);
             }
             if (ResearchOpen && hoveredStudy is Rect study)
                 Tag(text,new Vector2(mouse.x,study.center.y<h*.5f ? study.yMax+20 : study.yMin-20),paper,15);
@@ -1632,6 +1631,58 @@ namespace Siltline
             DirectionArrow(a,(b-a).normalized,amber,68);
         }
 
+        static readonly (TrenchShape shape,string name,Vector2[] line)[] trenchShapes =
+        {
+            (TrenchShape.Zigzag,"ZIGZAG",new Vector2[] {
+                new(-32,6),new(-20,-7),new(-7,6),new(6,-7),new(19,6),new(32,-7) }),
+            (TrenchShape.Bays,"BAYS",new Vector2[] {
+                new(-32,6),new(-24,6),new(-24,-6),new(-8,-6),new(-8,6),
+                new(8,6),new(8,-6),new(24,-6),new(24,6),new(32,6) }),
+            (TrenchShape.Drawn,"AS DRAWN",new Vector2[] {
+                new(-32,1),new(-27,-5),new(-21,-7),new(-10,-3),new(0,-2),
+                new(6,0),new(13,6),new(19,7),new(26,4),new(32,-1) }),
+            (TrenchShape.Straight,"STRAIGHT",new Vector2[] { new(-32,0),new(32,0) })
+        };
+        const int ShapeWidth=96, ShapeHeight=56;
+
+        float PlacementY(out Rect palette)
+        {
+            float y=card.width>0 ? card.y-26 : h-40;
+            palette=default;
+            if (play.Mode!=Tool.Build || play.Construction!=Works.Trench || play.DiggingIn) return y;
+            // Share the bottom edge with the selection. Wrap before shrinking the targets.
+            float right=w-Side-12, bottom=h-(play.Prefs.Stats.Enabled ? 36 : 12);
+            int rows=right-card.xMax>=trenchShapes.Length*ShapeWidth ? 1 : 2;
+            float width=trenchShapes.Length*ShapeWidth/rows;
+            palette=new Rect(right-width,bottom-rows*ShapeHeight,width,rows*ShapeHeight);
+            return Mathf.Min(y,palette.y-26);
+        }
+
+        void TrenchPalette(Rect box)
+        {
+            // A stroke begun on the ground keeps the pointer all the way to release.
+            if (play.Dragging && Grow(box,8).Contains(mouse)) return;
+            TopPlate(box);
+            int columns=(int)box.width/ShapeWidth;
+            for (int i=0;i<trenchShapes.Length;i++)
+            {
+                var (shape,name,line)=trenchShapes[i];
+                var cell=new Rect(box.x+i%columns*ShapeWidth,box.y+i/columns*ShapeHeight,ShapeWidth,ShapeHeight);
+                bool hot=!play.Dragging && Hitbox(cell,Action.TrenchShape,id:(int)shape);
+                if (hot) Paint(Grow(cell,-3),Fade(paper,.10f));
+                bool active=play.Shape==shape;
+                var tint=active ? amber : hot ? white : ice;
+                var origin=new Vector2(cell.center.x,cell.y+17);
+                for (int j=1;j<line.Length;j++)
+                {
+                    Stroke(origin+line[j-1],origin+line[j],3,tint);
+                    if (j>1) Dot(origin+line[j-1],3,tint);
+                }
+                Text(name,cell.center.x,cell.y+39,16,tint,Type.Heavy,Align.Center,.4f,cell.width-8);
+                if (active) Block(cell.center.x-32,cell.yMax-3,64,3,amber);
+            }
+        }
+
         void Placement()
         {
             if (play.Mode==Tool.AimMission)
@@ -1647,16 +1698,21 @@ namespace Siltline
                 return;
             }
             var plan=play.Plan;
+            float priceY=PlacementY(out var palette);
+            if (palette.width>0) TrenchPalette(palette);
             int length=play.PreviewLength;
             bool invalid=!play.OverHud && play.Invalid!=null && !(play.Linking && length==0);
             var color=invalid?new Color32(255,85,76,255):new Color32(93,247,150,255);
-            if (play.Mode==Tool.Build && !play.OverHud)
+            // The live line and its length already confirm a valid stroke.
+            if (play.Mode==Tool.Build && !play.OverHud && (invalid || !plan.Line || play.PreviewRoute==null))
             {
                 bool separate=plan.Type is Works.ForwardBase or Works.Outpost && play.AccessLength==0 && !play.From.Attached;
                 string verdict=invalid?PlacementReason(play.Invalid):play.UsingPlot?"Fits here  /  Click to build":separate ? play.FreePlacement?"Place without a trench":
-                    Phrase("No clear link within {0} m  /  T to dig manually",Skirmish.AccessLimit):plan.Line && play.PreviewRoute==null?"Start here":
-                    play.Conversion!=null?"Ready to convert":plan.Line?"Ready to draw":"Ready to build";
-                Tag(verdict,new Vector2(mouse.x,mouse.y>76?mouse.y-43:mouse.y+47),color,15);
+                    Phrase("No clear link within {0} m  /  T to dig manually",Skirmish.AccessLimit):plan.Line?"Start here":
+                    play.Conversion!=null?"Ready to convert":"Ready to build";
+                float verdictY=mouse.y>76?mouse.y-43:mouse.y+47;
+                if (palette.width>0) verdictY=Mathf.Min(verdictY,priceY-34);
+                Tag(verdict,new Vector2(mouse.x,verdictY),color,15);
             }
             if (play.Mode==Tool.Build && !plan.Line && !play.OverHud && play.Conversion==null)
             {
@@ -1701,7 +1757,7 @@ namespace Siltline
                 invalid && play.Mode==Tool.Build ? plan.NeedsBase ?
                 "Inside a base ring   /   Find open ground in the sidebar   /   Esc cancels" :
                 Phrase("Build near a base or within {0} m of a unit   /   Esc cancels",(int)Skirmish.PresenceReach) : PlacementLabel(length);
-            Tag(help,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),invalid?paper:amber,16);
+            Tag(help,new Vector2((w-Side)*.5f,priceY),invalid?paper:amber,16);
         }
     }
 }

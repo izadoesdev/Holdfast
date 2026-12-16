@@ -108,8 +108,14 @@ Choose a card and point at the field. Green means you can place the order.
 If the preview is red, read the reason. **Find open ground** moves the
 camera to a possible site. Click to commit.
 
-Press **T** and click both ends of a trench, or draw it by dragging.
-For a bend, click the start, then press at the bend and drag to the end.
+Press **T** and choose a trench shape. **Zigzag** adds irregular bends.
+**Bays** adds a rectangular offset for each full 8 m of the line.
+**As drawn** follows your drag. **Straight** uses just the two ends.
+The extra distance around bends counts toward the 90 m limit and digging time.
+
+Click the two ends or drag a line. For a bend, click the start, then
+press at the bend and drag to the end. You can switch shapes after
+picking the start.
 The two edges show the width of the cut. A short dotted line to a
 highlighted opening shows where the trench will join it. Hold **Shift**
 as you place the second point to keep drawing from that end.

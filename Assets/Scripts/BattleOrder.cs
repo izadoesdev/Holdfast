@@ -40,6 +40,14 @@ namespace Siltline
         internal List<Vector2> Path;
         internal PostRoster Watch;
 
+        // Commission creates a job, so it has no ticket yet. Its second
+        // integer carries the stroke choice. Zero keeps the original path.
+        internal TrenchShape Shape
+        {
+            readonly get => (TrenchShape)Ticket;
+            set => Ticket=(int)value;
+        }
+
         internal BattleOrder(Request kind, Group unit=null, int value=0, bool flag=false) : this()
         {
             Side=1;
@@ -100,7 +108,7 @@ namespace Siltline
                     int first=force.Works.Count;
                     result.Error=Connect
                         ? game.PlaceConnected(type,Point,Yaw,Teams,Flag,Path,out result.Linked,side)
-                        : game.Commission(type,Point,Path,Yaw,Teams,Flag,side);
+                        : game.Commission(type,Point,Path,Yaw,Teams,Flag,side,Shape);
                     if (result.Ok && type==Works.Outpost) game.SetWatch(force.Works[first],Watch);
                     break;
                 case Request.Convert: result.Error=game.Adapt(House,(Works)Value,Teams,Flag,side); break;
@@ -269,6 +277,7 @@ namespace Siltline
                 case Request.Commission:
                     if ((uint)Value>=Blueprint.Catalog.Length) return false;
                     var plan=Blueprint.Of((Works)Value);
+                    if ((uint)Shape>(plan.Type==Works.Trench ? (uint)TrenchShape.Straight : 0u)) return false;
                     return plan.Placeable && (Connect ? !plan.Line && Path?.Count>=2 :
                         plan.Line ? Path?.Count>=2 : Path==null);
                 case Request.PostTeam: return Site!=null && System.Array.IndexOf(Skirmish.WatchRoles,(Role)Value)>=0;

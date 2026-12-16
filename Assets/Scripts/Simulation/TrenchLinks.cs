@@ -3,6 +3,8 @@ using UnityEngine;
 
 namespace Siltline
 {
+    public enum TrenchShape { Zigzag, Bays, Drawn, Straight }
+
     // The same four landings are used by the cursor, the work order and the
     // finished boards. Keep the trough and its spoil outside the foundation.
     internal readonly struct TrenchHub
@@ -665,9 +667,17 @@ namespace Siltline
             return result;
         }
 
+        readonly List<Vector2> lineEnds=new(2);
+        List<Vector2> Endpoints(Vector2 a,Vector2 b)
+        {
+            lineEnds.Clear();
+            lineEnds.Add(a);
+            lineEnds.Add(b);
+            return lineEnds;
+        }
+
         // Prefer the nearest cut or base. Access still takes a crew and time.
         internal const int AccessLimit=60;
-        readonly List<Vector2> accessEnds=new(2);
         readonly List<Vector2> staffAccess=new(12);
         internal int PreviewAccess(Works type,Vector2 at,float yaw,List<Vector2> route,
             out TrenchEnd from,out TrenchEnd to) =>
@@ -704,10 +714,8 @@ namespace Siltline
             {
                 bool trench=(i==0)==cutFirst;
                 if (trench ? !cut.Attached : !site.HasValue) continue;
-                accessEnds.Clear();
-                accessEnds.Add(at);
-                accessEnds.Add(trench ? cut.Point : site.Value);
-                if (PlanLine(owner,Works.Trench,accessEnds,out _,out var a,out var b,route,draft)!=null ||
+                var ends=Endpoints(at,trench ? cut.Point : site.Value);
+                if (PlanLine(owner,Works.Trench,ends,out _,out var a,out var b,route,draft)!=null ||
                     !a.Planned || a.Sill==a.Point || !b.Attached) continue;
                 int metres=Mathf.CeilToInt(Assignment.PathLength(route));
                 if (metres>AccessLimit) continue;
@@ -750,11 +758,9 @@ namespace Siltline
             bool matches=false;
             for (int face=0;face<4;face++) matches|=hub.Port(face)==preview[0];
             if (!matches) return false;
-            accessEnds.Clear();
-            accessEnds.Add(preview[0]);
-            accessEnds.Add(preview[preview.Count-1]);
+            var ends=Endpoints(preview[0],preview[preview.Count-1]);
             var job=new Assignment { Type=Works.Trench, Side=owner.Side };
-            if (PlanLine(owner,Works.Trench,accessEnds,out _,out var from,out var to,job.Path)!=null ||
+            if (PlanLine(owner,Works.Trench,ends,out _,out var from,out var to,job.Path)!=null ||
                 !from.Planned || !to.Attached || job.Path.Count!=preview.Count) return false;
             for (int i=0;i<preview.Count;i++) if (job.Path[i]!=preview[i]) return false;
             job.Measure();
@@ -817,7 +823,7 @@ namespace Siltline
         bool Bypass(Force owner,Vector2 a,Vector2 b,List<Vector2> route,TrenchHub? draft)
         {
             var d=b-a;
-            if (d.sqrMagnitude<7*7 || d.sqrMagnitude>90*90) return false;
+            if (d.sqrMagnitude<7*7 || d.sqrMagnitude>LineLimit*LineLimit) return false;
             var across=Vector2.Perpendicular(d).normalized;
             for (int width=4;width<=8;width+=4)
             for (int side=-1;side<=1;side+=2)
@@ -839,11 +845,13 @@ namespace Siltline
         // Resolve geometry before pricing: having fewer supplies must never
         // change the physical path between preview and commission.
         internal string PlanLine(Force owner,Works type,List<Vector2> raw,out List<Vector2> route,
-            out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null,TrenchHub? draft=null) =>
-            CheckLine(owner,type,raw,out route,out from,out to,buffer,draft).Error;
+            out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null,TrenchHub? draft=null,
+            TrenchShape shape=TrenchShape.Zigzag) =>
+            CheckLine(owner,type,raw,out route,out from,out to,buffer,draft,shape).Error;
 
         OrderCheck CheckLine(Force owner,Works type,List<Vector2> raw,out List<Vector2> route,
-            out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null,TrenchHub? draft=null)
+            out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null,TrenchHub? draft=null,
+            TrenchShape shape=TrenchShape.Zigzag)
         {
             from=to=default;
             route=raw;
@@ -851,6 +859,8 @@ namespace Siltline
             string error;
             if (type==Works.Trench)
             {
+                // A straight drag chooses the same building faces as two clicks.
+                if (shape==TrenchShape.Straight && raw.Count>2) raw=Endpoints(raw[0],raw[raw.Count-1]);
                 from=Join(owner,raw,false,draft);
                 to=Join(owner,raw,true);
                 int first=Trim(raw,from,0,1), last=Trim(raw,to,raw.Count-1,-1);
@@ -866,9 +876,15 @@ namespace Siltline
                 bool reverse=link && raw.Count==2 && (from.Point.x>to.Point.x ||
                     from.Point.x==to.Point.x && from.Point.y>to.Point.y);
                 if (reverse) centerline.Reverse();
-                Zigzag(centerline,route);
+                if (shape==TrenchShape.Zigzag) Zigzag(centerline,route);
+                else if (shape==TrenchShape.Bays) TrenchBays(centerline,route);
+                else
+                {
+                    route.Clear();
+                    route.AddRange(centerline);
+                }
                 error=PathError(owner,type,route,link,draft);
-                bool adjustable=(from.Attached || to.Attached) && route.Count>2;
+                bool adjustable=shape==TrenchShape.Zigzag && (from.Attached || to.Attached) && route.Count>2;
                 if (error!=null && adjustable)
                 {
                     // Snapping shifts the bends. Try their mirror before flattening the branch.
