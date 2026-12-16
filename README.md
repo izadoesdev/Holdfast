@@ -91,10 +91,12 @@ Use the up and down arrows to move through the main menu, pause menu or
 settings categories. Enter opens the selected menu item. Restarting or
 leaving a battle requires confirmation.
 
-Use the six buttons at top right to open **Units**, **Build**, **Recruit**,
-**Map**, **Research** or **Radio**. The highlighted button shows which panel is
-open. Select it again, use **Close**, or press Esc to return to the field.
-Press **Z** to cycle building tabs or **R** to cycle recruitment tabs.
+Use the buttons at top right to open **Units**, **Build**, **Recruit**,
+**Support**, **Map**, **Research** or **Radio**. With the roster hidden,
+**Home** replaces **Units**. To return to the field, select the highlighted
+button again, use **Close** or press Esc.
+Press **Z** to cycle building tabs. **R** cycles through **Infantry**,
+**Ground** and **Support**, then closes the panel.
 Use the numbers shown on the cards. While placing a building, **R** turns it
 90 degrees. Press **Esc** to cancel placement before opening Recruit.
 Open **Details** on a unit card to find **Focus** and **Follow**.
@@ -209,8 +211,10 @@ the same panel. A supply truck carries 360 stores. Use the separate convoy
 card for scheduled deliveries. The drone card opens Recon research until
 you unlock flights.
 
-Orders reserve supplies, people and a unit slot. Right-click a unit row to cancel
-its last matching order. Losing the dispatch FOB or destination outpost refunds
+Field units reserve supplies, people and a unit slot. Convoy trucks use supplies
+and people without taking a unit slot. Flights spend supplies on dispatch.
+Right-click a unit card to cancel its last matching order.
+Losing the dispatch FOB or destination outpost refunds
 unfinished orders. If an exit is blocked or housing runs out, the FOB tries
 again for 30 seconds before refunding the order.
 

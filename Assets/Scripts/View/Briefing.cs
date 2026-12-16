@@ -1089,7 +1089,7 @@ namespace Siltline
 
             ("Build, recruit and research",new[] {
                 ("Z","Build / cycle Base and Defence"),
-                ("R","Recruit / cycle tabs then close"),
+                ("R","Infantry / Ground / Support / close"),
                 ("1-9 / 0","Choose a card by its number"),
                 ("Right-click","Cancel matching recruit order"),
                 ("T","Trench with two clicks or a drag"),
