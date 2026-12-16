@@ -75,14 +75,14 @@ namespace Siltline
             return layout;
         }
 
-        // Measure the untouched prefab once. The two factions can have
+        // Measure the untouched prefab once. Different factions can have
         // different hulls and running gear even when the role is the same.
         internal sealed class VehicleLayout
         {
             public readonly Bounds Hull;
             public readonly Vector3 Tip;
             public readonly int[] Wheels,Hubs;
-            public readonly float BoomSide;
+            public readonly float BoomSide, WheelTrack;
 
             public VehicleLayout(Transform body,string asset)
             {
@@ -99,6 +99,7 @@ namespace Siltline
                 }
                 Wheels=wheels.ToArray();
                 Hubs=hubs.ToArray();
+                if (Wheels.Length>0) WheelTrack=Mathf.Abs(body.GetChild(Wheels[0]).localPosition.x);
                 var extent=new Bounds(Vector3.zero,Vector3.zero);
                 var hull=default(Bounds);
                 bool found=false;
@@ -152,7 +153,8 @@ namespace Siltline
             public readonly Transform[] Wheels, Hubs;
             public struct Tyre
             {
-                public float Height, Lock, Spin;
+                public float Lock, Spin;
+                public Vector3 Contact, Run;
             }
             public readonly Vector3[] Axles;
             public readonly Tyre[] Tyres;
@@ -166,13 +168,17 @@ namespace Siltline
             public int ContactTick=-1;
             public Vector3 ContactMark, ContactFace;
             public float ContactSize;
-            public float Steering, Suspension, Sway, Pitching, Speed;
+            public float Steering, Sway, Pitching, Speed;
+            public int BedCuts=-1;
             public bool Backing;
             public float ForwardSpeed => Backing ? -Speed : Speed;
             public float Brake, YawRate, Load, Heave, LastPhase, Spill, DigCycle;
             public Vector3 RideVelocity, Bed;
             public readonly FieldEffects.TyrePuff[] Dust;
             public float DustUntil, SampleStep;
+            public Vector2 TravelStep, FacingStep;
+            public bool Rolling => TravelStep.sqrMagnitude>0 || FacingStep.sqrMagnitude>0;
+            public Vector2 PatchStep(float x,float z) => TravelStep+Vector2.Perpendicular(FacingStep)*x-FacingStep*z;
             public readonly FieldEffects.ExhaustPath Exhaust=new();
             // Negative and positive local X respectively. The model faces -Z.
             public Vector2 Roll, EndRoll, Run;
@@ -181,7 +187,7 @@ namespace Siltline
             const float deployRate=1.3f, coverRate=1.72f;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover, CargoBlend;
             float unfold;
-            bool freightAboard;
+            bool freightAboard, trench;
             public bool Latched, FreightChanged;
             public FreightLift Lift;
             public FieldEffects.TumblingPiece[] Fragments;
@@ -259,7 +265,7 @@ namespace Siltline
                     Tyres=new Tyre[Wheels.Length];
                     for (int i=0;i<Wheels.Length;i++) Axles[i]=Wheels[i].localPosition;
                     Radius=Mathf.Clamp(Axles[0].y,.4f,.8f);
-                    Track=Mathf.Abs(Axles[0].x);
+                    Track=layout.WheelTrack;
                 }
                 else if (Hubs.Length>0)
                 {
@@ -462,7 +468,6 @@ namespace Siltline
                 {
                     float start=placed ? unfold : 0;
                     unfold=placed ? Mathf.MoveTowards(start,1,dt*deployRate) : Work;
-                    if (!placed && unfold<1) Arm(0,5,0,0,1);
                     Dig(pose,dt,map,StrokeShare(start,unfold,1));
                     return;
                 }
@@ -510,7 +515,7 @@ namespace Siltline
                 {
                     // The aerial follows load transfer. A bank under a parked
                     // chassis is already in the body rotation.
-                    var target=Vector2.ClampMagnitude(new Vector2(Pitching-Bed.x*Suspension,Sway-Bed.y*Suspension)*3.4f,9);
+                    var target=Vector2.ClampMagnitude(new Vector2(Pitching-Bed.x,Sway-Bed.y)*3.4f,9);
                     if (!placed) mastTilt=mastRate=Vector2.zero;
                     else if (pose.Dead) mastTilt*=1-collapse;
                     else for (float time=Mathf.Min(dt,.15f);time>0;time-=1f/90)
@@ -535,9 +540,16 @@ namespace Siltline
                     Stopped=stopped ? placed ? Mathf.Min(Stopped+dt,1) : 1 : 0;
                     service=pose.Pose==Duty.Working || pose.Transferring && stopped ||
                         Stopped>.7f && role is Role.Ambulance or Role.Workshop;
+                    // A pad can hand straight over to a cut beside the tracks
+                    // without a stow frame. Slew from the current joints.
+                    if (Cab && service && (!placed || dt>0) && trench!=pose.BucketOffset.HasValue)
+                    {
+                        trench=pose.BucketOffset.HasValue;
+                        if (unfold>0) Work=unfold=DigCycle=0;
+                    }
                     float deployed=service ? 1 : 0;
                     if (Lift is { Active:true }) Work=Lift.Stop.Pose.Gate;
-                    else Work=!placed && !Cab ? deployed : Mathf.MoveTowards(Work,deployed,dt*deployRate*(stopped || service ? 1 : 2));
+                    else Work=placed ? Mathf.MoveTowards(Work,deployed,dt*deployRate*(stopped || service ? 1 : 2)) : deployed;
                 }
                 Latched=placed && dt>0 && !pose.Dead && (Gate || LeftDoor) &&
                     (previous<.87f && Work>=.87f || previous>.075f && Work<=.075f);
@@ -610,11 +622,7 @@ namespace Siltline
                 // Retain the exact final pose through visibility changes.
                 if (f.Wear.Dirty) Opacity(f,f.Opacity,true);
                 f.DisplayPoint=f.Body.position;
-                // A wreck first seen from afar still needs its wheel contacts
-                // when the camera comes close. Keep the settled body fixed.
-                if (rig.Wheels.Length>0 && rig.Suspension!=groundBlend)
-                    RunningGear(f,pose,f.Body.rotation,f.DisplayPoint.y,false,1);
-                footing.Add(game.Map,rig,f.GroundTilt,f.Opacity);
+                footing.Add(game.Map,rig,f.Opacity);
                 if (age<FieldEffects.SmokeSeconds)
                     effects.Motor(role,f.DisplayPoint,f.Body.rotation,pose,f.Phase,age,0,rig);
                 return;
@@ -622,11 +630,7 @@ namespace Siltline
             // A contact can go missing briefly without losing its figure.
             // Never take a derivative or lay prints across that gap.
             if (rig.Track>0 && !pose.Dead && phase-rig.LastPhase>dt+.01f)
-            {
                 f.Placed=false;
-                rig.Stopped=0;
-                rig.Work=pose.Pose==Duty.Working || pose.Transferring ? 1 : 0;
-            }
             rig.LastPhase=phase;
             bool moved=!f.Placed || !f.Point.Equals(pose.Position);
             var last=f.Bearing;
@@ -672,7 +676,7 @@ namespace Siltline
             RunningGear(f,pose,rotation,height,moved || rolling,impact);
             f.DisplayPoint=pose.Position.World(height);
             f.Body.SetPositionAndRotation(f.DisplayPoint,rotation);
-            footing.Add(game.Map,rig,f.GroundTilt,f.Opacity);
+            footing.Add(game.Map,rig,f.Opacity);
             if (rig.Turret) Traverse(f,role,pose,rotation,phase,dt,impact);
             float cargo=rig.CargoBlend;
             rig.Deploy(role,pose,dt,impact,f.Placed,game.Map);
@@ -767,8 +771,7 @@ namespace Siltline
                 var axle=v.Axles[i];
                 axle.y=0;
                 var patch=frame*axle;
-                float surface=game.Map.Natural(at+patch.Ground());
-                if (v.Tyres!=null) v.Tyres[i].Height=surface;
+                float surface=Footing.Surface(game.Map,at+patch.Ground());
                 float rise=Mathf.Clamp(surface-f.GroundHeight-patch.y,-.18f,.18f);
                 sum+=rise;
                 fore-=rise*(axle.z-v.AxleCentre);
@@ -846,7 +849,7 @@ namespace Siltline
             var v=f.Vehicle;
             bool tracked=v.Hubs.Length>0;
             float speed=pose.Dead ? 0 : pose.Speed;
-            float load=pose.Payload*(v.Lift?.Stop.Handling==true ? v.Lift.Stop.Pose.Weight : pose.Loaded ? 1 : 0);
+            float load=pose.Payload*(v.Lift is { Active:true } ? v.Lift.Stop.Pose.Weight : pose.Loaded ? 1 : 0);
             if (!f.Placed)
             {
                 v.Exhaust.Clear();
@@ -863,23 +866,24 @@ namespace Siltline
             }
             bool advance=f.Placed && !pose.Dead && dt>0;
             v.SampleStep=advance ? dt : 0;
-            var offset=advance ? pose.Position-f.Point : Vector2.zero;
+            v.TravelStep=advance ? pose.Position-f.Point : Vector2.zero;
             var forward=heading*Vector3.back;
-            float turn=advance && !previous.Equals(heading) ?
-                Mathf.Atan2(-Vector3.Dot(previous*Vector3.right,forward),Vector3.Dot(previous*Vector3.back,forward)) : 0;
-            var mid=turn==0 ? forward.Ground() : (forward+previous*Vector3.back).Ground().normalized;
-            float travel=Vector2.Dot(offset,mid);
+            var before=advance ? previous*Vector3.back : forward;
+            v.FacingStep=(forward-before).Ground();
+            float turn=v.FacingStep.sqrMagnitude==0 ? 0 :
+                Mathf.Atan2(-Vector3.Dot(previous*Vector3.right,forward),Vector3.Dot(before,forward));
+            var mid=turn==0 ? forward.Ground() : (forward+before).Ground().normalized;
+            float travel=Vector2.Dot(v.TravelStep,mid);
             // Keep the direction while settling to rest. The brake lamps
             // follow loss of speed in either gear, the springs follow force.
             if (travel!=0) v.Backing=travel<0;
-            bool rolling=travel!=0 || turn!=0;
-            if (rolling)
+            if (v.Rolling)
             {
                 if (tracked) RollTracks(v,travel,turn);
                 // Retain spacing at fast forward; never backfill a teleport.
                 const float spacing=.59f;
                 var rear=pose.Position-forward.Ground()*v.Rear;
-                var trail=rear-(f.Point-(previous*Vector3.back).Ground()*v.Rear);
+                var trail=v.PatchStep(0,v.Rear);
                 float distance=trail.magnitude;
                 if (land.Snow==null) f.LastPrint+=distance;
                 if (distance>0 && f.LastPrint>=spacing)
@@ -888,9 +892,10 @@ namespace Siltline
                     f.LastPrint=Mathf.Repeat(f.LastPrint,spacing);
                     for (int i=0;i<count;i++)
                     {
-                        var at=rear-trail*((f.LastPrint+spacing*i)/distance);
+                        float back=(f.LastPrint+spacing*i)/distance;
+                        var at=rear-trail*back;
                         if (!game.Map.Bridge(at))
-                            effects.Print(at,heading,true,v.Track,v.PrintWidth,trail);
+                            effects.Print(at,Quaternion.Slerp(heading,previous,back),true,v.Track,v.PrintWidth,trail);
                     }
                 }
             }
@@ -907,22 +912,26 @@ namespace Siltline
             // local -Z, so a positive rack angle becomes negative Unity yaw.
             float steer=tracked ? 0 : !f.Placed ? -pose.Rack :
                 Mathf.MoveTowards(v.Steering,-pose.Rack,dt*WheelSteer.RackRate);
-            bool changing=rolling || steer!=v.Steering || v.Load!=load;
-            if (!tracked && (rolling || steer!=v.Steering || !f.Placed))
-                RollTyres(v,steer,travel,Vector2.Dot(offset,Vector2.Perpendicular(mid)),turn);
+            bool changing=v.Rolling || steer!=v.Steering || v.Load!=load;
+            if (!tracked && (v.Rolling || steer!=v.Steering || !f.Placed))
+                RollTyres(v,steer,travel,Vector2.Dot(v.TravelStep,Vector2.Perpendicular(mid)),turn);
             v.Steering=steer;
             v.Load=Mathf.MoveTowards(v.Load,load,dt*1.8f);
 
-            if (groundBlend>0 && !pose.Dead &&
-                (!f.Placed || turn!=0 || !pose.Position.Equals(f.Point) || v.Suspension==0))
+            // The same chassis and tyres remain visible through every zoom.
+            if (!pose.Dead && (!f.Placed || turn!=0 || !pose.Position.Equals(f.Point) || v.BedCuts!=game.Map.Cuts.Count))
+            {
                 v.Bed=WheelBed(f,pose.Position,heading);
+                v.BedCuts=game.Map.Cuts.Count;
+                changing=true;
+            }
 
             // A damped spring in pitch, roll and heave. The closed form gives
             // the same settling time at 4x, without frame-dependent integration.
             var target=new Vector3((v.Backing ? -push : push)*2.5f*v.PitchGain,Mathf.Clamp(-v.YawRate*v.ForwardSpeed*1.25f,-4,4)*v.RollGain,0);
             target*=1+.13f*v.Load;
             target+=new Vector3(.39f,0,-.047f)*v.Load;
-            if (!pose.Dead) target+=v.Bed*groundBlend;
+            if (!pose.Dead) target+=v.Bed;
             var ride=new Vector3(v.Pitching,v.Sway,v.Heave);
             var error=ride-target;
             // Freight lowers the natural frequency and settles more slowly.
@@ -1023,21 +1032,18 @@ namespace Siltline
         void RunningGear(Figure f,in Motion pose,Quaternion chassis,float height,bool moved,float impact)
         {
             var v=f.Vehicle;
-            if (!moved && v.Suspension==groundBlend && v.Sunk==impact) return;
-            v.Suspension=groundBlend;
+            if (v.Wheels.Length==0 || !moved && v.Sunk==impact && height==f.DisplayPoint.y && chassis.Equals(f.Body.rotation)) return;
+            var origin=pose.Position.World(height);
+            var normal=f.GroundTilt*Vector3.up;
+            var up=chassis*Vector3.up;
             for (int i=0;i<v.Wheels.Length;i++)
             {
                 var pivot=v.Axles[i];
-                var tyre=v.Tyres[i];
+                ref var tyre=ref v.Tyres[i];
                 var local=Quaternion.Euler(tyre.Spin,tyre.Lock*Mathf.Rad2Deg,0);
                 if (impact>0) local=Quaternion.Euler(0,0,Mathf.Sign(pivot.x)*impact*(pivot.z<0 ? 21 : 11))*local;
-                if (groundBlend>0)
-                {
-                    var point=chassis*pivot;
-                    float surface=pose.Dead ? game.Map.Natural(pose.Position+point.Ground()) : tyre.Height;
-                    float suspension=surface+v.Radius-(height+point.y);
-                    pivot.y+=Mathf.Clamp(suspension,-.155f,.155f)*groundBlend;
-                }
+                pivot.y+=Footing.SeatTyre(game.Map,origin+chassis*pivot,chassis*(local*Vector3.right),
+                    normal,up,v.Radius,out tyre.Contact,out tyre.Run);
                 v.Wheels[i].SetLocalPositionAndRotation(pivot,local);
             }
         }

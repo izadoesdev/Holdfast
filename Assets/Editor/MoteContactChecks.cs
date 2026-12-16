@@ -177,6 +177,17 @@ namespace Siltline.Editor
                 Footing.TyreContact(map,hub,Vector3.back,Vector3.up,.6f,out _)==climb,
                 "tyre contact missed the grade or drifted after steering back");
 
+            var up=Vector3.Cross(run,Vector3.back);
+            float stroke=Footing.SeatTyre(map,hub,Vector3.back,Vector3.up,up,.6f,out var sole,out _);
+            Check(stroke>0 && Mathf.Abs(sole.y-map.Natural(sole.Ground()))<.001f &&
+                Mathf.Abs((hub+up*stroke-sole).magnitude-.6f)<.001f,"suspension lost the tyre tangent on a grade");
+            var bridge=new Vector2(map.Layout.middle[108],108);
+            float Seat(Vector2 p,float height) => Footing.SeatTyre(map,p.World(Battlefield.DeckHeight+.6f+height),
+                Vector3.back,Vector3.up,Vector3.up,.6f,out _,out _);
+            var board=bridge+Vector2.up*AxleLayout.Truck.HalfTrack;
+            Check(Seat(board,0)>.08f && Seat(board,.5f) is <0 and >-.5f && Mathf.Abs(Seat(bridge,0))<.001f,
+                "tyre missed the wheel boards, overstretched or kept the raised deck height between them");
+
             var heel=at.World(floor);
             var front=at+Vector2.right*.2f;
             var toe=front.World(map.Natural(front));
@@ -191,6 +202,46 @@ namespace Siltline.Editor
             heel.y=toe.y=floor+.15f;
             Check(lift>0 && lift<1 && FieldView.SoleContact(ref heel,ref toe,floor,floor,1)==0,
                 "a lifting boot kept a full shadow or failed to release");
+        }
+
+        static void VehicleContact(Battlefield map)
+        {
+            var model=Profile.Roster[(int)Role.Mole];
+            var copy=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+model.FreeModel));
+            try
+            {
+                var rig=new FieldView.VehicleRig(copy.transform,model.Model,model.FreeModel);
+                var corner=rig.Axles[0];
+                var turn=Quaternion.Euler(0,45,0);
+                rig.FacingStep=(turn*Vector3.back-Vector3.back).Ground();
+                Check(rig.Rolling && (corner.Ground()+rig.PatchStep(corner.x,corner.z)-(turn*corner).Ground()).sqrMagnitude<.000001f,
+                    "a pivot left the contact at the previous corner");
+                rig.FacingStep=Vector2.zero;
+                Check(!rig.Rolling && rig.PatchStep(corner.x,corner.z)==Vector2.zero,"a stopped track still swept the ground");
+
+                var at=new Vector2(26,144);
+                var unit=new Section(0,1,model,"Rig",at,-1,map,0).Leader;
+                unit.Position=unit.Previous=at;
+                unit.Duty=Duty.Working;
+                rig.Body.position=at.World(map.Natural(at));
+                rig.Deploy(Role.Mole,new Motion(unit,1,0),0,0,false,map);
+                var pad=rig.Cab.localRotation;
+                unit.Team.Work=new Assignment { Type=Works.Trench, Start=at+Vector2.right*6 };
+                var cut=new Motion(unit,1,1);
+                rig.Deploy(Role.Mole,cut,Skirmish.Step,0,true,map);
+                var first=rig.Cab.localRotation;
+                rig.Deploy(Role.Mole,cut,0,0,true,map);
+                Check(Quaternion.Angle(pad,first) is >0 and <5 && first==rig.Cab.localRotation,
+                    "cab snapped to a new cut or kept turning on pause");
+                for (int i=0;i<16;i++) rig.Deploy(Role.Mole,cut,Skirmish.Step,0,true,map);
+                Check((rig.Bucket.position.Ground()-unit.Team.Work.Start).magnitude<.1f,
+                    "excavator did not reach the new cut after leaving the pad");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(copy); }
+
+            FieldView.FreightPose Return(float age) => new(1,false,false,age,retained:1);
+            Check(Return(0).Weight==0 && Return(.3f).Weight is >0 and <1 && Return(1).Weight==1 &&
+                Return(1).BackAcross==1,"a retained skid loaded the suspension before returning or counted the delivered skid");
         }
 
         public static void Run()
@@ -220,6 +271,7 @@ namespace Siltline.Editor
                 layout.levels[z*(Battlefield.Width+1)+x]=150+25*Mathf.Clamp(x-33,0,8);
             var map=new Battlefield(layout);
             ContactShade(map);
+            VehicleContact(map);
             var surface=new LandingSurface();
             const float g=9.8f,r=.05f;
             FieldEffects.Debris Drop(Vector3 at,Vector3 velocity,float life=5) =>

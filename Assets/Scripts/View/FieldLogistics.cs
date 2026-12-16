@@ -14,7 +14,8 @@ namespace Siltline
             public readonly int Retained;
             public readonly float Back, Front, BackAcross, FrontAcross;
             public readonly float Gate, Cover, Raise, Roll, CartFade, CargoFade;
-            public float Weight => Single ? 1-FrontAcross : 1-(BackAcross+FrontAcross)*.5f;
+            // After a split delivery only the returning skid still counts as payload.
+            public float Weight => Single || Retained==1 ? 1-FrontAcross : 1-(BackAcross+FrontAcross)*.5f;
 
             public FreightPose(float t,bool edge,bool pickup,float received=0,bool single=false,int retained=0)
             {
@@ -354,16 +355,16 @@ namespace Siltline
             // Keep sampling the stop outside the lens, but never the skeleton.
             // The lift has its own bounds: it stays at the bay as the truck leaves.
             bool apron=lift.OnScreen(camera,game.Map);
+            var coordinate=Sample(truck,pose.Position);
             bool draw=(!edge || arrival.Visible) &&
-                (apron && lift.Stop.Handling || InFrame(camera,Sample(truck,pose.Position),Role.Hauler)) &&
+                (apron && lift.Stop.Handling || InFrame(camera,coordinate,Role.Hauler)) &&
                 (!pose.Dead || game.Map.Routes.Free(pose.Position,Travel.Wheel));
             Show(truck,draw);
-            if (draw) Drive(truck,Role.Hauler,pose,phase,dt);
+            if (draw) Animate(truck,pose,coordinate.y,phase,dt,false);
+            else truck.Placed=false;
             lift.Display(this,truck.Phase,draw,apron,pose.Loaded);
             if (transferring && dt>0 && (apron || draw && lift.Stop.Handling) && Foley!=null)
                 lift.Land(Foley,previous,truck.Phase);
-            truck.Point=pose.Position;
-            truck.Placed=draw;
         }
 
         // All pieces belong to this hauler's hierarchy and lifetime, including

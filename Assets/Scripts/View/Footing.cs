@@ -60,6 +60,8 @@ namespace Siltline
             return map.Bridge(p,offset+half) && !map.Bridge(p,offset-half) ? .0845f : 0;
         }
 
+        internal static float Surface(Battlefield map, Vector2 at) => map.Elevation(at)+BoardLift(map,at);
+
         // Visiting district vehicles have hull bounds but no field wheel rig.
         internal void Add(Battlefield map, Transform body, Vector2 half, float centre=0, float opacity=1)
         {
@@ -67,7 +69,7 @@ namespace Siltline
                 new Vector2(half.x*.52f,half.y*.76f),half.x*.48f+.28f,.45f*(opacity*Contrast));
         }
 
-        public void Add(Battlefield map, FieldView.VehicleRig rig, Quaternion groundTilt, float opacity)
+        public void Add(Battlefield map, FieldView.VehicleRig rig, float opacity)
         {
             if (opacity <= .01f) return;
             float strength = opacity*Contrast;
@@ -90,14 +92,11 @@ namespace Siltline
             }
             else
             {
-                var normal = groundTilt*Vector3.up;
                 var core = new Vector2(rig.PrintWidth*.76f,rig.Radius*.28f);
-                foreach (var wheel in rig.Wheels)
+                for (int i = 0; i < rig.Wheels.Length; i++)
                 {
-                    // The axle follows steering and damage but not tyre spin.
-                    var axle = wheel.right;
-                    var sole = TyreContact(map,wheel.position,axle,normal,rig.Radius,out var run);
-                    Patch(map,sole,axle,run,core,.21f,.55f*strength);
+                    ref var tyre = ref rig.Tyres[i];
+                    Patch(map,tyre.Contact,rig.Wheels[i].right,tyre.Run,core,.21f,.55f*strength);
                 }
             }
         }
@@ -111,10 +110,23 @@ namespace Siltline
             var down = Vector3.Cross(axle,run);
             var at = (hub+down*radius).Ground();
             var reach = run.Ground()*(radius*.5f);
-            float rise = (map.Natural(at+reach)-map.Natural(at-reach))/radius;
+            float rise = (Surface(map,at+reach)-Surface(map,at-reach))/radius;
             // Bound the correction where a single probe leaves the bridge.
             run = (run-down*Mathf.Clamp(rise-run.y,-.35f,.35f)).normalized;
             return hub+Vector3.Cross(axle,run)*radius;
+        }
+
+        // The hub travels along the suspension, not vertically. Keep the
+        // actual contact point even when the wheel reaches its travel stop.
+        internal static float SeatTyre(Battlefield map, Vector3 hub, Vector3 axle, Vector3 normal,
+            Vector3 up, float radius, out Vector3 contact, out Vector3 run)
+        {
+            contact = TyreContact(map,hub,axle,normal,radius,out run);
+            var radial = Vector3.Cross(run,axle);
+            float gap = Surface(map,contact.Ground())-contact.y;
+            float stroke = Mathf.Clamp(gap*radial.y/Vector3.Dot(up,radial),-.155f,.155f);
+            contact += up*stroke;
+            return stroke;
         }
 
         void Patch(Battlefield map, Vector3 at, Vector3 across, Vector3 along, Vector2 core, float feather, float strength)
@@ -150,7 +162,7 @@ namespace Siltline
                     if (project)
                     {
                         var ground = p.Ground();
-                        points[i] = ground.World(map.Elevation(ground)+BoardLift(map,ground)+Lift);
+                        points[i] = ground.World(Surface(map,ground)+Lift);
                     }
                     // Ignore the render offset and the small clearance of a
                     // distant rig. Dim only the parts sinking into the dirt

@@ -5,18 +5,22 @@ namespace Siltline
     public sealed partial class Trenchworks
     {
         const float RopeHeight=10.6f, SupportHeight=12.8f, TrackOffset=2.04f, RopeRadius=.038f;
-        const float CabinLength=2.89f, CabinWidth=1.97f, CabinDrop=3.685f;
+        const float CabinLength=2.89f, CabinWidth=1.97f, CabinDrop=3.685f, GripRadius=.16f;
+        const float TerminalBack=2.74f, RollerSpacing=.62f;
         Vector3 valley, summit;
-        Transform uphill, downhill;
+        (Transform grip,Transform body) uphill, downhill;
         float cableSag, carTime=-1;
 
         // One parabola through all three supports keeps the pitch continuous over the tower.
-        Vector3 CablePoint(float x,int side)
+        Vector3 CablePoint(float x,int side,out Quaternion pitch)
         {
             float t=Mathf.InverseLerp(valley.x,summit.x,x);
             var p=Vector3.Lerp(valley,summit,t);
             p.y-=cableSag*t*(1-t);
             p.z+=side*TrackOffset;
+            var tangent=summit-valley;
+            tangent.y+=cableSag*(2*t-1);
+            pitch=Quaternion.FromToRotation(Vector3.right,tangent);
             return p;
         }
 
@@ -24,11 +28,13 @@ namespace Siltline
         void Cable(int side)
         {
             const int sides=6;
-            for (float x=valley.x;x<=summit.x;x++)
+            int first=positions.Count;
+            void Ring(float x,float tail=0)
             {
-                var at=CablePoint(x,side);
-                var along=CablePoint(x+.5f,side)-CablePoint(x-.5f,side);
-                var up=Vector3.Cross(Vector3.forward,along).normalized;
+                var at=CablePoint(x,side,out var pitch);
+                var along=pitch*Vector3.right;
+                var up=pitch*Vector3.up;
+                at+=along*(tail/along.x);
                 int start=positions.Count;
                 for (int i=0;i<sides;i++)
                 {
@@ -39,21 +45,39 @@ namespace Siltline
                     colors.Add(black);
                     grains.Add(new Vector2(0,2));
                 }
-                if (x==valley.x) continue;
+                if (start==first) return;
                 for (int i=0;i<sides;i++)
                 {
                     int a=start+i,b=start+(i+1)%sides;
                     Quad(a-sides,b-sides,b,a,normals[a]);
                 }
             }
+            // Carry the tangent past each parked grip into the rear wall.
+            Ring(valley.x,-TerminalBack);
+            for (float x=valley.x;x<=summit.x;x++)
+            {
+                if (x==Vale.LiftTower.x) Ring(x-RollerSpacing);
+                Ring(x);
+                if (x==Vale.LiftTower.x) Ring(x+RollerSpacing);
+            }
+            Ring(summit.x,TerminalBack);
         }
 
         // Hang each roller from its own axle height, including on the sloping saddle.
         void Sheave(float x,int side,float radius,float beam,Color32 paint)
         {
-            var axle=CablePoint(origin.x+x,side)-origin+Vector3.up*(radius+RopeRadius);
+            var contact=CablePoint(origin.x+x,side,out var pitch)-origin;
+            var axle=contact+pitch*Vector3.up*(radius+RopeRadius);
+            // Turn a rim vertex onto the rope so a flat of the drum cannot leave a gap.
+            int first=positions.Count;
             Drum(axle,Vector3.forward,radius,.26f,paint);
-            Box(x,(beam+axle.y)*.5f,axle.z-side*.165f,.15f,beam-axle.y,.12f,steel);
+            var centre=origin+axle;
+            for (int i=first;i<positions.Count;i++)
+            {
+                positions[i]=centre+pitch*(positions[i]-centre);
+                normals[i]=pitch*normals[i];
+            }
+            Box(axle.x,(beam+axle.y)*.5f,axle.z-side*.165f,.15f,beam-axle.y,.12f,steel);
         }
 
         void BuildLift()
@@ -63,7 +87,7 @@ namespace Siltline
             var saddle=Vale.LiftTower.World(field.Natural(Vale.LiftTower)+SupportHeight);
             float tower=Mathf.InverseLerp(valley.x,summit.x,saddle.x);
             cableSag=(Mathf.Lerp(valley.y,summit.y,tower)-saddle.y)/(tower*(1-tower));
-            Debug.Assert((CablePoint(saddle.x,0)-saddle).sqrMagnitude<.000001f);
+            Debug.Assert((CablePoint(saddle.x,0,out _)-saddle).sqrMagnitude<.000001f);
             Terminal(valley,1,teal);
             Terminal(summit,-1,oxide);
             origin=saddle;
@@ -83,7 +107,7 @@ namespace Siltline
                 }
                 const float beam=.88f;
                 Box(0,beam,s*TrackOffset,2.35f,.22f,1.03f,gold);
-                for (int k=-1;k<=1;k++) Sheave(k*.62f,s,.245f,beam,black);
+                for (int k=-1;k<=1;k++) Sheave(k*RollerSpacing,s,.245f,beam,black);
             }
             for (int k=0;k<32;k++) Box(0,-12+k*.36f,-.68f,.91f,.05f,.07f,ivory);
             origin=Vector3.zero;
@@ -103,7 +127,7 @@ namespace Siltline
             const float halfLength=3.5f, halfBay=CabinWidth*.5f+.1f, boarding=-CabinDrop-.285f;
             const float halfWidth=4, wing=halfWidth-TrackOffset-halfBay;
             float approach=anchor.x+direction*(halfLength+CabinLength*.5f);
-            float well=boarding+Mathf.Min(0,CablePoint(approach,0).y-anchor.y);
+            float well=boarding+Mathf.Min(0,CablePoint(approach,0,out _).y-anchor.y);
             void Platform(float z,float width,float top,float overhang=0)
             {
                 const float bottom=-10.675f, planks=.22f;
@@ -112,8 +136,9 @@ namespace Siltline
             }
             Platform(0,2*(TrackOffset-halfBay),boarding);
             Box(0,-9.98f,0,6.94f,1.42f,7.98f,steel);
-            const float back=2.74f, lintel=.835f;
-            Box(-direction*back,(well+lintel)*.5f,0,1.25f,lintel-well,7.81f,paint,0);
+            const float lintel=.835f, roof=1.61f, run=2.24f, pitch=.75f/run;
+            Box(-direction*TerminalBack,(well+lintel)*.5f,0,1.25f,lintel-well,7.81f,paint,0);
+            Box(-direction*TerminalBack,(lintel+roof)*.5f,0,1.25f,roof-lintel,2*run,paint,0);
             for (int side=-1;side<=1;side+=2)
             {
                 Platform(side*TrackOffset,2*halfBay,well);
@@ -130,15 +155,12 @@ namespace Siltline
                 Box(0,-4.3f,side*3.91f,7.27f,.23f,.36f,ivory);
                 Box(side*3.4f,-9.21f,0,.12f,2.86f,2.43f,wood);
                 Box(side*3.51f,-7.66f,0,.89f,.15f,3.01f,frost,3);
-                const float roof=1.61f, run=2.24f, pitch=.75f/run;
                 var slope=new Vector3(0,-pitch*run,side*run);
                 var normal=new Vector3(0,1,side*pitch).normalized;
                 var centre=origin+new Vector3(0,roof,side*run);
                 Block(centre,Vector3.right*3.94f,slope,normal*.16f,steel,2);
                 Block(centre+normal*.21f,Vector3.right*3.99f,slope,normal*.101f,frost,3);
                 Sheave(0,side,.32f,roof+pitch*(run-TrackOffset),steel);
-                var tail=Vector3.forward*(side*TrackOffset);
-                Spar(tail,tail-Vector3.right*(direction*back),RopeRadius,black);
             }
             Box(0,2.59f,0,8,.17f,.19f,paint);
             Box(-1.42f,2.27f,2.94f,.57f,2.4f,.56f,wood);
@@ -146,13 +168,13 @@ namespace Siltline
             FinishSection(direction>0?"East ridge · valley stop":"East ridge · summit stop");
         }
 
-        Transform Cabin(string name,Color32 paint,int number)
+        (Transform grip,Transform body) Cabin(string name,Color32 paint,int number)
         {
             origin=Vector3.zero;
-            // A round grip sits beneath the rope even as its pitch changes.
-            const float grip=.16f;
-            var pin=Vector3.down*(grip+RopeRadius);
-            Drum(pin,Vector3.forward,grip,.22f,steel);
+            var pin=Vector3.down*(GripRadius+RopeRadius);
+            Drum(pin,Vector3.forward,GripRadius,.22f,steel);
+            var grip=FinishSection(name);
+            origin=-pin;
             for (int side=-1;side<=1;side+=2)
                 Spar(pin,new Vector3(side*.34f,-1.29f,0),.055f,black);
             Box(0,-1.34f,0,CabinLength,.17f,CabinWidth,frost,3);
@@ -165,7 +187,20 @@ namespace Siltline
             for (int i=-2;i<=2;i++) Box(i*.66f,-2.12f,0,.068f,1.18f,1.83f,paint);
             Box(0,-2.12f,0,2.71f,1.18f,.068f,paint);
             for (int i=0;i<number;i++) Box(.14f*i,-3.15f,0,.081f,.4f,1.86f,ivory);
-            return FinishSection(name);
+            var body=FinishSection(name+" cabin");
+            origin=Vector3.zero;
+            body.SetParent(grip,false);
+            body.localPosition=pin;
+            return (grip,body);
+        }
+
+        void HangCabin((Transform grip,Transform body) car,float x,int side,Quaternion swing)
+        {
+            var point=CablePoint(x,side,out var pitch);
+            car.grip.SetLocalPositionAndRotation(point,pitch);
+            car.body.localRotation=Quaternion.Inverse(pitch)*swing;
+            Debug.Assert((car.body.position-parent.TransformPoint(point-pitch*Vector3.up*(GripRadius+RopeRadius))).sqrMagnitude<.000001f,
+                "Cabin swing pulled the grip pin off the cable normal");
         }
 
         internal void LiftTime(float time)
@@ -189,8 +224,8 @@ namespace Siltline
             float progress=travel/(trip-ramp);
             if (t>trip*.5f) { progress=1-progress; lean=-lean; }
             var swing=lean==0 ? Quaternion.identity : Quaternion.AngleAxis(lean,Vector3.forward);
-            uphill.SetLocalPositionAndRotation(CablePoint(Mathf.Lerp(valley.x,summit.x,progress),-1),Quaternion.Inverse(swing));
-            downhill.SetLocalPositionAndRotation(CablePoint(Mathf.Lerp(summit.x,valley.x,progress),1),swing);
+            HangCabin(uphill,Mathf.Lerp(valley.x,summit.x,progress),-1,Quaternion.Inverse(swing));
+            HangCabin(downhill,Mathf.Lerp(summit.x,valley.x,progress),1,swing);
         }
     }
 }
