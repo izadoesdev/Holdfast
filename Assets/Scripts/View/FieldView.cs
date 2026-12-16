@@ -69,6 +69,7 @@ namespace Siltline
         // All instances of one house model share the same inspection meshes.
         readonly Dictionary<Mesh,Mesh> lowWalls = new();
         readonly MaterialPropertyBlock roomLight = new();
+        readonly MaterialPropertyBlock exposedRoom = new();
         readonly List<Transform> lines = new List<Transform>();
         readonly Material faded;
         readonly MaterialPropertyBlock fade = new MaterialPropertyBlock();
@@ -155,7 +156,11 @@ namespace Siltline
             public readonly List<Renderer> Trim=new();
             public bool Faded, Near;
             public int Shown = -1, Upstairs, Downstairs, OnRoof;
+            public Renderer StandingRoof => Data.Collapsed || Data.Stage>=3 && !Data.HasTerrace ? null :
+                Data.Damaged && RoofDamaged ? RoofDamaged : Roof;
+            const int FractureSteps=32;
             public int Fracture;
+            int damageStage;
             public int Opened;
             public Mesh LowerPanes, UpperPanes;
             public readonly Dictionary<MeshFilter,(Mesh original,Mesh copy,Vector3[] source,Vector3[] buffer)> Broken=new();
@@ -213,72 +218,91 @@ namespace Siltline
                 Opened|=1<<post;
             }
 
-            // Bend the existing timber and roof meshes from the first break
-            // outwards. Always deform from original vertices, never shared FBXs.
-            public void Settle(bool detailed)
+            // Only the roof and its supporting wall settle. Preserve the decks,
+            // door heads, stairs and floors people are still standing on.
+            public void Settle(bool detailed,ConstructionKit kit,Battlefield map)
             {
-                // Defer new bends at map scale. Keep the existing surface under
-                // wall marks until actual damage, repair or collapse changes it.
-                int level=Data.Collapsed ? 0 : Mathf.FloorToInt((1-Data.Integrity)*32);
-                if (level==Fracture || !detailed && level>0 || !Structure.Enterable(Data.Model)) return;
-                // Only a change of fracture level does any mesh work. Avoid a
-                // pair of native clock calls per untouched house on every frame.
+                int level=Data.Collapsed ? 0 : Mathf.FloorToInt((1-Data.Integrity)*FractureSteps);
+                if (level==Fracture && (level==0 || damageStage==Data.Stage)) return;
+                // At map scale use the authored stages. Repair and collapse
+                // still release any close-up copies while the camera is away.
+                if (!detailed && level>0 || !Structure.Enterable(Data.Model)) return;
+
                 long t=Timings.Now;
-                Bend(level);
+                Fracture=level;
+                if (level==0) Clear();
+                else
+                {
+                    var hit=BreakAtWall(Data,out var outward);
+                    if (damageStage!=Data.Stage && Rubble)
+                    {
+                        var filter=Rubble.GetComponent<MeshFilter>();
+                        if (!Broken.TryGetValue(filter,out var spill))
+                        {
+                            spill=(filter.sharedMesh,new Mesh { name="Fallen masonry" },null,null);
+                            Broken.Add(filter,spill);
+                            filter.sharedMesh=spill.copy;
+                        }
+                        kit.Spill(spill.copy,spill.original,Body,Data,hit,outward,map);
+                    }
+                    damageStage=Data.Stage;
+                    if (!Data.CanAdapt) Bend(Whole,hit);
+                    else if (!Data.HasTerrace)
+                    {
+                        Bend(StandingRoof,hit);
+                        if (Data.Damaged) Bend(Data.TwoStorey ? UpperDamaged : ShellDamaged,hit);
+                    }
+                }
                 Timings.Lap(Timings.Part.Fracturing,t);
             }
 
-            void Bend(int level)
+            void Bend(Renderer renderer,Vector2 hit)
             {
-                // Damage must always be computed from the full-height source.
-                Inspect(false);
-                Fracture=level;
-                if (level==0) { Clear(); return; }
-                if (Broken.Count==0)
+                if (!renderer) return;
+                var filter=renderer.GetComponent<MeshFilter>();
+                if (!Broken.TryGetValue(filter,out var part))
                 {
-                    foreach (var filter in Body.GetComponentsInChildren<MeshFilter>())
-                    {
-                        var mesh=filter.sharedMesh;
-                        if (!mesh || !mesh.isReadable || filter.name.EndsWith("_Rubble") || filter.name.EndsWith("_Glass")) continue;
-                        // Keep the walkable decks level all the way through evacuation.
-                        if (Data.HasTerrace && (filter.transform==Roof.transform || filter.transform==RoofDamaged.transform ||
-                            filter.transform==RoofStairs.transform) || Data.Model=="Hangar" && filter.transform==Rooms.transform) continue;
-                        var copy=Object.Instantiate(mesh);
-                        Broken.Add(filter,(mesh,copy,mesh.vertices,new Vector3[mesh.vertexCount]));
-                        filter.sharedMesh=copy;
-                    }
+                    // The first fracture can arrive with the floor already open.
+                    // Take the full mesh from the section without closing the cut.
+                    var mesh=filter.sharedMesh;
+                    foreach (var section in Sections)
+                        if (section.filter==filter) { mesh=section.original; break; }
+                    if (!mesh || !mesh.isReadable) return;
+                    part=(mesh,Object.Instantiate(mesh),mesh.vertices,new Vector3[mesh.vertexCount]);
+                    Broken.Add(filter,part);
+                    if (filter.sharedMesh==mesh) filter.sharedMesh=part.copy;
                 }
-                var origin=Body.InverseTransformPoint(Data.BreakOrigin.World(Body.position.y));
-                foreach (var pair in Broken)
+                var transform=Body.worldToLocalMatrix*filter.transform.localToWorldMatrix;
+                var inverse=transform.inverse;
+                float head=Data.CanAdapt ? Data.Floor+(Data.TwoStorey ? Structure.Upstairs : 0)+Data.DoorHeight : .18f;
+                float reach=Mathf.Max(Data.Half.x,Data.Half.y);
+                float progress=(float)Fracture/FractureSteps;
+                for (int i=0;i<part.source.Length;i++)
                 {
-                    var part=pair.Value;
-                    var transform=Body.worldToLocalMatrix*pair.Key.transform.localToWorldMatrix;
-                    var inverse=transform.inverse;
-                    for (int i=0;i<part.source.Length;i++)
-                    {
-                        var v=transform.MultiplyPoint3x4(part.source[i]);
-                        float x=v.x-origin.x,z=v.z-origin.z;
-                        float dist=Mathf.Sqrt(x*x+z*z)/Mathf.Max(2,Data.Radius*2);
-                        float fall=Mathf.SmoothStep(0,1,Mathf.Clamp01(level/19f-dist+.07f*Mathf.Sin(3*x+4*z)));
-                        float drop=Mathf.Max(0,v.y-.18f)*fall;
-                        v.y-=drop;
-                        v.x+=drop*.12f*Mathf.Sin(z);
-                        v.z+=drop*.11f*Mathf.Cos(x);
-                        part.buffer[i]=inverse.MultiplyPoint3x4(v);
-                    }
-                    part.copy.vertices=part.buffer;
-                    part.copy.RecalculateBounds();
+                    var v=transform.MultiplyPoint3x4(part.source[i]);
+                    if (v.y<=head) { part.buffer[i]=part.source[i]; continue; }
+                    float x=v.x-hit.x,z=v.z-hit.y;
+                    float dist=Mathf.Sqrt(x*x+z*z)/reach;
+                    float fall=Mathf.SmoothStep(0,1,progress-dist*.62f+.07f*Mathf.Sin(3*x+4*z));
+                    float drop=(v.y-head)*fall;
+                    v.y-=drop;
+                    v.x+=drop*.12f*Mathf.Sin(z);
+                    v.z+=drop*.11f*Mathf.Cos(x);
+                    part.buffer[i]=inverse.MultiplyPoint3x4(v);
                 }
+                part.copy.vertices=part.buffer;
+                part.copy.RecalculateBounds();
             }
 
             public void Clear()
             {
                 foreach (var pair in Broken)
                 {
-                    if (pair.Key) pair.Key.sharedMesh=pair.Value.original;
+                    if (pair.Key && pair.Key.sharedMesh==pair.Value.copy) pair.Key.sharedMesh=pair.Value.original;
                     Object.Destroy(pair.Value.copy);
                 }
                 Broken.Clear();
+                damageStage=0;
             }
         }
 
@@ -368,6 +392,7 @@ namespace Siltline
             footing = new Footing(root);
             faded = Resources.Load<Material>("Field/Faded");
             roomLight.SetColor("_BaseColor",new Color(1.45f,1.42f,1.34f,1));
+            exposedRoom.SetColor("_BaseColor",new Color(.48f,.43f,.39f,1));
         }
 
         internal IEnumerable<string> Build()
@@ -981,7 +1006,9 @@ namespace Siltline
         internal (int shape,bool cut) WallState(int id)
         {
             var b=buildings[id];
-            return (b.Data.Collapsed ? -1 : 2*b.Fracture+(b.Data.Damaged ? 1 : 0),b.Inspecting || b.Cut>.02f);
+            // Roof-only movement leaves the backing for wall marks unchanged.
+            int shape=b.Data.Collapsed ? -1 : !b.Data.Damaged ? 0 : b.Data.HasTerrace ? 1 : 1+b.Fracture;
+            return (shape,b.Inspecting || b.Cut>.02f);
         }
 
         // Cut walls at sill height and partitions just above the furniture.
@@ -1009,22 +1036,45 @@ namespace Siltline
             var vertices=mesh.vertices;
             var above=new bool[vertices.Length];
             for (int i=0;i<vertices.Length;i++)
-            {
-                var v=local.MultiplyPoint3x4(vertices[i]);
-                if (v.y<=top) continue;
-                above[i]=true;
-                v.y=top;
-                vertices[i]=inverse.MultiplyPoint3x4(v);
-            }
+                above[i]=local.MultiplyPoint3x4(vertices[i]).y>top;
+
+            // Keep the tops of the wall blocks that actually cross the cut.
+            // Opposite edges meet across the FBX's split normals. A lintel
+            // shares corners with both jambs, but has no sides reaching down.
             var indices=mesh.triangles;
+            var rim=new HashSet<(Vector3,Vector3)>();
+            for (int i=0;i<indices.Length;i+=3)
+            {
+                int a=indices[i], b=indices[i+1], c=indices[i+2];
+                if (!above[a] && above[b] && above[c]) rim.Add((vertices[c],vertices[b]));
+                if (!above[b] && above[c] && above[a]) rim.Add((vertices[a],vertices[c]));
+                if (!above[c] && above[a] && above[b]) rim.Add((vertices[b],vertices[a]));
+            }
             int count=0;
             for (int i=0;i<indices.Length;i+=3)
             {
                 int a=indices[i], b=indices[i+1], c=indices[i+2];
-                if (above[a] && above[b] && above[c]) continue;
+                if (above[a] && above[b] && above[c])
+                {
+                    // Each half of a rectangular cap has two supported edges.
+                    int sides=(rim.Contains((vertices[a],vertices[b])) ? 1 : 0)
+                        +(rim.Contains((vertices[b],vertices[c])) ? 1 : 0)
+                        +(rim.Contains((vertices[c],vertices[a])) ? 1 : 0);
+                    if (sides<2) continue;
+                    var u=local.MultiplyVector(vertices[b]-vertices[a]);
+                    var v=local.MultiplyVector(vertices[c]-vertices[a]);
+                    if (Vector3.Cross(u,v).normalized.y<.999f) continue;
+                }
                 indices[count++]=a;
                 indices[count++]=b;
                 indices[count++]=c;
+            }
+            for (int i=0;i<vertices.Length;i++)
+            {
+                if (!above[i]) continue;
+                var v=local.MultiplyPoint3x4(vertices[i]);
+                v.y=top;
+                vertices[i]=inverse.MultiplyPoint3x4(v);
             }
             var low=Object.Instantiate(mesh);
             low.vertices=vertices;
@@ -1059,7 +1109,7 @@ namespace Siltline
                     b.Station.Show(progress);
                     continue;
                 }
-                b.Settle(near);
+                b.Settle(near,kit,game.Map);
                 int state = s.Collapsed ? 99 : s.Stage*10 + s.Fortification;
                 bool changed=state!=b.Shown || near!=b.Near;
                 if (state != b.Shown)
@@ -1090,7 +1140,7 @@ namespace Siltline
                 b.Upstairs=b.Downstairs=b.OnRoof=0;
                 if (!changed && b.Inspecting==inspecting && b.Open==(lifted ? 1 : 0) && b.Cut==goal) continue;
                 b.Near=near;
-                var roof = s.Collapsed || s.Stage>=3 && !s.HasTerrace ? null : s.Damaged && b.RoofDamaged ? b.RoofDamaged : b.Roof;
+                var roof=b.StandingRoof;
                 b.Open = Mathf.MoveTowards(b.Open,lifted ? 1 : 0,dt*5.5f);
                 b.Cut = Mathf.MoveTowards(b.Cut,goal,dt*5.5f);
                 b.Inspect(inspecting);
@@ -1101,18 +1151,20 @@ namespace Siltline
             }
         }
 
-        void FadePart(Renderer part,Material paint,float amount)
+        void FadePart(Renderer part,Material paint,float amount,MaterialPropertyBlock tint=null)
         {
             bool fading=amount>.02f;
             var material=fading ? faded : paint;
             if (part.sharedMaterial!=material) part.sharedMaterial=material;
             if (fading)
             {
-                fade.SetColor("_BaseColor",new Color(1,1,1,1-amount));
+                var color=tint?.GetColor("_BaseColor") ?? Color.white;
+                color.a=1-amount;
+                fade.SetColor("_BaseColor",color);
                 fade.SetTexture("_BaseMap",paint.GetTexture("_BaseMap"));
                 part.SetPropertyBlock(fade);
             }
-            else if (part.HasPropertyBlock()) part.SetPropertyBlock(null);
+            else if (tint!=null || part.HasPropertyBlock()) part.SetPropertyBlock(tint);
         }
 
         // The upper storey of a farmhouse or mill: shown with the roof lifted, cut away
@@ -1125,7 +1177,10 @@ namespace Siltline
             bool broken = s.Damaged && !s.Collapsed;
             bool upper = !s.Collapsed && b.Cut < .98f, inside = !s.Collapsed && (b.Open > .01f || near);
             Toggle(b.Rooms,inside);
-            if (b.Rooms) b.Rooms.SetPropertyBlock(b.Lowered ? roomLight : null);
+            // An exposed room keeps its stained timber through an inspection.
+            // Only undamaged furnishings need the normal inspection fill.
+            if (b.Rooms) b.Rooms.SetPropertyBlock(broken ? exposedRoom : b.Lowered ? roomLight : null);
+            if (b.ShellDamaged && broken) b.ShellDamaged.SetPropertyBlock(exposedRoom);
             if (s.CanAdapt)
             {
                 foreach (var trim in b.Trim) Toggle(trim,!b.Lowered && !s.Collapsed && !(broken && b.ShellDamaged));
@@ -1146,11 +1201,14 @@ namespace Siltline
             Toggle(b.UpperGlass,upper && !b.Inspecting && !broken && s.Fortification == 0);
             Toggle(b.Loft,upper && inside);
             Toggle(b.RoofStairs,upper && inside);
-            if (!split && !b.Faded) return;
-            b.Faded = split;
             foreach (var (part,paint) in b.Storey)
-                if (part.enabled) FadePart(part,paint,b.Cut);
-            if (b.Loft && b.Inspecting && b.Cut<=.02f) b.Loft.SetPropertyBlock(roomLight);
+            {
+                if (!part.enabled || !split && !b.Faded && part!=b.Loft && part!=b.UpperDamaged) continue;
+                var tint=part==b.UpperDamaged || part==b.Loft && broken ? exposedRoom :
+                    part==b.Loft && b.Inspecting ? roomLight : null;
+                FadePart(part,paint,b.Cut,tint);
+            }
+            b.Faded = split;
         }
 
         internal void SwitchFloor(Structure house)

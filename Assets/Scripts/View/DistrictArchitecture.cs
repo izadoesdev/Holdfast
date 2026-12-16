@@ -129,6 +129,19 @@ namespace Siltline
             filter.sharedMesh=room;
         }
 
+        // BreakOrigin may be inside or outside the shell. Resolve the closest
+        // face once in Unity's mirrored building coordinates for both roof and spill.
+        static Vector2 BreakAtWall(Structure house,out Vector2 outward)
+        {
+            var hit=house.ToLocal(house.BreakOrigin);
+            hit.x=-hit.x;
+            var half=house.Half;
+            bool side=half.x-Mathf.Abs(hit.x)<half.y-Mathf.Abs(hit.y);
+            outward=side ? new Vector2(Mathf.Sign(hit.x),0) : new Vector2(0,Mathf.Sign(hit.y));
+            return side ? new Vector2(outward.x*half.x,Mathf.Clamp(hit.y,-half.y,half.y)) :
+                new Vector2(Mathf.Clamp(hit.x,-half.x,half.x),outward.y*half.y);
+        }
+
         internal sealed partial class ConstructionKit
         {
             internal void StartDistrict() => ResetParts();
@@ -143,6 +156,75 @@ namespace Siltline
                 Faces(indices,0,points.Count);
                 mesh.SetTriangles(indices,0);
                 return mesh;
+            }
+
+            // Keep one rubble draw. First the strike sheds pieces of its own
+            // wall. Once the damaged shell opens, its authored piles join them.
+            // Each stage extends the same scatter, even across a camera cut.
+            internal void Spill(Mesh mesh,Mesh source,Transform body,Structure house,Vector2 hit,Vector2 outward,Battlefield map)
+            {
+                StartDistrict();
+                indices.Clear();
+                if (house.Damaged)
+                {
+                    source.GetVertices(points);
+                    source.GetNormals(normals);
+                    source.GetTangents(tangents);
+                    source.GetUVs(0,uv);
+                    source.GetTriangles(indices,0);
+                }
+                int first=points.Count;
+                var along=Vector2.Perpendicular(outward);
+                var facing=house.Plan?.wall switch
+                {
+                    "brick" => Finish.Brick, "timber" => Finish.Timber, "log" => Finish.Log,
+                    "cargo" => Finish.Cargo, "cream" => Finish.Cream, "plaster" => Finish.Plaster,
+                    _ => house.Model switch
+                    {
+                        "Mill" => Finish.Timber, "Barn" => Finish.Brick, "Hangar" => Finish.Cargo,
+                        _ => Finish.Plaster
+                    }
+                };
+                // Short, thick fragments settle against the footing. Chips
+                // carry farther and broken lengths of timber lie across them.
+                const int pieces=16;
+                int count=house.Stage*pieces;
+                for (int i=0;i<count;i++)
+                {
+                    float angle=house.Id+i*2.4f;
+                    float reach=(i%pieces)/(pieces-1f);
+                    float size=Mathf.Lerp(.44f,.09f,reach);
+                    bool beam=i%pieces==6;
+                    bool slate=i>=2*pieces && !house.HasTerrace && !beam;
+                    float width=beam ? 1.18f : slate ? size*1.8f : size;
+                    float height=beam ? .095f : slate ? .065f : size*.58f;
+                    var p=hit+along*(Mathf.Sin(angle)*(.64f+reach))+
+                        outward*(.26f+reach*(1.23f+.64f*Mathf.Cos(angle)));
+                    // Leave the step and the swept width of the door clear.
+                    float clear=house.DoorHalfWidth+.2f+width;
+                    if (p.y<-house.Half.y+width && Mathf.Abs(p.x)<clear)
+                        p.x=Mathf.Sign(p.x)*clear;
+                    var tile=beam ? Finish.Log : slate ? Finish.Roof : i%3==0 ? Finish.Crete : facing;
+                    Box(tile,p.x,height*.33f,p.y,width,height,beam ? .12f : size*.76f,
+                        Quaternion.Euler(14*Mathf.Sin(angle),angle*Mathf.Rad2Deg,beam ? 3 : 17*Mathf.Cos(angle)));
+                }
+                Faces(indices,first,points.Count);
+                // All district rubble is authored at the house origin. Follow
+                // the surface under each corner, including on falling ground.
+                var world=body.localToWorldMatrix;
+                for (int i=0;i<points.Count;i++)
+                {
+                    var v=points[i];
+                    var p=world.MultiplyPoint3x4(v);
+                    v.y+=map.Elevation(p.Ground())-world.m13;
+                    points[i]=v;
+                }
+                mesh.Clear();
+                mesh.SetVertices(points);
+                mesh.SetNormals(normals);
+                mesh.SetTangents(tangents);
+                mesh.SetUVs(0,uv);
+                mesh.SetTriangles(indices,0);
             }
 
             internal Mesh Ridge(Structure b,bool glazed)
