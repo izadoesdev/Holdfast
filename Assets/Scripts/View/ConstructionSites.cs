@@ -367,23 +367,102 @@ namespace Siltline
                 }
             }
 
-            // Existing buildings keep their real shell, damage and roof cut.
-            // Install the conversion over the doorway of the existing house.
+            // Art/works.py conversion_mark. The sign root already includes the
+            // doorway offset. Import mirrors X, putting the load on positive X.
             void Entrance(string model)
             {
+                const float grade=.34f;
+                bool relay=model=="RelaySign", depot=model=="DepotSign";
+                float width=relay ? 1.4f : depot ? 1.28f : .9f, depth=relay ? 1.4f : .8f;
+                float x=1.66f+width*.5f, z=-1.54f-depth*.5f;
+                Block(21,Tile.Concrete,x,grade-1.8f,z,width,3.6f,depth);
                 for (int s=-1;s<=1;s+=2)
                 {
-                    Block(9+5*s,Tile.Concrete,s*1.31f,.16f,-.48f,.26f,.38f,.29f);
-                    Block(30+7*s,Tile.Steel,s*1.31f,1.35f,-.48f,.1f,2.72f,.1f);
+                    float post=s*1.5f;
+                    Block(9+5*s,Tile.Concrete,post,grade-1.12f,-1.7f,.26f,2.24f,.29f);
+                    Block(34+5*s,Tile.Steel,post,1.86f,-1.7f,.128f,3.04f,.128f);
+                    Block(53,Tile.Lamp,post,3.47f,-1.995f,.24f,.14f,.07f);
                 }
-                Block(47,Tile.Alloy,0,2.54f,-.48f,2.8f,.12f,.12f);
-                for (int i=0;i<4;i++)
-                    Block(51+6*i,Tile.Team,-1.07f+i*.715f,2.61f,-.06f,.705f,.11f,1.29f);
-                if (model=="RelaySign") Mast(-1.99f,-.33f,6.2f);
+
+                // The painted top climbs from the lamp rail to the back lip.
+                int rail=points.Count;
+                Block(47,Tile.Alloy,0,3.465f,-1.74f,3.36f,.17f,.4f);
+                for (int i=rail;i<points.Count;i++)
+                    if (points[i].z>-1.74f && points[i].y>3.465f) points[i]+=Vector3.up*.12f;
+                Block(47,Tile.Cream,0,3.465f,-1.95f,3.36f,.17f,.02f);
+                var front=new Vector3(0,3.55f,-1.96f);
+                var back=new Vector3(0,4.04f,-.98f);
+                var rise=back-front;
+                var pitch=Quaternion.LookRotation(rise);
+                var center=(front+back)*.5f-pitch*Vector3.up*.04f;
+                var mark=model=="ClinicSign" ? Tile.Aid : depot ? Tile.Hazard : Tile.Team;
+                int sheet=points.Count;
+                for (int s=-1;s<=1;s++)
+                    Block(53+3*s,s==0 ? mark : Tile.Team,center+Vector3.right*(s*1.115f),
+                        new(s==0 ? 1.1f : 1.13f,.08f,rise.magnitude),pitch,Clad);
+                // Cut the back edge plumb so the underside stops at the lip.
+                for (int i=sheet;i<points.Count;i++)
+                    if (points[i].z>back.z) points[i]-=rise*((points[i].z-back.z)/rise.z);
+
+                if (relay)
+                {
+                    // Eight tapered bays above the lifted foot plates. The lift
+                    // shortens the legs; the head stays at the same elevation.
+                    const float foot=grade-.014f+.04f, head=6.2f;
+                    for (int i=0;i<8;i++)
+                    {
+                        int step=64+3*i;
+                        float y=Mathf.Lerp(foot,head,i/8f), top=Mathf.Lerp(foot,head,(i+1)/8f);
+                        float a=.529f-.042f*i, b=a-.042f, leg=.138f-.008f*i;
+                        for (int s=-1;s<=1;s+=2)
+                        {
+                            for (int t=-1;t<=1;t+=2)
+                                Beam(step,Tile.Alloy,new(x+s*a,y,z+t*a),new(x+s*b,top,z+t*b),leg,leg);
+                            int side=i%2==0 ? s : -s;
+                            Beam(step,Tile.Steel,new(x-s*a,y,z-side*a),new(x-s*b,top,z+side*b),.049f,.051f);
+                            Beam(step,Tile.Steel,new(x-side*a,y,z+s*a),new(x+side*b,top,z+s*b),.049f,.051f);
+                            Block(step,Tile.Alloy,x+s*a,y,z,.065f,.061f,2*a);
+                            Block(step,Tile.Alloy,x,y,z+s*a,2*a,.061f,.065f);
+                        }
+                    }
+                    Block(88,Tile.Alloy,x,5.468f,z,1.44f,.08f,.074f);
+                    for (int s=-1;s<=1;s+=2)
+                    {
+                        Block(88,Tile.Steel,x+s*.227f,5.468f,z,.08f,.074f,.5f);
+                        float panel=x+s*.713f;
+                        Block(90,Tile.Cream,panel,5.547f,z,.181f,1.587f,.376f);
+                        Block(92,Tile.Team,panel,5.819f,z,.191f,.266f,.39f);
+                    }
+                    Block(92,Tile.Team,x,head-.031f,z,.592f,.318f,.592f);
+                    Block(94,Tile.Steel,x,head+.595f,z,.07f,.98f,.07f);
+                    Block(94,Tile.Red,x,head+1.12f,z,.176f,.208f,.176f);
+                }
+                else if (depot)
+                {
+                    // stores() at .48 scale, including the off-centre top case.
+                    void Store(int step,Tile tile,float a,float b,float c,float w,float h,float d) =>
+                        Block(step,tile,x-a*.48f,grade+b*.48f,z+c*.48f,w*.48f,h*.48f,d*.48f);
+                    for (int i=-1;i<=1;i++) Store(64,Tile.Wood,i*1.1f,.053f,0,.148f,.106f,1.44f);
+                    for (int i=-2;i<=2;i++) Store(69,Tile.Plank,0,.13f,i*.29f,2.49f,.061f,.252f);
+                    for (int s=-1;s<=1;s+=2)
+                    {
+                        Store(76+2*s,Tile.Crate,s*.59f,.514f,0,1.143f,.711f,1.253f);
+                        for (int t=-1;t<=1;t+=2)
+                            Store(81,Tile.Web,s*.59f+t*.41f,.517f,0,.065f,.744f,1.279f);
+                        Store(94,Tile.Rope,-.38f+s*.416f,1.155f,0,.082f,.594f,1.149f);
+                    }
+                    Store(88,Tile.Cargo,-.38f,1.151f,0,1.389f,.563f,1.118f);
+                }
+                else if (model=="ClinicSign")
+                {
+                    for (int i=0;i<2;i++)
+                    {
+                        Block(64+20*i,Tile.Cream,x,grade+.16f+i*.4f,z,.77f,.32f,.62f);
+                        Block(74+20*i,Tile.Team,x,grade+.36f+i*.4f,z,.8f,.08f,.65f);
+                    }
+                }
                 else for (int i=0;i<3;i++)
-                    Block(44+i*17,model=="ClinicSign" ? Tile.Cream : Tile.Crate,model=="DepotSign" ? 2.05f : -1.84f,
-                        .15f+i*.3f,-.3f,.73f,.3f,.61f);
-                Block(89,Tile.Cream,0,2.34f,-.73f,2.89f,.36f,.07f);
+                    Block(64+15*i,Tile.Bag,x,grade+.145f+i*.29f,z,.72f,.29f,.57f);
             }
 
             // Shore the damaged face, not an arbitrary side of the building.

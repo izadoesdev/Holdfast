@@ -59,7 +59,8 @@ namespace Siltline
             enum Tile
             {
                 Team=3, Canvas=4, Panel=5, Glass=8, Alloy=13, Steel=14,
-                Plank=16, Wood=17, Log=18, Bag=19, Web=20, Crate=22, Hazard=27,
+                Plank=16, Wood=17, Log=18, Bag=19, Web=20, Rope=21, Crate=22, Cargo=23,
+                Lamp=24, Red=25, Hazard=27,
                 Concrete=32, Gravel=33, Earth=34, Sod=35, Roof=36, Cream=37,
                 Aid=38, Rib=39, Pad=40, Tarp=42
             }

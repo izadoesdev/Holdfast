@@ -1221,28 +1221,43 @@ def bunkhouse():
 
 
 def conversion_mark(name):
-    # The origin is the entrance, with the opening kept clear on both sides.
+    # Keep the loads opposite the broken roof corner. Raise them to the
+    # footing tops so they stay visible where the street climbs past the door.
     m=FieldModel(name+"Sign",ATLAS)
-    for side in SIDES:
-        m.pipe((side*1.31,-.23,-.48),(side*1.31,2.72,-.48),.053,"steel",n=8)
-        m.block((side*1.31,.16,-.48),(.26,.38,.29),"crete")
-        m.block((side*1.31,2.79,-.48),(.14,.15,.14),"lamp",.025)
-    m.block((0,2.58,-.06),(2.86,.12,1.29),"team",.04,rotation(-8))
-    m.block((0,2.34,-.73),(2.89,.36,.07),"cream")
+    grade=.34
+    lift=grade-.014 if name=="Relay" else grade  # Seat the mast's foot plates.
+    width,depth={"Relay":(1.4,1.4),"Depot":(1.28,.8)}.get(name,(.9,.8))
+    x,z=-1.66-width/2,-1.54-depth/2
     if name=="Clinic":
-        m.block((0,2.64,-.82),(.94,.94,.06),"white")
-        m.block((0,2.64,-.866),(.22,.76,.04),"team")
-        m.block((0,2.64,-.89),(.76,.22,.04),"team")
         for i in range(2):
-            m.block((1.84,.23+i*.4,-.3),(.77,.38,.62),"cream",.058)
-            m.block((1.84,.23+i*.4,-.3),(.8,.1,.65),"team")
+            m.block((x,.16+i*.4,z),(.77,.32,.62),"cream",.058)
+            m.block((x,.36+i*.4,z),(.8,.08,.65),"team")
     elif name=="Relay":
-        mast(m,1.99,-.33,6.2)
+        mast(m,x,z,6.2-lift)
     elif name=="Depot":
-        stores(m,-2.05,-.3,.48)
+        stores(m,x,z,.48)
     else:
         for i in range(3):
-            m.block((1.83,.17+i*.31,-.3),(.72,.29,.57),"bag",.09)
+            m.block((x,.145+i*.29,z),(.72,.29,.57),"bag",.09)
+    for part in m.parts:
+        part.verts=[(a,b+lift,c) for a,b,c in part.verts]
+
+    # The ground drops over 3 m at the outer corner on the steepest lots.
+    m.block((x,grade-1.8,z),(width,3.6,depth),"crete")
+    # Stand beyond the porch and its sandbags, astride the widest hangar door.
+    for side in SIDES:
+        x=side*1.5
+        m.block((x,grade-1.12,-1.7),(.26,2.24,.29),"crete")
+        m.pipe((x,grade,-1.7),(x,3.38,-1.7),.064,"steel",n=8)
+        m.block((x,3.47,-1.995),(.24,.14,.07),"trim",front="lamp")
+
+    # Fold the sloping sign into a cream lamp rail resting on the post heads.
+    section=((3.38,-1.96),(3.38,-1.54),(3.67,-1.54),
+             (3.95,-.98),(4.04,-.98),(3.55,-1.96))
+    paint={(i,5):"cream" for i in range(3)}
+    paint[0,4]=paint[2,4]="team"
+    paint[1,4]={"Clinic":"aid","Depot":"hazard"}.get(name,"team")
+    m.sweep([[(x,y,z) for y,z in section] for x in (-1.68,-.55,.55,1.68)],"alloy",side=paint)
     return m
 
 
