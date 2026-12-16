@@ -265,13 +265,30 @@ namespace Siltline.Editor
             unit.Team.Reserve=0;
             var work=new Motion(unit,1,1);
             float swing=0;
-            for (int i=0;i<144;++i)
+            var cycle=role==Role.Mole ? new DigCycleCheck(rig) : null;
+            for (int i=0;cycle!=null ? !cycle.Complete : i<144;++i)
             {
                 rig.Deploy(role,work,1f/30,0,true,map);
+                cycle?.Sample();
                 swing=Mathf.Max(swing,Quaternion.Angle(home,moving.localRotation));
                 if (rig.Boom) Require(rig.Boom.localScale==boomScale,"excavator boom changed length");
             }
             Require(swing>5,$"{moving.name} never moved");
+            if (cycle!=null)
+            {
+                // A trench beside the tracks cannot be reached by a pad rake.
+                var cut=unit.Position+Vector2.right*6;
+                unit.Team.Work=new Assignment { Type=Works.Trench, Start=cut };
+                work=new Motion(unit,1,1);
+                Require(work.BucketOffset.HasValue,asset+" missing trench target");
+                cycle=new DigCycleCheck(rig);
+                while (!cycle.Complete)
+                {
+                    rig.Deploy(role,work,1f/30,0,true,map);
+                    cycle.Sample();
+                }
+                Require((rig.Bucket.position.Ground()-cut).magnitude<.1f,asset+" bucket missed the trench");
+            }
             if (rig.LeftDoor)
             {
                 // Workshop panels must open out to either side. Rear doors
@@ -300,6 +317,7 @@ namespace Siltline.Editor
             unit.Duty=Duty.Moving;
             unit.Team.Reserve=1;
             for (int i=0;i<60;++i) rig.Deploy(role,new Motion(unit,1,2),1f/30,0,true,map);
+            cycle?.CheckStowed();
             if (rig.LeftDoor)
                 Require(Quaternion.Angle(Quaternion.identity,rig.LeftDoor.localRotation)<.1f &&
                     Quaternion.Angle(Quaternion.identity,rig.RightDoor.localRotation)<.1f,asset+" doors failed to latch");

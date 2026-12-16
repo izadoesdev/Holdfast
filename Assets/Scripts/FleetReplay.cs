@@ -1,4 +1,4 @@
-#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+#if UNITY_EDITOR || UNITY_STANDALONE_OSX
 using System;
 using System.Collections;
 using System.Linq;
@@ -6,9 +6,63 @@ using UnityEngine;
 
 namespace Siltline
 {
+    // Both fixtures sample the actual rig. Ending work resets its clock,
+    // so a reset while stowing must never count as a return to the cut.
+    internal sealed class DigCycleCheck
+    {
+        readonly FieldView.VehicleRig rig;
+        Quaternion cut;
+        float phase,spill,cutHeight,dumpHeight;
+        bool deployed,discharged;
+        internal bool Complete { get; private set; }
+
+        internal DigCycleCheck(FieldView.VehicleRig rig) => this.rig=rig;
+
+        internal string Sample()
+        {
+            float previous=phase;
+            phase=rig.DigCycle;
+            if (!(phase>=0 && phase<1) || phase==previous || rig.Work<=0)
+                throw new InvalidOperationException($"{rig.Body.name}: stopped digging at {phase}");
+            if (phase<previous)
+            {
+                if (!discharged || rig.Spill!=0 || Quaternion.Angle(cut,rig.Cab.localRotation)>=.5f ||
+                    Mathf.Abs(rig.Bucket.position.y-cutHeight)>=Mathf.Abs(rig.Bucket.position.y-dumpHeight))
+                    throw new InvalidOperationException($"{rig.Body.name}: missing discharge or return to the cut");
+                Complete=true;
+            }
+            if (!deployed && rig.Work==1)
+            {
+                deployed=true;
+                cut=rig.Cab.localRotation;
+                cutHeight=rig.Bucket.position.y;
+                return "Work";
+            }
+            // Photograph the crest of the discharge, not its first speck.
+            if (!discharged && rig.Spill>0 && rig.Spill<=spill)
+            {
+                if (!deployed || Quaternion.Angle(cut,rig.Cab.localRotation)<=5 || rig.Bucket.position.y<=cutHeight)
+                    throw new InvalidOperationException($"{rig.Body.name}: bucket did not lift and swing before discharge");
+                discharged=true;
+                dumpHeight=rig.Bucket.position.y;
+                return "Sweep";
+            }
+            spill=rig.Spill;
+            return null;
+        }
+
+        internal void CheckStowed()
+        {
+            if (!Complete || rig.Work!=0 || rig.DigCycle!=0 || rig.Spill!=0)
+                throw new InvalidOperationException($"{rig.Body.name}: excavator still working after stowing");
+        }
+    }
+
+#if !UNITY_EDITOR
     public sealed partial class FieldView
     {
         internal static (float cutoff,int mask) ReplayDetail => (DetailSize,1<<DetailLayer);
+        internal VehicleRig ReplayRig(Group group) => groups[group.Id][0].Vehicle;
     }
 
     public sealed partial class Skirmish
@@ -276,24 +330,27 @@ namespace Siltline
                     Require(arm[i].parent==arm[i-1] ? null : $"{arm[i].name} disconnected");
                 var rest=arm.Select(t=>t.localRotation).ToArray();
                 var size=arm.Select(t=>t.localScale).ToArray();
-                var working=new Quaternion[arm.Length];
+                Quaternion[] working=null;
                 var excursion=new float[arm.Length];
-                for (int frame=0;frame<198;frame++)
+                var cycle=new DigCycleCheck(field.View.ReplayRig(group));
+                int stowing=0;
+                for (int frame=0;stowing<54;frame++)
                 {
-                    p.Duty=frame<144 ? Duty.Working : Duty.Waiting;
+                    p.Duty=cycle.Complete ? Duty.Waiting : Duty.Working;
                     display(frame);
                     yield return null;
                     Record();
                     for (int i=1;i<arm.Length;i++)
                         Require(arm[i].localScale==size[i] ? null : $"{arm[i].name} stretched during dig");
-                    if (frame==48)
-                        for (int i=0;i<arm.Length;i++) working[i]=arm[i].localRotation;
-                    if (frame>48 && frame<144)
+                    if (cycle.Complete) { ++stowing; continue; }
+                    string shot=cycle.Sample();
+                    if (shot=="Work") working=arm.Select(t=>t.localRotation).ToArray();
+                    if (shot!=null) Shot(shot);
+                    if (working!=null)
                         for (int i=0;i<arm.Length;i++)
                             excursion[i]=Mathf.Max(excursion[i],Quaternion.Angle(working[i],arm[i].localRotation));
-                    if (frame==48) Shot("Work");
-                    if (frame==119) Shot("Sweep");
                 }
+                cycle.CheckStowed();
                 Shot("Parked");
                 for (int i=0;i<arm.Length;i++)
                 {
@@ -373,5 +430,6 @@ namespace Siltline
             Require(!Drawn(body,lens) ? null : $"{role}: wreck still visible at 75 seconds");
         }
     }
+#endif
 }
 #endif

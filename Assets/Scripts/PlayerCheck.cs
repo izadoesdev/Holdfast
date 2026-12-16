@@ -2399,7 +2399,7 @@ namespace Siltline
             Save(lens,target,"Enemy");
             field.Rig.Overview();
             for (int i=0;i<60;i++) yield return null;
-            Save(lens,target,"EnemyChart");
+            Save(lens,target,"EnemyHeldBuildingOverview");
         }
 
         // Four squads hold one two-storey farmhouse: the first pair takes windows on both

@@ -69,7 +69,7 @@ namespace Siltline.Editor
             // Build has already prepared the player art. Standalone simulation
             // checks can use the imported layout without walking every model.
             if (!prepared && (full || Array.Exists(names,n=>n is "Art" or "Vehicles" or "ConstructionStages" or
-                "Crewing" or "Buildings" or "Infantry" or "Livery"))) FieldArt.Prepare();
+                "Crewing" or "Buildings" or "DistrictModels" or "Infantry" or "Livery"))) FieldArt.Prepare();
             if (full) { Debug.Log(CheckArt()+" "+Verify()); return; }
             // Several names run in turn and all report: -check Soak,Edges.
             Exception failure=null;
@@ -733,7 +733,7 @@ namespace Siltline.Editor
                 }
                 var animation=model.GetComponentInChildren<Animation>();
                 foreach (string clip in new[]{"Stand","Walk","Run","Sprint","Limp","Crouch","Down","Help","Work","Build","Dig","Carry","Signal","Scramble","Vault",
-                    "Throw","Dive","Drag","Dead","Prone","Crawl","Aim","KneelAim","ProneAim","CrouchWalk"})
+                    "Throw","Dive","Drag","Dead","Prone","Crawl","Aim","KneelAim","ProneAim","CrouchWalk","Lower","Rise"})
                     Require(animation && animation[clip]!=null && animation[clip].length>.3f,role+" missing "+clip);
             }
             foreach (var model in new[]{"Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
