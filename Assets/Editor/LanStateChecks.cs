@@ -595,7 +595,12 @@ namespace Siltline.Editor
             --tank.BlastAmmo;
             Require(!Synced(),"missed a different mix with the same total");
             ++tank.BlastAmmo;
-            Require(Synced(),"restoring the load did not restore agreement");
+            Require(Synced() && a.StateHash()==b.StateHash(),"restoring the load did not restore agreement");
+            // Same unit, deadline and destination. Only the callback holds the arrival heading.
+            int id=tank.Team.Id;
+            Require(a.Move(a.Groups[id],goal,arrival:Vector2.left) && b.Move(b.Groups[id],goal,arrival:Vector2.right),
+                "could not queue moves with different arrival headings");
+            Require(!Synced() && a.StateHash()!=b.StateHash(),"missed different headings before radio delivery");
             uint expected=a.LanFingerprint();
             using var counter=new AllocationCheck();
             counter.Start();

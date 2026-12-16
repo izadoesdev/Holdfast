@@ -119,8 +119,8 @@ namespace Siltline
             var goal=layout.OpenCountry ? "flag" : "town";
             var direction=layout.OpenCountry ? (other.y>camp.y ? "northeast" : "southeast") : "east";
             if (rules.FreeTowns)
-                Headquarters.LogAt(0,rules.Towns ? "Free Towns / Ring the bell for volunteers. Park a Branik Command at the flag to keep it."
-                    : "Free Towns / Dorna pickup ready. Crews convert buildings 25% faster.");
+                Headquarters.LogAt(0,rules.Towns ? "Free Towns / Ring the bell for volunteers. Park a command bus at the flag to keep it."
+                    : "Free Towns / Utility pickup ready. Crews convert buildings 25% faster.");
             Headquarters.LogAt(0,rules.Towns ? $"Infantry ready. Right-click a {goal} to send them." :
                 $"FOB Alder ready. The resident force holds FOB Thorn in the {direction}.");
         }
@@ -584,7 +584,10 @@ namespace Siltline
                 foreach (var p in team.People)
                     if (p.Target?.Team==s) p.DropContact(Ticks);
             int observedAt=Ticks;
-            outbound.Send(witness,Supported(witness),()=>
+            var payload=new LanHash(RadioEvent.Surrender);
+            payload.Add(observedAt); payload.Add(point); payload.Add(keys.Count);
+            foreach (int key in keys) payload.Add(key);
+            outbound.Send(witness,Supported(witness),payload,()=>
             {
                 Headquarters.ConfirmSurrender(keys,point,Ticks,observedAt);
                 foreach (var drone in alderView.Drones)
@@ -801,7 +804,9 @@ namespace Siltline
             int at=Ticks;
             var location=site.Position;
             bool occupied=!site.Lost;
-            (team.Side>0 ? outbound : inland).Send(team,Supported(team),() =>
+            var payload=new LanHash(RadioEvent.Site);
+            payload.Add(index); payload.Add((int)site.Type); payload.Add(location); payload.Add(occupied); payload.Add(at);
+            (team.Side>0 ? outbound : inland).Send(team,Supported(team),payload,() =>
             {
                 site.Reporting=false;
                 site.Seen=true;
