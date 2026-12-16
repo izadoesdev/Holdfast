@@ -23,10 +23,16 @@ namespace Siltline
         internal long Size => offer?.size ?? 0;
         internal long SavedBytes => (offer?.ZipSize ?? Size)-Size;
         internal string ArchiveFormat => offer?.name.EndsWith(".tar.xz",StringComparison.Ordinal)==true ? "xz" : "zip";
-        internal long Downloaded => State==Phase.Ready ? Size : active?.Received ?? offer?.Bytes ?? 0;
-        internal float Progress => Size>0 ? (float)Downloaded/Size : 0;
-        // A float ratio rounds to 100% with bytes still missing from a large download.
-        internal int Percent => Size>0 ? (int)(100m*Downloaded/Size) : 0;
+        internal (long bytes,float fraction,int percent) Progress
+        {
+            get
+            {
+                if (Size<=0) return default;
+                // Read the worker once. The bar can round to full with bytes still missing.
+                long bytes=State==Phase.Ready ? Size : active?.Received ?? offer.Bytes;
+                return (bytes,(float)bytes/Size,(int)(100m*bytes/Size));
+            }
+        }
         internal bool Verifying => active is { Stopping:false, Verifying:true };
         internal float BytesPerSecond => active is { Stopping:false } && Stopwatch.GetTimestamp()-Interlocked.Read(ref active.SampleAt)<3*Stopwatch.Frequency
             ? active.BytesPerSecond : 0;
@@ -42,7 +48,7 @@ namespace Siltline
         internal string ArchivePath => State==Phase.Ready ? archive : null;
         internal string Sha256 => State==Phase.Ready ? offer.Hash : null;
         internal bool NewsPending { get; private set; }
-        internal bool OfferPending => !fixture && Version!=seenOffer &&
+        internal bool OfferPending => Version!=seenOffer &&
             State is Phase.Available or Phase.Downloading or Phase.Ready;
 
         const string Repository="izadoesdev/Siltline";
@@ -98,6 +104,7 @@ namespace Siltline
             installed="0.0.0";
             archive=fixture;
             this.fixture=true;
+            NewsPending=true;
             State=Phase.Current;
             Check();
         }

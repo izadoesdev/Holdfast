@@ -879,6 +879,11 @@ namespace Siltline
             bool acceptInput = !arriving && Menu==before && focused && !focusTransition &&
                 (before!=Panel.Lan || beforeLan==Lan.MenuRevision) &&
                 beforeAir==(InAir,Mode==Tool.AirStation);
+            // Acknowledge the last focused layout before Back can close it.
+            if (acceptInput && Menu==Panel.WhatsNew && Updates.NewsPending && hud.HasPanelControl(Action.NewsTopic,0))
+                Updates.MarkNewsSeen();
+            if (acceptInput && Menu==Panel.Updates && Updates.OfferPending && hud.HasPanelControl(Action.GetUpdate,(int)Updates.State))
+                Updates.MarkOfferSeen();
             var keyboard=Keyboard.current;
             // Command, Control or Option with Tab hands the window to a switcher:
             // stop every gesture on the press. Only the press counts: a Tab whose
@@ -965,15 +970,10 @@ namespace Siltline
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
             // Let Back cancel before claiming a helper that became ready this frame.
             Installer.Tick(Updates,Menu==Panel.Main || Menu==Panel.Updates);
-            if (focused)
+            if (focused && Menu==Panel.Main)
             {
-                if (Menu==Panel.Main)
-                {
-                    if (Installer.Error!=null) Act(Action.Updates);
-                    else if (Updates.NewsPending) Act(Action.WhatsNew);
-                }
-                if (Menu==Panel.Updates) Updates.MarkOfferSeen();
-                if (Menu==Panel.WhatsNew) Updates.MarkNewsSeen();
+                if (Installer.Error!=null) Act(Action.Updates);
+                else if (Updates.NewsPending) Act(Action.WhatsNew);
             }
             // Space and a click on the same displayed button mean one toggle.
             if (pauseRequested) Act(Action.Pause);

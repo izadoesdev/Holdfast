@@ -365,15 +365,13 @@ namespace Siltline
         }
 
         string UpdateAmount(long received,long size) => Join(UpdateSize(received)," of ",UpdateSize(size));
-        static int UpdatePercent(long received,long size) => size>0 ? (int)(100d*received/size) : 0;
 
         string UpdateStatus(DesktopUpdate check,bool notice=false)
         {
             int retry=check.RetrySeconds;
             if (retry>0) return Phrase("Retry in {0}s",retry);
             if (check.Verifying) return "Verifying download";
-            long received=check.Downloaded;
-            int percent=UpdatePercent(received,check.Size);
+            var (received,_,percent)=check.Progress;
             return check.State switch
             {
                 DesktopUpdate.Phase.Available when received>0 => notice ?
@@ -587,9 +585,13 @@ namespace Siltline
             bool available=state==DesktopUpdate.Phase.Available;
             bool download=state==DesktopUpdate.Phase.Downloading;
             bool ready=state==DesktopUpdate.Phase.Ready;
-            long received=check.Downloaded;
+            var (received,progress,percent)=check.Progress;
             bool paused=available && received>0;
-            float progress=installer.Busy ? installer.Progress : check.Progress;
+            if (installer.Busy)
+            {
+                progress=installer.Progress;
+                percent=(int)(100*progress);
+            }
             bool transfer=download || paused || installer.Busy;
             bool verifying=check.Verifying;
             int retry=check.RetrySeconds;
@@ -606,11 +608,7 @@ namespace Siltline
                 _ => SavedOptions.Check ? "Updates are off in test mode" : "In-game updates unavailable"
             };
             Text(status,x,y+112,30,white,Type.Heavy,max:transfer?page.width-110:page.width);
-            if (transfer)
-            {
-                int percent=installer.Busy ? (int)(100*progress) : UpdatePercent(received,check.Size);
-                Code(Phrase("{0}%",percent),page.xMax,y+112,amber,24,Align.Right);
-            }
+            if (transfer) Code(Phrase("{0}%",percent),page.xMax,y+112,amber,24,Align.Right);
             string note=installer.Restarting ? "Siltline will reopen automatically." :
                 installer.Busy ? "Your game stays open while the update is prepared." :
                 ready ? "The game will close and reopen. Your previous version is kept as a backup." :

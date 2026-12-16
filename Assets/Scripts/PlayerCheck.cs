@@ -253,7 +253,19 @@ namespace Siltline
             Time.captureFramerate=60;
             yield return null;
             var field=FindAnyObjectByType<FieldGame>();
+            bool checkUpdates=Flag("-check-updates");
+            if (checkUpdates) FieldGame.FocusOverride=false;
             while (field.Menu==Panel.Loading) yield return null;
+            if (checkUpdates)
+            {
+                FieldGame.FocusOverride=null;
+                Require(field.Menu==Panel.Main && field.Updates.NewsPending ? null : "Background launch consumed the notes");
+                yield return null;
+                Require(field.Menu==Panel.WhatsNew && field.Updates.NewsPending ? null : "Notes acknowledged before first layout");
+                yield return null;
+                Require(field.Menu==Panel.WhatsNew && !field.Updates.NewsPending ? null : "Displayed notes still pending");
+                field.Act(Action.Back);
+            }
             IEnumerator Snow(FieldHud hud,Camera lens,RenderTexture target)
             {
                 var original=field.Game.Map.Layout;
@@ -498,7 +510,7 @@ namespace Siltline
                 Application.Quit();
                 yield break;
             }
-            if (Flag("-check-menus") || Flag("-check-snow") || Flag("-check-lan") || Flag("-check-updates"))
+            if (Flag("-check-menus") || Flag("-check-snow") || Flag("-check-lan") || checkUpdates)
             {
                 Require(field.Menu==Panel.Main && field.Game.Ticks==0 ? null : "Expected a frozen main menu");
                 field.Act(Action.Setup);
@@ -553,16 +565,19 @@ namespace Siltline
                 for (int i=0;i<25;i++) yield return null;
                 startingPhase=field.Phase;
             }
-            if (Flag("-check-updates"))
+            if (checkUpdates)
             {
                 var check=field.Updates;
-                field.Act(Action.Updates);
-                yield return null;
                 while (check.State==DesktopUpdate.Phase.Checking) yield return null;
                 Require(check.State==DesktopUpdate.Phase.Ready ? null : "Desktop release "+check.State+" / "+check.Error);
                 yield return null;
+                Require(check.OfferPending && hud.HasPanelControl(Action.Later,0) ? null : "Missing update notice on the title");
+                field.Act(Action.Updates);
+                yield return null;
                 Canvas.ForceUpdateCanvases();
-                Require(field.Menu==Panel.Updates && hud.HasPanelControl(Action.GetUpdate,(int)DesktopUpdate.Phase.Ready) ? null : "Missing update action");
+                yield return null;
+                Require(field.Menu==Panel.Updates && !check.OfferPending &&
+                    hud.HasPanelControl(Action.GetUpdate,(int)DesktopUpdate.Phase.Ready) ? null : "Missing or unacknowledged update action");
                 Save(lens,target,"UpdatesReady");
                 field.Act(Action.Back);
                 Require(field.Menu==Panel.Main ? null : "Updates did not return to the title");
