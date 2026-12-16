@@ -50,6 +50,7 @@ namespace Siltline
         const string Downloads="https://github.com/"+Repository+"/releases/download/";
         readonly string installed, archive;
         readonly bool fixture;
+        bool checkedInstall;
         string seenOffer;
         double nextCheck;
         Asset offer;
@@ -100,6 +101,30 @@ namespace Siltline
             State=Phase.Current;
             Check();
         }
+
+        // Reproduce two outages, the second while the server is replaying the
+        // prefix. The third reply crosses the saved boundary inside a read.
+        static async Task CheckResume()
+        {
+            byte[] bytes={1,2,3,4,5,6,7};
+            var request=new Request();
+            using var stop=request.Stop;
+            using var output=new MemoryStream();
+            using var hash=SHA256.Create();
+            foreach (int count in new[]{4,2,bytes.Length})
+            {
+                using var reply=new HttpResponseMessage(HttpStatusCode.OK) { Content=new ByteArrayContent(bytes,0,count) };
+                reply.Content.Headers.ContentLength=bytes.Length;
+                long start=BodyStart(reply,bytes.Length,output.Position);
+                try { await Save(reply.Content,output,hash,new byte[3],request,bytes.Length,start); }
+                catch (EndOfStreamException) when (count<bytes.Length && output.Length==4 && request.Received==4) { continue; }
+                if (count<bytes.Length) throw new InvalidDataException("Premature download completion");
+            }
+            hash.TransformFinalBlock(Array.Empty<byte>(),0,0);
+            using var expected=SHA256.Create();
+            if (!output.ToArray().AsSpan().SequenceEqual(bytes) || !hash.Hash.AsSpan().SequenceEqual(expected.ComputeHash(bytes)))
+                throw new InvalidDataException("Resumed bytes or digest changed");
+        }
 #endif
         internal DesktopUpdate()
         {
@@ -135,8 +160,51 @@ namespace Siltline
         // sooner, without replacing a paused transfer or a verified download.
         internal void Refresh()
         {
-            if (!fixture && offer==null && State is (Phase.Current or Phase.Failed) &&
-                Time.realtimeSinceStartupAsDouble>=nextCheck) Check();
+            if (fixture || offer!=null || State is not (Phase.Current or Phase.Failed)) return;
+            if (!checkedInstall)
+            {
+                checkedInstall=true;
+                string expected=InstallPrefix(installed);
+                _=Task.Run(()=>ClearInstalledDownload(expected));
+            }
+            if (Time.realtimeSinceStartupAsDouble>=nextCheck) Check();
+        }
+
+        // Launch Services and Start-Process can succeed before the new player crashes.
+        // Only the target version reaching its menu may clear this exact download.
+        string Receipt => archive+".installed";
+        static string InstallPrefix(string version) => version+"\n"+Application.dataPath+"\n";
+
+        internal void RecordInstall()
+        {
+            try
+            {
+                File.Delete(Receipt);
+                using var writer=new StreamWriter(File.Open(Receipt,FileMode.CreateNew,FileAccess.Write));
+                writer.Write(InstallPrefix(Version)+Sha256);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+
+        void ClearInstalledDownload(string prefix)
+        {
+            try
+            {
+                if (!File.Exists(Receipt)) return;
+                using var ownership=LockArchive();
+                if (new FileInfo(Receipt).Length!=System.Text.Encoding.UTF8.GetByteCount(prefix)+64) return;
+                string receipt=File.ReadAllText(Receipt);
+                if (!receipt.StartsWith(prefix,StringComparison.Ordinal)) return;
+                if (File.Exists(archive))
+                {
+                    using var hash=SHA256.Create();
+                    byte[] digest;
+                    using (var file=File.OpenRead(archive)) digest=hash.ComputeHash(file);
+                    if (Matches(digest,receipt.Substring(prefix.Length))) File.Delete(archive);
+                }
+                File.Delete(Receipt);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
 
         internal void Check()
@@ -226,6 +294,13 @@ namespace Siltline
             catch (Exception e)
             {
                 if (active!=request) return;
+                if (download && e is ArchiveBusy)
+                {
+                    // No bytes changed here. Resume can reuse the same trusted offer.
+                    State=Phase.Available;
+                    Error=e.Message;
+                    return;
+                }
                 if (download && (Interrupted(e) || request.Stopping && e is ObjectDisposedException))
                 {
                     selected.Bytes=request.Received;
@@ -267,6 +342,9 @@ namespace Siltline
 
         async Task<Asset[]> Process(Request request,Asset selected)
         {
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+            if (fixture) await CheckResume();
+#endif
             using var client=new HttpClient(new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false }) {
                 Timeout=TimeSpan.FromSeconds(15), MaxResponseContentBufferSize=1024*1024
             };
@@ -533,7 +611,7 @@ namespace Siltline
                         }
                     }
                     hash.TransformFinalBlock(Array.Empty<byte>(),0,0);
-                    if (Matches(hash.Hash,asset)) break;
+                    if (Matches(hash.Hash,asset.Hash)) break;
                     file.SetLength(0);
                     request.Received=0;
                     request.BytesPerSecond=0;
@@ -590,7 +668,7 @@ namespace Siltline
             return offset;
         }
 
-        static async Task Save(HttpContent content,FileStream output,SHA256 hash,byte[] buffer,Request request,long size,long position)
+        static async Task Save(HttpContent content,Stream output,SHA256 hash,byte[] buffer,Request request,long size,long position)
         {
             using var input=await content.ReadAsStreamAsync();
             using var idle=CancellationTokenSource.CreateLinkedTokenSource(request.Stop.Token);
@@ -645,10 +723,10 @@ namespace Siltline
             if (file.Length!=asset.size) return false;
             using var cancel=token.Register(file.Dispose);
             using var hash=SHA256.Create();
-            return Matches(hash.ComputeHash(file),asset);
+            return Matches(hash.ComputeHash(file),asset.Hash);
         }
 
-        static bool Matches(byte[] digest,Asset asset) =>
-            BitConverter.ToString(digest).Replace("-","").Equals(asset.Hash,StringComparison.OrdinalIgnoreCase);
+        static bool Matches(byte[] digest,string expected) =>
+            BitConverter.ToString(digest).Replace("-","").Equals(expected,StringComparison.OrdinalIgnoreCase);
     }
 }

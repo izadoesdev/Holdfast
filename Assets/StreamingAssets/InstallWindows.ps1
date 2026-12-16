@@ -6,6 +6,7 @@ Set-Location -LiteralPath $Root
 $next = Join-Path $Stage 'new'
 $backup = Join-Path $Stage 'previous'
 $ready = Join-Path $Stage 'ready'
+$closing = Join-Path $Stage 'closing'
 $progress = Join-Path $Stage 'progress'
 $apply = Join-Path $Stage 'apply'
 $cancel = Join-Path $Stage 'cancel'
@@ -18,6 +19,11 @@ $incompatible = "Game data changed. Download the full update.`nfull"
 function Advance-Step {
     if ([IO.File]::Exists($cancel)) { exit 1 }
     [IO.File]::AppendAllText($progress, '.')
+}
+# Include hidden entries, but never overwrite or move inside an existing destination.
+function Move-GameEntry($from, $to, $name) {
+    $entry = Get-Item -LiteralPath (Join-Path $from $name) -Force
+    $entry.MoveTo((Join-Path $to $name))
 }
 try {
     if ([IO.File]::Exists($cancel)) { exit 1 }
@@ -51,7 +57,7 @@ try {
         $dst = Join-Path $next "Siltline_Data\$name"
         if (![IO.File]::Exists("$dst.reuse")) { continue }
         if ($Format -eq 'xz' -or ![IO.File]::Exists($src) -or
-            ((Get-Item -LiteralPath $src).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            ((Get-Item -LiteralPath $src -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             $reason = $incompatible
             throw $reason
         }
@@ -98,24 +104,31 @@ try {
     Advance-Step
     $localError = $reason
     if ($Format -eq 'xz') { $reason = "The game files do not match the release. Download the ZIP instead.`nfull" }
-    foreach ($file in @('Siltline.exe','Siltline_Data/Managed/Assembly-CSharp.dll','MonoBleedingEdge','UnityPlayer.dll')) {
-        if (!(Test-Path -LiteralPath (Join-Path $next $file))) { throw 'Incomplete Windows release.' }
+    $exe = 'Siltline.exe'
+    foreach ($file in @($exe,'Siltline_Data/Managed/Assembly-CSharp.dll','UnityPlayer.dll')) {
+        if (![IO.File]::Exists((Join-Path $next $file))) { throw 'Incomplete Windows release.' }
+    }
+    $runtime = Join-Path $next 'MonoBleedingEdge'
+    if (![IO.Directory]::Exists($runtime) -or !(Get-ChildItem -LiteralPath $runtime -File -Force -Recurse | Select-Object -First 1)) {
+        throw 'Missing Mono runtime files.'
     }
     $product = (Get-Content -LiteralPath (Join-Path $next 'Siltline_Data/StreamingAssets/version.txt') -Raw).Trim()
     if ($product -ne $Version) { throw 'Game version does not match release.' }
-    $items = Get-ChildItem -LiteralPath $next
+    $items = Get-ChildItem -LiteralPath $next -Force
     foreach ($item in $items) {
-        if ($item.Name -notin @('Siltline.exe','Siltline_Data','MonoBleedingEdge','UnityCrashHandler64.exe','D3D12') -and
+        if ($item.Name -notin @($exe,'Siltline_Data','MonoBleedingEdge','UnityCrashHandler64.exe','D3D12') -and
             $item.Extension -ne '.dll') { throw 'Unexpected files in update.' }
     }
+    $dependencies = @($items.Name -ne $exe)
     $reason = $localError
     if ([IO.File]::Exists($cancel)) { exit 1 }
     [IO.File]::WriteAllText($ready,'')
     $end = [DateTime]::UtcNow.AddSeconds(60)
     while (![IO.File]::Exists($apply)) {
         if ([IO.File]::Exists($cancel)) { exit 1 }
-        if (![IO.File]::Exists($ready) -or $parent.HasExited -or [DateTime]::UtcNow -ge $end) {
+        if ((![IO.File]::Exists($ready) -and ![IO.File]::Exists($closing)) -or $parent.HasExited -or [DateTime]::UtcNow -ge $end) {
             [IO.File]::Delete($ready)
+            [IO.File]::Delete($closing)
             if (![IO.File]::Exists($apply)) {
                 $reason = 'Installer timed out. Your game is unchanged.'
                 throw $reason
@@ -132,19 +145,22 @@ try {
             throw $reason
         }
     }
-    if ([IO.File]::Exists($cancel) -or ![IO.File]::Exists($apply) -or [IO.File]::Exists($ready)) { exit 1 }
+    if ([IO.File]::Exists($cancel) -or ![IO.File]::Exists($apply) -or
+        [IO.File]::Exists($ready) -or [IO.File]::Exists($closing)) { exit 1 }
     $swapping = $true
     [void](New-Item -ItemType Directory -Path $backup)
     $preparing = $false
-    # People sometimes extract the ZIP into Downloads. Move only game entries.
-    foreach ($item in $items) {
-        $dest = Join-Path $Root $item.Name
-        if (Test-Path -LiteralPath $dest) {
-            Move-Item -LiteralPath $dest -Destination $backup
-            $saved += $item.Name
+    # A second launch must never see the executable with a mix of old and new files.
+    # Only touch names in the release. The game might be in Downloads.
+    foreach ($name in @($exe) + $dependencies) {
+        if ($name -eq $exe -or (Test-Path -LiteralPath (Join-Path $Root $name))) {
+            Move-GameEntry $Root $backup $name
+            $saved += $name
         }
-        Move-Item -LiteralPath $item.FullName -Destination $Root
-        $installed += $item.Name
+    }
+    foreach ($name in $dependencies + $exe) {
+        Move-GameEntry $next $Root $name
+        $installed += $name
     }
     $reason = 'Could not start the update.'
     Start-Process -FilePath (Join-Path $Root 'Siltline.exe') -WorkingDirectory $Root
@@ -152,18 +168,22 @@ try {
 } catch {
     # A full disk must not prevent rollback just because writing the error failed.
     if ($swapping) {
-        # A locked replacement must not strand the other originals or launch a mixed install.
+        # If another launch locked the new executable, leave its entire game in place.
         $restored = $true
-        foreach ($item in $items) {
-            $name = $item.Name
-            try {
-                $dest = Join-Path $Root $name
-                if ($installed -contains $name -and (Test-Path -LiteralPath $dest)) {
-                    Move-Item -LiteralPath $dest -Destination $next
-                }
-                if ($saved -contains $name) { Move-Item -LiteralPath (Join-Path $backup $name) -Destination $Root }
-            } catch { $restored = $false }
-        }
+        try {
+            if ($installed -contains $exe -and (Test-Path -LiteralPath (Join-Path $Root $exe))) {
+                Move-GameEntry $Root $next $exe
+            }
+            foreach ($name in $dependencies) {
+                try {
+                    if ($installed -contains $name -and (Test-Path -LiteralPath (Join-Path $Root $name))) {
+                        Move-GameEntry $Root $next $name
+                    }
+                    if ($saved -contains $name) { Move-GameEntry $backup $Root $name }
+                } catch { $restored = $false }
+            }
+            if ($restored -and $saved -contains $exe) { Move-GameEntry $backup $Root $exe }
+        } catch { $restored = $false }
         if ($restored) {
             $preparing = $true
             try {
@@ -177,19 +197,12 @@ try {
     exit 1
 } finally {
     $ErrorActionPreference = 'SilentlyContinue'
-    Remove-Item -LiteralPath $ready,$progress,$apply -Force
+    Remove-Item -LiteralPath $ready,$closing,$progress,$apply -Force
     if ($preparing -and (Test-Path -LiteralPath $next)) {
         Remove-Item -LiteralPath $next -Recurse -Force
     }
     if ($complete) {
         [IO.Directory]::Delete($next)
-        # Let the new game load ahead of the cache cleanup.
-        [Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
-        if ((Split-Path $Archive -Leaf) -eq 'Siltline-windows.zip' -and
-            (Split-Path (Split-Path $Archive -Parent) -Leaf) -eq 'Updates' -and
-            (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -eq $Digest) {
-            Remove-Item -LiteralPath $Archive -Force
-        }
     } else {
         [IO.File]::WriteAllText((Join-Path $Stage 'finished'),'')
         if ([IO.File]::Exists($cancel)) {

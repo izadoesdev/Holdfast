@@ -10,21 +10,23 @@ namespace Siltline
     internal sealed class DesktopInstall
     {
         string stage;
+        IDisposable archiveLock;
         const int StallSeconds=180;
         double deadline,nextPoll;
         FileInfo progress;
-        // The helper appends one byte after each step. Only ready can authorize a restart.
+        // Each byte records one preparation step. Only a confirmed quit authorizes a swap.
         static readonly string[] steps={"Checking the download","Unpacking the update","Preparing game data",
             "Preparing media files","Verifying the new game","Restarting Siltline"};
         int step;
-        internal string Status => steps[step];
+        internal string Status => closingUpdate==null ? steps[step] : "Waiting for Siltline to close";
         internal float Progress => (float)step/(steps.Length-1);
         internal bool Restarting => step==steps.Length-1;
         internal bool Busy => stage!=null || Restarting;
         internal string Error { get; private set; }=!SavedOptions.Check && SavedOptions.Flag("-siltline-update-restored")
             ? "The update failed. You're running the previous version." : null;
         internal bool Auto { get; private set; }=SavedOptions.Read("DownloadUpdates",0)==1;
-        bool started,claimed;
+        bool started;
+        DesktopUpdate closingUpdate;
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
         int worker;
         bool WorkerExited => worker>0 && Wait(worker,NoHang);
@@ -64,11 +66,13 @@ namespace Siltline
 #else
                 var folder=root;
 #endif
+                archiveLock=update.LockArchive();
                 stage=Path.Combine(folder,".siltline-"+Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(stage);
                 Start(root,update);
                 deadline=Time.realtimeSinceStartupAsDouble+StallSeconds;
             }
+            catch (DesktopUpdate.ArchiveBusy e) { Abort(e.Message,true); }
             catch (Exception)
             {
                 Abort("Could not start the installer. Use a writable game folder or get the ZIP.",true);
@@ -86,7 +90,7 @@ namespace Siltline
             }
             if (stage==null) return;
             double now=Time.realtimeSinceStartupAsDouble;
-            if ((!Restarting || claimed) && now<nextPoll) return;
+            if ((!Restarting || closingUpdate!=null) && now<nextPoll) return;
             nextPoll=now+.1;
             bool stopped=WorkerExited;
             try
@@ -116,13 +120,13 @@ namespace Siltline
                 }
                 if (now>deadline)
                     Abort("Installer timed out. Your game is unchanged.");
-                else if (claimed) return;
+                else if (closingUpdate!=null) return;
                 else if (Restarting)
                 {
                     // Claim the helper's live invitation. If it expires first,
                     // the rename fails and the current game stays open.
-                    File.Move(ready,Path.Combine(stage,"apply"));
-                    claimed=true;
+                    File.Move(ready,Path.Combine(stage,"closing"));
+                    closingUpdate=update;
                     Application.quitting+=Quitting;
                     Application.Quit();
                 }
@@ -136,19 +140,27 @@ namespace Siltline
             catch (UnauthorizedAccessException) { Abort("The game folder is read-only.",stopped); }
         }
 
-        // A quit request can be declined. Keep polling until Unity commits to closing,
-        // then leave the handoff alone when FieldGame is destroyed.
+        // A declined quit followed by a crash must never authorize replacement.
         void Quitting()
         {
             Application.quitting-=Quitting;
-            claimed=false;
-            stage=null;
+            try
+            {
+                File.Move(Path.Combine(stage,"closing"),Path.Combine(stage,"apply"));
+                stage=null;
+                closingUpdate.RecordInstall();
+                closingUpdate=null;
+            }
+            catch (IOException) { Abort(); }
+            catch (UnauthorizedAccessException) { Abort(); }
         }
 
         internal void Abort(string reason=null,bool stopped=false)
         {
-            if (claimed) Application.quitting-=Quitting;
-            claimed=false;
+            if (closingUpdate!=null) Application.quitting-=Quitting;
+            closingUpdate=null;
+            archiveLock?.Dispose();
+            archiveLock=null;
             Error=reason;
             step=0;
             progress=null;
@@ -169,14 +181,14 @@ namespace Siltline
             try
             {
                 var cancel=Path.Combine(stage,"cancel");
-                var apply=Path.Combine(stage,"apply");
-                if (File.Exists(apply)) File.Move(apply,cancel);
+                var closing=Path.Combine(stage,"closing");
+                if (File.Exists(closing)) File.Move(closing,cancel);
                 else File.WriteAllText(cancel,"");
                 // If the helper is still unwinding, it owns cleanup. Never
                 // recursively delete a stage that may contain a backup.
                 if (stopped || File.Exists(Path.Combine(stage,"finished")))
                 {
-                    foreach (var file in new[]{"cancel","failed","ready","apply","progress","finished"})
+                    foreach (var file in new[]{"cancel","failed","ready","closing","apply","progress","finished"})
                         File.Delete(Path.Combine(stage,file));
                     Directory.Delete(stage);
                 }
