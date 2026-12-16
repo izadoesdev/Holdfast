@@ -65,15 +65,21 @@ namespace Siltline.Editor
             Require(west.Position.x>fromWest+4 && east.Position.x<fromEast-4,$"Reinforcement did not move into the map: {role} west {fromWest} to {west.Position} facing {west.Leader.Facing} -> {west.Leader.RoadTarget}, east {fromEast} to {east.Position} facing {east.Leader.Facing} -> {east.Leader.RoadTarget}");
         }
 
-        static void CheckExit()
+        static Skirmish ExitFixture()
         {
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
             var game=new Skirmish(flat);
+            game.Company.Supplies=1000;
+            game.Company.Personnel=50;
+            return game;
+        }
+
+        static void CheckExit()
+        {
+            var game=ExitFixture();
             var f=game.Company;
-            f.Supplies=1000;
-            f.Personnel=50;
             var at=new Vector2(41,157);
             game.Complete(new Assignment { Type=Works.ForwardBase,Side=1,Start=at,End=at,Yaw=90 });
             game.SetBase(1);
@@ -105,6 +111,47 @@ namespace Siltline.Editor
             for (int i=0;i<240 && game.Groups[count].Issued==0;i++) game.Tick();
             Require(game.Groups[count].Issued==1 && game.Groups[count].Destination==game.Rally &&
                 unit.Position.x<order.Start(0).x-5,"Vehicle did not drive clear before rally");
+        }
+
+        static void CheckFreightExit()
+        {
+            foreach (bool onlyFront in new[]{false,true})
+            {
+                var game=ExitFixture();
+                var f=game.Company;
+                var at=f.Yard+Vector2.right*60;
+                game.Complete(new Assignment { Type=Works.ForwardBase,Side=f.Side,Start=at,End=at,Yaw=90 });
+                game.SetBase(1);
+                if (onlyFront)
+                    foreach (var side in new[]{Vector2.up,Vector2.right,Vector2.down})
+                        game.Map.BlockSite(at+side*9,1);
+
+                // Aim for the middle of the first unload at the front gate.
+                for (int t=0;t<7*Production.TicksPerSecond;t++) game.Tick();
+                int before=f.Count;
+                Require(game.Enqueue(Role.Hauler)==null && f.Queue[0].Source==f.Sites[1],"Forward truck order rejected");
+                var order=f.Queue[0];
+                var front=order.Start(0);
+                var run=order.Source.Run;
+                for (int t=0;t<order.DurationTicks;t++) game.Tick();
+                const float clearance=2*Production.VehicleRadius;
+                Require(run.State==Freight.Unloading && Vector2.Distance(front,run.Position)<clearance,
+                    "Delivery missed the front gate at dispatch");
+                if (onlyFront)
+                {
+                    Require(f.Count==before && order.BlockedSince==game.Ticks && f.Reserved==1,
+                        "Truck did not wait for its only exit");
+                    for (int t=0;t<Production.RefundSeconds*Production.TicksPerSecond && f.Queue.Count>0;t++) game.Tick();
+                    Require(run.Deliveries==1 && order.Gate==0,"Front gate did not reopen after unloading");
+                }
+                else Require(order.Gate!=0,"Used the unloading bay instead of an open side");
+                Require(f.Count==before+1 && f.Queue.Count==0 && f.Reserved==0,"Clear exit did not release the order");
+                var truck=game.Sections(f.Side)[before];
+                Require(truck.Position==order.Start(0) &&
+                    Battlefield.DistanceToLine(run.Position,truck.Position,truck.Leader.Goal)>=clearance &&
+                    !Routes.Overlap(truck.Role,truck.Position,truck.Leader.Facing,Role.Hauler,run.Position,run.Facing),
+                    $"Truck dispatched into freight at gate {order.Gate}: {truck.Position} vs {run.Position}");
+            }
         }
 
         static void CheckRollout()
@@ -616,6 +663,7 @@ namespace Siltline.Editor
             CheckQueue();
             CheckDispatch();
             CheckExit();
+            CheckFreightExit();
             CheckRollout();
             CheckActivity();
             for (int i=0;i<roles.Length;i++)

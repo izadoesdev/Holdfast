@@ -33,6 +33,7 @@ namespace Siltline.Editor
             PartialPickup();
             Automatic();
             PartialLoad();
+            LostPickup();
             Paused();
             SwitchRoadAtPickup();
             Runner();
@@ -814,6 +815,54 @@ namespace Siltline.Editor
             Require(run.AtHome && run.Cargo==sent-12,"excess stores vanished before returning");
             game.Tick();
             Require(run.Cargo==0 && game.Sites[0].Ammo>=stock+sent-12,"excess cargo never returned to the yard");
+        }
+
+        static void LostPickup()
+        {
+            var game=new Skirmish(Vale.Load());
+            Advance(game,DeliverySchedule.First);
+            var f=game.Company;
+            var yard=f.Sites[0];
+            var pickup=game.Prebuild(Works.ForwardBase);
+            Require(pickup!=null,"No forward pickup");
+            var beyond=pickup.Position+(pickup.Position-yard.Position).normalized*36;
+            var at=game.FindSite(f,Works.Depot,beyond,0,14);
+            Require(at.HasValue,"No room for a depot beyond the pickup");
+            var job=new Assignment { Type=Works.Depot, Side=f.Side, Start=at.Value, End=at.Value };
+            game.Map.ClearGrowth(job,game.Ticks);
+            game.Complete(job);
+            var depot=f.Sites[f.Sites.Count-1];
+            pickup.Ammo=pickup.Reported=pickup.Goal;
+            game.SetPriority(pickup,Urgency.Paused);
+            var run=depot.Run;
+            for (int i=0;i<2400 && run.State!=Freight.Outbound;i++) game.Tick();
+            int load=run.Cargo;
+            Require(run.State==Freight.Outbound && run.Source==pickup && run.Destination==depot && load>0,
+                "No loaded depot trip from the forward pickup");
+            game.SetPriority(depot,Urgency.Paused);
+            run.TurnBack(game.Map.Routes,fighting:true);
+            for (int i=0;i<2400 && !run.AtHome;i++) game.Tick();
+            Require(run.AtHome && run.Home!=run.Base && run.Cargo==load,"No loaded return to the forward pad");
+
+            // The pickup falls between parking and handing the load back.
+            pickup.Capture=1;
+            pickup.Lost=true;
+            int stock=pickup.Ammo, before=yard.Ammo;
+            for (int i=0;i<2400 && !(run.AtHome && run.Home==run.Base);i++)
+            {
+                game.Tick();
+                Require(run.Cargo==load && yard.Ammo==before && pickup.Ammo==stock && depot.Ammo==0 && run.Deliveries==0,
+                    "Returned stores left the truck before it reached the yard");
+            }
+            Require(run.AtHome && run.Home==run.Base,"Truck never reached its yard after losing the pickup");
+            game.Tick();
+            Require(run.Idle && run.Cargo==0 && yard.Ammo==before+load && pickup.Ammo==stock && run.Deliveries==0,
+                "Lost pickup did not return the load to the yard exactly once");
+            game.SetPriority(depot,Urgency.Normal);
+            for (int i=0;i<2400 && run.State!=Freight.Outbound;i++) game.Tick();
+            Require(run.State==Freight.Outbound && run.Source==yard && run.Destination==depot && run.Cargo>0 &&
+                yard.Ammo+run.Cargo==before+load && run.Deliveries==0,
+                "Truck failed to take another trip from the yard");
         }
 
         // A paused road gets no trucks; resuming it brings stores.
