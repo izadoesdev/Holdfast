@@ -223,6 +223,7 @@ class StageTests(unittest.TestCase):
         src = self.root/"Assets"/"a.cs"
         src.parent.mkdir()
         src.write_bytes(b"old")
+        os.utime(src, (1, 1))
         self.assertEqual(tool.stage(), (1, 0))
         dst = self.default/"Assets"/"a.cs"
         for path, content in ((src, b"new"), (dst, b"bad")):
@@ -231,13 +232,34 @@ class StageTests(unittest.TestCase):
             os.utime(path, ns=(stamp, stamp))
             self.assertEqual(tool.stage(), (1, 0))
             self.assertEqual(dst.read_bytes(), b"new")
+            self.assertNotEqual(dst.stat().st_mtime_ns, stamp)
         src = src.rename(src.with_name("b.cs"))
         self.assertEqual(tool.stage(), (1, 1))
         self.assertFalse(dst.exists())
         self.assertEqual(dst.with_name("b.cs").read_bytes(), b"new")
+        src = src.rename(src.with_name("B.cs"))
+        self.assertEqual(tool.stage(), (1, 1))
+        self.assertEqual([path.name for path in dst.parent.iterdir()], ["B.cs"])
         src.unlink()
         self.assertEqual(tool.stage(), (0, 1))
-        self.assertFalse(dst.with_name("b.cs").exists())
+        self.assertFalse(dst.with_name("B.cs").exists())
+
+    def test_partial_source_walk_does_not_remove_staged_inputs(self):
+        source = self.root/"Assets"/"Models"/"model"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"mesh")
+        tool.stage()
+        scan = os.scandir
+
+        def blocked(path):
+            if path == str(source.parent):
+                raise PermissionError("unreadable models")
+            return scan(path)
+
+        with patch("os.scandir", blocked), self.assertRaisesRegex(tool.Failure, "unreadable models"):
+            tool.stage()
+        self.assertEqual((self.default/"Assets/Models/model").read_bytes(), b"mesh")
+        self.assertEqual(tool.stage(), (0, 0))
 
     def test_interrupted_stage_recovers_only_checkout_files(self):
         added, changed, removed = (self.root/p for p in ("Assets/new.cs", "Packages/settings", "ProjectSettings/old"))
@@ -275,6 +297,10 @@ class StageTests(unittest.TestCase):
                 with patch.object(shutil, "copy2", interrupt_copy), patch.object(Path, "unlink", interrupt_delete), \
                      self.assertRaises(KeyboardInterrupt):
                     tool.stage()
+                if stop == changed:
+                    self.assertEqual((stage/"Packages/settings").read_text(), "before")
+                if stop == added:
+                    self.assertFalse((stage/"Assets/new.cs").exists())
                 added.unlink()
                 changed.write_text("final")
                 tool.stage()

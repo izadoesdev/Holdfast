@@ -377,8 +377,14 @@ def start_guard():
 
 def input_directories(root):
     """Staging, release verification and watch follow the same saved files."""
+    def unreadable(error):
+        # An absent input root is normal in a fresh stage. A partial walk
+        # would turn an unreadable subtree into a list of deletions.
+        if not isinstance(error, FileNotFoundError) or error.filename != str(root/folder):
+            raise Failure(f"cannot enumerate project inputs: {error}") from error
+
     for folder in INPUTS:
-        for directory, _, names in os.walk(root/folder):
+        for directory, _, names in os.walk(root/folder, onerror=unreadable):
             yield directory, (name for name in names if not name.startswith("."))
 
 
@@ -402,7 +408,20 @@ def stage_file(src, dst, new, previous):
         if previous == stamp or same_bytes(src, dst):
             return stamp, 0
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    shutil.copy2(src, dst)
+    # Keep partial writes outside the Unity input tree, even on interruption.
+    fd, pending = tempfile.mkstemp(dir=STAGE)
+    os.close(fd)
+    try:
+        shutil.copy2(src, pending)
+        current = os.stat(src)
+        if (new.st_ino, new.st_ctime_ns) != (current.st_ino, current.st_ctime_ns):
+            raise Failure(f"{src} changed while staging; retry the build")
+        if old and old.st_mtime_ns == new.st_mtime_ns:
+            os.utime(pending)  # A save can change bytes and restore the old import timestamp.
+        os.replace(pending, dst)
+    except BaseException:
+        Path(pending).unlink(missing_ok=True)
+        raise
     old = os.stat(dst)
     return [new.st_ino, new.st_ctime_ns, old.st_ino, old.st_ctime_ns], 1
 
@@ -436,13 +455,14 @@ def stage():
     if not before.issuperset(sources) or not record.exists():
         STAGE.mkdir(parents=True, exist_ok=True)
         save_key(record, "\n".join(sorted(before | sources.keys())))
+    # On a case-insensitive volume a case-only rename aliases the old path.
+    gone = before-sources.keys()
+    for rel in gone:
+        (STAGE/rel).unlink(missing_ok=True)
     now, copied = {}, 0
     for rel, (src, new) in sources.items():
         now[rel], changed = stage_file(src, os.path.join(STAGE, rel), new, previous.get(rel))
         copied += changed
-    gone = before-now.keys()
-    for rel in gone:
-        (STAGE/rel).unlink(missing_ok=True)
     if gone:
         save_key(record, "\n".join(sorted(now)))
     if previous != now:
