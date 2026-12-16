@@ -158,6 +158,51 @@ namespace Siltline.Editor
             var opposite=Walker(8,middle-Vector2.right*2);
             ExpectRefuge(scout,map.Routes.WallSlot(middle,origin));
             ExpectRefuge(opposite,map.Routes.WallSlot(middle,opposite.Position));
+
+            // A fresh cut opens a gap between a neighbour and a claimed
+            // destination. Neither whole-metre sample fits a third person.
+            var waiting=Walker(9,start+Vector2.up*56);
+            var end=waiting.Position+new Vector2(6,-1);
+            var farEnd=end+Vector2.up*3;
+            var neighbour=Walker(10,end);
+            var incoming=Walker(11,end+Vector2.up*8);
+            Require(incoming.Accept(map,farEnd,1) && incoming.Walking,"Far end not claimed");
+            waiting.Suppress(waiting.Position+Vector2.right*24,.15f,1);
+            waiting.Step(map,1);
+            Require(!waiting.Walking,"Found shelter on bare ground");
+            map.Excavate(end,farEnd);
+            for (int t=2;t<=7;t++) waiting.Step(map,t);
+            var gap=waiting.Destination;
+            Require(waiting.Duty==Duty.SeekingShelter && map.Sheltered(gap,out bool floor) && floor &&
+                (gap-neighbour.Position).sqrMagnitude>=Battlefield.SlotGapSquared &&
+                (gap-incoming.Destination).sqrMagnitude>=Battlefield.SlotGapSquared &&
+                map.Routes.OpenSegment(waiting.Position,gap,Travel.Foot),
+                $"Missed the newly dug space between neighbours: {waiting.Duty} at {gap}");
+            for (int t=8;t<=60;t++)
+            {
+                incoming.Step(map,t);
+                waiting.Step(map,t);
+            }
+            Require(waiting.InTrench && waiting.Position==gap && incoming.Position==farEnd,
+                "The two walkers did not settle in their own places");
+            var next=end-Vector2.right*9;
+            Require(waiting.Accept(map,next,1) && waiting.Duty==Duty.Moving &&
+                waiting.Destination==next,"A fresh order did not replace the gap claim");
+
+            // Without a directional alert, the direction check alone stays
+            // true even when the tree at the destination has been cleared.
+            var shaken=Walker(12,start+Vector2.down*72);
+            var trunk=shaken.Position+Vector2.right*7;
+            map.Routes.Scenery(trunk,.1f,Travel.Foot,false);
+            shaken.Strain=1;
+            shaken.Step(map,1);
+            Require(shaken.Duty==Duty.SeekingShelter && map.NearBarrier(shaken.Destination),"Missed tree");
+            map.Routes.Scenery(trunk,.1f,Travel.Foot,true);
+            var cut=shaken.Position+Vector2.up*5;
+            map.Excavate(cut-Vector2.right,cut+Vector2.right);
+            for (int t=2;t<=12;t++) shaken.Step(map,t);
+            Require(shaken.Duty==Duty.SeekingShelter && map.Sheltered(shaken.Destination,out floor) && floor,
+                "Kept walking to a cleared tree instead of the new floor");
             WatchGround(vale);
             Debug.Log("Shelter checks passed");
         }

@@ -811,15 +811,19 @@ namespace Siltline
             steps.Clear();
         }
 
+        (int routes,int cuts,int cleared)? missedRefuge;
+
         bool SeekRefuge(Battlefield map,int tick)
         {
             var refuge=map.Refuge(this,tick,out var detour);
             // Throttle failed searches, not a response to losing good cover.
             if (refuge==Position || !Route(map,refuge,Duty.SeekingShelter,refugePath:detour))
             {
+                missedRefuge=map.RefugeTerrain;
                 nextCover=tick+(tick<pressureUntil ? 20+Key%9 : 50+Key%17);
                 return false;
             }
+            missedRefuge=null;
             nextCover=tick+6;
             exposedSince=-1;
             if (!Pinned && tick>=lowUntil) Stance=Stance.Crouch;
@@ -908,11 +912,13 @@ namespace Siltline
                     return;
                 }
             }
+            bool review=(tick+Key)%6==0;
             if (Duty==Duty.SeekingShelter)
             {
-                if (!map.Routes.Free(destination,Travel.Foot) ||
-                    ((tick+Key)%6==0 && (Walking && !map.RoomFor(this,destination,reserved:true) ||
-                        ready && !CoveredHere(map,destination,tick))))
+                bool valid=review && ready
+                    ? map.RefugeGround(destination,out _,out _) && CoveredHere(map,destination,tick)
+                    : map.Routes.Free(destination,Travel.Foot);
+                if (!valid || review && Walking && !map.RoomFor(this,destination,reserved:true))
                 {
                     if (SeekRefuge(map,tick)) return;
                     steps.Clear();
@@ -922,6 +928,10 @@ namespace Siltline
                 }
                 return;
             }
+            // A changed landscape can end a failed search's cooldown, never
+            // the commitment to a resumed order.
+            bool canSearch=ready || review && tick>=committedUntil && alert && !Sheltered &&
+                missedRefuge is { } miss && map.RefugeChanged(Position,miss);
             // Stagger sight-only reactions, including a change of direction
             // after settling. Direct pressure still gets an immediate response.
             bool moveNow=tick<pressureUntil || exposedSince<0 || tick-exposedSince>=3+Key%6 || ArmorAlert(tick);
@@ -929,7 +939,7 @@ namespace Siltline
             {
                 // RoomFor reserves new slots. Once settled, let body separation
                 // handle close neighbours without vacating a good position.
-                if (ready && moveNow && !AtTrench && !Sheltered && (alert || Strain>=RestThreshold))
+                if (canSearch && moveNow && !AtTrench && !Sheltered && (alert || Strain>=RestThreshold))
                     SeekRefuge(map,tick);
                 // A sighting alone must not indefinitely suspend a march.
                 // Stay put through actual pressure unless working or redirected.
@@ -977,7 +987,7 @@ namespace Siltline
                 {
                     // A fleeting alert can change the walking lane. Sustained
                     // exposure can interrupt a long move once, not every step.
-                    if (ready && exposedSince>=0 && Team.Work==null)
+                    if (canSearch && exposedSince>=0 && Team.Work==null)
                     {
                         if (!Walking)
                         {

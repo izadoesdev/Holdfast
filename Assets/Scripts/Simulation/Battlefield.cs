@@ -710,24 +710,40 @@ namespace Siltline
         // Nearby walkers search overlapping rings. Remember only cells ruled
         // out by terrain. The full cell number (one-based) guards against
         // collisions in this rolling 32 m square.
-        const int RefugeSide=32;
+        const int RefugeSide=32, RefugeReach=12;
         readonly int[] rejectedRefuges=new int[RefugeSide*RefugeSide];
-        (int tick,int routes,int sight,int cleared) refugeRevision;
+        (int routes,int cuts,int cleared) refugeRevision;
 
-        bool RefugeGround(Vector2 p,out bool shelter)
+        // Only foot obstacles, newly dug floor and cleared rails change the
+        // terrain test. A new tick or a moving neighbour doesn't change it.
+        internal (int routes,int cuts,int cleared) RefugeTerrain =>
+            (Routes.RevisionOf(Travel.Foot),Cuts.Count,Cleared.Count);
+
+        internal bool RefugeChanged(Vector2 at,(int routes,int cuts,int cleared) since)
         {
-            shelter=false;
+            var now=RefugeTerrain;
+            if (since.routes!=now.routes || since.cleared!=now.cleared) return true;
+            // A crew can extend a trench every metre. Only wake a failed
+            // search if the new floor could be in its reach.
+            for (int i=since.cuts;i<now.cuts;i++)
+            {
+                var (a,b)=Cuts[i];
+                if (DistanceToLine(at,a,b)<=RefugeReach+TrenchFloorRadius) return true;
+            }
+            return false;
+        }
+
+        internal bool RefugeGround(Vector2 p,out bool shelter,out bool floor)
+        {
+            shelter=floor=false;
             if (!Routes.Free(p,Travel.Foot) || RailInside(p)) return false;
-            shelter=Sheltered(p,out bool floor);
-            if (shelter && !floor && CutWeight(p)>1.09f) return false;
-            return shelter || NearBarrier(p);
+            shelter=Sheltered(p,out floor);
+            return shelter ? floor || CutWeight(p)<=1.09f : NearBarrier(p) && Shore(p)>1.8f;
         }
 
         internal Vector2 Refuge(Person walker,int tick,out List<Vector2> detour)
         {
-            // A cut changes sight without blocking a route. Removing a rail
-            // can leave the route mask unchanged under another obstacle.
-            var revision=(tick,Routes.Revision,sightRevision,Cleared.Count);
+            var revision=RefugeTerrain;
             if (revision!=refugeRevision)
             {
                 Array.Clear(rejectedRefuges,0,rejectedRefuges.Length);
@@ -738,9 +754,30 @@ namespace Siltline
             var result=at;
             var bend=at;
             float best=float.PositiveInfinity, indirect=float.PositiveInfinity;
-            // Search outwards, so a nearby open slot bounds the remaining work.
-            // A trench lip may soften a hit but is not a place to stop.
-            for (int r=0;r<=12 && (r-.5f)*(r-.5f)<best;r++)
+            bool InReach(float d) => d>=.25f && d<=RefugeReach*RefugeReach && d<best;
+
+            void Offer(Vector2 p,float cost,bool shelter)
+            {
+                bool direct=Routes.OpenSegment(at,p,Travel.Foot);
+                if (!direct && (!shelter || cost>=indirect)) return;
+                if (!RoomFor(walker,p)) return;
+                if (direct) { best=cost; result=p; }
+                else { indirect=cost; bend=p; }
+            }
+
+            // The terrain's half-metre lattice can fit a person between two
+            // claims even when neither metre centre is free. Visit each edge
+            // once and only between floor samples.
+            void Gap(Vector2 from,Vector2 axis)
+            {
+                var p=from+axis*.5f;
+                float d=(p-at).sqrMagnitude;
+                if (!InReach(d) || CutWeight(from+axis)<TrenchFloor) return;
+                if (RefugeGround(p,out _,out bool floor) && floor) Offer(p,d,true);
+            }
+
+            // A half-step can reach the near edge of the next ring.
+            for (int r=0;r<=RefugeReach && (r-1)*(r-1)<best;r++)
             for (int j=-r;j<=r;j++)
             for (int i=-r;i<=r;i+=Mathf.Abs(j)==r ? 1 : 2*r)
             {
@@ -752,23 +789,22 @@ namespace Siltline
                 var center=new Vector2(x+.5f,y+.5f);
                 var p=Routes.WallSlot(center,at);
                 float d=(p-at).sqrMagnitude;
-                if (d>144 || d<.25f || d>=best) continue;
-                if (!RefugeGround(p,out bool shelter))
+                // The midpoint may be closer than this centre.
+                bool inReach=InReach(d);
+                if (!inReach && CutWeight(p)<TrenchFloor) continue;
+                if (!RefugeGround(p,out bool shelter,out bool floor))
                 {
                     // A sample on the wall projects to the walker's side.
                     if (!Routes.ByWall(center)) rejected=cell;
                     continue;
                 }
                 float cost=d+(shelter ? 0 : 4);
-                if (cost>=best || (!shelter && Shore(p)<=1.8f) || !walker.CoveredHere(this,p,tick)) continue;
-                if (!Routes.OpenSegment(at,p,Travel.Foot))
+                if (inReach && cost<best && walker.CoveredHere(this,p,tick)) Offer(p,cost,shelter);
+                if (floor)
                 {
-                    if (shelter && d<indirect && RoomFor(walker,p)) { indirect=d; bend=p; }
-                    continue;
+                    Gap(p,Vector2.right);
+                    Gap(p,Vector2.up);
                 }
-                if (!RoomFor(walker,p)) continue;
-                best=cost;
-                result=p;
             }
             if (indirect<best && Routes.Spare && Routes.TryFootDetour(at,bend,shelterPath))
             {
