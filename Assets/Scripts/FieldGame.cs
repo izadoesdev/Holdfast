@@ -1606,11 +1606,13 @@ namespace Siltline
         {
             From=To=default;
             var raw = Mode==Tool.Build && Dragging && !Plan.Line ? DigFrom : WorldMouse;
-            float camera = Rig.Bearing+180;
+            bool placing = Mode==Tool.Build && !Plan.Line && Conversion==null;
+            // A local -Z entrance faces the viewer at the camera's own bearing.
+            float camera = Rig.Bearing + (placing && Plan.Placeable && Front<0 ? 0 : 180);
             UsingPlot=false;
             settledAt=raw;
             settledYaw=camera;
-            if (Mode==Tool.Build && !Plan.Line && Conversion==null && !OverHud)
+            if (placing && !OverHud)
             {
                 settledAt=Game.Settle(Construction,raw,camera,held,FreePlacement || Dragging && rotatingSite,out settledYaw,out From);
                 if (!FreePlacement && !(Dragging && rotatingSite) && !CommandHeld && Keyboard.current?.cKey.isPressed==true && NearbyPlot is Vector2 plot &&

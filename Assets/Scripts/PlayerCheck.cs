@@ -2730,6 +2730,24 @@ namespace Siltline
             Point(mouse,Screen(site));
             for (int i=0;i<40;i++) { Point(mouse,Screen(site)); yield return null; }
             Require(field.Invalid==null ? null : "Research preview refused: "+field.Invalid);
+            // The sidebar offsets the orthographic lens. Follow its rays back to the viewer.
+            Vector2 Viewer() => -lens.transform.forward.Ground().normalized;
+            float CheckEntrance(Works type)
+            {
+                Require(field.Mode==Tool.Build && field.Construction==type && field.Invalid==null && field.Conversion==null &&
+                    !field.UsingPlot && !field.FreePlacement && field.BuildPoint==field.WorldMouse &&
+                    (!field.From.Attached || field.AccessLength>0) ? null :
+                    $"Expected an open {type} plot at {field.WorldMouse}, got {field.BuildPoint} / {field.Invalid}");
+                // A finished base has the same model name. Only the ghost is at this open plot.
+                var ghost=field.transform.Find("Match").Cast<Transform>().SingleOrDefault(t=>
+                    t.gameObject.activeInHierarchy && t.name==field.Plan.Model && t.position.Ground()==field.BuildPoint);
+                Require(ghost && ghost.GetComponentsInChildren<Renderer>().Any(r=>r.enabled) ? null : $"Missing {type} ghost");
+                // Art/works.py puts the tent openings and the research hall door on local -Z.
+                var door=ghost.TransformVector(Vector3.back).Ground().normalized;
+                Require(Vector2.Dot(door,Viewer())>.99999f ? null : $"{type} entrance faces {door}, viewer is {Viewer()}");
+                return ghost.eulerAngles.y;
+            }
+            CheckEntrance(Works.Research);
             Save(lens,target,"PlaceResearch");
             var keys=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
             keys.MakeCurrent();
@@ -2751,6 +2769,43 @@ namespace Siltline
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
             yield return null;
             field.Act(Action.Back);
+
+            // Leave build mode for a frame so the rig owns rotation again.
+            bool paused=field.Paused;
+            if (!paused) field.Act(Action.Pause);
+            yield return null;
+            void TurnView(float spin)
+            {
+                for (int i=0;i<6;i++) field.Rig.Steer(.05f,new CameraInput { Spin=spin });
+            }
+            var original=Viewer();
+            TurnView(-1);
+            var turned=Viewer();
+            Require(Vector2.Angle(original,turned)>10 && Mathf.Abs(turned.x)>.1f && Mathf.Abs(turned.y)>.1f ?
+                null : $"Expected an oblique view after turning from {original} to {turned}");
+            foreach (var (type,shot) in new[]{ (Works.Clinic,"PlaceClinic"), (Works.ForwardBase,"PlaceForwardBase"),
+                (Works.Research,"PlaceResearchTurned") })
+            {
+                field.Act(Action.Blueprint,(int)type);
+                yield return null;
+                var plot=game.FindSite(game.Company,type,home,field.BuildYaw,18);
+                Require(plot.HasValue ? null : $"No open ground for {type}");
+                field.Rig.Center(plot.Value);
+                for (int i=0;i<4;i++) { Point(mouse,Screen(plot.Value)); yield return null; }
+                float preview=CheckEntrance(type);
+                Save(lens,target,shot);
+                var point=field.BuildPoint;
+                yield return Click(mouse,field.Pointer);
+                var job=game.WorkAt(point);
+                Require(job!=null && job.Type==type && job.Start==point && Mathf.Abs(Mathf.DeltaAngle(preview,job.Yaw))<.01f ?
+                    null : $"{type} click at {point}: ghost yaw {preview}, work yaw {job?.Yaw}");
+                game.Cancel(job);
+                Require(game.WorksInProgress.Count==pending ? null : $"{type} left work after cancellation");
+            }
+            TurnView(1);
+            field.Rig.Center(site);
+            Require(Vector2.Dot(original,Viewer())>.99999f ? null : "Placement camera did not return");
+            if (!paused) field.Act(Action.Pause);
 
             field.Act(Action.Tab,0);
             field.Act(Action.Blueprint,(int)Works.Outpost);
