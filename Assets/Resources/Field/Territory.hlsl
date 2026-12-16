@@ -13,18 +13,20 @@ half4 Territory(float2 uv)
     float4 survey = SAMPLE_TEXTURE2D_LOD(_TerritoryMap, sampler_LinearClamp, uv, 0);
     float2 presence = lerp(survey.ba, survey.rg, _TerritoryBlend) - .5;
     float2 pixels = presence / max(fwidth(presence), .00025);
-    float outer = max(pixels.x, pixels.y);
-    float inner = min(pixels.x, pixels.y);
-    float edge = min(abs(outer),abs(inner));
-    half overlap = smoothstep(-.65,.65,inner);
-    half3 team = presence.x > presence.y ? _TerritoryOwn.rgb : _TerritoryRival.rgb;
-    half3 rim = lerp(team,_TerritoryDisputed.rgb,saturate(overlap + 1-smoothstep(.5,1.8,abs(inner))));
-    half3 stain = lerp(team,_TerritoryDisputed.rgb,overlap) * half3(.64,.61,.48);
-    half core = 1-smoothstep(.36,1.42,edge);
-    half glow = exp2(-.48*edge);
-    half fill = smoothstep(-1.25,1.25,outer)*(.25h+.1h*saturate(max(presence.x,presence.y)*6));
-    half stroke = saturate(.8h*core+.33h*glow);
+
+    // Antialias into the claim so a near miss cannot draw a neutral or contested rim.
+    float2 edge = max(0, float2(max(pixels.x,pixels.y), min(pixels.x,pixels.y)));
+    half2 coverage = smoothstep(0,.65,edge);
+    half overlap = coverage.y/max(coverage.x,.001h);
+    half3 team = pixels.x > pixels.y ? _TerritoryOwn.rgb : _TerritoryRival.rgb;
+    half3 rim = lerp(team,_TerritoryDisputed.rgb,overlap);
+    half3 stain = rim * half3(.64,.61,.48);
+    half2 core = 1-smoothstep(.36,1.42,edge);
+    half2 glow = exp2(-.48*edge);
+    half2 strokes = saturate(.8h*core+.33h*glow);
+    half stroke = lerp(strokes.x,strokes.y,overlap);
+    half fill = .25h+.1h*saturate(max(presence.x,presence.y)*6);
     half opacity = stroke + fill*(1-stroke);
-    return half4(lerp(stain,rim,stroke/max(opacity,.001h)),opacity);
+    return half4(lerp(stain,rim,stroke/opacity),opacity*coverage.x);
 }
 #endif
