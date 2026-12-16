@@ -89,6 +89,7 @@ namespace Siltline.Editor
             try
             {
                 SquadVoices.Chatter=Chatter.Reduced;
+                Interruptions();
                 string recording=Exchanges();
                 var full=Busy(Chatter.Full);
                 var reduced=Busy(Chatter.Reduced);
@@ -99,6 +100,109 @@ namespace Siltline.Editor
                 return $"{recording}. Busy company: {full.summary} / {reduced.summary} / {urgent.summary}";
             }
             finally { SquadVoices.Chatter=previous; }
+        }
+
+        static void Listen(SquadVoices voices,int frames=400,float elapsed=Skirmish.Step)
+        {
+            for (int i=0;i<frames;i++) voices.Update(false,elapsed);
+        }
+
+        static void Interruptions()
+        {
+            var game=Flat();
+            var start=Start(game);
+            var first=game.Groups[game.StageCheck(1,Role.Line,start,"Squad 20").Id];
+            var other=game.Groups[game.StageCheck(1,Role.Line,OpenGround(game,start+Vector2.up*18),"Squad 02").Id];
+            var net=game.Headquarters.Net;
+            var host=new GameObject("Interrupted radio");
+            var voices=new SquadVoices(game,host.transform);
+            var aired=new List<int>();
+            voices.Heard=(_,_,_,_)=>aired.Add(voices.Transmission.call.Serial);
+            try
+            {
+                net.Order(first,1,Tasking.Hold);
+                int original=net.Serial;
+                Listen(voices,30,0);
+                string caption=voices.Caption;
+                voices.Update(true,30);
+                voices.Update(false,30);
+                Check(caption!=null && voices.Caption==caption && aired.Count==1,"shared pause cut off or replayed a line");
+                voices.Update(false,7);
+
+                // Withdraw one take, then interrupt its replacement before the
+                // first sample. The same name must be stitched only once.
+                net.Order(first,2,Tasking.Hold);
+                voices.Update(false,0);
+                net.Order(first,3,Tasking.Hold);
+                int replacement=net.Serial;
+                voices.Update(false,0);
+                net.Incoming(other,4);
+                int warning=net.Serial;
+                Listen(voices,30,0);
+                Check(voices.Urgent && aired.SequenceEqual(new[]{original,warning}),"warning failed to take the channel");
+                voices.Update(false,7);
+                Listen(voices,30,0);
+                Check(aired.SequenceEqual(new[]{original,warning,replacement}) && voices.Speaker=="Command" &&
+                    (voices.Recorded>0 || voices.Caption!=caption && voices.Caption.StartsWith("Squad Two Zero, ")),
+                    "interrupted order was lost, repeated or misaddressed: "+voices.Caption);
+
+                // The second order in a selection is held, but it still
+                // supersedes this unit's already prepared acknowledgement.
+                net.Answer(first,5,default);
+                voices.Update(false,7);
+                net.Order(other,6,Tasking.Move);
+                int move=net.Serial;
+                net.Order(first,6,Tasking.Move);
+                voices.Update(true,0);
+                Listen(voices);
+                Check(aired.SequenceEqual(new[]{original,warning,replacement,move}),"old answer survived a group order");
+
+                net.Arrived(first,100);
+                voices.Update(false,0);
+                voices.Update(false,7);
+                net.Arrived(other,101);
+                Listen(voices,30,0);
+                Check(aired.Count==5 && aired[4]==net.Serial && voices.Speaker==other.Call,
+                    "expired arrival played or silenced the next report");
+
+                net.Home(first,102);
+                voices.Update(true,0);
+                game.Tick();
+                net.Restored(other,103);
+                voices.Update(true,0);
+                Check(voices.Caption==null && voices.Speaker==null,"local menu kept an old caption");
+                Listen(voices);
+                Check(aired.Count==5,"menu close replayed radio traffic from an advancing match");
+                net.Home(first,104);
+                Listen(voices,30,0);
+                Check(aired.Count==6 && aired[5]==net.Serial && voices.Speaker==first.Call,"fresh call lost after menu close");
+
+                // Once the first line has aired, a cut-in retires its reply.
+                net.Restored(other,105);
+                int restored=net.Serial;
+                voices.Update(false,7);
+                Listen(voices,30,0);
+                voices.Update(false,7);
+                net.Incoming(first,400);
+                Listen(voices);
+                Check(aired.Count==8 && aired[6]==restored && aired[7]==net.Serial && voices.Caption==null,
+                    "interrupted answer replayed after the warning");
+
+                net.Order(first,401,Tasking.Hold);
+                net.Order(other,401,Tasking.Hold);
+                game.AdvancePoseClock();
+                voices.Update(true,0);
+                net.Answer(first,402,default);
+                int reply=net.Serial;
+                net.Answer(other,403,default);
+                Listen(voices);
+                Check(aired.Count==9 && aired[8]==reply,"menu split one selection into multiple replies");
+            }
+            finally
+            {
+                voices.Dispose();
+                UnityEngine.Object.DestroyImmediate(host);
+            }
         }
 
         static string Exchanges()
@@ -235,11 +339,7 @@ namespace Siltline.Editor
                 // Let earlier calls finish, then feed the command post two
                 // different sets of reported sightings with no new battlefield
                 // sounds. Both warnings must reach the handset and get a reply.
-                void Listen()
-                {
-                    for (int i=0;i<400;i++) voices.Update(false,Skirmish.Step);
-                }
-                Listen();
+                Listen(voices);
                 var third=game.StageCheck(1,Role.Line,Open(start+Vector2.up*40),"Squad 03");
                 void Distress(int at,Say expected)
                 {
@@ -270,7 +370,7 @@ namespace Siltline.Editor
                         voices.Update(false,Skirmish.Step/3);
                     }
                     Check(heard.Count==before+1 && voices.Caption==heard[before].caption,"prepared call did not resume with its caption");
-                    Listen();
+                    Listen(voices);
                     Check(heard.Count==before+2 && heard[before].speaker==third.Call && heard[before+1].speaker!=third.Call,
                         "expected one answer to distress: "+expected+" "+Transcript(heard.GetRange(before,heard.Count-before)));
                     if (expected==Say.Swarmed)

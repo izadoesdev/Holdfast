@@ -171,6 +171,18 @@ namespace Siltline
             return best<float.MaxValue;
         }
 
+        static void Sustain(FieldVoice voice,float level,float pan,float cutoff)
+        {
+            voice.Set(level,pan,cutoff);
+            var source=voice.Source;
+            if (source.isPlaying) return;
+            // Re-enter a shower or river where the running loop would be.
+            var clip=source.clip;
+            source.volume=0;
+            source.timeSamples=(int)(AudioSettings.dspTime*clip.frequency%clip.samples);
+            source.Play();
+        }
+
         // Keep a phrase or a falling branch in world space as the view turns.
         void Local(FieldVoice voice,Vector3 point,float level,float radius,bool start)
         {
@@ -192,13 +204,16 @@ namespace Siltline
         public void Update(Skirmish game,FieldCamera rig,float phase,bool stopped,bool muted,bool fast,FieldEffects effects=null)
         {
             var map=game.Map;
+            float volume=FieldAudio.EffectsVolume;
+            // AudioListener.pause already holds the samples. Only a local
+            // menu with an advancing field must discard old contacts.
+            if (stopped && !muted && volume>0 && Ear.Holding(map,phase)) return;
             var at=rig.SoundFocus;
             float span=rig.SoundSpan;
             bool airborne=rig.AirCenter.HasValue;
             // Combat shares the listener, but has its own volume control.
             bool quiet=stopped || muted;
             Ear.Listen(map,at,rig.SoundRight,span,quiet,game.Sites,game.Viewer,(effects,phase));
-            float volume=FieldAudio.EffectsVolume;
             quiet|=volume<=0;
             Foley.Begin(phase,fast,quiet);
             if (quiet)
@@ -237,22 +252,16 @@ namespace Siltline
             var upstream=at-new Vector2(11,3.96f);
             var air=Ear.Trace(upstream.World(map.Elevation(upstream)+1.6f));
             float breeze=(.12f+.19f*near)*(.7f+.46f*gust)*Mathf.InverseLerp(150,92,span);
-            wind.Set(breeze*air.Gain*volume,air.Pan*.24f,air.Cutoff);
-            if (!wind.Source.isPlaying) wind.Source.Play();
+            Sustain(wind,breeze*air.Gain*volume,air.Pan*.24f,air.Cutoff);
             var sky=effects?.WeatherAt(at,phase) ?? Color.clear;
             var ground=sky.r>0 ? effects.ContactWeather(at,phase) : Color.clear;
             var shower=RainMix(sky,ground,near,volume);
-            if (shower.gain>0)
-            {
-                rain.Set(shower.gain,air.Pan*.12f,shower.cutoff);
-                if (!rain.Source.isPlaying) rain.Source.Play();
-            }
+            if (shower.gain>0) Sustain(rain,shower.gain,air.Pan*.12f,shower.cutoff);
             else rain.Release();
             if (airborne)
             {
                 float level=(.19f-.29f*near)*volume;
-                feed.Set(level*(.88f+.22f*gust),air.Pan*.13f,1550+2700*near);
-                if (!feed.Source.isPlaying) feed.Source.Play();
+                Sustain(feed,level*(.88f+.22f*gust),air.Pan*.13f,1550+2700*near);
             }
             else feed.Release();
             float water=.37f*near*Mathf.InverseLerp(18,0,map.Shore(at));
@@ -261,8 +270,7 @@ namespace Siltline
                 int i=Mathf.Clamp((int)at.y,0,Battlefield.Height-1);
                 float x=Mathf.Lerp(map.Layout.middle[i],map.Layout.middle[i+1],at.y-i);
                 var flow=Ear.Trace(new Vector3(x,0,at.y));
-                river.Set(water*flow.Gain*volume,flow.Pan*.72f,flow.Cutoff);
-                if (!river.Source.isPlaying) river.Source.Play();
+                Sustain(river,water*flow.Gain*volume,flow.Pan*.72f,flow.Cutoff);
             }
             else river.Release();
             bool sing=false;

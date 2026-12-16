@@ -44,9 +44,12 @@ namespace Siltline
             public float Start, Initial, Level, Target, Pan, Duration;
             public bool Settled;
 
-            public void Aim(float gain,float pan)
+            public void Aim(float gain,float pan,in FieldAcoustics.Path path)
             {
+                // Cap distance gain at the original range, independently of
+                // walls the listener can move behind or out from under.
                 Target=Initial*ListenerScale(gain,Cue.ListenerGain,Cue.Lane is Incoming or Blast);
+                if (Cue.Lane is not (Incoming or Blast or WreckBoom or WreckMetal)) Target*=path.Gain;
                 Pan=pan;
             }
         }
@@ -84,10 +87,9 @@ namespace Siltline
         readonly List<VisibleEnemy> filtered = new(64);
         bool[] fallen = new bool[64];
         uint dice = 0x9e3779b9;
-        int heardTo, radioAt = -1, losses, bursts;
-        string radioText;
+        int heardTo, radioSerial, losses, bursts;
         bool primed, radioPrimed, skipped;
-        float lastTime, intensity, quiet = 1, duckPass;
+        float lastTime, intensity, quiet = 1, duckPass, squelch, lastEffects;
 
         // How hard the fighting is around the middle of the view, 0 to 1.
         public float Intensity => intensity;
@@ -100,6 +102,19 @@ namespace Siltline
             public float Gain, Pan, EndPan, Distance, Ground, Delay, Offset, ListenerGain, CenterPan, PitchShift;
             public FieldAcoustics.Path Path;
             public Vector2 At;
+            public float? Elevation;
+            public Vector2 Segment;
+            public float Along;
+
+            // A turn before arrival can reverse a visible pass. Clip each
+            // end independently so a short path stays on its own side.
+            public void Sweep(Vector2 right,float span,float center)
+            {
+                float travel=Vector2.Dot(Segment,right)/Mathf.Max(13,span*.56f);
+                CenterPan=center;
+                Pan=Mathf.Clamp(center-Mathf.Clamp(travel*Along,-.63f,.63f),-.92f,.92f);
+                EndPan=Mathf.Clamp(center+Mathf.Clamp(travel*(1-Along),-.87f,.87f),-.92f,.92f);
+            }
         }
 
         // A vehicle in earshot this frame.
@@ -227,32 +242,34 @@ namespace Siltline
         // stereo sweep, and an incoming warning must not reveal its source.
         static bool Reflects(int lane) => lane is 0 or Heavy or Grenade or Blast or WreckBoom;
 
-        FieldAcoustics.Path Trace(Vector2 at,int lane,float? elevation=null) =>
-            Ear is { Silent:false } ? Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+1),Reflects(lane))
+        FieldAcoustics.Path Trace(Vector2 at,int lane,float? elevation=null,bool reflect=true) =>
+            Ear is { Silent:false } ? Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+1),reflect && Reflects(lane))
                 : new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
 
         Heard Locate(FieldCamera rig,Vector2 at,int lane,float? elevation)
         {
             var (gain,pan,distance,ground) = Place(rig,at);
-            var path=Trace(at,lane,elevation);
-            gain*=path.Gain;
             return new Heard
             {
                 Distance = distance, Ground = ground, At = at,
-                ListenerGain=gain, CenterPan=pan, Path=path,
+                ListenerGain=gain, CenterPan=pan, Elevation=elevation, Path=Trace(at,lane,elevation),
                 Lane=lane, Delay=TravelDelay(ground), Pan=pan, EndPan=pan
             };
         }
 
         void Hear(FieldCamera rig,Vector2 at,string sound,float strength,int lane = 0,
-            float delay = 0,float approach = 0,float depart = 0,float? elevation=null)
+            float delay = 0,Vector2 segment=default,float along=0,float? elevation=null)
         {
             var cue=Locate(rig,at,lane,elevation);
             cue.Sound=sound;
             cue.Gain=cue.ListenerGain*strength;
             cue.Delay+=delay;
-            cue.Pan=Mathf.Clamp(cue.Pan-approach,-.92f,.92f);
-            cue.EndPan=Mathf.Clamp(cue.EndPan+depart,-.92f,.92f);
+            if (lane==Pass)
+            {
+                cue.Segment=segment;
+                cue.Along=along;
+                cue.Sweep(listenerRight,rig.SoundSpan,cue.CenterPan);
+            }
             heard.Add(cue);
         }
 
@@ -265,13 +282,14 @@ namespace Siltline
             string report = Report(shot,game.Of(shot.Side).Faction);
             bool heavy = weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
             Vector2 closest = end;
-            float travel = 0, along = .75f, separation=1;
+            Vector2 path=default;
+            float along=.75f, separation=1;
             if (shot.Seen)
             {
                 var source=view != null ? view.LaunchPoint(shot) : shot.Muzzle;
                 var start=source.Ground();
                 Hear(rig,start,report,Strength(weapon),elevation:source.y);
-                var path = end-start;
+                path=end-start;
                 if (path.sqrMagnitude==0) return;
                 along = Mathf.Clamp01(Vector2.Dot(rig.SoundFocus-start,path)/path.sqrMagnitude);
                 if (along==0 && weapon!=Weapon.Launcher) return; // no passing segment behind the source
@@ -279,7 +297,6 @@ namespace Siltline
                 // Right beside the shooter the pass would otherwise mask
                 // the attack at the very same screen position.
                 if (!heavy) separation=Mathf.Lerp(.2f,1,Mathf.Clamp01((closest-start).sqrMagnitude/25));
-                travel = Vector2.Dot(path,listenerRight)/Mathf.Max(13,rig.SoundSpan*.56f);
             }
             else Anonymous(report,Strength(Weapon.Rifle),0);
 
@@ -291,11 +308,8 @@ namespace Siltline
             bool trail = weapon == Weapon.Launcher;
             float onset = trail ? .045f : heavy ? .038f : sniper ? .065f : .023f;
             float delay = Mathf.Max(0,Mathf.Min(along,.78f)*shot.Flight/speed-onset);
-            // Clip each side of the sweep independently: the sound doesn't
-            // cross the ear if its visible path ends just short of it.
             Hear(rig,closest,trail ? "Trail" : heavy ? "Rush" : sniper ? "SniperPass" : "Snap",
-                near*separation*(trail ? .55f : heavy ? .67f : sniper ? .76f : .46f),Pass,delay,
-                Mathf.Clamp(travel*along,-.63f,.63f),Mathf.Clamp(travel*(1-along),-.87f,.87f));
+                near*separation*(trail ? .55f : heavy ? .67f : sniper ? .76f : .46f),Pass,delay,path,along);
         }
 
         // The strike belongs to the hull, independent of muzzle volume. A
@@ -368,6 +382,11 @@ namespace Siltline
             bool paused=AudioListener.pause;
             mixer.Suspended=paused;
             mixer.MuteReturns=CombatVolume<=0 || AudioListener.volume<=0;
+            if (lastEffects!=EffectsVolume)
+            {
+                lastEffects=EffectsVolume;
+                radio.volume=squelch*EffectsVolume;
+            }
             // A shared pause freezes playback. A local menu can outlast the
             // events still in the match log, so advance the listener with it.
             if (now<heardTo || paused && now!=heardTo) Skip(rig,now,tick);
@@ -452,13 +471,14 @@ namespace Siltline
             foreach (var item in heard)
             {
                 Play(item,time,rig.SoundSpan);
-                if (item.Lane==Pass) duckPass=Mathf.Max(duckPass,Mathf.Min(1,item.Gain*1.8f));
+                if (item.Lane==Pass) duckPass=Mathf.Max(duckPass,Mathf.Min(1,item.Gain*item.Path.Gain*1.8f));
             }
             PeakOverlap=Mathf.Max(PeakOverlap,playing.Count);
             Gather(rig,fraction,seen,inSight);
             Fire(rig,burning,dt);
             Radio();
-            bool moved=!lastListener.focus.Equals(rig.SoundFocus) || lastListener.span!=rig.SoundSpan;
+            bool moved=!lastListener.focus.Equals(rig.SoundFocus) || lastListener.span!=rig.SoundSpan ||
+                Ear is { Cut:true, Silent:false };
             bool turned=!lastListener.right.Equals(listenerRight);
             bool changed=moved || turned || CombatVolume!=lastVolume || rewound;
             lastListener=(rig.SoundFocus,rig.SoundSpan,listenerRight);
@@ -584,17 +604,16 @@ namespace Siltline
             float gain=item.Gain*Bus;
             p.Cue=item;
             p.Start=time+item.Delay;
-            p.Initial=p.Level=gain;
+            p.Initial=p.Target=gain;
             p.Settled=item.Distant;
-            p.Duration=item.Pan==item.EndPan ? 0 : item.Sound=="Snap" ? .077f :
+            p.Duration=item.Segment==default && item.Pan==item.EndPan ? 0 : item.Sound=="Snap" ? .077f :
                 item.Sound is "SniperPass" or "Ricochet" ? .19f : .119f;
-            // This frame already placed the cue. ListenerGain can include
-            // occlusion, so keep the same unoccluded numerator as a later move.
-            if (!item.Distant) p.Aim(RangeGain(item.Distance),item.CenterPan);
+            if (!item.Distant) p.Aim(item.ListenerGain,item.CenterPan,item.Path);
+            p.Level=p.Target;
             voice.Pitch=warning ? 1 : item.Lane==WreckBoom ? .72f+.06f*Roll() : .94f+item.PitchShift+Roll()*.12f;
             voice.Pan=item.Pan;
             voice.Cutoff=Tone(item.Distance,perspective,item.Path.Cutoff);
-            voice.Gain=p.Initial*CombatVolume;
+            voice.Gain=p.Level*CombatVolume;
             float send=!item.Distant && Reflects(item.Lane) ? Mathf.Lerp(1,.48f,perspective) : 0;
             mixer.StartVoice(voice,clip,item.Delay,item.Offset,false,layer,perspective,item.Path,send);
             playing.Add(p);
@@ -860,16 +879,15 @@ namespace Siltline
             radioPrimed = true;
             if (log.Count == 0) return;
             var top = log[0];
-            if (top.At == radioAt && ReferenceEquals(top.Text,radioText)) return;
-            radioAt = top.At;
-            radioText = top.Text;
+            if (top.Serial==radioSerial) return;
+            radioSerial=top.Serial;
             // Coalesce rapid log entries into one squelch, not a series of
             // attacks that repeatedly truncate the same clip.
             if (!fresh || !takes.TryGetValue("Radio",out var bank) || radio.isPlaying) return;
-            var clips=bank.Clips;
-            radio.clip = clips[Mathf.Min(clips.Length-1,(int)(Roll()*clips.Length))].Clip;
+            radio.clip = bank.Clips[Pick(bank)].Clip;
             radio.pitch = .97f+Roll()*.06f;
-            radio.volume = (top.Urgent ? .2f : .14f)*EffectsVolume;
+            squelch=top.Urgent ? .2f : .14f;
+            radio.volume=squelch*EffectsVolume;
             radio.Play();
         }
 
@@ -878,7 +896,7 @@ namespace Siltline
 
         void FollowListener(FieldCamera rig,Playing p,float time,float dt,bool moved,bool turned)
         {
-            ref readonly var sound=ref p.Cue;
+            ref var sound=ref p.Cue;
             var voice=p.Voice;
             if (sound.Distant)
             {
@@ -890,10 +908,14 @@ namespace Siltline
             if (moved)
             {
                 var (gain,center,distance,ground)=Place(rig,sound.At);
-                voice.Cutoff=Tone(distance,Perspective(ground,rig.SoundSpan),sound.Path.Cutoff);
-                p.Aim(gain,center);
+                // Keep the original impulse and return. Only the direct
+                // sound still travelling to the listener takes the new path.
+                var path=sound.Lane==Incoming ? default : Trace(sound.At,sound.Lane,sound.Elevation,reflect:false);
+                voice.Cutoff=Tone(distance,Perspective(ground,rig.SoundSpan),path.Cutoff);
+                p.Aim(gain,center,path);
             }
             else if (turned) p.Pan=Pan(sound.At-rig.SoundFocus);
+            if ((moved || turned) && sound.Lane==Pass) sound.Sweep(listenerRight,rig.SoundSpan,p.Pan);
             p.Level=Mathf.MoveTowards(p.Level,p.Target,p.Initial*dt*10);
             voice.Gain=p.Level*CombatVolume;
             float pan=p.Pan;
@@ -910,18 +932,20 @@ namespace Siltline
             p.Settled=swept && old==pan && p.Level==p.Target;
         }
 
-        void StopLayer(BattleBus.Channel layer)
+        void StopLayer(BattleBus.Channel layer,float blend=1)
         {
-            if (layer is { Playing:true }) mixer.StopVoice(layer);
+            if (layer is not { Playing:true }) return;
+            layer.Gain=Mathf.Lerp(layer.Gain,0,blend);
+            if (layer.Gain<.0001f) mixer.StopVoice(layer);
         }
 
-        void StopWheels(Bed bed)
+        void StopWheels(Bed bed,float blend=1)
         {
-            bed.Gear.Gain=0;
-            StopLayer(bed.Deck);
-            StopLayer(bed.Powder);
-            StopLayer(bed.Spray);
-            StopLayer(bed.Reflection);
+            bed.Gear.Gain=Mathf.Lerp(bed.Gear.Gain,0,blend);
+            StopLayer(bed.Deck,blend);
+            StopLayer(bed.Powder,blend);
+            StopLayer(bed.Spray,blend);
+            StopLayer(bed.Reflection,blend);
         }
 
         void RollWheels(Bed bed,float blend)
@@ -931,7 +955,8 @@ namespace Siltline
             var path=tread.Sound;
             if (bed.Target==0 || path.Gain==0)
             {
-                StopWheels(bed);
+                // A momentary halt should not restart every surface loop.
+                StopWheels(bed,bed.Target>0 && EffectsVolume>0 ? blend : 1);
                 return;
             }
             var tyre=bed.Gear;
@@ -959,7 +984,8 @@ namespace Siltline
             void Layer(ref BattleBus.Channel layer,BattleBus.Sound sound,float weight,float pan,float pitch,float tone,float delay=0)
             {
                 float gain=level*weight;
-                if (sound==null || gain==0 && layer is not { Playing:true }) return;
+                if (gain==0) { StopLayer(layer,blend); return; }
+                if (sound==null) return;
                 layer??=mixer.Create();
                 if (!layer.Playing)
                 {
@@ -971,10 +997,9 @@ namespace Siltline
                     mixer.StartVoice(layer,sound,delay,seek,true);
                 }
                 layer.Gain=Mathf.Lerp(layer.Gain,gain,blend);
-                if (gain>0) layer.Pan=Mathf.Lerp(layer.Pan,pan,blend);
+                layer.Pan=Mathf.Lerp(layer.Pan,pan,blend);
                 layer.Pitch=pitch;
                 layer.Cutoff=tone;
-                if (gain==0 && layer.Gain<.0001f) StopLayer(layer);
             }
         }
 

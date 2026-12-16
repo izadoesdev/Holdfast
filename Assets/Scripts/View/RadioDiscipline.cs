@@ -41,60 +41,61 @@ namespace Siltline
             return batch.Units==1;
         }
 
-        bool Reply(int unit,bool arrival)
+        internal void Skip(List<RadioCall> pending)
         {
-            if (!orders.TryGetValue(unit,out int at)) return true;
-            var batch = batches[at];
-            if (arrival ? batch.Arrived : batch.Replied) return false;
-            if (arrival) batch.Arrived = true;
-            else batch.Replied = true;
-            batches[at] = batch;
-            return true;
+            // Orders still reach their units with the local menu open.
+            // Preserve one reply per selection when those units answer.
+            foreach (var call in pending)
+                if (call.Say==Say.Order) Order(call.Unit,call.At,false);
+            System.Array.Clear(recent,0,recent.Length);
+            lastAired = float.NegativeInfinity;
         }
 
-        public bool Admit(Say say,int unit,int at,int priority,float now,bool otherContactWaiting=false,bool replacingOrder=false)
+        static bool CanUpdate(Say say) => say is Say.Contact or Say.TakingFire or Say.Hit;
+        static bool Reply(Say say) => say is Say.Ack or Say.Paused;
+
+        // Unheard calls reserve a place only while they're still in the queue.
+        internal bool Reserved(in RadioCall call,in RadioCall waiting)
+        {
+            if (call.Say==waiting.Say && Gap(call.Say)>0) return call.Unit!=waiting.Unit || !CanUpdate(call.Say);
+            return Reply(call.Say) && Reply(waiting.Say) &&
+                orders.TryGetValue(call.Unit,out int at) && orders.TryGetValue(waiting.Unit,out int batch) && at==batch;
+        }
+
+        public bool Admit(Say say,int unit,int at,int priority,float now,bool reserved=false,bool replacingOrder=false)
         {
             if (priority>=4 || say is Say.Silent or Say.Unable) return true;
             var last = recent[(int)say];
-            bool update = unit==last.unit && say is Say.Contact or Say.TakingFire or Say.Hit;
-            bool audible = Mode==Chatter.Full || Mode==Chatter.Reduced && !otherContactWaiting && (update || now>=last.until);
-            // Track orders across mode changes, but a muted answer doesn't
-            // spend the selection's one reply or arrival.
-            bool first = say switch
-            {
-                Say.Order => Order(unit,at,replacingOrder),
-                Say.Ack or Say.Paused or Say.InPosition when audible => Reply(unit,say==Say.InPosition),
-                _ => true
-            };
-            if (audible && (first || Mode==Chatter.Full))
-            {
-                // A waiting contact reserves its place in the queue itself.
-                // Only playback can start or extend its cooldown.
-                if (say!=Say.Contact) Remember(say,unit,now);
-                return true;
-            }
+            bool update = unit==last.unit && CanUpdate(say);
+            // Track orders even when the player has muted routine calls.
+            bool first = say!=Say.Order || Order(unit,at,replacingOrder);
+            if ((Reply(say) || say==Say.InPosition) && orders.TryGetValue(unit,out int tick))
+                first = say==Say.InPosition ? !batches[tick].Arrived : !batches[tick].Replied;
+            if (Mode==Chatter.Full || Mode==Chatter.Reduced && first && !reserved && (update || now>=last.until)) return true;
             ++Held;
             return false;
         }
 
-        // Reserve the gap while queued, then count it from actual playback.
-        void Remember(Say say,int unit,float now)
+        static int Gap(Say say) => say switch
         {
-            int gap = say switch
-            {
-                Say.InPosition => 15,
-                Say.Contact or Say.Home or Say.Back or Say.AmmoLow or Say.Spent or Say.Quiet => 20,
-                Say.TakingFire => 12,
-                Say.Hit => 8,
-                _ => 0
-            };
-            recent[(int)say] = (unit,now+gap);
-        }
+            Say.InPosition => 15,
+            Say.Contact or Say.Home or Say.Back or Say.AmmoLow or Say.Spent or Say.Quiet => 20,
+            Say.TakingFire => 12,
+            Say.Hit => 8,
+            _ => 0
+        };
 
         public void Aired(Say say,int unit,float now)
         {
             lastAired = now;
-            Remember(say,unit,now);
+            recent[(int)say] = (unit,now+Gap(say));
+            if ((Reply(say) || say==Say.InPosition) && orders.TryGetValue(unit,out int tick))
+            {
+                var batch = batches[tick];
+                if (say==Say.InPosition) batch.Arrived = true;
+                else batch.Replied = true;
+                batches[tick] = batch;
+            }
         }
 
         public bool Extras(float now) => Mode==Chatter.Full || Mode==Chatter.Reduced && now-lastAired>=8;

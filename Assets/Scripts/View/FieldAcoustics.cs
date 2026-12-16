@@ -32,6 +32,7 @@ namespace Siltline
         public float Span { get; private set; }
         public bool Silent { get; private set; }=true;
         public bool Cut { get; private set; }
+        public bool Holding(Battlefield field,float phase) => map==field && !Silent && weather.phase==phase;
 
         public void Listen(Battlefield field,Vector2 focus,Vector2 across,float span,bool quiet,List<Site> sites=null,
             int viewer=1,(FieldEffects source,float phase) weather=default)
@@ -334,7 +335,7 @@ namespace Siltline
             float blend=Source.isPlaying ? 1-Mathf.Exp(-Time.unscaledDeltaTime*38) : 1;
             Source.volume=Mathf.Lerp(Source.volume,gain,blend);
             Source.panStereo=Mathf.Lerp(Source.panStereo,pan,blend);
-            if (filter) filter.cutoffFrequency=cutoff;
+            if (filter) filter.cutoffFrequency=Mathf.Lerp(filter.cutoffFrequency,cutoff,blend);
         }
 
         public void Release()
