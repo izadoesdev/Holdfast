@@ -63,7 +63,10 @@ namespace Siltline
         {
             if (Active || !Available || Current==Count) return;
             running=true;
-            BeginStep();
+            focus=play.Rig.Focus;
+            panned=zoomed=false;
+            first=play.First?.Id ?? -1;
+            selected=play.Selection.Count;
         }
 
         internal void End(bool victory=false)
@@ -75,15 +78,20 @@ namespace Siltline
 
         internal void Skip()
         {
-            if (Active) Advance(true);
+            if (Active) FinishStep(Lesson,skipped:true);
         }
 
-        void Advance(bool skipped=false)
+        void FinishStep(Step step,bool skipped=false)
         {
+            // Credit early actions once. Read keeps the first unfinished step current.
+            int index=(int)step;
+            if (Complete(index)) return;
             // The lower bits record progress, the upper bits distinguish skips.
-            Save(mask | 1<<Current | (skipped ? 1<<(Current+16) : 0));
-            if (Current<Count) BeginStep();
-            else
+            int prior=Current;
+            Save(mask | 1<<index | (skipped ? 1<<(index+16) : 0));
+            Debug.Assert(Complete(index) && (index==prior ? Current>prior : Current==prior),
+                "Completing a later lesson must leave the first unfinished lesson active.");
+            if (Current==Count)
             {
                 running=false;
                 BattleResult=CompletionText(keepPlaying:false);
@@ -107,12 +115,13 @@ namespace Siltline
         internal string Detail(int step) => (Step)step switch
         {
             Step.Look => "Pan with WASD. Zoom with the wheel or +/-.",
+            Step.Select when Active && step==Current && play.First!=null => "Click empty ground, then select a unit.",
             Step.Select => "Click a friendly unit or press Tab for all.",
             Step.Move => "Right-click open ground to move there.",
             Step.Recruit => (step==Current && Active ? play.Display.RecruitDetail() : null) ??
                 "Queue a squad from Recruit's Infantry tab.",
-            Step.Build => play.Mode==Tool.Build && play.Construction==Works.Trench ?
-                "Drag a short trench near your base." : "Press T and drag a short trench near your base.",
+            Step.Build => play.Mode!=Tool.Build ? "Press T. Drag a short trench near your base." :
+                play.Construction==Works.Trench ? "Drag a short trench near your base." : "Place this plan or press T for a trench.",
             Step.Research => "Press U. Pick a study or Auto. U to close.",
             Step.Reports => "Press L to open the radio log.",
             Step.Capture => Towns ? "Select infantry and right-click a flag name." :
@@ -123,18 +132,20 @@ namespace Siltline
         internal string Progress(int step)
         {
             if (step!=Current || !Active) return null;
+            if (play.Mode!=Tool.Select && Lesson is Step.Select or Step.Move or Step.Capture)
+                return "Press Esc to cancel the current tool.";
             var force=play.Game.Own;
             return Lesson switch
             {
                 Step.Look => panned ? "Pan done. Zoom next." : zoomed ? "Zoom done. Pan next." : "Home returns to base",
                 Step.Select => play.First==null ? "No units selected" : "Change your selection",
-                Step.Move => play.First==null ? "Select a unit first" : "Ready to move",
+                Step.Move => play.Selection.Exists(play.Game.CanOrder) ? "Ready to move" : "Press Tab to select available units.",
                 Step.Recruit => play.Display.RecruitProgress(),
                 Step.Build => play.Mode==Tool.Build ? "Place the order when the preview is green." :
                     "Z opens Build. You can also fortify a house.",
                 Step.Research => force.HasLab ? "Lab ready" : force.OpenCountry ?
                     "Retake your main base to run studies." : "Queue now. Build a lab with Z to begin.",
-                Step.Reports => play.Display.Dispatches ? "Close and reopen with L" : "N visits an urgent report",
+                Step.Reports => play.CanVisit ? "N visits an urgent report" : "Show opens a report's location.",
                 Step.Capture => CaptureProgress(),
                 _ => null
             };
@@ -143,30 +154,16 @@ namespace Siltline
         string CaptureProgress()
         {
             if (play.Paused) return "Press Space to resume capture.";
+            if (play.Display.ExpandedMap && (play.First==null || play.VehiclesOnly))
+                return "Press M to close the map and select infantry.";
             if (play.VehiclesOnly) return "Vehicles alone can't capture. Add infantry.";
             if (!play.Display.ExpandedMap) return "Press M to open the map.";
             return Towns ? "Keep infantry there until you hold the flag." : "Keep infantry there until the base is taken.";
         }
 
-        bool panned,zoomed,logOpen;
+        bool panned,zoomed;
         Vector2 focus;
         int first,selected;
-
-        void BeginStep()
-        {
-            switch (Lesson)
-            {
-                case Step.Look:
-                    focus=play.Rig.Focus;
-                    panned=zoomed=false;
-                    break;
-                case Step.Select:
-                    first=play.First?.Id ?? -1;
-                    selected=play.Selection.Count;
-                    break;
-                case Step.Reports: logOpen=play.Display.Dispatches; break;
-            }
-        }
 
         bool HoldsObjective()
         {
@@ -190,47 +187,46 @@ namespace Siltline
         {
             if (Finished && play.Display.ShowsTraining) confirmationLeft-=Time.unscaledDeltaTime;
             if (!Active || play.Menu!=Panel.Field || play.Game.Winner==-play.Game.Viewer) return;
-            switch (Lesson)
+            if (play.Display.Dispatches) FinishStep(Step.Reports);
+            if (!Complete((int)Step.Select))
             {
-                case Step.Look:
-                    var rig=play.Rig;
-                    panned|=rig.Steered && rig.Focus!=focus;
-                    zoomed|=rig.ManuallyZoomed;
-                    focus=rig.Focus;
-                    if (panned && zoomed) Advance();
-                    break;
-                case Step.Select:
-                    if (play.First==null) first=-1;
-                    else if (first!=play.First.Id || selected!=play.Selection.Count) Advance();
-                    break;
-                case Step.Reports:
-                    if (!logOpen && play.Display.Dispatches) Advance();
-                    logOpen=play.Display.Dispatches;
-                    break;
-                case Step.Capture:
-                    if (HoldsObjective()) Advance();
-                    break;
+                // The field can remove unavailable units without a click.
+                int next=play.First?.Id ?? -1,count=play.Selection.Count;
+                if (count>selected || count==selected && next!=first) FinishStep(Step.Select);
+                first=next;
+                selected=count;
             }
+            if (Lesson==Step.Look)
+            {
+                var rig=play.Rig;
+                panned|=rig.Steered && rig.Focus!=focus;
+                zoomed|=rig.ManuallyZoomed;
+                focus=rig.Focus;
+                if (panned && zoomed) FinishStep(Step.Look);
+            }
+            else if (Lesson==Step.Capture && HoldsObjective()) FinishStep(Step.Capture);
         }
 
         internal void VisitedReport()
         {
-            if (Active && Lesson==Step.Reports) Advance();
+            if (Active) FinishStep(Step.Reports);
         }
 
         internal void Accepted(in BattleOrder order)
         {
             var force=play.Game.Own;
-            bool done=Lesson switch
+            switch (order.Kind)
             {
-                Step.Move => order.Kind==Request.Move && order.Unit.Order==Intent.Move && play.Selection.Contains(order.Unit),
-                Step.Recruit => order.Kind==Request.Recruit,
-                Step.Build => order.Kind is Request.Commission or Request.Convert or Request.Fortify,
-                Step.Research => order.Kind==Request.Study && (force.ActiveStudy!=null || force.PlannedStudies.Count>0)
-                    || order.Kind==Request.Auto && force.AutoResearch,
-                _ => false
-            };
-            if (done) Advance();
+                case Request.Move when order.Unit.Order==Intent.Move && play.Selection.Contains(order.Unit):
+                    FinishStep(Step.Move);
+                    break;
+                case Request.Recruit: FinishStep(Step.Recruit); break;
+                case Request.Commission or Request.Convert or Request.Fortify: FinishStep(Step.Build); break;
+                case Request.Study when force.ActiveStudy!=null || force.PlannedStudies.Count>0:
+                case Request.Auto when force.AutoResearch:
+                    FinishStep(Step.Research);
+                    break;
+            }
         }
     }
 }

@@ -61,7 +61,7 @@ class MacInstaller(unittest.TestCase):
 
     def prepare(self, identifier="game.siltline.vale", version="2.0", corrupt=False, compact=False, changed=False,
                 small=False):
-        # Only stage a signed dummy. No test acknowledges the restart.
+        # The helper only ever swaps temporary bundles containing a signed dummy.
         with patch.object(tool, "PLATFORMS", self.root):
             app = tool.release_folder("mac")
             macos = app/"Contents"/"MacOS"
@@ -111,8 +111,20 @@ class MacInstaller(unittest.TestCase):
         self.start_helper()
 
     def start_helper(self):
-        self.helper = subprocess.Popen(["/bin/sh", tool.ROOT/"Assets/StreamingAssets/InstallMac.sh",
-                                        self.stage, self.current, *self.download, str(self.game.pid), *self.format])
+        # Exercise the real swap and rollback without launching an application.
+        self.helper = subprocess.Popen(["/bin/sh", "-c", r'''
+            open() {
+                printf '%s\n' "$@" >> "$stage/../launch"
+                [ ! -f "$stage/../reject-both" ] || return 1
+                [ ! -f "$stage/../reject-launch" ] || [ "${3-}" = -siltline-update-restored ]
+            }
+            aa() {
+                if [ "$1" = archive ]; then printf '%s\n' "$@" >> "$stage/../compressed"; fi
+                /usr/bin/aa "$@"
+            }
+            . "$0"
+        ''', tool.ROOT/"Assets/StreamingAssets/InstallMac.sh", self.stage, self.current,
+            *self.download, str(self.game.pid), *self.format])
         self.addCleanup(self.helper.wait)
         self.addCleanup(self.helper.kill)
 
@@ -148,6 +160,8 @@ class MacInstaller(unittest.TestCase):
         self.wait_ready()
         data = self.stage/"new/Siltline.app/Contents/Resources/Data/resources.assets"
         self.assertEqual(data.read_bytes(), self.expected)
+        if os.access("/usr/bin/aa", os.X_OK):
+            self.assertIn(data.name, (self.root/"compressed").read_text().splitlines())
         (self.stage/"cancel").touch()
         self.check_exit()
 
@@ -167,6 +181,7 @@ class MacInstaller(unittest.TestCase):
         self.stage.mkdir()
         self.start_helper()
         self.wait_ready()
+        self.assertFalse((self.root/"compressed").exists(), "unchanged game data should stay cloned")
         (self.stage/"cancel").touch()
         self.check_exit()
 
@@ -187,6 +202,63 @@ class MacInstaller(unittest.TestCase):
         self.wait_ready()
         (self.stage/"cancel").touch()
         self.check_exit()
+
+    def test_withdrawn_invitation_stops_helper_while_game_is_running(self):
+        self.prepare()
+        self.wait_ready()
+        (self.stage/"ready").unlink()
+        self.check_exit("timed out")
+        self.assertIsNone(self.game.poll())
+
+    def test_cancel_during_shutdown_never_replaces_game(self):
+        self.prepare()
+        self.wait_ready()
+        (self.stage/"ready").rename(self.stage/"apply")
+        (self.stage/"apply").rename(self.stage/"cancel")
+        self.check_exit()
+        self.assertFalse((self.root/"launch").exists())
+
+    def apply_and_exit(self):
+        self.wait_ready()
+        (self.stage/"ready").rename(self.stage/"apply")
+        self.game.terminate()
+        self.game.wait(timeout=5)
+
+    def test_restart_keeps_original_bundle_and_opens_replacement(self):
+        self.prepare()
+        self.apply_and_exit()
+        self.assertEqual(self.helper.wait(timeout=10), 0)
+        self.assertEqual((self.root/"launch").read_text().splitlines(), [str(self.current)])
+        self.assertTrue((self.contents/"MacOS/Dummy").is_file())
+        self.assertTrue(os.path.samestat(self.original, (self.stage/"previous.app/Contents").stat()))
+        self.assertEqual({p.name for p in self.stage.iterdir()}, {"previous.app"})
+
+    def test_failed_launch_reopens_original_and_keeps_download(self):
+        self.prepare()
+        (self.root/"reject-launch").touch()
+        self.apply_and_exit()
+        self.check_exit("restored")
+        self.assertEqual((self.root/"launch").read_text().splitlines(),
+                         [str(self.current), str(self.current), "--args", "-siltline-update-restored"])
+        self.assertEqual(tool.digest(self.download[0]), self.download[1])
+
+    def test_failed_reopen_leaves_original_for_manual_start(self):
+        self.prepare()
+        (self.root/"reject-both").touch()
+        self.apply_and_exit()
+        self.check_exit("manually")
+        self.assertEqual(tool.digest(self.download[0]), self.download[1])
+
+    def test_existing_backup_is_neither_overwritten_nor_launched(self):
+        backup = self.stage/"previous.app"
+        backup.mkdir()
+        self.prepare()
+        self.apply_and_exit()
+        self.assertEqual(self.helper.wait(timeout=10), 1)
+        self.assertTrue(os.path.samestat(self.original, self.contents.stat()))
+        self.assertEqual(list(backup.iterdir()), [])
+        self.assertEqual((self.root/"launch").read_text().splitlines(),
+                         [str(self.current), "--args", "-siltline-update-restored"])
 
     def test_small_full_game_stages_without_any_old_resources(self):
         self.prepare(small=True)

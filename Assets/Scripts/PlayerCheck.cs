@@ -4085,13 +4085,18 @@ namespace Siltline
             Require(game.Own.Faction==setup.AlderFaction && training.Active && training.Completed==0 &&
                 !Enumerable.Range(0,training.Count).Any(training.Skipped) ?
                 null : "Title replay kept the previous faction or skipped steps");
+            yield return PressKey(UnityEngine.InputSystem.Key.L);
+            Require(hud.Dispatches && training.Complete(6) && training.Current==0 && training.Completed==1 ?
+                null : "Opening radio early displaced the current lesson");
+            yield return PressKey(UnityEngine.InputSystem.Key.L);
             field.Act(Action.Training,2);
             field.Act(Action.Menu);
             field.Act(Action.Restart);
             field.Act(Action.Confirm);
             while (field.Menu==Panel.Loading) yield return null;
             Require(field.Game!=game && field.Game.Rules.Equals(game.Rules) && training.Active &&
-                training.Current==1 && training.Skipped(0) ? null : "Restart lost the training battle or lesson");
+                training.Current==1 && training.Skipped(0) && training.Complete(6) && training.Completed==2 ?
+                null : "Restart lost the training battle or completed lessons");
             field.Game.DeclareWinner(field.Game.Viewer);
             yield return null;
             Require(field.Menu==Panel.Report && !training.Active && training.BattleResult==null ?

@@ -962,10 +962,16 @@ namespace Siltline
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
             // Let Back cancel before claiming a helper that became ready this frame.
             Installer.Tick(Updates,Menu==Panel.Main || Menu==Panel.Updates);
-            if (Menu==Panel.Updates) Updates.MarkOfferSeen();
-            if (focused && Menu==Panel.Main && Updates.NewsPending)
-                Act(Action.WhatsNew);
-            if (focused && Menu==Panel.WhatsNew) Updates.MarkNewsSeen();
+            if (focused)
+            {
+                if (Menu==Panel.Main)
+                {
+                    if (Installer.Error!=null) Act(Action.Updates);
+                    else if (Updates.NewsPending) Act(Action.WhatsNew);
+                }
+                if (Menu==Panel.Updates) Updates.MarkOfferSeen();
+                if (Menu==Panel.WhatsNew) Updates.MarkNewsSeen();
+            }
             // Space and a click on the same displayed button mean one toggle.
             if (pauseRequested) Act(Action.Pause);
             // Recorded before the loading screen returns early, so a long frame

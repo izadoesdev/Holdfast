@@ -1575,6 +1575,12 @@ namespace Siltline
             var plan=play.Plan;
             if (play.OverHud && play.Dragging)
                 return ("Return to the field to finish","Releasing over a panel cancels this drag");
+            if (plan.Adaptable && BuildQuote(plan) is ({ Shortage:true } quote,var convertOnly))
+            {
+                if (play.Conversion==null) return (Join(quote.Error," to build"),convertOnly ?
+                    Phrase("Click a house to convert · {0} supplies, 1 person",plan.ConversionCost) : ConversionPrice(plan));
+                if (PlacementBlocked) return (play.Invalid,convertOnly ? "Choose another house" : ConversionPrice(plan));
+            }
             if (PlacementBlocked)
             {
                 string reason=PlacementReason(play.Invalid);

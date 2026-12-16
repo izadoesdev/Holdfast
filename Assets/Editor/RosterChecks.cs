@@ -443,8 +443,48 @@ namespace Siltline.Editor
                     ReadLine(true)==group.Feedback,"Refusal hidden by the previous activity");
                 Require(game.Move(group,goal) && group.Pending && ReadLine(true)==pending,
                     "New order still showed the previous refusal");
+                CheckOrderDrawer(game,hud);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        static void CheckOrderDrawer(Skirmish game,FieldHud hud)
+        {
+            var f=game.Company;
+            var plan=Blueprint.Of(Works.Clinic);
+            var house=game.Map.Structures.Find(b=>b.CanAdapt && b.AcceptsWork(plan.Type));
+            f.Supplies=plan.ConversionCost;
+            f.Personnel=0;
+            Require(!hud.BuildQuote(plan).convertOnly && game.AdaptError(house,plan.Type)!=null,
+                "Offered conversion without staff");
+            f.Personnel=1;
+            Require(hud.BuildQuote(plan).convertOnly && game.Adapt(house,plan.Type)==null &&
+                f.Personnel==0 && f.Supplies==0 && !hud.BuildQuote(plan).convertOnly,
+                "Conversion quote did not follow the actual debit");
+            game.Cancel(f.Works[0]);
+            Require(hud.BuildQuote(plan).convertOnly,"Refund did not restore the cheaper option");
+            f.Supplies=plan.Cost;
+            f.Personnel=plan.Staff;
+            var build=hud.BuildQuote(plan);
+            Require(build.result.Success && !build.convertOnly,"Full construction did not recover");
+
+            var forward=game.Prebuild(Works.ForwardBase);
+            f.Supplies=1000;
+            f.Personnel=30;
+            Require(forward!=null && game.Enqueue(Role.Hauler)==null,"Missing home truck");
+            game.SetBase(f.Sites.IndexOf(forward));
+            Require(game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Hauler,true)==null,"Missing parallel trucks");
+            int truck=(int)Role.Hauler;
+            hud.ReadProduction();
+            Require(hud.RefundFor(truck,false)==f.Queue[1].Ticket && hud.RefundFor(truck,true)==f.Queue[2].Ticket,
+                "Recruit card confused the latest truck with the convoy");
+            hud.Station=f.Sites[0];
+            hud.ReadProduction();
+            Require(hud.RefundFor(truck,false)==f.Queue[0].Ticket,"Station refund crossed bases");
+            hud.Station=forward;
+            hud.ReadProduction();
+            Require(hud.RefundFor(truck,true)==0 && hud.RefundFor(truck,false)==f.Queue[1].Ticket,
+                "Forward station exposed a main-base refund");
         }
 
         static void CheckCrewOrders()
@@ -786,6 +826,26 @@ namespace Siltline.Editor
                         "Order target out of bounds or too small");
                     for (int j=0;j<i;j++)
                         Require(!grid.Slot(j).Overlaps(slot),"One order covers another");
+                }
+            }
+
+            var areaForQueues=new Rect(12,594,312,72);
+            for (int bases=1;bases<=5;bases++)
+            for (int i=0;i<bases;i++)
+            {
+                var row=new FieldHud.ProductionRow(areaForQueues,bases,i);
+                Require(row.Row.yMax<=areaForQueues.yMax && row.Label.width>=50 && row.Row.height>=20,
+                    "Compact production hid a base or shrank its refund targets");
+                for (int j=0;j<i;j++)
+                    Require(!row.Row.Overlaps(new FieldHud.ProductionRow(areaForQueues,bases,j).Row),
+                        "Two bases share a production target");
+                var previous=row.Label;
+                for (int slot=1;slot<=Production.QueueLimit;slot++)
+                {
+                    var waiting=row.Waiting(slot);
+                    Require(waiting.xMin>=previous.xMax && waiting.xMax<=row.Cancel.xMin && waiting.width>=18,
+                        "Scheduling put a waiting refund over another target");
+                    previous=waiting;
                 }
             }
         }

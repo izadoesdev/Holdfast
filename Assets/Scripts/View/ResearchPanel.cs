@@ -116,7 +116,7 @@ namespace Siltline
             Text(rewardHelp,page.x,page.y+52,16,paper,max:lab.x-page.x-12);
             ResearchLab(lab,force.HasLab);
             float end=page.xMax-70;
-            Code(Phrase("{0} RP",force.ResearchPoints),end,page.y+24,amber,28,Align.Right);
+            Text(Phrase("{0} RP",force.ResearchPoints),end,page.y+24,28,amber,Type.Mono,Align.Right,.22f,max:end-lab.xMax-6);
             Text("Available",end,page.y+57,17,paper,align:Align.Right);
             var close=new Rect(page.xMax-44,page.y+5,44,44);
             ToolIcon(close,15,Action.Research,"Close research   U or Esc");
@@ -145,7 +145,7 @@ namespace Siltline
         string StudyForecast(Force f,Tech desired)
         {
             var plan=f.StudyPlan(desired);
-            var label=Join("To ",ResearchNode.For(desired).Name,Phrase("   /   {0} RP   /   ",plan.Cost),TownTime(plan.Work));
+            var label=Join("Total to ",ResearchNode.For(desired).Name,Phrase("   /   {0} RP   /   ",plan.Cost),TownTime(plan.Work));
             label=Join(label," work");
             if (plan.Elapsed==plan.Work) return label;
             return Join(label,"   /   ",TownTime(plan.Elapsed),f.HasLab?" with lab income":" from lab opening");
@@ -343,10 +343,11 @@ namespace Siltline
             bool fieldLab=Game.Own.OpenCountry;
             bool build=!fieldLab && !lab && job==null;
             var plan=Blueprint.Of(Works.Research);
+            var check=build ? BuildQuote(plan).result : default;
             bool hot=build && Hitbox(r,Action.Blueprint,id:(int)Works.Research);
-            if (hot) hint=Game.BuildError(Works.Research) ?? plan.Description;
+            if (hot) hint=check.Error ?? plan.Description;
             Shade(r,raised,slate);
-            Border(r,build?amber:steel);
+            Border(r,!build?steel:check.Success?amber:accent);
             Portrait(Art(Works.Research).picture,r.x+3,r.y+1,60);
             Portrait(Art(Works.Relay).picture,r.x+32,r.y+1,60);
             float left=r.x+89;
@@ -356,15 +357,16 @@ namespace Siltline
             if (build)
             {
                 float column=span/2;
-                void Cost(float x,int icon,int amount,Color32 tint)
+                void Cost(float x,int icon,int amount,Color32 tint,MissingResource resource)
                 {
-                    Icon(icon,x,r.y+36,16,tint);
-                    Text(Number(amount),x+20,r.y+44,16,paper,Type.Heavy,max:column-20-8);
+                    bool shortfall=check.Missing==resource;
+                    Icon(icon,x,r.y+36,16,shortfall?accent:tint);
+                    Text(Number(amount),x+20,r.y+44,16,shortfall?accent:paper,Type.Heavy,max:column-20-8);
                 }
-                Cost(left,11,plan.Cost,amber);
-                Cost(left+column,12,plan.Staff,ice);
-                Paint(button,hot?white:amber);
-                Text("+",button.center.x,button.center.y,32,ink,Type.Heavy,Align.Center);
+                Cost(left,11,plan.Cost,amber,MissingResource.Supplies);
+                Cost(left+column,12,plan.Staff,ice,MissingResource.Personnel);
+                ControlFace(button,hot,check.Success);
+                Text(check.Success?"+":"!",button.center.x,button.center.y,32,check.Success?ink:accent,Type.Heavy,Align.Center);
             }
             else if (fieldLab && !lab) Text("Paused until FOB retaken",left,r.y+44,15,amber,max:r.width-96);
             else
@@ -445,6 +447,11 @@ namespace Siltline
                 var duration=Minutes(running?f.StudySecondsLeft:study.Seconds);
                 Code(duration,left+icon+5,iconY+icon/2,running?tone:paper,compact?13:15);
             }
+            if (locked && !queued)
+            {
+                Block(r.xMax-22,art.y+2,18,18,ink);
+                Padlock(r.xMax-19,art.y+11,amber);
+            }
             Text(study.Name,left,titleY,compact?18:21,white,Type.Heavy,max:room);
             Text(study.BenefitFor(Game.Own.Faction),left,art.yMax-(shortCard?11:compact?13:15),compact?15:17,paper,max:room);
             var bar=ready ? hot?white:amber : learned ? new Color32(29,64,54,255) : queued ? slate : ink;
@@ -471,7 +478,7 @@ namespace Siltline
             }
             else
             {
-                Code(Phrase("{0} RP",price),r.xMax-inset,y,ready?ink:paper,compact?14:16,Align.Right);
+                Code(Phrase("{0} RP",price),r.xMax-inset,y,ready?ink:state==StudyState.Short?accent:paper,compact?14:16,Align.Right);
             }
             Text(label,left,y,compact?15:17,ready?ink:tone,Type.Heavy,max:r.xMax-left-reserve);
             Border(r,hot?white:focus?ice:ready||learned||running||queued?tone:steel,focus||hot||running?2:1);

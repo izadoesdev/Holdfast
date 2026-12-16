@@ -216,8 +216,8 @@ Choose **Unpin control** to let the colors fade in and out with zoom.
 ## Supply
 
 Click a friendly **FOB** or **outpost** name in the field to see its
-reported stores and deliveries. The number beside each order is its
-supply cost. Hover over the row to see how many people it takes.
+reported stores and deliveries. Each order shows the supplies and
+people it needs. Hover over the row for details.
 Press **Esc** to close the panel.
 
 At a **FOB**, opening the panel sets the muster point there and clears
