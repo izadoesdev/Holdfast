@@ -3,7 +3,11 @@ using UnityEngine;
 
 namespace Siltline
 {
-    public enum Role { Line, Scout, Medic, Engineer, Guard, Warden, Mole, Hauler, Ambulance, Workshop, AntiArmor, Tank, IFV, AFV, Sniper, Specialist, Mortar, Drone }
+    public enum Role
+    {
+        Line=0, Scout=1, Medic=2, Engineer=3, Guard=4, Warden=5, Mole=6, Hauler=7, Ambulance=8,
+        Workshop=9, AntiArmor=10, Tank=11, IFV=12, AFV=13, Sniper=14, Specialist=15, Mortar=16, Drone=17
+    }
     public enum Works { Trench, ForwardBase, Clinic, Fortify, Research, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Outpost }
     public enum Condition { Fit, Injured, Exhausted, Unable, Dead }
     public enum Stance { Stand, Crouch, Prone }
@@ -21,16 +25,16 @@ namespace Siltline
         internal string RivalModel { get; private set; }
         // A delivered report describes the opposing vehicle, even after
         // the contact has left sight. The two sides share the order rules.
-        internal string RivalName => Model switch
+        internal string RivalName => Family switch
         {
-            "Warden" => "Zubr carrier",
-            "IFV" => "Veles IFV",
-            "AFV" => "Sova relay",
-            "Tank" => "Grom heavy tank",
-            "Hauler" => "Kedr supply truck",
-            "Ambulance" => "Lipa ambulance",
-            "Workshop" => "Kuznya workshop",
-            "Mole" => "Krot excavator",
+            Role.Warden => "Zubr carrier",
+            Role.IFV => "Veles IFV",
+            Role.AFV => "Sova relay",
+            Role.Tank => "Grom heavy tank",
+            Role.Hauler => "Kedr supply truck",
+            Role.Ambulance => "Lipa ambulance",
+            Role.Workshop => "Kuznya workshop",
+            Role.Mole => "Krot excavator",
             _ => Name
         };
         // Each faction keeps its own vehicles, uniforms and names whichever
@@ -145,6 +149,7 @@ namespace Siltline
         // proportions while the footprint stays compact.
         public readonly float Scale;
         public readonly int Slots;
+        internal readonly int StockGoal;
         public float Radius => Line ? Width*.5f : .5f*Mathf.Sqrt(Width*Width+Depth*Depth);
         // The yard a site claims round it: capture, regrouping and resupply keep
         // the reach they had before the buildings were made compact.
@@ -158,7 +163,7 @@ namespace Siltline
         public bool Garrison => Type == Works.Bunker || Type == Works.MGNest || Type == Works.Outpost;
 
         Blueprint(Works type, string name, string model, string description, bool defence,
-                  int cost, int staff, float work, float width, float depth, bool line = false, int slots = 0, float scale = 1)
+                  int cost, int staff, float work, float width, float depth, bool line = false, int slots = 0, float scale = 1, int stockGoal = 0)
         {
             Type = type;
             Name = name;
@@ -174,6 +179,7 @@ namespace Siltline
             Depth = depth*scale;
             Line = line;
             Slots = slots;
+            StockGoal = stockGoal;
         }
 
         public static Blueprint Of(Works type) => Catalog[(int)type];
@@ -209,7 +215,7 @@ namespace Siltline
                 true, 0, 0, 5, 3.3f, 0, line: true),
             new Blueprint(Works.ForwardBase, "Forward base", "Command",
                 "Dispatch units here. Adds a supply road and better comms.",
-                false, 125, 4, 120, 12, 10, slots: 3, scale: .8f),
+                false, 125, 4, 120, 12, 10, slots: 3, scale: .8f, stockGoal: 720),
             new Blueprint(Works.Clinic, "Medbay", "Clinic", "Treats nearby wounded out of fire. Request medics from the FOB to bring casualties here.",
                 false, 65, 2, 72, 9, 7, scale: .78f),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
@@ -227,13 +233,13 @@ namespace Siltline
             new Blueprint(Works.TankTraps, "Tank traps", "TankTraps", "Steel hedgehogs stop vehicles. People walk through.",
                 true, 3, 0, 2.4f, 2.4f, 0, line: true),
             new Blueprint(Works.Depot,"Supply depot","Depot","Receives ammo by truck and refills nearby units.",
-                false,80,2,84,10,8),
+                false,80,2,84,10,8,stockGoal:480),
             new Blueprint(Works.Relay,"Radio station","Relay","Speeds company messages in radio range.",
                 false,60,1,64,6,5,scale:.7f),
             new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Adds one unit slot.",
                 false,70,2,76,9,6,slots:1,scale:.78f),
             new Blueprint(Works.Outpost,"Outpost","Outpost","Trench ring linked to a supply FOB. Choose teams now. The FOB trains and replaces them.",
-                true,60,0,90,11,11),
+                true,60,0,90,11,11,stockGoal:240),
         };
     }
 
@@ -855,12 +861,9 @@ namespace Siltline
         public int Target = -1;
         public Site Parent { get; internal set; }
         public int Stock => Ammo;
-        public int Goal => Target>=0 ? Target : Type switch
-        {
-            Works.ForwardBase => 720, Works.Depot => 480, Works.Outpost => 240, _ => 0
-        };
+        public int Goal => Target>=0 ? Target : Plan.StockGoal;
         internal static bool LowSupply(int stock,int goal) => goal>0 && stock>=0 && stock<=goal/4;
-        public bool Node => Type is Works.ForwardBase or Works.Depot or Works.Outpost;
+        public bool Node => Plan.StockGoal>0;
         // What this side's command post last heard of the stock here, and when.
         public int Reported { get; internal set; } = -1;
         public int ReportedAt { get; internal set; } = -1;

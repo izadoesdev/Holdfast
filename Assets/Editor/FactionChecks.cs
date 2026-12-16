@@ -112,6 +112,9 @@ namespace Siltline
             {
                 var site=new Site { Side=f.Side, Type=type, Ammo=1,
                     Position=at+Vector2.up*((f.ResupplyReach-1)*f.Side) };
+                if (!site.Node || site.Goal<=0) return type+": missing default stock target";
+                site.Target=0;
+                if (!site.Node || site.Goal!=0) return type+": delivery target changed site service";
                 f.Sites.Add(site);
                 if (Step(type.ToString(),union) is string active) return active;
                 if (union)

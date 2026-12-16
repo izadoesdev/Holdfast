@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -787,6 +788,25 @@ namespace Siltline.Editor
                 var profile=Profile.Roster[(int)role];
                 if (profile.Human) Require(profile.Members>0 && profile.Members<=6 && profile.Personnel==profile.Members,
                     "Invalid infantry headcount: "+role);
+
+                var request=BattleOrder.Recruit(profile,null);
+                using var data=new MemoryStream();
+                using var writer=new BinaryWriter(data);
+                request.Write(writer,game);
+                data.Position=0;
+                using var reader=new BinaryReader(data);
+                bool retired=role is Role.Scout or Role.Specialist;
+                try
+                {
+                    var order=BattleOrder.Read(reader,game);
+                    Require(!retired && Profile.Orders[order.Value]==profile,"Wrong recruit on the wire: "+role);
+                }
+                catch (InvalidDataException) when (retired) { }
+                if (!retired) continue;
+                uint before=game.LanFingerprint();
+                Require(!f.CanRecruit(role) && game.RecruitError(role)!=null && game.Enqueue(profile)!=null &&
+                    !request.Apply(game).Ok && game.Deploy(f,role,out _)!=null && game.LanFingerprint()==before,
+                    "A retired unit was accepted or its refusal changed the battle: "+role);
             }
             var line=Profile.Roster[(int)Role.Line];
             Require(line.Members==6 && line.Cost==85 && Skirmish.Duration(Role.Line)==16,"Incorrect rifle squad");
