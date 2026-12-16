@@ -133,8 +133,8 @@ def lettering(folder):
     draw = ImageDraw.Draw(glyphs)
     metrics = {}
     notices = {}
-    for n,(face,name,weight) in enumerate([("book","barlow-semi-condensed",500),
-                                          ("heavy","barlow-semi-condensed",700),
+    for n,(face,name,weight) in enumerate([("book","ibm-plex-sans",400),
+                                          ("heavy","ibm-plex-sans",600),
                                           ("numbers","ibm-plex-mono",500)]):
         source = folder/name
         notices[name] = (source/"LICENSE").read_text(encoding="utf8")
@@ -154,7 +154,7 @@ def lettering(folder):
                 # Neither Latin subset has an arrow. Match the minus stroke and
                 # axis, keeping the mono advance on the numbers face.
                 advance = family.getlength("−") if face=="numbers" else 34.0
-                stroke = 5 if weight == 700 else 4
+                stroke = 5 if face == "heavy" else 4
                 tip = x+5+advance-3
                 mid = y+32
                 draw.line((x+7,mid,tip-2,mid),"white",stroke)

@@ -158,8 +158,9 @@ for a reply. **Map → Control** shows estimated control of the district.
 ## Supply
 
 Click a friendly **FOB** or **outpost** name in the field to see its
-reported stores and deliveries. Each row shows how many people and
-supplies the order needs. Press **Esc** to close the panel.
+reported stores and deliveries. The number beside each order is its
+supply cost. Hover over the row to see how many people it takes.
+Press **Esc** to close the panel.
 
 At a **FOB**, opening the panel sets the muster point there and clears
 your rally point. Click a vehicle to order it. Right-click its row to

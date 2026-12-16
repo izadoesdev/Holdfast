@@ -838,7 +838,7 @@ namespace Siltline
             var line=Operating;
             var report=truck!=null?Report(truck):default;
             float art=r.width*.205f,left=r.x+art+9,space=r.xMax-left-8,step=r.height*.21f;
-            Shade(r,slate,new Color32(22,34,42,255));
+            Paint(r,slate);
             bool focus=Hitbox(r,Action.SupplyZoom,"Frame this delivery on the map",2);
             if (focus) Border(r,ice);
             Block(r.x,r.y,3,r.height,roster?amber:PointTint(stop));

@@ -9,7 +9,7 @@ namespace Siltline
         readonly List<(Rect rect,string title,string status,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)> labels=new(48);
         readonly HashSet<int> labeledHosts=new();
         readonly Color32 landLine=new Color32(240,236,218,48);
-        readonly Color32 unitBlue=new Color32(101,208,248,255);
+        readonly Color32 friendlyMark=new Color32(239,229,202,255);
         readonly Vector2[] footprint=new Vector2[10], clipping=new Vector2[10];
         static readonly string[] columns={"A","B","C","D","E","F","G","H"};
         readonly Dictionary<Vector2,string> gridNames=new();
@@ -156,7 +156,7 @@ namespace Siltline
                 var p=MapPoint(b.Center);
                 float size=ExpandedMap?7:4.5f;
                 Paint(new Rect(p.x-size*.5f-1,p.y-size*.5f-1,size+2,size+2),ink);
-                Paint(new Rect(p.x-size*.5f,p.y-size*.5f,size,size),known.entry.Active?amber:known.side>0?unitBlue:known.side<0?accent:Fade(paper,.6f));
+                Paint(new Rect(p.x-size*.5f,p.y-size*.5f,size,size),known.entry.Active?amber:known.side>0?friendlyMark:known.side<0?accent:Fade(paper,.6f));
             }
             var depot=Game.Own.Depot;
             for(int i=0;i<Game.Sites.Count;++i)
@@ -168,7 +168,7 @@ namespace Siltline
                 var badge=new Rect(p.x-8,p.y-8,16,16);
                 reserved.Add(badge);
                 Paint(badge,ink);
-                var color=site.Lost?quiet:site.Type==Works.Clinic?calm:site==depot?amber:unitBlue;
+                var color=site.Lost?quiet:site.Type==Works.Clinic?calm:site==depot?amber:friendlyMark;
                 Border(badge,color);
                 Icon(site.Lost?15:Glyph(site.Type),p.x-6,p.y-6,12,color);
                 if(muster)
@@ -244,7 +244,7 @@ namespace Siltline
                     {
                         Vector2 q=MapPoint(point);
                         Stroke(last,q,3,shadow);
-                        Stroke(last,q,1.65f,g.Pending?amber:unitBlue);
+                        Stroke(last,q,1.65f,g.Pending?amber:friendlyMark);
                         last=q;
                     }
                     if (!ExpandedMap && g.Course.Count>0) Dot(last,9,white,true);
@@ -270,7 +270,7 @@ namespace Siltline
                 }
                 float size=picked?9:6;
                 Dot(p,size+3,ink);
-                Dot(p,size,g.Party>=0?amber:picked?white:unitBlue);
+                Dot(p,size,g.Party>=0?amber:picked?white:friendlyMark);
                 if (!ExpandedMap) continue;
                 var rect=new Rect(p.x-8,p.y-8,16,16);
                 reserved.Add(rect);
@@ -612,7 +612,7 @@ namespace Siltline
             float minimum=tall?111:92;
             float length=Mathf.Clamp(Mathf.Max(Length(title,14,Type.Heavy)+33,Length(status,14)+16)+offset,minimum,190);
             // Keep quiet units and sites identifiable without a repeated nameplate.
-            if (CanFold && !onChart && !tall && FieldLayer==MapLayer.Field &&
+            if ((CanFold || Station!=null) && !onChart && !tall && FieldLayer==MapLayer.Field &&
                 (action==Action.Unit && !play.Selection.Contains(Game.OwnGroups[id]) ||
                  action is Action.Base or Action.Research or Action.Care or Action.Outpost))
                 length=BadgeWidth;
@@ -782,14 +782,9 @@ namespace Siltline
                 Icon(icon,r.x+4,r.y+3,18,tint);
                 return;
             }
-            Paint(r,over?raised:ink);
+            Paint(r,over?raised:Fade(ink,.9f));
             float offset=number==null?0:22;
-            if (number!=null)
-            {
-                Block(r.x+4,r.y+4,20,r.height-8,tint);
-                Text(number,r.x+14,r.center.y,15,ink,Type.Heavy,Align.Center);
-            }
-            else Block(r.x,r.y,2,r.height,tint);
+            if (number!=null) Text(number,r.x+14,r.center.y,14,tint,Type.Heavy,Align.Center);
             Icon(icon,r.x+6+offset,r.y+5,14,tint);
             Text(title,r.x+25+offset,r.y+12,14,white,Type.Heavy,max:r.width-29-offset);
             opacity=statusAlpha;
@@ -808,7 +803,7 @@ namespace Siltline
         {
             Dot(p,size,ink);
             Dot(p,size-2,amber,true);
-            Dot(p,size*.4f,picked?white:unitBlue);
+            Dot(p,size*.4f,picked?white:friendlyMark);
         }
 
         readonly Vector2[] bearings=new Vector2[12];
@@ -898,7 +893,7 @@ namespace Siltline
             var known=Known(b);
             line.Id=b.Id;
             line.Status=crew ?? StructureStatus(b,known);
-            line.Tint=crew!=null||known.entry.Active?amber:known.side>0?unitBlue:known.side<0?accent:quiet;
+            line.Tint=crew!=null||known.entry.Active?amber:known.side>0?friendlyMark:known.side<0?accent:quiet;
             line.Action=crew!=null && Game.NeedsCrew(b)?Action.Man:Action.Structure;
             return true;
         }
@@ -1048,7 +1043,7 @@ namespace Siltline
                         string crew=Game.CrewStatus(site.Host) ?? Join(Pair(held,site.Host.Capacity)," inside");
                         status=Join(crew," / ",status);
                     }
-                    SiteMarker(site,i,p,status,tint,action,alpha);
+                    SiteMarker(site,i,p,site==Station ? null : status,tint,action,alpha);
                 }
                 if (site.Run==null || site.Lost || !Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car)) continue;
                 if (near>.01f)
@@ -1252,7 +1247,7 @@ namespace Siltline
             reserved.Add(bar);
             Paint(bar,Fade(ink,alpha));
             Block(p.x-24,bar.y+3,23,4,Fade(accent,alpha));
-            Block(p.x+1,bar.y+3,23,4,Fade(unitBlue,alpha));
+            Block(p.x+1,bar.y+3,23,4,Fade(friendlyMark,alpha));
             float x=p.x+.23f*entry.Progress;
             Block(x-2,bar.y,4,10,Fade(ink,alpha));
             Block(x-1,bar.y+1,2,8,Fade(entry.Joined?white:amber,alpha));
@@ -1264,7 +1259,7 @@ namespace Siltline
         void Badge(Vector2 p,Structure b,int side,int held)
         {
             var entry=Known(b).entry;
-            var tint=entry.Active?amber:side>0?unitBlue:side<0?accent:quiet;
+            var tint=entry.Active?amber:side>0?friendlyMark:side<0?accent:quiet;
             float width=side==0 && !entry.Active?22:36;
             var r=new Rect(p.x-width*.5f,p.y-10,width,19);
             if (!Clear(r)) { Dot(p,8,ink); Dot(p,5,tint); return; }
@@ -1276,7 +1271,7 @@ namespace Siltline
             Icon(30,r.x+4,r.y+2,14,tint);
             if (entry.Active || side!=0) Code(entry.Active || held==0?"!":Number(held),r.x+27,r.y+9,white,11,Align.Center);
             if (entry.Active && entry.Progress!=0)
-                Block(r.x+2,r.y,(r.width-2)*Mathf.Abs(entry.Progress)*.01f,2,entry.Progress>0?unitBlue:accent);
+                Block(r.x+2,r.y,(r.width-2)*Mathf.Abs(entry.Progress)*.01f,2,entry.Progress>0?friendlyMark:accent);
             for (int i=0;i<b.Fortification;i++) Block(r.x+4+i*7,r.yMax-4,5,2,amber);
             if (b.Damaged) Block(r.x+2,r.yMax-1,(r.width-2)*b.Integrity,1,accent);
         }

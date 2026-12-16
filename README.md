@@ -878,7 +878,7 @@ Ground textures are CC0 from Poly Haven; see the
 ```sh
 uv venv --python 3.11 .art-env
 uv pip install --python .art-env/bin/python bpy==4.5.17 numpy==1.26.4 pillow==13.0.0 fonttools brotli scipy==1.16.3
-npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsource/barlow-semi-condensed@5.3.1 @fontsource/ibm-plex-mono@5.3.2
+npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsource/barlow-semi-condensed@5.3.1 @fontsource/ibm-plex-sans@5.3.1 @fontsource/ibm-plex-mono@5.3.2
 .art-env/bin/python Art/bake.py
 .art-env/bin/python Art/ground.py
 .art-env/bin/python Art/frostmill.py

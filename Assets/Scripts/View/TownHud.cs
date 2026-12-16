@@ -4,7 +4,7 @@ namespace Siltline
 {
     public sealed partial class FieldHud
     {
-        Color32 OwnerTint(int side) => side==Game.Viewer ? unitBlue : side!=0 ? accent : paper;
+        Color32 OwnerTint(int side) => side==Game.Viewer ? friendlyMark : side!=0 ? accent : paper;
         string OwnerName(int side) => side==Game.Viewer ? "Yours" : side!=0 ? "Rival" : "Neutral";
         string TownState(Town town)
         {
@@ -68,7 +68,7 @@ namespace Siltline
             Block(cx+3,r.y+1,track,3,steel);
             float ours=Mathf.Min(track,Game.OwnScore*scale);
             float theirs=Mathf.Min(track,Game.FoeScore*scale);
-            if (ours>0) Block(r.x+5,r.y+1,ours,3,unitBlue);
+            if (ours>0) Block(r.x+5,r.y+1,ours,3,friendlyMark);
             if (theirs>0) Block(r.xMax-5-theirs,r.y+1,theirs,3,accent);
             var (blue,red,winner,seconds)=Town.Forecast(Game.Towns,Game.Rules.TownTarget,Game.CompanyScore,Game.RivalScore);
             Text(TownOutlook(winner,seconds),cx,r.y+36,14,winner==0 ? paper : OwnerTint(winner),
@@ -88,9 +88,9 @@ namespace Siltline
                 if (town.Claim!=0) TownProgress(town,cell.x+4,cell.yMax-3,cell.width-8,3);
             }
             float y=r.y+15;
-            Text("YOU",r.x+10,y,14,unitBlue,Type.Heavy);
-            Code(Number(Game.OwnScore),r.x+95,y,unitBlue,17,Align.Right);
-            Code(Phrase("+{0}/s",Game.Viewer>0 ? blue : red),r.x+104,y,unitBlue);
+            Text("YOU",r.x+10,y,14,friendlyMark,Type.Heavy);
+            Code(Number(Game.OwnScore),r.x+95,y,friendlyMark,17,Align.Right);
+            Code(Phrase("+{0}/s",Game.Viewer>0 ? blue : red),r.x+104,y,friendlyMark);
             Text("RIVAL",r.xMax-10,y,14,accent,Type.Heavy,Align.Right);
             Code(Number(Game.FoeScore),r.xMax-99,y,accent,17);
             Code(Phrase("+{0}/s",Game.Viewer>0 ? red : blue),r.xMax-109,y,accent,12,Align.Right);

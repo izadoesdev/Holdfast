@@ -412,7 +412,7 @@ namespace Siltline
                 if (t.Ground==t.Anchor)
                 {
                     Dot(t.Ground,6,ink);
-                    Dot(t.Ground,3.5f,unitBlue);
+                    Dot(t.Ground,3.5f,friendlyMark);
                 }
             }
             // The unit a click would pick: its counter, its close label or its people.
@@ -433,7 +433,7 @@ namespace Siltline
 
         void Counter(Group g,Rect r,bool picked,bool hot)
         {
-            var side = g.Party >= 0 ? amber : unitBlue;
+            var side = g.Party >= 0 ? amber : friendlyMark;
             if (g.Contact || g.PinnedDown)
             {
                 Border(Grow(r,4),Fade(ink,.8f),1);

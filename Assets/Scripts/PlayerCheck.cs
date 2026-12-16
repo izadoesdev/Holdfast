@@ -6656,17 +6656,34 @@ namespace Siltline
                     null : $"Opening {site.Name} moved {focus}/{span} to {field.Rig.Focus}/{field.Rig.Span}");
                 Require(hud.HasPanelControl(Action.Fleet,truck)==(site==home) ? null : "Convoy offered at the wrong base");
             }
-            // Two simultaneous orders of the same type. Refunding from home
-            // must leave the newer order at the other base intact.
+            IEnumerator CancelRow(Action row)
+            {
+                var at=hud.ControlCenter(row,truck);
+                var state=new UnityEngine.InputSystem.LowLevel.MouseState { position=at };
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+                yield return null;
+                Point(mouse,at);
+                yield return null;
+            }
             yield return Open(home);
             var supplies=f.Supplies;
-            int staff=f.Personnel, queued=f.Queue.Count;
+            int staff=f.Personnel, fleet=game.Inbound.Fleet, interval=game.Inbound.Interval;
+            var convoy=f.Queue.Single();
+            Require(convoy.Fleet ? null : "Expected the main convoy on order");
+            yield return CancelRow(Action.Fleet);
+            Require(f.Queue.Count==0 && f.Supplies==supplies+convoy.Cost && f.Personnel==staff+convoy.Staff ?
+                null : "Convoy refund did not restore its cost");
+            Save(lens,target,"SiteMuster");
+            yield return Click(mouse,hud.ControlCenter(Action.Fleet,truck));
+            Require(f.Queue.Count==1 && f.Queue[0].Fleet && f.Queue[0].Source==home &&
+                f.Supplies==supplies && f.Personnel==staff ? null : "Convoy and field truck orders were mixed");
             Point(mouse,hud.ControlCenter(Action.Buy,truck));
             yield return null;
             Save(lens,target,"SiteMain");
             yield return CompactStation(lens,"SiteMainNarrow",Action.Buy,truck);
+            // Refunding at home must leave the newer truck at another base intact.
             yield return Click(mouse,hud.ControlCenter(Action.Buy,truck));
-            Require(f.Queue.Count==queued+1 && f.Queue[^1].Source==home && !f.Queue[^1].Fleet &&
+            Require(f.Queue.Count==2 && f.Queue[^1].Source==home && !f.Queue[^1].Fleet &&
                 f.Queue[^1].Role==Role.Hauler ? null : "Field truck was not queued at home");
             yield return Escape();
             Require(hud.OpenPanel!=Action.Base && field.Menu==Panel.Field ? null : "Escape did not dismiss the base");
@@ -6681,7 +6698,7 @@ namespace Siltline
             Require(forward.Priority==Urgency.Normal ? null : "Road failed to resume");
             yield return Click(mouse,hud.ControlCenter(Action.Buy,truck));
             var other=f.Queue[^1];
-            Require(f.Queue.Count==queued+2 && other.Source==forward && other.Role==Role.Hauler && !other.Fleet ?
+            Require(f.Queue.Count==3 && other.Source==forward && other.Role==Role.Hauler && !other.Fleet ?
                 null : "Field truck went to the wrong base");
             Point(mouse,new Vector2(8,24));
             yield return null;
@@ -6689,14 +6706,19 @@ namespace Siltline
             yield return CompactStation(lens,"SiteForwardNarrow",Action.SupplyPost,siteId,585,338);
             yield return Escape();
             yield return Open(home);
-            var at=hud.ControlCenter(Action.Buy,truck);
-            var state=new UnityEngine.InputSystem.LowLevel.MouseState { position=at };
-            UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
-            yield return null;
-            Point(mouse,at);
-            yield return null;
-            Require(f.Queue.Count==queued+1 && f.Queue.Contains(other) && f.Supplies==supplies-other.Cost &&
+            yield return CancelRow(Action.Buy);
+            Require(f.Queue.Count==2 && f.Queue.Contains(other) && f.Supplies==supplies-other.Cost &&
                 f.Personnel==staff-other.Staff ? null : "Refund crossed bases or changed the wrong balance");
+            int ticks=f.Queue[0].Left;
+            for (int i=0;i<ticks;i++) game.Tick();
+            Require(game.Inbound.Fleet==fleet+1 && game.Inbound.Interval<interval ?
+                null : "Convoy never entered service");
+            Point(mouse,new Vector2(8,24));
+            for (int i=0;i<5;i++) yield return null;
+            Save(lens,target,"SiteConvoy");
+            yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Supply));
+            Require(hud.SupplyOpen ? null : "FOB did not open the supply map");
+            Save(lens,target,"SiteSupply");
         }
 
         static IEnumerator CompactStation(Camera lens,string name,Action action,int id,int width=844,int height=390)

@@ -156,7 +156,7 @@ namespace Siltline
         public static int Glyph(Works type) => Art(type).icon;
 
         Color32 UnitTint(Group g) => !g.Ready || g.Wounded>0 ? accent :
-            g.Party>=0 || g.Pending || g.Contact || g.Damaged ? amber : g.ActiveOrder ? calm : unitBlue;
+            g.Party>=0 || g.Pending || g.Contact || g.Damaged ? amber : g.ActiveOrder ? calm : friendlyMark;
 
 
         // Bind refunds to tickets and draw in site order so
@@ -306,7 +306,6 @@ namespace Siltline
             var bar=new Rect(ExpandedMap?x:0,0,ExpandedMap?DockWidth:w,BarHeight);
             Paint(bar,ink);
             Hitbox(bar,Action.Block);
-            Block(bar.x,bar.yMax-1,bar.width,1,steel);
             if (!ExpandedMap)
             {
                 ResourcesBar(0,0,StockWidth);
@@ -314,32 +313,26 @@ namespace Siltline
                 else ScoreSummary(ObjectiveCenter);
             }
             Playback(new Rect(x+5,6,DockWidth-72,BarHeight-12));
-            StationButton(new Rect(w-61,6,55,BarHeight-12),"Menu",Action.Menu,0,paper,
+            TextLink(new Rect(w-64,6,64,BarHeight-12),"Menu",Action.Menu,0,paper,
                 play.Lan.Active?"Local menu   Esc":"Pause menu   Esc");
 
             var nav=new Rect(x,BarHeight,DockWidth,2*NavRow);
-            Paint(nav,ground);
+            Paint(nav,ink);
             Hitbox(nav,Action.Block);
-            void Link(int index,string label,string key,Action action,string help)
+            void Link(int index,string label,Action action,string help)
             {
-                var cell=new Rect(nav.x+index%3*(DockWidth/3)+1,nav.y+index/3*NavRow,DockWidth/3-1,NavRow-1);
+                var cell=new Rect(nav.x+index%3*(DockWidth/3),nav.y+index/3*NavRow,DockWidth/3,NavRow);
                 bool active=OpenPanel==action;
-                bool hot=Hitbox(cell,action,active?"Close and return to field   Esc":help);
-                Paint(cell,active?paper:hot?raised:slate);
-                if (active) Block(cell.x,cell.yMax-4,cell.width,4,amber);
-                else Block(cell.x,cell.y,cell.width,1,steel);
-                Text(label,cell.x+11,cell.center.y-1,17,active?ground:hot?white:paper,Type.Heavy,max:cell.width-(key==null?20:36));
-                if (key!=null) Code(key,cell.xMax-10,cell.center.y,active?ink:quiet,13,Align.Right);
+                TextLink(cell,label,action,0,active?amber:paper,active?"Close   Esc":help);
             }
             if (play.Prefs.Roster.Enabled)
-                Link(0,Phrase("Units ({0})",rosterUnits.Count),null,Action.ToggleRoster,"Select a unit   /   Select again to locate it");
-            else Link(0,"Home",null,Action.LocateBase,"Go to your main base   Home");
-            Link(1,"Build","Z",Action.Build,"Build structures and defences   /   Z cycles categories");
-            Link(2,"Recruit",play.Mode==Tool.Build && !play.Plan.Line ? null : "R",Action.Recruit,
-                "Order units and vehicles   /   R cycles categories");
-            Link(3,"Map","M",Action.Chart,"District, control and supply maps   M");
-            Link(4,"Research","U",Action.Research,"Choose studies and manage the research queue   U");
-            Link(5,"Radio","L",Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
+                Link(0,Phrase("Units ({0})",rosterUnits.Count),Action.ToggleRoster,"Select a unit   /   Select again to locate it");
+            else Link(0,"Home",Action.LocateBase,"Go to your main base   Home");
+            Link(1,"Build",Action.Build,"Build structures and defences   /   Z cycles categories");
+            Link(2,"Recruit",Action.Recruit,"Order units and vehicles   /   R cycles categories");
+            Link(3,"Map",Action.Chart,"District, control and supply maps   M");
+            Link(4,"Research",Action.Research,"Choose studies and manage the research queue   U");
+            Link(5,"Radio",Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
             if (companyHidden && !Dispatches) AirLink(new Rect(x+1,DrawerTop,DockWidth-1,AirRow-1));
             if (companyHidden && !Dispatches && FieldLayer!=MapLayer.Field)
             {
@@ -359,7 +352,6 @@ namespace Siltline
                 var r=new Rect(x+start*unit,y,size*unit,BarHeight-1);
                 bool hot=Hitbox(r,Action.Block,help);
                 if (hot) Paint(r,slate);
-                if (start>0) Block(r.x,r.y+10,1,r.height-20,steel);
                 float left=r.x+10;
                 if (icon>=0)
                 {
@@ -367,7 +359,7 @@ namespace Siltline
                     left+=26;
                 }
                 float space=r.xMax-left-5;
-                Text(label,left,r.y+14,14,quiet,max:space);
+                Text(label,left,r.y+14,13,quiet,max:space);
                 Text(value,left,r.y+34,19,tint,Type.Heavy,max:space);
             }
             Stock(0,105,"Supplies",Number((int)Game.Supplies),11,paper,
@@ -404,10 +396,10 @@ namespace Siltline
             bool paused=play.Paused;
             var pause=new Rect(bar.x,bar.y,90,bar.height);
             bool hot=Hitbox(pause,Action.Pause,play.Lan.Active?"Space pauses or resumes for everyone":paused?"Resume   Space":"Pause   Space");
-            Paint(pause,paused?amber:hot?raised:slate);
-            var tint=paused?ink:white;
+            if (hot) Paint(pause,raised);
+            var tint=paused?amber:white;
             Icon(paused?13:14,pause.x+6,pause.center.y-9,18,tint);
-            Text(paused?"Resume":"Pause",pause.x+28,pause.center.y,17,tint,Type.Heavy,max:pause.width-34);
+            Text(paused?"Resume":"Pause",pause.x+28,pause.center.y,15,tint,Type.Heavy,max:pause.width-34);
             var track=new Rect(pause.xMax+4,bar.y,bar.width-pause.width-4,bar.height);
             float pitch=track.width/(FieldGame.MaxSpeed+1);
             for (int step=0;step<=FieldGame.MaxSpeed;step++)
@@ -419,9 +411,9 @@ namespace Siltline
                 if (over)
                     hint=Join(paused?"Set resume speed to ":"Play at ",rate,"   /   [ ] change speed",
                         Phrase("   /   Period toggles 1x and {0}x",play.Prefs.Fast.Value));
-                if (over || active) Paint(cell,over?raised:slate);
-                if (active) Block(cell.x+3,cell.yMax-3,cell.width-6,3,amber);
-                Text(rate,cell.center.x,cell.center.y,17,active||over?white:quiet,Type.Heavy,Align.Center,max:pitch-3);
+                if (over) Paint(cell,raised);
+                Text(rate,cell.center.x,cell.center.y,15,active?amber:over?white:quiet,
+                    active?Type.Heavy:Type.Book,Align.Center,max:pitch-3);
             }
         }
 
@@ -438,7 +430,6 @@ namespace Siltline
             var panel=new Rect(x,DrawerTop,DockWidth,h-DrawerTop);
             Shade(new Rect(x-10,panel.y,10,panel.height),Fade(ink,0),shadow);
             Paint(panel,ground);
-            Block(x,panel.y,1,panel.height,steel);
             Hitbox(panel,Action.Block);
             var body=new Rect(x+12,panel.y+6,DockWidth-24,panel.height-16);
             if (ExpandedMap && layer!=MapLayer.Field)
@@ -545,13 +536,14 @@ namespace Siltline
             var inbound=Game.Inbound;
             var clock=new Rect(r.x,head.yMax+3,r.width,r.yMax-head.yMax-3);
             bool offline=Game.Sites[0].Lost;
+            string fleetSize=Join("Fleet ",Pair(inbound.Fleet,DeliverySchedule.FleetLimit));
             hot=Hitbox(clock,Action.LocateBase,null,0);
             Shade(clock,hot?raised:slate,ink);
             if (hot)
                 hint=offline ? "Main FOB lost / Delivery clock stopped" :
-                    Join(Phrase("Fleet {0}/4",inbound.Fleet),Phrase(" / Next delivery in {0}s",inbound.Remaining),
+                    Join(fleetSize,Phrase(" / Next delivery in {0}s",inbound.Remaining),
                         Phrase(" / Then every {0}s",inbound.Interval)," / Add trucks under Support");
-            string leg=offline || !inbound.Visible ? Phrase("Fleet {0}/4",inbound.Fleet) :
+            string leg=offline || !inbound.Visible ? fleetSize :
                 inbound.State==Freight.Unloading ? "Unloading" : inbound.State==Freight.Homebound ? "Returning" : "Inbound";
             Text(leg,r.x+8,clock.center.y-10,15,quiet,max:r.width-16);
             Code(offline?"OFFLINE":Minutes(inbound.Remaining),r.x+8,clock.center.y+9,offline?accent:white,17);
@@ -739,7 +731,7 @@ namespace Siltline
                 source,depth,f.QueueLimit,Game.Inbound.Fleet,price,fleet && ordered,next);
             ref var check=ref recruitChecks[fleet?Profile.Orders.Length:unit.OrderId];
             if (check.key!=key) check=(key,Game.CheckRecruit(f,role,fleet,null,out _));
-            bool complete=fleet && Game.Inbound.Fleet>=4;
+            bool complete=fleet && Game.Inbound.FleetFull;
             return (check.result,source,price,complete?0:fleet?3:unit.Personnel,complete,next,unlock);
         }
 
@@ -841,7 +833,7 @@ namespace Siltline
                 Stroke(a-up,b-up,size*.057f,edge);
             }
             Stroke(center,center-Vector2.up*size*.34f,2,paper);
-            Block(center.x,center.y-size*.34f,size*.2f,size*.1f,unitBlue);
+            Block(center.x,center.y-size*.34f,size*.2f,size*.1f,friendlyMark);
         }
 
         void KeyCap(string label,float x,float y,float size=19)
@@ -1364,12 +1356,12 @@ namespace Siltline
             Portrait(Picture(g.Stats),frame.x,frame.y,100);
             int strength=Profile.Durability(g.Role);
             if (strength==1)
-                Block(frame.x,frame.yMax-3,frame.width,3,g.Wounded>0 || g.Dead>0?accent:unitBlue);
+                Block(frame.x,frame.yMax-3,frame.width,3,g.Wounded>0 || g.Dead>0?accent:friendlyMark);
             else
             {
                 float pitch=(frame.width+2)/strength;
                 for (int i=0;i<strength;i++)
-                    Block(frame.x+i*pitch,frame.yMax-4,pitch-2,4,i<g.Hull ? g.Damaged?amber:unitBlue : ink);
+                    Block(frame.x+i*pitch,frame.yMax-4,pitch-2,4,i<g.Hull ? g.Damaged?amber:friendlyMark : ink);
             }
             Hitbox(frame,Action.Frame,"Focus   F");
             NetworkLabel(g.Radio,frame.x+2,frame.yMax+13,quiet);
@@ -1671,7 +1663,7 @@ namespace Siltline
             var name=new Rect(r.x,r.y,r.width-172,r.height);
             bool over=Hitbox(name,Action.ToggleUnit,"Show people, supplies and orders");
             if (over) Paint(name,slate);
-            Block(name.x,name.y,3,name.height,unitBlue);
+            Block(name.x,name.y,3,name.height,friendlyMark);
             Icon(Insignia(g.Role),r.x+12,r.center.y-13,26,UnitTint(g));
             Text(single?g.Call:Phrase("{0} units",play.Selection.Count),r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-56);
             if (single)
@@ -1692,8 +1684,6 @@ namespace Siltline
             var bar=new Rect(cx-215,0,430,BarHeight-1);
             bool hot=Hitbox(bar,Action.ToggleScore,"Show objective details");
             if (hot) Paint(bar,slate);
-            Block(bar.x,9,1,BarHeight-18,steel);
-            Block(bar.xMax-1,9,1,BarHeight-18,steel);
             bool timed=rules.Deadline>0;
             bool elapsed=play.Prefs.Clock.Enabled;
             bool clock=timed || elapsed || play.Prefs.Lighting.Value==VideoSettings.Cycle;
@@ -1707,9 +1697,7 @@ namespace Siltline
             }
             else
             {
-                Crest(Game.Own.Faction,bar.x+14,7,14,ice);
-                Text(FactionName(Game.Own.Faction),bar.x+33,14,14,ice,Type.Heavy);
-                Text(Objective(rules,Game.Map.Layout),bar.x+14,34,16,paper,Type.Heavy,max:clock?237:318);
+                Text(Objective(rules,Game.Map.Layout),bar.x+8,bar.center.y,15,paper,max:clock?244:320);
             }
             if (clock)
             {
@@ -1719,7 +1707,7 @@ namespace Siltline
                 Text(time,bar.xMax-126,34,17,timed && seconds<=60?accent:white,Type.Mono,Align.Center,max:74);
             }
             string details=rules.Towns ? Game.Map.Layout.OpenCountry?"Flags":"Towns" : "Bases";
-            StationButton(new Rect(bar.xMax-80,7,72,37),details,Action.ToggleScore,0,paper,"Show objective details");
+            TextLink(new Rect(bar.xMax-80,7,72,37),details,Action.ToggleScore,0,paper,"Show objective details");
         }
 
         // Expanded objectives keep the score in place and expose map targets.
@@ -1756,7 +1744,7 @@ namespace Siltline
                     Game.Viewer<0 && Game.Rules.Mode==BattleMode.Holdout?"Take Alder before the deadline.":
                     Game.Viewer>0 && Game.Rules.Mode==BattleMode.Breakthrough?"Take Thorn before the deadline.":"Take every enemy FOB to win.",0);
                 ControlFace(cell,over);
-                var tint = i==0?unitBlue:accent;
+                var tint = i==0?friendlyMark:accent;
                 Icon(10,cell.x+6,cell.y+4,16,tint);
                 Text(i==0?"YOUR FOBS":"ENEMY FOBS",cell.x+28,cell.y+12,13,paper,Type.Heavy);
                 int held = 0;

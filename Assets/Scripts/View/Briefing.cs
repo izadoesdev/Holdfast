@@ -151,7 +151,7 @@ namespace Siltline
                 var f=i==0?Game.Company:Game.Rival;
                 var p=i==0 ? layout.home : Battlefield.Mirror(layout.home);
                 var center=new Vector2(box.x+box.width*p.x/Battlefield.Width,box.yMax-box.height*p.y/Battlefield.Height);
-                var color=(setup ? f.Side>0 : f.Side==Game.Viewer)?unitBlue:accent;
+                var color=(setup ? f.Side>0 : f.Side==Game.Viewer)?friendlyMark:accent;
                 if (setup && !towns && (play.Setup.Mode==BattleMode.Conquest || (play.Setup.Mode==BattleMode.Holdout)==(i==0)))
                 {
                     float pulse=Mathf.Repeat(play.MenuTime*.55f,1);
@@ -568,7 +568,7 @@ namespace Siltline
                 bool hot=editable && Hitbox(side,Action.LanSide,id:i);
                 if (editable) ControlFace(side,hot);
                 var faction=lan.Rules.FactionFor(seat.Side);
-                Crest(faction,side.x+10,side.center.y-9,18,alder?unitBlue:accent);
+                Crest(faction,side.x+10,side.center.y-9,18,alder?friendlyMark:accent);
                 Text(Join(alder?"Alder  /  ":"Thorn  /  ",FactionName(faction)),side.x+36,side.center.y,18,
                     hot?white:paper,Type.Heavy,max:side.width-44);
                 string state=seat.Host?"HOST":seat.Ready?"READY":"NOT READY";
@@ -749,7 +749,7 @@ namespace Siltline
             {
                 var faction=rules.FactionFor(i==0?1:-1);
                 float left=map.x+i*215;
-                Crest(faction,left+6,map.yMax+13,18,i==0?unitBlue:accent);
+                Crest(faction,left+6,map.yMax+13,18,i==0?friendlyMark:accent);
                 Text(Join(i==0?"FOB Alder  /  ":"FOB Thorn  /  ",FactionName(faction)),
                     left+32,map.yMax+22,18,paper,Type.Heavy,max:176);
             }
@@ -950,7 +950,7 @@ namespace Siltline
                 }
                 Text(i==0?"You":Game.Rules.Versus?"Opponent":"Rival",r.x+645,r.y+28+i*40,21,paper);
                 if (Game.Rules.Towns)
-                    Code(Phrase("{0} PTS",side>0?Game.CompanyScore:Game.RivalScore),r.xMax-30,r.y+28+i*40,i==0?unitBlue:accent,16,Align.Right);
+                    Code(Phrase("{0} PTS",side>0?Game.CompanyScore:Game.RivalScore),r.xMax-30,r.y+28+i*40,i==0?friendlyMark:accent,16,Align.Right);
                 else Code(Phrase(held==1?"{0} FOB LEFT":"{0} FOBS LEFT",held),r.xMax-30,r.y+28+i*40,held>0?calm:accent,15,Align.Right);
                 float right=r.x+34+451*i+410;
                 Code(Phrase("{0} HURT",wounded),right-80,r.y+166,wounded>0?amber:quiet,12,Align.Right);
@@ -1125,7 +1125,7 @@ namespace Siltline
                 int side=i==0?1:-1;
                 var faction=rules.FactionFor(side);
                 float origin=x+i*207;
-                Crest(faction,origin,map.yMax+10,18,side==Game.Viewer ? unitBlue : accent);
+                Crest(faction,origin,map.yMax+10,18,side==Game.Viewer ? friendlyMark : accent);
                 Text(Join(side>0?"FOB Alder  /  ":"FOB Thorn  /  ",FactionName(faction)),origin+24,map.yMax+19,
                     17,paper,Type.Heavy,max:169);
             }

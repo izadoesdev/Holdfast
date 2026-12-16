@@ -58,19 +58,19 @@ namespace Siltline
         // Multiplies the alpha of everything drawn while it is below one, so a
         // whole group of marks can fade in or out together.
         float opacity = 1;
-        readonly Color32 ground = new Color32(11,18,19,255);
-        readonly Color32 ink = new Color32(17,26,26,249);
-        readonly Color32 paper = new Color32(246,239,218,255);
-        readonly Color32 white = new Color32(255,255,249,255);
-        readonly Color32 quiet = new Color32(185,201,190,255);
-        readonly Color32 slate = new Color32(39,53,51,255);
-        readonly Color32 raised = new Color32(62,81,75,255);
-        readonly Color32 steel = new Color32(158,181,166,100);
-        readonly Color32 amber = new Color32(250,194,98,255);
-        readonly Color32 ice = new Color32(149,212,235,255);
-        readonly Color32 accent = new Color32(255,134,105,255);
-        readonly Color32 calm = new Color32(156,220,169,255);
-        readonly Color32 shadow = new Color32(4,11,11,132);
+        readonly Color32 ground = new(26,24,21,255);
+        readonly Color32 ink = new(32,30,27,246);
+        readonly Color32 paper = new(242,237,227,255);
+        readonly Color32 white = new(255,252,245,255);
+        readonly Color32 quiet = new(193,187,176,255);
+        readonly Color32 slate = new(48,45,40,255);
+        readonly Color32 raised = new(77,72,64,255);
+        readonly Color32 steel = new(221,214,198,47);
+        readonly Color32 amber = new(244,210,144,255);
+        readonly Color32 ice = new(230,225,213,255);
+        readonly Color32 accent = new(251,149,119,255);
+        readonly Color32 calm = new(204,211,183,255);
+        readonly Color32 shadow = new(12,10,8,104);
 
         public static FieldHud Create(FieldGame game)
         {
@@ -241,27 +241,19 @@ namespace Siltline
             Quad(from+side,to+side,to-side,from-side,tint,default);
         }
 
-        // Raised controls have a lit edge. A solid face and dark lettering
-        // distinguish the current choice even without its hue.
-        void ControlFace(Rect r,bool hot,bool selected=false)
+        void TextLink(Rect r,string label,Action action,int id,Color32 tint,string help=null)
         {
-            if (selected) Paint(r,hot?white:amber);
-            else
-            {
-                Shade(r,hot?raised:slate,hot?slate:Fade(slate,.72f),true);
-                Block(r.x,r.y,r.width,1,hot?paper:steel);
-            }
+            bool hot=Hitbox(r,action,help,id);
+            if (hot) Paint(r,Fade(paper,.10f));
+            Text(label,r.center.x,r.center.y,15,hot?white:tint,Type.Book,Align.Center,max:r.width-9);
         }
+
+        void ControlFace(Rect r,bool hot,bool selected=false) =>
+            Paint(r,selected ? hot?white:amber : hot?raised:slate);
 
         void PanelPlate(Rect r,Color32 tint,bool block = true)
         {
-            var bottomLeft = new Vector2(r.x,r.yMax);
-            var topRight = new Vector2(r.xMax,r.y);
-            var corner = new Vector2(r.xMax,r.yMax-9);
-            Quad(r.min,topRight,corner,new Vector2(r.x,r.yMax-9),tint,default);
-            Quad(new Vector2(r.x,r.yMax-9),corner,new Vector2(r.xMax-9,r.yMax),bottomLeft,tint,default);
-            Block(r.x,r.y,r.width,1,steel);
-            Paint(new Rect(r.x,r.yMax,r.width-10,6),shadow,new Rect(1710,846,250,247));
+            Paint(r,tint);
             if (block) Hitbox(r,Action.Block);
         }
 

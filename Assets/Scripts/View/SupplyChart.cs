@@ -244,7 +244,7 @@ namespace Siltline
                 Block(0,chart.yMax,area.width,chart.y-area.y,ink);
             }
             Hitbox(chart,Action.Map);
-            Paint(chart,new Color32(7,24,33,68));
+            Paint(chart,Fade(ground,.27f));
             // The fine grid and scale use actual metres at every zoom level.
             int step=supplyZoom>=6?10:supplyZoom>=3?20:supplyZoom>=1.5f?40:80;
             var grid=Fade(ice,.11f);

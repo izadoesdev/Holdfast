@@ -168,7 +168,7 @@ namespace Siltline
             {
                 if (role!=Role.Hauler || post!=null) return new OrderCheck("Invalid convoy order");
                 if (f.Sites[0].Lost) return new OrderCheck("Main FOB unavailable");
-                if (f.Inbound.Fleet>=4) return new OrderCheck("Fleet complete");
+                if (f.Inbound.FleetFull) return new OrderCheck("Fleet complete");
                 foreach (var item in f.Queue) if (item.Fleet) return new OrderCheck("Truck on order");
             }
             else

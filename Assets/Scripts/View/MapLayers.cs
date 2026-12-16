@@ -58,8 +58,8 @@ namespace Siltline
         readonly byte[] influence=new byte[Across*Down];
         readonly int[] totals=new int[4];
         static readonly string[] zones={"Unclaimed","Friendly","Enemy","Contested"};
-        static readonly Color32[] zoneInk={new(119,136,139,255),new(87,198,248,255),new(255,119,101,255),new(255,193,79,255)};
-        static readonly Color32[] washes={new(22,32,35,153),new(18,140,202,162),new(204,60,55,163),new(242,161,35,201)};
+        static readonly Color32[] zoneInk={new(137,132,122,255),new(248,240,207,255),new(242,140,112,255),new(236,193,114,255)};
+        static readonly Color32[] washes={new(32,30,27,153),new(223,212,169,148),new(184,67,52,163),new(222,149,49,201)};
 
         void Influence(Vector2 at,float radius,byte side,bool flag=false)
         {
@@ -146,7 +146,7 @@ namespace Siltline
                 {
                     var site=sites[i];
                     if (!site.Node || (side==0 ? site.Lost : !play.View.ShowsSite(site) || play.View.RivalSiteTaken(i))) continue;
-                    Marker(MapPoint(site.Position),site.Name,null,Glyph(site.Type),side==0?unitBlue:accent,
+                    Marker(MapPoint(site.Position),site.Name,null,Glyph(site.Type),side==0?friendlyMark:accent,
                         side==0?Action.LocateBase:Action.Enemy,i,space,(side==0?SiteKey:EnemySiteKey)|i,true);
                 }
             }
@@ -154,7 +154,7 @@ namespace Siltline
                 if (Current(g))
                 {
                     var p=MapPoint(g.Position);
-                    Dot(p,9,ink); Dot(p,5,unitBlue);
+                    Dot(p,9,ink); Dot(p,5,friendlyMark);
                     if ((mouse-p).sqrMagnitude<64) hint=g.Call;
                 }
             foreach (var report in play.Picture.Values)

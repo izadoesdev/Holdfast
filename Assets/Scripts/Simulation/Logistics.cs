@@ -17,7 +17,9 @@ namespace Siltline
         readonly Vector2 gate, bay, approach, terminus;
         internal Vector2 Approach => approach;
         int tick, due=First*20, last=-10000;
+        internal const int FleetLimit=4;
         public int Fleet { get; internal set; }=1;
+        internal bool FleetFull => Fleet>=FleetLimit;
         public int Interval => Fleet switch { 1=>Period,2=>36,3=>31,_=>28 };
         public int Truck => (State==Freight.Homebound?Deliveries-1:Deliveries)%Fleet+1;
         public int Deliveries { get; private set; }
