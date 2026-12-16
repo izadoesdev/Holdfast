@@ -16,6 +16,9 @@ namespace Siltline
             public Quaternion Frame;
             public float Speed, Wear, Seed, Age, PreviousAge, Work;
             public bool Lost;
+
+            public readonly Vector3 Lamp(Vector3 lens,int side=1) =>
+                Point+Frame*new Vector3(side*lens.x,lens.y,lens.z);
         }
         readonly List<Wake> fleet=new(32);
 
@@ -91,17 +94,13 @@ namespace Siltline
                 if (v.Rig.TracksDirty) FieldView.DrawTracks(v.Rig,v.Frame,camera);
                 if (v.Role==Role.Ambulance)
                 {
-                    var roof=v.Point+v.Frame*new Vector3(0,2.695f,-1.4f);
                     for (int s=-1;s<=1;s+=2)
-                        Beacon(roof+side*(s*.57f),right,up,.205f,offset*1.28f+s*.25f,new Color(.48f,1.39f,3.8f));
-                    if (v.Work>.6f)
-                        Puff(v.Point+v.Frame*new Vector3(0,2.65f,2.78f),right*.56f,up*.24f,
-                            new Color(1.42f,1.31f,.98f,(v.Work-.6f)*.87f));
+                        Beacon(v.Lamp(v.Rig.RoofLight,s),right,up,.205f,offset*1.28f+s*.25f,new Color(.48f,1.39f,3.8f));
                 }
                 else if (v.Work>0 && v.Role is Role.Workshop or Role.Mole)
                 {
                     bool digging=v.Role==Role.Mole;
-                    var lamp=digging ? v.Rig.CabLight : v.Point+v.Frame*new Vector3(0,2.61f,-1.437f);
+                    var lamp=digging ? v.Rig.CabLight : v.Lamp(v.Rig.RoofLight);
                     Beacon(lamp,right,up,.188f*v.Work,offset*(digging ? .87f : 1.17f),new Color(3.4f,1.42f,.26f));
                     if (digging)
                     {
@@ -120,10 +119,9 @@ namespace Siltline
         void TailLights(in Wake v,float clock,Vector3 right,Vector3 up)
         {
             // Steady under braking, paired flashes during loading.
-            var lamp=v.Rig.TailLight;
             for (int s=-1;s<=1;s+=2)
             {
-                var p=v.Point+v.Frame*new Vector3(s*lamp.x,lamp.y,lamp.z);
+                var p=v.Lamp(v.Rig.TailLight,s);
                 if (v.Rig.Brake>.04f)
                     Puff(p,right*.29f,up*.18f,new Color(3.8f,.15f,.045f,.88f*v.Rig.Brake));
                 if (v.Work>0 && v.Role is Role.Hauler or Role.IFV)

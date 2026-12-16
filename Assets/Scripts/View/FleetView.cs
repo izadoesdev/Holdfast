@@ -140,7 +140,7 @@ namespace Siltline
             readonly Transform step, bow, mast;
             Vector2 mastTilt,mastRate;
             readonly Vector3 bowTravel;
-            public readonly Vector3 TailLight;
+            public readonly Vector3 TailLight, RoofLight;
             readonly Vector3 extended, tip;
             readonly (int Tick,Vector3 Point)[] launches;
             public Vector3 Muzzle => Emitter.TransformPoint(tip);
@@ -207,12 +207,17 @@ namespace Siltline
                 }
                 Wheels=Bind(layout.Wheels);
                 Hubs=Bind(layout.Hubs);
-                // Centre of the right lamp lens, mirrored for the left cluster.
+                // Fixed lamps sit just outside the lens faces in machines.py
+                // and rival_support.py. Only the excavator's cab can turn.
                 bool rival=asset!=model;
+                if (model=="Ambulance")
+                    RoofLight=new Vector3(.619f,rival ? 2.775f : 3.11f,-1.352f);
+                else if (model=="Workshop")
+                    RoofLight=rival ? new Vector3(0,2.714f,-1.437f) : new Vector3(0,2.87f,-1.251f);
                 TailLight=model switch
                 {
                     "Hauler"=>new Vector3(.95f,1,4.29f),
-                    "Workshop"=>new Vector3(.91f,.98f,2.82f),
+                    "Workshop"=>new Vector3(.91f,.98f,rival ? 2.82f : 2.84f),
                     "IFV" when rival=>new Vector3(1.191f,1.327f,2.903f),
                     "IFV"=>new Vector3(1.115f,1.94f,2.79f),
                     "Warden"=>new Vector3(.97f,1.319f,2.58f),
