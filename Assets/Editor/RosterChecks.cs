@@ -410,6 +410,12 @@ namespace Siltline.Editor
                 typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
                 var hud=root.AddComponent<FieldHud>();
                 hud.BindSupplyCheck(field);
+                var caption=new FieldHud.WrappedLine();
+                var description=Profile.Roster[(int)Role.Hauler].Description;
+                var wide=caption.Fit(hud,description,402);
+                var narrow=caption.Fit(hud,description,240);
+                Require(wide.second==null && narrow.second!=null && narrow.first+" "+narrow.second==description &&
+                    caption.Fit(hud,description,402)==wide,"Resizing lost words or kept a stale line break");
                 string ReadLine(bool waiting)
                 {
                     var line=hud.TaskLine(group,1000f,out bool attention);
@@ -455,23 +461,44 @@ namespace Siltline.Editor
             var house=game.Map.Structures.Find(b=>b.CanAdapt && b.AcceptsWork(plan.Type));
             f.Supplies=plan.ConversionCost;
             f.Personnel=0;
-            Require(!hud.BuildQuote(plan).convertOnly && game.AdaptError(house,plan.Type)!=null,
+            Require(hud.BuildQuote(plan).conversion is { Missing:MissingResource.Personnel } && game.AdaptError(house,plan.Type)!=null,
                 "Offered conversion without staff");
             f.Personnel=1;
-            Require(hud.BuildQuote(plan).convertOnly && game.Adapt(house,plan.Type)==null &&
-                f.Personnel==0 && f.Supplies==0 && !hud.BuildQuote(plan).convertOnly,
+            Require(hud.BuildQuote(plan) is ({ Shortage:true },{ Success:true }) && game.Adapt(house,plan.Type)==null &&
+                f.Personnel==0 && f.Supplies==0 && hud.BuildQuote(plan).conversion is { Missing:MissingResource.Supplies },
                 "Conversion quote did not follow the actual debit");
             game.Cancel(f.Works[0]);
-            Require(hud.BuildQuote(plan).convertOnly,"Refund did not restore the cheaper option");
+            Require(hud.BuildQuote(plan) is ({ Shortage:true },{ Success:true }),"Refund did not restore the cheaper option");
             f.Supplies=plan.Cost;
+            Require(hud.BuildQuote(plan) is ({ Missing:MissingResource.Personnel },{ Success:true }),
+                "A delivery hid the remaining staffing difference between a new build and conversion");
             f.Personnel=plan.Staff;
-            var build=hud.BuildQuote(plan);
-            Require(build.result.Success && !build.convertOnly,"Full construction did not recover");
+            Require(hud.BuildQuote(plan) is ({ Success:true },{ Success:true }),"Full construction did not recover");
+
+            // A locked order opens its research path. Extending that path
+            // must not move the first page's buttons as arrows appear.
+            var drone=Profile.Roster[(int)Role.Drone];
+            var prerequisite=hud.RecruitQuote(drone).next;
+            Require(prerequisite!=null && game.PlanResearch(prerequisite.Id)==null,"Missing drone prerequisite");
+            const float compactQueue=609;
+            var firstPage=hud.StudyWindow(compactQueue,f.PlannedStudies.Count);
+            Require(game.PlanResearch(Tech.Recall)==null && f.PlannedStudies.Count>firstPage.slots &&
+                hud.StudyWindow(compactQueue,f.PlannedStudies.Count)==firstPage &&
+                game.ClearStudies()==null,"Adding a research path moved the existing remove targets");
 
             var forward=game.Prebuild(Works.ForwardBase);
+            Require(forward!=null,"No room for a second base");
+            var lanes=new Rect(12,594,312,72);
+            int rows=FieldHud.ProductionRow.Count(lanes,f,out _);
+            var target=new FieldHud.ProductionRow(lanes,rows,1).Cancel;
+            f.Sites[0].Lost=true;
+            int afterLoss=FieldHud.ProductionRow.Count(lanes,f,out bool showLost);
+            Require(showLost && afterLoss>game.Bases && new FieldHud.ProductionRow(lanes,afterLoss,1).Cancel==target,
+                "Losing the main base displaced the forward base's refund");
+            f.Sites[0].Lost=false;
             f.Supplies=1000;
             f.Personnel=30;
-            Require(forward!=null && game.Enqueue(Role.Hauler)==null,"Missing home truck");
+            Require(game.Enqueue(Role.Hauler)==null,"Missing home truck");
             game.SetBase(f.Sites.IndexOf(forward));
             Require(game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Hauler,true)==null,"Missing parallel trucks");
             int truck=(int)Role.Hauler;
@@ -485,6 +512,35 @@ namespace Siltline.Editor
             hud.ReadProduction();
             Require(hud.RefundFor(truck,true)==0 && hud.RefundFor(truck,false)==f.Queue[1].Ticket,
                 "Forward station exposed a main-base refund");
+            hud.Station=null;
+            hud.ReadProduction();
+            var paid=f.Queue[1];
+            f.Supplies=paid.Cost-1;
+            var quote=hud.RecruitQuote(paid.Stats);
+            Require(quote.source==forward && quote.depth==1 && quote.result.Missing==MissingResource.Supplies,
+                "An existing truck hid the shortage for the next order");
+            Require(game.Prebuild(Works.Research)!=null,"No room for a lab at the truck base");
+            Skirmish.StudyForCheck(f,Tech.HeavyTransport);
+            var cheaper=hud.RecruitQuote(paid.Stats);
+            Require(cheaper.result.Success && cheaper.price<quote.price && hud.RefundFor(truck,false)==paid.Ticket,
+                "A discount did not update the next order independently of the paid ticket");
+            float before=f.Supplies;
+            game.CancelProduction(f.Queue.IndexOf(paid));
+            Require(f.Supplies==before+quote.price && hud.RecruitQuote(paid.Stats).depth==0,
+                "Refund used the new quote or counted another base's orders");
+
+            f.Supplies=500;
+            var clinic=game.Prebuild(Works.Clinic);
+            Require(clinic!=null && game.Enqueue(Role.Medic)==null,"Could not order independent medics");
+            var manual=f.Queue[^1];
+            Require(game.SetMedbayRequest(clinic,true)==null && game.Medbay(clinic).Order!=null,
+                "Medbay did not order its own team");
+            hud.ReadProduction();
+            Require(hud.RefundFor((int)Role.Medic,false)==manual.Ticket,"Medic card would end a medbay request");
+            game.CancelProduction(f.Queue.IndexOf(manual));
+            hud.ReadProduction();
+            Require(hud.RefundFor((int)Role.Medic,false)==0 && game.Medbay(clinic).Order!=null,
+                "Medic card retained a refund for automatic staffing");
         }
 
         static void CheckCrewOrders()
@@ -830,7 +886,7 @@ namespace Siltline.Editor
             }
 
             var areaForQueues=new Rect(12,594,312,72);
-            for (int bases=1;bases<=5;bases++)
+            for (int bases=1;bases<=6;bases++)
             for (int i=0;i<bases;i++)
             {
                 var row=new FieldHud.ProductionRow(areaForQueues,bases,i);
