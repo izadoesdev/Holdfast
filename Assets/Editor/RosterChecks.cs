@@ -113,43 +113,65 @@ namespace Siltline.Editor
                 unit.Position.x<order.Start(0).x-5,"Vehicle did not drive clear before rally");
         }
 
+        static Skirmish FreightExitFixture()
+        {
+            var game=ExitFixture();
+            var f=game.Company;
+            var at=f.Yard+Vector2.right*60;
+            game.Complete(new Assignment { Type=Works.ForwardBase,Side=f.Side,Start=at,End=at,Yaw=90 });
+            game.SetBase(1);
+            return game;
+        }
+
         static void CheckFreightExit()
         {
-            foreach (bool onlyFront in new[]{false,true})
-            {
-                var game=ExitFixture();
-                var f=game.Company;
-                var at=f.Yard+Vector2.right*60;
-                game.Complete(new Assignment { Type=Works.ForwardBase,Side=f.Side,Start=at,End=at,Yaw=90 });
-                game.SetBase(1);
-                if (onlyFront)
-                    foreach (var side in new[]{Vector2.up,Vector2.right,Vector2.down})
-                        game.Map.BlockSite(at+side*9,1);
+            // Observe the clear exit and the first unload, then time both orders
+            // to finish halfway through that unload without changing either clock.
+            var preview=FreightExitFixture();
+            var preferred=new Production { Source=preview.Company.Sites[1],Role=Role.Hauler };
+            Require(preview.TryExit(preview.Company,preferred,out var leg),"No clear exit before freight arrived");
+            var start=preferred.Start(0);
+            var first=preferred.Source.Run;
+            const int hz=Production.TicksPerSecond;
+            for (int t=0;t<60*hz && first.State!=Freight.Unloading;t++) preview.Tick();
+            Require(first.State==Freight.Unloading,"First delivery never reached the forward base");
+            int dispatch=preview.Ticks+Mathf.RoundToInt(first.HandlingLeft*hz/2);
 
-                // Aim for the middle of the first unload at the front gate.
-                for (int t=0;t<7*Production.TicksPerSecond;t++) game.Tick();
+            foreach (bool onlyExit in new[]{false,true})
+            {
+                var game=FreightExitFixture();
+                var f=game.Company;
+                if (onlyExit)
+                {
+                    var side=new Production { Source=f.Sites[1],Role=Role.Hauler };
+                    for (side.Gate=0;side.Gate<4;side.Gate++)
+                        if (side.Gate!=preferred.Gate) game.Map.BlockSite(side.Start(0),1);
+                }
+
+                int enqueue=dispatch-f.DispatchSeconds(Role.Hauler)*hz;
+                for (int t=0;t<enqueue;t++) game.Tick();
                 int before=f.Count;
                 Require(game.Enqueue(Role.Hauler)==null && f.Queue[0].Source==f.Sites[1],"Forward truck order rejected");
                 var order=f.Queue[0];
-                var front=order.Start(0);
                 var run=order.Source.Run;
                 for (int t=0;t<order.DurationTicks;t++) game.Tick();
                 const float clearance=2*Production.VehicleRadius;
-                Require(run.State==Freight.Unloading && Vector2.Distance(front,run.Position)<clearance,
-                    "Delivery missed the front gate at dispatch");
-                if (onlyFront)
+                bool Clear(Role role,Vector2 at,Vector2 facing,Vector2 goal) =>
+                    Battlefield.DistanceToLine(run.Position,at,goal)>=clearance &&
+                    !Routes.Overlap(role,at,facing,Role.Hauler,run.Position,run.Facing);
+                Require(run.State==Freight.Unloading && !Clear(preferred.Role,start,preferred.Front,start+leg),
+                    $"Delivery missed gate {preferred.Gate} at tick {game.Ticks}: {run.State} at {run.Position}");
+                if (onlyExit)
                 {
-                    Require(f.Count==before && order.BlockedSince==game.Ticks && f.Reserved==1,
-                        "Truck did not wait for its only exit");
-                    for (int t=0;t<Production.RefundSeconds*Production.TicksPerSecond && f.Queue.Count>0;t++) game.Tick();
-                    Require(run.Deliveries==1 && order.Gate==0,"Front gate did not reopen after unloading");
+                    Require(f.Count==before && f.Queue.Count==1 && f.Queue[0]==order && f.Reserved==1 &&
+                        order.BlockedSince==game.Ticks,"Truck did not wait for its only exit");
+                    for (int t=0;t<Production.RefundSeconds*hz && f.Queue.Count>0;t++) game.Tick();
+                    Require(run.Deliveries==1 && order.Gate==preferred.Gate,"Only gate did not reopen after unloading");
                 }
-                else Require(order.Gate!=0,"Used the unloading bay instead of an open side");
+                else Require(order.Gate!=preferred.Gate,"Used the unloading bay instead of an open side");
                 Require(f.Count==before+1 && f.Queue.Count==0 && f.Reserved==0,"Clear exit did not release the order");
                 var truck=game.Sections(f.Side)[before];
-                Require(truck.Position==order.Start(0) &&
-                    Battlefield.DistanceToLine(run.Position,truck.Position,truck.Leader.Goal)>=clearance &&
-                    !Routes.Overlap(truck.Role,truck.Position,truck.Leader.Facing,Role.Hauler,run.Position,run.Facing),
+                Require(truck.Position==order.Start(0) && Clear(truck.Role,truck.Position,truck.Leader.Facing,truck.Leader.Goal),
                     $"Truck dispatched into freight at gate {order.Gate}: {truck.Position} vs {run.Position}");
             }
         }
