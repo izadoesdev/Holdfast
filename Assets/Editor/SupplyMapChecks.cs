@@ -96,8 +96,52 @@ namespace Siltline.Editor
                 Require(hud.PreviewSupply(sizes[1],first).leg.Count==0,"waiting truck without a safe point still showed a driving leg");
                 RoadRecovery(game,hud,hold);
                 TruckReports(game,hud,post);
+                foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+                    TruckProduction(field,hud,faction);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        static void TruckProduction(FieldGame field,FieldHud hud,Faction faction)
+        {
+            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,supplies:500,alderFaction:faction));
+            typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
+            var f=game.Company;
+            var forward=game.Prebuild(Works.ForwardBase);
+            Require(forward?.Run!=null,"no second dispatch base");
+            f.Sites[0].Ammo=0;
+            Advance(game,1);
+            Require(forward.Run.Decided && forward.Run.Destination==forward && forward.Run.Cargo==0 &&
+                hud.CurrentOffer(hud.CheckSupplyOffer(forward)),"empty opening trip hid a delivery by a loaded truck");
+            game.Stop(game.Groups[2]);
+            var shortStaff=hud.CheckTruckOrder();
+            Require(shortStaff.purchase==null && shortStaff.wait!=null,"unstaffed truck was offered");
+            f.Personnel=30;
+            // Neither a command bus nor a scheduled convoy is the field truck on this board.
+            Require((f.FreeTowns ? game.Enqueue(Profile.FieldBus) : game.Enqueue(Role.Hauler,true))==null,
+                "could not occupy the main queue");
+            var purchase=hud.CheckTruckOrder().purchase;
+            Require(purchase.HasValue && purchase.Value.Source==f.Depot,"no field truck quote at the selected base");
+            game.SetBase(f.Sites.IndexOf(forward));
+            float supplies=f.Supplies;
+            int staff=f.Personnel;
+            Require(purchase.Value.Apply(game).Error==BattleOrder.Stale && f.Queue.Count==1 &&
+                f.Supplies==supplies && f.Personnel==staff,"stale quote spent funds at a different base");
+            game.SetBase(0);
+            Require(purchase.Value.Apply(game).Ok && f.Queue[1].Waiting,"could not queue the truck at its original base");
+            var queued=f.Queue[1];
+            game.SetBase(f.Sites.IndexOf(forward));
+            Require(game.Enqueue(Role.Hauler)==null && hud.CheckTruckOrder().order==f.Queue[2],
+                "a queued truck hid the earlier dispatch from the other base");
+            forward.Lost=true;
+            forward.Capture=1;
+            Require(hud.CheckTruckOrder().order==queued,"a lost base still promised the next truck");
+            game.Tick();
+            Require(f.Queue.Count==2 && f.Queue[1]==queued && f.Supplies==supplies-queued.Cost &&
+                f.Personnel==staff-queued.Staff,"losing one FOB refunded the wrong truck");
+            game.CancelProduction(1);
+            Require(f.Supplies==supplies && f.Personnel==staff && hud.CheckTruckOrder().order==null,
+                "cancelling the remaining field truck lost its refund or exposed a different vehicle");
         }
 
         static void RoadRecovery(Skirmish game,FieldHud hud,SupplyLine line)
@@ -130,7 +174,7 @@ namespace Siltline.Editor
         static void StockReports(Skirmish game,FieldHud hud)
         {
             // Keep the depot full so a live inventory read would hide a reported shortage.
-            var depot=new Site { Type=Works.Depot, Ammo=480 };
+            var depot=new Site { Type=Works.Depot, Name="Depot", Ammo=480 };
             game.Sites.Add(depot);
             void Check(int stock,bool low)
             {
@@ -140,6 +184,15 @@ namespace Siltline.Editor
                     $"depot {stock}/{depot.Goal} expected low={low}, field/overlay/board {shown}");
             }
             Check(119,true);
+            int offer=hud.CheckSupplyOffer(depot);
+            Require(hud.CurrentOffer(offer),"live stock hid the reported shortage");
+            depot.Reported=depot.Goal;
+            Require(!hud.CurrentOffer(offer),"a full report left the old dispatch button valid");
+            depot.Reported=119;
+            game.SetPriority(depot,Urgency.Paused);
+            Require(!hud.CurrentOffer(offer),"a paused delivery still accepted a suggested truck");
+            game.SetPriority(depot,Urgency.Normal);
+            Require(hud.CurrentOffer(offer) && game.AvailableTruck(game.Groups[2]),"reviewing offers issued an order");
             Check(120,true);
             Check(121,false);
             Check(-1,false);
