@@ -6029,14 +6029,18 @@ namespace Siltline
             var pool=edge-Vector2.right*4;
             var path=edge+Vector2.right*5;
             int wet=-1,dry=-1;
+            bool clearPatch=false;
             for (int t=0;t<VideoSettings.Period && dry<0;t++)
             {
                 var sky=fx.WeatherAt(pool,t);
                 var soil=fx.ContactWeather(path,t);
+                if (!clearPatch && sky.r==0 && !fx.RainInReach(pool,9,t)) clearPatch=true;
                 if (wet<0 && sky.r>.7f && soil.g>.6f) wet=t;
                 if (wet>=0 && sky.r==0 && soil.g==0 && soil.r==0) dry=t;
             }
             Require(dry>=0 ? null : "Alder shower never reached the river or its bank never dried");
+            Require(clearPatch && fx.RainInReach(path,Vector2.Distance(path,pool),wet)
+                ? null : "Rain bounds lost the wet river edge or retained a passing shower");
             var muddy=new FieldView.Coating();
             var clean=new FieldView.Coating();
             muddy.Sample(map,path,.2f,true,1,0,false,(fx,wet));

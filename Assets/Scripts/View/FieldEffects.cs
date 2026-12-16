@@ -691,10 +691,28 @@ namespace Siltline
         internal Color WeatherAt(Vector2 point,float seconds) =>
             weather ? WeatherAt(point,WeatherFrame(seconds)) : Color.clear;
 
+        static Vector2 WeatherPoint(Vector2 point,Vector4 frame) =>
+            new(point.x*frame.x+point.y*frame.y+frame.z-HalfTexel,point.y*frame.x-point.x*frame.y-HalfTexel);
+
         Color WeatherAt(Vector2 point,Vector4 frame)
         {
-            return weather.GetPixelBilinear(point.x*frame.x+point.y*frame.y+frame.z-HalfTexel,
-                                            point.y*frame.x-point.x*frame.y-HalfTexel);
+            var uv=WeatherPoint(point,frame);
+            return weather.GetPixelBilinear(uv.x,uv.y);
+        }
+
+        // Check the whole disc of possible landings, including the bilinear
+        // neighbours across the repeating texture seam. The centre can be dry.
+        internal bool RainInReach(Vector2 origin,float reach,float time)
+        {
+            var center=WeatherPoint(origin,WeatherFrame(time))*WeatherSize;
+            int x0=Mathf.FloorToInt(center.x), y0=Mathf.FloorToInt(center.y);
+            int radius=Mathf.CeilToInt(reach*WeatherSize/WeatherSpan)+1;
+            var pixels=weather.GetPixelData<Color32>(0);
+            const int mask=WeatherSize-1;
+            for (int y=y0-radius;y<=y0+radius;y++)
+            for (int x=x0-radius;x<=x0+radius;x++)
+                if (pixels[(y&mask)*WeatherSize+(x&mask)].r!=0) return true;
+            return false;
         }
 
         // Height above the ground floor, in the same coordinates as Motion.Storey.
@@ -743,6 +761,7 @@ namespace Siltline
             const float spacing=1.5f;
             float reach=Mathf.Min(44,air.Width+air.Height+9);
             var origin=center.Ground();
+            if (!RainInReach(origin,reach,time)) return;
             var frame=WeatherFrame(time);
             rainRoofs.Clear();
             foreach (var house in map.Structures)

@@ -37,11 +37,14 @@ namespace Siltline
             foreach (var type in typeof(Skirmish).Assembly.GetTypes())
                 if (!type.ContainsGenericParameters) Compile(type);
 #else
-            // Prepare the first connected build, combat effects and overview
+            // Prepare first reports, connected builds, combat and the overview
             // alongside the first move, before any of them interrupt a frame.
             Compile(typeof(Skirmish));
             Compile(typeof(TrenchHub));
             Compile(typeof(Commander));
+            Compile(typeof(Radio));
+            Compile(typeof(CommandPost));
+            Compile(typeof(RadioNet));
             Compile(typeof(RoadUser));
             Compile(typeof(Routes));
             Compile(typeof(Landscape));
