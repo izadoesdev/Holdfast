@@ -24,11 +24,12 @@ namespace Siltline
         float lastAired = float.NegativeInfinity;
 
         // Keep a tick only while some unit still answers to that order.
-        bool Order(int unit,int at)
+        bool Order(int unit,int at,bool replacing)
         {
             if (orders.TryGetValue(unit,out int previous))
             {
-                if (previous==at) return false;
+                // Only the unit whose line was still waiting can take its place.
+                if (previous==at) return replacing;
                 var old = batches[previous];
                 if (--old.Units==0) batches.Remove(previous);
                 else batches[previous] = old;
@@ -51,20 +52,21 @@ namespace Siltline
             return true;
         }
 
-        public bool Admit(Say say,int unit,int at,int priority,float now,bool otherContactWaiting=false)
+        public bool Admit(Say say,int unit,int at,int priority,float now,bool otherContactWaiting=false,bool replacingOrder=false)
         {
             if (priority>=4 || say is Say.Silent or Say.Unable) return true;
-            // Orders can still be in flight when the player changes modes.
-            bool first = say switch
-            {
-                Say.Order => Order(unit,at),
-                Say.Ack or Say.Paused => Reply(unit,false),
-                Say.InPosition => Reply(unit,true),
-                _ => true
-            };
             var last = recent[(int)say];
             bool update = unit==last.unit && say is Say.Contact or Say.TakingFire or Say.Hit;
-            if (Mode==Chatter.Full || Mode==Chatter.Reduced && first && !otherContactWaiting && (update || now>=last.until))
+            bool audible = Mode==Chatter.Full || Mode==Chatter.Reduced && !otherContactWaiting && (update || now>=last.until);
+            // Track orders across mode changes, but a muted answer doesn't
+            // spend the selection's one reply or arrival.
+            bool first = say switch
+            {
+                Say.Order => Order(unit,at,replacingOrder),
+                Say.Ack or Say.Paused or Say.InPosition when audible => Reply(unit,say==Say.InPosition),
+                _ => true
+            };
+            if (audible && (first || Mode==Chatter.Full))
             {
                 // A waiting contact reserves its place in the queue itself.
                 // Only playback can start or extend its cooldown.

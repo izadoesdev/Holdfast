@@ -147,7 +147,7 @@ namespace Siltline
 
         // Each rendered line as it goes out: speaker, caption, samples, length.
         internal System.Action<string,string,float[],int> Heard;
-        internal (Say say,int unit,bool first) Transmission => (current.Say,current.Unit,next==1);
+        internal (RadioCall call,bool first) Transmission => (current.Call,next==1);
 
         // Once a drawn frame: take new calls, then keep the net talking.
         public void Update(bool paused) => Update(paused,Time.deltaTime);
@@ -262,6 +262,26 @@ namespace Siltline
             return false;
         }
 
+        bool WithdrawOrder(int unit)
+        {
+            // Pick removes the order from the queue a frame before Play.
+            if (next==0 && current?.Say==Say.Order && current.Unit==unit)
+            {
+                current=null;
+                prepared=default;
+                ++Dropped;
+                return true;
+            }
+            for (int i=queue.Count-1;i>=0;i--)
+            {
+                if (queue[i].Say!=Say.Order || queue[i].Unit!=unit) continue;
+                queue.RemoveAt(i);
+                ++Dropped;
+                return true;
+            }
+            return false;
+        }
+
         void Take(in RadioCall call,float now)
         {
             if (call.Unit < 0 || call.Unit >= game.OwnDesk.Units.Count) return;
@@ -276,8 +296,9 @@ namespace Siltline
                 return;
             }
             int priority = Priority(call.Say);
+            bool replacingOrder = call.Say==Say.Order && WithdrawOrder(call.Unit);
             if (!discipline.Admit(call.Say,call.Unit,call.At,priority,now,
-                call.Say==Say.Contact && OtherContactWaiting(call.Unit,now))) return;
+                call.Say==Say.Contact && OtherContactWaiting(call.Unit,now),replacingOrder)) return;
             if (recent==null) conversations.Add(call.Unit,recent=new Conversation());
             var g = game.OwnDesk.Units[call.Unit];
             var x = Build(call,g,recent,priority);
@@ -289,7 +310,7 @@ namespace Siltline
                 var other = queue[i];
                 if (other.Expires < now) { queue.RemoveAt(i); ++Dropped; continue; }
                 if (other.Unit != x.Unit) continue;
-                bool sameOrder = x.Say == Say.Order && other.Say is Say.Order or Say.Ack or Say.Unable or Say.InPosition;
+                bool sameOrder = x.Say == Say.Order && other.Say is Say.Ack or Say.Unable or Say.InPosition;
                 bool sameAck = other.Say is Say.Ack or Say.Unable && x.Say is Say.Ack or Say.Unable;
                 if (x.Say==Say.Silent || sameOrder || sameAck || other.Say==x.Say ||
                     (other.Priority >= 3 && x.Priority >= 3))

@@ -110,11 +110,14 @@ namespace Siltline.Editor
             var host=new GameObject("Radio check");
             var voices=new SquadVoices(game,host.transform);
             var heard=new List<(string speaker,string caption)>();
+            var orders=new List<(int serial,Tasking task)>();
             var recording=new List<float>();
             int previousLength=0;
             voices.Heard=(speaker,caption,samples,length) =>
             {
                 heard.Add((speaker,caption));
+                var (call,first)=voices.Transmission;
+                if (first && call.Say==Say.Order) orders.Add((call.Serial,call.Task));
                 for (int i=0;i<length;i++)
                 {
                     if (!(Mathf.Abs(samples[i])<1)) throw new InvalidOperationException("Invalid radio sample: "+caption);
@@ -140,10 +143,23 @@ namespace Siltline.Editor
             {
                 Run(20);
                 var group=game.Groups[squad.Id];
+                // Pause after Prepare, before the first line can play.
+                game.Stop(group);
+                voices.Update(false,0);
                 Check(game.Move(group,Open(start+new Vector2(0,24))),"move refused");
+                int move=net.Serial;
+                voices.Update(true,0);
                 Run(200);
-                game.Stop(game.Groups[second.Id]);
+                // This time both orders arrive on paused frames of one tick.
+                var other=game.Groups[second.Id];
+                Check(game.Move(other,Open(second.Position+Vector2.up*18)),"paused move refused");
+                voices.Update(true,0);
+                game.Stop(other);
+                int hold=net.Serial;
+                voices.Update(true,0);
                 Run(100);
+                Check(orders.SequenceEqual(new[]{(move,Tasking.Move),(hold,Tasking.Hold)}),
+                    "expected only the replacement orders: "+Transcript(heard));
                 Check(heard.Exists(h => Addressed(h,second,"Squad Two Zero")),
                     "lost a digit of the reinforcement's call sign: "+Transcript(heard));
                 // Roster changes stagger the squad's roll call. Keep the same
@@ -156,7 +172,7 @@ namespace Siltline.Editor
                     while (group.EnRoute && game.Ticks<deadline) Run(1);
                 }
                 var own=Of(squad);
-                int order=own.FindIndex(c => c.Say==Say.Order), ack=own.FindIndex(c => c.Say==Say.Ack);
+                int order=own.FindIndex(c => c.Serial==move), ack=own.FindIndex(c => c.Say==Say.Ack);
                 Check(order>=0 && ack>order && own[ack].Task==Tasking.Move,"move order not sent and answered: "+Describe(own));
                 Check(own.Exists(c => c.Say==Say.InPosition),"no arrival call: "+Describe(own));
                 Check(heard.Count>=2 && Addressed(heard[0],squad,"Squad One"),
@@ -316,14 +332,13 @@ namespace Siltline.Editor
                 voices.Heard=(speaker,caption,pcm,length)=>
                 {
                     samples+=length;
-                    var (say,unit,first)=voices.Transmission;
+                    var (call,first)=voices.Transmission;
                     if (mode==Chatter.Urgent)
-                        Check(SquadVoices.Priority(say)>=4 || say==Say.Unable,"routine line in Urgent: "+caption);
+                        Check(SquadVoices.Priority(call.Say)>=4 || call.Say==Say.Unable,"routine line in Urgent: "+caption);
                     // Replies add airtime but only the first line voices the call.
                     if (!first) return;
-                    var call=calls.FindLast(c=>c.Unit==unit && c.Say==say);
-                    Check(call.Serial>0,"heard a line without a call: "+caption);
-                    if (say==Say.Order) Check(speaker=="Command","order from "+speaker);
+                    Check(calls.Any(c=>c.Serial==call.Serial),"heard a line without a call: "+caption);
+                    if (call.Say==Say.Order) Check(speaker=="Command","order from "+speaker);
                     aired.Add(call);
                 };
                 Advance(1);
