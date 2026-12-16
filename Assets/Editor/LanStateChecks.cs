@@ -266,13 +266,14 @@ namespace Siltline.Editor
             ++tank.BlastAmmo;
             Require(Synced(),"restoring the load did not restore agreement");
             uint expected=a.LanFingerprint();
-            long before=GC.GetAllocatedBytesForCurrentThread();
+            using var counter=new AllocationCheck();
+            counter.Start();
             for (int i=0;i<32;i++) Require(a.LanFingerprint()==expected,"sampling changed the world");
-            long allocated=GC.GetAllocatedBytesForCurrentThread()-before;
-            Require(allocated==0,$"allocated {allocated} bytes across 32 samples");
+            long allocations=counter.Stop();
+            Require(allocations==0,$"{allocations} GC.Alloc events across 32 samples");
             DelayedRefund(new Skirmish(vale,new MatchRules(BattleMode.Conquest,supplies:300)));
             Require(!rules.Versus && a.Viewer==1 && a.LastCommandTick>0,"solo commander stood down");
-            return $"{a.Ticks} solo and {Versus(vale)} Versus ticks with independent views, {allocated} bytes allocated";
+            return $"{a.Ticks} solo and {Versus(vale)} Versus ticks with independent views, {allocations} GC.Alloc events across 32 samples";
         }
     }
 }

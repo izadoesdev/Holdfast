@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -59,14 +60,14 @@ namespace Siltline.Editor
 
                 var host=new GameObject("Diagnostics check");
                 var voices=new SquadVoices(game,host.transform);
-                long allocated;
+                long allocations;
                 try
                 {
                     int sent=game.Headquarters.Net.Serial;
                     watch.BeginMatch(game,voices);
                     watch.SetEnabled(true);
                     var unit=PairedOpening(watch,game,voices);
-                    allocated=Stationary(watch,game,voices,unit);
+                    allocations=Stationary(watch,game,voices,unit);
                     sent=game.Headquarters.Net.Serial-sent;
                     watch.Mark();
                     Require(Events(folder).Exists(e=>e.k=="player_mark"),"mark did not flush immediately");
@@ -101,7 +102,7 @@ namespace Siltline.Editor
                 blocked.Mark();
                 blocked.EndMatch("left");
                 Require(!blocked.Enabled && !File.Exists(matches) && Events(folder).Count==0,"launch opt-out overridden");
-                return $"LAN peers matched, {allocated} bytes allocated by frame and progress samples";
+                return $"LAN peers matched, {allocations} GC.Alloc events in frame and progress samples";
             }
             finally
             {
@@ -159,7 +160,8 @@ namespace Siltline.Editor
             // Both captures take the same time. Start the second one 90 s after the first.
             int capturedAgain=Town.Seconds+VacancySeconds;
             var position=unit.Position;
-            long allocated=0;
+            using var counter=new AllocationCheck();
+            long allocations=0;
             int ticks=0;
             for (int i=1;i<=(capturedAgain+182)*Hz;++i)
             {
@@ -171,14 +173,14 @@ namespace Siltline.Editor
                 if (town.VacantSeconds==Town.Grace && ticks<FieldGame.MaxSpeed) continue;
                 // Keep the real-time interval below one disk flush, including
                 // several heap samples. Growth and first calls ran in the opening.
-                long before=GC.GetAllocatedBytesForCurrentThread();
+                counter.Start();
                 watch.Frame(i*.0005,16,false,.5,1,ticks,0,voices);
-                allocated+=GC.GetAllocatedBytesForCurrentThread()-before;
+                allocations+=counter.Stop();
                 ticks=0;
             }
             Require(unit.Position==position && town.Owner==1,"stationary fixture did not recover the flag");
-            Require(allocated==0,$"frame and progress samples allocated {allocated} bytes");
-            return allocated;
+            Require(allocations==0,$"{allocations} GC.Alloc events in frame and progress samples");
+            return allocations;
         }
 
         static List<Detail> Events(string folder)
@@ -206,5 +208,54 @@ namespace Siltline.Editor
                 "saved result differs from the relayed report");
             Require(!string.IsNullOrWhiteSpace(File.ReadAllText(summary)),"empty match summary");
         }
+    }
+
+    // The editor's Boehm runtime stubs GetAllocatedBytesForCurrentThread.
+    // Count GC.Alloc events on this thread as Unity Test Framework does.
+    internal sealed class AllocationCheck : IDisposable
+    {
+        ProfilerRecorder recorder=new(ProfilerCategory.Memory,"GC.Alloc",1,
+            ProfilerRecorderOptions.CollectOnlyOnCurrentThread | ProfilerRecorderOptions.SumAllSamplesInFrame);
+
+        internal AllocationCheck()
+        {
+            try
+            {
+                if (!recorder.Valid) throw new InvalidOperationException("GC.Alloc recorder unavailable");
+                // Warm the recording path before testing a real allocation and a clean interval.
+                Start();
+                Stop();
+                Start();
+                GC.KeepAlive(new object());
+                long positive=Stop();
+                Start();
+                GC.KeepAlive(this);
+                long recovery=Stop();
+                if (positive<=0 || recovery!=0)
+                    throw new InvalidOperationException($"GC.Alloc controls failed (new object {positive}, "+
+                        $"existing object {recovery}, Profiler.enabled={UnityEngine.Profiling.Profiler.enabled})");
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        internal void Start()
+        {
+            recorder.Reset();
+            recorder.Start();
+        }
+
+        internal long Stop()
+        {
+            recorder.Stop();
+            // Stop flushes one aggregate even for an empty interval.
+            if (recorder.Count!=1) throw new InvalidOperationException("GC.Alloc recorder missing interval sample");
+            return recorder.GetSample(0).Count;
+        }
+
+        public void Dispose() => recorder.Dispose();
     }
 }
