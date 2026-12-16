@@ -82,16 +82,20 @@ namespace Siltline
             public readonly Bounds Hull;
             public readonly Vector3 Tip;
             public readonly int[] Wheels,Hubs;
+            public readonly float BoomSide;
 
             public VehicleLayout(Transform body,string asset)
             {
                 var wheels=new List<int>();
                 var hubs=new List<int>();
+                string boom=asset+"_Boom";
                 for (int i=0;i<body.childCount;i++)
                 {
-                    string name=body.GetChild(i).name;
+                    var joint=body.GetChild(i);
+                    string name=joint.name;
                     if (name.Contains("_Wheel")) wheels.Add(i);
                     else if (name.Contains("_Roll")) hubs.Add(i);
+                    else if (name==boom) BoomSide=joint.localPosition.x-body.Find(asset+"_Cab").localPosition.x;
                 }
                 Wheels=wheels.ToArray();
                 Hubs=hubs.ToArray();
@@ -181,6 +185,9 @@ namespace Siltline
             public bool Settled;
             public Color Tint=Color.white;
 
+            internal static float BeltGauge(string model) =>
+                model switch { "Mole"=>1.127f, "IFV"=>1.255f, "Tank"=>1.49f, _=>0 };
+
             public VehicleRig(Transform body,string model,string asset,VehicleLayout layout=null)
             {
                 Body=body;
@@ -234,7 +241,7 @@ namespace Siltline
                 }
                 else if (Hubs.Length>0)
                 {
-                    Track=model switch { "Mole"=>1.127f, "IFV"=>1.255f, _=>1.49f };
+                    Track=BeltGauge(model);
                     Pitch=model=="Mole" ? .231f : .28f;
                     Radius=model switch
                     {
@@ -387,6 +394,9 @@ namespace Siltline
                 Bucket.localRotation=Quaternion.AngleAxis(blend*Mathf.Clamp(pitch-raise-bend,-52,66),Vector3.right);
             }
 
+            internal static Vector3 PadRake(float side,float curl,float swing) =>
+                Quaternion.Euler(0,32*swing-9,0)*new Vector3(side,0,-6.65f+1.25f*curl);
+
             void Dig(in Motion pose,float dt,Battlefield map,float weight)
             {
                 // Start with an empty scoop. Curl into the cut, lift clear
@@ -404,8 +414,7 @@ namespace Siltline
                 else
                 {
                     // On a building pad rake a strip toward the tracks.
-                    var rake=new Vector3(Boom.localPosition.x,0,-6.65f+1.25f*curl);
-                    cut=Cab.parent.TransformPoint(Quaternion.Euler(0,32*swing-9,0)*rake).Ground();
+                    cut=Cab.parent.TransformPoint(PadRake(Boom.localPosition.x,curl,swing)).Ground();
                 }
                 MoveBucket(cut.World(map.Natural(cut)+.74f+1.68f*lift),12-53*curl+16*swing,weight);
             }

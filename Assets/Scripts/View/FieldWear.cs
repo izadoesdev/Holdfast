@@ -88,6 +88,7 @@ namespace Siltline
             internal bool Bound, Dirty;
             internal int Key;
             internal Role Model;
+            internal float BoomSide;
             int sampled, seen, wreck;
             Vector2 anchor, facing;
             float pickup;
@@ -95,14 +96,15 @@ namespace Siltline
             internal void Observe(Battlefield map,int key,Role role,in Motion pose,int tick,int pass,
                 float track=0,(FieldEffects source,float phase) weather=default)
             {
-                bool human=Profile.Roster[(int)role].Human;
+                var profile=Profile.Roster[(int)role];
+                bool human=profile.Human;
                 int loss=!human && pose.Dead ? Mathf.Max(0,pose.DamageTick)+1 : 0;
                 if (!Bound || Key!=key || Model!=role || tick<sampled || wreck!=0 && wreck!=loss)
                 {
                     bool repaint=Bound || Dirty;
                     this=new FieldWear {
                         Bound=true, Dirty=repaint, Key=key, Model=role, sampled=tick, seen=pass, wreck=loss,
-                        anchor=pose.Position, facing=pose.Facing,
+                        anchor=pose.Position, facing=pose.Facing, BoomSide=this.BoomSide,
                         pickup=.78f+.44f*SampleKey(key,0x957819bdu,0x4fbf322du)
                     };
                     return;
@@ -134,14 +136,30 @@ namespace Siltline
                     return;
                 }
 
+                // Direct sight can precede the first camera visit and rig binding.
+                if (track==0)
+                {
+                    track=AxleLayout.For(profile).HalfTrack;
+                    if (track==0) track=VehicleRig.BeltGauge(profile.Model);
+                }
                 var side=Vector2.Perpendicular(pose.Facing)*track;
                 var turn=Vector2.Perpendicular(pose.Facing-facing)*track;
                 facing=pose.Facing;
                 Dirty|=First.Sample(map,anchor-side,elapsed,ground,(moved-turn).magnitude*pickup,0,false,weather);
                 Dirty|=Second.Sample(map,anchor+side,elapsed,ground,(moved+turn).magnitude*pickup,0,false,weather);
                 if (role==Role.Mole)
-                    Dirty|=Bucket.Sample(map,anchor+pose.BucketOffset.GetValueOrDefault(),elapsed,
-                        ground && pose.Pose==Duty.Working,0,1,true,weather);
+                {
+                    bool working=ground && pose.Pose==Duty.Working;
+                    var cut=pose.BucketOffset.GetValueOrDefault();
+                    if (working && !pose.BucketOffset.HasValue)
+                    {
+                        // Use the middle of the pad pickup stroke, independent
+                        // of whether a camera is animating the bucket.
+                        var rake=VehicleRig.PadRake(BoomSide,.5f,0);
+                        cut=Vector2.Perpendicular(facing)*rake.x-facing*rake.z;
+                    }
+                    Dirty|=Bucket.Sample(map,anchor+cut,elapsed,working,0,1,true,weather);
+                }
             }
         }
 
@@ -163,9 +181,10 @@ namespace Siltline
                 {
                     if (firstSight.Count==PendingCoats) unriggedWear.Remove(firstSight.Dequeue());
                     firstSight.Enqueue(enemy.Key);
+                    if (enemy.Stats.Family==Role.Mole)
+                        outside.BoomSide=Chassis(enemy.Stats.ModelFor(game.Foe.Faction)).BoomSide;
                 }
-                outside.Observe(game.Map,enemy.Key,enemy.Stats.Family,enemy.Motion,game.Ticks,wearPass,
-                    enemy.Stats.Human ? 0 : 1.2f,wearWeather);
+                outside.Observe(game.Map,enemy.Key,enemy.Stats.Family,enemy.Motion,game.Ticks,wearPass,weather:wearWeather);
                 unriggedWear[enemy.Key]=outside;
                 return;
             }
@@ -199,6 +218,7 @@ namespace Siltline
         // moving joints. Resolve that order just once per model, for both teams.
         WearPart[] Panels(string model,Figure f)
         {
+            if (f.ModelRole==Role.Mole) f.Wear.BoomSide=Chassis(model).BoomSide;
             if (panels.TryGetValue(model,out var cached)) return cached;
             var rig=f.Vehicle;
             var parts=new WearPart[f.Renderers.Length];
