@@ -180,11 +180,49 @@ namespace Siltline.Editor
                 float open=report.Cutoff;
                 double cursor=report.Cursor;
                 scheduled=audio.Scheduled;
-                Move(farm.ToWorld(new Vector2(1.5f,-4)));
+                var outside=farm.ToWorld(new Vector2(1.5f,-4));
+                Move(outside);
                 Check(report.Cutoff<open,"a moving listener bypassed the wall");
                 Move(inside);
                 Check(report.Cutoff==open && report.Cursor>cursor && report.Playing && audio.Scheduled==scheduled,
                     "crossing back lost, restarted or muffled the report");
+                cursor=report.Cursor;
+                Listen(true);
+                Check(report.Cursor==cursor,"shared pause advanced the report");
+                Move(inside-rig.SoundRight*3);
+                Check(report.Pan>0 && report.Cursor>cursor && audio.Scheduled==scheduled,
+                    "resumed on the old side or restarted the report");
+
+                Move(outside);
+                float intact=report.Cutoff;
+                farm.Integrity=.2f;
+                Move(outside);
+                float damaged=report.Cutoff;
+                farm.Integrity=0;
+                Move(outside);
+                Check(intact<damaged && damaged<report.Cutoff && audio.Scheduled==scheduled+1,
+                    "a stationary listener kept the old wall or repeated the collapse");
+
+                // Cross the centreline during propagation, before the first audible block.
+                var middle=new Vector2(Battlefield.Width/2,Battlefield.Height/2);
+                var far=(middle+rig.North*52).World(1);
+                game.AudioCheckShot(far,far,Weapon.Marksman);
+                game.AdvancePoseClock();
+                Move(middle-rig.SoundRight*3);
+                bool Distant(BattleBus.Voice v) => v.Sound.Clip.name.StartsWith("Marksman",StringComparison.Ordinal);
+                Check(!audio.PlayingSounds.Any(Distant),"distant report skipped its propagation delay");
+                scheduled=audio.Scheduled;
+                Move(middle+rig.SoundRight*3);
+                Check(audio.PlayingSounds.Single(Distant).Pan<0 && audio.Scheduled==scheduled,
+                    "delayed report arrived on the old side or repeated after a move");
+
+                var across=rig.SoundRight*25;
+                game.AudioCheckShot((middle-across).World(1),(middle+across).World(1),Weapon.Launcher);
+                var flight=game.Shots[^1];
+                while (game.Ticks<flight.LandingTick-1) game.AdvancePoseClock();
+                Move(middle);
+                Check(audio.PlayingSounds.Any(v=>v.Sound.Clip.name.StartsWith("Trail",StringComparison.Ordinal)),
+                    "a late frame waited a second time for the already visible crossing");
 
                 var radio=host.GetComponentsInChildren<AudioSource>().Single(s=>!s.GetComponent<BattleBus>());
                 AudioClip Dispatch()
@@ -345,6 +383,10 @@ namespace Siltline.Editor
             {
                 Land(weapon,true,false);
                 Check(cues.Count==1 && cues[0].Sound=="Burst","miss sounded like a vehicle hit");
+                Land(weapon,false,false);
+                float hiddenLevel=cues[0].Gain;
+                Land(Weapon.Cannon,false,false);
+                Check(cues[0].Gain==hiddenLevel,"unseen source identified by burst level");
                 Land(weapon,true,true);
                 Check(cues.Count==2 && cues[0].Sound=="Plate" && cues[1].Sound=="Crush","missing hull layers");
                 var ring=cues[0];
@@ -484,6 +526,16 @@ namespace Siltline.Editor
             drying.Ground(FoleyTone.Grit,new Color(0,.15f,0),0,.5f,0);
             Check(drying.Soft>0 && drying.Soft<raised.Soft && drying.Spray<raised.Spray,
                 "gravel did not return as the road dried");
+
+            var phase=new FieldFoley.WheelPhase(.25f);
+            phase.Advance(.5f,FieldFoley.DeckSpeed,.75f);
+            float spray=phase.Seek(2,false), boards=phase.Seek(2,true);
+            Check(spray>.25f && boards>spray,"spray and timber restarted at the same place after dry ground");
+            phase.Advance(1,0,.75f);
+            Check(phase.Seek(2,false)==spray && phase.Seek(2,true)==boards,"stationary wheels advanced");
+            phase.Advance(2,FieldFoley.DeckSpeed,1);
+            Check(Mathf.Approximately(phase.Seek(2,false),spray) && Mathf.Approximately(phase.Seek(2,true),boards),
+                "re-entering the surface failed to wrap the rolling position");
         }
 
         public static void Run()
@@ -559,13 +611,15 @@ namespace Siltline.Editor
             Check(ear.Cut,"resume retained stale sounds");
             ear.Listen(map,at,Vector2.left,7,false);
             Check(!ear.Cut,"continuous listener reset");
-            ear.Listen(map,at,Vector2.left,7,false,weather:(null,12));
-            Check(!ear.Cut && ear.Holding(map,12) && !ear.Holding(map,13),
+            ear.Listen(map,at,Vector2.left,7,false,weather:(null,12,239));
+            Check(!ear.Cut && ear.Holding(map,12,239) && !ear.Holding(map,12,240) && !ear.Holding(map,13,239),
                 "shared pause and advancing weather used the same playback state");
-            ear.Listen(map,at,Vector2.left,7,false,weather:(null,3));
+            ear.Listen(map,at,Vector2.left,7,false,weather:(null,3,60));
             Check(ear.Cut,"rewind blended tyre noise from a later shower");
             ear.Listen(map,at,Vector2.left,150,false);
             Check(ear.Silent,"district retained local sounds");
+            ear.Listen(map,at,Vector2.left,150,false);
+            Check(!ear.Cut,"stationary district view kept resetting the mix");
 
             // The imported office is on the negative local X side of the
             // command tent. Trace parallel to it, then remove it from sight.
@@ -613,6 +667,8 @@ namespace Siltline.Editor
             var open=Front(farm,0);
             var plaster=Front(farm,1.5f);
             var timber=Front(map.Structures[1],1.5f);
+            var lintel=Front(farm,0,3.5f);
+            Check(lintel.Gain<open.Gain && lintel.Gain>plaster.Gain,"passing the lintel switched the entire wall");
             Check(open.Gain>.95f && plaster.Gain<timber.Gain && timber.Gain<open.Gain &&
                 plaster.Cutoff<timber.Cutoff && Front(farm,0,4.4f).Gain<.5f,"door, lintel or wall material lost");
 

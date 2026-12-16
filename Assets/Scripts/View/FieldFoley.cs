@@ -27,6 +27,24 @@ namespace Siltline
         // in the two wheel boards every nine timbers.
         const int Timbers=18;
         internal const float DeckSpeed=.372f*Timbers;
+        // Keep the rolling position across dry gaps and changes of surface,
+        // without running silent copies of the recordings.
+        internal struct WheelPhase
+        {
+            double tread, deck;
+
+            public WheelPhase(float offset) => tread=deck=offset;
+
+            public void Advance(float elapsed,float speed,float pitch)
+            {
+                if (speed<=0) return;
+                tread+=elapsed*pitch;
+                deck+=elapsed*speed/DeckSpeed;
+            }
+
+            public float Seek(float length,bool timber) => length>0 ? (float)((timber ? deck : tread)%length) : 0;
+        }
+
         internal readonly BattleBus.Sound Deck=new(Make(FoleyTone.Boards,true));
         internal readonly BattleBus.Sound Powder=new(Make(FoleyTone.Snow,true));
         internal readonly BattleBus.Sound Spray=new(Make(FoleyTone.Bank,true));
@@ -53,8 +71,6 @@ namespace Siltline
             echo.Source.Stop();
             gain=breath=0;
             accepting=active=false;
-            System.Array.Clear(next,0,next.Length);
-            System.Array.Clear(picks,0,picks.Length);
             ForgetContacts();
         }
 
@@ -62,6 +78,8 @@ namespace Siltline
         {
             reflecting=-1;
             speaker=null;
+            System.Array.Clear(next,0,next.Length);
+            System.Array.Clear(picks,0,picks.Length);
             System.Array.Clear(playing,0,playing.Length);
         }
 

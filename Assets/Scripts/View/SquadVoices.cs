@@ -41,6 +41,7 @@ namespace Siltline
         readonly StringBuilder words = new(160);
         int lastUnit = -1;
         readonly System.Random dice = new(7193);
+        readonly List<double> draws = new();
         readonly List<RadioCall> pending = new();
         int playingLength;
         int mixUsed;
@@ -97,6 +98,7 @@ namespace Siltline
             public RadioCall Call;
             public int Unit => Call.Unit;
             public Say Say => Call.Say;
+            public bool Essential => RadioDiscipline.Essential(Say,Priority);
             public Conversation Recent;
             public float Expires;
         }
@@ -150,6 +152,7 @@ namespace Siltline
         // Each rendered line as it goes out: speaker, caption, samples, length.
         internal System.Action<string,string,float[],int> Heard;
         internal (RadioCall call,bool first) Transmission => (current.Call,next==1);
+        internal bool PreparingRecording => prepared.Line?.Recording!=null;
 
         // Once a drawn frame: take new calls, then keep the net talking.
         public void Update(bool paused) => Update(paused,Time.deltaTime);
@@ -167,6 +170,13 @@ namespace Siltline
                 source.volume = .8f*Volume;
                 appliedVolume = Volume;
             }
+            // The player can narrow the channel while an order and its
+            // answer are both held by the options menu.
+            if (discipline.Mode!=Chatter && Chatter==Chatter.Urgent)
+            {
+                if (current is { Essential:false }) StopExchange();
+                Dropped+=queue.RemoveAll(x=>!x.Essential);
+            }
             discipline.Mode = Chatter;
             // A local menu can leave the LAN match running. Don't play the
             // old sentence or a backlog of reports when the menu closes.
@@ -174,17 +184,12 @@ namespace Siltline
             heardTo = game.Ticks;
             if (skipped)
             {
-                EndLine();
-                current = null;
-                next = 0;
-                prepared = default;
+                StopExchange();
                 Dropped += queue.Count + pending.Count;
                 discipline.Skip(pending);
                 queue.Clear();
                 pending.Clear();
                 conversations.Clear();
-                lastUnit = -1;
-                lineEnd = resumeAt = now;
                 return;
             }
             // Release withdrawn calls before the next admission, including
@@ -212,11 +217,6 @@ namespace Siltline
                 if (waiting.AtPlayback(game.OwnDesk) is { } call) Take(call,now);
                 else ++Dropped;
             pending.Clear();
-            if (next==0 && current!=null && !queue.Contains(current))
-            {
-                current = null;
-                prepared = default;
-            }
             if (paused) return;
             if (Caption != null)
             {
@@ -225,13 +225,13 @@ namespace Siltline
                 EndLine();
             }
             if (now < resumeAt) return;
-            // Filtering isn't airtime. Leave the first line in its original
-            // queue position until Play so an interruption can't lose it.
+            // Until the first line airs the highest priority call wins, even
+            // by one place. Only a conversation already on air resists cut-ins.
             var waitingCall = Peek();
-            if (current == null || next >= current.Lines.Count || Lost(current.Call) ||
+            if (next == 0 || next >= current.Lines.Count || Lost(current.Call) ||
                 waitingCall != null && discipline.CutsIn(waitingCall.Priority,current.Priority))
             {
-                prepared = default;
+                if (current != waitingCall) prepared = default;
                 current = waitingCall;
                 next = 0;
                 if (current == null) return;
@@ -261,6 +261,16 @@ namespace Siltline
             playingLength = 0;
             Speaker = Caption = null;
             Urgent = false;
+        }
+
+        void StopExchange()
+        {
+            EndLine();
+            current = null;
+            next = 0;
+            prepared = default;
+            lastUnit = -1;
+            lineEnd = resumeAt = clock;
         }
 
         bool Lost(in RadioCall call) => call.Say!=Say.Silent && game.OwnGroups[call.Unit].LostAt>=0;
@@ -295,14 +305,27 @@ namespace Siltline
             return null;
         }
 
-        bool WithdrawOrder(int unit)
+        static bool Answer(Say say) => say is Say.Ack or Say.Unable or Say.Paused;
+
+        bool WithdrawOrder(int unit,Say say)
         {
-            // Even a batch order held by Reduced replaces the old replies.
+            if (say is not (Say.Order or Say.Unable)) return false;
+            // A late refusal replaces the earlier answer, but keeps its order.
+            bool Obsolete(Exchange x) => x.Unit==unit && (say==Say.Order && x.Say==Say.Order ||
+                Answer(x.Say) || x.Say==Say.InPosition);
             bool replacing = false;
+            // The first line left the queue at Play. Its caption or Command's
+            // follow-up can still be on the channel, even during a shared pause.
+            if (next>0 && Obsolete(current) && (Caption!=null || next<current.Lines.Count))
+            {
+                replacing = current.Say==Say.Order;
+                if (next<current.Lines.Count) ++Dropped;
+                StopExchange();
+            }
             for (int i=queue.Count-1;i>=0;i--)
             {
                 var other = queue[i];
-                if (other.Unit!=unit || other.Say is not (Say.Order or Say.Ack or Say.Unable or Say.Paused or Say.InPosition)) continue;
+                if (!Obsolete(other)) continue;
                 replacing |= other.Say==Say.Order;
                 queue.RemoveAt(i);
                 ++Dropped;
@@ -325,7 +348,8 @@ namespace Siltline
                 return;
             }
             int priority = Priority(call.Say);
-            bool replacingOrder = call.Say==Say.Order && WithdrawOrder(call.Unit);
+            // Even a batch order held by Reduced replaces the old replies.
+            bool replacingOrder = WithdrawOrder(call.Unit,call.Say);
             bool reserved = false;
             foreach (var other in queue)
                 if (discipline.Reserved(call,other.Call)) { reserved=true; break; }
@@ -340,7 +364,7 @@ namespace Siltline
             {
                 var other = queue[i];
                 if (other.Unit != x.Unit) continue;
-                bool sameAck = other.Say is Say.Ack or Say.Unable or Say.Paused && x.Say is Say.Ack or Say.Unable or Say.Paused;
+                bool sameAck = Answer(other.Say) && Answer(x.Say);
                 if (x.Say==Say.Silent || sameAck || other.Say==x.Say ||
                     (other.Priority >= 3 && x.Priority >= 3))
                 {
@@ -449,7 +473,7 @@ namespace Siltline
                 }
                 case Say.Incoming:
                     Word(Unit(2,shouted:true),"Incoming");
-                    if (discipline.Extras(clock) && Chance(.35f)) Command("CopyIncoming",.3f,1);
+                    if (discipline.Extras(clock)) Command("CopyIncoming",.3f,1);
                     break;
                 case Say.ManDown:
                 case Say.Wounded:
@@ -482,7 +506,7 @@ namespace Siltline
                     Word(Unit(call.Urgency),call.Say.ToString());
                     break;
                 case Say.FallBack:
-                    Word(Unit(2,shouted:Chance(.5f)),"FallBack");
+                    Word(Unit(2),"FallBack");
                     break;
                 case Say.Quiet:
                     Word(Unit(0),"Quiet");
@@ -510,7 +534,15 @@ namespace Siltline
 
         static Line New(int unit,byte urgency,bool fight) => new() { Unit = unit, NamedUnit = unit, Urgency = urgency, Fight = fight };
 
-        bool Chance(float p) => dice.NextDouble() < p;
+        // Preview the seeded sequence. If a take is abandoned the next
+        // handset starts at draw zero, including any unused background draws.
+        double Draw()
+        {
+            if (prepared.Draws==draws.Count) draws.Add(dice.NextDouble());
+            return draws[prepared.Draws++];
+        }
+
+        int Pick(int count) => (int)(Draw()*count);
 
         void Where(Line line,RadioCall call,Conversation previous=null)
         {
@@ -638,7 +670,7 @@ namespace Siltline
                 if (variants.Count>1)
                 {
                     int last = lastVariant.TryGetValue(part.Line,out int was) ? was : -1;
-                    part.Variant = dice.Next(last<0 ? variants.Count : variants.Count-1);
+                    part.Variant = Pick(last<0 ? variants.Count : variants.Count-1);
                     if (last>=0 && part.Variant>=last) ++part.Variant;
                     line.Parts[i] = part;
                 }
@@ -749,6 +781,10 @@ namespace Siltline
         void Prepare(Line line)
         {
             long started = Timings.Now;
+            prepared = new Handset { Line = line };
+            if (current.Say==Say.FallBack) line.NamedUnit = Draw()<.5 ? -1 : line.Unit;
+            if (current.Say==Say.Incoming && next==0 && current.Lines.Count>1)
+                prepared.SkipReply = Draw()>=.35f;
             line.Speaker = line.Unit < 0 ? "Command" : game.OwnDesk.Units[line.Unit].Call;
             // A finished line leaves silence beyond its filtered tail. Keep
             // the full clear for interrupted reads and optional recordings.
@@ -770,7 +806,8 @@ namespace Siltline
                 // A cut-in can change whether the next attempt needs a name.
                 line.Parts.RemoveRange(0,prefix);
             }
-            prepared = new Handset { Line = line, Start = start, End = end };
+            prepared.Start = start;
+            prepared.End = end;
             Timings.Lap(Timings.Part.VoiceClips,started);
         }
 
@@ -778,7 +815,10 @@ namespace Siltline
         {
             var line = prepared.Line;
             int length = prepared.Length;
-            bool recorded = line.Recording != null;
+            bool recorded = PreparingRecording;
+            if (prepared.SkipReply) current.Lines.RemoveAt(1);
+            float gap = (float)Draw()*.11f;
+            draws.RemoveRange(0,prepared.Draws);
             prepared = default;
             foreach (var part in line.Parts)
                 if (recorded) performances.Aired(line.Recording,part.Line);
@@ -829,8 +869,7 @@ namespace Siltline
                 // The bank averages 16 characters/s. Give short calls two seconds.
                 lineEnd = clock + System.Math.Max(2,Caption.Length/16f);
             }
-            // A withdrawn order never went on air. Its gap must not advance the next phrase choice.
-            resumeAt = lineEnd + (Urgent ? .055f : .12f) + (float)dice.NextDouble()*.11f;
+            resumeAt = lineEnd + (Urgent ? .055f : .12f) + gap;
         }
 
         int Stitch(Line line,int slot,int at)
@@ -895,11 +934,11 @@ namespace Siltline
                 int end = prepared.End;
                 bool audio = end > prepared.Start && output != null;
                 if (audio && prepared.Line.Fight && fight.Length > 0)
-                    for (float t = (float)dice.NextDouble()*.4f; t*Rate < end; t += .25f+(float)dice.NextDouble()*.7f)
+                    for (float t = (float)Draw()*.4f; t*Rate < end; t += .25f+(float)Draw()*.7f)
                     {
-                        ref var take = ref fight[dice.Next(fight.Length)];
+                        ref var take = ref fight[Pick(fight.Length)];
                         take.samples ??= RadioSamples(take.sound);
-                        float gain = .06f+(float)dice.NextDouble()*.1f;
+                        float gain = .06f+(float)Draw()*.1f;
                         int offset = (int)(t*Rate);
                         MixFight(take.samples,new System.Span<float>(mix,offset,end-offset),gain);
                     }
@@ -918,7 +957,8 @@ namespace Siltline
         {
             const int Block = 16384;
             public Line Line;
-            public int Start, End, Length;
+            public int Start, End, Length, Draws;
+            public bool SkipReply;
             int at, scaled, tail;
             float drive, norm, hiss, click, release, peak;
             uint noise;
