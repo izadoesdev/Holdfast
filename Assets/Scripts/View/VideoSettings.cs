@@ -11,6 +11,8 @@ namespace Siltline
         readonly UniversalRenderPipelineAsset pipeline;
         readonly UniversalAdditionalCameraData camera;
         readonly CameraOverrideOption originalDepth;
+        readonly AntialiasingMode originalAA;
+        readonly bool originalPost;
         readonly ColorAdjustments color;
         readonly LiftGammaGain grade;
         readonly Bloom bloom;
@@ -45,6 +47,8 @@ namespace Siltline
             originalTextures=QualitySettings.globalTextureMipmapLimit;
             camera=lens.GetUniversalAdditionalCameraData();
             originalDepth=camera.requiresDepthOption;
+            originalAA=camera.antialiasing;
+            originalPost=camera.renderPostProcessing;
             var volume=lens.gameObject.AddComponent<Volume>();
             volume.isGlobal=true;
             volume.priority=100;
@@ -55,6 +59,9 @@ namespace Siltline
             // zero and keep the player's contrast and exposure independent.
             grade=profile.Add<LiftGammaGain>();
             bloom.threshold.Override(1.12f);
+            // Above the field's flash colours, limit how much a pinpoint
+            // reflection can light its neighbours. The reflection stays HDR.
+            bloom.clamp.value=8;
             // Disable the entire override between sorties. The lighting clock
             // and the normal profile keep their own current values underneath.
             feed=lens.gameObject.AddComponent<Volume>();
@@ -200,7 +207,16 @@ namespace Siltline
             if (Mathf.Abs(scale-pipeline.renderScale)>.001f) pipeline.renderScale=scale;
         }
 
-        void UpdatePost() => camera.renderPostProcessing=feed.enabled || prefs.Post.Enabled;
+        void UpdatePost()
+        {
+            camera.renderPostProcessing=feed.enabled || prefs.Post.Enabled;
+            // SMAA follows diagonals at the camera's existing High quality.
+            // No jitter or frame history to trail orders or vanished contacts.
+            bool filterField=prefs.Post.Enabled && !feed.enabled &&
+                Application.platform!=RuntimePlatform.WebGLPlayer && !Application.isMobilePlatform;
+            camera.antialiasing=filterField ? AntialiasingMode.SubpixelMorphologicalAntiAliasing : originalAA;
+            bloom.clamp.overrideState=filterField;
+        }
 
         internal void AirLook(bool active,bool infrared,float response=0)
         {
@@ -228,11 +244,17 @@ namespace Siltline
 
         internal void Restore()
         {
+            if (bloom) bloom.clamp.overrideState=false;
+            if (camera)
+            {
+                camera.requiresDepthOption=originalDepth;
+                camera.antialiasing=originalAA;
+                camera.renderPostProcessing=originalPost;
+            }
             if (!pipeline) return;
             pipeline.mainLightShadowmapResolution=originalMap;
             pipeline.shadowDistance=originalDistance;
             pipeline.renderScale=originalScale;
-            if (camera) camera.requiresDepthOption=originalDepth;
             QualitySettings.globalTextureMipmapLimit=originalTextures;
         }
     }
