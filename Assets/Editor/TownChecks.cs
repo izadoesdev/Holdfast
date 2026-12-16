@@ -634,17 +634,11 @@ namespace Siltline.Editor
             var model=Profile.FieldBus;
             Require(f.Offers(model) && !alder.Company.Offers(model) && !game.Rival.Offers(model) &&
                 alder.Enqueue(model)!=null,"command bus available outside the Free Towns");
-            using var packet=new System.IO.MemoryStream();
-            var writer=new System.IO.BinaryWriter(packet);
-            var reader=new System.IO.BinaryReader(packet);
-            new BattleOrder(Request.Recruit,value:model.OrderId).Write(writer,game);
-            packet.Position=0;
-            var order=BattleOrder.Read(reader,game);
+            var order=LanStateChecks.Transfer(game,game,new BattleOrder(Request.Recruit,value:model.OrderId));
             Require(order.Apply(game).Ok && f.Queue.Count==1 && f.Queue[0].Stats==model,
                 "bus order changed in transit");
             game.CancelProduction(0);
-            packet.Position=0;
-            try { BattleOrder.Read(reader,alder); Require(false,"Union accepted a district order"); }
+            try { LanStateChecks.Transfer(game,alder,order); Require(false,"Union accepted a district order"); }
             catch (System.IO.InvalidDataException) { }
 
             var town=game.Towns[1];
@@ -657,10 +651,7 @@ namespace Siltline.Editor
             game.CancelSupply(truck);
             Require(game.BusAt(town) && game.MobileRelay(bus),"parked district office offline");
             int regular=f.NextRecruits;
-            packet.Position=0;
-            new BattleOrder(Request.RingBell,value:1,flag:true).Write(writer,game);
-            packet.Position=0;
-            var call=BattleOrder.Read(reader,game);
+            var call=LanStateChecks.Transfer(game,game,new BattleOrder(Request.RingBell,value:1,flag:true));
             bus.Leader.Duty=Duty.Moving;
             Require(!game.MobileRelay(bus) && !call.Apply(game).Ok && town.CanRing &&
                 f.NextRecruits==regular,"delayed request released the flag after departure");
@@ -686,25 +677,28 @@ namespace Siltline.Editor
                     f.DeliveryRecruits+offer.Recruits>=0,"invalid aid load "+offer.Model);
                 if (offer.Route==AidRoute.Rail && vale.Id!=Siltline.District.Frostmill ||
                     offer.Route==AidRoute.River && !vale.HasRiver)
-                    Require(game.BookAid(offer.Id,1)!=null,"route outside surveyed district "+offer.Model);
+                    Require(game.BookAid(offer.Id,1,null)!=null,"route outside surveyed district "+offer.Model);
             }
 
             var bus=Array.Find(DistrictAid.All,a=>a.Model=="DistrictBus");
             var freight=Array.Find(DistrictAid.All,a=>a.Model=="Courier");
-            Require(alder.BookAid(bus.Id,1)!=null && game.BookAid(-2,1)!=null &&
-                game.BookAid(DistrictAid.All.Length,1)!=null && f.BookedAid==null,"invalid district order accepted");
+            Require(alder.BookAid(bus.Id,1,null)!=null && game.BookAid(-2,1,null)!=null &&
+                game.BookAid(DistrictAid.All.Length,1,null)!=null && f.BookedAid==null,"invalid district order accepted");
             int crew=f.NextRecruits, stores=f.NextStores;
-            Require(game.BookAid(freight.Id,1)==null && game.BookAid(bus.Id,1)==null &&
-                game.BookAid(-1,1)==null && f.NextRecruits==crew && f.NextStores==stores,"cancelled load still due");
-
-            using var packet=new System.IO.MemoryStream();
-            new BattleOrder(Request.BookAid,value:bus.Id) { Ticket=1 }.Write(new System.IO.BinaryWriter(packet),game);
-            packet.Position=0;
-            var booking=BattleOrder.Read(new System.IO.BinaryReader(packet),game);
+            BattleOrder RequestLoad(int id,DistrictAid seen) => LanStateChecks.Transfer(game,game,
+                new BattleOrder(Request.BookAid,value:id) { Ticket=1, ExpectedAid=seen });
+            var booking=RequestLoad(bus.Id,null);
+            Require(game.BookAid(freight.Id,1,null)==null,"first aid request refused");
+            var cancel=RequestLoad(-1,freight);
+            Require(!booking.Apply(game).Ok && f.BookedAid==freight,"stale booking replaced a partner's load");
+            Require(RequestLoad(bus.Id,freight).Apply(game).Ok && !cancel.Apply(game).Ok &&
+                f.BookedAid==bus && f.NextStores==stores+bus.Stores,"late cancellation erased the new booking");
+            Require(RequestLoad(-1,bus).Apply(game).Ok && f.NextRecruits==crew && f.NextStores==stores,
+                "cancelled load still due");
             Require(booking.Apply(game).Ok && f.BookedAid==bus && f.AidInTransit==null,"lost aid booking");
             float start=f.Supplies;
             for (int i=1;i<DeliverySchedule.First*Production.TicksPerSecond;i++) game.Tick();
-            Require(trip.BookingDelivery==2 && !booking.Apply(game).Ok && game.BookAid(freight.Id,2)==null &&
+            Require(trip.BookingDelivery==2 && !booking.Apply(game).Ok && game.BookAid(freight.Id,2,null)==null &&
                 f.AidInTransit==bus && f.NextAid==bus && f.Supplies==start && f.Personnel==0,
                 "inbound load changed or paid before unloading");
             game.Tick();
@@ -712,7 +706,7 @@ namespace Siltline.Editor
                 f.AidInTransit==bus && f.NextAid==freight && f.NextRecruits==f.DeliveryRecruits+freight.Recruits &&
                 f.NextStores==f.DeliveryStores+freight.Stores,"wrong load credited or forecast");
             for (int i=0;trip.Visible && i<DeliverySchedule.First*Production.TicksPerSecond;i++) game.Tick();
-            Require(!trip.Visible && f.AidInTransit==null && f.BookedAid==freight && game.BookAid(-1,2)==null &&
+            Require(!trip.Visible && f.AidInTransit==null && f.BookedAid==freight && game.BookAid(-1,2,freight)==null &&
                 f.NextAid==null && f.NextRecruits==f.DeliveryRecruits,"returning vehicle erased the next booking");
         }
 
@@ -745,10 +739,7 @@ namespace Siltline.Editor
             var thornAid=new BattleOrder(Request.BookAid,value:0) { Side=-1, Ticket=1 };
             Require(!thornBell.Apply(game).Ok && flag.CanRing && !thornAid.Apply(game).Ok &&
                 f.BookedAid==null && game.Rival.BookedAid==null,"Thorn used Alder district services");
-            using var packet=new System.IO.MemoryStream();
-            bell.Write(new System.IO.BinaryWriter(packet),game);
-            packet.Position=0;
-            var received=BattleOrder.Read(new System.IO.BinaryReader(packet),game);
+            var received=LanStateChecks.Transfer(game,game,bell);
             int regular=f.NextRecruits;
             Require(received.Apply(game).Ok && flag.Owner==0 && flag.Income==0 && f.Personnel==0 &&
                 f.NextRecruits==regular+DeliverySchedule.FirstRecruits && game.Rival.VolunteersDue==0,

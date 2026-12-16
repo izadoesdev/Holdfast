@@ -33,6 +33,7 @@ namespace Siltline
         internal Site Site, Source;
         internal Structure House;
         internal int Value, Ticket;
+        internal DistrictAid ExpectedAid;
         internal Vector2 Point, Heading;
         internal float Yaw;
         internal bool Flag, Connect;
@@ -91,7 +92,7 @@ namespace Siltline
             switch (Kind)
             {
                 case Request.RingBell: result.Error=game.RingBell(Value,Flag,side); break;
-                case Request.BookAid: result.Error=game.BookAid(Value,Ticket,side); break;
+                case Request.BookAid: result.Error=game.BookAid(Value,Ticket,ExpectedAid,side); break;
                 case Request.CallAir: result.Error=game.CallAir(force,Ticket,Point); break;
                 case Request.RecallAir: result.Error=game.RecallAir(force,Ticket); break;
                 case Request.Strike: result.Error=game.OrderStrike(force,Ticket,Value); break;
@@ -183,6 +184,7 @@ namespace Siltline
             w.Write(Heading.x); w.Write(Heading.y);
             w.Write(Yaw);
             w.Write(Flag); w.Write(Connect);
+            if (Kind==Request.BookAid) w.Write(ExpectedAid?.Id ?? -1);
             int watch=0;
             foreach (var role in Skirmish.WatchRoles)
                 if (Watch.Has(role)) watch|=1<<(int)role;
@@ -237,6 +239,9 @@ namespace Siltline
                 House=At(game.Structures,r.ReadInt32()), Value=r.ReadInt32(), Ticket=r.ReadInt32(),
                 Point=ReadPoint(r), Heading=ReadPoint(r), Yaw=r.ReadSingle(), Flag=ReadFlag(r), Connect=ReadFlag(r)
             };
+            // The other player may have changed the same delivery. Resolve that
+            // conflict when applying the order, including during a rejoin.
+            if (order.Kind==Request.BookAid) order.ExpectedAid=At(DistrictAid.All,r.ReadInt32());
             int watch=r.ReadInt32();
             foreach (var role in Skirmish.WatchRoles)
             {

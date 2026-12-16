@@ -32,6 +32,7 @@ namespace Siltline
             discipline=null;
             disciplines.Clear();
             aidIndex=0;
+            DisplayedAid=default;
             UsePortraits(Game.Own.FreeTowns);
             award=lastEarned=0;
         }

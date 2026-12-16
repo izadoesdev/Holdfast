@@ -5,7 +5,7 @@ namespace Siltline
     public sealed partial class FieldHud
     {
         int aidIndex;
-        internal int AidDelivery { get; private set; }
+        internal (int delivery,DistrictAid offer,DistrictAid booked) DisplayedAid { get; private set; }
         internal DistrictAid AidSelection => DistrictAid.All[aidIndex];
 
         // A manifest stays local while browsing. Only a confirmed booking goes to both desks.
@@ -50,7 +50,9 @@ namespace Siltline
             var offer=AidSelection;
             var f=Game.Own;
             var trip=f.Inbound;
-            AidDelivery=trip.BookingDelivery;
+            int delivery=trip.BookingDelivery;
+            var booked=f.BookedAid;
+            DisplayedAid=(delivery,offer,booked);
             DrawerHeading(new Rect(r.x,r.y,r.width,46),"Mutual aid");
             float x=r.x, y=r.y+49, width=r.width;
             for (int i=0;i<routeNames.Length;i++)
@@ -78,14 +80,14 @@ namespace Siltline
             Paint(new Rect(x,y,width,hero),ink);
             AidPicture(offer.Model,x+2,y,hero);
             float stats=x+hero+7;
-            bool next=AidDelivery==trip.Deliveries+1;
+            bool next=delivery==trip.Deliveries+1;
             int people=(next ? f.NextRecruits-(f.NextAid?.Recruits ?? 0) : f.DeliveryRecruits)+offer.Recruits;
             string Delta(int value) => Phrase(value>0 ? "  (+{0})" : "  ({0})",value);
             Text(Join(Phrase("{0} supplies",f.DeliveryStores+offer.Stores),Delta(offer.Stores)),
                 stats,y+hero*.3f,19,offer.Stores>0 ? calm : paper,Type.Heavy,max:r.xMax-stats);
             Text(Join(Phrase("{0} people",people),Delta(offer.Recruits)),
                 stats,y+hero*.55f,19,offer.Recruits>0 ? calm : paper,Type.Heavy,max:r.xMax-stats);
-            Text(Phrase("Delivery {0}",AidDelivery),stats,y+hero*.8f,14,quiet);
+            Text(Phrase("Delivery {0}",delivery),stats,y+hero*.8f,14,quiet);
             y+=hero+6;
             int pageStart=start+offset/5*5;
             float pitch=(width-64)/5;
@@ -98,7 +100,7 @@ namespace Siltline
                 bool hot=Hitbox(tile,Action.AidSelect,item.Name,item.Id);
                 Paint(tile,hot?raised:item==offer?slate:ink);
                 AidPicture(item.Model,tile.x,tile.y,tile.width);
-                if (item==offer || item==f.BookedAid) Block(tile.x,tile.yMax-3,tile.width,3,item==offer?amber:calm);
+                if (item==offer || item==booked) Block(tile.x,tile.yMax-3,tile.width,3,item==offer?amber:calm);
             }
             y+=54;
             float row=Mathf.Clamp((r.yMax-y-118)/3,34,56);
@@ -124,16 +126,15 @@ namespace Siltline
                 Text("Recapture the main FOB to resume deliveries.",x,y+75,16,quiet,max:width);
                 return;
             }
-            var booked=f.BookedAid;
             Text(booked?.Name ?? "No booking",x,y+59,15,booked==null?quiet:calm,Type.Heavy,max:width-122);
             Code(Join("Locks ",Minutes(trip.BookingSeconds)),r.xMax,y+59,amber,12,Align.Right);
             var button=new Rect(x,y+73,booked==null?width:width-99,38);
             if (booked==offer)
             {
                 Paint(button,slate);
-                Text(Phrase("Delivery {0} booked",AidDelivery),button.center.x,button.center.y,16,calm,Type.Heavy,Align.Center);
+                Text(Phrase("Delivery {0} booked",delivery),button.center.x,button.center.y,16,calm,Type.Heavy,Align.Center);
             }
-            else StationButton(button,Phrase(booked==null ? "Book delivery {0}" : "Change delivery {0}",AidDelivery),Action.BookAid,0,amber,
+            else StationButton(button,Phrase(booked==null ? "Book delivery {0}" : "Change delivery {0}",delivery),Action.BookAid,0,amber,
                 "This load replaces the usual split between people and supplies. It lasts one trip.");
             if (booked!=null) StationButton(new Rect(r.xMax-94,button.y,94,button.height),"Cancel",Action.BookAid,-1,paper,"Restore the standard load");
         }

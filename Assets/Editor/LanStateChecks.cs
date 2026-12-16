@@ -12,7 +12,7 @@ namespace Siltline.Editor
             if (!ok) throw new InvalidOperationException("LAN fingerprint: "+reason);
         }
 
-        static BattleOrder Transfer(Skirmish from,Skirmish to,BattleOrder order)
+        internal static BattleOrder Transfer(Skirmish from,Skirmish to,BattleOrder order)
         {
             using var data=new MemoryStream();
             using (var writer=new BinaryWriter(data,System.Text.Encoding.UTF8,true)) order.Write(writer,from);

@@ -1907,11 +1907,13 @@ namespace Siltline
                     }
                     break;
                 case Action.BookAid:
-                    if (hud.OpenPanel!=Action.Aid) break;
-                    var aid=hud.AidSelection;
-                    Result(Order(new(Request.BookAid,value:id<0 ? -1 : aid.Id){Ticket=hud.AidDelivery}).Error,
+                {
+                    var (delivery,aid,booked)=hud.DisplayedAid;
+                    if (hud.OpenPanel!=Action.Aid || aid==null) break;
+                    Result(Order(new(Request.BookAid,value:id<0 ? -1 : aid.Id){Ticket=delivery,ExpectedAid=booked}).Error,
                         id<0 ? "Standard delivery restored" : aid.Name+" requested");
                     break;
+                }
                 case Action.ResearchBranch:
                     hud.SelectResearch(ResearchNode.For((Tech)id));
                     break;

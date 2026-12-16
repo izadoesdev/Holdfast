@@ -149,11 +149,12 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
-        internal string BookAid(int id,int delivery,int side=1)
+        internal string BookAid(int id,int delivery,DistrictAid expected,int side=1)
         {
             var force=Of(side);
             if (!force.FreeTowns || Winner!=0 || force.Sites[0].Lost) return "District aid unavailable";
             if (delivery!=force.Inbound.BookingDelivery) return "Delivery already dispatched";
+            if (force.BookedAid!=expected) return "Booking changed / check the current load";
             if (id < -1 || id>=DistrictAid.All.Length) return "Unknown district service";
             var aid=id<0 ? null : DistrictAid.All[id];
             if (aid!=null && !aid.Available(Map.Layout)) return "No route in this district";

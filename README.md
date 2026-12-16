@@ -49,6 +49,7 @@ changes your delivery interval or the number of volunteers from a town.
 Change or cancel a booking until dispatch. If a load is already on the way,
 the desk shows the next available delivery number. Each booking lasts one trip.
 Your partner in LAN co-op sees the same booking and can change it.
+If they change it first, review the new load in **Aid** before trying again.
 
 All four maps have road and air service. Alder Reach and Frostmill have
 river routes. Frostmill also has rail service. Road vehicles come to the yard
