@@ -2860,14 +2860,14 @@ namespace Siltline
                 Require(field.View.VisibleWallSectors(house.Id)==0 ? null : "Wall marks floating in cutaway");
             }
 
-            // The resident force opens up from the field in front of the house.
+            // HouseBunkered already settled the cutaway. The overlap can end before a second glide finishes.
+            Require(Level()==0 ? null : "Expected the ground floor before the house encounter");
             var front=(house.Door-house.Center).normalized;
             // Keep the offscreen fixture within the house scene. The old
             // spawn could land behind the yard or trigger the loss screen.
             var enemy=game.StageCheck(-1,Role.Line,house.Door+front*11);
             foreach (var p in enemy.People) p.Facing=-front;
-            field.Rig.Inspect(house.Center,true);
-            int most=0, fired=0, firstFrame=-1;
+            int most=0, fired=0, together=0, firstFrame=-1;
             for (int frame=0;frame<2400;frame++)
             {
                 if (frame%2==0) Point(mouse,Window(Find(false)));
@@ -2883,7 +2883,8 @@ namespace Siltline
                 }
                 most=Mathf.Max(most,ducked);
                 fired=Mathf.Max(fired,firing);
-                if (ducked>=3 && firing>=1 && frame>=120 && Level()==0)
+                if (firing>0) together=Mathf.Max(together,ducked);
+                if (ducked>=3 && firing>=1 && Level()==0)
                 {
                     if (firstFrame>=0)
                     {
@@ -2906,7 +2907,7 @@ namespace Siltline
                     field.Act(Action.Pause);
                 }
             }
-            Require(firstFrame>=0 ? null : $"no firefight from cover: at most {most} ducked, {fired} firing, house {house.Inside}, winner {game.Winner}, span {field.Rig.Span}, time {game.Seconds}");
+            Require(firstFrame>=0 ? null : $"no firefight from cover: at most {most} ducked, {fired} firing, {together} ducked during firing, floor {Level()}, house {house.Inside}, winner {game.Winner}, span {field.Rig.Span}, time {game.Seconds}");
             // The staged visitors are near the yard. Freeze the simulation for
             // the architecture tour so a match-end panel cannot hide the rooms.
             Require(game.Winner==0 ? null : "House scenario ended before inspection");
