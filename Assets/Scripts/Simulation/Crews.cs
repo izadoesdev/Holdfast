@@ -35,6 +35,10 @@ namespace Siltline
 
         static bool Crewed(Structure b) => b.BuiltBy!=0 && b.CrewWork;
 
+        // The owner knows a service was lost, even without a report on its occupants.
+        static bool ActiveCrewWork(Structure b) =>
+            b!=null && Crewed(b) && !b.Collapsed && b.Service?.Lost!=true;
+
         Crew CrewOf(Structure b)
         {
             if (crews.TryGetValue(b,out var c)) return c;
@@ -48,30 +52,30 @@ namespace Siltline
 
         public void SetAutoCrew(Structure b,bool on)
         {
-            if (b == null || !Crewed(b)) return;
+            if (Winner!=0 || !ActiveCrewWork(b)) return;
             var c = CrewOf(b);
             c.Auto = on;
             Desk(b.BuiltBy).LogAt(Ticks,$"{b.Name} / auto-crew {(on ? "on" : "off")}");
         }
 
-        // The explicit order: man it now from anyone free, however far.
+        // An explicit order can send a free team any distance, even to retake a lost post.
         public string Man(Structure b,int side=1)
         {
+            if (Winner!=0) return "Battle over";
             if (b == null || !Crewed(b) || b.Collapsed || b.BuiltBy != side) return "Nothing to man";
             if (b.Inside>0 && b.Side==b.BuiltBy) return "Already staffed";
             if (IncomingCrew(b)!=null) return "A crew is already on the way";
             var c = CrewOf(b);
-            if (Staff(b,c,float.PositiveInfinity)) return null;
-            return c.Reason;
+            return Staff(b,c,automatic:false) ? null : c.Reason;
         }
 
-        internal bool NeedsCrew(Structure b) => crews.TryGetValue(b,out var crew) &&
-            crew.State==Crewing.Unmanned && crew.Watch==null;
+        internal bool NeedsCrew(Structure b) => Winner==0 && ActiveCrewWork(b) &&
+            crews.TryGetValue(b,out var crew) && crew.State==Crewing.Unmanned && crew.Watch==null;
 
         // Label text: null when the work is manned and stocked.
         public string CrewStatus(Structure b)
         {
-            if (b == null || b.Collapsed || !Crewed(b) || !crews.TryGetValue(b,out var c)) return null;
+            if (!ActiveCrewWork(b) || !crews.TryGetValue(b,out var c)) return null;
             // The outpost label already includes the last reported stock.
             if (c.State == Crewing.Manned) return null;
             if (c.State==Crewing.Unmanned && c.Watch is { Count: >0 })
@@ -83,11 +87,11 @@ namespace Siltline
         void Crews()
         {
             var all = Map.Structures;
-            if (all.Count == 0) return;
+            if (Winner!=0 || all.Count==0) return;
             for (int tries = 0; tries < 8; ++tries)
             {
                 var b = all[crewCursor++ % all.Count];
-                if (!Crewed(b) || b.Collapsed) continue;
+                if (!ActiveCrewWork(b)) continue;
                 Review(b,CrewOf(b));
                 return;
             }
@@ -120,7 +124,7 @@ namespace Siltline
                 return;
             }
             if (!c.Auto) { Set(b,c,Crewing.Off,null); return; }
-            Staff(b,c,CrewReach);
+            Staff(b,c,automatic:true);
         }
 
         // A manual destination reserves the same place as automatic staffing.
@@ -143,7 +147,7 @@ namespace Siltline
             return true;
         }
 
-        bool Staff(Structure b,Crew c,float reach)
+        bool Staff(Structure b,Crew c,bool automatic)
         {
             int side = b.BuiltBy;
             var desk = Desk(side);
@@ -151,21 +155,22 @@ namespace Siltline
             float top = float.PositiveInfinity;
             foreach (var g in desk.Units)
             {
-                // Only units headquarters believes are free: reported, fit,
-                // on foot, without an order in hand or a building to hold.
-                if (!g.Ready || g.ReportedAt < 0 || !g.AllowsDispatch || g.EnRoute || g.Busy || g.Party >= 0 || !g.Stats.Human ||
-                    g.Posted || g.Role is Role.Medic or Role.Mole) continue;
+                // A mission can start or finish between reports. Both the team
+                // and its last report must be clear before it can be reassigned.
+                if (!g.Ready || g.ReportedAt<0 || g.ActiveOrder || g.Reserved || g.Party>=0 || !g.Stats.Human ||
+                    g.Posted || g.Role==Role.Medic || g.FlightState!=DroneState.Grounded || g.OnMission) continue;
                 var s = Teams(side)[g.Id];
-                if (s.Wiped || s.InboundOrder || s.Work != null || s.Queue.Count > 0) continue;
+                if (s.Wiped || s.InboundOrder || s.Work!=null || s.Mission!=null || s.Queue.Count>0) continue;
                 float d = Vector2.Distance(g.Position,b.Door);
                 // Builders only on an explicit order, so construction carries on.
                 if (g.Role is Role.Engineer or Role.Specialist)
                 {
-                    if (!float.IsPositiveInfinity(reach)) continue;
+                    if (automatic) continue;
                     d += 40;
                 }
-                if (d > reach || d >= top) continue;
-                if (float.IsFinite(reach) && (g.OrderedAt > 0 && Ticks - g.OrderedAt < 1200 ||
+                if (d>=top) continue;
+                if (automatic && (d>CrewReach || s.PendingAssignment.HasValue ||
+                    g.OrderedAt>0 && Ticks-g.OrderedAt<1200 ||
                     Planner(Of(side))?.CanSpare(g,desk,Ticks,b.Door)==false)) continue;
                 top = d;
                 best = s;
@@ -175,7 +180,7 @@ namespace Siltline
                 Set(b,c,c.Lost ? Crewing.CrewDown : Crewing.Unmanned,null);
                 return false;
             }
-            HoldPosition(best,b,side<0 && b.Service==null ? "Man "+b.Name : null);
+            HoldPosition(best,b,!PlayerSide(side) && b.Service==null ? "Man "+b.Name : null);
             c.Team = best;
             Set(b,c,Crewing.OnTheWay,best);
             return true;

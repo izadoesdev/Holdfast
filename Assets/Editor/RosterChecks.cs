@@ -446,6 +446,53 @@ namespace Siltline.Editor
             finally { UnityEngine.Object.DestroyImmediate(root); }
         }
 
+        static void CheckCrewOrders()
+        {
+            var game=FlatFixture(versus:true);
+            var f=game.Rival;
+            var desk=game.Desk(f.Side);
+            var spot=game.FindSite(f,Works.Bunker,f.Yard,0);
+            Require(spot.HasValue,"No space for a crew assignment");
+            var drone=game.StageCheck(f.Side,Role.Drone,spot.Value+Vector2.left*12);
+            var patrol=desk.Units[drone.Id];
+            for (int i=0;i<4*Production.TicksPerSecond && !patrol.Scouting;i++) game.Tick();
+            var team=game.StageCheck(f.Side,Role.Mortar,spot.Value+Vector2.right*12);
+            var group=desk.Units[team.Id];
+
+            // StageCheck suppresses Thorn's routine reports. Hold back the
+            // release so headquarters still sees two teams on duty.
+            game.AdvancePoseClock();
+            team.Mission=new FireMission();
+            desk.Receive(new RollCall(team,game.Ticks),game.Ticks);
+            desk.Receive(new RollCall(drone,game.Ticks),game.Ticks);
+            team.Mission=null;
+            var free=new RollCall(team,game.Ticks+1);
+            Require(patrol.Scouting && group.OnMission && !patrol.ActiveOrder && !group.ActiveOrder,
+                "Expected two stationary teams on duty");
+            game.Complete(new Assignment { Side=f.Side, Type=Works.Bunker, Start=spot.Value, End=spot.Value });
+            var bunker=game.Structures[^1];
+            game.Tick();
+            Require(game.NeedsCrew(bunker) && group.Issued==0 && patrol.Scouting && patrol.Issued==0,
+                "Staffing interrupted a duty or anticipated the release report");
+
+            // The reverse can happen too. A new mission starts before its report.
+            desk.Receive(free,game.Ticks);
+            var point=team.Position+Vector2.left*100;
+            team.PendingAssignment=point;
+            game.Tick();
+            Require(!group.OnMission && group.Issued==0,"Staffing interrupted a pending assignment");
+            team.PendingAssignment=null;
+            team.Mission=new FireMission { Target=point };
+            game.Tick();
+            Require(team.Mission!=null && group.Issued==0,
+                "Staffing interrupted an unreported mission");
+            team.Mission=null;
+            game.Tick();
+            Require(group.Target==bunker.Id && patrol.Issued==0,"Thorn did not send the newly available team");
+            Require(game.Garrison(patrol,bunker) && group.Task==patrol.Task,
+                "Thorn's crew order disagreed with a direct player assignment");
+        }
+
         static void CheckReports(Skirmish game)
         {
             var team=game.Teams(1)[0];
@@ -780,6 +827,7 @@ namespace Siltline.Editor
             CheckFreightExit();
             CheckRollout();
             CheckActivity();
+            CheckCrewOrders();
             for (int i=0;i<roles.Length;i++)
             {
                 var role=roles[i];
