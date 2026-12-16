@@ -14,11 +14,10 @@ namespace Siltline
         readonly List<int> indices = new List<int>(9000);
         readonly List<((Vector2,float,float,int,int,int) shape,int start,int end)> rings=new(64);
         int ringCount, previousRings;
-        bool hadGrid;
         readonly Mesh mesh;
         readonly Material material;
         // The Orders shader takes linear vertex colours. Convert the HUD's
-        // sRGB swatches once, including the chart washes.
+        // sRGB swatches once.
         static Color GroundTint(Color32 tint,float alpha=1)
         {
             var linear=((Color)tint).linear;
@@ -248,42 +247,6 @@ namespace Siltline
             Ring(from,Mathf.Max(1.1f,stroke*6),stroke,tone,5);
         }
 
-        // Same cells as the chart. At strategic zoom sample more sparsely,
-        // keeping the amount of terrain work bounded by the viewport.
-        static readonly Color[] influence =
-        {
-            Color.clear, GroundTint(FieldHud.washes[1],.29f), GroundTint(FieldHud.washes[2],.31f),
-            GroundTint(FieldHud.washes[3],.39f)
-        };
-        void ControlGround()
-        {
-            var hud=play.Display;
-            hud.RefreshFieldControl();
-            Vector2 focus=play.Rig.Focus;
-            float span=play.Rig.Span;
-            int size=FieldHud.ZoneStep*Mathf.Max(1,Mathf.CeilToInt(span/90));
-            float reach=span*1.15f;
-            int x0=Mathf.Max(0,Mathf.FloorToInt((focus.x-reach)/size)*size);
-            int y0=Mathf.Max(0,Mathf.FloorToInt((focus.y-reach)/size)*size);
-            int x1=Mathf.Min(Battlefield.Width,Mathf.CeilToInt(focus.x+reach));
-            int y1=Mathf.Min(Battlefield.Height,Mathf.CeilToInt(focus.y+reach));
-            // Shared vertices blend the chart colours at territory boundaries.
-            int stride=(x1-x0+size-1)/size+1;
-            for (int y=y0;y<=y1+size-1;y+=size)
-            for (int x=x0;x<=x1+size-1;x+=size)
-            {
-                var p=new Vector2(Mathf.Min(x,Battlefield.Width),Mathf.Min(y,Battlefield.Height));
-                int n=points.Count;
-                colors.Add(influence[hud.ZoneAt(p)]);
-                points.Add(p.World(field.Elevation(p)+.15f+size*.021f));
-                if (x==x0 || y==y0) continue;
-                int prev=n-stride;
-                if (colors[n].a+colors[n-1].a+colors[prev].a+colors[prev-1].a==0) continue;
-                indices.Add(prev-1); indices.Add(n-1); indices.Add(n);
-                indices.Add(prev-1); indices.Add(n); indices.Add(prev);
-            }
-        }
-
         void SupplyGround()
         {
             var game=play.Game;
@@ -326,16 +289,13 @@ namespace Siltline
             ringCount=0;
             points.Clear();
             colors.Clear();
+            play.Display.GroundControl();
             if (play.Minimal || play.InAir) { Clear(); return; }
             // Iterate the concrete lists so per-frame enumerators stay unboxed.
             var units=play.Game.OwnDesk.Units;
             foreach (var g in units) play.Game.UpdateCourse(g);
             if (play.Display.SupplyOpen) { Clear(); return; }
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
-            bool grid=play.Display.FieldLayer==MapLayer.Control;
-            if (grid || hadGrid) indices.Clear();
-            if (grid) ControlGround();
-            int firstQuad=points.Count;
             if (play.Display.FieldLayer==MapLayer.Supply) SupplyGround();
             // Ground routes fade out as the HUD's screen routes fade in.
             fade = 1-play.Rig.Wideness;
@@ -430,21 +390,19 @@ namespace Siltline
                     if (play.Fitted && !play.Dragging) Ring(p,.36f,stroke,amber);
                 }
             }
-            // Only the control grid shares vertices. All remaining marks
-            // use the same quad indices even when every point has moved.
-            bool rebuild=grid || hadGrid || previous.Count!=points.Count;
-            hadGrid=grid;
+            // Every mark uses the same quad indices even as its points move.
+            bool rebuild=previous.Count!=points.Count;
             if (points.Count==0) { Clear(); return; }
             if (rebuild) Clear();
             mesh.SetVertices(points,0,points.Count,MeshUpdateFlags.DontRecalculateBounds);
             mesh.SetColors(colors);
             if (!rebuild) { mesh.RecalculateBounds(); return; }
-            for (int n=grid ? firstQuad : indices.Count/6*4;n<points.Count;n+=4)
+            for (int n=indices.Count/6*4;n<points.Count;n+=4)
             {
                 indices.Add(n); indices.Add(n+1); indices.Add(n+2);
                 indices.Add(n); indices.Add(n+2); indices.Add(n+3);
             }
-            mesh.SetTriangles(indices,0,grid ? indices.Count : points.Count/4*6,0);
+            mesh.SetTriangles(indices,0,points.Count/4*6,0);
         }
 
         void Clear()

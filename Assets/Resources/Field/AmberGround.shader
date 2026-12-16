@@ -34,6 +34,7 @@ Shader "Siltline/Amber ground"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "ReflectedSky.hlsl"
+            #include "Territory.hlsl"
 
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
@@ -343,6 +344,12 @@ Shader "Siltline/Amber ground"
                     half grazing=1-saturate(dot(n,eye));
                     color+=wet*SkyFill()*half3(.065,.112,.17)*grazing*grazing;
                     color += wet * sun.color * diffuse * .14h * pow(saturate(dot(n,h)),24);
+                }
+                if (_TerritoryWeight>0)
+                {
+                    half4 wash=Territory(xy/_Vale.xy);
+                    if (all(xy>=0) && all(xy<=_Vale.xy))
+                        color=lerp(color,wash.rgb,wash.a*_TerritoryWeight);
                 }
                 return half4(ValleyMist(MixFog(color,i.dirtFog.y),xy),1);
             }

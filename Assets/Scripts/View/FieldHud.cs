@@ -102,6 +102,15 @@ namespace Siltline
 
         protected override void OnDestroy()
         {
+            if (territory)
+            {
+                if (Shader.GetGlobalTexture(territoryMap)==territory)
+                {
+                    Shader.SetGlobalFloat(territoryWeight,0);
+                    Shader.SetGlobalTexture(territoryMap,Texture2D.blackTexture);
+                }
+                Destroy(territory);
+            }
             if (printMaterial) Destroy(printMaterial);
             if (sheetMesh) Destroy(sheetMesh);
             base.OnDestroy();

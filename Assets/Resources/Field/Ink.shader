@@ -14,6 +14,7 @@ Shader "Siltline/Ink"
             #pragma vertex Vert
             #pragma fragment Frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Territory.hlsl"
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
             struct Print { float4 clip:SV_POSITION; float2 uv:TEXCOORD0; half4 tint:COLOR; };
@@ -27,6 +28,9 @@ Shader "Siltline/Ink"
             }
             half4 Frag(Print i):SV_Target
             {
+                // One survey quad shares the field's control texture.
+                if (i.uv.x<-.5)
+                    return Territory(i.uv+float2(2,0))*i.tint;
                 // The sheet is 2048 x 4096; letterforms fill its top 576 rows.
                 float texels = fwidth(i.uv.y)*4096;
                 if (i.uv.y >= 1-576.0/4096)

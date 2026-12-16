@@ -1,0 +1,28 @@
+#ifndef SILTLINE_TERRITORY
+#define SILTLINE_TERRITORY
+
+TEXTURE2D(_TerritoryMap);
+half4 _TerritoryOwn, _TerritoryRival, _TerritoryDisputed;
+half _TerritoryWeight;
+
+// Each channel crosses one half at that side's reported frontier. Derivatives
+// keep the stroke fine at ground level and readable on the inset chart.
+half4 Territory(float2 uv)
+{
+    float2 presence = SAMPLE_TEXTURE2D_LOD(_TerritoryMap, sampler_LinearClamp, uv, 0).rg - .5;
+    float2 pixels = presence / max(fwidth(presence), .00025);
+    float outer = max(pixels.x, pixels.y);
+    float inner = min(pixels.x, pixels.y);
+    float edge = min(abs(outer),abs(inner));
+    half overlap = smoothstep(-.65,.65,inner);
+    half3 team = presence.x > presence.y ? _TerritoryOwn.rgb : _TerritoryRival.rgb;
+    half3 rim = lerp(team,_TerritoryDisputed.rgb,saturate(overlap + 1-smoothstep(.5,1.8,abs(inner))));
+    half3 stain = lerp(team,_TerritoryDisputed.rgb,overlap) * half3(.64,.61,.48);
+    half core = 1-smoothstep(.36,1.42,edge);
+    half glow = exp2(-.48*edge);
+    half fill = smoothstep(-1.25,1.25,outer)*(.25h+.1h*saturate(max(presence.x,presence.y)*6));
+    half line = saturate(.8h*core+.33h*glow);
+    half opacity = line + fill*(1-line);
+    return half4(lerp(stain,rim,line/max(opacity,.001h)),opacity);
+}
+#endif
