@@ -87,6 +87,15 @@ namespace Siltline.Editor
                 digger.Observe(map,machine.Key,Role.Mole,new Motion(machine,1,i*4),i*4,i,1.127f);
             Check(digger.Bucket.Mud>0 && digger.First.Grade==0 && digger.Second.Grade==0,
                 "bucket missed the wet cut or transferred mud to stationary tracks");
+
+            var edgeOfCut=dry+Vector2.right*3;
+            var scar=new[] { dry,dry+Vector2.up,edgeOfCut,dry+Vector2.down };
+            var points=Array.ConvertAll(scar,point=>FieldEffects.GroundPoint(map,point));
+            Check(!FieldEffects.Displaced(map,points,0),"new impact lost its ground");
+            map.Excavate(edgeOfCut-Vector2.up,edgeOfCut+Vector2.up);
+            Check(FieldEffects.Displaced(map,points,0),"old impact floated over a fresh trench");
+            points[2]=FieldEffects.GroundPoint(map,edgeOfCut);
+            Check(!FieldEffects.Displaced(map,points,0),"new mark on the trench floor lost its backing");
         }
     }
 }

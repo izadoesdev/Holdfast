@@ -1614,7 +1614,7 @@ namespace Siltline
             float floor=map.Elevation(spot);
             bool hard=map.Bridge(spot);
             bool powder=snow?.Stamp(SnowMark.Body,spot,along.Ground(),.28f,.35f,.8f)==true;
-            Mark(spot.World(floor+.05f),Vector3.right,Vector3.forward,.16f+Noise()*.08f,4,
+            Mark(GroundPoint(map,spot),Vector3.right,Vector3.forward,.16f+Noise()*.08f,4,
                 hard ? new Color32(70,66,60,185) : new Color32(30,23,17,210),0,true);
             if (!shown) return;
             var away=new Vector3(along.x,0,along.z).normalized;
@@ -1731,13 +1731,7 @@ namespace Siltline
             bool powder=false;
             if (!water && center.y<floor+.6f)
             {
-                powder=snow!=null && BlastSnow(spot,1.45f*size);
-                if (!powder)
-                {
-                    var mid=spot.World(floor+.05f);
-                    Mark(mid,Vector3.right,Vector3.forward,1.5f*size,8,Soot,0,true);
-                    Mark(mid,Vector3.right,Vector3.forward,.68f*size,6,ScorchCore,0,true);
-                }
+                powder=Scorch(spot,1.45f*size);
             }
             if (!InView(camera,center)) return;
             Shockwave(center,born,size);
@@ -1777,29 +1771,52 @@ namespace Siltline
                     (.5f+Noise()*.2f)*size,.42f,.75f,new Color(.21f,.18f,.16f,.36f));
         }
 
-        // The two soot layers share the cut's outline, independent of the
-        // visible particle count. Shift the darker core toward the long side.
-        bool BlastSnow(Vector2 spot,float radius)
+        // One footprint for snow displacement, exposed soil and fallout. The
+        // split between the dark centre and broken edge follows the ground too.
+        bool Scorch(Vector2 spot,float radius)
         {
             float angle=Mathf.Repeat(spot.x*.173f+spot.y*.47f,1)*2*Mathf.PI;
             var axis=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
-            if (!snow.Stamp(SnowMark.Blast,spot,axis,2*radius,2*radius)) return false;
-            Scorch(spot,angle,radius,rim.Length,Soot);
-            Scorch(spot+axis*(.09f*radius),angle+.41f,radius*.48f,5,ScorchCore);
-            return true;
-
-            void Scorch(Vector2 center,float turn,float scale,int sides,Color32 core)
+            bool powder=snow?.Stamp(SnowMark.Blast,spot,axis,2*radius,2*radius)==true;
+            bool hard=map.Bridge(spot) || map.OnRoad(spot);
+            var centre=GroundPoint(map,spot);
+            var previous=Edge(0);
+            for (int i=1;i<=rim.Length;i++)
             {
-                for (int k=0;k<sides;k++)
-                {
-                    float a=turn+k*2*Mathf.PI/sides;
-                    var ray=new Vector2(Mathf.Cos(a),Mathf.Sin(a));
-                    var p=center+ray*(scale*SnowSurface.BlastReach(spot,axis,ray));
-                    rim[k]=p.World(map.Elevation(p)+.05f);
-                }
-                Fan(center.World(map.Elevation(center)+.05f),sides,core,default);
+                var next=Edge(i%rim.Length);
+                var inner=NextScar(default);
+                scarAt[inner]=scarAt[inner+1]=centre;
+                scarAt[inner+2]=previous.soil;
+                scarAt[inner+3]=next.soil;
+                scarTint[inner]=scarTint[inner+1]=ScorchCore;
+                scarTint[inner+2]=previous.tint;
+                scarTint[inner+3]=next.tint;
+                var outer=NextScar(default);
+                scarAt[outer]=previous.soil;
+                scarAt[outer+1]=previous.tip;
+                scarAt[outer+2]=next.tip;
+                scarAt[outer+3]=next.soil;
+                scarTint[outer]=previous.tint;
+                scarTint[outer+1]=scarTint[outer+2]=new Color32(Soot.r,Soot.g,Soot.b,0);
+                scarTint[outer+3]=next.tint;
+                previous=next;
+            }
+            return powder;
+
+            (Vector3 soil,Vector3 tip,Color32 tint) Edge(int i)
+            {
+                float a=angle+i*(2*Mathf.PI/rim.Length);
+                var ray=new Vector2(Mathf.Cos(a),Mathf.Sin(a));
+                var d=ray*(radius*SnowSurface.BlastReach(spot,axis,ray));
+                float grit=Mathf.PerlinNoise(spot.x+ray.x*4,spot.y+ray.y*4);
+                var soil=GroundPoint(map,spot+d*(.3f+.3f*grit));
+                var tip=GroundPoint(map,spot+d*(hard ? .91f : .98f+.65f*grit));
+                var tint=hard || powder ? Soot : Color32.Lerp(Soot,new Color32(56,34,18,120),grit);
+                return (soil,tip,tint);
             }
         }
+
+        internal static Vector3 GroundPoint(Battlefield map,Vector2 at) => at.World(map.Elevation(at)+.05f);
 
         // Do not extrapolate past a miss. Reserve room for the entire irregular
         // rim (up to 1.25 times the nominal radius) on the same piece of wall.
@@ -1836,25 +1853,26 @@ namespace Siltline
             {
                 float a=turn+k*6.2832f/sides;
                 var p=center+(u*Mathf.Cos(a)+v*Mathf.Sin(a))*(radius*(.75f+.5f*Noise()));
-                if (ground) p.y=map.Elevation(p.Ground())+.05f;
+                if (ground) p=GroundPoint(map,p.Ground());
                 rim[k]=p;
             }
-            Fan(center,sides,core,stamp);
-        }
-
-        void Fan(Vector3 center,int sides,Color32 core,WallStamp stamp)
-        {
             var clear=core;
             clear.a=0;
             for (int k=0; k<sides; ++k)
             {
-                int n=scarCursor*4;
+                int n=NextScar(stamp);
                 scarAt[n]=center; scarAt[n+1]=center; scarAt[n+2]=rim[k]; scarAt[n+3]=rim[(k+1)%sides];
                 scarTint[n]=core; scarTint[n+1]=core; scarTint[n+2]=clear; scarTint[n+3]=clear;
-                wallStamps[scarCursor]=stamp;
-                scarCursor=(scarCursor+1)%ScarCount;
-                if (scarPending<ScarCount) ++scarPending;
             }
+        }
+
+        int NextScar(WallStamp stamp)
+        {
+            int n=scarCursor*4;
+            wallStamps[scarCursor]=stamp;
+            scarCursor=(scarCursor+1)%ScarCount;
+            if (scarPending<ScarCount) ++scarPending;
+            return n;
         }
 
         // A cutaway temporarily hides a facade. When the actual geometry changes

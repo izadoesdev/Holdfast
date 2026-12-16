@@ -91,6 +91,30 @@ namespace Siltline
         bool Intact(Vector2 p) => map.Routes.Free(p,Travel.Foot) && !map.Sheltered(p) &&
             map.CutWeight(p)<.08f && !map.Bridge(p) && map.Shore(p)>.08f;
 
+        // A new trench can pass under just the outer edge of an old impact.
+        // Retire only the pieces whose backing actually moved.
+        internal static bool Displaced(Battlefield field,Vector3[] points,int start)
+        {
+            for (int i=start;i<start+4;i++)
+            {
+                var p=points[i];
+                var at=p.Ground();
+                if (field.CutWeight(at)>.13f && Mathf.Abs(p.y-GroundPoint(field,at).y)>.01f) return true;
+            }
+            return false;
+        }
+
+        void ExcavateScars()
+        {
+            for (int i=0;i<ScarCount;i++)
+            {
+                int n=i*4;
+                if (scarTint[n].a==0 || wallStamps[i].Owner!=0 || !Displaced(map,scarAt,n)) continue;
+                System.Array.Clear(scarTint,n,4);
+                swept=true;
+            }
+        }
+
         void WeatherTracks(float time)
         {
             bool due=time>=nextWeather || time<trackTime;
@@ -103,6 +127,7 @@ namespace Siltline
             }
             if (rebuilt)
             {
+                if (trackCuts!=map.Cuts.Count) ExcavateScars();
                 trackCuts=map.Cuts.Count;
                 trackRevision=map.Routes.Revision;
                 for (int i=0;i<wraps.Length;i++)
