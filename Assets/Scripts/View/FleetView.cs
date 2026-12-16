@@ -490,11 +490,15 @@ namespace Siltline
 
             public void Deploy(Role role,in Motion pose,float dt,float impact,bool placed,Battlefield map)
             {
+                float collapse=Mathf.InverseLerp(Sunk,1,impact);
+                Sunk=impact;
                 if (mast)
                 {
-                    // Spring at the foot of the aerial follows measured body motion.
-                    var target=Vector2.ClampMagnitude(new Vector2(-Pitching,-Sway)*3.4f,9);
-                    if (!placed || pose.Dead) { mastTilt=mastRate=Vector2.zero; }
+                    // The aerial follows load transfer. A bank under a parked
+                    // chassis is already in the body rotation.
+                    var target=Vector2.ClampMagnitude(new Vector2(Pitching-Bed.x*Suspension,Sway-Bed.y*Suspension)*3.4f,9);
+                    if (!placed) mastTilt=mastRate=Vector2.zero;
+                    else if (pose.Dead) mastTilt*=1-collapse;
                     else for (float time=Mathf.Min(dt,.15f);time>0;time-=1f/90)
                     {
                         float h=Mathf.Min(time,1f/90);
@@ -503,8 +507,6 @@ namespace Siltline
                     }
                     mast.localRotation=Quaternion.Euler(mastTilt.x,0,mastTilt.y);
                 }
-                float collapse=Mathf.InverseLerp(Sunk,1,impact);
-                Sunk=impact;
                 if (!Cab && !Gate && !LeftDoor) return;
                 float previous=Work;
                 bool service=false;
@@ -589,6 +591,10 @@ namespace Siltline
                 // Retain the exact final pose through visibility changes.
                 if (f.Wear.Dirty) Opacity(f,f.Opacity,true);
                 f.DisplayPoint=f.Body.position;
+                // A wreck first seen from afar still needs its wheel contacts
+                // when the camera comes close. Keep the settled body fixed.
+                if (rig.Wheels.Length>0 && rig.Suspension!=groundBlend)
+                    RunningGear(f,pose,f.Body.rotation,f.DisplayPoint.y,false,1);
                 footing.Add(game.Map,rig,f.GroundTilt,f.Opacity);
                 if (age<FieldEffects.SmokeSeconds)
                     effects.Motor(role,f.DisplayPoint,f.Body.rotation,pose,f.Phase,age,0,rig);
@@ -1005,7 +1011,7 @@ namespace Siltline
                 var pivot=v.Axles[i];
                 var tyre=v.Tyres[i];
                 var local=Quaternion.Euler(tyre.Spin,tyre.Lock*Mathf.Rad2Deg,0);
-                if (impact>0) local=Quaternion.Euler(0,0,Mathf.Sign(pivot.x)*impact*(i%2==0 ? 21 : 11))*local;
+                if (impact>0) local=Quaternion.Euler(0,0,Mathf.Sign(pivot.x)*impact*(pivot.z<0 ? 21 : 11))*local;
                 if (groundBlend>0)
                 {
                     var point=chassis*pivot;
@@ -1034,7 +1040,9 @@ namespace Siltline
             void Slide(Transform belt)
             {
                 var point=belt.localPosition;
-                point.z=(point.x<0 ? v.Run.x : v.Run.y)-v.Pitch*.5f;
+                // Both detail belts are authored at zero travel.
+                float run=point.x<0 ? v.Run.x : v.Run.y;
+                point.z=run>v.Pitch*.5f ? run-v.Pitch : run;
                 belt.localPosition=point;
             }
         }
