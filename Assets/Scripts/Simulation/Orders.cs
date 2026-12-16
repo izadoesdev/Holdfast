@@ -511,7 +511,8 @@ namespace Siltline
                 record.CourseRevision=Map.Routes.Revision;
             }
             while (record.Course.Count>1 && (record.Position-record.Course[0]).sqrMagnitude<12 &&
-                (!covered || TrenchWalk.Open(Map,record.Position,record.Course[1])))
+                (covered ? TrenchWalk.Open(Map,record.Position,record.Course[1]) :
+                    Map.Routes.OpenSegment(record.Position,record.Course[1],record.Stats.Travel)))
                 record.Course.RemoveAt(0);
         }
 

@@ -59,6 +59,22 @@ namespace Siltline.Editor
             game.UpdateCourse(truck);
             if (!truck.ActiveOrder || truck.Course.Count==0 || game.AvailableTruck(truck))
                 throw new InvalidOperationException("A truck waiting to retry lost its route or became available");
+            // The nearby bend is still needed while the inside corner is closed.
+            var roads=game.Map.Routes;
+            var here=truck.Position;
+            var bend=here+Vector2.up*2;
+            var corner=here+new Vector2(2,1);
+            roads.Scenery(corner,.75f,Travel.Wheel,false);
+            truck.Course.Clear();
+            truck.Course.Add(bend);
+            truck.Course.Add(bend+Vector2.right*4);
+            truck.CourseRevision=roads.Revision;
+            game.UpdateCourse(truck);
+            if (truck.Course.Count!=2) throw new InvalidOperationException("Map cut a blocked corner");
+            roads.Scenery(corner,.75f,Travel.Wheel,true);
+            game.UpdateCourse(truck);
+            if (truck.Course.Count!=1) throw new InvalidOperationException("Map held an open corner");
+            truck.ClearCourse();
             var obstruction=truck.Feedback;
             if (truck.Reply!=OrderReply.HeldUp || truck.Activity!="Held up" || obstruction==team.Response)
                 throw new InvalidOperationException("Missing temporary obstruction report");

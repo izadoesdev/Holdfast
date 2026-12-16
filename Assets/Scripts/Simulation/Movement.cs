@@ -2269,8 +2269,10 @@ namespace Siltline
             }
             // Cut corners whenever the waypoint after next is in clear sight, so
             // a borrowed or grid-shaped path straightens out as people walk it.
-            if (mode!=Travel.Wheel && !FollowingTrench && tick>=detourAt && cursor + 1 < steps.Count && ((steps[cursor]-Position).sqrMagnitude < 6 || (tick+Key)%5 == 0) &&
-                nav.Cruise(Position,steps[cursor+1],mode)) ++cursor;
+            if (mode==Travel.Foot && !FollowingTrench && tick>=detourAt && cursor+1<steps.Count &&
+                ((steps[cursor]-Position).sqrMagnitude<6 || (tick+Key)%5==0) &&
+                nav.Cruise(Position,steps[cursor+1],mode) &&
+                (detourAt==0 || nav.ParkedClear(Position,steps[cursor+1],mode))) ++cursor;
             Vector2 next = steps[cursor], delta = next-Position;
             float distance = delta.magnitude;
             bool final = cursor == steps.Count-1;
@@ -2514,12 +2516,13 @@ namespace Siltline
             }
             if (Team.Stats.Human || pedestrian) return;
             var lateral=Vector2.Perpendicular(Facing)*4.6f;
+            bool Clear(Vector2 a,Vector2 b) => nav.Cruise(a,b) && nav.ParkedClear(a,b,Travel.Wheel,Driver);
             for (int pass=0;pass<2;pass++,lateral=-lateral)
             {
                 var near=center+lateral-Facing*5;
                 var far=center+lateral+Facing*5;
-                if (!nav.Cruise(Position,near) || !nav.Cruise(near,far) || !nav.Cruise(far,steps[cursor])) continue;
-                if (Vector2.Dot(steps[cursor]-center,Facing)<0) continue;
+                if (Vector2.Dot(steps[cursor]-center,Facing)<0 || !Clear(Position,near) ||
+                    !Clear(near,far) || !Clear(far,steps[cursor])) continue;
                 steps.Insert(cursor,far);
                 steps.Insert(cursor,near);
                 tailCursor=-1;

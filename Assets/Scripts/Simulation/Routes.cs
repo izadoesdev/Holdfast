@@ -731,6 +731,21 @@ namespace Siltline
         }
         internal readonly RoadGrid Walkers=new();
 
+        // A detour's temporary grid is gone by the time a walker or driver can
+        // drop its bend. Check the entire shortcut, including projected turns.
+        internal bool ParkedClear(Vector2 from,Vector2 to,Travel mode,RoadUser driver=null,Vector2? via=null)
+        {
+            float margin=mode==Travel.Wheel ? RoadUser.HalfWidth : 0;
+            foreach (var other in Traffic)
+            {
+                if (other==driver || !other.Parked && !other.Wreck) continue;
+                if (mode==Travel.Wheel && driver==null && !other.Wreck && other.At==from) continue;
+                if (other.BlocksStep(from,to,margin) || via is Vector2 turn &&
+                    (other.BlocksStep(from,turn,margin) || other.BlocksStep(turn,to,margin))) return false;
+            }
+            return true;
+        }
+
         // A parked body is a temporary obstacle for one search, not a
         // terrain revision. Save only the bits we set and never cache them.
         readonly List<int> temporary=new(128);

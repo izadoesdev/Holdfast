@@ -107,16 +107,7 @@ namespace Siltline
             var ahead=at+facing*(Reversing ? -lead : lead);
             if (project && (!nav.OpenSegment(at,ahead,Travel.Wheel,true) ||
                 !nav.OpenSegment(ahead,next,Travel.Wheel,true))) return false;
-            // The detour's temporary grid is gone. Keep its bend while a
-            // parked hull or wreck still occupies either approach.
-            foreach (var other in nav.Traffic)
-            {
-                if (!other.Wreck && (!other.Parked || other.At==at)) continue;
-                if (other.BlocksStep(at,next,RoadUser.HalfWidth) || project &&
-                    (other.BlocksStep(at,ahead,RoadUser.HalfWidth) ||
-                     other.BlocksStep(ahead,next,RoadUser.HalfWidth))) return false;
-            }
-            return true;
+            return nav.ParkedClear(at,next,Travel.Wheel,via:project ? ahead : null);
         }
 
         void Shift(bool reverse,float minimum=0)

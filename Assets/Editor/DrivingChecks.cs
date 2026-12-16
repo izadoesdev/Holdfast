@@ -143,7 +143,8 @@ namespace Siltline.Editor
             // clears the parked vehicle at the far end of the shortcut.
             var distant=start+Vector2.down*(RoadUser.MeetingRange+2);
             truck.Driver.Begin(distant,Vector2.down,false,distant,1);
-            if (motor.CanSkip(roads,at,axis,bend,distant+Vector2.down*8))
+            var beyond=distant+Vector2.down*8;
+            if (motor.CanSkip(roads,at,axis,bend,beyond) || roads.ParkedClear(at,beyond,Travel.Foot))
                 throw new InvalidOperationException("Dropped a bypass across the parked queue");
             truck.Lose(1);
             truck.Driver.Begin(parked,Vector2.down,false,parked,0);
@@ -151,7 +152,8 @@ namespace Siltline.Editor
             if (Skip()) throw new InvalidOperationException("Cut the bend into a wreck");
             roads.Wrecks.Clear();
             roads.Traffic.Clear();
-            if (!Skip()) throw new InvalidOperationException("Kept the bend after the wreck cleared");
+            if (!Skip() || !roads.ParkedClear(at,beyond,Travel.Foot))
+                throw new InvalidOperationException("Kept the bend after the wreck cleared");
         }
 
         static void ChangePickup(Vale layout,Vector2 start)
