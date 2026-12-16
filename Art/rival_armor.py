@@ -186,11 +186,18 @@ def warden():
     """A narrow scout with a long radiator bonnet and swept front wings."""
     m=FieldModel("Warden")
     d=m.detail
-    wheels(m,(-1.7,1.58),1.069,.646,.462,dished=True)
-    m.hull([(.548,1.421,4.956,.206,0,-.121),(.927,1.701,5.735,.182,0,-.354),
-            (1.356,1.662,5.204,.211,0,-.251)],"armor","hull")
-    # Narrow bonnet and standing grille ahead of the cab.
-    m.hull([(.894,1.501,2.871,.132,0,-1.826),(1.319,1.366,2.831,.164,0,-1.846),
+    front, rear = -1.7, 1.58
+    wheels(m,(front,rear),1.069,.646,.462,dished=True)
+    # Only the nose and footwell are full width below the wings. Leave the
+    # steering sweep open all the way back to the narrow dark frame.
+    m.hull([(.548,.766,3.823,.156,0,-.69),(.927,.824,4.472,.108,0,-.99),
+            (1.234,.824,4.086,.108,0,-.81)],"night")
+    m.hull([(.548,1.236,1.466,.126,0,rear),(.927,1.392,1.786,.098,0,rear+.05),
+            (1.51,1.392,1.662,.098,0,rear)],"night","armor",
+           {(j,i):"armor" for j in (0,1) for i in (3,4,5)})
+    m.hull([(.561,1.73,1.617,.103,0,-.069),(1.514,2.133,1.641,.093,0,-.069)],"armor")
+    m.block((0,1.114,-2.844),(1.39,.549,.795),"hull",.12)
+    m.hull([(1.176,.814,2.871,.132,0,-1.826),(1.399,1.366,2.831,.164,0,-1.846),
             (1.753,1.359,2.172,.167,0,-1.493)],"hull","panel",{(1,0):"grille"})
     m.rounded((0,1.122,-3.226),(1.159,.561,.163),"alloy",.038,rotation(-11),side={(1,0):"grille"})
     m.rounded((0,.829,-3.267),(2.146,.183,.261),"steel",.057)
@@ -199,49 +206,82 @@ def warden():
     bars(m,(0,1.761,-1.623),.961,.862)
     m.rounded((0,1.776,-.879),(1.121,.047,.396),"trim",.021,top="louver")
     # The enclosed driving compartment starts behind the front axle.
-    m.hull([(1.134,1.754,3.414,.196,0,.793),(1.563,2.218,3.078,.211,0,.869),
-            (2.048,1.684,2.217,.213,0,.912)],"hull","panel",
-           {(1,i):"glass" for i in (0,2,6)})
+    sill, eave = 1.563, 2.048
+    lower, upper = 1.109, .842
+    m.hull([(1.491,1.754,3.414,.196,0,.793),(sill,2*lower,3.078,.211,0,.869),
+            (eave,2*upper,2.217,.213,0,.912)],"hull","panel",{(1,0):"glass"})
     m.rounded((0,2.069,.913),(1.822,.087,2.267),"armor",.031,cut=.239)
     m.bar((0,1.551,-.688),(0,2.069,-.204),.077,.071,"armor")
     m.rounded((0,1.48,2.39),(1.597,.641,.233),"armor",.061,rotation(23))
+    m.block((0,1.319,2.419),(2.054,.169,.227),"armor",.044)
     m.block((0,1.322,2.552),(.527,.132,.046),"serial")
+    door, door_width = -.254, .967
+    # Sweep from left glass to right glass. The painted rims follow the
+    # cabin rake, with a dark return to each pane and a solid rear quarter.
+    jamb=door+door_width/2
+    post=jamb+.421
+    frame = ((.018,.082),(.079,.064),(.05,.013))
+    finish = {(j,i):tile for j,tile in enumerate(("night","hull","armor","hull","night"))
+              for i in range(4)}
+    for fore,aft in (((-.449,.017),(jamb,post)),((jamb+.062,post+.062),(1.556,1.362))):
+        layers=[]
+        for s,profile in ((-1,frame),(1,reversed(frame))):
+            for depth,edge in profile:
+                rake=(lower-upper)*edge/(eave-sill)
+                foot,head=s*(lower-rake+depth),s*(upper+rake+depth)
+                layers.append([(foot,sill+edge,aft[0]-edge),(head,eave-edge,aft[1]-edge),
+                               (head,eave-edge,fore[1]+edge),(foot,sill+edge,fore[0]+edge)])
+        m.sweep(layers,"glass",side=finish)
+    board_z = -.083
     for s in SIDES:
-        for z in (-1.7,1.58):
-            arch(m,s*1.027,z,.853,.674,.648)
-            m.bar((s*.69,.978,z-.584),(s*1.269,1.284,z-.559),.081,.094,"alloy")
-        m.rounded((s*1.06,.711,-.083),(.591,.129,1.507),"steel",.042,top="vent")
-        m.rounded((s*.698,1.452,-1.522),(.086,.303,1.556),"alloy",.031,
-                  side={(1,2 if s>0 else 6):"louver"})
+        for z in (front,rear):
+            arch(m,s*1.027,z,.906,.674,.648)
+            m.bar((s*.38,.923,z-.766),(s*1.269,1.146,z-.751),.081,.094,"alloy")
+        m.block((s*1.079,.704,board_z),(.568,.133,1.462),"alloy",.056,top="vent")
+        m.block((s*.698,1.526,-1.522),(1.556,.227,.086),"alloy",.031,
+                rotation(0,-90*s),front="louver")
         for i in range(6):
-            d.block((s*.744,1.448,-2.054+.22*i),(.052,.261,.049),"hull",rot=rotation(-16))
-        m.bar((s*1.095,1.554,1.354),(s*.834,2.062,1.266),.117,.118,"hull")
-        m.bar((s*1.057,1.555,.36),(s*.793,2.053,.422),.062,.074,"armor")
+            d.block((s*.744,1.526,-2.054+.22*i),(.052,.18,.049),"hull",rot=rotation(-16))
+        m.block((s*(upper+.032),eave,.693),(.118,.081,1.362),"night",.036)
         d.tube([(s*.935,1.731,-.408),(s*1.116,1.832,-.619),(s*1.167,2.046,-.629),
-                (s*.85,2.051,-.153)],.029,"steel",7)
+                (s*.741,2.051,-.088)],.029,"steel",7)
         d.rounded((s*1.163,1.973,-.625),(.145,.204,.072),"trim",.031,side={(1,4):"glass"})
         d.bar((s*.222,1.674,-.561),(s*.657,1.951,-.304),.026,.031,"trim")
         machines.jerrycan(d,(s*.824,1.8,2.184),90)
-        m.rounded((s*.879,1.113,-2.727),(.414,.362,.241),"hull",.066)
-        m.pipe((s*.879,1.129,-2.801),(s*.879,1.129,-2.908),.158,"steel",cap="lamp",n=14)
-        machines.cage(d,s*.879,1.129,-2.902,.314,.316)
-        m.rounded((s*.969,1.322,2.506),(.247,.161,.134),"trim",.022,side={(1,4):"red"})
+        x, y = s*.879, 1.129
+        m.rounded((x,y,-2.761),(.454,.386,.313),"hull",.045)
+        m.pipe((x,y,-2.886),(x,y,-2.951),.158,"steel",cap="lamp",n=14)
+        machines.cage(d,x,y,-2.901,.314,.316)
+        m.rounded((s*.97,1.319,2.513),(.247,.161,.134),"trim",.022,side={(1,4):"red"})
         rail(d,(s*.848,1.72,2.191),(s*.521,1.72,2.191),(0,.041,.162))
-        studs(d,(s*.849,1.266,-.824),(s*.849,1.266,.712),8,.028,"steel",(s,0,0))
-    # Full-height outside spare and a pair of cases on the opposite board.
-    m.lathe((-1.022,1.225,-.086),(-1.479,1.225,-.086),
+    # Carry the spare on its centre boss, clear of both sill and board.
+    x, hub = -1.617, 1.433
+    m.lathe((x+.457,hub,board_z),(x,hub,board_z),
             [(0,.469),(.185,.599),(.762,.599),(.927,.559),(1,.369),(.847,.317)],"tire",24,top="hub")
-    m.pipe((-1.396,1.225,-.086),(-1.533,1.225,-.086),.179,"armor",cap="steel",n=14)
+    m.pipe((-1.01,hub,board_z),(x-.042,hub,board_z),.106,"armor",.179,"steel",14)
     for u,v in circle(6):
-        y,z=1.225+u*.246,-.086+v*.246
-        d.pipe((-1.402,y,z),(-1.481,y,z),.033,"alloy",cap="steel",n=6)
-    rail(d,(-1.051,1.003,.65),(-1.051,1.421,.65),(-.117,0,0))
+        y,z=hub+.246*u,board_z+.246*v
+        d.pipe((x+.077,y,z),(x-.002,y,z),.033,"alloy",cap="steel",n=6)
     for u,v in circle(20):
-        d.bar((-1.12,1.225+.601*u,-.086+.601*v),(-1.346,1.225+.601*u,-.086+.601*v),
-              .051,.044,"rubber")
-    for z in (-.423,.225):
-        m.rounded((1.118,1.037,z),(.455,.59,.544),"olive",.044)
-        m.block((1.119,1.04,z),(.478,.618,.091),"web",.039)
+        y,z=hub+.601*u,board_z+.601*v
+        d.bar((x+.359,y,z),(x+.133,y,z),.051,.044,"rubber")
+    rail(d,(-1.051,1.003,.65),(-1.051,1.421,.65),(-.117,0,0))
+    # Stack the cases aft of the opposite door to leave a clear step.
+    for y in (.952,1.323):
+        m.rounded((1.157,y,.462),(.388,.353,.418),"olive",.043)
+        m.block((1.158,y,.462),(.409,.371,.081),"web",.03)
+    m.block((1.057,1.156,door),(.141,.803,door_width),"night",.026)
+    m.block((1.126,1.155,door),(.734,.072,.894),"panel",.094,rotation(0,0,-90))
+    m.block((1.337,.745,door),(.052,.066,.927),"steel")
+    d.block((1.163,1.054,door),(.039,.316,.678),"armor",.022)
+    for y in (.929,1.387):
+        d.block((1.157,y,door-.408),(.078,.114,.182),"alloy")
+        d.pipe((1.198,y-.087,door-.432),(1.198,y+.087,door-.432),.034,"steel",n=7)
+    d.block((1.161,1.396,door+.234),(.025,.117,.288),"trim")
+    rail(d,(1.161,1.396,door+.102),(1.161,1.396,door+.366),(.104,0,0))
+    for z in (door-.322,door+.322):
+        d.bar((1.186,.66,z),(1.365,.457,z),.062,.078,"alloy")
+    d.block((1.343,.468,door),(.201,.062,.758),"steel",.03,top="vent")
     roll(m,(-.666,1.929,1.955),(.666,1.929,1.955),.173)
     m.pipe((0,2.089,.915),(0,2.211,.915),.674,"trim",n=16)
     t=m.joint("Turret",(0,2.188,.915))

@@ -553,11 +553,18 @@ def warden():
     """Short patrol car with an open ring above a shallow, glazed crew well."""
     m = FieldModel("Warden")
     d = m.detail
-    stations = (-1.7,1.58)
-    wheels(m,stations,1.069,.595,.462)
-    m.hull([(.39,1.295,4.236,.236,0,0),(.858,1.59,4.896,.193,0,-.026),
-            (1.27,1.672,5.07,.238,0,-.026)],"dust","trim")
-    m.hull([(1.223,2.409,5.06,.279,0,-.026),(1.456,2.385,4.91,.254,0,0),
+    front, rear = -1.7, 1.58
+    door = (front+rear)/2
+    wheels(m,(front,rear),1.069,.595,.462)
+    # The dark tub steps in farther at the steering axle. The painted body
+    # starts above the tread even at full compression.
+    m.hull([(.39,.784,4.236,.17,0,0),(.858,.89,4.896,.12,0,-.026),
+            (1.406,.89,5.07,.12,0,-.026)],"night")
+    m.block((0,.996,rear),(1.4,.841,1.682),"night",.096)
+    m.block((0,1.111,door),(2.376,.995,1.48),"armor",.068)
+    m.block((0,1.177,-2.443),(2.21,.473,.183),"armor",.05)
+    m.block((0,1.062,2.338),(2.15,.691,.187),"armor",.061)
+    m.hull([(1.394,2.409,5.06,.279,0,-.026),(1.456,2.385,4.91,.254,0,0),
             (1.635,2.252,3.863,.237,0,.435),(2.042,1.953,2.602,.231,0,.216)],
            "armor","hull",{(1,0):"hull",(2,0):"glass",(2,1):"glass",(2,7):"glass"})
     m.rounded((0,2.057,.206),(2.013,.114,2.709),"hull",.033,cut=.232)
@@ -566,47 +573,66 @@ def warden():
     m.rounded((0,.896,-2.545),(2.374,.226,.263),"alloy",.041,cut=.117)
     m.block((0,1.556,-1.936),(.9,.048,.879),"team",rot=rotation(-10.6))
     m.block((0,.903,-2.688),(.47,.138,.033),"serial")
-    lights(m,.926,1.314,-2.514)
+    lamp_x, lamp_y, lamp_z = .926, 1.314, -2.514
+    lights(m,lamp_x,lamp_y,lamp_z)
     for i in range(-5,6):
         d.block((i*.104,1.166,-2.587),(.04,.352,.034),"steel")
+    # The outside and dark return of the wing share a rolled lip.
+    # Each corner gives (z, height) and its offset to the outside.
+    flap, crown = .876, 1.449
+    rim = [(flap,.688,.05,0),(.774,1.292,.048,.027),(.626,crown,.024,.055)]
+    rim += [(-z,y,-dz,dy) for z,y,dz,dy in reversed(rim)]
+    profile = [(z+dz,y+dy) for z,y,dz,dy in rim]+[(z-dz,y-dy) for z,y,dz,dy in reversed(rim)]
+    finish = {(0,i):"night" for i in range(len(rim),len(profile)-1)}
+    finish[0,2] = "panel"
     for s in SIDES:
-        # Four flared arches with a running board and recessed door in between.
-        for z in stations:
-            m.hull([(1.262,.638,1.769,.084,s*1.008,z),(1.393,.596,1.416,.092,s*1.008,z)],
-                   "dust","panel")
-            for end in SIDES:
-                m.bar((s*1.004,1.317,z+end*.775),(s*1.004,.715,z+end*.869),
-                      .556,.081,"armor",.025)
-            d.tube([(s*1.29,.711,z-.892),(s*1.31,1.31,z-.781),(s*1.31,1.365,z-.64),
-                    (s*1.31,1.365,z+.64),(s*1.31,1.31,z+.781),(s*1.29,.711,z+.892)],.024,"alloy")
-            d.block((s*1.089,.486,z+.893),(.487,.413,.044),"rubber",rot=rotation(6))
-            # Recessed arch markers stay on the body as the wheels turn.
-            end=z+(-.556 if z<0 else .556)
-            d.rounded((s*1.306,1.321,end),(.06,.088,.201),"trim",.017)
-            d.block((s*1.342,1.321,end),(.026,.063,.141),"amber" if z<0 else "red",.009)
-            studs(d,(s*1.288,1.318,z-.58),(s*1.288,1.318,z+.58),7,.023,"steel",(s,0,0))
-        m.rounded((s*.999,1.128,-.048),(.388,.974,1.479),"armor",.062)
-        m.rounded((s*1.193,1.146,-.048),(.081,.853,1.323),"panel",.023)
-        m.block((s*1.236,1.303,-.046),(.037,.32,1.328),"team")
-        m.rounded((s*1.092,.645,-.048),(.521,.091,1.469),"steel",.027,top="vent")
+        for z,offset,marker in ((front,-.516,"amber"),(rear,.516,"red")):
+            m.sweep([[(s*1.06+dx,y,z+dz) for dz,y in profile] for dx in (-.26,.26)],
+                    "armor",side=finish)
+            d.tube([(s*1.32,y,z+dz) for dz,y,_,_ in rim],.024,"alloy")
+            d.block((s*1.089,.486,z+flap),(.487,.413,.044),"rubber",rot=rotation(6))
+            d.block((s*1.34,crown,z+offset),(.061,.093,.204),"trim",.017)
+            d.block((s*1.376,crown,z+offset),(.026,.063,.141),marker,.009)
+            # A short ribbed boot sits against the return, clear of the tread.
+            d.lathe((s*1.087,.717,z-.839),(s*1.087,1.337,z-.673),
+                    [(0,.057),(.42,.057),(.45,.086),(.57,.086),(.6,.065),
+                     (.65,.086),(.77,.086),(.8,.065),(.85,.086),(1,.086)],"alloy",6)
+        # Sweep out to the jamb, then back to the painted door skin.
+        m.hull([(1.16,.951,1.45,.092,0,0),(1.28,.922,1.42,.084,0,0),
+                (1.28,.842,1.338,.064,0,0),(1.225,.798,1.291,.051,0,0)],
+               "armor","panel",{(2,i):"night" for i in range(8)},
+               rotation(0,0,-90*s),(0,1.14,door))
+        m.block((s*1.228,1.282,door),(.016,.288,1.281),"team")
+        m.block((s*1.104,.651,door),(.506,.106,1.446),"alloy",.058,top="vent")
+        d.block((s*1.354,.685,door),(.048,.052,1.332),"steel")
+        d.tube([(s*1.125,.618,door-.521),(s*1.356,.491,door-.461),
+                (s*1.356,.491,door+.461),(s*1.125,.618,door+.521)],.037,"alloy",8)
+        d.block((s*1.356,.491,door),(.112,.096,.792),"rubber",.028,top="steel")
+        # Fold the painted edge back to a dark seal around the glass.
         cant=rotation(0,0,s*20)
-        m.rounded((s*1.059,1.821,-.252),(.111,.473,1.286),"trim",.027,cant,cut=.055)
-        m.block((s*1.111,1.819,-.252),(.033,.323,1.127),"glass",.016,cant)
-        m.block((s*1.134,1.83,-.542),(.041,.39,.065),"hull",rot=cant)
+        window=Vector((s*1.071,1.821,-.183))
+        m.hull([(-.071,.486,1.398,.052,0,0),(.1,.461,1.378,.044,0,0),
+                (.1,.383,1.292,.029,0,0),(.032,.332,1.236,.019,0,0)],
+               "armor","night",{(2,i):"night" for i in range(8)},
+               cant @ rotation(0,0,-90*s),window)
+        m.block(window+cant @ Vector((s*.042,0,0)),(.024,.356,1.263),"glass",rot=cant)
+        m.block((s*1.157,1.83,-.502),(.062,.433,.081),"hull",rot=cant)
+        m.block((s*1.075,2.025,-.183),(.178,.067,1.354),"armor",.022)
         m.rounded((s*.96,1.319,2.473),(.465,.221,.168),"trim",.022)
-        m.block((s*.97,1.319,2.563),(.305,.123,.026),"red",.012)
-        m.block((s*.979,1.53,-1.917),(.283,.055,.66),"alloy",.018,rotation(-10.6),top="louver")
+        m.block((s*.97,1.319,2.567),(.305,.123,.026),"red",.012)
+        m.block((s*.979,1.547,-1.933),(.283,.094,.624),"alloy",.018,rotation(-5),top="louver")
         d.tube([(s*1.091,1.636,-.992),(s*1.373,1.798,-.986),
                 (s*1.373,1.951,-.92)],.022,"alloy",7)
         d.rounded((s*1.373,1.934,-.898),(.145,.261,.096),"trim",.03,side={(1,4):"glass"})
         d.bar((s*.13,1.676,-1.482),(s*.695,1.782,-1.384),.031,.037,"coal")
-        d.tube([(s*1.209,1.512,.173),(s*1.29,1.512,.172),
-                (s*1.29,1.512,.435),(s*1.209,1.512,.435)],.022,"steel")
+        d.block((s*1.229,1.471,.289),(.024,.099,.355),"trim",.012)
+        d.tube([(s*x,1.471,z) for x,z in ((1.228,.146),(1.333,.146),
+                                         (1.333,.432),(1.228,.432))],.026,"steel")
         for y in (.875,1.388):
-            d.block((s*1.246,y,-.664),(.057,.123,.205),"alloy",.015)
-            d.pipe((s*1.278,y-.081,-.651),(s*1.278,y+.081,-.651),.031,"steel",n=8)
-        studs(d,(s*1.24,.797,-.612),(s*1.24,.797,.519),8,.021,"alloy",(s,0,0))
-        cage(d,s*.926,1.313,-2.606,.433,.204)
+            d.block((s*1.252,y,-.664),(.095,.123,.205),"alloy",.015)
+            d.pipe((s*1.302,y-.091,-.674),(s*1.302,y+.091,-.674),.035,"steel",n=8)
+        studs(d,(s*1.224,.797,-.612),(s*1.224,.797,.519),6,.021,"alloy",(s,0,0))
+        cage(d,s*lamp_x,lamp_y,lamp_z-.05,.433,.204)
         d.tube([(s*.627,.81,-2.578),(s*.627,.756,-2.763),
                 (s*.827,.756,-2.763),(s*.827,.81,-2.578)],.039,"steel",8)
         # Lash the packs to the canted shoulders, clear of the rotating ring.
@@ -623,6 +649,8 @@ def warden():
     # rim and its two cheek plates turn, leaving the well open from above.
     x,z=.268,-.122
     m.pipe((x,2.077,z),(x,2.237,z),.72,"trim",.68,cap="night",n=24)
+    d.rounded((x,2.264,z+.016),(.49,.082,.491),"tarp",.033)
+    d.rounded((x,2.345,z+.298),(.548,.264,.143),"canvas",.043,rotation(9))
     t=m.joint("Turret",(x,2.445,z))
     t.sweep([[(x+r*u,y,z+r*v) for u,v in circle(24)]
              for y,r in ((2.201,.68),(2.404,.664),(2.482,.716),(2.521,.687),
@@ -642,35 +670,30 @@ def warden():
 
 
 def patrol_kit(m):
-    """Twin rear cases, a tow cable and folding steps below the doors."""
+    """Twin rear cases, roof lamps and a tow cable."""
     d=m.detail
+    tilt=rotation(11)
     for s in SIDES:
         x=s*.41
-        m.rounded((x,1.783,2.309),(.729,.408,.539),"armor",.058,rotation(11),top="panel")
+        m.rounded((x,1.783,2.309),(.729,.408,.539),"armor",.058,tilt,top="panel")
         for dx in (-.229,.229):
-            m.block((x+dx,1.796,2.32),(.072,.424,.541),"web",.021,rotation(11))
-            d.rounded((x+dx,1.792,2.595),(.108,.114,.034),"steel",.01,rotation(11))
+            m.block((x+dx,1.796,2.32),(.072,.424,.541),"web",.021,tilt)
+            d.rounded((x+dx,1.792,2.595),(.108,.114,.034),"steel",.01,tilt)
         d.tube([(x-.127,1.956,2.259),(x-.119,2.066,2.279),
                 (x+.119,2.066,2.279),(x+.127,1.956,2.259)],.023,"alloy",7)
         d.tube([(s*.84,1.58,2.171),(s*.84,1.58,2.621),(s*.742,1.58,2.692),
                 (s*.072,1.58,2.692),(s*.072,1.58,2.161)],.034,"steel",8)
-        d.tube([(s*1.125,.618,-.562),(s*1.343,.521,-.557),(s*1.356,.491,-.488),
-                (s*1.356,.491,.423),(s*1.343,.521,.492),(s*1.125,.618,.492)],.037,"alloy",8)
-        for z in (-.439,.423):
-            d.pipe((s*1.356,.491,z-.047),(s*1.356,.491,z+.047),.053,"rubber",n=8)
         m.rounded((s*.742,2.137,-.938),(.419,.152,.244),"alloy",.031,side={(1,0):"lamp"})
         d.tube([(s*.502,2.083,-.991),(s*.502,2.207,-1.037),(s*.554,2.241,-1.063),
                 (s*.888,2.241,-1.063),(s*.945,2.191,-1.055),(s*.945,2.067,-1.011)],.023,"steel",7)
-        for z in (-1.782,-2.176):
-            d.rounded((s*1.076,1.512 if z<-2 else 1.581,z),(.071,.069,.159),"alloy",.016,rotation(-10.6))
         # The fairlead and tow cable sit ahead of the radiator.
         d.pipe((s*.497,.987,-2.696),(s*.497,1.199,-2.696),.058,"steel",n=9)
         d.bar((s*.527,.859,-2.548),(s*.527,1.145,-2.713),.082,.077,"alloy")
     m.rounded((0,1.078,-2.615),(1.036,.255,.167),"trim",.034)
     for y in (.991,1.167):
         d.pipe((-.462,y,-2.69),(.462,y,-2.69),.043,"steel",n=10)
-    for j in range(3):
-        d.tube([(.383*u,1.074+.076*v,-2.746-.046*j) for u,v in circle(16)+[(1,0)]],.022,"rope",7)
+    coil = 3*circle(16)+[(1,0)]
+    d.tube([(.383*u,1.074+.076*v,-2.724-.0024*i) for i,(u,v) in enumerate(coil)],.022,"rope",7)
 
 
 def fender(m, half, front, back, axle, y, ceiling, gap, tile):
