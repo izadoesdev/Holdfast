@@ -12,7 +12,7 @@ namespace Siltline
         internal struct ContactShape
         {
             public Vector2 At, Along;
-            public float Half, Radius, Top;
+            public float Half, Radius, Top, Grade;
 
             public Vector2 Closest(Vector2 p,float inset=0)
             {
