@@ -358,6 +358,23 @@ namespace Siltline
             return Join(Pair(stores,site.Goal)," stores  /  ",ReportLabel(site.ReportedAt));
         }
 
+        (string status,Color32 tint) SiteLabel(Site site,bool supply)
+        {
+            if (site.Lost) return (site.Capture>0 && site.Capture<1 ?
+                Phrase("{0}% reclaimed",Mathf.Min(99,Mathf.RoundToInt((1-site.Capture)*100))) : "Lost",accent);
+            if (site.Capture>0) return (Phrase("{0}% overrun",Mathf.Min(99,Mathf.RoundToInt(site.Capture*100))),accent);
+            if (!site.Node) return (null,site.Type==Works.Clinic?calm:ice);
+            bool home=site==Game.Sites[0];
+            if (home && !supply) return (null,ice);
+            int stock=Game.ReportedStores(site);
+            string status=home?Phrase("{0} stores",stock):
+                Join(stock<0?"Awaiting report":Pair(stock,site.Goal),stock<0?null:" stores",
+                    site.Priority==Urgency.Paused?" / paused":null,Game.RadioCut(site)?" / radio cut":null);
+            if (stock<0 || site.Priority==Urgency.Paused) return (status,quiet);
+            bool low=Site.LowSupply(stock,site.Goal);
+            return (status,supply ? (low?accent:calm) : (low?amber:ice));
+        }
+
         string InboundLabel() => Game.Sites[0].Lost ? "Main FOB lost" : Game.Inbound.State==Freight.Homebound ?
             Game.Inbound.Activity : Join(Game.Inbound.Activity,Phrase(" / {0}s",Game.Inbound.Remaining));
 
@@ -933,23 +950,7 @@ namespace Siltline
                 float alpha=type is Works.ForwardBase or Works.Research || site.Host!=null?1:district;
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+(site.Host?.Height??4.23f)),out var p))
                 {
-                    string status=site.Lost ? site.Capture>0 && site.Capture<1 ?
-                        Phrase("{0}% reclaimed",Mathf.Min(99,Mathf.RoundToInt((1-site.Capture)*100))) : "Lost" :
-                        site.Capture>0 ? Phrase("{0}% overrun",Mathf.Min(99,Mathf.RoundToInt(site.Capture*100))) : null;
-                    // Stock as headquarters last heard it, and the road's priority.
-                    bool node=site.Node && i>0;
-                    if (status==null && i==0 && FieldLayer==MapLayer.Supply) status=StockReport(site);
-                    if (status==null && node)
-                        status=Join(site.Reported<0?"Awaiting report":Pair(site.Reported,site.Goal),site.Reported<0?null:" stores",
-                            site.Priority==Urgency.Paused?" / paused":null,
-                            Game.RadioCut(site)?" / radio cut":null);
-                    var tint=site.Lost||site.Capture>0?accent:type==Works.Clinic?calm:
-                        node && (site.Priority==Urgency.Paused || site.Reported<0)?quiet:node && site.Reported*4<site.Goal?amber:ice;
-                    if (FieldLayer==MapLayer.Supply && site.Node && !site.Lost && site.Capture<=0)
-                    {
-                        int stock=Game.ReportedStores(site);
-                        tint=stock<0 || site.Priority==Urgency.Paused?quiet:stock*4<=site.Goal?accent:calm;
-                    }
+                    var (status,tint)=SiteLabel(site,FieldLayer==MapLayer.Supply);
                     var action=site.Lost ? Action.Block : type switch
                     {
                         Works.ForwardBase=>Action.Base, Works.Outpost=>Action.Outpost,

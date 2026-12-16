@@ -17,7 +17,7 @@ namespace Siltline
             public bool Interrupted => InterruptedRoad(Road);
             public bool Valid => Site!=null || Group!=null;
             public bool Truck => Group?.Role==Role.Hauler;
-            public bool Low => Site!=null?Stock>=0 && Stock*4<=Goal:AmmoShort(Group) || Siltline.Group.LowSupply(Stock,Goal);
+            public bool Low => Site!=null?Siltline.Site.LowSupply(Stock,Goal):AmmoShort(Group) || Siltline.Group.LowSupply(Stock,Goal);
             public bool Paused => Site?.Priority==Urgency.Paused;
             public bool Covered => Inbound>0 || Service!=null || Road?.State==Freight.Loading;
             public int Missing

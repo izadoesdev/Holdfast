@@ -276,7 +276,7 @@ namespace Siltline
                 if (!game.CanSupplyTo(site)) continue;
                 int stores=game.ReportedStores(site);
                 var color=site.Priority==Urgency.Paused || stores<0?Color.gray:
-                    site.Run?.State==Freight.Blocked || stores*4<=site.Goal?red:green;
+                    site.Run?.State==Freight.Blocked || Siltline.Site.LowSupply(stores,site.Goal)?red:green;
                 Ring(site.Position,site.Plan.Radius+1,stroke*2,color);
                 if (stores>0) Ring(site.Position,game.Own.ResupplyReach,stroke,blue,3);
                 if (site.Parent is { Lost:false }) Dashes(site.Parent.Position,site.Position,stroke*1.8f,color);

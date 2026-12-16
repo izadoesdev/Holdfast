@@ -33,6 +33,7 @@ namespace Siltline.Editor
                 typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
                 var hud=root.AddComponent<FieldHud>();
                 hud.BindSupplyCheck(field);
+                StockReports(game,hud);
                 var (_,post)=SupplyChecks.Network(game,game.Company);
                 var home=game.Sites[0];
                 var first=game.Groups[2];
@@ -96,6 +97,30 @@ namespace Siltline.Editor
                 TruckReports(game,hud,post);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        static void StockReports(Skirmish game,FieldHud hud)
+        {
+            // Keep the depot full so a live inventory read would hide a reported shortage.
+            var depot=new Site { Type=Works.Depot, Ammo=480 };
+            game.Sites.Add(depot);
+            void Check(int stock,bool low)
+            {
+                depot.Reported=stock;
+                var shown=hud.CheckLowStock(depot);
+                Require(Site.LowSupply(stock,depot.Goal)==low && shown==(low,low,low),
+                    $"depot {stock}/{depot.Goal} expected low={low}, field/overlay/board {shown}");
+            }
+            Check(119,true);
+            Check(120,true);
+            Check(121,false);
+            Check(-1,false);
+            depot.Target=0;
+            Check(0,false);
+            depot.Target=7;
+            Check(1,true);
+            Check(2,false);
+            game.Sites.Remove(depot);
         }
 
         static Rect CheckTags(FieldHud hud,Vector2 size,Site home,int count,Group focus=null,

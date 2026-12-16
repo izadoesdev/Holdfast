@@ -859,6 +859,7 @@ namespace Siltline
         {
             Works.ForwardBase => 720, Works.Depot => 480, Works.Outpost => 240, _ => 0
         };
+        internal static bool LowSupply(int stock,int goal) => goal>0 && stock>=0 && stock<=goal/4;
         public bool Node => Type is Works.ForwardBase or Works.Depot or Works.Outpost;
         // What this side's command post last heard of the stock here, and when.
         public int Reported { get; internal set; } = -1;

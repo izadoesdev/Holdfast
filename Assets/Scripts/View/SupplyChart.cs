@@ -979,6 +979,13 @@ namespace Siltline
 
         internal TruckReport CheckTruck(Group group) => Report(group);
 
+        internal (bool field,bool overlay,bool board) CheckLowStock(Site site)
+        {
+            ReadNetwork();
+            return (SiteLabel(site,false).tint.Equals(amber),SiteLabel(site,true).tint.Equals(accent),
+                FindStop(site,null).Low);
+        }
+
         internal (Rect area,Vector2? stop,List<(Vector2 a,Vector2 b)> leg) PreviewSupply(
             Vector2 resolution,Group focus=null,Vector2 pointer=default)
         {
