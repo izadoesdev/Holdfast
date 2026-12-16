@@ -1,5 +1,6 @@
 """Build the model library, Unity FBXs, team paint and in-game portraits in one pass."""
 import argparse
+from contextlib import contextmanager, nullcontext
 from itertools import chain, tee
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -34,6 +35,7 @@ def free_aid():
     for family in (free_cars,free_municipal,free_rural,free_reserve,free_river,free_rail,free_air):
         for model in family.models():
             if model.name!="FreeFieldBus":
+                model.portrait_folder = hud.FREE_PREVIEWS/family.__name__.removeprefix("free_")
                 yield model
 
 def free_machines():
@@ -179,35 +181,39 @@ def studio(scene):
     scene.camera.data.type = "ORTHO"
 
 
-# Drone operators share the scout's head portraits.
-MUSTER_ROLES = [role for role in people.LIVERY if role != "Drone"]
-
-
 def muster_sheet(chosen, free=False):
-    roles = {"Free"+role if free else role for role in MUSTER_ROLES}
+    roles = {"Free"+role if free else role for role in hud.MUSTER_ROLES}
     family = "free_people" if free else "people"
     path = hud.FREE_MUSTER if free else hud.MUSTER
     selected = roles if chosen is None or family in chosen else roles & chosen
     if not selected:
         return None
-    rows = (len(roles)*len(FACES)+15)//16
-    size = (2048,rows*128)
+    assert len(FACES)==hud.FACES_PER_ROLE and set(hud.MUSTER_ROLES)==set(people.LIVERY)-{"Drone"}
     if selected == roles:
-        return Image.new("RGBA",size)
+        return Image.new("RGBA",hud.MUSTER_SIZE)
     if not path.exists():
         raise SystemExit(f"Missing {path.name}. Bake --only {family} before patching individual portraits.")
-    return hud.load(path,size)
+    return hud.load(path,hud.MUSTER_SIZE)
 
 
 def render_still(scene, path):
-    scene.render.filepath = str(path)
-    if "FINISHED" not in bpy.ops.render.render(write_still=True):
-        raise SystemExit(f"Could not render {path.name}")
+    # A cancelled render can leave a partial file at Blender's output path.
+    if path.exists():
+        raise FileExistsError(path)
+    render = scene.render
+    original = render.filepath
+    try:
+        render.filepath = str(path)
+        if "FINISHED" not in bpy.ops.render.render(write_still=True):
+            raise SystemExit(f"Could not render {path.name}")
+    finally:
+        render.filepath = original
+    return hud.cutout(path,(render.resolution_x,render.resolution_y))
 
 
 def muster(scene, group, sheet):
     """Patch this role's head choices on the shared HUD sheet."""
-    first = MUSTER_ROLES.index(group.name.removeprefix("Free"))*len(FACES)
+    first = hud.MUSTER_ROLES.index(group.name.removeprefix("Free"))*len(FACES)
     body = next(o for o in group.objects if o.type=="MESH" and not o.hide_render)
     faces = body.data.shape_keys.key_blocks
     cam = scene.camera
@@ -216,32 +222,49 @@ def muster(scene, group, sheet):
     cam.data.ortho_scale = .546
     cam.location = Vector((0,.057,1.598)) + view*38
     render = scene.render
-    original = render.resolution_x,render.resolution_y,render.filepath,scene.cycles.samples
+    original = render.resolution_x,render.resolution_y,scene.cycles.samples
+    heads = []
     try:
         render.resolution_x = render.resolution_y = 180
         scene.cycles.samples = 16
         with TemporaryDirectory() as tmp:
-            path = Path(tmp)/"face.png"
             for n in range(len(FACES)):
                 if n:
                     face = faces[f"Face{n}"]
                     original_value = face.value
                     face.value = 1
                 try:
-                    render_still(scene,path)
+                    with render_still(scene,Path(tmp)/f"face{n}.png") as image:
+                        heads.append(image.resize(hud.FACE_SIZE,Image.Resampling.LANCZOS))
                 finally:
                     if n:
                         face.value = original_value
-                slot = first+n
-                with hud.load(path,(render.resolution_x,render.resolution_y)) as image:
-                    sheet.paste(image.resize((120,120),Image.Resampling.LANCZOS),
-                                (4+slot%16*128,4+slot//16*128))
     finally:
-        render.resolution_x,render.resolution_y,render.filepath,scene.cycles.samples = original
+        render.resolution_x,render.resolution_y,scene.cycles.samples = original
+    for slot,head in enumerate(heads,first):
+        sheet.paste(head,hud.face_box(slot))
 
 
-def portrait(scene, group, sheet=None, folder=hud.PORTRAIT_DIR, view=None):
-    folder.mkdir(parents=True, exist_ok=True)
+@contextmanager
+def portrait_files():
+    # A later face or a failed HUD pack must leave the previous set intact.
+    with TemporaryDirectory(dir=ROOT, prefix=".") as tmp:
+        files = {}
+
+        def stage(path):
+            path.parent.mkdir(parents=True,exist_ok=True)
+            files[path] = Path(tmp)/path.name
+            return files[path]
+
+        yield stage,Path(tmp)
+        for path,ready in files.items():
+            ready.replace(path)
+
+
+def portrait(scene, group, sheet=None, folder=hud.PORTRAIT_DIR, view=None, *, stage=None):
+    if stage is None:
+        with portrait_files() as (output,_):
+            return portrait(scene,group,sheet,folder,view,stage=output)
     role = group.name.removeprefix("Free")
     view = view or Vector((1.16, 1, .716))
     if role in people.LIVERY:
@@ -258,22 +281,22 @@ def portrait(scene, group, sheet=None, folder=hud.PORTRAIT_DIR, view=None):
     center = (bounds.min(0)+bounds.max(0))*.5
     cam.location = q @ Vector(center) + view.normalized()*38
     cam.data.ortho_scale = max(np.ptp(bounds, axis=0)[:2])*1.092
-    render_still(scene,folder / f"{group.name}.png")
-    if folder==hud.PORTRAIT_DIR and role in people.LIVERY:
-        # Frame the eyes and the chest patch rather than the outstretched hands.
-        cam.data.ortho_scale = .806
-        cam.location = Vector((0,.056,1.476)) + view.normalized()*38
-        bust = "Bust"+group.name
-        samples = scene.cycles.samples
-        scene.cycles.samples = 32
-        try:
-            render_still(scene,folder / f"{bust}.png")
-        finally:
-            scene.cycles.samples = samples
-        if role in MUSTER_ROLES:
-            muster(scene,group,sheet)
-        return group.name,bust
-    return (group.name,)
+    render_still(scene,stage(folder / f"{group.name}.png")).close()
+    if folder!=hud.PORTRAIT_DIR or role not in people.LIVERY:
+        return (group.name,)
+    # Frame the eyes and the chest patch rather than the outstretched hands.
+    cam.data.ortho_scale = .806
+    cam.location = Vector((0,.056,1.476)) + view.normalized()*38
+    bust = "Bust"+group.name
+    samples = scene.cycles.samples
+    scene.cycles.samples = 32
+    try:
+        render_still(scene,stage(folder / f"{bust}.png")).close()
+    finally:
+        scene.cycles.samples = samples
+    if role in hud.MUSTER_ROLES:
+        muster(scene,group,sheet)
+    return group.name,bust
 
 
 def triangles(group):
@@ -308,7 +331,7 @@ def display_model(group, offset):
         obj.hide_set(obj.hide_render)
 
 
-def free_collection(scene, mat, skip_portraits):
+def free_collection(scene, mat, stage):
     """Pack the whole art collection without putting display models in the player."""
     import free_civic, free_crews, free_industry, free_props
     families = (free_people, free_light, free_freight, free_fleet, free_works,
@@ -334,9 +357,9 @@ def free_collection(scene, mat, skip_portraits):
             for obj in group.objects:
                 obj.hide_render = obj.name.endswith(("_Site","_Frame","_Debris","_Breach","_LOD1"))
             bpy.context.view_layer.update()
-            if not skip_portraits:
+            if stage:
                 view = Vector((.39,1,.32)) if family in (free_crews,free_props) else None
-                portrait(scene,group,folder=ROOT/"Builds"/"FreeTowns"/label,view=view)
+                portrait(scene,group,folder=hud.FREE_PREVIEWS/label,view=view,stage=stage)
             group.hide_render = True
             groups.append(group)
             print(triangles(group),flush=True)
@@ -345,15 +368,17 @@ def free_collection(scene, mat, skip_portraits):
 
 def bake():
     args = selection()
-    chosen = args.only
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     mat = Paints()
     studio(scene)
+    batch = nullcontext((None,None)) if args.skip_portraits else portrait_files()
     if args.free_towns:
-        groups = free_collection(scene,mat,args.skip_portraits)
-        save_library(scene,groups,"FreeTowns",14,28)
+        with batch as (stage,_):
+            groups = free_collection(scene,mat,stage)
+            save_library(scene,groups,"FreeTowns",14,28)
         return
+    chosen = args.only
     models = catalogue(chosen)
     sheet = None if args.skip_portraits else muster_sheet(chosen)
     free_sheet = None if args.skip_portraits else muster_sheet(chosen,free=True)
@@ -362,40 +387,45 @@ def bake():
         paint.paint_kit(MODELS)
     groups = []
     rendered = []
-    free_rendered = False
-    for m in models:
-        # Like the cached fleet, village and grove painters, refresh once per
-        # selected atlas. The unrigged distance model also needs this sheet.
-        if m.atlas is UNIFORM and UNIFORM.name not in mat.cache:
-            paint_uniform()
-            mat(UNIFORM)
-        group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
-        # Export the common material slot for Unity. Show the faction's own
-        # paint in the editable Blender collection.
-        if m.name.startswith(("Rival","Free")) and m.atlas.name in ("Uniform","VehicleWorks"):
-            for obj in group.objects:
-                if obj.type=="MESH":
-                    obj.active_material=mat(m.atlas,"_Rival" if m.name.startswith("Rival") else "_Free")
-        groups.append(group)
-        if not args.skip_portraits and m.name in hud.PORTRAITS:
-            rendered.extend(portrait(scene, group, sheet))
-        elif not args.skip_portraits and m.name in hud.FREE_PORTRAITS:
-            portrait(scene, group, free_sheet)
-            free_rendered = True
-        group.hide_render = True
-        print(triangles(group), flush=True)
-    if chosen is None:
-        save_library(scene,groups)
-    if rendered:
-        regions = ["--portraits", *rendered]
+    free_rendered = []
+    sheets = {}
+    with batch as (stage,folder):
+        for m in models:
+            # Like the cached fleet, village and grove painters, refresh once per
+            # selected atlas. The unrigged distance model also needs this sheet.
+            if m.atlas is UNIFORM and UNIFORM.name not in mat.cache:
+                paint_uniform()
+                mat(UNIFORM)
+            group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
+            # Export the common material slot for Unity. Show the faction's own
+            # paint in the editable Blender collection.
+            if m.name.startswith(("Rival","Free")) and m.atlas.name in ("Uniform","VehicleWorks"):
+                for obj in group.objects:
+                    if obj.type=="MESH":
+                        obj.active_material=mat(m.atlas,"_Rival" if m.name.startswith("Rival") else "_Free")
+            groups.append(group)
+            if stage and m.name in hud.PORTRAITS:
+                rendered.extend(portrait(scene,group,sheet,stage=stage))
+            elif stage and (m.name in hud.FREE_EDITOR or hasattr(m,"portrait_folder")):
+                target = getattr(m,"portrait_folder",hud.PORTRAIT_DIR)
+                free_rendered.extend(portrait(scene,group,free_sheet,target,stage=stage))
+            group.hide_render = True
+            print(triangles(group), flush=True)
+        if chosen is None:
+            save_library(scene,groups)
         if sheet is not None:
-            hud.save(sheet,hud.MUSTER)
-            regions.append("--muster")
-        hud.main(regions)
-    if free_rendered:
+            sheets[hud.MUSTER] = sheet
         if free_sheet is not None:
-            hud.save(free_sheet,hud.FREE_MUSTER)
-        hud.main(["--free-towns"])
+            sheets[hud.FREE_MUSTER] = free_sheet
+        for names,faces,flags in ((rendered,sheet,[]),(free_rendered,free_sheet,["--free-towns"])):
+            if not names:
+                continue
+            regions = [*flags,"--portraits",*names]
+            if faces is not None:
+                regions.append("--muster")
+            hud.main(regions,rendered=folder,sheets=sheets)
+    for path,image in sheets.items():
+        hud.save(image,path)
     suffix = "; Siltline.blend unchanged" if chosen is not None else ""
     print(f"Exported {len(groups)} models under {ROOT/'Assets'}{suffix}.")
 
