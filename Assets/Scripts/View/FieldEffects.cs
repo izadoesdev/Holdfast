@@ -61,7 +61,7 @@ namespace Siltline
         int cursor, pending, scarCursor, scarPending, nextMote, moteSpan;
         bool swept, started;
         int firedThrough=-1;
-        float last, scarLast, lastTick, quietAfter = float.MinValue;
+        float lastUpload, lastTick;
         uint noise = 0x2545f491;
 
         // How hard this frame's blasts should jolt the view, 0 to 1.
@@ -106,10 +106,12 @@ namespace Siltline
 
         readonly Landscape landscape;
         readonly SnowSurface snow;
+        readonly Vector3[] swiftOrbits;
 
         internal FieldEffects(Battlefield map,Transform parent,Landscape land)
         {
             this.map = map;
+            swiftOrbits=SwiftOrbits(map);
             landscape=land;
             snow=land.Snow;
             dust = new Material(Resources.Load<Shader>("Field/Orders"));
@@ -232,22 +234,11 @@ namespace Siltline
             Jolt=0;
             System.Array.Clear(flashes,0,flashes.Length);
             float tick=game.Ticks+fraction;
+            // WeatherTracks records this frame's phase. Publish pending marks
+            // even when the field clock has stopped or been set back.
+            if (time<=trackTime) lastUpload=float.NegativeInfinity;
             WeatherTracks(time);
-            if (pending>0 && time-last > .081f)
-            {
-                Rewrite(tracks,imprints,null,cursor,pending,Count);
-                last=time;
-                pending=0;
-            }
             RefreshWalls(field,field.WallCount);
-            if (swept || scarPending>0 && time-scarLast > .081f)
-            {
-                if (swept) Rewrite(scars,scarAt,scarTint,0,ScarCount,ScarCount);
-                else Rewrite(scars,scarAt,scarTint,scarCursor,scarPending,ScarCount);
-                scarLast=time;
-                scarPending=0;
-                swept=false;
-            }
             vertices.Clear(); sparks.Clear();
             var view = camera.transform;
             var right = view.right;
@@ -275,21 +266,32 @@ namespace Siltline
             Burning.Clear();
             bool clearing=map.Cleared.Count>0 && game.Ticks-map.Cleared[^1].tick<42;
             float wildlife=1-Mathf.InverseLerp(14,32,camera.orthographicSize);
-            if (wildlife>0) BirdFlight(camera,time,wildlife);
-            if (map.Layout.Winter)
+            if (wildlife>0)
             {
-                if (wildlife>0) Snow(camera,time,right,up,wildlife);
-            }
-            else
-            {
-                if (camera.orthographicSize<20) Washing(camera,time);
-                if (camera.orthographicSize<14) Seeds(camera,time,right,up);
+                var air=new AirView(camera);
+                BirdFlight(air,time,wildlife);
+                if (map.Layout.Winter) Snow(air,AirCenter(camera,7,pixel),time,right,up,wildlife);
+                else
+                {
+                    if (air.Height<20) Washing(camera,time);
+                    if (air.Height<14) Seeds(air,AirCenter(camera,0,pixel),time,right,up);
+                }
             }
             if (clearing) Clearing(camera,tick,time,right,up,game.Viewer);
             if (collapses.Count!=0) Rubble(camera,tick);
             if (fleet.Count!=0) Fleet(camera,time,right,up);
             if (waves.Count>0) DrawWaves(tick,pixel);
-            if (tick<=quietAfter) Motes(tick,toward,right,up,pixel);
+            if (moteSpan>0) Motes(tick,toward,right,up,pixel);
+            // Landings in Spawn and Motes can write the last marks before pause.
+            if (swept || (pending>0 || scarPending>0) && time-lastUpload>.081f)
+            {
+                if (pending>0) Rewrite(tracks,imprints,null,cursor,pending,Count);
+                if (swept) Rewrite(scars,scarAt,scarTint,0,ScarCount,ScarCount);
+                else if (scarPending>0) Rewrite(scars,scarAt,scarTint,scarCursor,scarPending,ScarCount);
+                pending=scarPending=0;
+                swept=false;
+                lastUpload=time;
+            }
             if (map.Smoke.Count!=0) GroundSmoke(camera,game,tick,pixel,field.RevealEnemies);
             if (pixel<.045f) field.SmokeBreaks(this,toward,pixel);
             if (game.Shots.Count!=0 || field.GrenadePoses.Count!=0 || game.Shells.Count!=0) Gunfire(camera,game,tick,toward,right,up,pixel,field);
@@ -485,16 +487,56 @@ namespace Siltline
             }
         }
 
+        // The field lens is orthographic. Leave room for wings and camera shake.
+        readonly struct AirView
+        {
+            public readonly float Width,Height;
+            readonly Matrix4x4 eye;
+
+            public AirView(Camera camera)
+            {
+                eye=camera.worldToCameraMatrix;
+                Height=camera.orthographicSize;
+                Width=Height*camera.aspect;
+            }
+
+            public bool Contains(Vector3 point,float radius=0)
+            {
+                var p=eye.MultiplyPoint3x4(point);
+                return Mathf.Abs(p.x)<=Width*1.1f+radius && Mathf.Abs(p.y)<=Height*1.1f+radius;
+            }
+        }
+
+        const float SwiftAcross=36, SwiftAlong=29;
+
+        // Give each pair a level circuit over the ridges it crosses. Following
+        // the ground at each wingbeat would pitch the birds over every bank.
+        static Vector3[] SwiftOrbits(Battlefield field)
+        {
+            const int columns=Battlefield.Width/80, rows=Battlefield.Height/84;
+            var centers=new Vector3[columns*rows];
+            for (int i=0;i<centers.Length;i++)
+            {
+                var at=new Vector2(39+80*(i%columns),(i/columns+.5f)*Battlefield.Height/rows);
+                float ground=0;
+                for (int j=0;j<8;j++)
+                {
+                    float angle=j*Mathf.PI*.25f;
+                    var offset=new Vector2(SwiftAcross*Mathf.Cos(angle),SwiftAlong*Mathf.Sin(angle));
+                    ground=Mathf.Max(ground,field.Bed(at+offset));
+                }
+                centers[i]=at.World(ground+17);
+            }
+            return centers;
+        }
+
         // Low river groups and higher swifts circling the fields in loose pairs.
         // All flight paths use the game clock, including the staggered wingbeats.
-        void BirdFlight(Camera camera,float time,float opacity)
+        void BirdFlight(in AirView air,float time,float opacity)
         {
             const float length=Battlefield.Height+80;
-            const int columns=Battlefield.Width/80, rows=Battlefield.Height/84;
-            const float margin=.05f, orbitRadius=42;
-            var eye=camera.worldToCameraMatrix;
-            float top=camera.orthographicSize*(1+2*margin), right=top*camera.aspect;
-            for (int i=map.Layout.HasRiver ? 0 : 9;i<9+2*columns*rows;i++)
+            const float orbitRadius=SwiftAcross+6; // include lateral drift and lift
+            for (int i=map.Layout.HasRiver ? 0 : 9;i<9+2*swiftOrbits.Length;i++)
             {
                 float t=time-i%3*.42f;
                 float bend=t*.97f+i*1.7f;
@@ -514,25 +556,19 @@ namespace Siltline
                 else
                 {
                     int pair=(i-9)/2;
-                    float x=39+80*(pair%columns), z=(pair/columns+.5f)*Battlefield.Height/rows;
-                    // The 36 m orbit plus perpendicular drift and lift fits
-                    // within 36 + sqrt(5² + 3²) metres of this pair's centre.
-                    if ((i-9)%2==0)
+                    var center=swiftOrbits[pair];
+                    if ((i-9)%2==0 && !air.Contains(center,orbitRadius))
                     {
-                        var center=eye.MultiplyPoint3x4(new Vector3(x,17,z));
-                        if (Mathf.Abs(center.x)>right+orbitRadius || Mathf.Abs(center.y)>top+orbitRadius)
-                        {
-                            ++i;
-                            continue;
-                        }
+                        ++i;
+                        continue;
                     }
                     float orbit=time*(.19f+.022f*(pair%4))+pair*4.7f+(i%2)*.18f;
                     float a=Mathf.Cos(orbit),b=Mathf.Sin(orbit);
-                    p=new Vector3(x+a*(32+i%2*4),17+3*Mathf.Sin(t*.53f+i),z+b*29+5*Mathf.Cos(bend*.27f));
+                    p=center+new Vector3(a*(i%2==0 ? 32 : SwiftAcross),3*Mathf.Sin(t*.53f+i),
+                        b*SwiftAlong+5*Mathf.Cos(bend*.27f));
                     ahead=new Vector3(-b,0,a).normalized;
                 }
-                var screen=camera.WorldToViewportPoint(p);
-                if (screen.x< -margin || screen.x>1+margin || screen.y< -margin || screen.y>1+margin) continue;
+                if (!air.Contains(p)) continue;
                 var side=Vector3.Cross(Vector3.up,ahead);
                 float flap=.22f+.88f*Mathf.Sin(t*26+i)*Mathf.Clamp01(Mathf.Sin(t*2.4f+i)*2);
                 var back=new Color(.044f,.052f,.066f,.9f*fade);
@@ -549,25 +585,39 @@ namespace Siltline
             }
         }
 
-        // World-anchored cells keep floating seed heads still when the camera
-        // pans on pause. Fade to zero before recycling at the upwind edge.
-        // Sample the same world-space flurry when panning back. The field
-        // clock freezes on pause; the existing smoke mesh batches the flakes.
-        void Snow(Camera camera,float time,Vector3 right,Vector3 up,float fade)
+        // Centre the sampling grid where the lens crosses the airborne layer.
+        // Only the search window follows the camera. The cells stay in world space.
+        Vector3 AirCenter(Camera camera,float height,float pixel)
         {
             var view=camera.transform;
-            var center=view.position-view.forward*((view.position.y-7)/view.forward.y);
+            var ray=new Ray(view.position,view.forward);
+            float distance=0;
+            for (float step=camera.farClipPlane*.5f;step>pixel;step*=.5f)
+            {
+                var p=ray.GetPoint(distance+step);
+                if (p.y>height+Mathf.Max(0,map.Bed(p.Ground()))) distance+=step;
+            }
+            return ray.GetPoint(distance);
+        }
+
+        void Snow(in AirView air,Vector3 center,float time,Vector3 right,Vector3 up,float fade)
+        {
             int left=Mathf.FloorToInt(center.x/3),bottom=Mathf.FloorToInt(center.z/3);
-            float size=.045f+.0017f*camera.orthographicSize;
+            float size=.045f+.0017f*air.Height;
             for (int i=-15;i<=15;i++)
             for (int j=-15;j<=15;j++)
             {
                 float x=3*(i+left),z=3*(j+bottom);
                 float seed=Mathf.Repeat(Mathf.Sin(x*12.38f+z*57.17f)*753.3f,1);
-                float age=Mathf.Repeat(seed+time*(.12f+.06f*Mathf.Repeat(seed*13,1)),1);
-                float dx=age*5+Mathf.Sin(time*1.7f+seed*25);
-                float dz=age+3*Mathf.Repeat(seed*41,1);
-                var p=new Vector3(x+dx,14-12*age,z+dz);
+                float rate=.12f+.06f*Mathf.Repeat(seed*13,1);
+                float age=Mathf.Repeat(seed+time*rate,1);
+                // Use the terrain at the downwind end of the fall. A bank
+                // rises into the path of the flake without lifting it back up.
+                var drift=Wind/rate;
+                var at=new Vector2(x+drift.x,z+3*Mathf.Repeat(seed*41,1)+drift.z);
+                var p=at.World(Mathf.Max(0,map.Bed(at))+14-12*age)-drift*(1-age);
+                p.x+=Mathf.Sin(time*1.7f+seed*25);
+                if (!air.Contains(p)) continue;
                 float alpha=fade*Mathf.Clamp01((44-(p-center).magnitude)*.125f);
                 if (alpha<=0) continue;
                 alpha*=Mathf.Clamp01(Mathf.Min(age*10,(1-age)*8));
@@ -575,12 +625,10 @@ namespace Siltline
             }
         }
 
-        void Seeds(Camera camera,float time,Vector3 right,Vector3 up)
+        void Seeds(in AirView air,Vector3 center,float time,Vector3 right,Vector3 up)
         {
-            var view=camera.transform;
-            var center=view.position-view.forward*(view.position.y/view.forward.y);
-            float reach=camera.orthographicSize*(camera.aspect+1)+5;
-            float opacity=1-Mathf.InverseLerp(5,14,camera.orthographicSize);
+            float reach=air.Width+air.Height+5;
+            float opacity=1-Mathf.InverseLerp(5,14,air.Height);
             const int step=4;
             for (int x=Mathf.FloorToInt((center.x-reach)/step)*step;x<center.x+reach;x+=step)
             for (int z=Mathf.FloorToInt((center.z-reach)/step)*step;z<center.z+reach;z+=step)
@@ -592,8 +640,7 @@ namespace Siltline
                 float gust=Landscape.Gust(time,at.x,at.y);
                 float height=1.32f+.76f*Mathf.Sin(seed*13+time*1.37f)+.56f*gust;
                 var p=at.World(Mathf.Max(0,map.Elevation(at))+height);
-                var screen=camera.WorldToViewportPoint(p);
-                if (screen.x<0 || screen.x>1 || screen.y<0 || screen.y>1) continue;
+                if (!air.Contains(p)) continue;
                 float alpha=opacity*Mathf.Sin(age*Mathf.PI)*(.24f+.45f*gust);
                 Puff(p,right*.047f,up*.042f,new Color(1.54f,1.31f,.79f,alpha));
                 if (x%12==0 && z%8==0 && map.Shore(at)>1)
@@ -659,7 +706,7 @@ namespace Siltline
                     float fade=Mathf.Clamp01((path.Stop+.37f-age)/.37f)*Mathf.Clamp01((2-age)*4);
                     var tint=new Color(.26f,.19f,.13f,fade);
                     float turn=12*Mathf.Max(0,Mathf.Min(2,path.Hit)-age);
-                    var n=path.Normal==Vector3.zero ? Vector3.up : path.Normal;
+                    var n=path.Normal;
                     var across=Vector3.Cross(dir,n).normalized;
                     float rise=.16f*Mathf.Sin(turn);
                     var edge=Vector3.Cross(n,across)*(.16f*Mathf.Cos(turn))+n*rise;
@@ -1101,7 +1148,6 @@ namespace Siltline
             m.Kind=kind; m.At=at; m.Velocity=velocity; m.Born=born; m.Life=life; m.Size=size; m.Tint=tint;
             m.Land=float.MaxValue;
             m.Turn=(byte)(Noise()*PuffCount);
-            quietAfter=Mathf.Max(quietAfter,born+life/Skirmish.Step);
             return ref m;
         }
 
@@ -1148,7 +1194,6 @@ namespace Siltline
             m.Fall=9.8f;
             Land(ref m,floor,size*.56f,lifetime);
             m.Life=Mathf.Min(lifetime,m.Land+(m.Bounce.Wet ? 0 : rest));
-            quietAfter=Mathf.Max(quietAfter,born+m.Life/Skirmish.Step);
         }
 
         // A spark or fragment, drawn as the streak it leaves in `trail` seconds.
@@ -1195,7 +1240,9 @@ namespace Siltline
             public Debris(Battlefield field,LandingSurface surface,Vector3 at,Vector3 velocity,
                 float fall,float radius,float limit,float resilience=1)
             {
-                Hit=Landing(field,surface,at,velocity,fall,radius,limit,out Contact,out Normal,out bool water);
+                // An arc that outlives the piece has no new surface to align to.
+                Normal=Vector3.up;
+                Hit=Landing(field,surface,at,velocity,fall,radius,limit,out Contact,ref Normal,out bool water);
                 Wet=water;
                 Stop=Hit;
                 rest=Contact;
@@ -1213,7 +1260,7 @@ namespace Siltline
                 var tangent=velocity+Normal*incoming;
                 float loss=(hard ? .19f : .41f)*incoming;
                 rebound=Normal*(incoming*elasticity)+Vector3.MoveTowards(tangent,Vector3.zero,loss);
-                Stop=Hit+Landing(field,surface,Contact,rebound,fall,radius,limit-Hit,out rest,out Normal,out water);
+                Stop=Hit+Landing(field,surface,Contact,rebound,fall,radius,limit-Hit,out rest,ref Normal,out water);
                 Wet=water;
             }
 
@@ -1231,7 +1278,7 @@ namespace Siltline
             }
 
             static float Landing(Battlefield field,LandingSurface surface,Vector3 at,Vector3 velocity,
-                float fall,float radius,float limit,out Vector3 point,out Vector3 normal,out bool water)
+                float fall,float radius,float limit,out Vector3 point,ref Vector3 normal,out bool water)
             {
                 // Sweep horizontally in less than a terrain cell. Sample the
                 // costly triangle patch only near contact, including when a
@@ -1257,7 +1304,7 @@ namespace Siltline
                     point.y=Floor(point,out normal,out water);
                     return hi;
                 }
-                point=normal=Vector3.zero;
+                point=Vector3.zero;
                 water=false;
                 return float.PositiveInfinity;
 
@@ -1852,27 +1899,17 @@ namespace Siltline
 
         void Motes(float tick,Vector3 toward,Vector3 right,Vector3 up,float pixel)
         {
-            // Advance past retired slots only. Delayed births and long-lived
-            // particles can outlast their neighbours. A negative start wraps
-            // to the tail, drawn last to preserve blending and stain order.
-            int first=nextMote-moteSpan;
-            while (first<nextMote && motes[first<0 ? first+MoteCount : first].Life<=0) ++first;
-            moteSpan=nextMote-first;
-            if (moteSpan==0) return;
-            if (nextMote>0) DrawMotes(Mathf.Max(0,first),nextMote,tick,toward,right,up,pixel);
-            if (first<0) DrawMotes(first+MoteCount,MoteCount,tick,toward,right,up,pixel);
-        }
-
-        void DrawMotes(int startIndex,int endIndex,float tick,Vector3 toward,Vector3 right,Vector3 up,float pixel)
-        {
             // Clods and sparks stay a pixel or so across however far out the view is.
             float speck=pixel*1.3f, thread=Mathf.Max(.012f,pixel*.9f), scale=Mathf.Clamp(pixel*24,1,3.5f);
-            for (int i=startIndex; i<endIndex; ++i)
+            // Oldest first, even across a wrap. Keep the span from the first
+            // survivor, including delayed births, after settling any skipped landings.
+            int first=nextMote-moteSpan;
+            moteSpan=0;
+            for (int i=first; i<nextMote; ++i)
             {
-                ref var m=ref motes[i];
+                ref var m=ref motes[i<0 ? i+MoteCount : i];
                 if (m.Life<=0) continue;
                 float age=(tick-m.Born)*Skirmish.Step;
-                if (age<0) continue;
                 if (m.Kind==Kind.Drop && age>=m.Land)
                 {
                     if (!m.Bounce.Wet)
@@ -1881,6 +1918,8 @@ namespace Siltline
                     continue;
                 }
                 if (age>=m.Life) { m.Life=0; continue; }
+                if (moteSpan==0) moteSpan=nextMote-i;
+                if (age<0) continue;
                 float k=age/m.Life;
                 var p=Where(m,age);
                 var c=m.Tint;
