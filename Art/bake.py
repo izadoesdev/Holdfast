@@ -397,7 +397,7 @@ def bake():
             hud.save(free_sheet,hud.FREE_MUSTER)
         hud.main(["--free-towns"])
     suffix = "; Siltline.blend unchanged" if chosen is not None else ""
-    print(f"Exported {len(groups)} models to {MODELS}{suffix}.")
+    print(f"Exported {len(groups)} models under {ROOT/'Assets'}{suffix}.")
 
 
 def save_library(scene, groups, name="Siltline", columns=8, pitch=20):

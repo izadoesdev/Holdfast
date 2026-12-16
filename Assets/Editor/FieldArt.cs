@@ -8,6 +8,7 @@ namespace Siltline.Editor
     public static class FieldArt
     {
         const string Folder = "Assets/Resources/Field/";
+        internal const string EditorModels = "Assets/Editor/Models";
         [Serializable] sealed class Take { public string name; public int start, end; public bool once; }
         [Serializable] sealed class Timeline { public Take[] clips; }
 
@@ -28,9 +29,12 @@ namespace Siltline.Editor
             // the old remap but no generated material, leaving a magenta model.
             // Several models share each atlas. Import its team variants once per refresh.
             var materials = new Dictionary<string,Material> { ["Field colors"] = main };
-            foreach (var id in AssetDatabase.FindAssets("t:Model", new[] { Folder + "Models" }))
+            foreach (var id in AssetDatabase.FindAssets("t:Model", new[] { Folder + "Models", EditorModels }))
             {
                 string path = AssetDatabase.GUIDToAssetPath(id);
+                if (path.StartsWith(EditorModels + "/", StringComparison.Ordinal) &&
+                    System.IO.File.Exists(Folder + "Models/" + System.IO.Path.GetFileName(path)))
+                    throw new InvalidOperationException($"Editor model also present in player resources: {path}");
                 var importer = (ModelImporter)AssetImporter.GetAtPath(path);
                 string model = System.IO.Path.GetFileNameWithoutExtension(path);
                 bool readable = Structure.Enterable(model) && !importer.isReadable;

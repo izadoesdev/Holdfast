@@ -762,10 +762,26 @@ namespace Siltline.Editor
                 Require(bus.transform.Find(Profile.FieldBus.FreeModel+"_"+part),"Branik bus missing "+part);
             foreach (var model in new[]{"FreeCommand","FreeBunkhouse","FreeClinic","FreeRelay","FreeDepot","Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
                 Require(Resources.Load<GameObject>("Field/Models/"+model),"missing "+model);
+            // District bookings use portraits of these sites. Only their transports spawn.
+            static GameObject EditorSite(string model) =>
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{FieldArt.EditorModels}/{model}.fbx");
+            var works=Resources.Load<Material>("Field/Materials/VehicleWorks");
+            foreach (var name in new[]{"Barracks","MotorPool","Watchtower"})
+            {
+                Require(!Array.Exists(Blueprint.Catalog,p=>p.Model==name),name+" needs a player model");
+                foreach (var model in new[]{name,"Free"+name})
+                {
+                    var site=EditorSite(model);
+                    Require(site && works && site.GetComponentInChildren<MeshRenderer>()?.sharedMaterial==works,
+                        model+" missing editor model or works paint");
+                }
+            }
             // Each imported smoke anchor must sit in its own octagonal pipe rim.
             foreach (var (model,count) in new[]{("Command",1),("Clinic",1),("Barracks",2)})
             {
-                var body=Resources.Load<GameObject>("Field/Models/"+model).transform;
+                var asset=model=="Barracks" ? EditorSite(model) : Resources.Load<GameObject>("Field/Models/"+model);
+                Require(asset,model+" missing flue model");
+                var body=asset.transform;
                 var shell=body.Find(model);
                 var mesh=shell.GetComponent<MeshFilter>().sharedMesh;
                 using var data=MeshUtility.AcquireReadOnlyMeshData(mesh);
