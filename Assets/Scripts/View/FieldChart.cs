@@ -857,6 +857,7 @@ namespace Siltline
                     Join(" / ",info) : " / Request teams");
             }
             else if (over && action==Action.PlanWatch) hint="Change the teams requested for this outpost";
+            else if (over && action==Action.Man) hint="Click to request an available crew";
             else if (over && action==Action.Care) hint=CareInfo(Game.Sites[id]);
             else if (over && action==Action.SupplySite) hint=StockReport(Game.Sites[id]);
             else if (over && action==Action.SupplyUnit) hint=UnitStores(Game.OwnGroups[id]);
