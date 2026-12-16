@@ -101,7 +101,8 @@ namespace Siltline
         Vector2 surveyedAt=new(float.NaN,0), openFace, alertFace;
         int surveyRevision, openGround, openMask, watchUntil, relievedAt, standToAt, standDownAt;
 
-        const int WatchRange=40, Handover=16;
+        internal const int WatchRange=40;
+        const int Handover=16;
         static readonly Vector2[] compass=
         {
             Vector2.up, new Vector2(.7071f,.7071f), Vector2.right, new Vector2(.7071f,-.7071f),
@@ -109,7 +110,7 @@ namespace Siltline
         };
 
         // Neighbours settling in can nudge someone without changing the view.
-        internal bool Surveyed(int revision) => surveyRevision==revision && (Position-surveyedAt).sqrMagnitude<1;
+        internal bool Surveyed(Battlefield map) => surveyRevision==map.SightRevision && (Position-surveyedAt).sqrMagnitude<1;
         internal float WatchReach => 34-2*openGround;
         internal bool SharesOutlook(Person other) =>
             openMask==0 || other.openMask==0 || (other.openMask&openMask)!=0;
@@ -124,7 +125,7 @@ namespace Siltline
         internal void Survey(Battlefield map,int run)
         {
             surveyedAt=Position;
-            surveyRevision=map.Routes.Revision;
+            surveyRevision=map.SightRevision;
             TrenchRun=run;
             openMask=openGround=0;
             var open=Vector2.zero;
@@ -150,6 +151,7 @@ namespace Siltline
                 best=alignment;
                 openFace=compass[i];
             }
+            if (Vigil==Vigil.Watching) Outlook=openFace;
         }
 
         internal bool CanWatch(int tick) => InTrench && Duty==Duty.Waiting && Health==Condition.Fit &&
@@ -424,7 +426,7 @@ namespace Siltline
                     surveys=indexedCuts<Map.Cuts.Count ? 0 : SurveysPerWatch;
                 }
                 // Spread the first look around over a few steps.
-                if (surveys>0 && !p.Surveyed(Map.Routes.Revision))
+                if (surveys>0 && !p.Surveyed(Map))
                 {
                     --surveys;
                     p.Survey(Map,RunAt(p.Position));

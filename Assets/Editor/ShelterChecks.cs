@@ -158,7 +158,34 @@ namespace Siltline.Editor
             var opposite=Walker(8,middle-Vector2.right*2);
             ExpectRefuge(scout,map.Routes.WallSlot(middle,origin));
             ExpectRefuge(opposite,map.Routes.WallSlot(middle,opposite.Position));
+            WatchGround(vale);
             Debug.Log("Shelter checks passed");
+        }
+
+        static void WatchGround(Vale flat)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var map=game.Map;
+            var scout=game.StageCheck(1,Role.Scout,new Vector2(150.5f,165.5f)).Leader;
+            var at=scout.Position;
+            map.Excavate(at-Vector2.up,at+Vector2.up);
+            for (int i=0;i<8;i++) game.Tick();
+            var far=at+scout.Outlook*Person.WatchRange;
+            bool Clear(Vector2 point) => map.ClearView(at,scout.Team.Stats.Eye,point,1);
+            Require(scout.Vigil==Vigil.Watching && Clear(far),"Missing initial outlook");
+
+            map.Routes.Block(at+Vector2.right*5,1,Travel.Wheel);
+            Require(scout.Surveyed(map),"Wheel obstruction discarded an unchanged view");
+
+            // Lower the far end of the view while the same watch is on duty.
+            int revision=map.Routes.Revision;
+            map.Excavate(far-Vector2.up,far+Vector2.up);
+            Require(map.Routes.Revision==revision && !Clear(far),"Cut did not change just the view");
+            for (int i=0;i<8;i++) game.Tick();
+            var pose=game.FriendlyMotion(game.Groups[scout.Team.Id],scout.Slot,1);
+            Require(pose.Vigil==Vigil.Watching && pose.DisplayFacing==scout.Outlook &&
+                Clear(at+pose.DisplayFacing*Person.WatchRange),
+                "Watch kept facing ground that was no longer visible");
         }
     }
 }

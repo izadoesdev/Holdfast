@@ -505,19 +505,36 @@ namespace Siltline
         readonly List<Vector2> pads = new();
         internal Vector2 LoadingPad(Vector2 origin,SupplyRun replacing=null)
         {
-            if (replacing!=null) pads.Remove(replacing.Home);
-            Nearest(origin,Travel.Wheel,out var first);
-            // A cell may fit one parked truck yet be hemmed in between
-            // buildings. Prefer a through lane or a corner with two exits.
-            Vector2? fallback=null;
-            Vector2? alternate=null;
-            bool occupied=replacing!=null && Free(replacing.Home,Travel.Wheel);
             // Adjacent loading spots need a turning circle between them.
             // At the old spacing a parked truck could stop its neighbour
             // short of the pad even on an otherwise empty road.
             int spacing=Mathf.CeilToInt(2*WheelSteer.TruckRadius);
             int exit=Mathf.CeilToInt(WheelSteer.TruckRadius+SupplyRun.DockReach);
-            for (int r=0;r<=spacing*4 && !alternate.HasValue;r+=spacing)
+            int radius=spacing*4;
+            if (!Nearest(origin,Travel.Wheel,out var first,radius)) return replacing?.Home ?? first;
+            var from=first;
+            bool divert=false;
+            Vector2? fallback=null, alternate=null;
+            if (replacing!=null)
+            {
+                // Tick moves a displaced truck to the nearest free cell.
+                // A wreck's replacement starts at the new pickup instead.
+                if (!replacing.Wrecked && !Nearest(replacing.Position,Travel.Wheel,out from)) return replacing.Home;
+                if (Free(replacing.Home,Travel.Wheel))
+                {
+                    fallback=replacing.Home;
+                    divert=true;
+                }
+                else if (!Reachable(from,first,Travel.Wheel))
+                {
+                    // The closest edge of a new footprint can be cut off.
+                    // Search the truck's side and prefer its nearest approach.
+                    if (!NearestReachable(from,origin,Travel.Wheel,out first,radius)) return replacing.Home;
+                    divert=true;
+                }
+                pads.Remove(replacing.Home);
+            }
+            for (int r=0;r<=radius && !alternate.HasValue;r+=spacing)
             for (int y=-r;y<=r;y+=spacing)
             for (int x=-r;x<=r;x+=spacing)
             {
@@ -526,15 +543,21 @@ namespace Siltline
                 if (!Free(pad,Travel.Wheel) || InTrench(pad)) continue;
                 bool taken=false;
                 foreach (var p in pads) if ((pad-p).sqrMagnitude<spacing*spacing) { taken=true; break; }
-                if (taken || occupied && (pad==replacing.Home || BayTaken(pad,replacing,replacing.Driver))) continue;
-                if (!occupied) fallback??=pad;
+                if (taken || divert && (pad==replacing.Home || BayTaken(pad,replacing,replacing.Driver))) continue;
+                if (!Reachable(from,pad,Travel.Wheel)) continue;
+                // Prefer a through lane or a corner. A tighter spot can
+                // still serve a new or covered pickup on the same road.
                 int exits=0;
                 if (Cruise(pad,pad+Vector2.right*exit,Travel.Wheel)) ++exits;
                 if (Cruise(pad,pad-Vector2.right*exit,Travel.Wheel)) ++exits;
                 if (Cruise(pad,pad+Vector2.up*exit,Travel.Wheel)) ++exits;
                 if (Cruise(pad,pad-Vector2.up*exit,Travel.Wheel)) ++exits;
-                if (exits<2 || !Reachable(occupied ? replacing.Position : first,pad,Travel.Wheel)) continue;
-                if (occupied)
+                if (exits<2)
+                {
+                    fallback??=pad;
+                    continue;
+                }
+                if (divert)
                 {
                     if (!alternate.HasValue || (replacing.Position-pad).sqrMagnitude<(replacing.Position-alternate.Value).sqrMagnitude)
                         alternate=pad;
@@ -543,7 +566,7 @@ namespace Siltline
                 pads.Add(pad);
                 return pad;
             }
-            var last=alternate??fallback??(occupied ? replacing.Home : first);
+            var last=alternate??fallback??replacing?.Home??first;
             pads.Add(last);
             return last;
         }
@@ -739,7 +762,7 @@ namespace Siltline
             return OpenSegment(from+offset,to+offset,mode) && OpenSegment(from-offset,to-offset,mode);
         }
 
-        bool Tight(int cell,int x)
+        static bool Tight(byte[] blocked,int cell,int x)
         {
             if (cell<Width || cell>=Count-Width || x==0 || x==Width-1) return true;
             return ((blocked[cell-1]|blocked[cell+1]|blocked[cell-Width]|blocked[cell+Width])&(byte)Travel.Wheel)!=0;
@@ -791,20 +814,15 @@ namespace Siltline
         {
             path.Clear();
             if (!Nearest(to, mode, out var end) || !Nearest(from, mode, out var start)) return false;
-            if (!work.Paused && Cruise(start,end,mode,avoidTrench:true))
+            bool Direct()
             {
-                if (start != from) path.Add(start);
+                if (start!=from && start!=end) path.Add(start);
                 path.Add(end);
                 return true;
             }
+            if (!work.Paused && Cruise(start,end,mode,avoidTrench:true)) return Direct();
             int target=Anchor(end,mode), first=Anchor(start,mode);
-            if (first<0 || target<0)
-            {
-                if (!OpenSegment(start,end,mode)) return false;
-                if (start!=from) path.Add(start);
-                path.Add(end);
-                return true;
-            }
+            if (first<0 || target<0) return OpenSegment(start,end,mode) && Direct();
             var layer=layers[mode==Travel.Foot ? 0 : 1];
             if (!work.Paused)
             {
@@ -872,11 +890,11 @@ namespace Siltline
                         if (lastDir != 0 && dir != lastDir) path.Add(Center(i));
                         lastDir = dir;
                     }
-                    path.Add(Center(first));
+                    if (first!=target) path.Add(Center(first));
                     path.Reverse();
                     Smooth(start,mode,path);
                     if (mode==Travel.Wheel && path.Count>1) RoundCorners(start,path);
-                    if (start != from) path.Insert(0,start);
+                    if (start!=from && start!=path[0]) path.Insert(0,start);
                     return true;
                 }
                 int x = here % Width, y = here / Width;
@@ -902,7 +920,7 @@ namespace Siltline
                     int nx = x + dx, ny = y + dy;
                     if (mode==Travel.Wheel)
                     {
-                        if (Tight(next,nx)) g+=7;
+                        if (Tight(blocked,next,nx)) g+=7;
                         if ((blocked[next]&Ditch)!=0) g+=DitchCost;
                         if ((blocked[next]&Slope)!=0) g+=2;
                         if (here!=first && next-here!=here-prior)
@@ -1049,7 +1067,7 @@ namespace Siltline
         // ground in it that joins up four ways, as the search moves. Pieces
         // touching across a block edge are joined. Two points connect when their
         // pieces do, without flooding the whole field after each new obstacle.
-        // Only blocks whose ground changed are split again.
+        // Split only blocks whose ground or crossing cost can have changed.
         const int Side = 8, Across = Width/Side, Down = Height/Side, Blocks = Across*Down, Parts = 16;
         // Only follow an offset when the corresponding edge mask is nonzero;
         // Join never links across the edge of the map.
@@ -1100,9 +1118,23 @@ namespace Siltline
 
             internal void Touch(int cell)
             {
-                int b = BlockOf(cell);
-                if (marked[b]) return;
-                marked[b] = true;
+                if (dirty.Count==Blocks) return;
+                int b=BlockOf(cell);
+                Mark(b);
+                // Tight reads the four adjacent cells, even across a block
+                // edge. Refresh those wheel costs on both edits and undo.
+                if (mask!=(int)Travel.Wheel) return;
+                int x=cell%Side, y=cell/Width%Side;
+                if (x==0) Mark(Beside(b,2));
+                if (x==Side-1) Mark(Beside(b,0));
+                if (y==0) Mark(Beside(b,3));
+                if (y==Side-1) Mark(Beside(b,1));
+            }
+
+            void Mark(int b)
+            {
+                if (b<0 || marked[b]) return;
+                marked[b]=true;
                 dirty.Add(b);
             }
 
@@ -1184,8 +1216,7 @@ namespace Siltline
                     int cell = x+y*Width, k = part[cell]-1;
                     if (k < 0) continue;
                     ++size[k];
-                    if (x == 0 || y == 0 || x == Width-1 || y == Height-1 ||
-                        ((blocked[cell-1] | blocked[cell+1] | blocked[cell-Width] | blocked[cell+Width]) & mask) != 0) ++tight[k];
+                    if (Tight(blocked,cell,x)) ++tight[k];
                 }
                 for (int k = 0; k < parts[b]; ++k) weight[b*Parts+k] = (short)(100+70*tight[k]/Mathf.Max(1,size[k]));
             }
