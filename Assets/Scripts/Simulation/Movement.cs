@@ -183,7 +183,8 @@ namespace Siltline
         internal float? TruckLoad => truck!=null ? truck.Payload :
             vehicle.Team.Role==Role.Hauler ? vehicle.Payload : (float?)null;
         internal Vector2? DeliveryBay => vehicle?.Team.Supply is { BaySite:not null } line ? line.Bay : truck?.Bay;
-        internal Vector2 TravelAxis => Moving && (vehicle?.Backing ?? truck.Backing) ? -Facing : Facing;
+        bool Backing => Moving && (vehicle?.Backing ?? truck.Backing);
+        internal Vector2 TravelAxis => Backing ? -Facing : Facing;
         internal float Pace, Speed;
         float crossingLimit=float.PositiveInfinity;
         internal RoadUser YieldingTo;
@@ -241,6 +242,33 @@ namespace Siltline
         internal readonly float HalfLength;
         internal const float HalfWidth=1.45f;
         internal bool Parked => !Moving || Still>=QueuedTicks;
+
+        // Clearance runs before the driver picks a stroke. Cover one step
+        // at road speed, including a launch from rest.
+        internal float TruckTravelBound => Skirmish.Step*Mathf.Max(Speed,
+            Profile.Roster[(int)Role.Hauler].Speed*(vehicle?.PersonalPace ?? 1));
+
+        internal bool CanSweepBody(float along,float side,Vector2 half,float travel)
+        {
+            var axles=AxleLayout.Truck;
+            // The outside corner advances faster than the axle on a bend.
+            if (along < -half.x || along > half.x+travel*(1+half.y/axles.Radius)) return false;
+            float gap=Mathf.Abs(side)-half.y;
+            // A driver already alongside someone must be able to pull away.
+            if (gap<=0) return along>0;
+
+            // Measure from the fixed axle in the direction of travel. The
+            // cab and tail swing to opposite sides, including in reverse.
+            float gear=Backing ? -1 : 1;
+            float lever=along+gear*axles.Rear;
+            float toward=gear*Mathf.Sign(side)*(vehicle?.Rack ?? truck.Rack);
+            float change=WheelSteer.RackRate*Skirmish.Step;
+            // tan(rack) is convex up to full lock, so the fraction of
+            // available lock bounds curvature relative to 1 / radius.
+            float front=Mathf.Clamp01((change+toward)/axles.MaxRack)*lever;
+            float rear=Mathf.Clamp01((change-toward)/axles.MaxRack)*(travel-lever);
+            return gap<=Mathf.Max(front,rear)*travel/axles.Radius;
+        }
 
         // The first grid cell of a new route can be underneath the cab.
         // Use the next leg for traffic, keeping the exact stop for steering.
@@ -905,10 +933,16 @@ namespace Siltline
             var facing=driver.TravelAxis;
             Person obstacle=null;
             float nearest=121;
-            // Cover the full braking distance, including the rear corners.
-            // A 3x3 neighbourhood centred ahead missed both ends of the hull.
-            var lo=Vector2.Min(at-facing*2.6f,at+facing*10)-Vector2.one*1.55f;
-            var hi=Vector2.Max(at-facing*2.6f,at+facing*10)+Vector2.one*1.55f;
+            // Include the trailing corners even when the cab is backing
+            // away from a person outside the straight braking lane.
+            bool truck=driver.Chassis==Role.Hauler;
+            var half=truck ? Routes.WreckSize(driver.Chassis) : default;
+            float travel=truck ? driver.TruckTravelBound : 0;
+            float back=truck ? half.x : 2.6f;
+            const float approach=1.55f;
+            float reach=truck ? Mathf.Max(approach,half.y+(half.x+AxleLayout.Truck.Rear+travel)*travel/WheelSteer.TruckRadius) : approach;
+            var lo=Vector2.Min(at-facing*back,at+facing*10)-Vector2.one*reach;
+            var hi=Vector2.Max(at-facing*back,at+facing*10)+Vector2.one*reach;
             int x0=Mathf.Max(0,(int)lo.x/3), x1=Mathf.Min(Battlefield.Width/3,(int)hi.x/3);
             int y0=Mathf.Max(0,(int)lo.y/3), y1=Mathf.Min(Battlefield.Height/3,(int)hi.y/3);
             for (int y=y0;y<=y1;y++)
@@ -917,16 +951,15 @@ namespace Siltline
             {
                 if (b.Recovered || b.Duty==Duty.Evacuated) continue;
                 var d = b.Position-at;
-                float along = Vector2.Dot(d,facing), side = Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(facing)));
-                // Someone alongside the hull stops it too, until they step clear;
-                // people pressed to the side of a lane let it pass.
-                // The wide approach margin starts at the nose. On a long
-                // truck the front axle is still alongside the walker.
-                if (along < -2.6f || along > 10 || side > (along < driver.HalfLength ? RoadUser.HalfWidth : 1.55f)) continue;
-                // Someone down can't step clear, but a vehicle driving away
-                // from them (they lie by the rear half of the hull) may go.
-                if (!b.Mobile && along<=0) continue;
-                if (!b.Mobile && Battlefield.DistanceToLine(b.Position,at,target)<4.4f)
+                float along=Vector2.Dot(d,facing), side=Vector2.Dot(d,Vector2.Perpendicular(facing));
+                // Keep the straight braking lane for walkers. A person who
+                // cannot step clear also needs room for the turning truck.
+                bool mobile=b.Mobile;
+                bool inLane=along>=-2.6f && along<=10 && (mobile || along>0) &&
+                    Mathf.Abs(side)<=(along<driver.HalfLength ? RoadUser.HalfWidth : approach);
+                bool swept=truck && !mobile && driver.CanSweepBody(along,side,half,travel);
+                if (!inLane && !swept) continue;
+                if (swept || !mobile && Battlefield.DistanceToLine(b.Position,at,target)<4.4f)
                 {
                     if (d.sqrMagnitude<nearest) { nearest=d.sqrMagnitude; obstacle=b; }
                     driver.Pace=Mathf.Min(driver.Pace,Mathf.Clamp01((along-6)/4));

@@ -26,6 +26,7 @@ namespace Siltline.Editor
             PinchedWalker();
             RecessExit();
             PairedObstructions();
+            BodyOnBend();
             ParkedApproach();
             Warnings();
             HoldBesideTraffic();
@@ -279,6 +280,61 @@ namespace Siltline.Editor
             driver.Begin(goal,Vector2.right,false,goal,1);
             if (driver.OtherBody!=null || !nav.OpenSegment(Center,goal,Travel.Wheel))
                 throw new InvalidOperationException("A cleared lane retained a temporary obstruction");
+        }
+
+        // A person just outside the flank can be under the cab one tick
+        // later. In reverse the same corner trails the direction of travel.
+        static void BodyOnBend()
+        {
+            var half=Routes.WreckSize(Role.Hauler);
+            foreach (bool reverse in new[]{false,true})
+            {
+                var game=OpenRoad();
+                var truck=new SupplyRun(Center) { Cargo=Skirmish.Load };
+                var pad=Center+(reverse ? Vector2.down*WheelSteer.TruckRadius : new Vector2(15,12));
+                truck.ReplacePad(pad);
+                game.Sites.Add(new Site { Type=Works.Depot,Position=Center+Vector2.right*40,Run=truck });
+                var verge=Center+Vector2.up*25;
+                var person=game.StageCheck(1,Role.Sniper,verge).Leader;
+                const int limit=30*Production.TicksPerSecond;
+                while (truck.Speed<1.5f && game.Ticks<limit) game.Tick();
+                if (truck.Backing!=reverse || truck.Speed<1.5f)
+                    throw new InvalidOperationException($"No rolling turn, reverse {reverse}");
+
+                // Start 35 mm clear, as on the last clear approach in the
+                // return trace. Measure at the front axle in both gears.
+                var axles=AxleLayout.Truck;
+                Vector2 BesideCab(float side) => truck.Position+truck.Facing*(axles.Wheelbase-axles.Rear)+
+                    Vector2.Perpendicular(truck.Facing)*(side*(half.y+.035f));
+                bool Inside(Vector2 p)
+                {
+                    var d=p-truck.Position;
+                    return Mathf.Abs(Vector2.Dot(d,truck.Facing))<=half.x &&
+                        Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(truck.Facing)))<=half.y;
+                }
+
+                // On the receding flank the truck can keep rolling. Verify
+                // the opposite point really does enter its footprint.
+                float hand=reverse ? -1 : 1;
+                var swept=BesideCab(hand);
+                person.Position=person.Previous=BesideCab(-hand);
+                person.Wound(true,game.Ticks);
+                game.Tick();
+                if (!Inside(swept) || Inside(person.Position) || truck.Backing!=reverse)
+                    throw new InvalidOperationException($"Missing cab swing beside a clear shoulder, reverse {reverse}");
+
+                var blocked=BesideCab(hand);
+                person.Position=person.Previous=blocked;
+                game.Tick();
+                if (Inside(blocked) || person.Position!=blocked || truck.Driver.HeldBy!=person ||
+                    truck.Position!=truck.Previous || truck.Facing!=truck.PreviousFacing)
+                    throw new InvalidOperationException($"Cab failed to stop clear of a person, reverse {reverse}");
+
+                person.Position=person.Previous=verge;
+                for (int t=0;t<limit && !truck.AtHome;t++) game.Tick();
+                if (!truck.AtHome || truck.Home!=pad || truck.Cargo!=Skirmish.Load)
+                    throw new InvalidOperationException($"Truck failed to finish after the shoulder cleared, reverse {reverse}");
+            }
         }
 
         static void PinchedWalker()
