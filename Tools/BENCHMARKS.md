@@ -84,6 +84,8 @@ starts a fresh battle after each win. To repeat one seed use `check Seed20967`,
   the run provided no freight coverage for that side. Each soak battle
   logs its own counts with the scripted player's seed, duration, winner,
   ending and state hash before the next battle can mask a gap.
+  `check Supply` runs the same progress checks with both routes active.
+  It requires observed trips and stocked sites on both sides.
 
 With a check player, `python3 Tools/siltline.py scenario --app "$app" load`
 checks a 2 ms tick and 4 ms view maximum. Frame intervals include waits and

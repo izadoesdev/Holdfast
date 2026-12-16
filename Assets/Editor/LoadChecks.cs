@@ -282,6 +282,7 @@ namespace Siltline.Editor
             }
 
             FreightStats company, rival;
+            internal bool BothSidesHauled => company.ActiveTicks>company.BattleStart && rival.ActiveTicks>rival.BattleStart;
             internal string BattleFreight => $"Company: {company.BattleCoverage}; Rival: {rival.BattleCoverage}";
             int FreightStill => Math.Max(company.Still,rival.Still);
             int FreightLongest => Math.Max(company.Longest,rival.Longest);

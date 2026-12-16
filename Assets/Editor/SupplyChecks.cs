@@ -49,6 +49,7 @@ namespace Siltline.Editor
             HoldRoute(true);
             Docks();
             OccupiedPickup();
+            DisconnectedPickup();
             OccupiedApproach();
         }
 
@@ -464,6 +465,43 @@ namespace Siltline.Editor
                 $"truck did not find a clear loading pad: {run.State} at {run.Position}, pickup {pad} -> {run.Home}, parked {parked.Position}");
         }
 
+        static void DisconnectedPickup()
+        {
+            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,versus:true));
+            Advance(game,DeliverySchedule.First);
+            var yard=game.Sites[0];
+            int stock=yard.Ammo, load=game.Company.RoadLoad;
+            var fob=game.Prebuild(Works.ForwardBase);
+            Require(fob!=null,"No forward base for the return trip");
+            var run=fob.Run;
+            var pad=run.Home;
+            for (int t=0;t<300 && (run.Position-pad).sqrMagnitude<4*4;t++) game.Tick();
+            Require(run.State==Freight.Outbound && run.Cargo==load && yard.Ammo==stock-load,
+                "Truck did not leave with the yard's load");
+
+            // Close only the neighbouring cells. The pickup itself stays open.
+            var roads=game.Map.Routes;
+            var cell=new Vector2((int)pad.x+.5f,(int)pad.y+.5f);
+            foreach (var direction in new[]{ Vector2.left,Vector2.right,Vector2.up,Vector2.down })
+                roads.Block(cell+direction,.5f,Travel.Wheel);
+            Require(roads.Free(pad,Travel.Wheel) && !roads.Reachable(run.Position,pad,Travel.Wheel),
+                "Original pickup was not isolated");
+            int revision=roads.RevisionOf(Travel.Wheel);
+            run.TurnBack(roads);
+            bool blocked=false;
+            for (int t=0;t<30*Production.TicksPerSecond && !run.AtHome;t++)
+            {
+                game.Tick();
+                blocked|=run.State==Freight.Blocked;
+                Require(run.Cargo==load && yard.Ammo==stock-load && fob.Ammo==0,"Load changed before reaching the yard");
+            }
+            Require(blocked && roads.RevisionOf(Travel.Wheel)==revision && run.AtHome && run.Home!=pad && run.Base==run.Home,
+                $"Truck failed to return on unchanged ground: {run.State} at {run.Position}, pickup {pad} -> {run.Home}");
+            game.Tick();
+            Require(run.Cargo==0 && yard.Ammo==stock && fob.Ammo==0 && run.Deliveries==0,
+                $"Expected {stock} back at the yard, got {yard.Ammo}, {run.Cargo} aboard, {fob.Ammo} delivered");
+        }
+
         static void OccupiedApproach()
         {
             var game=new Skirmish(Vale.Load());
@@ -711,16 +749,23 @@ namespace Siltline.Editor
             var (fob,post)=Network(game,game.Company,PostRoster.Empty);
             var rival=game.Prebuild(game.Rival,Works.ForwardBase);
             Require(rival!=null,"no room for a resident FOB");
+            // The random soak can end before a side builds its first supply site.
+            // Observe both routes here, where deliveries are required to finish.
+            var progress=new LoadChecks.Progress("Automatic supply");
             string trace="";
-            for (int t=0;t<360*20 && (fob.Ammo==0 || post.Ammo==0 || rival.Ammo==0);t++)
+            for (int t=0;t<360*Production.TicksPerSecond && (fob.Ammo==0 || post.Ammo==0 || rival.Ammo==0);t++)
             {
                 game.Tick();
+                progress.Watch(game);
                 if (t%200==0) trace+=$" [{t/20}s {fob.Run.State} {fob.Run.Position} cargo {fob.Run.Cargo} idle {fob.Run.Idle} {fob.Run.Reason} dest {fob.Run.Destination?.Name} hq {game.Sites[0].Ammo} del {fob.Run.Deliveries}]";
             }
             Require(fob.Ammo>0,$"FOB never stocked at {fob.Position}, pad {fob.Run.Home}:{trace}");
             Require(post.Ammo>0,$"outpost at {post.Position} (parent {post.Parent?.Name}) never stocked: FOB {fob.Ammo}, HQ heard {fob.Reported}:{trace}");
             Require(rival.Ammo>0,$"resident FOB never stocked: {rival.Run.State} / {rival.Run.Reason}");
             Require(post.Reported>0 || fob.Reported>0,"headquarters never heard of a delivery");
+            Debug.Log($"Automatic supply at tick {game.Ticks}: {progress.FreightSummary}");
+            Require(progress.BothSidesHauled,$"missed a working supply route: {progress.BattleFreight}");
+            progress.Require();
         }
 
         static void PartialLoad()
