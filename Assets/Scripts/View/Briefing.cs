@@ -725,6 +725,8 @@ namespace Siltline
                 box.x+13,box.y+76,17,copy,max:box.width-26);
         }
 
+        static readonly string[] difficulties=System.Enum.GetNames(typeof(Difficulty));
+
         void BattleSetup()
         {
             float x=w*.5f-517,y=h*.5f-300;
@@ -793,8 +795,8 @@ namespace Siltline
             }
             Choices(x,y+412,"Supplies per side",Action.Stock,rules.Supplies,"",546,100,200,300);
             Text("Difficulty",x,y+484,20,paper,Type.Heavy);
-            for (int i=0;i<3;i++)
-                Option(new Rect(x+186+i*121,y+463,116,42),play.Prefs.Rival.Labels[i],Action.Rival,(int)rules.Rival==i,i);
+            for (int i=0;i<difficulties.Length;i++)
+                Option(new Rect(x+186+i*121,y+463,116,42),difficulties[i],Action.Rival,(int)rules.Rival==i,i);
             Text($"Rival reviews plans every {rules.ReviewInterval/20f:0.#}s and responds after {rules.StaffDelay/20}s.",
                 x,y+524,17,quiet,max:546);
             Button(new Rect(x,y+544,144,54),"Back   [Esc]",Action.Back);

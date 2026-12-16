@@ -170,8 +170,6 @@ namespace Siltline
             Clock=Toggle("BattleClock","Elapsed timer","Show time played beside the objective. Timed modes always show their countdown.",false),
 
             StartPaused=Toggle("StartPaused","Start paused","Pause new battles and rematches for planning. Press Space to begin.",false),
-            Rival=new("RivalCommand","Rival commander","Changes how often the rival reviews its plan and responds to reports in the next battle.",
-                (int)Difficulty.Veteran,new[]{0,1,2},System.Enum.GetNames(typeof(Difficulty))),
             FocusPause=Toggle("FocusPause","Pause on focus loss","Pause when switching away from the game. Resume manually with Space.",false),
             Fast=Numbers("FastFactor","Fast forward","Press period (.) to toggle between 1x and this speed.",4,"x",2,3,4),
             DoubleClick=Numbers("DoubleClickMs","Double-click window","Select all visible units of the same kind by clicking twice within this interval.",400," ms",250,400,550,700),

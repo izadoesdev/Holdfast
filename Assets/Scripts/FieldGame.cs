@@ -175,6 +175,7 @@ namespace Siltline
         District district;
         internal Vale SelectedLayout => layouts[(int)district] ??= Vale.Load(district);
         void SelectDistrict(int id) => district=(uint)id<DistrictCount ? (District)id : District.Alder;
+        static bool ValidDifficulty(int id) => (uint)id<=(uint)Difficulty.Veteran;
         IEnumerator<string> loading;
         string Preparing => "Preparing "+Vale.Title(district);
         internal string LoadingStep => loading?.Current ?? Preparing;
@@ -265,9 +266,11 @@ namespace Siltline
                 !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-towns") && !SavedOptions.Flag("-check-snow") &&
                 !SavedOptions.Flag("-check-lan") && !SavedOptions.Flag("-check-updates");
             int mode=fixture ? (int)BattleMode.Conquest : SavedOptions.Read("BattleMode",(int)BattleMode.TownControl);
+            int rival=SavedOptions.Read("RivalCommand",(int)Difficulty.Veteran);
             Setup = new MatchRules((BattleMode)Mathf.Clamp(mode,0,(int)BattleMode.TownControl),
                 Mathf.Clamp(SavedOptions.Read("BattleMinutes",15),5,30),
-                Mathf.Clamp(SavedOptions.Read("BattleSupplies",100),100,300),(Difficulty)Prefs.Rival.Value,
+                Mathf.Clamp(SavedOptions.Read("BattleSupplies",100),100,300),
+                ValidDifficulty(rival) ? (Difficulty)rival : Difficulty.Veteran,
                 SavedOptions.Read("TownTarget",Town.Standard),
                 alderFaction:SavedOptions.Read("AlderFaction",0)==(int)Faction.Frontier ? Faction.Frontier : Faction.Union);
             lens=Camera.main;
@@ -2290,9 +2293,8 @@ namespace Siltline
                     Push(Panel.Setup);
                     break;
                 case Action.Rival:
-                    Prefs.Rival.Choose(id);
-                    SavedOptions.Save();
-                    Setup=Setup.With(rival:(Difficulty)Prefs.Rival.Value);
+                    if (Menu==Panel.Setup && ValidDifficulty(id))
+                        Setup=Setup.With(rival:(Difficulty)id);
                     break;
                 case Action.ChooseFaction:
                     if (Menu==Panel.Setup && (uint)id<=(uint)Faction.Frontier)
@@ -2317,6 +2319,7 @@ namespace Siltline
                     SavedOptions.Write("BattleMinutes",Setup.Minutes);
                     SavedOptions.Write("TownTarget",Setup.TownTarget);
                     SavedOptions.Write("BattleSupplies",Setup.Supplies);
+                    SavedOptions.Write("RivalCommand",(int)Setup.Rival);
                     SavedOptions.Write("AlderFaction",(int)Setup.AlderFaction);
                     SavedOptions.Save();
                     if (Game.Ticks == 0 && Game.Rules.Equals(Setup) && Game.Map.Layout.Id==district)
