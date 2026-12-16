@@ -256,16 +256,6 @@ namespace Siltline
             bool checkUpdates=Flag("-check-updates");
             if (checkUpdates) FieldGame.FocusOverride=false;
             while (field.Menu==Panel.Loading) yield return null;
-            if (checkUpdates)
-            {
-                FieldGame.FocusOverride=null;
-                Require(field.Menu==Panel.Main && field.Updates.NewsPending ? null : "Background launch consumed the notes");
-                yield return null;
-                Require(field.Menu==Panel.WhatsNew && field.Updates.NewsPending ? null : "Notes acknowledged before first layout");
-                yield return null;
-                Require(field.Menu==Panel.WhatsNew && !field.Updates.NewsPending ? null : "Displayed notes still pending");
-                field.Act(Action.Back);
-            }
             IEnumerator Snow(FieldHud hud,Camera lens,RenderTexture target)
             {
                 var original=field.Game.Map.Layout;
@@ -568,10 +558,21 @@ namespace Siltline
             if (checkUpdates)
             {
                 var check=field.Updates;
+                Require(field.Menu==Panel.Main && check.NewsPending ? null : "Background launch consumed the notes");
+                FieldGame.FocusOverride=null;
+                yield return null;
+                Require(field.Menu==Panel.WhatsNew && check.NewsPending ? null : "Notes acknowledged before first layout");
+                Canvas.ForceUpdateCanvases();
+                yield return null;
+                Require(field.Menu==Panel.WhatsNew && !check.NewsPending ? null : "Displayed notes still pending");
+                Save(lens,target,"UpdateNews");
+                field.Act(Action.Back);
                 while (check.State==DesktopUpdate.Phase.Checking) yield return null;
                 Require(check.State==DesktopUpdate.Phase.Ready ? null : "Desktop release "+check.State+" / "+check.Error);
                 yield return null;
+                Canvas.ForceUpdateCanvases();
                 Require(check.OfferPending && hud.HasPanelControl(Action.Later,0) ? null : "Missing update notice on the title");
+                Save(lens,target,"UpdateNotice");
                 field.Act(Action.Updates);
                 yield return null;
                 Canvas.ForceUpdateCanvases();
@@ -595,7 +596,8 @@ namespace Siltline
                     Directory.Exists(Path.Combine(folder,"Probe.app","Contents")) ?
                     null : "Installer preparation failed: "+folder);
                 Directory.Delete(folder,true);
-                Passed($"Headless check passed: verified public v{check.Version}, {check.Size} bytes, staged and cancelled");
+                string source=Flag("-update-metadata") ? "saved release" : "public";
+                Passed($"Headless check passed: verified {source} v{check.Version}, {check.Size} bytes, staged and cancelled");
                 Application.Quit();
                 yield break;
             }

@@ -350,7 +350,13 @@ namespace Siltline
         async Task<Asset[]> Process(Request request,Asset selected)
         {
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
-            if (fixture) await CheckResume();
+            if (fixture)
+            {
+                await CheckResume();
+                // A missing or invalid snapshot must fail the offline check, never fall back to GitHub.
+                if (SavedOptions.Flag("-update-metadata"))
+                    return Candidates(File.ReadAllText(PlayerCheck.Value("-update-metadata")),request);
+            }
 #endif
             using var client=new HttpClient(new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false }) {
                 Timeout=TimeSpan.FromSeconds(15), MaxResponseContentBufferSize=1024*1024
@@ -361,22 +367,21 @@ namespace Siltline
                 await Fetch(client,selected,request);
                 return null;
             }
-            var token=request.Stop.Token;
-            using var response=await client.GetAsync(Latest,token);
+            using var response=await client.GetAsync(Latest,request.Stop.Token);
             response.EnsureSuccessStatusCode();
-            var release=JsonUtility.FromJson<Release>(await response.Content.ReadAsStringAsync());
-            request.Verifying=File.Exists(archive);
-            return Candidates(release,token);
+            return Candidates(await response.Content.ReadAsStringAsync(),request);
         }
 
-        Asset[] Candidates(Release release,CancellationToken token)
+        Asset[] Candidates(string json,Request request)
         {
+            var token=request.Stop.Token;
+            var release=JsonUtility.FromJson<Release>(json);
             string name=Path.GetFileName(archive);
             var full=Select(release,installed,name);
             if (full==null) return Array.Empty<Asset>();
             string stem=Path.GetFileNameWithoutExtension(name);
             string target=full.Hash.Substring(0,16);
-            bool cached=File.Exists(archive);
+            bool cached=request.Verifying=File.Exists(archive);
             full.Verified=cached && Verify(archive,full,token);
             if (full.Verified || fixture) return new[]{full};
             var small=Find(release,stem+"-"+target+".tar.xz");

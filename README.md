@@ -943,6 +943,13 @@ For Free Towns, the `free` and `flow` scenarios cover four delivery routes,
 the volunteer call and faction selection. Run `scenario --app "$app" lan -- -lan-loopback`
 for local co-op and a guest booking on this Mac.
 
+To check a Mac update offline, set `SILTLINE_RELEASE_FOLDER` to the folder under
+`Builds` holding the published `Siltline-mac.zip`. Run
+`python3 Tools/siltline.py scenario --app "$app" updates -- -update-metadata "$release_json"`
+with an absolute path to a saved GitHub release response, including each asset's
+`digest`. The check verifies the ZIP, stages a temporary app and cancels the install.
+Without that flag the check requests the latest release from GitHub.
+
 Compatible headless scenarios share one player and reload the scene between
 checks. Grouped scenarios and batch editor checks decode the Alder map once
 and copy its arrays on every load. Each scenario has its own log in
