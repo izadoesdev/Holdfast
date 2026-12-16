@@ -142,7 +142,7 @@ namespace Siltline
                 new[]{0,85,200,400},new[]{"Off","Subtle","Medium","Strong"}),
             Exposure=Numbers("VideoExposure","Brightness","Exposure in hundredths of a stop. Requires post-processing.",0,"",-100,-50,0,50,100),
             Contrast=Numbers("VideoContrast","Contrast","Adjust light and dark separation. Requires post-processing.",0,"%",-30,-15,0,15,30),
-            HudScale=Numbers("HudScale","Battle HUD size","Scales the battle interface within the space available. Menus stay the same size.",100,"%",80,90,100,110,120),
+            HudScale=Numbers("HudScale","Battle HUD size","Larger sizes need room to fit. Small windows may look the same above 100%. Menus stay fixed.",100,"%",80,90,100,110,120),
             Motion=Toggle("MenuMotion","Menu motion","Animate the title camera, dust and map signals."),
 
             Mute=Toggle("RadioMuted","Mute all sounds","Also controlled by the speaker in the radio log.",false),
@@ -165,7 +165,7 @@ namespace Siltline
             Anchor=new("ZoomAnchor","Wheel zoom target","Following a person always keeps them in focus.",0,
                 new[]{0,1},new[]{"Pointer","View center"}),
 
-            Tips=Toggle("OpeningTips","Opening tips","Show how to give the first order. For solo training, press F1 and choose Training."),
+            Tips=Toggle("OpeningTips","Opening tips","Show how to give the first order. For solo lessons, open Field guide and choose Training."),
             Hints=Toggle("HoverHints","Tooltips","Show explanations when hovering over field controls and buildings."),
             Roster=Toggle("UnitRoster","Unit roster","Show the unit list under Units. Number keys still work when hidden."),
             Radio=Toggle("RadioPopup","Radio popups","Show recent reports under the objective. L always opens the full log."),

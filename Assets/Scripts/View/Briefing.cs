@@ -71,8 +71,11 @@ namespace Siltline
             const float width=1056;
             var r=new Rect((w-width)/2,(h-572)/2,width,572);
             PanelPlate(new Rect(r.x-30,r.y-34,r.width+60,r.height+64),ink);
-            if (play.Menu==Panel.Options) { Settings(r); return; }
-            Guide(r);
+            bool settings=play.Menu==Panel.Options;
+            Button(new Rect(r.xMax-166,r.y,166,46),settings?"Field guide":"Back    [Esc]",settings?Action.Guide:Action.Back,!settings);
+            Block(r.x,r.y+61,r.width,1,steel);
+            if (settings) Settings(r);
+            else Guide(r);
         }
 
         // Raking morning light, with a few motes drifting across the bright bank.
@@ -212,7 +215,6 @@ namespace Siltline
             {
                 var action=FocusedMenuAction;
                 play.Act(action,MenuLinkId(action));
-                MenuFocus=0;
             }
             else MenuFocus=(MenuFocus+step+MenuCount)%MenuCount;
         }
@@ -278,7 +280,7 @@ namespace Siltline
             }
         }
 
-        static string Season(Vale layout) => layout.Id switch
+        static string Season(District district) => district switch
         {
             District.Frostmill => "FIRST SNOW",
             District.DryHollow => "DRY SEASON",
@@ -353,9 +355,9 @@ namespace Siltline
             }
             Code(Phrase("STAGE {0} / 4",play.LoadStage+1),x,mid+92,quiet,14);
             // Training and rematches can differ from Setup. The old match survives until the roads are mapped.
-            if (play.Lan.NeedsBuild || play.LoadStage>=2)
-                Text(play.Lan.NeedsBuild?"Joining the shared field":MatchRules.Title(Game.Rules.Mode),
-                    x+width,mid+92,18,ice,Type.Heavy,Align.Right,max:width-pitch);
+            string context=play.Lan.NeedsBuild ? "Joining the shared field" :
+                play.LoadStage<2 ? Season(play.SelectedDistrict) : MatchRules.Title(Game.Rules.Mode);
+            Text(context,x+width,mid+92,18,ice,Type.Heavy,Align.Right,max:width-pitch);
             Text(DistrictDetail(play.SelectedDistrict),x,mid+148,20,paper,max:width);
         }
 
@@ -423,7 +425,7 @@ namespace Siltline
             // The landscape, position and weather belong to the live title camera.
             RiverMark(right-284,floor-26);
             Text(layout.Name,right,floor-18,32,white,Type.Heavy,Align.Right,max:220);
-            Code(Season(layout),right,floor+15,amber,16,Align.Right);
+            Code(Season(layout.Id),right,floor+15,amber,16,Align.Right);
             var prefs=play.Prefs;
             if (prefs.ShareMatches && play.Recording)
             {
@@ -464,7 +466,7 @@ namespace Siltline
             Border(map,steel);
             float left=map.xMax+18;
             Text(layout.Name,left,plate.y+38,27,white,Type.Heavy,max:212);
-            Text(Season(layout),left,plate.y+68,17,quiet,Type.Heavy,max:212);
+            Text(Season(layout.Id),left,plate.y+68,17,quiet,Type.Heavy,max:212);
             Block(left,plate.y+88,210,1,steel);
             Icon(23,left,plate.y+103,20,amber);
             Code(Join(Clock(),"   /   2027"),left+28,plate.y+113,amber,15);
@@ -994,7 +996,7 @@ namespace Siltline
             PanelPlate(new Rect(x-28,y-16,1090,632),ink);
             Block(x+575,y+20,1,560,steel);
             Text(play.Lan.Hosting?"Host game":"New battle",x,y+27,42,white,Type.Heavy);
-            Code(Season(layout),x+545,y+29,amber,15,Align.Right);
+            Code(Season(layout.Id),x+545,y+29,amber,15,Align.Right);
             Block(x,y+59,546,1,steel);
             Text(play.Lan.Hosting?"Faction at FOB Alder":"Your faction",x,y+80,19,paper,Type.Heavy);
             if (play.Lan.Hosting && BriefingSide<0)
@@ -1071,8 +1073,7 @@ namespace Siltline
             string category=prefs.Pages[prefs.Page].name;
             Text("Settings",r.x,y+23,40,white,Type.Heavy);
             Text(category,x,y+23,30,white,Type.Heavy);
-            Code(prefs.Page==0?$"{Screen.width} x {Screen.height}   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz":"SAVED AUTOMATICALLY",r.xMax,y+25,quiet,14,Align.Right);
-            Block(r.x,y+55,r.width,1,steel);
+            Code(prefs.Page==0?$"{Screen.width} x {Screen.height}   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz":"SAVED AUTOMATICALLY",r.xMax-rail,y+25,quiet,14,Align.Right);
             Block(x-17,top,1,rowsHeight-gap,steel);
             for (int i=0;i<prefs.Pages.Length;i++)
             {
@@ -1087,7 +1088,8 @@ namespace Siltline
             // Follow the category rows unless a denser page needs the full height.
             float pitch=Mathf.Min(railPitch,rowsHeight/(prefs.Rows.Length+(graphics?1:0)));
             float height=pitch-gap;
-            string help=graphics?"Presets change graphics quality. Adjust any value to customize.":"Hover over a setting for details.";
+            string help=graphics?"Presets change graphics quality. Adjust any value to customize.":
+                "Up and Down change categories. Hover over a setting for details.";
             if (graphics)
             {
                 int active=prefs.CurrentPreset;
@@ -1426,8 +1428,6 @@ namespace Siltline
             Option(new Rect(x+374,y,158,46),"Controls",Action.GuidePage,page==1,1);
             Option(new Rect(x+538,y,158,46),"Training",Action.GuidePage,page==2,2);
             Code("Left / Right or Tab",x+792,y+23,quiet,14,Align.Center);
-            Button(new Rect(r.xMax-166,y,166,46),"Back    [Esc]",Action.Back,true);
-            Block(x,y+61,r.width,1,steel);
             var box=new Rect(x,y+77,r.width,r.height-77);
             if (page==2) TrainingPage(box);
             else if (page==1) GuideControls(box);
