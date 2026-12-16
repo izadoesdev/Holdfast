@@ -49,7 +49,7 @@ namespace Siltline
             // Reserve the whole caption lane so a new radio line can't move a button.
             if (x<ObjectiveCenter+220 && x+width>ObjectiveCenter-220 && play.Prefs.Radio.Enabled)
                 top=Mathf.Max(top,BarHeight+FollowSpace+84);
-            float height=Mathf.Min(h-top-margin,StationTop+StationFoot+StationRows*42);
+            float height=Mathf.Min(h-top-margin,StationTop+StationFoot+StationRows*(Outpost==null?52:42));
             stationPanel=new Rect(x,Mathf.Clamp(at.y-height*.6f,top,h-margin-height),width,height);
         }
 
@@ -183,7 +183,7 @@ namespace Siltline
         }
 
         void StationRow(Rect row,string name,Action action,int id,string help,int cost,int people,
-            string note,Color32 tint,string command=null,Group team=null)
+            string note,Color32 tint,string command=null,Group team=null,string purpose=null)
         {
             bool hot=Hitbox(row,action,command==null ?
                 Join(Phrase("{0} supplies · ",cost),people==1?"1 person    ":Phrase("{0} people    ",people),help) : help,id);
@@ -192,8 +192,8 @@ namespace Siltline
                 Paint(row,Fade(paper,.10f));
                 Block(row.x,row.y+4,2,row.height-8,amber);
             }
-            float right=row.xMax-9, y=row.center.y;
-            var value=command??Number(cost);
+            float right=row.xMax-9, y=row.center.y-(purpose==null ? 0 : 9);
+            var value=command ?? (purpose==null ? Number(cost) : Phrase("{0} supplies",cost));
             Text(value,right,y,16,hot?white:tint,Type.Book,Align.Right);
             float end=right-Length(value,16)-16;
             if (team!=null)
@@ -205,6 +205,11 @@ namespace Siltline
             float left=row.x+9;
             float width=end-left;
             string label=Upper(name);
+            if (purpose!=null)
+            {
+                Text(purpose,left,y+18,14,hot?paper:quiet,max:right-left-80);
+                if (command==null) Text(people==1?"1 person":Phrase("{0} people",people),right,y+18,13,quiet,align:Align.Right);
+            }
             Text(label,left,y,15,hot?white:tint,Type.Heavy,spacing:1.05f,max:width);
             if (note!=null) Text(note,end,y,14,quiet,Type.Book,Align.Right,
                 max:width-Length(label,15,Type.Heavy,1.05f)-12);
@@ -227,8 +232,10 @@ namespace Siltline
             var action=fleet ? Action.Fleet : Action.Buy;
             if (!here || quote.complete) action=first==null ? Action.Block : Action.RefundOnly;
             int id=action==Action.RefundOnly ? entry.lastTicket : unit.OrderId;
-            StationRow(row,fleet?"Convoy truck":unit.NameFor(Game.Own.Faction),action,id,help,
-                quote.price,quote.staff,note,error!=null && first==null?quiet:white,quote.complete?"Max":null);
+            string purpose=!fleet ? VehiclePurpose(unit) : quote.complete ? "All convoy trucks in service" :
+                Phrase("Next cycle every {0}s · no field unit",Game.Inbound.UpgradedInterval);
+            StationRow(row,fleet?"Convoy truck":Game.Own.UnitName(unit),action,id,help,
+                quote.price,quote.staff,note,error!=null && first==null?quiet:white,quote.complete?"Max":null,purpose:purpose);
         }
 
         void StationTeam(Rect row,Role role)

@@ -29,13 +29,8 @@ namespace Siltline
         public readonly Tech Id;
         public readonly Tech? Requires;
         public readonly string Branch, Name, Benefit;
-        readonly string frontierBenefit, freeBenefit;
-        internal string BenefitFor(Faction faction) => faction switch
-        {
-            Faction.Frontier => frontierBenefit,
-            Faction.FreeTowns => freeBenefit,
-            _ => Benefit
-        };
+        readonly string freeBenefit;
+        internal string BenefitFor(Faction faction) => faction==Faction.FreeTowns ? freeBenefit : Benefit;
         public readonly int Cost, Seconds, Amount;
         public readonly Role Subject;
         public readonly Role? Unlock;
@@ -52,12 +47,10 @@ namespace Siltline
             Subject=subject;
             Amount=amount;
             if (benefit==null) Unlock=subject;
-            Benefit=benefit==null ? "Unlock "+Profile.Roster[(int)subject].Name :
+            Benefit=benefit==null ? "Unlock "+Profile.Roster[(int)subject].OrderName(Faction.Union) :
                 amount==0 ? benefit : string.Format(benefit,amount);
-            frontierBenefit=Unlock.HasValue && !Profile.Roster[(int)subject].Human ?
-                "Unlock "+Profile.Roster[(int)subject].NameFor(Faction.Frontier) : Benefit;
-            freeBenefit=!Unlock.HasValue ? Benefit : subject==Role.Tank ? "One Titan per match" :
-                "Unlock "+Profile.Roster[(int)subject].NameFor(Faction.FreeTowns);
+            freeBenefit=!Unlock.HasValue ? Benefit : subject==Role.Tank ? "One tank per match" :
+                "Unlock "+Profile.Roster[(int)subject].OrderName(Faction.FreeTowns);
         }
 
         public static readonly ResearchNode[] Tree =

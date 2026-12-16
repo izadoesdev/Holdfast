@@ -58,6 +58,15 @@ namespace Siltline
         };
         internal bool RivalUniformFor(Faction faction) => faction==Faction.Frontier && Human;
         internal string NameFor(Faction faction) => faction==Faction.Frontier ? RivalName : NameFor(faction==Faction.FreeTowns);
+        // Orders and calls use the job. The unit details retain the district model.
+        internal string OrderName(Faction faction) => Human ? NameFor(faction) : Family switch
+        {
+            Role.Hauler when this==FieldBus => "Command bus",
+            Role.AFV => "Radio relay",
+            Role.IFV => "Infantry support",
+            Role.Warden when faction==Faction.FreeTowns => "Utility pickup",
+            _ => Name
+        };
         internal int OrderId { get; private set; }
         internal readonly int RelayRange;
         public readonly int Members, Cost, Personnel, Cargo;

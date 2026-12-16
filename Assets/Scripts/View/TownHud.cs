@@ -38,8 +38,8 @@ namespace Siltline
             bool keep=Game.BusAt(Game.Towns[index]);
             StationButton(new Rect(row.xMax+4,row.y+2,112,row.height-4),keep?"Ring & keep":"Ring the bell",
                 keep?Action.RingAndKeep:Action.RingBell,index,keep?calm:amber,Phrase(keep
-                    ? "Branik Command parked. Keep the flag and call {0} volunteers on the next delivery. Once per town."
-                    : "Release the flag for {0} volunteers. Park a Branik Command here to keep it. Once per town.",
+                    ? "Command bus parked. Keep the flag and call {0} volunteers on the next delivery. Once per town."
+                    : "Release the flag for {0} volunteers. Park a command bus here to keep it. Once per town.",
                 DeliverySchedule.FirstRecruits));
             return true;
         }

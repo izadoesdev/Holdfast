@@ -816,6 +816,21 @@ namespace Siltline
                 Phrase("{0}s  /  Next arrival unchanged",inbound.UpgradedInterval));
         }
 
+        string VehiclePurpose(Profile unit) => unit==Profile.FieldBus ? Game.Rules.Towns ?
+            "Keep the flag when calling volunteers" : "Park to extend radio coverage" :
+            unit.Family switch
+            {
+                Role.Hauler => "Resupply units and bases",
+                Role.Mole => "Dig trenches and level sites",
+                Role.Workshop => Phrase("Nearby builders work {0}% faster",Game.Own.WorkshopPercent),
+                Role.Ambulance => "Park to treat nearby casualties",
+                Role.AFV => "Extend radio coverage",
+                Role.IFV => "Park to resupply nearby infantry",
+                Role.Warden => "Fast vehicle that crosses trenches",
+                Role.Tank => "Heavy armor · cannot claim a base alone",
+                _ => null
+            };
+
         string UnlockNote(Role role,out ResearchNode step)
         {
             var f=Game.Own;
@@ -850,7 +865,7 @@ namespace Siltline
             if (f.FreeTowns && role==Role.Tank && f.Serials[(int)role]>0)
             {
                 if (over) hint=Game.RecruitError(role);
-                Card(c,Picture(unit),unit.NameFor(f.Faction),"MAX",0,default,over,false,index,"Already issued",true);
+                Card(c,Picture(unit),f.UnitName(unit),"MAX",0,default,over,false,index,"Already issued",true);
                 return;
             }
             queued.TryGetValue((unit,fleet),out var entry);
@@ -876,7 +891,7 @@ namespace Siltline
                 first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds);
             else if (full && !fleet) note="No unit slots";
             else if (over) note=Phrase("{0}s",seconds);
-            Card(c,unit.Human?Picture(role):Picture(unit),fleet?"Convoy truck":unit.NameFor(f.Faction),complete?"MAX":Number(price),
+            Card(c,unit.Human?Picture(role):Picture(unit),fleet?"Convoy truck":f.UnitName(unit),complete?"MAX":Number(price),
                 staff,check.Missing,over,n>0,index,note,next!=null,annex:fleet?Picture(role):-1,
                 insignia:unit.Human?Insignia(role):-1);
         }
@@ -1188,7 +1203,8 @@ namespace Siltline
             if (g.Ready && !g.Safe && g.Issued>0 && g.Feedback!=null && g.Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short)
                 return g.Feedback;
             waiting=false;
-            return Activity(g);
+            string activity=Activity(g);
+            return !g.Stats.Human && activity=="Idle" ? VehiclePurpose(g.Stats) ?? activity : activity;
         }
 
         // Compact cards share one line for the reply, supply warning and task.
@@ -1944,13 +1960,15 @@ namespace Siltline
             if (rules.Towns)
             {
                 if (hot) hint=Join(Objective(rules,Game.Map.Layout),"   /   Show objective details");
-                details=Phrase(Game.Map.Layout.OpenCountry?"FLAGS · GOAL {0}":"TOWNS · GOAL {0}",rules.TownTarget);
+                details=Phrase("GOAL {0}",rules.TownTarget);
+                float nameWidth=(score.width-Length(details,13,Type.Heavy,.45f))*.5f-30;
+                float pointsWidth=(score.width-Game.Towns.Count*24)*.5f-40;
                 Crest(Game.Own.Faction,score.x+12,13,16,OwnerTint(Game.Viewer));
                 Crest(Game.Foe.Faction,score.xMax-28,13,16,OwnerTint(-Game.Viewer));
-                Text(Number(Game.OwnScore),score.x+34,21,21,white,Type.Heavy,max:62);
-                Text(Number(Game.FoeScore),score.xMax-34,21,21,white,Type.Heavy,Align.Right,max:62);
-                Text(Upper(FactionName(Game.Own.Faction)),score.x+12,40,13,ice,Type.Heavy,spacing:.45f);
-                Text(Upper(FactionName(Game.Foe.Faction)),score.xMax-12,40,13,ice,Type.Heavy,Align.Right,.45f);
+                Text(Number(Game.OwnScore),score.x+34,21,21,white,Type.Heavy,max:pointsWidth);
+                Text(Number(Game.FoeScore),score.xMax-34,21,21,white,Type.Heavy,Align.Right,max:pointsWidth);
+                Text(Upper(FactionName(Game.Own.Faction)),score.x+12,40,13,ice,Type.Heavy,spacing:.45f,max:nameWidth);
+                Text(Upper(FactionName(Game.Foe.Faction)),score.xMax-12,40,13,ice,Type.Heavy,Align.Right,.45f,max:nameWidth);
                 for (int i=0;i<Game.Towns.Count;i++)
                     TownDiamond(i,new Vector2(mid+(i-(Game.Towns.Count-1)*.5f)*24,21),10);
             }

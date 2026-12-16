@@ -91,7 +91,7 @@ namespace Siltline
             Mathf.Max(0,RefundSeconds-(tick-BlockedSince)/TicksPerSecond);
         internal int Slots => Fleet ? 0 : 1;
         internal Faction Faction;
-        public string Name => Fleet ? "Convoy truck" : Stats.NameFor(Faction);
+        public string Name => Fleet ? "Convoy truck" : Stats.OrderName(Faction);
     }
 
     internal sealed partial class Person
@@ -181,9 +181,9 @@ namespace Siltline
                 if (post!=null && PostError(f,role,post) is string reason) return new OrderCheck(reason);
                 if (f.FreeTowns && role==Role.Tank)
                 {
-                    if (f.Serials[(int)role]>0) return new OrderCheck("District Titan already issued");
+                    if (f.Serials[(int)role]>0) return new OrderCheck("District tank already issued");
                     foreach (var job in f.Queue)
-                        if (job.Role==role) return new OrderCheck("District Titan already reserved");
+                        if (job.Role==role) return new OrderCheck("District tank already reserved");
                 }
             }
 

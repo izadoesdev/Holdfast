@@ -142,7 +142,7 @@ namespace Siltline
         internal int VolunteersDue;
         internal bool Offers(Role role) => FreeTowns || !Profile.Retired(role);
         internal bool Offers(Profile model) => model==Profile.FieldBus ? FreeTowns : Offers(model.Family);
-        internal string UnitName(Profile unit) => unit.NameFor(Faction);
+        internal string UnitName(Profile unit) => unit.OrderName(Faction);
         public readonly DeliverySchedule Inbound;
         public readonly List<Site> Sites = new List<Site>();
         // A delayed cancellation must never consume the next item in the same slot.
@@ -358,16 +358,14 @@ namespace Siltline
         string NextCall(Force f,Role role,Profile model=null)
         {
             bool union=f.Faction==Faction.Union;
-            string name=f.FreeTowns ? f.UnitName(model ?? Profile.Roster[(int)role]) : role switch
+            var profile=model ?? Profile.Roster[(int)role];
+            string name=f.FreeTowns || !profile.Human ? f.UnitName(profile) : role switch
             {
                 Role.Drone=>"Drone", Role.AntiArmor=>"AT",
-                Role.Tank=>"Tank", Role.IFV=>"IFV", Role.AFV=>"AFV",
-                Role.Engineer=>union?"Crew":"Sappers", Role.Mole=>Profile.Roster[(int)role].Name,
+                Role.Engineer=>union?"Crew":"Sappers",
                 Role.Line=>union?"Squad":"Rifles", Role.Scout=>union?"Scout":"Pathfinders",
                 Role.Sniper=>"Sniper", Role.Specialist=>"Specialists", Role.Mortar=>"Mortar",
                 Role.Medic=>union?"Medic":"Aid", Role.Guard=>"Gunners",
-                Role.Warden=>union?"Carrier":"Armour",
-                Role.Hauler=>"Freight",Role.Ambulance=>"Ambulance",Role.Workshop=>"Workshop",
                 _=>throw new System.ArgumentOutOfRangeException(nameof(role))
             };
             return name+" "+(++f.Serials[(int)role]).ToString("00");
