@@ -255,19 +255,24 @@ namespace Siltline
             else Status="Paste an IPv4 address";
         }
 
-        internal void Edit(Keyboard keyboard)
+        internal bool Edit(Keyboard keyboard)
         {
-            if (Stage!=LanStage.Browse) return;
-            if (keyboard.backspaceKey.wasPressedThisFrame && Address.Length>0) EditAddress(Address.Substring(0,Address.Length-1));
+            if (Stage!=LanStage.Browse) return false;
             if (keyboard.deleteKey.wasPressedThisFrame) ClearAddress();
-            if (keyboard.vKey.wasPressedThisFrame && (keyboard.ctrlKey.isPressed || keyboard.leftMetaKey.isPressed))
+            else if (keyboard.backspaceKey.wasPressedThisFrame && Address.Length>0) EditAddress(Address.Substring(0,Address.Length-1));
+            else if (keyboard.vKey.wasPressedThisFrame && (keyboard.ctrlKey.isPressed || keyboard.leftMetaKey.isPressed))
                 PasteAddress();
-            if (Address.Length>=15) return;
-            for (int i=0;i<10;i++)
-                if (keyboard[i==0 ? Key.Digit0 : Key.Digit1+i-1].wasPressedThisFrame ||
-                    keyboard[Key.Numpad0+i].wasPressedThisFrame)
-                { EditAddress(Address+(char)('0'+i)); return; }
-            if (keyboard.periodKey.wasPressedThisFrame || keyboard.numpadPeriodKey.wasPressedThisFrame) EditAddress(Address+".");
+            else
+            {
+                if (Address.Length>=15) return false;
+                for (int i=0;i<10;i++)
+                    if (keyboard[i==0 ? Key.Digit0 : Key.Digit1+i-1].wasPressedThisFrame ||
+                        keyboard[Key.Numpad0+i].wasPressedThisFrame)
+                    { EditAddress(Address+(char)('0'+i)); return true; }
+                if (!keyboard.periodKey.wasPressedThisFrame && !keyboard.numpadPeriodKey.wasPressedThisFrame) return false;
+                EditAddress(Address+".");
+            }
+            return true;
         }
 
 #endif

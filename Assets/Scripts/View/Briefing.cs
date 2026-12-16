@@ -41,10 +41,7 @@ namespace Siltline
             bool title=play.Menu==Panel.Main || play.Menu==Panel.Pause;
             bool setup=play.Menu==Panel.Setup;
             if (play.Menu!=Panel.Lan || play.Lan.Stage!=LanStage.Browse)
-            {
-                lanChoice=0;
-                lanAddress=null;
-            }
+                lanChoice=play.Lan.Address.Length==0 ? 0 : -1;
             if (play.Menu==Panel.Main) Morning();
             float seam=title?w*.38f:setup?w*.52f:w*.67f;
             byte strength=title?(byte)213:setup?(byte)152:(byte)235;
@@ -612,10 +609,8 @@ namespace Siltline
             Button(new Rect(x,y+343,155,52),installer.Busy?"Cancel":"Back   [Esc]",Action.Back);
         }
 
-        // Zero selects setup, positive numbers select discovered hosts. Typing
-        // takes Enter back to the address field, even with a host highlighted.
+        // -1 edits the address, 0 hosts, positive choices follow a listed game.
         int lanChoice,lanFirstRow;
-        string lanAddress;
         (string address,LanOffer offer) lanHost;
         readonly (string address,LanOffer offer)[] lanRows=new (string,LanOffer)[3];
         bool LanCanStart => play.Lan.Hosting && play.Lan.Stage==LanStage.Ready && play.Lan.StartBlocker==null;
@@ -638,15 +633,11 @@ namespace Siltline
             return (uint)row<lanRows.Length ? FindLanHost(lanRows[row]) : -1;
         }
 
-        void SyncLanChoice(bool refresh)
+        internal void FocusLanAddress() => lanChoice=-1;
+
+        void RefreshLanHost()
         {
-            var lan=play.Lan;
-            if (lanAddress!=lan.Address)
-            {
-                lanAddress=lan.Address;
-                lanChoice=string.IsNullOrEmpty(lanAddress)?0:-1;
-            }
-            if (refresh && lanChoice>0) lanChoice=FindLanHost(lanHost)+1;
+            if (lanChoice>0) lanChoice=FindLanHost(lanHost)+1;
         }
 
         void NavigateLan(int step)
@@ -654,13 +645,12 @@ namespace Siltline
             var lan=play.Lan;
             if (lan.Stage==LanStage.Browse)
             {
-                SyncLanChoice(step!=0);
                 if (step!=0)
                 {
-                    int first=string.IsNullOrEmpty(lan.Address)?0:-1;
+                    RefreshLanHost();
                     lanChoice+=step;
-                    if (lanChoice>lan.Found.Length) lanChoice=first;
-                    if (lanChoice<first) lanChoice=lan.Found.Length;
+                    if (lanChoice>lan.Found.Length) lanChoice=-1;
+                    if (lanChoice < -1) lanChoice=lan.Found.Length;
                     if (lanChoice>0) lanHost=(lan.Found[lanChoice-1],lan.Offer(lanChoice-1));
                 }
                 else if (lanChoice>0) play.Act(Action.LanChoose,lanChoice-1);
@@ -818,7 +808,7 @@ namespace Siltline
 
         void LanBrowse(Rect r)
         {
-            SyncLanChoice(true);
+            RefreshLanHost();
             System.Array.Clear(lanRows,0,lanRows.Length);
             var lan=play.Lan;
             float x=r.x,y=r.y,split=x+626,right=split+26;
@@ -866,15 +856,16 @@ namespace Siltline
             Block(right,y+252,r.xMax-right,1,steel);
             Text("Join by address",right,y+287,24,white,Type.Heavy);
             var field=new Rect(right,y+316,r.xMax-right,50);
-            bool empty=string.IsNullOrEmpty(lan.Address);
+            bool empty=lan.Address.Length==0,editing=lanChoice<0;
+            bool over=Hitbox(field,Action.LanAddress);
             Paint(field,ground);
-            Border(field,lanChoice<0 || field.Contains(mouse)?amber:steel);
+            Border(field,editing || over?amber:steel);
             Text(empty?"Type host IPv4":lan.Address,right+14,field.center.y,20,empty?quiet:white,Type.Mono);
             float caret=right+9+(empty?0:Length(lan.Address,20,Type.Mono)+8);
-            if ((empty || lanChoice<0) && (!play.MenuMotion || Mathf.Repeat(play.MenuTime,1)<.65f))
+            if (editing && (!play.MenuMotion || Mathf.Repeat(play.MenuTime,1)<.65f))
                 Block(caret,field.y+13,2,24,amber);
             Button(new Rect(field.xMax-88,field.y+4,84,42),empty?"Paste":"Clear",empty?Action.LanPaste:Action.LanClear);
-            if (!empty) Button(new Rect(right,y+382,field.width,50),lanChoice<0?"Join   [Enter]":"Join",Action.LanJoin,lanChoice<0);
+            if (!empty) Button(new Rect(right,y+382,field.width,50),editing?"Join   [Enter]":"Join",Action.LanJoin,editing);
             else Text("The host can copy it from the lobby.",right,y+407,18,quiet,max:field.width);
             Text(lan.Status,r.xMax,r.yMax-24,19,quiet,align:Align.Right,max:r.width-176);
         }

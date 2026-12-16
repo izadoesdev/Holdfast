@@ -24,7 +24,7 @@ namespace Siltline
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         TrenchShape, Support, Aid, AidRoute, AidNext, AidSelect, BookAid, LocateAid, RefundOnly,
-        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage
+        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -1224,7 +1224,7 @@ namespace Siltline
                 }
                 else if (Menu==Panel.Lan)
                 {
-                    Lan.Edit(k);
+                    if (Lan.Edit(k)) hud.FocusLanAddress();
                     if (k.f5Key.wasPressedThisFrame && Lan.Stage==LanStage.Browse) Act(Action.LanScan);
                     else if (k.upArrowKey.wasPressedThisFrame) hud.NavigateMenu(-1);
                     else if (k.downArrowKey.wasPressedThisFrame) hud.NavigateMenu(1);
@@ -2335,11 +2335,13 @@ namespace Siltline
                 case Action.LanCopy:
                     if (Menu==Panel.Lan) hud.CopyLanAddress();
                     break;
+                case Action.LanAddress:
                 case Action.LanPaste:
-                    if (Menu==Panel.Lan && Lan.Stage==LanStage.Browse) Lan.PasteAddress();
-                    break;
                 case Action.LanClear:
-                    if (Menu==Panel.Lan && Lan.Stage==LanStage.Browse) Lan.ClearAddress();
+                    if (Menu!=Panel.Lan || Lan.Stage!=LanStage.Browse) break;
+                    if (action==Action.LanPaste) Lan.PasteAddress();
+                    if (action==Action.LanClear) Lan.ClearAddress();
+                    hud.FocusLanAddress();
                     break;
                 case Action.LanPage:
                     if (Menu==Panel.Lan && Lan.Stage==LanStage.Browse) hud.LanPage(id);

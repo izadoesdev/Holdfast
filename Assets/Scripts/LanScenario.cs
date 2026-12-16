@@ -2,6 +2,7 @@
 using System;
 using System.Collections;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace Siltline
 {
@@ -253,6 +254,12 @@ namespace Siltline
             {
                 lan.Join("300.1.2.3");
                 Verify(lan.Stage==LanStage.Browse,"invalid address started a join");
+                yield return PressKey(Key.Digit1);
+                Verify(lan.Address=="1","address typing failed");
+                yield return PressKey(Key.Backspace);
+                yield return PressKey(Key.Enter);
+                Verify(field.Menu==Panel.Lan && lan.Stage==LanStage.Browse && lan.Address.Length==0,
+                    "clearing the address redirected Enter to host setup");
             }
 
             for (int round=0;round<2;round++)
@@ -277,7 +284,15 @@ namespace Siltline
                 else
                 {
                     yield return Until(MyTurn,"discovery");
-                    if (direct) lan.Join(lan.LocalAddress);
+                    if (direct)
+                    {
+                        Verify(lan.Address==local,"lost the address from the first game");
+                        hud.NavigateMenu(1); // Move to host setup before refocusing the unchanged address.
+                        var mouse=Mouse.current ?? InputSystem.AddDevice<Mouse>();
+                        yield return Click(mouse,hud.ControlCenter(Action.LanAddress));
+                        yield return PressKey(Key.Enter);
+                        Verify(lan.Guest && lan.Address==local,"Enter ignored the clicked address");
+                    }
                     else
                     {
                         Capture("Found");
