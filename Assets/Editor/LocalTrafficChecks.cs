@@ -35,7 +35,8 @@ namespace Siltline.Editor
             HoldBesideTraffic();
             BlindCorner(false);
             BlindCorner(true);
-            QueuedDriver();
+            QueuedDriver(Role.Hauler,false);
+            QueuedDriver(Role.IFV,true);
             FreightQueue();
             BlockedParking();
             BayTraffic();
@@ -737,21 +738,27 @@ namespace Siltline.Editor
                 throw new InvalidOperationException($"Blind corner stalled: caller={withCaller}, {car.Position}, {walker.Position}");
         }
 
-        static void QueuedDriver()
+        static void QueuedDriver(Role role,bool resting)
         {
             var game=OpenRoad();
-            var car=game.StageCheck(1,Role.Hauler,Center).Leader;
+            var car=game.StageCheck(1,role,Center).Leader;
             if (!car.Accept(game.Map,Center+Vector2.right*20,1)) throw new InvalidOperationException("Queue route refused");
             game.Tick();
             // Already queued when a stationary teammate is just beyond the
             // nose. Treating this case as parked leaves both waiting forever.
             car.Driver.Still=60;
             var walker=game.StageCheck(1,Role.Sniper,Center+Vector2.up*20).Leader;
-            walker.Position=Center+Vector2.right*4.6f;
+            walker.Position=Center+Vector2.right*(car.Driver.HalfLength+.4f);
+            if (resting)
+            {
+                walker.Duty=Duty.Resting;
+                walker.RestUntil=game.Ticks+60;
+            }
             var goal=walker.Goal;
             for (int i=0;i<25;i++) game.Tick();
-            if (walker.Goal!=goal || Mathf.Abs(walker.Position.y-Center.y)<.5f || car.Driver.Contains(walker.Position))
-                throw new InvalidOperationException($"Queued driver: {walker.Position} beside {car.Position}");
+            if (walker.Goal!=goal || resting && walker.Duty!=Duty.Resting ||
+                Mathf.Abs(walker.Position.y-Center.y)<.5f || car.Driver.Contains(walker.Position))
+                throw new InvalidOperationException($"Queued {role}: {walker.Position} beside {car.Position}");
         }
 
         // Two assigned trucks have the same long bodies as the freight

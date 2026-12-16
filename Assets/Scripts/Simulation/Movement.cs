@@ -1484,8 +1484,8 @@ namespace Siltline
                 // A queue is a parked obstacle to walkers going around it,
                 // but an idle teammate just in front can still give it room.
                 bool parked=driver.Parked;
-                if (parked && driver.Moving && !walking && driver.Side==Team.Side && near<36 &&
-                    (Duty is Duty.Waiting or Duty.Holding) && Team.Work==null) parked=false;
+                if (parked && driver.Moving && !walking && driver.Side==Team.Side && near<36 && Team.Work==null &&
+                    (Duty is Duty.Waiting or Duty.Holding || Duty==Duty.Resting && !InCare)) parked=false;
                 bool update=heard && call.Driver==driver;
                 bool inRange=!parked || near<parkedRange2;
                 if (!inRange && !update) continue;
