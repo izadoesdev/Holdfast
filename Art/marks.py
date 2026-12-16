@@ -2,8 +2,6 @@
 Keep the outer unit clear of neighbours when the atlas is mipmapped.
 Run directly to update just the role strip, or via hud.py for a full sheet.
 """
-from pathlib import Path
-
 from PIL import Image, ImageDraw
 
 TOP, CELL, SCALE = 576, 64, 16
@@ -171,18 +169,19 @@ MARKS = [rifles, engineers, gunners, carrier, ambulance, workshop, antiarmor,
          tank, ifv, afv, sniper, specialists, mortar, drone, medic, excavator, hauler]
 
 
-def paint(sheet):
-    assert (len(MARKS)+1)*CELL <= sheet.width
+def cells():
     for n, mark in enumerate(MARKS, 1):
         pen = Pen()
         mark(pen)
         cell = Image.new("RGBA", (CELL, CELL), "white")
-        cell.putalpha(pen.image.resize(cell.size, Image.Resampling.LANCZOS))
-        sheet.paste(cell, (n*CELL, TOP))
+        alpha = pen.image.resize(cell.size, Image.Resampling.LANCZOS)
+        # Lanczos reaches into the reserved outer grid unit.
+        ImageDraw.Draw(alpha).rectangle((0,0,CELL-1,CELL-1), outline=0, width=CELL//16)
+        cell.putalpha(alpha)
+        yield mark.__name__, (n*CELL, TOP), cell
 
 
 if __name__ == "__main__":
-    path = Path(__file__).resolve().parents[1]/"Assets"/"Resources"/"Field"/"Print.png"
-    sheet = Image.open(path).convert("RGBA")
-    paint(sheet)
-    sheet.save(path)
+    import sys
+    from hud import main
+    main(["--marks", *sys.argv[1:]])

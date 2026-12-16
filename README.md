@@ -888,9 +888,13 @@ npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsourc
 .art-env/bin/python Art/sounds.py
 ```
 
-For site symbols alone, run `.art-env/bin/python Art/icons.py` followed by
-`.art-env/bin/python Art/hud.py --icons-only`. This updates the icons in
-the existing HUD sheet and preserves the maps, portraits and lettering.
+Run `.art-env/bin/python Art/hud.py --verify` to check the full sheet, widths
+and licenses without writing. Add any combination of `--maps`, `--marks`,
+`--icons`, `--portraits Command Depot` (omit names for all), `--muster` and
+`--fonts` to check just those regions. Drop `--verify` to repack them.
+Only lettering needs the fonts (`--font-root` can point to another
+`@fontsource` directory). Run `Art/icons.py` before `Art/hud.py --icons`
+when changing the site symbols.
 
 Use `Art/bake.py --only people,machines` for the player and
 `Art/bake.py --only rival_people,rival_machines` for the opposing force.
@@ -898,8 +902,10 @@ Rebuild both after changing shared joints. Each rival uniform uses its
 role's animation clips and has its own two meshes and wardrobe shapes.
 `Art/bake.py --only Mole,RivalMole` rebuilds the excavator models for both sides.
 Targeted bakes leave `Art/Siltline.blend` unchanged. Baking player infantry
-also updates the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
-after changing portraits, then **Siltline → Refresh field materials** in Unity.
+also updates the corresponding faces in `Art/Muster.png`. Run
+`Art/hud.py --portraits --muster` after changing portraits, then
+**Siltline → Refresh field materials** in Unity. A full `Art/hud.py` run
+includes lettering. Add `--sheet-only` to leave widths and licenses alone.
 `Art/sounds.py` layers edited recordings in `Art/Field takes.wav` with synthetic
 effects and writes the bank to `Assets/Resources/Field/Sounds` using NumPy and
 SciPy. Keep the recording credits in `Assets/StreamingAssets/Sound credits.txt`

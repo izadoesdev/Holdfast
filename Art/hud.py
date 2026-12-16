@@ -1,119 +1,21 @@
-"""Pack the field chart, Blender portraits, insignia and OFL type into one draw sheet."""
+"""Pack or verify the field HUD. With no region flags, rebuild the entire sheet."""
+import argparse
 import io
 import json
-import sys
 from pathlib import Path
 
-from fontTools.ttLib import TTFont
-import numpy as np
-from PIL import Image, ImageDraw, ImageFont
-from scipy.ndimage import distance_transform_edt
+from PIL import Image, ImageChops, ImageDraw
 
 import marks
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELD = ROOT/"Assets"/"Resources"/"Field"
 FONTS = ROOT/".art-tools"/"node_modules"/"@fontsource"
-# 2048 wide, 4096 tall: glyphs, role pictograms, icons and chart on top, portraits below, extra icons under them.
-icons_only = "--icons-only" in sys.argv
-sheet = Image.open(FIELD/"Print.png").convert("RGBA") if icons_only else Image.new("RGBA",(2048,4096),(255,255,255,0))
-draw = ImageDraw.Draw(sheet)
+PRINT = FIELD/"Print.png"
+SIZE = (2048,4096)
+CLEAR = (255,255,255,0)
 
-sheet.paste(Image.open(FIELD/"Icons.png"),(0,640))
-
-# Small, unlabelled line glyphs for command verbs.
-def icon(index, strokes):
-    x,y = (index%8)*128,640+(index//8)*128
-    for stroke in strokes:
-        points = [(x+a*5+4,y+b*5+4) for a,b in zip(stroke[::2],stroke[1::2])]
-        draw.line(points,"white",10,joint="curve")
-
-
-icon(26,[(4,4,20,4,20,17,13,17,8,21,8,17,4,17,4,4),(7,8,17,8),(7,12,14,12)])
-icon(27,[(2,8,8,4,16,4,22,8),(5,12,10,9,14,9,19,12),(8,16,12,14,16,16),(11,20,13,20)])
-icon(28,[(3,5,9,3,15,5,21,3,21,19,15,21,9,19,3,21,3,5),(9,3,9,19),(15,5,15,21)])
-icon(29,[(2,8,12,3,22,8,12,13,2,8),(3,12,12,17,21,12),(3,16,12,21,21,16)])
-# A house: pitched roof, walls and the open door people walk through.
-icon(30,[(2,11,12,3,22,11),(5,9,5,21,19,21,19,9),(10,21,10,15,14,15,14,21)])
-icon(31,[(3,6,21,6),(3,12,21,12),(3,18,21,18),(8,3,8,9),(16,9,16,15),(7,15,7,21)])
-
-
-if icons_only:
-    sheet.save(FIELD/"Print.png")
-    sys.exit(0)
-
-metrics = {}
-notices = {}
-for n,(face,name,weight) in enumerate([("book","barlow-semi-condensed",500),
-                                      ("heavy","barlow-semi-condensed",700),
-                                      ("numbers","ibm-plex-mono",500)]):
-    source = FONTS/name
-    notices[name] = (source/"LICENSE").read_text(encoding="utf8")
-    font = TTFont(source/"files"/f"{name}-latin-{weight}-normal.woff2")
-    font.flavor = None
-    raw = io.BytesIO()
-    font.save(raw)
-    raw.seek(0)
-    family = ImageFont.truetype(raw,48)
-    metrics[face] = []
-    for code in range(32,127):
-        i = code-32
-        x,y = (i%32)*64,(n*3+i//32)*64
-        draw.text((x+5,y+47),chr(code),anchor="ls",font=family,fill="white")
-        metrics[face].append(round(family.getlength(chr(code)),3))
-
-# Keep distance to the letter edge, rather than baking a particular screen
-# resolution's antialiasing. The rest of the texture remains ordinary RGBA.
-glyphs = sheet.crop((0,0,2048,576))
-coverage = np.asarray(glyphs.getchannel("A"),dtype="f")/255
-inside = coverage>.5
-distance = distance_transform_edt(inside)-distance_transform_edt(~inside)
-distance += coverage-inside.astype("f")-np.sign(distance)*.5
-glyphs.putalpha(Image.fromarray(np.clip(127.5+distance*(255/12),0,255).astype("uint8")))
-sheet.paste(glyphs,(0,0))
-
-draw.rectangle((2,599,17,615),fill="white")
-marks.paint(sheet)
-sheet.paste(Image.open(FIELD/"Chart.png").convert("RGBA"),(1040,640))
-sheet.paste(Image.open(FIELD/"SnowChart.png").convert("RGBA"),(1040,2732))
-# The chart renderer restores the survey's 5:4 aspect at every zoom.
-for filename,y in [("DryHollow",2732),("WhiteBasin",2960)]:
-    sheet.paste(Image.open(ROOT/"Art"/(filename+".png")).resize((430,216),Image.Resampling.LANCZOS),(1612,y))
-
-# Icons 32 and up live in their own block below the portraits (FieldHud.Icon).
-def extra(index, strokes):
-    x,y = ((index-32)%8)*128,2732+((index-32)//8)*128
-    for stroke in strokes:
-        points = [(x+a*5+4,y+b*5+4) for a,b in zip(stroke[::2],stroke[1::2])]
-        draw.line(points,"white",10,joint="curve")
-
-
-extra(32,[(2,20,12,5,22,20,2,20),(9,20,12,14,15,20),(12,5,12,1,17,2,12,3)])            # barracks tent
-extra(33,[(2,21,2,9,12,3,22,9,22,21),(6,21,6,13,18,13,18,21),(6,17,18,17)])            # motor pool
-extra(35,[(7,22,9,9),(17,22,15,9),(6,9,18,9,18,5,6,5,6,9),(5,5,12,1,19,5),(8,16,16,12)])   # watchtower
-extra(36,[(2,19,5,12,12,8,19,12,22,19,2,19),(8,14,16,14)])                               # bunker
-extra(37,[(3,19,5,13,12,10,19,13,21,19),(12,14,21,5),(12,14,9,20),(12,14,15,20)])         # MG nest
-extra(38,[(3,19,21,19),(3,14,21,14),(6,9,18,9),(9,14,9,19),(15,14,15,19),(12,9,12,14)])  # sandbags
-extra(39,[(2,16,5,9,8,16,11,9,14,16,17,9,20,16,22,12),(2,20,22,20)])                     # wire
-extra(40,[(5,19,19,5),(5,5,19,19),(12,2,12,22)])                                          # tank traps
-extra(41,[(2,9,22,9),(2,15,22,15),(6,9,6,15),(12,9,12,15),(18,9,18,15)])                 # trench
-extra(42,[(12,2,21,6,20,15,12,22,4,15,3,6,12,2)])                                         # defence
-extra(43,[(3,7,12,2,21,7,21,17,12,22,3,17,3,7),(3,7,21,7),(3,17,21,17),(8,7,8,17),(16,7,16,17)])
-extra(45,[(3,4,21,4,21,20,3,20,3,4),(7,12,17,12),(12,7,12,17)])
-extra(46,[(15,3,11,5,10,10,2,18,6,22,14,14,19,13,22,8,17,10,14,7,15,3)])
-extra(47,[(2,13,22,13,19,19,5,19,2,13),(5,13,8,7,15,7,18,13),(15,8,23,6),(8,16,16,16)])
-extra(48,[(2,7,14,7,22,13,19,19,5,19,2,13,2,7),(2,13,22,13),(7,7,7,4,13,4,13,7),(6,10,10,10)])
-extra(49,[(2,16,2,9,6,5,14,5,17,10,22,12,22,16,20,16),(10,16,14,16),(11,5,11,10,17,10),
-          (4,16,7,13,10,16,7,19,4,16),(14,16,17,13,20,16,17,19,14,16)])
-
-extra(50,[(12,1,19,12,12,23,5,12,12,1),(12,2,12,22),(2,12,5,12),(19,12,22,12)])
-extra(51,[(2,5,22,5),(6,5,6,19),(18,5,18,19),(2,19,22,19),(2,12,22,12),(12,2,12,22)])
-extra(52,[(6,18,19,2),(17,1,21,4),(13,22,14,10,21,22),(2,22,3,19,10,19,11,22,2,22)])  # mortar
-
-extra(53,[(5,5,19,19),(5,19,19,5),(9,9,15,9,15,15,9,15,9,9)]+
-      [(x-3,y,x,y-3,x+3,y,x,y+3,x-3,y) for x in (5,19) for y in (5,19)])
-
-# Two rows in Role order, one in people.LIVERY order, then CommandPanels.Art(Works).
+# Two rows in Role order, one of busts in InfantryIndex order, then CommandPanels.Art(Works).
 models = ["Line","Scout","Medic","Engineer","Guard","Warden","Mole","Hauler",
           "Ambulance","Workshop","AntiArmor","Tank","IFV","AFV","Sniper","Specialist"]
 infantry = models[:5]+["AntiArmor","Sniper","Specialist"]
@@ -123,27 +25,196 @@ PORTRAITS = models+["Bust"+key for key in infantry]+[
     # Later roles go on the end, so no earlier slot moves.
     "Mortar","BustMortar","Drone","BustDrone"]
 assert len(PORTRAITS)<=48, "portrait sheet overlaps icons"
-for i,name in enumerate(PORTRAITS):
-    source = FIELD/"Portraits"/(name+".png")
-    if not source.exists():
-        continue
-    img = Image.open(source).convert("RGBA")
-    sheet.paste(img.resize((236,236),Image.Resampling.LANCZOS),(8+i%8*254,1196+i//8*254))
 
-# Dot, circular border and a soft mask for map labels and unobtrusive shadows.
-draw.ellipse((1700,650,1828,778),fill="white")
-draw.ellipse((1850,650,1978,778),outline="white",width=11)
-for j in range(256):
-    draw.line((1700,840+j,2020,840+j),fill=(255,255,255,round(255*(1-j/255)**1.67)))
 
-# people.LIVERY roles × 12 individual portraits, 4 px of padding around each
-# face, 16 to a row: 9 roles fill 7 rows, down to the bottom edge at 4096.
-muster = Image.open(ROOT/"Art"/"Muster.png")
-assert 3200+muster.height <= sheet.height, muster.size
-sheet.paste(muster,(0,3200))
-sheet.save(FIELD/"Print.png")
-if "--sheet-only" not in sys.argv:
-    (FIELD/"Widths.json").write_text(json.dumps(metrics,indent=1))
-    streaming = ROOT/"Assets"/"StreamingAssets"
-    streaming.mkdir(parents=True,exist_ok=True)
-    (streaming/"Typeface licenses.txt").write_text("\n\n".join(notices.values()),encoding="utf8")
+def load(path, size=None):
+    with Image.open(path) as image:
+        if size is not None and image.size != size:
+            raise SystemExit(f"{path.name}: expected {size}, got {image.size}")
+        return image.convert("RGBA")
+
+
+def maps():
+    yield "Alder Reach", (1040,640), load(FIELD/"Chart.png",(640,512))
+    yield "Frostmill", (1040,2732), load(FIELD/"SnowChart.png",(560,448))
+    # FieldChart.Survey restores the 5:4 aspect at every zoom.
+    for name,y in [("DryHollow",2732),("WhiteBasin",2960)]:
+        image = load(ROOT/"Art"/(name+".png"))
+        yield name, (1612,y), image.resize((430,216),Image.Resampling.LANCZOS)
+
+
+def portraits(names):
+    for i,name in enumerate(PORTRAITS):
+        if names and name not in names:
+            continue
+        image = load(FIELD/"Portraits"/(name+".png"))
+        yield name, (8+i%8*254,1196+i//8*254), image.resize((236,236),Image.Resampling.LANCZOS)
+
+
+# Small line glyphs for command verbs. The first 26 icons come from Icons.png.
+STROKES = {
+    26: [(4,4,20,4,20,17,13,17,8,21,8,17,4,17,4,4),(7,8,17,8),(7,12,14,12)],
+    27: [(2,8,8,4,16,4,22,8),(5,12,10,9,14,9,19,12),(8,16,12,14,16,16),(11,20,13,20)],
+    28: [(3,5,9,3,15,5,21,3,21,19,15,21,9,19,3,21,3,5),(9,3,9,19),(15,5,15,21)],
+    29: [(2,8,12,3,22,8,12,13,2,8),(3,12,12,17,21,12),(3,16,12,21,21,16)],
+    # A house: pitched roof, walls and the open door people walk through.
+    30: [(2,11,12,3,22,11),(5,9,5,21,19,21,19,9),(10,21,10,15,14,15,14,21)],
+    31: [(3,6,21,6),(3,12,21,12),(3,18,21,18),(8,3,8,9),(16,9,16,15),(7,15,7,21)],
+    32: [(2,20,12,5,22,20,2,20),(9,20,12,14,15,20),(12,5,12,1,17,2,12,3)],            # barracks tent
+    33: [(2,21,2,9,12,3,22,9,22,21),(6,21,6,13,18,13,18,21),(6,17,18,17)],            # motor pool
+    35: [(7,22,9,9),(17,22,15,9),(6,9,18,9,18,5,6,5,6,9),(5,5,12,1,19,5),(8,16,16,12)],   # watchtower
+    36: [(2,19,5,12,12,8,19,12,22,19,2,19),(8,14,16,14)],                               # bunker
+    37: [(3,19,5,13,12,10,19,13,21,19),(12,14,21,5),(12,14,9,20),(12,14,15,20)],         # MG nest
+    38: [(3,19,21,19),(3,14,21,14),(6,9,18,9),(9,14,9,19),(15,14,15,19),(12,9,12,14)],  # sandbags
+    39: [(2,16,5,9,8,16,11,9,14,16,17,9,20,16,22,12),(2,20,22,20)],                     # wire
+    40: [(5,19,19,5),(5,5,19,19),(12,2,12,22)],                                          # tank traps
+    41: [(2,9,22,9),(2,15,22,15),(6,9,6,15),(12,9,12,15),(18,9,18,15)],                 # trench
+    42: [(12,2,21,6,20,15,12,22,4,15,3,6,12,2)],                                         # defence
+    43: [(3,7,12,2,21,7,21,17,12,22,3,17,3,7),(3,7,21,7),(3,17,21,17),(8,7,8,17),(16,7,16,17)],
+    45: [(3,4,21,4,21,20,3,20,3,4),(7,12,17,12),(12,7,12,17)],
+    46: [(15,3,11,5,10,10,2,18,6,22,14,14,19,13,22,8,17,10,14,7,15,3)],
+    47: [(2,13,22,13,19,19,5,19,2,13),(5,13,8,7,15,7,18,13),(15,8,23,6),(8,16,16,16)],
+    48: [(2,7,14,7,22,13,19,19,5,19,2,13,2,7),(2,13,22,13),(7,7,7,4,13,4,13,7),(6,10,10,10)],
+    49: [(2,16,2,9,6,5,14,5,17,10,22,12,22,16,20,16),(10,16,14,16),(11,5,11,10,17,10),
+              (4,16,7,13,10,16,7,19,4,16),(14,16,17,13,20,16,17,19,14,16)],
+
+    50: [(12,1,19,12,12,23,5,12,12,1),(12,2,12,22),(2,12,5,12),(19,12,22,12)],
+    51: [(2,5,22,5),(6,5,6,19),(18,5,18,19),(2,19,22,19),(2,12,22,12),(12,2,12,22)],
+    52: [(6,18,19,2),(17,1,21,4),(13,22,14,10,21,22),(2,22,3,19,10,19,11,22,2,22)],  # mortar
+
+    53: [(5,5,19,19),(5,19,19,5),(9,9,15,9,15,15,9,15,9,9)]+
+          [(x-3,y,x,y-3,x+3,y,x,y+3,x-3,y) for x in (5,19) for y in (5,19)],
+}
+
+
+def icons():
+    # FieldHud.Icon splits the grid below the portraits at slot 32.
+    source = load(FIELD/"Icons.png",(1024,512))
+    for i in (*range(26), *STROKES):
+        top,slot = (640,i) if i < 32 else (2732,i-32)
+        x,y = slot%8*128,slot//8*128
+        cell = source.crop((x,y,x+128,y+128)) if i < 32 else Image.new("RGBA",(128,128),CLEAR)
+        draw = ImageDraw.Draw(cell)
+        for stroke in STROKES.get(i,()):
+            points = [(a*5+4,b*5+4) for a,b in zip(stroke[::2],stroke[1::2])]
+            draw.line(points,"white",10,joint="curve")
+        yield f"icon {i}", (x,top+y), cell
+
+
+def lettering(folder):
+    from fontTools.ttLib import TTFont
+    import numpy as np
+    from PIL import ImageFont
+    from scipy.ndimage import distance_transform_edt
+
+    glyphs = Image.new("RGBA",(SIZE[0],marks.TOP),CLEAR)
+    draw = ImageDraw.Draw(glyphs)
+    metrics = {}
+    notices = {}
+    for n,(face,name,weight) in enumerate([("book","barlow-semi-condensed",500),
+                                          ("heavy","barlow-semi-condensed",700),
+                                          ("numbers","ibm-plex-mono",500)]):
+        source = folder/name
+        notices[name] = (source/"LICENSE").read_text(encoding="utf8")
+        font = TTFont(source/"files"/f"{name}-latin-{weight}-normal.woff2")
+        font.flavor = None
+        raw = io.BytesIO()
+        font.save(raw)
+        raw.seek(0)
+        family = ImageFont.truetype(raw,48)
+        metrics[face] = []
+        for code in range(32,127):
+            i = code-32
+            x,y = (i%32)*64,(n*3+i//32)*64
+            draw.text((x+5,y+47),chr(code),anchor="ls",font=family,fill="white")
+            metrics[face].append(round(family.getlength(chr(code)),3))
+
+    # Keep distance to the letter edge, rather than baking a particular screen
+    # resolution's antialiasing. The rest of the texture remains ordinary RGBA.
+    coverage = np.asarray(glyphs.getchannel("A"),dtype="f")/255
+    inside = coverage>.5
+    distance = distance_transform_edt(inside)-distance_transform_edt(~inside)
+    distance += coverage-inside.astype("f")-np.sign(distance)*.5
+    glyphs.putalpha(Image.fromarray(np.clip(127.5+distance*(255/12),0,255).astype("uint8")))
+    return glyphs, {
+        FIELD/"Widths.json": json.dumps(metrics,indent=1).encode(),
+        ROOT/"Assets"/"StreamingAssets"/"Typeface licenses.txt": "\n\n".join(notices.values()).encode(),
+    }
+
+
+def background():
+    sheet = Image.new("RGBA",SIZE,CLEAR)
+    draw = ImageDraw.Draw(sheet)
+    draw.rectangle((2,599,17,615),fill="white")
+    # Dot, circular border and a soft mask for map labels and unobtrusive shadows.
+    draw.ellipse((1700,650,1828,778),fill="white")
+    draw.ellipse((1850,650,1978,778),outline="white",width=11)
+    for j in range(256):
+        draw.line((1700,840+j,2020,840+j),fill=(255,255,255,round(255*(1-j/255)**1.67)))
+    return sheet
+
+
+def verify(sheet, regions, files):
+    difference = ImageChops.difference(sheet,load(PRINT,SIZE))
+    # Opaque maps can change entirely without a single alpha difference.
+    stale = [name for name,(x,y),image in regions
+             if difference.crop((x,y,x+image.width,y+image.height)).getbbox(alpha_only=False)]
+    if not stale and difference.getbbox(alpha_only=False):
+        stale.append("sheet background")
+    stale.extend(path.name for path,data in files.items() if not path.exists() or path.read_bytes()!=data)
+    if stale:
+        raise SystemExit("Out of date: " + ", ".join(stale))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--icons",action="store_true")
+    parser.add_argument("--marks",action="store_true")
+    parser.add_argument("--maps",action="store_true")
+    parser.add_argument("--portraits",nargs="*",action="extend",choices=PORTRAITS,metavar="NAME",
+                        help="Portrait file stems, or omit names for all portraits")
+    parser.add_argument("--muster",action="store_true")
+    parser.add_argument("--fonts",action="store_true")
+    parser.add_argument("--font-root",type=Path,default=FONTS,help="Path to @fontsource")
+    parser.add_argument("--sheet-only",action="store_true",help="Leave widths and licenses alone")
+    parser.add_argument("--verify",action="store_true",help="Report drift without writing any files")
+    args = parser.parse_args(argv)
+
+    full = not (args.icons or args.marks or args.maps or args.portraits is not None or args.muster or args.fonts)
+    sheet = background() if full else load(PRINT,SIZE)
+    regions = []
+    files = {}
+    if full or args.icons:
+        regions.extend(icons())
+    if full or args.marks:
+        regions.extend(marks.cells())
+    if full or args.maps:
+        regions.extend(maps())
+    if full or args.portraits is not None:
+        regions.extend(portraits(args.portraits))
+    if full or args.muster:
+        regions.append(("Muster",(0,3200),load(ROOT/"Art"/"Muster.png",(2048,896))))
+    if full or args.fonts:
+        glyphs,files = lettering(args.font_root)
+        regions.append(("lettering",(0,0),glyphs))
+        if args.sheet_only:
+            files = {}
+
+    for name,(x,y),image in regions:
+        if x+image.width > sheet.width or y+image.height > sheet.height:
+            raise SystemExit(f"{name} exceeds the sheet")
+        sheet.paste(image,(x,y))
+    if args.verify:
+        return verify(sheet,regions,files)
+
+    sheet.save(PRINT)
+    for path,data in files.items():
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(data)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except OSError as error:
+        raise SystemExit(str(error)) from error
