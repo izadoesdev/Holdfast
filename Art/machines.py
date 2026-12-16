@@ -2,7 +2,6 @@
 from functools import lru_cache
 from math import cos, sin, pi, radians
 
-import bpy
 import numpy as np
 from mathutils import Vector
 from PIL import Image, ImageDraw
@@ -398,28 +397,15 @@ def paint_fleet():
 
 
 class FieldModel(Model):
-    """Keep hand-chamfered profiles and tyre treads within budget, without auto-bevels."""
+    """Share the works atlas and keep construction and damage parts out of portraits."""
     def __init__(self, name, atlas=FLEET):
         super().__init__(name, atlas)
-        self.refresh_paint = True
 
     def export(self, material):
-        complete = all((MODELS / f"{ATLAS.name}{suffix}.png").is_file()
-                       for suffix in (*LIVERIES, "_Normal"))
-        if not complete:
+        if not all((MODELS / f"{ATLAS.name}{suffix}.png").is_file() for suffix in (*LIVERIES, "_Normal")):
             paint_fleet.cache_clear()
-        if self.refresh_paint or not complete:
-            paint_fleet()
-        group = bpy.data.collections.new(self.name)
-        bpy.context.scene.collection.children.link(group)
-        bpy.ops.object.select_all(action="DESELECT")
-        for part in self.parts:
-            part.object(material, group).select_set(True)
-        bpy.context.view_layer.update()
-        bpy.ops.export_scene.fbx(filepath=str(MODELS / f"{self.name}.fbx"), use_selection=True,
-            axis_forward="-Z", axis_up="Y", apply_scale_options="FBX_SCALE_ALL",
-            bake_space_transform=True, object_types={"MESH"}, use_triangles=True,
-            bake_anim=False, path_mode="RELATIVE", add_leaf_bones=False)
+        paint_fleet()
+        group = super().export(material)
         for obj in group.objects:
             obj.hide_render = obj.name.endswith(("_Site", "_Frame", "_Debris", "_Breach"))
             if obj.name.endswith(("_Debris", "_Breach")):
