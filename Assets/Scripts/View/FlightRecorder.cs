@@ -48,20 +48,25 @@ namespace Siltline
         int next, count;
         double previous, lastDump, lastMotionDump, lastStallDump;
         long previousCpu;
-        double returnedAt = -1;
+        ulong lastTiming;
+        double returnedAt;
         int returnFrames;
         System.Text.StringBuilder text;
 
-        // GPU time of the latest frame the timing manager finished, -1 when unknown.
-        public float Gpu { get; private set; } = -1;
+        // GPU time of a newly completed frame, -1 when unavailable or repeated.
+        public float Gpu { get; private set; }
         public int Dumps { get; private set; }
         public string LastReason { get; private set; }
+
+        public FlightRecorder() => Clear();
 
         internal void Clear()
         {
             System.Array.Clear(ring,0,ring.Length);
             next=count=returnFrames=Dumps=0;
-            previous=lastDump=lastMotionDump=lastStallDump=previousCpu=0;
+            previous=previousCpu=0;
+            lastTiming=0;
+            lastDump=lastMotionDump=lastStallDump=double.NegativeInfinity;
             Gpu=-1;
             returnedAt=-1;
             LastReason=null;
@@ -71,20 +76,23 @@ namespace Siltline
         public void Record(FieldCamera rig, bool focused, bool live, bool following, bool modal, bool resumed, bool loading)
         {
             double now = Time.realtimeSinceStartupAsDouble;
-            float wall = previous > 0 ? (float)(now-previous) : 0;
+            float wall = count > 0 ? (float)(now-previous) : 0;
             previous = now;
             // Main-thread CPU over the same interval: a long frame with little
             // CPU waited (GPU, present, shader compile, the OS), not computed.
-            long cpuNow = Timings.Cpu;
-            float cpu = previousCpu != 0 ? (cpuNow-previousCpu)*1e-6f : 0;
+            long cpuNow = Timings.MeasuresCpu ? Timings.Cpu : 0;
+            float cpu = previousCpu != 0 ? (cpuNow-previousCpu)*1e-6f : -1;
             previousCpu = cpuNow;
             float gpu = -1, wait = -1;
             if (FrameTimingManager.IsFeatureEnabled())
             {
                 FrameTimingManager.CaptureFrameTimings();
-                if (FrameTimingManager.GetLatestTimings(1,timing) > 0)
+                // The latest completed frame may lag behind or be returned
+                // repeatedly. Only count a new timestamp once.
+                if (FrameTimingManager.GetLatestTimings(1,timing) > 0 && timing[0].frameStartTimestamp > lastTiming)
                 {
-                    gpu = (float)timing[0].gpuFrameTime;
+                    lastTiming = timing[0].frameStartTimestamp;
+                    if (timing[0].gpuFrameTime > 0) gpu = (float)timing[0].gpuFrameTime;
                     wait = (float)timing[0].cpuMainThreadPresentWaitTime;
                 }
             }
@@ -125,7 +133,7 @@ namespace Siltline
                 if (UnityEngine.Rendering.OnDemandRendering.willCurrentFrameRender || returnFrames > 60)
                 {
                     Debug.Log($"Siltline focus back: first drawn frame {(now-returnedAt)*1000:F1} ms after focus returned " +
-                        $"({returnFrames} frames); that frame took {wall*1000:F1} ms wall, {cpu:F1} ms main-thread CPU, gpu {gpu:F1} ms");
+                        $"({returnFrames} frames); that frame took {wall*1000:F1} ms wall, main-thread CPU {Duration(cpu)}, gpu {Duration(gpu)}");
                     returnedAt = -1;
                 }
             }
@@ -138,16 +146,18 @@ namespace Siltline
                 lastMotionDump = now;
                 Dump($"the view moved for {rig.Drift:F1} s with no key, button or deliberate scroll (wheel {rig.Wheel})");
             }
-            // The interval spanning the window's time in the background is not a
-            // stall: the player stops while another app is in front. Headless
-            // checks run whole minutes of battle inside single frames on purpose.
-            else if (focused && !resumed && !Application.isBatchMode && now-lastStallDump > 10 &&
+            // FieldGame skips Record while building a battle and passes loading
+            // on arrival. That sample spans the entire load. Keep it in the log
+            // like a focus gap, without spending the stall cooldown on it.
+            else if (focused && !resumed && !loading && !Application.isBatchMode && now-lastStallDump > 10 &&
                      (wall > Stall || gpu > Stall*1000 || wait > Stall*1000))
             {
                 lastStallDump = now;
-                Dump($"stall: frame {wall*1000:F0} ms wall, {cpu:F0} ms main-thread CPU, gpu {gpu:F0} ms, present wait {wait:F0} ms");
+                Dump($"stall: frame {wall*1000:F0} ms wall, main-thread CPU {Duration(cpu)}, gpu {Duration(gpu)}, present wait {Duration(wait)}");
             }
         }
+
+        static string Duration(float ms) => ms < 0 ? "unavailable" : $"{ms:F1} ms";
 
         void Dump(string reason)
         {
@@ -158,9 +168,9 @@ namespace Siltline
             text.Clear();
             var last = ring[(next+Capacity-1)%Capacity];
             text.Append("Flight recorder: ").Append(reason).Append(" at ").Append(last.At.ToString("F2"))
-.Append(" s. Columns: seconds before, frame ms wall/CPU, wheel raw>applied kind (D deliberate, T tail, S swallowed), ")
+                .Append(" s. Columns: seconds before, frame ms wall/CPU, wheel raw>applied kind (D deliberate, T tail, S swallowed), ")
                 .Append("keys, buttons (L R M), pointer, state (F focused, L live, f following, g gliding, t turning, ")
-                .Append("G grabbing, a zoom anchor, M menu, R focus resumed, W loading the field), focus, span, bearing, pivot, gpu ms, present wait ms\n");
+                .Append("G grabbing, a zoom anchor, M menu, R focus resumed, W loading the field), focus, span, bearing, pivot, gpu ms, present wait ms (-1 unavailable)\n");
             for (int k = count; k >= 1; k--)
             {
                 var s = ring[(next+Capacity-k)%Capacity];

@@ -18,6 +18,7 @@ namespace Siltline
     // A state the list misses is built on first use, as before. After a shader
     // or material change, trace again, merging the old list (-hitch-merge).
     // Headless runs and -no-warmup skip the graphics collection.
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal static class FieldWarmup
     {
 #if UNITY_STANDALONE_OSX || UNITY_EDITOR
@@ -25,43 +26,78 @@ namespace Siltline
         static GraphicsStateCollection states;
 #endif
 
-#if ENABLE_MONO && !UNITY_EDITOR
-        // Mono otherwise compiles the first group move, traffic detour and
-        // trench mesh on demand in the middle of a tick or frame. Resolve the
-        // code once at startup without issuing orders or changing the map.
-        static void Compile(System.Type type)
+#if ENABLE_MONO || UNITY_EDITOR
+        // Resolve managed entry points once per assembly. Mono's PrepareMethod
+        // is a no-op. Generic instantiations still need the scripted warm-up.
+        static bool compiled;
+        internal static void Compile()
         {
-            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.DeclaredOnly |
-                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
-                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
-            foreach (var method in type.GetMethods(flags))
-                if (!method.ContainsGenericParameters && !method.IsAbstract)
-                    method.MethodHandle.GetFunctionPointer();
-        }
-#endif
-
-        internal static System.Collections.Generic.IEnumerable<string> Run()
-        {
-#if ENABLE_MONO && !UNITY_EDITOR
+            if (compiled) return;
+#if UNITY_EDITOR
+            foreach (var type in typeof(Skirmish).Assembly.GetTypes())
+                if (!type.ContainsGenericParameters) Compile(type);
+#else
+            // Only the types behind first moves, detours and trench meshes
+            // need to be prepared at player startup.
             Compile(typeof(Commander));
             Compile(typeof(RoadUser));
             Compile(typeof(Routes));
             Compile(typeof(Landscape));
             Compile(typeof(Trenchworks));
 #endif
+            compiled = true;
+        }
+
+        static void Compile(System.Type type)
+        {
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.DeclaredOnly |
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+            foreach (var method in type.GetMethods(flags))
+            {
+                if (method.ContainsGenericParameters || method.IsAbstract) continue;
+#if UNITY_EDITOR
+                // The full assembly scan also finds native entry points.
+                if (method.GetMethodBody() == null) continue;
+#endif
+                method.MethodHandle.GetFunctionPointer();
+            }
+#if UNITY_EDITOR
+            foreach (var constructor in type.GetConstructors(flags))
+                if (constructor.GetMethodBody() != null)
+                    constructor.MethodHandle.GetFunctionPointer();
+#endif
+        }
+#endif
+
+        internal static System.Collections.Generic.IEnumerable<string> Run()
+        {
+#if ENABLE_MONO && !UNITY_EDITOR
+            Compile();
+#endif
 #if UNITY_STANDALONE_OSX || UNITY_EDITOR
             if (states != null || Application.isEditor || Application.isBatchMode ||
                 System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-no-warmup") >= 0)
                 yield break;
             string path = System.IO.Path.Combine(Application.streamingAssetsPath,File);
-            if (!System.IO.File.Exists(path)) yield break;
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            states = new GraphicsStateCollection();
-            if (!states.LoadFromFile(path) || states.graphicsDeviceType != SystemInfo.graphicsDeviceType)
+            if (!System.IO.File.Exists(path))
             {
-                Debug.Log($"Siltline warmup skipped: {File} is for {states.graphicsDeviceType}, not {SystemInfo.graphicsDeviceType}");
+                Debug.Log($"Siltline warmup skipped: missing {File}");
                 yield break;
             }
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var loaded = new GraphicsStateCollection();
+            if (!loaded.LoadFromFile(path))
+            {
+                Debug.Log($"Siltline warmup skipped: could not load {File}");
+                yield break;
+            }
+            if (loaded.graphicsDeviceType != SystemInfo.graphicsDeviceType)
+            {
+                Debug.Log($"Siltline warmup skipped: {File} is for {loaded.graphicsDeviceType}, not {SystemInfo.graphicsDeviceType}");
+                yield break;
+            }
+            states = loaded;
             var warmup=states.WarmUp();
             // Hand the jobs to the worker threads now, not at the next sync point.
             Unity.Jobs.JobHandle.ScheduleBatchedJobs();

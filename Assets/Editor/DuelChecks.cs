@@ -438,7 +438,7 @@ namespace Siltline.Editor
             $"target={game.Rules.TownTarget} deadline={game.Rules.Deadline} hz={Production.TicksPerSecond} limit={limit} "+
             $"supplies={game.Company.Supplies} staff={game.Company.Personnel} rivalSupplies={game.Rival.Supplies} rivalStaff={game.Rival.Personnel}";
 
-        static string Outcome(Skirmish game) =>
+        internal static string Outcome(Skirmish game) =>
             $"ticks={game.Ticks} winner={game.Winner} ending={game.Result} hash={game.StateHash():X16}";
 
         static string RunInfo(string runner) =>

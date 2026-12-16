@@ -1,4 +1,4 @@
-# Siltline build timings
+# Siltline timings and budgets
 
 Measured on 14 December 2026 on an Apple M4 Max with 14 cores and 36 GiB of RAM.
 macOS 26.5.1 (25F80), arm64, Python 3.12.14, Git 2.55.0, Unity 6000.7.0f1
@@ -52,6 +52,44 @@ fails the benchmark.
   uses `--reuse` on both commands and never launches a player. The first
   invocation can also be a hit if a matching build exists. Check the output
   for `built` or `reused`. Keep the regular releases in their own folders.
+
+## Simulation and frame budgets
+
+Run `python3 Tools/siltline.py check Load,Soak` at full priority. Check
+`~/Library/Caches/game.siltline.playguard/guard.log` for interruptions.
+`Load` stages the busiest battle. `Soak` runs seeds 20967, 317 and 911 and
+starts a fresh battle after each win. To repeat one seed use `check Seed20967`,
+`check Seed317` or `check Seed911`.
+
+* The editor uses the same tick interval as the player. The log identifies
+  main-thread CPU time or the wall-clock fallback. The 2 ms maximum and
+  1 ms p99 exclude the first 100 ticks of each battle and ticks with a
+  collection. Histogram buckets include their upper edge. The per-system
+  breakdown includes all ticks so excluded spikes remain visible.
+* The 6 ms check estimates the worst 4x frame by summing every window of
+  four consecutive eligible ticks. The game caps the frame interval at
+  50 ms before applying the speed multiplier. At 4x that allows four 50 ms
+  simulation steps. An exclusion or a new battle breaks the window.
+  The worst complete window across the run counts.
+* Per-tick bytes measure positive changes in the editor's managed heap.
+  Unity Mono's per-thread allocation counter always reads zero on this Mac.
+  Roll-call array counts are measured separately. For the 8 MiB limit,
+  `Load` compares the collected heap after one minute with the actual end,
+  even on an early win. `Soak` takes its baseline after two minutes across
+  all battles. A run ending at or before its baseline fails.
+* Vehicle progress is checked throughout, including warm-up. The 30 s
+  limit applies to vehicles under orders and to stationary freight on
+  active routes. A detour can increase route length while the truck moves.
+  Each side reports active truck-ticks. “No active trips observed” means
+  the run provided no freight coverage for that side. Each soak battle
+  logs its own counts with the scripted player's seed, duration, winner,
+  ending and state hash before the next battle can mask a gap.
+
+With a check player, `python3 Tools/siltline.py scenario --app "$app" load`
+checks a 2 ms tick and 4 ms view maximum. Frame intervals include waits and
+the screenshot readback. The flight recorder marks missing or repeated GPU
+timings as unavailable and keeps the load interval out of stall triggers.
+`check Bench` reports wall-clock timings separately from the editor budgets.
 
 ## Local iteration
 

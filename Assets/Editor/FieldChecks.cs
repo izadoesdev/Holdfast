@@ -3138,7 +3138,10 @@ namespace Siltline.Editor
 
         static string StressRun(Vale vale,int minutes,uint seed)
         {
-            int Total=minutes*60*20;
+            const int minute=60*Production.TicksPerSecond;
+            const int baseline=2*minute;
+            int Total=minutes*minute;
+            Require(Total>baseline,"soak needs a heap window after the first two minutes");
             // The editor compiles generic code the first time any path runs it,
             // which an IL2CPP player does ahead. Run first in a fresh editor, the
             // soak's first commander decisions (site choice at tick 301) paid
@@ -3150,7 +3153,7 @@ namespace Siltline.Editor
                 soakWarmed=true;
                 var warm=new Skirmish(vale);
                 var script=new Player(warm,seed);
-                for (int t=0;t<8*60*20 && warm.Winner==0;t++)
+                for (int t=0;t<8*minute && warm.Winner==0;t++)
                 {
                     if (warm.Ticks%200==0) script.Act();
                     warm.Tick();
@@ -3167,7 +3170,8 @@ namespace Siltline.Editor
             while (played<Total)
             {
                 var game=last=new Skirmish(vale);
-                var player=new Player(game,seed+(uint)battles*7919u);
+                uint playerSeed=seed+(uint)battles*7919u;
+                var player=new Player(game,playerSeed);
                 ++battles;
                 var goal=new List<Vector2>();
                 var best=new List<float>();
@@ -3181,8 +3185,8 @@ namespace Siltline.Editor
                     long cells=game.Map.Routes.Expanded;
                     budget.Tick(game);
                     double cost=Timings.Last(Timings.Part.Tick);
-                    // Memory from the second minute, once every list has grown to its working size.
-                    if (played==2400) heapStart=GC.GetTotalMemory(true);
+                    // Take the baseline after two simulated minutes across all battles.
+                    if (played+1==baseline) heapStart=GC.GetTotalMemory(true);
                     peakCells=Math.Max(peakCells,game.Map.Routes.Expanded-cells);
                     spent+=cost;
                     worst=Math.Max(worst,cost);
@@ -3257,6 +3261,7 @@ namespace Siltline.Editor
                         Require(reservations==f.Reserved,"production capacity leaked");
                     }
                 }
+                budget.ReportBattle(game,playerSeed);
                 orders+=player.Orders;
                 if (game.Winner>0) ++wins;
                 else if (game.Winner<0) ++losses;
@@ -3267,13 +3272,13 @@ namespace Siltline.Editor
             // The worst tick is held to the budget in the thread's own CPU time;
             // wall time here also counts whatever else the machine was doing.
             Require(average<2.5,$"tick cost {average:F3} ms average, {worst:F1} ms worst");
-            Require(heapStart==0 || grown<LoadChecks.Budget.Heap,$"soak seed {seed}: managed heap grew {grown/1048576.0:F1} MB");
+            Require(grown<LoadChecks.Budget.Heap,$"soak seed {seed}: managed heap grew {grown/1048576.0:F1} MB");
             budget.Require();
-            return $"soak seed {seed}: {Total/1200} min over {battles} battles ({wins} won, {losses} lost, {battles-wins-losses} unresolved), {orders} player orders, peak {peak} people, {peakShots} tracers, radio backlog {peakRadio}, "+
+            return $"soak seed {seed}: {minutes} min over {battles} battles ({wins} won, {losses} lost, {battles-wins-losses} unresolved), {orders} player orders, peak {peak} people, {peakShots} tracers, radio backlog {peakRadio}, "+
                 $"longest stall {maxStuck*Skirmish.Step:F0} s (foot {longestFoot*Skirmish.Step:F1}, wheel {longestWheel*Skirmish.Step:F1}), "+
                 $"10s+ delay {delayedTicks}/{movingTicks} moving unit-ticks ({heldTicks} yielding), longest in blocked ground {maxBlocked} ticks, "+
                 $"{average:F3} ms per tick (worst {worst:F1}), at most {peakCells} route cells in a tick; "+
-                $"{budget.Summary}, heap {(heapStart==0 ? 0 : grown/1048576.0):+0.0;-0.0} MB";
+                $"{budget.Summary}, heap {grown/1048576.0:+0.0;-0.0} MB";
         }
 
         // Two battles given the same orders at the same ticks stay identical.

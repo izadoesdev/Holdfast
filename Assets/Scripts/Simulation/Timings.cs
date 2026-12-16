@@ -33,13 +33,15 @@ namespace Siltline
 
         public static bool On = System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-siltline-timings") >= 0;
 
-        // 10 µs steps to 1 ms, 0.1 ms steps to 10 ms, 1 ms steps to 100 ms, then one overflow.
-        const int Buckets = 100+90+90+1;
-        static readonly long[] pending = new long[Parts], worst = new long[Parts], latest = new long[Parts];
-        static readonly int[] samples = new int[Parts], worstAt = new int[Parts];
-        static readonly double[] total = new double[Parts];
-        static readonly int[] histogram = new int[Parts*Buckets];
-        const double toMs = 1e-6;
+        static readonly long[] pending = new long[Parts], latest = new long[Parts];
+        static readonly Distribution[] parts = new Distribution[Parts];
+        internal const double ToMs = 1e-6;
+
+        static Timings()
+        {
+            for (int p = 0; p < Parts; ++p) parts[p] = new Distribution();
+        }
+
         // The tick or frame being measured, to say when the worst sample happened.
         public static int Clock;
 
@@ -105,7 +107,7 @@ namespace Siltline
         // Adds a cost measured elsewhere, in milliseconds.
         public static void Add(Part part,double ms)
         {
-            if (On && ms > 0) pending[(int)part] += (long)(ms/toMs);
+            if (On && ms > 0) pending[(int)part] += (long)(ms/ToMs);
         }
 
         // Ends the current tick (Tick..Routes) or frame (Frame..Counters): every
@@ -118,14 +120,11 @@ namespace Siltline
                 long spent = System.Math.Max(0,pending[p]);
                 pending[p] = 0;
                 latest[p] = spent;
-                ++samples[p];
-                total[p] += spent*toMs;
-                if (spent > worst[p]) { worst[p] = spent; worstAt[p] = Clock; }
-                ++histogram[p*Buckets+Bucket(spent*toMs)];
+                parts[p].Record(spent);
             }
             if (first == Part.Tick && tickWall != 0)
             {
-                double wall = (Wall-tickWall)*toMs, cpu = latest[(int)Part.Tick]*toMs;
+                double wall = (Wall-tickWall)*ToMs, cpu = latest[(int)Part.Tick]*ToMs;
                 tickWall = 0;
                 if (wall-cpu > StallMs)
                 {
@@ -135,50 +134,80 @@ namespace Siltline
             }
         }
 
-        static int Bucket(double ms)
+        // The editor budget can sample a subset of ticks without changing the
+        // raw timings used by the soak and by the per-system breakdown.
+        internal sealed class Distribution
         {
-            if (ms < 1) return (int)(ms*100);
-            if (ms < 10) return 100+(int)((ms-1)*10);
-            if (ms < 100) return 190+(int)(ms-10);
-            return Buckets-1;
-        }
+            // 10 µs steps to 1 ms, 0.1 ms steps to 10 ms, 1 ms steps to 100 ms, then overflow.
+            readonly int[] histogram = new int[100+90+90+1];
+            long total, worst;
+            internal int Count { get; private set; }
+            internal int MaxAt { get; private set; }
+            internal double Max => worst*ToMs;
+            internal double Mean => Count == 0 ? 0 : total*ToMs/Count;
 
-        static double Upper(int bucket) =>
-            bucket < 100 ? (bucket+1)*.01 : bucket < 190 ? 1+(bucket-99)*.1 : bucket < 280 ? 10+(bucket-189) : double.PositiveInfinity;
+            internal void Record(long ns)
+            {
+                ++Count;
+                total += ns;
+                if (ns > worst) { worst = ns; MaxAt = Clock; }
+                ++histogram[Bucket(ns)];
+            }
+
+            // Inclusive upper edges: exactly 1 ms belongs in the 1 ms bucket,
+            // even when another sample pushes the maximum over that boundary.
+            static int Bucket(long ns)
+            {
+                if (ns > 0) --ns;
+                if (ns < 1_000_000) return (int)(ns/10_000);
+                if (ns < 10_000_000) return 100+(int)((ns-1_000_000)/100_000);
+                if (ns < 100_000_000) return 190+(int)((ns-10_000_000)/1_000_000);
+                return 280;
+            }
+
+            static double Upper(int bucket) =>
+                bucket < 100 ? (bucket+1)*.01 : bucket < 190 ? 1+(bucket-99)*.1 : bucket < 280 ? 10+(bucket-189) : double.PositiveInfinity;
+
+            internal double Percentile(double fraction)
+            {
+                if (Count == 0) return 0;
+                int need = (int)System.Math.Ceiling(Count*fraction), seen = 0;
+                for (int b = 0; b < histogram.Length; ++b)
+                {
+                    seen += histogram[b];
+                    if (seen >= need) return System.Math.Min(Upper(b),Max);
+                }
+                return Max;
+            }
+
+            internal void Reset()
+            {
+                System.Array.Clear(histogram,0,histogram.Length);
+                total = worst = 0;
+                Count = MaxAt = 0;
+            }
+        }
 
         public static void Reset()
         {
             System.Array.Clear(pending,0,Parts);
-            System.Array.Clear(worst,0,Parts);
-            System.Array.Clear(samples,0,Parts);
-            System.Array.Clear(total,0,Parts);
-            System.Array.Clear(histogram,0,histogram.Length);
             System.Array.Clear(latest,0,Parts);
+            foreach (var part in parts) part.Reset();
             tickWall = 0;
-            stalls = 0;
+            stalls = worstStallAt = 0;
             worstStallWall = worstStallCpu = 0;
         }
 
         // The part's cost in the tick or frame closed last.
-        public static double Last(Part part) => latest[(int)part]*toMs;
-        public static int Samples(Part part) => samples[(int)part];
-        public static double Max(Part part) => worst[(int)part]*toMs;
-        public static int MaxAt(Part part) => worstAt[(int)part];
-        public static double Mean(Part part) => samples[(int)part] == 0 ? 0 : total[(int)part]/samples[(int)part];
+        internal static long LastNanoseconds(Part part) => latest[(int)part];
+        public static double Last(Part part) => LastNanoseconds(part)*ToMs;
+        public static int Samples(Part part) => parts[(int)part].Count;
+        public static double Max(Part part) => parts[(int)part].Max;
+        public static int MaxAt(Part part) => parts[(int)part].MaxAt;
+        public static double Mean(Part part) => parts[(int)part].Mean;
 
         // The upper edge of the bucket holding the given fraction of samples.
-        public static double Percentile(Part part,double fraction)
-        {
-            int n = samples[(int)part];
-            if (n == 0) return 0;
-            int need = (int)System.Math.Ceiling(n*fraction), seen = 0;
-            for (int b = 0; b < Buckets; ++b)
-            {
-                seen += histogram[(int)part*Buckets+b];
-                if (seen >= need) return System.Math.Min(Upper(b),Max(part));
-            }
-            return Max(part);
-        }
+        public static double Percentile(Part part,double fraction) => parts[(int)part].Percentile(fraction);
 
         // "part mean/p99/max(at)" for every part in the range that did any work.
         public static string Report(Part first,Part last)
@@ -186,7 +215,7 @@ namespace Siltline
             var text = new System.Text.StringBuilder();
             for (var p = first; p <= last; ++p)
             {
-                if (samples[(int)p] == 0 || worst[(int)p] == 0) continue;
+                if (Max(p) == 0) continue;
                 if (text.Length > 0) text.Append(", ");
                 text.Append($"{p} {Mean(p):F3}/{Percentile(p,.99):F2}/{Max(p):F2}@{MaxAt(p)}");
             }
