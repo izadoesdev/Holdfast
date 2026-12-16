@@ -15,6 +15,7 @@ namespace Siltline
         readonly bool originalPost;
         readonly ColorAdjustments color;
         readonly LiftGammaGain grade;
+        readonly ColorCurves fieldCurves;
         readonly Bloom bloom;
         readonly Volume feed;
         readonly ColorAdjustments feedColor;
@@ -55,9 +56,25 @@ namespace Siltline
             var profile=volume.profile;
             color=profile.Add<ColorAdjustments>();
             bloom=profile.Add<Bloom>();
-            // Shape the scene in URP's existing color LUT. Leave black at
-            // zero and keep the player's contrast and exposure independent.
+            // The sun, ambient sky and materials already supply the colour.
+            // Separate shade from sunlit surfaces without tinting neutral greys
+            // or driving bright snow and glints into the top of the LUT.
             grade=profile.Add<LiftGammaGain>();
+            fieldCurves=profile.Add<ColorCurves>();
+            var tone=fieldCurves.master;
+            tone.value.AddKey(.055f,.044f);
+            tone.value.AddKey(.18f,.16f);
+            tone.value.AddKey(.48f,.52f);
+            tone.value.AddKey(.76f,.82f);
+            for (int i=0;i<6;i++) tone.value.SmoothTangents(i,0);
+            tone.overrideState=true;
+            // URP uses 0.5 for unchanged saturation. Keep muted kit and soil
+            // distinct while compressing the strongest paint and crop colours.
+            var chroma=fieldCurves.satVsSat;
+            chroma.value.AddKey(0,.5f);
+            chroma.value.AddKey(.45f,.5f);
+            chroma.value.AddKey(1,.41f);
+            chroma.overrideState=true;
             bloom.threshold.Override(1.12f);
             // Above the field's flash colours, limit how much a pinpoint
             // reflection can light its neighbours. The reflection stays HDR.
@@ -107,22 +124,24 @@ namespace Siltline
 
         internal bool UpdateLighting(float seconds)
         {
-            bool changed=lighting!=prefs.Lighting.Value;
-            if (!changed && (lighting!=Cycle || phase==seconds)) return false;
+            if (lighting==prefs.Lighting.Value && (lighting!=Cycle || phase==seconds)) return false;
             lighting=prefs.Lighting.Value;
             phase=seconds;
             var sun=RenderSettings.sun;
             if (lighting==Cycle || lighting==Moonlight)
-            {
                 Orbit(sun,lighting==Cycle ? Hour(phase) : 0);
-                if (changed)
-                {
-                    grade.gamma.Override(new Vector4(.99f,1,1.018f,-.065f));
-                    grade.gain.Override(new Vector4(1.012f,1,.985f,.13f));
-                    color.saturation.Override(6);
-                }
-                return true;
-            }
+            else FixedLight(sun);
+
+            // Follow the same twilight transition as the terrain and lamps.
+            // Open the low end at night without lifting black or brightening windows.
+            float night=1-Landscape.DaylightFactor;
+            grade.gamma.Override(new Vector4(1,1,1,.105f*night));
+            color.saturation.Override(lighting==1 ? -9 : Mathf.Lerp(-4,-17,night));
+            return true;
+        }
+
+        void FixedLight(Light sun)
+        {
             sun.transform.rotation=lighting==2 ? Quaternion.Euler(18,104,0) : Landscape.Afternoon;
             Landscape.Skylight(sun,lighting==2 ? .64f : 0,0,lighting==1);
             switch (lighting)
@@ -134,9 +153,6 @@ namespace Siltline
                     RenderSettings.ambientSkyColor=new Color(.765f,.817f,.89f);
                     RenderSettings.ambientEquatorColor=new Color(.585f,.644f,.701f);
                     RenderSettings.ambientGroundColor=new Color(.47f,.466f,.436f);
-                    grade.gamma.Override(new Vector4(.985f,1,1.012f,-.035f));
-                    grade.gain.Override(new Vector4(1,1,1,.105f));
-                    color.saturation.Override(-9);
                     break;
                 case 2: // Golden hour: keep blue fill in the shade.
                     sun.color=new Color(1,.818f,.604f);
@@ -145,9 +161,6 @@ namespace Siltline
                     RenderSettings.ambientSkyColor=new Color(.608f,.69f,.91f);
                     RenderSettings.ambientEquatorColor=new Color(.491f,.51f,.64f);
                     RenderSettings.ambientGroundColor=new Color(.52f,.395f,.302f);
-                    grade.gamma.Override(new Vector4(.995f,.992f,1.025f,-.065f));
-                    grade.gain.Override(new Vector4(1.035f,1,.96f,.14f));
-                    color.saturation.Override(4);
                     break;
                 default:
                     sun.color=new Color(1,.915f,.786f);
@@ -156,12 +169,8 @@ namespace Siltline
                     RenderSettings.ambientSkyColor=new Color(.666f,.785f,.934f);
                     RenderSettings.ambientEquatorColor=new Color(.56f,.615f,.682f);
                     RenderSettings.ambientGroundColor=new Color(.486f,.465f,.412f);
-                    grade.gamma.Override(new Vector4(.99f,1,1.018f,-.075f));
-                    grade.gain.Override(new Vector4(1.012f,1,.985f,.135f));
-                    color.saturation.Override(7);
                     break;
             }
-            return true;
         }
 
         internal void Apply(bool changeWindow)
@@ -210,6 +219,7 @@ namespace Siltline
         void UpdatePost()
         {
             camera.renderPostProcessing=feed.enabled || prefs.Post.Enabled;
+            fieldCurves.active=!feed.enabled;
             // SMAA follows diagonals at the camera's existing High quality.
             // No jitter or frame history to trail orders or vanished contacts.
             bool filterField=prefs.Post.Enabled && !feed.enabled &&
