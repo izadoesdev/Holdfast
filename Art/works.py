@@ -1,5 +1,5 @@
 """Alder Reach construction stages and field installations. Doors face local -Z."""
-from math import atan2, cos, degrees, radians, sin, pi
+from math import atan2, cos, degrees, radians, sin, sqrt, pi
 from random import Random
 
 from mathutils import Vector
@@ -56,6 +56,7 @@ def bags(m, a, b, rows, bottom=0, height=.246, length=.737, ears=None):
     across = Vector((-along.y,along.x))
     extent = (end-start).length
     count = max(1,round(extent/length))
+    first_face = len(m.faces)
     rng = Random(193+int(723*a[0]+238*b[1]))
     for j in range(rows):
         offset = .5*(j%2)
@@ -79,6 +80,7 @@ def bags(m, a, b, rows, bottom=0, height=.246, length=.737, ears=None):
             if ears is not None and (i+j) % 2 == 0:
                 tip = center+along*(w*1.02)
                 ears.pipe((tip.x,y,tip.y),(tip.x+along.x*.06,y+.015,tip.y+along.y*.06),.035,tile,.012,n=5)
+    return start,end,along,across,slice(first_face,len(m.faces))
 
 
 def generator(m, x, z, turn=0):
@@ -793,12 +795,52 @@ def bunker():
     return m
 
 
-def id_band(m,x,y,z,angle):
-    """Fold a strip of identification cloth over a sandbag course."""
-    rot = rotation(0,angle)
-    m.block((x,y,z),(.369,.037,.474),"team",rot=rot)
+def id_band(m,run,position=.5):
+    """Drape one strip over the crown and both shoulders of this run."""
+    import bmesh  # Available once mesh.py has loaded bpy.
+
+    start,end,along,across,face_range = run
+    center = start.lerp(end,position)
+    width,drop = .369,.371
+    gap,thickness = .004,.024
+    half = along*(width/2)
+
+    # Cut a copy of the export triangles. A bulge can cross a ribbon edge
+    # even when none of its vertices lie inside the strip.
+    cloth = bmesh.new()
+    faces = m.faces[face_range]
+    verts = {i:cloth.verts.new(m.verts[i]) for i in set().union(*faces)}
+    for face in faces:
+        cloth.faces.new([verts[i] for i in face])
+    cloth.normal_update()  # Match the exporter's triangulation of the uneven caps.
+    bmesh.ops.triangulate(cloth,faces=cloth.faces)
+
+    def trim(point,normal):
+        bmesh.ops.bisect_plane(cloth,geom=[*cloth.verts,*cloth.edges,*cloth.faces],
+                               plane_co=point,plane_no=normal,clear_outer=True,dist=0)
     for s in SIDES:
-        m.block(Vector((x,y-.174,z))+rot @ Vector((0,0,s*.228)),(.369,.357,.041),"team",rot=rot)
+        p = center+half*s
+        trim((p.x,0,p.y),(s*along.x,0,s*along.y))
+    crown = max(v.co.y for v in cloth.verts)
+    hem = crown+gap+thickness-drop
+    trim((0,hem,0),(0,-1,0))
+    support = [((v.co.xz-center).dot(across),v.co.y) for v in cloth.verts]
+    cloth.free()
+
+    def edge(x,y):
+        p = center+across*x
+        return [(p.x-half.x,y,p.y-half.y),(p.x+half.x,y,p.y+half.y)]
+
+    def flap(s):
+        side = max(s*x for x,y in support)
+        shoulder = max(s*x+y for x,y in support)
+        # Offset the three tangent planes equally, including the 45° fold.
+        def profile(offset):
+            x,y = side+offset,crown+offset
+            diagonal = shoulder+sqrt(2)*offset
+            return [edge(s*x,hem),edge(s*x,diagonal-x),edge(s*(diagonal-y),y)]
+        return [outer+inner[::-1] for outer,inner in zip(profile(gap+thickness),profile(gap))]
+    m.sweep(flap(-1)+flap(1)[::-1],"team")
 
 
 def nest():
@@ -807,9 +849,10 @@ def nest():
     def rim(i):
         angle = (i-4)*.599
         return (1.491*sin(angle),1.491*cos(angle))
+    runs = []
     for j in range(8):
         a,b = rim(j),rim(j+1)
-        bags(m,a,b,4,height=.271)
+        runs.append(bags(m,a,b,4,height=.271))
         f.block((a[0],.452,a[1]),(.074,.904,.074),"log")
         f.bar((a[0],.643,a[1]),(b[0],.643,b[1]),.079,.071,"wood")
     f.block((b[0],.452,b[1]),(.074,.904,.074),"log")
@@ -823,8 +866,8 @@ def nest():
     m.pipe((0,1.295,1.103),(0,1.295,1.749),.043,"coal",n=8)
     for s in SIDES:
         m.block((s*.151,1.264,-.188),(.062,.262,.069),"wood")
-        a,b = rim(0),rim(1)
-        id_band(m,-s*(a[0]+b[0])/2,1.101,(a[1]+b[1])/2,s*degrees(3.5*.599))
+    for run in (runs[0],runs[-1]):
+        id_band(m,run)
     det = m.detail
     det.lathe((0,1.295,1.749),(0,1.295,1.85),[(0,.05),(.2,.058),(1,.058)],"coal",8,smooth=False)
     det.tube([(0,1.33,1.1),(0,1.42,1.2),(0,1.42,1.5),(0,1.32,1.6)],.012,"coal",5)
@@ -836,8 +879,8 @@ def nest():
 
 def sandbags():
     m = FieldModel("Sandbags",ATLAS)
-    bags(m,(0,-1),(0,1),5,height=.234,length=.679,ears=m.detail)
-    id_band(m,0,1.183,0,90)
+    run = bags(m,(0,-1),(0,1),5,height=.234,length=.679,ears=m.detail)
+    id_band(m,run)
     return m
 
 
