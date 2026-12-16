@@ -557,7 +557,10 @@ namespace Siltline
             Until(()=>players.All(p=>p.Active && p.Paused),"start");
             players[2].Clock(false,4);
             Until(()=>players.All(p=>!p.Paused && p.Speed==4),"shared clock");
-            Until(()=>browser.Offer(Index()).Battle,"battle advertisement",Browse);
+            browser.Browse(port);
+            Until(()=>Index()>=0 && browser.Offer(Index()).Battle,"battle advertisement",Browse);
+            browser.JoinOffer(Index());
+            Require(browser.Stage==LanStage.Browse && browser.Discovering,"spectator joined without a return ticket");
             Console.WriteLine("PASS discovery, version, 4 seats, kick, sides, settings, stale readiness, start and clock");
         }
 
