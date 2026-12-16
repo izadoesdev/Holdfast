@@ -569,6 +569,9 @@ namespace Siltline
 
         internal bool HasTeamOrder => LastOrder==Team.LastOrder;
         internal bool HoldingStation => LastOrder>0 && HasTeamOrder && Team.MarchOrder!=LastOrder;
+        const float AidReachSquared=2.38f;
+        bool AtPatient(Battlefield map) => (patient.Position-Position).sqrMagnitude<AidReachSquared &&
+            map.Routes.OpenSegment(Position,patient.Position,Travel.Foot);
 
         internal bool AvailableForAid(int tick) =>
             Team.Stats.Human && Team.Party<0 && Team.Work==null && Team.Garrison==null &&
@@ -588,7 +591,7 @@ namespace Siltline
             bool medic=Team.Role==Role.Medic;
             bool own=other.Team==Team;
             bool kind=Temper==Disposition.Kind;
-            if (HoldingStation && gap>=2.38f) return float.PositiveInfinity;
+            if (HoldingStation && gap>=AidReachSquared) return float.PositiveInfinity;
             // Don't peel off a march for routine care or chase someone
             // walking away. A medic can still intercept an urgent case.
             if (Walking && (other.Health!=Condition.Unable ||
@@ -714,23 +717,25 @@ namespace Siltline
         bool AidStep(Battlefield map,int tick)
         {
             if (Team.Work!=null || Team.Garrison!=null || Building!=null || patient.Inside ||
-                patient.Building!=null || (HoldingStation && (patient.Position-Position).sqrMagnitude>=2.38f))
+                patient.Building!=null || (HoldingStation && (patient.Position-Position).sqrMagnitude>=AidReachSquared))
             {
                 Release();
                 if (Building==null && Team.Garrison==null && Team.Work==null) Route(map,Goal,Duty.Moving);
                 return false;
             }
-            // A queued carry has no route length to measure yet.
-            if (Walking && !pendingFoot)
+            // A route can end close to the patient on the wrong side of a wall.
+            bool contact=Duty!=Duty.Carrying && AtPatient(map);
+            if (contact) aidProgressAt=tick;
+            else if (Walking && !pendingFoot)
             {
                 float distance=Remaining();
                 if (distance<aidDistance-.5f) { aidDistance=distance; aidProgressAt=tick; }
-                if (tick-aidProgressAt>240 || Short || Stalled)
-                {
-                    DeferAid(patient,tick);
-                    Route(map,Goal,Duty.Moving);
-                    return false;
-                }
+            }
+            if (!pendingFoot && (tick-aidProgressAt>240 || Walking && (Short || Stalled)))
+            {
+                DeferAid(patient,tick);
+                Route(map,Goal,Duty.Moving);
+                return false;
             }
             var delta=patient.Position-Position;
             float gap=delta.sqrMagnitude;
@@ -792,7 +797,7 @@ namespace Siltline
                 }
                 return true;
             }
-            if (gap < 2.38f && map.Routes.OpenSegment(Position,patient.Position,Travel.Foot))
+            if (contact)
             {
                 steps.Clear();
                 Velocity = Vector2.zero;
@@ -824,6 +829,7 @@ namespace Siltline
                 // Either carry route can fail immediately and leave us helping here.
                 Duty=Duty.Assisting;
                 if (gap > .016f) TurnOnFoot(delta);
+                if (!Skirmish.BeginFieldAid(patient,tick)) return true;
                 bool medic=Team.Role==Role.Medic;
                 float amount=Skirmish.Step/(medic ? 4 : 8);
                 amount*=1+Team.Bonus(medic ? Tech.Paramedics : Tech.FirstAid)/100f;
@@ -1094,7 +1100,7 @@ namespace Siltline
                 (patient == null || Team.Role != Role.Medic))
             {
                 if (tick<alarmUntil && patient==null) TurnOnFoot(danger-Position);
-                if (patient!=null && tick-aidProgressAt>100 && (patient.Position-Position).sqrMagnitude>=2.38f)
+                if (patient!=null && tick-aidProgressAt>100 && !AtPatient(map))
                     DeferAid(patient,tick);
                 Velocity = Vector2.zero;
                 return;
@@ -1106,7 +1112,7 @@ namespace Siltline
                 // Let the helper close the last few metres instead of
                 // dragging the rendezvous further along the route every tick.
                 float gap=(Helper.Position-Position).sqrMagnitude;
-                if ((gap<2.38f || gap<16 && !UnderFire(tick) && !HasNews(tick)) &&
+                if ((gap<AidReachSquared || gap<16 && !UnderFire(tick) && !HasNews(tick)) &&
                     map.Routes.OpenSegment(Position,Helper.Position,Travel.Foot))
                 {
                     steps.Clear();

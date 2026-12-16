@@ -37,6 +37,7 @@ namespace Siltline.Editor
             Triage(flat,start);
             Volunteers(flat,start);
             Rendezvous(flat,start);
+            SharedCare(flat);
             MobilityDuringRescue(flat,start);
             ClosedCare(flat);
             QueuedCarry(flat);
@@ -717,6 +718,24 @@ namespace Siltline.Editor
             Check(urgent.Helper==null && float.IsPositiveInfinity(helper.AidCost(urgent,81,11)) &&
                 float.IsFinite(helper.AidCost(patients[1],16,11)) && float.IsFinite(helper.AidCost(urgent,81,171)),
                 "failed approach did not back off per patient");
+
+            // The nearest reachable point is the helper's own cell after the
+            // patient moves across the blocked row. No walking leg times out.
+            var hurt=helper.Team.People[1];
+            hurt.Health=Condition.Injured;
+            hurt.Position=helper.Position=helper.Goal=at+Vector2.up*6;
+            helper.Assist(map,hurt,tick:180);
+            hurt.Position+=Vector2.up*2;
+            for (int tick=181;tick<=420;tick++) helper.Step(map,tick);
+            Check(hurt.Helper==helper && !helper.Walking && hurt.Aid==0,"missing stopped approach");
+            helper.Step(map,421);
+            Check(hurt.Helper==null && !helper.InCare && float.IsPositiveInfinity(helper.AidCost(hurt,4,422)) &&
+                float.IsFinite(helper.AidCost(hurt,4,581)),"stopped helper kept the patient or missed retry");
+            var relief=helper.Team.People[2];
+            relief.Position=hurt.Position;
+            relief.Assist(map,hurt,tick:422);
+            relief.Step(map,422);
+            Check(hurt.Helper==relief && hurt.Aid>0,"available helper could not take over");
         }
 
         static void Volunteers(Vale flat,Vector2 at)
@@ -986,6 +1005,32 @@ namespace Siltline.Editor
             medic.Step(map,206);
             Check(patient.Helper==null && patient.Destination==patient.MarchGoal &&
                 medic.Walking && medic.Destination==medic.Goal,"recall stranded the helper");
+        }
+
+        static void SharedCare(Vale flat)
+        {
+            foreach (bool helperFirst in new[]{true,false})
+            {
+                var game=new Skirmish(flat);
+                game.StageEncounter(0);
+                var at=game.Company.Yard+new Vector2(9,-12);
+                var team=helperFirst ? game.StageCheck(1,Role.Line,at+Vector2.right*6) : null;
+                var patient=game.StageCheck(1,Role.Scout,at).Leader;
+                team??=game.StageCheck(1,Role.Line,at+Vector2.right*6);
+                var helper=Array.Find(team.People,p=>p.Kit.Carried==Special.Dressing);
+                helper.Position=helper.Goal=at+Vector2.right;
+                patient.Wound(true);
+                patient.Aid=.999f;
+                helper.Assist(game.Map,patient);
+                game.Tick();
+                Check(patient.Health==Condition.Injured && patient.Aid==0 && patient.Helper==helper,
+                    "helper and base advanced two stages in one tick");
+                var clinic=new Site { Type=Works.Clinic, Side=1, Position=at+Vector2.down*9 };
+                game.Company.Sites.Add(clinic);
+                game.Tick();
+                Check(patient.Medbay==game.Medbay(clinic) && Mathf.Abs(patient.Aid-Skirmish.Step/4)<.00001f &&
+                    !helper.Kit.Spent,"overlapping aid displaced the clinic or spent a dressing");
+            }
         }
 
         static void MobilityDuringRescue(Vale flat,Vector2 at)
