@@ -896,10 +896,22 @@ namespace Siltline
                     Text(item.Labels[item.Selected],r.xMax,cy,20,paper,align:Align.Right);
                     continue;
                 }
+                string inactive=null;
                 if (item==prefs.Refresh && prefs.Window.Value!=2)
                 {
-                    Text($"Desktop   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz",controls+span/2,cy,20,quiet,Type.Heavy,Align.Center);
+                    inactive=$"Desktop   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz";
                     if (over) help="Windowed and borderless modes follow the system display settings. Frame rate limits are separate.";
+                }
+                else if (item==prefs.FogOfWar && Game.Rules.Versus)
+                {
+                    inactive=Join("On in versus   /   Solo and co-op   ",item.Labels[item.Selected]);
+                    if (over) help="Fog of war stays on in versus. Change your solo and co-op setting from the main menu.";
+                }
+                else if (!prefs.Post.Enabled && (item==prefs.Bloom || item==prefs.Exposure || item==prefs.Contrast))
+                    inactive=Join("Saved   ",item.Labels[item.Selected],"   /   Post-processing off");
+                if (inactive!=null)
+                {
+                    Text(inactive,controls+span/2,cy,20,quiet,Type.Heavy,Align.Center,max:span);
                     continue;
                 }
                 if (item==prefs.Size || item==prefs.Refresh)
