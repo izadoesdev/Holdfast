@@ -30,6 +30,7 @@ Shader "Siltline/Glazed atlas"
             #pragma shader_feature_local_fragment _ALPHATEST_ON
             #pragma shader_feature_local_fragment _ _VILLAGE _VEHICLES _UNIFORM
             #pragma multi_compile_instancing
+            #pragma instancing_options renderinglayer
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _LIGHT_COOKIES
@@ -40,6 +41,44 @@ Shader "Siltline/Glazed atlas"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitForwardPass.hlsl"
             #include "ReflectedSky.hlsl"
             float _Frostmill;
+
+            #if defined(_VEHICLES) || defined(_UNIFORM)
+            void Weather(inout SurfaceData surface, half down, bool fabric, bool rubber)
+            {
+                // Coating.Layers in FieldWear.cs packs dust, dirt, clay,
+                // moisture and panel exposure in five-bit bands.
+                uint layers=unity_RendererUserValue;
+                if (layers==0u) return;
+                half4 coat=half4(layers&31u,(layers>>5)&31u,(layers>>10)&31u,(layers>>15)&31u)/31.0h;
+                half exposure=half((layers>>20)&31u)/31.0h;
+
+                // The painted drips and cloth hems run down the swatch. Use
+                // their own relief for trapped silt so it follows the folds.
+                // Tyres also form part of the fixed, distant track silhouette.
+                half seam=saturate(6*dot(surface.normalTS.xy,surface.normalTS.xy));
+                half bottom=smoothstep(.28h,.96h,down);
+                half reach=rubber ? 1 : exposure;
+                half contact=reach*(reach>.99h ? 1 : .42h+.58h*bottom);
+                half grime=coat.y*contact*(.39h+.18h*seam);
+                half clay=coat.z*contact*(.48h+.19h*seam);
+                half powder=coat.x*(1-coat.w)*reach*(.28h+.08h*seam);
+                half wet=coat.w*contact;
+
+                // Thin dielectric deposits still show the underlying grain.
+                // Tint the sediment with the same damage as the base paint.
+                half3 tint=GetBaseColor().rgb;
+                surface.albedo=lerp(surface.albedo,tint*half3(.105,.068,.037),grime);
+                surface.albedo=lerp(surface.albedo,tint*half3(.24,.15,.076),clay);
+                surface.albedo=lerp(surface.albedo,tint*half3(.46,.34,.21),powder);
+                half bare=(1-grime)*(1-clay)*(1-powder);
+                surface.metallic*=bare;
+                surface.smoothness=lerp(.065h,surface.smoothness,bare);
+
+                // Cloth absorbs water. On rubber and enamel it forms a film.
+                surface.albedo*=1-wet*(fabric || rubber ? .48h : .26h);
+                surface.smoothness=lerp(surface.smoothness,fabric ? .23h : rubber ? .62h : .68h,wet);
+            }
+            #endif
 
             // Art/mesh.py pads each swatch. Classify before mip filtering so
             // small panes don't make neighbouring trim sparkle at map scale.
@@ -86,18 +125,31 @@ Shader "Siltline/Glazed atlas"
                     // Housings are painted. Bare alloys and piston rods
                     // pick up a sharper sky highlight than canvas or rubber.
                     bool metal=id>=13 && id<=15;
-                    bool fabric=id==4 || (id>=19 && id<=21) || id==41 || id==42;
+                    bool fabric=id==4 || (id>=19 && id<=21) || id==41 || id==42 || id==45;
                     surface.metallic=metal ? (id==15 ? .78h : .46h) : 0;
                     half polish=metal ? (id==15 ? .43h : .22h) : fabric ? -.1h : id<8 ? .07h : 0;
                     surface.smoothness=saturate(surface.smoothness+polish);
                     tint=id==8 ? .84 : .46;
-                    return id==8 || id==9;
+                    if (id==8 || id==9) return true;
+                    // Company stripes, aid panels, lamps, warnings and serials.
+                    bool marking=id==3 || id==6 || id==7 || (id>=24 && id<=27) || id==38 || id==50;
+                    if (!marking) Weather(surface,p.y,fabric,id==12 || id==49);
+                    return false;
                 #elif defined(_UNIFORM)
                     bool metal=id==17 || id==46 || id==47;
                     surface.metallic=metal ? .54h : 0;
                     surface.smoothness=saturate(surface.smoothness+(metal ? .24h : id==44 || id==45 ? .28h : -.08h));
                     tint=.42;
-                    return id==18 || id==31 || id==50;
+                    if (id==18 || id==31 || id==50) return true;
+                    // Art/uniform.py keeps the face, tape and embroidered role
+                    // patches on the same sheet as both cuts of the uniform.
+                    bool face=id==20 || id==21 || (id>=40 && id<=45);
+                    bool marking=id==4 || id==8 || id==48 || id>=55;
+                    bool rubber=id==6 || id==51;
+                    bool fabric=id<=5 || (id>=9 && id<=11) || id==13 || id==15 || (id>=24 && id<=26) ||
+                        id==30 || id==32 || id==33 || (id>=36 && id<=39) || id==52 || id==54;
+                    if (!face && !marking && id!=19 && id!=53) Weather(surface,p.y,fabric,rubber);
+                    return false;
                 #else
                     bool metal=id>=4 && id<=6;
                     surface.metallic=metal ? .43h : 0;
@@ -188,12 +240,16 @@ Shader "Siltline/Glazed atlas"
                     surface.smoothness=lerp(surface.smoothness,.19,cap);
                 }
                 #endif
+                #if defined(_VEHICLES) || defined(_UNIFORM)
+                // Widen highlights only where the normals vary within a pixel.
+                surface.smoothness=GeometricNormalFiltering(surface.smoothness,data.normalWS,.14,.16);
+                #endif
                 half4 color=UniversalFragmentPBR(data,surface,IsSpecularSetup(),UseSpecularHighlights(),
                     UseAlphaPremultiply(),UseClearCoat() || UseClearCoatMap(),ReceiveShadows(),
                     IsSurfaceTypeTransparent(),UseEnvironmentReflections());
                 color.rgb+=surface.albedo*(LampLight(data.positionWS)+FlashLight(data.positionWS,data.normalWS));
                 color.rgb=ClampExposed(data.preExposureMultiplier*BlendDistanceFog(color.rgb,input.positionCS));
-                color.rgb=ValleyMist(color.rgb,data.positionWS.xz);
+                color.rgb=ValleyMist(color.rgb,data.positionWS);
                 return color;
             }
             ENDHLSL

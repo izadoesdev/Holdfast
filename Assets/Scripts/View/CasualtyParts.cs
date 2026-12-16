@@ -72,7 +72,9 @@ namespace Siltline
                 {
                     int tile=Garment(f,lowerLeg);
                     var section=view.SectionMesh(lowerLeg ? -tile-1 : tile+1);
+                    if (material is SkinnedMeshRenderer skin) draw.rendererShaderUserValue=skin.GetShaderUserValue();
                     Graphics.RenderMesh(draw,section,0,Matrix4x4.TRS(a,rotation,Vector3.one*scale));
+                    draw.rendererShaderUserValue=0;
                 }
 
                 // Both ends close over an uneven, dark wet edge. Reuse the

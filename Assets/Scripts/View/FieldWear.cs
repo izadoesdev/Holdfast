@@ -15,6 +15,14 @@ namespace Siltline
             internal int Grade => Band(Dust) | Band(Dirt)<<5 | Band(Mud)<<10 | Band(Damp)<<15;
             static int Band(float amount) => (int)(amount*31+.5f);
 
+            // Glazing reads the four grades and the panel's exposure from
+            // Unity's per-renderer value, shared by the near and far skins.
+            internal uint Layers(float exposure)
+            {
+                int grade=Grade;
+                return grade==0 ? 0u : (uint)(grade | Band(exposure)<<20);
+            }
+
             static float Add(float old,float dose,float limit=1) =>
                 old+Mathf.Max(0,limit-old)*dose/(1+dose);
 
@@ -53,8 +61,8 @@ namespace Siltline
                 Mud=(a.Mud+b.Mud)*.5f, Damp=(a.Damp+b.Damp)*.5f
             };
 
-            // The rubber is already nearly black. Dry silt lightens its
-            // ridges, whereas the same silt dulls the lighter cloth and paint.
+            // The transparent material has no swatch lookup. Approximate the
+            // whole panel there, and keep the same gloss during infrared.
             internal Color Finish(bool tread,float strength,out float smoothness)
             {
                 var tint=Color.Lerp(Color.white,tread ? new Color(1.46f,1.25f,1.04f) :
@@ -224,7 +232,8 @@ namespace Siltline
             var across=Coating.Across(wear.First,wear.Second);
             var damage=rig?.Tint ?? Color.white;
             var previous=WearPart.Cloth;
-            bool clean=false;
+            bool clearBlock=false;
+            uint layers=0;
             for (int i=0;i<f.Renderers.Length;i++)
             {
                 var part=layout==null ? WearPart.Cloth : layout[i];
@@ -237,14 +246,16 @@ namespace Siltline
                     };
                     fade.Clear();
                     var paint=damage;
-                    bool worn=coat.Grade!=0 && (rig==null || rig.WreckTick<0);
-                    if (worn)
+                    float strength=part==WearPart.Hull ? .38f : part==WearPart.Cloth ? .78f : 1;
+                    layers=rig!=null && rig.WreckTick>=0 ? 0u : coat.Layers(strength);
+                    if (layers!=0 && (alpha<1 || f.Heat>0))
                     {
-                        float strength=part==WearPart.Hull ? .38f : part==WearPart.Cloth ? .78f : 1;
-                        paint*=coat.Finish(part is WearPart.Left or WearPart.Right or WearPart.Axle,strength,out float gloss);
+                        layers=0;
+                        bool tread=part is WearPart.Left or WearPart.Right or WearPart.Axle;
+                        paint*=coat.Finish(tread,strength,out float gloss);
                         fade.SetFloat(WearGloss,gloss);
                     }
-                    clean=alpha>=1 && !worn && paint==Color.white;
+                    clearBlock=alpha>=1 && paint==Color.white && f.Heat==0;
                     paint.a=alpha;
                     if (f.Heat>0)
                     {
@@ -255,9 +266,8 @@ namespace Siltline
                             WearPart.Cargo or WearPart.Bucket=>.28f, _=>.58f });
                         fade.SetTexture(WearMap,Texture2D.whiteTexture);
                         fade.SetVector(WearColor,new Vector4(heat,heat,heat,alpha));
-                        clean=false;
                     }
-                    else if (!clean) fade.SetColor(WearColor,paint);
+                    else if (!clearBlock) fade.SetColor(WearColor,paint);
                 }
                 var r=f.Renderers[i];
                 if (alpha<1)
@@ -265,8 +275,13 @@ namespace Siltline
                     if (f.Opacity==1) r.sharedMaterial=faded;
                     fade.SetTexture(WearMap,f.Original[i].GetTexture(WearMap) ?? Texture2D.whiteTexture);
                 }
-                else if (f.Opacity<1) r.sharedMaterial=f.Original[i];
-                r.SetPropertyBlock(clean ? null : fade);
+                else
+                {
+                    if (f.Opacity<1) r.sharedMaterial=f.Original[i];
+                    if (r is SkinnedMeshRenderer skin) skin.SetShaderUserValue(layers);
+                    else if (r is MeshRenderer mesh) mesh.SetShaderUserValue(layers);
+                }
+                r.SetPropertyBlock(clearBlock ? null : fade);
             }
             fade.Clear(); // also used by roofs
             wear.Dirty=false;
