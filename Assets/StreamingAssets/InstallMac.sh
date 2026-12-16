@@ -53,8 +53,34 @@ for name in resources.assets resources.assets.resS; do
     src="$app/Contents/Resources/Data/$name"
     dst="$next/Contents/Resources/Data/$name"
     [ -f "$dst.reuse" ] || continue
-    [ -f "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ] || failed "Game data changed. Download the full update."
-    cp -c "$src" "$dst" 2>/dev/null || cp "$src" "$dst" || failed "Could not copy game data. Check free disk space."
+    [ -f "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ] && [ ! -L "$dst" ] || failed "Game data changed. Download the full update."
+    if [ -f "$dst.blocks" ]; then
+        # Little-endian size followed by (source, offset, length). Only fixed local files are read.
+        /usr/bin/perl -e '
+            use strict;
+            my ($old,$dst)=@ARGV;
+            open my $plan,"<:raw","$dst.blocks" or die;
+            open my $base,"<:raw",$old or die;
+            open my $pieces,"<:raw","$dst.pieces" or die;
+            open my $out,">:raw",$dst or die;
+            read($plan,my $header,8)==8 or die;
+            my $left=unpack("Q<",$header);
+            while ($left) {
+                read($plan,my $row,13)==13 or die;
+                my ($kind,$at,$n)=unpack("CQ<V",$row);
+                die if $kind>1 || !$n || $n>1048576 || $n>$left || -f "cancel";
+                my $in=$kind ? $pieces : $base;
+                seek($in,$at,0) or die;
+                read($in,my $data,$n)==$n or die;
+                print {$out} $data or die;
+                $left-=$n;
+            }
+            eof($plan) && close($out) or die;
+        ' "$src" "$dst" || failed "Could not rebuild game data. Download the full update."
+        rm "$dst.blocks" "$dst.pieces"
+    else
+        cp -c "$src" "$dst" 2>/dev/null || cp "$src" "$dst" || failed "Could not copy game data. Check free disk space."
+    fi
     actual=$(openssl dgst -sha256 -r < "$dst")
     [ "${actual%% *}" = "$(cat "$dst.reuse")" ] || failed "Game data changed. Download the full update."
     rm "$dst.reuse"

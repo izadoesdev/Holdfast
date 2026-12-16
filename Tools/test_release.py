@@ -58,7 +58,7 @@ class MacInstaller(unittest.TestCase):
         self.contents.mkdir(parents=True)
         self.original = self.contents.stat()
 
-    def prepare(self, identifier="game.siltline.vale", version="2.0", corrupt=False, compact=False):
+    def prepare(self, identifier="game.siltline.vale", version="2.0", corrupt=False, compact=False, changed=False):
         # Only stage a signed dummy. No test acknowledges the restart.
         with patch.object(tool, "PLATFORMS", self.root):
             app = tool.release_folder("mac")
@@ -71,18 +71,25 @@ class MacInstaller(unittest.TestCase):
             if compact:
                 data = Path("Contents/Resources/Data/resources.assets")
                 (app/data).parent.mkdir(parents=True)
-                (app/data).write_bytes(os.urandom(16384))
+                (app/data).write_bytes(os.urandom(512 << 10 if changed else 16384))
                 (self.current/data).parent.mkdir(parents=True)
                 shutil.copyfile(app/data, self.current/data)
                 old = self.root/"old.zip"
                 with zipfile.ZipFile(old, "w") as base:
                     base.writestr("Siltline.app/Contents/Info.plist", plistlib.dumps(dict(CFBundleShortVersionString="1.0")))
                     base.write(app/data, "Siltline.app/"+str(data))
+                if changed:
+                    extra = os.urandom(256 << 10)
+                    self.expected = b"shift"+(app/data).read_bytes()+extra+extra
+                    (app/data).write_bytes(self.expected)
             subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", app], check=True)
             archive = self.root/"Siltline-mac.zip"
             tool.write_archive("mac", {}, archive)
             if compact:
                 archive = tool.compact_update("mac", old, archive)
+                if changed:
+                    with zipfile.ZipFile(archive) as update:
+                        self.assertLess(update.getinfo("Siltline.app/"+str(data)+".pieces").file_size, len(extra)*2)
                 if corrupt:
                     (self.current/data).write_bytes(b"damaged")
         digest = tool.digest(archive)
@@ -96,8 +103,8 @@ class MacInstaller(unittest.TestCase):
         self.addCleanup(self.helper.wait)
         self.addCleanup(self.helper.kill)
 
-    def wait_ready(self):
-        self.prepare()
+    def wait_ready(self, **options):
+        self.prepare(**options)
         end = time.monotonic()+10
         while not (self.stage/"ready").exists():
             self.assertIsNone(self.helper.poll(), "helper exited before staging the game")
@@ -119,6 +126,17 @@ class MacInstaller(unittest.TestCase):
 
     def test_changed_local_data_rejects_compact_update_before_swap(self):
         self.prepare(compact=True, corrupt=True)
+        self.check_exit("full update")
+
+    def test_shifted_and_repeated_data_rebuild_before_swap(self):
+        self.wait_ready(compact=True, changed=True)
+        data = self.stage/"new/Siltline.app/Contents/Resources/Data/resources.assets"
+        self.assertEqual(data.read_bytes(), self.expected)
+        (self.stage/"cancel").touch()
+        self.check_exit()
+
+    def test_missing_block_rejects_update_before_swap(self):
+        self.prepare(compact=True, changed=True, corrupt=True)
         self.check_exit("full update")
 
     def test_wrong_identifier(self):

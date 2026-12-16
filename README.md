@@ -79,8 +79,10 @@ from. The notes ship with the game and are available offline.
 
 Mac and Windows builds check for newer public versions at launch. Open **Updates**
 on the title screen to see the download size, pause or resume a download, or
-turn on automatic downloads. A matching smaller update reuses unchanged game
-data. If those files fail verification, choose **Download** for the full game.
+turn on automatic downloads. The menu shows transfer speed, estimated time
+remaining and automatic retries. If the connection stays down, resume later.
+A smaller update can reuse parts of installed files. If those files fail
+verification, choose **Download** for the full game.
 **Install and restart** checks the package again, backs up the current game
 and starts the new version. Back cancels preparation.
 Every computer in a LAN game needs the same build. Copies without
@@ -510,8 +512,11 @@ python3 Tools/siltline.py package windows --reuse --previous Builds/Release110Fi
 Upload the full ZIP and any `.update` file reported by that command to the
 same GitHub release. Keep both filenames intact. The updater checks the
 installed version and the full ZIP's digest before choosing the smaller file.
-It verifies each reused file against the new build during installation.
-If both large Unity resources changed, the command reports only the full ZIP.
+The packager omits unchanged resources and splits changed Unity resources
+into blocks. It sends each missing block once, even when it occurs in several
+places. The installer rebuilds both resources in staging and verifies their
+SHA-256 hashes before replacing the game. The command reports only the full
+ZIP if the companion would save no bytes.
 Clients through 1.1.0 always take the full ZIP.
 
 ## Reports and decisions

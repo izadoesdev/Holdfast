@@ -36,6 +36,7 @@ import select
 import shutil
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1202,6 +1203,74 @@ def write_archive(platform, files, archive):
             raise Failure(f"ZIP integrity failure: {bad}")
 
 
+def resource_blocks(source):
+    # Anchor on nearby low nibbles so an insertion only shifts the surrounding blocks.
+    # Avoid zero padding. The lower and upper bounds keep the index and reads bounded.
+    low = bytes(i & 15 for i in range(256))
+    carry = b""
+    while True:
+        chunk = source.read(4 << 20)
+        data = carry+chunk
+        keys = data.translate(low)
+        start = 0
+        while start < len(data) and (not chunk or start+(256 << 10) <= len(data)):
+            limit = min(len(data), start+(256 << 10))
+            end = keys.find(b"\x03\x09", start+1024, limit)
+            end = limit if end == -1 else end+2
+            yield data[start:end]
+            start = end
+        if not chunk:
+            return
+        carry = data[start:]
+
+
+def resource_update(old, new, item, out):
+    name = item.filename
+    prior = old.getinfo(name)
+    if (prior.file_size, prior.CRC) == (item.file_size, item.CRC):
+        sha = digest(zipfile.Path(new, name))
+        if digest(zipfile.Path(old, name)) == sha:
+            out.writestr(name+".reuse", sha)
+            return True
+    if item.file_size < 256 << 10:
+        return False
+
+    # Each reference reads either the installed file or the unique bytes we ship.
+    # Never copy from an output in progress. Adjacent reads share a single record.
+    index = {}
+    offset = 0
+    with old.open(name) as source:
+        for block in resource_blocks(source):
+            index[hashlib.sha256(block).digest()] = (0, offset)
+            offset += len(block)
+    checksum = hashlib.sha256()
+    plan = bytearray(struct.pack("<Q", item.file_size))
+    kind = start = count = 0
+    with new.open(item) as source, tempfile.TemporaryFile(dir=Path(out.filename).parent) as pieces:
+        for block in resource_blocks(source):
+            checksum.update(block)
+            key = hashlib.sha256(block).digest()
+            if key not in index:
+                index[key] = (1, pieces.tell())
+                pieces.write(block)
+            origin, offset = index[key]
+            if count and (kind != origin or start+count != offset or count+len(block) > 1 << 20):
+                plan.extend(struct.pack("<BQI", kind, start, count))
+                count = 0
+            if not count:
+                kind, start = origin, offset
+            count += len(block)
+        plan.extend(struct.pack("<BQI", kind, start, count))
+        if pieces.tell()+len(plan) >= item.file_size:
+            return False
+        pieces.seek(0)
+        with out.open(name+".pieces", "w", force_zip64=item.file_size >= 1 << 31) as stream:
+            shutil.copyfileobj(pieces, stream, 1 << 20)
+    out.writestr(name+".blocks", plan)
+    out.writestr(name+".reuse", checksum.hexdigest())
+    return True
+
+
 def compact_update(platform, previous, archive):
     """The desktop helpers can restore these large Unity files from an older install."""
     mac = platform == "mac"
@@ -1217,34 +1286,27 @@ def compact_update(platform, previous, archive):
         if not all(re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", v) for v in (base, target)) or \
                 tuple(map(int, base.split("."))) >= tuple(map(int, target.split("."))):
             raise Failure("the update base must be an older desktop release")
-        reuse = {}
-        for name in (data+"resources.assets", data+"resources.assets.resS"):
-            if name not in old.namelist() or name not in new.namelist():
-                continue
-            a, b = old.getinfo(name), new.getinfo(name)
-            if (a.file_size, a.CRC) == (b.file_size, b.CRC):
-                sha = digest(zipfile.Path(new, name))
-                if digest(zipfile.Path(old, name)) == sha:
-                    reuse[name] = sha
-        if not reuse:
+        resources = {data+"resources.assets", data+"resources.assets.resS"}.intersection(old.namelist(), new.namelist())
+        if not resources:
             return None
         # A rebuilt full ZIP must never pick up a stale companion from an earlier build.
         dest = archive.with_name(f"{archive.stem}-from-{base}-{digest(archive)[:16]}.update")
         with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
             pending = Path(tmp)/dest.name
-            with zipfile.ZipFile(pending, "w") as out:
+            smaller = False
+            with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as out:
                 for item in new.infolist():
-                    if item.filename in reuse:
-                        out.writestr(item.filename+".reuse", reuse[item.filename])
-                    else:
-                        # Keep Unix modes, including the executable bit on the Mac.
-                        with new.open(item) as source, out.open(copy(item), "w") as dest_file:
-                            shutil.copyfileobj(source, dest_file, 1024*1024)
+                    if item.filename in resources and resource_update(old, new, item, out):
+                        smaller = True
+                        continue
+                    # Keep Unix modes, including the executable bit on the Mac.
+                    with new.open(item) as source, out.open(copy(item), "w") as dest_file:
+                        shutil.copyfileobj(source, dest_file, 1024*1024)
+            if not smaller or pending.stat().st_size >= archive.stat().st_size:
+                return None
             with zipfile.ZipFile(pending) as rebuilt:
                 if rebuilt.testzip():
                     raise Failure("invalid compact update")
-            if pending.stat().st_size >= archive.stat().st_size:
-                return None
             pending.replace(dest)
         return dest
 

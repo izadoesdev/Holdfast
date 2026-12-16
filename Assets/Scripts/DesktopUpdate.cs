@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
+using Stopwatch=System.Diagnostics.Stopwatch;
 
 namespace Siltline
 {
@@ -21,6 +22,18 @@ namespace Siltline
         internal long Size => offer?.size ?? 0;
         internal long SavedBytes => (offer?.Full?.size ?? Size)-Size;
         internal float Progress => State==Phase.Ready ? 1 : active?.Progress ?? offer?.Resume ?? 0;
+        internal bool Verifying => active?.Verifying==true;
+        internal float BytesPerSecond => active!=null && Stopwatch.GetTimestamp()-Interlocked.Read(ref active.SampleAt)<3*Stopwatch.Frequency
+            ? active.BytesPerSecond : 0;
+        internal int RetrySeconds
+        {
+            get
+            {
+                if (active==null) return 0;
+                long left=Interlocked.Read(ref active.RetryUntil)-Stopwatch.GetTimestamp();
+                return left<=0 ? 0 : (int)((left+Stopwatch.Frequency-1)/Stopwatch.Frequency);
+            }
+        }
         internal string ArchivePath => State==Phase.Ready ? archive : null;
         internal string Sha256 => State==Phase.Ready ? offer.Hash : null;
 
@@ -36,7 +49,9 @@ namespace Siltline
         sealed class Request
         {
             internal readonly CancellationTokenSource Stop=new();
-            internal volatile float Progress;
+            internal volatile float Progress, BytesPerSecond;
+            internal volatile bool Verifying;
+            internal long RetryUntil, SampleAt;
         }
 
         [Serializable] sealed class Release
@@ -130,9 +145,11 @@ namespace Siltline
             State=next;
         }
 
+        static bool Interrupted(Exception e) => e is HttpRequestException or OperationCanceledException or EndOfStreamException;
+
         async Task Run(Asset selected)
         {
-            var request=active=new Request();
+            var request=active=new Request { Progress=selected?.Resume ?? 0 };
             using var stop=request.Stop;
             bool download=selected!=null;
             State=download ? Phase.Downloading : Phase.Checking;
@@ -149,6 +166,14 @@ namespace Siltline
             catch (Exception e)
             {
                 if (active!=request) return;
+                if (download && Interrupted(e))
+                {
+                    selected.Resume=request.Progress;
+                    State=Phase.Available;
+                    Error=request.Progress>0 ? "Connection interrupted. Resume when you're back online." :
+                        "Could not connect. Try downloading again later.";
+                    return;
+                }
                 if (e is InvalidDataException && selected?.Full!=null)
                 {
                     OfferFull();
@@ -182,6 +207,7 @@ namespace Siltline
             using var response=await client.GetAsync(Latest,token);
             response.EnsureSuccessStatusCode();
             var release=JsonUtility.FromJson<Release>(await response.Content.ReadAsStringAsync());
+            request.Verifying=File.Exists(archive);
             return Choose(release,token);
         }
 
@@ -310,23 +336,13 @@ namespace Siltline
             {
                 var buffer=new byte[128*1024];
                 if (file.Length>asset.size) file.SetLength(0);
+                int retries=0;
                 while (true)
                 {
                     token.ThrowIfCancellationRequested();
-                    long offset=file.Length;
-                    request.Progress=(float)offset/asset.size;
-                    using var response=offset==asset.size ? null : await Get(client,asset,offset,token);
-                    if (response!=null)
-                    {
-                        if (offset>0 && response.StatusCode==HttpStatusCode.RequestedRangeNotSatisfiable)
-                        {
-                            file.SetLength(0);
-                            continue;
-                        }
-                        offset=BodyStart(response,asset.size,offset);
-                        if (offset==0) file.SetLength(0);
-                        request.Progress=(float)offset/asset.size;
-                    }
+                    bool cached=file.Length>0;
+                    request.Progress=(float)file.Length/asset.size;
+                    request.Verifying=cached;
                     using var hash=SHA256.Create();
                     int count;
                     while ((count=file.Read(buffer,0,buffer.Length))>0)
@@ -334,11 +350,50 @@ namespace Siltline
                         token.ThrowIfCancellationRequested();
                         hash.TransformBlock(buffer,0,count,buffer,0);
                     }
-                    if (response!=null) await Save(response.Content,file,hash,buffer,request,asset.size);
+                    request.Verifying=false;
+                    // Keep the open file and its running digest across short outages.
+                    while (file.Position<asset.size)
+                    {
+                        int delay=2<<retries;
+                        try
+                        {
+                            long offset=file.Position;
+                            using var response=await Get(client,asset,offset,token);
+                            bool restart=offset>0 && response.StatusCode==HttpStatusCode.RequestedRangeNotSatisfiable;
+                            if (!restart && !response.IsSuccessStatusCode)
+                            {
+                                // Refresh release metadata on permanent failures instead of retrying a stale URL.
+                                if ((int)response.StatusCode is not (408 or 429 or 500 or 502 or 503 or 504))
+                                    throw new IOException();
+                                var after=response.Headers.RetryAfter;
+                                var wait=after?.Delta ?? (after?.Date-DateTimeOffset.UtcNow);
+                                if (wait?.TotalSeconds>30) throw new IOException();
+                                if (wait?.TotalSeconds>delay) delay=(int)Math.Ceiling(wait.Value.TotalSeconds);
+                                response.EnsureSuccessStatusCode();
+                            }
+                            if (restart || BodyStart(response,asset.size,offset)==0 && offset>0)
+                            {
+                                file.SetLength(0);
+                                hash.Initialize();
+                                cached=false;
+                                request.Progress=0;
+                                if (restart) continue;
+                            }
+                            await Save(response.Content,file,hash,buffer,request,asset.size);
+                        }
+                        catch (Exception e) when (retries<3 && !token.IsCancellationRequested && Interrupted(e))
+                        {
+                            retries++;
+                            request.BytesPerSecond=0;
+                            Interlocked.Exchange(ref request.RetryUntil,Stopwatch.GetTimestamp()+delay*Stopwatch.Frequency);
+                            await Task.Delay(delay*1000,token);
+                        }
+                    }
+                    request.Verifying=true;
                     hash.TransformFinalBlock(Array.Empty<byte>(),0,0);
                     if (Matches(hash.Hash,asset)) break;
                     file.SetLength(0);
-                    if (offset==0) throw new InvalidDataException();
+                    if (!cached) throw new InvalidDataException();
                     // A bad prefix gets exactly one clean download.
                 }
             }
@@ -369,7 +424,7 @@ namespace Siltline
         static long BodyStart(HttpResponseMessage response,long size,long offset)
         {
             if (response.StatusCode!=HttpStatusCode.OK && response.StatusCode!=HttpStatusCode.PartialContent)
-                throw new HttpRequestException();
+                throw new InvalidDataException();
             var headers=response.Content.Headers;
             if (response.StatusCode==HttpStatusCode.OK)
             {
@@ -391,11 +446,16 @@ namespace Siltline
             using var input=await content.ReadAsStreamAsync();
             using var idle=CancellationTokenSource.CreateLinkedTokenSource(request.Stop.Token);
             using var cancel=idle.Token.Register(input.Dispose);
-            long start=output.Position,total=start;
+            long start=output.Position,total=start,sample=start,mark=Stopwatch.GetTimestamp();
             while (true)
             {
                 idle.CancelAfter(30000);
-                int read=await input.ReadAsync(buffer,0,buffer.Length,idle.Token);
+                int read;
+                try { read=await input.ReadAsync(buffer,0,buffer.Length,idle.Token); }
+                catch (Exception e) when (e is IOException or ObjectDisposedException)
+                {
+                    throw new HttpRequestException("Download interrupted",e);
+                }
                 idle.Token.ThrowIfCancellationRequested();
                 if (read==0) break;
                 if (read>size-total)
@@ -407,6 +467,17 @@ namespace Siltline
                 hash.TransformBlock(buffer,0,read,buffer,0);
                 total+=read;
                 request.Progress=(float)total/size;
+                long now=Stopwatch.GetTimestamp();
+                double elapsed=(now-mark)/(double)Stopwatch.Frequency;
+                if (elapsed>=.5)
+                {
+                    float rate=(float)((total-sample)/elapsed);
+                    float prior=request.BytesPerSecond;
+                    request.BytesPerSecond=prior>0 ? (3*prior+rate)/4 : rate;
+                    Interlocked.Exchange(ref request.SampleAt,now);
+                    sample=total;
+                    mark=now;
+                }
             }
             if (total!=size) throw new EndOfStreamException();
         }

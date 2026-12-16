@@ -26,8 +26,39 @@ try {
         if (![IO.File]::Exists("$dst.reuse")) { continue }
         $reason = 'Game data changed. Download the full update.'
         if (![IO.File]::Exists($src) -or ((Get-Item -LiteralPath $src).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw $reason }
-        $reason = 'Could not copy game data. Check free disk space.'
-        [IO.File]::Copy($src, $dst)
+        if ([IO.File]::Exists("$dst.blocks")) {
+            $reason = 'Could not rebuild game data. Download the full update.'
+            $plan = $base = $pieces = $output = $null
+            try {
+                $plan = [IO.BinaryReader]::new([IO.File]::OpenRead("$dst.blocks"))
+                $base = [IO.File]::OpenRead($src)
+                $pieces = [IO.File]::OpenRead("$dst.pieces")
+                $output = [IO.File]::Open($dst, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+                $buffer = [byte[]]::new(1MB)
+                $left = $plan.ReadUInt64()
+                while ($left -gt 0) {
+                    $kind = $plan.ReadByte()
+                    $at = $plan.ReadInt64()
+                    $n = $plan.ReadInt32()
+                    if ($kind -gt 1 -or $n -le 0 -or $n -gt $buffer.Length -or $n -gt $left) { throw $reason }
+                    if ([IO.File]::Exists($cancel)) { exit 1 }
+                    $source = $base
+                    if ($kind) { $source = $pieces }
+                    $source.Position = $at
+                    if ($source.Read($buffer, 0, $n) -ne $n) { throw $reason }
+                    $output.Write($buffer, 0, $n)
+                    $left -= $n
+                }
+                if ($plan.BaseStream.Position -ne $plan.BaseStream.Length) { throw $reason }
+            } finally {
+                foreach ($file in @($output, $pieces, $base, $plan)) { if ($null -ne $file) { $file.Dispose() } }
+            }
+            [IO.File]::Delete("$dst.blocks")
+            [IO.File]::Delete("$dst.pieces")
+        } else {
+            $reason = 'Could not copy game data. Check free disk space.'
+            [IO.File]::Copy($src, $dst)
+        }
         $reason = 'Game data changed. Download the full update.'
         if ((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash -ne [IO.File]::ReadAllText("$dst.reuse")) { throw $reason }
         [IO.File]::Delete("$dst.reuse")
