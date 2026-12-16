@@ -4005,6 +4005,11 @@ namespace Siltline
             yield return CompactStation(lens,"TrainingRecruit",Action.Training,3,585,338);
             yield return PressKey(UnityEngine.InputSystem.Key.T);
             Require(training.Current==4 && field.Mode==Tool.Build ? null : "An unplaced plan advanced training");
+            field.Act(Action.Guide);
+            field.Act(Action.GuidePage,2);
+            field.Act(Action.Training,0);
+            Require(field.Menu==Panel.Field && field.Mode==Tool.Build && field.Construction==Works.Trench &&
+                training.Current==4 ? null : "Resuming from the guide cancelled the selected plan");
             var line=BaseTrench(game);
             Require(field.Order(new(Request.Commission,value:(int)Works.Trench)
                 {Point=line[0],Path=line,Teams=new(){game.OwnGroups.First(g=>g.Role==Role.Mole)}}).Error);
@@ -4018,6 +4023,9 @@ namespace Siltline
             Save(lens,target,"TrainingRadio");
             yield return PressKey(UnityEngine.InputSystem.Key.M);
             Require(hud.ExpandedMap && hud.ShowsTraining ? null : "Capture lesson missing on the map");
+            field.Act(Action.Guide);
+            field.Act(Action.Training,0);
+            Require(hud.ExpandedMap && hud.ShowsTraining ? null : "Resuming the capture lesson closed the map");
             field.Act(Action.MapLayer,(int)MapLayer.Supply);
             Require(!hud.ShowsTraining ? null : "Training covered supply controls");
             field.Act(Action.Traffic);
@@ -4065,6 +4073,19 @@ namespace Siltline
             yield return null;
             Require(training.Active && training.Current==1 && field.Menu==Panel.Field && field.Game==game ?
                 null : "Resume lost the battle or the current step");
+            field.Act(Action.Pause);
+            var withdrawn=field.Selection[0];
+            withdrawn.Safe=true;
+            yield return null;
+            yield return null;
+            withdrawn.Safe=false;
+            Require(!field.Selection.Contains(withdrawn) && field.Selection.Count>1 && training.Current==1 ?
+                null : "Automatic roster removal advanced the selection lesson");
+            field.Act(Action.Group,field.First.Id);
+            yield return null;
+            Require(field.Selection.Count==1 && training.Current==2 && !training.Skipped(1) ?
+                null : "Picking one member of a preselected group did not count");
+            field.Act(Action.Pause);
             int last=training.Count-1;
             for (int i=0;i<Town.Seconds;i++) flag.Advance(true,false);
             for (int i=training.Current;i<last;i++) field.Act(Action.Training,2);

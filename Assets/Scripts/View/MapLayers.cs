@@ -479,7 +479,7 @@ namespace Siltline
                 Text("Reading control",r.x+4,y0,18,paper,Type.Heavy);
                 Text("Bases and unit reports show presence.",r.x+4,y0+30,15,quiet);
                 Text("Amber marks overlap. Clear ground is neutral.",r.x+4,y0+53,15,quiet);
-                Text(Phrase("Reports expire after {0} seconds.",ReportLife/Production.TicksPerSecond),r.x+4,y0+76,15,quiet);
+                Text(Phrase("Control uses the last {0} s of reports.",ReportLife/Production.TicksPerSecond),r.x+4,y0+76,15,quiet);
                 Text("Click the map to center your view.",r.x+4,y0+109,15,ice);
             }
             PinButton(r);

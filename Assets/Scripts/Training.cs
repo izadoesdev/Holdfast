@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline
@@ -65,13 +66,13 @@ namespace Siltline
             running=true;
             focus=play.Rig.Focus;
             panned=zoomed=false;
-            first=play.First?.Id ?? -1;
-            selected=play.Selection.Count;
+            if (!Complete((int)Step.Select)) preselected.UnionWith(play.Selection);
         }
 
         internal void End(bool victory=false)
         {
             running=false;
+            preselected.Clear();
             confirmationLeft=0;
             if (!victory || !Available) BattleResult=null;
         }
@@ -115,13 +116,16 @@ namespace Siltline
         internal string Detail(int step) => (Step)step switch
         {
             Step.Look => "Pan with WASD. Zoom with the wheel or +/-.",
-            Step.Select when Active && step==Current && play.First!=null => "Click empty ground, then select a unit.",
+            Step.Select when Active && step==Current && play.First!=null => play.Selection.Count>1 ?
+                "Click one unit to select it alone." : "Click empty ground, then select a unit.",
             Step.Select => "Click a friendly unit or press Tab for all.",
             Step.Move => "Right-click open ground to move there.",
             Step.Recruit => (step==Current && Active ? play.Display.RecruitDetail() : null) ??
                 "Queue a squad from Recruit's Infantry tab.",
             Step.Build => play.Mode!=Tool.Build ? "Press T. Drag a short trench near your base." :
                 play.Construction==Works.Trench ? "Drag a short trench near your base." : "Place this plan or press T for a trench.",
+            Step.Research when Active && step==Current && play.Game.Own.ResearchComplete =>
+                "Skip this step or resume in a new battle.",
             Step.Research => "Press U. Pick a study or Auto. U to close.",
             Step.Reports => "Press L to open the radio log.",
             Step.Capture => Towns ? "Select infantry and right-click a flag name." :
@@ -132,6 +136,8 @@ namespace Siltline
         internal string Progress(int step)
         {
             if (step!=Current || !Active) return null;
+            if (play.Menu==Panel.Guide && play.Display.ExpandedMap && !ShowOnMap)
+                return "Press M to close the map after resuming.";
             if (play.Mode!=Tool.Select && Lesson is Step.Select or Step.Move or Step.Capture)
                 return "Press Esc to cancel the current tool.";
             var force=play.Game.Own;
@@ -143,6 +149,7 @@ namespace Siltline
                 Step.Recruit => play.Display.RecruitProgress(),
                 Step.Build => play.Mode==Tool.Build ? "Place the order when the preview is green." :
                     "Z opens Build. You can also fortify a house.",
+                Step.Research when force.ResearchComplete => "All studies complete in this battle.",
                 Step.Research => force.HasLab ? "Lab ready" : force.OpenCountry ?
                     "Retake your main base to run studies." : "Queue now. Build a lab with Z to begin.",
                 Step.Reports => play.CanVisit ? "N visits an urgent report" : "Show opens a report's location.",
@@ -154,16 +161,21 @@ namespace Siltline
         string CaptureProgress()
         {
             if (play.Paused) return "Press Space to resume capture.";
-            if (play.Display.ExpandedMap && (play.First==null || play.VehiclesOnly))
-                return "Press M to close the map and select infantry.";
-            if (play.VehiclesOnly) return "Vehicles alone can't capture. Add infantry.";
+            if (!play.Selection.Exists(g=>g.Stats.Human && play.Game.CanOrder(g)))
+            {
+                if (play.Display.ExpandedMap) return "Press M to close the map and select infantry.";
+                return play.VehiclesOnly ? "Vehicles alone can't capture. Add infantry." : "Select available infantry first.";
+            }
             if (!play.Display.ExpandedMap) return "Press M to open the map.";
             return Towns ? "Keep infantry there until you hold the flag." : "Keep infantry there until the base is taken.";
         }
 
         bool panned,zoomed;
         Vector2 focus;
-        int first,selected;
+        readonly HashSet<Group> preselected=new();
+
+        // Removal by the field is not a selection made by the player.
+        internal void SelectionPruned(Group group) => preselected.Remove(group);
 
         bool HoldsObjective()
         {
@@ -190,11 +202,8 @@ namespace Siltline
             if (play.Display.Dispatches) FinishStep(Step.Reports);
             if (!Complete((int)Step.Select))
             {
-                // The field can remove unavailable units without a click.
-                int next=play.First?.Id ?? -1,count=play.Selection.Count;
-                if (count>selected || count==selected && next!=first) FinishStep(Step.Select);
-                first=next;
-                selected=count;
+                if (play.First==null) preselected.Clear();
+                else if (!preselected.SetEquals(play.Selection)) FinishStep(Step.Select);
             }
             if (Lesson==Step.Look)
             {
@@ -204,7 +213,7 @@ namespace Siltline
                 focus=rig.Focus;
                 if (panned && zoomed) FinishStep(Step.Look);
             }
-            else if (Lesson==Step.Capture && HoldsObjective()) FinishStep(Step.Capture);
+            if (Lesson==Step.Capture && HoldsObjective()) FinishStep(Step.Capture);
         }
 
         internal void VisitedReport()

@@ -61,8 +61,9 @@ namespace Siltline
                 var strip=new Rect(12,0,w-Side-24,32);
                 PanelPlate(strip,ink);
                 Code(label,strip.x+14,strip.center.y,amber);
-                Text(training.Detail(step),strip.x+132,strip.center.y,16,paper);
-                Text(training.Progress(step),strip.xMax-14,strip.center.y,15,ice,align:Align.Right);
+                float column=(strip.width-160)*.5f;
+                Text(training.Detail(step),strip.x+132,strip.center.y,16,paper,max:column);
+                Text(training.Progress(step),strip.xMax-14,strip.center.y,15,ice,align:Align.Right,max:column);
                 return;
             }
             var box=new Rect(12,BarHeight+12,354,132);

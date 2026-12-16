@@ -1042,6 +1042,7 @@ namespace Siltline
                 {
                     if (Aiming) ReleasePointer();
                     if (i==0) SelectedPerson=-1;
+                    Training.SelectionPruned(Selection[i]);
                     Selection.RemoveAt(i);
                 }
             if (House!=null && (House.Collapsed || Modal || Minimal || Mode!=Tool.Select || First==null && !House.CanAdapt))
@@ -1850,7 +1851,7 @@ namespace Siltline
                 return;
             }
             SetRoot(Panel.Field);
-            Cancel();
+            if (!Training.Active) Cancel();
             Minimal=false;
             Training.Start();
         }

@@ -63,6 +63,9 @@ again so teams can move and deliveries can arrive.
 
 Finish the checklist and keep playing for the win. **F1 → Training** shows
 your progress and lets you start training in an existing solo battle.
+During an active lesson, **Resume training** keeps your map or selected
+building tool open. If several units are already selected, click one to
+complete the selection step.
 Use **Skip step** or **End training** on the card in the field.
 In a base mode the final step is to take an enemy base.
 **Resume training** on the title screen starts a fresh battle at your next
@@ -199,7 +202,8 @@ the main FOB provides the lab. [All research branches](README.md#research).
 ## Reports and the radio log
 
 **Units** and **Map** show the latest reports. A gold order is waiting
-for a reply.
+for a reply. At wide zoom, nearby reports share a marker. Hover over it
+to see how many are still in sight.
 
 Pull back to the district view to see estimated control on the terrain
 and minimap. The colors stay visible at the widest zoom. Reported ground
