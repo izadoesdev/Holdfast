@@ -1562,7 +1562,8 @@ namespace Siltline
                 float propped=Mathf.Min(low,Detail*(1-reachWeight)*planted);
                 float contact=planted*f.Contact.Detail*(1-f.Contact.Palm);
                 if (weight<=0 && support<=0 && lead==0 && low<=0 && brace==0 && settle==0 && contact<=0) return;
-                var elbows=contact>0 ? ElbowCentre(bones) : Vector3.zero;
+                // Keep the pivot before the turn. Brace settles the hips before fitting the arms.
+                if (contact>0) f.Upper.ArmRest=(ElbowCentre(bones),contact);
                 var frame=f.Body.rotation;
                 var inv=Quaternion.Inverse(frame);
                 // Distribute the turn up the spine. The neck takes the
@@ -1598,7 +1599,6 @@ namespace Siltline
                 if (low>propped) glance+=new Vector3(AimBreath*1.8f,Look.y*.62f,Look.z*.27f)*(low-propped);
                 bones[2].rotation=frame*Quaternion.Euler(glance*.38f)*inv*bones[2].rotation;
                 bones[3].rotation=frame*Quaternion.Euler(glance*.62f)*inv*bones[3].rotation;
-                if (contact>0) SupportArms(f,bones,elbows,contact);
                 if (support>0)
                 {
                     // Release one hand to catch the weight, then return it

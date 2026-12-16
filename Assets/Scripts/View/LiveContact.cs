@@ -166,6 +166,8 @@ namespace Siltline
                     float Offset(Vector3 p) =>
                         ground.Floor(p)-p.y+Vector3.Dot(p-f.DisplayPoint,f.Body.up)/Mathf.Max(.8f,f.Body.up.y);
                 }
+                var rest=f.Upper.ArmRest;
+                if (rest.Weight>0) SupportArms(f,bones,rest.Pivot,rest.Weight);
                 if (Palm>0) Plant(f,bones,ground);
                 else Elbow(f,bones,ground,5);
                 Elbow(f,bones,ground,9);

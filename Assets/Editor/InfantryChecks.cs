@@ -1017,6 +1017,8 @@ namespace Siltline.Editor
                     var gaze=head.rotation;
                     var hand=left.position;
                     var hips=hip.position;
+                    var leftElbow=left.parent.position;
+                    var rightElbow=right.parent.position;
                     foreach (float size in new[]{17,25,50,25,8})
                     {
                         lens.orthographicSize=size;
@@ -1024,6 +1026,8 @@ namespace Siltline.Editor
                     }
                     Check(Quaternion.Angle(gaze,head.rotation)<.1f && (hand-left.position).sqrMagnitude<1e-6f &&
                         (hips-hip.position).sqrMagnitude<1e-6f,"paused zoom moved the "+stage);
+                    Check((leftElbow-left.parent.position).sqrMagnitude<1e-6f &&
+                        (rightElbow-right.parent.position).sqrMagnitude<1e-6f,"paused zoom shifted an elbow during "+stage);
                 }
                 PauseZoom("prone glance");
 

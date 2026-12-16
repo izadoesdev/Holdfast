@@ -2656,6 +2656,7 @@ namespace Siltline
             public readonly bool Valid;
             public readonly Transform Spade, Mallet, Passenger;
             public Reach Tall,Flat;
+            public (Vector3 Pivot,float Weight) ArmRest;
             Vector3 position,pelvis,folded,leftBase,rightBase;
             Quaternion pelvisTurn;
             bool shifted,masked,swinging;
@@ -2787,9 +2788,9 @@ namespace Siltline
                 var elbow=Bones[arm+1];
                 var tip=Reach.Glove(elbow,Bones[arm+2]);
                 float gap=(tip-target).sqrMagnitude/(f.Stature*f.Stature);
-                if (gap<.000004f || gap>=.0064f) return;
-                float pull=f.MotionDetail.Detail*(1-Mathf.SmoothStep(0,1,(gap-.0025f)/.0039f));
-                FitChain(Bones[arm],elbow,tip,Vector3.Lerp(tip,target,pull));
+                if (gap<.000004f) return;
+                float pull=f.MotionDetail.Detail*GripContact(gap);
+                if (pull>0) FitChain(Bones[arm],elbow,tip,Vector3.Lerp(tip,target,pull));
             }
 
             // In figure space +Y is up, -Z is forward. Applying offsets in
@@ -2829,6 +2830,7 @@ namespace Siltline
                 }
                 if (saved==Bones.Length) Bones[Bones.Length-1].localPosition=position;
                 if (masked) Passenger.localScale=folded;
+                ArmRest=default;
                 saved=0;
             }
         }
