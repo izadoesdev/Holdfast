@@ -408,14 +408,31 @@ namespace Siltline
                 if (run.State==Freight.Blocked && old!=Freight.Blocked)
                     desk.LogAt(Ticks,(run.Destination?.Name ?? site.Name)+" road interrupted",true,run.Position);
             }
-            for (int k=stockReports.Count-1;k>=0;--k)
+            DeliverStock(f);
+            if (Ticks%20==(f.Side>0 ? 7 : 17)) { Outposts(f); LooseCarry(f,desk); }
+        }
+
+        // Several trucks can change one site's stock in a tick. Read their
+        // reports in filing order and leave the rest in that same order.
+        void DeliverStock(Force f,Person runner=null)
+        {
+            int kept=0;
+            for (int k=0;k<stockReports.Count;++k)
             {
                 var r=stockReports[k];
-                if (r.due>Ticks || Of(r.site.Side)!=f) continue;
-                Heard(r.site,r.stock,r.at);
-                stockReports.RemoveAt(k);
+                if (r.due<=Ticks && Of(r.site.Side)==f)
+                {
+                    Heard(r.site,r.stock,r.at);
+                    continue;
+                }
+                // Runners leave after the trucks report. Only a runner who
+                // arrives can supersede a radio report still in flight.
+                if (runner!=null && r.site==runner.PostedAt && r.at==runner.ErrandAt) continue;
+                if (kept!=k) stockReports[kept]=r;
+                ++kept;
             }
-            if (Ticks%20==(f.Side>0 ? 7 : 17)) { Outposts(f); LooseCarry(f,desk); }
+            stockReports.RemoveRange(kept,stockReports.Count-kept);
+            if (runner!=null) Heard(runner.PostedAt,runner.ErrandStock,runner.ErrandAt);
         }
 
         int StockDelay(Force f,Site site,int minimum)
@@ -447,6 +464,8 @@ namespace Siltline
 
         public static readonly Role[] WatchRoles =
             { Role.Line, Role.Guard, Role.Mortar, Role.Medic, Role.Sniper, Role.AntiArmor, Role.Engineer };
+
+        internal static bool IsWatchRole(Role role) => System.Array.IndexOf(WatchRoles,role)>=0;
 
         // Research and the physical seats must fit the whole plan. Temporary
         // shortages (including unit slots) are handled when the FOB dispatches.
@@ -513,11 +532,11 @@ namespace Siltline
         {
             if (Winner!=0) return "Battle over";
             if (!AvailablePost(post)) return "Outpost unavailable";
+            if (!IsWatchRole(role)) return "Choose an outpost team";
             var crew=CrewOf(post.Host);
             var request=RequestFor(crew,role);
             if (on)
             {
-                if (!Profile.Roster[(int)role].Human) return "Only infantry can hold an outpost";
                 if (Of(post.Side).ResearchError(role) is string reason) return reason;
                 if (request==null) crew.Watch.Add(request=new StaffRequest(role,Ticks,crew.Watch));
                 crew.Auto=true;
@@ -854,7 +873,7 @@ namespace Siltline
                 return;
             }
             if ((p.Position-to.Position).sqrMagnitude>(to.Plan.Yard+6)*(to.Plan.Yard+6)) return;
-            Heard(post,p.ErrandStock,p.ErrandAt);
+            DeliverStock(f,p);
             if (!haul)
             {
                 desk.LogAt(Ticks,$"Runner from {post.Name} / stores {p.ErrandStock}",false,post.Position,p.ErrandAt);

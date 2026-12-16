@@ -280,7 +280,7 @@ namespace Siltline
                     if ((uint)Shape>(plan.Type==Works.Trench ? (uint)TrenchShape.Straight : 0u)) return false;
                     return plan.Placeable && (Connect ? !plan.Line && Path?.Count>=2 :
                         plan.Line ? Path?.Count>=2 : Path==null);
-                case Request.PostTeam: return Site!=null && System.Array.IndexOf(Skirmish.WatchRoles,(Role)Value)>=0;
+                case Request.PostTeam: return Site!=null && Skirmish.IsWatchRole((Role)Value);
                 case Request.Medic: return Site!=null;
                 case Request.Care: return Unit!=null && Site!=null;
                 case Request.Base: case Request.Priority: return (uint)Value<siteCount;
