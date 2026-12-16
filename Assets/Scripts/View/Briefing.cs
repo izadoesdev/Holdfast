@@ -52,8 +52,7 @@ namespace Siltline
             Wash(new Rect(seam,0,w-seam,h),strength,title?(byte)15:setup?(byte)123:(byte)209);
             if (title) { MenuPage(); return; }
             if (play.Menu==Panel.Lan) { LanLobby(); return; }
-            if (play.Menu==Panel.Updates) { UpdatePage(); return; }
-            if (play.Menu==Panel.WhatsNew) { NewsPage(); return; }
+            if (play.Menu is Panel.Updates or Panel.WhatsNew) { ReleasePanel(); return; }
             if (setup) { BattleSetup(); return; }
             if (play.Menu==Panel.Report) { AfterAction(); return; }
             if (play.Menu==Panel.Confirm || play.Menu==Panel.Leave)
@@ -360,17 +359,22 @@ namespace Siltline
             Text(DistrictDetail(play.SelectedDistrict),x,mid+148,20,paper,max:width);
         }
 
-        string UpdateStatus(DesktopUpdate check)
+        string UpdateAmount(long received,long size) => Join(UpdateSize(received)," of ",UpdateSize(size));
+        static int UpdatePercent(long received,long size) => size>0 ? (int)(100d*received/size) : 0;
+
+        string UpdateStatus(DesktopUpdate check,bool notice=false)
         {
-            if (check.Verifying) return "Verifying download";
             int retry=check.RetrySeconds;
             if (retry>0) return Phrase("Retry in {0}s",retry);
-            float progress=check.Progress;
+            if (check.Verifying) return "Verifying download";
+            long received=check.Downloaded;
+            int percent=UpdatePercent(received,check.Size);
             return check.State switch
             {
-                DesktopUpdate.Phase.Available when progress>0 => Phrase("Paused   {0}%",(int)(100*progress)),
-                DesktopUpdate.Phase.Downloading => Phrase("Downloading   {0}%",(int)(100*progress)),
-                DesktopUpdate.Phase.Ready => "Ready to install",
+                DesktopUpdate.Phase.Available when received>0 => notice ?
+                    Join("Paused   ",UpdateAmount(received,check.Size)) : Phrase("Paused   {0}%",percent),
+                DesktopUpdate.Phase.Downloading => Phrase("Downloading   {0}%",percent),
+                DesktopUpdate.Phase.Ready => notice ? "Ready to install and restart" : "Ready to install",
                 DesktopUpdate.Phase.Failed => "Check failed",
                 _ => null
             };
@@ -384,8 +388,7 @@ namespace Siltline
             float x=box.x+20;
             Block(box.x,top,4,158,amber);
             Text(Join("Siltline ",check.Version),x,top+32,26,white,Type.Heavy,max:344);
-            string status=check.State==DesktopUpdate.Phase.Ready ? "Ready to install and restart" :
-                UpdateStatus(check) ?? Join("Update available  ·  ",UpdateSize(check.Size));
+            string status=UpdateStatus(check,notice:true) ?? Join("Update available  ·  ",UpdateSize(check.Size));
             Text(status,x,top+68,19,paper,max:344);
             Button(new Rect(x,top+98,212,42),"View update",Action.Updates,true);
             Button(new Rect(x+224,top+98,124,42),"Later",Action.Later);
@@ -510,15 +513,21 @@ namespace Siltline
         internal int NewsIndex;
         internal void MoveNews(int step) => NewsIndex=(NewsIndex+step+news.Length)%news.Length;
 
-        void NewsPage()
+        void ReleasePanel()
         {
+            bool notes=play.Menu==Panel.WhatsNew;
             float width=Mathf.Min(1056,w-144);
-            float x=(w-width)/2,y=(h-474)/2;
-            PanelPlate(new Rect(x-32,y-28,width+64,530),ink);
+            var page=new Rect((w-width)/2,(h-474)/2,width,474);
+            float x=page.x,y=page.y,footer=page.yMax-52;
+            PanelPlate(new Rect(x-32,y-28,width+64,page.height+56),ink);
             RiverMark(x,y+4);
-            Text("What's new",x+66,y+23,44,white,Type.Heavy);
+            Text(notes?"What's new":"Updates",x+66,y+23,44,white,Type.Heavy);
             Code(Join("INSTALLED   v",play.Updates.Installed),x+width,y+24,quiet,16,Align.Right);
             Block(x,y+70,width,1,steel);
+            Block(x,footer-24,width,1,steel);
+            Button(new Rect(x,footer,155,52),play.Installer.Busy?"Cancel   [Esc]":"Back   [Esc]",Action.Back);
+            if (!notes) { UpdatePage(page,footer); return; }
+
             float pitch=310f/news.Length;
             for (int i=0;i<news.Length;i++)
             {
@@ -541,9 +550,7 @@ namespace Siltline
                 Block(left,cy-35,span,1,steel);
                 Text(i==0?item.first:i==1?item.second:item.third,left,cy,22,paper,max:span);
             }
-            Block(x,y+398,width,1,steel);
-            Button(new Rect(x,y+422,155,52),"Back   [Esc]",Action.Back);
-            Code("ARROWS   /   CHANGE TOPIC      ENTER   /   BACK",x+width,y+448,quiet,15,Align.Right);
+            Code("ARROWS   /   CHANGE TOPIC      ENTER   /   BACK",x+width,footer+26,quiet,15,Align.Right);
         }
 
         string UpdateSize(float bytes)
@@ -557,7 +564,7 @@ namespace Siltline
         float nextEstimate;
         string updateSpeed,updateEta;
 
-        void UpdatePage()
+        void UpdatePage(Rect page,float footer)
         {
             var check=play.Updates;
             var installer=play.Installer;
@@ -566,19 +573,15 @@ namespace Siltline
             bool available=state==DesktopUpdate.Phase.Available;
             bool download=state==DesktopUpdate.Phase.Downloading;
             bool ready=state==DesktopUpdate.Phase.Ready;
+            long received=check.Downloaded;
+            bool paused=available && received>0;
             float progress=installer.Busy ? installer.Progress : check.Progress;
-            bool paused=available && progress>0;
             bool transfer=download || paused || installer.Busy;
             bool verifying=check.Verifying;
             int retry=check.RetrySeconds;
-            var page=new Rect(w/2-380,h/2-198,760,396);
             float x=page.x,y=page.y;
-            PanelPlate(new Rect(x-32,y-28,page.width+64,page.height+56),ink);
-            Text("Updates",x,y+23,43,white,Type.Heavy);
-            Code(Join("INSTALLED   v",check.Installed),page.xMax,y+24,quiet,16,Align.Right);
-            Block(x,y+69,page.width,1,steel);
-            string status=installer.Busy ? installer.Status : verifying ? "Verifying update" :
-                retry>0 ? Phrase("Retrying automatically in {0}s",retry) : paused ? "Download paused" : state switch
+            string status=installer.Busy ? installer.Status : retry>0 ? Phrase("Retrying automatically in {0}s",retry) :
+                verifying ? "Verifying update" : paused ? "Download paused" : state switch
             {
                 DesktopUpdate.Phase.Checking => "Checking for updates",
                 DesktopUpdate.Phase.Current => "You're up to date",
@@ -588,54 +591,58 @@ namespace Siltline
                 DesktopUpdate.Phase.Failed => "Update unavailable",
                 _ => SavedOptions.Check ? "Updates are off in test mode" : "In-game updates unavailable"
             };
-            Text(status,x,y+112,30,white,Type.Heavy,max:transfer?650:page.width);
-            if (transfer) Code(Phrase("{0}%",(int)(100*progress)),page.xMax,y+112,amber,24,Align.Right);
-            string error=installer.Error ?? check.Error;
-            string note=error ?? (installer.Restarting ? "Siltline will reopen automatically." :
+            Text(status,x,y+112,30,white,Type.Heavy,max:transfer?page.width-110:page.width);
+            if (transfer)
+            {
+                int percent=installer.Busy ? (int)(100*progress) : UpdatePercent(received,check.Size);
+                Code(Phrase("{0}%",percent),page.xMax,y+112,amber,24,Align.Right);
+            }
+            string note=installer.Restarting ? "Siltline will reopen automatically." :
                 installer.Busy ? "Your game stays open while the update is prepared." :
                 ready ? "The game will close and reopen. Your previous version is kept as a backup." :
-                transfer ? Join(UpdateSize(progress*check.Size)," / ",UpdateSize(check.Size)) :
+                transfer ? UpdateAmount(received,check.Size) :
                 verifying ? "Checking the saved download against this release." :
                 available && check.SavedBytes>0 ? Join(UpdateSize(check.Size)," download. Saves ",UpdateSize(check.SavedBytes)," compared with the ZIP.") :
                 available ? Join(UpdateSize(check.Size)," from GitHub. Install when you're ready.") :
                 disabled ? "Choose View releases to check for a newer version." :
-                "The game checks for new desktop releases when you open it.");
+                "The game checks for new desktop releases when you open it.";
             float rate=check.BytesPerSecond;
-            bool estimate=download && !verifying && retry==0 && error==null && rate>0 && progress<1;
-            Text(note,x,y+151,20,error!=null?amber:paper,max:estimate?305:page.width);
+            bool estimate=download && !verifying && retry==0 && rate>0 && received<check.Size;
+            Text(note,x,y+151,20,paper,max:estimate?page.width-450:page.width);
+            // A rollback and a failed check can coexist, even with no connection.
+            Text(installer.Error,x,y+184,19,amber,max:page.width);
+            Text(check.Error,x,y+(installer.Error==null?184:214),19,amber,max:page.width);
             if (estimate)
             {
                 if (updateSpeed==null || Time.unscaledTime>=nextEstimate)
                 {
                     nextEstimate=Time.unscaledTime+.5f;
                     updateSpeed=Join(UpdateSize(rate),"/s");
-                    float seconds=(1-progress)*check.Size/rate;
+                    float seconds=(check.Size-received)/rate;
                     updateEta=seconds<60 ? Phrase("About {0}s left",Mathf.CeilToInt(seconds)) :
                         Phrase("About {0} min left",Mathf.RoundToInt(seconds/60));
                 }
-                Text(updateSpeed,x+480,y+151,19,paper,Type.Mono,Align.Right,max:155);
+                Text(updateSpeed,page.xMax-280,y+151,19,paper,Type.Mono,Align.Right,max:155);
                 Text(updateEta,page.xMax,y+151,19,quiet,align:Align.Right,max:260);
             }
             else updateSpeed=null;
-            Block(x,y+190,page.width,3,steel);
-            if (available || download || ready) Block(x,y+190,page.width*progress,3,amber);
-            Text(disabled?"Manual updates":installer.Busy?"Install and restart":"Download updates automatically",x,y+232,22,white,Type.Heavy);
+            Block(x,y+246,page.width,3,steel);
+            if (available || download || ready) Block(x,y+246,page.width*progress,3,amber);
+            Text(disabled?"Manual updates":installer.Busy?"Install and restart":"Download updates automatically",x,y+298,22,white,Type.Heavy);
             string detail=disabled ? "Download the full game for your platform and extract it to a new folder." :
                 installer.Busy ? "Your previous version is kept as a backup." : download ? "The download continues when you leave this page." : "Installation always waits for you.";
             if (!installer.Busy && transfer && check.SavedBytes>0) detail=Join(detail,"   ",UpdateSize(check.SavedBytes)," saved.");
-            Text(detail,x,y+263,19,quiet,max:disabled?page.width:600);
+            Text(detail,x,y+335,19,quiet,max:disabled?page.width:page.width-160);
             if (!installer.Busy)
             {
-                if (!disabled) Option(new Rect(page.xMax-141,y+220,141,46),installer.Auto?"On":"Off",Action.AutoDownload,installer.Auto,0);
-                Button(new Rect(x+167,y+343,142,52),"What's new [N]",Action.WhatsNew);
-                Button(new Rect(x+321,y+343,129,52),"View releases",Action.ReleasePage);
+                if (!disabled) Option(new Rect(page.xMax-141,y+286,141,46),installer.Auto?"On":"Off",Action.AutoDownload,installer.Auto,0);
+                Button(new Rect(x+167,footer,180,52),"What's new [N]",Action.WhatsNew);
+                Button(new Rect(x+359,footer,166,52),"View releases",Action.ReleasePage);
                 if (!disabled && state!=DesktopUpdate.Phase.Checking)
-                    Button(new Rect(page.xMax-298,y+343,298,52),ready?"Install and restart":
-                        available ? (paused?"Resume download":"Download") :
-                        download?"Pause download":"Check again",Action.GetUpdate,!download,(int)state);
+                    Button(new Rect(page.xMax-332,footer,332,52),ready?"Install and restart   [Enter]":
+                        available ? (paused?"Resume download   [Enter]":"Download   [Enter]") :
+                        download?"Pause download":"Check again   [Enter]",Action.GetUpdate,!download,(int)state);
             }
-            Block(x,y+311,page.width,1,steel);
-            Button(new Rect(x,y+343,155,52),installer.Busy?"Cancel":"Back   [Esc]",Action.Back);
         }
 
         // -1 edits the address, 0 hosts, positive choices follow a listed game.
