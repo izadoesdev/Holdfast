@@ -1,5 +1,5 @@
 """Free Towns motor pool. Dorna farm trucks and Velin municipal vans."""
-from machines import FieldModel, SIDES, breach, debris, fender, slide, treatment_bay, wheels
+from machines import FieldModel, SIDES, aid_roof, breach, debris, fender, slide, treatment_bay, wheels
 from mesh import rotation
 from mathutils import Vector
 
@@ -180,27 +180,21 @@ def broadcast_van(m):
 
 
 def rescue(m):
+    # The bay owns both folding doors and the step. The Velin supplies its roof.
     treatment_bay(m)
+    m.block((0,2.815,1.13),(2.29,.147,3.151),"cream",.052)
+    aid_roof(m,2.889)
     m.rounded((0,2.469,-.782),(1.754,.151,.368),"trim",.043)
-    for s,side in zip(SIDES,"LR"):
+    for s in SIDES:
         m.rounded((s*.556,2.561,-.782),(.608,.187,.352),"red",.068)
         m.block((s*.556,2.57,-.96),(.184,.111,.022),"lamp")
-        m.block((s*1.137,1.323,1.123),(.034,.138,3.012),"red")
-        m.rounded((s*1.137,2.111,2.189),(.054,.518,.596),"visor",.021)
-        door = m.joint("Door"+side,(s*.969,1.894,2.84))
-        door.rounded((s*.485,1.915,2.84),(.962,1.794,.095),"aid",.034)
-        for direction in SIDES:
-            door.rounded((s*.48,2.329,2.84+direction*.056),(.717,.535,.046),"glass",.019)
-        door.block((s*.486,1.334,2.895),(.943,.154,.032),"red")
-        door.block((s*.161,1.825,2.92),(.073,.258,.066),"trim")
-        door.block((s*.485,1.568,2.788),(.827,.438,.044),"pad",.019)
-        door.tube([(s*.24,1.903,2.81),(s*.24,1.903,2.711),
-                   (s*.719,1.903,2.711),(s*.719,1.903,2.81)],.024,"steel")
-        for y in (1.271,2.552):
-            m.detail.block((s*1.039,y,2.739),(.193,.101,.176),"alloy")
-            door.pipe((s*.969,y-.119,2.84),(s*.969,y+.119,2.84),.046,"steel",n=8)
-            door.block((s*.864,y,2.893),(.244,.083,.048),"alloy")
-    m.block((0,.824,2.743),(1.352,.094,.446),"steel",.023,top="hazard")
+        m.block((s*1.137,1.254,1.123),(.034,.122,3.012),"red")
+        m.rounded((s*1.137,2.111,2.44),(.054,.518,.46),"visor",.021)
+        m.block((s*1.113,2.775,1.111),(.108,.104,3.163),"alloy",.029)
+        for z in (-.331,2.573):
+            m.detail.block((s*1.163,2.73,z),(.052,.086,.19),"amber" if z<0 else "red")
+        for z in (.17,2.031):
+            m.detail.block((s*.873,2.889,z),(.131,.078,.571),"steel",.032,top="vent")
 
 
 def workshop(m):
