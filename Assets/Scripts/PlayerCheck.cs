@@ -21,11 +21,26 @@ namespace Siltline
         internal bool MarkForCheck(Shot shot,float size) => effects.WallMark(this,shot,size,out _,out _);
         internal int VisibleWallSectors(int id) => effects.VisibleWallSectors(id);
         internal bool HasPressureFront(int tick) => effects.HasPressureFront(tick);
+        internal bool HasGroundMark(Vector2 at) => effects.HasGroundMark(at);
+        internal bool ShowsRescue(Person patient,Person helper)
+        {
+            var body=groups[patient.Team.Id][patient.Slot];
+            var carrier=groups[helper.Team.Id][helper.Slot];
+            return body.Shown && !body.CarryHidden && assistance.Contains((body,carrier)) &&
+                (carrier.ClipName=="Drag" || carrier.ClipName=="Carry" && body.Transfer==1);
+        }
     }
 
     public sealed partial class FieldEffects
     {
         internal bool HasPressureFront(int tick) => waves.Exists(w=>w.Born==tick);
+        internal bool HasGroundMark(Vector2 at)
+        {
+            for (int i=0;i<ScarCount;i++)
+                if (wallStamps[i].Owner==0 && scarTint[4*i].a!=0 && scarAt[4*i].Ground()==at) return true;
+            return false;
+        }
+
         internal int VisibleWallSectors(int id)
         {
             int count=0;
@@ -4199,8 +4214,64 @@ namespace Siltline
             rig.Frame(Vector2.Lerp(from,to,t),near*Mathf.Pow(far/near,t));
         }
 
-        // Start in contact so captures can follow actual event times, rather
-        // than guessing when distant reinforcements will reach a building.
+        // The drag becomes a bent path. Send the builders to the actual floor.
+        static IEnumerator DigAndOccupy(FieldGame field,RenderTexture target,Section team,Vector2 at)
+        {
+            var game=field.Game;
+            var lens=field.Rig.Lens;
+            var group=game.Groups[team.Id];
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            mouse.MakeCurrent();
+            Vector2 ScreenPoint(Vector2 p) => lens.WorldToScreenPoint(p.World(game.Map.Elevation(p)));
+            Point(mouse,lens.pixelRect.center);
+            field.Act(Action.Group,group.Id);
+            yield return PressKey(UnityEngine.InputSystem.Key.T);
+            var half=field.Rig.North*5;
+            yield return Drag(mouse,ScreenPoint(at-half),ScreenPoint(at+half));
+            var trench=group.PendingWork ?? team.Work;
+            Require(trench?.Type==Works.Trench ? null : $"Trench drag refused at {at}: {field.Message}");
+
+            int speed=FieldGame.SpeedChoice(field.SpeedStep);
+            field.Act(Action.Speed,FieldGame.MaxSpeed);
+            bool digging=false;
+            for (int i=0;i<60*30 && trench.Progress<1;i++)
+            {
+                yield return null;
+                if (digging || trench.Progress<.5f) continue;
+                yield return posed;
+                Require(team.Work==trench && trench.Dug>0 ? null : "Squad did not open its trench");
+                Save(lens,target,"FirefightDig");
+                digging=true;
+            }
+            field.Act(Action.Speed,speed);
+            Require(digging && trench.Progress==1 ? null : $"Trench stopped at {trench.Metres:F1}/{trench.Length:F1} m");
+            var post=ScreenPoint(trench.Along(trench.Length*.5f));
+            field.Act(Action.OccupyTrench);
+            Point(mouse,post);
+            yield return null;
+            yield return posed;
+            Require(field.TrenchFits && field.TrenchNeeded==team.People.Length ? null :
+                $"Finished trench fits {field.TrenchPlaces.Count}/{team.People.Length} at {field.WorldMouse}");
+            Save(lens,target,"FirefightOrder");
+            int order=group.Issued;
+            yield return Click(mouse,post);
+            Require(group.Issued==order+1 && group.TrenchPosts!=null ? null : "Occupy click missed the finished trench");
+            yield return Click(mouse,lens.pixelRect.center);
+            bool moving=false;
+            for (int i=0;i<60*25 && !team.People.All(p=>p.AtTrench);i++)
+            {
+                yield return null;
+                if (moving || !team.People.Any(p=>p.TrenchDuty && p.Walking && p.Position!=p.Previous)) continue;
+                yield return posed;
+                Save(lens,target,"FirefightMoving");
+                moving=true;
+            }
+            Require(moving ? null : "No movement into the new trench");
+            Require(team.People.All(p=>p.AtTrench && p.Sheltered) ? null : "Trench squad still on the bank");
+            yield return posed;
+            Save(lens,target,"FirefightReady");
+        }
+
         static IEnumerator Firefight(FieldGame field,Camera lens,RenderTexture target)
         {
             bool close=Flag("-cinematic");
@@ -4216,35 +4287,65 @@ namespace Siltline
                 yield break;
             }
             var game=field.Game;
-            var axis=field.Rig.Right;
-            var across=field.Rig.North;
+            var rig=field.Rig;
+            var axis=rig.Right;
+            var across=rig.North;
             var center=game.OpenField(axis);
             var left=center-axis*7;
             var right=center+axis*7;
             game.Map.Fence(Works.Sandbags,right-axis-across*5,right-axis+across*4);
-            for (int i=-5;i<5;i++) game.Map.Excavate(left+i*across,left+(i+1)*across);
-            // Let the real order settle before contact. A normal muster pattern
-            // straddles the lip and puts some boots on the parapet.
+            rig.Frame(center,18);
+            var framing=(rig.Focus,rig.Bearing,rig.Span,rig.Inset);
             var first=game.StageCheck(1,Role.Line,left-axis*3);
-            var squad=new System.Collections.Generic.List<Group>{game.Groups[first.Id]};
-            var posts=new System.Collections.Generic.List<Vector2>();
-            game.Tick();
-            Require(game.PlanOccupation(squad,left,posts)==first.People.Length && game.OccupyTrench(squad,posts,false)
-                ? null : "Could not occupy the trench");
-            for (int i=0;i<500 && !first.People.All(p=>p.AtTrench);i++) game.Tick();
-            Require(first.People.All(p=>p.AtTrench) ? null : "Trench squad still on the bank");
+            yield return DigAndOccupy(field,target,first,left);
             var second=game.StageCheck(-1,Role.Line,right);
             foreach (var p in second.People) p.Facing=-axis;
             foreach (var p in first.People) p.Facing=axis;
             var focus=left+axis*1.35f;
             const float portrait=10.5f;
-            if (close) field.Rig.Frame(focus,portrait);
-            else
+            if (close) rig.Frame(focus,portrait);
+            bool exchange=false,dive=false,rescue=false;
+            // Keep the first visible flight. Another can overlap it, and the
+            // short-lived event list expires before the ground is clear.
+            Grenade? observed=null;
+            var frames=new (int age,string name,bool? wave)[] {
+                (Grenade.Flight/2-Grenade.Fuse,"FirefightThrow",false),
+                (-1,"FirefightBefore",false), (0,"FirefightFlash",true),
+                (2,"FirefightBlast",true), (9,"FirefightSmoke",null),
+                (2*Production.TicksPerSecond,"FirefightTail",null),
+                (6*Production.TicksPerSecond,"FirefightSettled",false)
+            };
+            int next=0;
+            void CaptureImpact()
             {
-                field.Rig.Center(center-axis*1.3f);
-                field.Rig.Inspect(center-axis*1.3f,false);
+                if (next==frames.Length) return;
+                if (!observed.HasValue)
+                    foreach (var round in game.Grenades)
+                    {
+                        if (round.Tick!=game.Ticks) continue;
+                        observed=round;
+                        break;
+                    }
+                if (observed is not Grenade subject) return;
+                int age=game.Ticks-subject.Explosion;
+                var moment=frames[next];
+                if (age<moment.age) return;
+                Require(age==moment.age ? null : $"Skipped {moment.name} at {age} ticks");
+                var point=lens.WorldToScreenPoint(subject.Landing);
+                bool wave=field.View.HasPressureFront(subject.Explosion);
+                bool marked=field.View.HasGroundMark(subject.Landing.Ground());
+                if (!close)
+                {
+                    Require(framing==(rig.Focus,rig.Bearing,rig.Span,rig.Inset) && point.z>0 && lens.pixelRect.Contains(point)
+                        ? null : $"{moment.name} lost the impact at {point}");
+                    Require(marked==(age>=0) && (!moment.wave.HasValue || wave==moment.wave)
+                        ? null : $"{moment.name} at {subject.Landing}: wave={wave}, ground mark={marked}");
+                }
+                Save(lens,target,moment.name);
+                Debug.Log($"{moment.name} {target.width}x{target.height} tick {game.Ticks}, impact {subject.Explosion} at {point}, wave={wave}, ground mark={marked}");
+                ++next;
             }
-            bool exchange=false,flight=false,dive=false,blast=false,smoke=false,rescue=false;
+
             Section flank=null;
             // -clip: the exchange as a 12 s film at 30 frames a second, picture
             // and sound (Clip000.jpg... and Clip.wav next to the app).
@@ -4256,10 +4357,11 @@ namespace Siltline
             for (int frame=0;frame<1800;frame++)
             {
                 yield return null;
-                if (filming && filmed<ClipFrames) yield return posed;
+                yield return posed;
                 if (sampled!=game.Ticks)
                 {
                     sampled=game.Ticks;
+                    CaptureImpact();
                     foreach (var p in second.People)
                     {
                         Require(game.Map.Routes.OpenSegment(p.Previous,p.Position,Travel.Foot) ? null :
@@ -4269,7 +4371,7 @@ namespace Siltline
                         else standing++;
                     }
                 }
-                if (filming && (close || exchange) && filmed<ClipFrames)
+                if (filming && filmed<ClipFrames)
                 {
                     if (filmed==0) { Time.captureFramerate=30; hearing=AudioRenderer.Start(); }
                     if (hearing)
@@ -4281,8 +4383,8 @@ namespace Siltline
                     Save(lens,target,$"Clip{filmed:000}",true);
                     if (close)
                     {
-                        PullBack(field.Rig,filmed-51,focus,center,portrait,15);
-                        PullBack(field.Rig,filmed-215,center,right-axis*.85f,15,portrait);
+                        PullBack(rig,filmed-51,focus,center,portrait,15);
+                        PullBack(rig,filmed-215,center,right-axis*.85f,15,portrait);
                     }
                     if (++filmed==ClipFrames)
                     {
@@ -4294,45 +4396,47 @@ namespace Siltline
                         }
                     }
                 }
-                if (!exchange && (close || frame>=55))
+                if (!exchange)
                 {
                     bool blue=false,red=false;
                     foreach (var shot in game.Shots)
-                        if (game.Ticks-shot.Tick<=2)
-                        { blue|=shot.Side>0; red|=shot.Side<0; }
+                        if (field.View.ShowsLaunch(shot) && game.Ticks-shot.Tick<=2)
+                        {
+                            blue|=shot.Side>0 && shot.Shooter==first.Id;
+                            red|=shot.Side<0 && second.People.Any(p=>p.Key==shot.Shooter);
+                        }
                     if (blue && red) { Save(lens,target,"Firefight"); exchange=true; }
-                }
-                foreach (var round in game.Grenades)
-                {
-                    if (!flight && game.Ticks-round.Tick==10) { Save(lens,target,"FirefightThrow"); flight=true; }
-                    if (!blast && game.Ticks-round.Explosion==2) { Save(lens,target,"FirefightBlast"); blast=true; }
-                    if (!smoke && game.Ticks-round.Explosion==9) { Save(lens,target,"FirefightSmoke"); smoke=true; }
                 }
                 if (!dive)
                     foreach (var p in first.People)
                         if (p.DiveUntil-game.Ticks==7) { Save(lens,target,"FirefightDive"); dive=true; break; }
-                if (!exchange || !smoke || !flight || filming && filmed<ClipFrames) continue;
-                // A casualty on the open flank. The section must notice,
-                // assign a helper and find its own route back to cover.
-                if (frame>=390 && flank==null)
+                if (!exchange || next<frames.Length || filming && filmed<ClipFrames) continue;
+                // A separate casualty fixture. Keep the wide view until a
+                // helper has actually picked this person up and started moving.
+                if (flank==null)
                 {
                     flank=game.StageCheck(1,Role.Medic,left+across*7);
                     flank.People[1].Wound(true);
                 }
-                foreach (var p in (flank ?? first).People)
-                    if (!rescue && p.Duty==Duty.Carrying)
-                    {
-                        field.Rig.Inspect(p.Position,true);
-                        for (int i=0;i<25;i++) yield return null;
-                        field.Rig.Center(p.Position);
-                        Save(lens,target,"FirefightRescue");
-                        rescue=true;
-                        yield return DetailFilm.Observe(field,target,"Rescue",p);
-                    }
-                if (rescue && (!filming || filmed>=ClipFrames)) break;
+                var patient=flank.People[1];
+                var helper=patient.Helper;
+                if (helper?.Duty!=Duty.Carrying || patient.Duty!=Duty.Evacuated || helper.Position==helper.Previous) continue;
+                if (!close)
+                {
+                    if (!field.View.ShowsRescue(patient,helper)) continue;
+                    Save(lens,target,"FirefightRescueWide");
+                }
+                rig.Inspect(helper.Position,true);
+                for (int i=0;i<25;i++) yield return null;
+                rig.Center(helper.Position);
+                yield return posed;
+                Save(lens,target,"FirefightRescue");
+                rescue=true;
+                yield return DetailFilm.Observe(field,target,"Rescue",helper);
+                break;
             }
-            Require(exchange && flight && blast && rescue ? null :
-                $"combat at {center}: exchange={exchange} flight={flight} blast={blast} rescue={rescue}");
+            Require(exchange && next==frames.Length && rescue ? null :
+                $"combat at {center}: exchange={exchange} impact={observed?.Explosion} captures={next}/{frames.Length} rescue={rescue}");
             if (filming)
             {
                 var report=game.ResidentDesk.Units[second.Id];
