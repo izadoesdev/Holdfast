@@ -255,7 +255,9 @@ Open **Support** and choose **Reaper Drone**, or press **Y** to see the
 **Recon** path. Queue **Reaper Drone** to include
 Snipers, Aerial scouting and Survey flights. From scratch the path costs
 17 RP and takes seven minutes of lab work, plus any wait for points.
-Aerial scouting still unlocks the ordinary scout team on its own.
+
+**Aerial scouting** also unlocks **Recruit → Infantry → Drones**.
+This two-person team runs its own local patrol independently of Reaper.
 
 Once researched, choose **Dispatch** in **Support** or press **Y**. The dashed circle
 previews the observation area. The red boundary protects the enemy’s
@@ -273,7 +275,7 @@ After departure or recall the company must wait **two minutes** for refit.
 
 The picture shows current enemy contacts and visible vehicle wrecks
 inside the drone’s 144 m circle. Wrecks cannot be selected. Cover and
-smoke can break contact. Scout teams keep their own patrols and reports.
+smoke can break contact.
 **I** switches between the field picture and infrared.
 
 Drag with the middle mouse button or use **WASD** to pan. Scroll over

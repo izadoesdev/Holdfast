@@ -375,7 +375,7 @@ at a FOB and allow time for dispatch and travel.
 |---|---|---|
 | Infantry | Heavy infantry | Mortars, faster recruiting, extra unit slots and less fatigue |
 | Armor | Carriers | Heavy tanks, lower vehicle costs and shorter dispatch times |
-| Recon | Snipers | Scout teams, quicker survey reports, Reaper Drone and marksman training |
+| Recon | Snipers | Drone teams, quicker survey reports, Reaper Drone and marksman training |
 | Engineering | Field engineering | Workshops, faster digging and faster base construction |
 | Logistics | Dispatch | More supplies, volunteers, bigger shipments and cheaper convoys |
 | Medical | Triage | Ambulances, faster treatment and replacements |
@@ -486,7 +486,7 @@ out of the defenders' sight where the ground allows. Only then do both go in.
 ## Sight, fire and sound
 
 In open ground, most units spot a standing character at about 130 m.
-Vehicles see 145 m, scouts and the marksman's teammate 170 m, and the
+Vehicles see 145 m, the marksman's teammate 170 m, and the
 marksman 220 m. The marksman's dashed ring shows the shorter 190 m
 action range. Someone crouched, prone or dug in is seen only
 closer, and anyone firing much further. Rifles reach 80 m and machine guns
