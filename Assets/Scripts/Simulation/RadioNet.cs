@@ -14,6 +14,21 @@ namespace Siltline
     // The order a call answers, or gives.
     public enum Tasking : byte { Move, Run, Hold, Building, Work, Trench, Fire }
 
+    // A contact call can outlive its roll call's recyclable member array.
+    internal readonly struct RadioContact
+    {
+        internal readonly int Key;
+        internal readonly Vector2 Toward;
+        internal readonly bool Armour;
+
+        internal RadioContact(in Sighting seen,Vector2 toward)
+        {
+            Key=seen.Key;
+            Toward=toward;
+            Armour=!Profile.Roster[(int)seen.Shape].Human;
+        }
+    }
+
     // One call a unit, or the command post for the player, puts on the net.
     // Everything in it is what the command post was told by the unit's own
     // delayed roll call, never the live simulation.
@@ -28,12 +43,42 @@ namespace Siltline
         public readonly Vector2 Toward;
         public readonly float Range;
         public readonly bool Armour;
+        internal readonly int? ContactKey;
+        readonly RadioContact[] alternatives;
 
         public RadioCall(int at,int unit,int serial,Say say,byte urgency,int count=0,Tasking task=Tasking.Move,
             Vector2 toward=default,float range=0,bool armour=false)
         {
             At=at; Unit=unit; Serial=serial; Say=say; Urgency=urgency; Count=count; Task=task;
             Toward=toward; Range=range; Armour=armour;
+            ContactKey=null;
+            alternatives=null;
+        }
+
+        internal RadioCall(in RadioCall call,RadioContact contact,RadioContact[] alternatives)
+        {
+            this=call;
+            this.alternatives=alternatives;
+            ContactKey=contact.Key;
+            Toward=contact.Toward;
+            Range=Toward.magnitude;
+            Armour=contact.Armour;
+        }
+
+        // Freshness was checked at receipt. If a surrender withdraws the
+        // named contact, keep the nearest survivor from that same report.
+        internal RadioCall? AtPlayback(CommandPost desk)
+        {
+            if (ContactKey is not int key || !desk.Surrendered(key)) return this;
+            if (alternatives==null) return null;
+            RadioContact? nearest=null;
+            foreach (var contact in alternatives)
+            {
+                if (desk.Surrendered(contact.Key)) continue;
+                if (!nearest.HasValue || contact.Toward.sqrMagnitude<nearest.Value.Toward.sqrMagnitude)
+                    nearest=contact;
+            }
+            return nearest.HasValue ? new RadioCall(this,nearest.Value,alternatives) : null;
         }
     }
 
@@ -59,7 +104,8 @@ namespace Siltline
 
         readonly Dictionary<int,Track> tracks = new();
         // Threats in one report: reused, never allocated per roll call.
-        readonly List<Vector2> threats = new(32);
+        readonly List<RadioContact> threats = new(32);
+        readonly List<Vector2> offsets = new(32);
         readonly HashSet<int> keys = new();
 
         Track Of(int unit)
@@ -71,7 +117,7 @@ namespace Siltline
         void Add(in RadioCall call) => Sent?.Invoke(call);
 
         bool Speak(Group g,Track t,int now,Say say,byte urgency,int cooldown,int count=0,Tasking task=Tasking.Move,
-            Vector2 toward=default,float range=0,bool armour=false,bool answer=false)
+            Vector2 toward=default,float range=0,int contact=-1,bool answer=false)
         {
             if (now-t.Said[(int)say]<cooldown) return false;
             // A unit that has just spoken waits, unless this is worse news.
@@ -80,7 +126,9 @@ namespace Siltline
             t.Said[(int)say]=now;
             t.Spoke=now;
             t.Worst=urgency;
-            Add(new RadioCall(now,g.Id,++Serial,say,urgency,count,task,toward,range,armour));
+            var call=new RadioCall(now,g.Id,++Serial,say,urgency,count,task,toward,range);
+            if (contact>=0) call=new RadioCall(call,threats[contact],threats.Count>1 ? threats.ToArray() : null);
+            Add(call);
             return true;
         }
 
@@ -131,7 +179,8 @@ namespace Siltline
 
             int present=0,pinned=0,shelter=0,injuries=0;
             float worst=0,fatigue=0;
-            bool incoming=false,armour=false;
+            bool incoming=false;
+            int closestIndex=-1;
             threats.Clear();
             keys.Clear();
             Vector2 nearest=default;
@@ -154,9 +203,9 @@ namespace Siltline
                 if (seen is not { } s || !desk.IsContact(s,now) || !keys.Add(s.Key)) return;
                 var offset=s.Position-report.AtPoint;
                 if (offset.sqrMagnitude>260*260) return;
-                threats.Add(offset);
+                threats.Add(new RadioContact(s,offset));
                 float d=offset.magnitude;
-                if (d<closest) { closest=d; nearest=offset; armour=!Profile.Roster[(int)s.Shape].Human; }
+                if (d<closest) { closest=d; nearest=offset; closestIndex=threats.Count-1; }
             }
             // Contact is news when the unit had seen nobody for twenty seconds.
             bool fresh=now-t.LastThreat>=400;
@@ -186,8 +235,13 @@ namespace Siltline
             if (threats.Count>0 && fighting)
             {
                 int close=0;
-                foreach (var v in threats) if (v.sqrMagnitude<38*38) ++close;
-                float gap=LargestGap(threats,80);
+                offsets.Clear();
+                foreach (var threat in threats)
+                {
+                    offsets.Add(threat.Toward);
+                    if (threat.Toward.sqrMagnitude<38*38) ++close;
+                }
+                float gap=LargestGap(offsets,80);
                 if (human && close>=Mathf.Max(4,present+1) && Speak(g,t,now,Say.Swarmed,2,500,close,toward:nearest,range:closest))
                 { Remember(t,report); return; }
                 if (gap<130 && Speak(g,t,now,Say.Surrounded,2,600,threats.Count,toward:nearest,range:closest))
@@ -201,7 +255,7 @@ namespace Siltline
             if (fighting && t.Said[(int)Say.TakingFire]<t.Fight && Speak(g,t,now,Say.TakingFire,1,400,0,toward:nearest,range:threats.Count>0 ? closest : 0))
             { Remember(t,report); return; }
             if (threats.Count>0 && fresh && t.Fight<0 &&
-                Speak(g,t,now,Say.Contact,1,300,threats.Count,toward:nearest,range:closest,armour:armour))
+                Speak(g,t,now,Say.Contact,1,300,threats.Count,contact:closestIndex))
             { Remember(t,report); return; }
             if (fighting && present>1 && shelter*2>present && report.Moving &&
                 Speak(g,t,now,Say.FallBack,2,600))

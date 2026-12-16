@@ -80,8 +80,8 @@ ResourcesAPI.overrideAPI = missing;
 var game = (Skirmish)RuntimeHelpers.GetUninitializedObject(typeof(Skirmish));
 game.Viewer = -1;
 var desk = new CommandPost { Net = new RadioNet() };
-typeof(Skirmish).GetField(nameof(Skirmish.ResidentDesk), BindingFlags.NonPublic | BindingFlags.Instance)
-    .SetValue(game, desk);
+var resident = typeof(Skirmish).GetField(nameof(Skirmish.ResidentDesk), BindingFlags.NonPublic | BindingFlags.Instance);
+resident.SetValue(game, desk);
 var rows = Array.FindAll(File.ReadAllLines(args[0]), row => !row.StartsWith("Number0|"));
 var voices = new SquadVoices(game, string.Join(Environment.NewLine, rows));
 int heard = 0;
@@ -123,7 +123,65 @@ desk.Net.Order(desk.Units[^1], 500, Tasking.Hold);
 Advance(0);
 bool retried = missing.Last != null && missing.Last == addressedTake;
 voices.Dispose();
-Console.WriteLine(JsonSerializer.Serialize(new { runs, gaps, calls, retried, heard, voices.Spoken, voices.Recorded }));
+var original = voices;
+
+// A report reaches the desk at 190. The surrender reaches it at 195,
+// at a different point on the handset clock in each run.
+var contacts = new List<object>();
+var production = new Production { Role = Role.Hauler, Source = new Site { Side = game.Viewer }, MainApproach = Vector2.right };
+Section Reporter(Sighting? witness = null)
+{
+    int id = desk.Units.Count;
+    var team = new Section(id, game.Viewer, production.Stats, $"Truck {id+1:00}", Vector2.zero, -1, null, id+1, production);
+    desk.Register(team);
+    team.Leader.Seen = witness;
+    desk.Receive(new RollCall(team, witness?.At ?? 1), witness?.At ?? 1);
+    return team;
+}
+void Report(Section team, int key, int at, Vector2 offset)
+{
+    team.Leader.Seen = new Sighting(key, at, team.Call, team.Position + offset, Vector2.up, Role.Line);
+    desk.Receive(new RollCall(team, at), at);
+}
+bool Says(string key) => Array.Exists(rows, row => row.StartsWith(key+"|") && voices.Caption?.Contains(row.Split('|')[2]) == true);
+foreach (var phase in new[] { "pending", "queued", "prepared", "playing" })
+foreach (bool mixed in new[] { false, true })
+{
+    desk = new CommandPost { Net = new RadioNet() };
+    resident.SetValue(game, desk);
+    typeof(Skirmish).GetProperty(nameof(Skirmish.Ticks)).SetValue(game, 190);
+    voices = new SquadVoices(game, string.Join(Environment.NewLine, rows));
+    var caller = Reporter();
+    var seen = new Sighting(41, 175, caller.Call, caller.Position + Vector2.right*12, Vector2.up, Role.Line);
+    var other = Reporter(phase == "playing" ? seen : null);
+    caller.Leader.Seen = seen;
+    if (mixed) caller.Leader.Heard = new Sighting(42, 176, caller.Call, caller.Position + Vector2.up*100, Vector2.up, Role.Hauler);
+    desk.Receive(new RollCall(caller, 180), 190);
+    desk.Net.Order(desk.Units[other.Id], 190, Tasking.Hold);
+    if (phase == "queued") voices.Update(true, 0);
+    if (phase == "prepared") voices.Update(false, 0);
+    if (phase == "playing") Advance(0);
+    string started = voices.Caption;
+    // A newer report must never supply a new direction for the original call.
+    caller.Leader.Heard = null;
+    Report(caller, 43, 192, Vector2.left*60);
+    desk.ConfirmSurrender(new List<int> { 41 }, seen.Position, 195, 181);
+    Report(other, 44, 196, Vector2.left*60);
+    Advance(0);
+    string caption = voices.Caption;
+    bool correct = phase == "playing" ? started == caption && Says("East")
+        : mixed ? voices.Speaker == caller.Call && Says("ContactArmour") && Says("North") && Says("Hundred")
+        : voices.Speaker == other.Call && Says("West");
+    Advance(6);
+    string following = voices.Speaker;
+    Advance(14);
+    var later = Reporter();
+    Report(later, 45, 596, Vector2.right*12);
+    Advance(0);
+    contacts.Add(new { phase, mixed, started, caption, correct, following, renewed = voices.Speaker == later.Call });
+    voices.Dispose();
+}
+Console.WriteLine(JsonSerializer.Serialize(new { runs, gaps, calls, contacts, retried, heard, original.Spoken, original.Recorded }));
 
 class MissingClips : ResourcesAPI
 {
@@ -183,6 +241,7 @@ class RadioTests(unittest.TestCase):
         results = json.loads(output)
         cls.runs, cls.gaps = results["runs"], results["gaps"]
         cls.calls = results["calls"]
+        cls.contacts = results["contacts"]
         cls.retried = results["retried"]
         cls.playback = results["Spoken"], results["Recorded"], results["heard"]
         print("Radio voiced calls / " + " / ".join(
@@ -206,6 +265,14 @@ class RadioTests(unittest.TestCase):
         for call in self.calls:
             with self.subTest(name=call["name"]):
                 self.assertTrue(call["held"] and call["replied"] and call["cleared"], call)
+
+    def test_surrender_before_playback(self):
+        for case in self.contacts:
+            with self.subTest(phase=case["phase"], mixed=case["mixed"]):
+                self.assertEqual(case["started"] is not None, case["phase"] == "playing")
+                self.assertTrue(case["correct"], case)
+                self.assertEqual(case["following"], "Command", case)
+                self.assertTrue(case["renewed"], case)
 
     def test_voiced_calls(self):
         full = Counter(Order=10, Ack=10, InPosition=10, Unable=1, Contact=7, TakingFire=6,

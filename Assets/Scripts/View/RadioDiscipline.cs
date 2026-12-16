@@ -51,7 +51,7 @@ namespace Siltline
             return true;
         }
 
-        public bool Admit(Say say,int unit,int at,int priority,float now)
+        public bool Admit(Say say,int unit,int at,int priority,float now,bool otherContactWaiting=false)
         {
             if (priority>=4 || say is Say.Silent or Say.Unable) return true;
             // Orders can still be in flight when the player changes modes.
@@ -64,9 +64,11 @@ namespace Siltline
             };
             var last = recent[(int)say];
             bool update = unit==last.unit && say is Say.Contact or Say.TakingFire or Say.Hit;
-            if (Mode==Chatter.Full || Mode==Chatter.Reduced && first && (update || now>=last.until))
+            if (Mode==Chatter.Full || Mode==Chatter.Reduced && first && !otherContactWaiting && (update || now>=last.until))
             {
-                Remember(say,unit,now);
+                // A waiting contact reserves its place in the queue itself.
+                // Only playback can start or extend its cooldown.
+                if (say!=Say.Contact) Remember(say,unit,now);
                 return true;
             }
             ++Held;

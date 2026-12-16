@@ -92,9 +92,11 @@ namespace Siltline
         sealed class Exchange
         {
             public readonly List<Line> Lines = new();
-            public int Priority, Unit;
+            public int Priority;
+            public RadioCall Call;
+            public int Unit => Call.Unit;
+            public Say Say => Call.Say;
             public Conversation Recent;
-            public Say Say;
             public float Expires;
         }
 
@@ -163,7 +165,25 @@ namespace Siltline
                 appliedVolume = Volume;
             }
             discipline.Mode = Chatter;
-            foreach (var call in pending) Take(call,now);
+            // Release withdrawn calls before the next admission, including
+            // during a pause and between Prepare and Play.
+            if (current!=null && next<current.Lines.Count && current.Call.ContactKey.HasValue)
+            {
+                var updated=RefreshContact(current,next>0);
+                if (updated!=current) prepared=default;
+                if (next==0) current=updated;
+                else if (updated==null) next=current.Lines.Count;
+            }
+            for (int i=queue.Count-1;i>=0;i--)
+            {
+                if (!queue[i].Call.ContactKey.HasValue) continue;
+                var updated=RefreshContact(queue[i],false);
+                if (updated==null) queue.RemoveAt(i);
+                else queue[i]=updated;
+            }
+            foreach (var waiting in pending)
+                if (waiting.AtPlayback(game.OwnDesk) is { } call) Take(call,now);
+                else ++Dropped;
             pending.Clear();
             if (paused) return;
             if (Caption != null)
@@ -216,6 +236,32 @@ namespace Siltline
 
         // ---- choosing what to say ----
 
+        Exchange RefreshContact(Exchange x,bool started)
+        {
+            var call=x.Call.AtPlayback(game.OwnDesk);
+            if (call?.ContactKey==x.Call.ContactKey) return x;
+            // Never restart speech. An answer to a withdrawn call must not follow it.
+            if (!started && call.HasValue)
+            {
+                var replacement=Build(call.Value,game.OwnGroups[x.Unit],x.Recent,x.Priority);
+                if (replacement!=null)
+                {
+                    replacement.Expires=x.Expires;
+                    return replacement;
+                }
+            }
+            ++Dropped;
+            return null;
+        }
+
+        bool OtherContactWaiting(int unit,float now)
+        {
+            if (next==0 && current?.Say==Say.Contact && current.Unit!=unit) return true;
+            foreach (var x in queue)
+                if (x.Say==Say.Contact && x.Unit!=unit && x.Expires>=now) return true;
+            return false;
+        }
+
         void Take(in RadioCall call,float now)
         {
             if (call.Unit < 0 || call.Unit >= game.OwnDesk.Units.Count) return;
@@ -230,7 +276,8 @@ namespace Siltline
                 return;
             }
             int priority = Priority(call.Say);
-            if (!discipline.Admit(call.Say,call.Unit,call.At,priority,now)) return;
+            if (!discipline.Admit(call.Say,call.Unit,call.At,priority,now,
+                call.Say==Say.Contact && OtherContactWaiting(call.Unit,now))) return;
             if (recent==null) conversations.Add(call.Unit,recent=new Conversation());
             var g = game.OwnDesk.Units[call.Unit];
             var x = Build(call,g,recent,priority);
@@ -286,7 +333,7 @@ namespace Siltline
 
         Exchange Build(RadioCall call,Group g,Conversation recent,int priority)
         {
-            var x = new Exchange { Recent = recent, Unit = call.Unit, Say = call.Say, Priority = priority };
+            var x = new Exchange { Recent = recent, Call = call, Priority = priority };
             bool fight = g.UnderFire || g.PinnedDown || call.Say is Say.Swarmed or Say.Surrounded or Say.Flanked or Say.Pinned;
             Line Unit(byte urgency,bool shouted = false)
             {
@@ -454,7 +501,7 @@ namespace Siltline
             float distance = Vector2.Distance(f.Position,caller.Position);
             string say;
             if (f.UnderFire || f.PinnedDown) say = contactOnly ? null : "Engaged";
-            else if (f.Contact && distance < 160 && SeesSameContact(caller,f)) say = "SeeThem";
+            else if (f.Contact && distance < 160 && SeesSameContact(caller,f,call.ContactKey)) say = "SeeThem";
             else say = !contactOnly && distance < 90 ? "Near" : null;
             if (say == null) return false;
             var line = New(friend,(byte)(say is "SeeThem" ? 0 : 1),f.UnderFire);
@@ -466,12 +513,17 @@ namespace Siltline
 
         // Two squads may be reporting unrelated fights. An eyewitness
         // confirmation needs a recent sighting of the same person or vehicle.
-        internal bool SeesSameContact(Group caller,Group other)
+        internal bool SeesSameContact(Group caller,Group other,int? key=null)
         {
             int now=game.Ticks;
             foreach (ref readonly var witness in other.Reports)
             {
-                if (witness.Direct is not Sighting seen || !Sighting.Recent(seen.At,-1,now)) continue;
+                if (witness.Direct is not Sighting seen || !game.OwnDesk.IsContact(seen,now)) continue;
+                if (key.HasValue)
+                {
+                    if (seen.Key==key.Value) return true;
+                    continue;
+                }
                 foreach (ref readonly var member in caller.Reports)
                     if ((member.Direct?.Key==seen.Key && Sighting.Recent(member.SawAt,-1,now)) ||
                         (member.Shared?.Key==seen.Key && Sighting.Recent(-1,member.HeardAt,now))) return true;
