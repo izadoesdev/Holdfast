@@ -4080,6 +4080,56 @@ namespace Siltline
             for (int i=0;i<400;i++) game.Tick();
             Require(team.People.All(p=>!p.InTrench && !p.TrenchDuty) ? null : "Squad refused to leave trench");
             Debug.Log($"TRENCH right-click, six in cover, head above ground {low:F2} to {high:F2} m");
+
+            // Both ends clear the old trench. The press is 8 m off their chord,
+            // so the automatic zigzag on a two-click line cannot pass for the bend.
+            if (hud.UnitDetails) yield return Escape();
+            var north=field.Rig.North;
+            field.Rig.Frame(center-north*6,18);
+            Vector2 ScreenPoint(Vector2 p) => lens.WorldToScreenPoint(p.World(game.Map.Elevation(p)));
+            var bend=center-north*10;
+            var finish=center+axis*10-north*2;
+            var corner=ScreenPoint(bend);
+            var end=ScreenPoint(finish);
+            order=group.Issued;
+            yield return PressKey(UnityEngine.InputSystem.Key.T);
+            yield return Click(mouse,ScreenPoint(center-axis*10-north*2));
+            var anchor=field.WorldMouse;
+            Point(mouse,corner);
+            yield return null;
+            yield return posed;
+            Require(field.Linking && group.Issued==order && field.PreviewLength>0 && field.Invalid==null &&
+                field.From.Point==anchor && !field.From.Attached && game.Map.CutWeight(anchor)==0 ?
+                null : $"Trench anchor lost at {anchor}: {field.Invalid}");
+            Save(lens,target,"TrenchAnchor");
+
+            Point(mouse,corner,left:true);
+            yield return null;
+            Point(mouse,ScreenPoint(Vector2.Lerp(bend,finish,.75f)),left:true);
+            yield return null;
+            Point(mouse,end,left:true);
+            yield return null;
+            yield return posed;
+            var preview=field.PreviewRoute?.ToArray();
+            float radius=Battlefield.DistanceToLine(bend,anchor,field.WorldMouse)*.5f;
+            Require(field.Dragging && group.Issued==order && field.Invalid==null && preview is { Length: >2 } &&
+                preview[0]==anchor && preview[^1]==field.WorldMouse && preview.Any(p=>Vector2.Distance(p,bend)<radius) ?
+                null : $"Trench preview missed bend at {bend}: {field.Invalid}");
+            Save(lens,target,"TrenchBendPreview");
+
+            int cuts=game.Map.Cuts.Count;
+            Point(mouse,end);
+            yield return null;
+            var trench=group.PendingWork ?? team.Work;
+            Require(group.Issued==order+1 && trench?.Type==Works.Trench && trench.Path.SequenceEqual(preview) ?
+                null : $"Chained trench changed on release: {field.Message}");
+            for (int i=0;i<150*Production.TicksPerSecond && trench.Progress<1;i++) game.Tick();
+            Require(trench.Progress==1 && game.Map.Cuts.Skip(cuts).Any(c=>Battlefield.DistanceToLine(bend,c.a,c.b)<radius) ?
+                null : $"Chained trench missed bend after {trench.Metres:F1}/{trench.Length:F1} m");
+            yield return null;
+            yield return posed;
+            Save(lens,target,"TrenchBendComplete");
+            Debug.Log($"TRENCH chained drag matched preview, dug {trench.Length:F1} m, bend within {trench.Away(bend):F2} m of press");
         }
 
         static IEnumerator Squad(FieldGame field,Camera lens,RenderTexture target)
