@@ -1311,6 +1311,21 @@ def compact_update(platform, previous, archive):
         return dest
 
 
+def small_download(platform, archive):
+    """Repack the verified ZIP for manual installs, keeping the updater's ZIP intact."""
+    dest = archive.with_suffix(".tar.xz")
+    prefix = ["-s", ",^,Siltline/,"] if platform == "windows" else []
+    with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
+        pending = Path(tmp)/dest.name
+        try:
+            subprocess.run(["/usr/bin/tar", "-cJf", pending, "--options", "xz:compression-level=3",
+                            "--no-mac-metadata", "--exclude", "__MACOSX", *prefix, "@"+str(archive)], check=True)
+            pending.replace(dest)
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise Failure(f"cannot prepare smaller download: {error}") from error
+    return dest
+
+
 def cmd_package(options):
     platform = options.platform
     archive = PLATFORMS/f"Siltline-{platform}.zip"
@@ -1318,6 +1333,9 @@ def cmd_package(options):
     stamp = PLATFORMS/f".{platform}.zip.sha256"
 
     def report(message):
+        if options.small:
+            small = small_download(platform, archive)
+            message += f", {small} ({small.stat().st_size/1e6:.1f} MB)"
         if not options.previous:
             return message
         try:
@@ -1326,8 +1344,8 @@ def cmd_package(options):
             raise Failure(f"cannot prepare desktop update: {error}") from error
         return message+(f", {update} ({update.stat().st_size/1e6:.1f} MB)" if update else ", full ZIP only")
 
-    if options.previous and platform == "web":
-        raise Failure("--previous is for desktop releases only")
+    if (options.previous or options.small) and platform == "web":
+        raise Failure("--previous and --small are for desktop releases only")
     if options.previous and options.previous.resolve() == archive.resolve():
         raise Failure("keep the previous ZIP outside the new package's output path")
     with StageLock("package"):
@@ -1965,6 +1983,7 @@ def main(argv=None):
     build.add_argument("--platform", choices=TARGETS, help="release to Builds/Platforms (Mac universal, Windows x64 Mono or Web)")
     package = sub.add_parser("package", help="archive and test a platform release")
     package.add_argument("platform", choices=TARGETS)
+    package.add_argument("--small", action="store_true", help="also make a lossless .tar.xz desktop download")
     package.add_argument("--previous", type=Path, metavar="ZIP",
                          help="also package a smaller desktop update against a previous release ZIP")
     build.add_argument("--check", type=check_names, metavar="NAMES",

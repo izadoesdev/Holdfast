@@ -502,6 +502,23 @@ stale files, rerun both steps. Rebuilds with `--reuse` keep the last player
 in place until success. Modified or untracked old output is saved under
 `Builds/Platforms/.previous-*` for manual removal after verification.
 
+Add `--small` to either desktop package command on the Mac to make a
+smaller `.tar.xz` for manual installs. It repacks the same game files
+from the ZIP. Extract the archive into an empty folder with
+`tar -xf Siltline-mac.tar.xz` or `tar -xf Siltline-windows.tar.xz`.
+Keep the original ZIP for the in-game updater.
+
+On a Mac with APFS, you can also store a compressed copy of the app.
+From the folder containing the extracted app, choose an empty destination
+and run the following with Apple's built-in archive tool.
+
+```sh
+mkdir Small && aa archive -D Siltline.app -a raw | aa extract -d Small -afsc lzfse -afsc-all
+```
+
+The copy in `Small` uses filesystem compression. Compare disk usage with
+`du -sh Siltline.app Small/Siltline.app`. The file lengths stay the same.
+
 For desktop updates, pass the previous published ZIP for the same platform
 when packaging the new build. Keep that ZIP outside the output folder.
 

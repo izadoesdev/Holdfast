@@ -10,6 +10,7 @@ import random
 import shutil
 import subprocess
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
 from threading import Thread
 import time
@@ -240,6 +241,17 @@ class Release(unittest.TestCase):
 
     def package(self, expected=0):
         self.assertEqual(tool.main(["package", "windows", "--reuse"]), expected)
+
+    @unittest.skipUnless(sys.platform == "darwin", "uses the Mac archive tools")
+    def test_small_download_keeps_the_verified_zip_and_all_player_files(self):
+        self.build()
+        self.package()
+        original = tool.digest(self.archive)
+        self.assertEqual(tool.main(["package", "windows", "--reuse", "--small"]), 0)
+        self.assertEqual(tool.digest(self.archive), original)
+        with tarfile.open(self.archive.with_suffix(".tar.xz")) as small, zipfile.ZipFile(self.archive) as full:
+            self.assertEqual({item.name: small.extractfile(item).read() for item in small if item.isfile()},
+                             {"Siltline/"+name: full.read(name) for name in full.namelist()})
 
     def test_compact_update_omits_only_matching_resources(self):
         self.outputs.mkdir(parents=True)
