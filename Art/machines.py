@@ -1598,9 +1598,11 @@ def tank():
 def ifv_body(m):
     # A high, short wedge. The front deck is split between a low driver's
     # canopy and a broad dark grille, clear of the offset rotating roof pod.
-    m.hull([(.42,1.773,4.94,.2,0,.11),(1.34,1.988,5.693,.206,0,-.074),
-            (1.492,3.068,5.666,.211,0,-.098),(2.491,2.907,4.901,.248,0,.229),
-            (2.586,2.749,4.682,.234,0,.292)],"armor","hull",{(2,0):"hull"})
+    bay=1.98
+    m.hull([(y,w,bay-bow,cut,0,(bay+bow)/2) for y,w,bow,cut in (
+        (.42,1.773,-2.36,.2),(1.34,1.988,-2.921,.206),(1.492,3.068,-2.931,.211),
+        (2.491,2.907,-2.222,.248),(2.586,2.749,-2.049,.234))],
+        "armor","hull",{(2,0):"hull"})
     lights(m,1.147,1.491,-2.913)
     m.block((0,1.997,-2.592),(.956,.048,1.138),"team",rot=rotation(-54.6))
     m.rounded((.64,2.592,-1.281),(1.21,.134,1.428),"alloy",.044,top="grille")
@@ -1609,10 +1611,11 @@ def ifv_body(m):
     m.hull([(2.43,1.211,1.522,.131,-.698,-1.566),(2.751,1.13,1.119,.174,-.698,-1.487),
             (2.918,.982,.852,.164,-.698,-1.428)],"glass","armor",{(0,0):"armor"})
     m.rounded((-.698,2.935,-1.395),(1.075,.088,.993),"hull",.027,cut=.151)
-    m.block((-.698,2.834,-1.993),(.067,.228,.06),"armor",rot=rotation(-37))
+    for dx in (-.389,0,.389):
+        m.bar((-.698+dx,2.737,-2.067),(-.698+dx*.88,2.913,-1.874),.053,.06,"armor")
     m.hull([(2.487,2.893,3.755,.157,0,.853),(2.816,2.787,3.252,.164,0,1.049)],
            "hull","panel",{(0,0):"armor"})
-    ramp(m)
+    ramp(m,bay)
     for s in SIDES:
         # A continuous waist rail and recessed side windows replace the
         # long row of individual panels used on the tank.
@@ -1621,63 +1624,97 @@ def ifv_body(m):
         m.rounded((s*1.463,2.281,1.153),(.131,.477,2.864),"trim",.039)
         for z in (.276,1.156,2.036):
             m.rounded((s*1.537,2.279,z),(.079,.292,.711),"glass",.027)
-            m.block((s*1.542,2.496,z),(.174,.081,.792),"hull",.018)
+            m.block((s*1.55,2.486,z),(.226,.074,.795),"hull",.018,rotation(z=-s*13))
             m.detail.block((s*1.581,2.369,z),(.022,.029,.606),"steel")
         m.rounded((s*1.476,2.118,-1.337),(.272,.594,1.294),"panel",.052)
         m.block((s*1.623,2.345,-1.337),(.048,.044,1.174),"alloy")
         for z in (-1.709,-.965):
             m.detail.block((s*1.648,2.294,z),(.046,.181,.074),"steel",.013)
-        studs(m.detail,(s*1.626,1.615,-1.95),(s*1.626,1.615,2.419),13,.023,"steel",(s,0,0))
+        studs(m.detail,(s*1.616,1.614,-1.95),(s*1.616,1.614,2.419),13,.023,"steel",(s,0,0))
         m.detail.tube([(s*1.312,2.715,.157),(s*1.381,2.94,.241),
                        (s*1.381,2.94,2.372),(s*1.312,2.715,2.47)],.027,"alloy")
         for z in (.712,1.614):
             m.detail.pipe((s*1.351,2.765,z),(s*1.381,2.94,z),.024,"steel",n=6)
         cage(m.detail,s*1.147,1.491,-2.967,.443,.212)
+        x=s*.619
+        m.block((x,2.823,1.997),(1.22,.048,1.111),"trim",.075)
+        m.rounded((x,2.869,1.997),(1.186,.088,1.074),"armor",.026,top="panel",cut=.066)
+        m.block((x,2.925,2.066),(1.164,.041,.514),"team")
+        m.detail.tube([(x-.184,2.899,1.651),(x-.155,2.972,1.651),
+                       (x+.155,2.972,1.651),(x+.184,2.899,1.651)],.019,"steel")
+        for z in (1.679,2.301):
+            m.detail.pipe((s*1.201,2.877,z-.084),(s*1.201,2.877,z+.084),.043,"alloy",n=8)
     m.rounded((-.744,2.891,.416),(.925,.211,1.478),"olive",.048,top="tarp")
     for z in (-.034,.892):
         m.block((-.744,2.905,z),(.948,.218,.09),"web",.027)
-    for s in SIDES:
-        m.rounded((s*.619,2.854,1.997),(1.201,.118,1.074),"armor",.031,top="panel")
-        m.block((s*.619,2.925,2.066),(1.164,.041,.514),"team")
-        grab(m.detail,s*.674,2.947,1.661,.362,.142)
 
 
-def ramp(m):
-    # Recess the stock behind the moving door. The narrow jambs stay with
-    # the hull while the outer fittings and inside tread travel with Gate.
-    m.rounded((0,1.525,2.716),(1.842,1.818,.184),"rubber",.052)
-    m.block((0,1.507,2.811),(1.536,1.506,.036),"night")
+def ramp(m,bay):
+    # The two rear corners continue the hull past the recessed bulkhead.
+    # The deck ends at the hinge, with an overhanging brow above the ramp.
+    gate=m.joint("Gate",(0,.55,2.65))
+    trim=m.joint("Gate_Detail",gate.pivot)
+    _,y,z=gate.pivot
+    length=1.8
+    lean=rotation(17.5)
+    top=gate.pivot+lean @ Vector((0,length,0))
+    sill=y+.067
+    depth=z-bay-.081
+    m.block((0,1.45,bay),(1.6,1.762,.04),"night")
+    m.block((0,sill-.099,bay+depth/2),(1.647,.198,depth),"trim",top="pad")
+    m.block((0,sill,z-.125),(1.534,.024,.088),"steel")
+    m.hull([(top.y+.021,1.834,top.z-bay,.045,0,(top.z+bay)/2),
+            (2.401,1.858,1.19,.081,0,2.593),(2.526,1.742,.79,.093,0,2.339)],
+           "armor","hull",{(0,4):"trim"})
     for s in SIDES:
-        m.rounded((s*.839,1.516,2.814),(.148,1.698,.187),"armor",.027)
-        m.pipe((s*.769,.746,2.967),(s*.915,.746,2.967),.085,"steel",cap="rim",n=10)
-        m.block((s*.825,.749,2.854),(.133,.208,.26),"armor",.028)
-        for y in (1.097,1.795):
-            m.rounded((s*.355,y,2.829),(.659,.602,.123),"crate",.024,top="cargo")
-            m.block((s*.355,y,2.886),(.111,.589,.022),"web")
-        # Recessed tail lights and a two-rung boarding step on each return.
+        m.hull([(.421,.123,.966,.031,s*.832,2.159),(1.34,.225,1.113,.04,s*.883,2.204),
+                (1.498,.742,1.133,.125,s*1.141,2.164),(2.502,.666,1.046,.104,s*1.103,2.154)],
+               "armor")
+        # The raked jambs follow the closed plate up to the brow.
+        m.hull([(.427,.134,.659,.032,s*.84,2.359),
+                (top.y+.036,.134,1.16,.032,s*.84,top.z-.61)],"hull")
+        m.pipe((s*.762,y,z),(s*.946,y,z),.084,"steel",cap="rim",n=10)
+        m.block((s*.747,1.465,bay+.263),(.056,1.7,.526),"trim")
+        # Low strapped cases flank a clear passage under the deep header.
+        x=s*.499
+        m.rounded((x,sill+.243,bay+.253),(.433,.49,.496),"crate",.024,top="cargo")
+        m.block((x,sill+.25,bay+.252),(.074,.514,.521),"web")
+        m.block((x,sill+.543,bay+.261),(.461,.068,.522),"alloy",.02)
+        m.rounded((x,sill+.764,bay+.216),(.427,.383,.416),"olive",.048,top="canvas")
+        m.detail.block((x,sill+.773,bay+.22),(.083,.396,.431),"web")
+        m.detail.block((x,sill+.777,bay+.442),(.112,.079,.026),"steel")
+        # Steps attach to the fender deck and the rear corners above it.
         m.rounded((s*1.168,1.94,2.69),(.482,.227,.152),"trim",.029)
         for offset,tile in ((-.053,"red"),(.122,"amber")):
             m.pipe((s*(1.168+offset),1.94,2.748),(s*(1.168+offset),1.94,2.785),.077,tile,n=10)
-        for y in (1.265,1.637):
-            x=s*1.168
-            m.detail.tube([(x-.142,y,2.613),(x-.142,y-.053,2.892),
-                           (x+.142,y-.053,2.892),(x+.142,y,2.613)],.027,"alloy",6)
-    gate=m.joint("Gate",(0,.746,2.967))
-    trim=m.joint("Gate_Detail",gate.pivot)
-    gate.rounded((0,1.527,2.967),(1.518,1.531,.091),"hull",.037)
-    for s in SIDES:
-        gate.pipe((s*.433,.746,2.967),(s*.756,.746,2.967),.079,"steel",cap="rim",n=10)
-    gate.rounded((-.151,1.534,3.027),(.936,1.279,.069),"trim",.02,cut=.084)
-    gate.rounded((-.151,1.534,3.059),(.871,1.203,.072),"fleck",.022,cut=.073)
-    gate.block((-.151,1.942,3.097),(.422,.166,.048),"steel",.018)
-    gate.block((-.151,1.942,3.126),(.362,.103,.018),"glass")
-    gate.block((.528,1.51,3.037),(.245,1.371,.066),"team",.014)
-    for y in (1.207,1.793):
-        trim.pipe((.292,y-.102,3.09),(.292,y+.102,3.09),.045,"alloy",cap="steel",n=8)
-    trim.tube([(-.458,1.524,3.081),(-.458,1.524,3.184),
-               (-.458,1.353,3.184),(-.458,1.353,3.081)],.026,"steel")
+        x=s*1.181
+        m.detail.block((x,1.568,2.829),(.406,.041,.218),"alloy",.023,top="pad")
+        m.detail.tube([(x-.141,2.244,2.642),(x-.141,2.197,2.848),
+                       (x+.141,2.197,2.848),(x+.141,2.244,2.642)],.026,"steel")
+        m.detail.tube([(s*.851,1.437,2.89),(s*.851,1.479,3.051),
+                       (s*.851,2.129,3.243),(s*.851,2.184,3.103)],.022,"alloy")
+
+    # Model in the gate's own frame. The rest lean plus FleetView's 88°
+    # travel leaves 4 cm for the brief bounce past the end stop.
+    gate.pipe((-.755,0,0),(.755,0,0),.07,"steel",cap="rim",n=12)
+    edge=[(.012,-.052),(.012,.052),(length-.19,.052),(length,.029),(length-.145,-.052)]
+    gate.sweep([[Vector((x,h,d)) for h,d in edge] for x in (-.755,.755)],"hull",side={(0,3):"steel"})
+    gate.rounded((-.151,.847,.061),(.936,1.331,.053),"trim",.017,cut=.084)
+    gate.rounded((-.151,.847,.089),(.871,1.25,.043),"panel",.017,cut=.073)
+    gate.block((-.151,1.24,.116),(.459,.19,.042),"trim",.018)
+    gate.block((-.151,1.24,.141),(.377,.112,.024),"visor")
+    gate.block((.528,.847,.063),(.245,1.331,.046),"team",.014)
+    for h in (.531,1.199):
+        trim.pipe((.292,h-.102,.102),(.292,h+.102,.102),.045,"alloy",cap="steel",n=8)
+    trim.tube([(-.458,.917,.101),(-.458,.917,.191),
+               (-.458,.746,.191),(-.458,.746,.101)],.026,"steel")
+    run=length-.27
+    gate.block((0,.845,-.055),(1.402,run,.022),"trim",.01)
+    gate.block((0,.845,-.068),(1.118,run-.024,.015),"pad")
     for i in range(7):
-        trim.block((0,.914+i*.204,2.919),(1.335,.057,.013),"alloy")
+        gate.block((0,.845+(i-3)*run/7,-.078),(1.296,.055,.027),"alloy")
+    for part in (gate,trim):
+        part.verts=[gate.pivot+lean @ v for v in part.verts]
 
 
 def ifv():
@@ -1695,10 +1732,9 @@ def ifv():
     slide(m,(x,3.267,z-.568),(x,3.267,-3.074),.069,"alloy")
     d=m.joint("Turret_Detail",t.pivot)
     for s in SIDES:
-        u=x+s*.315
-        grab(d,u,3.493,z-.258,.209,.164)
-        for dx in (-.104,.104):
-            d.pipe((u+dx,3.401,z-.176),(u+dx,3.502,z-.176),.019,"alloy",n=6)
+        u=x+s*.266
+        d.tube([(u-.089,3.402,z-.214),(u-.089,3.497,z-.263),
+                (u+.089,3.497,z-.263),(u+.089,3.402,z-.214)],.019,"steel")
         studs(d,(x+s*.097,3.418,z+.443),(x+s*.336,3.418,z+.443),3,.022,"alloy",(0,1,0))
     return m
 

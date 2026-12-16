@@ -107,59 +107,102 @@ def ifv():
     """Shallow boat bow, low hatch deck and two independently hinged doors."""
     m=FieldModel("IFV")
     tracks(m,rival=True)
-    m.hull([(.261,1.475,4.383,.213,0,.252),(.819,1.866,5.627,.294,0,-.132),
-            (1.179,3.074,6.373,.537,0,-.274),(1.502,2.898,5.241,.322,0,.168),
-            (1.788,2.378,4.201,.183,0,.561)],"armor","hull",
-           {(1,0):"dust",(2,0):"hull",(2,1):"hull",(2,7):"hull"})
+    bay=2.1
+    m.hull([(y,w,bay-bow,cut,0,(bay+bow)/2) for y,w,bow,cut in (
+        (.261,1.475,-1.94,.213),(.819,1.866,-2.946,.294),(1.179,3.074,-3.461,.537),
+        (1.502,2.898,-2.453,.322),(1.788,2.378,-1.54,.183))],
+        "armor","hull",{(1,0):"dust",(2,0):"hull"})
     m.block((0,1.365,-2.979),(1.954,.069,.803),"hull",.057,rotation(-17.5),top="panel")
     bars(m,(0,1.586,-2.362),.712,.986,-17.5)
     m.rounded((.771,1.581,-2.317),(.559,.101,.937),"trim",.034,rotation(-17.5),top="vent")
+    m.block((-.741,1.562,-2.302),(.667,.096,.727),"trim",.146,rotation(-12))
+    m.rounded((-.741,1.609,-2.319),(.602,.082,.669),"armor",.027,rotation(-12),cut=.133,top="panel")
+    m.block((-.741,1.663,-2.509),(.351,.108,.162),"alloy",.022,front="visor")
+    grab(m.detail,-.741,1.693,-2.181,.248,.171)
     lamps(m,(1.193,1.287,-2.995),(1.191,1.327,2.903))
+    # Carry the sloping shoulders around a narrow aisle. The step folds
+    # below the sill, so the doors can swing without sharing its volume.
+    gate=m.joint("Gate",(0,.455,3.041))
+    _,hinge,stern=gate.pivot
+    sill=hinge+.314
+    m.hull([(.263,1.477,1.02,.116,0,2.003),(hinge,1.812,1.176,.067,0,2.319),
+            (sill,1.753,1.18,.039,0,2.371)],"armor","pad")
+    m.block((0,1.215,bay),(1.603,.934,.036),"night")
+    m.hull([(1.667,1.849,1.016,.052,0,2.435),(1.752,1.813,.99,.057,0,2.448),
+            (1.801,1.715,.701,.071,0,2.326)],"armor","hull",{(0,4):"trim"})
+    m.block((0,sill,2.879),(1.501,.024,.11),"steel")
     for s in SIDES:
+        m.hull([(.705,.175,1.025,.041,s*.866,2.329),(.824,.191,1.111,.059,s*.873,2.271),
+                (1.178,.718,1.356,.327,s*1.129,2.116),(1.499,.68,1.27,.21,s*1.11,2.139),
+                (1.787,.404,.924,.158,s*.973,2.178)],"armor","hull")
         m.block((s*.826,1.232,-3.187),(.098,.101,.61),"alloy",rot=rotation(-17.5))
         rail(m.detail,(s*.732,1.234,-3.361),(s*.977,1.241,-3.237),(0,.067,-.119))
         # Continuous folded rail and sealed round windows along the shoulder.
         m.rounded((s*1.451,1.342,.226),(.235,.171,4.941),"hull",.04)
         for j in range(4):
             z=.094+j*.711
-            m.pipe((s*1.267,1.611,z),(s*1.408,1.674,z),.112,"alloy",cap="visor",n=12)
-        rail(m.detail,(s*1.249,1.646,-.053),(s*1.249,1.646,2.287),(s*.184,.137,0))
+            m.lathe((s*1.246,1.602,z),(s*1.408,1.674,z),
+                    [(0,.136),(.787,.119),(1,.091)],"alloy",12,top="visor")
+        rail(m.detail,(s*1.226,1.702,-.123),(s*1.226,1.702,2.438),(s*.094,.192,0))
         studs(m.detail,(s*1.56,1.313,-2.054),(s*1.56,1.313,2.479),14,.028,"steel",(s,0,0))
-        m.rounded((s*.648,1.809,1.344),(1.131,.096,2.316),"armor",.035)
+        x=s*.641
+        m.rounded((x,1.809,1.344),(1.131,.096,2.316),"armor",.035,top="trim")
         for j in range(3):
             z=.609+j*.735
-            m.rounded((s*.641,1.883,z),(1.027,.101,.664),"panel",.031,cut=.118)
-            m.block((s*.642,1.943,z+.223),(.794,.026,.096),"team")
-            grab(m.detail,s*.626,1.985,z-.106,.304,.124)
+            m.rounded((x,1.882,z),(1.027,.083,.664),"armor",.024,cut=.172 if j==2 else .095,top="panel")
+            m.block((x,1.93,z+.223),(.794,.026,.096),"team")
+            if j==2:
+                m.block((x,1.924,z-.068),(.624,.022,.208),"trim",.01,top="vent")
+            else:
+                m.detail.tube([(x-.151,1.911,z-.106),(x-.133,1.958,z-.106),
+                               (x+.133,1.958,z-.106),(x+.151,1.911,z-.106)],.016,"steel")
+            m.detail.pipe((s*1.139,1.891,z-.109),(s*1.139,1.891,z+.109),.036,"alloy",n=7)
         m.block((s*1.064,1.091,2.736),(.443,.517,.235),"armor",.063)
         m.detail.block((s*1.077,1.113,2.868),(.262,.083,.049),"steel")
-    # The transfer step drops first. Both doors and their handles move about
-    # vertical hinges, leaving a dark recess behind them.
-    m.block((0,1.049,2.807),(1.769,1.223,.342),"trim",.046)
+        m.block((s*.843,1.232,2.798),(.188,1.027,.289),"trim",.027)
+        m.block((s*.898,hinge,2.898),(.117,.176,.409),"armor",.026)
+        m.pipe((s*.829,hinge,stern),(s*.963,hinge,stern),.068,"steel",cap="rim",n=8)
+        m.block((s*.736,1.211,bay+.302),(.097,.911,.604),"coal")
+        m.block((s*.593,sill+.052,bay+.321),(.362,.119,.642),"trim",top="steel")
+    # Strapped cases on one side, a padded bench on the other.
+    for y in (sill+.295,sill+.653):
+        m.rounded((-.556,y,bay+.297),(.431,.357,.579),"crate",.021)
+        m.block((-.556,y,bay+.309),(.078,.354,.583),"web")
+    m.rounded((.528,sill+.213,bay+.323),(.379,.217,.625),"olive",.043,top="canvas")
+    m.rounded((.657,sill+.554,bay+.314),(.113,.491,.593),"canvas",.033)
+
+    y=sill+.493
     for s,side in zip(SIDES,"LR"):
-        door=m.joint("Door"+side,(s*.839,1.141,3.037))
-        door.rounded((s*.427,1.17,3.043),(.832,1.096,.165),"hull",.071)
-        door.rounded((s*.44,1.182,3.144),(.648,.84,.117),"armor",.044)
-        door.block((s*.44,1.426,3.211),(.376,.139,.032),"glass",.015)
-        door.block((s*.174,1.058,3.214),(.071,.227,.041),"steel")
-        for y in (.786,1.563):
-            door.pipe((s*.838,y-.082,3.033),(s*.838,y+.082,3.033),.052,"steel",n=9)
-        for y in (.821,1.353):
-            m.rounded((s*.391,y,2.979),(.712,.473,.064),"crate",.023)
-            m.block((s*.391,y,3.008),(.104,.46,.031),"web")
-    gate=m.joint("Gate",(0,.455,3.142))
-    gate.rounded((0,.607,3.142),(1.71,.311,.093),"alloy",.039)
-    gate.block((0,.661,3.203),(1.527,.069,.042),"hazard")
+        x=s*.421
+        door=m.joint("Door"+side,(s*.84,y,stern))
+        # Fold the lip back into the door around the recessed inner face.
+        door.hull([(-.062,.743,.881,.045,0,0),(-.03,.811,.944,.051,0,0),
+                   (.057,.811,.944,.051,0,0),(.089,.746,.878,.047,0,0),
+                   (.089,.614,.734,.044,0,0),(.052,.559,.674,.041,0,0)],
+                  "hull","armor",{(4,i):"trim" for i in range(8)},rotation(-90),(x,y,stern))
+        door.rounded((x,y,stern+.091),(.647,.719,.096),"armor",.037)
+        door.block((x,y+.177,stern+.151),(.376,.122,.036),"visor",.015)
+        door.block((s*.174,y-.104,stern+.151),(.071,.204,.045),"steel")
+        door.block((x,y+.177,stern-.058),(.391,.137,.034),"trim",front="visor")
+        door.bar((s*.213,y-.071,stern-.065),(s*.554,y-.177,stern-.065),.042,.049,"steel")
+        for h in (y-.323,y+.323):
+            m.block((s*.88,h,stern-.121),(.089,.121,.132),"armor")
+            door.pipe((s*.84,h-.078,stern),(s*.84,h+.078,stern),.054,"steel",n=9)
+    gate.pipe((-.827,hinge,stern),(.827,hinge,stern),.057,"steel",n=8)
+    gate.rounded((0,hinge+.152,stern),(1.649,.311,.093),"alloy",.039)
+    gate.block((0,hinge+.206,stern+.061),(1.527,.069,.042),"hazard")
+    gate.block((0,hinge+.165,stern-.051),(1.51,.19,.021),"trim",front="vent")
+    gate.block((0,hinge+.268,stern-.044),(1.574,.048,.063),"steel")
     d=m.joint("Gate_Detail",gate.pivot)
-    for x in (-.631,0,.631):
-        d.pipe((x-.13,.455,3.142),(x+.13,.455,3.142),.057,"steel",n=8)
+    for x in (-.706,-.353,0,.353,.706):
+        d.block((x,hinge+.165,stern-.063),(.037,.19,.024),"alloy")
     # A narrow round cupola sits ahead of the row of roof hatches.
     m.pipe((-.193,1.741,-.791),(-.193,1.858,-.791),.737,"trim",n=20)
     t=m.joint("Turret",(-.193,1.843,-.791))
     t.lathe((-.193,1.825,-.791),(-.193,2.408,-.791),
             [(0,.692),(.133,.774),(.283,.775),(.927,.529),(1,.487)],"hull",20,top="fleck")
     roof_hatch(t,-.194,2.394,-.734,.319)
-    t.block((.372,2.231,-.969),(.216,.301,.311),"armor",.028,front="glass")
+    t.block((.372,2.231,-.969),(.216,.301,.311),"armor",.028,front="visor")
     slide(m,(-.193,2.071,-1.368),(-.193,2.071,-4.392),.072,"alloy")
     d=m.joint("Turret_Detail",t.pivot)
     rail(d,(-.579,2.216,-.321),(.182,2.216,-.321),(0,.041,.293))
