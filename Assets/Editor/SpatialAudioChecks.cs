@@ -112,6 +112,7 @@ namespace Siltline.Editor
         static void ListenerResume()
         {
             bool paused=AudioListener.pause;
+            float effects=FieldAudio.EffectsVolume;
             var fog=(RenderSettings.fog,RenderSettings.fogMode,RenderSettings.fogColor,
                 RenderSettings.fogStartDistance,RenderSettings.fogEndDistance);
             var host=new GameObject("Listener resume");
@@ -159,10 +160,54 @@ namespace Siltline.Editor
                 game.Tick();
                 Listen(false);
                 Check(audio.Scheduled==scheduled+2,"new audio lost after menu close");
+
+                // Move through the farmhouse wall during one report. The
+                // original voice must clear again without another attack.
+                var farm=game.Map.Structures[0];
+                var inside=farm.ToWorld(new Vector2(1.5f,-1.8f));
+                var source=inside.World(game.Map.Natural(farm.Center)+farm.Floor+1.38f);
+                audio.Ear=new FieldAcoustics();
+                void Move(Vector2 focus)
+                {
+                    rig.Frame(focus,7);
+                    audio.Ear.Listen(game.Map,rig.SoundFocus,rig.SoundRight,rig.SoundSpan,false);
+                    Listen(false);
+                }
+                game.AudioCheckShot(source,source,Weapon.Rifle);
+                game.AdvancePoseClock();
+                Move(inside);
+                var report=audio.PlayingSounds.Single(v=>v.Sound.Clip.name.StartsWith("Rifle",StringComparison.Ordinal));
+                float open=report.Cutoff;
+                double cursor=report.Cursor;
+                scheduled=audio.Scheduled;
+                Move(farm.ToWorld(new Vector2(1.5f,-4)));
+                Check(report.Cutoff<open,"a moving listener bypassed the wall");
+                Move(inside);
+                Check(report.Cutoff==open && report.Cursor>cursor && report.Playing && audio.Scheduled==scheduled,
+                    "crossing back lost, restarted or muffled the report");
+
+                var radio=host.GetComponentsInChildren<AudioSource>().Single(s=>!s.GetComponent<BattleBus>());
+                AudioClip Dispatch()
+                {
+                    radio.Stop();
+                    game.OwnDesk.LogAt(game.Ticks,"Update");
+                    Listen(false);
+                    return radio.clip;
+                }
+                FieldAudio.EffectsVolume=1;
+                var first=Dispatch();
+                Check(first && Dispatch()!=first,"same-tick dispatch missed or repeated its squelch");
+                FieldAudio.EffectsVolume=0;
+                Listen(true);
+                Check(radio.volume==0,"paused squelch ignored effects mute");
+                FieldAudio.EffectsVolume=1;
+                Listen(false);
+                Check(radio.volume>0,"squelch stayed muted on resume");
             }
             finally
             {
                 AudioListener.pause=paused;
+                FieldAudio.EffectsVolume=effects;
                 (RenderSettings.fog,RenderSettings.fogMode,RenderSettings.fogColor,
                     RenderSettings.fogStartDistance,RenderSettings.fogEndDistance)=fog;
                 UnityEngine.Object.DestroyImmediate(host);
@@ -171,6 +216,20 @@ namespace Siltline.Editor
 
         static void Reports()
         {
+            var pass=new FieldAudio.Heard { Segment=Vector2.right*12, Along=.25f };
+            pass.Sweep(Vector2.up,12,0);
+            Check(pass.Pan==0 && pass.EndPan==0,"a pass straight ahead moved sideways");
+            pass.Sweep(Vector2.right,12,0);
+            float approach=pass.Pan, depart=pass.EndPan;
+            pass.Sweep(Vector2.left,12,0);
+            Check(approach<0 && depart>-approach && pass.Pan==-approach && pass.EndPan==-depart,
+                "turning before arrival lost the direction or length of a pass");
+            pass.Sweep(Vector2.left,80,0);
+            Check(pass.Pan>0 && pass.Pan<-approach,"a wider view kept the close stereo sweep");
+            pass.Segment=default;
+            pass.Sweep(Vector2.left,12,.3f);
+            Check(pass.Pan==pass.EndPan && pass.Pan==pass.CenterPan,"a hidden source acquired a direction");
+
             BattleBus.Sound Load(string name) => BattleBus.Decode(Resources.Load<AudioClip>("Field/Sounds/"+name));
             string Rifle(int side,Faction faction,bool seen) => FieldAudio.Report(new Shot(Vector3.zero,Vector3.right,
                 side,20,false,seen,Weapon.Rifle,Strike.Ground),faction);
@@ -501,7 +560,8 @@ namespace Siltline.Editor
             ear.Listen(map,at,Vector2.left,7,false);
             Check(!ear.Cut,"continuous listener reset");
             ear.Listen(map,at,Vector2.left,7,false,weather:(null,12));
-            Check(!ear.Cut,"advancing weather interrupted the mix");
+            Check(!ear.Cut && ear.Holding(map,12) && !ear.Holding(map,13),
+                "shared pause and advancing weather used the same playback state");
             ear.Listen(map,at,Vector2.left,7,false,weather:(null,3));
             Check(ear.Cut,"rewind blended tyre noise from a later shower");
             ear.Listen(map,at,Vector2.left,150,false);
