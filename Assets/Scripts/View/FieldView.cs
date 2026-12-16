@@ -148,7 +148,7 @@ namespace Siltline
             public Transform Body;
             public ConstructionKit.Build Main, Annex;
             public List<Transform> Segments;
-            public int HandedOver, PostArcs;
+            public int HandedOver, PostArcs, LastPass;
             public float Shown = -1;
 
             static void Remove(Transform item)
@@ -2105,30 +2105,35 @@ namespace Siltline
                 lines.Clear();
                 Lay(line.type,line.a,line.b,1,lines,game.Relative(line.side));
             }
-            Projects(game.Own);
-            if (RevealEnemies) Projects(game.Foe);
-            foreach (var work in construction.Keys)
-            {
-                var owner=game.Of(work.Side);
-                if (!ShowWork(work,RevealEnemies,game.Viewer) || !owner.Works.Contains(work)) finished.Add(work);
-            }
+            int active=Projects(game.Own);
+            if (RevealEnemies) active+=Projects(game.Foe);
+            // New jobs are already in the dictionary, even on a same-tick replacement.
+            if (active==construction.Count) return;
+            foreach (var (work,project) in construction)
+                if (project.LastPass!=wearPass) finished.Add(work);
             foreach (var work in finished)
             {
                 construction[work].Clear();
                 construction.Remove(work);
             }
             finished.Clear();
+            Debug.Assert(construction.Count==active);
         }
 
-        void Projects(Force owner)
+        int Projects(Force owner)
         {
+            int active=0;
             foreach (var work in owner.Works)
             {
                 if (!ShowWork(work,RevealEnemies,game.Viewer)) continue;
                 if (!construction.TryGetValue(work,out var project))
                     construction.Add(work,project=Begin(work));
+                else if (project.LastPass==wearPass) continue;
+                project.LastPass=wearPass;
+                ++active;
                 Advance(work,project);
             }
+            return active;
         }
 
         readonly List<Transform> companySites = new List<Transform>(), rivalSites = new List<Transform>();
