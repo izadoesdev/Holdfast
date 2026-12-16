@@ -2889,11 +2889,11 @@ namespace Siltline
             // Carrying fits both extremities at full length. Close the
             // garment only once that last pose has been applied.
             DrawLosses();
-            land.Snow?.Flush();
             var owner=pendingFrame;
             pendingFrame=null;
             if (owner && owner.View==this) owner.FinishFrame();
             effects.DrawContacts();
+            land.Snow?.Flush();
             Foley?.Flush();
         }
 

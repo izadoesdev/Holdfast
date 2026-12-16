@@ -413,6 +413,14 @@ namespace Siltline.Editor
             // Compare the fragment's entire search bracket to the full pose
             // patch across a slope, undisturbed ground, the lip and the floor.
             var pose=new LandingSurface();
+            // The centre misses the brush, but the contact patch crosses its raised lip.
+            var edge=new Vector2(46,146.5f);
+            var lip=edge-Vector2.up*.25f;
+            pose.Sample(map,edge.World(0),false,map.CutWeight(edge),true);
+            surface.SampleImpact(map,edge,map.CutWeight(edge));
+            float expected=Landscape.DugHeight(map,lip);
+            Check(map.CutWeight(edge)==0 && Mathf.Abs(pose.Floor(lip.World(0))-expected)<.0001f &&
+                Mathf.Abs(surface.Floor(lip.World(0))-expected)<.0001f,"contact patch lost the outer trench bank");
             foreach (float x in new[]{37f,41f,43f,46f})
             for (int j=-24;j<=24;j++)
             {

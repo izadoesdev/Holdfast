@@ -1111,6 +1111,18 @@ namespace Siltline
             return a+(b-a)*(p.y-z);
         }
 
+        // A contact patch can cross a bank even when its centre is on untouched ground.
+        internal bool NearExcavation(Vector2 p,int radius)
+        {
+            if (!hasExcavation) return false;
+            int x=Mathf.FloorToInt(p.x), z=Mathf.FloorToInt(p.y);
+            int right=Mathf.Min(Width-1,x+radius)>>2, top=Mathf.Min(Height-1,z+radius)>>2;
+            for (int j=Mathf.Max(0,z-radius)>>2;j<=top;j++)
+            for (int i=Mathf.Max(0,x-radius)>>2;i<=right;i++)
+                if (dugTiles[j*(Width/4)+i]) return true;
+            return false;
+        }
+
         public float CutWeight(Vector2 p)
         {
             if (!hasExcavation || !Inside(p) || !dugTiles[Tile((int)p.x,(int)p.y)]) return 0;

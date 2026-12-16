@@ -30,8 +30,9 @@ namespace Siltline
             bool entry=room!=null && storey<.1f;
             // A live stride needs a much smaller patch than a loose fall.
             // Retain the full patch at half-metre resolution in excavations.
-            int size=walking && weight==0 ? 7 : Side;
-            float resolution=weight>0 ? 2 : 1;
+            bool fine=!inside && (weight>0 || map.NearExcavation(point,3));
+            int size=walking && !fine ? 7 : Side;
+            float resolution=fine ? 2 : 1;
             if (cuts>=0 && cells==size && inside==indoors && (inside ?
                 deck==at.y && room==enclosure && entry==(doorway>0) : density==resolution &&
                 (centre-point).sqrMagnitude<.36f && (weight>1.09f)==(Wall!=Vector3.zero)))
@@ -41,7 +42,7 @@ namespace Siltline
                 while (cuts<map.Cuts.Count)
                 {
                     var cut=map.Cuts[cuts];
-                    if (!inside && Battlefield.DistanceToLine(centre,cut.a,cut.b)<5) break;
+                    if (!inside && Battlefield.DistanceToLine(centre,cut.a,cut.b)<7) break;
                     cuts++;
                 }
                 if (cuts==map.Cuts.Count) return false;
@@ -80,7 +81,7 @@ namespace Siltline
         internal void SampleImpact(Battlefield map,Vector2 point,float weight)
         {
             const int size=4;
-            float resolution=weight>0 ? 2 : 1;
+            float resolution=weight>0 || map.NearExcavation(point,1) ? 2 : 1;
             if (cells==size && cuts==map.Cuts.Count && density==resolution &&
                 (point.x-start.x)*density is >=1 and <2 &&
                 (point.y-start.y)*density is >=1 and <2) return;
@@ -99,8 +100,8 @@ namespace Siltline
             for (int x=0;x<cells;x++)
             {
                 var p=start+new Vector2(x,z)/density;
-                float drop=cuts==0 ? 0 : Battlefield.Deformation(map.CutWeight(p));
-                heights[x+z*Side]=map.Natural(p)+Mathf.Max(Boards,drop);
+                float drop=resolution==1 ? 0 : Battlefield.Deformation(map.CutWeight(p));
+                heights[x+z*Side]=drop<Boards ? map.Natural(p)+Boards : Landscape.RootHeight(map,p,drop);
             }
         }
 
