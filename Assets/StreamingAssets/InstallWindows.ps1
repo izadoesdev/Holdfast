@@ -1,5 +1,6 @@
 # The running game supplies these as literal arguments, never as script text.
-param([string]$Stage, [string]$Root, [string]$Archive, [string]$Digest, [string]$Version, [int]$Game)
+param([string]$Stage, [string]$Root, [string]$Archive, [string]$Digest, [string]$Version, [int]$Game,
+      [ValidateSet('zip','xz')][string]$Format = 'zip')
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $Root
 $next = Join-Path $Stage 'new'
@@ -17,15 +18,31 @@ try {
         $reason = "File verification failed. Check for updates again.`ncheck"
         throw $reason
     }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
     if (Test-Path -LiteralPath $next) { throw 'Staging folder already in use.' }
     $preparing = $true
-    [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $next)
+    if ($Format -eq 'xz') {
+        [void][IO.Directory]::CreateDirectory($next)
+        $tar = Join-Path ([Environment]::SystemDirectory) 'tar.exe'
+        # Only extract the manual download's game folder, into the same layout as the ZIP.
+        $unsupported = "Windows cannot unpack this download. Download the ZIP instead.`nfull"
+        if (![IO.File]::Exists($tar)) { $reason = $unsupported; throw $reason }
+        & $tar -xf $Archive --strip-components 1 -C $next Siltline
+        if ($LASTEXITCODE -ne 0) {
+            & $tar -tf $Archive Siltline > $null
+            if ($LASTEXITCODE -ne 0) { $reason = $unsupported }
+            throw $reason
+        }
+    } else {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $next)
+    }
+    if ([IO.File]::Exists($cancel)) { exit 1 }
     foreach ($name in @('resources.assets', 'resources.assets.resS')) {
         $src = Join-Path $Root "Siltline_Data\$name"
         $dst = Join-Path $next "Siltline_Data\$name"
         if (![IO.File]::Exists("$dst.reuse")) { continue }
-        if (![IO.File]::Exists($src) -or ((Get-Item -LiteralPath $src).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        if ($Format -eq 'xz' -or ![IO.File]::Exists($src) -or
+            ((Get-Item -LiteralPath $src).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             $reason = $incompatible
             throw $reason
         }
@@ -70,6 +87,8 @@ try {
         [IO.File]::Delete("$dst.reuse")
         if ([IO.File]::Exists($cancel)) { exit 1 }
     }
+    $localError = $reason
+    if ($Format -eq 'xz') { $reason = "The game files do not match the release. Download the ZIP instead.`nfull" }
     foreach ($file in @('Siltline.exe','Siltline_Data/Managed/Assembly-CSharp.dll','MonoBleedingEdge','UnityPlayer.dll')) {
         if (!(Test-Path -LiteralPath (Join-Path $next $file))) { throw 'Incomplete Windows release.' }
     }
@@ -80,6 +99,7 @@ try {
         if ($item.Name -notin @('Siltline.exe','Siltline_Data','MonoBleedingEdge','UnityCrashHandler64.exe','D3D12') -and
             $item.Extension -ne '.dll') { throw 'Unexpected files in update.' }
     }
+    $reason = $localError
     [IO.File]::WriteAllText($ready,'')
     $end = [DateTime]::UtcNow.AddSeconds(60)
     while (![IO.File]::Exists($apply)) {

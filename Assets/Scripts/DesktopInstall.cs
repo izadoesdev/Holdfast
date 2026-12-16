@@ -171,7 +171,7 @@ namespace Siltline
         void Start(string app,DesktopUpdate update)
         {
             string[] args={"/bin/sh",Path.Combine(Application.streamingAssetsPath,"InstallMac.sh"),
-                stage,app,update.ArchivePath,update.Sha256,update.Version,getpid().ToString()};
+                stage,app,update.ArchivePath,update.Sha256,update.Version,getpid().ToString(),update.ArchiveFormat};
             var argv=new IntPtr[args.Length+1];
             try
             {
@@ -192,7 +192,7 @@ namespace Siltline
                 UseShellExecute=false, CreateNoWindow=true, WorkingDirectory=folder,
                 ArgumentList={"-NoLogo","-NoProfile","-NonInteractive","-File",
                     Path.Combine(Application.streamingAssetsPath,"InstallWindows.ps1"),
-                    stage,folder,update.ArchivePath,update.Sha256,update.Version,self.Id.ToString()}
+                    stage,folder,update.ArchivePath,update.Sha256,update.Version,self.Id.ToString(),update.ArchiveFormat}
             };
             worker=System.Diagnostics.Process.Start(start);
             if (worker==null) throw new IOException();

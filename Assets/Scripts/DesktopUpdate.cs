@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -20,7 +21,8 @@ namespace Siltline
         internal string Installed => installed ?? Application.version;
         internal string Version => offer?.Version;
         internal long Size => offer?.size ?? 0;
-        internal long SavedBytes => (offer?.Full?.size ?? Size)-Size;
+        internal long SavedBytes => (offer?.ZipSize ?? Size)-Size;
+        internal string ArchiveFormat => offer?.name.EndsWith(".tar.xz",StringComparison.Ordinal)==true ? "xz" : "zip";
         internal float Progress => State==Phase.Ready ? 1 : active?.Progress ?? offer?.Resume ?? 0;
         internal bool Verifying => active?.Verifying==true;
         internal float BytesPerSecond => active!=null && Stopwatch.GetTimestamp()-Interlocked.Read(ref active.SampleAt)<3*Stopwatch.Frequency
@@ -42,7 +44,6 @@ namespace Siltline
         const string Downloads="https://github.com/"+Repository+"/releases/download/";
         readonly string installed, archive;
         readonly bool fixture;
-        string rejected;
         Asset offer;
         Request active;
 
@@ -66,12 +67,16 @@ namespace Siltline
             public string name=null, state=null, digest=null, browser_download_url=null;
             public long size=0;
             internal string Version { get; set; }
-            internal Asset Full { get; set; }
+            internal Asset Fallback { get; set; }
+            internal long ZipSize => Fallback?.ZipSize ?? size;
+            internal string RejectedKey => "UpdateRejected-"+Hash;
+            internal long Remaining { get; set; }
+            internal bool Verified { get; set; }
             internal float Resume { get; set; }
             internal string Hash => digest.Substring(7).ToLowerInvariant();
         }
 
-        // Only cache a negative answer. A ZIP on disk always needs a fresh
+        // Only cache a negative answer. A download on disk always needs a fresh
         // digest from GitHub before the menu can offer to install it.
         string CacheKey => "UpdateChecked-"+installed;
         static int Minute => (int)(DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60);
@@ -123,15 +128,18 @@ namespace Siltline
 
         internal void InstallFailed(string recovery)
         {
-            if (recovery=="full" && offer?.Full!=null) OfferFull();
+            if (recovery=="full" && offer?.Fallback!=null)
+            {
+                // The helper rejected these exact bytes, which can still be cached after restart.
+                SavedOptions.Write(offer.RejectedKey,1);
+                OfferFull();
+            }
             else if (recovery=="check") Check();
         }
 
         void OfferFull()
         {
-            // Do not offer this same compact package again if the full download is interrupted.
-            rejected=offer.Hash;
-            offer=offer.Full;
+            offer=offer.Fallback;
             State=Phase.Available;
         }
 
@@ -157,11 +165,14 @@ namespace Siltline
             offer=selected;
             try
             {
-                var (candidate,ready)=await Task.Run(()=>Process(request,selected),stop.Token);
+                var choices=await Task.Run(()=>Process(request,selected),stop.Token);
                 if (active!=request) return;
-                offer=candidate;
-                State=offer==null ? Phase.Current : ready ? Phase.Ready : Phase.Available;
-                if (!download) SavedOptions.Write(CacheKey,offer==null ? Minute : 0);
+                if (!download)
+                {
+                    offer=Choose(choices);
+                    SavedOptions.Write(CacheKey,offer==null ? Minute : 0);
+                }
+                State=offer==null ? Phase.Current : download || offer.Verified ? Phase.Ready : Phase.Available;
             }
             catch (Exception e)
             {
@@ -174,7 +185,7 @@ namespace Siltline
                         "Could not connect. Try downloading again later.";
                     return;
                 }
-                if (e is InvalidDataException && selected?.Full!=null)
+                if (e is InvalidDataException && selected?.Fallback!=null)
                 {
                     OfferFull();
                     Error="Small update failed verification. Download the full game instead.";
@@ -192,7 +203,7 @@ namespace Siltline
             }
         }
 
-        async Task<(Asset,bool)> Process(Request request,Asset selected)
+        async Task<Asset[]> Process(Request request,Asset selected)
         {
             using var client=new HttpClient(new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false }) {
                 Timeout=TimeSpan.FromSeconds(15), MaxResponseContentBufferSize=1024*1024
@@ -201,57 +212,96 @@ namespace Siltline
             if (selected!=null)
             {
                 await Fetch(client,selected,request);
-                return (selected,true);
+                return null;
             }
             var token=request.Stop.Token;
             using var response=await client.GetAsync(Latest,token);
             response.EnsureSuccessStatusCode();
             var release=JsonUtility.FromJson<Release>(await response.Content.ReadAsStringAsync());
             request.Verifying=File.Exists(archive);
-            return Choose(release,token);
+            return Candidates(release,token);
         }
 
-        (Asset,bool) Choose(Release release,CancellationToken token)
+        Asset[] Candidates(Release release,CancellationToken token)
         {
             string name=Path.GetFileName(archive);
             var full=Select(release,installed,name);
-            if (full==null) return (null,false);
+            if (full==null) return Array.Empty<Asset>();
+            string stem=Path.GetFileNameWithoutExtension(name);
+            string target=full.Hash.Substring(0,16);
             bool cached=File.Exists(archive);
-            if (cached && Verify(archive,full,token)) return (full,true);
-            if (fixture) return (full,false);
-            string compact=Path.GetFileNameWithoutExtension(name)+"-from-"+installed+"-"+full.Hash.Substring(0,16)+".update";
-            var asset=Find(release,compact);
-            full.Resume=SavedProgress(full);
-            if (asset!=null && asset.size<full.size && asset.Hash!=rejected && full.Resume==0)
+            full.Verified=cached && Verify(archive,full,token);
+            if (full.Verified || fixture) return new[]{full};
+            var small=Find(release,stem+"-"+target+".tar.xz");
+#if UNITY_STANDALONE_WIN
+            if (small!=null && !CanUnpackXz()) small=null;
+#endif
+            var compact=Find(release,stem+"-from-"+installed+"-"+target+".update");
+            var choices=new[]{full,small,compact};
+            foreach (var asset in choices)
             {
-                asset.Full=full;
+                if (asset==null) continue;
                 asset.Version=full.Version;
-                if (cached && Verify(archive,asset,token)) return (asset,true);
-                asset.Resume=SavedProgress(asset);
-                return (asset,false);
+                asset.Verified=cached && asset!=full && Verify(archive,asset,token);
+                var partial=new FileInfo(PartialPath(asset));
+                long bytes=partial.Exists ? partial.Length : 0;
+                if (bytes>asset.size) bytes=0;
+                asset.Resume=(float)bytes/asset.size;
+                asset.Remaining=asset.size-bytes;
             }
-            return (full,false);
+            return choices;
         }
 
-        float SavedProgress(Asset asset)
+        // Read preferences back on the game thread. Prefer a complete game on ties.
+        static Asset Choose(Asset[] choices)
         {
-            var partial=new FileInfo(PartialPath(asset));
-            return partial.Exists && partial.Length<=asset.size ? (float)partial.Length/asset.size : 0;
+            Asset best=null;
+            foreach (var asset in choices)
+            {
+                if (asset==null) continue;
+                if (best!=null && (asset.size>=best.ZipSize || SavedOptions.Read(asset.RejectedKey,0)!=0 ||
+                    !asset.Verified && asset.Remaining>=best.Remaining)) continue;
+                asset.Fallback=best;
+                if (asset.Verified) return asset;
+                best=asset;
+            }
+            return best;
         }
+
+#if UNITY_STANDALONE_WIN
+        // Some Windows tar versions need an external xz program. Only use built-in support.
+        static bool CanUnpackXz()
+        {
+            try
+            {
+                using var tar=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName=Path.Combine(Environment.SystemDirectory,"tar.exe"), Arguments="--version",
+                    UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true
+                });
+                return tar.WaitForExit(2000) && tar.ExitCode==0 && tar.StandardOutput.ReadToEnd().Contains("liblzma/");
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException or NotSupportedException)
+            {
+                return false;
+            }
+        }
+#endif
 
         string PartialPath(Asset asset) => archive+"."+asset.Hash+".part";
 
         // Only prune other transfers while holding the archive lock.
-        void RemoveInterruptedDownloads(string keep)
+        void RemoveInterruptedDownloads(Asset selected)
         {
             string folder=Path.GetDirectoryName(archive);
             if (!Directory.Exists(folder)) return;
             try
             {
                 var cutoff=DateTime.UtcNow.AddDays(-1);
+                var keep=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (var asset=selected;asset!=null;asset=asset.Fallback) keep.Add(PartialPath(asset));
                 foreach (string path in Directory.EnumerateFiles(folder,Path.GetFileName(archive)+".*.part"))
-                    if (!string.Equals(path,keep,StringComparison.OrdinalIgnoreCase) && File.GetLastWriteTimeUtc(path)<cutoff)
-                        File.Delete(path);
+                    if (!keep.Contains(path) && File.GetLastWriteTimeUtc(path)<cutoff) File.Delete(path);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
         }
@@ -331,7 +381,7 @@ namespace Siltline
             Directory.CreateDirectory(Path.GetDirectoryName(archive));
             using var ownership=await TakeLock(archive+".lock",token);
             string partial=PartialPath(asset);
-            RemoveInterruptedDownloads(partial);
+            RemoveInterruptedDownloads(asset);
             using (var file=File.Open(partial,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
             {
                 var buffer=new byte[128*1024];

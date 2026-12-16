@@ -10,9 +10,14 @@ archive=$3
 digest=$4
 version=$5
 game=$6
+format=${7:-zip}
 cd "$stage"
 failed() { printf '%s\n' "$@" > failed; exit 1; }
 incompatible() { failed "Game data changed. Download the full update." full; }
+invalid_bundle() {
+    if [ "$format" = xz ]; then failed "$1 Download the ZIP instead." full; fi
+    failed "$1"
+}
 prepared=no
 installed=no
 finish() {
@@ -47,14 +52,35 @@ actual=$(shasum -a 256 < "$archive")
 [ "${actual%% *}" = "$digest" ] || failed "File verification failed. Check for updates again." check
 mkdir new
 prepared=yes
-ditto -x -k "$archive" new || failed "Could not unpack the update. Check free disk space."
+if [ "$format" = xz ]; then
+    # Keep the bundle's executable modes despite the private staging umask.
+    if ! /usr/bin/tar -xpf "$archive" -C new Siltline.app; then
+        /usr/bin/tar -tf "$archive" Siltline.app >/dev/null ||
+            failed "Could not unpack this download. Download the ZIP instead." full
+        failed "Could not unpack the update. Check free disk space."
+    fi
+else
+    ditto -x -k "$archive" new || failed "Could not unpack the update. Check free disk space."
+fi
+[ ! -f cancel ] || exit 1
 next="$stage/new/Siltline.app"
-[ -d "$next/Contents" ] && [ ! -L "$next" ] || failed "Missing Siltline app."
-# Reuse only these two sealed files. Never link the new app to its backup.
+[ -d "$next/Contents" ] && [ ! -L "$next" ] || invalid_bundle "Missing Siltline app."
+data="$next/Contents/Resources/Data"
+# Compress newly unpacked data where supported. Keep reused files as copy-on-write clones.
 for name in resources.assets resources.assets.resS; do
     src="$app/Contents/Resources/Data/$name"
-    dst="$next/Contents/Resources/Data/$name"
-    [ -f "$dst.reuse" ] || continue
+    dst="$data/$name"
+    if [ ! -f "$dst.reuse" ]; then
+        if [ -x /usr/bin/aa ] && [ -f "$dst" ] && [ ! -L "$dst" ] &&
+            aa archive -d "$data" -include-path "$name" -a raw | aa extract -d new -afsc lzfse -afsc-all &&
+            [ "$(stat -f %b "new/$name")" -lt "$(stat -f %b "$dst")" ] && cmp -s "$dst" "new/$name"; then
+            mv -f "new/$name" "$dst"
+        fi
+        rm -f "new/$name"
+        [ ! -f cancel ] || exit 1
+        continue
+    fi
+    [ "$format" != xz ] || invalid_bundle "Incomplete game data."
     [ -f "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ] && [ ! -L "$dst" ] || incompatible
     if [ -f "$dst.blocks" ]; then
         # Little-endian size followed by (source, offset, length). Only fixed local files are read.
@@ -97,9 +123,9 @@ for name in resources.assets resources.assets.resS; do
     rm "$dst.reuse"
     [ ! -f cancel ] || exit 1
 done
-codesign --verify --strict --deep -R='identifier "game.siltline.vale"' "$next" || failed "The Mac game failed its signature check."
+codesign --verify --strict --deep -R='identifier "game.siltline.vale"' "$next" || invalid_bundle "The Mac game failed its signature check."
 [ "$(plutil -extract CFBundleShortVersionString raw -o - "$next/Contents/Info.plist")" = "$version" ] ||
-    failed "The game version does not match the release."
+    invalid_bundle "The game version does not match the release."
 touch ready
 # Never replace the application after cancellation, a crash or a hung shutdown.
 i=0

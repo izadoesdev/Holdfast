@@ -1271,7 +1271,7 @@ def resource_update(old, new, item, out):
     return True
 
 
-def compact_update(platform, previous, archive):
+def compact_update(platform, previous, archive, hashes=digest):
     """The desktop helpers can restore these large Unity files from an older install."""
     mac = platform == "mac"
     data = "Siltline.app/Contents/Resources/Data/" if mac else "Siltline_Data/"
@@ -1290,7 +1290,7 @@ def compact_update(platform, previous, archive):
         if not resources:
             return None
         # A rebuilt full ZIP must never pick up a stale companion from an earlier build.
-        dest = archive.with_name(f"{archive.stem}-from-{base}-{digest(archive)[:16]}.update")
+        dest = archive.with_name(f"{archive.stem}-from-{base}-{hashes(archive)[:16]}.update")
         with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
             pending = Path(tmp)/dest.name
             smaller = False
@@ -1311,16 +1311,27 @@ def compact_update(platform, previous, archive):
         return dest
 
 
-def small_download(platform, archive):
-    """Repack the verified ZIP for manual installs, keeping the updater's ZIP intact."""
-    dest = archive.with_suffix(".tar.xz")
+def small_download(platform, archive, hashes=digest, reuse=False):
+    """Bind both manual and automatic installs to the same verified ZIP."""
+    source = hashes(archive)
+    dest = archive.with_name(f"{archive.stem}-{source[:16]}.tar.xz")
+    stamp = archive.parent/f".{platform}.xz.sha256"
+    if reuse and dest.is_file() and matches(stamp, fingerprint([source, hashes(dest)])):
+        return dest
     prefix = ["-s", ",^,Siltline/,"] if platform == "windows" else []
     with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
         pending = Path(tmp)/dest.name
         try:
-            subprocess.run(["/usr/bin/tar", "-cJf", pending, "--options", "xz:compression-level=3",
+            # A 32 MiB dictionary can reuse geometry across the wardrobe's distant shape frames.
+            subprocess.run(["/usr/bin/tar", "-cJf", pending, "--options", "xz:compression-level=8",
                             "--no-mac-metadata", "--exclude", "__MACOSX", *prefix, "@"+str(archive)], check=True)
+            if hashes(archive) != source:
+                raise Failure("the release ZIP changed during compression")
+            if reuse:
+                verified = fingerprint([source, hashes(pending)])
             pending.replace(dest)
+            if reuse:
+                save_key(stamp, verified)
         except (OSError, subprocess.CalledProcessError) as error:
             raise Failure(f"cannot prepare smaller download: {error}") from error
     return dest
@@ -1334,15 +1345,15 @@ def cmd_package(options):
 
     def report(message):
         if options.small:
-            small = small_download(platform, archive)
+            small = small_download(platform, archive, hashes or digest, options.reuse)
             message += f", {small} ({small.stat().st_size/1e6:.1f} MB)"
         if not options.previous:
             return message
         try:
-            update = compact_update(platform, options.previous, archive)
+            update = compact_update(platform, options.previous, archive, hashes or digest)
         except (OSError, ValueError, KeyError, zipfile.BadZipFile, plistlib.InvalidFileException) as error:
             raise Failure(f"cannot prepare desktop update: {error}") from error
-        return message+(f", {update} ({update.stat().st_size/1e6:.1f} MB)" if update else ", full ZIP only")
+        return message+(f", {update} ({update.stat().st_size/1e6:.1f} MB)" if update else ", no smaller patch")
 
     if (options.previous or options.small) and platform == "web":
         raise Failure("--previous and --small are for desktop releases only")
@@ -1378,7 +1389,7 @@ def cmd_package(options):
         if options.reuse:
             save_key(stamp, verified)
             hashes.save()
-        return report(f"verified {archive} ({archive.stat().st_size//1048576} MB)")
+        return report(f"verified {archive} ({archive.stat().st_size/1e6:.1f} MB)")
 
 
 def executable(app):

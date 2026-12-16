@@ -59,7 +59,8 @@ class MacInstaller(unittest.TestCase):
         self.contents.mkdir(parents=True)
         self.original = self.contents.stat()
 
-    def prepare(self, identifier="game.siltline.vale", version="2.0", corrupt=False, compact=False, changed=False):
+    def prepare(self, identifier="game.siltline.vale", version="2.0", corrupt=False, compact=False, changed=False,
+                small=False):
         # Only stage a signed dummy. No test acknowledges the restart.
         with patch.object(tool, "PLATFORMS", self.root):
             app = tool.release_folder("mac")
@@ -69,9 +70,13 @@ class MacInstaller(unittest.TestCase):
             (macos.parent/"Info.plist").write_bytes(plistlib.dumps(dict(
                 CFBundleExecutable="Dummy", CFBundlePackageType="APPL",
                 CFBundleIdentifier=identifier, CFBundleShortVersionString="2.0")))
-            if compact:
+            if compact or small:
                 data = Path("Contents/Resources/Data/resources.assets")
                 (app/data).parent.mkdir(parents=True)
+            if small:
+                self.expected = bytes(range(256))*4096
+                (app/data).write_bytes(self.expected)
+            if compact:
                 (app/data).write_bytes(os.urandom(512 << 10 if changed else 16384))
                 (self.current/data).parent.mkdir(parents=True)
                 shutil.copyfile(app/data, self.current/data)
@@ -86,6 +91,9 @@ class MacInstaller(unittest.TestCase):
             subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", app], check=True)
             archive = self.root/"Siltline-mac.zip"
             tool.write_archive("mac", {}, archive)
+            self.format = ["xz"] if small else []
+            if small:
+                tool.small_download("mac", archive).replace(archive)  # Same cache path as the ZIP.
             if compact:
                 archive = tool.compact_update("mac", old, archive)
                 if changed:
@@ -104,7 +112,7 @@ class MacInstaller(unittest.TestCase):
 
     def start_helper(self):
         self.helper = subprocess.Popen(["/bin/sh", tool.ROOT/"Assets/StreamingAssets/InstallMac.sh",
-                                        self.stage, self.current, *self.download, str(self.game.pid)])
+                                        self.stage, self.current, *self.download, str(self.game.pid), *self.format])
         self.addCleanup(self.helper.wait)
         self.addCleanup(self.helper.kill)
 
@@ -169,9 +177,24 @@ class MacInstaller(unittest.TestCase):
         self.prepare(version="2.1")
         self.check_exit("version")
 
+    def test_wrong_small_version_offers_zip_without_swapping(self):
+        self.prepare(version="2.1", small=True)
+        self.check_exit("version", "full")
+
     def test_cancel_when_ready(self):
         self.prepare()
         self.wait_ready()
+        (self.stage/"cancel").touch()
+        self.check_exit()
+
+    def test_small_full_game_stages_without_any_old_resources(self):
+        self.prepare(small=True)
+        self.wait_ready()
+        data = self.stage/"new/Siltline.app/Contents/Resources/Data/resources.assets"
+        self.assertEqual(data.read_bytes(), self.expected)
+        binary = "Siltline.app/Contents/MacOS/Dummy"
+        self.assertEqual((self.stage/"new"/binary).stat().st_mode & 0o111,
+                         (self.root/"Mac"/binary).stat().st_mode & 0o111)
         (self.stage/"cancel").touch()
         self.check_exit()
 
@@ -247,9 +270,16 @@ class Release(unittest.TestCase):
         self.build()
         self.package()
         original = tool.digest(self.archive)
-        self.assertEqual(tool.main(["package", "windows", "--reuse", "--small"]), 0)
+        command = ["package", "windows", "--reuse", "--small"]
+        self.assertEqual(tool.main(command), 0)
         self.assertEqual(tool.digest(self.archive), original)
-        with tarfile.open(self.archive.with_suffix(".tar.xz")) as small, zipfile.ZipFile(self.archive) as full:
+        path = self.outputs/f"Siltline-windows-{original[:16]}.tar.xz"
+        first = path.stat()
+        self.assertEqual(tool.main(command), 0)
+        self.assertTrue(os.path.samestat(first, path.stat()))
+        path.write_bytes(b"damaged")
+        self.assertEqual(tool.main(command), 0)
+        with tarfile.open(path) as small, zipfile.ZipFile(self.archive) as full:
             self.assertEqual({item.name: small.extractfile(item).read() for item in small if item.isfile()},
                              {"Siltline/"+name: full.read(name) for name in full.namelist()})
 

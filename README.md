@@ -81,9 +81,11 @@ Mac and Windows builds check for newer public versions at launch. Open **Updates
 on the title screen to see the download size, pause or resume a download, or
 turn on automatic downloads. The menu shows transfer speed, estimated time
 remaining and automatic retries. If the connection stays down, resume later.
-A smaller update can reuse parts of installed files. If those files fail
-verification, choose **Download** for the full game. A local installation
-error leaves the verified download ready to try again.
+The updater checks for an existing verified download first. Otherwise it
+chooses the fewest remaining bytes across a patch, the compressed full
+game and the ZIP. If installed files have changed, choose **Download**
+for a full copy. A local installation error leaves the verified download
+ready to try again.
 **Install and restart** checks the package again, backs up the current game
 and starts the new version. Back cancels preparation.
 Every computer in a LAN game needs the same build. Copies without
@@ -502,13 +504,15 @@ stale files, rerun both steps. Rebuilds with `--reuse` keep the last player
 in place until success. Modified or untracked old output is saved under
 `Builds/Platforms/.previous-*` for manual removal after verification.
 
-Add `--small` to either desktop package command on the Mac to make a
-smaller `.tar.xz` for manual installs. It repacks the same game files
-from the ZIP. Extract the archive into an empty folder with
-`tar -xf Siltline-mac.tar.xz` or `tar -xf Siltline-windows.tar.xz`.
-Keep the original ZIP for the in-game updater.
+Add `--small` on the Mac to repack the same desktop game as a smaller
+`.tar.xz`. With `--reuse`, unchanged archives skip compression. The
+filename includes the first 16 characters of the ZIP's SHA-256 digest.
+Keep it intact so the updater can match the two files.
 
-On a Mac with APFS, you can also store a compressed copy of the app.
+On Mac, the updater tries filesystem compression for newly unpacked
+game data. It keeps a compressed file only when its contents match and
+it uses less disk space. For a manual install on APFS, you can also
+store a compressed copy of the app.
 From the folder containing the extracted app, choose an empty destination
 and run the following with Apple's built-in archive tool.
 
@@ -523,19 +527,20 @@ For desktop updates, pass the previous published ZIP for the same platform
 when packaging the new build. Keep that ZIP outside the output folder.
 
 ```sh
-python3 Tools/siltline.py package mac --reuse --previous Builds/Release110Final/Siltline-mac.zip
-python3 Tools/siltline.py package windows --reuse --previous Builds/Release110Final/Siltline-windows.zip
+python3 Tools/siltline.py package mac --reuse --small --previous Builds/Release111Final/Siltline-mac.zip
+python3 Tools/siltline.py package windows --reuse --small --previous Builds/Release111Final/Siltline-windows.zip
 ```
 
-Upload the full ZIP and any `.update` file reported by that command to the
-same GitHub release. Keep both filenames intact. The updater checks the
-installed version and the full ZIP's digest before choosing the smaller file.
+Upload the ZIP, the matching `.tar.xz` and any `.update` reported by that
+command to the same GitHub release. The updater checks the installed
+version and the ZIP's digest, then verifies the selected file independently.
 The packager omits unchanged resources and splits changed Unity resources
 into blocks. It sends each missing block once, even when it occurs in several
 places. The installer rebuilds both resources in staging and verifies their
-SHA-256 hashes before replacing the game. The command reports only the full
-ZIP if the companion would save no bytes.
-Clients through 1.1.0 always take the full ZIP.
+SHA-256 hashes before replacing the game. The packager skips a patch
+that would be as large as the ZIP. Clients through 1.1.0 use the ZIP.
+Version 1.1.1 also understands patches. The new updater can use the
+`.tar.xz` when the system supports it.
 
 ## Reports and decisions
 

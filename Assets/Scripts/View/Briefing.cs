@@ -495,7 +495,7 @@ namespace Siltline
                 ready ? "The game will close and reopen. Your previous version is kept as a backup." :
                 transfer ? Join(UpdateSize(progress*check.Size)," / ",UpdateSize(check.Size)) :
                 verifying ? "Checking the saved download against this release." :
-                available && check.SavedBytes>0 ? Join(UpdateSize(check.Size)," download. Reusing game files saves ",UpdateSize(check.SavedBytes),".") :
+                available && check.SavedBytes>0 ? Join(UpdateSize(check.Size)," download. Saves ",UpdateSize(check.SavedBytes)," compared with the ZIP.") :
                 available ? Join(UpdateSize(check.Size)," from GitHub. Install when you're ready.") :
                 "The game checks for new desktop releases when you open it.");
             float rate=check.BytesPerSecond;
