@@ -242,16 +242,22 @@ namespace Siltline
                 if (Ticks<round.Explosion) continue;
                 var at=round.Landing.Ground();
                 var building=StruckBuilding(at);
-                bool spotted=Picture(-round.Side)!=null && (SeenBlast(at,building,-round.Side) || Near(at,-round.Side,30));
-                shells[index]=round.Seen(round.Side>0 || spotted);
-                if (thornView!=null) thornView.Shells[index]=thornView.Shells[index].Seen(round.Side<0 || spotted);
-                Burst(round,building);
+                ResolveBurst(index,round,building);
                 if (round.Adjusting && crew.Mission==mission) Spot(crew,mission,round);
                 inbound.RemoveAt(i);
             }
             foreach (var f in sides)
                 foreach (var s in Teams(f.Side))
                     if (s.Role==Role.Mortar) Mortar(s);
+        }
+
+        void ResolveBurst(int index,in Shell round,Structure building)
+        {
+            var at=round.Landing.Ground();
+            bool spotted=Picture(-round.Side)!=null && (SeenBlast(at,building,-round.Side) || Near(at,-round.Side,30));
+            shells[index]=round.Seen(round.Side>0 || spotted);
+            if (thornView!=null) thornView.Shells[index]=thornView.Shells[index].Seen(round.Side<0 || spotted);
+            Burst(round,building);
         }
 
         void ShiftInbound(int removed)

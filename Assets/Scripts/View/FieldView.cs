@@ -339,6 +339,7 @@ namespace Siltline
             public int LastRoom=-1, LastPost=-1;
             public float LastFloor, Missing, Opacity=1;
             public FieldWear Wear;
+            public float Heat;
             public SnowPath Prints;
             public WoundTrace Wound;
             public Material[] Original;
@@ -1223,6 +1224,11 @@ namespace Siltline
         public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open,float inset=0,FieldGame owner=null)
         {
             tickFraction=fraction;
+            AirFeed=owner!=null && owner.InAir;
+            // Compensate for the moving light in broad steps. Repaint only
+            // when a visible rig actually crosses a step or changes mode.
+            thermalGain=AirFeed && owner.Infrared ?
+                Mathf.Clamp(Mathf.Round(8/Mathf.Max(.4f,RenderSettings.sun.intensity)),2,18) : 0;
             footing.Begin();
             assistance.Clear();
             ++wearPass;
@@ -1244,7 +1250,7 @@ namespace Siltline
             Levels(camera);
             land.Render(camera,inset,phase,game.Ticks+fraction,game.Viewer);
             t=Timings.Lap(Timings.Part.Ground,t);
-            Buildings(camera,Time.deltaTime,open,owner?.Display?.SupplyOpen==true);
+            Buildings(camera,AirFeed ? 1 : Time.deltaTime,open,AirFeed || owner?.Display?.SupplyOpen==true);
             SyncGroups(displaying:true);
             Sites(camera,fraction,dt,phase);
             if (fixturesChanged) RefreshFixtures();
@@ -1356,7 +1362,7 @@ namespace Siltline
             int ours=0, theirs=0;
             foreach (var e in RevealEnemies ? game.AllEmplacements : game.Emplacements)
             {
-                if (!e.Laid) continue;
+                if (!e.Laid || AirFeed && e.Side!=game.Viewer) continue;
                 var pool=tubes[e.Side==game.Viewer ? 0 : 1];
                 int index=e.Side==game.Viewer ? ours++ : theirs++;
                 if (index==pool.Count) pool.Add(Make("MortarTube",game.Relative(e.Side)));
@@ -1423,7 +1429,11 @@ namespace Siltline
             bool human=Profile.Roster[(int)role].Human;
             if (human && (f.Person.Item!=pose.Kit.Carried || f.Person.Load!=pose.Kit.Load))
                 Dress(f,f.Person.Key,pose.Kit);
-            if (human && f.Wear.Dirty) Opacity(f,f.Opacity,true);
+            if (human)
+            {
+                SetHeat(f,pose);
+                if (f.Wear.Dirty) Opacity(f,f.Opacity,true);
+            }
             bool fallen=human && (pose.Dead || pose.Health==Condition.Unable || pose.Pose==Duty.Evacuated);
             // A camera cut during a pause still shows the very same sample.
             // Restore the rig's point before window smoothing or vehicle ride.
@@ -1797,7 +1807,12 @@ namespace Siltline
             return count;
         }
 
-        internal bool RevealEnemies { get; set; }
+        bool revealEnemies,airLastFrame;
+        internal bool AirFeed { get; private set; }
+        internal bool Thermal => thermalGain>0;
+        internal bool RevealEnemies { get => revealEnemies && !AirFeed; set => revealEnemies=value; }
+        internal bool ShowsLaunch(in Shot shot) => (shot.Seen || RevealEnemies) &&
+            (!AirFeed || shot.Side==game.Viewer || InSight.Contains(shot.Shooter));
         internal IReadOnlyList<Grenade> GrenadePoses => RevealEnemies ? game.AllGrenades : game.Grenades;
         internal static bool ShowsSite(Site site,int viewer,bool revealEnemies) =>
             site.Host?.Collapsed!=true && (site.Side==viewer || revealEnemies || site.Seen);
@@ -1828,9 +1843,11 @@ namespace Siltline
 
         void Contacts(Camera camera,float fraction,float phase,float dt,Dictionary<int,Sighting> picture)
         {
-            bool changed=RevealEnemies!=revealedLastFrame;
+            bool changed=RevealEnemies!=revealedLastFrame || airLastFrame!=AirFeed;
+            airLastFrame=AirFeed;
             revealedLastFrame=RevealEnemies;
-            if (RevealEnemies) RevealField(fraction,picture);
+            if (AirFeed) game.AirContacts(fraction,visible);
+            else if (RevealEnemies) RevealField(fraction,picture);
             else game.VisibleEnemies(fraction,visible);
             float now=game.Ticks+fraction;
             BodyCap(now,changed);
@@ -1840,7 +1857,7 @@ namespace Siltline
                 InSight.Add(enemy.Key);
             // Remember only the final observed pose. Never add remembered
             // wrecks to InSight, radar, targeting or the live audio contacts.
-            if (!RevealEnemies)
+            if (!AirFeed && !RevealEnemies)
                 foreach (var wreck in game.WitnessedWrecks)
                     if (!InSight.Contains(wreck.Key)) visible.Add(wreck);
             // Prepare a reported contact between camera moves. This spreads
@@ -1905,7 +1922,7 @@ namespace Siltline
                     if (f.Placed && !enemy.Motion.Indoors && f.LastRoom<0 && gap.sqrMagnitude<2.25f)
                         f.RejoinOffset=gap;
                 }
-                Opacity(f,entering || wrecked || RevealEnemies ? body : Mathf.Min(body,Mathf.MoveTowards(f.Opacity,1,elapsed*7)));
+                Opacity(f,changed || AirFeed || entering || wrecked || RevealEnemies ? body : Mathf.Min(body,Mathf.MoveTowards(f.Opacity,1,elapsed*7)));
                 f.Missing=0;
                 f.SeenAt=Time.frameCount;
                 Animate(f,enemy.Motion,coordinate.y,phase,dt,false);
@@ -1915,7 +1932,7 @@ namespace Siltline
                 var f=activeContacts[i];
                 if (f.SeenAt==Time.frameCount) continue;
                 // Changing the setting must also remove hidden models while paused.
-                if (changed || RevealEnemies || f.Vehicle is { WreckTick: >=0 } ||
+                if (changed || AirFeed || RevealEnemies || f.Vehicle is { WreckTick: >=0 } ||
                     f.Vehicle==null && game.OwnDesk.Surrendered(f.Person.Key)) { HideContact(f); continue; }
                 f.SmokeSeconds=f.SmokeWeight=0;
                 f.Missing+=elapsed;

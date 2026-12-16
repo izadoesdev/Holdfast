@@ -1011,7 +1011,9 @@ namespace Siltline
                 ("Home / O","FOB Alder / FOB Thorn"),
                 ("Backtick","Show the whole district"),
             }),
-            ("Map and radio",new[] {
+            ("Map, radio and Air View",new[] {
+                ("Y","Choose station / switch views"),
+                ("I / Enter","In Air View, infrared / strike"),
                 ("M","Map / choose Supply for stores"),
                 ("L","Open or close Radio"),
                 ("N","Visit the next urgent report"),

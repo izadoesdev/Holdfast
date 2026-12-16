@@ -66,6 +66,14 @@ namespace Siltline
         public Vector2 Right => new Vector2(Mathf.Cos(Bearing*Mathf.Deg2Rad),-Mathf.Sin(Bearing*Mathf.Deg2Rad));
         public Vector2 North => new Vector2(Mathf.Sin(Bearing*Mathf.Deg2Rad),Mathf.Cos(Bearing*Mathf.Deg2Rad));
 
+        // Only Air View moves the listening position. The supply chart can
+        // borrow the same lens without moving the battle or its sound.
+        internal Vector2? AirCenter { get; private set; }
+        float airSpan;
+        internal Vector2 SoundFocus => AirCenter ?? Focus;
+        internal float SoundSpan => AirCenter.HasValue ? airSpan : Span;
+        internal Vector2 SoundRight => AirCenter.HasValue ? Lens.transform.right.Ground() : Right;
+
         const float Opening = 42, Closest = 4.3f;
         readonly Battlefield map;
         readonly float groundTop, groundBottom;
@@ -264,14 +272,17 @@ namespace Siltline
 
         // Borrow the field lens for the logistics map. Normal visibility,
         // buildings and animated freight are rendered in the same pass.
-        internal void SurveyShot(Vector2 center,float span)
+        internal void SurveyShot(Vector2 center,float span,Quaternion? angle=null,float elevation=0)
         {
             surveying=true;
-            var rotation=Quaternion.Euler(90,0,0);
+            AirCenter=angle.HasValue ? center : null;
+            airSpan=span;
+            var rotation=angle ?? Quaternion.Euler(90,0,0);
             float distance=53+span*.62f;
             Lens.orthographicSize=span*.5f;
             Lens.farClipPlane=Mathf.Max(470,distance+span*.5f+32);
-            Lens.transform.SetPositionAndRotation(center.World(distance),rotation);
+            var position=angle.HasValue ? center.World(elevation)-rotation*Vector3.forward*distance : center.World(distance);
+            Lens.transform.SetPositionAndRotation(position,rotation);
             Landscape.Haze(Lens,rotation,distance,span);
         }
 
@@ -279,6 +290,7 @@ namespace Siltline
         {
             if (!surveying) return;
             surveying=false;
+            AirCenter=null;
             applied=default;
             Apply();
         }

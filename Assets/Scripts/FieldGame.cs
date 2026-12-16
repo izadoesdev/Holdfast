@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace Siltline
 {
-    public enum Tool { Select, Build, Rally, Occupy, AimMission }
+    public enum Tool { Select, Build, Rally, Occupy, AimMission, AirStation }
     public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan, Updates, WhatsNew }
     public enum Action
     {
@@ -22,10 +22,10 @@ namespace Siltline
         FindReport, VisitReport, NextAlert, ReturnView,
         AutoResearch, PrioritizeStudy, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
-        GuidePage, Training, ChooseFaction
+        GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter
     }
 
-    public sealed class FieldGame : MonoBehaviour
+    public sealed partial class FieldGame : MonoBehaviour
     {
         internal readonly LanSession Lan=new();
         readonly MatchSharing sharing=new();
@@ -319,6 +319,7 @@ namespace Siltline
 
         IEnumerable<string> BuildBattle(MatchRules rules,Panel destination,bool train=false)
         {
+            LeaveAir();
             Training.End();
             yield return Preparing;
             if (world)
@@ -472,7 +473,7 @@ namespace Siltline
             dialogs.Clear();
             Root=panel;
             hud.MenuFocus=0;
-            if (panel!=Panel.Field) SetLive(false);
+            if (panel!=Panel.Field) { LeaveAir(); SetLive(false); }
         }
 
         void Push(Panel panel)
@@ -581,6 +582,7 @@ namespace Siltline
         void HaltInput()
         {
             ReleasePointer();
+            if (InAir) StopAirMotion();
             plainTab=false;
             lastClicked = null;
             Rig?.Halt();
@@ -811,7 +813,7 @@ namespace Siltline
         void Update()
         {
             Installer.Tick(Updates,Menu==Panel.Main || Menu==Panel.Updates);
-            Rig?.EndSurveyShot();
+            if (!InAir) Rig?.EndSurveyShot();
             bool arriving=loading!=null;
             if (arriving)
             {
@@ -824,11 +826,15 @@ namespace Siltline
             }
             sentRequest=false;
             var before=Menu;
+            var beforeAir=(InAir,Mode==Tool.AirStation);
             int beforeNetwork=Game.Ticks;
             if (Lan.Stage!=LanStage.Idle)
             {
                 UpdateLan();
                 if (loading!=null) return;
+                // A reply can replace the entire view before input. Discard
+                // presses aimed at the old controls on this frame.
+                if (InAir || airRequest!=null || Mode==Tool.AirStation) SyncAir();
             }
             Pace();
             video.UpdateScale();
@@ -852,7 +858,8 @@ namespace Siltline
             if (UnityEngine.Rendering.OnDemandRendering.renderFrameInterval != interval)
                 UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = interval;
             // The pointer and keys still belong to the previous screen on a LAN transition.
-            bool acceptInput = !arriving && Menu==before && focused && !focusTransition;
+            bool acceptInput = !arriving && Menu==before && focused && !focusTransition &&
+                beforeAir==(InAir,Mode==Tool.AirStation);
             var keyboard=Keyboard.current;
             // Command, Control or Option with Tab hands the window to a switcher:
             // stop every gesture on the press. Only the press counts: a Tab whose
@@ -887,7 +894,7 @@ namespace Siltline
                 ReleasePointer();
             var hit = hud.Hit(Pointer,out bool fieldLabel);
             OverHud = hit.action != Action.Ground;
-            Rig.Inset = hud.Inset;
+            if (!InAir) Rig.Inset = hud.Inset;
             // While placing a building, Q and E turn it instead of the camera.
             Rig.SpinLocked = Mode == Tool.Build && !Plan.Line;
             // While riding along with someone, the wheel zooms on them, not on the cursor.
@@ -897,14 +904,15 @@ namespace Siltline
                 // Field steering already caps stalls at 50 ms. A second cap
                 // at 33 ms slowed down the controls whenever frames ran long.
                 float navigationTime=hud.SupplyOpen ? Mathf.Min(dt,1f/30) : dt;
-                var navigation=Rig.Update(navigationTime,OverHud && !fieldLabel,draggingMap || Dragging || Aiming,hud.SupplyOpen);
+                var navigation=Rig.Update(navigationTime,OverHud && !fieldLabel,draggingMap || Dragging || Aiming,hud.SupplyOpen || InAir);
+                if (InAir) SteerAir(navigation,navigationTime);
                 if (hud.SupplyOpen && !draggingMap) hud.SteerSupply(navigation,navigationTime);
                 if (Rig.Steered && draggingMap) ReleasePointer();
                 steering = Rig.Steered || draggingMap;
                 if (Rig.Steered) following = false;
             }
             WorldMouse = Rig.Intersect(Pointer);
-            bool selecting = !wasModal && Mode == Tool.Select;
+            bool selecting = !wasModal && !InAir && Mode == Tool.Select;
             Hovered = !selecting ? null :
                 fieldLabel && hit.action == Action.Unit ? Game.OwnGroups[hit.value] : OverHud ? null : Pick(Pointer);
             Conversion=Mode==Tool.Build && Plan.Adaptable && !OverHud && !wasModal ? StructureUnder(Dragging?DragStart:Pointer) : null;
@@ -920,7 +928,7 @@ namespace Siltline
                 foreach (var job in Game.WorksInProgress)
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
-            var panels=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage);
+            var panels=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode==Tool.AirStation);
             bool pauseRequested=false;
             if (acceptInput && keyboard!=null && (wasModal || !CommandHeld)) KeyboardOrders(keyboard,ref pauseRequested);
             Settle();
@@ -928,13 +936,13 @@ namespace Siltline
             TrenchPlaces.Clear();
             if (Mode==Tool.Occupy && First==null) Cancel();
             if (Mode==Tool.AimMission && (Selection.Count!=1 || First.Role!=Role.Mortar || !Game.CanOrder(First) || SelectedPerson>=0)) Cancel();
-            if (!Modal && First!=null && (!OverHud || aimTrench) &&
+            if (!InAir && !Modal && First!=null && (!OverHud || aimTrench) &&
                 (Mode==Tool.Occupy || aimTrench || Mode==Tool.Select && !Dragging && !Aiming &&
                  HoveredStructure==null && HoveredWork==null))
                 TrenchNeeded=Game.PlanOccupation(Selection,aimTrench ? AimPoint : WorldMouse,TrenchPlaces);
             // A keyboard transition invalidates the hit from the previous panel.
             if (acceptInput && mouse!=null && Menu==before && Modal==wasModal &&
-                panels==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage))
+                panels==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode==Tool.AirStation))
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
             // Space and a click on the same displayed button mean one toggle.
             if (pauseRequested) Act(Action.Pause);
@@ -988,6 +996,7 @@ namespace Siltline
                 ++StepsThisFrame;
             }
             Lan.Publish();
+            if (InAir) SyncAir();
             Training.Update();
             if (Game.Winner!=0 && Root==Panel.Field)
             {
@@ -1028,9 +1037,9 @@ namespace Siltline
                 }
                 // The ride-along ends where the person falls; their picture stays.
                 if (following && !person.CanFollow) BeginNavigation(SelectedPerson,keepMap:true);
-                if (following && Live && First.Id < View.VisibleGroups) Rig.Follow(View.Member(First,SelectedPerson).Ground());
+                if (!InAir && following && Live && First.Id < View.VisibleGroups) Rig.Follow(View.Member(First,SelectedPerson).Ground());
             }
-            Rig.Watch(Time.unscaledDeltaTime, Live, OverHud && !fieldLabel);
+            Rig.Watch(Time.unscaledDeltaTime, Live && !InAir, OverHud && !fieldLabel);
             Rig.Settle(Time.deltaTime);
             OpenRoofs.Clear();
             if (House!=null) OpenRoofs.Add(House.Id);
@@ -1039,6 +1048,11 @@ namespace Siltline
             {
                 if (g.Garrison >= 0) OpenRoofs.Add(g.Garrison);
                 if (g.Target >= 0 && g.ActiveOrder) OpenRoofs.Add(g.Target);
+            }
+            if (InAir)
+            {
+                OpenRoofs.Clear();
+                AirShot();
             }
             if (AtTitle)
             {
@@ -1050,8 +1064,8 @@ namespace Siltline
             stopped|=Modal;
             AudioListener.pause=stopped;
             ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast);
-            if (hud.SupplyOpen) hud.PrepareSupplyShot(remainder/Skirmish.Step);
-            View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,Rig.Inset,this);
+            if (!InAir && hud.SupplyOpen) hud.PrepareSupplyShot(remainder/Skirmish.Step);
+            View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,InAir ? 0 : Rig.Inset,this);
             long speechStart=Timings.Now;
             Voices.Update(stopped);
             Timings.Lap(Timings.Part.Speech,speechStart);
@@ -1080,7 +1094,7 @@ namespace Siltline
             long started=Timings.Cpu;
             float fraction=remainder/Skirmish.Step;
             View.RenderEffects(Rig.Lens,Phase,fraction,OpenRoofs);
-            Rig.Shake(View.Jolt);
+            if (!InAir) Rig.Shake(View.Jolt);
             long audioStart=Timings.Now;
             sounds.Listen(Rig,MatchSpeed,fraction,View.Burning);
             Timings.Lap(Timings.Part.FieldAudio,audioStart);
@@ -1222,6 +1236,13 @@ namespace Siltline
                 }
                 return;
             }
+            if (InAir)
+            {
+                ClockKeys(k,ref pauseRequested);
+                AirKeys(k);
+                return;
+            }
+            if (k.yKey.wasPressedThisFrame && !k.altKey.isPressed) { ToggleAir(); return; }
             if (k.escapeKey.wasPressedThisFrame)
             {
                 if (Aiming) { ReleasePointer(); return; }
@@ -1269,17 +1290,11 @@ namespace Siltline
                 else SelectNumber(i);
             }
             if (hud.Keys && k[Key.Digit0].wasPressedThisFrame) hud.Press(9);
-            if (k.spaceKey.wasPressedThisFrame) pauseRequested=true;
+            ClockKeys(k,ref pauseRequested);
             if (k.nKey.wasPressedThisFrame && !k.altKey.isPressed && CanVisit)
             {
                 Act(k.shiftKey.isPressed ? Action.ReturnView : Action.NextAlert);
                 return;
-            }
-            if (k.periodKey.wasPressedThisFrame) Act(Action.Speed);
-            else if (!k.altKey.isPressed && !k.shiftKey.isPressed)
-            {
-                int delta=(k.rightBracketKey.wasPressedThisFrame?1:0)-(k.leftBracketKey.wasPressedThisFrame?1:0);
-                if (delta!=0) Act(Action.Speed,SpeedChoice(Mathf.Clamp(SpeedStep+delta,0,MaxSpeed)));
             }
             // Commit only on a matching unmodified release. A focus switch,
             // modifier or menu between press and release cancels the gesture.
@@ -1326,6 +1341,17 @@ namespace Siltline
             if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,First.FollowSlot(Following ? SelectedPerson : -1));
         }
 
+        void ClockKeys(Keyboard k,ref bool pauseRequested)
+        {
+            if (k.spaceKey.wasPressedThisFrame) pauseRequested=true;
+            if (k.periodKey.wasPressedThisFrame) Act(Action.Speed);
+            else if (!k.altKey.isPressed && !k.shiftKey.isPressed)
+            {
+                int delta=(k.rightBracketKey.wasPressedThisFrame?1:0)-(k.leftBracketKey.wasPressedThisFrame?1:0);
+                if (delta!=0) Act(Action.Speed,SpeedChoice(Mathf.Clamp(SpeedStep+delta,0,MaxSpeed)));
+            }
+        }
+
         void AimMove(Mouse mouse)
         {
             if (Rig.Grabbing || mouse.leftButton.wasPressedThisFrame || Mode!=Tool.Select ||
@@ -1353,6 +1379,7 @@ namespace Siltline
                     Act(hit.action,hit.value);
                 return;
             }
+            if (InAir) { AirClick(mouse,hit,ref pauseRequested); return; }
             if (Rig.Grabbing) return;
             if (hud.SupplyOpen && hud.UpdateTruckDrag(hit.action,hit.value,mouse.leftButton.isPressed,
                 mouse.leftButton.wasReleasedThisFrame,mouse.rightButton.wasPressedThisFrame)) return;
@@ -1436,6 +1463,11 @@ namespace Siltline
             }
             if (click)
             {
+                if (Mode==Tool.AirStation && !OverHud)
+                {
+                    SendAir(Request.CallAir,WorldMouse);
+                    return;
+                }
                 if (Mode==Tool.AimMission && !Modal && (!OverHud || hud.OverChart(Pointer)))
                 {
                     FireMission(MissionPoint);
@@ -1744,6 +1776,29 @@ namespace Siltline
             if (Aiming && action!=Action.Speed && action!=Action.Pause) ReleasePointer();
             switch (action)
             {
+                case Action.AirView: ToggleAir(); break;
+                case Action.Infrared:
+                    if (InAir) { Infrared=!Infrared; LensSound(); }
+                    break;
+                case Action.AirZoom: if (InAir) ZoomAir(id/100f,default); break;
+                case Action.AirCenter:
+                    if (InAir) { ReturnToStation(); LensSound(); }
+                    break;
+                case Action.AirContact:
+                    if (InAir && Game.Own.Air.Strike==AirStrike.Ready && !AirPending)
+                    {
+                        AirSelection=Game.HasAirContact(id) ? id : -1;
+                        if (AirSelection>=0) SelectSound();
+                        Message=null;
+                    }
+                    break;
+                case Action.AirStrike:
+                    // Enter and the button share the last displayed frame's
+                    // eligibility, including clipping and panel occlusion.
+                    if (InAir && AirSelection>=0 && hud.HasPanelControl(Action.AirStrike,AirSelection))
+                        SendAir(Request.Strike);
+                    break;
+                case Action.RecallAir: if (InAir) SendAir(Request.RecallAir); break;
                 case Action.ToggleUnit: hud.ToggleUnit(); break;
                 case Action.ToggleRoster:
                 case Action.ToggleScore:

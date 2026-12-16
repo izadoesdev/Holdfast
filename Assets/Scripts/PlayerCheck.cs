@@ -1808,6 +1808,7 @@ namespace Siltline
                     hud.HasPanelControl(Action.SupplyGroup,tankCard.Id) ? null : "No reported rounds or tank service control");
                 Save(lens,target,"ArmorLoad");
                 yield return CompactSupport(hud,lens,target,Action.ToggleUnit,"ArmorCompact");
+                yield return AirReview(field,hud,lens,target,mouse);
             }
             else if (Flag("-check-mixed"))
                 yield return Mixed(field,lens,target);
@@ -2072,6 +2073,14 @@ namespace Siltline
             yield return Leg("parade close",200,() => rig.Inspect(parade,true));
             yield return Leg("parade wide",200,() => rig.Overview());
             yield return Leg("parade again",200,() => rig.Inspect(parade+new Vector2(0,12),false));
+            if (trace!=null)
+            {
+                game.Own.Supplies+=Sortie.Price;
+                Require(field.Order(new(Request.CallAir){Point=parade, Ticket=game.Own.Air.Ticket}).Error);
+                yield return Leg("air",36,() => field.Act(Action.AirView));
+                yield return Leg("infrared",36,() => field.Act(Action.Infrared));
+                field.Act(Action.RecallAir);
+            }
             yield return Leg("chart",90,() => field.Act(Action.Chart));
             field.Act(Action.Chart);
             yield return Leg("placing",90,() => { field.Act(Action.Group,0); field.Act(Action.Blueprint,(int)Works.Research); });
@@ -4694,6 +4703,142 @@ namespace Siltline
                 $"armour duel at {mid}: cannon {cannon}, autocannon {autocannon}, launcher {launcher}");
         }
 
+        // Finish the drone scenario with a separate, paid flight. Use real
+        // pointer hits at both scales and compare the borrowed lens on return.
+        static IEnumerator AirReview(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,
+            UnityEngine.InputSystem.Mouse mouse)
+        {
+            var game=field.Game;
+            if (!field.Paused) field.Act(Action.Pause);
+            hud.Fold();
+            var rig=field.Rig;
+            var station=game.OpenField(rig.Right,q=>q.x>150 && q.y>110 &&
+                game.Map.ClearView(q,1.5f,q+rig.North*18,1.5f) &&
+                game.People.All(p=>(q-p.Position).sqrMagnitude>80*80),district:true);
+            var truck=game.StageCheck(-1,Role.Hauler,station).Leader;
+            game.StageCheck(-1,Role.Line,station+rig.Right*8);
+            rig.Frame(station,72);
+            game.Own.Supplies=Sortie.Price;
+            yield return null;
+            yield return CompactStation(lens,"AirOffer",Action.AirView,0,585,338);
+            yield return Click(mouse,hud.ControlCenter(Action.AirView));
+            Require(field.Mode==Tool.AirStation ? null : "Air View did not arm placement");
+            var position=lens.transform.position;
+            var rotation=lens.transform.rotation;
+            float size=lens.orthographicSize;
+            float fieldAlpha=field.View.DisplayedAlpha(truck.Key,out _);
+            int start=game.Ticks;
+            yield return Click(mouse,lens.WorldToScreenPoint(station.World(game.Map.Elevation(station))));
+            Require(field.InAir && game.Own.Supplies==0 && field.View.DisplayedAlpha(truck.Key,out _)==1 ?
+                null : "Paid view did not show the contact on a paused frame");
+            Save(lens,target,"AirWide");
+            yield return CompactStation(lens,"AirWideCompact",Action.AirZoom,80,585,338);
+            // Drag in empty space while paused. Both the frame and its mix
+            // move, but the borrowed field pose and simulation stay still.
+            var startPoint=lens.pixelRect.center+Vector2.left*(lens.pixelHeight*.18f);
+            var before=rig.SoundFocus;
+            var endPoint=startPoint+Vector2.right*(lens.pixelHeight*.13f);
+            Point(mouse,startPoint,middle:true);
+            yield return null;
+            Point(mouse,endPoint,middle:true);
+            yield return null;
+            Point(mouse,endPoint);
+            yield return null;
+            Require(Vector2.Dot(before-rig.SoundFocus,rig.SoundRight)>6 && rig.SoundSpan==field.AirSpan &&
+                game.Ticks==start ? null : "Air pan left the listener behind");
+            yield return Click(mouse,hud.ControlCenter(Action.AirCenter));
+            for (int i=0;i<32;i++) yield return null;
+            Require((before-rig.SoundFocus).sqrMagnitude<.01f ? null : "Center missed the station");
+            float initialSpan=field.AirSpan;
+            Point(mouse,startPoint,rig.ReverseWheel ? -1 : 1);
+            yield return null;
+            Point(mouse,endPoint);
+            for (int i=0;i<30;i++) yield return null;
+            var shift=Vector2.Dot(before-rig.SoundFocus,rig.SoundRight);
+            Require(field.AirSpan<initialSpan && (field.Prefs.Anchor.Enabled ? Mathf.Abs(shift)<.01f : shift>.1f) ?
+                null : "Air zoom lost the wheel anchor");
+            yield return PressKey(UnityEngine.InputSystem.Key.Home);
+            for (int i=0;i<32;i++) yield return null;
+            Require((before-rig.SoundFocus).sqrMagnitude<.01f && field.AirSpan==initialSpan && game.Ticks==start ?
+                null : "Home did not restore the paused shot");
+            yield return Click(mouse,hud.ControlCenter(Action.AirContact,truck.Key));
+            Require(field.AirSelection==truck.Key ? null : "Contact click missed");
+            yield return PressKey(UnityEngine.InputSystem.Key.I);
+            Require(field.View.Thermal ? null : "Infrared did not engage");
+            var post=lens.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+            field.Act(Action.Menu);
+            field.Act(Action.Options);
+            field.Act(Action.SettingsPage,Array.FindIndex(field.Prefs.Pages,p=>p.rows.Contains(field.Prefs.Post)));
+            int setting=Array.IndexOf(field.Prefs.Rows,field.Prefs.Post)*10;
+            field.Act(Action.SetPreference,setting);
+            Require(!field.Prefs.Post.Enabled && post.renderPostProcessing ? null : "Options disabled the feed profile");
+            yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+            yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+            Save(lens,target,"AirInfrared");
+            yield return CompactStation(lens,"AirInfraredCompact",Action.AirStrike,truck.Key,585,338);
+            for (int i=0;i<5;i++) yield return Click(mouse,hud.ControlCenter(Action.AirZoom,80));
+            for (int i=0;i<24;i++) yield return null;
+            Require(lens.orthographicSize<size*.4f && game.Ticks==start ? null : "Paused zoom changed the clock or failed");
+            Require(rig.SoundSpan==2*lens.orthographicSize && rig.SoundSpan<rig.Span ? null : "Mix stayed wide at close zoom");
+            Save(lens,target,"AirInfraredClose");
+            yield return CompactStation(lens,"AirInfraredCloseCompact",Action.RecallAir,0,585,338);
+            yield return Click(mouse,hud.ControlCenter(Action.Infrared));
+            Save(lens,target,"AirClose");
+            yield return CompactStation(lens,"AirCloseCompact",Action.AirView,0,585,338);
+            var at=truck.Position;
+            truck.Previous=truck.Position=station+rig.North*18;
+            yield return null;
+            yield return PressKey(UnityEngine.InputSystem.Key.Enter);
+            Require(field.AirSelection==truck.Key && !hud.HasPanelControl(Action.AirStrike,truck.Key) &&
+                game.Own.Air.Strike==AirStrike.Ready ? null : "Enter accepted an off-screen contact");
+            truck.Previous=truck.Position=station+Vector2.right*(Skirmish.DroneRadius+10);
+            yield return null;
+            Require(field.AirSelection<0 && field.View.DisplayedAlpha(truck.Key,out _)==0 ?
+                null : "Lost contact lingered while paused");
+            truck.Previous=truck.Position=at;
+            yield return null;
+            Require(field.View.DisplayedAlpha(truck.Key,out _)==1 ? null : "Paused contact did not return");
+            yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+            Require(!field.InAir && !field.View.AirFeed && !field.View.Thermal && game.Own.Air.Active &&
+                lens.transform.position==position && lens.transform.rotation==rotation && lens.orthographicSize==size &&
+                !rig.AirCenter.HasValue && rig.SoundFocus==rig.Focus && rig.SoundSpan==rig.Span ?
+                null : "Air View did not return the field lens");
+            Require(field.View.DisplayedAlpha(truck.Key,out _)==fieldAlpha ? null : "Air contact bled into the field");
+            Require(!post.renderPostProcessing ? null : "Field post-processing preference lost");
+            Save(lens,target,"AirReturn");
+            field.Act(Action.SetPreference,setting+1);
+            yield return PressKey(UnityEngine.InputSystem.Key.Y);
+            yield return PressKey(UnityEngine.InputSystem.Key.F1);
+            Require(field.Menu==Panel.Guide ? null : "Air View guide unavailable");
+            yield return PressKey(UnityEngine.InputSystem.Key.F1);
+            yield return PressKey(UnityEngine.InputSystem.Key.I);
+            yield return Click(mouse,hud.ControlCenter(Action.AirContact,truck.Key));
+            yield return PressKey(UnityEngine.InputSystem.Key.Enter);
+            Require(game.Own.Air.Strike==AirStrike.Inbound ? null : "Strike key did not confirm");
+            // Record the active mix as well as the paused control tour.
+            // With -clip the same pass also records a continuous film.
+            int impact=game.Own.Air.Impact;
+            bool inbound=false,burst=false,settled=false;
+            void Observe()
+            {
+                if (!inbound && game.Ticks>=impact-8) { Save(lens,target,"AirInbound"); inbound=true; }
+                if (!burst && game.Ticks>=impact) { Save(lens,target,"AirImpact"); burst=true; }
+                if (!settled && game.Ticks>=impact+16)
+                {
+                    Save(lens,target,"AirAftermath");
+                    field.Act(Action.Infrared);
+                    settled=true;
+                }
+            }
+            field.Act(Action.Speed,1);
+            field.Act(Action.Pause);
+            yield return Recording("AirView",150,Flag("-clip") ? 1 : 0,lens,target,Observe);
+            Require(settled && !field.View.Thermal && game.Own.Air.Strike==AirStrike.Complete ?
+                null : "Missing air impact or recovery");
+            yield return Click(mouse,hud.ControlCenter(Action.RecallAir));
+            Require(!field.InAir && !game.Own.Air.Active && !field.View.Thermal ? null : "Recall left the feed open");
+        }
+
         // Four of our tanks driving in column past the middle of a mid-zoom
         // view, as a player hears them: Convoy.wav and three stills.
         static IEnumerator CompactSupport(FieldHud hud,Camera lens,RenderTexture target,Action action,string name,string reach=null)
@@ -6474,10 +6619,11 @@ namespace Siltline
             Debug.Log($"CAMERA all {passed} break attempts held; watchdog lines: {alarms.Count} (expected: the ignored key under Command)");
         }
 
-        static void Point(UnityEngine.InputSystem.Mouse mouse,Vector2 at,float wheel = 0,bool left = false)
+        static void Point(UnityEngine.InputSystem.Mouse mouse,Vector2 at,float wheel = 0,bool left = false,bool middle = false)
         {
             var state=new UnityEngine.InputSystem.LowLevel.MouseState{ position=at, scroll=new Vector2(0,wheel) };
             if (left) state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left);
+            if (middle) state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Middle);
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state);
         }
 

@@ -207,6 +207,15 @@ namespace Siltline
         static readonly int WearColor=Shader.PropertyToID("_BaseColor"), WearMap=Shader.PropertyToID("_BaseMap"),
             WearGloss=Shader.PropertyToID("_Smoothness");
 
+        float thermalGain;
+        void SetHeat(Figure f,in Motion pose)
+        {
+            float heat=pose.Dead ? 0 : thermalGain;
+            if (f.Heat==heat) return;
+            f.Heat=heat;
+            f.Wear.Dirty=true;
+        }
+
         void PaintWear(Figure f,float alpha)
         {
             ref var wear=ref f.Wear;
@@ -237,7 +246,18 @@ namespace Siltline
                     }
                     clean=alpha>=1 && !worn && paint==Color.white;
                     paint.a=alpha;
-                    if (!clean) fade.SetColor(WearColor,paint);
+                    if (f.Heat>0)
+                    {
+                        // Keep geometry, normal maps, shadows and depth. Cool
+                        // running gear and cargo stay distinct from the hull.
+                        float heat=f.Heat*(part switch {
+                            WearPart.Cloth=>2.4f, WearPart.Hull=>1.25f,
+                            WearPart.Cargo or WearPart.Bucket=>.28f, _=>.58f });
+                        fade.SetTexture(WearMap,Texture2D.whiteTexture);
+                        fade.SetVector(WearColor,new Vector4(heat,heat,heat,alpha));
+                        clean=false;
+                    }
+                    else if (!clean) fade.SetColor(WearColor,paint);
                 }
                 var r=f.Renderers[i];
                 if (alpha<1)

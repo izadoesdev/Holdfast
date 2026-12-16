@@ -206,6 +206,32 @@ Select a team and open the district map with **M** to see its reach.
 - **Drones** survey a 144 m radius around the aircraft. White dashes show
   the patrol route. **Find drone** centers the view on the moving circle.
 
+## Air View
+
+Choose **Air View** or press **Y**, then click a point on the field.
+The company pays 75 supplies for 90 seconds of game time and one strike.
+**Esc** cancels placement for free. Once a drone arrives, **Esc** returns
+to the field and **Y** reopens its view. The timer keeps running in the
+field. **Recall** ends the flight and any pending strike without a refund.
+
+The picture shows only current enemy contacts in the drone’s 144 m patrol
+circle. Cover and smoke can break contact. Infantry scouts keep their own
+patrols and reports. **I** switches between the field picture and infrared.
+Both use the feed’s own video effects while open.
+
+Drag with the middle mouse button or use **WASD** to pan. Scroll over
+the part of the scene you want to inspect. The wheel follows your
+zoom preference, and the **+ / −** buttons zoom around the center.
+**Home** or **Center** restores the original framing. Field sounds follow
+the aerial view. **Effects volume** controls the soft hum and **Unit selection**
+controls the lens click.
+
+Click a marked enemy, then press **Enter** or choose **Strike**. Medical
+units and contacts within 45 m of mobile friendlies are ineligible.
+The order takes three seconds and is spent as soon as it is accepted.
+If the contact disappears, dies or comes too close to friendly units
+during the delay, the strike stops. Observation continues until departure.
+
 ## Settings
 
 Open **Settings** on the title screen or through **Menu** in battle.
@@ -312,6 +338,13 @@ cards. **Num** means the numeric keypad.
 | Shift | Placing work | Queue the job and keep placing. |
 | Delete / Backspace | Field | Cancel unfinished work under the pointer. |
 | U | Field | Open or close Research. |
+| Y | Field | Choose a drone station or return to Air View. |
+| WASD / Arrows / Wheel / = / - | Air View | Pan with keys and zoom with the wheel or zoom keys. |
+| Middle-drag / Home | Air View | Drag the picture or return to the station and its starting zoom. |
+| I | Air View | Toggle infrared. |
+| Click / Right-click | Air View | Select a contact or clear it. |
+| Enter / Num Enter | Air View | Confirm a strike on the selected contact. |
+| Esc / Y | Air View | Return to the field without recalling the drone. |
 | M / L | Field | Open or close Map or Radio. |
 | N / Shift+N | Field | Visit the next urgent report or return to the original view. |
 | Space | Field | Pause or resume for all players. |

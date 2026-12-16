@@ -21,6 +21,147 @@ namespace Siltline.Editor
             return BattleOrder.Read(reader,to);
         }
 
+        static void AirSupport()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var rules=new MatchRules(BattleMode.Conquest,supplies:Sortie.Price-1,versus:true);
+            var a=new Skirmish(flat,rules,17) { Viewer=-1 };
+            var b=new Skirmish(flat,rules,17);
+            var station=new Vector2(320,200);
+            var visible=new List<VisibleEnemy>();
+            bool Synced() => a.LanFingerprint()==b.LanFingerprint() && a.StateHash()==b.StateHash();
+            void Send(BattleOrder order,bool success=true)
+            {
+                var copy=Transfer(a,b,order);
+                var receipt=order.Apply(a);
+                var replay=copy.Apply(b);
+                Require(receipt.Ok==success && replay.Error==receipt.Error && Synced(),
+                    $"Air order {order.Kind} at {a.Ticks} / {receipt.Error} / {replay.Error}");
+            }
+            void Advance(int ticks)
+            {
+                for (int i=0;i<ticks;i++)
+                {
+                    // Sample only one view. A replay never opens a camera.
+                    a.AirContacts(.5f,visible);
+                    a.Tick();
+                    b.Tick();
+                }
+                Require(Synced(),"air replay diverged");
+            }
+            var call=new BattleOrder(Request.CallAir) { Side=-1, Point=station };
+            Send(call,false);
+            Require(a.Own.Supplies==rules.Supplies && !a.Own.Air.Active,"short call debited supplies");
+            foreach (var game in new[]{a,b})
+            {
+                game.Rival.Supplies=Sortie.Price*3;
+                game.StageCheck(1,Role.Line,station+Vector2.up*12);
+            }
+            Send(call);
+            Send(call,false);
+            Require(a.Own.Air.Active && a.Own.Supplies==2*Sortie.Price && !a.Company.Air.Active &&
+                a.Company.Supplies==rules.Supplies,"air call crossed sides or charged twice");
+            int key=a.Sections(1)[^1].Leader.Key;
+            int ticket=a.Own.Air.Ticket;
+            var strike=new BattleOrder(Request.Strike,value:key) { Side=-1, Ticket=ticket };
+            var recall=new BattleOrder(Request.RecallAir) { Side=-1, Ticket=ticket };
+            for (int i=0;i<24;i++) a.AirContacts(i/24f,visible);
+            Require(visible.Exists(p=>p.Key==key) && a.OwnDesk.Contacts.Count==0 &&
+                a.Own.Air.Remaining(a.Ticks)==Sortie.Duration && Synced(),"paused feed advanced time or issued reports");
+            b.AirContacts(1,visible);
+            Require(visible.Count==0,"other desk inherited drone sight");
+            Send(new(Request.Strike,value:a.Sections(-1)[0].Leader.Key) { Side=-1, Ticket=ticket },false);
+            Send(strike);
+            Send(strike,false);
+            Send(recall);
+            Require(!a.Own.Air.Active && a.Own.Supplies==2*Sortie.Price,"recall refunded supplies");
+            Send(call,false);
+            call.Ticket=ticket;
+            Send(call);
+            Send(recall,false);
+            Send(strike,false);
+            strike.Ticket=a.Own.Air.Ticket;
+            Advance(Sortie.Delay);
+            Require(a.Shells.Count==0 && a.Own.Air.Remaining(a.Ticks)==Sortie.Duration-Sortie.Delay,
+                "recalled strike resolved or countdown drifted");
+            Send(strike);
+            Advance(Sortie.Delay-1);
+            Require(a.Shells.Count==0 && a.Own.Air.Strike==AirStrike.Inbound,"strike landed early");
+            Advance(1);
+            var victim=a.Sections(1)[^1].People[0];
+            Require(a.Shells.Count==1 && a.Shells[0].Burst && b.Shells.Count==1 && b.Shells[0].Burst &&
+                a.Shells[0].Explosion==a.Ticks && a.Own.Air.Strike==AirStrike.Complete && victim.Injuries>0,
+                "missing impact, damage or second peer's burst");
+            Send(strike,false);
+            Advance(a.Own.Air.Remaining(a.Ticks)-1);
+            Require(a.Own.Air.Active,"drone departed early");
+            Advance(1);
+            Require(!a.Own.Air.Active && !b.Rival.Air.Active,"drone survived expiry");
+
+            void Interrupted(bool friend,bool death)
+            {
+                var game=new Skirmish(flat,rules.With(supplies:Sortie.Price));
+                var enemy=game.StageCheck(-1,Role.Line,station+Vector2.up*80).Leader;
+                var f=game.Own;
+                Require(new BattleOrder(Request.CallAir){Point=station}.Apply(game).Ok,"fresh call refused");
+                var order=new BattleOrder(Request.Strike,value:enemy.Key){Ticket=f.Air.Ticket};
+                var at=enemy.Position;
+                enemy.Position=station+Vector2.up*(Skirmish.DroneRadius+1);
+                game.Headquarters.Receive(new Sighting(enemy.Key,0,"Old report",at,Vector2.left,Role.Line),0);
+                game.AirContacts(1,visible);
+                Require(!visible.Exists(p=>p.Key==enemy.Key) && !order.Apply(game).Ok,"old report gave live sight");
+                enemy.Position=at;
+                Require(order.Apply(game).Ok,"returning contact still rejected");
+                if (friend) game.StageCheck(1,Role.Line,at+Vector2.right*24);
+                else if (death) enemy.Health=Condition.Dead;
+                else game.Map.BlockSite(at-Vector2.up*8,3);
+                game.Tick();
+                game.AirContacts(1,visible);
+                Require(friend || !visible.Exists(p=>p.Key==enemy.Key),"lost contact still drawn");
+                Require(f.Air.Strike==(friend ? AirStrike.Blocked : AirStrike.Lost),"strike survived interruption");
+                for (int i=0;i<Sortie.Delay;i++) game.Tick();
+                Require(game.Shells.Count==0 && !order.Apply(game).Ok,"interrupted strike repeated");
+            }
+            Interrupted(false,false);
+            Interrupted(false,true);
+            Interrupted(true,false);
+
+            var haze=new Skirmish(flat,rules.With(supplies:Sortie.Price));
+            var scout=haze.StageCheck(1,Role.Drone,flat.home+Vector2.right*25);
+            var far=haze.StageCheck(-1,Role.Line,station+Vector2.up*64).Leader;
+            var medic=haze.StageCheck(-1,Role.Medic,station+Vector2.right*18).Leader;
+            Require(new BattleOrder(Request.CallAir){Point=station}.Apply(haze).Ok && haze.HasAirContact(far.Key),
+                "clear station missed its contact");
+            Require(haze.HasAirContact(medic.Key) && !new BattleOrder(Request.Strike,value:medic.Key)
+                {Ticket=haze.Own.Air.Ticket}.Apply(haze).Ok,"medical contact accepted");
+            haze.Map.AddSmoke(far.Position.World(haze.Map.Elevation(far.Position)),haze.Ticks-60,-1);
+            haze.Map.AdvanceSmoke(haze.Ticks);
+            var obscured=new BattleOrder(Request.Strike,value:far.Key){Ticket=haze.Own.Air.Ticket};
+            Require(haze.VisibleSmoke(haze.Map.Smoke[0],air:true) && !haze.HasAirContact(far.Key) &&
+                !obscured.Apply(haze).Ok,"smoke did not obscure the contact");
+            for (int i=0;i<Sortie.Duration-Sortie.Delay;i++) haze.Tick();
+            Require(haze.HasAirContact(far.Key) && !obscured.Apply(haze).Ok && haze.Own.Air.Strike==AirStrike.Ready,
+                "cleared view lost contact or accepted a strike too late");
+
+            var patrol=haze.OwnGroups[scout.Id];
+            Require(patrol.Scouting && haze.DronePose(patrol,1,out var before) &&
+                new BattleOrder(Request.RecallAir){Ticket=haze.Own.Air.Ticket}.Apply(haze).Ok &&
+                patrol.Scouting && haze.DronePose(patrol,1,out var after) && before==after &&
+                !haze.HasAirContact(far.Key),"paid recall disturbed the free patrol or kept paid sight");
+
+            var timed=new Skirmish(flat,rules.With(mode:BattleMode.Holdout,minutes:1,supplies:Sortie.Price));
+            var ally=timed.StageCheck(1,Role.Line,station);
+            var close=timed.StageCheck(-1,Role.Line,ally.Position+Vector2.right*18).Leader;
+            Require(new BattleOrder(Request.CallAir){Point=station}.Apply(timed).Ok,"timed flight refused");
+            var nearby=new BattleOrder(Request.Strike,value:close.Key){Ticket=timed.Own.Air.Ticket};
+            Require(timed.HasAirContact(close.Key) && !nearby.Apply(timed).Ok &&
+                timed.Own.Air.Strike==AirStrike.Ready,"friendly proximity spent the strike");
+            for (int i=0;i<timed.Rules.Deadline;i++) timed.Tick();
+            Require(timed.Winner!=0 && !timed.Own.Air.Active && !nearby.Apply(timed).Ok,"flight survived the result");
+        }
+
         static void DelayedRefund(Skirmish game)
         {
             game.Company.Personnel=Profile.Roster[(int)Role.Line].Personnel;
@@ -317,6 +458,7 @@ namespace Siltline.Editor
             for (int i=0;i<32;i++) Require(a.LanFingerprint()==expected,"sampling changed the world");
             long allocations=counter.Stop();
             Require(allocations==0,$"{allocations} GC.Alloc events across 32 samples");
+            AirSupport();
             DelayedRefund(new Skirmish(vale,new MatchRules(BattleMode.Conquest,supplies:300)));
             DelayedStudyCancel(vale);
             Require(!rules.Versus && a.Viewer==1 && a.LastCommandTick>0,"solo commander stood down");

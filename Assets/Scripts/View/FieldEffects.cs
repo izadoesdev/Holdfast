@@ -277,7 +277,7 @@ namespace Siltline
             }
             if (clearing) Clearing(camera,tick,time,right,up,game.Viewer);
             if (collapses.Count!=0) Rubble(camera,tick);
-            if (fleet.Count!=0) Fleet(camera,time,right,up);
+            if (fleet.Count!=0) Fleet(camera,time,right,up,field.Thermal);
             if (waves.Count>0) DrawWaves(tick,pixel);
             if (moteSpan>0) Motes(tick,toward,right,up,pixel);
             // Landings in Spawn and Motes can write the last marks before pause.
@@ -290,9 +290,10 @@ namespace Siltline
                 swept=false;
                 lastUpload=time;
             }
-            if (map.Smoke.Count!=0) GroundSmoke(camera,game,tick,pixel,field.RevealEnemies);
+            if (map.Smoke.Count!=0) GroundSmoke(camera,game,tick,pixel,field);
             if (pixel<.045f) field.SmokeBreaks(this,toward,pixel);
             if (game.Shots.Count!=0 || field.GrenadePoses.Count!=0 || game.Shells.Count!=0) Gunfire(camera,game,tick,toward,right,up,pixel,field);
+            if (field.AirFeed) AirEffects(field,game,tick,right,up,toward,pixel);
             bool lit=flashes[0].w>0;
             if (lit || litLastFrame) Shader.SetGlobalVectorArray(Flashes,flashes);
             litLastFrame=lit;
@@ -375,7 +376,7 @@ namespace Siltline
 
         // Reconstruct the whole bank from its game tick. Returning to view
         // partway through a cloud never restarts its expansion or drift.
-        void GroundSmoke(Camera camera,Skirmish game,float tick,float pixel,bool revealEnemies)
+        void GroundSmoke(Camera camera,Skirmish game,float tick,float pixel,FieldView field)
         {
             for (int index=0;index<map.Smoke.Count;index++)
             {
@@ -387,7 +388,7 @@ namespace Siltline
                 var v=camera.WorldToViewportPoint(center);
                 float margin=.77f*radius/camera.orthographicSize;
                 if (Mathf.Abs(v.y-.5f)>.5f+margin || Mathf.Abs(v.x-.5f)>.5f+margin/camera.aspect ||
-                    !revealEnemies && !game.VisibleSmoke(cloud)) continue;
+                    !field.RevealEnemies && !game.VisibleSmoke(cloud,field.AirFeed)) continue;
 
                 var origin=cloud.Origin;
                 float age=(tick-cloud.Tick)*Skirmish.Step;
@@ -1051,7 +1052,7 @@ namespace Siltline
             {
                 var shot=shots[i];
                 float lands=shot.LandingTick;
-                bool fire=(shot.Seen || view.RevealEnemies) && shot.Tick>previous && shot.Tick<=game.Ticks;
+                bool fire=view.ShowsLaunch(shot) && shot.Tick>previous && shot.Tick<=game.Ticks;
                 bool land=lands>before && lands<=tick;
                 if (!fire && !land) continue;
                 var rig=view.ShotRig(shot);
@@ -1077,7 +1078,8 @@ namespace Siltline
             for (int i=0; i<shells.Count; ++i)
             {
                 var round=shells[i];
-                if ((round.Launch || view.RevealEnemies) && round.Tick>previous && round.Tick<=game.Ticks) Thump(camera,round);
+                if (round.Flight>0 && (round.Launch || view.RevealEnemies) && round.Tick>previous && round.Tick<=game.Ticks &&
+                    (!view.AirFeed || game.AirSeesPoint(round.Muzzle))) Thump(camera,round);
                 if ((round.Burst || view.RevealEnemies) && round.Explosion>before && round.Explosion<=tick) Bombard(camera,round);
             }
         }
@@ -2052,7 +2054,7 @@ namespace Siltline
                     else if (shot.StruckVehicle<0)
                         Illuminate(camera,to+Vector3.up*.45f,(light ? 19 : 76)*after*after);
                 }
-                if (!shot.Seen && !view.RevealEnemies) continue;
+                if (!view.ShowsLaunch(shot)) continue;
                 float length=Vector3.Distance(from,to);
                 var along=(to-from)/Mathf.Max(.01f,length);
                 bool marksman=shot.Weapon==Weapon.Marksman, cannon=shot.Weapon==Weapon.Cannon, gun=shot.Weapon==Weapon.Machinegun,
@@ -2109,7 +2111,8 @@ namespace Siltline
             }
             var grenades=view.GrenadePoses;
             for (int i=0;i<grenades.Count;i++)
-                Explosion(camera,grenades[i],tick,right*scale,up*scale);
+                if (!view.AirFeed || game.AirSeesPoint(grenades[i].At(tick)))
+                    Explosion(camera,grenades[i],tick,right*scale,up*scale);
             for (int i=0;i<game.Shells.Count;++i)
             {
                 var shell=game.Shells[i];

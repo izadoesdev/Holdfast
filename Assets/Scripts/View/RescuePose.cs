@@ -19,7 +19,7 @@ namespace Siltline
             {
                 var sample=visible[i];
                 if (!sightings.TryGetValue(sample.Key,out var f) || !f.Shown || !NeedsHelp(f,sample.Motion)) continue;
-                int index=game.VisibleHelper(i);
+                int index=AirFeed ? -1 : game.VisibleHelper(i);
                 Figure other=null;
                 if (index>=0) sightings.TryGetValue(visible[index].Key,out other);
                 if (other!=null || f.Transfer>0 || f.CarryHidden) assistance.Add((f,other));

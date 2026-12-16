@@ -170,8 +170,9 @@ namespace Siltline
 
         // Test the near face, not the opaque core. An unseen source never
         // exposes a carrier, and a witness can arrive after the cloud formed.
-        internal bool VisibleSmoke(in SmokeCloud cloud)
+        internal bool VisibleSmoke(in SmokeCloud cloud,bool air=false)
         {
+            if (air) return AirSeesPoint(cloud.Center(Ticks)+Vector3.up*cloud.Radius(Ticks));
             if (cloud.Side==Viewer) return true;
             var center=cloud.Center(Ticks);
             var at=center.Ground();
@@ -190,8 +191,7 @@ namespace Siltline
                 }
             }
             foreach (var drone in Drones)
-                if (OwnGroups[drone.Id].Scouting && DistanceSquared(drone.DronePoint,at)<=DroneRadius*DroneRadius &&
-                    Map.ClearSight(drone.DronePoint,DroneHeight,at,center.y+radius-Map.Elevation(at))) return true;
+                if (OwnGroups[drone.Id].Scouting && DroneSeesPoint(drone.DronePoint,at,center.y+radius)) return true;
             return false;
         }
 
@@ -832,6 +832,11 @@ namespace Siltline
             }
             foreach (var f in sides)
             {
+                if (f.Air.Ticket!=0)
+                {
+                    Mix(f.Air.Ticket); Mix(f.Air.End); Mix((int)f.Air.Strike);
+                    Mix(f.Air.Contact); Mix(f.Air.Impact); Real(f.Air.Station.x); Real(f.Air.Station.y);
+                }
                 Real(f.Supplies); Mix(f.Personnel); Mix(f.Count); Mix(f.Works.Count); Mix(f.Sites.Count);
                 Mix(f.Reserved); Mix(f.Inbound.Deliveries); Mix(f.Inbound.Fleet); Mix(f.Inbound.Remaining);
                 Mix(f.DeploymentBase); Mix(f.ResearchPoints); Mix(f.EarnedPoints); Mix(f.LabTicks);
@@ -967,6 +972,9 @@ namespace Siltline
             {
                 if (Rules.Towns) ScoreTowns();
                 Result = Rules.Resolve(Ticks,Company,Rival,CompanyScore,RivalScore);
+                if (Result!=Ending.None)
+                    foreach (var f in sides)
+                        if (f.Air.Active) EndFlight(f,"Air View / Battle over");
             }
             Crews();
             t = Timings.Lap(Timings.Part.Bastions,t);

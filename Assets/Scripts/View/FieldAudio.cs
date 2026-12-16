@@ -50,7 +50,7 @@ namespace Siltline
                 Pan=pan;
             }
         }
-        (Vector2 focus,float span,float bearing) lastListener;
+        (Vector2 focus,float span,Vector2 right) lastListener;
         Vector2 listenerRight;
         float heightSq, panWidth, lastVolume;
         readonly List<Playing> playing=new();
@@ -195,7 +195,7 @@ namespace Siltline
         // out the battle drops to a murmur under the map.
         (float gain,float pan,float distance,float ground) Place(FieldCamera rig,Vector2 at)
         {
-            var offset = at-rig.Focus;
+            var offset = at-rig.SoundFocus;
             float ground = offset.magnitude;
             float distance = Mathf.Sqrt(ground*ground+heightSq);
             return (RangeGain(distance),Pan(offset),distance,ground);
@@ -271,13 +271,13 @@ namespace Siltline
                 Hear(rig,start,report,Strength(weapon),elevation:source.y);
                 var path = end-start;
                 if (path.sqrMagnitude==0) return;
-                along = Mathf.Clamp01(Vector2.Dot(rig.Focus-start,path)/path.sqrMagnitude);
+                along = Mathf.Clamp01(Vector2.Dot(rig.SoundFocus-start,path)/path.sqrMagnitude);
                 if (along==0 && weapon!=Weapon.Launcher) return; // no passing segment behind the source
                 closest = start+along*path;
                 // Right beside the shooter the pass would otherwise mask
                 // the attack at the very same screen position.
                 if (!heavy) separation=Mathf.Lerp(.2f,1,Mathf.Clamp01((closest-start).sqrMagnitude/25));
-                travel = Vector2.Dot(path,listenerRight)/Mathf.Max(13,rig.Span*.56f);
+                travel = Vector2.Dot(path,listenerRight)/Mathf.Max(13,rig.SoundSpan*.56f);
             }
             else Anonymous(report,Strength(Weapon.Rifle),0);
 
@@ -285,7 +285,7 @@ namespace Siltline
             // still has only the ordinary anonymous snap at its landing.
             bool sniper=report=="Sniper";
             float width=heavy ? 28 : sniper ? 21 : 14;
-            float near=1/(1+(closest-rig.Focus).sqrMagnitude/(width*width));
+            float near=1/(1+(closest-rig.SoundFocus).sqrMagnitude/(width*width));
             bool trail = weapon == Weapon.Launcher;
             float onset = trail ? .045f : heavy ? .038f : sniper ? .065f : .023f;
             float delay = Mathf.Max(0,Mathf.Min(along,.78f)*shot.Flight/speed-onset);
@@ -335,7 +335,7 @@ namespace Siltline
                 var contact=shot.Impact;
                 if (armor && view!=null)
                     view.HullContact(shot,view.LaunchPoint(shot),out contact,out _);
-                HeavyLanding(shot,Locate(rig,contact.Ground(),Heavy,armor ? contact.y : null),rig.Span,heard);
+                HeavyLanding(shot,Locate(rig,contact.Ground(),Heavy,armor ? contact.y : null),rig.SoundSpan,heard);
                 if (!wall) return;
             }
 
@@ -366,10 +366,10 @@ namespace Siltline
             mixer.Suspended=paused;
             mixer.MuteReturns=CombatVolume<=0 || AudioListener.volume<=0;
             if (paused) return;
-            listenerRight=rig.Right;
-            float height=rig.Span*.9f;
+            listenerRight=rig.SoundRight;
+            float height=rig.SoundSpan*.9f;
             heightSq=height*height;
-            panWidth=Mathf.Max(18,rig.Span*.75f);
+            panWidth=Mathf.Max(18,rig.SoundSpan*.75f);
             float time = (float)(AudioSettings.dspTime-epoch);
             bool rewound=time<lastTime;
             float dt = Mathf.Clamp(time-lastTime,0,.1f);
@@ -454,17 +454,17 @@ namespace Siltline
             int continuing=playing.Count;
             foreach (var item in heard)
             {
-                Play(item,time,rig.Span);
+                Play(item,time,rig.SoundSpan);
                 if (item.Lane==Pass) duckPass=Mathf.Max(duckPass,Mathf.Min(1,item.Gain*1.8f));
             }
             PeakOverlap=Mathf.Max(PeakOverlap,playing.Count);
             Gather(rig,fraction,seen,inSight);
             Fire(rig,burning,dt);
             Radio();
-            bool moved=!lastListener.focus.Equals(rig.Focus) || lastListener.span!=rig.Span;
-            bool turned=lastListener.bearing!=rig.Bearing;
+            bool moved=!lastListener.focus.Equals(rig.SoundFocus) || lastListener.span!=rig.SoundSpan;
+            bool turned=!lastListener.right.Equals(listenerRight);
             bool changed=moved || turned || CombatVolume!=lastVolume || rewound;
-            lastListener=(rig.Focus,rig.Span,rig.Bearing);
+            lastListener=(rig.SoundFocus,rig.SoundSpan,listenerRight);
             lastVolume=CombatVolume;
             for (int i=0;i<playing.Count;i++)
             {
@@ -480,7 +480,7 @@ namespace Siltline
         // eases off over a few.
         void Measure(FieldCamera rig,float dt,IReadOnlyList<VisibleEnemy> seen,int inSight)
         {
-            float reach = Mathf.Max(30,rig.Span*.7f), strain = 0, contact = 0;
+            float reach = Mathf.Max(30,rig.SoundSpan*.7f), strain = 0, contact = 0;
             float radiusSq=reach*reach;
             var ours = game.Teams(game.Viewer);
             for (int i = 0; i < ours.Count && strain<3; ++i)
@@ -489,14 +489,14 @@ namespace Siltline
                 foreach (var p in ours[i].People)
                 {
                     if (p.Strain<=0 || !p.Mobile) continue;
-                    float d=(p.Position-rig.Focus).sqrMagnitude;
+                    float d=(p.Position-rig.SoundFocus).sqrMagnitude;
                     if (d<radiusSq) strain+=p.Strain*(1-Mathf.Sqrt(d)/reach);
                 }
             }
             // Contact cannot exceed 0.7, and both sums only increase.
             for (int i = 0; i < inSight && strain/3<.7f && contact<4; ++i)
             {
-                float d=(seen[i].Motion.Position-rig.Focus).sqrMagnitude;
+                float d=(seen[i].Motion.Position-rig.SoundFocus).sqrMagnitude;
                 if (d<radiusSq) contact+=1-Mathf.Sqrt(d)/reach;
             }
             float target = Mathf.Max(Mathf.Clamp01(strain/3),.7f*Mathf.Clamp01(contact/4));
@@ -610,7 +610,7 @@ namespace Siltline
 
         void Mortar(FieldCamera rig,in Shell round,int now,float speed,float fraction)
         {
-            if (round.Tick > heardTo && round.Tick <= now)
+            if (round.Flight>0 && round.Tick > heardTo && round.Tick <= now)
             {
                 if (round.Launch) Hear(rig,round.Muzzle.Ground(),"MortarLaunch",.78f,elevation:round.Muzzle.y);
                 else Anonymous("MortarLaunch",.78f,0);
@@ -644,6 +644,18 @@ namespace Siltline
             };
             if (incoming) warnings.Add(round.AudioId,sound);
             heard.Add(sound);
+            if (hit && round.Flight==0 && round.Burst && round.Side==game.Viewer && rig.AirCenter.HasValue)
+            {
+                // Let the low body and falling grit arrive behind the crack.
+                // Use the same bus, attenuation, clock and limiter as the field.
+                var body=Locate(rig,at,Landing,round.Landing.y);
+                body.Sound="Thud";
+                body.Gain=body.ListenerGain*.84f;
+                body.Delay+=.055f;
+                body.PitchShift=-.32f;
+                heard.Add(body);
+                Hear(rig,at,"Chip",.34f,Landing,.23f);
+            }
         }
 
         internal static bool NewLoss(bool dead,int damageTick,int heardThrough,int now) =>
@@ -845,10 +857,10 @@ namespace Siltline
             if (moved)
             {
                 var (gain,center,distance,ground)=Place(rig,sound.At);
-                voice.Cutoff=Tone(distance,Perspective(ground,rig.Span),sound.Path.Cutoff);
+                voice.Cutoff=Tone(distance,Perspective(ground,rig.SoundSpan),sound.Path.Cutoff);
                 p.Aim(gain,center);
             }
-            else if (turned) p.Pan=Pan(sound.At-rig.Focus);
+            else if (turned) p.Pan=Pan(sound.At-rig.SoundFocus);
             p.Level=Mathf.MoveTowards(p.Level,p.Target,p.Initial*dt*10);
             voice.Gain=p.Level*CombatVolume;
             float pan=p.Pan;

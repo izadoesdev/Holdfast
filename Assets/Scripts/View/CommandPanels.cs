@@ -328,9 +328,10 @@ namespace Siltline
             Link(3,"Map","M",Action.Chart,"District, control and supply maps   M");
             Link(4,"Research","U",Action.Research,"Choose studies and manage the research queue   U");
             Link(5,"Radio","L",Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
+            if (companyHidden && !Dispatches) AirLink(new Rect(x+1,DrawerTop,DockWidth-1,AirRow-1));
             if (companyHidden && !Dispatches && FieldLayer!=MapLayer.Field)
             {
-                var pin=new Rect(x+1,DrawerTop,DockWidth-1,36);
+                var pin=new Rect(x+1,DrawerTop+AirRow,DockWidth-1,36);
                 StationButton(pin,FieldLayer==MapLayer.Supply?"Remove supply overlay":"Remove control overlay",
                     Action.PinLayer,0,ice);
             }
@@ -859,7 +860,7 @@ namespace Siltline
             // The roster now occupies the drawer, leaving the bar across the top.
             roster=new Rect(0,0,w,BarHeight);
             fieldControls=new Rect(w-DockWidth,BarHeight,DockWidth,
-                companyHidden?2*NavRow+(FieldLayer!=MapLayer.Field && !Dispatches?36:0):h-BarHeight);
+                companyHidden?2*NavRow+(Dispatches ? 0 : AirRow+(FieldLayer!=MapLayer.Field?36:0)):h-BarHeight);
             card = default;
             if (first!=null && ShortCard)
             {

@@ -1085,6 +1085,8 @@ namespace Siltline
                 Shoot(p,enemy,Mathf.Sqrt(d));
             }
             MortarStep();
+            if (Company.Air.Active) StepAir(Company);
+            if (Rival.Air.Active) StepAir(Rival);
             RecordWrecks();
             RecordContacts(alderView,1);
             if (thornView!=null) RecordContacts(thornView,-1);

@@ -5,8 +5,9 @@ namespace Siltline
     // Reusable field mix, independent of the UI radio and simulation RNG.
     internal sealed class FieldAmbience
     {
-        enum Sound { Wind, River, Clearing, Song }
-        readonly FieldVoice wind, river, clearing, song;
+        enum Sound { Wind, River, Clearing, Song, Feed, Iris }
+        readonly FieldVoice wind, river, clearing, song, feed;
+        internal readonly AudioClip Iris;
         public readonly FieldAcoustics Ear=new();
         public readonly FieldFoley Foley;
         const int Cell=16, Columns=Battlefield.Width/Cell, Rows=Battlefield.Height/Cell;
@@ -22,7 +23,7 @@ namespace Siltline
             FieldVoice Source(Sound sound,int seconds)
             {
                 var voice=new FieldVoice(owner,sound.ToString());
-                voice.Source.loop=sound is Sound.Wind or Sound.River;
+                voice.Source.loop=Loop(sound);
                 voice.Source.clip=Synthesize(sound,seconds);
                 return voice;
             }
@@ -30,15 +31,19 @@ namespace Siltline
             river=Source(Sound.River,7);
             clearing=Source(Sound.Clearing,1);
             song=Source(Sound.Song,1);
+            feed=Source(Sound.Feed,4);
+            Iris=Synthesize(Sound.Iris,.16f);
             Foley=new FieldFoley(owner,Ear);
         }
 
-        static AudioClip Synthesize(Sound kind,int seconds)
+        static bool Loop(Sound kind) => kind is Sound.Wind or Sound.River or Sound.Feed;
+
+        static AudioClip Synthesize(Sound kind,float seconds)
         {
-            bool loop=kind is Sound.Wind or Sound.River;
+            bool loop=Loop(kind);
             const int rate=22050, blend=rate/4;
-            var samples=new float[seconds*rate];
-            var random=new System.Random(217+seconds);
+            var samples=new float[(int)(seconds*rate)];
+            var random=new System.Random(217+(int)seconds);
             float bass=0,mid=0,high=0,flutter=0,angle=0;
             for (int i=0;i<samples.Length+(loop ? blend : 0);i++)
             {
@@ -49,7 +54,24 @@ namespace Siltline
                 high+=(noise-high)*.5f;
                 flutter+=(noise-flutter)*.0009f;
                 float sound;
-                if (kind==Sound.Song)
+                if (kind==Sound.Feed)
+                {
+                    // Two soft beating harmonics under the wind. The same
+                    // loop continues across zoom and palette changes.
+                    angle+=.0236f+flutter*.003f;
+                    sound=bass*.52f+(mid-bass)*.067f+
+                        (.051f*Mathf.Sin(angle)+.021f*Mathf.Sin(angle*2.034f))*(1+flutter*4);
+                }
+                else if (kind==Sound.Iris)
+                {
+                    // The motor coasts between the opening click and the catch.
+                    float tap=t<.066f ? t : t-.066f;
+                    float click=Mathf.Exp(-tap*92)*Mathf.Min(1,tap*1200);
+                    float motor=Mathf.Sin(t*Mathf.PI/seconds);
+                    sound=(high-mid+.28f*Mathf.Sin(5200*tap))*click*.55f+
+                        motor*motor*(.042f*Mathf.Sin(t*(3800-11000*t))+.12f*mid);
+                }
+                else if (kind==Sound.Song)
                 {
                     // Frequency-swept whistles, with soft attacks and a short trill.
                     bool trill=t>.49f;
@@ -109,6 +131,7 @@ namespace Siltline
             river.Source.Stop();
             clearing.Source.Stop();
             song.Source.Stop();
+            feed.Source.Stop();
             paused=true;
         }
 
@@ -152,8 +175,10 @@ namespace Siltline
         public void Update(Skirmish game,FieldCamera rig,float phase,bool stopped,bool muted,bool fast)
         {
             var map=game.Map;
-            var at=rig.Focus;
-            Ear.Listen(map,at,rig.Right,rig.Span,stopped || muted,game.Sites,game.Viewer);
+            var at=rig.SoundFocus;
+            float span=rig.SoundSpan;
+            bool airborne=rig.AirCenter.HasValue;
+            Ear.Listen(map,at,rig.SoundRight,span,stopped || muted,game.Sites,game.Viewer);
             Foley.Begin(phase,fast,stopped || muted);
             if (stopped || muted)
             {
@@ -165,9 +190,11 @@ namespace Siltline
                 river.Release();
                 clearing.Release();
                 song.Release();
+                feed.Release();
             }
             bool entering=paused || Ear.Cut;
-            float near=Mathf.InverseLerp(92,10,rig.Span);
+            float near=Mathf.InverseLerp(92,10,span);
+            if (airborne) near*=.28f;
             float closest=38;
             while (heard<map.Cleared.Count)
             {
@@ -186,9 +213,20 @@ namespace Siltline
             float gust=Landscape.Gust(phase,at.x,at.y);
             var upstream=at-new Vector2(11,3.96f);
             var air=Ear.Trace(upstream.World(map.Elevation(upstream)+1.6f));
-            float breeze=(.12f+.19f*near)*(.7f+.46f*gust)*Mathf.InverseLerp(150,92,rig.Span);
+            float breeze=(.12f+.19f*near)*(.7f+.46f*gust)*Mathf.InverseLerp(150,92,span);
             wind.Set(breeze*air.Gain,air.Pan*.24f,air.Cutoff);
             if (!wind.Source.isPlaying) wind.Source.Play();
+            if (airborne && FieldAudio.EffectsVolume>0)
+            {
+                float level=(.19f-.29f*near)*FieldAudio.EffectsVolume;
+                feed.Set(level*(.88f+.22f*gust),air.Pan*.13f,1550+2700*near);
+                if (!feed.Source.isPlaying) feed.Source.Play();
+            }
+            else if (feed.Source.isPlaying)
+            {
+                if (FieldAudio.EffectsVolume<=0) feed.Source.Stop();
+                else feed.Release();
+            }
             float water=.37f*near*Mathf.InverseLerp(18,0,map.Shore(at));
             if (water>0)
             {
@@ -223,6 +261,8 @@ namespace Siltline
             Object.Destroy(river.Source.clip);
             Object.Destroy(clearing.Source.clip);
             Object.Destroy(song.Source.clip);
+            Object.Destroy(feed.Source.clip);
+            Object.Destroy(Iris);
         }
     }
 }

@@ -14,6 +14,12 @@ namespace Siltline
         readonly ColorAdjustments color;
         readonly LiftGammaGain grade;
         readonly Bloom bloom;
+        readonly Volume feed;
+        readonly ColorAdjustments feedColor;
+        readonly LiftGammaGain feedGrade;
+        readonly Bloom diffusion;
+        bool thermal;
+        float feedExposure;
         readonly int originalMap, originalTextures;
         readonly float originalDistance, originalScale;
         int pixels, lighting=-1;
@@ -49,6 +55,19 @@ namespace Siltline
             // zero and keep the player's contrast and exposure independent.
             grade=profile.Add<LiftGammaGain>();
             bloom.threshold.Override(1.12f);
+            // Disable the entire override between sorties. The lighting clock
+            // and the normal profile keep their own current values underneath.
+            feed=lens.gameObject.AddComponent<Volume>();
+            feed.enabled=false;
+            feed.isGlobal=true;
+            feed.priority=volume.priority+1;
+            var look=feed.profile;
+            feedColor=look.Add<ColorAdjustments>();
+            feedGrade=look.Add<LiftGammaGain>();
+            var fringe=look.Add<Vignette>();
+            fringe.intensity.Override(.32f);
+            fringe.smoothness.Override(.56f);
+            diffusion=look.Add<Bloom>();
             Apply(true);
             UpdateLighting(0);
         }
@@ -144,7 +163,7 @@ namespace Siltline
                 QualitySettings.globalTextureMipmapLimit=prefs.Textures.Value;
             pipeline.mainLightShadowmapResolution=prefs.ShadowMap.Value;
             pipeline.shadowDistance=prefs.Distance.Value;
-            camera.renderPostProcessing=prefs.Post.Enabled;
+            UpdatePost();
             // Ray integration ends at the opaque scene, including roofs and
             // the excavated ground. Low particles keep the original pipeline.
             camera.requiresDepthOption=FieldEffects.SmokeSteps(prefs.Particles.Value)>0 ?
@@ -179,6 +198,32 @@ namespace Siltline
             pixels=next;
             float scale=prefs.Scale.Enabled?prefs.Scale.Factor:Mathf.Clamp(Mathf.Sqrt(2457600f/pixels),.58f,1);
             if (Mathf.Abs(scale-pipeline.renderScale)>.001f) pipeline.renderScale=scale;
+        }
+
+        void UpdatePost() => camera.renderPostProcessing=feed.enabled || prefs.Post.Enabled;
+
+        internal void AirLook(bool active,bool infrared,float response=0)
+        {
+            // Only the feed adapts to a flash. Keep the player's exposure,
+            // HUD and the underlying day/night volume untouched.
+            float exposure=(infrared ? -1.72f : .08f)+response;
+            if (active && feedExposure!=exposure)
+            {
+                feedExposure=exposure;
+                feedColor.postExposure.Override(exposure);
+            }
+            if (feed.enabled==active && thermal==infrared) return;
+            feed.enabled=active;
+            UpdatePost();
+            thermal=infrared;
+            if (!active) return;
+            diffusion.threshold.Override(infrared ? .8f : 1.06f);
+            diffusion.intensity.Override(infrared ? .21f : .13f);
+            feedColor.saturation.Override(infrared ? -100 : -68);
+            feedColor.contrast.Override(infrared ? 15 : 12);
+            feedGrade.lift.Override(infrared ? new Vector4(.965f,1,1.045f,.012f) : new Vector4(.977f,1,1.026f,.016f));
+            feedGrade.gamma.Override(new Vector4(1,1,1,infrared ? .075f : .025f));
+            feedGrade.gain.Override(infrared ? new Vector4(1.025f,1.012f,.968f,.04f) : new Vector4(1.035f,1,.951f,.045f));
         }
 
         internal void Restore()

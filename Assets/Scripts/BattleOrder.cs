@@ -12,7 +12,7 @@ namespace Siltline
         Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam,
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
         Priority, Deliver, Assign, Detach, Study, RemoveStudy, ClearStudies,
-        Auto, Resume, CancelStudy, PrioritizeStudy
+        Auto, Resume, CancelStudy, PrioritizeStudy, CallAir, RecallAir, Strike
     }
 
     internal struct Receipt
@@ -74,6 +74,9 @@ namespace Siltline
             bool accepted=true;
             switch (Kind)
             {
+                case Request.CallAir: result.Error=game.CallAir(force,Ticket,Point); break;
+                case Request.RecallAir: result.Error=game.RecallAir(force,Ticket); break;
+                case Request.Strike: result.Error=game.OrderStrike(force,Ticket,Value); break;
                 case Request.Move: accepted=game.Move(Unit,Point,Flag,Heading); break;
                 case Request.Hold: game.Stop(Unit); break;
                 case Request.Posture: accepted=game.SetPosture(Unit,Value<0 ? null : (Stance)Value); break;
@@ -265,6 +268,9 @@ namespace Siltline
                 case Request.Deliver: return Target!=null ^ Site!=null;
                 case Request.Study: case Request.RemoveStudy: case Request.CancelStudy:
                 case Request.PrioritizeStudy: return (uint)Value<ResearchNode.Tree.Length;
+                case Request.CallAir: return Ticket>=0;
+                case Request.RecallAir: return Ticket>0;
+                case Request.Strike: return Ticket>0 && Value>=0;
                 default: return Kind<=Request.CancelStudy;
             }
         }

@@ -483,6 +483,7 @@ namespace Siltline
                 return;
             }
             if (play.Modal) { Modal(); Performance(); return; }
+            if (play.InAir) { AirHud(); Performance(); return; }
             long counted = Timings.Now;
             TrackUnits();
             ReadGarrisons();
@@ -558,7 +559,8 @@ namespace Siltline
                     Phrase(play.Mode==Tool.Occupy ? "Click to occupy trench  /  {0} infantry  /  Shift to run" :
                         "Right-click to occupy trench  /  {0} infantry  /  Shift to run",play.TrenchNeeded);
             }
-            if (play.Mode==Tool.Occupy) Toast(hint);
+            if (play.Mode==Tool.AirStation) Toast(airPlacement);
+            else if (play.Mode==Tool.Occupy) Toast(hint);
             else if (play.Aiming) MoveArrow();
             else if (play.House!=null) HouseOrders(play.House);
             else if (play.Mode != Tool.Select)

@@ -538,6 +538,7 @@ namespace Siltline
                 rig.Debris.gameObject.SetActive(false);
                 rig.Breach.gameObject.SetActive(false);
             }
+            SetHeat(f,pose);
             bool newLoss=pose.Dead && rig.WreckTick<0;
             if (newLoss)
             {

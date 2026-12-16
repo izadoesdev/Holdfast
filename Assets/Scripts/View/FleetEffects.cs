@@ -71,7 +71,7 @@ namespace Siltline
                 Wear=pose.Wear, Lost=pose.Dead, Seed=seed, Age=age, Work=work });
         }
 
-        void Fleet(Camera camera,float time,Vector3 right,Vector3 up)
+        void Fleet(Camera camera,float time,Vector3 right,Vector3 up,bool thermal)
         {
             float size=camera.orthographicSize;
             foreach (var v in fleet)
@@ -82,6 +82,8 @@ namespace Siltline
                     Wreck(v,camera,right,up,size,wind);
                     continue;
                 }
+                if (thermal && v.Speed>.25f)
+                    Puff(v.Rig.Breach.position+Vector3.up*.18f,right*.92f,up*.68f,new Color(6,5,4,.68f));
                 var side=v.Frame*Vector3.right;
                 float offset=time+v.Seed*4;
                 if (v.Wear>0) Damage(v,right,up,size,wind);

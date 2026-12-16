@@ -88,10 +88,10 @@ namespace Siltline
             for (int x=area.xMin;x<area.xMax;x++)
             for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
             {
-                if (p.Team.Side==s.Side || !InDroneView(s,p)) continue;
+                if (p.Team.Side==s.Side || !InDroneView(s.DronePoint,p)) continue;
                 if (desk.PendingDroneReports.Contains(p.Key)) continue;
                 int seen=desk.Contacts.TryGetValue(p.Key,out var contact) ? contact.At : -1;
-                if (seen>=oldest || !ClearDroneView(s,p)) continue;
+                if (seen>=oldest || !ClearDroneView(s.DronePoint,p)) continue;
                 if (seen<0)
                 {
                     ReportDrone(s,radio,desk,p);
@@ -119,14 +119,18 @@ namespace Siltline
         }
 
         internal bool DroneSees(Section s,Person p) =>
-            Desk(s.Side).Units[s.Id].Scouting && InDroneView(s,p) && ClearDroneView(s,p);
+            Desk(s.Side).Units[s.Id].Scouting && InDroneView(s.DronePoint,p) && ClearDroneView(s.DronePoint,p);
 
-        static bool InDroneView(Section s,Person p) =>
+        static bool InDroneView(Vector2 eye,Person p) =>
             p.Mobile && !p.Team.Isolated && (!p.Inside || p.AtPost && p.Building.IsRoof(p.Post)) &&
-            DistanceSquared(s.DronePoint,p.Position)<=DroneRadius*DroneRadius;
+            DistanceSquared(eye,p.Position)<=DroneRadius*DroneRadius;
 
-        bool ClearDroneView(Section s,Person p) =>
-            Map.ClearSight(s.DronePoint,DroneHeight,p.Position,p.Team.Stats.Eye+p.FloorHeight,null,p.Inside ? p.Building : null);
+        bool ClearDroneView(Vector2 eye,Person p) =>
+            Map.ClearSight(eye,DroneHeight,p.Position,p.Team.Stats.Eye+p.FloorHeight,null,p.Inside ? p.Building : null);
+
+        bool DroneSeesPoint(Vector2 eye,Vector2 at,float height) =>
+            DistanceSquared(eye,at)<=DroneRadius*DroneRadius &&
+            Map.ClearSight(eye,DroneHeight,at,height-Map.Elevation(at));
 
         internal bool DronePose(Group g,float fraction,out Vector3 point)
         {

@@ -309,7 +309,7 @@ namespace Siltline
             ringCount=0;
             points.Clear();
             colors.Clear();
-            if (play.Minimal) { Clear(); return; }
+            if (play.Minimal || play.InAir) { Clear(); return; }
             // Iterate the concrete lists so per-frame enumerators stay unboxed.
             var units=play.Game.OwnDesk.Units;
             foreach (var g in units) play.Game.UpdateCourse(g);
