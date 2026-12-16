@@ -9,13 +9,14 @@ namespace Siltline
         // and leaves a separate clay stain as the sheen dries away.
         internal struct Coating
         {
-            internal float Dust, Dirt, Mud, Damp;
+            internal float Dust, Dirt, Mud, Damp, Rain;
 
             // Only cross into the renderer at a visible change of grade.
-            internal int Grade => Band(Dust) | Band(Dirt)<<5 | Band(Mud)<<10 | Band(Damp)<<15;
+            // Bits 20..24 remain the panel exposure, even for rain alone.
+            internal int Grade => Band(Dust) | Band(Dirt)<<5 | Band(Mud)<<10 | Band(Damp)<<15 | Band(Rain)<<25;
             static int Band(float amount) => (int)(amount*31+.5f);
 
-            // Glazing reads the four grades and the panel's exposure from
+            // Glazing reads the five grades and the panel's exposure from
             // Unity's per-renderer value, shared by the near and far skins.
             internal uint Layers(float exposure)
             {
@@ -29,9 +30,20 @@ namespace Siltline
             internal bool Sample(Battlefield map,Vector2 at,float seconds,bool contact,
                 float metres,float pressure,bool digging,(FieldEffects source,float phase) weather)
             {
+                var shower=contact && weather.source!=null ? weather.source.ContactWeather(at,weather.phase) : Color.clear;
+                return Deposit(map,at,seconds,contact,metres,pressure,digging,shower);
+            }
+
+            internal bool Deposit(Battlefield map,Vector2 at,float seconds,bool contact,
+                float metres,float pressure,bool digging,Color shower)
+            {
                 int before=Grade;
+                // Rain reaches a stationary coat or a bridge deck without
+                // lifting any soil. The film drains separately from wet clay.
+                float rinse=seconds*shower.r;
+                Rain=Add(Mathf.Max(0,Rain-.038f*(seconds-rinse)),.34f*rinse);
                 Damp=Mathf.Max(0,Damp-seconds*.019f);
-                Dust=Mathf.Max(0,Dust-seconds*.0008f);
+                Dust=Mathf.Max(0,Dust-seconds*.0008f)/(1+.09f*rinse);
                 if (contact && !map.Bridge(at))
                 {
                     float cut=map.CutWeight(at);
@@ -39,15 +51,13 @@ namespace Siltline
                     // person or bucket lifting spoil from the cut itself.
                     if (cut<=1.09f || digging)
                     {
-                        var shower=weather.source!=null && (metres>0 || pressure>0 || digging) ?
-                            weather.source.ContactWeather(at,weather.phase) : Color.clear;
                         float bank=Mathf.Clamp01((2.08f-map.Shore(at))*.83f);
                         bool road=map.OnRoad(at) && cut<.13f;
                         // Wet gravel transfers less clay than open soil.
                         float wet=Mathf.Max(bank,shower.g*(road ? .06f : .24f));
                         float rub=pressure*seconds;
                         float lift=digging ? seconds : 0;
-                        float water=wet*(.65f*metres+.74f*rub)+.072f*seconds*Mathf.Max(bank,shower.r)+.043f*lift;
+                        float water=wet*(.65f*metres+.74f*rub)+.072f*seconds*bank+.043f*lift;
                         Damp=Add(Damp,water);
                         float loose=Mathf.Clamp01(cut*1.35f);
                         float earth=metres*(road ? .001f : .006f+.016f*loose)+.12f*rub+.21f*lift;
@@ -62,7 +72,7 @@ namespace Siltline
 
             internal static Coating Across(in Coating a,in Coating b) => new Coating {
                 Dust=(a.Dust+b.Dust)*.5f, Dirt=(a.Dirt+b.Dirt)*.5f,
-                Mud=(a.Mud+b.Mud)*.5f, Damp=(a.Damp+b.Damp)*.5f
+                Mud=(a.Mud+b.Mud)*.5f, Damp=(a.Damp+b.Damp)*.5f, Rain=(a.Rain+b.Rain)*.5f
             };
 
             // The transparent material has no swatch lookup. Approximate the
@@ -73,9 +83,10 @@ namespace Siltline
                     new Color(1.1f,1.035f,.9f),Dust);
                 tint=Color.Lerp(tint,tread ? new Color(1.23f,1.03f,.82f) : new Color(.84f,.76f,.65f),Dirt);
                 tint=Color.Lerp(tint,tread ? new Color(1.3f,.94f,.68f) : new Color(.78f,.65f,.52f),Mud);
-                tint*=1-.24f*Damp;
+                float wet=Mathf.Max(Damp,Rain*(tread ? .32f : .8f));
+                tint*=1-.24f*wet;
                 tint.a=1;
-                smoothness=.2f+strength*(.32f*Damp-.075f*Dust-.038f*Dirt);
+                smoothness=.2f+strength*(.32f*wet-.075f*Dust-.038f*Dirt);
                 return Color.Lerp(Color.white,tint,strength);
             }
         }
@@ -120,10 +131,17 @@ namespace Siltline
                 sampled=tick;
                 anchor=pose.Position;
                 float reach=(elapsed+Skirmish.Step)*(human ? 7 : 12);
-                bool ground=!gap && elapsed<=.5f && moved.sqrMagnitude<=reach*reach &&
-                    !pose.Indoors && !pose.Shouldered;
+                bool observed=!gap && elapsed<=.5f && moved.sqrMagnitude<=reach*reach;
+                bool ground=observed && !pose.Indoors && !pose.Shouldered;
                 if (human)
                 {
+                    // A terrace is an indoor post in Motion, but it is above
+                    // the shelter tested by ContactWeather. No soil up there.
+                    if (observed && pose.Indoors && pose.Storey>=Structure.RoofLevel && weather.source!=null)
+                    {
+                        Dirty|=First.Deposit(map,anchor,elapsed,false,0,0,false,weather.source.WeatherAt(anchor,weather.phase));
+                        return;
+                    }
                     bool fallen=pose.Diving || pose.BeingDragged || pose.Health is Condition.Unable or Condition.Dead;
                     bool still=pose.Speed<.22f;
                     bool work=still && !fallen && pose.Pose==Duty.Working;
@@ -158,7 +176,12 @@ namespace Siltline
                         var rake=VehicleRig.PadRake(BoomSide,.5f,0);
                         cut=Vector2.Perpendicular(facing)*rake.x-facing*rake.z;
                     }
-                    Dirty|=Bucket.Sample(map,anchor+cut,elapsed,working,0,1,true,weather);
+                    if (working) Dirty|=Bucket.Sample(map,anchor+cut,elapsed,true,0,1,true,weather);
+                    else
+                    {
+                        var shower=ground && weather.source!=null ? weather.source.ContactWeather(anchor,weather.phase) : Color.clear;
+                        Dirty|=Bucket.Deposit(map,anchor,elapsed,false,0,0,false,shower);
+                    }
                 }
             }
         }

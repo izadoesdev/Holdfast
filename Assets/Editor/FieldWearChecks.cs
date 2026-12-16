@@ -37,8 +37,22 @@ namespace Siltline.Editor
             var prone=Hold(dry,Stance.Prone,Duty.Waiting);
             Check(!standing.Dirty && knee.First.Dirt>0 && prone.First.Dirt>knee.First.Dirt,
                 "pressure did not follow stance, or a clean uniform needed a property block");
-            Check(Hold(bridge,Stance.Prone,Duty.Waiting).First.Grade==0,"water through the bridge deck");
+            var deck=Hold(bridge,Stance.Prone,Duty.Waiting);
+            Check(deck.First.Grade==0,"water through the bridge deck");
             p.Stance=Stance.Stand;
+            var shower=new Color(1,.8f,.4f);
+            for (int i=0;i<20;i++)
+                deck.First.Deposit(map,bridge,.2f,true,0,0,false,shower);
+            var soaked=deck.First;
+            Check(soaked.Rain>0 && soaked.Layers(.78f)!=0 && soaked.Damp==0 && soaked.Mud==0 && soaked.Dirt==0,
+                "standing in rain on the deck stayed dry or picked up soil");
+            deck.Observe(map,p.Key,p.Team.Role,new Motion(p,1,80),80,21);
+            Check(deck.First.Rain==soaked.Rain,"a paused shower changed the uniform");
+            deck.Observe(map,p.Key,p.Team.Role,new Motion(p,1,100),100,25);
+            Check(deck.First.Rain>0 && deck.First.Rain<soaked.Rain,"lost sight did not drain the film gradually");
+            deck.Dirty=false;
+            deck.Observe(map,p.Key,p.Team.Role,new Motion(p,1,0),0,26);
+            Check(deck.First.Layers(.78f)==0 && deck.Dirty,"rewind kept the previous shower");
             p.Duty=Duty.Moving;
             for (int i=0;i<=40;i++)
             {
@@ -73,6 +87,12 @@ namespace Siltline.Editor
             Drive(1,edge,Freight.Outbound);
             Check(run.First.Dust>0 && run.First.Damp==0 && run.Second.Mud>0 && run.Second.Damp>0,
                 "dry and muddy sides of a truck picked up the same soil");
+            var sheltered=run.First;
+            sheltered.Deposit(map,dry,1,true,0,0,false,Color.clear);
+            run.First.Deposit(map,dry,1,true,0,0,false,shower);
+            var hull=FieldView.Coating.Across(run.First,run.Second);
+            Check(run.First.Dust<sheltered.Dust && hull.Rain>0 && hull.Rain<run.First.Rain && run.Second.Rain==0,
+                "rain on one side failed to rinse dust or soaked the sheltered side");
             Drive(2,edge,Freight.Wrecked);
             Drive(3,dry,Freight.Loading);
             Check(run.First.Grade==0 && run.Second.Grade==0,"replacement truck inherited its predecessor's trip");

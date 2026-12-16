@@ -43,14 +43,15 @@ Shader "Siltline/Glazed atlas"
             float _Frostmill;
 
             #if defined(_VEHICLES) || defined(_UNIFORM)
-            void Weather(inout SurfaceData surface, half down, bool fabric, bool rubber)
+            void Weather(inout SurfaceData surface, half down, half3 normalWS, bool fabric, bool rubber)
             {
                 // Coating.Layers in FieldWear.cs packs dust, dirt, clay,
-                // moisture and panel exposure in five-bit bands.
+                // ground moisture, panel exposure and rain in five-bit bands.
                 uint layers=unity_RendererUserValue;
                 if (layers==0u) return;
                 half4 coat=half4(layers&31u,(layers>>5)&31u,(layers>>10)&31u,(layers>>15)&31u)/31.0h;
                 half exposure=half((layers>>20)&31u)/31.0h;
+                half rain=half((layers>>25)&31u)/31.0h;
 
                 // The painted drips and cloth hems run down the swatch. Use
                 // their own relief for trapped silt so it follows the folds.
@@ -59,10 +60,25 @@ Shader "Siltline/Glazed atlas"
                 half bottom=smoothstep(.28h,.96h,down);
                 half reach=rubber ? 1 : exposure;
                 half contact=reach*(reach>.99h ? 1 : .42h+.58h*bottom);
+                #if defined(_VEHICLES)
+                // Wheel spray reaches the skirts, not the roof of the cab.
+                // The bucket and running gear make direct contact instead.
+                if (reach<.99h) contact*=1-.9h*smoothstep(.22h,.85h,normalWS.y);
+                #endif
                 half grime=coat.y*contact*(.39h+.18h*seam);
                 half clay=coat.z*contact*(.48h+.19h*seam);
-                half powder=coat.x*(1-coat.w)*reach*(.28h+.08h*seam);
                 half wet=coat.w*contact;
+                if (rain>0)
+                {
+                    // Use the shower's wind axis and the panel normal. Cloth
+                    // wicks beyond the struck face as hard surfaces drain.
+                    float2 wind=_FieldWeatherUV.xy;
+                    half windward=-dot(normalWS.xz,wind)/max(length(wind),1e-5);
+                    half sky=smoothstep(-.52h,.92h,normalWS.y+.16h*windward);
+                    half film=fabric ? rain*(.3h+.7h*sky) : rain*rain*sky;
+                    wet=max(wet,film);
+                }
+                half powder=coat.x*(1-max(coat.w,wet))*reach*(.28h+.08h*seam);
 
                 // Thin dielectric deposits still show the underlying grain.
                 // Tint the sediment with the same damage as the base paint.
@@ -82,7 +98,7 @@ Shader "Siltline/Glazed atlas"
 
             // Art/mesh.py pads each swatch. Classify before mip filtering so
             // small panes don't make neighbouring trim sparkle at map scale.
-            bool Finish(float2 uv, inout SurfaceData surface, out float2 p, out half tint)
+            bool Finish(float2 uv, half3 normalWS, inout SurfaceData surface, out float2 p, out half tint)
             {
                 float2 grid=float2(uv.x,1-uv.y);
                 #if defined(_VILLAGE)
@@ -133,7 +149,7 @@ Shader "Siltline/Glazed atlas"
                     if (id==8 || id==9) return true;
                     // Company stripes, aid panels, lamps, warnings and serials.
                     bool marking=id==3 || id==6 || id==7 || (id>=24 && id<=27) || id==38 || id==50;
-                    if (!marking) Weather(surface,p.y,fabric,id==12 || id==49);
+                    if (!marking) Weather(surface,p.y,normalWS,fabric,id==12 || id==49);
                     return false;
                 #elif defined(_UNIFORM)
                     bool metal=id==17 || id==46 || id==47;
@@ -148,7 +164,7 @@ Shader "Siltline/Glazed atlas"
                     bool rubber=id==6 || id==51;
                     bool fabric=id<=5 || (id>=9 && id<=11) || id==13 || id==15 || (id>=24 && id<=26) ||
                         id==30 || id==32 || id==33 || (id>=36 && id<=39) || id==52 || id==54;
-                    if (!face && !marking && id!=19 && id!=53) Weather(surface,p.y,fabric,rubber);
+                    if (!face && !marking && id!=19 && id!=53) Weather(surface,p.y,normalWS,fabric,rubber);
                     return false;
                 #else
                     bool metal=id>=4 && id<=6;
@@ -211,7 +227,7 @@ Shader "Siltline/Glazed atlas"
                 InitializeBakedGIData(input,data);
                 float2 pane;
                 half tint;
-                [branch] if (Finish(input.uv,surface,pane,tint))
+                [branch] if (Finish(input.uv,input.normalWS,surface,pane,tint))
                 {
                     Glaze(pane,tint,data,surface);
                     #if defined(_VILLAGE)
