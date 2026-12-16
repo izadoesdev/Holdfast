@@ -1321,6 +1321,7 @@ namespace Siltline
             footing.Begin();
             assistance.Clear();
             ++wearPass;
+            wearWeather=(effects,phase);
             foreach (var f in gesturing) f.Upper.Restore();
             gesturing.Clear();
             foreach (var f in grounded)
@@ -1366,7 +1367,7 @@ namespace Siltline
                     ref readonly var report=ref g.Reports[i];
                     if (pose.Recovered || report.Recovered) { Show(f,false); continue; }
                     if (g.Stats.Human && f.Person.Key!=report.Key) Outfit(f,report.Key,pose.Kit);
-                    f.Wear.Observe(game.Map,report.Key,f.ModelRole,pose,game.Ticks,wearPass,f.Vehicle?.Track ?? 0);
+                    f.Wear.Observe(game.Map,report.Key,f.ModelRole,pose,game.Ticks,wearPass,f.Vehicle?.Track ?? 0,wearWeather);
                     Count(pose);
                     Vector3 coordinate=Sample(f,pose);
                     bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);

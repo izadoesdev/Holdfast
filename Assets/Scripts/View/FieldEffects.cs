@@ -686,6 +686,17 @@ namespace Siltline
                                             point.y*frame.x-point.x*frame.y-halfTexel);
         }
 
+        static bool StopsRain(Structure house) => house is { Collapsed:false, Model:not "Ruin" };
+
+        // Contacts can be outside the camera's rain patch, or under a
+        // different roof from the centre of the rig.
+        internal Color ContactWeather(Vector2 point,float seconds)
+        {
+            var local=WeatherAt(point,seconds);
+            if ((local.r>0 || local.g>0) && StopsRain(map.StructureAt(point,0))) return Color.clear;
+            return local;
+        }
+
         readonly List<Structure> rainRoofs=new();
 
         void Rain(in AirView air,Vector3 center,float time,Vector3 toward,float pixel,float fade)
@@ -696,7 +707,7 @@ namespace Siltline
             rainRoofs.Clear();
             foreach (var house in map.Structures)
             {
-                if (house.Collapsed || house.Model=="Ruin") continue;
+                if (!StopsRain(house)) continue;
                 float radius=reach+house.Half.magnitude+3;
                 if ((house.Center-origin).sqrMagnitude<radius*radius) rainRoofs.Add(house);
             }

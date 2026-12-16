@@ -27,7 +27,7 @@ namespace Siltline
                 old+Mathf.Max(0,limit-old)*dose/(1+dose);
 
             internal bool Sample(Battlefield map,Vector2 at,float seconds,bool contact,
-                float metres,float pressure,bool digging)
+                float metres,float pressure,bool digging,(FieldEffects source,float phase) weather)
             {
                 int before=Grade;
                 Damp=Mathf.Max(0,Damp-seconds*.019f);
@@ -39,17 +39,21 @@ namespace Siltline
                     // person or bucket lifting spoil from the cut itself.
                     if (cut<=1.09f || digging)
                     {
+                        var shower=weather.source!=null && (metres>0 || pressure>0 || digging) ?
+                            weather.source.ContactWeather(at,weather.phase) : Color.clear;
                         float bank=Mathf.Clamp01((2.08f-map.Shore(at))*.83f);
                         bool road=map.OnRoad(at) && cut<.13f;
+                        // Wet gravel transfers less clay than open soil.
+                        float wet=Mathf.Max(bank,shower.g*(road ? .06f : .24f));
                         float rub=pressure*seconds;
                         float lift=digging ? seconds : 0;
-                        float water=bank*(.65f*metres+.072f*seconds+.74f*rub)+.043f*lift;
+                        float water=wet*(.65f*metres+.74f*rub)+.072f*seconds*Mathf.Max(bank,shower.r)+.043f*lift;
                         Damp=Add(Damp,water);
                         float loose=Mathf.Clamp01(cut*1.35f);
                         float earth=metres*(road ? .001f : .006f+.016f*loose)+.12f*rub+.21f*lift;
                         Dirt=Add(Dirt,earth,digging ? 1 : .58f+.31f*pressure);
-                        Mud=Add(Mud,bank*(.29f*metres+.38f*rub)+Damp*earth+.048f*lift);
-                        float powder=metres*(road ? .025f : .006f)+.054f*lift;
+                        Mud=Add(Mud,wet*(.29f*metres+.38f*rub)+Damp*earth+.048f*lift);
+                        float powder=(metres*(road ? .025f : .006f)+.054f*lift)*FieldEffects.LooseDust(shower);
                         Dust=Add(Dust,powder*(1-Damp))/(1+water+.14f*lift);
                     }
                 }
@@ -88,7 +92,8 @@ namespace Siltline
             Vector2 anchor, facing;
             float pickup;
 
-            internal void Observe(Battlefield map,int key,Role role,in Motion pose,int tick,int pass,float track=0)
+            internal void Observe(Battlefield map,int key,Role role,in Motion pose,int tick,int pass,
+                float track=0,(FieldEffects source,float phase) weather=default)
             {
                 bool human=Profile.Roster[(int)role].Human;
                 int loss=!human && pose.Dead ? Mathf.Max(0,pose.DamageTick)+1 : 0;
@@ -125,22 +130,23 @@ namespace Siltline
                         pose.Pose is Duty.Resting or Duty.Recovering or Duty.Assisting or Duty.SeekingShelter);
                     bool down=fallen || pose.Stance==Stance.Prone;
                     float load=work ? .58f : down ? (still ? .44f : .88f) : knee ? .22f : 0;
-                    Dirty|=First.Sample(map,anchor,elapsed,ground,moved.magnitude*pickup,load*pickup,dig);
+                    Dirty|=First.Sample(map,anchor,elapsed,ground,moved.magnitude*pickup,load*pickup,dig,weather);
                     return;
                 }
 
                 var side=Vector2.Perpendicular(pose.Facing)*track;
                 var turn=Vector2.Perpendicular(pose.Facing-facing)*track;
                 facing=pose.Facing;
-                Dirty|=First.Sample(map,anchor-side,elapsed,ground,(moved-turn).magnitude*pickup,0,false);
-                Dirty|=Second.Sample(map,anchor+side,elapsed,ground,(moved+turn).magnitude*pickup,0,false);
+                Dirty|=First.Sample(map,anchor-side,elapsed,ground,(moved-turn).magnitude*pickup,0,false,weather);
+                Dirty|=Second.Sample(map,anchor+side,elapsed,ground,(moved+turn).magnitude*pickup,0,false,weather);
                 if (role==Role.Mole)
                     Dirty|=Bucket.Sample(map,anchor+pose.BucketOffset.GetValueOrDefault(),elapsed,
-                        ground && pose.Pose==Duty.Working,0,1,true);
+                        ground && pose.Pose==Duty.Working,0,1,true,weather);
             }
         }
 
         int wearPass;
+        (FieldEffects source,float phase) wearWeather;
         // Directly visible, but not yet in the camera: no need to instantiate
         // a rig. Move its history to the normal sighting on first draw. Bound
         // the cache even if the camera never visits a succession of contacts.
@@ -159,7 +165,7 @@ namespace Siltline
                     firstSight.Enqueue(enemy.Key);
                 }
                 outside.Observe(game.Map,enemy.Key,enemy.Stats.Family,enemy.Motion,game.Ticks,wearPass,
-                    enemy.Stats.Human ? 0 : 1.2f);
+                    enemy.Stats.Human ? 0 : 1.2f,wearWeather);
                 unriggedWear[enemy.Key]=outside;
                 return;
             }
@@ -168,7 +174,7 @@ namespace Siltline
                 f.Wear=prior;
                 unriggedWear.Remove(enemy.Key);
             }
-            f.Wear.Observe(game.Map,enemy.Key,f.ModelRole,enemy.Motion,game.Ticks,wearPass,f.Vehicle?.Track ?? 0);
+            f.Wear.Observe(game.Map,enemy.Key,f.ModelRole,enemy.Motion,game.Ticks,wearPass,f.Vehicle?.Track ?? 0,wearWeather);
         }
 
         void FreightWear(Figure truck,in Motion pose,Force incoming)
@@ -183,7 +189,7 @@ namespace Siltline
                 truck.Wear=fleet[key];
                 truck.Wear.Dirty=true;
             }
-            truck.Wear.Observe(game.Map,key,Role.Hauler,pose,game.Ticks,wearPass,truck.Vehicle.Track);
+            truck.Wear.Observe(game.Map,key,Role.Hauler,pose,game.Ticks,wearPass,truck.Vehicle.Track,wearWeather);
         }
 
         enum WearPart : byte { Cloth, Hull, Left, Right, Axle, Bucket, Cargo }
