@@ -583,9 +583,32 @@ namespace Siltline.Editor
             var centre=patch.Point;
             patch.Printed=28;
             patch.Press(1,Vector2.up*.3f,Vector2.up,false,6);
-            Require(patch.Axis==Vector2.right && patch.Point==centre && patch.Pressure(6)>3 &&
-                patch.Pressure(60)<patch.Pressure(6) && patch.Pressure(600)==0,
+            float strength=patch.Pressure(6);
+            Require(patch.Axis==Vector2.right && patch.Point==centre && strength>3 &&
+                patch.Pressure(60)<strength && patch.Pressure(600)==0,
                 "Repeated contact moved an existing path or the ground never weathered");
+            Require(patch.Pressure(0)==0,"Rewinding revived a fully weathered path");
+
+            foreach (bool wheel in new[]{false,true})
+            {
+                float contact=wheel ? 1.7f : 1;
+                patch=default;
+                patch.Press(1,Vector2.zero,Vector2.right,wheel,560);
+                var worn=patch;
+                float reset=patch.Pressure(0);
+                Require(reset==contact && patch.Pressure(0)==reset,
+                    "Rewinding or pausing deepened a single imprint");
+                patch.Press(1,Vector2.zero,Vector2.right,wheel,0);
+                Require(patch.Pressure(0)==2*contact,"A return to the same cell lost or multiplied a contact");
+
+                float faded=worn.Pressure(570);
+                Require(Mathf.Approximately(faded,wheel ? 1.53f : .74f) && worn.Pressure(565)==faded &&
+                    worn.Pressure(0)==faded && worn.Pressure(1)<faded,
+                    "A clock reset undid weathering or stopped further decay");
+                patch.Press(2,Vector2.right,Vector2.right,wheel,0);
+                Require(patch.Pressure(0)==contact && patch.Pressure(10)==faded,
+                    "A fresh imprint inherited pressure or aged differently after a reset");
+            }
         }
 
         static void CheckClocks(Vector2 home)

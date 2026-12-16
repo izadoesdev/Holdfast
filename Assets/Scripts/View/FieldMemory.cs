@@ -23,9 +23,22 @@ namespace Siltline
             public Vector2 Point,Axis;
             public bool Rut;
             public byte Printed;
-            float pressure,last;
+            float pressure,since,sampled;
 
-            public float Pressure(float now) => Mathf.Max(0,pressure-(now-last)*(Rut ? .017f : .026f));
+            float Remaining(float now) => Mathf.Max(0,pressure-(now-since)*(Rut ? .017f : .026f));
+
+            public float Pressure(float now)
+            {
+                // Keep forward decay anchored to the contact. On rewind, carry
+                // only the pressure that survived the last weathering sample.
+                if (now<sampled)
+                {
+                    pressure=Remaining(sampled);
+                    since=now;
+                }
+                sampled=now;
+                return Remaining(now);
+            }
 
             public void Press(int cell,Vector2 point,Vector2 axis,bool wheel,float now)
             {
@@ -46,7 +59,7 @@ namespace Siltline
                     Axis=Vector2.Lerp(Axis,axis,share).normalized;
                     Point=Vector2.Lerp(Point,point,share);
                 }
-                last=now;
+                since=sampled=now;
                 pressure=Mathf.Min(10,previous+(wheel ? 1.7f : 1));
             }
         }
