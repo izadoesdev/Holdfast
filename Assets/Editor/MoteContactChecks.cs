@@ -48,8 +48,84 @@ namespace Siltline.Editor
             finally { UnityEngine.Object.DestroyImmediate(mesh); UnityEngine.Object.DestroyImmediate(smoke); }
         }
 
+        static void FrameEvents()
+        {
+            const int end=500;
+            var pending=new Shell(Vector3.up,Vector3.zero,1,end-40,40,true,false,false);
+            var visible=pending.Seen(true);
+            var instant=new Shell(Vector3.zero,Vector3.zero,1,end,0,false,true,false);
+            var reported=new Grenade(Vector3.zero,Vector3.zero,0,end-Grenade.Fuse);
+            static FieldEffects.FrameEvents Between(int previous,float from,int now,float to) =>
+                new(previous,previous+from,now,now+to);
+
+            var first=Between(-1,0,end,0);
+            Check(first.Launch(end) && !first.Burst(visible,false) && !first.Landing(end),
+                "first display replayed an impact or missed a new launch");
+            var rewind=Between(end,0,end-1,.5f);
+            Check(!rewind.Published(end-1) && !rewind.Landing(end-1),"rewind replayed an impact");
+            var edge=Between(end-1,.5f,end-1,1);
+            Check(edge.Landing(end) && !edge.Burst(pending,true) && !edge.Published(reported.Explosion),
+                "interpolation must finish a known flight without consuming the next tick's bursts");
+            var handoff=Between(end-1,1,end,0);
+            Check(handoff.Changed && handoff.Launch(end) && !handoff.Landing(end) &&
+                handoff.Burst(visible,false) && handoff.Burst(instant,false) && handoff.Published(reported.Explosion) &&
+                !handoff.Burst(pending,false) && handoff.Burst(pending,true),
+                "equal display time lost a newly visible event, repeated a landing or bypassed visibility");
+            var pause=Between(end,0,end,0);
+            var resume=Between(end,0,end,.5f);
+            Check(!pause.Changed && !pause.Burst(visible,false) && !resume.Burst(visible,true) && !resume.Landing(end),
+                "pause, resume or reveal repeated an effect");
+            var replay=Between(end-1,.5f,end,.25f);
+            Check(replay.Landing(end) && replay.Burst(visible,false) && !Between(end,.25f,end+1,0).Burst(visible,false),
+                "ordinary playback after rewinding must emit exactly once");
+            var skipped=Between(end-1,1,end+1,.25f);
+            Check(skipped.Burst(visible,false) && !skipped.Landing(end) && !skipped.Published(end+2),
+                "catch-up lost the published burst, repeated a landing or emitted a future event");
+        }
+
+        static void BurstMotion()
+        {
+            var at=new Vector3(28,2,144);
+            var earth=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Soil);
+            var road=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Hard);
+            var snow=new FieldEffects.Wave(at,500,1.4f,FieldEffects.BurstMedium.Powder);
+            var roof=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Elevated);
+            var wake=new FieldEffects.Wave(at,500,1);
+            Check(earth.Loose && snow.Loose && !road.Loose && !roof.Loose &&
+                !roof.Sample(503,out _,out _) && roof.ColumnLife>0 &&
+                wake.Sample(503,out _,out _) && wake.ColumnLife==0,
+                "an elevated burst displaced the ground or a vehicle wake doubled its smoke");
+
+            var fan=earth.Fan(0);
+            var next=earth.Fan(1);
+            Check(fan.y!=next.y && fan.Ground().sqrMagnitude!=next.Ground().sqrMagnitude,
+                "all the earth reached the same height or radius");
+            Check(!snow.Sample(564,out _,out _) && snow.ColumnLife>64*Skirmish.Step,
+                "the pressure front should settle while its smoke still drifts");
+            Vector3 Head(int tick,out float fade)
+            {
+                float seconds=(tick-earth.Born)*Skirmish.Step;
+                earth.Column(seconds,out float rise,out fade);
+                return earth.Head(fan,seconds,rise);
+            }
+            var early=Head(502,out _);
+            var high=Head(509,out float dense);
+            var drift=Head(545,out float thinning);
+            var tail=Head(590,out float faint);
+            Check(high.y>early.y && dense>thinning && thinning>faint && faint>0 &&
+                Vector3.Dot(tail-drift,Battlefield.Breeze)>0 && !earth.Sample(545,out _,out _),
+                "smoke must rise, separate from the ground and thin downwind");
+            float age=9*Skirmish.Step;
+            earth.Column(age,out float lift,out _);
+            Check(road.Head(fan,age,lift).y<high.y && snow.Head(fan,age,lift).y>high.y &&
+                Head(509,out float replay)==high && replay==dense,
+                "material, scale or replay changed the motion unexpectedly");
+        }
+
         public static void Run()
         {
+            FrameEvents();
+            BurstMotion();
             SpriteLayers();
             var wave=new FieldEffects.Wave(Vector3.zero,500,1);
             Check(!wave.Sample(499,out _,out _) && wave.Sample(500,out _,out float origin) &&

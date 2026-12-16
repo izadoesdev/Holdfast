@@ -59,8 +59,9 @@ namespace Siltline
         readonly Vector3[] rim = new Vector3[9];
         (int shape,bool cut)[] wallStates=new (int,bool)[64];
         int cursor, pending, scarCursor, scarPending, nextMote, moteSpan;
-        bool swept, started;
+        bool swept;
         int firedThrough=-1;
+        bool started => firedThrough>=0;
         float lastUpload, lastTick;
         uint noise = 0x2545f491;
 
@@ -88,7 +89,7 @@ namespace Siltline
         // Wrecks burning now, for the crackle of their fires (FleetEffects.Wreck).
         public readonly List<Vector3> Burning = new List<Vector3>(6);
 
-        enum Kind : byte { Puff, Dust, Chip, Spark, Drop, Flame }
+        enum Kind : byte { Puff, Dust, Chip, Spark, Drop, Flame, Clump, Column }
 
         // Born is a game tick, so the field's effects pause and speed up with
         // the battle; the rest are seconds, metres and metres per second.
@@ -100,6 +101,7 @@ namespace Siltline
             public Debris Bounce;
             public Kind Kind;
             public byte Turn;
+            public BurstMedium Medium;
         }
 
         readonly LandingSurface impactSurface=new();
@@ -1035,25 +1037,41 @@ namespace Siltline
             Jolt=Mathf.Max(Jolt,Mathf.Min(1,strength*falloff));
         }
 
-        // What happened since the last frame: rounds fired and landed, and
-        // grenades gone off. Each happens once, at its own moment.
+        // A tracked shot can land at fraction 1. A burst may first become
+        // visible on the next tick at fraction 0, at the same display time.
+        internal readonly struct FrameEvents
+        {
+            readonly int previous,now;
+            readonly float before,tick;
+
+            internal FrameEvents(int previous,float before,int now,float tick)
+            {
+                this.previous=previous;
+                this.before=before;
+                this.now=now;
+                this.tick=tick;
+            }
+
+            internal bool Changed => previous!=now || tick>before;
+            internal bool Published(int at) => previous>=0 && at>previous && at<=now;
+            internal bool Launch(int at) => previous<0 || now<previous ? at==now : Published(at);
+            internal bool Landing(int at) => previous>=0 && at>before && at<=tick;
+            internal bool Burst(in Shell round,bool reveal) => (round.Burst || reveal) && Published(round.Explosion);
+        }
+
         void Spawn(Camera camera,Skirmish game,float tick,FieldView view)
         {
-            float before=started && tick>=lastTick ? lastTick : tick;
-            // A paused frame at fraction 1 and the next simulation tick at
-            // fraction 0 have the same clock, but only the latter has new shots.
-            int previous=started && game.Ticks>=firedThrough ? firedThrough : game.Ticks-1;
+            var events=new FrameEvents(firedThrough,lastTick,game.Ticks,tick);
             firedThrough=game.Ticks;
-            started=true;
             lastTick=tick;
-            if (tick<=before && previous==game.Ticks) return;
+            if (!events.Changed) return;
             var shots=game.Shots;
             for (int i=0; i<shots.Count; ++i)
             {
                 var shot=shots[i];
-                float lands=shot.LandingTick;
-                bool fire=view.ShowsLaunch(shot) && shot.Tick>previous && shot.Tick<=game.Ticks;
-                bool land=lands>before && lands<=tick;
+                int lands=shot.LandingTick;
+                bool fire=view.ShowsLaunch(shot) && events.Launch(shot.Tick);
+                bool land=events.Landing(lands);
                 if (!fire && !land) continue;
                 var rig=view.ShotRig(shot);
                 var from=view.LaunchPoint(shot,rig,out _);
@@ -1072,15 +1090,16 @@ namespace Siltline
             }
             var rounds=view.GrenadePoses;
             for (int i=0; i<rounds.Count; ++i)
-                if (rounds[i].Explosion>before && rounds[i].Explosion<=tick)
+                if (events.Published(rounds[i].Explosion))
                     Blast(camera,rounds[i].Landing,rounds[i].Explosion,BlastCharge.Grenade.Scale);
             var shells=game.Shells;
             for (int i=0; i<shells.Count; ++i)
             {
                 var round=shells[i];
-                if (round.Flight>0 && (round.Launch || view.RevealEnemies) && round.Tick>previous && round.Tick<=game.Ticks &&
+                if (round.Flight>0 && (round.Launch || view.RevealEnemies) && events.Launch(round.Tick) &&
                     (!view.AirFeed || game.AirSeesPoint(round.Muzzle))) Thump(camera,round);
-                if ((round.Burst || view.RevealEnemies) && round.Explosion>before && round.Explosion<=tick) Bombard(camera,round);
+                if (events.Burst(round,view.RevealEnemies))
+                    Blast(camera,round.Landing,round.Explosion,BlastCharge.Mortar.Scale);
             }
         }
 
@@ -1098,51 +1117,13 @@ namespace Siltline
             Shake(camera,round.Muzzle,.16f);
         }
 
-        // A 60 mm round bursting on contact. Heavier than a grenade: the flash,
-        // a steep fountain of earth and dirty smoke, fragments streaking out
-        // tens of metres, a scorch and a grey cloud that drifts off slowly.
-        void Bombard(Camera camera,in Shell round)
-        {
-            var center=round.Landing;
-            float born=round.Explosion;
-            Blast(camera,center,born,BlastCharge.Mortar.Scale);
-            if (!InView(camera,center) || InRiver(center)) return;
-            var spot=center.Ground();
-            float floor=Mathf.Min(center.y,map.Elevation(spot));
-            Cloud(center+Vector3.up*.6f,Vector3.zero,born,.1f,1.4f,9,0,new Color(3.6f,2.3f,.9f,.95f));
-            Cloud(center+Vector3.up*.8f,Vector3.up*2,born,.35f,.9f,3,1.4f,new Color(3,1.2f,.3f,.8f));
-            // The fountain: earth and smoke thrown steeply up, five to eight
-            // metres, darker at its core.
-            for (int k=0; k<Mathf.Max(6,Particles); ++k)
-            {
-                var lift=Spread()*(.8f+Noise()*1.6f)+Vector3.up*(10+Noise()*9);
-                Cloud(center+Vector3.up*.4f,lift,born,2.6f+Noise()*1.6f,.8f+Noise()*.6f,1.1f,2.1f,
-                    Color.Lerp(new Color(.46f,.38f,.29f,.78f),new Color(.18f,.15f,.12f,.8f),Noise()));
-            }
-            // The blast cloud rolling out low around the burst.
-            for (int k=0; k<7; ++k)
-                Cloud(center+Vector3.up*.7f+Spread()*.5f,Spread()*(3+Noise()*3)+Vector3.up*(1+Noise()*1.5f),born,
-                    5+Noise()*3,1.3f+Noise()*.5f,.75f,1.3f,new Color(.36f,.32f,.27f,.62f));
-            for (int k=0; k<40; ++k)
-                Clod(center+Vector3.up*.3f,Spread()*(1.5f+Noise()*5)+Vector3.up*(7+Noise()*10),born,floor,.08f+Noise()*.12f,
-                    new Color(.15f,.11f,.08f,1),.9f);
-            for (int k=0; k<22; ++k)
-                Ember(center+Vector3.up*.25f,(Spread()+Vector3.up*(.05f+Noise()*.45f)).normalized*(28+Noise()*34),born,
-                    .22f+Noise()*.2f,9.8f,floor,.07f,Fragment);
-            // What hangs afterwards and drifts off on the wind.
-            for (int k=0; k<5; ++k)
-                Cloud(center+Vector3.up*(1.5f+k*.9f)+Spread()*.8f,Vector3.up*(.4f+Noise()*.5f)+Spread()*.5f,born+.6f+k*.5f,
-                    11+Noise()*5,2+Noise()*.8f,.28f,.3f,new Color(.4f,.38f,.35f,.4f));
-            Shake(camera,center,1.15f);
-        }
-
-        // Lower particle quality thins every burst: the mote written then is a
-        // spare that is never drawn.
+        // A column thins its individual fans at draw time. For single
+        // particles a discarded mote goes to a spare that is never drawn.
         Mote spare;
 
         ref Mote Add(Kind kind,Vector3 at,Vector3 velocity,float born,float life,float size,Color tint)
         {
-            if (Particles<12 && Noise()*12>=Particles)
+            if (kind!=Kind.Column && Particles<12 && Noise()*12>=Particles)
             {
                 spare=default;
                 return ref spare;
@@ -1192,10 +1173,10 @@ namespace Siltline
 
         // Resolve only visible loose particles. The floor at the source is a
         // launch constraint, never a horizontal plane across the whole field.
-        void Clod(Vector3 at,Vector3 velocity,float born,float floor,float size,Color tint,float rest=.35f)
+        void Clod(Vector3 at,Vector3 velocity,float born,float floor,float size,Color tint,float rest=.35f,bool tumble=false)
         {
             const float lifetime=8;
-            ref var m=ref Add(Kind.Chip,at,velocity,born,rest,size,tint);
+            ref var m=ref Add(tumble ? Kind.Clump : Kind.Chip,at,velocity,born,rest,size,tint);
             if (m.Life<=0) return;
             m.Fall=9.8f;
             Land(ref m,floor,size*.56f,lifetime);
@@ -1642,36 +1623,70 @@ namespace Siltline
                     new Color(.2f,.15f,.1f,1));
         }
 
-        // A pressure front travels ahead of the slow smoke, with a bright
-        // leading edge and a broken, rising wake. Its clock is the battle's.
+        // Wrecks and hull hits supply their own fire and smoke. They share
+        // only the displacement along the ground with a field burst.
+        internal enum BurstMedium : byte { Wake, Soil, Powder, Hard, Elevated }
+
         internal readonly struct Wave
         {
             public readonly Vector3 Center;
             public readonly float Born,Scale,Seed;
+            internal readonly BurstMedium Medium;
+            internal bool Loose => Medium is BurstMedium.Soil or BurstMedium.Powder;
 
-            internal Wave(Vector3 at,float born,float scale)
+            internal Wave(Vector3 at,float born,float scale,BurstMedium medium=BurstMedium.Wake)
             {
-                Center=at; Born=born; Scale=scale;
+                Center=at; Born=born; Scale=scale; Medium=medium;
                 Seed=Mathf.Repeat(at.x*.16f+at.z*.31f+born*.047f,1);
             }
 
             internal bool Sample(float tick,out float age,out float radius)
             {
-                // The front lifts quickly. Suspended dust and mist take
-                // longer to disperse, even after the flash has gone out.
                 age=(tick-Born)*Skirmish.Step/(.51f+1.11f*Scale);
                 float tail=1-age;
-                radius=Scale*(.54f+9.1f*(1-tail*tail*tail*tail));
-                return age>=0 && age<1;
+                radius=Scale*(.22f+5.7f*(1-tail*tail*tail*tail));
+                return Medium!=BurstMedium.Elevated && age>=0 && age<1;
+            }
+
+            // Uneven fans share a heading from the first spray of clods
+            // through the rolling cloud. A steeper fan travels less far out.
+            internal Vector3 Fan(int i)
+            {
+                float a=Seed*6.2832f+i*2.4f+Variation(Seed,i+9)*.88f;
+                float lift=Mathf.Repeat(Seed*3.38f+i*.382f,1);
+                float reach=(.54f+.68f*Variation(Seed,i+21))*(1-.45f*lift);
+                return new Vector3(Mathf.Cos(a)*reach,.39f+.81f*lift,Mathf.Sin(a)*reach);
+            }
+
+            internal float ColumnLife => Medium==BurstMedium.Wake ? 0 : 2.1f+3.7f*Scale;
+
+            internal void Column(float seconds,out float rise,out float fade)
+            {
+                rise=1-Mathf.Exp(-3.4f*seconds);
+                fade=ColumnLife>0 ? 1-Mathf.SmoothStep(0,1,seconds/ColumnLife) : 0;
+            }
+
+            // The leading parcel brakes rapidly, turns out over the slower
+            // stem and is carried away by the same wind as drifting smoke.
+            internal Vector3 Head(Vector3 fan,float seconds,float rise)
+            {
+                float roll=Mathf.SmoothStep(0,1,(seconds-.2f)/(.64f+.48f*fan.y));
+                float height=Medium==BurstMedium.Hard ? 2.8f : 4.65f;
+                var outward=new Vector3(fan.x,0,fan.z);
+                var offset=outward*(.45f+rise*1.38f+2.6f*roll*(1-roll));
+                offset.y=.12f+fan.y*(height*(.19f+.81f*rise)-.85f*roll);
+                return Center+offset*Scale+Vector3.up*(seconds*.46f)+
+                    Wind*((seconds-rise/3.4f)*(.78f+.51f*fan.y));
             }
         }
 
         readonly List<Wave> waves=new(64);
-        void Shockwave(Vector3 at,float born,float size)
+        Wave Shockwave(Vector3 at,float born,float size,BurstMedium medium=BurstMedium.Wake)
         {
-            // Like the mote pool, reuse the oldest effect during a pile-up.
             if (waves.Count==waves.Capacity) waves.RemoveAt(0);
-            waves.Add(new Wave(at,born,size));
+            var wave=new Wave(at,born,size,medium);
+            waves.Add(wave);
+            return wave;
         }
 
         void DrawWaves(float tick,float pixel)
@@ -1679,50 +1694,95 @@ namespace Siltline
             for (int index=waves.Count-1;index>=0;index--)
             {
                 var wave=waves[index];
-                if (!wave.Sample(tick,out float age,out float radius))
-                {
-                    waves.RemoveAt(index);
-                    continue;
-                }
-                float strength=Mathf.Min(1,age*39)*(1-age*age)*(1-.46f*age);
-                float width=wave.Scale*(.25f+1.64f*age);
-                int count=pixel>.08f || wave.Scale<.55f ? 20 : 32;
-                float span=(radius+.15f)*(Mathf.PI*2.15f/count);
-                for (int i=0;i<count;i++)
-                {
-                    float n=Variation(wave.Seed,i);
-                    float a=wave.Seed*6.28f+i*(2*Mathf.PI/count);
-                    var dir=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
-                    float ripple=.027f*Mathf.Sin(5*a)+.02f*Mathf.Cos(3*a)+.025f*n;
-                    var p=wave.Center+dir*(radius*(1+ripple))+Wind*(.24f*age*age);
-                    var spot=p.Ground();
-                    if (spot.x<0 || spot.y<0 || spot.x>Battlefield.Width || spot.y>Battlefield.Height) continue;
-                    p.y=map.Elevation(spot);
-                    bool water=InRiver(p), deck=!water && map.Bridge(spot);
-                    p.y=(water ? 0 : p.y)+.13f;
-                    bool powder=snow!=null && !water && !deck && map.CutWeight(spot)<.1f;
-                    var edge=Vector3.Cross(Vector3.up,dir)*span;
-                    var rim=water ? new Color(1.32f,1.6f,1.8f) : powder ? new Color(1.43f,1.63f,1.9f) : new Color(1.16f,.94f,.63f);
-                    rim.a=strength*(.08f+.23f*n)*(1-age)*Mathf.Max(1,wave.Scale);
-                    Puff(p,edge,dir*Mathf.Max(pixel*1.5f,width*.72f),rim);
-                    if (deck || n<.13f) continue;
-                    float density=strength*(map.OnRoad(spot) ? .34f : .66f)*(.37f+n*.63f);
-                    var wake=water ? new Color(.56f,.81f,.94f,density) :
-                        powder ? new Color(.68f,.79f,.94f,density) : Soil(density);
-                    var rise=Vector3.up*(width*(.5f+1.13f*n));
-                    Puff(p-dir*width+rise*.44f,edge*(1+n*.42f),dir*width*1.8f-rise,wake);
-                    // Tufts of material lift behind the fast edge, losing speed
-                    // as the front crosses different patches of ground.
-                    if (n>.42f)
-                    {
-                        var foot=p-dir*(width*(1+2*Variation(wave.Seed,i+31)));
-                        Vapour(foot,edge*.92f,foot+rise*1.8f+dir*width,edge*.55f,wake,Color.clear);
-                    }
-                }
+                if (!wave.Sample(tick,out float age,out float radius)) waves.RemoveAt(index);
+                else if (age>0) DrawDisplacement(wave,age,radius,pixel);
             }
         }
 
-        // Flash, ground ring, debris and smoke share the charge's scale.
+        // The fast front is invisible in clear air. Draw only the loose
+        // patches it picks up, with gaps between them and a low trailing foot.
+        void DrawDisplacement(in Wave wave,float age,float radius,float pixel)
+        {
+            float strength=Mathf.Min(1,age*32)*(1-age)*(1-age);
+            float width=wave.Scale*(.29f+1.17f*age);
+            int count=4+Particles/2;
+            for (int i=0;i<count;i++)
+            {
+                var fan=wave.Fan(i);
+                var dir=new Vector3(fan.x,0,fan.z);
+                var p=wave.Center+dir*radius+Wind*(age*age*.8f);
+                var spot=p.Ground();
+                if (spot.x<0 || spot.y<0 || spot.x>Battlefield.Width || spot.y>Battlefield.Height) continue;
+                if (map.Bridge(spot)) continue;
+                p.y=map.Elevation(spot);
+                bool water=InRiver(p);
+                p.y=(water ? 0 : p.y)+.08f;
+                bool powder=snow!=null && !water && map.CutWeight(spot)<.1f;
+                float density=strength*(map.OnRoad(spot) ? .28f : .69f);
+                var dust=water ? new Color(.56f,.81f,.94f,density) :
+                    powder ? new Color(.68f,.79f,.94f,density) : Soil(density);
+                var edge=Vector3.Cross(Vector3.up,dir)*Mathf.Max(pixel*2,width*(.83f+fan.y));
+                var rise=Vector3.up*(width*fan.y*1.55f);
+                var foot=p-dir*Mathf.Min(radius,width*2.4f);
+                foot.y=(water ? 0 : map.Elevation(foot.Ground()))+.05f;
+                Vapour(foot,edge*.55f,p+rise,edge,dust,Color.clear);
+                Puff(p+rise*.39f,edge,dir*width-rise*.72f,dust);
+            }
+        }
+
+        int ColumnFans => 3+Particles/3;
+
+        void DrawColumn(in Wave wave,float seconds,float pixel)
+        {
+            wave.Column(seconds,out float rise,out float fade);
+            bool powder=wave.Medium==BurstMedium.Powder;
+            float size=wave.Scale;
+            var foot=wave.Center+Vector3.up*(.13f*size);
+            float flash=Mathf.Clamp01(1-seconds/.16f);
+            if (flash>0)
+            {
+                float r=Mathf.Max(pixel*3,size*(1.52f-.83f*flash));
+                Puff(foot,puffRight[0]*r,puffUp[0]*r,new Color(5,3.1f,1.36f,flash));
+                Puff(foot,puffRight[1]*(r*1.6f),puffUp[1]*r,new Color(4.6f,1.13f,.21f,flash*.76f));
+            }
+
+            float density=Mathf.Clamp01(seconds*11);
+            float stem=1-Mathf.SmoothStep(0,1,seconds/.86f);
+            var dark=wave.Loose ? new Color(.094f,.064f,.045f) : new Color(.115f,.112f,.105f);
+            var dust=wave.Loose ? new Color(.37f,.29f,.205f) : new Color(.4f,.385f,.35f);
+            var haze=powder ? new Color(.68f,.74f,.8f) : new Color(.43f,.405f,.37f);
+            for (int i=0;i<ColumnFans;i++)
+            {
+                float n=Variation(wave.Seed,i+34);
+                // Thin parcels disperse first, leaving separated wisps.
+                float opacity=Mathf.Clamp01(fade-(1-fade)*n);
+                if (opacity<=0) continue;
+                var p=wave.Head(wave.Fan(i),seconds,rise);
+                float r=Mathf.Max(pixel*1.8f,size*(.24f+rise*(.54f+.53f*n)+seconds*.19f));
+                var shade=Color.Lerp(dark,haze,1-fade);
+                var top=Color.Lerp(dust,haze,powder ? .2f+.72f*n : .46f*n);
+                shade.a=density*opacity*(1-.48f*rise);
+                top.a=density*opacity*(.78f-.37f*rise);
+                if (stem>0)
+                {
+                    var tipAt=p+Vector3.up*r;
+                    var edge=Vector3.Cross(tipAt-foot,smokeForward).normalized*r;
+                    var tip=Color.Lerp(dark,dust,n*.56f);
+                    tip.a=stem;
+                    var root=Color.Lerp(dark,new Color(3.3f,.72f,.12f),flash);
+                    root.a=stem;
+                    Vapour(foot,edge*.46f,tipAt,edge*(1.12f-.63f*stem),root,tip);
+                }
+                if (density<=0) continue;
+                Volume(p,r,shade,top,i,seconds);
+                // A slower curl under each head trails toward the ground.
+                var tail=Vector3.Lerp(foot,p,.32f+n*.26f)+Wind*(seconds*.28f);
+                shade.a*=.79f;
+                top.a*=.8f;
+                Volume(tail,r*(1.08f+.39f*rise),shade,top,i+8,seconds*.7f);
+            }
+        }
+
         void Blast(Camera camera,Vector3 center,float born,float size,float reach=0)
         {
             bool water=InRiver(center);
@@ -1734,7 +1794,10 @@ namespace Siltline
                 powder=Scorch(spot,1.45f*size);
             }
             if (!InView(camera,center)) return;
-            Shockwave(center,born,size);
+            var medium=water ? BurstMedium.Wake : center.y>floor+.6f ? BurstMedium.Elevated :
+                map.Bridge(spot) ? BurstMedium.Hard : powder ? BurstMedium.Powder :
+                map.OnRoad(spot) ? BurstMedium.Hard : BurstMedium.Soil;
+            var wave=Shockwave(center,born,size,medium);
             Shake(camera,center,size*1.38f,reach);
             if (water)
             {
@@ -1747,28 +1810,26 @@ namespace Siltline
                 return;
             }
             if (center.y<floor+3) landscape.Stir(spot,born,Mathf.Min(6,size*6));
-            FireBurst(camera,center+Vector3.up*.43f,Vector3.up*1.4f,born,size*1.49f);
-            var ground=spot.World(floor+.15f);
-            float turn=Noise()*6.2832f;
-            int ring=(int)(14*size);
-            for (int k=0; k<ring; ++k)
+            // The drifting column outlives the pressure front. Keep it in
+            // the smoke pool so the front can settle independently.
+            ref var column=ref Add(Kind.Column,center,default,born,wave.ColumnLife,size,default);
+            column.Medium=medium;
+            // The solid pieces separate from the braked dust and tumble back
+            // onto the actual surface. Only loose ground throws dark clumps.
+            var source=center+Vector3.up*(.18f*size);
+            float speed=Mathf.Sqrt(size);
+            for (int k=0;k<(wave.Loose ? 18 : 6)*size;k++)
             {
-                float a=turn+k*6.2832f/ring;
-                var away=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
-                Cloud(ground+away*.5f,away*(9+Noise()*4)*size+Vector3.up*.2f,born,1.2f+Noise()*.5f,
-                    .45f*size,1.5f*size,3.4f,powder ? new Color(.81f,.89f,.95f,.83f) : Soil(.6f));
-                if (powder)
-                    Clod(ground+away*.63f,away*(2+Noise()*4)*size+Vector3.up*(2+Noise()*4),born,
-                        floor,.034f+Noise()*.067f,new Color(.79f,.85f,.94f,1),.28f);
+                var fan=wave.Fan(k%ColumnFans);
+                var velocity=fan*(speed*(4+Noise()*3));
+                velocity.y*=1.55f;
+                bool ice=medium==BurstMedium.Powder && k%3==1;
+                var tint=ice ? new Color(.75f,.83f,.92f) : wave.Loose ?
+                    Color.Lerp(new Color(.045f,.03f,.017f),new Color(.21f,.15f,.083f),Noise()) : new Color(.24f,.23f,.21f);
+                Clod(source,velocity+Scatter()*speed,born,floor,(.045f+Noise()*.091f)*speed,tint,.55f,true);
             }
-            for (int k=0; k<16*size; ++k)
-                Clod(center+Vector3.up*.2f,Spread()*(1.5f+Noise()*3)+Vector3.up*(4.5f+Noise()*4.5f)*size,born,floor,(.03f+Noise()*.045f)*Mathf.Max(1,size),
-                    new Color(.16f,.12f,.08f,1),.5f);
-            for (int k=0; k<13*size; ++k)
-                Ember(center+Vector3.up*.3f,(Spread()+Vector3.up*(.4f+Noise()*.6f)).normalized*(7+Noise()*9),born,.37f+Noise()*.34f,9.8f,floor,.064f,Fragment);
-            for (int k=0; k<6*size; ++k)
-                Cloud(center+Vector3.up*(.4f+k*.3f)+Spread()*.3f,Vector3.up*(1+Noise()*1.3f)+Spread()*.4f,born,(4+Noise()*1.8f)*(.5f+.5f*size),
-                    (.5f+Noise()*.2f)*size,.42f,.75f,new Color(.21f,.18f,.16f,.36f));
+            for (int k=0;k<11*size;k++)
+                Ember(source,wave.Fan(k)*(speed*(8+Noise()*9)),born,.11f+Noise()*.17f,9.8f,floor,.047f,Fragment);
         }
 
         // One footprint for snow displacement, exposed soil and fallout. The
@@ -1944,6 +2005,11 @@ namespace Siltline
                 if (age>=m.Life) { m.Life=0; continue; }
                 if (moteSpan==0) moteSpan=nextMote-i;
                 if (age<0) continue;
+                if (m.Kind==Kind.Column)
+                {
+                    DrawColumn(new Wave(m.At,m.Born,m.Size,m.Medium),age,pixel);
+                    continue;
+                }
                 float k=age/m.Life;
                 var p=Where(m,age);
                 var c=m.Tint;
@@ -1986,6 +2052,7 @@ namespace Siltline
                         Streak(tail,p,toward,width,new Color(c.r,c.g,c.b,.35f),c);
                         break;
                     }
+                    case Kind.Clump:
                     case Kind.Chip:
                     {
                         float s=Mathf.Max(m.Size,speck);
@@ -2014,6 +2081,19 @@ namespace Siltline
                                 w=Vector3.Cross(toward,axis)*.65f;
                                 p-=travel*.5f;
                             }
+                        }
+                        if (m.Kind==Kind.Clump && age<m.Land)
+                        {
+                            // A rotating face catches light, then presents a
+                            // narrow edge. Leave the contact pose to the slope.
+                            float spin=m.Turn+age*(8+m.Turn);
+                            float face=Mathf.Cos(spin);
+                            var across=u*face+w*Mathf.Sin(spin);
+                            var edge=Vector3.Cross(toward,across)*(.24f+.58f*Mathf.Abs(face));
+                            var lit=c*(1+.37f*face);
+                            lit.a=c.a;
+                            Quad(p-across-edge*.52f,p-across*.64f+edge,p+across+edge*.38f,p+across*.47f-edge,c,lit);
+                            break;
                         }
                         // Draw loose grit with the weather mesh so smoke can
                         // soften its edges instead of solid diamonds on top.
@@ -2216,7 +2296,7 @@ namespace Siltline
         void Explosion(Camera camera,Grenade round,float tick,Vector3 right,Vector3 up)
         {
             float age=(tick-round.Explosion)*Skirmish.Step;
-            if (age>=1.55f) return;
+            if (age>=.23f) return;
             var center=round.At(tick);
             if (age<0)
             {
@@ -2234,38 +2314,15 @@ namespace Siltline
                 Quad(center-u+v*.7f,center+u+v*.7f,center+u+v,center-u+v,rim,rim);
                 return;
             }
-            bool water=InRiver(center);
-            if (water) center.y=0;
-            center+=Vector3.up*.38f;
-            float flash=Mathf.Clamp01(1-age/.23f);
-            float fade=Mathf.Clamp01(1-age/(water ? .72f : 1.55f));
-            if (fade<=0) return;
-            right.Normalize();
-            up.Normalize();
-            var cloud=water ? new Color(.72f,.86f,.91f,.56f) : new Color(.26f,.21f,.16f,.51f);
-            var tint=Color.Lerp(cloud,new Color(3.4f,.63f,.12f,.8f),flash);
-            tint.a*=fade*fade*(water ? 1 : Mathf.Lerp(.32f,1,age*2));
-            for (int j=0;j<Particles*5/6;j++)
+            // The burst owns the material and smoke. Keep the light sampled
+            // here so it follows the same view filter as the flying marker.
+            float flash=1-age/.23f;
+            if (InRiver(center))
             {
-                float a=j*2.4f+round.Tick;
-                var radial=new Vector3(Mathf.Cos(a),.32f+j%5*.3f,Mathf.Sin(a));
-                var point=center+radial*(.23f+Mathf.Min(1,age*2.6f)*(1+j%3*.4f));
-                float size=(.5f+age*.96f)*(1+j%4*.18f);
-                point+=new Vector3(age*age*.67f,age*.86f,0);
-                Puff(point,right*size,up*size,tint);
-                if (age>.46f) continue;
-                var grit=center+radial*(age*(5+j%6))-Vector3.up*(age*age*12);
-                var c=water ? cloud : Color.Lerp(new Color(.12f,.08f,.05f,1),new Color(3,1.71f,.44f,1),flash);
-                c.a*=1-age/.46f;
-                var tail=c;
-                tail.a=0;
-                Streak(grit-radial*.22f,grit,smokeForward,.014f+j%3*.004f,tail,c);
+                center.y=0;
+                Puff(center+Vector3.up*.38f,right,up,new Color(3,1.86f,.91f,flash));
             }
-            if (flash>0)
-            {
-                Puff(center+up*.37f,right*1.54f,up*1.54f,new Color(5,2.46f,.82f,flash));
-                Illuminate(camera,center,82*flash*flash);
-            }
+            Illuminate(camera,center+Vector3.up*.38f,82*flash*flash);
         }
 
         public void Dispose()
