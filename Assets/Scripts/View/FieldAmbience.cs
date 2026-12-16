@@ -6,6 +6,7 @@ namespace Siltline
     internal sealed class FieldAmbience
     {
         internal enum Sound { Wind, River, Clearing, Song, Feed, Iris, Rain }
+        const float TrillStart=.49f;
         readonly FieldVoice wind, river, clearing, song, feed, rain;
         internal readonly AudioClip Iris;
         public readonly FieldAcoustics Ear=new();
@@ -82,8 +83,8 @@ namespace Siltline
                 else if (kind==Sound.Song)
                 {
                     // Frequency-swept whistles, with soft attacks and a short trill.
-                    bool trill=t>.49f;
-                    float u=trill ? (t-.49f)*9 : t*4;
+                    bool trill=t>=TrillStart;
+                    float u=trill ? (t-TrillStart)*9 : t*4;
                     float note=u%1;
                     float pitch=trill ? 2810-1020*note+160*Mathf.Sin(31*t) :
                         1850+700*Mathf.Sin(note*3.7f)+325*Mathf.Floor(u);
@@ -175,7 +176,7 @@ namespace Siltline
         {
             if (!start && !voice.Source.isPlaying) return;
             level*=Mathf.InverseLerp(radius,0,(point.Ground()-Ear.Focus).magnitude);
-            if (level<=0) { voice.Release(); return; }
+            if (point==default || level<=0) { voice.Release(); return; }
             var path=Ear.Trace(point);
             voice.Set(level*path.Gain,path.Pan,path.Cutoff);
             if (start) voice.Source.Play();
@@ -194,9 +195,13 @@ namespace Siltline
             var at=rig.SoundFocus;
             float span=rig.SoundSpan;
             bool airborne=rig.AirCenter.HasValue;
-            Ear.Listen(map,at,rig.SoundRight,span,stopped || muted,game.Sites,game.Viewer);
-            Foley.Begin(phase,fast,stopped || muted);
-            if (stopped || muted)
+            // Combat shares the listener, but has its own volume control.
+            bool quiet=stopped || muted;
+            Ear.Listen(map,at,rig.SoundRight,span,quiet,game.Sites,game.Viewer);
+            float volume=FieldAudio.EffectsVolume;
+            quiet|=volume<=0;
+            Foley.Begin(phase,fast,quiet);
+            if (quiet)
             {
                 if (!paused) Stop();
             }
@@ -210,6 +215,7 @@ namespace Siltline
                 feed.Release();
             }
             bool entering=paused || Ear.Cut;
+            if (entering) songAt=clearingAt=default;
             float near=Mathf.InverseLerp(92,10,span);
             if (airborne) near*=.28f;
             float closest=38;
@@ -225,42 +231,37 @@ namespace Siltline
                 clearingAt=item.prop.Point.World(map.Elevation(item.prop.Point)+.56f);
                 clearing.Source.pitch=Battlefield.Tree(item.prop.model) ? .8f : 1.24f;
             }
-            if (Ear.Silent) return;
+            if (quiet || Ear.Silent) return;
             // The breeze arrives from up-valley, opposite the lean in Landscape.
             float gust=Landscape.Gust(phase,at.x,at.y);
             var upstream=at-new Vector2(11,3.96f);
             var air=Ear.Trace(upstream.World(map.Elevation(upstream)+1.6f));
             float breeze=(.12f+.19f*near)*(.7f+.46f*gust)*Mathf.InverseLerp(150,92,span);
-            wind.Set(breeze*air.Gain,air.Pan*.24f,air.Cutoff);
+            wind.Set(breeze*air.Gain*volume,air.Pan*.24f,air.Cutoff);
             if (!wind.Source.isPlaying) wind.Source.Play();
             var sky=effects?.WeatherAt(at,phase) ?? Color.clear;
             var ground=sky.r>0 ? effects.ContactWeather(at,phase) : Color.clear;
-            var shower=RainMix(sky,ground,near,FieldAudio.EffectsVolume);
+            var shower=RainMix(sky,ground,near,volume);
             if (shower.gain>0)
             {
                 rain.Set(shower.gain,air.Pan*.12f,shower.cutoff);
                 if (!rain.Source.isPlaying) rain.Source.Play();
             }
-            else if (FieldAudio.EffectsVolume<=0 && rain.Source.isPlaying) rain.Source.Stop();
             else rain.Release();
-            if (airborne && FieldAudio.EffectsVolume>0)
+            if (airborne)
             {
-                float level=(.19f-.29f*near)*FieldAudio.EffectsVolume;
+                float level=(.19f-.29f*near)*volume;
                 feed.Set(level*(.88f+.22f*gust),air.Pan*.13f,1550+2700*near);
                 if (!feed.Source.isPlaying) feed.Source.Play();
             }
-            else if (feed.Source.isPlaying)
-            {
-                if (FieldAudio.EffectsVolume<=0) feed.Source.Stop();
-                else feed.Release();
-            }
+            else feed.Release();
             float water=.37f*near*Mathf.InverseLerp(18,0,map.Shore(at));
             if (water>0)
             {
                 int i=Mathf.Clamp((int)at.y,0,Battlefield.Height-1);
                 float x=Mathf.Lerp(map.Layout.middle[i],map.Layout.middle[i+1],at.y-i);
                 var flow=Ear.Trace(new Vector3(x,0,at.y));
-                river.Set(water*flow.Gain,flow.Pan*.72f,flow.Cutoff);
+                river.Set(water*flow.Gain*volume,flow.Pan*.72f,flow.Cutoff);
                 if (!river.Source.isPlaying) river.Source.Play();
             }
             else river.Release();
@@ -273,16 +274,16 @@ namespace Siltline
                 if (sing)
                 {
                     song.Source.pitch=.95f+.18f*Mathf.Cos(phrase*4.35f);
-                    song.Source.timeSamples=phrase%3==0 ? song.Source.clip.samples/2 : 0;
+                    song.Source.timeSamples=phrase%3==0 ? Mathf.CeilToInt(TrillStart*song.Source.clip.frequency) : 0;
                 }
             }
             // A listener stepping indoors doesn't dry the tree outside.
             if (sing || song.Source.isPlaying)
             {
                 float birds=songAt==default ? 0 : BirdSong(effects?.WeatherAt(songAt.Ground(),phase).r ?? 0);
-                Local(song,songAt,.058f*near*Landscape.DaylightFactor*birds,36,sing);
+                Local(song,songAt,.058f*near*Landscape.DaylightFactor*birds*volume,36,sing);
             }
-            Local(clearing,clearingAt,.72f*near,38,closest<38);
+            Local(clearing,clearingAt,.72f*near*volume,38,closest<38);
             paused=false;
         }
 

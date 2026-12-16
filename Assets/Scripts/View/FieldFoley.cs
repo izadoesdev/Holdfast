@@ -50,31 +50,38 @@ namespace Siltline
         {
             foreach (var voice in voices) voice.Source.Stop();
             echo.Source.Stop();
-            reflecting=-1;
-            speaker=null;
             gain=breath=0;
             accepting=active=false;
             System.Array.Clear(next,0,next.Length);
             System.Array.Clear(picks,0,picks.Length);
+            ForgetContacts();
+        }
+
+        void ForgetContacts()
+        {
+            reflecting=-1;
+            speaker=null;
             System.Array.Clear(playing,0,playing.Length);
         }
 
         public void Begin(float phase,bool fast,bool stopped)
         {
-            float mix=ear.Silent ? 0 : FieldAudio.EffectsVolume*Mathf.InverseLerp(32,9,ear.Span);
-            if (stopped || phase<clock || FieldAudio.EffectsVolume<=0)
+            if (stopped || phase<clock)
             {
                 if (active) Reset();
                 clock=phase;
                 return;
             }
-            if (active && (mix<=0 || ear.Cut))
+            // Prime one continuous pose on entry. Old contacts can fade
+            // across a cut, but must never be traced from the new view.
+            float mix=ear.Silent ? 0 : Mathf.InverseLerp(32,9,ear.Span);
+            accepting=gain>0 && mix>0 && !ear.Cut;
+            if (active && !accepting)
             {
+                if (gain>0) ForgetContacts();
                 foreach (var voice in voices) voice.Release();
                 echo.Release();
             }
-            // Prime one continuous pose on entry, never play the transition.
-            accepting=gain>0 && mix>0 && !ear.Cut;
             active|=mix>0;
             gain=mix*(fast ? .105f : .18f);
             breath=fast ? 0 : Mathf.InverseLerp(14,7,ear.Span);
@@ -126,14 +133,15 @@ namespace Siltline
         public void Flush()
         {
             if (!accepting) return;
+            if (reflecting<0) echo.Release();
             for (int i=0;i<voices.Length;i++)
             {
                 if (!voices[i].Source.isPlaying) continue;
                 ref var pick=ref playing[i];
                 if (pick.Tone==FoleyTone.Breath)
                 {
-                    if (!present) { voices[i].Source.Stop(); continue; }
-                    pick.Point=speaker.position;
+                    if (present) pick.Point=speaker.position;
+                    else pick=default;
                 }
                 float level=Level(pick.Tone,pick.Point,pick.Load);
                 if (level<.002f)
@@ -188,7 +196,8 @@ namespace Siltline
 
         void Mix(int slot,float level,FieldAcoustics.Path path)
         {
-            level*=path.Gain;
+            // Scale the chosen contact and its echo after the audibility checks.
+            level*=path.Gain*FieldAudio.EffectsVolume;
             if (slot==reflecting)
             {
                 // Share the original level between the direct sound and one
