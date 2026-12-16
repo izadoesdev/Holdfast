@@ -463,11 +463,33 @@ namespace Siltline
 
         // Zero selects setup, positive numbers select discovered hosts. Typing
         // takes Enter back to the address field, even with a host highlighted.
-        int lanChoice;
-        string lanAddress,lanHost;
+        int lanChoice,lanFirstRow;
+        string lanAddress;
+        (string address,LanOffer offer) lanHost;
+        readonly (string address,LanOffer offer)[] lanRows=new (string,LanOffer)[3];
         bool LanCanStart => play.Lan.Hosting && play.Lan.Stage==LanStage.Ready && play.Lan.StartBlocker==null;
+        // Revisions are positive. The sign distinguishes Ready from Not ready on the same revision.
+        internal int LanReadyId => play.Lan.Seats[play.Lan.LocalSeat].Ready ? -play.Lan.Revision : play.Lan.Revision;
 
-        bool SyncLanChoice()
+        // Poll runs before input. Resolve the host that was drawn, even if its row moved.
+        int FindLanHost((string address,LanOffer offer) shown)
+        {
+            var lan=play.Lan;
+            int index=System.Array.IndexOf(lan.Found,shown.address);
+            if (index<0) return -1;
+            var offer=lan.Offer(index);
+            return offer.Name==shown.offer.Name && offer.Protocol==shown.offer.Protocol ? index : -1;
+        }
+
+        internal string DisplayedLanHost(int id)
+        {
+            int row=id-lanFirstRow;
+            if ((uint)row>=lanRows.Length) return null;
+            var shown=lanRows[row];
+            return FindLanHost(shown)>=0 ? shown.address : null;
+        }
+
+        void SyncLanChoice(bool refresh)
         {
             var lan=play.Lan;
             if (lanAddress!=lan.Address)
@@ -475,10 +497,7 @@ namespace Siltline
                 lanAddress=lan.Address;
                 lanChoice=string.IsNullOrEmpty(lanAddress)?0:-1;
             }
-            // Discovery can reorder the list or remove the selected game between frames.
-            if (lanChoice<=0) return true;
-            lanChoice=System.Array.IndexOf(lan.Found,lanHost)+1;
-            return lanChoice>0;
+            if (refresh && lanChoice>0) lanChoice=FindLanHost(lanHost)+1;
         }
 
         void NavigateLan(int step)
@@ -486,20 +505,21 @@ namespace Siltline
             var lan=play.Lan;
             if (lan.Stage==LanStage.Browse)
             {
-                if (!SyncLanChoice() && step==0) return;
+                SyncLanChoice(step!=0);
                 if (step!=0)
                 {
                     int first=string.IsNullOrEmpty(lan.Address)?0:-1;
                     lanChoice+=step;
                     if (lanChoice>lan.Found.Length) lanChoice=first;
                     if (lanChoice<first) lanChoice=lan.Found.Length;
-                    if (lanChoice>0) lanHost=lan.Found[lanChoice-1];
+                    if (lanChoice>0) lanHost=(lan.Found[lanChoice-1],lan.Offer(lanChoice-1));
                 }
                 else if (lanChoice>0) play.Act(Action.LanChoose,lanChoice-1);
                 else play.Act(lanChoice==0?Action.LanHost:Action.LanJoin);
             }
             else if (step==0 && LanCanStart) play.Act(Action.LanStart);
-            else if (step==0 && play.Lan.Guest && lan.Stage==LanStage.Ready) play.Act(Action.LanReady);
+            else if (step==0 && lan.Guest && lan.Stage==LanStage.Ready && HasPanelControl(Action.LanReady,LanReadyId))
+                play.Act(Action.LanReady,LanReadyId);
             else if (step==0 && lan.Stage==LanStage.Failed) play.Act(Action.LanRetry);
         }
 
@@ -596,7 +616,7 @@ namespace Siltline
             else if (lan.Stage==LanStage.Ready)
             {
                 bool ready=lan.Seats[lan.LocalSeat].Ready;
-                Button(new Rect(r.xMax-280,r.yMax-48,280,48),ready?"Not ready    [Enter]":"Ready    [Enter]",Action.LanReady,!ready);
+                Button(new Rect(r.xMax-280,r.yMax-48,280,48),ready?"Not ready    [Enter]":"Ready    [Enter]",Action.LanReady,!ready,LanReadyId);
             }
         }
 
@@ -623,7 +643,8 @@ namespace Siltline
 
         void LanBrowse(Rect r)
         {
-            SyncLanChoice();
+            SyncLanChoice(true);
+            System.Array.Clear(lanRows,0,lanRows.Length);
             var lan=play.Lan;
             float x=r.x,y=r.y,join=x+396,span=r.xMax-join;
             Block(x+366,y+118,1,265,steel);
@@ -644,8 +665,9 @@ namespace Siltline
             }
             else
             {
-                const int rows=3;
+                int rows=lanRows.Length;
                 int first=Mathf.Max(0,lanChoice-rows);
+                lanFirstRow=first;
                 Code(count>rows?Join("UP / DOWN   ",Number(first+1),"-",Pair(first+rows,count)):"ON THIS NETWORK",
                     r.xMax,y+134,quiet,14,Align.Right);
                 for (int i=first;i<Mathf.Min(count,first+rows);i++)
@@ -656,6 +678,7 @@ namespace Siltline
                     ControlFace(row,hot,selected);
                     Dot(new Vector2(join+19,row.center.y),10,selected?ground:calm);
                     var offer=lan.Offer(i);
+                    lanRows[i-first]=(lan.Found[i],offer);
                     Text(string.IsNullOrEmpty(offer.Name)?lan.Found[i]:Join(offer.Name,"   ",lan.Found[i]),join+36,row.center.y,20,
                         selected?ground:paper,Type.Heavy,max:span-176);
                     Code(selected?"ENTER":!offer.Compatible?"OTHER VERSION":offer.Battle?"IN BATTLE":

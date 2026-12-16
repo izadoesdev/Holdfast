@@ -2276,9 +2276,12 @@ namespace Siltline
                     Lan.ConfigureHost();
                     Push(Panel.Setup);
                     break;
-                case Action.LanJoin: Lan.Join(Lan.Address); break;
+                case Action.LanJoin:
+                    if (Menu==Panel.Lan && Lan.Stage==LanStage.Browse) Lan.Join(Lan.Address);
+                    break;
                 case Action.LanChoose:
-                    if ((uint)id<Lan.Found.Length) Lan.Join(Lan.Found[id]);
+                    if (Menu==Panel.Lan && Lan.Stage==LanStage.Browse && hud.DisplayedLanHost(id) is string host)
+                        Lan.Join(host);
                     break;
                 case Action.LanStart: Lan.Start(Prefs.StartPaused.Enabled); break;
                 case Action.LanSide:
@@ -2287,7 +2290,9 @@ namespace Siltline
                     else if (id==Lan.LocalSeat) Lan.RequestSide(-Lan.LocalSide);
                     break;
                 case Action.LanReady:
-                    if (Lan.Guest && Lan.Stage==LanStage.Ready) Lan.SetReady(!Lan.Seats[Lan.LocalSeat].Ready);
+                    // HUD actions carry the displayed revision. Direct commands use the current roster.
+                    if (Menu==Panel.Lan && Lan.Guest && Lan.Stage==LanStage.Ready && (id==0 || id==hud.LanReadyId))
+                        Lan.SetReady(!Lan.Seats[Lan.LocalSeat].Ready);
                     break;
                 case Action.LanKick: if (Lan.Hosting && id>0) Lan.Kick(id); break;
                 case Action.LanSettings:
