@@ -6,7 +6,8 @@ namespace Siltline
     public sealed partial class FieldHud
     {
         readonly List<Rect> reserved=new List<Rect>(80);
-        readonly List<(Rect rect,string title,string status,string number,int icon,Color32 tint,Action action,int id,float alpha)> labels=new(48);
+        readonly List<(Rect rect,string title,string status,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)> labels=new(48);
+        readonly HashSet<int> labeledHosts=new();
         readonly Color32 landLine=new Color32(240,236,218,48);
         readonly Color32 unitBlue=new Color32(101,208,248,255);
         readonly Vector2[] footprint=new Vector2[10], clipping=new Vector2[10];
@@ -599,16 +600,17 @@ namespace Siltline
                 Mathf.Clamp(cy-height/2,bounds.y,bounds.yMax-height),length,height);
         }
 
-        const float BadgeWidth=26;
+        const float BadgeWidth=26, LabelHitAlpha=.5f;
         void Marker(Vector2 point,string title,string status,int icon,Color32 tint,Action action,int id,
-                    Rect bounds,int key,bool onChart=false,float rise=16,float alpha=1)
+                    Rect bounds,int key,bool onChart=false,float rise=16,float alpha=1,HostLine? host=null)
         {
             if (alpha<=.01f) return;
             string number=action==Action.Unit || (action==Action.Group && onChart) ? Game.OwnGroups[id].Number : null;
             bool tall=status!=null;
             float offset=number!=null?22:0;
             // Wide enough for the longer line, so text keeps its size.
-            float length=Mathf.Clamp(Mathf.Max(Length(title,14,Type.Heavy)+33,Length(status,14)+16)+offset,tall?111:92,190);
+            float minimum=tall?111:92;
+            float length=Mathf.Clamp(Mathf.Max(Length(title,14,Type.Heavy)+33,Length(status,14)+16)+offset,minimum,190);
             // Keep quiet units and sites identifiable without a repeated nameplate.
             if (CanFold && !onChart && !tall && FieldLayer==MapLayer.Field &&
                 (action==Action.Unit && !play.Selection.Contains(Game.OwnGroups[id]) ||
@@ -625,12 +627,7 @@ namespace Siltline
             if (clear || fresh) slot.Obstructed=0;
             else if (!again) slot.Obstructed+=frameDt;
             if (again || (!fresh && (clear || slot.Obstructed<.15f && Clear(Grow(current,-10))))) chosen=slot.Index;
-            else if (fresh)
-            {
-                for(int attempt=0;attempt<52;attempt++)
-                    if (Clear(Grow(Candidate(attempt,point,length,height,rise,bounds),1))) { chosen=attempt; break; }
-            }
-            else
+            else if (!fresh)
             {
                 // Blocked: the free place nearest to where the label is now.
                 var now=point+slot.Offset;
@@ -642,8 +639,15 @@ namespace Siltline
                     // A margin, so the new place is not lost again a moment later.
                     if (cost<best && Clear(Grow(candidate,action==Action.Unit?22:12))) { best=cost; chosen=attempt; }
                 }
-                for(int attempt=0;attempt<52 && chosen<0;attempt++)
-                    if (Clear(Grow(Candidate(attempt,point,length,height,rise,bounds),1))) chosen=attempt;
+            }
+            // A longer building report must not turn a site that fits into a dot.
+            while (chosen<0)
+            {
+                for(int attempt=0;attempt<52;attempt++)
+                    if (Clear(Grow(Candidate(attempt,point,length,height,rise,bounds),1))) { chosen=attempt; break; }
+                if (chosen>=0 || host==null || length<=minimum) break;
+                length=minimum;
+                current=Candidate(slot.Index,point,length,height,rise,bounds);
             }
             opacity=alpha;
             if(chosen<0)
@@ -715,24 +719,37 @@ namespace Siltline
             Dot(point,7,ink);
             Dot(point,4,tint);
             opacity=1;
-            labels.Add((r,title,status,number,icon,tint,action,id,alpha));
+            labels.Add((r,title,status,number,icon,tint,action,id,alpha,host));
+            // A dot or a label behind a panel still leaves the roof available.
+            if (host is HostLine line) labeledHosts.Add(line.Id);
         }
 
         void PaintLabels()
         {
             // All connector lines go down first so none can cross a unit name.
             foreach (var label in labels) PaintLabel(label.rect,label.title,label.status,label.number,
-                label.icon,label.tint,label.action,label.id,label.alpha);
+                label.icon,label.tint,label.action,label.id,label.alpha,label.host);
             labels.Clear();
             opacity=1;
         }
 
-        bool LabelHit(Rect r,Action action,int id) => opacity>=.5f && action!=Action.Block && Hitbox(r,action,null,id);
+        bool LabelHit(Rect r,Action action,int id) => opacity>=LabelHitAlpha && action!=Action.Block && Hitbox(r,action,null,id);
 
-        void PaintLabel(Rect r,string title,string status,string number,int icon,Color32 tint,Action action,int id,float alpha)
+        void PaintLabel(Rect r,string title,string status,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)
         {
             opacity=alpha;
-            bool over=LabelHit(r,action,id);
+            // When both orders are available the name targets the site and
+            // the report underneath targets the building.
+            var target=r;
+            bool over=false;
+            float statusAlpha=host.HasValue?1-wideness:alpha;
+            if (host is HostLine line && action==Action.Enemy && statusAlpha>=LabelHitAlpha)
+            {
+                target.height=20;
+                over=LabelHit(new Rect(r.x,target.yMax,r.width,r.height-target.height),line.Action,line.Id);
+                if (over) hint=StructureHint(Game.Structures[line.Id]);
+            }
+            over|=LabelHit(target,action,id);
             if (over && action==Action.Base) hint=Join(StockReport(Game.Sites[id]),"  /  Muster at ",title," and clear the rally point");
             else if (over && action==Action.Outpost)
             {
@@ -774,7 +791,8 @@ namespace Siltline
             else Block(r.x,r.y,2,r.height,tint);
             Icon(icon,r.x+6+offset,r.y+5,14,tint);
             Text(title,r.x+25+offset,r.y+12,14,white,Type.Heavy,max:r.width-29-offset);
-            if(status!=null) Text(status,r.x+8+offset,r.y+29,14,tint,max:r.width-14-offset);
+            opacity=statusAlpha;
+            if(status!=null) Text(status,r.x+8+offset,r.y+29,14,host?.Tint??tint,max:r.width-14-offset);
         }
 
         int labelFrame;
@@ -858,6 +876,32 @@ namespace Siltline
             }
         }
 
+        struct HostLine
+        {
+            public int Id;
+            public string Status;
+            public Color32 Tint;
+            public Action Action;
+        }
+
+        bool OwnService(Site site) => site!=null && site.Side==Game.Viewer && !site.Lost;
+
+        bool StructureLabel(Structure b,out Vector2 top,out HostLine line)
+        {
+            line=default;
+            top=default;
+            var crew=b.BuiltBy==Game.Viewer ? Game.CrewStatus(b) : null;
+            if (crew==null && b.Fortification==0 && !b.Damaged && !Occupied(b) &&
+                play.HoveredStructure!=b && !play.OpenRoofs.Contains(b.Id)) return false;
+            if (!Roof(b,out top)) return false;
+            var known=Known(b);
+            line.Id=b.Id;
+            line.Status=crew ?? StructureStatus(b,known);
+            line.Tint=crew!=null||known.entry.Active?amber:known.side>0?unitBlue:known.side<0?accent:quiet;
+            line.Action=crew!=null && Game.NeedsCrew(b)?Action.Man:Action.Structure;
+            return true;
+        }
+
         void FieldLabels()
         {
             reserved.Clear();
@@ -895,7 +939,7 @@ namespace Siltline
                 opacity=wide;
                 foreach (var b in Buildings)
                 {
-                    if (b.Collapsed || b.Service is { Lost: false } service && service.Side==Game.Viewer) continue;
+                    if (b.Collapsed || OwnService(b.Service)) continue;
                     bool focus=play.HoveredStructure==b || play.OpenRoofs.Contains(b.Id);
                     if (!focus && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
                     if (!Roof(b,out var top)) continue;
@@ -942,6 +986,28 @@ namespace Siltline
                 opacity=1;
             }
             float district=Mathf.Max(wide,Mathf.InverseLerp(41,37,play.Rig.Span));
+            labeledHosts.Clear();
+            void SiteMarker(Site site,int i,Vector2 p,string status,Color32 tint,Action action,float alpha)
+            {
+                int key=(action==Action.Enemy?EnemySiteKey:SiteKey)|i;
+                int id=action==Action.Structure?site.Host.Id:i;
+                string title=site.Name;
+                HostLine? host=null;
+                if (near>.01f && site.Host is Structure b && !OwnService(site) &&
+                    StructureLabel(b,out _,out var line))
+                {
+                    host=line;
+                    title=Join(title," / ",status);
+                    status=line.Status;
+                    if (near>=LabelHitAlpha && (action==Action.Block || alpha<LabelHitAlpha))
+                    {
+                        action=line.Action;
+                        id=line.Id;
+                    }
+                    alpha=Mathf.Max(alpha,near);
+                }
+                Marker(p,title,status,Glyph(site.Type),tint,action,id,bounds,key,alpha:alpha,host:host);
+            }
             for(int i=0;i<Game.Sites.Count;++i)
             {
                 var site=Game.Sites[i];
@@ -976,7 +1042,7 @@ namespace Siltline
                         string crew=Game.CrewStatus(site.Host) ?? Join(Pair(held,site.Host.Capacity)," inside");
                         status=Join(crew," / ",status);
                     }
-                    Marker(p,site.Name,status,Glyph(type),tint,action,action==Action.Structure?site.Host.Id:i,bounds,SiteKey|i,alpha:alpha);
+                    SiteMarker(site,i,p,status,tint,action,alpha);
                 }
                 if (site.Run==null || site.Lost || !Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car)) continue;
                 if (near>.01f)
@@ -994,7 +1060,7 @@ namespace Siltline
                 bool taken=play.View.RivalSiteTaken(i);
                 string status=taken?"Taken":site.Capture>0?Phrase("{0}% taken",Mathf.Min(99,Mathf.RoundToInt(site.Capture*100))):"Enemy";
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
-                    Marker(p,site.Name,status,Glyph(site.Type),site.Capture>0||taken?calm:accent,Action.Enemy,i,bounds,EnemySiteKey|i,alpha:alpha);
+                    SiteMarker(site,i,p,status,site.Capture>0||taken?calm:accent,Action.Enemy,alpha);
             }
             if(Game.Inbound.OnMap && Project(Game.Inbound.Position.World(Game.Map.Natural(Game.Inbound.Position)+3.7f),out var dock))
             {
@@ -1010,20 +1076,14 @@ namespace Siltline
             if (near>.01f)
                 foreach(var b in Buildings)
                 {
-                    if (b.Collapsed || b.Service is { Lost: false } service && service.Side==Game.Viewer) continue;
-                    bool focus=play.OpenRoofs.Contains(b.Id) || play.HoveredStructure==b;
-                    // A work of ours that isn't working says why on its label.
-                    var crew=b.BuiltBy==Game.Viewer ? Game.CrewStatus(b) : null;
-                    if (!focus && crew==null && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
-                    var known=Known(b);
-                    if (known.entry.Active) DoorMeter(b,known.entry,bounds,near);
-                    if (!Roof(b,out var top)) continue;
+                    if (b.Collapsed || OwnService(b.Service)) continue;
+                    var entry=Known(b).entry;
+                    if (entry.Active) DoorMeter(b,entry,bounds,near);
+                    if (b.Service!=null && labeledHosts.Contains(b.Id)) continue;
+                    if (!StructureLabel(b,out var top,out var line)) continue;
                     var namedSite=b.Service is Site site && play.View.ShowsSite(site) ? site : null;
                     int icon=namedSite!=null ? Glyph(namedSite.Type) : 30;
-                    Marker(top,namedSite?.Name ?? b.Name,crew ?? StructureStatus(b,known),icon,
-                        crew!=null||known.entry.Active?amber:known.side>0?unitBlue:known.side<0?accent:quiet,
-                        crew!=null && Game.NeedsCrew(b)?Action.Man:Action.Structure,b.Id,bounds,
-                        StructureKey|b.Id,alpha:near);
+                    Marker(top,namedSite?.Name ?? b.Name,line.Status,icon,line.Tint,line.Action,b.Id,bounds,StructureKey|b.Id,alpha:near);
                 }
             foreach(var job in Game.WorksInProgress)
             {
