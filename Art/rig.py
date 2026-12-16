@@ -113,9 +113,9 @@ def arc(a,b,c,d,t):
 
 def blend(key,p):
     """Blend across successive rings, including wrists, ankles, toes and collar."""
-    x,f,z = p
+    _,f,z = p
     side = key[-1]
-    if key=="Hips" and z>1:
+    if key=="Hips":
         chain = [("Hips",1.037,.094),("Spine",1.224,.134),("Chest",2,0)]
     elif key.startswith(("Leg","Shin","Foot")):
         chain = [("Foot"+side,.173,.073),("Shin"+side,.52,.122),
@@ -129,10 +129,10 @@ def blend(key,p):
         weight = ease(.5+(joint-z)/.022)
         return {key:1-weight,tip+side:weight}
     elif key.startswith(("Arm","Hand")):
+        # The sleeve ends in a closed cap. Arm already follows the clavicle;
+        # blending back to it pinches the cap when the elbow turns away.
         chain = [("Hand"+side,.837,.046),("Forearm"+side,1.107,.107),
-                 ("Arm"+side,1.443,.093),("Clavicle"+side,2,0)]
-        if z>1.373:
-            z += (.222-abs(x))*.55
+                 ("Arm"+side,2,0)]
     elif key=="Neck":
         chain = [("Chest",1.457,.058),("Neck",1.532,.048),("Head",2,0)]
     else:
@@ -329,7 +329,7 @@ def body(clip,t,role):
     side,fwd,z = -.019+.045*rest,.006*wave,.91+.004*beat-.006*rest
     lean,roll,twist = -5+1.2*wave,-1+2.4*rest,-8+4*rest
     look,pan = -3+1.1*wave,7*stroke(t,.12,.23,.44,.61)-5*stroke(t,.65,.77,.82,.97)
-    hip_roll = .45*roll
+    stride_yaw = 0
     if clip in GAIT:
         _,stance,_,z = GAIT[clip]
         fast = clip in FAST
@@ -347,6 +347,7 @@ def body(clip,t,role):
         # side of the pelvis drops and its opposite shoulder comes through.
         side = -(.017 if fast else .037)*support
         hip_roll = (2.8 if fast else 4.4)*support
+        stride_yaw = -(9 if fast else 6)*beat
         fwd = .009*sin(4*pi*(t-.46*stance))
         lean = {"Sprint":-27,"Run":-17,"Scramble":-41,"Limp":-19,"Carry":-24,
                 "CrouchWalk":-32,"Drag":13}.get(clip,-10)
@@ -448,13 +449,14 @@ def body(clip,t,role):
         roll,twist = -1+2.3*dive-7*catch,12*catch
         look,pan = -13-15*catch,0
     prone = clip in ("Down","Dead","Prone","ProneAim","Crawl","Dive")
-    yaw = -(9 if clip in FAST else 6)*beat if clip in GAIT else twist*.45
+    yaw = stride_yaw if clip in GAIT else twist*.45
     hips = rot(lean if prone else lean*.3,hip_roll if clip in GAIT else roll*.45,yaw)
     if clip in KNEEL:
         # Solve pelvis height from the planted right knee. Weight shifts and
         # reaches now pivot over the pad, instead of lifting it off the dirt.
         z = knee_height(side,fwd,hips)
-    spine = rot(lean if prone else lean*.79,roll*.75,twist*.48)
+    # The waist turns with the step. Let the chest take the counterturn.
+    spine = rot(lean if prone else lean*.79,roll*.75,stride_yaw+twist*.48)
     if clip in ("Down","Dead"):
         # Let the hips hit first, then settle the shoulders over the pack.
         hips = rot(36*fall,roll*.45,yaw)
@@ -691,7 +693,8 @@ def hands(pose,clip,t,role):
         clear = .082*sin(pi*gesture)
         if role in ("Engineer","Specialist"):
             ear = .22 if role=="Specialist" else .199
-            raised = head+gaze @ Vector((-ear-clear,.014,.079))
+            # Round the shoulder on the way to the cup so the elbow can fold.
+            raised = head+gaze @ Vector((-ear-2*clear,.014+clear,.079+clear))
         elif role in ("Scout","Sniper"):
             brim = .265 if role=="Sniper" else .244
             raised = head+gaze @ Vector((-.078,brim+clear,.128))

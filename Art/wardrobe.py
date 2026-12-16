@@ -7,6 +7,7 @@ from contextlib import contextmanager
 
 import numpy as np
 from mathutils import Vector
+from mesh import blender
 
 
 # Jaw width, nose projection, crown height. Keep the eyes, lids and brows
@@ -40,6 +41,35 @@ def island(part,first,channel,wearers):
     part.options.append((slice(first,len(part.verts)),channel,tuple(wearers)))
 
 
+@contextmanager
+def mounted(part,anchor):
+    """A complete fitting travels with one stitch on the fabric."""
+    first = len(part.verts)
+    yield
+    if not hasattr(part,"mounts"):
+        part.mounts = []
+    part.mounts.append((slice(first,len(part.verts)),blender(anchor)))
+
+
+def attachment_points(part,points):
+    if not hasattr(part,"mounts"):
+        return points
+    anchors = points.copy()
+    for span,anchor in part.mounts:
+        anchors[span] = anchor
+    return anchors
+
+
+def pack_travel(part,points):
+    # Canvas follows each vertex. A buckle, patch or tool follows its
+    # attachment as a unit. Fade to zero at the shoulder end of the straps.
+    anchors = np.zeros_like(points)
+    anchors[part.soft_pack] = points[part.soft_pack]
+    x,y,z = attachment_points(part,anchors).T
+    back = np.clip((-y-.095)*10,0,1)
+    return x*back,(z-1.085)*back
+
+
 def lining(bone,part,p):
     # Make unused islands small inside the body, never degenerate triangles.
     # Sleeves/legs fold onto their own centreline *before* bind rotation,
@@ -49,7 +79,9 @@ def lining(bone,part,p):
     elif bone=="Chest":
         center = Vector((0,0,1.245))
     else:
-        center = Vector((part.pivot.x,0,p.z))
+        # Pull the top of an unworn cap down inside the shoulder.
+        height = min(p.z,part.pivot.y) if bone.startswith("Arm") else p.z
+        center = Vector((part.pivot.x,0,height))
     return center.lerp(p,.084)
 
 
@@ -67,60 +99,57 @@ def dress(mesh,model,lining_points):
         vertices = slice(offset,offset+len(part.verts))
         x,y,z = full[vertices].T
         if name=="Head":
-            head = vertices
+            anatomy = slice(offset,offset+part.anatomy_end)
         elif name in ("Chest","Hips"):
             # Keep the pack, hands and the fit of the collar independent.
             width[vertices] = x*np.clip((.22+y)*9,0,1)
+            if hasattr(part,"bag"):
+                width[vertices][part.bag] = 0
             if hasattr(part,"soft_pack"):
-                pack = slice(offset+part.soft_pack.start,offset+part.soft_pack.stop)
-                width[pack] = 0
+                pack = vertices
+                lateral,vertical = pack_travel(part,full[vertices])
         elif name.startswith("Arm"):
             width[vertices] = (x-.59*part.pivot.x)*np.clip((z-1.03)*4,0,1)
-        elif name.startswith("Leg"):
+        elif name.startswith(("Leg","Shin","Foot")):
+            # The cuff and gaiter span the same joints as the trousers.
+            x,_,z = attachment_points(part,full[vertices]).T
             width[vertices] = (x-part.pivot.x)*np.clip((z-.26)*3,0,1)
         for span,kind,wearers in getattr(part,"options",()):
             indices = slice(offset+span.start,offset+span.stop)
             panels[kind].append((indices,wearers))
-            if kind not in ("Dress","Load"):
-                width[indices] = 0
         offset += len(part.verts)
 
-    def select(points,kind,index):
-        for span,wearers in panels[kind]:
-            # Keep the base cut of retained equipment. Restoring the raw
-            # vertices would unfold every Pack option on a retained bag.
-            if index not in wearers:
-                points[span] = folded[span]
-            elif 0 not in wearers:
-                points[span] = full[span]
+    def fold(points,kind=None,index=0):
+        # Fold after fitting. A hidden option stays in the lining even when
+        # nested inside a retained item, such as stowage on a pack.
+        for channel,items in panels.items():
+            choice = index if channel==kind else 0
+            for span,wearers in items:
+                if choice not in wearers:
+                    points[span] = folded[span]
+        return points
 
-    base = full.copy()
-    for kind in panels:
-        select(base,kind,0)
+    base = fold(full.copy())
     mesh.data.vertices.foreach_set("co",base.ravel())
     mesh.data.update()
     mesh.shape_key_add(name="Basis",from_mix=False)
     for kind,count in SIZES.items():
         for index in range(1,count):
-            points = base.copy()
-            select(points,kind,index)
+            points = full.copy()
             if kind=="Face":
                 jaw,nose,crown = FACES[index]
-                x,y,z = points[head].T
+                x,y,z = points[anatomy].T
                 x *= 1+(jaw-1)*np.clip((1.633-z)*10,0,1)
                 y += nose*np.clip((y-.128)*40,0,1)*np.clip(1-abs(z-1.586)*26,0,1)
                 z += (crown-1)*np.maximum(0,z-1.658)
-            elif kind=="Dress":
-                points[:,0] += width*(CUTS[index]-1)
             elif kind=="Pack" and pack is not None:
-                # Vary the cut of a canvas pack around its lower anchor.
-                # Leave rigid role cases and anything in front of the
-                # shoulder blades alone, including straps and the collar.
                 w,h = PACKS[index]
-                x,y,z = points[pack].T
-                back = np.clip((-y-.095)*10,0,1)
-                x *= 1+back*(w-1)
-                z += back*(z-1.085)*(h-1)
+                points[pack,0] += lateral*(w-1)
+                points[pack,2] += vertical*(h-1)
+            fold(points,kind,index)
+            if kind=="Dress":
+                # Load, Pack and Special can independently reveal fittings.
+                points[:,0] += width*(CUTS[index]-1)
             assert not np.array_equal(base,points),(mesh.name,kind,index)
             shape = mesh.shape_key_add(name=f"{kind}{index}",from_mix=False)
             shape.data.foreach_set("co",points.ravel())

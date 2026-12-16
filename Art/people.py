@@ -1,11 +1,12 @@
 """Alder Reach infantry. Metres, Y up, -Z forward, before conversion to Blender."""
-from math import cos, pi, sin
+from math import cos, pi, radians, sin
 from random import Random
 
 from mesh import Model, rotation
-from mathutils import Vector
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 from uniform import UNIFORM
-from wardrobe import FACES, omit, option
+from wardrobe import FACES, mounted, omit, option
 
 SIDES = (("L",-1), ("R",1))
 # Name, parent and pivot measured from the wrist with fingers extended.
@@ -65,7 +66,7 @@ def resample(rows, k):
     return out
 
 
-def garment(part, rows, tile, count=10, rumple=0, kit=None):
+def garment(part, rows, tile, count=10, rumple=0, kit=None, bands=()):
     rows = kit.rows(rows) if kit else rows
     count = kit.n(count) if kit else count
     start = len(part.verts)
@@ -74,11 +75,11 @@ def garment(part, rows, tile, count=10, rumple=0, kit=None):
     # Cut the opposite sleeve/trouser leg from a different part of the print.
     # Keep the density even through the densely sampled knees and elbows.
     if rumple:
-        col,row = UNIFORM.tiles[tile]
         height = rows[-1][1]-rows[0][1]
         x0 = .068+(.142 if rows[0][0]<0 else 0)
         step = 5.1*len(rows)**-.5
         for j in range(1,len(rows)):
+            col,row = UNIFORM.tiles["elastic" if j in bands else tile]
             for i in range(count):
                 for u,k in ((i,j-1),(i,j),(i+1,j),(i+1,j-1)):
                     v = (rows[k][1]-rows[0][1])/height
@@ -86,14 +87,15 @@ def garment(part, rows, tile, count=10, rumple=0, kit=None):
                                     1-(row+.932-v*.864)/UNIFORM.rows)
                     uv += 1
         for j in range(1,len(rows)-1):
+            fold = rumple*.25 if j in bands or j+1 in bands else rumple
             for i in range(count):
                 k = start + count*j+i
                 x,y,z = part.verts[k]
                 # Diagonal compression ridges, smallest on the extended side.
                 theta = 2*pi*i/count+pi/2
                 a = theta + j*step + rows[j][0]*9
-                r = rumple*(.6*sin(3*a)+.7*cos(2*theta-j*2.1))
-                part.verts[k] = x+r*cos(theta), y+rumple*sin(a), z+r*sin(theta)
+                r = fold*(.6*sin(3*a)+.7*cos(2*theta-j*2.1))
+                part.verts[k] = x+r*cos(theta), y+fold*sin(a), z+r*sin(theta)
 
 
 def panel(part,p,w,h,tile,rot=None,rim="elastic"):
@@ -116,8 +118,9 @@ def crown(part,role):
             part.verts.append((x,y,z-.014))
             if i and j:
                 k = start+j*5+i
-                part.face((k-6,k-1,k,k-5),role,[((i-1)/4,j/4),((i-1)/4,(j-1)/4),
-                                                  (i/4,(j-1)/4),(i/4,j/4)])
+                # Same orientation as a flat panel rotated onto the crown.
+                u,v = i/4,1-j/4
+                part.face((k-6,k-1,k,k-5),role,[(u-.25,v+.25),(u-.25,v),(u,v),(u,v+.25)])
                 part.smooth.append(len(part.faces)-1)
 
 
@@ -190,6 +193,49 @@ def specials(thigh,kit):
                         (x+.029,y-.035,z+.014),(x+.025,y-.055,z+.045)],.006,"strap",5)
 
 
+def trousers(thigh,shin,x,s,kit):
+    # One uninterrupted trouser surface across the knee and boot cuff.
+    rings = 11 if kit.fine else 7
+    upper = [(.81,.009,.106,.123),(.922,.002,.101,.113),(.976,0,.081,.102)]
+    if kit.rival:
+        # Field trousers blouse over a high boot, narrowing again behind the pad.
+        calf = [(.254,.005,.069,.079),(.285,.01,.089,.099),
+                (.31,.01,.091,.106),(.385,.014,.084,.094)]
+        garment(shin,[(x,.16,.002,.069,.084),(x,.25,.005,.074,.085),
+                      (x,.273,.005,.079,.088)],"leather",kit.n(8))
+        shin.pipe((x,.237,.005),(x,.26,.005),.086,"web",n=kit.n(8))
+        if kit.fine:
+            shin.block((x+s*.086,.248,-.011),(.012,.021,.033),"buckle",.004)
+    else:
+        calf = [(.216,.002,.078,.084),(.236,.006,.072,.075),
+                (.269,.009,.078,.085),(.35,.018,.083,.091)]
+    if kit.fine:
+        # The elastic is sewn into the leg. Pinch both hems of each band
+        # so the cloth can bunch above and below, even at full knee flex.
+        knee = [(.432,.007,.073,.079),(.462,.004,.079,.086),(.487,.002,.081,.089),
+                (.52,0,.085,.094),(.563,0,.082,.09),(.588,-.003,.086,.095),
+                (.608,-.005,.094,.104),(.686,.004,.097,.106)]
+        bands = (7,10)
+    else:
+        calf = [calf[0],calf[2 if kit.rival else 3]]
+        knee = [(.473,.002,.08,.087),(.52,0,.082,.091),(.593,-.005,.093,.104)]
+        upper = upper[::2]
+        bands = ()
+    rows = [(.179,.003,.063,.071),*calf,*knee,*upper]
+    trouser = [(x,y,z,w,d) for y,z,w,d in rows]
+    for tile,cut in (("cloth",(0,2,5)),("leaf",(1,3,4))):
+        with option(thigh,"Dress",cut):
+            garment(thigh,trouser,tile,rings,.006,bands=bands)
+    with option(shin,"Dress",(2,4)):
+        # Canvas gaiters: bound mouth, shaped instep, seam down the outside.
+        ease=.012 if kit.rival else 0
+        garment(shin,[(x,.174,0,.075,.089),(x,.222,.004,.086,.095),
+                      (x,.31,.01,.089+ease,.102+ease),(x,.369,.01,.093,.108)],"web",rings,.002)
+        if kit.fine:
+            garment(shin,[(x,.352,.01,.096,.111),(x,.376,.01,.095,.11)],"strap",rings)
+            shin.bar((x+s*.079,.189,0),(x+s*.093,.362,.013),.011,.013,"strap")
+
+
 def legs(m,side,s,kit):
     x = .098*s
     thigh = m.joint("Leg"+side,(x,.95,0))
@@ -197,43 +243,19 @@ def legs(m,side,s,kit):
     foot = m.joint("Foot"+side,(x,.095,0))
     m.joint("Toe"+side,(x,.036,-.112))
     pad = m.joint("Pad"+side,shin.pivot)
-    # One uninterrupted trouser surface across the knee and boot cuff.
-    trouser = [(x,y,z,w,d) for y,z,w,d in (
-        (.179,.003,.063,.071),(.216,.002,.078,.084),(.236,.006,.072,.075),
-        (.269,.009,.078,.085),(.35,.018,.083,.091),(.432,.007,.073,.079),
-        (.473,.002,.08,.087),(.52,0,.082,.091),(.568,0,.083,.089),
-        (.593,-.005,.093,.104),(.686,.004,.097,.106),
-        (.81,.009,.106,.123),(.922,.002,.101,.113),(.976,0,.081,.102))]
-    if kit.rival:
-        # Field trousers blouse over a high boot, narrowing again behind the pad.
-        trouser[1:5]=[(x,.254,.005,.069,.079),(x,.285,.01,.089,.099),
-                       (x,.31,.01,.091,.106),(x,.385,.014,.084,.094)]
-        garment(shin,[(x,.16,.002,.069,.084),(x,.25,.005,.074,.085),
-                      (x,.273,.005,.079,.088)],"leather",kit.n(8))
-        shin.pipe((x,.237,.005),(x,.26,.005),.086,"web",n=kit.n(8))
-        if kit.fine:
-            shin.block((x+s*.086,.248,-.011),(.012,.021,.033),"buckle",.004)
-    if not kit.fine:
-        trouser=[trouser[i] for i in (0,1,3 if kit.rival else 4,6,7,9,11,13)]
-    for tile,cut in (("cloth",(0,2,5)),("leaf",(1,3,4))):
-        with option(thigh,"Dress",cut):
-            garment(thigh,trouser,tile,11 if kit.fine else 7,.006)
-    with option(shin,"Dress",(2,4)):
-        # Canvas gaiters: bound mouth, shaped instep, seam down the outside.
-        garment(shin,[(x,.174,0,.073,.089),(x,.222,.004,.078,.091),(x,.342,.013,.09,.104),
-                      (x,.369,.012,.087,.099)],"web",10 if kit.fine else 6,.002)
-        if kit.fine:
-            shin.pipe((x,.352,.012),(x,.376,.012),.097,"strap",n=10)
-            shin.bar((x+s*.072,.189,0),(x+s*.09,.362,.013),.011,.013,"strap")
+    trousers(thigh,shin,x,s,kit)
     # Bellowed cargo pocket with a buttoned flap.
-    kit.box(thigh,(s*.181,.728,.019),(.062,.162,.143),"pocket",.018,rotation(-6))
+    pocket = (s*.181,.728,.019)
+    size = (.062,.162,.143)
+    kit.box(thigh,pocket,size,"pocket",.018,rotation(-6))
     kit.box(thigh,(s*.188,.795,.012),(.072,.044,.153),"flap",.012,rotation(-6))
     if kit.fine:
         thigh.lathe((s*.213,.79,-.03),(s*.222,.79,-.03),[(0,.011),(1,.009)],"buckle",6,smooth=False)
         for z in (-.05,.09):
             thigh.rounded((s*.155,.73,z),(.012,.17,.014),"web",.004,rotation(-6))
     if side=="R":
-        specials(thigh,kit)
+        with mounted(thigh,(pocket[0]+size[0]/2,*pocket[1:])):
+            specials(thigh,kit)
     # A firm shell floats over the flexible straps as the knee folds.
     pad.bulb((x,.519,-.08),(.075,.1,.039),"pad",kit.n(7),5 if kit.fine else 4)
     if kit.fine:
@@ -243,43 +265,58 @@ def legs(m,side,s,kit):
                    (.54,.123,.041,.027,x,-.106),(.578,.084,.033,.015,x,-.095)],"shell")
         for y,d in ((.491,.121),(.515,.125),(.539,.127)):
             pad.tube([(x+a*.042,y,a*a*.012-d) for a in (-1,-.5,0,.5,1)],.0035,"elastic",5)
-        for y in (.462,.563):
-            garment(shin,[(x,y,.004,.088,.096),(x,y+.025,.004,.088,.097)],"elastic",10)
     else:
         pad.block((x,.516,-.117),(.091,.043,.009),"web")
-    # Boot: laced upper, padded cuff, toe cap and a lugged sole with a heel step.
-    garment(foot,[(x,y,z,w,d) for y,z,w,d in (
-        (.022,-.053,.064,.135),(.033,-.055,.069,.14),(.073,-.054,.069,.139),
-        (.101,-.025,.064,.107),(.146,.004,.058,.078),(.226,.006,.065,.077))],"boot",8,0,kit)
-    if kit.fine:
-        # Cut through the flex zone at the ball of the foot. A rigid strip
-        # from heel to toe would bow through the tread when the heel lifts.
-        contour = [(-.196,.036,.016),(-.178,.059,.009),(-.14,.07,.009),
-                   (-.112,.073,.009),(-.079,.072,.009),(-.045,.066,.012),
-                   (-.009,.057,.023),(.014,.063,.009),(.068,.065,.009),(.084,.047,.012)]
-        foot.sweep([[Vector((x+u,h,z)) for u,h in
-                     ((-w+.006,y),(-w,y+.005),(-w,.035),(-w+.005,.04),
-                      (w-.005,.04),(w,.035),(w,y+.005),(w-.006,y))]
-                    for z,w,y in contour],"sole",wrap=True)
-        for sign in (-1,1):
-            for z,w in ((-.166,.052),(-.14,.066),(-.108,.069),(-.076,.068),(-.045,.06),(.026,.058),(.066,.059)):
-                foot.block((x+sign*.54*w,.008,z),(w,.016,.019),"tread",.004,rotation(0,sign*16))
-            foot.tube([(x+sign*w,.036,z) for z,w,_ in contour],.002,"leather",4)
-        foot.bulb((x,.059,-.145),(.063,.04,.055),"leather",10,4)
-        foot.rounded((x,.13,-.084),(.077,.108,.024),"elastic",.008,rotation(25))
-        # Each lace crosses the tongue through a pair of brass eyelets.
-        for sign in (-1,1):
-            for i in range(4):
-                eye = Vector((x+.034*sign,.098+i*.023,-.11+i*.01))
-                foot.pipe(eye+Vector((0,-.005,.012)),eye,.006,"brass",.005,"lining",n=6)
-                if i<3:
-                    foot.tube([eye,(x,eye.y+.011,eye.z-.003*sign),
-                               (x-.034*sign,eye.y+.023,eye.z+.01)],.003,"strap",4)
-        garment(foot,[(x,.168,.004,.067,.083),(x,.21,.006,.072,.086),(x,.232,.006,.068,.081)],"pad",8,0,kit)
-    else:
+    boot(foot,x,kit)
+
+
+def boot(foot,x,kit):
+    if not kit.fine:
+        garment(foot,[(x,y,z,w,d) for y,z,w,d in (
+            (.022,-.053,.064,.135),(.033,-.055,.069,.14),(.073,-.054,.069,.139),
+            (.101,-.025,.064,.107),(.146,.004,.058,.078),(.226,.006,.065,.077))],"boot",8)
         foot.block((x,.018,-.05),(.14,.036,.268),"sole",.04)
         foot.block((x,.128,-.085),(.087,.089,.018),"molle",rot=rotation(28))
         foot.block((x,.183,-.056),(.114,.026,.054),"web")
+        return
+
+    # One last for the leather and sole. Each station gives depth, half
+    # width, tread height and instep height. Flex at the toe pivot.
+    contour = [(-.196,.036,.016,.063),(-.178,.059,.009,.086),(-.14,.07,.009,.095),
+               (-.112,.073,.009,.103),(-.079,.072,.009,.125),(-.045,.066,.012,.157),
+               (-.009,.057,.023,.17),(.014,.063,.009,.168),(.068,.065,.009,.149),
+               (.084,.047,.012,.119)]
+    sole,upper = [],[]
+    for z,w,y,h in contour:
+        sole.append([Vector((x+u,v,z)) for u,v in
+                     ((-w+.006,y),(-w,y+.005),(-w,.035),(-w+.005,.04),
+                      (w-.005,.04),(w,.035),(w,y+.005),(w-.006,y))])
+        # Carry the sides up from the welt, then round over the toe box.
+        edge = [(w-.005,.036),(w-.004,.049),(w*.87,.049+(h-.049)*.45),
+                (w*.64,h-.006),(w*.32,h)]
+        upper.append([Vector((x+s*u,v,z)) for s in (-1,1)
+                      for u,v in (edge if s<0 else reversed(edge))])
+    foot.sweep(sole,"sole",wrap=True)
+    start = len(foot.faces)
+    leather = {(j,i):"leather" for j in (0,1,2,8) for i in range(10)}
+    foot.sweep(upper,"boot",top="leather",side=leather,wrap=True)
+    foot.smooth.extend(range(start+1,len(foot.faces)-1))
+    garment(foot,[(x,.108,.002,.052,.073),(x,.146,.004,.058,.078),
+                  (x,.226,.006,.065,.077)],"boot",kit.n(8))
+    for sign in (-1,1):
+        for z,w in ((-.166,.052),(-.14,.066),(-.108,.069),(-.076,.068),(-.045,.06),(.026,.058),(.066,.059)):
+            foot.block((x+sign*.49*w,.008,z),(w*.9,.016,.019),"tread",.004,rotation(0,sign*16))
+        foot.tube([(x+sign*(w-.002),.036,z) for z,w,_,_ in contour[1:-1]],.002,"leather",4)
+    foot.rounded((x,.13,-.084),(.077,.108,.024),"elastic",.008,rotation(25))
+    # Each lace crosses the tongue through a pair of brass eyelets.
+    for sign in (-1,1):
+        for i in range(4):
+            eye = Vector((x+.034*sign,.098+i*.023,-.11+i*.01))
+            foot.pipe(eye+Vector((0,-.005,.012)),eye,.006,"brass",.005,"lining",n=6)
+            if i<3:
+                foot.tube([eye,(x,eye.y+.011,eye.z-.003*sign),
+                           (x-.034*sign,eye.y+.023,eye.z+.01)],.003,"strap",4)
+    garment(foot,[(x,.168,.004,.067,.079),(x,.21,.006,.072,.078),(x,.232,.006,.068,.077)],"pad",8,0,kit)
 
 
 def arms(m,side,s,role,kit):
@@ -356,21 +393,33 @@ def glove(m,hand,side,s,kit):
     # hand for fingertips as they fold back in from an open gesture.
     garment(hand,[(x+s*.014,.745,0,.018,.039),(x+s*.012,.761,0,.025,.05),
                   (x+s*.006,.796,0,.032,.051),(x,.851,0,.038,.042)],"glove",7,0,kit)
-    kit.box(hand,(x+s*.035,.778,0),(.014,.039,.074),"pad",.006)
+    if kit.fine:
+        # One moulded guard wraps down the sides of the knuckles.
+        guard = []
+        for z in (.04,.033,.011,-.011,-.033,-.04):
+            arch = (z/.04)**2
+            edge = .041-.012*arch
+            low = .751+.008*arch
+            guard.append([Vector((x+s*u,v,s*z)) for u,v in
+                          ((edge-.013,low),(edge-.004,low),(edge,low+.005),
+                           (edge,.78),(edge-.005,.796),(edge-.014,.796))])
+        hand.sweep(guard,"pad",side={(j,2):"shell" for j in range(len(guard)-1)},wrap=True)
+    else:
+        kit.box(hand,(x+s*.035,.778,0),(.014,.039,.074),"pad")
     thumb = fingers["Thumb"]
     thumb.tube([thumb.pivot,(x-s*.029,.788,-.051),(x-s*.048,.765,-.052),
                 (x-s*.051,.751,-.038)],[.018,.014,.012,.009],"grip",7 if kit.fine else 4)
-    for i,length in enumerate((.077,.082,.076,.061)):
+    for i,(length,r) in enumerate(((.077,.011),(.082,.0115),(.076,.0105),(.061,.009))):
         finger = fingers["Index" if i==0 else "Fingers"]
         u,y,_ = finger.pivot
         z = -.033+i*.022
         if kit.fine:
             # Keep the whole section around the second knuckle. Its three
             # rings carry the weight transfer into the distal phalanx.
-            finger.tube([(u,y-d,z) for d in (-.008,.005,.027,.036,.045,length-.008,length)],
-                        [.011,.012,.01,.011,.01,.009,.005],"glove",6)
-            hand.bulb((x+s*.041,.763,z),(.008,.012,.009),"shell",6,3)
-            finger.pipe((u,y-.048,z),(u,y-.056,z),.0105,"grip",.01,n=6)
+            finger.cloth([(u,y-d,z,r*w,r*h) for d,w,h in (
+                (length,.43,.61),(length-.008,.77,.84),(.045,.91,.9),
+                (.036,1,1),(.027,.92,.9),(.005,1.09,1),(-.008,1,1))],"glove",6)
+            finger.pipe((u,y-.048,z),(u,y-.056,z),r*.96,"grip",r*.91,n=6)
         elif i<2:
             # A single tapered mitten for the three coupled fingers at mid zoom.
             middle = z if i==0 else .011
@@ -413,15 +462,6 @@ def face(h,role,kit):
             h.cloth([(0,1.571,-.132,.012,.009),(0,1.578,-.144,.018,.016),
                      (0,1.586,-.146,.016,.021),(0,1.594,-.145,.011,.018),
                      (0,1.62,-.132,.009,.011),(0,1.635,-.128,.01,.01)],tone,10)
-    for scarf,color in (("wrap","smock" if role=="Scout" else "scarf"),("shemagh","dust")):
-        with option(h,"Face",who(1,scarf)):
-            folds=[(0,1.484,-.039,.087,.099),(0,1.511,-.044,.101,.11),
-                   (0,1.531,-.046,.095,.106),(0,1.559,-.046,.097,.116),
-                   (0,1.573,-.046,.093,.111),(0,1.599,-.044,.09,.115)]
-            garment(h,folds if kit.fine else [folds[i] for i in (0,3,5)],color,14 if kit.fine else 7,.002)
-            if kit.fine:
-                h.tube([(a*.09,1.596-.032*a*a,-.158+.089*a*a) for a in (-1,-.7,-.4,0,.4,.7,1)],
-                     .003,"strap")
     with option(h,"Face",who(1,"beard")):
         h.cloth([(0,1.486,-.074,.038,.051),(0,1.502,-.061,.069,.08),
                  (0,1.524,-.05,.077,.097),(0,1.543,-.039,.079,.105)],"brow",14 if kit.fine else 6)
@@ -446,16 +486,45 @@ def face(h,role,kit):
                         (s*.025,1.548,-.13)],[.0027,.003,.002,.0008],"lip",5)
                 h.pipe((0,1.548,-.14),(s*.024,1.547,-.131),.0013,"brow",.0008,n=5)
             h.bulb((0,1.545,-.135),(.021,.004,.0045),"lip",10,4)
+    for s in (-1,1):
+        with option(h,"Face",who(2,"")):
+            if not kit.fine:
+                h.bar((s*.014,1.627,-.137),(s*.051,1.63,-.114),.009,.012,"brow")
+                continue
+            # Recessed, narrow eyes. The upper lid sits just in front of the iris.
+            tilt=rotation(0,-s*23)
+            h.bulb((s*.033,1.619,-.126),(.016,.0052,.004),"eye",11,4,tilt)
+            h.bulb((s*.032,1.619,-.129),(.005,.005,.0031),"iris",10,4,tilt)
+            h.bulb((s*.032-.001,1.62,-.132),(.0012,.0012,.001),"light",5,3)
+            h.tube([(s*.018,1.619,-.133),(s*.026,1.623,-.132),(s*.035,1.624,-.13),
+                    (s*.044,1.622,-.124),(s*.05,1.62,-.116)],
+                   [.0006,.0013,.0016,.0012,.0006],"brow",5)
+            y=1.64 if role=="Medic" else 1.635
+            h.pipe((s*.012,y,-.139),(s*.039,1.641,-.13),.003,"brow",.004,n=6)
+            h.pipe((s*.039,1.641,-.13),(s*.058,1.636,-.112),.0039,"brow",.001,n=5)
+    # Only the anatomy follows the jaw, nose and crown controls.
+    h.anatomy_end = len(h.verts)
+    for scarf,color in (("wrap","smock" if role=="Scout" else "scarf"),("shemagh","dust")):
+        with option(h,"Face",who(1,scarf)):
+            folds=[(0,1.484,-.039,.087,.099),(0,1.511,-.044,.101,.11),
+                   (0,1.531,-.046,.095,.106),(0,1.559,-.046,.097,.116),
+                   (0,1.573,-.046,.093,.111),(0,1.599,-.044,.09,.115)]
+            garment(h,folds if kit.fine else [folds[i] for i in (0,3,5)],color,14 if kit.fine else 7,.002)
+            if kit.fine:
+                h.tube([(a*.09,1.596-.032*a*a,-.158+.089*a*a) for a in (-1,-.7,-.4,0,.4,.7,1)],
+                     .003,"strap")
     with option(h,"Face",who(2,"visor")):
-        # A continuous curved shield, rather than a box across the face.
+        # The brow light is the upper rim of the same curved shield.
+        rim = [(i*.117/4,-.164+.091*(i/4)**2) for i in range(-4,5)]
         if kit.fine:
-            for y in (1.589,1.661):
-                h.tube([(s*.117,y,-.164+.091*s*s) for s in (-1,-.66,-.33,0,.33,.66,1)],.006,"carbon")
-        for i in range(9):
-            a = i*.25-1
+            h.tube([(x,1.589,z) for x,z in rim],.006,"carbon")
+        if kit.fine or role=="Specialist":
+            tile = "light" if role=="Specialist" else "carbon"
+            h.tube([(x,1.661,z) for x,z in rim],.006,tile,6 if kit.fine else 4)
+        for i,(x,z) in enumerate(rim):
             k = len(h.verts)
             for y in (1.589,1.661):
-                h.verts.append((a*.117,y,-.164+.091*a*a))
+                h.verts.append((x,y,z))
             if i:
                 h.face((k-2,k-1,k+1,k),"visor",[((i-1)/8,1),((i-1)/8,0),(i/8,0),(i/8,1)])
                 h.smooth.append(len(h.faces)-1)
@@ -474,29 +543,14 @@ def face(h,role,kit):
             if kit.fine:
                 h.bar((0,1.633,-.149),(s*.025,1.632,-.141),.006,.006,"brass")
                 h.bar((s*.063,1.627,-.139),(s*.095,1.632,-.039),.007,.006,"brow")
-        with option(h,"Face",who(2,"")):
-            if not kit.fine:
-                h.bar((s*.014,1.627,-.137),(s*.051,1.63,-.114),.009,.012,"brow")
-                continue
-            # Recessed, narrow eyes. The upper lid sits just in front of the iris.
-            tilt=rotation(0,-s*23)
-            h.bulb((s*.033,1.619,-.126),(.016,.0052,.004),"eye",11,4,tilt)
-            h.bulb((s*.032,1.619,-.129),(.005,.005,.0031),"iris",10,4,tilt)
-            h.bulb((s*.032-.001,1.62,-.132),(.0012,.0012,.001),"light",5,3)
-            h.tube([(s*.018,1.619,-.133),(s*.026,1.623,-.132),(s*.035,1.624,-.13),
-                    (s*.044,1.622,-.124),(s*.05,1.62,-.116)],
-                   [.0006,.0013,.0016,.0012,.0006],"brow",5)
-            y=1.64 if role=="Medic" else 1.635
-            h.pipe((s*.012,y,-.139),(s*.039,1.641,-.13),.003,"brow",.004,n=6)
-            h.pipe((s*.039,1.641,-.13),(s*.058,1.636,-.112),.0039,"brow",.001,n=5)
 
 
 def weather_gear(h,role,kit):
     # Folded neck shade and a short sun brim. Keep the recognition band
     # clear, particularly on the broad hat and the engineer's lamp.
     with option(h,"Face",(3,7,11)):
-        garment(h,[(0,1.485,.085,.111,.062),(0,1.548,.078,.133,.078),
-                   (0,1.631,.054,.125,.091),(0,1.688,.047,.11,.09)],"smock",13 if kit.fine else 7,.004)
+        garment(h,[(0,1.485,.085,.069,.047),(0,1.548,.078,.084,.063),
+                   (0,1.631,.054,.115,.091),(0,1.688,.047,.11,.09)],"smock",13 if kit.fine else 7,.004)
         if role not in ("Sniper","Engineer"):
             garment(h,[(0,1.669,-.061,.116,.157),(0,1.675,-.062,.135,.169),
                        (0,1.686,-.032,.117,.139)],"shell",14 if kit.fine else 8)
@@ -587,7 +641,10 @@ def headgear(m,role,kit):
     for styles,color in (((0,2,5,8,9,11),cover),
                          ((1,3,4,6,7,10),"dust" if role=="Medic" else "leaf" if cover!="smock" else "lid")):
         with option(h,"Face",styles):
+            first = len(h.faces)
             shell(dome,color)
+            if kit.fine and 0 in styles:
+                surface = BVHTree.FromPolygons(h.verts,h.faces[first:])
     if kit.rival:
         shell([(1.65,.149,.163),(1.657,.157,.169),(1.665,.155,.166),(1.678,.139,.153)],"web")
         shell([(1.682,.14,.156),(1.721,.13,.15)],"tape")
@@ -606,8 +663,14 @@ def headgear(m,role,kit):
             h.bar((s*.105,1.65,.056),(s*.123,1.697,-.044),.014,.013,"strap")
             h.bar((s*.123,1.697,-.044),(s*.105,1.705,-.09),.013,.012,"buckle")
             h.pipe((s*.118,1.688,-.029),(s*.13,1.688,-.029),.008,"steel",n=6)
-            h.tube([(s*.077,1.739,-.113),(s*.084,1.773,-.069),
-                    (s*.074,1.794,-.009),(s*.087,1.765,.056),(s*.081,1.717,.097)],.0027,"web")
+            # Seat the cord on this company's actual dome, including the nape.
+            path = [(s*.077,1.739,-.113),(s*.084,1.773,-.069),(s*.074,1.794,-.009),
+                    (s*.087,1.765,.056),(s*.081,1.717,.097)]
+            cord = []
+            for sample in resample(path,3):
+                p,normal,_,_ = surface.find_nearest(sample)
+                cord.append(p+normal*.0027)
+            h.tube(cord,.0027,"web",4)
         h.rounded((0,1.692,.134),(.097,.053,.026),"pocket",.011,rotation(15))
         h.rounded((0,1.708,.14),(.097,.018,.028),"flap",.005,rotation(15))
     if role=="Engineer":
@@ -629,7 +692,6 @@ def headgear(m,role,kit):
         for s in (-1,1):
             h.pipe((s*.103,1.623,.009),(s*.144,1.623,.009),.054,"carbon",.046,"tape",n=kit.n(8))
             h.pipe((s*.141,1.623,.009),(s*.15,1.623,.009),.029,"steel",.021,"grille",n=kit.n(8))
-        h.bar((-.086,1.66,-.126),(.086,1.66,-.126),.012,.013,"light")
     elif role=="Mortar":
         # Hearing defenders parked up on the shell between shots. The band
         # crosses behind the crown patch, so the role still reads from above.
@@ -655,11 +717,19 @@ def headgear(m,role,kit):
 def stowage(chest,role,kit,width,top,z):
     # Stow up or to the sides, never deeper than the pack that supports
     # the supine pose. The large role-specific cases have their own tops.
-    tall=role in ("AntiArmor","Specialist")
-    rack=1.498 if tall else 1.512 if role=="Sniper" else top
-    center=.22 if tall else z
-    with option(chest,"Pack",(0,4) if role in ("Line","Guard") else (4,)):
-        length=.516 if role=="Guard" else max(.36,width+.075)
+    rack,center = {"Specialist":(1.498,.22),"Sniper":(1.512,z)}.get(role,(top,z))
+    # Lay the coil and the blanket side by side. On a case pack use
+    # the depth of the narrow centre lid and cant the bottle with its side.
+    if role=="AntiArmor":
+        length,coil,fold = .29,(-.029,z-.073),(.031,z+.045)
+        x,d,lean = .312,z,.04
+    else:
+        length = .516 if role=="Guard" else max(.36,width+.075)
+        coil,fold = (-.105,center),(.086,center)
+        x = .158 if role in ("Specialist","Mortar") else .199
+        d,lean = .133,.031
+    rolls=(0,4) if role in ("Line","Guard") else (4,)
+    with option(chest,"Pack",rolls), mounted(chest,(0,rack,center)):
         r=.091 if role=="Guard" else .061
         y=rack+r*.68
         chest.lathe((-length/2,y,center),(length/2,y,center),
@@ -668,37 +738,40 @@ def stowage(chest,role,kit,width,top,z):
             chest.pipe((s*length*.265,y,center),(s*length*.335,y,center),r+.004,"web",n=kit.n(8))
             if kit.fine:
                 chest.pipe((s*length*.49,y,center),(s*length*.506,y,center),r*.58,"strap",r*.26,"web",n=9)
-    with option(chest,"Pack",(1,3)):
+    u,v = coil
+    with option(chest,"Pack",(1,3)), mounted(chest,(u,rack,v)):
         # A tied coil over the top corner, with the two returning straps.
-        x=-.105
         y=rack+.008
         n=12 if kit.fine else 7
         for j in range(2 if kit.fine else 1):
-            chest.tube([(x+.025*j+.108*cos(2*pi*i/n),y+.064*sin(2*pi*i/n),center-.023+.034*j)
+            chest.tube([(u+.025*j+.108*cos(2*pi*i/n),y+.064*sin(2*pi*i/n),v-.023+.034*j)
                         for i in range(n+1)],.019 if kit.fine else .026,"strap",5 if kit.fine else 4)
         for s in (-1,1):
-            chest.bar((x+s*.068,y+.068,center-.043),(x+s*.068,y-.032,center+.076),.027,.018,"web")
+            chest.bar((u+s*.068,y+.068,v-.043),(u+s*.068,y-.032,v+.042),.027,.018,"web")
+    u,v = fold
+    with option(chest,"Pack",(3,5)), mounted(chest,(u,rack,v)):
+        # Folded blanket, cinched down off-centre.
+        kit.box(chest,(u,rack+.033,v),(.227,.108,.148),"canvas",.024,rotation(-7,0,-5))
+        for strap in (u-.064,u+.069):
+            chest.block((strap,rack+.037,v),(.023,.116,.157),"web",.008,rotation(-7,0,-5))
+    with option(chest,"Pack",(2,3,4)), mounted(chest,(width*.5,1.25,z)):
+        bottle=(x,1.14,d)
+        if kit.fine:
+            chest.lathe(bottle,(x+lean,1.365,d+.01),
+                        [(0,.038),(.06,.052),(.78,.052),(.87,.027),(1,.026)],"shell",9,top="steel")
+            chest.pipe((x+lean*.41,1.232,d+.005),(x+lean*.56,1.265,d+.006),.054,"strap",n=9)
+        else:
+            chest.pipe(bottle,(x+lean,1.355,d+.01),.052,"shell",n=6)
+
+
+def outerwear(chest,role,kit):
+    # Worn over the shoulders, independently of the bag shell.
     with option(chest,"Pack",(2,5)):
         # A rolled waterproof over one shoulder, seen even from the front.
-        path=[(.157,1.363,-.14),(.159,1.479,-.074),(.148,1.49,.029),(.127,1.438,.143)]
-        chest.tube(path,[.033,.054,.056,.045],"smock",kit.n(7))
-        chest.pipe((.154,1.473,-.064),(.153,1.48,-.038),.059,"strap",n=kit.n(8))
-        kit.box(chest,(.157,1.412,-.137),(.056,.042,.054),"web",.007,rotation(15))
-    with option(chest,"Pack",(3,5)):
-        # Folded blanket, cinched down off-centre.
-        kit.box(chest,(.086,rack+.033,center),(.227,.108,.148),"canvas",.024,rotation(-7,0,-5))
-        for x in (.022,.155):
-            chest.block((x,rack+.037,center),(.023,.116,.157),"web",.008,rotation(-7,0,-5))
-    with option(chest,"Pack",(2,3,4)):
-        # The mortar crew's round carriers take the outer side of the pack.
-        x=.199 if not (tall or role=="Mortar") else .158
-        bottle=(x,1.14,.133)
-        if kit.fine:
-            chest.lathe(bottle,(x+.031,1.365,.143),
-                        [(0,.038),(.06,.052),(.78,.052),(.87,.027),(1,.026)],"shell",9,top="steel")
-            chest.pipe((x+.01,1.232,.138),(x+.016,1.265,.139),.054,"strap",n=9)
-        else:
-            chest.pipe(bottle,(x+.031,1.355,.143),.052,"shell",n=6)
+        path=[(.16,1.363,-.14),(.18,1.474,-.074),(.189,1.49,.029),(.17,1.435,.104)]
+        chest.tube(path,[.033,.052,.052,.042],"smock",kit.n(7))
+        chest.pipe((.181,1.476,-.064),(.183,1.48,-.038),.056,"strap",n=kit.n(8))
+        kit.box(chest,(.169,1.412,-.137),(.056,.042,.054),"web",.007,rotation(15))
     with option(chest,"Pack",(1,4)):
         # Loose storm collar over the shoulders. Let it drop further over
         # one side, but keep the chest and sleeve emblems visible.
@@ -717,6 +790,21 @@ def stowage(chest,role,kit,width,top,z):
             chest.bar(a,b,.043,.012,"web")
         if kit.fine:
             chest.rounded((-.046,1.332,-.199),(.055,.031,.018),"steel",.006,rotation(-8,0,42))
+    if role=="Scout":
+        # Break up the shoulder line without obscuring the sleeve colours.
+        for s in (-1,1):
+            for i in range(6):
+                z2 = .048*i-.113
+                tuft(chest,(s*.132,1.484,z2),(s*(.321-.005*i),1.389+.018*(i%3),z2+.028),
+                     (0,.008,.034),("leaf","dust","bag")[i%3])
+    if role=="Sniper":
+        count=17 if kit.fine else 11
+        for i in range(count):
+            a=pi*i/(count-1)
+            tuft(chest,(.14*cos(a),1.483,.13*sin(a)),
+                 (.355*cos(a),1.17+.048*(i%3),.404*sin(a)),
+                 (.068*sin(a),.012,-.068*cos(a)),("leaf","bag","scarf")[i%3])
+        chest.pipe((-.234,1.488,.119),(.234,1.488,.119),.066,"scarf",cap="tape",n=kit.n(7))
 
 
 def fitted_vest(chest,role,kit):
@@ -794,13 +882,17 @@ def framed_pack(chest,role,kit,width,depth,top,z,back):
         chest.tube([(-.052,top-.025,z),(-.041,top+.026,z),(.041,top+.026,z),
                     (.052,top-.025,z)],.009,"strap")
         chest.block((0,1.151,back+.047),(.69*width,.009,.009),"zip")
-        chest.block((.21*width,1.146,back+.054),(.015,.027,.009),"steel")
+        with mounted(chest,(.21*width,1.151,back)):
+            chest.block((.21*width,1.146,back+.054),(.015,.027,.009),"steel")
     for s in (-1,1):
-        chest.bar((s*width*.32,1.098,back+.041),(s*width*.32,top-.034,back+.047),.03,.023,"web")
-        kit.box(chest,(s*width*.32,1.186,back+.057),(.038,.045,.016),"buckle",.005)
+        x=s*width*.32
+        chest.bar((x,1.098,back+.041),(x,top-.034,back+.047),.03,.023,"web")
         if kit.fine:
-            chest.block((s*width*.32,1.187,back+.068),(.03,.009,.008),"steel")
-            chest.bar((s*width*.32,top-.034,back+.047),(s*width*.32,top,z),.031,.013,"strap")
+            chest.bar((x,top-.034,back+.047),(x,top,z),.031,.013,"strap")
+        with mounted(chest,(x,1.186,back)):
+            kit.box(chest,(x,1.186,back+.057),(.038,.045,.016),"buckle",.005)
+            if kit.fine:
+                chest.block((x,1.187,back+.068),(.03,.009,.008),"steel")
 
 
 def field_ruck(chest,kit,width,depth,top,z):
@@ -821,9 +913,11 @@ def field_ruck(chest,kit,width,depth,top,z):
               (x,top-.035,back+.056),(x,top+.007,back+.019),(x,top+.008,z-.038)]
         for a,b in zip(path,path[1:]):
             chest.bar(a,b,.026,.012,"leather")
-        kit.box(chest,(x,top-.139,back+.062),(.036,.043,.014),"buckle",.005)
+        with mounted(chest,(x,top-.139,back)):
+            kit.box(chest,(x,top-.139,back+.062),(.036,.043,.014),"buckle",.005)
+            if kit.fine:
+                chest.block((x,top-.14,back+.071),(.03,.008,.005),"brass")
         if kit.fine:
-            chest.block((x,top-.14,back+.071),(.03,.008,.005),"brass")
             chest.tube([(x,top-.131,back+.067),(s*w*.82,top-.081,back+.043),
                         (s*w*.94,top-.073,z-.024)],.006,"strap",5)
     if kit.fine:
@@ -831,20 +925,154 @@ def field_ruck(chest,kit,width,depth,top,z):
                     (.05,top,z)],.009,"strap")
 
 
+def shirt_straps(m,kit,shirt,anchor):
+    # With the vest off, follow the actual shirt from shoulder to underarm.
+    # Use the same spine blend as the fabric underneath the webbing.
+    path = [(1.456,-26),(1.418,-36),(1.353,-45),(1.22,-29),
+            (1.192,-16),(1.174,0),(1.175,16),(1.175,34)]
+    if kit.fine:
+        # Only the finer shirt has a fold under the buckle.
+        path.insert(3,(1.28,-40))
+    x,y,z = anchor
+    for s in (-1,1):
+        seam = []
+        for height,angle in path:
+            a = radians(angle)
+            p,out,_,_ = shirt.ray_cast((0,height,0),(s*cos(a),0,sin(a)))
+            seam.append((p,out))
+        seam.append((Vector((s*x,y,z)),Vector((s,0,0))))
+        rings = []
+        for i,(p,out) in enumerate(seam):
+            along = seam[min(i+1,len(seam)-1)][0]-seam[max(0,i-1)][0]
+            across = along.cross(out).normalized()
+            edge = across*.02
+            rings.append([p-edge,p+edge,p+edge+out*.016,p-edge+out*.016])
+            if kit.fine and i==3:
+                frame = Matrix((across,out.cross(across),out)).transposed()
+                m.rounded(p+out*.016,(.049,.036,.018),"buckle",.004,frame)
+        m.sweep(rings,"web",wrap=True)
+
+
+def vest(chest,role,kit):
+    vest_start=len(chest.verts)
+    for s in (-1,1):
+        chest.bar((s*.115,1.306,-.154),(s*.138,1.466,-.09),.063,.042,"strap",.012 if kit.fine else 0)
+        kit.box(chest,(s*.128,1.415,-.128),(.071,.039,.04),"buckle",.007,rotation(21))
+        if kit.fine:
+            chest.bar((s*.119,1.319,-.18),(s*.136,1.46,-.121),.037,.011,"web")
+            chest.block((s*.128,1.415,-.151),(.058,.009,.01),"steel",rot=rotation(21))
+    if kit.rival:
+        field_harness(chest,kit)
+    else:
+        fitted_vest(chest,role,kit)
+    panel(chest,(.047,1.343,-.182 if kit.fine or kit.rival else -.161),.074,.057,role)
+    kit.box(chest,(-.123,1.344,-.186),(.055,.075,.041),"radio",.008,rotation(-9,0,12))
+    if kit.fine:
+        panel(chest,(-.123,1.344,-.208),.035,.046,"grille",rotation(-9,0,12),"buckle")
+        chest.tube([(-.123,1.377,-.19),(-.13,1.43,-.16),(-.14,1.47,-.12),(-.16,1.48,-.07)],.005,"carbon")
+    if role=="Guard":
+        for s in (-1,1):
+            kit.box(chest,(s*.197,1.153,-.051),(.111,.208,.154),"pocket",.02)
+    omit(chest,vest_start,3)
+    with option(chest,"Load",(3,)):
+        panel(chest,(.04,1.337,-.137),.065,.049,role,rotation(0,-7),"web")
+        chest.block((0,1.236,-.13),(.016,.158,.012),"seam")
+
+
+def case_pack(chest,kit):
+    # The centre case carries the yoke. Keep the space above it clear
+    # between the two canted side cases for the optional rolls.
+    width,depth,top,z = .36,.22,1.52,.275
+    kit.box(chest,(0,top-.2,z),(width,.4,depth),"bag",.04)
+    back = z+depth*.5
+    for s in (-1,1):
+        kit.box(chest,(s*.115,1.32,back+.007),(.038,.39,.012),"web",.004)
+        kit.box(chest,(s*.218,1.33,.276),(.151,.447,.247),"metal",.037,rotation(0,0,-s*10))
+        kit.box(chest,(s*.24,1.464,.276),(.156,.062,.254),"wood",.01,rotation(0,0,-s*10))
+    kit.box(chest,(0,1.42,back+.02),(.28,.05,.014),"tape",.004)
+    return width,top,z,back
+
+
+def backpack(chest,role,kit):
+    bag_start=len(chest.verts)
+    if role=="AntiArmor":
+        width,top,z,back = case_pack(chest,kit)
+    else:
+        depth,width,top = {"Scout":(.109,.25,1.39),"Guard":(.229,.38,1.502),
+                           "Medic":(.254,.395,1.518),"Engineer":(.197,.349,1.438)}.get(role,(.16,.318,1.442))
+        z = .123+depth*.5
+        back = z+depth*.5
+        if kit.rival:
+            field_ruck(chest,kit,width,depth,top,z)
+        else:
+            framed_pack(chest,role,kit,width,depth,top,z,back)
+    # The return runs into the upper seam, sharing both the bag's shape
+    # and its omission. Its shoulder end stays forward of the pack blend.
+    seam = width*.25
+    for s in (-1,1):
+        chest.bar((s*seam,top-.052,z),(s*.13,1.462,.055),.041,.023,"web")
+    if role in ("Line","Scout","Medic","Engineer"):
+        chest.soft_pack = slice(bag_start,len(chest.verts))
+    if role not in ("Medic","Specialist","Mortar"):
+        with mounted(chest,(0,1.312,back)):
+            offset = .004 if role=="AntiArmor" else .053
+            panel(chest,(0,1.312,back+offset),.101,.081,role,rotation(0,180))
+    stowage(chest,role,kit,width,top,z)
+    if role in ("Line","Scout"):
+        with option(chest,"Pack",(0,2,5)), mounted(chest,(-width*.5,1.294,z)):
+            kit.box(chest,(-.149,1.294,.182),(.075,.221,.106),"radio",.012)
+            chest.pipe((-.147,1.385,.198),(-.217,1.874 if role=="Scout" else 1.713,.254),.007,"carbon",.004,n=5)
+    if role=="Medic":
+        with mounted(chest,(0,1.28,back)):
+            panel(chest,(0,1.28,back+.06),.175,.175,role,rotation(0,180),"linen")
+        with mounted(chest,(0,top,z)):
+            panel(chest,(0,top+.024,z),.154,.154,role,rotation(90),"linen")
+        for s in (-1,1):
+            with mounted(chest,(s*width*.5,1.261,z)):
+                kit.box(chest,(s*.21,1.261,z),(.101,.235,.171),"pocket",.03)
+    if role=="Engineer":
+        if kit.fine:
+            with mounted(chest,(-.1,1.29,back)):
+                chest.lathe((-.1,1.08,back+.03),(-.1,1.5,back+.03),[(0,.012),(1,.012)],"wood",8)
+                chest.rounded((-.1,1.49,back+.03),(.2,.03,.03),"metal",.01,rotation(0,0,6))
+        with mounted(chest,(.155,1.176,back)):
+            kit.box(chest,(.155,1.176,back+.023),(.178,.222,.154),"leather",.03)
+            if kit.fine:
+                chest.rounded((.155,1.31,back+.11),(.16,.05,.008),"metal",.003)
+            for i in range(3):
+                x=.112+i*.041
+                tile="metal" if i else "wood"
+                if kit.fine:
+                    chest.lathe((x,1.25,back+.056),(x,1.36,back+.056),[(0,.013),(1,.013)],tile,8)
+                else:
+                    chest.block((x,1.299,back+.056),(.026,.108,.026),tile)
+    if role=="Specialist":
+        for s in (-1,1):
+            x=s*.156
+            chest.lathe((x,1.083,.324),(x,1.59,.324),
+                        [(0,.052),(.1,.082),(.86,.082),(1,.054)],"radio",kit.n(8),top="tape")
+            for y in (1.192,1.438):
+                chest.pipe((x,y,.324),(x,y+.048,.324),.086,"trim",n=kit.n(8))
+        kit.box(chest,(0,1.318,.349),(.163,.289,.078),"tape",.018)
+        if kit.fine:
+            for j in range(5):
+                chest.block((0,1.22+j*.043,.391),(.118,.021,.008),"lens")
+    if role=="Mortar":
+        mortar_load(chest,kit,width,back,z)
+    omit(chest,bag_start,1)
+    chest.bag = slice(bag_start,len(chest.verts))
+    # Sink the underarm return into the bag where the spine meets the chest.
+    return width*.18,1.26,z+.018
+
+
 def carrier(m,role,kit):
     m.joint("Spine",(0,1.037,0))
     chest = m.joint("Chest",(0,1.239,0))
-    if role=="AntiArmor":
-        first=len(chest.verts)
-        kit.box(chest,(0,1.32,.275),(.36,.4,.22),"bag",.04)
-        for x in (-.115,.115):
-            kit.box(chest,(x,1.32,.392),(.038,.39,.012),"web",.004)
-        kit.box(chest,(0,1.42,.405),(.28,.05,.014),"tape",.004)
-        omit(chest,first,1)
     garment(m,[(0,.86,.01,.138,.095),(0,.922,.013,.192,.128),
                 (0,.998,0,.176,.112),(0,1.084,0,.158,.111),
                 (0,1.22,0,.183,.129),(0,1.35,0,.208,.135),
                 (0,1.411,0,.221,.113),(0,1.468,0,.15,.094)],LIVERY[role][0],12,.004,kit)
+    shirt = BVHTree.FromPolygons(m.verts,m.faces)
     if kit.rival:
         # Flared smock hem with a short button fly under the belt.
         garment(m,[(0,.843,.026,.203,.135),(0,.872,.018,.206,.144),
@@ -873,110 +1101,15 @@ def carrier(m,role,kit):
         if kit.fine:
             m.rounded((s*.178,1.022,.047),(.09,.03,.138),"flap",.01)
     omit(m,belt_start,2)
+    vest(chest,role,kit)
+    anchor = backpack(chest,role,kit)
+    with option(m,"Load",(3,)):
+        shirt_straps(m,kit,shirt,anchor)
+    outerwear(chest,role,kit)
+    # The padded yoke and its company tape stay on when the bag comes off.
     for s in (-1,1):
-        chest.bar((s*.115,1.306,-.154),(s*.138,1.466,-.09),.063,.042,"strap",.012 if kit.fine else 0)
-        chest.bar((s*.138,1.464,-.106),(s*.124,1.458,.121),.071,.048,"web",.014 if kit.fine else 0)
-        kit.box(chest,(s*.128,1.415,-.128),(.071,.039,.04),"buckle",.007,rotation(21))
-        if kit.fine:
-            chest.bar((s*.119,1.319,-.18),(s*.136,1.46,-.121),.037,.011,"web")
-            chest.block((s*.128,1.415,-.151),(.058,.009,.01),"steel",rot=rotation(21))
-    # Plate carrier: a padded wrap, proud front and back plates and side cummerbund.
-    vest_start=len(chest.verts)
-    if kit.rival:
-        field_harness(chest,kit)
-    else:
-        fitted_vest(chest,role,kit)
-    panel(chest,(.047,1.343,-.182 if kit.fine or kit.rival else -.161),.074,.057,role)
-    kit.box(chest,(-.123,1.344,-.186),(.055,.075,.041),"radio",.008,rotation(-9,0,12))
-    if kit.fine:
-        panel(chest,(-.123,1.344,-.208),.035,.046,"grille",rotation(-9,0,12),"buckle")
-        chest.tube([(-.123,1.377,-.19),(-.13,1.43,-.16),(-.14,1.47,-.12),(-.16,1.48,-.07)],.005,"carbon")
-    if role=="Guard":
-        for s in (-1,1):
-            kit.box(chest,(s*.197,1.153,-.051),(.111,.208,.154),"pocket",.02)
-    omit(chest,vest_start,3)
-    with option(chest,"Load",(3,)):
-        # Without the vest, the shoulder straps return to the lower corners
-        # of the bag under the arms. Move the insignia down to the shirt.
-        for s in (-1,1):
-            path=[(s*.115,1.321,-.154),(s*.127,1.261,-.102),(s*.175,1.174,-.052),
-                  (s*.174,1.141,.048),(s*.117,1.11,.145)]
-            for a,b in zip(path,path[1:]):
-                chest.bar(a,b,.039,.016,"web")
-            if kit.fine:
-                kit.box(chest,(s*.125,1.272,-.114),(.049,.036,.02),"buckle",.004,rotation(-26))
-        panel(chest,(.04,1.337,-.137),.065,.049,role,rotation(0,-7),"web")
-        chest.block((0,1.236,-.13),(.016,.158,.012),"seam")
-    bag_start=len(chest.verts)
-    depth,width,top = {"Scout":(.109,.25,1.39),"Guard":(.229,.38,1.502),
-                       "Medic":(.254,.395,1.518),"Engineer":(.197,.349,1.438)}.get(role,(.16,.318,1.442))
-    z = .123+depth*.5
-    back = z+depth*.5
-    if kit.rival:
-        field_ruck(chest,kit,width,depth,top,z)
-    else:
-        framed_pack(chest,role,kit,width,depth,top,z,back)
-    if role not in ("Medic","Specialist","Mortar"):
-        panel(chest,(0,1.312,back+.053),.101,.081,role,rotation(0,180))
-    stowage(chest,role,kit,width,top,z)
-    if role in ("Line","Scout"):
-        with option(chest,"Pack",(0,2,5)):
-            kit.box(chest,(-.149,1.294,.182),(.075,.221,.106),"radio",.012)
-            chest.pipe((-.147,1.385,.198),(-.217,1.874 if role=="Scout" else 1.713,.254),.007,"carbon",.004,n=5)
-    if role=="Scout":
-        # Break up the shoulder line without obscuring the sleeve colours.
-        for s in (-1,1):
-            for i in range(6):
-                z2 = .048*i-.113
-                tuft(chest,(s*.132,1.484,z2),(s*(.321-.005*i),1.389+.018*(i%3),z2+.028),
-                     (0,.008,.034),("leaf","dust","bag")[i%3])
-    if role=="Medic":
-        panel(chest,(0,1.28,back+.06),.175,.175,role,rotation(0,180),"linen")
-        panel(chest,(0,top+.024,z),.154,.154,role,rotation(90),"linen")
-        for s in (-1,1):
-            kit.box(chest,(s*.21,1.261,z),(.101,.235,.171),"pocket",.03)
-    if role=="Engineer":
-        kit.box(chest,(.155,1.176,back+.023),(.178,.222,.154),"leather",.03)
-        if kit.fine:
-            # Pick and saw strapped beside the tool roll.
-            chest.lathe((-.1,1.08,back+.03),(-.1,1.5,back+.03),[(0,.012),(1,.012)],"wood",8)
-            chest.rounded((-.1,1.49,back+.03),(.2,.03,.03),"metal",.01,rotation(0,0,6))
-            chest.rounded((.155,1.31,back+.11),(.16,.05,.008),"metal",.003)
-            for i in range(3):
-                chest.lathe((.112+i*.041,1.25,back+.056),(.112+i*.041,1.36,back+.056),
-                            [(0,.013),(1,.013)],"metal" if i else "wood",8)
-        else:
-            for i in range(3):
-                chest.block((.112+i*.041,1.299,back+.056),(.026,.108,.026),"metal" if i else "wood")
-    if role=="Sniper":
-        count=17 if kit.fine else 11
-        for i in range(count):
-            a=pi*i/(count-1)
-            tuft(chest,(.14*cos(a),1.483,.13*sin(a)),
-                 (.355*cos(a),1.17+.048*(i%3),.404*sin(a)),
-                 (.068*sin(a),.012,-.068*cos(a)),("leaf","bag","scarf")[i%3])
-        chest.pipe((-.234,1.488,.119),(.234,1.488,.119),.066,"scarf",cap="tape",n=kit.n(7))
-    if role=="Specialist":
-        for s in (-1,1):
-            x=s*.156
-            chest.lathe((x,1.083,.324),(x,1.59,.324),
-                        [(0,.052),(.1,.082),(.86,.082),(1,.054)],"radio",kit.n(8),top="tape")
-            for y in (1.192,1.438):
-                chest.pipe((x,y,.324),(x,y+.048,.324),.086,"trim",n=kit.n(8))
-        kit.box(chest,(0,1.318,.349),(.163,.289,.078),"tape",.018)
-        if kit.fine:
-            for j in range(5):
-                chest.block((0,1.22+j*.043,.391),(.118,.021,.008),"lens")
-    if role=="AntiArmor":
-        for s in (-1,1):
-            kit.box(chest,(s*.218,1.33,.276),(.151,.447,.247),"metal",.037,rotation(0,0,-s*10))
-            kit.box(chest,(s*.24,1.464,.276),(.156,.062,.254),"wood",.01,rotation(0,0,-s*10))
-    if role=="Mortar":
-        mortar_load(chest,kit,width,back,z)
-    omit(chest,bag_start,1)
-    if role in ("Line","Scout","Medic","Engineer"):
-        chest.soft_pack = slice(bag_start,len(chest.verts))
-    for s in (-1,1):
+        chest.block((s*.13,1.462,-.006),(.071,.039,.18),"web",.014 if kit.fine else 0)
+        chest.bar((s*.111,1.389,.103),(s*.13,1.462,.061),.058,.027,"web")
         chest.block((s*.13,1.483,.012),(.064,.013,.137),"tape",.006)
         chest.block((s*.13,1.49,.042),(.066,.007,.028),LIVERY[role][2])
     return chest
