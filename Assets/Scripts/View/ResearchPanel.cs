@@ -63,13 +63,13 @@ namespace Siltline
             internal readonly List<StudyPath> Children=new();
             internal readonly int Columns=1, Rows, Count=1;
 
-            internal StudyPath(ResearchNode node)
+            internal StudyPath(ResearchNode node,ResearchNode[] choices)
             {
                 Node=node;
-                foreach (var study in ResearchNode.Tree)
+                foreach (var study in choices)
                 {
                     if (study.Requires!=node.Id) continue;
-                    var path=new StudyPath(study);
+                    var path=new StudyPath(study,choices);
                     Children.Add(path);
                     Columns=Mathf.Max(Columns,1+path.Columns);
                     Rows+=path.Rows;
@@ -93,9 +93,10 @@ namespace Siltline
 
         void ResearchTree()
         {
+            var force=Game.Own;
             if (disciplines.Count==0)
-                foreach (var study in ResearchNode.Tree)
-                    if (!study.Requires.HasValue) disciplines.Add(new StudyPath(study));
+                foreach (var study in force.StudyOptions)
+                    if (!study.Requires.HasValue) disciplines.Add(new StudyPath(study,force.StudyOptions));
             var field=new Rect(0,0,w-Side,h);
             Shade(field,new Color32(8,18,24,244),new Color32(7,16,21,249),true);
             Hitbox(field,Action.Research,id:-1);
@@ -105,7 +106,6 @@ namespace Siltline
             var page=new Rect(field.center.x-width/2,(h+top-10-height)/2,width,height);
             Hitbox(page,Action.Block);
 
-            var force=Game.Own;
             var active=disciplines[0];
             discipline??=active.Node.Branch;
             foreach (var branch in disciplines)
@@ -181,7 +181,7 @@ namespace Siltline
             }
             else
             {
-                bool done=f.CompletedStudies==ResearchNode.Tree.Length;
+                bool done=f.ResearchComplete;
                 string status=done?"Research complete":StudyWait(f)??"Lab idle";
                 float x=job.x+2;
                 Text(status,x,job.center.y,18,done?calm:paper,Type.Heavy,max:job.xMax-x);

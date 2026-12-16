@@ -294,10 +294,10 @@ namespace Siltline
                 case Request.Assign: return Unit!=null && Source!=null && (Target!=null ^ Site!=null);
                 case Request.Deliver: return Target!=null ^ Site!=null;
                 case Request.Study: case Request.RemoveStudy: case Request.CancelStudy:
-                case Request.PrioritizeStudy: return (uint)Value<ResearchNode.Tree.Length;
-                case Request.CallAir: return Ticket>=0;
-                case Request.RecallAir: return Ticket>0;
-                case Request.Strike: return Ticket>0 && Value>=0;
+                case Request.PrioritizeStudy: return game.Of(Side).Offers((Tech)Value);
+                case Request.CallAir: return Ticket>=0 && game.Of(Side).Offers(Tech.Reaper);
+                case Request.RecallAir: return Ticket>0 && game.Of(Side).Offers(Tech.Reaper);
+                case Request.Strike: return Ticket>0 && Value>=0 && game.Of(Side).Offers(Tech.Reaper);
                 default: return Kind<=Request.CancelStudy;
             }
         }

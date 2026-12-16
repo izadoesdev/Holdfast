@@ -1254,7 +1254,7 @@ namespace Siltline
                 AirKeys(k);
                 return;
             }
-            if (k.yKey.wasPressedThisFrame && !k.altKey.isPressed) { ToggleAir(); return; }
+            if (k.yKey.wasPressedThisFrame && !k.altKey.isPressed && Game.Own.Offers(Tech.Reaper)) { ToggleAir(); return; }
             if (k.escapeKey.wasPressedThisFrame)
             {
                 if (Aiming) { ReleasePointer(); return; }

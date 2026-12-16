@@ -1139,14 +1139,14 @@ namespace Siltline
                 for (int i=0;i<5;i++) yield return null;
                 IEnumerator CheckBranches()
                 {
-                    foreach (var root in ResearchNode.Tree)
+                    foreach (var root in f.StudyOptions)
                     {
                         if (root.Requires!=null) continue;
                         yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)root.Id));
                         foreach (var item in ResearchNode.Tree)
                         {
                             int id=(int)item.Id;
-                            bool shown=item.Branch==root.Branch;
+                            bool shown=f.Offers(item.Id) && item.Branch==root.Branch;
                             Require(hud.HasPanelControl(Action.Study,id)==shown ? null : "Wrong research tab for "+item.Id);
                             if (!shown) continue;
                             var hit=hud.Hit(hud.ControlCenter(Action.Study,id),out bool label);
@@ -6015,7 +6015,7 @@ namespace Siltline
             Require(game.Company.Queue.Count==3?null:"Ground queue: "+field.Message);
             Save(lens,target,"SessionOrders");
             yield return Tap(UnityEngine.InputSystem.Key.R);
-            Require(hud.OpenPanel==Action.Support && hud.Keys && hud.HasPanelControl(Action.AirView,0)
+            Require(hud.OpenPanel==Action.Support && hud.Keys && hud.HasPanelControl(Action.AirView,0)==game.Own.Offers(Tech.Reaper)
                 ? null : "Recruit shortcut missed Support");
             yield return Tap(UnityEngine.InputSystem.Key.R);
             Require(hud.OpenPanel==Action.Ground && !hud.Keys ? null : "Recruit cycle did not close Support");

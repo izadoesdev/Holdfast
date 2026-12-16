@@ -896,7 +896,7 @@ namespace Siltline
                 return true;
             }
 #if UNITY_EDITOR
-            if (PreferredStudy is Tech priority && !own.Learned(priority))
+            if (PreferredStudy is Tech priority && own.Offers(priority) && !own.Learned(priority))
             {
                 var study=own.NextStudy(priority);
                 if (own.Status(ResearchNode.For(study))==StudyState.Ready)
@@ -932,7 +932,7 @@ namespace Siltline
             if (own.Personnel<Profile.Roster[(int)Role.Line].Personnel && Pursue(Tech.Volunteers)) return;
             // Once the goals above are covered there is no need to bank RP
             // for an arbitrary branch while other useful studies are ready.
-            foreach (var item in ResearchNode.Tree)
+            foreach (var item in own.StudyOptions)
                 if (own.Status(item)==StudyState.Ready)
                 {
                     Orders.Add(Direction.Study(item.Id));

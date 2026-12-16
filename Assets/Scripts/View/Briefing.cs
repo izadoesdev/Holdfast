@@ -1089,7 +1089,7 @@ namespace Siltline
                 ("Backtick","Show the whole district"),
             }),
             ("Map, radio and Reaper Drone",new[] {
-                ("Y","Support / research, dispatch or view"),
+                ("Y","Reaper for Union and Frontier"),
                 ("I / Enter","Reaper Drone, infrared / strike"),
                 ("M","Map / choose Supply for stores"),
                 ("K","Open or close Aid as Free Towns"),

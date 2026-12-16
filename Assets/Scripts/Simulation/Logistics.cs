@@ -164,6 +164,8 @@ namespace Siltline
         {
             Side = side;
             Faction = faction ?? (side>0 ? Faction.Union : Faction.Frontier);
+            // Keep technology IDs stable across peers. Only the list of choices varies.
+            StudyOptions = FreeTowns ? System.Array.FindAll(ResearchNode.Tree,node=>Offers(node.Id)) : ResearchNode.Tree;
             Yard = yard;
             OpenCountry = openCountry;
             Inbound = new DeliverySchedule(yard,side);

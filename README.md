@@ -248,11 +248,12 @@ original base. Extra convoy trucks always come from the main FOB.
 Each vehicle card orders one model. Click the card or press its number key.
 **Ground** lists the tank, Badger IFV, Swift relay, carrier and excavator.
 The Badger carries 120 stores and the Swift speeds messages within 35 m.
-Open **Support** beside **Recruit** for supply trucks, ambulances, workshops,
-convoy trucks and the Reaper Drone. The truck icon under **Recruit** opens
+Open **Support** beside **Recruit** for supply trucks, ambulances, workshops
+and convoy trucks. The truck icon under **Recruit** opens
 the same panel. A supply truck carries 360 stores. Use the separate convoy
-card for scheduled deliveries. The drone card opens Recon research until
-you unlock flights.
+card for scheduled deliveries. Free Towns can also order a Branik Command bus.
+Union and Frontier have a Reaper Drone card that opens Recon research until
+they unlock flights.
 
 Field units reserve supplies, people and a unit slot. Convoy trucks use supplies
 and people without taking a unit slot. Flights spend supplies on dispatch.
@@ -375,7 +376,8 @@ separately at the main FOB.
 
 ## Research
 
-Press **U** to browse **91 studies in ten branches**. Start with infantry,
+Press **U** to browse **ten branches** with 90 studies for Free Towns
+and 91 for Union and Frontier. Start with infantry,
 medics, engineers, excavators and supply trucks. Choose a locked unit
 to highlight its next study. With the lab idle, the tree shows the remaining
 RP, study time and expected wait if you earn no more combat rewards.
@@ -420,7 +422,7 @@ at a FOB and allow time for dispatch and travel.
 |---|---|---|
 | Infantry | Heavy infantry | Mortars, faster recruiting, extra unit slots and less fatigue |
 | Armor | Carriers | Heavy tanks, lower vehicle costs and shorter dispatch times |
-| Recon | Snipers | Drone teams, quicker survey reports, Reaper Drone and marksman training |
+| Recon | Snipers | Drone teams, quicker survey reports, marksman training and the Reaper Drone for Union and Frontier |
 | Engineering | Field engineering | Workshops, faster digging and faster base construction |
 | Logistics | Dispatch | More supplies, volunteers, bigger shipments and cheaper convoys |
 | Medical | Triage | Ambulances, faster treatment and replacements |

@@ -365,9 +365,22 @@ namespace Siltline
             bool free=game.Rules.FreeTowns;
             yield return FieldClick(Action.Support);
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Hauler) &&
-                hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId)==free,
-                "wrong command bus availability in Support");
+                hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId)==free &&
+                hud.HasPanelControl(Action.AirView,0)!=free,"wrong faction choices in Support");
+            if (free)
+            {
+                Input(Key.Y);
+                yield return null;
+                Input();
+                yield return null;
+                Check(hud.OpenPanel==Action.Support,"Y opened a district flight");
+            }
             yield return FieldClick(Action.Back);
+            yield return FieldClick(Action.Research);
+            yield return FieldClick(Action.ResearchBranch,(int)Tech.Snipers);
+            Check(hud.HasPanelControl(Action.Study,(int)Tech.Drones) &&
+                hud.HasPanelControl(Action.Study,(int)Tech.Reaper)!=free,"wrong faction choices in Recon");
+            yield return FieldClick(Action.Research);
             Check(hud.HasPanelControl(Action.Aid,0)==free && game.Company.BookedAid==null,
                 "wrong aid access or stale booking");
             if (free)

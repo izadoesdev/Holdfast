@@ -72,6 +72,16 @@ namespace Siltline.Editor
                 for (int i=0;i<Sortie.Travel;i++) game.Tick();
             }
             var call=new BattleOrder(Request.CallAir) { Side=-1, Point=station };
+            var district=new Skirmish(flat,rules.With(alderFaction:Faction.FreeTowns),17) { Viewer=-1 };
+            foreach (var order in new[]{new BattleOrder(Request.Study,value:(int)Tech.Reaper),
+                new BattleOrder(Request.CallAir){Point=station}})
+            {
+                Require(!order.Apply(district).Ok,"District accepted a restricted order");
+                try { Transfer(district,district,order); Require(false,"District packet accepted for "+order.Kind); }
+                catch (InvalidDataException) { }
+            }
+            Require(Transfer(district,district,new BattleOrder(Request.Study,value:(int)Tech.Reaper){Side=-1})
+                .Apply(district).Ok,"Union opponent lost its Recon path");
             foreach (var game in new[]{a,b}) game.Rival.Supplies=Sortie.Price*3;
             Send(call,false);
             Require(!a.Own.Air.Active && a.Own.Supplies==Sortie.Price*3,"funded opening call was accepted");

@@ -30,6 +30,7 @@ namespace Siltline
             ResetControl();
             detailGroup=null;
             discipline=null;
+            disciplines.Clear();
             aidIndex=0;
             UsePortraits(Game.Own.FreeTowns);
             award=lastEarned=0;
@@ -89,6 +90,9 @@ namespace Siltline
             (49,"Support   /   Vehicles, convoys and Reaper Drone   R three times",new Choice[] {
                 new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet) })
         };
+        bool OffersReaper => Game.Own.Offers(Tech.Reaper);
+        string TabHelp(int tab) => tab==SupportTab && !OffersReaper ?
+            "Support   /   Vehicles and convoys   R three times" : tabs[tab].help;
         static readonly Choice[] fieldBase=System.Array.FindAll(tabs[0].cards,c=>c.Id!=(int)Works.Research);
         static readonly Choice[] volunteers=new List<Choice>(tabs[2].cards)
             {new(Role.Scout),new(Role.Specialist)}.ToArray();
@@ -491,7 +495,7 @@ namespace Siltline
             float x=w-DockWidth;
             var panel=new Rect(x,DrawerTop,DockWidth,h-DrawerTop);
             bool service=Clinic!=null || WatchJob!=null || PlanningWatch;
-            bool support=OpenPanel==Action.Support;
+            bool support=OpenPanel==Action.Support && OffersReaper;
             if (service || ExpandedMap || page is Action.ToggleRoster or Action.Aid || support)
             {
                 Shade(new Rect(x-10,panel.y,10,panel.height),Fade(ink,0),shadow);
@@ -562,14 +566,13 @@ namespace Siltline
                 else PostOrders(body);
                 return;
             }
-            // Keep the Support choices together. The map links and
-            // category shortcuts stay below the queue on this page.
+            // The flight panel keeps the map links and tabs below the queue.
             float strip=support ? body.yMax-40 : body.y;
             float pitch=(body.width-32)/tabs.Length;
             for (int i=0;i<tabs.Length;i++)
             {
                 var r=new Rect(body.x-4+i*pitch,strip,pitch,40);
-                bool hot=Hitbox(r,Action.Tab,tabs[i].help,i);
+                bool hot=Hitbox(r,Action.Tab,TabHelp(i),i);
                 bool selected=Tab==i && !ResearchOpen;
                 TopPlate(new Rect(r.x+2,r.y,r.width-4,r.height),hot || selected);
                 Icon(tabs[i].icon,r.center.x-12,r.center.y-12,24,hot || selected?white:quiet);

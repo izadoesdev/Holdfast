@@ -47,7 +47,7 @@ again so teams can move and deliveries can arrive.
 1. **Look around.** Pan with **WASD** and zoom with the wheel. Press **Home** if you lose sight of FOB Alder.
 2. **Select a unit.** Click one of your units near **FOB Alder** or choose one in **Units**. Its name appears on the unit card.
 3. **Move your selection.** Right-click open ground nearby. Watch for the order marker and the unit's reply.
-4. **Recruit a squad.** Wait for the first delivery, about 15 seconds into play. Press **R** for **Recruit → Infantry**, then **1** for the six-person squad. Look for it in the queue.
+4. **Recruit a squad.** The first delivery is due about 15 seconds into play. Once you have six people and 85 supplies, press **R** for **Recruit → Infantry**, then **1**. Look for the squad in the queue.
 5. **Start construction.** Press **T** and drag a short line across clear ground near the base. Release when the preview is green. A trench costs work time alone.
 6. **Plan research.** Press **U**, pick a branch and click a study. You can queue it before you have a lab. **Auto** also counts. Press **U** again to see the next step.
 7. **Read the radio log.** Press **L**. Choose **Show** to visit a report with a location, or press **L** again to close the log.
@@ -150,8 +150,12 @@ or the tracked vehicle for **Ground**. For trucks, ambulances and workshops,
 open **Support** beside **Recruit** or click the truck icon. Click a card.
 Field units reserve supplies, people and a unit slot immediately. Convoy
 trucks use supplies and people but leave unit slots free.
-The first delivery brings six people. A new Infantry squad needs
-all six and 85 supplies. Allow 16 seconds for dispatch, then travel time.
+
+The first card on the **Infantry** tab is **Volunteers** for Free Towns
+and **Infantry** for Union and Frontier. The first standard delivery brings
+the six people this squad needs. Booking **Aid** can change that number.
+Before upgrades, the squad costs 85 supplies and takes 16 seconds to
+dispatch, plus travel time.
 
 Right-click a recruit card to cancel the last matching order. Press **G**
 and click land to set a rally point for arrivals. Press **G** again to
@@ -255,20 +259,22 @@ Select a team and open the district map with **M** to see its reach.
 
 - **Mortars** cover 70–750 m. Inside the red ring is too close. If the
   outer limit falls beyond the map, everything outside the ring is in range.
-- **Marksmen** have a dashed ring at 190 m. A report can appear
-  beyond the ring or behind cover.
-- **Drones** survey a 144 m radius around the aircraft. White dashes show
-  the patrol route. **Find drone** centers the view on the moving circle.
+- **Marksmen** (**Wardens** for Free Towns) have a dashed ring at 190 m.
+  A report can appear beyond the ring or behind cover.
+- **Drones** (**Survey crew** for Free Towns) survey a 144 m radius around
+  the aircraft. White dashes show the patrol route. **Find drone** centers
+  the view on the moving circle.
+
+**Aerial scouting** unlocks a two-person patrol team under **Recruit → Infantry**.
+Choose **Survey crew** for Free Towns or **Drones** for Union and Frontier.
 
 ## Reaper Drone
 
-Open **Support** and choose **Reaper Drone**, or press **Y** to see the
-**Recon** path. Queue **Reaper Drone** to include
-Snipers, Aerial scouting and Survey flights. From scratch the path costs
-17 RP and takes seven minutes of lab work, plus any wait for points.
-
-**Aerial scouting** also unlocks **Recruit → Infantry → Drones**.
-This two-person team runs its own local patrol independently of Reaper.
+Only **Union** and **Frontier** can call a Reaper. Open **Support** and
+choose **Reaper Drone**, or press **Y** to see the **Recon** path.
+Queue **Reaper Drone** to include Snipers, Aerial scouting and Survey flights.
+From scratch the path costs 17 RP and takes seven minutes of lab work,
+plus any wait for points.
 
 Once researched, choose **Dispatch** in **Support** or press **Y**. The dashed circle
 previews the observation area. The red boundary protects the enemy’s
@@ -410,7 +416,7 @@ cards. **Num** means the numeric keypad.
 | Delete / Backspace | Outside placement | Cancel unfinished work under the pointer. |
 | U | Field | Open or close Research. |
 | K | Free Towns | Open or close Aid to book a delivery or locate an incoming service. |
-| Y | Field | Shortcut to the Reaper Drone in Support. Show research, dispatch or reopen the view. |
+| Y | Union or Frontier | Shortcut to the Reaper Drone in Support. Show research, dispatch or reopen the view. |
 | WASD / Arrows / Wheel / = / - | Reaper Drone | Pan with keys and zoom with the wheel or zoom keys. |
 | Middle-drag / Home | Reaper Drone | Drag the picture or return to the station and its starting zoom. |
 | I | Reaper Drone | Toggle infrared. |

@@ -18,7 +18,7 @@ namespace Siltline
         Scheduling, Staging, Warehouse, Contracts, Quarters, Annex, Ward, Transport, Dispensary,
         Reaper
     }
-    internal enum StudyState { Ready, Learned, NeedsLab, Locked, Short, Studying, Busy }
+    internal enum StudyState { Ready, Learned, NeedsLab, Locked, Short, Studying, Busy, Unavailable }
 
     // The tree supplies prerequisites, costs, times and numeric bonuses to both
     // companies and the HUD. Display order is independent of the technology ID.
@@ -185,6 +185,9 @@ namespace Siltline
         public int ResearchPoints { get; internal set; }
         public int EarnedPoints { get; private set; }
         public int CompletedStudies { get; private set; }
+        internal readonly ResearchNode[] StudyOptions;
+        internal bool Offers(Tech tech) => (uint)tech<ResearchNode.Tree.Length && (!FreeTowns || tech!=Tech.Reaper);
+        internal bool ResearchComplete => CompletedStudies==StudyOptions.Length;
         public int SpentPoints => EarnedPoints-ResearchPoints;
         internal int LabTicks { get; private set; }
         public int LabSecondsLeft => ResearchNode.LabSeconds-LabTicks/Production.TicksPerSecond;
@@ -243,7 +246,7 @@ namespace Siltline
         // the points earned during them. Do not count a shared step twice.
         internal (int Cost,int Work,int Elapsed) StudyPlan(Tech target)
         {
-            if (Learned(target)) return default;
+            if (!Offers(target) || Learned(target)) return default;
             int cost=0,work=StudySecondsLeft,elapsed=work;
             if (ActiveStudy?.Id==target) return (cost,work,elapsed);
             void Add(ResearchNode item)
@@ -391,6 +394,7 @@ namespace Siltline
 
         internal StudyState Status(ResearchNode item)
         {
+            if (!Offers(item.Id)) return StudyState.Unavailable;
             if (Learned(item.Id)) return StudyState.Learned;
             if (item==ActiveStudy) return StudyState.Studying;
             if (item.Requires is Tech parent && !Learned(parent)) return StudyState.Locked;
@@ -405,6 +409,7 @@ namespace Siltline
             var item=ResearchNode.For(tech);
             return Status(item) switch
             {
+                StudyState.Unavailable => "Research unavailable for this faction",
                 StudyState.Learned => "Already researched",
                 StudyState.Studying => HasLab ? "Already in progress" : "Research paused",
                 StudyState.Busy => "Finish or cancel "+ActiveStudy.Name+" first",
@@ -443,7 +448,7 @@ namespace Siltline
         ResearchNode AutoChoice()
         {
             ResearchNode best=null;
-            foreach (var item in ResearchNode.Tree)
+            foreach (var item in StudyOptions)
             {
                 if (Learned(item.Id) || item.Requires is Tech parent && !Learned(parent)) continue;
                 if (best==null || item.Cost<best.Cost || item.Cost==best.Cost && item.Seconds<best.Seconds)
@@ -480,7 +485,7 @@ namespace Siltline
 
         internal string PlanStudy(Tech tech)
         {
-            if ((uint)tech>=ResearchNode.Tree.Length) return "Unknown research";
+            if (!Offers(tech)) return StudyError(tech);
             var item=ResearchNode.For(tech);
             if (Learned(tech) || item==ActiveStudy) return StudyError(tech);
             if (studies.Contains(item)) return "Already queued";
@@ -610,7 +615,7 @@ namespace Siltline
         public string SetAutoResearch(bool enabled,int side=1)
         {
             if (Winner!=0) return "Battle over";
-            if (enabled && Of(side).CompletedStudies==ResearchNode.Tree.Length) return "All research completed";
+            if (enabled && Of(side).ResearchComplete) return "All research completed";
             Of(side).SetAutoResearch(enabled);
             return null;
         }

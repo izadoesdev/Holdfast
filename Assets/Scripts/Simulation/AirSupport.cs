@@ -32,6 +32,7 @@ namespace Siltline
         internal string FlightError(Force f)
         {
             if (Winner!=0) return "Battle over";
+            if (!f.Offers(Tech.Reaper)) return "Flight unavailable for this faction";
             if (!f.Learned(Tech.Reaper)) return "Research Reaper Drone in Recon";
             if (f.Air.Active) return "Reaper Drone already dispatched";
             if (f.Air.UntilReady(Ticks)>0) return "Reaper Drone is refitting";

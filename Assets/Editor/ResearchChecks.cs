@@ -77,6 +77,7 @@ namespace Siltline.Editor
             StudyQueue(vale);
             ChangePriority(vale);
             AutomaticResearch(vale);
+            DistrictResearch(vale);
             CounterOpening(vale);
             RivalResearch(vale);
             ArmorPath(vale,false);
@@ -279,6 +280,25 @@ namespace Siltline.Editor
             Skirmish.FinishStudyForCheck(f);
             Require(f.Learned(Tech.Sandbags) && f.NextProject==null && !f.AutoResearch,
                 "Stopping automatic research cancelled or replaced a running study");
+        }
+
+        static void DistrictResearch(Vale vale)
+        {
+            var game=new Skirmish(vale,new MatchRules(BattleMode.Conquest,alderFaction:Faction.FreeTowns));
+            var f=game.Company;
+            Require(game.Prebuild(Works.Research)!=null,"Missing district lab");
+            foreach (var node in ResearchNode.Tree) f.ResearchPoints+=node.Cost;
+            int points=f.ResearchPoints;
+            Require(game.PlanResearch(Tech.Reaper)!=null && f.ActiveStudy==null && f.PlannedStudies.Count==0 &&
+                f.ResearchPoints==points,"Restricted study queued its prerequisites or spent points");
+            Require(game.SetAutoResearch(true)==null,"District Auto did not start");
+            for (int i=0;i<ResearchNode.Tree.Length && f.ActiveStudy!=null;i++)
+                for (int left=f.StudyTicksLeft;left>0;left--) f.AdvanceResearch();
+            Require(f.ResearchComplete && f.CompletedStudies==ResearchNode.Tree.Length-1 &&
+                !f.AutoResearch && f.ActiveStudy==null && game.SetAutoResearch(true)!=null,
+                "District Auto did not finish the available studies");
+            Require(f.CanRecruit(Role.Drone) && f.Learned(Tech.Sweep) && !f.Learned(Tech.Reaper) &&
+                game.Research(Tech.Reaper)!=null,"District research granted a flight or lost Survey crew");
         }
 
         static void CounterOpening(Vale vale)
