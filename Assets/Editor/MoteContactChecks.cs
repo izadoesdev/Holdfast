@@ -188,6 +188,18 @@ namespace Siltline.Editor
             Check(Seat(board,0)>.08f && Seat(board,.5f) is <0 and >-.5f && Mathf.Abs(Seat(bridge,0))<.001f,
                 "tyre missed the wheel boards, overstretched or kept the raised deck height between them");
 
+            // Only the sidecar climbs the bank. Its wheel is aft of centre,
+            // so a symmetric fit would pitch both bike wheels off the flat.
+            var edge=new Vector2(33,144);
+            Vector3[] bike={new(-.4f,0,-.7f),new(-.4f,0,.7f),new(.5f,0,.2f)};
+            float level=map.Natural(edge);
+            var bed=new FieldView.WheelBed(bike).Fit(map,edge,Quaternion.identity,level);
+            foreach (var wheel in bike)
+            {
+                var patch=edge.World(level+bed.z)+Quaternion.Euler(bed.x,0,bed.y)*wheel;
+                Check(Mathf.Abs(patch.y-map.Natural(patch.Ground()))<.003f,"sidecar lifted a wheel at the bank");
+            }
+
             var heel=at.World(floor);
             var front=at+Vector2.right*.2f;
             var toe=front.World(map.Natural(front));
@@ -236,12 +248,76 @@ namespace Siltline.Editor
                 for (int i=0;i<16;i++) rig.Deploy(Role.Mole,cut,Skirmish.Step,0,true,map);
                 Check((rig.Bucket.position.Ground()-unit.Team.Work.Start).magnitude<.1f,
                     "excavator did not reach the new cut after leaving the pad");
+                var right=rig.Cab.localRotation;
+                unit.Team.Work=new Assignment { Type=Works.Trench, Start=at+Vector2.left*6 };
+                var opposite=new Motion(unit,1,2);
+                rig.Deploy(Role.Mole,opposite,Skirmish.Step,0,true,map);
+                Check(Quaternion.Angle(right,rig.Cab.localRotation) is >0 and <15,
+                    "changing trench sides spun the cab in one sample");
+                for (int i=0;i<16;i++) rig.Deploy(Role.Mole,opposite,Skirmish.Step,0,true,map);
+                Check(rig.Bucket.position.x<at.x,"cab never reached the opposite side");
+
+                // Cancel the return to the pad after just one sample. Work
+                // has almost faded, but the cab is still facing the trench.
+                unit.Team.Work=null;
+                rig.Deploy(Role.Mole,new Motion(unit,1,3),Skirmish.Step,0,true,map);
+                var sideways=rig.Cab.localRotation;
+                unit.Duty=Duty.Moving;
+                var move=new Motion(unit,1,4);
+                rig.Deploy(Role.Mole,move,Skirmish.Step,0,true,map);
+                Check(Quaternion.Angle(sideways,rig.Cab.localRotation) is >0 and <10,
+                    "cancelling a new job snapped the extended cab to transit");
+                for (int i=0;i<8;i++) rig.Deploy(Role.Mole,move,Skirmish.Step,0,true,map);
+                Check(rig.Cab.localRotation==Quaternion.identity && rig.Spill==0,
+                    "interrupted excavator did not finish stowing");
             }
             finally { UnityEngine.Object.DestroyImmediate(copy); }
+        }
 
+        static void InterruptedFreight()
+        {
             FieldView.FreightPose Return(float age) => new(1,false,false,age,retained:1);
             Check(Return(0).Weight==0 && Return(.3f).Weight is >0 and <1 && Return(1).Weight==1 &&
                 Return(1).BackAcross==1,"a retained skid loaded the suspension before returning or counted the delivered skid");
+            var split=new FieldView.FreightStop { Pose=Return(.3f) };
+            Check(split.Coupled,"a returning skid could be culled between lift and bed");
+            split.Pose=Return(1);
+            Check(!split.Coupled,"a stowed skid kept the truck attached to the lift");
+
+            var game=new Skirmish(Vale.Load());
+            game.Sites[0].Ammo=720;
+            var site=game.Prebuild(Works.ForwardBase);
+            Check(site!=null,"no yard pickup for the paused road");
+            var run=site.Run;
+            for (int i=0;i<6*Production.TicksPerSecond && (run.Cargo==0 || run.HandlingLeft>1.5f);i++) game.Tick();
+            var pickup=new FieldView.FreightStop();
+            pickup.Sample(game,run,1);
+            float weight=pickup.Pose.Weight;
+            game.SetPriority(site,Urgency.Paused);
+            var revisit=new FieldView.FreightStop();
+            revisit.Sample(game,run,1);
+            Check(!run.Decided && weight is >0 and <1 && revisit.Handling && revisit.Pose.Weight==weight,
+                "road priority change dropped a reserved skid on camera re-entry");
+            game.Tick();
+            revisit.Sample(game,run,1);
+            Check(run.Cargo==0 && !revisit.Active,"cancelled pickup left a phantom cart");
+
+            var stop=new FieldView.FreightStop();
+            for (int i=game.Ticks;i<DeliverySchedule.First*Production.TicksPerSecond-10;i++) game.Tick();
+            stop.Sample(game,null,1);
+            var held=stop.Pose;
+            game.Sites[0].Lost=true;
+            game.Tick();
+            stop.Sample(game,null,.5f);
+            Check(!stop.Handling && !stop.Received && stop.Active && held.FrontAcross is >0 and <1 &&
+                held.FrontAcross==stop.Pose.FrontAcross && held.Weight==stop.Pose.Weight,
+                "blocked handover reloaded the truck or dropped the lift");
+            game.Sites[0].Lost=false;
+            game.Tick();
+            stop.Sample(game,null,0);
+            Check(stop.Handling && held.FrontAcross==stop.Pose.FrontAcross,"resumed handover skipped a skid position");
+            stop.Sample(game,null,1);
+            Check(stop.Pose.FrontAcross>held.FrontAcross,"resumed handover never advanced");
         }
 
         public static void Run()
@@ -272,6 +348,7 @@ namespace Siltline.Editor
             var map=new Battlefield(layout);
             ContactShade(map);
             VehicleContact(map);
+            InterruptedFreight();
             var surface=new LandingSurface();
             const float g=9.8f,r=.05f;
             FieldEffects.Debris Drop(Vector3 at,Vector3 velocity,float life=5) =>
