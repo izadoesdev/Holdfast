@@ -895,7 +895,6 @@ namespace Siltline
 
         // Where the panels will be this frame, before anything is drawn.
         readonly List<Group> rosterUnits=new();
-        bool squadControls, digControls;
         // Keep the follow caption below the town progress bars and above incoming messages.
         float FollowSpace => play.Following ? 32 : 0;
         float TrafficTop => objectiveBounds.yMax+FollowSpace;
@@ -916,28 +915,7 @@ namespace Siltline
                 companyHidden?2*NavRow+(Dispatches ? 0 : AirRow+(FieldLayer!=MapLayer.Field?36:0)):h-BarHeight);
             card = default;
             if (Station!=null) MeasureStation();
-            else if (first!=null && ShortCard)
-            {
-                bool specialist=ShowSupport(first);
-                float height=68+(specialist?SupportHeight:0);
-                card=new Rect(0,h-height,specialist?604:414,height);
-            }
-            else if (first!=null)
-            {
-                squadControls=digControls=false;
-                foreach (var g in play.Selection)
-                {
-                    if (!Game.CanOrder(g)) continue;
-                    squadControls |= g.Stats.Human;
-                    digControls |= Blueprint.Of(Works.Trench).CanBuild(g.Role);
-                }
-                bool singleSquad=play.Selection.Count==1 && first.Stats.Human;
-                float ph=play.Selection.Count>6 ? 166 : singleSquad ? 160 : 138;
-                if (digControls) ph+=34;
-                if (PersonCard) ph+=20;
-                if (ShowSupport(first)) ph+=SupportHeight;
-                card = new Rect(0,h-ph-18,Mathf.Min(610,w-Side-106)+90,ph+18);
-            }
+            else if (first!=null) MeasureSelection(first);
             int rows=RowsThatFit(h-RosterTop-12,count);
             if (rosterGame!=Game) { rosterGame=Game; rosterStart=0; rosterFocus=null; }
             if (first!=null && (first!=rosterFocus || rows!=rosterRows))
@@ -1192,70 +1170,133 @@ namespace Siltline
             return p.Building>=0 ? Join(pose," / inside") : p.Sheltered ? Join(pose," / cover") : pose;
         }
 
+        const float DigWidth=82, OccupyWidth=70, OrderHeight=34;
+        bool digControls, squadControls;
+        int orderableUnits, awaitingReplies;
+        int? stanceChoice; // Auto is -1, a mixed selection has no highlighted choice.
+        float TrenchWidth => digControls ? DigWidth+(squadControls?OccupyWidth:0) : 0;
+
+        void MeasureSelection(Group first)
+        {
+            bool summary=ShortCard;
+            orderableUnits=awaitingReplies=0;
+            digControls=squadControls=false;
+            foreach (var unit in play.Selection)
+            {
+                if (!Game.CanOrder(unit)) continue;
+                ++orderableUnits;
+                if (unit.Pending) ++awaitingReplies;
+                digControls |= Blueprint.Of(Works.Trench).CanBuild(unit.Role);
+                if (!unit.Stats.Human) continue;
+                if (!summary)
+                {
+                    int choice=Game.Posture(unit) is Stance stance ? (int)stance : -1;
+                    if (!squadControls) stanceChoice=choice;
+                    else if (stanceChoice!=choice) stanceChoice=null;
+                }
+                squadControls=true;
+            }
+
+            bool support=ShowSupport(first);
+            float width,height;
+            if (summary)
+            {
+                width=support?604:414+TrenchWidth;
+                height=68;
+            }
+            else
+            {
+                bool singleSquad=play.Selection.Count==1 && first.Stats.Human;
+                width=Mathf.Min(610,w-Side-36)+20;
+                height=18+(play.Selection.Count>6 ? 166 : singleSquad ? 160 : 138);
+                if (digControls) height+=OrderHeight;
+                if (PersonCard) height+=20;
+            }
+            if (support) height+=SupportHeight;
+            card=new Rect(0,h-height,width,height);
+        }
+
         void Selection()
         {
             if (card.width==0) return;
             var g = play.First;
             var r = new Rect(12,card.y+6,card.width-20,card.height-18);
             if (ShortCard) { SelectionSummary(r,g); return; }
-            r.width-=70;
-            if (!PersonCard)
-                StationButton(new Rect(r.xMax+2,r.y,68,36),"Close",Action.ToggleUnit,0,paper,"Hide unit details");
             PanelPlate(r,ink);
-            Block(r.x,r.y,106,3,amber);
             if (digControls)
             {
-                var suppression=Game.SuppressionOrdered(play.Selection);
-                float width=suppression.HasValue ? (r.width-72)/9 : (r.width-67)/8;
-                var key=new Rect(r.x+8,r.yMax-34,width,27);
-                void Order(string label,Action action,string tip,bool selected=false,int id=0)
-                {
-                    bool hot=Hitbox(key,action,tip,id);
-                    ControlFace(key,hot,selected);
-                    Text(label,key.center.x,key.center.y,14,selected?ink:white,Type.Heavy,Align.Center,max:key.width-6);
-                    key.x+=key.width+5;
-                }
-                Order("Dig in",Action.DigIn,"Click or drag to dig. Right-click a finished trench to occupy it.",play.DiggingIn);
-                if (squadControls)
-                {
-                    Order("Occupy",Action.OccupyTrench,"Click a trench to take cover. Auto stance shares watch with nearby squads.",play.Mode==Tool.Occupy);
-                    Stance? stance=null;
-                    bool first=true,mixed=false;
-                    foreach (var unit in play.Selection)
-                    {
-                        if (!unit.Stats.Human || !Game.CanOrder(unit)) continue;
-                        var current=Game.Posture(unit);
-                        mixed |= !first && current!=stance;
-                        first=false;
-                        stance=current;
-                    }
-                    key.x+=8;
-                    if (suppression.HasValue) key.width-=3;
-                    Order("Auto",Action.Posture,"Let each person choose their stance",!mixed && stance==null,-1);
-                    Order("Stand",Action.Posture,"Stay upright when free to move",!mixed && stance==Stance.Stand,(int)Stance.Stand);
-                    Order("Crouch",Action.Posture,"Stay crouched and move slowly",!mixed && stance==Stance.Crouch,(int)Stance.Crouch);
-                    Order("Prone",Action.Posture,"Lie down and crawl where space allows",!mixed && stance==Stance.Prone,(int)Stance.Prone);
-                    key.x+=8;
-                    if (suppression is bool active)
-                    {
-                        key.width=width+12;
-                        Order("Suppress",Action.Suppress,active ? "Return to automatic suppression" :
-                            "Squads decide automatically. Click to have everyone suppress at reduced accuracy.",active);
-                        key.width=width;
-                    }
-                    Order("Regroup",Action.Regroup,"Regroup selected squads   C");
-                    Order("Locate",Action.LocateStray,"Find the farthest member   J");
-                }
-                r.height-=34;
+                var row=new Rect(r.x+6,r.yMax-OrderHeight-4,r.width-12,OrderHeight);
+                TrenchOrders(new Rect(row.x,row.y,TrenchWidth,row.height));
+                if (squadControls) SquadOrders(row);
+                r.height-=OrderHeight;
             }
-            if (play.Selection.Count>1) { Several(r); return; }
             if (PersonCard) { Soldier(r,g,play.SelectedPerson); return; }
             if (ShowSupport(g))
             {
                 r.height-=SupportHeight;
                 Support(new Rect(r.x+8,r.yMax,r.width-16,SupportHeight-6),g);
             }
-            Unit(r,g);
+            var key=new Rect(r.xMax-85,r.y+4,77,32);
+            TextLink(key,"Close",Action.ToggleUnit,0,quiet,"Hide unit details");
+            if (play.Selection.Count>1) Several(r,key);
+            else Unit(r,g,key);
+        }
+
+        void TrenchOrders(Rect r)
+        {
+            Paint(r,Fade(paper,.10f));
+            OrderLink(new Rect(r.x,r.y,DigWidth,r.height),"Dig in",Action.DigIn,
+                squadControls ? "Click or drag to dig. Right-click a finished trench to occupy it." : "Click or drag to dig.",
+                play.DiggingIn,Glyph(Works.Trench));
+            if (squadControls)
+                OrderLink(new Rect(r.x+DigWidth,r.y,OccupyWidth,r.height),"Occupy",Action.OccupyTrench,
+                    "Click a trench to take cover. Auto stance shares watch with nearby squads.",play.Mode==Tool.Occupy);
+        }
+
+        void OrderLink(Rect r,string label,Action action,string tip,bool active,int icon=-1)
+        {
+            if (Hitbox(r,action,tip)) Paint(r,raised);
+            if (active) Block(r.x,r.yMax-2,r.width,2,amber);
+            var tint=active?amber:white;
+            if (icon>=0)
+            {
+                Icon(icon,r.x+8,r.center.y-10,20,tint);
+                r.xMin+=24;
+            }
+            Text(label,r.center.x,r.center.y,15,tint,Type.Heavy,Align.Center,max:r.width-8);
+        }
+
+        void SquadOrders(Rect row)
+        {
+            // Keep the stance selector in place even when Suppress is unavailable.
+            var key=new Rect(row.x+TrenchWidth+10,row.y,78,row.height);
+            if (Game.SuppressionOrdered(play.Selection) is bool active)
+            {
+                TextLink(key,"Suppress",Action.Suppress,0,active?amber:paper,active ? "Return to automatic suppression" :
+                    "Squads decide automatically. Click to have everyone suppress at reduced accuracy.");
+                if (active) Block(key.x,key.yMax-2,key.width,2,amber);
+            }
+            key=new Rect(key.xMax,row.y,68,row.height);
+            TextLink(key,"Regroup",Action.Regroup,0,paper,"Regroup selected squads   C");
+            key=new Rect(key.xMax,row.y,56,row.height);
+            TextLink(key,"Locate",Action.LocateStray,0,paper,"Find the farthest member   J");
+
+            row.xMin=key.xMax+10;
+            Paint(row,ground);
+            var choice=new Rect(row.x,row.y,row.width/4,row.height);
+            void Option(string label,int id,string tip)
+            {
+                bool hot=Hitbox(choice,Action.Posture,tip,id);
+                bool selected=stanceChoice==id;
+                if (selected || hot) Paint(choice,selected?raised:slate);
+                Text(label,choice.center.x,choice.center.y,15,selected||hot?white:quiet,
+                    selected?Type.Heavy:Type.Book,Align.Center,max:choice.width-6);
+                choice.x+=choice.width;
+            }
+            Option("Auto",-1,"Let each person choose their stance");
+            Option("Stand",(int)Stance.Stand,"Stay upright when free to move");
+            Option("Crouch",(int)Stance.Crouch,"Stay crouched and move slowly");
+            Option("Prone",(int)Stance.Prone,"Lie down and crawl where space allows");
         }
 
         const float SupportHeight=48;
@@ -1398,7 +1439,7 @@ namespace Siltline
 
         int SecondsUntil(int tick) => (tick-Game.Ticks+Production.TicksPerSecond-1)/Production.TicksPerSecond;
 
-        void Unit(Rect r,Group g)
+        void Unit(Rect r,Group g,Rect key)
         {
             var frame = new Rect(r.x+8,r.y+8,100,100);
             Shade(frame,raised,slate,true);
@@ -1417,7 +1458,7 @@ namespace Siltline
             float left = r.x+120;
             UnitBadge(g,new Rect(left,r.y+11,22,22),true);
             string call = Upper(g.Call);
-            float cx = r.xMax-85;
+            float cx = key.x;
             var (stores,capacity)=VisibleSupply(g);
             float nameEnd=cx-(capacity>0?146:10);
             Text(call,left+30,r.y+22,19,white,Type.Heavy,spacing:.6f,max:nameEnd-left-30);
@@ -1478,13 +1519,17 @@ namespace Siltline
             float used=place?Mathf.Min(span*.65f,Length(activity,15)):span;
             Text(activity,left,r.y+45,15,waiting?amber:g.Wounded>0?accent:ice,max:used);
             if (place) Text(g.Place,left+used+8,r.y+45,14,quiet,max:span-used-8);
-            if (Game.CanOrder(g)) StationButton(new Rect(cx,r.y+8,77,34),"Hold   X",Action.Halt,0,paper,
+            key.y=key.yMax;
+            key.height=(r.yMax-6-key.y)/3;
+            if (orderableUnits>0) TextLink(key,"Hold   X",Action.Halt,0,paper,
                 Game.SupplyFor(g)!=null ? "Stop and end the supply route   X" :
                 g.Role==Role.Drone ? Join("Hold here and patrol when stationary   X  /  ",DroneReach) : "Hold until reassigned   X");
-            StationButton(new Rect(cx,r.y+47,77,34),"Focus   F",Action.Frame,0,paper);
+            key.y+=key.height;
+            TextLink(key,"Focus   F",Action.Frame,0,paper);
             int follow=g.FollowSlot();
+            key.y+=key.height;
             if (follow>=0)
-                StationButton(new Rect(cx,r.y+86,77,34),"Follow   I",Action.Inspect,follow,paper,"Follow a person   I");
+                TextLink(key,"Follow   I",Action.Inspect,follow,paper,"Follow a person   I");
             var area = new Rect(left,r.y+58,cx-left-10,r.yMax-r.y-64);
             if (g.Stats.Human) Squad(area,g);
             else
@@ -1518,13 +1563,15 @@ namespace Siltline
             int n = g.Reports.Length;
             int teams = n>=6 ? 2 : 1;
             int per = (n+teams-1)/teams;
-            float colW = (area.width-(teams-1)*6)/teams;
-            float rowH = Mathf.Clamp((area.height-12)/per,15,22);
+            const float gap=18;
+            float colW = (area.width-(teams-1)*gap)/teams;
+            float header=teams>1?14:0;
+            float rowH = Mathf.Min((area.height-header)/per,26);
             int fit = 0, hurt = 0;
             for (int t=0;t<teams;t++)
             {
-                float cx = area.x+t*(colW+6);
-                if (teams>1) Code(teamNames[t],cx+1,area.y+5,quiet,9);
+                float cx = area.x+t*(colW+gap);
+                if (teams>1) Code(teamNames[t],cx+1,area.y+6,quiet,10);
                 for (int j=0;j<per;j++)
                 {
                     int i = t*per+j;
@@ -1532,28 +1579,29 @@ namespace Siltline
                     ref readonly var p = ref g.Reports[i];
                     if (p.Condition==Condition.Fit) ++fit;
                     else if (p.Condition is Condition.Injured or Condition.Unable) ++hurt;
-                    var cell = new Rect(cx,area.y+(teams>1?11:0)+j*rowH,colW,rowH-2);
+                    var cell = new Rect(cx,area.y+header+j*rowH,colW,rowH-1);
                     bool hot = Hitbox(cell,Action.Person,null,i);
                     if (hot)
                     {
+                        Paint(cell,raised);
                         var pose=Posture(p);
                         var info=pose==null ? PersonLine(p) : Join(PersonLine(p),"  /  ",pose);
                         hint=Join(PersonName(p),"  /  ",info,Join("  /  ",KitLine(p),"  /  ",ReportLabel(p.At)));
                         if (p.LastSuppression>=0) hint=Join(hint,"  /  Last suppressive fire ",Clock(p.LastSuppression));
                     }
-                    var tint = StatusTint(p);
-                    Paint(cell,hot||play.SelectedPerson==i?raised:slate);
-                    Block(cell.x,cell.y,2,cell.height,tint);
-                    if (p.Condition==Condition.Unable || p.AidPercent>0)
-                        Block(cell.x,cell.yMax-2,cell.width*p.AidPercent*.01f,2,calm);
-                    else if (p.Condition!=Condition.Dead && g.Stats.Human)
+                    // Keep each gauge with its rank so it doesn't underline the whole team.
+                    if (p.Condition!=Condition.Dead)
                     {
+                        bool aid=p.Condition==Condition.Unable || p.AidPercent>0;
                         int limit=g.Stats.Member(i).PersonalStores;
-                        Block(cell.x,cell.yMax-2,cell.width*p.Ammo/limit,2,Group.LowSupply(p.Ammo,limit)?amber:ice);
+                        float share=aid?p.AidPercent*.01f:(float)p.Ammo/limit;
+                        var tint=aid?calm:Group.LowSupply(p.Ammo,limit)?amber:Fade(ice,.30f);
+                        Block(cell.x+2,cell.yMax-3,28,2,steel);
+                        Block(cell.x+2,cell.yMax-3,28*share,2,tint);
                     }
-                    Code(Upper(p.Grade),cell.x+6,cell.center.y,quiet,9);
-                    Text(p.Name,cell.x+(colW>150?40:36),cell.center.y,13,white,Type.Heavy,max:colW-(colW>150?96:84));
-                    Text(Status(p),cell.xMax-4,cell.center.y,12,tint,align:Align.Right,max:52);
+                    Code(Upper(p.Grade),cell.x+2,cell.center.y-2,quiet,10);
+                    Text(p.Name,cell.x+38,cell.center.y,14,white,Type.Heavy,max:colW-118);
+                    Text(Status(p),cell.xMax-4,cell.center.y,13,StatusTint(p),align:Align.Right,max:72);
                 }
             }
             if (teams==1 && area.height>per*rowH+16)
@@ -1678,7 +1726,7 @@ namespace Siltline
             string Entry(in ServiceEntry e) => Join(Clock(e.At),"  ",MilestoneText(e));
         }
 
-        void Several(Rect r)
+        void Several(Rect r,Rect key)
         {
             Text(Phrase("{0} UNITS SELECTED",play.Selection.Count),r.x+14,r.y+22,18,white,Type.Heavy,spacing:.5f);
             Text("Right-click for a shared destination  /  Shift-click to adjust",r.x+14,r.y+44,14,quiet,max:r.width-172);
@@ -1687,44 +1735,57 @@ namespace Siltline
             {
                 var g = play.Selection[i];
                 var cell = new Rect(r.x+12+(i%2)*(cw+6),r.y+58+(i/2)*22,cw,20);
-                bool over = Hitbox(cell,Action.Group,null,g.Id);
-                if (over) hint=OrderInfo(g);
-                Paint(cell,over?raised:slate);
-                Block(cell.x,cell.y,2,cell.height,UnitTint(g));
+                if (Hitbox(cell,Action.Group,null,g.Id))
+                {
+                    Paint(cell,raised);
+                    hint=OrderInfo(g);
+                }
                 Code(g.Number,cell.x+12,cell.center.y,UnitTint(g),11,Align.Center);
                 Icon(Insignia(g.Role),cell.x+22,cell.center.y-7,14,paper);
                 Text(g.Call,cell.x+41,cell.center.y,13,white,Type.Heavy,max:70);
                 TaskSummary(g,cell.xMax-5,cell.center.y,cw-120,12,Align.Right);
             }
-            StationButton(new Rect(r.xMax-152,r.y+8,68,34),"Hold   X",Action.Halt,0,paper);
-            StationButton(new Rect(r.xMax-78,r.y+8,70,34),"Focus   F",Action.Frame,0,paper);
+            key.x-=key.width;
+            TextLink(key,"Focus   F",Action.Frame,0,paper);
+            key.x-=key.width;
+            TextLink(key,"Hold   X",Action.Halt,0,paper);
         }
 
         void SelectionSummary(Rect r,Group g)
         {
+            Hitbox(r,Action.Block);
             bool single=play.Selection.Count==1;
-            if (ShowSupport(g))
+            bool support=ShowSupport(g);
+            if (support)
             {
                 r.height-=SupportHeight;
                 Support(new Rect(r.x,r.yMax+4,r.width,SupportHeight-4),g);
             }
-            PanelPlate(r,ink);
-            var name=new Rect(r.x,r.y,r.width-172,r.height);
-            bool over=Hitbox(name,Action.ToggleUnit,"Show people, supplies and orders");
+            TopPlate(r);
+            var details=new Rect(r.xMax-84,r.y+6,78,r.height-12);
+            var hold=new Rect(details.x-76,details.y,76,details.height);
+            var orders=new Rect(hold.x-4-TrenchWidth,hold.y,TrenchWidth,hold.height);
+            var name=new Rect(r.x,r.y,orders.x-r.x,r.height);
+            const string help="Show people, supplies and orders";
+            bool over=Hitbox(name,Action.ToggleUnit,help);
             if (over) Paint(name,slate);
-            Block(name.x,name.y,3,name.height,friendlyMark);
-            Icon(Insignia(g.Role),r.x+12,r.center.y-13,26,UnitTint(g));
+            Icon(single?Insignia(g.Role):12,r.x+12,r.center.y-13,26,single?UnitTint(g):paper);
             Text(single?g.Call:Phrase("{0} units",play.Selection.Count),r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-56);
             if (single)
             {
-                string rounds=!ShowSupport(g) && g.Wounded==0?AmmoReadout(g):null;
+                string rounds=!support && g.Wounded==0?AmmoReadout(g):null;
                 if (over && rounds!=null) hint=g.Role==Role.Tank?Join(rounds," / ",TankPolicy):UnitStores(g);
                 TaskSummary(g,r.x+48,r.y+35,name.width-56,15,rounds:rounds);
             }
-            else Text("Group selected",r.x+48,r.y+35,15,quiet,max:name.width-56);
-            if (!single || Game.CanOrder(g))
-                StationButton(new Rect(name.xMax+2,r.y+6,77,38),"Hold   X",Action.Halt,0,paper);
-            StationButton(new Rect(r.xMax-88,r.y+6,80,38),"Details",Action.ToggleUnit,0,ice,"Show people, supplies and orders");
+            else
+            {
+                string state=awaitingReplies>0 ? Phrase("{0} awaiting reply",awaitingReplies) :
+                    orderableUnits==play.Selection.Count ? "Ready for orders" : Phrase("{0} can take orders",orderableUnits);
+                Text(state,r.x+48,r.y+35,15,awaitingReplies>0?amber:ice,max:name.width-56);
+            }
+            if (digControls) TrenchOrders(orders);
+            if (!single || orderableUnits>0) TextLink(hold,"Hold   X",Action.Halt,0,paper);
+            TextLink(details,"Details",Action.ToggleUnit,0,ice,help);
         }
 
         void ScoreSummary(float cx)
