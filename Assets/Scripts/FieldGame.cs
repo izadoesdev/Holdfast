@@ -14,7 +14,7 @@ namespace Siltline
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal, Faction,
-        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel, RingBell,
+        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel, RingBell, RingAndKeep,
         Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
@@ -1839,8 +1839,9 @@ namespace Siltline
                     hud.LeaveMap();
                     Rig.Frame(Game.BasePosition(id));
                     break;
-                case Action.RingBell:
-                    Result(Order(new(Request.RingBell,value:id)).Error,"Volunteers requested from "+Game.Towns[id].Name);
+                case Action.RingBell: case Action.RingAndKeep:
+                    Result(Order(new(Request.RingBell,value:id,flag:action==Action.RingAndKeep)).Error,
+                        "Volunteers requested from "+Game.Towns[id].Name);
                     break;
                 case Action.Town:
                 case Action.TownLabel:
@@ -2117,7 +2118,7 @@ namespace Siltline
                 case Action.Buy:
                     var model=Profile.Orders[id];
                     var role=model.Family;
-                    if (!Game.Company.Offers(role)) break;
+                    if (!Game.Company.Offers(model)) break;
                     if (!Game.Company.CanRecruit(role))
                     {
                         if (!hud.ResearchOpen) Act(Action.Research);

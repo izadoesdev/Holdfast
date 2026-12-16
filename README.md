@@ -23,11 +23,18 @@ on keys **9** and **0**. Building conversions get a 25% work rate bonus.
 The district can issue one Vardan Titan per battle. Cancelling the order
 before it arrives releases the reservation.
 
+Order a **Branik Command** bus from **Recruit → Support** (press **R** three
+times, then **5**). It carries 90 stores and speeds up messages within 50 m
+when parked. The mast folds while driving or assigned to a supply route.
+You can assign the bus to a route yourself. Automatic dispatch leaves it in place.
+
 In Town Control the Free Towns start with a second squad of volunteers.
 Open the map with **M** and choose **Ring the bell** beside a flag your
-infantry hold uncontested. The flag turns neutral and stops scoring.
-Six local volunteers join your personnel pool at the next delivery.
-You can reclaim the flag, but each town answers only once per battle.
+infantry hold uncontested. Six volunteers arrive on the next delivery.
+The flag turns neutral and stops scoring unless you park a Branik Command
+inside the circle first. With the bus there, choose **Ring & keep** to
+continue scoring. Only infantry can hold the flag. Each town answers once
+per battle.
 
 ### LAN co-op
 
@@ -953,7 +960,7 @@ update. Then run **Siltline → Refresh field materials** in Unity.
 `Art/bake.py --free-towns` packs the separate `Art/FreeTowns.blend` collection
 and renders previews under `Builds/FreeTowns/`. It includes display models
 such as the district crews, inventory, aircraft, railway and river fleet.
-Only the ten infantry roles, twelve ground vehicles and eight field buildings
+Only the ten infantry roles, thirteen ground vehicles and eight field buildings
 are exported to Unity. Barracks, motor pool and watchtower have no separate
 construction orders.
 

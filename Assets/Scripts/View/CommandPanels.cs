@@ -68,6 +68,7 @@ namespace Siltline
             public Choice(Works type) => (Command,Id)=(Action.Blueprint,(int)type);
             public Choice(Role role,Action command=Action.Buy) => (Command,Id)=(command,(int)role);
             public Choice(Profile model) => (Command,Id)=(Action.Buy,model.OrderId);
+            public Profile[] Variants => Command==Action.Buy && Id<Profile.Models.Length ? Profile.Models[Id] : null;
         }
         static readonly (string name,float width,string help,Choice[] cards)[] tabs =
         {
@@ -86,8 +87,15 @@ namespace Siltline
         static readonly Choice[] fieldBase=System.Array.FindAll(tabs[0].cards,c=>c.Id!=(int)Works.Research);
         static readonly Choice[] volunteers=new List<Choice>(tabs[2].cards)
             {new(Role.Scout),new(Role.Specialist)}.ToArray();
+        static readonly Choice[] districtSupport=new List<Choice>(tabs[4].cards) {new(Profile.FieldBus)}.ToArray();
         Choice[] InfantryCards => Game.Rules.FreeTowns ? volunteers : tabs[2].cards;
-        Choice[] Cards => Tab==0 && Game.Company.OpenCountry ? fieldBase : Tab==2 ? InfantryCards : tabs[Tab].cards;
+        Choice[] Cards => Tab switch
+        {
+            0 when Game.Company.OpenCountry => fieldBase,
+            2 => InfantryCards,
+            4 when Game.Rules.FreeTowns => districtSupport,
+            _ => tabs[Tab].cards
+        };
         internal void ShowBlueprint(Works type,bool numbered)
         {
             for (int i=0;i<2;i++)
@@ -136,7 +144,7 @@ namespace Siltline
         Choice SelectedCard(int index)
         {
             var row=Cards[index];
-            return row.Command==Action.Buy ? new Choice(Profile.Models[row.Id][variants[row.Id]]) : row;
+            return row.Variants is {Length:>1} models ? new Choice(models[variants[row.Id]]) : row;
         }
 
         public void Press(int i)
@@ -163,6 +171,7 @@ namespace Siltline
         // so its team portrait and bust sit after them.
         static int Picture(Role role) => role==Role.Drone ? 42 : role==Role.Mortar ? 40 : (int)role;
         static int Picture(Profile unit) => unit.Human ? Bust(unit.Family) :
+            unit==Profile.FieldBus ? 29 : // The Free Towns sheet uses the motor pool slot.
             unit.OrderId<Profile.Roster.Length ? Picture(unit.Family) : 44+unit.OrderId-Profile.Roster.Length;
         static int Bust(Role role) => role==Role.Drone ? 43 : role==Role.Mortar ? 41 : 16+InfantryIndex(role);
 
@@ -645,7 +654,7 @@ namespace Siltline
             {
                 var c=grid.Slot(i);
                 var choice=SelectedCard(i);
-                if (choice.Command==Action.Buy && Profile.Models[Cards[i].Id] is { Length: >1 } models)
+                if (Cards[i].Variants is { Length: >1 } models)
                 {
                     int family=Cards[i].Id, current=variants[family];
                     var next=models[(current+1)%models.Length];
@@ -729,6 +738,8 @@ namespace Siltline
         string UnitDescription(Profile unit)
         {
             string description=unit.Description;
+            if (unit==Profile.FieldBus && Game.Rules.Towns)
+                return Join(description," Ring the bell here without losing the flag.");
             return unit.Family==Role.Workshop ? Join(Phrase("+{0}% construction speed. ",Game.Company.WorkshopPercent),description) : description;
         }
 

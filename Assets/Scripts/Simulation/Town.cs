@@ -105,14 +105,14 @@ namespace Siltline
             }
         }
 
-        // Sending the town staff away releases its flag. The people arrive
-        // through the existing freight lane and can only volunteer once.
+        // A parked district office can cover for the volunteers who leave.
         internal bool Called { get; private set; }
         internal bool CanRing => !Called && Owner>0 && !Contested && Claim==0 && VacantSeconds==0;
 
-        internal void CallVolunteers(int tick)
+        internal void CallVolunteers(int tick,bool keep)
         {
             Called=true;
+            if (keep) return;
             previousHolder=Owner;
             Owner=Scoring=0;
             LastActivity=tick;
@@ -217,16 +217,28 @@ namespace Siltline
         public int CompanyScore { get; private set; }
         public int RivalScore { get; private set; }
 
-        internal string RingBell(int index)
+        internal bool BusAt(Town town)
+        {
+            foreach (var vehicle in vehicles)
+                if (vehicle.Team.Side>0 && vehicle.BusDeployed &&
+                    (vehicle.Position-town.Center).sqrMagnitude<=Town.Radius*Town.Radius) return true;
+            return false;
+        }
+
+        internal string RingBell(int index,bool requireBus=false)
         {
             if (Winner!=0 || !Rules.FreeTowns || (uint)index>=towns.Length || !towns[index].CanRing)
                 return "No volunteers available";
             var town=towns[index];
-            town.CallVolunteers(Ticks);
+            bool keep=BusAt(town);
+            // A delayed co-op order must never surrender a flag the player chose to keep.
+            if (requireBus && !keep) return "Command bus has left the flag";
+            town.CallVolunteers(Ticks,keep);
             int count=DeliverySchedule.FirstRecruits;
             Company.VolunteersDue+=count;
-            Headquarters.LogAt(Ticks,$"{town.Name} released / {count} volunteers on the next delivery",position:town.Center);
-            ResidentDesk.LogAt(Ticks,town.Name+" neutralized",position:town.Center);
+            string result=keep ? "held by the district office" : "released";
+            Headquarters.LogAt(Ticks,$"{town.Name} {result} / {count} volunteers on the next delivery",position:town.Center);
+            if (!keep) ResidentDesk.LogAt(Ticks,town.Name+" neutralized",position:town.Center);
             return null;
         }
 

@@ -225,6 +225,7 @@ namespace Siltline
             var role=unit.Family;
             string error=CheckRecruit(f,role,fleet,post,out var order).Error;
             if (error!=null) return error;
+            if (!f.Offers(unit)) return "Unit unavailable for this faction";
             // Keep the dispatch time, FOB and any destination post the player
             // chose. Research and base changes only affect subsequent orders.
             var item=new Production { Stats=unit, FreeTowns=f.FreeTowns, Source=order.source, Outpost=post, Request=request, Fleet=fleet, Waiting=order.waiting,

@@ -35,7 +35,7 @@ namespace Siltline.Editor
             foreach (var model in Profile.Orders)
             {
                 if (model.OrderId<Profile.Roster.Length) continue;
-                var game=new Skirmish(Vale.Load());
+                var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,freeTowns:model==Profile.FieldBus));
                 var f=game.Company;
                 f.Personnel=40;
                 f.Supplies=900;
@@ -132,7 +132,7 @@ namespace Siltline.Editor
         static void RunningGear(Battlefield map)
         {
             foreach (var model in Profile.Orders)
-            foreach (var asset in new[]{model.Model,model.RivalModel})
+            foreach (var asset in model==Profile.FieldBus ? new[]{model.FreeModel} : new[]{model.Model,model.RivalModel})
             {
                 if (model.Travel!=Travel.Wheel) continue;
                 var role=model.Family;
@@ -241,7 +241,7 @@ namespace Siltline.Editor
             var unit=new Section(0,1,model,"Rig",map.Yard,-1,map,0).Leader;
             body.position=map.Yard.World(map.Natural(map.Yard));
             var moving=role switch {
-                Role.Mole=>rig.Stick, Role.Hauler=>body.Find(asset+"_Bow_Detail"), Role.IFV=>rig.Gate,
+                Role.Mole=>rig.Stick, Role.Hauler=>body.Find(asset+(model==Profile.FieldBus?"_Mast":"_Bow_Detail")), Role.IFV=>rig.Gate,
                 _=>body.Find(asset+"_Step_Detail")
             };
             unit.Team.Reserve=1;

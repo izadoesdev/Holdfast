@@ -122,6 +122,7 @@ namespace Siltline
         public readonly bool OpenCountry, FreeTowns;
         internal int VolunteersDue;
         internal bool Offers(Role role) => FreeTowns || !Profile.Retired(role);
+        internal bool Offers(Profile model) => model==Profile.FieldBus ? FreeTowns : Offers(model.Family);
         internal string UnitName(Profile unit) => unit.NameFor(FreeTowns);
         public readonly DeliverySchedule Inbound;
         public readonly List<Site> Sites = new List<Site>();
@@ -306,7 +307,7 @@ namespace Siltline
             foreach (var vehicle in vehicles)
             {
                 int range=vehicle.Team.Stats.RelayRange;
-                if (range==0) continue;
+                if (range==0 || vehicle.Team.Stats==Profile.FieldBus && !vehicle.BusDeployed) continue;
                 range+=bonus;
                 if (!vehicle.Team.Safe && vehicle.Team.Side==s.Side && vehicle.Mobile &&
                     !vehicle.Team.Isolated && (vehicle.Position-s.Position).sqrMagnitude<range*range)

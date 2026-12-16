@@ -141,7 +141,7 @@ namespace Siltline
                 if (!site.Lost && site.Run is { Wrecked:false }) { hasRoadTruck=true; break; }
             truckOrder=null;
             foreach (var job in Game.Company.Queue)
-                if (job.Role==Role.Hauler && !job.Fleet) { truckOrder=job; break; }
+                if (job.Role==Role.Hauler && !job.Fleet && job.Stats!=Profile.FieldBus) { truckOrder=job; break; }
             foreach (var g in Units)
             {
                 if (!Game.CanHaul(g)) continue;

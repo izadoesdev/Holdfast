@@ -63,7 +63,7 @@ namespace Siltline
             bool accepted=true;
             switch (Kind)
             {
-                case Request.RingBell: result.Error=game.RingBell(Value); break;
+                case Request.RingBell: result.Error=game.RingBell(Value,Flag); break;
                 case Request.Move: accepted=game.Move(Unit,Point,Flag,Heading); break;
                 case Request.Hold: game.Stop(Unit); break;
                 case Request.Posture: accepted=game.SetPosture(Unit,Value<0 ? null : (Stance)Value); break;
@@ -216,7 +216,7 @@ namespace Siltline
                 case Request.Care: return Unit!=null && Site!=null;
                 case Request.Base: case Request.Priority: return (uint)Value<game.Sites.Count;
                 case Request.RingBell: return game.Rules.FreeTowns && (uint)Value<game.Towns.Count;
-                case Request.Recruit: return (uint)Value<Profile.Orders.Length && game.Company.Offers(Profile.Orders[Value].Family);
+                case Request.Recruit: return (uint)Value<Profile.Orders.Length && game.Company.Offers(Profile.Orders[Value]);
                 case Request.Assign: return Unit!=null && Source!=null && (Target!=null ^ Site!=null);
                 case Request.Deliver: return Target!=null ^ Site!=null;
                 case Request.Study: case Request.RemoveStudy: case Request.CancelStudy: return (uint)Value<ResearchNode.Tree.Length;

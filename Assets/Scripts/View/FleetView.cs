@@ -74,6 +74,7 @@ namespace Siltline
             public readonly Transform Cradle, Emitter;
             readonly Transform step, bow, mast;
             Vector2 mastTilt,mastRate;
+            float mastFold;
             readonly Vector3 bowTravel;
             public readonly Vector3 TailLight;
             readonly Vector3 extended, tip;
@@ -163,6 +164,7 @@ namespace Siltline
                 TailLight=model switch
                 {
                     "Hauler" or "Bowser" or "Highland"=>new Vector3(.95f,1,4.29f),
+                    "FieldBus"=>new Vector3(.95f,1,4.242f),
                     "IFV"=>new Vector3(1.115f,1.94f,3.31f),
                     "Bradley"=>new Vector3(1.069f,1.986f,3.346f),
                     "Warden"=>new Vector3(1,1.48f,3.98f),
@@ -386,7 +388,12 @@ namespace Siltline
                         mastRate+=((target-mastTilt)*242-9*mastRate)*h;
                         mastTilt+=mastRate*h;
                     }
-                    mast.localRotation=Quaternion.Euler(mastTilt.x,0,mastTilt.y);
+                    if (role==Role.Hauler)
+                    {
+                        float fold=pose.BusDeployed ? 0 : 1;
+                        mastFold=placed ? Mathf.MoveTowards(mastFold,fold,dt) : fold;
+                    }
+                    mast.localRotation=Quaternion.Euler(mastTilt.x-76*Mathf.SmoothStep(0,1,mastFold),0,mastTilt.y);
                 }
                 if (!Cab && !Gate && !LeftDoor) return;
                 bool stopped=pose.Speed<.08f && pose.Pose!=Duty.Moving;

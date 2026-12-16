@@ -16,7 +16,7 @@ namespace Siltline
         internal readonly bool Aiming;
         internal readonly float Wear;
         internal readonly int DamageTick;
-        internal readonly bool Loaded, Transferring;
+        internal readonly bool Loaded, Transferring, BusDeployed;
         internal readonly int InjuryTick;
         internal readonly bool HeadImpact;
         public readonly LostLimb LimbLoss;
@@ -55,6 +55,7 @@ namespace Siltline
             Turn = actor.Turn;
             Rack=actor.Rack;
             Pose = actor.Duty;
+            BusDeployed=actor.BusDeployed;
             BucketOffset = Pose == Duty.Working && actor.Team.Role == Role.Mole &&
                 actor.Team.Work is { Type: Works.Trench } trench ? trench.Along(trench.Metres)-Position : null;
             Health = actor.Health;
@@ -1017,6 +1018,8 @@ namespace Siltline
         internal bool Short, Stalled;
         // An empty path between retries or during final parking is not arrival.
         internal bool TravelPending => Walking || Stalled || Aligning;
+        internal bool BusDeployed => Team.Stats==Profile.FieldBus && Mobile && !Team.Isolated &&
+            Team.Supply==null && !TravelPending && Duty!=Duty.Moving;
         internal bool HeldUp => Stalled && !Walking && Mobile;
         internal bool CanStepAside(int tick) => Mobile && !TravelPending && Building==null &&
             (Duty is Duty.Waiting or Duty.Holding) && HasTeamOrder &&

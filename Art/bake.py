@@ -23,10 +23,12 @@ import free_light
 import free_fleet
 import free_freight
 import free_works
+import free_cars
 
 def free_machines():
     for family in (free_light, free_freight, free_fleet, free_works):
         yield from family.models()
+    yield free_cars.field_bus()
 
 
 def rival_people():
@@ -249,7 +251,7 @@ def display_model(group, offset):
 
 def free_collection(scene, mat):
     """Pack the whole art collection without putting display models in the player."""
-    import free_air, free_cars, free_civic, free_crews, free_industry, free_municipal
+    import free_air, free_civic, free_crews, free_industry, free_municipal
     import free_props, free_rail, free_reserve, free_river, free_rural
     families = (free_people, free_light, free_freight, free_fleet, free_works,
                 free_crews, free_cars, free_municipal, free_rural, free_reserve,

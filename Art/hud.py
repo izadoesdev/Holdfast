@@ -132,6 +132,9 @@ if free_only:
     sheet = Image.open(FIELD/"Print.png").convert("RGBA")
 for prefix in (("Free",) if free_only else ("","Free")):
     for i,name in enumerate(PORTRAITS):
+        # No standalone motor pool order. The Free Towns use slot 29 for their bus.
+        if prefix and name=="MotorPool":
+            name="FieldBus"
         card = "Bust"+prefix+name[4:] if name.startswith("Bust") else prefix+name
         source = FIELD/"Portraits"/(card+".png")
         if prefix and name in ("Cut","Frame","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores"):

@@ -205,6 +205,16 @@ namespace Siltline
                 Input();
                 yield return null;
                 Frame(Panel.Field);
+                if (battle==0)
+                {
+                    field.Act(Action.Tab,4);
+                    yield return null;
+                    Frame(Panel.Field);
+                    Check(hud.HasPanelControl(Action.Buy,(int)Role.Hauler) &&
+                        hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId)==field.Game.Rules.FreeTowns,
+                        "wrong command bus availability in Support");
+                    field.Act(Action.Back);
+                }
                 Input(Key.Space);
                 yield return null;
                 Frame(Panel.Field);

@@ -80,8 +80,9 @@ namespace Siltline
         Profile(string name, string description, Travel travel, int members, int cost, float speed, int crew = 0, int cargo = 0, int relay = 0)
         {
             Name = name;
-            Description = relay>0 ? $"{description} Speeds messages within {relay} m." :
-                cargo>0 ? $"{description} Carries {cargo} stores." : description;
+            Description = description;
+            if (relay>0) Description+=$" Speeds messages within {relay} m.";
+            if (cargo>0) Description+=$" Carries {cargo} stores.";
             if (travel == Travel.Foot && members > 6) throw new System.ArgumentOutOfRangeException(nameof(members));
             Members = members;
             Personnel = crew > 0 ? crew : members;
@@ -135,7 +136,9 @@ namespace Siltline
             "Fast supply tanker. Reload at a stocked FOB.",7.6f,270);
         internal static readonly Profile Highland=new(Role.Hauler,"Highland","Heavy truck",
             "Slow heavy truck. Reload at a stocked FOB.",5.8f,480);
-        internal static readonly Profile[] Orders;
+        internal static readonly Profile FieldBus=new(Role.Hauler,"FieldBus","Branik Command",
+            "Park to raise the mast.",5.4f,90,50);
+        internal static readonly Profile[] SharedOrders, Orders;
         internal static readonly Profile[][] Models;
 
         static Profile()
@@ -145,10 +148,14 @@ namespace Siltline
                 Roster[i].Family=(Role)i;
                 Roster[i].Model=((Role)i).ToString();
             }
-            Orders=new List<Profile>(Roster) { Bradley,Marten,Bowser,Highland }.ToArray();
+            var orders=new List<Profile>(Roster) { Bradley,Marten,Bowser,Highland };
+            SharedOrders=orders.ToArray();
+            // Standalone faction orders have their own cards, outside the chassis switcher.
+            orders.Add(FieldBus);
+            Orders=orders.ToArray();
             Models=new Profile[Roster.Length][];
             foreach (var entry in Roster)
-                Models[(int)entry.Family]=System.Array.FindAll(Orders,p=>p.Family==entry.Family);
+                Models[(int)entry.Family]=System.Array.FindAll(SharedOrders,p=>p.Family==entry.Family);
             for (int i=0;i<Orders.Length;i++)
             {
                 var profile=Orders[i];

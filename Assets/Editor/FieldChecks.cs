@@ -609,7 +609,7 @@ namespace Siltline.Editor
         public static string CheckArt()
         {
             MarkLayers();
-            foreach (var unit in Profile.Orders)
+            foreach (var unit in Profile.SharedOrders)
             foreach (var free in new[]{false,true})
             {
                 var role=unit.Family;
@@ -689,6 +689,10 @@ namespace Siltline.Editor
                     "Throw","Dive","Drag","Dead","Prone","Crawl","Aim","KneelAim","ProneAim","CrouchWalk"})
                     Require(animation && animation[clip]!=null && animation[clip].length>.3f,role+" missing "+clip);
             }
+            var bus=Resources.Load<GameObject>("Field/Models/"+Profile.FieldBus.FreeModel);
+            Require(bus && Resources.Load<Texture2D>("Field/Portraits/"+Profile.FieldBus.FreeModel),"missing Branik command bus");
+            foreach (string part in new[]{"Wheel00","Wheel01","Wheel10","Wheel11","Mast","Debris","Breach"})
+                Require(bus.transform.Find(Profile.FieldBus.FreeModel+"_"+part),"Branik bus missing "+part);
             foreach (var model in new[]{"FreeCommand","FreeBunkhouse","FreeClinic","FreeRelay","FreeDepot","Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
                 Require(Resources.Load<GameObject>("Field/Models/"+model),"missing "+model);
             var overview=Resources.Load<GameObject>("Field/Models/DistantPerson").GetComponentsInChildren<MeshFilter>();

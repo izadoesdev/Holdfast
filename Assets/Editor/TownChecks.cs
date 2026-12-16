@@ -433,6 +433,48 @@ namespace Siltline.Editor
             return game;
         }
 
+        static void CommandBus(Skirmish game,Skirmish alder)
+        {
+            var f=game.Company;
+            var model=Profile.FieldBus;
+            Require(f.Offers(model) && !alder.Company.Offers(model) && !game.Rival.Offers(model) &&
+                alder.Enqueue(model)!=null,"command bus available outside the Free Towns");
+            using var packet=new System.IO.MemoryStream();
+            var writer=new System.IO.BinaryWriter(packet);
+            var reader=new System.IO.BinaryReader(packet);
+            new BattleOrder(Request.Recruit,value:model.OrderId).Write(writer,game);
+            packet.Position=0;
+            Require(BattleOrder.Read(reader,game).Value==model.OrderId,"bus order changed in transit");
+            packet.Position=0;
+            try { BattleOrder.Read(reader,alder); Require(false,"Alder accepted a district order"); }
+            catch (System.IO.InvalidDataException) { }
+
+            var town=game.Towns[1];
+            for (int i=0;i<=Town.Seconds;i++) town.Advance(true,false);
+            var bus=game.StageCheck(1,model,town.Center+Vector2.right*5);
+            var truck=game.Groups[bus.Id];
+            Require(!game.AvailableTruck(truck) && game.AvailableTruck(truck,true),"automatic dispatch diverted the bus");
+            Require(game.AssignSupply(truck,f.Sites[0],target:game.Groups[0])==null &&
+                !game.BusAt(town) && !game.MobileRelay(bus),"bus on a supply route kept its mast up");
+            game.CancelSupply(truck);
+            Require(game.BusAt(town) && game.MobileRelay(bus),"parked district office offline");
+            int regular=f.NextRecruits;
+            packet.Position=0;
+            new BattleOrder(Request.RingBell,value:1,flag:true).Write(writer,game);
+            packet.Position=0;
+            var call=BattleOrder.Read(reader,game);
+            bus.Leader.Duty=Duty.Moving;
+            Require(!game.MobileRelay(bus) && !call.Apply(game).Ok && town.CanRing &&
+                f.NextRecruits==regular,"delayed request released the flag after departure");
+            bus.Leader.Duty=Duty.Waiting;
+            bus.Leader.Position=town.Center+Vector2.right*(Town.Radius+1);
+            Require(!call.Apply(game).Ok && town.CanRing,"bus outside the flag answered the bell");
+            bus.Leader.Position=town.Center+Vector2.right*5;
+            Require(call.Apply(game).Ok && town.Owner==1 && town.Income==1 && town.Scoring==1 &&
+                !call.Apply(game).Ok && f.NextRecruits==regular+DeliverySchedule.FirstRecruits,
+                "district office lost the flag or paid the wrong number of volunteers");
+        }
+
         static void FreeTowns(Vale vale,Skirmish alder)
         {
             var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl,freeTowns:true),17);
@@ -473,6 +515,7 @@ namespace Siltline.Editor
             Require(game.Enqueue(Role.Tank)==null,"cancellation lost the district Titan");
             for (int i=0;i<120*Production.TicksPerSecond && f.Queue.Count>0;i++) game.Tick();
             Require(f.Serials[(int)Role.Tank]==1 && game.Enqueue(Role.Tank)!=null,"second Titan issued");
+            CommandBus(game,alder);
         }
 
         internal static string Run(Vale vale)

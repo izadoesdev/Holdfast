@@ -97,7 +97,7 @@ namespace Siltline
             var goal=layout.OpenCountry ? "flag" : "town";
             var direction=layout.OpenCountry ? (other.y>camp.y ? "northeast" : "southeast") : "east";
             if (rules.FreeTowns)
-                Headquarters.LogAt(0,rules.Towns ? "Free Towns / Hold a flag, then ring the bell on the map for local volunteers."
+                Headquarters.LogAt(0,rules.Towns ? "Free Towns / Ring the bell for volunteers. Park a Branik Command at the flag to keep it."
                     : "Free Towns / Dorna pickup ready. Crews convert buildings 25% faster.");
             Headquarters.LogAt(0,rules.Towns ? $"Infantry ready. Right-click a {goal} to send them." :
                 $"FOB Alder ready. The resident force holds FOB Thorn in the {direction}.");
