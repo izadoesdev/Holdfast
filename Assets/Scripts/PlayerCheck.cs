@@ -362,10 +362,11 @@ namespace Siltline
                 yield return null;
                 var frozen=cargo.position;
                 var moored=lighter.position;
-                var held=carA.position;
+                var heldA=carA.position;
+                var heldB=carB.position;
                 for (int i=0;i<10;i++) yield return null;
                 Require(field.Paused && frozen==cargo.position && moored==lighter.position ? null : "Quay moved on pause");
-                Require(held==carA.position ? null : "Ridge lift moved on pause");
+                Require(heldA==carA.position && heldB==carB.position ? null : "Ridge lift moved on pause");
                 field.Act(Action.Pause);
                 field.Act(Action.Speed);
                 bool landed=false,raised=false;
@@ -393,24 +394,30 @@ namespace Siltline
                     ? null : "Lift access roads disconnected");
                 field.Rig.Center(Vale.LiftTower,true);
                 field.Act(Action.Speed);
-                bool passed=false;
-                for (int i=0;i<480;i++)
+                bool passed=false,docked=false;
+                float slip=0;
+                for (int i=0;i<480 && !docked;i++)
                 {
+                    var beforeA=carA.position;
+                    var beforeB=carB.position;
                     yield return null;
                     var a=carA.position;
                     var b=carB.position;
-                    Require(Mathf.Abs(a.x+b.x-Vale.LowerLift.x-Vale.UpperLift.x)<.01f &&
-                        b.z-a.z>4 && a.y-district.Natural(a.Ground())>8 && b.y-district.Natural(b.Ground())>8
+                    // Measure the grips in 3D. The uphill end is steeper, so horizontal runs differ.
+                    slip+=Vector3.Distance(a,beforeA)-Vector3.Distance(b,beforeB);
+                    Require(Mathf.Abs(slip)<.01f && (a.x-beforeA.x)*(b.x-beforeB.x)<=0
+                        ? null : $"Ridge cars lost synchronization by {slip:F3} m");
+                    Require(b.z-a.z>4 && a.y-district.Natural(a.Ground())>8 && b.y-district.Natural(b.Ground())>8
                         ? null : "Cable car spacing or clearance");
                     if (!passed && Mathf.Abs(a.x-b.x)<1)
                     {
                         Save(lens,target,"FrostmillCable");
                         passed=true;
                     }
-                    if (passed && a.x>=Vale.UpperLift.x-.01f) break;
+                    docked=passed && Mathf.Abs(a.x-Vale.UpperLift.x)<.01f && Mathf.Abs(b.x-Vale.LowerLift.x)<.01f;
                 }
                 field.Act(Action.Speed);
-                Require(passed && carA.position.x>=Vale.UpperLift.x-.01f ? null : "Cable car missed summit");
+                Require(docked ? null : "Cable cars missed their stops");
                 field.Rig.Center(Vale.UpperLift);
                 for (int i=0;i<12;i++) yield return null;
                 Save(lens,target,"FrostmillSummit");

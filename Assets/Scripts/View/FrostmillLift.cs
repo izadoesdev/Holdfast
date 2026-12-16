@@ -10,7 +10,8 @@ namespace Siltline
         const float TerminalBack=2.74f, RollerSpacing=.62f;
         Vector3 valley, summit;
         (Transform grip,Transform body) uphill, downhill;
-        float cableSag, carTime=-1;
+        AnimationCurve cableX;
+        float cableSag, cableLength, carTime=-1;
 
         // One parabola through all three supports keeps the pitch continuous over the tower.
         Vector3 CablePoint(float x,int side,out Quaternion pitch)
@@ -25,17 +26,13 @@ namespace Siltline
             return p;
         }
 
-        // Share rings across the entire rope. No end caps or cracks at the metre joins.
-        void Cable(int side)
+        // Build both tracks from the same cross sections and measure the run between stops.
+        void Cables()
         {
-            const int sides=6;
+            const int sides=6, stride=2*sides;
             int first=positions.Count;
-            void Ring(float x,float tail=0)
+            void Ring(Vector3 at,Vector3 up)
             {
-                var at=CablePoint(x,side,out var pitch);
-                var along=pitch*Vector3.right;
-                var up=pitch*Vector3.up;
-                at+=along*(tail/along.x);
                 int start=positions.Count;
                 for (int i=0;i<sides;i++)
                 {
@@ -46,22 +43,41 @@ namespace Siltline
                     colors.Add(black);
                     grains.Add(new Vector2(0,2));
                 }
-                if (start==first) return;
+                if (start<first+stride) return;
                 for (int i=0;i<sides;i++)
                 {
                     int a=start+i,b=start+(i+1)%sides;
-                    Quad(a-sides,b-sides,b,a,normals[a]);
+                    Quad(a-stride,b-stride,b,a,normals[a]);
                 }
             }
+            cableX=new AnimationCurve();
+            cableLength=0;
+            var previous=valley;
+            void Pair(float x,float tail=0)
+            {
+                var at=CablePoint(x,0,out var pitch);
+                var along=pitch*Vector3.right;
+                var up=pitch*Vector3.up;
+                if (tail==0)
+                {
+                    // The unit tangent gives dx per metre of rope, including over the saddle.
+                    cableLength+=Vector3.Distance(previous,at);
+                    cableX.AddKey(new Keyframe(cableLength,x,along.x,along.x));
+                    previous=at;
+                }
+                else at+=along*(tail/along.x);
+                Ring(at-Vector3.forward*TrackOffset,up);
+                Ring(at+Vector3.forward*TrackOffset,up);
+            }
             // Carry the tangent past each parked grip into the rear wall.
-            Ring(valley.x,-TerminalBack);
+            Pair(valley.x,-TerminalBack);
             for (float x=valley.x;x<=summit.x;x++)
             {
-                if (x==Vale.LiftTower.x) Ring(x-RollerSpacing);
-                Ring(x);
-                if (x==Vale.LiftTower.x) Ring(x+RollerSpacing);
+                if (x==Vale.LiftTower.x) Pair(x-RollerSpacing);
+                Pair(x);
+                if (x==Vale.LiftTower.x) Pair(x+RollerSpacing);
             }
-            Ring(summit.x,TerminalBack);
+            Pair(summit.x,TerminalBack);
         }
 
         // Hang each roller from its own axle height, including on the sloping saddle.
@@ -113,8 +129,7 @@ namespace Siltline
             }
             for (int k=0;k<32;k++) Box(0,-12+k*.36f,-leg-post*.5f,2*leg,.05f,.07f,ivory);
             origin=Vector3.zero;
-            Cable(-1);
-            Cable(1);
+            Cables();
             FinishSection("East ridge · lift cables");
             uphill=Cabin("Ridge car 1",red,1);
             downhill=Cabin("Ridge car 2",gold,2);
@@ -216,7 +231,6 @@ namespace Siltline
             if (t==carTime) return;
             carTime=t;
 
-            // Mirror horizontal travel, even where the summit rope is steeper.
             // Reversing time flips velocity but keeps the same acceleration and lean.
             float edge=Mathf.Min(t,trip-t);
             float travel=edge-ramp*.5f, lean=0;
@@ -230,8 +244,9 @@ namespace Siltline
             float progress=travel/(trip-ramp);
             if (t>trip*.5f) { progress=1-progress; lean=-lean; }
             var swing=lean==0 ? Quaternion.identity : Quaternion.AngleAxis(lean,Vector3.forward);
-            HangCabin(uphill,Mathf.Lerp(valley.x,summit.x,progress),-1,Quaternion.Inverse(swing));
-            HangCabin(downhill,Mathf.Lerp(summit.x,valley.x,progress),1,swing);
+            float metres=cableLength*progress;
+            HangCabin(uphill,cableX.Evaluate(metres),-1,Quaternion.Inverse(swing));
+            HangCabin(downhill,cableX.Evaluate(cableLength-metres),1,swing);
         }
     }
 }
