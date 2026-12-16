@@ -1258,7 +1258,8 @@ namespace Siltline.Editor
                 var group=game.Groups[team.Id];
                 var medic=team.Leader;
                 var patient=team.People[1];
-                patient.Position=at+Vector2.right;
+                // A downed body extends behind its facing. Keep the medic beside it on release.
+                patient.Position=at+Vector2.up;
                 patient.Health=Condition.Unable;
                 medic.Assist(game.Map,patient,care);
                 game.Tick();
@@ -1297,7 +1298,8 @@ namespace Siltline.Editor
                     Check(patient.Helper==null && patient.Duty==Duty.Recovering &&
                         !medic.Walking && !medic.ReturningPatient,"halt kept the carry");
                     while (nav.FootSpent==nav.WalkSlice && game.Ticks<60) game.Tick();
-                    Check(nav.FootSpent<nav.WalkSlice && !medic.Walking && medic.Position==at,"cancelled carry restarted");
+                    Check(nav.FootSpent<nav.WalkSlice,"walk queue did not drain after halt");
+                    Check(!medic.Walking && !medic.ReturningPatient && medic.Position==at,"cancelled carry restarted");
                     continue;
                 }
 
