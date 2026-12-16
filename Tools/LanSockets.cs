@@ -71,6 +71,27 @@ namespace Siltline
         }
     }
 
+#if !UNITY_WEBGL
+    internal sealed partial class LanLink
+    {
+        internal void CheckInterfaceChange()
+        {
+            uint mask=Bits(IPAddress.Parse("255.255.255.0"));
+            var wifi=IPAddress.Parse("192.0.2.1");
+            var wired=IPAddress.Parse("198.51.100.1");
+            var previous=new HashSet<(IPAddress,uint,string)> { (wifi,mask,"old"), (wired,mask,"wired") };
+            networks.Add((wifi,mask,"new"));
+            networks.Add((wired,mask,"wired"));
+            networks.Add((IPAddress.Parse("198.51.100.2"),mask,"wired"));
+            Found=new[]{"192.0.2.9","198.51.100.2","198.51.100.9","127.0.0.1"};
+            foreach (var ip in Found) seen[ip]=(new LanOffer("Host",1,false),0);
+            PruneOffers(0,previous);
+            if (Found.Length!=2 || !Found.Contains("198.51.100.9") || !Found.Contains("127.0.0.1"))
+                throw new InvalidOperationException("Replaced adapter or newly local address survived discovery");
+        }
+    }
+#endif
+
     // Test-only access to each client's real stream, below the trusted UI.
     internal sealed partial class LanSession
     {
@@ -86,6 +107,19 @@ namespace Siltline
 
         internal void CheckTransitions()
         {
+            Set(LanStage.Browse,BrowsePrompt);
+            EditAddress("127.0.0.1",paste:true);
+            EditAddress("invalid",paste:true);
+            string error=Status;
+            Join(Address,0); // Even an invalid port must not get as far as the transport.
+            Check(Stage==LanStage.Browse && Address=="127.0.0.1" && error!=BrowsePrompt && Status==error);
+            EditAddress("127.0.0.2",paste:true);
+            Check(Address=="127.0.0.2" && Status==BrowsePrompt);
+            EditAddress("192.168.100.100");
+            EditAddress(Address+"1");
+            error=Status;
+            Join(Address,0);
+            Check(Address=="192.168.100.100" && error!=BrowsePrompt && Status==error);
             PrepareLobby();
             var peer=new Peer(new LanLink());
             void Deliver()
@@ -114,6 +148,13 @@ namespace Siltline
 
             Hello(Guid.Empty);
             Edit(Packet.Side,Revision,-1);
+            var first=peer;
+            peer=new Peer(new LanLink());
+            Hello(Guid.Empty);
+            Edit(Packet.Side,Revision,-1);
+            Edit(Packet.Ready,Revision,1);
+            var teammate=peer;
+            peer=first;
             Edit(Packet.Ready,Revision,1);
             int start=Revision;
             Start(false);
@@ -130,13 +171,20 @@ namespace Siltline
             Begin(Packet.Loaded).Write(match.LanFingerprint());
             Deliver();
             Edit(Packet.Ready,start,1,reject:true);
+            peer=teammate;
+            Begin(Packet.Loaded).Write(match.LanFingerprint());
+            Deliver();
+            peer=first;
             Loaded(match);
             Check(Active && match.Computer==0);
             Edit(Packet.Side,start,1,reject:true);
 
             var token=tickets[1];
+            Drop(teammate);
+            string oneDeparture=Status;
+            Check(match.Computer==0 && HandoverTick<0);
             Drop(peer);
-            Check(match.Computer==-1);
+            Check(match.Computer==-1 && Status!=oneDeparture);
             int entries=history.Count;
             peer=new Peer(new LanLink());
             Hello(token);
@@ -173,6 +221,8 @@ namespace Siltline
             host.game=new Skirmish(host);
             var guest=new Peer(new LanLink()) { Seat=1 };
             host.peers.Add(guest);
+            var token=Guid.NewGuid();
+            const string local="127.0.0.1";
             var notices=new List<string>();
             Feedback+=notices.Add;
 
@@ -182,14 +232,20 @@ namespace Siltline
                 var r=Read(packet);
                 FromHost((Packet)r.ReadByte(),r,packet);
             }
-            void Connect(bool replay=false)
+            void SetupSeat(string address,int seat,Guid issued,bool replay)
             {
                 Dispose();
                 Guest=true;
                 link=new LanLink();
-                LocalSeat=guest.Seat;
-                rejoining=replay;
+                Address=address;
+                port=LanLink.Port;
                 Set(LanStage.Connecting,"");
+                host.WriteSeat(seat,issued,replay);
+                Deliver();
+            }
+            void Connect(bool replay=false)
+            {
+                SetupSeat(local,guest.Seat,token,replay);
                 host.Roster();
                 Deliver();
                 game=new Skirmish(this);
@@ -222,6 +278,13 @@ namespace Siltline
             var second=Send();
             var failed=Submit(default); // Disconnected test link.
             Check(!failed.Pending && failed.Error!=null && LastSubmission==null);
+            host.seats[2].Connected=host.seats[2].Ready=false;
+            host.Roster();
+            Deliver();
+            // Rebuilding the field and dropping out again never made the seat playable.
+            host.seats[2].Connected=true;
+            host.Roster();
+            Deliver();
             host.seats[2].Connected=false;
             host.Roster();
             Deliver();
@@ -254,6 +317,23 @@ namespace Siltline
             Deliver();
             Check(Stage==LanStage.Failed && LastSubmission==null && committed.State==LanOrderState.Cleared &&
                 unanswered.State==LanOrderState.Cleared && queued.State==LanOrderState.Applied);
+            // A new host sends Setup but never supplies a roster. The old seat still belongs to us.
+            SetupSeat("127.0.0.2",2,Guid.NewGuid(),false);
+            Check(Stage==LanStage.Connecting && CanRejoin(local) && !CanRejoin(Address));
+            SetupSeat(local,2,token,true);
+            Check(Stage==LanStage.Failed && !CanRetry && CanRejoin(local));
+            SetupSeat(local,guest.Seat,Guid.NewGuid(),true);
+            Check(Stage==LanStage.Failed && !CanRetry && CanRejoin(local));
+            ++host.Seed;
+            SetupSeat(local,guest.Seat,token,true);
+            Check(Stage==LanStage.Failed && !CanRetry && CanRejoin(local));
+            --host.Seed;
+            SetupSeat(local,guest.Seat,token,true);
+            host.seats[guest.Seat].Side=1;
+            host.Roster();
+            Deliver();
+            Check(Stage==LanStage.Failed && !CanRetry && CanRejoin(local));
+            host.seats[guest.Seat].Side=-1;
             Connect(replay:true);
             Check(Active && notices.Count==5 && LastSubmission==null);
             var fresh=Send();
@@ -276,6 +356,8 @@ namespace Siltline
             Advance(Skirmish.Step);
             Check(Active && game.Winner!=0 && late.State==LanOrderState.Cleared && LastSubmission==null);
             Check(Submit(default).Error=="Battle over");
+            Dispose();
+            Check(!CanRejoin(local));
         }
 
 #if !UNITY_WEBGL
@@ -346,23 +428,41 @@ namespace Siltline
         {
             using var guest=new LanSession("test");
             var peer=StartLocal(guest);
-            var token=guest.ticket;
+            var token=guest.ticket.token;
             // The last Ack and EOF reach the host together, just before the guest returns.
             game.Tick();
             Publish();
             guest.Poll();
+            guest.Clock(false,1); // The host may lose its reply before draining the Ack.
             guest.Advance(Skirmish.Step);
             guest.Dispose();
+            var returning=loaded ? ConnectLocal(guest) : null;
             Poll();
-            Check(peer.Ack==game.Ticks && !seats[peer.Seat].Connected);
+            Check(peer.Ack==game.Ticks && !peers.Contains(peer) && !seats[peer.Seat].Ready &&
+                seats[peer.Seat].Connected==loaded);
             Check(game.Computer==-1 && token!=Guid.Empty);
+            if (returning!=null)
+            {
+                // Caught followed by EOF must not reclaim the team even briefly.
+                int before=history.Count;
+                uint hash=game.LanFingerprint();
+                guest.Poll();
+                guest.Loaded(new Skirmish(guest));
+                Poll();
+                guest.Poll();
+                guest.Advance(0);
+                guest.Dispose();
+                Poll();
+                Check(returning.Ack==game.Ticks && !seats[peer.Seat].Connected && game.Computer==-1 &&
+                    history.Count==before && game.LanFingerprint()==hash);
+            }
             // A guest still loading at victory must cross more than one replay batch.
             int ticks=loaded ? Hz : 33*Hz;
             for (int i=game.Ticks;i<ticks;i++) { game.Tick(); Publish(); }
             peer=ConnectLocal(guest);
             Poll();
             guest.Poll();
-            Check(peer.Rejoining && guest.NeedsBuild && guest.ticket==token);
+            Check(peer.Rejoining && guest.NeedsBuild && guest.ticket.token==token);
             game.WinAt=game.Ticks+1;
             guest.Loaded(new Skirmish(guest) { WinAt=game.WinAt });
             if (loaded)
@@ -437,7 +537,7 @@ namespace Siltline
             peer.Received=Now-121;
             Poll();
             guest.Poll();
-            Check(peers.Count==0 && !seats[peer.Seat].Connected && tickets[peer.Seat]==guest.ticket &&
+            Check(peers.Count==0 && !seats[peer.Seat].Connected && tickets[peer.Seat]==guest.ticket.token &&
                 guest.Stage==LanStage.Failed && guest.Status==Message(Reason.Timeout) && game.Computer==-1);
         }
 #endif
@@ -549,13 +649,15 @@ namespace Siltline
             browser.JoinOffer(Index());
             Require(browser.Stage==LanStage.Browse && browser.Address==Address,"refresh offered a full lobby");
             string full=browser.Status;
+            int displayed=Host.MenuRevision,settings=Host.Revision;
             Host.Kick(2);
             Until(()=>!Host.Seats[2].Connected && players[2].Stage==LanStage.Failed,"kick");
             Require(players[2].Status.Contains("removed"),"kick message");
-            Require(!players[2].CanRetry,"retry offered after removal");
+            Require(!players[2].CanRetry && !players[2].CanRejoin(Address),"removed seat offered for return");
             Until(()=>Index()>=0 && browser.Offer(Index()).Open==1,"seat reopened",Browse);
             Require(browser.Status!=full,"stale full listing after a seat opened");
             Join(2);
+            Require(Host.MenuRevision!=displayed && Host.Revision==settings,"reused seat kept stale controls or reset settings");
             players[1].RequestSide(-1);
             Until(()=>players.All(p=>p.Versus && p.Seats[1].Side==-1),"guest side request");
             Host.SetSide(0,-1); Host.SetSide(2,-1); Host.SetSide(3,-1);
@@ -756,6 +858,7 @@ namespace Siltline
             using (var session=new LanSession("test")) session.CheckSubmissions();
             Console.WriteLine("PASS local order matching, application errors, early refusal, disconnect, replay, victory and reentrant leave");
 #if !UNITY_WEBGL
+            using (var link=new LanLink()) link.CheckInterfaceChange();
             using (var session=new LanSession("test")) session.CheckReplayVictory(loaded:true);
             using (var session=new LanSession("test")) session.CheckReplayVictory(loaded:false);
             using (var session=new LanSession("test")) session.CheckBufferedVictory();

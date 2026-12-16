@@ -23,9 +23,9 @@ namespace Siltline
     }
 
     // Keep the listener and its advertisement alive independently of each stream.
-    internal sealed class LanLink : IDisposable
+    internal sealed partial class LanLink : IDisposable
     {
-        internal const int Port = 47621, MaxPlayers = 4;
+        internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
         // Trench orders now carry a facing and peers compare protected movement.
         internal const uint Protocol = 0x534C000F;
@@ -36,7 +36,7 @@ namespace Siltline
         internal static bool TryAddress(string address, out IPAddress ip)
         {
             ip = null;
-            return address?.Length <= 15 && IPAddress.TryParse(address, out ip) &&
+            return address?.Length <= MaxAddressLength && IPAddress.TryParse(address, out ip) &&
                 ip.AddressFamily == AddressFamily.InterNetwork && ip.ToString() == address;
         }
 
@@ -107,7 +107,7 @@ namespace Siltline
         // A local pair must neither advertise on the LAN nor accept outside peers.
         static readonly IPAddress bindAddress = Array.IndexOf(Environment.GetCommandLineArgs(), "-lan-loopback") >= 0
             ? IPAddress.Loopback : IPAddress.Any;
-        readonly List<(IPAddress address, uint mask)> networks = new();
+        readonly HashSet<(IPAddress address, uint mask, string adapter)> networks = new();
         static uint Bits(IPAddress ip) => BitConverter.ToUInt32(ip.GetAddressBytes(), 0);
         static bool SameSubnet(IPAddress ip, IPAddress address, uint mask) =>
             ((Bits(ip) ^ Bits(address)) & mask) == 0;
@@ -144,6 +144,9 @@ namespace Siltline
                     if (nic.OperationalStatus != OperationalStatus.Up ||
                         nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
                     var properties = nic.GetIPProperties();
+                    string adapter = null;
+                    try { adapter = nic.Id; }
+                    catch (Exception e) when (AdapterError(e)) { } // An optional ID must not exclude an address.
                     foreach (var ip in properties.UnicastAddresses)
                     {
                         var address = ip.Address;
@@ -153,7 +156,7 @@ namespace Siltline
                         if (subnet == null) continue;
                         uint mask = Bits(subnet);
                         if (mask == 0 || mask == uint.MaxValue) continue;
-                        networks.Add((address, mask));
+                        networks.Add((address, mask, adapter));
                         // Prefer a routed LAN over virtual bridges and self-assigned addresses.
                         var bytes = address.GetAddressBytes();
                         int rank = bytes[0] == 169 && bytes[1] == 254 ? 0 : 1;
@@ -168,12 +171,19 @@ namespace Siltline
             }
         }
 
-        bool Local(IPAddress ip)
+        bool Local(IPAddress ip, HashSet<(IPAddress, uint, string)> previous = null)
         {
             if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
             if (IPAddress.IsLoopback(ip)) return true;
             foreach (var net in networks)
-                if (SameSubnet(ip, net.address, net.mask)) return true;
+                if ((previous == null || previous.Contains(net)) && SameSubnet(ip, net.address, net.mask)) return true;
+            return false;
+        }
+
+        bool OwnAddress(IPAddress ip)
+        {
+            foreach (var net in networks)
+                if (net.address.Equals(ip)) return true;
             return false;
         }
 
@@ -236,21 +246,29 @@ namespace Siltline
             {
                 if (now >= nextRefresh)
                 {
+                    var previous = listener == null ? new HashSet<(IPAddress, uint, string)>(networks) : null;
                     RefreshInterfaces();
                     nextRefresh = now + 5;
-                    if (udp == null)
+                    if (listener == null)
                     {
-                        if (listener == null)
+                        if (udp == null)
                         {
                             scanUntil = now + 3;
                             nextQuery = now;
                         }
+                        // A queued reply can still look local on a replacement LAN with the same subnet.
+                        else if (!previous.SetEquals(networks)) StopDiscovery();
+                        PruneOffers(now, previous);
+                    }
+                    if (udp == null)
+                    {
                         udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
                         udp.Blocking = false;
                         udp.EnableBroadcast = listener == null && bindAddress == IPAddress.Any;
                         udp.Bind(new IPEndPoint(bindAddress, listener != null ? port : 0));
                     }
                 }
+                else if (listener == null && now >= nextQuery) PruneOffers(now);
                 Discover(now);
             }
             catch (Exception e) when (e is SocketException or NotSupportedException or ObjectDisposedException)
@@ -392,14 +410,7 @@ namespace Siltline
                     return;
                 }
                 if (error != SocketError.Success) throw new SocketException((int)error);
-                if (n == 0)
-                {
-                    // A FIN can follow the final score in the same read loop.
-                    // Let the consumer drain complete frames before reporting it.
-                    RemoteClosed = true;
-                    if (incoming.Count == 0) Fail(Disconnected);
-                    return;
-                }
+                if (n == 0) { RemoteClosed = true; Fail(Disconnected); return; }
                 readDeadline = now + 15;
                 BytesReceived += n;
                 read += n;
@@ -433,12 +444,7 @@ namespace Siltline
         internal bool Receive(out byte[] packet)
         {
             packet = incoming.Count == 0 ? null : incoming.Dequeue();
-            if (packet == null)
-            {
-                // Finish a deferred FIN before the host accepts a returning guest this poll.
-                if (RemoteClosed && Connected) Fail(Disconnected);
-                return false;
-            }
+            if (packet == null) return false;
             incomingBytes -= packet.Length;
             // The host consumes guest packets before the next Poll. Guests can
             // retain host packets until their simulation reaches the packet tick.
@@ -460,14 +466,21 @@ namespace Siltline
 
         internal LanOffer Offer(int index) => (uint)index < Found.Length ? seen[Found[index]].game : default;
 
+        void PruneOffers(double now, HashSet<(IPAddress, uint, string)> previous = null)
+        {
+            foreach (var key in Found)
+            {
+                var ip = IPAddress.Parse(key);
+                if (now - seen[key].at > 3 || !Local(ip, previous) || OwnAddress(ip)) seen.Remove(key);
+            }
+            if (Found.Length != seen.Count) Found = new List<string>(seen.Keys).ToArray();
+        }
+
         void Discover(double now)
         {
             if (listener == null && now >= nextQuery)
             {
                 nextQuery = now + 1;
-                foreach (var ip in Found)
-                    if (now - seen[ip].at > 3 || !Local(IPAddress.Parse(ip))) seen.Remove(ip);
-                if (Found.Length != seen.Count) Found = new List<string>(seen.Keys).ToArray();
                 if (udp == null) return;
                 bool sent = SendDiscovery(Query, new IPEndPoint(IPAddress.Loopback, port));
                 foreach (var net in networks)
@@ -504,9 +517,7 @@ namespace Siltline
                     string name = Encoding.ASCII.GetString(datagram, at + 6, size);
                     if (open >= MaxPlayers || battle > 1 || name != CleanName(name) ||
                         protocol >> 16 != Protocol >> 16) continue;
-                    var ip = sender.Address.ToString();
-                    foreach (var net in networks)
-                        if (net.address.Equals(sender.Address)) ip = "127.0.0.1";
+                    var ip = OwnAddress(sender.Address) ? "127.0.0.1" : sender.Address.ToString();
                     if (seen.Count == 64 && !seen.ContainsKey(ip)) continue;
                     seen[ip] = (new LanOffer(name, open, battle == 1, protocol), now);
                     if (Found.Length != seen.Count) Found = new List<string>(seen.Keys).ToArray();

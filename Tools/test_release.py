@@ -89,7 +89,8 @@ class MacInstaller(unittest.TestCase):
                     self.expected = b"shift"+(app/data).read_bytes()+extra+extra
                     (app/data).write_bytes(self.expected)
             subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", app], check=True)
-            archive = self.root/"Siltline-mac.zip"
+            archive = self.root/"Updates"/"Siltline-mac.zip"
+            archive.parent.mkdir()
             tool.write_archive("mac", {}, archive)
             self.format = ["xz"] if small else []
             if small:
@@ -213,14 +214,33 @@ class MacInstaller(unittest.TestCase):
     def test_cancel_during_shutdown_never_replaces_game(self):
         self.prepare()
         self.wait_ready()
-        (self.stage/"ready").rename(self.stage/"apply")
+        (self.stage/"ready").rename(self.stage/"closing")
+        (self.stage/"closing").rename(self.stage/"cancel")
+        self.check_exit()
+        self.assertFalse((self.root/"launch").exists())
+
+    def test_withdrawn_apply_while_waiting_for_exit_never_replaces_game(self):
+        self.prepare()
+        self.wait_ready()
+        (self.stage/"ready").rename(self.stage/"closing")
+        (self.stage/"closing").rename(self.stage/"apply")
         (self.stage/"apply").rename(self.stage/"cancel")
         self.check_exit()
         self.assertFalse((self.root/"launch").exists())
 
+    def test_crash_after_quit_request_cannot_consent_for_the_game(self):
+        self.prepare()
+        self.wait_ready()
+        (self.stage/"ready").rename(self.stage/"closing")
+        self.game.kill()
+        self.game.wait(timeout=5)
+        self.check_exit("timed out")
+        self.assertFalse((self.root/"launch").exists())
+
     def apply_and_exit(self):
         self.wait_ready()
-        (self.stage/"ready").rename(self.stage/"apply")
+        (self.stage/"ready").rename(self.stage/"closing")
+        (self.stage/"closing").rename(self.stage/"apply")
         self.game.terminate()
         self.game.wait(timeout=5)
 
@@ -232,6 +252,8 @@ class MacInstaller(unittest.TestCase):
         self.assertTrue((self.contents/"MacOS/Dummy").is_file())
         self.assertTrue(os.path.samestat(self.original, (self.stage/"previous.app/Contents").stat()))
         self.assertEqual({p.name for p in self.stage.iterdir()}, {"previous.app"})
+        self.assertEqual(tool.digest(self.download[0]), self.download[1],
+                         "accepting a launch does not mean the new game reached the menu")
 
     def test_failed_launch_reopens_original_and_keeps_download(self):
         self.prepare()
@@ -257,6 +279,29 @@ class MacInstaller(unittest.TestCase):
         self.assertEqual(self.helper.wait(timeout=10), 1)
         self.assertTrue(os.path.samestat(self.original, self.contents.stat()))
         self.assertEqual(list(backup.iterdir()), [])
+        self.assertEqual((self.root/"launch").read_text().splitlines(),
+                         [str(self.current), "--args", "-siltline-update-restored"])
+
+    def test_another_install_replaced_the_running_bundle(self):
+        self.prepare()
+        self.wait_ready()
+        self.current.rename(self.root/"Elsewhere.app")
+        self.contents.mkdir(parents=True)
+        other = self.contents.stat()
+        self.apply_and_exit()
+        self.assertEqual(self.helper.wait(timeout=10), 1)
+        self.assertTrue(os.path.samestat(other, self.contents.stat()))
+        self.assertFalse((self.stage/"previous.app").exists())
+        self.assertFalse((self.root/"launch").exists())
+
+    def test_exchanged_staged_bundle_is_never_launched(self):
+        self.prepare()
+        self.wait_ready()
+        staged = self.stage/"new/Siltline.app"
+        staged.rename(self.root/"Verified.app")
+        (staged/"Contents").mkdir(parents=True)
+        self.apply_and_exit()
+        self.check_exit("replace")
         self.assertEqual((self.root/"launch").read_text().splitlines(),
                          [str(self.current), "--args", "-siltline-update-restored"])
 

@@ -843,6 +843,7 @@ namespace Siltline
             }
             sentRequest=false;
             var before=Menu;
+            int beforeLan=Lan.MenuRevision;
             var beforeAir=(InAir,Mode==Tool.AirStation);
             int beforeNetwork=Game.Ticks;
             if (Lan.Stage!=LanStage.Idle)
@@ -875,6 +876,7 @@ namespace Siltline
                 UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = interval;
             // The pointer and keys still belong to the previous screen on a LAN transition.
             bool acceptInput = !arriving && Menu==before && focused && !focusTransition &&
+                (before!=Panel.Lan || beforeLan==Lan.MenuRevision) &&
                 beforeAir==(InAir,Mode==Tool.AirStation);
             var keyboard=Keyboard.current;
             // Command, Control or Option with Tab hands the window to a switcher:

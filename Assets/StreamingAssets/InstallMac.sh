@@ -24,19 +24,13 @@ discard_new=no
 installed=no
 finish() {
     set +e
-    rm -f ready progress apply
+    rm -f ready closing progress apply
     if [ "$installed" = no ] && [ ! -f cancel ] && [ ! -f failed ]; then
         printf '%s\n' 'Could not prepare this update.' > failed
     fi
     if [ "$discard_new" = yes ]; then rm -rf ./new; fi
     if [ "$installed" = yes ]; then
         rmdir new 2>/dev/null
-        # Leave manual archives and any newer download alone.
-        case "$archive" in
-            */Updates/Siltline-mac.zip)
-                current=$(nice -n 15 openssl dgst -sha256 -r < "$archive" 2>/dev/null)
-                if [ "${current%% *}" = "$digest" ]; then rm -f "$archive"; fi ;;
-        esac
     else
         touch finished
         if [ -f cancel ]; then
@@ -47,7 +41,10 @@ finish() {
 }
 trap finish EXIT
 [ ! -f cancel ] || exit 1
-[ -d "$app/Contents" ] && [ ! -L "$app" ] || failed "Move Siltline to a writable folder first."
+bundle_id() {
+    [ -d "$1/Contents" ] && [ ! -L "$1" ] && stat -f '%d:%i' "$1"
+}
+original=$(bundle_id "$app") || failed "Move Siltline to a writable folder first."
 [ -f "$archive" ] || failed "Download missing. Check for updates again." check
 actual=$(openssl dgst -sha256 -r < "$archive")
 [ "${actual%% *}" = "$digest" ] || failed "File verification failed. Check for updates again." check
@@ -66,7 +63,7 @@ else
 fi
 [ ! -f cancel ] || exit 1
 next="$stage/new/Siltline.app"
-[ -d "$next/Contents" ] && [ ! -L "$next" ] || invalid_bundle "Missing Siltline app."
+replacement=$(bundle_id "$next") || invalid_bundle "Missing Siltline app."
 data="$next/Contents/Resources/Data"
 # Only newly written data benefits. Leave copy-on-write clones alone.
 compress_resource() {
@@ -139,8 +136,8 @@ touch ready
 i=0
 while [ ! -f apply ]; do
     [ -d "$stage" ] && [ ! -f cancel ] || exit 1
-    if [ ! -f ready ] || [ "$i" -ge 1200 ] || ! kill -0 "$game" 2>/dev/null; then
-        rm -f ready
+    if { [ ! -f ready ] && [ ! -f closing ]; } || [ "$i" -ge 1200 ] || ! kill -0 "$game" 2>/dev/null; then
+        rm -f ready closing
         [ -f apply ] || failed "Installer timed out. Your game is unchanged."
         break
     fi
@@ -154,28 +151,28 @@ while kill -0 "$game" 2>/dev/null; do
     i=$((i+1))
     sleep .05
 done
-[ ! -f cancel ] && [ -f apply ] && [ ! -f ready ] || exit 1
-# mv would put the bundle inside an existing directory, including a backup.
+[ ! -f cancel ] && [ -f apply ] && [ ! -f ready ] && [ ! -f closing ] || exit 1
+# Another install can replace a bundle while this one waits for shutdown.
 move_app() {
-    [ -d "$1" ] && [ ! -L "$1" ] && [ ! -e "$2" ] && [ ! -L "$2" ] && mv "$1" "$2"
+    [ "$(bundle_id "$1")" = "$3" ] && [ ! -e "$2" ] && [ ! -L "$2" ] && mv "$1" "$2"
 }
 reopen() {
-    [ -d "$app/Contents" ] && [ ! -L "$app" ] && open "$app" --args -siltline-update-restored ||
+    [ "$(bundle_id "$app")" = "$original" ] && open "$app" --args -siltline-update-restored ||
         failed "Could not reopen the previous game. Open Siltline manually."
     failed "$1"
 }
 restore() {
-    move_app previous.app "$app" || failed "Could not restore the previous game. The backup is in previous.app."
+    move_app previous.app "$app" "$original" || failed "Could not restore the previous game. The backup is in previous.app."
     discard_new=yes
     reopen "$1"
 }
-move_app "$app" previous.app || reopen "Could not move the old game."
+move_app "$app" previous.app "$original" || reopen "Could not move the old game."
 # Keep both bundles if rollback cannot finish.
 discard_new=no
-move_app "$next" "$app" || restore "Could not replace the game."
+move_app "$next" "$app" "$replacement" || restore "Could not replace the game."
 if ! open "$app"; then
     if [ -e "$app" ] || [ -L "$app" ]; then
-        move_app "$app" "$next" || failed "Could not set aside the update. The backup is in previous.app."
+        move_app "$app" "$next" "$replacement" || failed "Could not set aside the update. The backup is in previous.app."
     fi
     restore "Could not start the update. The previous game was restored."
 fi
