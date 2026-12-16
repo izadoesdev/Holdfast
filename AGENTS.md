@@ -18,16 +18,18 @@ Use OpenAI Codex exclusively for Astra, including council seats. In T3 use `prov
 
 Find the root cause before patching a symptom. Trace consumers back to the owning rule, asset generator or shared state. Keep one implementation of the rule, simplify its callers and check both the failure and the recovery.
 
-Run independent items in parallel with one writer per surface. Only shared builds and expensive checks need the serial slot. Return one handoff per item with the change, checks and evidence. Interrupt the lead sooner only for a blocker or a decision that changes the work. The integrator checks the result and archives the thread once its entire assignment is verified and no work remains. Keep active, blocked and partially verified threads open. Preserve branches, worktrees and evidence.
+Run independent items in parallel with one writer per surface. Implement small changes quickly and hand them over as soon as the diff is ready. During iteration use source and diff review. Run a narrow functional check only when needed to unblock implementation. Skip routine suites, repeated compiles, individual player builds and test-only assignments. Defer all performance work, including profiling, load tests, shader timing, benchmarks and budget investigations, until the changes are integrated at the very end.
+
+Return one handoff per item with the change and any existing evidence. Interrupt the lead sooner only for a blocker or a decision that changes the work. The integrator archives a thread once its entire assignment is verified and no work remains. Keep active, blocked and partially verified threads open. Preserve branches, worktrees and evidence.
 
 ## Handing work over
 
 1. Commit finished work on your branch with a message that says what changed for the player. Never leave it uncommitted.
 2. Rebase onto the latest `main` and keep both sides' intent when resolving conflicts.
-3. Ship small changes promptly. Workers do a quick diff review and only the cheapest focused check needed for their change. Send the handoff now; don't independently run full checks, player builds, captures or benchmarks unless assigned. State what was and wasn't tested.
-4. Return your branch, commit and evidence once. Use the delegated result when it reaches the lead automatically, otherwise use `t3_thread_send`. The lead hands the combined commit to the verification team, which shares one player across scenarios. Rerun only failures and affected checks after fixes. The lead reports the verified build and its scope.
+3. State what was and wasn't tested. Use the delegated result when it reaches the lead automatically, otherwise use `t3_thread_send`.
+4. The lead integrates the changes as they arrive and sends the combined revision to the sole verification team at the end. Share one player across scenarios. Rerun only failures and affected checks after fixes.
 
-## Batch verification
+## Final verification
 
 Use `Tools/siltline.py`. It prints one summary line per command, exits non-zero on failure and logs to `Logs/siltline/`.
    - `python3 Tools/siltline.py compile`: compile only, in seconds.
@@ -51,7 +53,7 @@ When your change goes over one, fix the cause. Never raise the budget.
 
 ## Shaders
 
-New shaders, materials or keyword combinations compile on first use and stall the frame. Re-trace the warmup in a windowed development build:
+New shaders, materials or keyword combinations compile on first use and can stall the frame. At final verification the QA owner re-traces the warmup in a windowed development build.
 `-siltline-hitch -hitch-trace <file> -hitch-merge Assets/StreamingAssets/Field.graphicsstate`
 
 ## The player uses this Mac
