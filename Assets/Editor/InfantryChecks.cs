@@ -803,7 +803,8 @@ namespace Siltline.Editor
 
                 // A camera cut must keep the person's floor even when the
                 // overview replaces the animated rig with a batched mesh.
-                var farm=new Structure(game.Structures.Count,"Farm","Orchard",new Vector2(210,211),0,3.6f,game.Map.Routes);
+                var farm=new Structure(game.Structures.Count,"Farm","Orchard",new Vector2(210,211),0,3.6f,
+                    game.Map.Routes,game.Map.Yard);
                 game.Map.Structures.Add(farm);
                 var residents=game.StageCheck(1,Role.Scout,farm.Door);
                 var upstairs=residents.Leader;
