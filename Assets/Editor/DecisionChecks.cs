@@ -83,7 +83,8 @@ namespace Siltline.Editor
             EscortCoverage(vale,field);
             ResponseCooldown(vale,field);
             BlockedPost(vale,field);
-            CheckpointReports(vale,field);
+            CheckpointReports(vale,field,false);
+            CheckpointReports(vale,field,true);
             TownReports(vale,field);
             ObjectiveArrival(vale,field,false);
             ObjectiveArrival(vale,field,true);
@@ -191,14 +192,42 @@ namespace Siltline.Editor
             desk.Receive(new RollCall(team,1201),1201);
             ai.Think(desk,1201,false);
             Require(Assigned(),"A failed entry closed the outpost permanently");
+
+            // A replacement issued during the same tick failed at a different door.
+            guard.Issued+=2;
+            team.LastOrder=team.LastReceived=guard.Issued;
+            team.Accepted=new OrderDetails { Kind=Intent.Garrison,OrderedAt=1201 };
+            desk.Receive(new RollCall(team,1221),1221);
+            ai.Think(desk,1801,false);
+            Require(Assigned(),"A superseding order blacklisted the original post");
+
+            // A player's run carries the same move purpose as routine AI travel.
+            ++guard.Issued;
+            ReportMove(guard,1801,home+Vector2.up*60);
+            guard.ReportedAt=2401;
+            ai.Think(desk,2401,false);
+            Require(!ai.Orders.Exists(d=>d.Group==guard.Id),"Handover redirected an accepted run");
+            guard.Position=guard.Destination;
+            guard.EnRoute=false;
+            ai.Think(desk,2421,false);
+            Require(Assigned(),"An inherited run prevented posting after arrival");
         }
 
-        static void CheckpointReports(Vale vale,Battlefield field)
+        static void ReportMove(Group g,int tick,Vector2 destination,OrderReply reply=OrderReply.Acknowledged)
+        {
+            g.ApplyOrder(new OrderDetails { Kind=Intent.Move,OrderedAt=tick },destination);
+            g.Acknowledged=++g.Issued;
+            g.Reply=reply;
+            g.EnRoute=g.Position!=destination;
+        }
+
+        static void CheckpointReports(Vale vale,Battlefield field,bool interrupted)
         {
             var home=vale.home;
             var far=Battlefield.Mirror(home);
             var desk=new CommandPost();
-            for (int i=0;i<5;i++) Register(desk,field,Role.Line,home,1);
+            var teams=new Section[5];
+            for (int i=0;i<teams.Length;i++) teams[i]=Register(desk,field,Role.Line,home,1);
             var ai=new Commander(new Force(-1,home,"Test",0,openCountry:true),vale.relays,map:field,holdoutMinutes:15);
             desk.BaseReport(0,far,true,1);
             void Review(int tick)
@@ -211,6 +240,54 @@ namespace Siltline.Editor
             var pair=desk.Units.FindAll(g=>ai.Committed(g.Id));
             Require(pair.Count==2 && ai.Chosen==Approach.Stop,"Missing checkpoint pair");
             foreach (var g in pair) g.Position=stop;
+            if (interrupted)
+            {
+                var partner=pair[1];
+                partner.Position=stop+Vector2.right*32;
+                ReportMove(partner,1,stop+Vector2.right*8);
+                bool Quiet() => ai.Secured==0 && !ai.Orders.Exists(d=>ai.Committed(d.Group));
+                var ridge=stop+Vector2.up*40;
+                desk.Receive(new Sighting(502,201,"Test",ridge,Vector2.left,Role.Line),201);
+                Review(201);
+                Require(Quiet() && ai.Operations.Count==1,"A report on first arrival pulled both groups off the stop");
+                Review(401);
+                Review(801);
+                Require(Quiet(),"An inbound partner was redirected or counted as already on the flag");
+                desk.Receive(new Sighting(502,821,"Test",ridge,Vector2.left,Role.Line),821);
+                partner.ApplyOrder(new OrderDetails { Kind=Intent.Move,Purpose=MovePurpose.Attack,OrderedAt=811 },far);
+                partner.Acknowledged=++partner.Issued;
+                Review(821);
+                Require(ai.Orders.Exists(d=>d.Group==partner.Id && d.Point==stop) && ai.Secured==0,
+                    "A report swallowed the regroup order for a partner heading away");
+                ReportMove(partner,821,stop,OrderReply.HeldUp);
+                Review(1221);
+                var entry=ai.Orders.Find(d=>d.Group==partner.Id);
+                Require(entry.Group==partner.Id && entry.Point!=stop && Vector2.Distance(entry.Point,stop)<Town.Radius,
+                    "Stalled partner never tried another entry to the same stop");
+                partner.Position=entry.Point;
+                ReportMove(partner,1221,entry.Point);
+                desk.Receive(new Sighting(502,1421,"Test",ridge,Vector2.left,Role.Line),1421);
+                Review(1421);
+                Require(ai.Orders.Exists(d=>d.Group==partner.Id && d.Point.y>stop.y) && ai.Secured==0,
+                    "A fresh ridge observation was ignored on departure");
+                partner.ApplyOrder(new OrderDetails { Kind=Intent.Hold,OrderedAt=1421 },partner.Position);
+                partner.Issued+=2;
+                partner.Acknowledged=partner.Issued;
+                Review(1441);
+                Require(partner.Holding && !ai.Committed(partner.Id) && ai.Committed(pair[0].Id) && Quiet(),
+                    "Handover treated a hold as a casualty or recalled its guard");
+                var guard=teams[pair[0].Id];
+                guard.Leader.Position=stop;
+                guard.Leader.Heard=new Sighting(503,1501,"Test",ridge,Vector2.left,Role.Line);
+                desk.Receive(new RollCall(guard,1511),1521);
+                Review(1521);
+                Require(Quiet(),"Left during a fresh local warning or moved on an unconfirmed marker");
+                desk.ConfirmSurrender(new(){503},ridge,1531,1531);
+                Review(1541);
+                Require(ai.Secured==1 && !ai.Orders.Exists(d=>d.Group==partner.Id),
+                    "A withdrawn warning or a player hold stranded the remaining group");
+                return;
+            }
             Review(201);
             Review(401);
             var report=stop+Vector2.up*25;
@@ -220,7 +297,14 @@ namespace Siltline.Editor
             Require(moves.Count==1 && Vector2.Distance(moves[0].Point,report)<Vector2.Distance(stop,report) &&
                 ai.Secured==0,"Late contact ignored or both sections left the checkpoint");
             var responder=desk.Units[moves[0].Group];
-            responder.Position=moves[0].Point;
+            ReportMove(responder,601,stop,OrderReply.Unreachable);
+            Review(701);
+            moves=ai.Orders.FindAll(d=>ai.Committed(d.Group));
+            Require(moves.Count==1 && moves[0].Group!=responder.Id && moves[0].Point.y>stop.y,
+                "A failed approach stranded both guards instead of exchanging roles");
+            var replacement=desk.Units[moves[0].Group];
+            replacement.Position=moves[0].Point+Vector2.right*8;
+            ReportMove(replacement,701,replacement.Position);
             Review(801);
             Require(ai.Secured==0 && !ai.Orders.Exists(d=>ai.Committed(d.Group)),
                 "Repeated a response or advanced through an active report");
@@ -251,33 +335,67 @@ namespace Siltline.Editor
             desk.Receive(new Sighting(501,1,"Test",report,Vector2.left,Role.Line),1);
             ai.Think(desk,1,false);
             Require(ai.Orders.Count==0,"A lone guard chased a contact off the flag");
-            Register(desk,field,Role.Line,near.Center,21);
+            var team=Register(desk,field,Role.Line,near.Center,21);
             ai.Think(desk,21,false);
             Require(ai.Orders.Count==1 && ai.Orders[0].Group==1 && near.Contains(ai.Orders[0].Point) &&
                 ai.Orders[0].Point.y>near.Center.y,"Spare section failed to check the reported approach");
             var spare=desk.Units[1];
-            spare.ApplyOrder(new OrderDetails { Kind=Intent.Move,OrderedAt=21 },ai.Orders[0].Point);
-            spare.EnRoute=true;
+            ReportMove(spare,21,ai.Orders[0].Point);
             ai.Think(desk,221,false);
             Require(ai.Orders.Count==0,"Interrupted the section already checking the approach");
+            Register(desk,field,Role.Line,near.Center,231);
+            var relief=desk.Units[2];
+            ai.Think(desk,231,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Group==relief.Id && ai.Orders[0].Point==far.Center,
+                "A fresh arrival displaced the section already investigating the report");
+            relief.Busy=true;
+            spare.EnRoute=false;
+            spare.ApplyOrder(spare.Details,spare.Position);
+            spare.Reply=OrderReply.Unreachable;
+            ai.Think(desk,241,false);
+            Require(ai.Orders.Count==0,"Reissued a blocked approach to the same report");
             ai.Think(desk,321,false);
             Require(ai.Orders.Count==1 && ai.Orders[0].Group==1 && ai.Orders[0].Point==far.Center,
                 "An old contact kept the spare from an open flag");
 
-            // A reported short route can still enter the flag. An unreachable
-            // order instead ends back at the section's own position.
-            spare.Position=Vector2.MoveTowards(far.Center,near.Center,Town.Radius+10);
-            spare.ApplyOrder(new OrderDetails { Kind=Intent.Move,OrderedAt=321 },far.Center);
-            spare.Reply=OrderReply.Short;
+            // The leader can still reach the circle on a short route. A
+            // follower catching up after the leader stops cannot claim it.
+            team.Leader.Position=Vector2.MoveTowards(far.Center,near.Center,Town.Radius+10);
+            team.LastOrder=team.LastReceived=++spare.Issued;
+            team.Accepted=new OrderDetails { Kind=Intent.Move,OrderedAt=321 };
+            team.Destination=far.Center;
+            team.Respond("Stopping short",OrderReply.Short);
+            team.Leader.Duty=Duty.Moving;
+            desk.Receive(new RollCall(team,521),521);
             ai.Think(desk,521,false);
             Require(ai.Orders.Count==0,"A route ending short was abandoned while still moving");
-            spare.EnRoute=false;
-            spare.ApplyOrder(spare.Details,spare.Position);
-            spare.Reply=OrderReply.Unreachable;
-            Register(desk,field,Role.Line,spare.Position,541);
+            team.Leader.Duty=Duty.Waiting;
+            team.People[1].Duty=Duty.Moving;
+            team.LocalReports[1]=new PersonReport(team.People[1],541);
+            desk.Receive(new RollCall(team,541),541);
+            relief.Busy=false;
+            relief.Position=spare.Position;
+            relief.ReportedAt=541;
             ai.Think(desk,541,false);
-            Require(!ai.Orders.Exists(d=>d.Group==1 && d.Point==far.Center) &&
+            Require(spare.EnRoute && !ai.Orders.Exists(d=>d.Group==1 && d.Point==far.Center) &&
                 ai.Orders.Exists(d=>d.Group==2 && d.Point==far.Center),"Failed trip kept the open flag reserved");
+
+            // The replacement stalls too. A pending assignment to unrelated
+            // work at the flag cannot stand in for an incoming section.
+            ++spare.Issued;
+            spare.ApplyOrder(new OrderDetails { Kind=Intent.Work,OrderedAt=561 },far.Center);
+            ReportMove(relief,541,far.Center,OrderReply.HeldUp);
+            desk.Units[0].ReportedAt=221;
+            relief.ReportedAt=741;
+            ai.Think(desk,741,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Group==relief.Id && far.Contains(ai.Orders[0].Point) &&
+                ai.Orders[0].Point!=far.Center,"A stalled trip or a pending job reserved an empty flag");
+            ReportMove(relief,741,relief.Position,OrderReply.Unreachable);
+            ai.Think(desk,941,false);
+            Require(ai.Orders.Count==0,"Repeated a blocked circuit of the flag");
+            ai.Think(desk,961,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Group==relief.Id && ai.Orders[0].Point==near.Center,
+                "An expired guard report or a second blocked entry froze the remaining section");
         }
 
         static void InterruptedExpansion(Vale vale,int warmup)
@@ -573,7 +691,7 @@ namespace Siltline.Editor
             ai.Think(reports,101,false);
             Require(!ai.Orders.Exists(d=>d.Group>=ambulance.Id),"Repeated pending or recent service order");
             truck.LastReceived=truck.LastOrder=record.Issued;
-            truck.Accepted.OrderedAt=1;
+            truck.Accepted=new OrderDetails { Kind=Intent.Move,OrderedAt=1 };
             truck.Respond("Delivery delayed",OrderReply.Unreachable);
             reports.Receive(new RollCall(truck,201),201);
             ai.Think(reports,201,false);
