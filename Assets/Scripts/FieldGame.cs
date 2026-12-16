@@ -139,7 +139,7 @@ namespace Siltline
         internal readonly List<Vector2> TrenchPlaces=new();
         internal int TrenchNeeded { get; private set; }
         internal bool TrenchFits => TrenchNeeded>0 && TrenchPlaces.Count==TrenchNeeded;
-        internal bool ShowTrench => TrenchNeeded>0 && AimHeading==Vector2.zero && (Mode==Tool.Occupy || Pulse<=0);
+        internal bool ShowTrench => TrenchNeeded>0 && (Mode==Tool.Occupy || aimTrench || Pulse<=0);
         internal Vector2 MissionPoint => hud.OverChart(Pointer) ? hud.ToMap(Pointer) : WorldMouse;
         public Group First => Selection.Count > 0 ? Selection[0] : null;
         internal bool VehiclesOnly => First!=null && !Selection.Exists(g=>g.Stats.Human);
@@ -1090,7 +1090,7 @@ namespace Siltline
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,PreviewRoute,BuildYaw,Invalid == null);
             if (Aiming)
             {
-                if (AimHeading==Vector2.zero) View.ClearArrivals();
+                if (aimTrench || AimHeading==Vector2.zero) View.ClearArrivals();
                 else View.ShowArrivals(this);
             }
             earlyFieldMs=Elapsed(ref started);
@@ -1396,7 +1396,7 @@ namespace Siltline
                 (WorldMouse-AimPoint).normalized : default;
             if (mouse.rightButton.wasReleasedThisFrame)
             {
-                if (aimTrench && AimHeading==Vector2.zero) TakeTrench(aimRun);
+                if (aimTrench) TakeTrench(aimRun,AimHeading);
                 else Issue(AimPoint,aimRun,AimHeading);
             }
             if (!mouse.rightButton.isPressed) ReleasePointer();
@@ -2768,7 +2768,7 @@ namespace Siltline
             ReleasePointer();
         }
 
-        void TakeTrench(bool run)
+        void TakeTrench(bool run,Vector2 heading=default)
         {
             if (!TrenchFits)
             {
@@ -2776,7 +2776,7 @@ namespace Siltline
                     $"Only {TrenchPlaces.Count} of {TrenchNeeded} places free / Extend the trench or select fewer troops",null);
                 return;
             }
-            if (!Order(new(Request.Occupy,flag:run){Teams=Selection,Path=TrenchPlaces}).Ok) return;
+            if (!Order(new(Request.Occupy,flag:run){Teams=Selection,Path=TrenchPlaces,Heading=heading}).Ok) return;
             if (Mode==Tool.Occupy) Cancel();
             Mark(TrenchPlaces[0]);
             Result(null,$"Occupy trench  /  {TrenchNeeded} infantry"+(run ? "  /  Run" : ""));

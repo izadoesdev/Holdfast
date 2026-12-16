@@ -114,8 +114,10 @@ hold the right button at the destination on the field, drag in the desired
 direction and release. Press **Esc** before releasing to cancel.
 **Shift** makes infantry run on that move. A normal move restores walking.
 
-Right-click a finished trench to occupy it if there's room. To enter an
-ordinary house, select infantry, click the house and choose **Reinforce**.
+Right-click a finished trench to occupy it if there's room. Drag from a
+trench to set the facing while keeping the marked positions. To leave,
+start the move on open ground. To enter an ordinary house, select
+infantry, click the house and choose **Reinforce**.
 Press **X** to hold position and clear queued work. A new order releases
 the unit. [More about units](README.md#watching-the-units).
 
@@ -406,7 +408,7 @@ cards. **Num** means the numeric keypad.
 | X | Selection | Hold position and clear queued work. |
 | Right-click | Selection | Move, occupy a trench or help at a work site. |
 | Right-click | One supply truck selected | Choose a friendly team or site to keep it supplied. |
-| Right-drag | Open ground | Set the direction on arrival. |
+| Right-drag | Open ground or trench | Set the direction on arrival. |
 | Ctrl+Click / Cmd+Click | Field | Give a right-click order if enabled in Controls. |
 | Shift+Right-click | Ground or map | Run to the destination. |
 | Shift+Right-click | Work site | Queue help after the current job. |

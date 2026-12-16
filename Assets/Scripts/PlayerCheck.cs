@@ -4226,9 +4226,19 @@ namespace Siltline
             yield return null;
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
             yield return null;
-            Point(mouse,at+Vector2.up*130);
+            state.position=at+Vector2.up*130;
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
             yield return null;
-            Require(group.TrenchPosts==null && group.Task=="Move" ? null : "Trench captured right-drag");
+            var facing=field.AimHeading;
+            Require(field.ShowTrench && field.TrenchFits && facing.sqrMagnitude>.99f && field.View.ArrivalCount==0 ?
+                null : "Facing drag lost the trench preview");
+            Point(mouse,state.position);
+            yield return null;
+            Require(group.Issued==order+2 && group.TrenchPosts?.Length==team.People.Length ?
+                null : "Facing drag replaced trench posts with a field move");
+            for (int i=0;i<400 && team.LastOrder!=group.Issued;i++) game.Tick();
+            Require(team.TrenchOrder==group.Issued && team.ArrivalOrder==group.Issued && Vector2.Dot(team.Heading,facing)>.99f ?
+                null : "Trench assignment lost its arrival direction");
             field.Issue(center+field.Rig.North*8);
             for (int i=0;i<400;i++) game.Tick();
             Require(team.People.All(p=>!p.InTrench && !p.TrenchDuty) ? null : "Squad refused to leave trench");

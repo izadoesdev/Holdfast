@@ -336,7 +336,8 @@ namespace Siltline
                 Add(p.Key); Add(p.Team.Side); Add(p.Team.Id); Add(p.Slot); Add(p.LastOrder);
                 Add(p.Position); Add(p.Facing); Add(p.Velocity); Add(p.Goal); Add(p.Destination);
                 if (!p.Team.Stats.Human) Add(p.Backing);
-                Add(p.StepsLeft); Add(p.Stalled); Add(p.MarchGoal); Add(p.Building?.Id ?? -1); Add(p.Inside); Add(p.Post);
+                Add(p.StepsLeft); Add(p.FollowingTrench); Add(p.Stalled); Add(p.MarchGoal);
+                Add(p.Building?.Id ?? -1); Add(p.Inside); Add(p.Post);
                 Add((int)p.Health); Add((int)p.Duty); Add((int)p.Stance); Add(p.Injuries); Add(p.Bleeding);
                 Add(p.Strain); Add(p.Fatigue); Add(p.Aid); Add(p.Experience); Add(p.RestUntil); Add(p.Recovered);
                 Add(p.Helper?.Key ?? -1); Add(p.ReturningPatient); Add(p.Dragging); Add(p.Scrapped); Add(p.DamageTick);
