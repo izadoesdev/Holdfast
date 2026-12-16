@@ -53,6 +53,7 @@ namespace Siltline
         internal enum Result { Rolled, Held, Blocked }
         internal bool Reversing { get; private set; }
         bool backingToGoal, parking;
+        Vector2 legEnd;
         float rolled, stroke;
         int blocks;
         Vector2 checkedEnd, checkedAxis;
@@ -98,14 +99,24 @@ namespace Siltline
         internal bool CanSkip(Routes nav,Vector2 at,Vector2 facing,Vector2 bend,Vector2 next)
         {
             const float lead=.75f;
-            foreach (var wreck in nav.Wrecks)
-                if (wreck.BlocksStep(at,next,RoadUser.HalfWidth)) return false;
             // Once inside the destination cell, steering via its centre can
             // turn us back on every replan. No new trench is crossed here.
             bool sameCell=(int)at.x==(int)next.x && (int)at.y==(int)next.y;
-            return nav.OpenSegment(at,next,Travel.Wheel,avoidTrench:!sameCell) &&
-                ((at-bend).sqrMagnitude<lead*lead ||
-                 nav.OpenSegment(at+facing*(Reversing ? -lead : lead),next,Travel.Wheel,avoidTrench:true));
+            if (!nav.OpenSegment(at,next,Travel.Wheel,avoidTrench:!sameCell)) return false;
+            bool project=(at-bend).sqrMagnitude>=lead*lead;
+            var ahead=at+facing*(Reversing ? -lead : lead);
+            if (project && (!nav.OpenSegment(at,ahead,Travel.Wheel,true) ||
+                !nav.OpenSegment(ahead,next,Travel.Wheel,true))) return false;
+            // The detour's temporary grid is gone. Keep its bend while a
+            // parked hull or wreck still occupies either approach.
+            foreach (var other in nav.Traffic)
+            {
+                if (!other.Wreck && (!other.Parked || other.At==at)) continue;
+                if (other.BlocksStep(at,next,RoadUser.HalfWidth) || project &&
+                    (other.BlocksStep(at,ahead,RoadUser.HalfWidth) ||
+                     other.BlocksStep(ahead,next,RoadUser.HalfWidth))) return false;
+            }
+            return true;
         }
 
         void Shift(bool reverse,float minimum=0)
@@ -159,13 +170,13 @@ namespace Siltline
 
         // A short reverse straight onto a bay, or back out along a narrow
         // approach. In open ground take the wide turn on a long return leg.
-        bool BackIn(Routes nav,Vector2 at,Vector2 facing,float bend,float distance,float radius,bool yielding)
+        static bool BackIn(Routes nav,Vector2 at,Vector2 facing,float bend,float distance,float radius,bool yielding,bool continuing=false)
         {
             float angle=Mathf.Abs(bend);
             bool preferReverse=yielding || distance<radius*2.2f;
-            if (backingToGoal && preferReverse) return angle>110;
+            if (continuing && preferReverse) return angle>110;
             if (angle<(distance>radius ? 135 : 160)) return false;
-            if (preferReverse || backingToGoal && angle>160) return true;
+            if (preferReverse || continuing && angle>160) return true;
             // Keep backing out while the turn that forced reverse is still blocked.
             var across=Vector2.Perpendicular(facing)*(bend>0 ? 2*radius : -2*radius);
             return !nav.OpenSegment(at,at+across,Travel.Wheel);
@@ -175,8 +186,10 @@ namespace Siltline
             Vector2 next,bool final,bool yielding,in AxleLayout axles,float cruise,float pace,float brake,out float yaw,bool bayRoute=false)
         {
             yaw=0;
+            if (parking) { parking=false; blocks=0; }
             bool dock=bayRoute && final;
-            if (!dock || bay!=next) docking=Dock.None;
+            bool changed=!legEnd.Equals(next);
+            if (!dock || changed) docking=Dock.None;
             if (dock && docking==Dock.In && speed==0 && Rack!=0)
             {
                 Rack=Mathf.MoveTowards(Rack,0,RackRate*Skirmish.Step);
@@ -187,7 +200,6 @@ namespace Siltline
                 if (pace<=0) { speed=0; return Result.Held; }
                 return LineUp(nav,driver,ref at,ref facing,ref speed,next,axles,pace,brake,out yaw);
             }
-            if (parking) this=default;
             float radius=axles.Radius;
             var to=next-at;
             float distance=to.magnitude;
@@ -201,37 +213,37 @@ namespace Siltline
             // A bypass can start behind a stopped vehicle. Its old minimum
             // stroke is no longer possible with someone blocking that end.
             bool blockedEnd=pace<=0 && speed<.05f && !dock && (Reversing ? along>0 : along<0);
-            if (blockedEnd)
+            if (blockedEnd && Reversing) reverse=false;
+            else if (blockedEnd || changed || rolled>=stroke)
             {
-                reverse=!Reversing;
-                tail=reverse && abs>=160;
-            }
-            else if (rolled>=stroke)
-            {
-                if (!Reversing)
+                if (!Reversing || changed)
                 {
                     // A diagonal reverse into a bay must fit the rear axle's
                     // circle. Otherwise back away first to line up the nose.
-                    tail=(room>=0 || abs>=160 || yielding) && BackIn(nav,at,facing,bend,distance,radius,yielding);
-                    reverse=tail || room<-.08f*radius*radius && abs>25;
+                    tail=blockedEnd && abs>=160 || (room>=0 || abs>=160 || yielding) &&
+                        BackIn(nav,at,facing,bend,distance,radius,yielding);
+                    reverse=blockedEnd || tail || room<-.08f*radius*radius && abs>25;
                 }
-                else if (tail) reverse=BackIn(nav,at,facing,bend,distance,radius,yielding);
+                else if (tail) reverse=BackIn(nav,at,facing,bend,distance,radius,yielding,continuing:true);
                 else reverse=abs>20 && (abs>75 || room<.2f*radius*radius) && rolled<radius*1.5f;
             }
             // Give a tight turn enough travel to take out half the
             // remaining angle before reconsidering the gear.
             float correction=bayRoute && !final && !yielding && abs>75
                 ? radius*Mathf.Min(1,abs*Mathf.Deg2Rad*.5f) : 0;
-            if (reverse!=Reversing && speed<.05f)
+            // A replacement stop needs its own turn, even in the same gear.
+            bool shift=reverse!=Reversing;
+            if (changed && !shift)
             {
-                bool direct=tail && reverse;
-                Shift(reverse,direct ? 0 : Mathf.Max(reverse ? 0 : 1.2f,correction));
-                backingToGoal=direct;
+                legEnd=next;
+                Shift(reverse);
+                backingToGoal=tail;
             }
-            // Clearance was checked in the previous gear. A stopped driver
-            // can select reverse with the lane ahead occupied. Wait for the
-            // next clearance check before rolling in the new direction.
-            if (pace<=0) { speed=0; return Result.Held; }
+            if (pace<=0)
+            {
+                speed=0;
+                if (!shift) return Result.Held;
+            }
             bool approach=!Reversing || backingToGoal;
             float aim=backingToGoal ? Vector2.SignedAngle(-facing,to) : bend;
             float lockSpeed=Mathf.Sqrt(CornerAcceleration*radius);
@@ -264,15 +276,25 @@ namespace Siltline
                     }
                 }
             }
-            if (reverse!=Reversing) limit=0;
-            float nextSpeed=RoadUser.ChangeSpeed(speed,limit,Thrust(driver),pace<.6f ? 8.5f : reverse!=Reversing ? 2*brake : brake);
+            if (shift) limit=0;
+            float nextSpeed=RoadUser.ChangeSpeed(speed,limit,Thrust(driver),pace<.6f ? 8.5f : shift ? 2*brake : brake);
             speed=driver!=null ? driver.CheckSpeed(speed,nextSpeed,brake) : nextSpeed;
+            // Brake in the old gear. Traffic can check the other end only
+            // after it sees the new gear on the next tick.
+            if (shift && speed==0)
+            {
+                legEnd=next;
+                bool direct=tail && reverse;
+                Shift(reverse,direct ? 0 : Mathf.Max(reverse ? 0 : 1.2f,correction));
+                backingToGoal=direct;
+                return Result.Held;
+            }
             float travel=speed*Skirmish.Step;
-            if (approach) travel=Mathf.Min(travel,distance);
+            if (approach && !shift) travel=Mathf.Min(travel,distance);
             // Follow the direction of the body centre, which leads the
             // rear axle into the bend. Brake in lane for a gear change.
             float lockAngle;
-            if (reverse!=Reversing) lockAngle=0;
+            if (shift) lockAngle=0;
             else if (!approach) lockAngle=-Mathf.Sign(bend)*axles.MaxRack;
             // With the bay just behind the bogie, chasing tiny offsets on
             // full lock kicks the cab out. Unwind, then trim the last metre.
@@ -330,7 +352,6 @@ namespace Siltline
         enum Dock { None, Out, Across, Straighten, In }
         Dock docking;
         internal bool LiningUp => docking is Dock.Out or Dock.Across or Dock.Straighten;
-        Vector2 bay;
         float hand,outer,inner;
 
         // A rolling pull-up and a reverse bend meet at the gear change.
@@ -386,7 +407,7 @@ namespace Siltline
                 float lengthOut=correction*Mathf.Sqrt(radius*radius+axles.Rear*axles.Rear);
                 var stop=Arc(axles,start,facing,lengthOut,side/radius,out _,out _);
                 if (!nav.Cruise(at,stop,Travel.Wheel,true) || !nav.Cruise(stop,goal,Travel.Wheel,true)) return false;
-                bay=goal;
+                legEnd=goal;
                 hand=side;
                 docking=Dock.Straighten;
                 Shift(false,lengthOut+lead);
@@ -413,7 +434,7 @@ namespace Siltline
                 !nav.Cruise(shift,inMid,Travel.Wheel,true) || !nav.Cruise(inMid,straight,Travel.Wheel,true) ||
                 !nav.Cruise(straight,goal,Travel.Wheel,true)) return false;
 
-            bay=goal;
+            legEnd=goal;
             hand=side;
             float length=Mathf.Sqrt(radius*radius+axles.Rear*axles.Rear)*Mathf.Deg2Rad;
             docking=Dock.Across;
@@ -433,7 +454,8 @@ namespace Siltline
             yaw=0;
             if (docking==Dock.None)
             {
-                bay=goal;
+                legEnd=goal;
+                bool wasReversing=Reversing;
                 var rear=at-facing*axles.Rear;
                 float angle=Vector2.SignedAngle(facing,rear-goal)*Mathf.Deg2Rad;
                 // For a near half-turn either hand works. Swing the cab
@@ -486,6 +508,7 @@ namespace Siltline
                     Shift(!leadForward,outer);
                 }
                 speed=0;
+                if (wasReversing!=Reversing) return Result.Held;
             }
             float left=stroke-rolled;
             float target=hand*(Reversing ? -axles.MaxRack : axles.MaxRack);
