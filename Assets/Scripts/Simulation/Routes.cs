@@ -664,7 +664,7 @@ namespace Siltline
             byte mask=(byte)mode;
             int first=Cell(start),last=Cell(goal);
             var layer=Layer(mode);
-            bool touched=false;
+            bool touched=false, avoidGoalCenter=false;
             try
             {
                 RoadUser obstacle=null;
@@ -689,7 +689,17 @@ namespace Siltline
                 // once and a way round them is steered like any other route.
                 touched=temporary.Count>0;
                 foreach (int cell in temporary) layer.Touch(cell);
-                return mode==Travel.Foot ? TryFootDetour(start,goal,result) : Plan(start,goal,mode,result);
+                if (mode==Travel.Foot) return TryFootDetour(start,goal,result);
+                if (!Plan(start,goal,mode,result)) return false;
+                // Search can leave the last cell centre just before the exact
+                // stop. Only bypass it if the approach is clear on this grid.
+                int bend=result.Count-2;
+                if (avoidGoalCenter && bend>=0 && result[bend]==Center(last))
+                {
+                    if (!OpenSegment(bend==0 ? start : result[bend-1],goal,mode)) return false;
+                    result.RemoveAt(bend);
+                }
+                return true;
             }
             finally
             {
@@ -723,6 +733,8 @@ namespace Siltline
                 // heading. Rounding out leaves at least half a cell to spare.
                 const float pedestrianRadius=5.2f;
                 float length=half.x+margin, width=half.y+flank, norm2=axis.sqrMagnitude;
+                bool Covers(Vector2 d) => Mathf.Abs(Vector2.Dot(d,axis))<=length &&
+                    Mathf.Abs(Vector2.Dot(d,side))<=width;
                 int rx=person ? Mathf.CeilToInt(pedestrianRadius) : 10, ry=rx;
                 if (!person && norm2>0)
                 {
@@ -738,11 +750,16 @@ namespace Siltline
                     int cell=x+y*Width;
                     if (cell==first || (blocked[cell]&mask)!=0) continue;
                     var d=new Vector2(x+.5f-at.x,y+.5f-at.y);
+                    // A wreck can cover the cell centre while leaving the
+                    // actual stop clear, or cover just the stop.
+                    if (cell==last && wreck!=null && mode==Travel.Wheel)
+                    {
+                        avoidGoalCenter|=Covers(d);
+                        d=goal-at;
+                    }
                     // A truck can pivot on a bend. Reserve its half-diagonal
                     // plus half a grid cell around a person who can't step away.
-                    if (person ? d.sqrMagnitude>pedestrianRadius*pedestrianRadius :
-                        Mathf.Abs(Vector2.Dot(d,axis))>length ||
-                        Mathf.Abs(Vector2.Dot(d,side))>width) continue;
+                    if (person ? d.sqrMagnitude>pedestrianRadius*pedestrianRadius : !Covers(d)) continue;
                     // When already inside the buffer leave a way to back out.
                     if (Vector2.Dot(d,away)>=gap) continue;
                     if (cell==last) return false;

@@ -51,6 +51,7 @@ namespace Siltline.Editor
             HoldRoute(true);
             Docks();
             OccupiedPickup();
+            PickupBesideWreck();
             DisconnectedPickup();
             OccupiedApproach();
         }
@@ -465,6 +466,36 @@ namespace Siltline.Editor
             Require(parked.Holding && (parked.Position-pad).sqrMagnitude<1 &&
                 run.Home!=pad && run.AtHome && run.Base==run.Home,
                 $"truck did not find a clear loading pad: {run.State} at {run.Position}, pickup {pad} -> {run.Home}, parked {parked.Position}");
+        }
+
+        static void PickupBesideWreck()
+        {
+            var roads=new Routes();
+            var pad=new Vector2(180,60);
+            var center=pad+Vector2.one*.5f;
+            var wreck=new SupplyRun(center+Vector2.one*6);
+            var axis=Vector2.one.normalized;
+            wreck.Lose(0);
+            wreck.Driver.Begin(wreck.Position,axis,false,wreck.Position,0);
+            roads.Wrecks.Add(wreck.Driver);
+            roads.Traffic.Add(wreck.Driver);
+            var start=wreck.Position+Vector2.one*10;
+            var run=new SupplyRun(start);
+            var path=new List<Vector2>();
+            bool Detour(Vector2 stop)
+            {
+                roads.NewTick();
+                run.Driver.Begin(start,-axis,true,stop,1);
+                return roads.Around(start,stop,wreck.Position,axis,Travel.Wheel,path,driver:run.Driver);
+            }
+
+            // The two stops share a cell. Only its centre overlaps the wreck.
+            Require(!roads.BayTaken(pad,run,run.Driver) && roads.WreckClear(run.Driver,pad,-axis) &&
+                !roads.WreckClear(run.Driver,center,-axis),"Expected a clear pickup beside an occupied cell centre");
+            Require(!Detour(center),"Truck routed to a stop inside the wreck");
+            Require(Detour(pad) && path.Count>1 && path[path.Count-1]==pad && !path.Contains(center),
+                "Truck failed to detour to the clear pickup without steering through the wreck");
+            Require(roads.OpenSegment(start,pad,Travel.Wheel),"Wreck detour left a temporary obstacle on the map");
         }
 
         static void DisconnectedPickup()
