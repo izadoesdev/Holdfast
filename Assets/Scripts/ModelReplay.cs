@@ -32,12 +32,9 @@ namespace Siltline
                 pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
             }
 
-            public void Write(bool rendered=false)
+            public void Write()
             {
-                // After WaitForEndOfFrame the one-frame instance draws have
-                // expired. Read the completed view before another render.
-                if (rendered) ReadFrame(buffer,pixels);
-                else Capture(camera,buffer,pixels);
+                Capture(camera,buffer,pixels);
                 var jpg=pixels.EncodeToJPG(92);
                 output.Write(jpg,0,jpg.Length);
             }
@@ -61,9 +58,11 @@ namespace Siltline
                 }
             }
 
-            public void Frame()
+            public WaitForEndOfFrame Record(bool everyFrame=false)
             {
-                if (samples++%2==0) Write(rendered:true);
+                Require(pendingFilm==null ? null : "Previous film frame missed LateUpdate");
+                if (everyFrame || samples++%2==0) pendingFilm=this;
+                return posed;
             }
 
             public static IEnumerator Observe(FieldGame field,RenderTexture target,string name,Person follow=null)
@@ -74,8 +73,7 @@ namespace Siltline
                 {
                     if (follow!=null) field.Rig.Center(follow.Position);
                     yield return null;
-                    yield return posed;
-                    film.Frame();
+                    yield return film.Record();
                 }
             }
 

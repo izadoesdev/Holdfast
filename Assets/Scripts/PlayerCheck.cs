@@ -114,6 +114,7 @@ namespace Siltline
     // Build checks run only when launched with an explicit flag: -batchmode
     // -siltline-smoke for headless captures, -siltline-bench for a timed window.
     // A normal play session never starts either of them.
+    [DefaultExecutionOrder(100)]
     public sealed partial class PlayerCheck : MonoBehaviour
     {
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -141,6 +142,15 @@ namespace Siltline
         // frame's joints. Wait for animation and FieldPosePass.LateUpdate
         // before photographing them. These checks run in a standalone player.
         static readonly WaitForEndOfFrame posed=new();
+        // Batch cameras need an explicit render after FieldPosePass but before one-frame draws expire.
+        static DetailFilm pendingFilm;
+        void LateUpdate()
+        {
+            var film=pendingFilm;
+            pendingFilm=null;
+            film?.Write();
+        }
+
         static bool Flag(string name)
         {
             if (current==null || !name.StartsWith("-check-",StringComparison.Ordinal))
@@ -4058,8 +4068,7 @@ namespace Siltline
             for (int i=0;i<(film==null ? 4 : 72);i++)
             {
                 yield return null;
-                if (film!=null) yield return posed;
-                film?.Frame();
+                if (film!=null) yield return film.Record();
             }
             Require(field.TrenchNeeded==6 && field.TrenchFits ? null :
                 $"Trench preview {field.TrenchPlaces.Count}/{field.TrenchNeeded} at {field.WorldMouse-center}, HUD {field.OverHud}");
@@ -4076,8 +4085,7 @@ namespace Siltline
             for (int i=0;i<1500 && group.Activity!="Holding trench";i++)
             {
                 yield return null;
-                if (film!=null) yield return posed;
-                film?.Frame();
+                if (film!=null) yield return film.Record();
                 if (film!=null)
                     for (int j=0;j<team.People.Length;j++)
                     {
@@ -4089,8 +4097,7 @@ namespace Siltline
             for (int i=0;i<80;i++)
             {
                 yield return null;
-                if (film!=null) yield return posed;
-                film?.Frame();
+                if (film!=null) yield return film.Record();
             }
             foreach (var p in team.People) Require(p.AtTrench && p.Sheltered ? null : $"Off the floor: {p.Name} at {p.Position-center}");
             Require(group.Activity=="Holding trench" ? null : group.Activity);
@@ -4110,8 +4117,7 @@ namespace Siltline
                 if (film==null && raised && team.People[watch].Vigil==Vigil.Watching)
                     for (int i=0;i<4;i++) game.Tick();
                 yield return null;
-                yield return posed;
-                film?.Frame();
+                yield return film?.Record() ?? posed;
                 // Changing the opening roster changes the first recruit's
                 // stature. Compare the pose at authored scale, from the boards.
                 float clearance=head.position.y-game.Map.Natural(body.position.Ground());
@@ -4244,8 +4250,7 @@ namespace Siltline
                 for (int frame=0;frame<60*30;frame++)
                 {
                     yield return null;
-                    if (detour!=null) yield return posed;
-                    if (team.LastOrder==group.Issued) detour?.Frame();
+                    if (detour!=null) yield return team.LastOrder==group.Issued ? detour.Record() : posed;
                     if (detour!=null && rest>0)
                         PullBack(field.Rig,approach++,center,goal-axis*2.5f,15,7.6f);
                     if (game.Ticks==tick) continue;
@@ -4323,8 +4328,7 @@ namespace Siltline
                 mean/=start.Length;
                 if (film!=null && (moving>=3 || rolling>0) && rolling<60*7)
                 {
-                    yield return posed;
-                    film.Frame();
+                    yield return film.Record();
                     ++rolling;
                 }
                 field.Rig.Center(mean);
@@ -5640,8 +5644,7 @@ namespace Siltline
             for (int frame=0;frame<60*12;frame++)
             {
                 yield return null;
-                if (film!=null) yield return posed;
-                film?.Frame();
+                if (film!=null) yield return film.Record();
                 if (game.Ticks==tick) continue;
                 Require(game.Ticks==tick+1 ? null : "mixed: skipped a movement tick");
                 tick=game.Ticks;
@@ -5858,8 +5861,8 @@ namespace Siltline
                 for (int i=0;i<frames;i++)
                 {
                     yield return null;
-                    if (every>0 || film!=null) yield return posed;
-                    film?.Write(rendered:true);
+                    if (film!=null) yield return film.Record(everyFrame:true);
+                    else if (every>0) yield return posed;
                     each?.Invoke();
                     if (hearing)
                     {
@@ -6241,8 +6244,7 @@ namespace Siltline
                         field.Rig.Frame(new Vector2(105,304),span);
                         field.Rig.Steer(1/60f,new CameraInput { Spin=-.75f });
                         yield return null;
-                        yield return posed;
-                        bank.Frame();
+                        yield return bank.Record();
                     }
                 }
             }
@@ -6588,8 +6590,7 @@ namespace Siltline
                     float offset=-1.5f-2*Mathf.Cos(2*Mathf.PI*t);
                     field.Rig.Frame(focus,span+offset);
                     yield return null;
-                    yield return posed;
-                    reversals.Frame();
+                    yield return reversals.Record();
                 }
             }
             field.Act(Action.Pause);
@@ -7700,11 +7701,6 @@ namespace Siltline
         {
             Canvas.ForceUpdateCanvases();
             camera.Render();
-            ReadFrame(buffer,pixels);
-        }
-
-        static void ReadFrame(RenderTexture buffer,Texture2D pixels)
-        {
             var previous=RenderTexture.active;
             RenderTexture.active=buffer;
             try { pixels.ReadPixels(new Rect(0,0,buffer.width,buffer.height),0,0,false); }
