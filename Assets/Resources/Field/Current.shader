@@ -166,6 +166,13 @@ Shader "Siltline/Alder River"
                     float3 ray=reflect(-eye,normal);
                     half3 sky=lerp(half3(.76,.806,.811),half3(.156,.334,.552),saturate(ray.y));
                     sky+=SkyCloud(v.world,ray)*half3(.34,.306,.26);
+                    // Opposite slopes of a drop catch the bright horizon and
+                    // reveal the darker channel. Project along the local ray
+                    // so the arcs break where the crest turns across the view.
+                    half bend=dot(drops,ray.xz);
+                    half facet=bend/(.04h+abs(bend));
+                    fresnel=lerp(fresnel,1,.32h*saturate(facet));
+                    water=lerp(water,deep*fill,.72h*saturate(-facet));
                     water=lerp(water,sky*SkyFill(),fresnel*nearWater*(1-.68*bank));
                     half shine=pow(saturate(dot(normal,SafeNormalize(eye+l.direction))),96);
                     water+=light*l.color*(half3(.12,.15,.095)*focus*(.5+bed)
