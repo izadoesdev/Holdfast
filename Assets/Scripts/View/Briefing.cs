@@ -515,8 +515,17 @@ namespace Siltline
                 "Choose Install and restart when you're ready.")
         };
 
-        internal int NewsIndex;
-        internal void MoveNews(int step) => NewsIndex=(NewsIndex+step+news.Length)%news.Length;
+        internal int NewsIndex { get; private set; }
+
+        internal void SelectNews(int index)
+        {
+            if ((uint)index>=news.Length || index==NewsIndex) return;
+            NewsIndex=index;
+            // The bus shares its slot with the motor pool on the standard sheet.
+            UsePortraits(Game.Own.FreeTowns || news[index].picture==Picture(Profile.FieldBus));
+        }
+
+        internal void MoveNews(int step) => SelectNews((NewsIndex+step+news.Length)%news.Length);
 
         void ReleasePanel()
         {

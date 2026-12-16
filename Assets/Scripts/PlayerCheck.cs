@@ -612,8 +612,13 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.WhatsNew));
                 Require(field.Menu==Panel.WhatsNew && hud.NewsIndex==0 ? null : "Missing title notes");
                 Save(lens,target,"WhatsNew");
+                var titleSheet=hud.mainTexture;
+                yield return Click(mouse,hud.ControlCenter(Action.NewsTopic,2));
+                Require(hud.NewsIndex==2 && hud.mainTexture==Resources.Load<Texture2D>("Field/Print_Free") ?
+                    null : "Free Towns notes used the motor pool sheet");
+                Save(lens,target,"WhatsNewFreeTowns");
                 yield return Click(mouse,hud.ControlCenter(Action.NewsTopic,3));
-                Require(hud.NewsIndex==3 ? null : "Cannot select base notes");
+                Require(hud.NewsIndex==3 && hud.mainTexture==titleSheet ? null : "Base notes lost the title portraits");
                 Save(lens,target,"WhatsNewBases");
                 yield return Click(mouse,hud.ControlCenter(Action.NewsTopic,6));
                 Require(hud.NewsIndex==6 ? null : "Cannot select snow notes");
@@ -630,8 +635,10 @@ namespace Siltline
                 Require(hud.HasPanelControl(Action.WhatsNew,0) ? null : "Missing notes in Updates");
                 yield return PressKey(UnityEngine.InputSystem.Key.N);
                 Require(field.Menu==Panel.WhatsNew ? null : "Updates shortcut did not open notes");
+                yield return Click(mouse,hud.ControlCenter(Action.NewsTopic,2));
                 yield return Click(mouse,hud.ControlCenter(Action.Back));
-                Require(field.Menu==Panel.Updates && hud.HasPanelControl(Action.ReleasePage,0) ? null : "Notes lost Updates");
+                Require(field.Menu==Panel.Updates && hud.mainTexture==titleSheet && hud.HasPanelControl(Action.ReleasePage,0) ?
+                    null : "Notes lost Updates or its original portraits");
                 yield return Escape();
                 Require(field.Menu==Panel.Main ? null : "Updates lost the title after notes");
                 field.Act(Action.Guide);

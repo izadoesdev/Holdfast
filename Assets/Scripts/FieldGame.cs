@@ -502,6 +502,7 @@ namespace Siltline
         {
             Diagnostics.Back(Menu);
             if (Menu==Panel.Updates) Installer.Abort();
+            if (Menu==Panel.WhatsNew) hud.SelectNews(0);
             if (Menu==Panel.Lan)
             {
                 EndLan();
@@ -2294,12 +2295,12 @@ namespace Siltline
                 case Action.WhatsNew:
                     if (Menu==Panel.Main || (Menu==Panel.Updates && !Installer.Busy))
                     {
-                        hud.NewsIndex=0;
+                        hud.SelectNews(0);
                         Push(Panel.WhatsNew);
                     }
                     break;
                 case Action.NewsTopic:
-                    if (Menu==Panel.WhatsNew) hud.NewsIndex=id;
+                    if (Menu==Panel.WhatsNew) hud.SelectNews(id);
                     break;
                 case Action.Updates:
                     if (Menu==Panel.Main) Push(Panel.Updates);
