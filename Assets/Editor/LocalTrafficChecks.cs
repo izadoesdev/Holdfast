@@ -659,7 +659,8 @@ namespace Siltline.Editor
 
         static void Yard(bool outbound)
         {
-            var map=OpenRoad().Map;
+            var game=OpenRoad();
+            var map=game.Map;
             var roads=map.Routes;
             var truck=outbound ? new SupplyRun(map,Center+Vector2.right*49.5f,Center+new Vector2(-3,12))
                                : new SupplyRun(Center);
@@ -679,12 +680,17 @@ namespace Siltline.Editor
             Bypass(10);
             if (!truck.Moving || truck.AtHome || truck.RouteLeft!=direct || truck.RoadTarget.x<=Center.x)
                 throw new InvalidOperationException("Truck reversed or loaded before asking for room");
+            game.Sites.Add(new Site { Type=Works.Depot, Position=Center, Run=truck });
+            uint before=game.LanFingerprint();
             Bypass(240);
             if (truck.RouteLeft<direct+40 || truck.RoadTarget.x>=Center.x)
                 throw new InvalidOperationException($"Truck never took the fallback: {direct} -> {truck.RouteLeft}");
+            uint diverted=game.LanFingerprint();
+            if (before==diverted) throw new InvalidOperationException("LAN missed a committed detour before the truck moved");
             roads.NewTick();
             truck.PassVehicle(roads,Center-Vector2.right*8,Vector2.right);
             if (truck.RoadTarget.x>=Center.x) throw new InvalidOperationException("Truck immediately reversed its bypass");
+            if (game.LanFingerprint()!=diverted) throw new InvalidOperationException("A refused diversion changed LAN agreement");
         }
 
         static void Crossings(Role role)

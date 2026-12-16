@@ -203,6 +203,11 @@ namespace Siltline
         Vector2 diversionStart;
         Vector2? bypassCenter;
         int committedTicks;
+
+        // Arrival leaves the old bend in storage. Plan clears it before the next leg.
+        internal (Vector2? center,int ticks,Vector2 start) Detour =>
+            Moving ? (bypassCenter,committedTicks,diversionStart) : default;
+
         internal void PassVehicle(Routes roads,Vector2 at,Vector2 facing,bool pedestrian=false)
         {
             // A traffic hold counts as arrival only within the loading pad.

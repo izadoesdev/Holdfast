@@ -180,6 +180,10 @@ namespace Siltline
                     Add((int)run.State); Add(run.Position); Add(run.Facing); Add(run.Cargo); Add(run.Deliveries);
                     Add(run.Linked); Add(run.Idle); Add(run.Decided); Add(run.TurnedBack); Add(run.ReplacementRemaining);
                     SiteRef(f,run.Source); SiteRef(f,run.Destination); Point(run.Bay); Add(run.HandlingLeft);
+                    // The remembered obstruction and commitment change the next turn.
+                    var detour=run.Detour;
+                    Point(detour.center); Add(detour.ticks);
+                    if (detour.ticks>0) Add(detour.start);
                 }
             }
 
