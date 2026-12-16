@@ -28,6 +28,7 @@ namespace Siltline
         readonly float originalDistance, originalScale;
         int pixels, lighting=-1;
         float phase;
+        (Light sun,float day,float night,float beam) orbitLight;
         internal const int Cycle=3, Moonlight=4;
         internal const float Period=720;
 
@@ -130,9 +131,13 @@ namespace Siltline
             float warmth=1-day-night;
             float elevation=9+(height>0 ? 49 : 26)*Mathf.Abs(height);
             sun.transform.rotation=Quaternion.Euler(elevation,15*(hour-12),0);
+            Landscape.Skylight(sun,warmth,night);
+
+            // The shadows and haze still move through full daylight and deep night.
+            float beam=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.012f,.24f,Mathf.Abs(height)));
+            if (orbitLight==(sun,day,night,beam)) return;
             sun.color=Color.Lerp(Color.Lerp(new Color(1,.684f,.411f),new Color(1,.952f,.87f),day),
                 new Color(.535f,.706f,1),night);
-            float beam=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.012f,.24f,Mathf.Abs(height)));
             sun.intensity=Mathf.Lerp(.46f,Mathf.Lerp(Mathf.Lerp(4.25f,2.32f,day),.84f,night),beam);
             sun.shadowStrength=(.94f-.12f*day-.22f*night)*beam;
 
@@ -142,7 +147,8 @@ namespace Siltline
                 new Color(.176f,.231f,.345f),night);
             RenderSettings.ambientGroundColor=Color.Lerp(Color.Lerp(new Color(.54f,.355f,.261f),new Color(.486f,.465f,.412f),day),
                 new Color(.142f,.166f,.25f),night);
-            Landscape.Skylight(sun,warmth,night);
+            Grade();
+            orbitLight=(sun,day,night,beam);
         }
 
         internal bool UpdateLighting(float seconds)
@@ -153,14 +159,22 @@ namespace Siltline
             var sun=RenderSettings.sun;
             if (lighting==Cycle || lighting==Moonlight)
                 Orbit(sun,lighting==Cycle ? Hour(phase) : 0);
-            else FixedLight(sun);
+            else
+            {
+                orbitLight=default;
+                FixedLight(sun);
+                Grade();
+            }
+            return true;
+        }
 
+        void Grade()
+        {
             // Follow the same twilight transition as the terrain and lamps.
             // Open the low end at night without lifting black or brightening windows.
             float night=1-Landscape.DaylightFactor;
             grade.gamma.Override(new Vector4(1,1,1,.105f*night));
             color.saturation.Override(lighting==1 ? -9 : Mathf.Lerp(-4,-17,night));
-            return true;
         }
 
         void FixedLight(Light sun)
