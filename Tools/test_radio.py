@@ -17,8 +17,12 @@ else:
 DRIVER = """
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Siltline;
+using UnityEngine;
 
 var runs = new Dictionary<string, object>();
 foreach (var mode in Enum.GetValues<Chatter>())
@@ -66,7 +70,65 @@ foreach (var say in new[] { Say.Contact, Say.TakingFire, Say.Hit, Say.Home, Say.
         gap++;
     gaps[say.ToString()] = gap;
 }
-Console.WriteLine(JsonSerializer.Serialize(new { runs, gaps }));
+
+// Run the real queue and caption clock without a map, audio device or editor.
+// Only the resource lookup fails. Its paths tell us which takes were requested.
+Debug.unityLogger.logEnabled = false;
+var missing = new MissingClips();
+ResourcesAPI.overrideAPI = missing;
+var game = (Skirmish)RuntimeHelpers.GetUninitializedObject(typeof(Skirmish));
+game.Viewer = -1;
+var desk = new CommandPost { Net = new RadioNet() };
+typeof(Skirmish).GetField(nameof(Skirmish.ResidentDesk), BindingFlags.NonPublic | BindingFlags.Instance)
+    .SetValue(game, desk);
+var rows = Array.FindAll(File.ReadAllLines(args[0]), row => !row.StartsWith("Number0|"));
+var voices = new SquadVoices(game, string.Join(Environment.NewLine, rows));
+int heard = 0;
+voices.Heard = (_, _, _, _) => heard++;
+void Advance(float seconds)
+{
+    voices.Update(false, seconds);
+    voices.Update(false, 0); // Prepare and play on consecutive frames.
+}
+var calls = new List<object>();
+string addressedTake = null;
+foreach (var (name, role) in new[] { ("Sappers 01", Role.Engineer), ("Rifles 01", Role.Line), ("Squad 20", Role.Line) })
+{
+    var unit = new Group(desk.Units.Count, name, Profile.Roster[(int)role], -1, desk.Units.Count + 1, game.Viewer);
+    desk.Units.Add(unit);
+    desk.Net.Order(unit, 100 + unit.Id, Tasking.Move);
+    Advance(0);
+    string order = voices.Caption;
+    addressedTake = missing.Last;
+    Advance(5);
+    desk.Net.Answer(unit, 200 + unit.Id, default);
+    Advance(0);
+    string answer = missing.Last;
+    Advance(10);
+    desk.Net.Restored(unit, 300 + unit.Id);
+    Advance(0);
+    string report = missing.Last, caption = voices.Caption;
+    voices.Update(true, 30);
+    Advance(1);
+    bool held = voices.Speaker == name && caption != null && voices.Caption == caption;
+    Advance(10);
+    bool replied = voices.Speaker == "Command" && voices.Caption != null;
+    Advance(10);
+    calls.Add(new { name, order, answer, report, held, replied, cleared = voices.Caption == null });
+}
+// Request the same connected name again, even after the first load missed.
+missing.Last = null;
+desk.Net.Order(desk.Units[^1], 500, Tasking.Hold);
+Advance(0);
+bool retried = missing.Last != null && missing.Last == addressedTake;
+voices.Dispose();
+Console.WriteLine(JsonSerializer.Serialize(new { runs, gaps, calls, retried, heard, voices.Spoken, voices.Recorded }));
+
+class MissingClips : ResourcesAPI
+{
+    public string Last;
+    protected override UnityEngine.Object Load(string path, Type type) { Last = path; return null; }
+}
 """
 
 
@@ -78,22 +140,51 @@ class RadioTests(unittest.TestCase):
         dotnet, csc = cli.compiler()
         packs = Path(dotnet).parent/"packs/Microsoft.NETCore.App.Ref"
         refs = sorted(packs.glob("*/ref/net*"))[-1]
+        cls.bank = cli.ROOT/"Assets/Resources/Field/Voices"
         with tempfile.TemporaryDirectory(dir=cli.LOGS) as tmp:
             root = Path(tmp)
             game = root/"Assembly-CSharp.dll"
-            shutil.copyfile(cli.LOGS/"compile/editor"/game.name, game)
-            # The editor assembly is a friend of the game, so use its real Priority().
+            compiled = cli.LOGS/"compile/editor"/game.name
+            shutil.copyfile(compiled, game)
+            options, _ = cli.response_options(compiled.with_suffix(".rsp"))
+            for lib in cli.dependencies(options):
+                if lib.name in {"Unity.Scripting.dll", "UnityEngine.CoreModule.dll", "UnityEngine.AudioModule.dll"}:
+                    shutil.copy(lib, root)
+            # The editor assembly is a friend of the game.
             driver = root/"Assembly-CSharp-Editor.dll"
             source = root/"Radio.cs"
             source.write_text(DRIVER)
-            subprocess.run(cli.NICE+[dotnet, csc, "-nologo", f"-out:{driver}", f"-r:{game}",
-                                     *[f"-r:{lib}" for lib in refs.glob("*.dll")], str(source)], check=True)
+            subprocess.run(cli.NICE+[dotnet, csc, "-nologo", f"-out:{driver}",
+                                     *[f"-r:{lib}" for folder in (refs, root) for lib in folder.glob("*.dll")],
+                                     str(source)], check=True)
             shutil.copyfile(Path(csc).with_suffix(".runtimeconfig.json"), driver.with_suffix(".runtimeconfig.json"))
-            output = subprocess.check_output(cli.NICE+[dotnet, str(driver)], text=True)
+            output = subprocess.check_output(cli.NICE+[dotnet, str(driver), cls.bank/"Lines.txt"], text=True)
         results = json.loads(output)
         cls.runs, cls.gaps = results["runs"], results["gaps"]
+        cls.calls = results["calls"]
+        cls.retried = results["retried"]
+        cls.playback = results["Spoken"], results["Recorded"], results["heard"]
         print("Radio voiced calls / " + " / ".join(
             f"{mode} {len(run['voiced'])}" for mode, run in cls.runs.items()), flush=True)
+
+    def test_call_signs(self):
+        first, second, numbered = self.calls
+        for call in (first, second):
+            self.assertTrue(call["order"].startswith(f"[{call['name']}] "))
+        self.assertNotEqual(Path(first["answer"]).parent, Path(second["answer"]).parent)
+        self.assertTrue(numbered["order"].startswith("Squad Two 0, "))
+        for call in self.calls:
+            answer, report = (Path(call[key]) for key in ("answer", "report"))
+            self.assertEqual(answer.parent, report.parent)
+            for take in (answer, report):
+                self.assertTrue((self.bank.parents[1]/take.with_suffix(".ogg")).is_file(), take)
+
+    def test_missing_clips_keep_the_exchange(self):
+        self.assertEqual(self.playback, (0, 0, 0))
+        self.assertTrue(self.retried)
+        for call in self.calls:
+            with self.subTest(name=call["name"]):
+                self.assertTrue(call["held"] and call["replied"] and call["cleared"], call)
 
     def test_voiced_calls(self):
         full = Counter(Order=10, Ack=10, InPosition=10, Unable=1, Contact=7, TakingFire=6,

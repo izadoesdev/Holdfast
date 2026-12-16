@@ -31,9 +31,10 @@ namespace Siltline
         readonly AudioSource source;
         readonly AudioClip output;
         readonly float[] mix = new float[(int)(Rate*Longest)];
-        readonly Dictionary<string,string[]> captions = new();
-        readonly Dictionary<(int slot,string line,int variant),AudioClip> clips = new();
+        readonly Dictionary<string,List<string>> captions = new();
         readonly Dictionary<string,(string key,int slot,string text)> signs = new();
+        readonly List<int> slots = new();
+        readonly Dictionary<(int slot,string line,int variant),AudioClip> clips = new();
         readonly Dictionary<string,int> lastVariant = new();
         readonly List<Exchange> queue = new();
         readonly (BattleBus.Sound sound,float[] samples)[] fight;
@@ -41,7 +42,7 @@ namespace Siltline
         int lastUnit = -1;
         readonly System.Random dice = new(7193);
         readonly List<RadioCall> pending = new();
-        int playingLength = -1;
+        int playingLength;
         int mixUsed;
         float appliedVolume = -1;
         Exchange current;
@@ -83,6 +84,9 @@ namespace Siltline
             public byte Urgency;
             public bool Fight;
             public float Before;        // silence on the net before it, seconds
+
+            public void SetCaption(StringBuilder words,string unspokenRecipient) =>
+                Caption = unspokenRecipient == null ? words.ToString() : $"[{unspokenRecipient}] {words}";
         }
 
         sealed class Exchange
@@ -94,9 +98,29 @@ namespace Siltline
             public float Expires;
         }
 
-        public SquadVoices(Skirmish game,Transform parent)
+        // The company net and its captions can run without a playback device.
+        internal SquadVoices(Skirmish game,string text)
         {
             this.game = game;
+            game.OwnDesk.Net.Sent += pending.Add;
+            if (text == null) return;
+            foreach (var row in text.Split('\n'))
+            {
+                var cells = row.Split('|');
+                if (cells.Length == 4 && int.TryParse(cells[1],out int slot))
+                {
+                    signs.Add(cells[3].Trim(),(cells[0],slot,cells[2]));
+                    if (!slots.Contains(slot)) slots.Add(slot);
+                }
+                if (cells.Length != 3) continue;
+                if (!captions.TryGetValue(cells[0],out var list)) captions.Add(cells[0],list = new());
+                list.Add(cells[2].Trim());
+            }
+        }
+
+        public SquadVoices(Skirmish game,Transform parent)
+            : this(game,Resources.Load<TextAsset>("Field/Voices/Lines")?.text)
+        {
             performances = Performances.Load();
             var holder = new GameObject("Company net");
             holder.transform.SetParent(parent,false);
@@ -106,21 +130,6 @@ namespace Siltline
             source.priority = 16;
             output = AudioClip.Create("Transmission",mix.Length,1,Rate,false);
             source.clip = output;
-            var table = Resources.Load<TextAsset>("Field/Voices/Lines");
-            if (table != null)
-            {
-                var grouped = new Dictionary<string,List<string>>();
-                foreach (var row in table.text.Split('\n'))
-                {
-                    var cells = row.Split('|');
-                    if (cells.Length == 4 && int.TryParse(cells[1],out int slot))
-                        signs.Add(cells[3].Trim(),(cells[0],slot,cells[2]));
-                    if (cells.Length != 3) continue;
-                    if (!grouped.TryGetValue(cells[0],out var list)) grouped.Add(cells[0],list = new List<string>());
-                    list.Add(cells[2].Trim());
-                }
-                foreach (var pair in grouped) captions.Add(pair.Key,pair.Value.ToArray());
-            }
             var noise = new List<(BattleBus.Sound,float[])>();
             foreach (var name in new[]{ "Rifle0","Rifle1","Machinegun0","Burst0","Burst1" })
             {
@@ -130,7 +139,6 @@ namespace Siltline
                 noise.Add((sound,RadioSamples(sound)));
             }
             fight = noise.ToArray();
-            game.OwnDesk.Net.Sent += pending.Add;
         }
 
         internal bool Ready => signs.Count > 0 && captions.Count > 0;
@@ -149,7 +157,7 @@ namespace Siltline
             // follows the mixer when rendering a recording faster than real time.
             if (!paused) clock += elapsed;
             float now = clock;
-            if (Volume!=appliedVolume)
+            if (Volume!=appliedVolume && source != null)
             {
                 source.volume = .8f*Volume;
                 appliedVolume = Volume;
@@ -158,12 +166,11 @@ namespace Siltline
             foreach (var call in pending) Take(call,now);
             pending.Clear();
             if (paused) return;
-            if (playingLength >= 0)
+            if (Caption != null)
             {
-                // Its own clock ends a line, so a missing audio device never stalls the net.
-                if (now < lineEnd && (!source.isPlaying || source.timeSamples < playingLength)) return;
-                source.Stop();
-                playingLength = -1;
+                // The handset clock also holds a caption when there is no audio.
+                if (now < lineEnd && (playingLength == 0 || !source.isPlaying || source.timeSamples < playingLength)) return;
+                if (playingLength > 0) source.Stop();
                 Speaker = Caption = null;
             }
             if (now < resumeAt) return;
@@ -492,7 +499,7 @@ namespace Siltline
         void Word(Line line,string key)
         {
             if (!captions.TryGetValue(key,out var variants)) return;
-            int n = variants.Length;
+            int n = variants.Count;
             int last = lastVariant.TryGetValue(key,out int was) ? was : -1;
             int pick = n == 1 ? 0 : dice.Next(last < 0 ? n : n-1);
             if (n > 1 && last >= 0 && pick >= last) ++pick;
@@ -500,7 +507,7 @@ namespace Siltline
             line.Parts.Add(new Part { Line = key, Variant = pick });
         }
 
-        // Longer serials still start with a connected name and number:
+        // Longer serials keep the connected first take and its speaker:
         // "Squad Two" + "Zero", never "Squad" + "Two" + "Zero".
         (string key,int slot,string text) Sign(string name,out string digits)
         {
@@ -508,27 +515,20 @@ namespace Siltline
             if (name == null) return default;
             if (signs.TryGetValue(name,out var sign)) return sign;
             int space = name.LastIndexOf(' ');
-            if (space <= 0) return default;
+            if (space <= 0 || !int.TryParse(name.Substring(space+1),out int serial) || serial <= 0) return default;
             string role = name.Substring(0,space);
-            if (int.TryParse(name.Substring(space+1),out int serial) && serial > 0)
-            {
-                if (signs.TryGetValue($"{role} {serial:00}",out sign)) return sign;
-                string number = serial.ToString();
-                if (signs.TryGetValue($"{role} 0{number[0]}",out sign))
-                {
-                    digits = number.Substring(1);
-                    return sign;
-                }
-            }
-            return signs.TryGetValue(role,out sign) ? sign : default;
+            if (signs.TryGetValue($"{role} {serial:00}",out sign)) return sign;
+            string number = serial.ToString();
+            if (!signs.TryGetValue($"{role} 0{number[0]}",out sign)) return default;
+            digits = number.Substring(1);
+            return sign;
         }
 
         // Decide at playback, since another speaker can cut in or an order
         // can expire. A direct answer needn't repeat the name just heard.
-        int Introduce(Line line)
+        int Introduce(Line line,string recipient)
         {
-            int unit = line.Unit < 0 ? line.NamedUnit : line.Unit;
-            var sign = Sign(unit < 0 ? null : game.OwnDesk.Units[unit].Call,out string digits);
+            var sign = Sign(line.Unit < 0 ? recipient : line.Speaker,out string digits);
             bool reply = line.Unit >= 0 && lastUnit == line.Unit && clock-lineEnd < 6;
             words.Clear();
             int prefix = 0;
@@ -541,7 +541,7 @@ namespace Siltline
                 {
                     string key = "Number"+digit;
                     line.Parts.Insert(prefix++,new Part { Line = key });
-                    words.Append(' ').Append(captions[key][0]);
+                    words.Append(' ').Append(captions.TryGetValue(key,out var number) ? number[0] : digit.ToString());
                 }
             }
             for (int i=prefix;i<line.Parts.Count;i++)
@@ -552,8 +552,11 @@ namespace Siltline
                 else if (prefix > 0) words.Append(char.IsLower(text[0]) ? ", " : ". ");
                 words.Append(text);
             }
-            line.Caption = words.ToString();
-            return line.Unit < 0 ? -1 : sign.slot;
+            line.SetCaption(words,prefix == 0 ? recipient : null);
+            if (line.Unit < 0) return -1;
+            // A recorded name fixes its speaker. Otherwise spread the
+            // roster across the available voices, independent of spelling.
+            return sign.key == null && slots.Count > 0 ? slots[line.Unit % slots.Count] : sign.slot;
         }
 
         // Optional personal recordings stay outside the player and Resources.
@@ -604,7 +607,7 @@ namespace Siltline
 
             // All or nothing per transmission, including any direction and range.
             // A missing take must never change the speaker halfway through.
-            public int Mix(string speaker,Line line,float[] mix,int at,StringBuilder words)
+            public int Mix(string speaker,Line line,float[] mix,int at,StringBuilder words,string recipient = null)
             {
                 int end = at;
                 foreach (var part in line.Parts)
@@ -625,7 +628,7 @@ namespace Siltline
                         mix[at++] = (short)(pcm[p] | pcm[p+1]<<8)/32768f;
                     at += Rate/14;
                 }
-                line.Caption = words.ToString();
+                line.SetCaption(words,recipient);
                 return end;
             }
         }
@@ -635,10 +638,11 @@ namespace Siltline
         AudioClip Clip(int slot,in Part part)
         {
             var key = (slot,part.Line,part.Variant);
-            if (clips.TryGetValue(key,out var clip)) return clip;
+            if (clips.TryGetValue(key,out var clip) && clip != null) return clip;
             string folder = slot < 0 ? "Command" : "Field"+slot;
             string path = $"Field/Voices/{folder}/{part.Line}{part.Variant}";
-            clips.Add(key,clip = Resources.Load<AudioClip>(path));
+            clip = Resources.Load<AudioClip>(path);
+            if (clip != null) clips[key] = clip;
             return clip;
         }
 
@@ -651,22 +655,15 @@ namespace Siltline
             System.Array.Clear(mix,0,mixUsed);
             mixUsed = mix.Length;
             int start = (int)(Rate*(line.Unit < 0 ? .04f : .09f));
+            string recipient = line.Unit < 0 && line.NamedUnit >= 0 ? game.OwnDesk.Units[line.NamedUnit].Call : null;
             int end = 0;
             if (performances != null)
             {
-                // Prefer a single addressed read. For an uncommon unit, keep
-                // the same speaker and identify the recipient in the caption.
-                bool addressed = line.Unit < 0 && line.NamedUnit >= 0;
-                string recipient = addressed ? game.OwnDesk.Units[line.NamedUnit].Call : null;
-                if (addressed) end = performances.Mix("Command@"+recipient,line,mix,start,words);
-                if (end == 0)
-                {
-                    end = performances.Mix(line.Speaker,line,mix,start,words);
-                    if (addressed && end > 0) line.Caption = $"[{recipient}] {line.Caption}";
-                }
+                if (recipient != null) end = performances.Mix("Command@"+recipient,line,mix,start,words);
+                if (end == 0) end = performances.Mix(line.Speaker,line,mix,start,words,recipient);
             }
             bool recorded = end > 0;
-            if (!recorded) end = Stitch(line,Introduce(line),start);
+            if (!recorded) end = Stitch(line,Introduce(line,recipient),start);
             prepared = (line,start,end,recorded);
             Timings.Lap(Timings.Part.VoiceClips,started);
         }
@@ -675,15 +672,11 @@ namespace Siltline
         {
             var (line,start,end,recorded) = prepared;
             prepared = default;
-            int length = end > start ? Handset(line,start,end) : 0;
-            if (length <= 0) { Debug.LogWarning("Radio missing: "+line.Caption); return; }
-            if (!recorded) mixUsed = length;
-            long started = Timings.Now;
-            output.SetData(mix,0);
+            int length = end > start && output != null ? Handset(line,start,end) : 0;
+            Speaker = line.Speaker;
+            Caption = line.Caption;
+            Urgent = line.Urgency > 0;
             lastUnit = line.NamedUnit;
-            // Keep repeated voices slightly apart, consistently for each unit.
-            float pitch = line.Unit < 0 ? 1 : 1 + (line.Unit%3-1)*.035f;
-            source.pitch = recorded ? 1 : line.Urgency >= 2 ? pitch*1.03f : pitch;
             if (next==1)
             {
                 discipline.Aired(current.Say,current.Unit,clock);
@@ -702,16 +695,30 @@ namespace Siltline
                 if (current.Say is Say.Pinned or Say.Flanked or Say.Surrounded or Say.Swarmed or Say.Losses)
                     recent.DistressAt = clock;
             }
-            if (recorded) ++Recorded;
-            source.Play();
-            Timings.Lap(Timings.Part.VoiceUpload,started);
-            playingLength = length;
-            Speaker = line.Speaker;
-            Caption = line.Caption;
-            Urgent = line.Urgency > 0;
-            ++Spoken;
-            Heard?.Invoke(Speaker,Caption,mix,length);
-            lineEnd = clock + length/(float)Rate/source.pitch;
+            long started = Timings.Now;
+            if (length > 0)
+            {
+                // Its own clock ends a line, so a missing audio device never stalls the net.
+                output.SetData(mix,0);
+                if (!recorded) mixUsed = length;
+                // Keep repeated voices slightly apart, consistently for each unit.
+                float pitch = line.Unit < 0 ? 1 : 1 + (line.Unit%3-1)*.035f;
+                source.pitch = recorded ? 1 : line.Urgency >= 2 ? pitch*1.03f : pitch;
+                source.Play();
+                Timings.Lap(Timings.Part.VoiceUpload,started);
+                playingLength = length;
+                lineEnd = clock + length/(float)Rate/source.pitch;
+                if (recorded) ++Recorded;
+                ++Spoken;
+                Heard?.Invoke(Speaker,Caption,mix,length);
+            }
+            else
+            {
+                Debug.LogWarning("Radio missing: "+Caption);
+                playingLength = 0;
+                // The bank averages 16 characters/s. Give short calls two seconds.
+                lineEnd = clock + System.Math.Max(2,Caption.Length/16f);
+            }
             resumeAt = lineEnd + (Urgent ? .055f : .12f) + (float)dice.NextDouble()*.11f;
         }
 
@@ -726,8 +733,8 @@ namespace Siltline
                 if (!digit) at += gap;
                 var clip = Clip(slot,part);
                 if (clip == null || clip.channels != 1) return 0;
-                int n = Mathf.Min(clip.samples,Rate*6);
-                if (at+n >= mix.Length-Rate) return 0;
+                int n = clip.samples;
+                if (n <= 0 || n >= mix.Length-Rate-at) return 0;
                 // Parts never overlap. Read straight into the cleared line.
                 if (!clip.GetData(new System.Span<float>(mix,at,n),0)) return 0;
                 at += n;
