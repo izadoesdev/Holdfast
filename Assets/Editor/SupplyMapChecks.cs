@@ -28,11 +28,9 @@ namespace Siltline.Editor
             root.SetActive(false);
             try
             {
-                // Bind the real match without running FieldGame.Awake. The
-                // paused menu uses the default scale without reading user prefs.
+                // PreviewSupply uses the default scale without running FieldGame.Awake.
                 var field=root.AddComponent<FieldGame>();
                 typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
-                typeof(FieldGame).GetProperty(nameof(FieldGame.Menu)).SetValue(field,Panel.Pause);
                 var hud=root.AddComponent<FieldHud>();
                 hud.BindSupplyCheck(field);
                 var (_,post)=SupplyChecks.Network(game,game.Company);

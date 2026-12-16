@@ -414,13 +414,15 @@ namespace Siltline
             Timings.Add(Timings.Part.View,BuildMs);
         }
 
-        void MeasureScreen()
+        float? BattleScale => play.Modal ? null : play.Prefs.HudScale.Factor;
+
+        void MeasureScreen(float? battleScale)
         {
             Vector2 resolution=rectTransform.rect.size;
             float nominal = Mathf.Min(resolution.x/1420f,resolution.y/828f);
             float compact = Mathf.Min(resolution.x/1170f,resolution.y/676f);
             Scale = Mathf.Max(.1f,Mathf.Max(nominal,Mathf.Min(compact,.93f)));
-            if (!play.Modal) Scale=Mathf.Max(.1f,Mathf.Min(compact,Scale*play.Prefs.HudScale.Factor));
+            if (battleScale is float factor) Scale=Mathf.Max(.1f,Mathf.Min(compact,Scale*factor));
             w = resolution.x/Scale;
             h = resolution.y/Scale;
         }
@@ -436,7 +438,7 @@ namespace Siltline
             chart=default;
             Inset = 0;
             if (play.Game==null && play.Menu!=Panel.Loading) return;
-            MeasureScreen();
+            MeasureScreen(BattleScale);
             if (w<=0 || h<=0) return;
             if (play.Minimal && !play.Modal) { if (play.Aiming) MoveArrow(); return; }
             if (!play.Modal) RefreshPanel();

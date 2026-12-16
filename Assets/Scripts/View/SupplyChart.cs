@@ -71,7 +71,7 @@ namespace Siltline
 
         internal void PrepareSupplyShot(float fraction)
         {
-            MeasureScreen();
+            MeasureScreen(BattleScale);
             if (MapSpace.width<=0 || MapSpace.height<=0) return;
             if (tracking && Game.CanHaul(truck) && truck.ReportedAt>=0)
                 SetSupplyZoom(Game.FriendlyMotion(truck,0,fraction).Position,Mathf.Max(supplyZoom,9));
@@ -1000,7 +1000,7 @@ namespace Siltline
             Vector2 resolution,Group focus=null,Vector2 pointer=default)
         {
             rectTransform.sizeDelta=resolution;
-            MeasureScreen();
+            MeasureScreen(battleScale:null);
             vertexCount=0;
             hits.Clear();
             mouse=pointer;
