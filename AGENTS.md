@@ -10,8 +10,8 @@ Before adding a player ability, place it in the existing progression and economy
 
 ## One integrator
 
-- The 1.1.0 release covers Union and Frontier. Rebels (Free Towns) belong to the following version. Keep their code, art, generator edits and documentation on separate branches. Their progress does not block 1.1.0.
-- During the local audit the lead integrates on `integrate/playability-101`. Leave `main`, publishing and promotion on hold. Every other session hands its work to the lead.
+- The 1.1.0 release includes Union, Frontier and Free Towns (Rebels). Verify all three together before packaging.
+- The lead integrates on `integrate/playability-101` and owns publication of the verified 1.1.0 release. Every other session hands its work to the lead.
 - The shared checkout at `/Users/iza/.t3/scratch/2026-12-12-i-wanna-create-a-rts-ec8c30e2/Siltline` belongs to the lead. It is what T3's Play and Build buttons use. Don't edit, commit, stash or reset there.
 - Start each task in your own T3 worktree. Use the lead's integration commit for dependent work.
 
