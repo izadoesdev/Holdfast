@@ -40,11 +40,14 @@ per battle.
 
 ### Mutual aid
 
-As the Free Towns, open **Aid** with **K**. Select **Road**, **Air**, **River**
-or **Rail**, pick a service and book the numbered delivery. Each extra person
-takes the place of 20 supplies. The district bus brings four extra people.
-A logging truck gives up three seats for 60 more supplies. Neither choice
-changes your delivery interval or the number of volunteers from a town.
+As the Free Towns, press **K** to open **Aid**. Choose **More people** or
+**More supplies** and compare the selected load with the next delivery.
+Each extra person takes the place of 20 supplies. For example, four extra
+people cost 80 supplies, while giving up three seats adds 60 supplies.
+Book the numbered delivery when the totals look right.
+
+Under **Vehicle** you can change the route or pick a different vehicle
+for the same load. This keeps the arrival time and volunteer count intact.
 
 Change or cancel a booking until dispatch. If a load is already on the way,
 the desk shows the next available delivery number. Each booking lasts one trip.

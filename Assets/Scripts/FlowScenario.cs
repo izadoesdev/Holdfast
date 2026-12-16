@@ -393,7 +393,12 @@ namespace Siltline
                 var first=game.Company.BookedAid;
                 Check(first!=null,"aid booking ignored");
                 yield return FieldClick(Action.AidNext,1);
-                Check(game.Company.BookedAid==first,"browsing changed the booked load");
+                Check(game.Company.BookedAid==first && hud.AidSelection!=first &&
+                    hud.AidSelection.Recruits==first.Recruits && hud.AidSelection.Stores==first.Stores,
+                    "changing the vehicle changed the load or booking");
+                yield return FieldClick(Action.AidRoute,(int)AidRoute.Air);
+                Check(hud.AidSelection.Route==AidRoute.Air && hud.AidSelection.Recruits==first.Recruits &&
+                    hud.AidSelection.Stores==first.Stores && game.Company.BookedAid==first,"route changed the load or booking");
                 yield return FieldClick(Action.BookAid);
                 Check(game.Company.BookedAid!=null && game.Company.BookedAid!=first,"aid change ignored");
                 PlayerCheck.Save(lens,lens.targetTexture,"DistrictAid");
