@@ -973,12 +973,13 @@ namespace Siltline
         // Only the height left upright catches wind and passing gusts.
         void BendGrass(ref Matrix4x4 pose,float phase)
         {
-            float pressure=Traffic.GrassPressure(new Vector2(pose.m03,pose.m23),phase,out var travel);
-            if (pressure<=0) return;
-            float up=1-.86f*pressure;
+            var bend=Traffic.GrassPressure(new Vector2(pose.m03,pose.m23),phase);
+            if (bend.Pressure<=0) return;
+            float up=1-.86f*bend.Pressure;
             float reach=pose.m11*Mathf.Sqrt(1-up*up);
-            pose.m01+=reach*travel.x;
-            pose.m21+=reach*travel.y;
+            var lay=bend.Lay*reach;
+            pose.m01+=lay.x;
+            pose.m21+=lay.y;
             pose.m11*=up;
         }
 

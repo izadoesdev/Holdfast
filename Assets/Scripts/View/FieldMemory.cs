@@ -27,6 +27,7 @@ namespace Siltline
             public Vector2 Point,Axis,Travel;
             public bool Rut,Pasture;
             public byte Printed;
+            Vector2 previousLay;
             float pressure,since,sampled;
 
             public readonly float HalfLength => Pasture ? (Rut ? .98f : .91f) : (Rut ? .89f : .78f);
@@ -60,12 +61,20 @@ namespace Siltline
                 return Mathf.SmoothStep(0,1,weight)*bend;
             }
 
+            public readonly Vector2 Lay(float now)
+            {
+                const float turnTime=.16f;
+                float age=Mathf.Max(now,sampled)-since;
+                return age>=turnTime ? Travel : Vector2.Lerp(previousLay,Travel,Mathf.SmoothStep(0,1,age/turnTime));
+            }
+
             public float Pressure(float now)
             {
                 // Keep forward decay anchored to the contact. On rewind, carry
                 // only the pressure that survived the last weathering sample.
                 if (now<sampled)
                 {
+                    previousLay=Lay(sampled);
                     pressure=Remaining(sampled);
                     since=now;
                 }
@@ -76,8 +85,9 @@ namespace Siltline
             public void Press(int cell,Vector2 point,Vector2 axis,bool wheel,float now)
             {
                 float previous=Cell==cell ? Pressure(now) : 0;
-                // Returning traffic can comb the grass back the other way
-                // without turning or shifting the lane already on the ground.
+                // A second pass can arrive while stems are still turning.
+                // Start at their current lean and keep the printed lane fixed.
+                previousLay=previous>0 ? Lay(now) : axis;
                 Travel=axis;
                 if (previous==0)
                 {
@@ -155,10 +165,30 @@ namespace Siltline
             patch=default;
         }
 
-        internal float GrassPressure(Vector2 root,float now,out Vector2 travel)
+        // Overlapping prints press down what is still upright. Opposing
+        // passes shorten the horizontal reach without lifting the tuft.
+        internal struct GrassBend
         {
-            float strongest=0;
-            travel=default;
+            float total;
+            Vector2 sum;
+            public float Pressure { get; private set; }
+            public readonly Vector2 Lay => total>0 ? sum/total : default;
+
+            public void Add(in Patch patch,Vector2 root,float now)
+            {
+                float weight=patch.Flattening(root,now);
+                if (weight<=0) return;
+                Pressure+=(1-Pressure)*weight;
+                sum+=patch.Lay(now)*weight;
+                total+=weight;
+            }
+        }
+
+        internal GrassBend GrassPressure(Vector2 root,float now)
+        {
+            GrassBend bend=default;
+            // The plant pass precedes WeatherTracks on a clock reset.
+            now=Mathf.Max(now,trackTime);
             int x0=Mathf.Max(0,(int)root.x-1)/Bin, z0=Mathf.Max(0,(int)root.y-1)/Bin;
             int x1=Mathf.Min(Columns-1,(int)(root.x+1)/Bin);
             int z1=Mathf.Min(Rows-1,(int)(root.y+1)/Bin);
@@ -168,12 +198,9 @@ namespace Siltline
             {
                 ref readonly var patch=ref paths[link-1];
                 link=patch.Next;
-                float weight=patch.Flattening(root,now);
-                if (weight<=strongest) continue;
-                strongest=weight;
-                travel=patch.Travel;
+                bend.Add(patch,root,now);
             }
-            return strongest;
+            return bend;
         }
 
         bool Uncut(Vector2 p) => map.CutWeight(p)<.08f;
@@ -219,7 +246,6 @@ namespace Siltline
         void WeatherTracks(float time)
         {
             bool due=time>=nextWeather || time<trackTime || time==trackTime && trackLight!=Landscape.DaylightFactor;
-            trackTime=time;
             bool rebuilt=trackCuts!=map.Cuts.Count || trackRevision!=map.Routes.Revision;
             if (due || rebuilt)
             {
@@ -227,6 +253,7 @@ namespace Siltline
                 trackLight=Landscape.DaylightFactor;
                 if (hasPaths) WeatherPaths(time,rebuilt);
             }
+            trackTime=time;
             if (rebuilt)
             {
                 if (trackCuts!=map.Cuts.Count) ExcavateScars();
@@ -258,6 +285,9 @@ namespace Siltline
             {
                 ref var patch=ref paths[i];
                 if (patch.Cell==0) continue;
+                // A whole turn can fit between two weather samples. Keep the
+                // last displayed pose when moving the clock back.
+                if (time<trackTime && patch.Pasture) patch.Pressure(trackTime);
                 float strength=patch.Pressure(time);
                 Vector2 p=patch.Point, along=patch.Axis*patch.HalfLength;
                 var side=Vector2.Perpendicular(patch.Axis)*patch.HalfWidth;

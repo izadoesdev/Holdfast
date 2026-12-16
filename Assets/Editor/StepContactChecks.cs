@@ -135,6 +135,8 @@ namespace Siltline.Editor
             byte worn=patch.Opacity(patch.Pressure(3),false);
             Check(patch.Printed>0 && worn>patch.Printed && bent>first && patch.Travel==Vector2.left &&
                 patch.Axis==Vector2.right && patch.Point==root,"return passage moved the lane or left grass facing forwards");
+            Check(patch.Lay(3)==Vector2.right && patch.Lay(3.08f).sqrMagnitude<.1f && patch.Lay(3.2f)==Vector2.left,
+                "a return pass snapped the stems or never completed the turn");
 
             byte fading=patch.Opacity(patch.Pressure(43),false);
             float rising=patch.Flattening(root,43);
@@ -144,11 +146,40 @@ namespace Siltline.Editor
                 "clock reset deepened the bend or prevented regrowth");
         }
 
+        static void GrassSeam()
+        {
+            var root=new Vector2(4,.5f);
+            var a=new FieldEffects.Patch { Pasture=true };
+            var b=new FieldEffects.Patch { Pasture=true };
+            a.Press(9,root-Vector2.right*.5f,Vector2.right,true,1);
+            b.Press(11,root+Vector2.right*.5f,Vector2.left,true,1);
+            FieldEffects.GrassBend bend=default;
+            bend.Add(a,root,1);
+            float single=bend.Pressure;
+            bend.Add(b,root,1);
+            Check(single>0 && bend.Pressure>single && bend.Pressure<=1 && bend.Lay==Vector2.zero,
+                "opposing wheel passes chose one direction or opened a gap across the cell edge");
+            var near=root+Vector2.right*.05f;
+            bend=default;
+            bend.Add(b,near,1);
+            bend.Add(a,near,1);
+            Check(bend.Lay.x<0 && bend.Lay.x>-.5f,"grass snapped sideways beside the overlap");
+
+            b.Press(11,b.Point,Vector2.up,true,2);
+            b.Pressure(2.06f);
+            var turning=b.Lay(2.06f);
+            b.Pressure(0);
+            Check(turning.x<0 && turning.y>0 && b.Lay(0)==turning,"clock reset replayed a turn");
+            b.Press(11,b.Point,Vector2.right,true,0);
+            Check(b.Lay(0)==turning && b.Lay(1)==Vector2.right,"another pass interrupted the bend with a jump");
+        }
+
         public static void Run()
         {
             Pivot();
             Pasture(false);
             Pasture(true);
+            GrassSeam();
             var layout=Vale.Load();
             var rail=new Vale.Prop { model="SplitRail", variety="Paddock", size=1, x=31.98f, z=139.5f, yaw=90 };
             var bush=new Vale.Prop { model="Brush", size=1, x=36, z=140 };
