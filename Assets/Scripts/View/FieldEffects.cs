@@ -1940,9 +1940,9 @@ namespace Siltline
                 // Flecks separate along the same jets. Only the hottest
                 // leave a bright trail, the rest read against the low dust.
                 var fan=wave.Fan(k);
-                bool hot=k%3==0;
+                bool hot=k%2==0;
                 Ember(source,fan*(speed*(8+Noise()*9)),born,.11f+Noise()*.17f,9.8f,floor,
-                    hot ? .047f : .018f,hot ? Fragment : new Color(.032f,.021f,.012f));
+                    hot ? .064f : .018f,hot ? new Color(7,3.4f,1.16f) : new Color(.032f,.021f,.012f));
             }
         }
 
@@ -2220,13 +2220,21 @@ namespace Siltline
                         Puff(p,u,w,c);
                         break;
                     }
-                    default:
+                    case Kind.Spark:
                     {
-                        c.a*=1-k;
-                        var cold=c;
-                        cold.a=0;
+                        // The solid layer renders before every smoke parcel,
+                        // even those behind this fragment. Sort the swept
+                        // segment with the soil, using its own depth and age.
                         float start=m.Fall>0 && age>=m.Bounce.Hit ? m.Bounce.Hit : 0;
-                        Streak(Where(m,Mathf.Max(start,age-m.Trail)),p,toward,thread,cold,c);
+                        var half=(p-Where(m,Mathf.Max(start,age-m.Trail)))*.5f;
+                        var edge=Vector3.Cross(half,toward);
+                        if (edge.sqrMagnitude<1e-10f) break;
+                        c.a*=1-k*k;
+                        var cold=c;
+                        cold.a*=.18f;
+                        // The tapered weather texture covers only the centre
+                        // of the quad at full strength.
+                        QueueBillow(new Billow { Center=p-half, Rise=half, Across=edge.normalized*(2.2f*thread), Low=cold, High=c });
                         break;
                     }
                 }

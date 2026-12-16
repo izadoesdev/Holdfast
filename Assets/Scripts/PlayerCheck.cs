@@ -4860,6 +4860,7 @@ namespace Siltline
                     Require(visible && subject.InjuryTick==shot.LandingTick ? null : "Near miss and impact out of sync");
                     Save(lens,target,"BurstFlash");
                 }
+                if (age==2) Save(lens,target,"BurstFragments");
                 if (age==5)
                 {
                     foreach (var p in squad.People)
