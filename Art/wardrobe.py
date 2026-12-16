@@ -28,6 +28,16 @@ def option(part,channel,wearers):
     island(part,first,channel,wearers)
 
 
+@contextmanager
+def alternatives(part,channel):
+    """Every wearer needs exactly one of these complete pieces on each skin."""
+    first = len(part.verts)
+    yield
+    choices = sorted(i for span,kind,wearers in part.options
+                     if span.start>=first and kind==channel for i in wearers)
+    assert choices==list(range(SIZES[channel])), (part.name,channel,choices)
+
+
 def omit(part,first,load):
     """Fold a complete item including any attachments already on it."""
     island(part,first,"Load",[i for i in range(SIZES["Load"]) if i!=load])

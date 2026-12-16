@@ -1,9 +1,8 @@
 """Free Towns road fleet. Front is -Z, dimensions in metres."""
 from math import cos, sin, pi
 
-from free_light import chassis as support_chassis
+from free_light import chassis as support_chassis, stripes
 from machines import FieldModel, SIDES, breach, debris, lights, wheels
-from mesh import rotation
 
 
 def chassis(name, w, end, r, stations, paint, belt, back):
@@ -41,11 +40,21 @@ def chassis(name, w, end, r, stations, paint, belt, back):
     return m
 
 
-def cabin(m, w, front, back, belt, roof, rake, tail, paint, panes, stripe):
+def cabin(m, w, front, back, belt, roof, rake, tail, paint, panes, stripe, entry=None):
     a, b = front+rake, back-tail
+    coach = entry is not None
     m.hull([(belt-.025,2*w-.09,back-front,.115,0,(front+back)/2),
             (roof,2*w-.31,b-a,.105,0,(a+b)/2)],"glass")
-    m.rounded((0,roof,(a+b)/2),(2*w-.2,.105,b-a+.105),paint,.045,cut=.125)
+    if coach:
+        # A pressed crown, with a deep brow above the destination board.
+        m.hull([(roof-.224,2*w-.23,b-a+.076,.15,0,(a+b)/2),
+                (roof-.061,2*w-.109,b-a+.184,.18,0,(a+b)/2),
+                (roof+.052,2*w-.47,b-a-.061,.19,0,(a+b)/2)],paint)
+        m.bar((0,belt,front),(0,roof,a),.071,.077,stripe)
+        side, bay = entry
+        coach_door(m,w,side,a+(bay+.5)*(b-a)/panes,belt,roof)
+    else:
+        m.rounded((0,roof,(a+b)/2),(2*w-.2,.105,b-a+.105),paint,.045,cut=.125)
     door = min(.94,(b-a)/panes)
     for s in SIDES:
         for z,t in ((front+.065,a+.065),(back-.065,b-.065)):
@@ -53,10 +62,23 @@ def cabin(m, w, front, back, belt, roof, rake, tail, paint, panes, stripe):
         for i in range(1,panes):
             z = a+i*(b-a)/panes
             m.bar((s*(w-.04),belt,z),(s*(w-.15),roof,z),.06,.083,"coal")
+        m.block((s*w,belt-.21,(front+back)/2),(.025,.105,back-front-.13),stripe)
+        if coach:
+            # Sliding top lights, gutter and split mirrors on long brackets.
+            m.block((s*(w-.12),roof-.479,(a+b)/2),(.045,.052,b-a-.19),"alloy")
+            m.block((s*(w-.067),roof-.074,(a+b)/2),(.073,.062,b-a-.16),"steel")
+            x=s*(w+.14)
+            m.tube([(s*(w-.155),roof-.157,a+.15),(x,roof-.195,a-.1),
+                    (x,belt+.53,a-.1),(s*(w-.111),belt+.46,a+.15)],.029,"alloy")
+            m.rounded((x,belt+.659,a-.1),(.18,.427,.121),"trim",.042)
+            for dy,h in ((.049,.247),(-.14,.088)):
+                m.detail.block((x,belt+.659+dy,a-.038),(.144,h,.022),"silver")
+            m.detail.bar((s*.19,belt+.092,front),(s*.841,belt+.35,front+.041),.031,.041,"rubber")
+            stripes(m,(s*(w+.014),belt-.21,a+door*.46),.51,.266,-90*s)
+            continue
         for i in range(min(panes,2)):
             z = a+(i+1)*(b-a)/panes
             m.detail.block((s*w,belt-.092,z-.15),(.042,.04,.17),"silver")
-        m.block((s*w,belt-.21,(front+back)/2),(.025,.105,back-front-.13),stripe)
         m.bar((s*(w-.08),belt+.08,front+.24),(s*(w+.14),belt+.17,front+.26),.045,.055,"coal")
         m.rounded((s*(w+.14),belt+.19,front+.26),(.155,.145,.105),"trim",.03)
         m.detail.block((s*(w+.14),belt+.19,front+.315),(.125,.11,.012),"silver")
@@ -69,9 +91,24 @@ def cabin(m, w, front, back, belt, roof, rake, tail, paint, panes, stripe):
                      (s*.39+.33,belt+.095,front+.12*slope-.008),
                      .021,.026,"rubber")
     # A second hand-painted mark stays visible from overhead.
+    if coach:
+        stripes(m,(0,roof+.064,a+.45),.94,.59)
+        return
     m.block((0,roof+.055,a+.31),(.66,.017,.4),"team")
     for i in (-1,0,1):
         m.block((i*.17,roof+.068,a+.31),(.09,.014,.27),"white")
+
+
+def coach_door(m, w, s, mid, belt, roof):
+    for z in (mid-.24,mid+.24):
+        m.block((s*w,(belt+.68)/2,z),(.092,belt-.68,.47),"trim")
+        m.bar((s*(w-.031),belt,z),(s*(w-.121),roof-.12,z),.097,.47,"trim")
+        m.bar((s*(w+.018),belt+.04,z),(s*(w-.067),roof-.26,z),.041,.362,"visor")
+        m.detail.pipe((s*(w+.052),.972,z),(s*(w+.039),belt,z),.025,"team")
+    for x,y in ((w,.641),(w+.061,.387)):
+        m.block((s*x,y,mid),(.299,.089,1.023),"steel",.027,top="vent")
+    for z in (mid-.45,mid+.45):
+        m.block((s*(w-.068),.521,z),(.102,.304,.068),"alloy")
 
 
 def rack(m, roof, start, stop, x=.61):
@@ -209,11 +246,34 @@ def vans():
         ("Postal",.92,2.28,.333,1.41,1.08,1.97,.92,"team","red",1),
         ("SchoolBus",1.18,4.39,.46,2.72,1.47,2.84,1.36,"amber","coal",7),
         ("SurveyVan",1.04,3.05,.392,1.86,1.27,2.54,.74,"white","olive",1)):
-        m = chassis(name,w,end,r,(-axle,axle),paint,belt,end)
         front = hood-end
-        rake = .19 if panes>5 else .48
+        if name=="SchoolBus":
+            m = FieldModel("FreeSchoolBus")
+            width = .72*r
+            support_chassis(m,(-axle,axle),w-width*.43,r,width,w,-end,end,belt,
+                            paint,(.91,1.07,end+.12))
+            cabin(m,w,front,end-.08,belt,roof,.19,.064,paint,panes,stripe,entry=(1,1))
+            # Raised engine cover between the two wing lamps.
+            m.hull([(belt-.06,1.48,hood,.17,0,front-hood/2),
+                    (belt+.142,1.24,hood-.19,.18,0,front-(hood-.19)/2)],paint)
+            m.rounded((0,1.157,-end),(1.23,.721,.144),"steel",.06,side={(1,0):"grille"})
+            m.rounded((0,.711,-end),(2*w+.07,.262,.229),"alloy",.055)
+            lights(m,.895,1.239,-end)
+            for s in SIDES:
+                m.block((s*w,1.405,.64),(.043,.076,7.15),"coal")
+                m.detail.block((s*.39,belt+.145,front-.64),(.265,.021,.414),"louver")
+                for z in (-2.88,4.255):
+                    for i,tile in enumerate(("red","amber")):
+                        m.pipe((s*(.91-i*.19),2.72,z-.09),(s*(.91-i*.19),2.72,z+.09),.082,tile)
+            m.rounded((0,2.73,-2.888),(1.3,.257,.124),"coal",.033)
+            for z in (-.52,2.69):
+                m.rounded((0,2.921,z),(.83,.095,.81),"cream",.034)
+                m.detail.block((0,2.973,z),(.589,.025,.51),"vent")
+            yield m
+            continue
+        m = chassis(name,w,end,r,(-axle,axle),paint,belt,end)
         back = front+1.62 if panes==1 else end-.08
-        cabin(m,w,front,back,belt,roof,rake,.064,paint,panes,stripe)
+        cabin(m,w,front,back,belt,roof,.48,.064,paint,panes,stripe)
         if panes==1:
             mid = (back+end)/2
             m.rounded((0,(belt+roof)/2,mid-.035),(2*w,roof-belt+.09,end-back+.07),paint,.093)
@@ -245,17 +305,6 @@ def vans():
                 m.detail.block((0,2.309,1.24+i*.11),(.89,.018,.047),"vent")
             m.block((1.044,1.07,.48),(.067,.046,1.97),"steel")
             m.block((1.025,.3,.19),(.275,.09,1.71),"rubber")
-        else:
-            for s in SIDES:
-                for y in (.97,1.42):
-                    m.block((s*1.18,y,.64),(.043,.076,7.15),"coal")
-                for z in (-2.88,4.255):
-                    for i,tile in enumerate(("red","amber")):
-                        m.pipe((s*(.91-i*.19),2.72,z-.09),(s*(.91-i*.19),2.72,z+.09),.082,tile)
-            m.rounded((0,2.73,-2.888),(1.3,.257,.124),"coal",.033)
-            for z in (-.52,2.69):
-                m.rounded((0,2.921,z),(.83,.095,.81),"cream",.034)
-            m.block((1.19,.395,-1.52),(.32,.12,1.02),"steel")
         yield m
 
 
@@ -264,28 +313,29 @@ def field_bus():
     m = FieldModel("FreeFieldBus")
     support_chassis(m,(-2.736,2.2875),1.035,.57,.437,1.23,-4.145,4.086,1.56,
                     "olive",(.95,1,4.242))
-    cabin(m,1.23,-4.145,4.059,1.56,3.04,.19,.064,"olive",8,"cream")
+    cabin(m,1.23,-4.145,4.059,1.56,3.04,.19,.064,"olive",8,"cream",entry=(-1,3))
     m.rounded((0,.837,-4.15),(2.47,.25,.23),"alloy",.041)
     m.rounded((0,1.214,-4.153),(1.193,.388,.082),"grille",.032)
     lights(m,.924,1.253,-4.145)
-    m.bar((0,1.55,-4.148),(0,3.04,-3.956),.068,.078,"cream")
-    m.block((0,2.844,-3.991),(1.41,.255,.083),"trim",.027,rotation(7.3),front="serial")
+    m.rounded((0,2.844,-4.056),(1.41,.255,.173),"trim",.032,side={(1,0):"serial"})
     for s in SIDES:
         # Tied canvas shades on the last three window bays.
         m.bar((s*1.186,1.58,2.485),(s*1.079,2.96,2.485),.08,2.96,"tarp")
         for z in (1.056,2.011,2.966,3.921):
             m.bar((s*1.226,1.58,z),(s*1.119,2.96,z),.036,.055,"web")
         m.block((s*1.234,1.031,3.564),(.033,.419,.854),"louver")
-        m.detail.block((s*.947,2.912,4.007),(.19,.065,.052),"red")
-    # Folding doors and two exposed treads between the axles.
-    for z in (-.727,-.245):
-        m.bar((-1.214,.68,z),(-1.126,2.954,z),.092,.47,"trim")
-        m.bar((-1.232,1.499,z),(-1.174,2.826,z),.041,.366,"visor")
-        m.detail.pipe((-1.259,.972,z),(-1.232,1.624,z),.025,"team")
-    for x,y in ((-1.216,.641),(-1.277,.387)):
-        m.block((x,y,-.486),(.299,.089,1.023),"steel",.027,top="vent")
-    for z in (-.939,-.033):
-        m.block((-1.162,.521,z),(.102,.304,.068),"alloy")
+        m.detail.block((s*.947,2.912,4.066),(.19,.065,.052),"red")
+    # Stowed canvas awning over the folding door, clipped to the gutter.
+    m.lathe((-1.21,3.062,-1.88),(-1.21,3.062,1.93),
+            [(0,.103),(.04,.145),(.37,.129),(.69,.143),(.955,.149),(1,.094)],"canvasroll",12)
+    for z in (-1.64,-.44,.76,1.71):
+        m.pipe((-1.21,3.062,z-.043),(-1.21,3.062,z+.043),.155,"web",n=12)
+        m.bar((-1.003,3.022,z),(-1.212,2.931,z),.066,.092,"alloy")
+        m.detail.block((-1.356,3.062,z),(.031,.118,.122),"steel")
+    for z in (-1.373,-.41,.553):
+        m.rounded((1.237,.988,z),(.051,.524,.924),"alloy",.021)
+        m.block((1.264,.988,z),(.026,.443,.845),"panel")
+        m.detail.block((1.29,1.126,z),(.043,.058,.18),"rim")
 
     m.rounded((0,3.226,1.139),(1.62,.314,2.53),"cream",.085)
     for z in (.54,1.71):
@@ -296,9 +346,13 @@ def field_bus():
             (.93,.26),(1,.094)],"white",20)
     m.tube([(0,3.11,-1.39),(0,3.11,-.32),(.932,3.11,-.32),(.932,3.11,3.35)],.027,"coal")
     # The aerial folds forward along the clear strip beside the roof fans.
-    m.pipe((.932,3.075,3.35),(.932,3.316,3.35),.113,"rubber")
+    m.rounded((.815,3.127,3.35),(.57,.156,.577),"alloy",.047)
+    m.pipe((.932,3.166,3.35),(.932,3.316,3.35),.113,"rubber")
     m.pipe((.805,3.318,3.35),(1.059,3.318,3.35),.079,"steel",cap="alloy")
     mast=m.joint("Mast",(.932,3.318,3.35))
+    mast.lathe(mast.pivot,(.932,3.673,3.35),
+               [(0,.081),(.37,.102),(.72,.092),(1,.062)],"steel",10)
+    mast.pipe((.932,3.493,3.35),(.932,3.569,3.35),.102,"team")
     mast.pipe(mast.pivot,(.932,4.236,3.35),.052,"alloy",.041,n=8)
     mast.pipe((.932,4.235,3.35),(.932,5.344,3.35),.033,"steel",.016,n=8)
     mast.pipe((.932,4.187,3.35),(.932,4.271,3.35),.055,"team",n=8)

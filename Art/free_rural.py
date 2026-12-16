@@ -20,8 +20,32 @@ def roll(m, x, y, z, w, color="canvas"):
         m.detail.pipe((a-.022,y,z),(a+.022,y,z),r+.008,"boot",n=8)
 
 
-def wheel(m, x, z, r, w):
-    m = m.joint(f"Wheel{len(m.parts):02}",(x,r,z))
+def pressed_wheel(part, w, farm=False):
+    # AidTrip uses the pivot height as rolling radius. Keep the tread on that circle.
+    x,r,z = part.pivot
+    s = 1 if x>0 else -1
+    inner, outer = (x-s*w*.5,r,z), (x+s*w*.5,r,z)
+    crown = .94 if farm else 1
+    part.lathe(inner,outer,[(0,.77*r),(.09,.91*r),(.19,crown*r),(.81,crown*r),
+                           (.95,.88*r),(1,.75*r),(.94,.56*r)],"tire",24)
+    part.lathe(inner,outer,[(.91,.57*r),(1.035,.61*r),(1.05,.54*r),(.97,.43*r)],
+               "steel",16,top="cream" if farm else "alloy")
+    edge = outer[0]
+    part.pipe((edge-s*.05*w,r,z),(edge+s*.11*w,r,z),.22*r,"alloy",cap="rust" if farm else "steel")
+    for u,v in circle(6):
+        y,b = r+.33*r*u,z+.33*r*v
+        part.pipe((edge-s*.04*w,y,b),(edge+s*.026*w,y,b),.046*r,"steel",n=6)
+    if farm:
+        tread = .094*r
+        center = r-tread/2
+        for i,(u,v) in enumerate(circle(16)):
+            for side in SIDES:
+                part.block((x+side*.225*w,r+center*u,z+center*v),(.5*w,tread,.122*r),
+                           "coal",rot=rotation(x=i*22.5) @ rotation(y=side*24))
+
+
+def wheel(m, w):
+    x,r,z = m.pivot
     side = 1 if x >= 0 else -1
     edge = x+side*w*.5
     m.lathe((x-side*w*.5,r,z),(edge,r,z),
@@ -34,10 +58,14 @@ def wheel(m, x, z, r, w):
                        (w*.9,.09*r,.16*r),"coal",rot=rotation(x=360*(i+.5)/16))
 
 
-def axle(m, track, z, r, w):
+def axle(m, track, z, r, w, farm=False):
     m.block((0,r,z),(2*track,r*.44,r*.48),"alloy")
     for s in SIDES:
-        wheel(m,s*track,z,r,w)
+        p = m.joint(f"Wheel{len(m.parts):02}",(s*track,r,z))
+        if farm:
+            pressed_wheel(p,w,farm=True)
+        else:
+            wheel(p,w)
 
 
 def spokes(m, x, z):
@@ -149,21 +177,39 @@ def cab(m, z, floor, w, d, color):
 
 def tractor():
     m = Model("FreeTractor")
-    axle(m,.89,.98,.85,.49)
-    axle(m,.79,-1.26,.505,.31)
+    axle(m,.89,.98,.85,.49,farm=True)
+    axle(m,.79,-1.26,.505,.31,farm=True)
     m.block((0,.791,-.15),(1.01,.546,3.42),"alloy",.13)
-    m.rounded((0,1.277,-1.023),(1.13,.78,1.854),"red",.095)
-    m.block((0,1.24,-1.955),(.839,.51,.038),"vent",.018)
+    m.hull([(.89,.94,1.75,.09,0,-1.03),(1.04,1.13,1.86,.13,0,-1.02),
+            (1.55,1.13,1.86,.13,0,-1.02),(1.68,.85,1.71,.11,0,-.993)],"red",
+           side={(0,i):"rust" for i in range(8)})
+    m.rounded((0,1.283,-1.95),(.903,.56,.084),"alloy",.036)
+    m.block((0,1.284,-1.994),(.81,.465,.024),"vent")
     for i in range(-4,5):
-        m.detail.block((i*.084,1.24,-1.98),(.026,.46,.028),"silver")
+        m.detail.block((i*.084,1.284,-2.01),(.026,.46,.028),"steel")
+    m.rounded((0,.728,-1.982),(.95,.375,.38),"alloy",.045)
+    for i in range(-2,3):
+        m.block((i*.152,.741,-2.103),(.128,.404,.244),"steel",.028)
     for s in SIDES:
-        m.block((s*.897,1.747,.957),(.61,.099,1.41),"red",.112)
-        m.block((s*.36,1.586,-1.954),(.178,.12,.076),"lamp")
-        m.block((s*.7,.68,-.103),(.44,.095,.45),"steel")
+        x = s*.888
+        m.block((s*.588,1.457,.963),(.093,.638,.87),"rust")
+        m.rounded((x,1.776,.98),(.644,.106,.846),"red",.04)
+        for t in SIDES:
+            m.bar((x,1.777,.98+t*.402),(x,1.495,.98+t*.813),.634,.097,"red")
+        m.block((x,1.511,1.794),(.237,.123,.079),"red",.027)
+        m.pipe((s*.464,1.522,-1.831),(s*.464,1.522,-2.004),.105,"alloy",cap="lamp")
+        m.block((s*.566,1.318,-1.174),(.032,.27,.694),"vent")
+        m.block((s*.69,.654,-.191),(.424,.092,.405),"steel",top="vent")
+        m.detail.tube([(s*.55,.65,-.31),(s*.55,.39,-.31),(s*.87,.39,-.31),
+                       (s*.87,.65,-.31)],.032,"rust")
+        m.detail.tube([(s*.601,1.36,.189),(s*.697,1.397,.189),
+                       (s*.697,2.08,.204),(s*.58,2.122,.204)],.026,"steel")
     m.block((0,1.102,.793),(1.148,.209,1.579),"alloy")
     cab(m,.808,1.316,1.285,1.461,"red")
-    m.pipe((.438,1.6,-.471),(.438,2.65,-.471),.063,"coal",n=8)
+    m.tube([(.438,1.56,-.471),(.438,2.58,-.471),(.438,2.706,-.578)],.063,"coal",8)
     m.pipe((.438,1.8,-.471),(.438,2.36,-.471),.098,"alloy",n=8)
+    for y in (1.87,2.29):
+        m.detail.pipe((.438,y,-.471),(.438,y+.041,-.471),.106,"rust",n=8)
     m.block((0,.665,1.91),(.23,.16,.71),"steel")
     return m
 

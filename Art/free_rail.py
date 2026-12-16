@@ -11,29 +11,51 @@ def colours(m, y, z, size=1):
         m.block((0,y+.032,z+i*.17*size),(.64*size,.016,.085*size),"cream")
 
 
-def axle(m, z, r):
+def axle(m, z, r, sprung=False):
     wheels=m.joint(f"Wheel{len(m.parts):02}",(0,r,z))
     wheels.pipe((-.93,r,z),(.93,r,z),r*.24,"alloy",n=6)
     for s in SIDES:
-        wheels.pipe((s*.65,r,z),(s*.83,r,z),r,"steel",cap="coal",n=12)
+        if sprung:
+            # The flange runs inside the rail. The bearing stays on the bogie.
+            wheels.pipe((s*.6,r,z),(s*.64,r,z),r+.025,"alloy",n=20)
+            wheels.pipe((s*.63,r,z),(s*.83,r,z),r,"steel",n=20)
+            wheels.pipe((s*.82,r,z),(s*.85,r,z),r-.048,"alloy",cap="coal",n=16)
+            wheels.pipe((s*.84,r-.28,z),(s*.86,r-.28,z),.042,"rust",cap="steel",n=6)
+            m.pipe((s*.99,r,z),(s*1.06,r,z),.122,"rust",cap="steel",n=8)
+        else:
+            wheels.pipe((s*.65,r,z),(s*.83,r,z),r,"steel",cap="coal",n=12)
         m.block((s*.92,r,z),(.18,r*.8,r*.86),"alloy",top="rust")
 
 
 def frame(name, half=4.2):
     m = Model(name)
-    m.block((0,.87,0),(2.4,.34,2*half),"coal",.09,top="plate")
+    sprung = name in ("FreeShunter","FreePassenger")
+    depth = .22 if sprung else .34
+    m.block((0,1.04-depth/2,0),(2.4,depth,2*half),"coal",.09,top="plate")
     for s in SIDES:
         mid = s*(half-1.32)
         for z in (mid-.57,mid+.57):
-            axle(m,z,.39)
+            axle(m,z,.39,sprung)
         for x in (-.94,.94):
             m.block((x,.57,mid),(.14,.28,1.88),"alloy",.04)
             m.block((x,.42,mid),(.18,.14,.69),"steel")
+            if sprung:
+                m.block((x,.75,mid),(.2,.18,.84),"rust",.04)
+                for t in SIDES:
+                    m.bar((x,.34,mid+t*.28),(x,.54,mid+t*.72),.17,.085,"steel")
         m.block((s*1.19,.97,0),(.05,.09,half*2-.28),"ochre")
         m.block((0,.86,s*half),(2.31,.32,.14),"rust")
-        m.block((0,.84,s*(half+.2)),(.36,.22,.46),"alloy",.06)
+        if sprung:
+            # Opposite knuckles overlap across AidTrip's .86 m gap between frames.
+            m.block((0,.84,s*(half+.19)),(.29,.21,.34),"alloy",.035)
+            m.block((s*.09,.84,s*(half+.417)),(.18,.25,.206),"steel",.045)
+            m.pipe((s*.09,.94,s*(half+.4)),(s*.09,1,s*(half+.4)),.056,"rust",n=8)
+        else:
+            m.block((0,.84,s*(half+.2)),(.36,.22,.46),"alloy",.06)
         for x in (-.8,.8):
             m.pipe((x,.86,s*half),(x,.86,s*(half+.34)),.135,"coal",cap="steel",n=8)
+            if sprung:
+                m.pipe((x,.86,s*(half+.29)),(x,.86,s*(half+.36)),.187,"rust",cap="alloy")
     return m
 
 
@@ -78,23 +100,40 @@ def trolley():
 
 def shunter():
     m = frame("FreeShunter",3.62)
-    m.block((0,2.22,1.36),(2.37,2.4,2.13),"yellow",.12)
-    m.block((0,2.89,1.36),(2.4,.84,2.16),"glass",.13)
+    d = m.detail
+    m.block((0,1.76,1.36),(2.37,1.49,2.13),"yellow",.12)
+    m.hull([(2.49,2.4,2.16,.13,0,1.36),(3.37,2.28,2.04,.13,0,1.36)],
+           "glass",side={(0,i):"yellow" for i in (1,3,5,7)})
     for s in SIDES:
         for z in (.46,1.53,2.26):
-            m.block((1.2*s,2.89,z),(.06,.89,.1),"ochre")
-        m.block((0,2.89,1.36+s*1.08),(.12,.88,.05),"yellow")
+            m.bar((1.2*s,2.47,z),(1.14*s,3.38,z),.075,.095,"ochre")
+        m.bar((0,2.47,1.36+s*1.08),(0,3.38,1.36+s*1.02),.12,.07,"yellow")
+        m.block((s*1.19,1.79,1.89),(.06,1.39,.73),"ochre")
+        m.block((s*1.19,2.46,1.36),(.11,.085,1.93),"steel")
+        m.block((s*1.19,1.87,1),(.044,.38,.54),"number")
+        m.block((s*1.26,.81,1.89),(.29,.095,.78),"alloy",top="steel")
+        d.tube([(s*1.17,1.23,1.47),(s*1.32,1.28,1.47),
+                (s*1.32,2.31,1.47),(s*1.17,2.36,1.47)],.029,"silver")
+        d.block((s*1.23,2.01,1.7),(.09,.052,.19),"steel")
         m.tube([(s*1.13,1,-3.34),(s*1.13,1.91,-3.34),
                 (s*1.13,1.91,.07),(s*1.13,1,.07)],.04,"steel",5)
+        m.pipe((s*1.13,1.03,-1.67),(s*1.13,1.91,-1.67),.033,"yellow",n=6)
         m.block((s*.81,1.92,-1.52),(.072,.74,2.46),"vent")
         for z in (-2.23,-1.33,-.43):
             m.block((s*.85,1.92,z),(.05,.82,.06),"ochre")
+            d.block((s*.82,1.33,z-.13),(.06,.09,.24),"rust",top="silver")
         m.pipe((s*.55,2.28,-3.07),(s*.55,2.28,-3.32),.124,"coal",cap="lamp")
+        m.block((s*.65,1.74,3.39),(.26,.16,.09),"red")
     m.rounded((0,1.81,-1.4),(1.63,1.57,3.55),"ochre",.12,side={(1,0):"vent"})
     m.block((0,1.58,2.87),(1.82,1.12,1.05),"armor",.13)
-    m.pipe((0,2.52,-2.21),(0,2.68,-2.21),.6,"alloy",cap="vent",n=12)
-    m.lathe((0,2.54,-.57),(0,3.31,-.57),[(0,.21),(.68,.19),(.74,.13),(1,.13)],"coal",8)
-    m.block((0,3.49,1.36),(2.62,.19,2.42),"roof",.16)
+    m.block((0,2.15,2.94),(1.56,.08,.69),"steel",.08,top="vent")
+    m.pipe((0,2.55,-2.21),(0,2.68,-2.21),.62,"steel",cap="vent",n=16)
+    for x in (-.39,0,.39):
+        d.block((x,2.69,-2.21),(.044,.04,1.2 if x == 0 else .92),"alloy")
+    m.pipe((0,2.54,-.57),(0,2.68,-.57),.29,"rust",n=8)
+    m.lathe((0,2.64,-.57),(0,3.64,-.57),[(0,.21),(.6,.19),(.69,.13),(.95,.13),(1,.16)],
+            "coal",10,top="black")
+    m.rounded((0,3.47,1.36),(2.62,.23,2.42),"alloy",.062,top="zinc",cut=.16)
     colours(m,3.585,1.36,1.32)
     return m
 
@@ -133,7 +172,26 @@ def coach(kind, paint, bays):
         for z in bays:
             m.block((s*1.24,2.57,z),(.053,.82,.77),"glass")
             m.block((s*1.27,2.75,z),(.035,.056,.79),"steel")
-        if kind == "HospitalCar":
+        if kind == "Passenger":
+            d = m.detail
+            m.block((s*1.27,3.16,0),(.09,.074,8.09),"steel")
+            m.block((s*1.24,1.13,.46),(.07,.11,6.91),"trim",top="ochre")
+            for z in bays:
+                # Expose a narrow metal rim around the glass and painted panels.
+                d.block((s*1.24,2.57,z),(.039,.91,.845),"zinc")
+                d.block((s*1.24,1.56,z),(.041,.59,.84),"alloy")
+                d.block((s*1.26,1.56,z),(.025,.51,.76),paint)
+            for z in (bays[1],bays[4]):
+                d.block((s*1.27,2.88,z),(.028,.17,.76),"canvas")
+            for z in (-3.84,-3.1):
+                d.bar((s*1.19,.92,z),(s*1.36,.51,z),.066,.065,"rust")
+                d.block((s*1.27,1.58,z),(.067,.16,.061),"steel")
+            d.block((s*1.36,.51,-3.47),(.256,.075,.89),"alloy",top="steel")
+            d.block((s*1.31,1.94,-3.2),(.115,.054,.21),"silver")
+            for y in (1.25,2.68):
+                d.block((s*1.26,y,-2.98),(.14,.073,.072),"steel")
+            m.pipe((s*.94,1.79,4.04),(s*.94,1.79,4.18),.115,"coal",cap="red")
+        elif kind == "HospitalCar":
             m.block((s*1.26,2.22,.33),(.09,1.77,1.77),"aid")
         elif kind == "WorkshopCar":
             m.block((s*1.26,2.11,.36),(.11,2.1,3.08),"plank")
@@ -142,9 +200,14 @@ def coach(kind, paint, bays):
                 m.bar((s*1.33,1.14,.36),(s*1.33,3.08,.36+d*1.46),.09,.09,"yellow")
     if kind == "Passenger":
         m.block((0,3.65,.41),(1.31,.32,5.79),"glass",.09)
-        m.block((0,3.86,.41),(1.52,.13,5.96),"roof",.11)
+        m.hull([(3.79,1.52,5.96,.11,0,.41),(3.87,1.52,5.96,.11,0,.41),
+                (3.98,1.03,5.86,.085,0,.41)],"alloy",top="steel")
         for z in (-1.62,-.62,.38,1.38,2.38):
             m.block((0,3.67,z),(1.36,.29,.09),"alloy")
+            m.detail.tube([(-.75,3.87,z),(-.51,3.984,z),(.51,3.984,z),(.75,3.87,z)],.025,"zinc")
+        for z in (-1.12,.88,2.88):
+            m.lathe((0,3.96,z),(0,4.17,z),[(0,.13),(.55,.105),(.6,.195),(.85,.19),(1,.12)],
+                    "alloy",10,top="zinc")
     elif kind == "HospitalCar":
         m.block((0,3.57,.33),(1.8,.07,1.8),"aid")
         for z in (-1.59,2.26,3.19):
