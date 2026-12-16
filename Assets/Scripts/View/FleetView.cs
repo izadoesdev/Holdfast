@@ -762,32 +762,45 @@ namespace Siltline
             float travel;
             public void Roll(SnowSurface snow,VehicleRig rig,Vector2 center,Vector2 facing,int side,bool begin)
             {
-                var p=center+Vector2.Perpendicular(facing)*(side*rig.Track)-facing*rig.Rear;
+                var p=center+Vector2.Perpendicular(facing)*(side*rig.Track);
                 var delta=p-last;
-                float distance=delta.magnitude;
-                bool belt=rig.Hubs.Length>0;
-                if (begin || distance>6)
+                var turn=heading-facing;
+                // A steering axle can sweep a full stride while the rear
+                // hardly moves. Judge the step at both ends of this side.
+                const float stride=.19f;
+                begin|=delta.sqrMagnitude>36;
+                if (!begin && (delta+turn*rig.Front).sqrMagnitude<stride*stride &&
+                    (delta+turn*rig.Rear).sqrMagnitude<stride*stride) return;
+                float advance=begin ? 0 : Vector2.Dot(delta,(heading+facing).normalized);
+                travel=begin ? 0 : travel+advance;
+                float width=rig.PrintWidth*2;
+                if (rig.Hubs.Length>0)
                 {
-                    if (distance<.19f && (heading-facing).sqrMagnitude<.001f) return;
-                    last=p;
-                    heading=facing;
-                    travel=0;
-                    if (belt)
+                    // A pivot scrubs the whole run. On a straight only the
+                    // leading edge reaches fresh snow, in either gear.
+                    if (begin || heading!=facing || Mathf.Abs(advance)<stride)
                     {
-                        float span=rig.Rear-rig.Front;
-                        snow.Stamp(SnowMark.Track,p+facing*(span*.5f),facing,rig.PrintWidth*2,span,.94f,span*.5f);
+                        float mid=(rig.Front+rig.Rear)*.5f;
+                        snow.Stamp(SnowMark.Track,p-facing*mid,facing,width,rig.Rear-rig.Front,
+                            begin ? .94f : 1,travel-mid,rig.Pitch);
                     }
                     else
-                        for (int i=0;i<rig.Axles.Length;i+=2)
-                            snow.Stamp(SnowMark.Wheel,p+facing*(rig.Rear-rig.Axles[i].z),facing,rig.PrintWidth*2,.35f,.78f);
-                    return;
+                    {
+                        float edge=advance>0 ? rig.Front : rig.Rear;
+                        snow.Stamp(SnowMark.Track,(last+p)*.5f-facing*edge,facing,width,
+                            Mathf.Abs(advance)+.12f,1,travel-edge-advance*.5f,rig.Pitch);
+                    }
                 }
-                if (distance<.19f) return;
-                float signed=Vector2.Dot(delta,facing)<0 ? -distance : distance;
-                var axis=delta/signed;
-                snow.Stamp(belt ? SnowMark.Track : SnowMark.Wheel,(last+p)*.5f,axis,
-                    rig.PrintWidth*2,distance+.12f,belt ? 1 : .82f,travel+signed*.5f);
-                travel+=signed;
+                else foreach (var axle in rig.Axles)
+                {
+                    if (axle.x*side<=0) continue;
+                    var patch=p-facing*axle.z;
+                    var step=begin ? Vector2.zero : delta+turn*axle.z;
+                    float distance=step.magnitude;
+                    float signed=Vector2.Dot(step,facing)<0 ? -distance : distance;
+                    snow.Stamp(SnowMark.Wheel,patch-step*.5f,signed==0 ? facing : step/signed,width,
+                        begin ? .35f : distance+.12f,begin ? .78f : .82f,travel-axle.z-signed*.5f);
+                }
                 last=p;
                 heading=facing;
             }

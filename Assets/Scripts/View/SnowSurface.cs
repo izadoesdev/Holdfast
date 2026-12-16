@@ -106,7 +106,7 @@ namespace Siltline
         // 6.25 cm texels, with identical samples on both sides of the seam
         // so filtering and the oblique view into a rut cross patches cleanly.
         internal bool Stamp(SnowMark kind,Vector2 at,Vector2 forward,float width,float length,
-            float strength=1,float travel=0)
+            float strength=1,float travel=0,float trackPitch=.26f)
         {
             if (!field.Layout.Winter || !Battlefield.Inside(at) || field.Bridge(at) || field.Shore(at)<.28f ||
                 field.Bed(at)<.15f || field.CutWeight(at)>.13f ||
@@ -187,7 +187,7 @@ namespace Siltline
                                 edge=across-w;
                                 force*=Press(Mathf.Abs(along)-l);
                                 bool tyre=kind==SnowMark.Wheel;
-                                float pitch=tyre ? .18f : .26f;
+                                float pitch=tyre ? .18f : trackPitch;
                                 float t=(travel+along+(tyre ? across*.56f : 0))/pitch;
                                 float lug=Mathf.Clamp01(2-5*Mathf.Abs(t-Mathf.Round(t)));
                                 // Slots in the middle and squared shoulders distinguish
