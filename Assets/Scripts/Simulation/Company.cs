@@ -295,9 +295,10 @@ namespace Siltline
         public int SawAt => direct?.Value.At ?? -1;
         public int HeardAt => shared?.Value.At ?? -1;
         public readonly bool Sheltered, Recovered, Running, Smoking, Pinned;
+        internal bool CanFollow => Condition!=Condition.Dead && !Recovered;
         // A wounded member on the ground still has a position of their own.
         // During a carry only the helper supplies a point for field interaction.
-        internal bool OnField => Condition!=Condition.Dead && !Recovered && Duty!=Duty.Evacuated;
+        internal bool OnField => CanFollow && Duty!=Duty.Evacuated;
         // Snapshot small, visible distinctions with the roll call. Cards
         // must never poll a person, their helper or a live route for updates.
         internal readonly bool EnRoute, HeldUp, Approaching, Dragging, Transferring, UnderFire, Suppressing, InTrench;
@@ -426,6 +427,20 @@ namespace Siltline
         {
             get { privateReports=false; return people; }
             internal set => SetReports(value,false);
+        }
+
+        // Member observations may be older than the roll call that names the leader.
+        internal int LeaderSlot;
+        internal int FollowSlot(int after=-1)
+        {
+            if (people==null) return -1;
+            int start=after<0 ? LeaderSlot : after+1;
+            for (int i=0;i<people.Length;i++)
+            {
+                int slot=(start+i)%people.Length;
+                if (people[slot].CanFollow) return slot;
+            }
+            return -1;
         }
 
         internal bool HasReports => people!=null;
@@ -671,7 +686,7 @@ namespace Siltline
             if (helping) return "Giving aid";
             if (approaching) return "Going to help";
             if (shelter) return "Seeking shelter";
-            if (waiting && (people[0].HeldUp || moving==0)) return "Held up";
+            if (waiting && (people[LeaderSlot].HeldUp || moving==0)) return "Held up";
             if (TrenchPosts!=null && !waiting)
             {
                 detail=ActivityDetail.Trench;

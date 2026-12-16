@@ -429,6 +429,35 @@ namespace Siltline.Editor
             Require(!game.ReportedTaken(0),"New report did not restore the site");
         }
 
+        static void CheckHandover(Battlefield map)
+        {
+            foreach (int side in new[]{1,-1})
+            {
+                var team=new Section(0,side,Role.Guard,"Gunners",map.Yard,-1,map,100);
+                var desk=new CommandPost();
+                desk.Register(team,1);
+                var group=desk.Units[0];
+                Require(group.FollowSlot()<0,"Unreported team had a follow target");
+                desk.Receive(new RollCall(team,1),2);
+                var original=team.Leader;
+                original.Health=Condition.Unable;
+                var acting=team.Leader;
+                var handover=new RollCall(team,3);
+                original.Health=Condition.Fit;
+                Require(acting!=original && group.FollowSlot()==original.Slot,"Follow anticipated a handover");
+                desk.Receive(handover,5);
+                Require(group.Reports[0].Condition==Condition.Fit && group.FollowSlot()==acting.Slot,
+                    "A stale member observation overrode the reported leader");
+                desk.Receive(new RollCall(team,6),8);
+                desk.Receive(handover,9);
+                Require(group.FollowSlot()==original.Slot,"A late report undid a return to command");
+                original.Health=Condition.Dead;
+                team.LocalReports[0]=new PersonReport(original,10);
+                desk.Receive(new RollCall(team,10),12);
+                Require(group.FollowSlot(group.Reports.Length-1)==acting.Slot,"Follow cycled into a vacancy");
+            }
+        }
+
         static void CheckService()
         {
             var game=new Skirmish(Vale.Load());
@@ -646,6 +675,7 @@ namespace Siltline.Editor
             relay.Leader.Health=Condition.Dead;
             Require(!game.MobileRelay(infantry),"Lost relay still active");
             CheckReports(game);
+            CheckHandover(game.Map);
             CheckService();
             CheckClocks(game.Map.Yard);
             Debug.Log("ROSTER OK: infantry, research, FOB arrivals, stock, relay, delayed reports and delivery clocks");

@@ -996,7 +996,7 @@ namespace Siltline
                     Remember(person.Direct);
                 }
                 // The ride-along ends where the person falls; their picture stays.
-                if (following && person.Condition == Condition.Dead) BeginNavigation(SelectedPerson,keepMap:true);
+                if (following && !person.CanFollow) BeginNavigation(SelectedPerson,keepMap:true);
                 if (following && Live && First.Id < View.VisibleGroups) Rig.Follow(View.Member(First,SelectedPerson).Ground());
             }
             Rig.Watch(Time.unscaledDeltaTime, Live, OverHud && !fieldLabel);
@@ -1288,7 +1288,7 @@ namespace Siltline
             if (k.uKey.wasPressedThisFrame) Act(Action.Research);
             if (k.zKey.wasPressedThisFrame) Act(Action.Build);
             if (k.lKey.wasPressedThisFrame) Act(Action.Traffic);
-            if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,(SelectedPerson+1)%First.Reports.Length);
+            if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,First.FollowSlot(Following ? SelectedPerson : -1));
         }
 
         void AimMove(Mouse mouse)
@@ -1912,13 +1912,14 @@ namespace Siltline
                 case Action.Person:
                 case Action.Inspect:
                     if (First==null || (uint)id>=First.Reports.Length) break;
+                    var person=First.Reports[id];
+                    if (action==Action.Inspect && !person.CanFollow) break;
                     BeginNavigation(id);
-                    // A name on the card looks once. I follows until the player steers.
-                    if (action==Action.Person) Rig.Look(Game.FriendlyMotion(First,id,1).Position);
+                    // A vacancy can already have a new occupant before the next report.
+                    if (action==Action.Person) Rig.Look(person.CanFollow ? Game.FriendlyMotion(First,id,1).Position : person.Position);
                     else
                     {
                         following = true;
-                        var person = First.Reports[id];
                         FollowLabel = $"Following {person.Grade} {person.Name}   /   Esc or W A S D to stop";
                         Rig.Inspect(person.Position,First.Stats.Human);
                     }

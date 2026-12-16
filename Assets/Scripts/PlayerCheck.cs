@@ -6032,6 +6032,36 @@ namespace Siltline
                 if (wholeUnit) Need(squad.Archived(game.Ticks),"the wiped-out unit was never archived");
                 yield return Frames(3);
                 Need(!field.Following,wholeUnit ? "following survived the unit's loss" : "following survived the person's death");
+                if (!wholeUnit)
+                {
+                    int leader=squad.LeaderSlot;
+                    Need(leader!=0 && squad.Reports[leader].CanFollow,"missing reported handover");
+                    field.Act(Action.Group,squad.Id);
+                    if (!hud.UnitDetails) field.Act(Action.ToggleUnit);
+                    yield return Frames(3);
+                    yield return Click(mouse,hud.ControlCenter(Action.Inspect,leader));
+                    Need(field.Following && field.SelectedPerson==leader,"Follow missed the new leader");
+                    field.Act(Action.Group,squad.Id);
+                    Keys(UnityEngine.InputSystem.Key.I);
+                    yield return null;
+                    Keys();
+                    yield return null;
+                    Need(field.Following && field.SelectedPerson==leader,"I missed the new leader");
+                    int count=0;
+                    for (int n=0;n<squad.Reports.Length;n++) if (squad.Reports[n].CanFollow) ++count;
+                    for (int n=1;n<=count;n++)
+                    {
+                        Keys(UnityEngine.InputSystem.Key.I);
+                        yield return null;
+                        Keys();
+                        yield return null;
+                        Need(field.Following && field.SelectedPerson!=0 && (field.SelectedPerson==leader)==(n==count),
+                            "I lost the squad or cycled through a vacancy");
+                    }
+                    Debug.Log($"CAMERA Follow and I picked slot {leader} after handover and cycled {count} people");
+                    field.Act(Action.Group,squad.Id);
+                    if (hud.UnitDetails) field.Act(Action.ToggleUnit);
+                }
                 yield return Calm(wholeUnit ? "followed unit destroyed" : "followed person died");
             }
 

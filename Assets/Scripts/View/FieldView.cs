@@ -768,9 +768,7 @@ namespace Siltline
 
         public Vector3 Anchor(Group g)
         {
-            int leader=0;
-            var reports=g.Reports;
-            if (g.Ready) while (leader+1<reports.Length && reports[leader].Condition is Condition.Unable or Condition.Dead) ++leader;
+            int leader=g.Ready ? g.LeaderSlot : 0;
             var pos = g.Party < 0 ? Member(g,leader) : g.Position.World(game.Map.Elevation(g.Position));
             return pos + Vector3.up*1.05f;
         }
@@ -1296,7 +1294,7 @@ namespace Siltline
                         f.Placed=false;
                         continue;
                     }
-                    Animate(f,g.Stats.Member(i).Family,pose,phase,dt,g.Pending && i==0);
+                    Animate(f,g.Stats.Member(i).Family,pose,phase,dt,!pose.Dead && g.Pending && i==g.LeaderSlot);
                     if (NeedsHelp(f,pose))
                     {
                         bool paired=game.FriendlyHelper(g,i,out int teamId,out int slot);

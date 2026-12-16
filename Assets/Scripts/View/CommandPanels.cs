@@ -1415,7 +1415,9 @@ namespace Siltline
                 Game.SupplyFor(g)!=null ? "Stop and end the supply route   X" :
                 g.Role==Role.Drone ? Join("Hold here and patrol when stationary   X  /  ",DroneReach) : "Hold until reassigned   X");
             StationButton(new Rect(cx,r.y+47,77,34),"Focus   F",Action.Frame,0,paper);
-            StationButton(new Rect(cx,r.y+86,77,34),"Follow   I",Action.Inspect,0,paper,"Follow a person   I");
+            int follow=g.FollowSlot();
+            if (follow>=0)
+                StationButton(new Rect(cx,r.y+86,77,34),"Follow   I",Action.Inspect,follow,paper,"Follow a person   I");
             var area = new Rect(left,r.y+58,cx-left-10,r.yMax-r.y-64);
             if (g.Stats.Human) Squad(area,g);
             else

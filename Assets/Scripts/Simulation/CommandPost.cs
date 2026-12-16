@@ -263,6 +263,7 @@ namespace Siltline
                 Net?.Restored(g, now);
             }
             g.SetReports(report.People,fromRadio);
+            g.LeaderSlot=report.LeaderSlot;
             g.Position = report.AtPoint;
             g.Present = report.Present;
             g.ReportedAt = report.At;
@@ -292,7 +293,7 @@ namespace Siltline
 
     internal readonly struct RollCall
     {
-        public readonly int Id, Number, At, Wounded, Present, Garrison, Held, Dead;
+        public readonly int Id, Number, At, Wounded, Present, Garrison, Held, Dead, LeaderSlot;
         public readonly OrderDetails Accepted;
         internal readonly EntryReport Entry;
         public readonly OrderReply Reply;
@@ -307,11 +308,13 @@ namespace Siltline
             FieldStation = fieldStation;
             At = tick;
             Id = s.Id;
-            AtPoint = s.Position;
+            var leader=s.Leader;
+            AtPoint = leader.Position;
+            LeaderSlot=leader.Slot;
             Number = s.LastReceived;
             Accepted = s.Accepted;
             // A temporary obstruction clears on recovery without overwriting the last reply.
-            Reply=s.Leader.HeldUp && (s.Reply is OrderReply.Update or OrderReply.Acknowledged)
+            Reply=leader.HeldUp && (s.Reply is OrderReply.Update or OrderReply.Acknowledged)
                 ? OrderReply.HeldUp : s.Reply;
             Safe = s.Safe;
             Surrendered=s.Surrendered;
@@ -330,7 +333,7 @@ namespace Siltline
             {
                 var member = s.People[i];
                 if (GarrisonName==null && member.Inside) GarrisonName=member.Building.Name;
-                var p = member == s.Leader || s.Safe || s.Wiped ? new PersonReport(member,tick) : s.LocalReports[i];
+                var p = member == leader || s.Safe || s.Wiped ? new PersonReport(member,tick) : s.LocalReports[i];
                 People[i] = p;
                 if (p.Entry.Active && p.Entry.Building==s.Garrison?.Id && (!Entry.Active || p.Entry.At>Entry.At))
                     Entry=p.Entry;
