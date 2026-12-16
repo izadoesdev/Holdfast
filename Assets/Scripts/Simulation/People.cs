@@ -228,10 +228,13 @@ namespace Siltline
                 steadyTicks=pauseUntil=moveUntil=fallBackAt=0;
                 if (Team.Stats.Human) FireUntil=0;
                 regrouped = false;
-                // A fresh instruction cancels an approach. Finish a carry
-                // before marching on, but put the patient down for a halt.
-                if (patient!=null && (Duty!=Duty.Carrying || Team.Work!=null ||
-                    (at-Position).sqrMagnitude<.02f)) Release();
+                if (patient!=null)
+                {
+                    // A move changes the goal after the carry. Keep the trip
+                    // to care even if its route is still queued.
+                    if (Duty!=Duty.Carrying || Team.Work!=null || (at-Position).sqrMagnitude<.02f) Release();
+                    else if (pendingFoot) pendingOrder=number;
+                }
                 if (Health==Condition.Injured && Helper?.Duty==Duty.Assisting &&
                     (at-Position).sqrMagnitude>16) Helper.Release();
             }

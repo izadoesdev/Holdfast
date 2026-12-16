@@ -37,6 +37,7 @@ namespace Siltline.Editor
             Triage(flat,start);
             Volunteers(flat,start);
             Rendezvous(flat,start);
+            QueuedCarry(flat);
             Escort(flat,start);
             Recovery(flat,start);
         }
@@ -983,6 +984,60 @@ namespace Siltline.Editor
             medic.Step(map,206);
             Check(patient.Helper==null && patient.Destination==patient.MarchGoal &&
                 medic.Walking && medic.Destination==medic.Goal,"recall stranded the helper");
+        }
+
+        static void QueuedCarry(Vale flat)
+        {
+            foreach (bool halt in new[]{true,false})
+            {
+                var game=new Skirmish(flat);
+                game.StageEncounter(0);
+                var nav=game.Map.Routes;
+                var at=game.Company.Yard+new Vector2(32.5f,.5f);
+                var care=at+Vector2.right*10;
+                var move=at+Vector2.up*14;
+                // A long detour occupies the search queue. The medic needs only
+                // the short trip around the end of the same wall.
+                nav.Wall(at+new Vector2(5,-240),at+new Vector2(5,1));
+                var walker=game.StageCheck(1,Role.Scout,at-Vector2.up*120).Leader;
+                Check(walker.Accept(game.Map,walker.Position+Vector2.right*10,walker.LastOrder),"detour refused");
+
+                var team=game.StageCheck(1,Role.Medic,at);
+                var group=game.Groups[team.Id];
+                var medic=team.Leader;
+                var patient=team.People[1];
+                patient.Position=at+Vector2.right;
+                patient.Health=Condition.Unable;
+                medic.Assist(game.Map,patient,care);
+                game.Tick();
+                Check(nav.FootSpent==nav.WalkSlice && !nav.OpenSegment(at,care,Travel.Foot) &&
+                    medic.Duty==Duty.Carrying && medic.StepsLeft==1 && medic.Destination==care &&
+                    patient.Helper==medic && patient.Duty==Duty.Evacuated,"carry never queued");
+
+                if (halt) game.Stop(group);
+                else Check(game.Move(group,move),"move refused during carry");
+                while (team.LastOrder==0 && game.Ticks<60) game.Tick();
+                Check(team.LastOrder>0 && medic.LastOrder==group.Issued && nav.FootSpent==nav.WalkSlice,
+                    "order missed the queued carry");
+                if (halt)
+                {
+                    Check(patient.Helper==null && patient.Duty==Duty.Recovering &&
+                        !medic.Walking && !medic.ReturningPatient,"halt kept the carry");
+                    while (nav.FootSpent==nav.WalkSlice && game.Ticks<60) game.Tick();
+                    Check(nav.FootSpent<nav.WalkSlice && !medic.Walking && medic.Position==at,"cancelled carry restarted");
+                    continue;
+                }
+
+                Check(medic.Walking && medic.Destination==care && medic.Goal==move && medic.ReturningPatient &&
+                    patient.Helper==medic && patient.Duty==Duty.Evacuated,"move discarded the pending carry");
+                while (patient.Duty==Duty.Evacuated && game.Ticks<400) game.Tick();
+                Check(patient.Duty==Duty.Recovering && medic.Position==care && (patient.Position-care).sqrMagnitude<1,
+                    "delivered away from care");
+                while ((medic.InCare || medic.TravelPending) && game.Ticks<800) game.Tick();
+                Check(patient.Health==Condition.Fit && patient.Helper==null && !medic.TravelPending &&
+                    medic.Destination==move && (medic.Position-move).sqrMagnitude<.01f,
+                    "did not resume the new move after care");
+            }
         }
 
         static void Escort(Vale flat,Vector2 at)
