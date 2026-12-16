@@ -16,6 +16,7 @@ namespace Siltline
         // 0.68 m from the line, ground level again at about 1.16 m, and a spoil
         // lip about 0.2 m high around 1.42 m out.
         const float Depth = 1.23f, FloorHalf = .66f, TopHalf = 1.17f, LipHalf = 1.46f, LipRise = .2f;
+        const float Spill = .45f;
         // Each metre of a job becomes one straight cut. A planned bend may
         // be up to half a metre from the chord that eventually spans it.
         const float JoinRadius = .501f;
@@ -62,6 +63,7 @@ namespace Siltline
         readonly List<Color32> colors = new List<Color32>(8192);
         readonly List<Vector2> grains = new List<Vector2>(8192);
         readonly List<int> triangles = new List<int>(16384);
+        readonly List<Vector3> crest = new(12);
         readonly Dictionary<Vector2Int,List<FieldView.ContactShape>> parapets = new();
         List<Vector2> laying;
 
@@ -376,18 +378,17 @@ namespace Siltline
             return Vector2.Perpendicular(u+v)*(2/scale);
         }
 
-        // The long edges of slats and end boards follow the local grade.
-        void Board(Vector2 a, Vector2 b, float offset, float height, float width, Color32 tint, int kind = 0)
+        // The long edges of the slats follow the local grade.
+        void Board(Vector2 a, Vector2 b, float offset)
         {
             var start = Surface(a,offset);
             var end = Surface(b,offset);
             var span = (end-start)*.5f;
             var side = Vector3.Cross(span,Vector3.up).normalized;
-            Block((start+end)*.5f,span,Vector3.Cross(side,span).normalized*height,side*width,tint,kind);
+            Block((start+end)*.5f,span,Vector3.Cross(side,span).normalized*.016f,side*.055f,Tone(boards,0),0);
         }
 
-        // One dug metre: its stretch of floor, both walls, the parapet and, at
-        // a closed end, a revetted cap.
+        // One dug metre: floor, walls and banks, including the rounded end of the cut.
         void Segment(Run run, int i, int cuts, Vector2 start, Vector2 end)
         {
             var a = run.Points[i];
@@ -409,7 +410,8 @@ namespace Siltline
             {
                 var p = Surface(a+start*(side*.3f),.035f-Depth);
                 var q = Surface(b+end*(side*.3f),.035f-Depth);
-                Course(p,q,Vector3.up*.03f,Vector3.up*.03f,start.World(0)*.04f,end.World(0)*.04f,Tone(boards,0),0);
+                var runner = Tone(boards,0);
+                Course(p,q,Vector3.up*.03f,Vector3.up*.03f,start.World(0)*.04f,end.World(0)*.04f,runner,runner,0);
             }
             int slats = Mathf.Max(1,Mathf.RoundToInt(length/.25f));
             for (int s = 0; s < slats; ++s)
@@ -419,7 +421,7 @@ namespace Siltline
                 var at = Vector2.Lerp(a,b,t);
                 float skew = (Roll(seed,i,300+s)-.5f)*.1f;
                 var across = (Vector2.Lerp(start,end,t)+dir*skew)*(FloorHalf-.08f);
-                Board(at-across,at+across,.075f-Depth+Roll(seed,i,400+s)*.012f,.016f,.055f,Tone(boards,0));
+                Board(at-across,at+across,.075f-Depth+Roll(seed,i,400+s)*.012f);
             }
 
             for (int side = -1; side <= 1; side += 2)
@@ -430,26 +432,38 @@ namespace Siltline
                 if (run.Open(run.Mid,1.5f,outward)) continue;
                 // Two turns can consume the inside crest of a short chord.
                 // Leave that bank bare instead of folding the wall back.
-                if (length+Vector2.Dot(end-start,dir)*side*(TopHalf-WallInset) <= 0) continue;
+                float turn = Vector2.Dot(end-start,dir)*side;
+                if (length+turn*(TopHalf-WallInset) <= 0) continue;
                 // Missing pieces on one side must not re-seed the other.
                 piece = (int)Hash(run.Mid+outward*FloorHalf);
-                Wall(a,b,start*side,end*side,style,i,side);
-                if (bayStart || i%2 == 0) Post(a+start*(side*(FloorHalf-.1f)),start*side);
+                var u = start*side;
+                var v = end*side;
+                Wall(a,b,u,v,style,i,side,bay);
+                if (bayStart || i%2 == 0) Post(a+u*(FloorHalf-.1f),u);
+                // Shorten the buried outer slope where the two mitres converge.
+                float span = length+turn*LipHalf;
+                if (span <= 0) continue;
+                float spill = turn < 0 ? Mathf.Min(Spill,span/-turn) : Spill;
+                Bank(a,b,u,v,span,spill);
                 if (run.Ring && front) RingRim(run,a,b,outward,i);
-                else Parapet(run,a,b,outward,front,i,side);
+                else Parapet(run,dir,outward,span,front,i,side);
             }
             if (bayStart && (!run.Ring || i%(Skirmish.PostRingSides/4)==1) && !run.Open(a,1.6f)) Props(run,i,a,dir,left);
             if (run.Points[0]!=run.Points[cuts])
             {
-                if (i == 0 && !run.Open(a,.6f)) Cap(a,-dir,style);
-                if (i == cuts-1 && !run.Open(b,.6f)) Cap(b,dir,style);
+                if (i == 0 && !run.Open(a,.6f)) Cap(a,-dir);
+                if (i == cuts-1 && !run.Open(b,.6f)) Cap(b,dir);
             }
             run.Cuts[i] = (bay,run.Reach);
         }
 
+        // The narrowing cut admits much less sky at the foot. Shade the actual
+        // edges of each course so the gradient follows the bank even on a slope.
+        static Color32 Exposure(Color tint, float height) => tint*(.26f+1.08f*height*height);
+
         // The floor and crest have different runs around a bend. Interpolate
         // between their four actual heights, never a single slope for both ends.
-        void Wall(Vector2 a, Vector2 b, Vector2 start, Vector2 end, Revetment style, int i, int side)
+        void Wall(Vector2 a, Vector2 b, Vector2 start, Vector2 end, Revetment style, int i, int side, int bay)
         {
             var lowA = Surface(a+start*(FloorHalf-WallInset),-Depth);
             var lowB = Surface(b+end*(FloorHalf-WallInset),-Depth);
@@ -481,15 +495,21 @@ namespace Siltline
                         }
                         var p = lowA+slopeA*t+Offset(a,inA);
                         var q = lowB+slopeB*t+Offset(b,inB);
+                        // A plank keeps its colour and grain between bends, even
+                        // across mesh boundaries or a missing neighbouring board.
+                        piece = side*(1+bay*rows+r);
+                        Color plank = Tone(timber);
                         Course(p,q,slopeA*(.47f/rows),slopeB*(.47f/rows),inA*.022f,inB*.022f,
-                            Tone(timber,(p.y+q.y)*.5f,floor),0);
+                            Exposure(plank,r/(float)rows),Exposure(plank,(r+1f)/rows),0);
                     }
                     break;
                 }
                 case Revetment.Sheet:
                 {
                     // Whole waves meet in a trough at both ends of every sheet.
-                    var tint = Tone(sheets,floor+.6f,floor,.06f);
+                    Color tint = Tone(sheets,vary:.06f);
+                    var bottom = Exposure(tint,0);
+                    var upper = Exposure(tint,.97f);
                     int ridges = 2*Mathf.Max(1,Mathf.RoundToInt(length/.15f));
                     var p = lowA+inA*.03f;
                     var q = p+slopeA*.97f;
@@ -499,7 +519,7 @@ namespace Siltline
                         var shift = Vector3.Lerp(inA,inB,t)*(k%2 == 0 ? .03f : .058f);
                         var next = Vector3.Lerp(lowA,lowB,t)+shift;
                         var top = next+Vector3.Lerp(slopeA,slopeB,t)*.97f;
-                        Panel(p,next,top,q,tint,new Vector2((k-1)*length/ridges,2),new Vector2(t*length,2));
+                        Panel(p,next,top,q,bottom,new Vector2((k-1)*length/ridges,2),new Vector2(t*length,2),upper);
                         p = next;
                         q = top;
                     }
@@ -521,7 +541,9 @@ namespace Siltline
                         float t = (r+.5f)/6;
                         var p = lowA+slopeA*t+inA*(.03f+.012f*Mathf.Sin(r*1.7f+i));
                         var q = lowB+slopeB*t+inB*(.03f+.012f*Mathf.Sin(r*1.7f+i+1));
-                        Course(p,q,slopeA*.045f,slopeB*.045f,inA*.02f,inB*.02f,Tone(withies,(p.y+q.y)*.5f,floor,.16f),3);
+                        Color weave = Tone(withies,vary:.16f);
+                        Course(p,q,slopeA*.045f,slopeB*.045f,inA*.02f,inB*.02f,
+                            Exposure(weave,t-.045f),Exposure(weave,t+.045f),3);
                     }
                     break;
                 }
@@ -541,9 +563,12 @@ namespace Siltline
             // Posts lean with the wall and stand a hand above the lip.
             var foot = Surface(at,-Depth);
             var head = Surface(at+outward*(TopHalf-FloorHalf),.16f);
-            var axis = head-foot;
-            var across = Vector3.Cross(axis.normalized,Vector3.up).normalized;
-            Block((foot+head)*.5f,axis*.5f,across*.05f,Vector3.Cross(axis.normalized,across).normalized*.05f,Tone(post,.6f),0);
+            var axis = (head-foot)*.5f;
+            var mid = (foot+head)*.5f;
+            var across = Vector3.Cross(axis,Vector3.up).normalized*.05f;
+            var depth = Vector3.Cross(axis,across).normalized*.05f;
+            Color timberPost = Tone(post);
+            Course(mid-across,mid+across,axis,axis,depth,depth,Exposure(timberPost,0),Exposure(timberPost,1),0);
         }
 
         // Three staggered courses on the same four arcs as the preview.
@@ -568,49 +593,51 @@ namespace Siltline
             }
         }
 
-        // Bags in one or two courses along the front lip; a few loose ones and
-        // spoil behind.
-        void Parapet(Run run, Vector2 a, Vector2 b, Vector2 outward, bool front, int i, int side)
+        // Space bags along the actual crest. Inside a bend there is less room,
+        // and outside it the bank runs farther than the centreline.
+        void Parapet(Run run, Vector2 dir, Vector2 outward, float length, bool front, int i, int side)
         {
-            float length = (b-a).magnitude;
-            var dir = (b-a)/length;
-            int count = front ? Mathf.Max(1,Mathf.RoundToInt(length/.52f)) : 1;
+            const float half = .27f;
+            if (length < half) return;
+            Vector3 OnBank(float t)
+            {
+                float p = Mathf.Clamp01(t)*(crest.Count-1);
+                int j = Mathf.Min((int)p,crest.Count-2);
+                return Vector3.Lerp(crest[j],crest[j+1],p-j);
+            }
+
+            int count = front ? Mathf.RoundToInt(length/.52f) : 1;
+            // Break the line into low and built-up stretches. Keep the upper
+            // course supported by both bags below it, including at open ends.
+            bool stacked = front && Roll(seed,i,740) > .38f;
+            Vector3? previous = null;
             for (int k = 0; k < count; ++k)
             {
                 float gap = Roll(seed,i*5+side,700+k);
-                if (front ? gap < .07f : gap < .55f) continue;
                 float t = front ? (k+.5f)/count : Roll(seed,i,710+side);
-                var spot = Vector2.Lerp(a,b,t)+outward*(LipHalf+(Roll(seed,i,720+k)-.5f)*.14f);
-                if (run.Open(spot,1.4f)) continue;
-                piece = (int)Hash(spot);
-                float yaw = (Roll(seed,i,730+k)-.5f)*.35f;
-                var along = Rotate(dir,yaw);
-                LayBag(Surface(spot,LipRise+.06f),along,.27f,.065f,.15f,Tone(bags));
-                if (!front || Roll(seed,i,740+k) < .38f) continue;
-                // A second course sits across the joints of the first.
-                var upper = spot+dir*.25f+outward*.04f;
-                if (run.Open(upper,1.4f)) continue;
-                along = Rotate(dir,(Roll(seed,i,750+k)-.5f)*.3f);
-                LayBag(Surface(upper,LipRise+.18f),along,.26f,.062f,.145f,Tone(bags));
-            }
-            if (!front && Roll(seed,i,760+side) < .45f)
-            {
-                // Lumps of spoil thrown up on the parados.
-                for (int k = 0; k < 3; ++k)
+                var spot = OnBank(t)+outward.World(0)*((Roll(seed,i,720+k)-.5f)*.1f);
+                if (gap < (front ? .07f : .55f) || run.Open(spot.Ground(),1.4f))
                 {
-                    var spot = Vector2.Lerp(a,b,Roll(seed,i,770+k))+outward*(LipHalf+.15f+Roll(seed,i,780+k)*.35f);
-                    piece = (int)Hash(spot);
-                    float size = .12f+Roll(seed,i,790+k)*.16f;
-                    var along = Rotate(dir,Roll(seed,i,795+k)*3);
-                    Bag(Surface(spot,LipRise*.5f-size*.12f),along.World(0)*size*1.4f,Vector3.up*size*.5f,Vector2.Perpendicular(along).World(0)*size,
-                        Tone(soil),3);
+                    previous = null;
+                    continue;
                 }
+                piece = (int)Hash(spot.Ground());
+                float yaw = (Roll(seed,i,730+k)-.5f)*.35f;
+                float tilt = (OnBank(t+half/length).y-OnBank(t-half/length).y)*.5f;
+                LayBag(spot+Vector3.up*.06f,Rotate(dir,yaw),half,tilt,.065f,.15f);
+                if (stacked && previous is Vector3 before)
+                {
+                    var upper = (before+spot)*.5f+(outward*.04f).World(.18f);
+                    if (!run.Open(upper.Ground(),1.4f))
+                        LayBag(upper,Rotate(dir,(Roll(seed,i,750+k)-.5f)*.3f),.26f,(spot.y-before.y)*.5f,.062f,.145f);
+                }
+                previous = spot;
             }
         }
 
-        void LayBag(Vector3 at,Vector2 along,float half,float rise,float width,Color32 color)
+        void LayBag(Vector3 at,Vector2 along,float half,float tilt,float rise,float width)
         {
-            Bag(at,along.World(0)*half,Vector3.up*rise,Vector2.Perpendicular(along).World(0)*width,color);
+            Bag(at,(along*half).World(tilt),Vector3.up*rise,Vector2.Perpendicular(along).World(0)*width,Tone(bags));
             var p=at.Ground();
             var key=Vector2Int.FloorToInt(p);
             if (!parapets.TryGetValue(key,out var cell)) parapets.Add(key,cell=new());
@@ -727,23 +754,64 @@ namespace Siltline
             }
         }
 
-        // A closed end: planks across, wider towards the top like the walls.
-        void Cap(Vector2 end, Vector2 dir, Revetment style)
+        // Follow the brush's rounded end. This half-circle of earth comes
+        // off as soon as the next metre is dug or another cut opens the end.
+        void Cap(Vector2 end, Vector2 dir)
         {
-            piece = (int)Hash(end);
             var across = Vector2.Perpendicular(dir);
-            var tones = style == Revetment.Sheet ? sheets : style == Revetment.Wattle ? withies : timber;
-            for (int r = 0; r < 4; ++r)
+            const float quarter = LipHalf*Mathf.PI*.5f;
+            Bank(end,end,-across,dir,quarter);
+            Bank(end,end,dir,across,quarter);
+        }
+
+        // One continuous cross section from the damp wall behind the boards
+        // through the broken lip to a toe buried in the surrounding ground.
+        // Seed each section at its crest so adjoining chunks meet exactly.
+        void Bank(Vector2 a, Vector2 b, Vector2 start, Vector2 end, float length, float spill = Spill)
+        {
+            crest.Clear();
+            bool rounded = a == b;
+            int spans = Mathf.Max(1,Mathf.RoundToInt(length/.32f));
+            for (int i = 0; i <= spans; ++i)
             {
-                float t = (r+.5f)/4;
-                float half = Mathf.Lerp(FloorHalf,TopHalf,t)-.05f;
-                var c = end+dir*Mathf.Lerp(.12f,.6f,t);
-                float rise = (Depth-.03f)*t;
-                Board(c-across*half,c+across*half,rise-Depth,Depth/8*.92f,.022f,
-                    Tone(tones,rise),style == Revetment.Sheet ? 2 : 0);
+                float t = (float)i/spans;
+                bool joint = i == 0 || i == spans;
+                var at = i == spans ? b : Vector2.Lerp(a,b,t);
+                var outwards = i == spans ? end : Vector2.Lerp(start,end,t);
+                if (rounded && !joint) outwards.Normalize();
+                var normal = outwards.World(0).normalized;
+                int key = (int)Hash(at+outwards*LipHalf);
+                float grain = Roll(seed,key,761);
+                var earth = soil*(.68f+grain*.64f);
+                int k = positions.Count;
+                Point(FloorHalf-.03f,-Depth-.04f,Vector3.up*.4f-normal,.19f);
+                Point(TopHalf-.08f+Roll(seed,key,762)*.08f,Roll(seed,key,763)*.12f-.09f,Vector3.up-normal,.62f);
+                Point(LipHalf-.04f-Roll(seed,key,764)*.09f,LipRise+(Roll(seed,key,765)-.5f)*.12f,Vector3.up,1.22f);
+                crest.Add(positions[^1]);
+                // Loose soil spreads between joints. Bury the shared edge at
+                // the same radius even where the next cut has less room.
+                float loose = joint ? 0 : spill*Roll(seed,key,766);
+                Point(LipHalf+loose,-.08f,Vector3.up+normal*.6f,.52f);
+
+                void Point(float width, float height, Vector3 facing, float light)
+                {
+                    positions.Add(Surface(at+outwards*width,height));
+                    normals.Add(facing.normalized);
+                    colors.Add(earth*light);
+                    grains.Add(new Vector2(grain+width,3));
+                }
+
+                // Close the cross section where a junction exposes its side.
+                if (joint && !rounded) Quad(k,k+1,k+2,k+3,(i == 0 ? a-b : b-a).World(0));
+                if (i == 0) continue;
+                // The outer slope can be much wider at one end. Split it
+                // across the short diagonal to avoid a twisted sliver.
+                Quad(k-4,k,k+1,k-3,Vector3.up);
+                Quad(k-3,k+1,k+2,k-2,Vector3.up);
+                if ((positions[k-2]-positions[k+3]).sqrMagnitude > (positions[k+2]-positions[k-1]).sqrMagnitude)
+                    Quad(k+2,k+3,k-1,k-2,Vector3.up);
+                else Quad(k-2,k+2,k+3,k-1,Vector3.up);
             }
-            for (int s = -1; s <= 1; s += 2)
-                Post(end+across*(s*(FloorHalf-.12f))+dir*.02f,dir);
         }
 
         static Vector2 Rotate(Vector2 v, float radians)
@@ -765,26 +833,27 @@ namespace Siltline
 
         // Each end of a course has its own slope and mitre. Its six faces
         // still use the box grain, but their normals come from the cut edges.
-        void Course(Vector3 a, Vector3 b, Vector3 upA, Vector3 upB, Vector3 depthA, Vector3 depthB, Color32 tint, int kind)
+        void Course(Vector3 a, Vector3 b, Vector3 upA, Vector3 upB, Vector3 depthA, Vector3 depthB,
+            Color32 bottom, Color32 top, int kind)
         {
             var a0 = a-upA-depthA; var a1 = a+upA-depthA;
             var a2 = a+upA+depthA; var a3 = a-upA+depthA;
             var b0 = b-upB-depthB; var b1 = b+upB-depthB;
             var b2 = b+upB+depthB; var b3 = b-upB+depthB;
-            Side(a0,a1,a2,a3,a-b);
-            Side(b0,b1,b2,b3,b-a);
-            Side(a0,a1,b1,b0,-depthA-depthB);
-            Side(a3,a2,b2,b3,depthA+depthB);
-            Side(a1,a2,b2,b1,upA+upB);
-            Side(a0,a3,b3,b0,-upA-upB);
+            Side(a0,a1,a2,a3,a-b,bottom,top);
+            Side(b0,b1,b2,b3,b-a,bottom,top);
+            Side(a0,a1,b1,b0,-depthA-depthB,bottom,top);
+            Side(a3,a2,b2,b3,depthA+depthB,bottom,top);
+            Side(a1,a2,b2,b1,upA+upB,top,top);
+            Side(a0,a3,b3,b0,-upA-upB,bottom,bottom);
 
-            void Side(Vector3 p, Vector3 q, Vector3 r, Vector3 s, Vector3 facing)
+            void Side(Vector3 p, Vector3 q, Vector3 r, Vector3 s, Vector3 facing, Color32 low, Color32 high)
             {
                 var n = Vector3.Cross(r-p,s-q).normalized;
                 if (Vector3.Dot(n,facing)<0) n = -n;
                 int k = positions.Count;
                 positions.Add(p); positions.Add(q); positions.Add(r); positions.Add(s);
-                FinishFace(k,(s-p)*.5f,(q-p)*.5f,n,tint,kind);
+                FinishFace(k,(s-p)*.5f,(q-p)*.5f,n,low,high,kind);
             }
         }
 
@@ -792,16 +861,13 @@ namespace Siltline
         {
             int k = positions.Count;
             positions.Add(c-u-v); positions.Add(c-u+v); positions.Add(c+u+v); positions.Add(c+u-v);
-            FinishFace(k,u,v,facing.normalized,tint,kind);
+            FinishFace(k,u,v,facing.normalized,tint,tint,kind);
         }
 
-        void FinishFace(int k, Vector3 u, Vector3 v, Vector3 n, Color32 tint, int kind)
+        void FinishFace(int k, Vector3 u, Vector3 v, Vector3 n, Color32 low, Color32 high, int kind)
         {
-            for (int j = 0; j < 4; ++j)
-            {
-                normals.Add(n);
-                colors.Add(tint);
-            }
+            for (int j = 0; j < 4; ++j) normals.Add(n);
+            colors.Add(low); colors.Add(high); colors.Add(high); colors.Add(low);
             // Grain lines run along the longer side, so the pattern varies across the shorter one.
             float g = Roll(seed,piece,17)*3;
             if (u.sqrMagnitude >= v.sqrMagnitude)
@@ -819,12 +885,12 @@ namespace Siltline
             Quad(k,k+1,k+2,k+3,n);
         }
 
-        void Panel(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Color32 tint, Vector2 g0, Vector2 g1)
+        void Panel(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Color32 tint, Vector2 g0, Vector2 g1, Color32? top = null)
         {
             int k = positions.Count;
             var n = Vector3.Cross(p1-p0,p3-p0).normalized;
             positions.Add(p0); positions.Add(p1); positions.Add(p2); positions.Add(p3);
-            for (int j = 0; j < 4; ++j) colors.Add(tint);
+            colors.Add(tint); colors.Add(tint); colors.Add(top ?? tint); colors.Add(top ?? tint);
             grains.Add(g0); grains.Add(g1); grains.Add(g1); grains.Add(g0);
             for (int j = 0; j < 4; ++j) normals.Add(n);
             // Thin sheet: draw both faces, each lit from its own side.
@@ -840,7 +906,8 @@ namespace Siltline
                 // A second, reversed copy so thin sheet reads from both sides.
                 int k = positions.Count;
                 positions.Add(positions[a]); positions.Add(positions[b]); positions.Add(positions[c]); positions.Add(positions[d]);
-                for (int j = 0; j < 4; ++j) { normals.Add(n); colors.Add(colors[a]); grains.Add(grains[a]); }
+                colors.Add(colors[a]); colors.Add(colors[b]); colors.Add(colors[c]); colors.Add(colors[d]);
+                for (int j = 0; j < 4; ++j) { normals.Add(n); grains.Add(grains[a]); }
                 a = k; b = k+1; c = k+2; d = k+3;
             }
             var normal = Vector3.Cross(positions[b]-positions[a],positions[c]-positions[a]);
@@ -856,46 +923,38 @@ namespace Siltline
             }
         }
 
-        // A soft, rounded sandbag: three rings of a squared ellipse and two caps.
-        static readonly Vector3[] bagProfile = Profile(.32f), spoilProfile = Profile(1);
-
-        static Vector3[] Profile(float round)
+        // The stitching keeps the ends narrow. The middle bulges at the
+        // seam and the cloth above it settles unevenly into the fill.
+        static readonly Vector2[] seam =
         {
-            var profile = new Vector3[24];
-            float[] heights = { -1, -.1f, .66f };
-            float[] scales = { .9f, 1, .86f };
-            for (int j = 0; j < 8; ++j)
-            {
-                float angle = (j+.5f)*Mathf.PI/4;
-                float x = Mathf.Cos(angle), z = Mathf.Sin(angle);
-                x = Mathf.Sign(x)*Mathf.Pow(Mathf.Abs(x),round);
-                z = Mathf.Sign(z)*Mathf.Pow(Mathf.Abs(z),round);
-                for (int r = 0; r < 3; ++r)
-                    profile[r*8+j] = new Vector3(x*scales[r],heights[r],z*scales[r]);
-            }
-            return profile;
-        }
+            new(1,.6f), new(.57f,1), new(-.57f,1), new(-1,.6f),
+            new(-1,-.6f), new(-.57f,-1), new(.57f,-1), new(1,-.6f)
+        };
 
-        void Bag(Vector3 c, Vector3 along, Vector3 up, Vector3 across, Color32 tint, int kind = 1)
+        void Bag(Vector3 c, Vector3 along, Vector3 up, Vector3 across, Color tint)
         {
             int k = positions.Count;
-            var profile = kind == 3 ? spoilProfile : bagProfile;
-            var ax = along.normalized; var ay = up.normalized; var az = across.normalized;
+            var ax = along.normalized; var az = across.normalized;
+            var ay = Vector3.Cross(az,ax);
             float lx = along.magnitude, ly = up.magnitude, lz = across.magnitude;
+            float slump = (Roll(seed,piece,18)-.5f)*.34f;
             for (int r = 0; r < 3; ++r)
                 for (int j = 0; j < 8; ++j)
                 {
-                    var p = profile[r*8+j];
-                    float cx = p.x, cy = p.y, cz = p.z;
+                    var p = seam[j];
+                    float fold = r == 2 ? Roll(seed,piece,20+j) : 0;
+                    float cx = p.x*(r == 1 ? 1 : .9f);
+                    float cz = p.y*(r == 1 ? 1 : .9f-.17f*fold);
+                    float cy = r == 0 ? -1 : r == 1 ? -.1f : .95f-.42f*Mathf.Abs(p.x)+slump*p.x+.16f*fold;
                     positions.Add(c+along*cx+up*cy+across*cz);
                     normals.Add((ax*cx/lx+ay*cy*1.4f/ly+az*cz/lz).normalized);
-                    colors.Add(tint);
-                    grains.Add(new Vector2(j*.08f+r*.03f,kind));
+                    colors.Add(tint*(r == 0 ? .33f : r == 1 ? .65f : .78f+.28f*fold));
+                    grains.Add(new Vector2(cx*lx,1));
                 }
             int top = positions.Count;
-            positions.Add(c+up*.92f); normals.Add(ay); colors.Add(tint); grains.Add(new Vector2(0,kind));
+            positions.Add(c+up); normals.Add(ay); colors.Add(tint); grains.Add(new Vector2(0,1));
             int bottom = positions.Count;
-            positions.Add(c-up); normals.Add(-ay); colors.Add(tint); grains.Add(new Vector2(0,kind));
+            positions.Add(c-up); normals.Add(-ay); colors.Add(tint*.33f); grains.Add(new Vector2(0,1));
             for (int r = 0; r < 2; ++r)
                 for (int j = 0; j < 8; ++j)
                 {
