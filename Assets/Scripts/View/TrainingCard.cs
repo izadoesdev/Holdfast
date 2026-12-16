@@ -22,8 +22,8 @@ namespace Siltline
             }
             if (!squadCheck.Success) return squadCheck.Error;
             if (play.Mode==Tool.Build) return "Press Esc to cancel placement.";
-            if (OpenPanel!=Action.Recruit) return "Press R to open Recruit.";
-            if (Cards[0].Id!=(int)Role.Line) return "Click the people icon below the map.";
+            if (OpenPanel is not (Action.Recruit or Action.Support)) return "Press R to open Recruit.";
+            if (Cards[0].Id!=(int)Role.Line) return "Click the people icon for Infantry.";
             return Keys ? "Press 1 to queue Infantry." : "Click the Infantry card.";
         }
 
