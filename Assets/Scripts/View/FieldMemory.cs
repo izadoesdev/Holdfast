@@ -34,6 +34,15 @@ namespace Siltline
 
             readonly float Remaining(float now) => Mathf.Max(0,pressure-(now-since)*(Rut ? .017f : .026f));
 
+            const float WearStart=1.9f;
+            static float Wear(float strength) => Mathf.Clamp01((strength-WearStart)*.186f);
+
+            public readonly byte Opacity(float strength,bool road)
+            {
+                float peak=Pasture ? (Rut ? 113 : 92) : Rut ? (road ? 55 : 84) : road ? 25 : 64;
+                return (byte)Mathf.RoundToInt(peak*Wear(strength));
+            }
+
             public readonly float Flattening(Vector2 root,float now)
             {
                 var delta=root-Point;
@@ -43,7 +52,12 @@ namespace Siltline
                 float weight=1-along*along-across*across;
                 if (weight<=0) return 0;
                 // Looking at a plant must never advance the weathering sample.
-                return Mathf.SmoothStep(0,1,weight)*Mathf.Min(1,Remaining(Mathf.Max(now,sampled))*.49f);
+                float strength=Remaining(Mathf.Max(now,sampled));
+                // A first passage bends the stems before it exposes soil.
+                // The deeper mat lifts as the visible lane grows back in.
+                float pressed=Mathf.Clamp01(strength/WearStart);
+                float bend=.6f*pressed*(2-pressed)+.4f*Wear(strength);
+                return Mathf.SmoothStep(0,1,weight)*bend;
             }
 
             public float Pressure(float now)
@@ -257,9 +271,7 @@ namespace Siltline
                 int offset=Count*4+PatchSize*i;
                 hasPaths|=strength>0;
                 bool road=map.OnRoad(p);
-                float peak=patch.Pasture ? (patch.Rut ? 113 : 92) :
-                    patch.Rut ? (road ? 55 : 84) : road ? 25 : 64;
-                byte alpha=(byte)Mathf.RoundToInt(peak*Mathf.Clamp01((strength-1.9f)*.186f));
+                byte alpha=patch.Opacity(strength,road);
                 if (alpha==patch.Printed && (!patch.Pasture || trackTint[offset].r==earth.r)) continue;
                 first=Mathf.Min(first,i);
                 end=i+1;

@@ -117,9 +117,38 @@ namespace Siltline.Editor
             Check(FieldView.PivotShift(0,false,0,0,5).magnitude<.001f,"small turn visibly sank the hips");
         }
 
+        static void Pasture(bool wheel)
+        {
+            var patch=new FieldEffects.Patch { Pasture=true };
+            int cell=wheel ? 3 : 2;
+            var root=new Vector2(.5f,.5f);
+            patch.Press(cell,root,Vector2.right,wheel,0);
+            float first=patch.Flattening(root,0);
+            Check(first>0 && patch.Opacity(patch.Pressure(0),false)==0 &&
+                patch.Flattening(root+Vector2.up*.8f,0)==0,"a single passage missed the grass or wore a broad lane");
+
+            patch.Press(cell,root,Vector2.right,wheel,1);
+            patch.Press(cell,root,Vector2.right,wheel,2);
+            patch.Printed=patch.Opacity(patch.Pressure(2),false);
+            patch.Press(cell,root+Vector2.up*.1f,Vector2.left,wheel,3);
+            float bent=patch.Flattening(root,3);
+            byte worn=patch.Opacity(patch.Pressure(3),false);
+            Check(patch.Printed>0 && worn>patch.Printed && bent>first && patch.Travel==Vector2.left &&
+                patch.Axis==Vector2.right && patch.Point==root,"return passage moved the lane or left grass facing forwards");
+
+            byte fading=patch.Opacity(patch.Pressure(43),false);
+            float rising=patch.Flattening(root,43);
+            Check(fading>0 && fading<worn && rising>0 && rising<bent,"grass stayed pinned as the lane faded");
+            patch.Pressure(0);
+            Check(patch.Flattening(root,0)==rising && patch.Flattening(root,600)==0,
+                "clock reset deepened the bend or prevented regrowth");
+        }
+
         public static void Run()
         {
             Pivot();
+            Pasture(false);
+            Pasture(true);
             var layout=Vale.Load();
             var rail=new Vale.Prop { model="SplitRail", variety="Paddock", size=1, x=31.98f, z=139.5f, yaw=90 };
             var bush=new Vale.Prop { model="Brush", size=1, x=36, z=140 };
