@@ -59,42 +59,58 @@ Shader "Siltline/Wind"
             {
                 float2 q=i.uv.xy*2-1;
                 float chord=1-dot(q,q);
-                if (chord<=0) return 0;
+                if (chord<=0 || i.tint.a==0) return 0;
                 float reach=sqrt(chord);
                 float scene=LinearDepthToEyeDepth(SampleSceneDepth(GetNormalizedScreenSpaceUV(i.clip)));
                 float end=min(reach,(scene-i.eye)/i.uv.z);
                 if (end<=-reach) return 0;
                 float stepLength=(reach+end)/_VolumeSteps;
-                float3 dir=mul((float3x3)UNITY_MATRIX_I_V,float3(0,0,-1));
-                float3 p=mul((float3x3)UNITY_MATRIX_I_V,float3(q,reach-.5*stepLength));
+                float z=reach-.5*stepLength;
+                float3 p=mul((float3x3)UNITY_MATRIX_I_V,float3(q,z));
+                float3 advance=mul((float3x3)UNITY_MATRIX_I_V,float3(0,0,-1))*stepLength;
                 float3 phase=float3(.081,-.27,.12)*i.uv.w;
+                // The view rotation preserves radius. The projection onto
+                // the sun advances by a constant amount along this ray.
+                float sun=dot(p,_MainLightPosition.xyz);
+                float sunStep=dot(advance,_MainLightPosition.xyz);
+                float extinction=-2.2*stepLength*i.tint.a;
                 float through=1,light=0;
                 [loop] for (int j=0;j<(int)_VolumeSteps;j++)
                 {
                     float n=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,p*.52+phase,0).r;
-                    float core=saturate(1-dot(p,p));
+                    float core=max(0,chord-z*z);
                     float density=saturate(core*1.36+(n-.52)*1.82-.22)*saturate(core*6);
-                    // Approximate the optical path to the sun through the
-                    // remaining sphere. Cooler shade collects in the centre.
-                    float sun=dot(p,_MainLightPosition.xyz);
-                    float path=sqrt(core+sun*sun)-sun;
-                    float lit=.48+1.02*exp2(-path*(.76+density));
-                    float absorb=1-exp2(-2.2*density*stepLength*i.tint.a);
-                    light+=through*absorb*lit;
-                    through*=1-absorb;
-                    p+=dir*stepLength;
+                    UNITY_BRANCH if (density>0)
+                    {
+                        float path=sqrt(core+sun*sun)-sun;
+                        float remaining=through*exp2(extinction*density);
+                        light+=(through-remaining)*exp2(-path*(.76+density));
+                        through=remaining;
+                    }
+                    p+=advance;
+                    z-=stepLength;
+                    sun+=sunStep;
                 }
+                // The constant fill sums to the total absorbed fraction.
                 float alpha=1-through;
+                light=.48*alpha+1.02*light;
                 return half4(i.tint.rgb*(SkyFill()*(light/max(.0001,alpha))+i.flash),alpha);
             }
 
             half4 Frag(Varying i):SV_Target
             {
-                UNITY_BRANCH if (i.uv.z>0) return Smoke(i);
+                UNITY_BRANCH if (i.uv.z>0)
+                {
+                    half4 smoke=Smoke(i);
+                    if (smoke.a==0) discard;
+                    return smoke;
+                }
                 half cloud=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv.xy).r;
+                half alpha=i.tint.a*cloud;
+                if (alpha==0) discard;
                 // Keep sparks and hot flashes emissive as the air darkens.
                 half hot=smoothstep(.6,1,max(i.tint.r,max(i.tint.g,i.tint.b)));
-                return half4(i.tint.rgb*lerp(SkyFill()+i.flash,1,hot),i.tint.a*cloud);
+                return half4(i.tint.rgb*lerp(SkyFill()+i.flash,1,hot),alpha);
             }
             ENDHLSL
         }
