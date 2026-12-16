@@ -14,28 +14,29 @@ namespace Siltline.Editor
         [MenuItem("Siltline/Refresh field materials")]
         public static void Prepare()
         {
-            foreach (string image in new[] { "Models/kit", "Rival", "Neutral", "Ground", "Canopy", "Grit", "Wear", "Icons", "Print" })
+            foreach (string image in new[] { "Models/kit", "Rival", "Neutral", "Ground", "Canopy", "Grit", "Wear", "Icons", "Print", "Print_Free" })
             {
                 var importer = (TextureImporter)AssetImporter.GetAtPath(Folder + image + ".png");
                 if (importer == null) continue;
                 // Block compression needs power-of-two sides here: the 2880 px
                 // vale map is stored at 4096 rather than left uncompressed.
                 var scale = image == "Ground" ? TextureImporterNPOTScale.ToLarger : TextureImporterNPOTScale.None;
-                int size = image == "Ground" || image == "Print" ? 4096 : 2048;
+                bool hud = image is "Print" or "Print_Free";
+                int size = image == "Ground" || hud ? 4096 : 2048;
                 bool alpha = image != "Wear" && image != "Ground" && image != "Canopy" && image != "Grit";
                 // The HUD sheet keeps exact pixels. Colour atlases and the wear
                 // normals take BC7: a quarter of the memory, no visible loss.
-                var compression = image == "Icons" || image == "Print"
+                var compression = image == "Icons" || hud
                     ? TextureImporterCompression.Uncompressed : TextureImporterCompression.CompressedHQ;
                 if (importer.npotScale == scale && importer.anisoLevel == 4 && importer.maxTextureSize == size &&
                     importer.alphaIsTransparency == alpha && importer.textureCompression == compression &&
                     (image != "Wear" || importer.textureType == TextureImporterType.NormalMap) &&
-                    (image != "Print" || !importer.mipMapsPreserveCoverage)) continue;
+                    (!hud || !importer.mipMapsPreserveCoverage)) continue;
                 importer.npotScale = scale;
                 importer.anisoLevel = 4;
                 importer.maxTextureSize = size;
                 if (image == "Wear") importer.textureType = TextureImporterType.NormalMap;
-                if (image == "Print") importer.mipMapsPreserveCoverage = false;
+                if (hud) importer.mipMapsPreserveCoverage = false;
                 importer.alphaIsTransparency = alpha;
                 importer.textureCompression = compression;
                 importer.SaveAndReimport();
@@ -57,6 +58,7 @@ namespace Siltline.Editor
                     materials.Add(name,paint=PreparePaint(name));
                 return paint;
             }
+            Paint("Uniform");
             var vehiclePaint=Paint("VehicleWorks");
             if (!vehiclePaint) throw new InvalidOperationException("Missing VehicleWorks paint");
             foreach (var id in AssetDatabase.FindAssets("t:Model", new[] { Folder + "Models" }))
@@ -67,8 +69,8 @@ namespace Siltline.Editor
                 bool readable = Structure.Enterable(model) && !importer.isReadable;
                 bool rigged = Enum.TryParse(model,out Role role) && Profile.Roster[(int)role].Human;
                 // None flattens a skinned model into static geometry. Import
-                // the rival bind pose, but keep takes on the shared rig only.
-                bool uniform=Array.Exists(Profile.Roster,p=>p.Human && p.RivalModel==model);
+                // alternate bind poses, but keep takes on the shared rig only.
+                bool uniform=Array.Exists(Profile.Roster,p=>p.Human && (p.RivalModel==model || p.FreeModel==model));
                 var animation = rigged || uniform ? ModelImporterAnimationType.Legacy : ModelImporterAnimationType.None;
                 bool changed = readable || importer.animationType != animation || importer.importAnimation != rigged;
                 if (readable) importer.isReadable = true;
@@ -125,15 +127,14 @@ namespace Siltline.Editor
         }
 
         // Model art contract: an FBX material slot named N uses Models/N.png (albedo, alpha
-        // as cutout) and Models/N_Normal.png when present. N_Rival.png and N_Neutral.png
-        // repaint opposing and unclaimed models; the runtime falls back to N otherwise.
-        // Materials land in Resources/Field/Materials as N, N_Rival and N_Neutral.
+        // as cutout) and Models/N_Normal.png when present. Optional _Rival, _Neutral and _Free
+        // textures get their own materials. Other models keep the shared paint.
         static Material PreparePaint(string name)
         {
             const string models = Folder + "Models/", materials = Folder + "Materials/";
             if (!AssetDatabase.IsValidFolder(Folder + "Materials")) AssetDatabase.CreateFolder("Assets/Resources/Field","Materials");
             Material first = null;
-            foreach (var side in new[] { "", "_Rival", "_Neutral" })
+            foreach (var side in new[] { "", "_Rival", "_Neutral", "_Free" })
             {
                 string image = models + name + side + ".png";
                 if (!System.IO.File.Exists(image)) continue;

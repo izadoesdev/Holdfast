@@ -11,6 +11,24 @@ To play from source, open the project in Unity **6000.7.0f1**, load
 `Assets/Scenes/LowWater.unity` and press Play. The scene generates the field
 at runtime. The imported art is included; you don't need Blender to play.
 
+### Free Towns
+
+Choose **New battle → Play as → Free Towns (Rebels)** in any mode. Alder is
+the default. Solo play remembers your choice. In LAN co-op the host picks
+the faction for both players. Both computers need the same build.
+
+The Free Towns start with an extra Dorna pickup and operate from a parked
+command bus at FOB Alder. Rangers and civil engineers join the Infantry tab
+on keys **9** and **0**. Building conversions get a 25% work rate bonus.
+The district can issue one Vardan Titan per battle. Cancelling the order
+before it arrives releases the reservation.
+
+In Town Control the Free Towns start with a second squad of volunteers.
+Open the map with **M** and choose **Ring the bell** beside a flag your
+infantry hold uncontested. The flag turns neutral and stops scoring.
+Six local volunteers join your personnel pool at the next delivery.
+You can reclaim the flag, but each town answers only once per battle.
+
 ### LAN co-op
 
 Use the same desktop build on two computers on a trusted local network.
@@ -921,14 +939,24 @@ npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsourc
 .art-env/bin/python Art/sounds.py
 ```
 
-Use `Art/bake.py --only people,machines` for the player and
-`Art/bake.py --only rival_people,rival_machines` for the opposing force.
-Rebuild both after changing shared joints. Each rival uniform uses its
-role's animation clips and has its own two meshes and wardrobe shapes.
+Use `Art/bake.py --only people,machines` for Alder,
+`Art/bake.py --only rival_people,rival_machines` for the resident force and
+`Art/bake.py --only free_people,free_machines` for the Free Towns.
+Rebuild all three after changing shared joints. Each alternate uniform uses
+its role's animation clips and has its own two meshes and wardrobe shapes.
 `Art/bake.py --only Mole,RivalMole` rebuilds the excavator models for both sides.
 Targeted bakes leave `Art/Siltline.blend` unchanged. Baking player infantry
 also updates the corresponding faces in `Art/Muster.png`. Run `Art/hud.py --sheet-only`
-after changing portraits, then **Siltline → Refresh field materials** in Unity.
+after changing portraits, or `Art/hud.py --free-towns` for a Free Towns-only
+update. Then run **Siltline → Refresh field materials** in Unity.
+
+`Art/bake.py --free-towns` packs the separate `Art/FreeTowns.blend` collection
+and renders previews under `Builds/FreeTowns/`. It includes display models
+such as the district crews, inventory, aircraft, railway and river fleet.
+Only the ten infantry roles, twelve ground vehicles and eight field buildings
+are exported to Unity. Barracks, motor pool and watchtower have no separate
+construction orders.
+
 `Art/sounds.py` layers edited recordings in `Art/Field takes.wav` with synthetic
 effects and writes the bank to `Assets/Resources/Field/Sounds` using NumPy and
 SciPy. Keep the recording credits in `Assets/StreamingAssets/Sound credits.txt`

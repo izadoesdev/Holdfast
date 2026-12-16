@@ -90,7 +90,7 @@ namespace Siltline
                 (plan?"Remove this team from the plan":"Cancel replacements and recall any team sent by this request."):
                 Join(cost," and 1 unit slot. Replacements cost the same.");
             float y=row.center.y, height=Mathf.Min(32,row.height-4);
-            Text(unit.Name,row.x+4,y,15,locked?quiet:paper,Type.Heavy,max:84);
+            Text(Game.Company.UnitName(unit),row.x+4,y,15,locked?quiet:paper,Type.Heavy,max:84);
             Text(state??cost,row.x+88,y,14,requested?calm:quiet,max:team==null?132:86);
             if (team!=null)
                 StationButton(new Rect(row.xMax-134,y-height/2,46,height),"Find",Action.LocateTeam,team.Id,ice,team.Call);

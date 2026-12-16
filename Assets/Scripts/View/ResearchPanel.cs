@@ -5,6 +5,7 @@ namespace Siltline
 {
     public sealed partial class FieldHud
     {
+        string Benefit(ResearchNode study) => Game.Rules.FreeTowns ? study.FreeBenefit : study.Benefit;
         internal bool ResearchOpen;
         internal Tech? ResearchFocus;
         internal ResearchNode DisplayedStudy { get; private set; }
@@ -194,7 +195,7 @@ namespace Siltline
                 var r=new Rect(left+pitch*i,row.y,pitch-6,row.height);
                 var remove=new Rect(r.xMax-34,r.y,34,r.height);
                 bool over=Hitbox(new Rect(r.x,r.y,r.width-remove.width,r.height),Action.ShowStudy,
-                    Join(step.Branch,"   /   ",step.Benefit,"   /   Show in tree"),(int)step.Id);
+                    Join(step.Branch,"   /   ",Benefit(step),"   /   Show in tree"),(int)step.Id);
                 bool cut=Hitbox(remove,Action.RemoveStudy,Join("Remove ",step.Name," and goals that require it"),(int)step.Id);
                 Paint(r,over?raised:slate);
                 if (first+i==0) Block(r.x,r.y,3,r.height,ice);
@@ -335,8 +336,8 @@ namespace Siltline
             bool hot=Hitbox(r,Action.Study,id:(int)study.Id);
             bool paused=running && (!f.HasLab || play.Paused);
             var tone=learned?calm:ready||paused?amber:ice;
-            if (hot) hint=learned || running ? study.Benefit : queued ? Join("Show in queue   /   ",study.Benefit) :
-                Join(StudyForecast(f,study.Id),"   /   ",study.Benefit);
+            if (hot) hint=learned || running ? Benefit(study) : queued ? Join("Show in queue   /   ",Benefit(study)) :
+                Join(StudyForecast(f,study.Id),"   /   ",Benefit(study));
             bool compact=r.width<195 || r.height<138;
             bool shortCard=r.height<101;
             float stripHeight=shortCard?24:compact?28:34;
@@ -384,7 +385,7 @@ namespace Siltline
                 Code(duration,left+icon+5,iconY+icon/2,running?ice:paper,compact?13:15);
             }
             Text(study.Name,left,art.yMax-(shortCard?31:compact?34:40),compact?18:21,white,Type.Heavy,max:room);
-            Text(study.Benefit,left,art.yMax-(shortCard?11:compact?13:15),compact?15:17,paper,max:room);
+            Text(Benefit(study),left,art.yMax-(shortCard?11:compact?13:15),compact?15:17,paper,max:room);
             var bar=ready ? hot?white:amber : learned ? new Color32(29,64,54,255) : queued ? slate : ink;
             Paint(strip,bar);
             float y=strip.center.y;

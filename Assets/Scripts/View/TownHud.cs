@@ -29,6 +29,12 @@ namespace Siltline
             play.VehiclesOnly ? "  /  Right-click to move. Only infantry can hold flags." :
             "  /  Click to look, right-click to move");
 
+        void BellButton(Rect row,int index)
+        {
+            StationButton(new Rect(row.xMax+4,row.y+2,112,row.height-4),"Ring the bell",Action.RingBell,index,amber,
+                Phrase("Release this flag for {0} volunteers on the next truck. Once per town.",DeliverySchedule.FirstRecruits));
+        }
+
         string TownTime(int seconds) => seconds<3600 ? Minutes(seconds) :
             Join(Number(seconds/60),seconds%60<10 ? ":0" : ":",Number(seconds%60));
 

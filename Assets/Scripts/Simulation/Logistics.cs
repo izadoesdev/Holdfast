@@ -119,7 +119,10 @@ namespace Siltline
     {
         public readonly int Side;
         public readonly Vector2 Yard;
-        public readonly bool OpenCountry;
+        public readonly bool OpenCountry, FreeTowns;
+        internal int VolunteersDue;
+        internal bool Offers(Role role) => FreeTowns || !Profile.Retired(role);
+        internal string UnitName(Profile unit) => unit.NameFor(FreeTowns);
         public readonly DeliverySchedule Inbound;
         public readonly List<Site> Sites = new List<Site>();
         // A delayed cancellation must never consume the next item in the same slot.
@@ -140,11 +143,12 @@ namespace Siltline
         public Vector2 Rally;
         internal readonly int[] Serials = new int[Profile.Roster.Length];
 
-        public Force(int side,Vector2 yard,string name,float yaw,bool openCountry=false)
+        public Force(int side,Vector2 yard,string name,float yaw,bool openCountry=false,bool freeTowns=false)
         {
             Side = side;
             Yard = yard;
             OpenCountry = openCountry;
+            FreeTowns = freeTowns;
             Inbound = new DeliverySchedule(yard,side);
             // Both sides know where the other's main FOB stands; later buildings
             // have to be found.
@@ -311,8 +315,10 @@ namespace Siltline
             return false;
         }
 
-        string NextCall(Force f,Role role)
+        string NextCall(Force f,Role role,Profile model=null)
         {
+            if (f.FreeTowns)
+                return f.UnitName(model ?? Profile.Roster[(int)role])+" "+(++f.Serials[(int)role]).ToString("00");
             string name=role switch
             {
                 Role.Drone=>"Drone", Role.AntiArmor=>"AT",
@@ -496,7 +502,7 @@ namespace Siltline
                 Map.TrenchHubs.Add(hub);
                 DigPost(hub,w.Yaw);
                 Link(f);
-                Desk(f.Side).LogAt(Ticks,post.Name+(f.Side>0 ? " ready / "+WatchSummary(w.Watch) : " ready"),position:post.Position);
+                Desk(f.Side).LogAt(Ticks,post.Name+(f.Side>0 ? " ready / "+WatchSummary(w.Watch,f.FreeTowns) : " ready"),position:post.Position);
                 return;
             }
             if (!w.Conversion)
@@ -584,6 +590,7 @@ namespace Siltline
             {
                 f.Supplies+=f.DeliveryStores;
                 f.Personnel+=recruits;
+                f.VolunteersDue=0;
                 f.Sites[0].Ammo=Mathf.Min(2400+f.Bonus(Tech.Warehouse),f.Sites[0].Ammo+360+f.Bonus(Tech.Pallets));
                 desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{f.DeliveryStores} supplies  +{recruits} personnel  /  ammo stocked",
                     position:f.Sites[0].Position);

@@ -825,7 +825,7 @@ def sample(clip,t,role):
     return pose
 
 
-def key_motion(rig,rest,role):
+def key_motion(rig,rest,role,stand_only=False):
     scene = bpy.context.scene
     scene.render.fps = FPS
     scene.frame_start = 0
@@ -866,6 +866,9 @@ def key_motion(rig,rest,role):
                 if key in PROPS:
                     bone.scale = (1,)*3 if visible else (.0001,)*3
                     bone.keyframe_insert("scale",frame=frame+j,group=key)
+            if stand_only:
+                scene.frame_set(0)
+                return
         frame += length+3
     scene.frame_end = frame-3
     scene.frame_set(0)
@@ -893,11 +896,15 @@ def export_character(model,material):
         bake_anim_force_startend_keying=True,bake_anim_simplify_factor=.1,path_mode="RELATIVE")
     # In a full bake also use the shared action for the editable .blend.
     if not animated:
-        source = bpy.data.objects.get(model.name.removeprefix("Rival")+"_Rig")
+        source = bpy.data.objects.get(model.name.removeprefix("Rival").removeprefix("Free")+"_Rig")
         if source and source.animation_data:
             motion = rig.animation_data_create()
             motion.action = source.animation_data.action
             motion.action_slot = source.animation_data.action_slot
+        elif model.name.startswith("Free"):
+            # The FBX shares the base clips. Pose the portrait after export
+            # so spare wardrobe pieces are folded away just as they are in play.
+            key_motion(rig,rest,model.name.removeprefix("Free"),stand_only=True)
     for obj in group.objects:
         obj.hide_render = obj.name.endswith("_LOD1")
     return group

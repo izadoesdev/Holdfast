@@ -105,6 +105,19 @@ namespace Siltline
             }
         }
 
+        // Sending the town staff away releases its flag. The people arrive
+        // through the existing freight lane and can only volunteer once.
+        internal bool Called { get; private set; }
+        internal bool CanRing => !Called && Owner>0 && !Contested && Claim==0 && VacantSeconds==0;
+
+        internal void CallVolunteers(int tick)
+        {
+            Called=true;
+            previousHolder=Owner;
+            Owner=Scoring=0;
+            LastActivity=tick;
+        }
+
         internal bool Abandoned { get; private set; }
         internal int LastActivity { get; private set; }
 
@@ -203,6 +216,19 @@ namespace Siltline
         public IReadOnlyList<Town> Towns => towns;
         public int CompanyScore { get; private set; }
         public int RivalScore { get; private set; }
+
+        internal string RingBell(int index)
+        {
+            if (Winner!=0 || !Rules.FreeTowns || (uint)index>=towns.Length || !towns[index].CanRing)
+                return "No volunteers available";
+            var town=towns[index];
+            town.CallVolunteers(Ticks);
+            int count=DeliverySchedule.FirstRecruits;
+            Company.VolunteersDue+=count;
+            Headquarters.LogAt(Ticks,$"{town.Name} released / {count} volunteers on the next delivery",position:town.Center);
+            ResidentDesk.LogAt(Ticks,town.Name+" neutralized",position:town.Center);
+            return null;
+        }
 
         void ScoreTowns()
         {

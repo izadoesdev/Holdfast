@@ -28,6 +28,7 @@ namespace Siltline
         public readonly Tech Id;
         public readonly Tech? Requires;
         public readonly string Branch, Name, Benefit;
+        internal readonly string FreeBenefit;
         public readonly int Cost, Seconds, Amount;
         public readonly Role Subject;
         public readonly Role? Unlock;
@@ -50,6 +51,13 @@ namespace Siltline
                 Role.AFV => "Unlock Swift and Marten",
                 _ => "Unlock "+Profile.Roster[(int)subject].Name
             });
+            FreeBenefit=benefit!=null ? Benefit : subject switch
+            {
+                Role.IFV => "Unlock Wolf and Bear",
+                Role.AFV => "Unlock Signal and Broadcast",
+                Role.Tank => "One Titan per match",
+                _ => "Unlock "+Profile.Roster[(int)subject].NameFor(true)
+            };
         }
 
         public static readonly ResearchNode[] Tree =
@@ -257,11 +265,12 @@ namespace Siltline
             return (cost,work,elapsed);
         }
 
-        public bool CanRecruit(Role role) => !Profile.Retired(role) &&
+        public bool CanRecruit(Role role) => Offers(role) &&
             (ResearchNode.RequiredFor(role) is not ResearchNode study || Learned(study.Id));
         public int DeliveryStores => DeliverySchedule.Stores+Bonus(Tech.Freight);
         public int DeliveryRecruits => DeliverySchedule.Recruits+Bonus(Tech.Volunteers);
-        public int NextRecruits => Inbound.Deliveries==0 ? DeliverySchedule.FirstRecruits+Bonus(Tech.Volunteers) : DeliveryRecruits;
+        public int NextRecruits => VolunteersDue+(Inbound.Deliveries==0
+            ? DeliverySchedule.FirstRecruits+Bonus(Tech.Volunteers) : DeliveryRecruits);
         public int QueueLimit => Production.QueueLimit+Bonus(Tech.Scheduling);
         public int ConvoySeconds => Production.ConvoySeconds-Bonus(Tech.Staging);
         internal int ResupplyReach => 20+Bonus(Tech.Distribution);
@@ -301,7 +310,7 @@ namespace Siltline
                 StructureType.Bunker or StructureType.MGNest => Bonus(Tech.Shelters),
                 _ => 0
             };
-            if (conversion) bonus+=Bonus(Tech.Conversions);
+            if (conversion) bonus+=Bonus(Tech.Conversions)+(FreeTowns ? 25 : 0);
             if (role==Role.Mole && type!=StructureType.Trench) bonus+=Bonus(Tech.Surveyors);
             if (role is not (Role.Engineer or Role.Specialist or Role.Mole)) bonus+=Bonus(Tech.CrewTools);
             return 1+bonus/100f;
@@ -527,7 +536,7 @@ namespace Siltline
             StudyTicksLeft=0;
         }
 
-        public string ResearchError(Role role) => Profile.Retired(role) ? "Unit retired" : CanRecruit(role) ? null :
+        public string ResearchError(Role role) => !Offers(role) ? "Unit retired" : CanRecruit(role) ? null :
             "Research "+ResearchNode.For(NextStudy(ResearchNode.RequiredFor(role).Id)).Name+" first";
     }
 

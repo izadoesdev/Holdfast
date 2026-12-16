@@ -14,6 +14,7 @@ SIDES = (-1, 1)
 LIVERIES = {
     "": ("bca481", "8e7c60", "78644c", "286eb1", "938364"),
     "_Rival": ("57664b", "404d3d", "554f3e", "cd502e", "566047"),
+    "_Free": ("69776c", "48554d", "876e52", "ce8e32", "8f8469"),
     "_Neutral": ("898b85", "616360", "696356", "b2afa0", "71746d"),
 }
 COLORS = {
@@ -216,6 +217,9 @@ def surface(key, livery, vehicle=False):
         if rival:
             for a in (56,122):
                 draw.polygon([(a,181),(a+29,181),(a+80,75),(a+51,75)],"#ebe9d4")
+        elif livery==LIVERIES["_Free"]:
+            for y in (72,116,160):
+                draw.rectangle((46,y,210,y+23),"#eee9d6")
         else:
             draw.line([(60,167),(128,98),(196,167)], "#d9d4bb", 25, joint="curve")
     if key == "aid":

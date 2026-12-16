@@ -122,7 +122,7 @@ namespace Siltline
             string issue=mortar || drone ? null : SpecialistStatus(g);
             string title=mortar ? Join("Mortars  /  ",missionReach) :
                 drone ? g.Scouting ? Phrase("Drone  /  {0} in view",droneContacts.Count) : Activity(g) :
-                issue ?? Join(g.Stats.Name,Phrase("  /  {0} m",Mathf.RoundToInt(team.People[0].Range)));
+                issue ?? Join(Game.Company.UnitName(g.Stats),Phrase("  /  {0} m",Mathf.RoundToInt(team.People[0].Range)));
             string first=mortar ? "Red dashes   Too close" : drone ? "White dashes   Patrol" : "Blue dashes   Range";
             string second=mortar ? "Gold line   Target" : drone ? "Blue rings   In view" : "White ring   Last report";
             float step=Mathf.Min(23,slot.height/4);

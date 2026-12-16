@@ -118,13 +118,6 @@ PORTRAITS = models+["Bust"+key for key in infantry]+[
     # Vehicle variants start at slot 44 in Profile.Orders order.
     "Bradley","Marten","Bowser","Highland"]
 assert len(PORTRAITS)<=48, "portrait sheet overlaps icons"
-for i,name in enumerate(PORTRAITS):
-    source = FIELD/"Portraits"/(name+".png")
-    if not source.exists():
-        continue
-    img = Image.open(source).convert("RGBA")
-    sheet.paste(img.resize((236,236),Image.Resampling.LANCZOS),(8+i%8*254,1196+i//8*254))
-
 # Dot, circular border and a soft mask for map labels and unobtrusive shadows.
 draw.ellipse((1700,650,1828,778),fill="white")
 draw.ellipse((1850,650,1978,778),outline="white",width=11)
@@ -133,11 +126,23 @@ for j in range(256):
 
 # people.LIVERY roles × 12 individual portraits, 4 px of padding around each
 # face, 16 to a row: 9 roles fill 7 rows, down to the bottom edge at 4096.
-muster = Image.open(ROOT/"Art"/"Muster.png")
-assert 3200+muster.height <= sheet.height, muster.size
-sheet.paste(muster,(0,3200))
-sheet.save(FIELD/"Print.png")
-if "--sheet-only" not in sys.argv:
+free_only = "--free-towns" in sys.argv
+if free_only:
+    # Preserve the current maps, icons and shared works on a faction-only bake.
+    sheet = Image.open(FIELD/"Print.png").convert("RGBA")
+for prefix in (("Free",) if free_only else ("","Free")):
+    for i,name in enumerate(PORTRAITS):
+        card = "Bust"+prefix+name[4:] if name.startswith("Bust") else prefix+name
+        source = FIELD/"Portraits"/(card+".png")
+        if prefix and name in ("Cut","Frame","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores"):
+            continue  # Shared works retain the first sheet's portraits.
+        img = Image.open(source).convert("RGBA")
+        sheet.paste(img.resize((236,236),Image.Resampling.LANCZOS),(8+i%8*254,1196+i//8*254))
+    muster = Image.open(ROOT/"Art"/(prefix+"Muster.png"))
+    assert 3200+muster.height <= sheet.height, muster.size
+    sheet.paste(muster,(0,3200))
+    sheet.save(FIELD/("Print_Free.png" if prefix else "Print.png"))
+if not free_only and "--sheet-only" not in sys.argv:
     (FIELD/"Widths.json").write_text(json.dumps(metrics,indent=1))
     streaming = ROOT/"Assets"/"StreamingAssets"
     streaming.mkdir(parents=True,exist_ok=True)

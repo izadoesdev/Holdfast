@@ -160,6 +160,13 @@ namespace Siltline
             Input();
             yield return null;
             Frame(Panel.Setup);
+            Check(field.Setup.FreeTowns==(read==1),"wrong default or saved faction");
+            Input(click:Action.Faction,id:read==0?1:0);
+            yield return null;
+            Frame(Panel.Setup);
+            Input();
+            yield return null;
+            Frame(Panel.Setup);
             var difficulty=read==0?Difficulty.Regular:Difficulty.Easy;
             Input(click:Action.Rival,id:(int)difficulty);
             yield return null;
@@ -183,6 +190,7 @@ namespace Siltline
             Check(field.Game.Rules.Mode==mode && field.Game.Rules.Rival==difficulty && !field.Paused,"wrong match");
             for (int battle=0;battle<3;battle++)
             {
+                Check(field.Game.Rules.FreeTowns==(read==0),"faction lost on deploy or restart");
                 var focus=field.Rig.Focus;
                 Input(Key.D);
                 yield return null;

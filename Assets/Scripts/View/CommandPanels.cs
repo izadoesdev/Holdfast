@@ -28,6 +28,7 @@ namespace Siltline
         internal void ResetPanels()
         {
             detailGroup=null;
+            UsePortraits(Game.Rules.FreeTowns);
             award=lastEarned=0;
         }
 
@@ -83,7 +84,10 @@ namespace Siltline
                 new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet) })
         };
         static readonly Choice[] fieldBase=System.Array.FindAll(tabs[0].cards,c=>c.Id!=(int)Works.Research);
-        Choice[] Cards => Tab==0 && Game.Company.OpenCountry ? fieldBase : tabs[Tab].cards;
+        static readonly Choice[] volunteers=new List<Choice>(tabs[2].cards)
+            {new(Role.Scout),new(Role.Specialist)}.ToArray();
+        Choice[] InfantryCards => Game.Rules.FreeTowns ? volunteers : tabs[2].cards;
+        Choice[] Cards => Tab==0 && Game.Company.OpenCountry ? fieldBase : Tab==2 ? InfantryCards : tabs[Tab].cards;
         internal void ShowBlueprint(Works type,bool numbered)
         {
             for (int i=0;i<2;i++)
@@ -207,7 +211,7 @@ namespace Siltline
                 if (busy.TryGetValue(Game.Sites[i],out int lane)) lanes[lane]=i;
             // Share a line between FOBs only on short displays. The longest
             // list must still have a usable target for every order.
-            float room=bottom-top-26*tabs[2].cards.Length;
+            float room=bottom-top-26*InfantryCards.Length;
             int rowsAvailable=Mathf.Max(1,Mathf.FloorToInt(room/24));
             int columns=1+(lanes.Count-1)/rowsAvailable;
             int rows=(lanes.Count+columns-1)/columns;
@@ -589,11 +593,14 @@ namespace Siltline
             {
                 var town=Game.Towns[i];
                 var row=new Rect(area.x,y+i*pitch,area.width,pitch-2);
+                bool bell=Game.Rules.FreeTowns && town.CanRing;
+                if (bell) row.width-=116;
                 bool hot=Hitbox(row,Action.Town,TownHint(town),i);
                 Paint(row,hot?raised:slate);
                 Block(row.x,row.y,3,row.height,OwnerTint(town.Owner));
-                Text(town.Name,row.x+12,row.center.y,16,white,Type.Heavy,max:140);
-                Text(TownStatus(town),row.xMax-8,row.center.y,15,town.Contested?amber:quiet,align:Align.Right,max:144);
+                Text(town.Name,row.x+12,row.center.y,16,white,Type.Heavy,max:bell ? row.width-65 : 140);
+                Text(TownStatus(town),row.xMax-8,row.center.y,15,town.Contested?amber:quiet,align:Align.Right,max:bell ? 50 : 144);
+                if (bell) BellButton(row,i);
             }
         }
 
@@ -645,7 +652,7 @@ namespace Siltline
                     float height=Mathf.Min(36,c.height-4);
                     StationButton(new Rect(c.xMax-48,c.center.y-height*.5f,48,height),
                         Join(Pair(current+1,models.Length)," >"),Action.NextModel,family,ice,
-                        Join("Switch to ",next.Name,"  /  ",next.Description));
+                        Join("Switch to ",Game.Company.UnitName(next),"  /  ",next.Description));
                     c.width-=50;
                 }
                 bool over=Hitbox(c,choice.Command,null,choice.Id);
@@ -742,6 +749,7 @@ namespace Siltline
             string error=check.result.Error;
             int seconds=fleet?f.ConvoySeconds:f.DispatchSeconds(role);
             bool complete=fleet && Game.Inbound.Fleet>=4;
+            bool issued=f.FreeTowns && role==Role.Tank && f.Serials[(int)role]>0;
             if (over)
             {
                 string purpose=fleet?"Convoy truck / Shortens the next delivery cycle":UnitDescription(unit);
@@ -764,8 +772,9 @@ namespace Siltline
                 if (Outpost!=null && places<unit.Members) note="No space";
                 else if (full) note="No unit slots";
             }
-            Card(c,Picture(unit),fleet?"More deliveries":unit.Name,complete?"MAX":Number(price),
-                complete?0:fleet?3:unit.Personnel,check.result.Missing,over,n>0,index,note,next.HasValue,bust:unit.Human);
+            if (issued) note="Already issued";
+            Card(c,Picture(unit),fleet?"More deliveries":f.UnitName(unit),issued?"-":complete?"MAX":Number(price),
+                complete || issued?0:fleet?3:unit.Personnel,check.result.Missing,over,n>0,index,note,next.HasValue || issued,bust:unit.Human);
         }
 
         void Card(Rect c,int picture,string name,string cost,int staff,MissingResource missing,bool over,bool active,int index,string note,
@@ -966,8 +975,12 @@ namespace Siltline
             }
         }
 
-        static bool NamedByRole(Group g) => g.Call.StartsWith(g.Stats.Name,System.StringComparison.Ordinal) &&
-            (g.Call.Length==g.Stats.Name.Length || g.Call[g.Stats.Name.Length]==' ');
+        bool NamedByRole(Group g)
+        {
+            string name=Game.Company.UnitName(g.Stats);
+            return g.Call.StartsWith(name,System.StringComparison.Ordinal) &&
+                (g.Call.Length==name.Length || g.Call[name.Length]==' ');
+        }
 
         // The roster shares the order drawer. Selection stays in the field,
         // so selecting a specialist never steals rows or moves the page buttons.
@@ -1043,7 +1056,7 @@ namespace Siltline
             string age=ReportLabel(g.ReportedAt);
             if (g.ReportedAt>=0 && g.ReceivedAt-g.ReportedAt>=20)
                 age=Join(age,Phrase(" ({0}s in transit)",(g.ReceivedAt-g.ReportedAt)/20));
-            string title=NamedByRole(g) ? g.Call : Join(g.Call,"  /  ",g.Stats.Name);
+            string title=NamedByRole(g) ? g.Call : Join(g.Call,"  /  ",Game.Company.UnitName(g.Stats));
             return Join(title,"  /  ",state,Join("  /  ",age));
         }
 
@@ -1247,7 +1260,7 @@ namespace Siltline
             else if (g.Role is Role.Sniper or Role.AntiArmor)
             {
                 var issue=SpecialistStatus(g);
-                state=Join(issue ?? AmmoReadout(g) ?? g.Stats.Name,
+                state=Join(issue ?? AmmoReadout(g) ?? Game.Company.UnitName(g.Stats),
                     issue==null ? Phrase("  /  {0} m reach",Mathf.RoundToInt(team.People[0].Range)) : "",
                     report.HasValue ? "  /  Last reported target" : "  /  No reported target");
                 detail=report is Sighting focus ? ReportDetail(focus) : issue!=null ? "Select a team member for details." :
@@ -1336,8 +1349,8 @@ namespace Siltline
             float nameEnd=cx-(capacity>0?146:10);
             Text(call,left+30,r.y+22,19,white,Type.Heavy,spacing:.6f,max:nameEnd-left-30);
             float nameX=left+38+Length(call,19,Type.Heavy,.6f);
-            if (!NamedByRole(g) && nameEnd-nameX>=Length(g.Stats.Name,12))
-                Text(g.Stats.Name,nameX,r.y+23,14,quiet,max:nameEnd-nameX);
+            if (!NamedByRole(g) && nameEnd-nameX>=Length(Game.Company.UnitName(g.Stats),12))
+                Text(Game.Company.UnitName(g.Stats),nameX,r.y+23,14,quiet,max:nameEnd-nameX);
             if (capacity>0)
             {
                 string alert=StockAlert(g);
@@ -1489,7 +1502,7 @@ namespace Siltline
             string job=member.Family switch
             {
                 Role.AntiArmor => "Launcher", Role.Guard => "Gunner", Role.Sniper => "Marksman",
-                Role.Line => "Rifleman", _ => member.Name
+                Role.Line => Game.Rules.FreeTowns ? "Volunteer" : "Rifleman", _ => Game.Company.UnitName(member)
             };
             Text(job,left+352,r.y+23,14,quiet,max:120);
             Text(PersonLine(p),left,r.y+46,15,StatusTint(p),max:r.xMax-left-130);

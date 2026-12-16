@@ -51,6 +51,7 @@ namespace Siltline
         public int Left, Cost, Staff;
         internal int BlockedSince=-1;
         public bool Fleet, Waiting;
+        internal bool FreeTowns;
         public int Seconds => (Left+TicksPerSecond-1)/TicksPerSecond;
         internal int DispatchSeconds=ConvoySeconds;
         internal int DurationTicks => TicksPerSecond*DispatchSeconds;
@@ -86,7 +87,7 @@ namespace Siltline
         internal int RefundIn(int tick) => BlockedSince<0 ? -1 :
             Mathf.Max(0,RefundSeconds-(tick-BlockedSince)/TicksPerSecond);
         internal int Slots => Fleet ? 0 : 1;
-        public string Name => Fleet ? "Convoy truck" : Stats.Name;
+        public string Name => Fleet ? "Convoy truck" : Stats.NameFor(FreeTowns);
     }
 
     internal sealed partial class Person
@@ -174,6 +175,12 @@ namespace Siltline
                 string error=f.ResearchError(role);
                 if (error!=null) return new OrderCheck(error);
                 if (post!=null && PostError(f,role,post) is string reason) return new OrderCheck(reason);
+                if (f.FreeTowns && role==Role.Tank)
+                {
+                    if (f.Serials[(int)role]>0) return new OrderCheck("District Titan already issued");
+                    foreach (var job in f.Queue)
+                        if (job.Role==role) return new OrderCheck("District Titan already reserved");
+                }
             }
 
             var source=f.ProductionSite(out int depth,fleet,post);
@@ -220,7 +227,7 @@ namespace Siltline
             if (error!=null) return error;
             // Keep the dispatch time, FOB and any destination post the player
             // chose. Research and base changes only affect subsequent orders.
-            var item=new Production { Stats=unit, Source=order.source, Outpost=post, Request=request, Fleet=fleet, Waiting=order.waiting,
+            var item=new Production { Stats=unit, FreeTowns=f.FreeTowns, Source=order.source, Outpost=post, Request=request, Fleet=fleet, Waiting=order.waiting,
                 Cost=order.cost, Staff=order.staff, DispatchSeconds=fleet ? f.ConvoySeconds : f.DispatchSeconds(role) };
             // Open districts bring reinforcements in alongside the freight lane.
             // Use the fixed approach even when the truck is on its return leg.
@@ -394,7 +401,7 @@ namespace Siltline
 
         Section Muster(Force f,Role role,Vector2 entry,string source,Production order=null,Vector2 leg=default)
         {
-            var s=Add(f.Side,order?.Stats ?? Profile.Roster[(int)role],NextCall(f,role),entry,order:order,leg:leg);
+            var s=Add(f.Side,order?.Stats ?? Profile.Roster[(int)role],NextCall(f,role,order?.Stats),entry,order:order,leg:leg);
             Desk(f.Side).Units[s.Id].Place=s.Accepted.Place=source;
             Desk(f.Side).LogAt(Ticks,order?.Main==true ? $"{s.Call} inbound to {source}" : $"{s.Call} ready at {source}",
                 position:order?.Source.Position ?? entry);

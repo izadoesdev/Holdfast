@@ -1,4 +1,4 @@
-"""Alder infantry textiles. Two dye lots, one set of UVs and one physical relief map."""
+"""Infantry textiles. Three dye lots, one set of UVs and one physical relief map."""
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -84,6 +84,15 @@ def insignia(key):
     return np.asarray(mask,dtype="f")/255
 
 
+FREE = {
+    "cloth":"394e60", "sleeve":"536e81", "smock":"606742", "leaf":"4c553b",
+    "canvas":"867552", "lid":"76735c", "bag":"696349", "pad":"373e40",
+    "web":"494939", "pocket":"635c46", "flap":"867e5f", "strap":"765638",
+    "tape":"da9627", "binding":"985c17", "scarf":"484643", "roll":"455969",
+    **{role:"aa6c1b" for role in ROLES if role!="Medic"},
+}
+
+
 def swatch(key, team, seed):
     """The paint and the heights use the same seams, never the same shadows."""
     rng = np.random.default_rng(seed)
@@ -92,7 +101,11 @@ def swatch(key, team, seed):
     y,x = np.mgrid[:TILE,:TILE].astype("f")
     # mesh.Part.face insets the UV island by .068 to protect coarser mips.
     edge = np.minimum.reduce((x,y,255-x,255-y))-17
-    pixels = np.broadcast_to(rgb(PALETTE[key][team]),(TILE,TILE,3)).copy()
+    free = team==2
+    if free:
+        team = 0
+    dye = FREE.get(key, PALETTE[key][0]) if free else PALETTE[key][team]
+    pixels = np.broadcast_to(rgb(dye),(TILE,TILE,3)).copy()
     variation = rng.normal(0,2.1,x.shape).astype("f")
     value = variation+4*grain(6)
     height = .014*variation
@@ -115,6 +128,8 @@ def swatch(key, team, seed):
                 dye = dye[(y//step*step).astype(int),(x//step*step).astype(int)]
             cutoff = ((.03,.2,.28,.63,.7),(-.03,.3,.23,.47,.59))[team]
             cover = np.clip((dye-cutoff[i])*19,0,1)
+            if free:
+                continue  # Keep the same yarn and fold samples under plain dyes.
             pixels += (rgb(tint)-pixels)*(strength*cover)[:,:,None]
 
     if key in ("cloth","sleeve","lid","canvas","smock","bag","roll","linen","light","dust","collar","scarf","leaf"):
@@ -156,6 +171,10 @@ def swatch(key, team, seed):
             val = np.minimum(y-17,238-y)
             value += 5*np.sin(.56*x)+10*np.cos(.044*x)-16*(val<12)
             height += .11*np.sin(.56*x)+.27*np.sin(.05*x)
+        if free and key=="tape":
+            # The band wraps once. Repeat the town mark around the arm.
+            bars = (abs((x-17)%55-27)<14) & (abs(y-128)<65) & (abs((y-128+23)%46-23)<11)
+            pixels[bars] = rgb("f4f1df")
         if key=="molle":
             row = (y-17)%45
             tack = ((x-17)%39<4)&(row>15)
@@ -230,7 +249,7 @@ def swatch(key, team, seed):
 def paint_uniform():
     size = (UNIFORM.columns*TILE, UNIFORM.rows*TILE)
     bump = Image.new("RGB",size,(128,128,255))
-    for team,suffix in enumerate(("", "_Rival")):
+    for team,suffix in enumerate(("", "_Rival", "_Free")):
         sheet = Image.new("RGB",size)
         for i,(key,(col,row)) in enumerate(UNIFORM.tiles.items()):
             pigment,normal = swatch(key,team,743+i)

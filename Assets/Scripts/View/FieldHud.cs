@@ -86,9 +86,7 @@ namespace Siltline
             rect.pivot = Vector2.up;
             rect.offsetMin = rect.offsetMax = Vector2.zero;
             graphic.raycastTarget = false;
-            graphic.sheet = Resources.Load<Texture2D>("Field/Print");
-            graphic.sheet.filterMode = FilterMode.Trilinear;
-            graphic.sheet.mipMapBias = -.76f;
+            graphic.UsePortraits(game.Setup.FreeTowns);
             graphic.printMaterial = new Material(Resources.Load<Shader>("Field/Ink"));
             graphic.material = graphic.printMaterial;
             var data = JsonUtility.FromJson<Metrics>(Resources.Load<TextAsset>("Field/Widths").text);
@@ -96,6 +94,16 @@ namespace Siltline
             graphic.play = game;
             graphic.SetMaterialDirty();
             return graphic;
+        }
+
+        void UsePortraits(bool freeTowns)
+        {
+            var next=Resources.Load<Texture2D>(freeTowns ? "Field/Print_Free" : "Field/Print");
+            if (sheet==next) return;
+            sheet=next;
+            sheet.filterMode=FilterMode.Trilinear;
+            sheet.mipMapBias=-.76f;
+            SetMaterialDirty();
         }
 
         protected override void OnDestroy()

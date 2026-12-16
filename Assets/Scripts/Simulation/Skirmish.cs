@@ -57,7 +57,7 @@ namespace Siltline
             }
             var camp = layout.home;
             var other = Battlefield.Mirror(camp);
-            Company = new Force(1,camp,"FOB Alder",-17,layout.OpenCountry);
+            Company = new Force(1,camp,"FOB Alder",-17,layout.OpenCountry,rules.FreeTowns);
             Rival = new Force(-1,other,"FOB Thorn",163,layout.OpenCountry);
             Company.Supplies = Rival.Supplies = rules.Supplies;
             sides = new[]{ Company, Rival };
@@ -79,13 +79,26 @@ namespace Siltline
                     Add(f.Side,Role.Line,NextCall(f,Role.Line),f.Yard+toward*19+Vector2.up*6*f.Side);
                 // Append the field truck so infantry keep their starting hotkey.
                 // Scheduled freight has its own drivers and reserved approach.
-                if (!FindBay(f,Role.Hauler,out var truck))
-                    throw new System.InvalidOperationException($"No clear starting truck bay at {home.Name}");
-                Add(f.Side,Role.Hauler,NextCall(f,Role.Hauler),truck);
+                Park(Role.Hauler);
+                if (f.FreeTowns)
+                {
+                    if (rules.Towns) Park(Role.Line);
+                    Park(Role.Warden);
+                }
+
+                void Park(Role role)
+                {
+                    if (!FindBay(f,role,out var at))
+                        throw new System.InvalidOperationException($"No clear starting space for {role} at {home.Name}");
+                    Add(f.Side,role,NextCall(f,role),at);
+                }
             }
             OpeningCount=Company.Count;
             var goal=layout.OpenCountry ? "flag" : "town";
             var direction=layout.OpenCountry ? (other.y>camp.y ? "northeast" : "southeast") : "east";
+            if (rules.FreeTowns)
+                Headquarters.LogAt(0,rules.Towns ? "Free Towns / Hold a flag, then ring the bell on the map for local volunteers."
+                    : "Free Towns / Dorna pickup ready. Crews convert buildings 25% faster.");
             Headquarters.LogAt(0,rules.Towns ? $"Infantry ready. Right-click a {goal} to send them." :
                 $"FOB Alder ready. The resident force holds FOB Thorn in the {direction}.");
         }
@@ -772,12 +785,14 @@ namespace Siltline
             void Mix(int v) { h = (h ^ (uint)v) * 1099511628211; }
             void Real(float v) => Mix(System.BitConverter.SingleToInt32Bits(v));
             Mix(Ticks); Mix(Winner); Mix((int)seed);
+            if (Rules.FreeTowns) Mix(Company.VolunteersDue);
             if (Rules.Towns)
             {
                 Mix(CompanyScore); Mix(RivalScore);
                 foreach (var town in towns)
                 {
                     Mix(town.Owner); Mix(town.Claim); Mix(town.Contested?1:0); Mix(town.Scoring); Mix(town.VacantSeconds);
+                    if (Rules.FreeTowns) Mix(town.Called ? 1 : 0);
                 }
             }
             foreach (var f in sides)

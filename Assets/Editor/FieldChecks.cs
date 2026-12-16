@@ -610,23 +610,25 @@ namespace Siltline.Editor
         {
             MarkLayers();
             foreach (var unit in Profile.Orders)
+            foreach (var free in new[]{false,true})
             {
                 var role=unit.Family;
+                var variant=free ? unit.FreeModel : unit.RivalModel;
                 var model=Resources.Load<GameObject>("Field/Models/"+unit.Model);
-                var rival=Resources.Load<GameObject>("Field/Models/"+unit.RivalModel);
-                Require(model && Resources.Load<Texture2D>("Field/Portraits/"+unit.Model),"missing art: "+unit.Model);
-                Require(rival && rival!=model,"missing opposing art: "+unit.RivalModel);
+                var rival=Resources.Load<GameObject>("Field/Models/"+variant);
+                Require(model && Resources.Load<Texture2D>("Field/Portraits/"+(free ? variant : unit.Model)),"missing art: "+unit.Model);
+                Require(rival && rival!=model,"missing opposing art: "+variant);
                 if (!unit.Human)
                 {
                     void Pivot(string part)
                     {
                         Require(model.transform.Find(unit.Model+"_"+part),unit.Model+" missing "+part);
-                        Require(rival.transform.Find(unit.RivalModel+"_"+part),unit.RivalModel+" missing "+part);
+                        Require(rival.transform.Find(variant+"_"+part),variant+" missing "+part);
                     }
                     var shell=role==Role.Mole ? "_Cab" : "";
                     var hull=model.transform.Find(unit.Model+shell).GetComponent<MeshFilter>().sharedMesh;
-                    var other=rival.transform.Find(unit.RivalModel+shell).GetComponent<MeshFilter>().sharedMesh;
-                    Require(other.vertexCount!=hull.vertexCount && unit.RivalName!=unit.Name,
+                    var other=rival.transform.Find(variant+shell).GetComponent<MeshFilter>().sharedMesh;
+                    Require(other.vertexCount!=hull.vertexCount && (free ? unit.NameFor(true) : unit.RivalName)!=unit.Name,
                         unit.Model+" has no distinct opposing body or name");
                     Pivot("Debris");
                     Pivot("Breach");
@@ -652,9 +654,9 @@ namespace Siltline.Editor
                     if (role==Role.Hauler) { Pivot("Freight"); Pivot("Canopy"); Pivot("Bow_Detail"); }
                     continue;
                 }
-                Require(Resources.Load<Texture2D>("Field/Portraits/Bust"+role),"missing bust: "+role);
+                Require(Resources.Load<Texture2D>("Field/Portraits/Bust"+(free ? variant : unit.Model)),"missing bust: "+role);
                 var skins=model.GetComponentsInChildren<SkinnedMeshRenderer>();
-                var uniforms=FieldView.RivalUniform(unit);
+                var uniforms=FieldView.LoadUniform(variant);
                 var opposing=rival.GetComponentsInChildren<SkinnedMeshRenderer>();
                 Require(Array.Exists(skins,s=>s.name.EndsWith("_LOD1") && s.bones.Length>=13) &&
                     Array.Exists(skins,s=>!s.name.EndsWith("_LOD1") && s.bones.Length>=13),role+" near/far skins");
@@ -662,7 +664,7 @@ namespace Siltline.Editor
                 {
                     var mesh=skin.name.EndsWith("_LOD1") ? uniforms.far : uniforms.near;
                     var alternate=Array.Find(opposing,s=>s.sharedMesh==mesh);
-                    Require(mesh && alternate,$"{unit.RivalModel} missing {skin.name} among {opposing.Length} imported skins");
+                    Require(mesh && alternate,$"{variant} missing {skin.name} among {opposing.Length} imported skins");
                     Require(mesh.vertexCount!=skin.sharedMesh.vertexCount,skin.name+" reused the same uniform");
                     // The imported order matters when sharing a rig. A skin
                     // with the right joint names in the wrong slots tears.
@@ -673,7 +675,7 @@ namespace Siltline.Editor
                     Require(otherBones.Length==bones.Length && otherBind.Length==bind.Length,skin.name+" skeleton mismatch");
                     for (int i=0;i<bones.Length;i++)
                         Require(bones[i].name==otherBones[i].name && bind[i]==otherBind[i],
-                            skin.name+" different rival binding at "+bones[i].name);
+                            skin.name+" different alternate binding at "+bones[i].name);
                     foreach (string side in new[]{"L","R"})
                         foreach (string joint in new[]{"Pad","Thumb","Index","IndexTip","Fingers","FingerTips"})
                             Require(Array.Exists(skin.bones,b=>b && b.name==joint+side),skin.name+" missing "+joint+side);
@@ -687,7 +689,7 @@ namespace Siltline.Editor
                     "Throw","Dive","Drag","Dead","Prone","Crawl","Aim","KneelAim","ProneAim","CrouchWalk"})
                     Require(animation && animation[clip]!=null && animation[clip].length>.3f,role+" missing "+clip);
             }
-            foreach (var model in new[]{"Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
+            foreach (var model in new[]{"FreeCommand","FreeBunkhouse","FreeClinic","FreeRelay","FreeDepot","Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
                 Require(Resources.Load<GameObject>("Field/Models/"+model),"missing "+model);
             var overview=Resources.Load<GameObject>("Field/Models/DistantPerson").GetComponentsInChildren<MeshFilter>();
             Require(overview.Length==2 && Array.Exists(overview,m=>m.name.EndsWith("_Pack")),
@@ -695,6 +697,9 @@ namespace Siltline.Editor
             foreach(var shader in new[]{"Current","AmberGround","Ink","Weather","Glazing"})
                 Require(!ShaderUtil.ShaderHasError(Resources.Load<Shader>("Field/"+shader)),shader+" errors");
             Require(Resources.Load<Texture2D>("Field/Print").width==2048 && Resources.Load<Texture2D>("Field/Canopy"),"missing map or UI");
+            Require(Resources.Load<Texture2D>("Field/Print_Free").width==2048 &&
+                Resources.Load<Material>("Field/Materials/Uniform_Free") &&
+                Resources.Load<Material>("Field/Materials/VehicleWorks_Free"),"missing Free Towns paint or portraits");
             return "Skin, clips, chart and river assets present.";
         }
 

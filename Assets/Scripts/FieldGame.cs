@@ -13,8 +13,8 @@ namespace Siltline
         Trench, ForwardBase, Clinic, Rally, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray,
-        Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
-        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
+        Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal, Faction,
+        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel, RingBell,
         Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, PauseSupply, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, FindGround, Care, Posture,
@@ -244,7 +244,6 @@ namespace Siltline
             confirm = Tone(598, 908, .14f);
             fail = Tone(278, 165, .18f);
             Lan.Feedback+=Notify;
-            hud = FieldHud.Create(this);
             var legacy=SavedOptions.Read("SnowMap",0)==1 ? District.Frostmill : District.Alder;
             SelectDistrict(SavedOptions.Read("District",(int)legacy));
             // Direct-to-field fixtures predate the menu and exercise base conquest.
@@ -255,7 +254,8 @@ namespace Siltline
             Setup = new MatchRules((BattleMode)Mathf.Clamp(mode,0,(int)BattleMode.TownControl),
                 Mathf.Clamp(SavedOptions.Read("BattleMinutes",15),5,30),
                 Mathf.Clamp(SavedOptions.Read("BattleSupplies",100),100,300),(Difficulty)Prefs.Rival.Value,
-                SavedOptions.Read("TownTarget",Town.Standard));
+                SavedOptions.Read("TownTarget",Town.Standard),SavedOptions.Read("FreeTowns",0)==1);
+            hud = FieldHud.Create(this);
             lens=Camera.main;
             if (!lens)
             {
@@ -1470,7 +1470,7 @@ namespace Siltline
                 Result(hud.PlacementReason(error),(crews > 0 ? (crews == 1 ? builder : crews+" units")+(shift ? " will build" : " to build") :
                     "Planned: the next free crew builds")+$" the {Plan.Name.ToLowerInvariant()} at {Skirmish.Grid(at)}"+
                     (linked ? $"  /  {AccessLength} m access trench queued" : "")+
-                    (ring ? "  /  "+Skirmish.WatchSummary(Watch) : ""));
+                    (ring ? "  /  "+Skirmish.WatchSummary(Watch,Game.Rules.FreeTowns) : ""));
                 if (error == null)
                 {
                     Mark(at);
@@ -1839,6 +1839,9 @@ namespace Siltline
                     hud.LeaveMap();
                     Rig.Frame(Game.BasePosition(id));
                     break;
+                case Action.RingBell:
+                    Result(Order(new(Request.RingBell,value:id)).Error,"Volunteers requested from "+Game.Towns[id].Name);
+                    break;
                 case Action.Town:
                 case Action.TownLabel:
                     BeginNavigation();
@@ -2023,12 +2026,13 @@ namespace Siltline
                 case Action.Rival:
                     Prefs.Rival.Choose(id);
                     SavedOptions.Save();
-                    Setup=new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,(Difficulty)Prefs.Rival.Value,Setup.TownTarget);
+                    Setup=new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,(Difficulty)Prefs.Rival.Value,Setup.TownTarget,Setup.FreeTowns);
                     break;
-                case Action.ChangeMode: Setup = new MatchRules((BattleMode)id,Setup.Minutes,Setup.Supplies,Setup.Rival,Setup.TownTarget); break;
-                case Action.Duration: Setup = new MatchRules(Setup.Mode,id,Setup.Supplies,Setup.Rival,Setup.TownTarget); break;
-                case Action.TownGoal: Setup = new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,Setup.Rival,id); break;
-                case Action.Stock: Setup = new MatchRules(Setup.Mode,Setup.Minutes,id,Setup.Rival,Setup.TownTarget); break;
+                case Action.Faction: Setup = new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,Setup.Rival,Setup.TownTarget,id==1); break;
+                case Action.ChangeMode: Setup = new MatchRules((BattleMode)id,Setup.Minutes,Setup.Supplies,Setup.Rival,Setup.TownTarget,Setup.FreeTowns); break;
+                case Action.Duration: Setup = new MatchRules(Setup.Mode,id,Setup.Supplies,Setup.Rival,Setup.TownTarget,Setup.FreeTowns); break;
+                case Action.TownGoal: Setup = new MatchRules(Setup.Mode,Setup.Minutes,Setup.Supplies,Setup.Rival,id,Setup.FreeTowns); break;
+                case Action.Stock: Setup = new MatchRules(Setup.Mode,Setup.Minutes,id,Setup.Rival,Setup.TownTarget,Setup.FreeTowns); break;
                 case Action.District: SelectDistrict(id); break;
                 case Action.Deploy:
                     if (Lan.Hosting)
@@ -2042,6 +2046,7 @@ namespace Siltline
                     SavedOptions.Write("BattleMode",(int)Setup.Mode);
                     SavedOptions.Write("BattleMinutes",Setup.Minutes);
                     SavedOptions.Write("TownTarget",Setup.TownTarget);
+                    SavedOptions.Write("FreeTowns",Setup.FreeTowns?1:0);
                     SavedOptions.Write("BattleSupplies",Setup.Supplies);
                     SavedOptions.Save();
                     if (Game.Ticks == 0 && Game.Rules.Equals(Setup) && Game.Map.Layout.Id==district)
@@ -2084,10 +2089,10 @@ namespace Siltline
                             current.With(request,!current.Has(request));
                         string watchError=hud.WatchJob==null ? Game.WatchError(chosen) : Order(new(Request.Watch){Ticket=hud.WatchJob.Ticket,Watch=chosen}).Error;
                         if (watchError==null && hud.WatchJob==null) Watch=chosen;
-                        Result(watchError,Skirmish.WatchSummary(chosen));
+                        Result(watchError,Skirmish.WatchSummary(chosen,Game.Rules.FreeTowns));
                         break;
                     }
-                    if (Profile.Retired(request)) break;
+                    if (!Game.Company.Offers(request)) break;
                     if (!Game.Company.CanRecruit(request))
                     {
                         Act(Action.Research);
@@ -2096,7 +2101,7 @@ namespace Siltline
                     }
                     bool enable=!Game.PostRequested(ring,request);
                     Result(Order(new(Request.PostTeam,value:(int)request,flag:enable){Site=ring}).Error,enable ?
-                        $"{Profile.Roster[id].Name} requested for {ring.Name}" : $"{Profile.Roster[id].Name} request cancelled at {ring.Name}");
+                        $"{Game.Company.UnitName(Profile.Roster[id])} requested for {ring.Name}" : $"{Game.Company.UnitName(Profile.Roster[id])} request cancelled at {ring.Name}");
                     break;
                 case Action.PostRunners:
                     if (hud.Outpost==null) break;
@@ -2112,7 +2117,7 @@ namespace Siltline
                 case Action.Buy:
                     var model=Profile.Orders[id];
                     var role=model.Family;
-                    if (Profile.Retired(role)) break;
+                    if (!Game.Company.Offers(role)) break;
                     if (!Game.Company.CanRecruit(role))
                     {
                         if (!hud.ResearchOpen) Act(Action.Research);
@@ -2121,7 +2126,7 @@ namespace Siltline
                     }
                     var post=hud.Outpost;
                     string route=post!=null ? $"{post.Parent?.Name} to {post.Name}" : Game.DepotName;
-                    Result(Order(new(Request.Recruit,value:model.OrderId){Site=post}).Error,$"{model.Name} / {route} / {Game.Company.DispatchSeconds(role)}s");
+                    Result(Order(new(Request.Recruit,value:model.OrderId){Site=post}).Error,$"{Game.Company.UnitName(model)} / {route} / {Game.Company.DispatchSeconds(role)}s");
                     break;
                 case Action.Trench: BeginBuild(Works.Trench); break;
                 case Action.ForwardBase: BeginBuild(Works.ForwardBase); break;

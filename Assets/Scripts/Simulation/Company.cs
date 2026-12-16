@@ -19,6 +19,18 @@ namespace Siltline
         internal Role Family { get; private set; }
         internal string Model { get; private set; }
         internal string RivalModel { get; private set; }
+        internal string FreeModel { get; private set; }
+        internal string NameFor(bool freeTowns) => !freeTowns ? Name : Model switch
+        {
+            "Line" => "Volunteers", "Scout" => "Rangers", "Medic" => "Rescue crew",
+            "Engineer" => "Road workers", "Specialist" => "Civil engineers", "Guard" => "Town guard",
+            "Drone" => "Survey crew", "Sniper" => "Wardens",
+            "Warden" => "Dorna Utility", "AFV" => "Dorna Signal", "Marten" => "Velin Broadcast",
+            "Hauler" => "Branik Flatbed", "Bowser" => "Branik Tanker", "Highland" => "Branik Logger",
+            "Mole" => "Dorel Excavator", "Ambulance" => "Velin Rescue", "Workshop" => "Velin Workshop",
+            "IFV" => "Vardan Wolf", "Bradley" => "Vardan Bear", "Tank" => "Vardan Titan",
+            _ => Name
+        };
         // A delivered report describes the opposing vehicle, even after
         // the contact has left sight. The two sides share the order rules.
         internal string RivalName => Model switch
@@ -144,6 +156,7 @@ namespace Siltline
                     profile.PersonalStores=Person.StartingStores(profile.Family);
                 profile.OrderId=i;
                 profile.RivalModel="Rival"+profile.Model;
+                profile.FreeModel="Free"+profile.Model;
             }
         }
     }

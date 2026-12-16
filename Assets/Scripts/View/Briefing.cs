@@ -596,10 +596,10 @@ namespace Siltline
             var layout=play.SelectedLayout;
             PanelPlate(new Rect(x-28,y-16,1090,632),ink);
             Block(x+575,y+20,1,560,steel);
-            Text(play.Lan.Hosting?"Host game":"New battle",x,y+45,52,white,Type.Heavy);
-            Code(Season(layout),x+545,y+46,amber,15,Align.Right);
-            Block(x,y+89,546,1,steel);
-            Text("Game mode",x,y+115,19,paper,Type.Heavy);
+            Text(play.Lan.Hosting?"Host game":"New battle",x,y+31,52,white,Type.Heavy);
+            Code(Season(layout),x+545,y+32,amber,15,Align.Right);
+            Block(x,y+65,546,1,steel);
+            Text("Game mode",x,y+85,19,paper,Type.Heavy);
             var map=new Rect(w-x-424,y+54,424,339);
             Block(map.x,y+53,map.width,1,steel);
             DistrictChart(map,layout);
@@ -626,35 +626,42 @@ namespace Siltline
             for (int i=0;i<4;i++)
             {
                 var mode=i==0 ? BattleMode.TownControl : (BattleMode)(i-1);
-                Option(new Rect(x+137*i,y+137,133,48),MatchRules.Title(mode),Action.ChangeMode,rules.Mode==mode,(int)mode);
+                Option(new Rect(x+137*i,y+103,133,48),MatchRules.Title(mode),Action.ChangeMode,rules.Mode==mode,(int)mode);
             }
-            Shade(new Rect(x,y+200,546,84),slate,ink);
-            Text(Objective(rules,layout),x+13,y+225,25,white,Type.Heavy,max:520);
+            Shade(new Rect(x,y+161,546,84),slate,ink);
+            Text(Objective(rules,layout),x+13,y+186,25,white,Type.Heavy,max:520);
             Text(rules.Mode switch
             {
                 BattleMode.TownControl => $"Each {(layout.OpenCountry ? "flag" : "town")} scores 1/s. Hold three for {Minutes(rules.TownTarget/3)} to win.",
                 BattleMode.Holdout => "Lose Alder and you lose. Take all enemy FOBs for an early win.",
                 BattleMode.Breakthrough => "You lose if time expires or your last FOB falls.",
                 _ => "You can retake a lost base while you still hold another."
-            },x+13,y+259,20,quiet,max:520);
-            Block(x,y+300,546,1,steel);
+            },x+13,y+220,20,quiet,max:520);
+            Block(x,y+255,546,1,steel);
             if (rules.Deadline>0)
-                Choices(x,y+322,"Minutes",Action.Duration,rules.Minutes,"",546,5,10,15,20,30);
+                Choices(x,y+266,"Minutes",Action.Duration,rules.Minutes,"",546,5,10,15,20,30);
             else if (rules.Towns)
             {
-                Choices(x,y+322,"Point goal",Action.TownGoal,rules.TownTarget,"",546,Town.Short,Town.Medium,Town.Standard,Town.Long);
+                Choices(x,y+266,"Point goal",Action.TownGoal,rules.TownTarget,"",546,Town.Short,Town.Medium,Town.Standard,Town.Long);
             }
             else
             {
-                Text("Time limit",x,y+343,20,paper,Type.Heavy);
-                Text("Unlimited",x+546,y+343,20,quiet,align:Align.Right);
+                Text("Time limit",x,y+287,20,paper,Type.Heavy);
+                Text("Unlimited",x+546,y+287,20,quiet,align:Align.Right);
             }
-            Choices(x,y+384,"Supplies per side",Action.Stock,rules.Supplies,"",546,100,200,300);
-            Text("Difficulty",x,y+468,20,paper,Type.Heavy);
+            Choices(x,y+318,"Supplies per side",Action.Stock,rules.Supplies,"",546,100,200,300);
+            Text("Difficulty",x,y+392,20,paper,Type.Heavy);
             for (int i=0;i<3;i++)
-                Option(new Rect(x+186+i*121,y+446,116,44),play.Prefs.Rival.Labels[i],Action.Rival,(int)rules.Rival==i,i);
+                Option(new Rect(x+186+i*121,y+370,116,44),play.Prefs.Rival.Labels[i],Action.Rival,(int)rules.Rival==i,i);
             Text($"Rival reviews plans every {rules.ReviewInterval/20f:0.#}s and responds after {rules.StaffDelay/20}s.",
-                x,y+514,18,quiet,max:546);
+                x,y+434,18,quiet,max:546);
+            Text("Play as",x,y+480,20,paper,Type.Heavy);
+            Option(new Rect(x+186,y+458,116,44),"Alder",Action.Faction,!rules.FreeTowns,0);
+            Option(new Rect(x+307,y+458,239,44),"Free Towns (Rebels)",Action.Faction,rules.FreeTowns,1);
+            Text(!rules.FreeTowns ? "Alder receives regular reinforcements and can order heavy armor." :
+                rules.Towns ? "Extra volunteers and a pickup. Ring the bell on the district map." :
+                "Start with a pickup. Convert houses faster. One Titan per battle.",
+                x,y+522,18,quiet,max:546);
             Button(new Rect(x,y+544,144,54),"Back   [Esc]",Action.Back);
             Button(new Rect(x+165,y+544,381,54),play.Lan.Hosting?"Host game    [Enter]":"Deploy    [Enter]",Action.Deploy,true);
         }

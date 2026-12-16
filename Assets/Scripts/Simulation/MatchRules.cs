@@ -13,6 +13,7 @@ namespace Siltline
         internal int StaffDelay => Rival switch { Difficulty.Easy=>40, Difficulty.Regular=>20, _=>0 };
         public readonly int Minutes, Supplies;
         public readonly int TownTarget;
+        public readonly bool FreeTowns;
         readonly string townObjective;
         public bool Towns => Mode==BattleMode.TownControl;
         public int Deadline => Mode is BattleMode.Holdout or BattleMode.Breakthrough ? Minutes*1200 : 0;
@@ -26,7 +27,7 @@ namespace Siltline
         };
 
         public MatchRules(BattleMode mode, int minutes = 15, int supplies = 100, Difficulty rival = Difficulty.Veteran,
-            int townTarget = Town.Standard)
+            int townTarget = Town.Standard, bool freeTowns = false)
         {
             TownTarget=townTarget is Town.Short or Town.Medium or Town.Long ? townTarget : Town.Standard;
             townObjective=$"Hold towns to score {TownTarget} points.";
@@ -34,6 +35,7 @@ namespace Siltline
             Mode = mode;
             Minutes = minutes;
             Supplies = supplies;
+            FreeTowns = freeTowns;
         }
 
         // Resolve captures together, before the clock. Losing the last friendly

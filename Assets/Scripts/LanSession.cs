@@ -12,7 +12,7 @@ namespace Siltline
     internal sealed class LanSession : IDisposable
     {
         enum Packet : byte { Hello, Setup, Ready, Start, Loaded, Play, Frame, Ack, Ask, Commit, Clock, Ping }
-        const uint Protocol=0x534C0003;
+        const uint Protocol=0x534C0004;
         static void Identify(BinaryWriter writer)
         {
             writer.Write(Protocol);
@@ -81,7 +81,7 @@ namespace Siltline
         {
             Map=map;
             Rules=rules;
-            Summary=Vale.Title(map)+" / "+MatchRules.Title(rules.Mode)+" / "+rules.Rival;
+            Summary=Vale.Title(map)+" / "+MatchRules.Title(rules.Mode)+" / "+(rules.FreeTowns?"Free Towns":"Alder")+" / "+rules.Rival;
         }
 
         internal void Browse()
@@ -276,7 +276,8 @@ namespace Siltline
                     Send(Packet.Setup,w=>{
                         Identify(w);
                         w.Write((byte)Map); w.Write((byte)Rules.Mode); w.Write((byte)Rules.Rival);
-                        w.Write(Rules.Minutes); w.Write(Rules.Supplies); w.Write(Rules.TownTarget); w.Write(seed);
+                        w.Write(Rules.Minutes); w.Write(Rules.Supplies); w.Write(Rules.TownTarget);
+                        w.Write(Rules.FreeTowns); w.Write(seed);
                     });
                     return;
                 case Packet.Setup when Guest && Stage==LanStage.Connecting:
@@ -285,10 +286,11 @@ namespace Siltline
                     var mode=(BattleMode)r.ReadByte();
                     var difficulty=(Difficulty)r.ReadByte();
                     int minutes=r.ReadInt32(), supplies=r.ReadInt32(), target=r.ReadInt32();
+                    byte faction=r.ReadByte();
                     seed=r.ReadInt32();
                     if ((uint)map>=FieldGame.DistrictCount || mode>BattleMode.TownControl || difficulty>Difficulty.Veteran ||
-                        minutes<5 || minutes>30 || supplies<100 || supplies>300) throw new InvalidDataException();
-                    var rules=new MatchRules(mode,minutes,supplies,difficulty,target);
+                        faction>1 || minutes<5 || minutes>30 || supplies<100 || supplies>300) throw new InvalidDataException();
+                    var rules=new MatchRules(mode,minutes,supplies,difficulty,target,faction==1);
                     if (rules.TownTarget!=target) throw new InvalidDataException();
                     Setup(map,rules);
                     Set(LanStage.Ready,"Connected / waiting for the host");

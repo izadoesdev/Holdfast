@@ -9,7 +9,7 @@ from mathutils import Vector
 from PIL import Image
 
 from mesh import MODELS, RESOURCES, ROOT, paint
-from rig import export_character
+from rig import export_character, key_motion, make_skin
 from wardrobe import FACES
 import district
 import landmarks
@@ -18,6 +18,16 @@ import people
 import streets
 import valley
 import works
+import free_people
+import free_light
+import free_fleet
+import free_freight
+import free_works
+
+def free_machines():
+    for family in (free_light, free_freight, free_fleet, free_works):
+        yield from family.models()
+
 
 def rival_people():
     for role in people.LIVERY:
@@ -32,7 +42,8 @@ def rival_people():
 SOURCES = {"people": people.models, "machines": machines.models, "works": works.models,
            "valley": valley.models, "district": district.models, "landmarks": landmarks.models,
            "streets": streets.models, "rival_people": rival_people,
-           "rival_machines": lambda: machines.models(rival=True)}
+           "rival_machines": lambda: machines.models(rival=True),
+           "free_people": free_people.models, "free_machines": free_machines}
 
 
 def selection():
@@ -129,9 +140,10 @@ def studio(scene):
 def muster(scene, group):
     """Render the same head choices as the two skins. Patch just this role
     on a selective bake. Only the combined HUD sheet goes into the player."""
-    path = ROOT/"Art"/"Muster.png"
+    role = group.name.removeprefix("Free")
+    path = ROOT/"Art"/("Muster.png" if role==group.name else "FreeMuster.png")
     # Drone operators wear the scout uniform and share their head portraits.
-    if group.name=="Drone":
+    if role=="Drone":
         return
     faces_by_role = [role for role in people.LIVERY if role!="Drone"]
     rows = (len(faces_by_role)*len(FACES)+15)//16
@@ -141,7 +153,7 @@ def muster(scene, group):
         grown = Image.new("RGBA",(2048,rows*128))
         grown.paste(sheet,(0,0))
         sheet = grown
-    first = faces_by_role.index(group.name)*len(FACES)
+    first = faces_by_role.index(role)*len(FACES)
     body = next(o for o in group.objects if o.type=="MESH" and not o.hide_render)
     faces = body.data.shape_keys.key_blocks
     cam = scene.camera
@@ -171,13 +183,12 @@ def muster(scene, group):
         render.resolution_x,render.resolution_y,render.filepath,scene.cycles.samples = original
 
 
-def portrait(scene, group):
-    folder = RESOURCES / "Portraits"
-    folder.mkdir(exist_ok=True)
-    view = Vector((1.16, 1, .716))
-    if group.name in people.LIVERY:
+def portrait(scene, group, folder=RESOURCES / "Portraits", view=None):
+    folder.mkdir(parents=True, exist_ok=True)
+    view = view or Vector((1.16, 1, .716))
+    if group.name.removeprefix("Free") in people.LIVERY:
         view = Vector((.48, 1, .235))
-    if group.name == "Mole":
+    if group.name.removeprefix("Free") == "Mole":
         view = Vector((1.52, .844, .739))
     q = view.to_track_quat("Z", "Y")
     cam = scene.camera
@@ -191,7 +202,7 @@ def portrait(scene, group):
     cam.data.ortho_scale = max(np.ptp(bounds, axis=0)[:2])*1.092
     scene.render.filepath = str(folder / f"{group.name}.png")
     bpy.ops.render.render(write_still=True)
-    if any(o.type=="ARMATURE" for o in group.objects):
+    if folder==RESOURCES / "Portraits" and any(o.type=="ARMATURE" for o in group.objects):
         # Frame the eyes and the chest patch rather than the outstretched hands.
         cam.data.ortho_scale = .806
         cam.location = Vector((0,.056,1.476)) + view.normalized()*38
@@ -200,7 +211,7 @@ def portrait(scene, group):
         scene.cycles.samples = 32
         bpy.ops.render.render(write_still=True)
         scene.cycles.samples = samples
-        if group.name in people.LIVERY:
+        if group.name.removeprefix("Free") in people.LIVERY:
             muster(scene,group)
 
 
@@ -236,26 +247,67 @@ def display_model(group, offset):
         obj.hide_set(obj.hide_render)
 
 
+def free_collection(scene, mat):
+    """Pack the whole art collection without putting display models in the player."""
+    import free_air, free_cars, free_civic, free_crews, free_industry, free_municipal
+    import free_props, free_rail, free_reserve, free_river, free_rural
+    families = (free_people, free_light, free_freight, free_fleet, free_works,
+                free_crews, free_cars, free_municipal, free_rural, free_reserve,
+                free_river, free_rail, free_air, free_civic, free_industry, free_props)
+    groups = []
+    for family in families:
+        label = family.__name__.removeprefix("free_")
+        row = bpy.data.collections.new(label.title())
+        scene.collection.children.link(row)
+        for model in family.models():
+            group = bpy.data.collections.new(model.name)
+            assert group.name==model.name, model.name
+            row.children.link(group)
+            paint = mat(model.atlas, "_Free" if model.atlas.name in ("Uniform","VehicleWorks") else "")
+            if getattr(model,"articulated",False):
+                bpy.ops.object.select_all(action="DESELECT")
+                rig,rest = make_skin(model,group,paint)
+                key_motion(rig,rest,model.name.removeprefix("Free"),stand_only=True)
+            else:
+                for part in model.parts:
+                    part.object(paint,group)
+            for obj in group.objects:
+                obj.hide_render = obj.name.endswith(("_Site","_Frame","_Debris","_Breach","_LOD1"))
+            bpy.context.view_layer.update()
+            if "--skip-portraits" not in sys.argv:
+                view = Vector((.39,1,.32)) if family in (free_crews,free_props) else None
+                portrait(scene,group,ROOT/"Builds"/"FreeTowns"/label,view)
+            group.hide_render = True
+            groups.append(group)
+            print(triangles(group),flush=True)
+    return groups
+
+
 def bake():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     chosen = selection()
-    mat = Paints(materials(refresh=chosen is None))
+    collection = "--free-towns" in sys.argv
+    mat = Paints(materials(refresh=not collection and chosen is None))
     studio(scene)
+    if collection:
+        groups = free_collection(scene,mat)
+        save_collection(scene,groups,"FreeTowns",14,28)
+        return
     groups = []
     for m in catalogue(chosen):
         if isinstance(m, machines.FieldModel):
-            m.refresh_paint = chosen is None or bool(chosen & {"machines","works","rival_machines"})
+            m.refresh_paint = chosen is None or bool(chosen & {"machines","works","rival_machines","free_machines"})
         group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
         # Export the common material slot for Unity. Show the faction's own
         # paint in the editable Blender collection.
-        if m.name.startswith("Rival"):
+        if m.name.startswith(("Rival","Free")):
             for obj in group.objects:
                 if obj.type=="MESH":
-                    obj.active_material=mat(m.atlas,"_Rival")
+                    obj.active_material=mat(m.atlas,"_Rival" if m.name.startswith("Rival") else "_Free")
         groups.append(group)
-        if m.name in {*people.LIVERY,"Tank","IFV","AFV","Bradley","Marten","Bowser","Highland","Bunkhouse","Ambulance","Workshop","Mole","Warden",
-                      "Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"} and "--skip-portraits" not in sys.argv:
+        if (m.name.startswith("Free") or m.name in {*people.LIVERY,"Tank","IFV","AFV","Bradley","Marten","Bowser","Highland","Bunkhouse","Ambulance","Workshop","Mole","Warden",
+                      "Command","Clinic","Depot","Cut","Relay","Hauler","Barracks","MotorPool","Watchtower","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores","Frame"}) and "--skip-portraits" not in sys.argv:
             portrait(scene, group)
         group.hide_render = True
         print(triangles(group), flush=True)
@@ -263,17 +315,20 @@ def bake():
         print(f"Exported {len(groups)} models to {MODELS}; Siltline.blend unchanged.")
         return
 
+    save_collection(scene,groups,"Siltline",8,20)
+
+
+def save_collection(scene,groups,name,columns,pitch):
     # Store full-size, fully editable source objects together in a packed .blend.
-    columns = 8
     rows = -(-len(groups)//columns)
     for i, group in enumerate(groups):
         group.hide_render = False
-        display_model(group,Vector(((i%columns-(columns-1)/2)*19, (i//columns-(rows-1)/2)*20, 0)))
+        display_model(group,Vector(((i%columns-(columns-1)/2)*(pitch-1), (i//columns-(rows-1)/2)*pitch, 0)))
     for path in sorted((ROOT / "Art").glob("*.py")):
         text = bpy.data.texts.load(str(path), internal=True)
         text.use_fake_user = True
-    scene.camera.data.ortho_scale = 1.1*np.hypot(columns*19,rows*20)
-    scene.camera.location = (145, 190, 220)
+    scene.camera.data.ortho_scale = 1.1*np.hypot(columns*(pitch-1),rows*pitch)
+    scene.camera.location = Vector((145,190,220))*max(1,scene.camera.data.ortho_scale/320)
     scene.camera.rotation_euler = scene.camera.location.to_track_quat("Z", "Y").to_euler()
     # Start on the whole collection in textured solid mode. Hide the armature
     # overlays in the opening view so the surfaces and poses are visible.
@@ -292,8 +347,8 @@ def bake():
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.object.select_all(action="DESELECT")
     bpy.ops.file.pack_all()
-    bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "Art" / "Siltline.blend"), compress=True)
-    print(f"Exported {len(groups)} textured models to {MODELS}.")
+    bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "Art" / f"{name}.blend"), compress=True)
+    print(f"Packed {len(groups)} textured models in {name}.blend.")
 
 
 if __name__ == "__main__":

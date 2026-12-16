@@ -433,6 +433,48 @@ namespace Siltline.Editor
             return game;
         }
 
+        static void FreeTowns(Vale vale,Skirmish alder)
+        {
+            var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl,freeTowns:true),17);
+            var f=game.Company;
+            Require(game.OpeningCount==alder.OpeningCount+2 && game.Rival.Count==alder.Rival.Count &&
+                f.Serials[(int)Role.Line]==2 && f.Serials[(int)Role.Warden]==1,"Free Towns opening");
+            Require(f.Offers(Role.Scout) && f.Offers(Role.Specialist) && !alder.Company.Offers(Role.Scout) &&
+                !game.Rival.Offers(Role.Specialist),"district roster leaked across sides");
+            Require(f.WorkRate(Works.Clinic,conversion:true)==1.25f && f.WorkRate(Works.Clinic)==1,
+                "conversion bonus applied to new construction");
+
+            var flag=game.Towns[0];
+            var bell=new BattleOrder(Request.RingBell);
+            Require(!bell.Apply(game).Ok && game.RingBell(-1)!=null,"unheld flag paid volunteers");
+            for (int i=0;i<Town.Seconds;i++) flag.Advance(true,false);
+            flag.Advance(true,true);
+            Require(!bell.Apply(game).Ok,"contested flag paid volunteers");
+            flag.Advance(false,false);
+            Require(!bell.Apply(game).Ok,"empty flag paid volunteers");
+            flag.Advance(true,false);
+            using var packet=new System.IO.MemoryStream();
+            bell.Write(new System.IO.BinaryWriter(packet),game);
+            packet.Position=0;
+            var received=BattleOrder.Read(new System.IO.BinaryReader(packet),game);
+            int regular=f.NextRecruits;
+            Require(received.Apply(game).Ok && flag.Owner==0 && flag.Income==0 && f.Personnel==0 &&
+                f.NextRecruits==regular+DeliverySchedule.FirstRecruits,"flag trade or delivery timing");
+            for (int i=0;i<Town.Seconds;i++) flag.Advance(true,false);
+            Require(flag.Owner==1 && !bell.Apply(game).Ok,"recaptured flag paid twice");
+            for (int i=0;i<DeliverySchedule.First*Production.TicksPerSecond;i++) game.Tick();
+            Require(f.Inbound.Deliveries==1 && f.Personnel==regular+DeliverySchedule.FirstRecruits &&
+                f.NextRecruits==f.DeliveryRecruits,"volunteers missing or carried into next load");
+
+            ResearchChecks.Unlock(game,Role.Tank);
+            f.Supplies=1000;
+            Require(game.Enqueue(Role.Tank)==null && game.Enqueue(Role.Tank)!=null,"duplicate Titan reservation");
+            game.CancelProduction(0);
+            Require(game.Enqueue(Role.Tank)==null,"cancellation lost the district Titan");
+            for (int i=0;i<120*Production.TicksPerSecond && f.Queue.Count>0;i++) game.Tick();
+            Require(f.Serials[(int)Role.Tank]==1 && game.Enqueue(Role.Tank)!=null,"second Titan issued");
+        }
+
         internal static string Run(Vale vale)
         {
             var rules=new MatchRules(BattleMode.TownControl);
@@ -446,6 +488,7 @@ namespace Siltline.Editor
                     match.Resolve(0,null,null,0,target)==Ending.TownsLost,"point goal "+target);
             }
             var game=new Skirmish(vale,rules,17);
+            FreeTowns(vale,game);
             var replay=new Skirmish(vale,rules,17);
             string summary=Routes(game)+"; "+Routes(new Skirmish(Vale.Load(true),rules,17));
             Require(game.Towns.Count==5 && game.Rules.Deadline==0,"setup");
@@ -459,6 +502,7 @@ namespace Siltline.Editor
             var loss=new Skirmish(vale,rules,17);
             var held=loss.Towns[0];
             for (int t=0;t<Town.Seconds;t++) held.Advance(true,false);
+            Require(loss.RingBell(0)!=null && held.Owner==1,"Alder released a flag for volunteers");
             loss.StageCheck(-1,Role.Line,held.Center);
             for (int t=0;t<60;t++) loss.Tick();
             var alerts=loss.Headquarters.Log.FindAll(d=>d.Urgent && d.Position==held.Center);

@@ -48,6 +48,7 @@ namespace Siltline
                 {
                     hud.NavigateMenu(0);
                     Require(field.Menu==Panel.Setup ? null : "Could not configure host");
+                    field.Act(Action.Faction,direct?1:0);
                     field.Act(Action.District,direct?1:0);
                     field.Act(Action.ChangeMode,(int)(direct?BattleMode.Holdout:BattleMode.TownControl));
                     field.Act(Action.Duration,5);
@@ -72,7 +73,7 @@ namespace Siltline
 
                 yield return Until(()=>lan.Active && field.Menu==Panel.Field,"start");
                 var game=field.Game;
-                Require(game.Map.Layout.Winter==direct && game.Rules.Towns!=direct && game.Rules.Minutes==5 ?
+                Require(game.Map.Layout.Winter==direct && game.Rules.Towns!=direct && game.Rules.Minutes==5 && game.Rules.FreeTowns==direct ?
                     null : "LAN setup did not match the host");
                 if (host)
                 {
@@ -87,6 +88,7 @@ namespace Siltline
                     Capture(role+"Report");
                     field.Act(Action.Main);
                     yield return Until(()=>field.Menu==Panel.Main,"leave report");
+                    Require(!field.Setup.FreeTowns ? null : "LAN faction replaced solo setup");
                     yield break;
                 }
 

@@ -64,7 +64,7 @@ namespace Siltline
             internal sealed class Build
             {
                 internal readonly Mesh Mesh;
-                readonly Renderer panels;
+                internal readonly Renderer Panels;
                 readonly List<(Renderer part,int on,int off)> original=new(4);
                 readonly (int on,int off)[] spans;
                 readonly List<int> indices;
@@ -89,8 +89,8 @@ namespace Siltline
                     var obj=new GameObject(Mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
                     obj.transform.SetParent(body,false);
                     obj.GetComponent<MeshFilter>().sharedMesh=Mesh;
-                    panels=obj.GetComponent<MeshRenderer>();
-                    panels.sharedMaterial=kit.paint;
+                    Panels=obj.GetComponent<MeshRenderer>();
+                    Panels.sharedMaterial=kit.paint;
                 }
 
                 bool Visible(int on,int off)
@@ -117,7 +117,7 @@ namespace Siltline
                         Faces(indices,i*Vertices,(i+1)*Vertices);
                     }
                     Mesh.SetTriangles(indices,0,false);
-                    Toggle(panels,indices.Count>0);
+                    Toggle(Panels,indices.Count>0);
                 }
             }
 

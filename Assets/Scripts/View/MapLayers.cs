@@ -229,11 +229,14 @@ namespace Siltline
                 {
                     var town=Game.Towns[i];
                     var b=new Rect(r.x,y0+16+pitch*i,r.width,pitch);
+                    bool bell=Game.Rules.FreeTowns && town.CanRing;
+                    if (bell) b.width-=116;
                     if (Hitbox(b,Action.TownLabel,TownHint(town),i)) Paint(b,raised);
                     var tint=town.Contested?amber:OwnerTint(town.Owner);
                     Dot(new Vector2(r.x+10,b.center.y),9,tint);
                     Text(town.Name,r.x+25,b.center.y,15,paper,Type.Heavy,max:125);
-                    Text(TownStatus(town),r.xMax-4,b.center.y,14,tint,Type.Heavy,Align.Right,max:155);
+                    if (bell) BellButton(b,i);
+                    else Text(TownStatus(town),r.xMax-4,b.center.y,14,tint,Type.Heavy,Align.Right,max:155);
                     Block(r.x,b.yMax-2,r.width,2,steel);
                     if (town.Claim!=0)
                         Block(r.x,b.yMax-2,r.width*town.Progress,2,OwnerTint(town.Claim));

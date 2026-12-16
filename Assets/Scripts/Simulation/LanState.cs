@@ -17,7 +17,7 @@ namespace Siltline
             var h=LanHash.Start;
             h.Add(Ticks); h.Add((int)Result); h.Add((int)Map.Layout.Id);
             h.Add((int)Rules.Mode); h.Add((int)Rules.Rival); h.Add(Rules.Minutes);
-            h.Add(Rules.Supplies); h.Add(Rules.TownTarget);
+            h.Add(Rules.Supplies); h.Add(Rules.TownTarget); h.Add(Rules.FreeTowns);
             h.Add(seed); h.Add(resident.DecisionState); h.Add((int)resident.Chosen);
             h.Add(resident.Phase); h.Add(resident.Secured); h.Add(resident.Mark);
             h.Add(LastCommandTick); h.Add(reactionDue); h.Add(replacementKey);
@@ -26,7 +26,7 @@ namespace Siltline
             foreach (var town in towns)
             {
                 h.Add(town.Owner); h.Add(town.Claim); h.Add(town.Contested);
-                h.Add(town.Scoring); h.Add(town.VacantSeconds); h.Add(town.Abandoned);
+                h.Add(town.Scoring); h.Add(town.VacantSeconds); h.Add(town.Abandoned); h.Add(town.Called);
             }
 
             foreach (var f in sides)
@@ -126,7 +126,7 @@ namespace Siltline
 
             public void Economy(Force f)
             {
-                Add(f.Side); Add(f.LastTicket); Add(f.Supplies); Add(f.Personnel); Add(f.Reserved); Add(f.Count); Add(f.Built);
+                Add(f.Side); Add(f.LastTicket); Add(f.Supplies); Add(f.Personnel); Add(f.VolunteersDue); Add(f.Reserved); Add(f.Count); Add(f.Built);
                 foreach (int serial in f.Serials) Add(serial);
                 Add(f.DeploymentBase); Add(f.HasRally);
                 if (f.HasRally) Add(f.Rally);
