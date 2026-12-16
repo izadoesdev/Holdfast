@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -18,6 +20,7 @@ namespace Siltline.Editor
             SmokeTrail();
             Samples(game.Map);
             WitnessedLoss();
+            PictureHistory();
             Turrets();
             ArmorEngagements();
             FiniteLoads();
@@ -106,6 +109,110 @@ namespace Siltline.Editor
             while (game.Ticks<death+Person.WreckTicks) game.AdvancePoseClock();
             game.RecordWrecks();
             Require(game.WitnessedWrecks.Count==0,"expired wreck retained");
+        }
+
+        // A frame used to give the next loss a witness at the edge of sight.
+        // Match and wire hashes deliberately omit this part of the replay.
+        static void PictureHistory()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var rules=new MatchRules(BattleMode.Conquest,versus:true);
+            var sides=new[]{1,-1};
+            var trucks=new List<(Person edge,Person close)>();
+            Skirmish Replay()
+            {
+                var game=new Skirmish(flat,rules,17);
+                var point=new Vector2(35.5f,54.5f);
+                foreach (int side in sides)
+                {
+                    var at=side>0 ? point : Battlefield.Mirror(point);
+                    var observer=game.StageCheck(side,Role.Hauler,at).Leader;
+                    var edge=at+Vector2.right*side*(observer.Sight-1);
+                    trucks.Add((game.StageCheck(-side,Role.Hauler,edge).Leader,
+                        game.StageCheck(-side,Role.Hauler,at+Vector2.up*10).Leader));
+                }
+                // Keep the other event lists active away from the two losses.
+                var center=new Vector2(95.5f,252.5f);
+                game.StageCheck(1,Role.Line,center);
+                game.StageCheck(-1,Role.Line,center+Vector2.right*18);
+                var crew=game.StageCheck(-1,Role.Mortar,center+Vector2.right*60);
+                crew.LaidAt=0;
+                crew.Baseplate=crew.Position;
+                crew.Lay=Vector2.up;
+                crew.Mission=new FireMission { Target=crew.Position+Vector2.up*100 };
+                game.StageCheck(1,Role.Drone,game.Map.Yard);
+                return game;
+            }
+
+            var silent=Replay();
+            var replay=Replay();
+            var drawn=Replay();
+            var samples=new List<VisibleEnemy>();
+            var paused=new List<VisibleEnemy>();
+            void Compare(Skirmish other)
+            {
+                int tick=silent.Ticks;
+                int viewer=other.Viewer;
+                Require(tick==other.Ticks && silent.StateHash()==other.StateHash() &&
+                    silent.LanFingerprint()==other.LanFingerprint(),$"sampling changed play at tick {tick}");
+                foreach (int side in sides)
+                {
+                    silent.Viewer=other.Viewer=side;
+                    Require(silent.UnseenLosses==other.UnseenLosses &&
+                        silent.WitnessedWrecks.SequenceEqual(other.WitnessedWrecks),
+                        $"tick {tick}, viewer {side}: wrecks {silent.WitnessedWrecks.Count}/{other.WitnessedWrecks.Count}, " +
+                        $"unseen {silent.UnseenLosses}/{other.UnseenLosses}");
+                    Require(silent.UnseenBursts==other.UnseenBursts && silent.Shots.SequenceEqual(other.Shots) &&
+                        silent.Grenades.SequenceEqual(other.Grenades) && silent.Shells.SequenceEqual(other.Shells) &&
+                        silent.Emplacements.SequenceEqual(other.Emplacements) &&
+                        silent.Drones.Select(d=>d.Id).SequenceEqual(other.Drones.Select(d=>d.Id)),
+                        $"different events at tick {tick}, viewer {side}");
+                }
+                silent.Viewer=1;
+                other.Viewer=viewer;
+            }
+
+            int duration=6*Production.TicksPerSecond;
+            for (int tick=0;tick<=duration;tick++)
+            {
+                // Cross the ordinary boundary within the retention margin,
+                // then lose another vehicle in full view as a positive control.
+                if (tick==2)
+                    foreach (var (edge,_) in trucks)
+                    {
+                        edge.Position-=Vector2.right*edge.Team.Side*2;
+                        edge.Previous=edge.Position;
+                        edge.Wound(false,tick);
+                    }
+                if (tick==4)
+                    foreach (var (_,close) in trucks) close.Wound(false,tick);
+                if (tick>0)
+                {
+                    silent.Tick();
+                    replay.Tick();
+                    drawn.Tick();
+                }
+                Compare(replay);
+                // Pause on both desks. Change the active viewer halfway through.
+                foreach (int side in sides)
+                {
+                    drawn.Viewer=side;
+                    drawn.VisibleEnemies(.25f,samples);
+                    drawn.VisibleEnemies(1,paused);
+                    drawn.VisibleEnemies(.25f,paused);
+                    Require(samples.SequenceEqual(paused),$"paused frame changed at tick {tick}, viewer {side}");
+                    var pair=trucks.Find(t=>t.edge.Team.Side==-side);
+                    if (tick==1) Require(samples.Exists(e=>e.Key==pair.edge.Key),
+                        $"viewer {side} never saw the vehicle at the edge of sight");
+                    if (tick==4) Require(drawn.WitnessedLoss(pair.close.Key,tick),
+                        $"viewer {side} missed the nearby loss");
+                }
+                drawn.Viewer=tick<duration/2 ? 1 : -1;
+                drawn.VisibleEnemies(.5f,samples);
+                Compare(drawn);
+            }
         }
 
         static void SmokeTrail()

@@ -248,6 +248,9 @@ namespace Siltline
         internal int LookUntil;
         // When the camera next looks for this person while they are out of sight.
         internal int NextLook;
+        // Witness is the result of the current look. Remember it separately
+        // for events and live contacts, never for an unstepped preview.
+        internal Person EventWitness, LiveWitness;
         public Stance Stance;
         public int FireUntil, ThrowUntil, DiveUntil, NextThrow, Grenades, NextRound, Burst, Bleeding;
         internal const int BurstInterval=3, PauseVariation=22;
@@ -824,12 +827,14 @@ namespace Siltline
         static int SectorAt(Vector2 at) => (int)at.y/Sector*Columns+(int)at.x/Sector;
         static byte Opponents(int side) => side>0 ? RivalPresent : CompanyPresent;
         int indexed=-1, visibleAt=-1, visibleSide;
-        readonly List<Person> visible=new List<Person>();
+        List<Person> visible => Picture(Viewer).Contacts;
         readonly List<Look> observers=new(128);
         // Remember the sight and sound of an event when it happens, even if
         // several ticks pass before the next frame. Only Versus needs both.
         sealed class BattlePicture
         {
+            internal readonly List<Person> Contacts=new(64);
+            internal int SampledAt=-1, RecordedAt=-1;
             internal readonly List<Section> Drones=new();
             internal readonly List<Shot> Shots=new(512);
             internal readonly List<Grenade> Grenades=new(32);
@@ -928,11 +933,20 @@ namespace Siltline
                 else if (countedLossTick!=Ticks) ++picture.UnseenLosses;
             }
         }
+
+        // The live view also picks up the result of an event at its actual tick.
+        bool Visible(Person enemy)
+        {
+            bool seen=FindWitness(enemy,enemy.EventWitness);
+            enemy.EventWitness=enemy.LiveWitness=enemy.Witness;
+            return seen;
+        }
+
         // A single clear view is sufficient. Try the previous witness first.
         // Sorting by distance used to exclude a farther, unobstructed observer.
-        bool Visible(Person enemy,List<Look> batch=null)
+        bool FindWitness(Person enemy,Person prior,List<Look> batch=null)
         {
-            var prior=enemy.Witness;
+            enemy.Witness=prior;
             if (prior!=null && prior.Mobile && !prior.Team.Isolated && !prior.Team.Safe && new Look(prior,Ticks,true).Sees(Map,enemy)) return true;
             enemy.Witness=null;
             int side=-enemy.Team.Side;
@@ -960,31 +974,44 @@ namespace Siltline
             return false;
         }
 
-        // Revalidate sight now, even between the observer's staggered checks:
-        // anyone shown is checked every tick, so nobody lingers once out of
-        // sight; anyone hidden is looked for again every third tick, staggered,
-        // which costs at most a tenth of a second before they show.
-        // Cache only for the current tick; the caller owns the sample buffer.
+        void RecordContacts(BattlePicture picture,int side)
+        {
+            picture.RecordedAt=Ticks;
+            SampleContacts(picture,side);
+        }
+
+        // Only a simulation step advances the live picture. The opening
+        // formation and pose replays can also be sampled before a step exists.
+        // Those samples provide an immediate witness but no retained sight.
+        void SampleContacts(BattlePicture picture,int side)
+        {
+            picture.Contacts.Clear();
+            observers.Clear();
+            foreach (var team in Teams(-side))
+                if (!team.Isolated && !team.Safe)
+                    foreach (var p in team.People)
+                    {
+                        if (p.Recovered || p.WreckExpired(Ticks) || p.LiveWitness==null && Ticks<p.NextLook) continue;
+                        bool seen=FindWitness(p,p.LiveWitness,observers);
+                        if (seen) picture.Contacts.Add(p);
+                        if (picture.RecordedAt!=Ticks) continue;
+                        // Revalidate live contacts every tick. Skip two ticks after a miss.
+                        p.LiveWitness=p.Witness;
+                        if (!seen) p.NextLook=Ticks+3;
+                    }
+            picture.SampledAt=Ticks;
+        }
+
         public void VisibleEnemies(float fraction,List<VisibleEnemy> samples)
         {
+            var picture=Picture(Viewer);
+            if (picture.SampledAt!=Ticks) SampleContacts(picture,Viewer);
+            // VisibleHelper resolves a pair against the exact list just sampled.
+            visibleAt=Ticks;
+            visibleSide=Viewer;
             samples.Clear();
-            if (visibleAt!=Ticks || visibleSide!=Viewer)
-            {
-                visible.Clear();
-                observers.Clear();
-                foreach (var team in Teams(-Viewer))
-                    if (!team.Isolated && !team.Safe)
-                        foreach (var p in team.People)
-                        {
-                            if (p.Recovered || p.WreckExpired(Ticks) || p.Witness==null && Ticks<p.NextLook) continue;
-                            if (Visible(p,observers)) visible.Add(p);
-                            else p.NextLook=Ticks+3;
-                        }
-                visibleSide=Viewer;
-                visibleAt=Ticks;
-            }
             fraction=Mathf.Clamp01(fraction);
-            foreach (var p in visible) samples.Add(new VisibleEnemy(p,fraction,Ticks));
+            foreach (var p in picture.Contacts) samples.Add(new VisibleEnemy(p,fraction,Ticks));
         }
 
         // Independent of rendering and UnityEngine.Random, including in captures.
@@ -1059,6 +1086,8 @@ namespace Siltline
             }
             MortarStep();
             RecordWrecks();
+            RecordContacts(alderView,1);
+            if (thornView!=null) RecordContacts(thornView,-1);
         }
 
         Vector3 Point(Person p)
