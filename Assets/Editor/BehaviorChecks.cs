@@ -716,13 +716,16 @@ namespace Siltline.Editor
             var helper=new Section(3,1,Role.Medic,"Local",at,-1,map,90).Leader;
             for (int x=0;x<Battlefield.Width;x++) map.Routes.Block(new Vector2(x+.5f,164.5f),.51f,Travel.Foot);
             helper.Assist(map,urgent,null,10);
+            uint oneRetry=helper.AidFingerprint(10);
             var second=patients[0];
             second.Position=urgent.Position+Vector2.right;
             helper.Assist(map,second,tick:11);
             Check(urgent.Helper==null && second.Helper==null && float.IsPositiveInfinity(helper.AidCost(urgent,81,12)) &&
                 float.IsPositiveInfinity(helper.AidCost(second,82,12)) && float.IsFinite(helper.AidCost(patients[1],16,12)),
                 "failed approach did not back off per patient");
+            Check(helper.AidFingerprint(12)!=oneRetry,"a second blocked patient disappeared from the checksum");
             second.Wound(true,13);
+            Check(helper.AidFingerprint(13)==oneRetry,"a new injury kept the old deferral in the checksum");
             Check(float.IsFinite(helper.AidCost(second,82,13)) && float.IsFinite(helper.AidCost(urgent,81,171)),
                 "deferral hid a new injury or outlived the failed approach");
 
@@ -852,12 +855,15 @@ namespace Siltline.Editor
             fallen.Position=cut+Vector2.right;
             carrier.Position=carrier.Goal=fallen.Position+Vector2.right;
             fallen.Wound(true,next);
+            uint beforePickup=fallen.AidFingerprint(next);
             carrier.Assist(map,fallen,tick:next);
             carrier.Step(map,next);
             Check(fallen.Duty==Duty.Evacuated && fallen.Aid==0,"treated on the bank or credited aid at pickup");
             for (int t=next+1;t<=next+100 && carrier.Walking;t++) carrier.Step(map,t);
             Check(fallen.Duty==Duty.Recovering && map.CutWeight(fallen.Position)>=Battlefield.TrenchFloor,
                 "carrier reached the floor but left the patient on the bank");
+            Check(fallen.Aid==0 && fallen.AidFingerprint(next)!=beforePickup,
+                "a completed drop-off looked like a fresh pickup before treatment");
         }
 
         static void StartLeg(Battlefield map,Person p,Vector2 at)

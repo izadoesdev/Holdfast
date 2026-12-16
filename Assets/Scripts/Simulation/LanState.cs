@@ -58,6 +58,33 @@ namespace Siltline
         }
     }
 
+    internal sealed partial class Person
+    {
+        // A drop-off can precede the first aid credit. Only active retries affect
+        // the next assignment, even if nobody has pruned the list yet.
+        internal uint AidFingerprint(int tick)
+        {
+            var h=Skirmish.LanHash.Start;
+            h.Add(NeedsPickup);
+            h.Add(resumeAfterAid);
+            h.Add(patient?.Key ?? -1);
+            if (patient!=null)
+            {
+                h.Add(tending);
+                h.Add(aidProgressAt);
+                h.Add(float.IsPositiveInfinity(aidDistance) ? -1f : aidDistance);
+            }
+            if (deferredAid!=null)
+                foreach (var entry in deferredAid)
+                    if (RetryPending(entry,tick))
+                    {
+                        h.Add(entry.Patient.Key);
+                        h.Add(entry.Retry);
+                    }
+            return h.Value;
+        }
+    }
+
     public sealed partial class Skirmish
     {
         // Compare at the same completed tick. StateHash uses exact float bits for local replays.
@@ -342,6 +369,7 @@ namespace Siltline
                 Add((int)p.Health); Add((int)p.Duty); Add((int)p.Stance); Add(p.Injuries); Add(p.Bleeding);
                 Add(p.Strain); Add(p.Fatigue); Add(p.Aid); Add(p.Experience); Add(p.RestUntil); Add(p.Recovered);
                 Add(p.Helper?.Key ?? -1); Add(p.ReturningPatient); Add(p.Dragging); Add(p.Scrapped); Add(p.DamageTick);
+                Add(p.AidFingerprint(tick));
                 if (p.ReturnTo is { } care)
                 {
                     SiteRef(p.Team.Company,care.Site);

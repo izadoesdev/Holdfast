@@ -702,6 +702,9 @@ namespace Siltline
             patient.Helper = this;
         }
 
+        static bool RetryPending(in (Person Patient,int Injuries,int Retry) entry,int tick) =>
+            tick<entry.Retry && entry.Patient.Injuries==entry.Injuries && !entry.Patient.Recovered;
+
         // Two blocked patients must not alternate forever ahead of a reachable one.
         bool AidDeferred(Person other,int tick)
         {
@@ -709,8 +712,7 @@ namespace Siltline
             for (int i=deferredAid.Count-1;i>=0;i--)
             {
                 var entry=deferredAid[i];
-                if (tick>=entry.Retry || entry.Patient.Injuries!=entry.Injuries || entry.Patient.Recovered)
-                    deferredAid.RemoveAt(i);
+                if (!RetryPending(entry,tick)) deferredAid.RemoveAt(i);
                 else if (entry.Patient==other) return true;
             }
             return false;

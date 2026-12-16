@@ -532,6 +532,25 @@ namespace Siltline.Editor
             return a.Ticks;
         }
 
+        static void AidRetries(Skirmish game)
+        {
+            var team=game.StageCheck(1,Role.Medic,game.Company.Yard);
+            var helper=team.Leader;
+            var patient=team.People[1];
+            team.LastOrder=1;
+            helper.Accept(game.Map,helper.Position,team.LastOrder);
+            patient.Health=Condition.Unable;
+            patient.Position=helper.Position+Vector2.right*4;
+            uint lan=game.LanFingerprint();
+            ulong replay=game.StateHash();
+            // Holding the post refuses a distant pickup without changing either person's duty.
+            helper.Assist(game.Map,patient,tick:game.Ticks-160);
+            Require(game.LanFingerprint()==lan && game.StateHash()==replay,"expired aid retry changed agreement");
+            helper.Assist(game.Map,patient,tick:game.Ticks);
+            Require(patient.Helper==null && game.LanFingerprint()!=lan && game.StateHash()!=replay,
+                "missed a pending retry with both people still in place");
+        }
+
         internal static string Run(Vale vale)
         {
             var rules=new MatchRules(BattleMode.TownControl);
@@ -610,6 +629,7 @@ namespace Siltline.Editor
             Require(a.Move(a.Groups[id],goal,arrival:Vector2.left) && b.Move(b.Groups[id],goal,arrival:Vector2.right),
                 "could not queue moves with different arrival headings");
             Require(!Synced() && a.StateHash()!=b.StateHash(),"missed different headings before radio delivery");
+            AidRetries(a);
             uint expected=a.LanFingerprint();
             using var counter=new AllocationCheck();
             counter.Start();
