@@ -212,25 +212,38 @@ namespace Siltline
             Site best=null, opening=null;
             float top=0;
             // Why it waits, as a kind and a site: the text is made only when it changes.
-            int wait=0;
+            var wait=SupplyWait.None;
             Site about=null;
             foreach (var n in f.Sites)
             {
-                if (!n.Node || n.Lost || n.Parent==null || n==run.Avoid && Ticks<run.AvoidUntil) continue;
+                if (!n.Node || n.Lost || n.Parent==null) continue;
                 int need=Shortfall(f,n,run);
                 bool first=n.Run==run && !run.Linked && n.Type==Works.ForwardBase;
                 if (need<30 && !first) continue;
-                if (n.Priority==Urgency.Paused) { if (best==null && wait!=3) { wait=1; about=n; } continue; }
+                if (n.Priority==Urgency.Paused)
+                {
+                    if (best==null && wait!=SupplyWait.Contact) { wait=SupplyWait.Paused; about=n; }
+                    continue;
+                }
+                if (n==run.Avoid && Ticks<run.AvoidUntil)
+                {
+                    if (wait==SupplyWait.None) { wait=SupplyWait.RoadRetry; about=n; }
+                    continue;
+                }
                 var from=n.Parent;
                 if (FightingAt(desk,n,from) is Site unsafeSite)
                 {
-                    if (best==null) { wait=3; about=unsafeSite; }
+                    if (best==null) { wait=SupplyWait.Contact; about=unsafeSite; }
                     continue;
                 }
                 if (first) opening=n;
                 if (need<30) continue;
                 int available=(from==f.Sites[0] ? from.Ammo : Known(f,from))-Floor(f,from);
-                if (available<30) { if (best==null && wait!=3) { wait=2; about=from; } continue; }
+                if (available<30)
+                {
+                    if (best==null && wait!=SupplyWait.Contact) { wait=SupplyWait.NoStores; about=from; }
+                    continue;
+                }
                 float distance=Vector2.Distance(run.Position,from.Position)+Vector2.Distance(from.Position,n.Position);
                 // The emptier a site is against its target, the sooner it is served:
                 // a near, half-full FOB must not starve an empty outpost.
@@ -259,19 +272,23 @@ namespace Siltline
             }
             if (best==null)
             {
-                run.Idle=true;
-                if (run.Reason==null || run.WaitKind!=wait || run.WaitAbout!=about)
+                if (!run.Idle || run.WaitKind!=wait || run.WaitAbout!=about)
                 {
                     run.WaitKind=wait;
                     run.WaitAbout=about;
-                    run.Reason=wait==1 ? $"Waiting: road to {about.Name} paused" :
-                        wait==2 ? $"Waiting: no stores at {about.Name}" :
-                        wait==3 ? $"Waiting: fighting at {about.Name}" : "Waiting: all sites stocked";
+                    run.Reason=wait switch
+                    {
+                        SupplyWait.Paused => $"Waiting: road to {about.Name} paused",
+                        SupplyWait.NoStores => $"Waiting: low spare stock at {about.Name}",
+                        SupplyWait.Contact => $"Waiting: fighting at {about.Name}",
+                        SupplyWait.RoadRetry => $"Waiting to retry road to {about.Name}",
+                        _ => "Waiting: no shipment due"
+                    };
                 }
+                run.Idle=true;
                 run.Destination=null;
                 return;
             }
-            run.WaitKind=-1;
             run.Source=best.Parent;
             run.Destination=best;
             run.Reason=linking ? $"Opening road to {best.Name}" : $"To {best.Name}: stores low";
@@ -623,6 +640,15 @@ namespace Siltline
         bool PostCovered(Site post,Role role,StaffRequest skip=null) =>
             PostGroup(post,role)!=null || PostPurchase(post,role,skip)!=null;
 
+        // A pending order can still carry the previous assignment's reply.
+        static string PostDelay(Site post,Group group)
+        {
+            if (group.ReportedAt<0 || !group.Ready) return group.Activity;
+            if (group.Pending) return null;
+            if (group.Entry.Active && group.Entry.Building==post.Host.Id) return group.Entry.Status;
+            return group.Reply==OrderReply.HeldUp ? group.Feedback ?? "Held up" : null;
+        }
+
         // Countdown to dispatch at this FOB, then an approximate walk from
         // the last radio fix. Other FOBs work in parallel.
         public int PostEta(Site post,Role role)
@@ -632,7 +658,7 @@ namespace Siltline
             if (g!=null)
             {
                 if (PostOccupancy(g,post).staffed) return g.Target==post.Host.Id ? 0 : -1;
-                if (g.ReportedAt<0 || !g.Ready) return -1;
+                if (PostDelay(post,g)!=null) return -1;
                 return Mathf.Max(1,Mathf.CeilToInt(Vector2.Distance(g.Position,post.Host.Door)/g.Stats.Speed));
             }
             return Of(post.Side).DispatchEstimate(PostPurchase(post,role)).seconds;
@@ -646,7 +672,7 @@ namespace Siltline
             {
                 if (PostOccupancy(g,post).staffed)
                     return g.Holding ? "Holding" : g.Target==post.Host.Id ? "On duty" : "Leaving";
-                return "En route";
+                return PostDelay(post,g) ?? "En route";
             }
             if (PostPurchase(post,role) is { } item)
             {

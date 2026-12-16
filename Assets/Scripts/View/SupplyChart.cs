@@ -158,7 +158,7 @@ namespace Siltline
             }
             if (!released) return true;
             if (!draggingTruck) RouteAction(Action.SupplyUnit,dragTruck.Id);
-            else if (dropTarget.Valid && (Game.SupplyFor(dragTruck)!=null || Dispatchable(dragTruck)))
+            else if (dropTarget.Valid && (Game.SupplyFor(dragTruck)!=null || IdleTruck(dragTruck)))
             {
                 // Release only edits the draft. An active line keeps running
                 // through a drag, including when the pointer misses its target.
@@ -178,7 +178,7 @@ namespace Siltline
 
         void DrawTruckDrag()
         {
-            bool busy=Game.SupplyFor(dragTruck)==null && !Dispatchable(dragTruck);
+            bool busy=Game.SupplyFor(dragTruck)==null && !IdleTruck(dragTruck);
             var tint=busy?accent:dropTarget.Valid?calm:amber;
             var a=OnSupplyMap(TruckPosition(dragTruck));
             var b=dropTarget.Valid?OnSupplyMap(dropTarget.Position):mouse;
@@ -403,7 +403,8 @@ namespace Siltline
         }
 
         bool PreviewTrip => DraftReady && !draggingTruck;
-        bool ShowTerminals => destination.Valid && Pickup!=null && (PreviewTrip || Operating is { Stage:not SupplyStage.Waiting });
+        bool ShowTerminals => destination.Valid && !destination.Paused && Game.CanSupplyFrom(Pickup) &&
+            (PreviewTrip || Operating is { Stage:not SupplyStage.Waiting });
 
         void SupplyRoutes()
         {
@@ -440,8 +441,14 @@ namespace Siltline
                 bool selected=g==truck, draft=selected && preview;
                 // Only an unconfirmed trip needs an estimate. Never probe for
                 // a free bay here: that would consult traffic and expire leases.
-                var next=draft ? Game.PickupFirst(vehicle.Stock,vehicle.Goal,g.Position,draftPickup,destination.Group)
-                    ? draftPickup.Position : destination.Position : Report(g).NextStop;
+                Vector2? next;
+                if (draft)
+                {
+                    bool pickup=Game.PickupFirst(vehicle.Stock,vehicle.Goal,g.Position,draftPickup,destination.Group);
+                    if (Game.DispatchWait(destination.Site,destination.Group,pickup)!=SupplyWait.None) continue;
+                    next=pickup ? draftPickup.Position : destination.Position;
+                }
+                else next=Report(g).NextStop;
                 if (next is not Vector2 stop) continue;
                 var color=selected?ice:amber;
                 if (selected) selectedStop=stop;

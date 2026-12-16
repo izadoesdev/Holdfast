@@ -44,6 +44,7 @@ namespace Siltline.Editor
             PlannedWatch(false);
             PlannedWatch(true);
             StandingWatch();
+            BlockedWatch();
             RedirectWatch();
             ManualWatch();
             HauledDelivery();
@@ -412,6 +413,17 @@ namespace Siltline.Editor
                 $"Truck loss reassigned the wrong route: {next?.Truck.Call} / {next?.Status} / {next?.Why}");
             Require(game.Headquarters.Log.Exists(d=>d.Text==$"{truck.Call} lost / supply to {group.Call} stopped"),
                 "Truck loss never named the interrupted delivery");
+
+            var post=game.Prebuild(Works.Outpost);
+            var relief=game.Groups[game.StageCheck(1,Role.Hauler,game.Company.Yard+Vector2.up*100,"Relief").Id];
+            Require(post!=null && game.SendTruck(post,null,spare,out _)==null,"Could not set up a paused delivery");
+            game.SetPriority(post,Urgency.Paused);
+            game.Sections(1)[spare.Id].Leader.Health=Condition.Dead;
+            game.Distribute(game.Company);
+            var replacement=game.SupplyFor(relief);
+            Require(replacement?.Destination==post && replacement.Wait==SupplyWait.Paused &&
+                replacement.Why.Contains(post.Name) && held.Holding && game.SupplyFor(held)==null,
+                "Replacement lost the pause reason or diverted the held truck");
         }
 
         static void SeparateRoutes()
@@ -1212,6 +1224,44 @@ namespace Siltline.Editor
             Require(game.PostEta(post,second.Role)==second.Seconds,"ETA did not move up on cancellation");
         }
 
+        static void BlockedWatch()
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            var post=game.Prebuild(Works.Outpost);
+            var housing=game.Prebuild(Works.Bunkhouse);
+            Require(post!=null && housing!=null,"missing outpost or housing");
+            int spare=f.Slots-f.Count-1;
+            for (int i=0;i<spare;++i) game.StageCheck(1,Role.Engineer,f.Yard+new Vector2(30,8*i));
+            f.Supplies=600;
+            f.Personnel=30;
+            string empty=game.CrewStatus(post.Host);
+            Require(empty!=null && game.SetPostRequest(post,Role.Line,true)==null && f.Queue.Count==1 &&
+                f.Count+f.Reserved==f.Slots,"could not reserve the last slot for the watch");
+            var order=f.Queue[0];
+            housing.Lost=true;
+            housing.Capture=1;
+            order.Left=1;
+            game.Tick();
+            Require(order.NeedsSlot && game.PostEta(post,Role.Line)<0 && game.CrewStatus(post.Host)==order.BlockReason &&
+                game.PostStatus(post,Role.Line)==order.BlockReason,"blocked watch shown as inbound");
+            housing.Lost=false;
+            housing.Capture=0;
+            Advance(game,1);
+            var team=game.PostGroup(post,Role.Line);
+            Require(team!=null && f.Queue.Count==0 && f.Reserved==0 && f.Count==f.Slots &&
+                game.CrewStatus(post.Host)?.Contains(team.Call)==true && game.Man(post.Host)!=null,
+                "restored housing did not release exactly one crew or the order could be duplicated at the exit");
+            var section=game.Sections(1)[team.Id];
+            int tick=RoadChecks.BlockTrip(game,section.Leader);
+            game.Headquarters.Receive(new RollCall(section,tick),tick);
+            Require(team.Reply==OrderReply.HeldUp && game.CrewStatus(post.Host)==team.Feedback &&
+                game.PostStatus(post,Role.Line)==team.Feedback && game.PostEta(post,Role.Line)<0,
+                "the delayed crew still had an arrival estimate or lost its reported obstruction");
+            Require(game.Move(team,f.Yard) && !game.PostRequested(post,Role.Line) && game.CrewStatus(post.Host)==empty,
+                "redirect left an old obstruction on the field label");
+        }
+
         static void RedirectWatch()
         {
             var game=new Skirmish(Vale.Load());
@@ -1293,10 +1343,12 @@ namespace Siltline.Editor
             f.Personnel=0;
             Require(game.SetPostRequest(post,Role.Mortar,true)==null && f.Queue.Count==0 &&
                 game.CheckRecruit(f,Role.Mortar,false,post,out _).Missing==MissingResource.Personnel &&
-                game.PostStatus(post,Role.Mortar)==game.RecruitError(Role.Mortar,post),"missing personnel not reported");
+                game.PostStatus(post,Role.Mortar)==game.RecruitError(Role.Mortar,post) &&
+                game.CrewStatus(post.Host)==game.PostStatus(post,Role.Mortar),"missing personnel not reported");
             f.Personnel=30;
             Advance(game,1);
-            Require(f.Queue.Count==1 && f.Queue[0].Role==Role.Mortar,"watch did not recover after recruits arrived");
+            Require(f.Queue.Count==1 && f.Queue[0].Role==Role.Mortar && game.PostEta(post,Role.Mortar)>0 &&
+                game.CrewStatus(post.Host)==game.PostStatus(post,Role.Mortar),"watch did not recover after recruits arrived");
             Require(game.SetPostRequest(post,Role.Guard,true)==null && game.SetPostRequest(post,Role.Medic,true)==null &&
                 game.SetPostRequest(post,Role.Guard,true)==null && f.Reserved==3 && f.Queue.Count==3 &&
                 game.PostVacancies(f,post)==1,"watch overbooked, duplicated or left out a team");
