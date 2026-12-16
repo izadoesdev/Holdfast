@@ -11,7 +11,14 @@ namespace Siltline
 
         static bool NeedsHelp(Figure f,in Motion pose) => f.Animation &&
             (pose.Health is Condition.Unable or Condition.Injured || pose.Pose==Duty.Evacuated ||
-             f.CarryHidden || f.Transfer>0);
+             f.CarryHidden || f.InTransfer);
+
+        void QueueRescue(Figure patient,Figure helper)
+        {
+            // Even a paused pickup at zero weight needs the visibility check.
+            if (helper!=null || patient.InTransfer || patient.CarryHidden)
+                assistance.Add((patient,helper));
+        }
 
         void MatchRescues()
         {
@@ -19,10 +26,19 @@ namespace Siltline
             {
                 var sample=visible[i];
                 if (!sightings.TryGetValue(sample.Key,out var f) || !f.Shown || !NeedsHelp(f,sample.Motion)) continue;
-                int index=AirFeed ? -1 : game.VisibleHelper(i);
                 Figure other=null;
-                if (index>=0) sightings.TryGetValue(visible[index].Key,out other);
-                if (other!=null || f.Transfer>0 || f.CarryHidden) assistance.Add((f,other));
+                if (RevealEnemies)
+                {
+                    // Reveal has its own roster. A remembered rig alone cannot establish a pair.
+                    if (revealedHelpers.TryGetValue(sample.Key,out int key) && InSight.Contains(key))
+                        sightings.TryGetValue(key,out other);
+                }
+                else if (!AirFeed)
+                {
+                    int index=game.VisibleHelper(i);
+                    if (index>=0) sightings.TryGetValue(visible[index].Key,out other);
+                }
+                QueueRescue(f,other);
             }
             for (int i=0;i<assistance.Count;i++)
             {
@@ -58,13 +74,17 @@ namespace Siltline
             {
                 if (patient.CarryHidden || !patient.Shown || !patient.Animation.isPlaying ||
                     patient.Upper==null || !patient.Upper.Valid) continue;
-                if (patient.Transfer>0 && patient.Hit.Fallen && patient.Left.Valid && patient.Right.Valid)
+                float hold=0;
+                if (patient.InTransfer && patient.Left.Valid && patient.Right.Valid)
                 {
-                    patient.Load.Fit(patient,helper);
-                    patient.Fall.Remember();
+                    // The helper's carry take can arrive before the patient.
+                    // Track the actual wrist and knee through that whole overlap.
+                    hold=Mathf.Max(patient.Load.Weight,helper?.Carry?.weight ?? 0);
+                    patient.Load.Fit(patient,helper,hold);
+                    patient.Fall.Remember(patient);
                 }
-                else if (helper!=null && groundBlend>0)
-                    Attend(helper,patient,groundBlend);
+                if (helper!=null && groundBlend>0 && hold<1)
+                    Attend(helper,patient,groundBlend*(1-hold));
             }
         }
 
@@ -89,8 +109,10 @@ namespace Siltline
                 // order. Pair on the helper's lateral axis, not by bone name.
                 bool parallel=Vector3.Dot(body[5].position-body[9].position,helper.Body.right)>0;
                 var offset=(helper.Body.forward*.05f+Vector3.up*.061f)*patient.Stature;
-                Grip(hands,5,body[parallel ? 5 : 9].position+offset,weight*patient.Hit.Pull);
-                Grip(hands,9,body[parallel ? 9 : 5].position+offset,weight*patient.Hit.Pull);
+                // Pull already raises the patient's shoulders. Fade the reach
+                // once, with the drag take, as the hands follow those joints.
+                Grip(hands,5,body[parallel ? 5 : 9].position+offset,weight);
+                Grip(hands,9,body[parallel ? 9 : 5].position+offset,weight);
                 return;
             }
             // Let one palm brace while the other keeps the authored rhythm.
@@ -113,49 +135,65 @@ namespace Siltline
             }
         }
 
-        // World-space support cached on the patient, never on the simulation
-        // or the shared clip. On release the last shoulder position stays put
-        // while the helper steps away and this body settles to its own floor.
+        // A reversal starts a new leg at the last displayed pose. Only the
+        // destination moves, even if a different helper resumes the lift.
         struct Evacuation
         {
-            Vector3 start,centre,grip;
+            Vector3 start,markerStart,centre,grip;
             Quaternion frame;
-            float last,swing;
+            float swing,startWeight;
             bool supported;
+            public float Weight { get; private set; }
+            float Bend => 4*Weight*(1-Weight);
+            Vector3 Arc => Vector3.up*(.086f*Bend);
+
+            Vector3 Travel(Figure f,Vector3 from,Vector3 shoulder,Vector3 ground)
+            {
+                float goal=f.Shouldered ? 1 : 0;
+                float t=Weight==goal ? 1 : Mathf.InverseLerp(startWeight,goal,Weight);
+                return Vector3.Lerp(from,f.Shouldered ? shoulder : ground,t);
+            }
 
             public Vector3 Marker(Figure f)
             {
-                if (!supported) return f.DisplayPoint;
-                var foot=f.Shouldered ? start : f.DisplayPoint;
-                return Vector3.Lerp(foot,centre,Mathf.SmoothStep(0,1,f.Transfer)).Ground().World(f.DisplayPoint.y);
+                // Selection can draw before the first late shoulder sample.
+                if (!supported) return f.Shouldered && Weight<1 ? markerStart : f.DisplayPoint;
+                return Travel(f,markerStart,centre,f.DisplayPoint).Ground().World(f.DisplayPoint.y);
             }
 
-            public void Sample(Figure f,bool lift,bool fallen,float phase,float dt)
+            public void Sample(Figure f,bool lift,float phase,float dt)
             {
-                if (lift && !f.Shouldered)
+                // A paused camera cut keeps the pose. After unseen travel
+                // the old shoulder can be metres from the current landing.
+                bool continuous=(f.Placed && !f.CarryHidden) || (phase==f.PosedPhase && f.InTransfer);
+                if (!continuous) this=default;
+                else if (lift!=f.Shouldered)
                 {
-                    start=f.Placed && f.Hit.Fallen && f.Fall.Observed ? f.Fall.Landing :
-                        f.DisplayPoint+Vector3.up*(.165f*f.Stature);
-                    supported=false;
+                    // Landing includes the previous arc. Store the point on
+                    // its chord so reversing at a fixed weight adds it once.
+                    markerStart=Marker(f);
+                    startWeight=Weight;
+                    start=(supported || f.Hit.Fallen) && f.Fall.Landing is { } landing ?
+                        landing-Arc : f.DisplayPoint+Vector3.up*(.165f*f.Stature);
                 }
-                bool continuous=f.Placed || supported && phase==last;
-                f.Transfer=continuous && fallen ? Mathf.MoveTowards(f.Transfer,lift ? 1 : 0,dt/(lift ? .58f : .48f)) : lift ? 1 : 0;
+                float goal=lift ? 1 : 0;
+                f.Transfer=continuous && (lift || supported) ?
+                    Mathf.MoveTowards(f.Transfer,goal,dt/(lift ? .58f : .48f)) : goal;
+                Weight=Mathf.SmoothStep(0,1,f.Transfer);
                 f.Shouldered=lift;
-                last=phase;
-                if (f.Transfer==0) supported=false;
+                if (!f.InTransfer) supported=false;
             }
 
-            public void Fit(Figure f,Figure helper)
+            public void Fit(Figure f,Figure helper,float hold)
             {
-                float w=Mathf.SmoothStep(0,1,f.Transfer);
-                float load=4*w*(1-w);
+                float w=Weight;
                 float scale=f.Stature;
                 var up=Vector3.up;
                 if (helper!=null)
                 {
                     var arms=helper.Upper.Bones;
                     // Dip into the handoff above the planted lower body.
-                    arms[0].rotation=Quaternion.AngleAxis(-13*load,helper.Body.right)*arms[0].rotation;
+                    arms[0].rotation=Quaternion.AngleAxis(-13*Bend,helper.Body.right)*arms[0].rotation;
                     if (f.Shouldered)
                     {
                         var shoulders=(arms[5].position+arms[9].position)*.5f;
@@ -172,17 +210,12 @@ namespace Siltline
                         supported=true;
                     }
                 }
-                if (!supported) return;
                 var bones=f.Upper.Bones;
                 var hips=bones[0].parent;
                 var across=frame*Vector3.up;
                 var rear=frame*Vector3.right;
                 var seat=centre+(up*.026f-across*.163f)*scale;
-                var floor=hips.position;
-                // The simulation's trailing point can move to the other side
-                // of a turning helper in one tick. Lift from the old landing.
-                if (f.Shouldered && w<1) floor=start;
-                hips.SetPositionAndRotation(Vector3.Lerp(floor,seat,w)+up*(.086f*load),
+                hips.SetPositionAndRotation(Travel(f,start,seat,hips.position)+Arc,
                     Quaternion.Slerp(hips.rotation,frame*Quaternion.Euler(18,0,0),w));
                 Drape(bones[0],frame,5,0,w);
                 Drape(bones[1],frame,-19,0,w);
@@ -193,6 +226,10 @@ namespace Siltline
                 var loose=bones[5].position+(rear*(.098f+swing)-up*.606f+across*.087f)*scale;
                 Grip(bones,5,loose,w);
                 Grip(bones,9,grip+across*(.059f*scale),w);
+                // A get-up can begin before set-down finishes, after the
+                // fall solver has already handed the legs back to animation.
+                f.Left.Save();
+                f.Right.Save();
                 Hang(f.Right,across,rear,swing-.12f,w);
                 Hang(f.Left,across,rear,swing+.14f,w);
                 if (w<1)
@@ -208,8 +245,9 @@ namespace Siltline
                 if (helper!=null)
                 {
                     var arms=helper.Upper.Bones;
-                    Grip(arms,5,bones[11].position-up*(.045f*scale),w);
-                    Grip(arms,9,f.Right.knee.position-up*(.072f*scale),w);
+                    var arm=bones[f.Hit.Loss==LostLimb.RightArm ? 10 : 11];
+                    Grip(arms,5,arm.position-up*(.045f*scale),hold);
+                    Grip(arms,9,f.Right.knee.position-up*(.072f*scale),hold);
                 }
                 // Stow the loose kit against the pack instead of towing it
                 // along the ground or leaving a second copy at the pickup.

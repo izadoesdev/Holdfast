@@ -254,14 +254,17 @@ namespace Siltline
             Quaternion heading,dropTurn;
             float yaw,scale,pack,kitWidth,lean,pace,fraction;
             int step;
-            bool live,prone,stored,asleep,transport,longPack;
-            public bool Observed => stored && !transport;
-            public Vector3 Landing => links[0].parent.TransformPoint(pelvis);
+            bool live,prone,asleep,longPack;
+            enum Support : byte { None, Ground, Drag, Lift }
+            Support saved;
+            public bool Observed => saved==Support.Ground;
+            public Vector3? Landing => saved==Support.None ? null : links[0].parent.TransformPoint(pelvis);
 
             public void Reset()
             {
                 Restore();
-                live=stored=asleep=transport=retrieved=false;
+                live=asleep=retrieved=false;
+                saved=Support.None;
                 looseRoot=looseTip=-1;
                 fraction=step=0;
             }
@@ -611,7 +614,10 @@ namespace Siltline
             public bool Fit(Figure f,Battlefield map)
             {
                 var h=f.Hit;
-                if (!h.Fallen && (!stored || h.Contact<=.48f)) return false;
+                bool stored=saved!=Support.None;
+                // A raised pose can freeze for a fading contact, but the lift
+                // blends directly into the live get-up during recovery.
+                if (!h.Fallen && (!stored || saved==Support.Lift || h.Contact<=.48f)) return false;
                 f.Left.Save();
                 f.Right.Save();
                 if (!corrected)
@@ -653,7 +659,7 @@ namespace Siltline
                     Recall(1);
                     return true;
                 }
-                if (h.Carried || transport || (stored && (origin-f.DisplayPoint).sqrMagnitude>2))
+                if (h.Carried || saved is Support.Drag or Support.Lift || (stored && (origin-f.DisplayPoint).sqrMagnitude>2))
                 {
                     Guides(f,true);
                     live=true;
@@ -674,7 +680,6 @@ namespace Siltline
                     }
                 }
                 origin=f.DisplayPoint;
-                transport=h.Carried;
                 // Ground pieces are gathered at pickup. Neither a turn nor
                 // an interrupted evacuation may tow a second limb along.
                 retrieved|=h.Carried;
@@ -691,19 +696,19 @@ namespace Siltline
                 point.y=Mathf.Max(point.y,clearance);
                 float loose=step>=Last ? 1 : Mathf.SmoothStep(0,1,h.Age/(prone ? .17f : .38f));
                 item.SetPositionAndRotation(point,loose==1 ? rest : Quaternion.Slerp(dropTurn,rest,loose));
-                if (f.Transfer==0) Remember();
-                asleep=step>=Last && h.Dead && h.Brace==0 && h.Pull==0 && f.Transfer==0;
+                if (!f.InTransfer) Remember(f);
+                asleep=step>=Last && h.Dead && h.Brace==0 && h.Pull==0 && !f.InTransfer;
                 return true;
             }
 
             // Also called after a paired lift. A fading contact must keep its
             // last observed limbs without following an unobserved carrier.
-            public void Remember()
+            public void Remember(Figure f)
             {
                 for (int i=0;i<links.Length;i++) if (links[i]) pose[i]=links[i].localRotation;
                 pelvis=links[0].localPosition;
                 prop=links[13].localPosition;
-                stored=true;
+                saved=f.InTransfer ? Support.Lift : f.Hit.Carried ? Support.Drag : Support.Ground;
             }
 
             public void Shade(Figure f,FieldEffects effects,float weight)

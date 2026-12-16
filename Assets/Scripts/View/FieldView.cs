@@ -308,6 +308,7 @@ namespace Siltline
             public AnimationState Carry;
             public Evacuation Load;
             public float Transfer;
+            public bool InTransfer => Shouldered || Transfer>0;
             public string ClipName;
             public int ActiveIndex=-1, SampleCuts=-1;
             public Vector2 SamplePoint;
@@ -793,7 +794,7 @@ namespace Siltline
             var f=groups[group.Id][member];
             // Labels, selection and follow use the displayed person. The
             // trailing simulation anchor stays available to the ground solve.
-            return f.Transfer>0 && f.Placed && !f.CarryHidden ? f.Load.Marker(f) : f.DisplayPoint;
+            return f.InTransfer && f.Placed && !f.CarryHidden ? f.Load.Marker(f) : f.DisplayPoint;
         }
         public int VisibleGroups => groups.Count;
         public static float Radius(Group group) => group.Role switch
@@ -1321,8 +1322,7 @@ namespace Siltline
                     if (NeedsHelp(f,pose))
                     {
                         bool paired=game.FriendlyHelper(g,i,out int teamId,out int slot);
-                        if (paired || f.Transfer>0 || f.CarryHidden)
-                            assistance.Add((f,paired ? groups[teamId][slot] : null));
+                        QueueRescue(f,paired ? groups[teamId][slot] : null);
                     }
                 }
             }
@@ -1506,8 +1506,8 @@ namespace Siltline
             if (human)
             {
                 f.Helping=!fallen && pose.Pose is Duty.Assisting or Duty.Carrying;
-                if (pose.Shouldered || f.Transfer>0 || f.Shouldered)
-                    f.Load.Sample(f,pose.Shouldered,fallen,phase,dt);
+                if (pose.Shouldered || f.InTransfer)
+                    f.Load.Sample(f,pose.Shouldered,phase,dt);
                 var style=BearingStyle.For(role,f.Person,pose.Temper);
                 React(f,role,pose,fallen,phase,dt);
                 if (fallen)
@@ -1820,12 +1820,14 @@ namespace Siltline
         internal bool RivalSiteTaken(int index) => RevealEnemies ? game.Foe.Sites[index].Lost : game.ReportedTaken(index);
         internal IReadOnlyList<VisibleEnemy> EnemyPoses => visible;
         bool revealedLastFrame;
+        readonly Dictionary<int,int> revealedHelpers=new();
 
         // Only the player gets this picture. Never add a witness, a radio report
         // or a remembered wreck just because the player switched off fog.
         void RevealField(float fraction,Dictionary<int,Sighting> picture)
         {
             visible.Clear();
+            revealedHelpers.Clear();
             fraction=Mathf.Clamp01(fraction);
             foreach (var team in game.Teams(-game.Viewer))
             {
@@ -1835,6 +1837,7 @@ namespace Siltline
                     if (p.Recovered || p.WreckExpired(game.Ticks)) continue;
                     var enemy=new VisibleEnemy(p,fraction,game.Ticks);
                     visible.Add(enemy);
+                    if (p.Helper is { } helper) revealedHelpers.Add(p.Key,helper.Key);
                     if (p.Mobile)
                         picture[p.Key]=new Sighting(p.Key,game.Ticks,"Live view",enemy.Motion.Position,enemy.Motion.Facing,team.Stats);
                 }

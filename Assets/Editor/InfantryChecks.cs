@@ -744,14 +744,25 @@ namespace Siltline.Editor
                 var view=new FieldView(game,root) { RevealEnemies=true };
                 var picture=new Dictionary<int,Sighting>();
                 var open=new HashSet<int>();
-                void Frame(Vector2 at)
+                float phase=1;
+                void Frame(Vector2 at,float dt=1f/60)
                 {
                     lens.transform.SetPositionAndRotation(at.World(60),Quaternion.Euler(90,0,0));
-                    view.Display(lens,1f/60,1,1,picture,open);
+                    phase+=dt;
+                    view.Display(lens,dt,phase,1,picture,open);
                     foreach (var rig in root.GetComponentsInChildren<Animation>())
                         if (rig.enabled) rig.Sample();
                     view.FitFeet();
                 }
+                Transform BodyAt(Vector3 point)
+                {
+                    foreach (Transform child in root)
+                        if (child.position==point) return child;
+                    return null;
+                }
+                bool Drawn(Transform body) => body.gameObject.activeInHierarchy &&
+                    Array.Exists(body.GetComponentsInChildren<Renderer>(),
+                        r=>r.enabled && !r.forceRenderingOff && (lens.cullingMask & (1<<r.gameObject.layer))!=0);
 
                 // Start with the opening roster, then jump to a mix of offscreen
                 // reinforcements and groups arriving on the very frame of the pan.
@@ -782,15 +793,11 @@ namespace Siltline.Editor
                     Vector3 point;
                     if (p.Team.Side>0) point=view.Member(game.Groups[p.Team.Id],p.Slot);
                     else Check(view.DisplayedAlpha(p.Key,out point)==1,"missing contact "+who);
-                    Transform body=null;
-                    foreach (Transform child in root)
-                        if (child.position==point) { body=child; break; }
+                    var body=BodyAt(point);
                     Check(body && point.Ground()==p.Position && Mathf.Abs(point.y-game.Map.Elevation(p.Position))<.15f &&
                         Vector2.Dot(-body.forward.Ground(),p.Facing)>.99f,
                         "misplaced on first view "+who);
-                    Check(body.gameObject.activeInHierarchy && Array.Exists(body.GetComponentsInChildren<Renderer>(),
-                        r=>r.enabled && !r.forceRenderingOff && (lens.cullingMask & (1<<r.gameObject.layer))!=0),
-                        "hidden on first view "+who);
+                    Check(Drawn(body),"hidden on first view "+who);
                     if (!p.Team.Stats.Human) continue;
                     var rig=body.GetComponentInChildren<Animation>();
                     var hips=Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
@@ -822,6 +829,111 @@ namespace Siltline.Editor
                 float wide=view.Member(group,upstairs.Slot).y;
                 Check(Mathf.Abs(close-floor)<.15f && Mathf.Abs(wide-floor)<.15f,
                     $"upper-floor anchor at {close}/{wide} instead of {floor} across zoom");
+
+                // Reveal sees [J,X,P,Q,H], direct sight [J,P,Q]. Index 2
+                // would put P on Q's helper J, close enough to pass the reach check.
+                foreach (var team in game.Teams(-1)) team.Isolated=true;
+                var squad=game.StageCheck(-1,Role.Guard,center+Vector2.up*4).People;
+                var patient=squad[2];
+                var helper=squad[4];
+                squad[1].NextLook=helper.NextLook=game.Ticks+1;
+                void Carry(Person who,Person by,Vector2 at,Vector2 from)
+                {
+                    who.Position=who.Previous=at;
+                    by.Position=by.Previous=from;
+                    who.Health=Condition.Unable;
+                    by.Assist(game.Map,who);
+                    Check(who.Helper==by,"could not stage observer carry");
+                    by.Duty=Duty.Carrying;
+                    who.Duty=Duty.Evacuated;
+                }
+                Carry(patient,helper,center,center+Vector2.right);
+                Carry(squad[3],squad[0],center+Vector2.left+Vector2.up,center+Vector2.left);
+                lens.orthographicSize=21;
+                Frame(center);
+                Check(view.DisplayedAlpha(patient.Key,out var seat)>0,"missing revealed patient");
+                var carried=BodyAt(seat);
+                Check(carried && Drawn(carried),"reveal dropped patient before the first sight sample");
+                var pelvis=Array.Find(carried.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
+                bool OnHelper(Person by)
+                {
+                    if (view.DisplayedAlpha(by.Key,out var support)<=0) return false;
+                    var body=BodyAt(support);
+                    if (!body || !Drawn(body)) return false;
+                    var anchor=Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name=="Passenger");
+                    return Drawn(carried) && pelvis && anchor && anchor.localScale.sqrMagnitude<.001f &&
+                        (pelvis.position-anchor.position).sqrMagnitude<.10f;
+                }
+                Check(OnHelper(helper),"reveal missed the first shoulder pose");
+                var filtered=new List<VisibleEnemy>();
+                game.VisibleEnemies(1,filtered);
+                Check(view.EnemyPoses[2].Key==patient.Key && filtered.Count==3 && filtered[1].Key==patient.Key &&
+                    game.VisibleHelper(1)<0 && game.VisibleHelper(2)==0,
+                    "observer fixture did not separate the two contact lists");
+                Frame(center);
+                Check(OnHelper(helper),"a filtered sight sample moved the patient to another helper");
+                helper.Position=helper.Previous=farm.Center;
+                Frame(center);
+                Check(!Drawn(carried),"an offscreen helper kept the carried patient visible");
+                helper.Position=helper.Previous=center+Vector2.right;
+                Frame(center);
+                Check(OnHelper(helper),"returning helper did not restore the carried patient");
+                view.RevealEnemies=false;
+                Frame(center);
+                Check(!Drawn(carried),"direct sight reused a helper from reveal");
+                view.RevealEnemies=true;
+                Frame(center);
+                Check(OnHelper(helper),"returning to reveal lost the carried patient");
+
+                // The patient is still tracked while the helper is out of sight.
+                // A halt there must land at the new point, never the old shoulder.
+                view.RevealEnemies=false;
+                Frame(center);
+                var landing=center+Vector2.right*4;
+                patient.Position=patient.Previous=landing;
+                helper.Position=helper.Previous=landing+Vector2.right;
+                Check(helper.Accept(game.Map,helper.Position,helper.LastOrder+1) && patient.Helper==null,
+                    "halt did not release the hidden pair");
+                Frame(center);
+                var grounded=pelvis.position;
+                Check(Drawn(carried) && Vector3.Distance(grounded,landing.World(game.Map.Elevation(landing)))<.5f,
+                    "support loss pulled the patient back to the last visible helper");
+
+                // A replacement takes over while paused. Only revealing the
+                // helper may restore the patient, and time has not advanced.
+                void HoldPose(Vector3 prior,string reason)
+                {
+                    Frame(center,0);
+                    Check(Drawn(carried) && Vector3.Distance(pelvis.position,prior)<.002f,reason);
+                }
+                var replacement=squad[1];
+                Carry(patient,replacement,landing+Vector2.up*.55f,landing+Vector2.up);
+                Frame(center,0);
+                Check(!Drawn(carried),"a paused pickup exposed the patient without support");
+                view.RevealEnemies=true;
+                HoldPose(grounded,"reacquiring support during pause skipped the pickup");
+
+                // Reverse halfway to the new support, then resume.
+                // Both turns must keep the last rendered hips at zero elapsed time.
+                Frame(center,.29f);
+                var midway=pelvis.position;
+                replacement.Dragging=true;
+                HoldPose(midway,"switching to drag jumped to the new trailing point");
+                replacement.Dragging=false;
+                HoldPose(midway,"resuming the lift moved the patient while paused");
+                Frame(center,.29f);
+                Check(OnHelper(replacement),"resumed pickup missed the replacement helper");
+                var raised=pelvis.position;
+                Check(grounded.y<midway.y && midway.y<raised.y,"pickup skipped the intermediate pose");
+                patient.ReceiveAid(1);
+                Check(replacement.Accept(game.Map,replacement.Position,replacement.LastOrder+1) && patient.Helper==null,
+                    "could not release the recovering patient");
+                patient.Position=patient.Previous=landing;
+                HoldPose(raised,"recovery replayed the shoulder pose on a moving root");
+                Frame(center,.48f);
+                var recovered=pelvis.position.Ground();
+                Check(Drawn(carried) && (recovered-landing).sqrMagnitude<(recovered-replacement.Position).sqrMagnitude,
+                    "recovery left the patient on the helper");
             }
             finally
             {
