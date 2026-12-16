@@ -642,6 +642,18 @@ namespace Siltline
             patient.Helper = this;
         }
 
+        void EndCarry()
+        {
+            ReturningPatient=false;
+            // Care can restore mobility before pickup. Keep the approach in that case.
+            if (patient.Duty!=Duty.Evacuated) return;
+            Dragging=pendingFoot=Stalled=false;
+            steps.Clear();
+            cursor=0;
+            Velocity=Vector2.zero;
+            Duty=Duty.Assisting;
+        }
+
         void Release()
         {
             if (patient == null) return;
@@ -715,9 +727,8 @@ namespace Siltline
                         return true;
                     }
                     delivered=true;
-                    ReturningPatient=false;
+                    EndCarry();
                     patient.Duty = Duty.Recovering;
-                    Duty = Duty.Assisting;
                 }
                 return true;
             }
@@ -793,6 +804,7 @@ namespace Siltline
             Bleeding = 0;
             Aid = Strain = 0;
             Fatigue = .2f-Team.Bonus(Tech.Convalescence)/100f;
+            if (Health==Condition.Injured) Helper?.EndCarry();
             Duty = AtPost ? Duty.Holding : Duty.Resting;
             RestUntil = 0;
             NextCheck=0;

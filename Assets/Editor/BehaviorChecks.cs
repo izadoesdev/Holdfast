@@ -37,6 +37,7 @@ namespace Siltline.Editor
             Triage(flat,start);
             Volunteers(flat,start);
             Rendezvous(flat,start);
+            MobilityDuringRescue(flat,start);
             QueuedCarry(flat);
             Escort(flat,start);
             Recovery(flat,start);
@@ -984,6 +985,51 @@ namespace Siltline.Editor
             medic.Step(map,206);
             Check(patient.Helper==null && patient.Destination==patient.MarchGoal &&
                 medic.Walking && medic.Destination==medic.Goal,"recall stranded the helper");
+        }
+
+        static void MobilityDuringRescue(Vale flat,Vector2 at)
+        {
+            foreach (bool approaching in new[]{true,false})
+            {
+                var game=new Skirmish(flat);
+                game.StageEncounter(0);
+                var clinic=at-Vector2.right*13;
+                game.Complete(new Assignment { Type=Works.Clinic, Side=1, Start=clinic, End=clinic });
+                var team=game.StageCheck(1,Role.Medic,at);
+                var medic=team.Leader;
+                var patient=team.People[1];
+                var goal=at+Vector2.up*12;
+                medic.NextCheck=0;
+                patient.Position=at+Vector2.up*(approaching ? 3 : 1);
+                patient.Wound(true);
+                patient.Accept(game.Map,goal,patient.LastOrder);
+                // Clinic care restores mobility on the second tick, on either side of pickup.
+                patient.ReceiveAid(.98f);
+                game.Tick();
+                var ward=patient.Medbay;
+                Check(patient.Helper==medic && medic.ReturningPatient && medic.Walking &&
+                    medic.Duty==(approaching ? Duty.Assisting : Duty.Carrying) &&
+                    patient.Health==Condition.Unable && ward!=null && ward.Site.Position==clinic,
+                    "clinic did not overlap the rescue");
+                game.Tick();
+                Check(patient.Health==Condition.Injured && patient.Helper==medic && patient.Duty==Duty.Resting &&
+                    !patient.Walking && !medic.ReturningPatient && medic.Duty==Duty.Assisting &&
+                    medic.TravelPending==approaching,"mobility left a stale pickup or carry");
+
+                // The same helper must finish locally even if the clinic closes.
+                ward.Site.Capture=.9f;
+                var here=patient.Position;
+                for (int i=0;i<120 && patient.Helper!=null;i++)
+                {
+                    game.Tick();
+                    if (patient.Health==Condition.Injured)
+                        Check(patient.Helper==medic && patient.Position==here && medic.Duty==Duty.Assisting,
+                            "mobile patient was carried away or abandoned");
+                }
+                Check(patient.Health==Condition.Fit && patient.Helper==null && !medic.InCare &&
+                    patient.Walking && patient.Destination==goal,"patient did not resume the original order");
+                Check(ward.Treating==0 && ward.Recovered==0,"closed clinic claimed the helper's recovery");
+            }
         }
 
         static void QueuedCarry(Vale flat)
