@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import flow
 import siltline as tool
 import stage as legacy_stage
 
@@ -406,6 +407,21 @@ class StageTests(unittest.TestCase):
                 self.assertEqual(os.environ["SILTLINE_FLOW_DIR"], "original")
             self.assertTrue(any("flow: FAILED" in str(call) and "scenario-flow-read.log" in str(call)
                                 for call in tool.say.call_args_list))
+
+    def test_flow_keeps_full_phase_names_and_rejects_broken_samples(self):
+        folder = self.root/"Logs"/"siltline"
+        folder.mkdir(parents=True)
+        log = folder/"scenario-flow-read.log"
+        prefix = "Headless check passed: FLOW passed menu=2100.00 battle=352.41 "
+        with patch.multiple(flow, root=self.root, output=self.root):
+            for bad in ("local menu=", "battle=12.34", "navigation=2.00 navigation=3.00"):
+                log.write_text(prefix+bad)
+                with self.assertRaises(ValueError):
+                    flow.measure("warm", 0)
+            log.write_text(prefix+"local menu=5.67 new battle=1.08 radio navigation=9.99 navigation=3.45\n")
+            sample = flow.measure("warm", 0)
+            self.assertEqual(sample, {"menu": 2100, "battle": 352.41, "local menu": 5.67,
+                                      "new battle": 1.08, "radio navigation": 9.99, "navigation": 3.45})
 
     def test_lan_waits_for_every_player_and_reports_guest_failure(self):
         from threading import Barrier
