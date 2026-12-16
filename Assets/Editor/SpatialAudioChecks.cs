@@ -381,6 +381,31 @@ namespace Siltline.Editor
             ear.Listen(map,at,Vector2.left,150,false);
             Check(ear.Silent,"district retained local sounds");
 
+            // The imported office is on the negative local X side of the
+            // command tent. Trace parallel to it, then remove it from sight.
+            var site=new Site { Type=Works.ForwardBase, Position=at, Yaw=37 };
+            var sites=new System.Collections.Generic.List<Site>{site};
+            Vector2 Yard(float x,float z) => Footprint.ToWorld(new Vector2(x,z),at,site.Yaw);
+            FieldAcoustics.Path Office()
+            {
+                ear.Listen(map,Yard(-6,1),Vector2.right,7,false,sites);
+                return ear.Trace(Yard(-6,2).World(1.38f),true);
+            }
+            var office=Office();
+            float gap=6-site.Plan.Scale*(4.117f+2.447f/2);
+            float extra=Mathf.Sqrt(1+4*gap*gap)-1;
+            Check(Mathf.Abs(office.Delay*343-extra)<.0001f &&
+                (office.Image-Yard(-6+2*gap,2)).sqrMagnitude<1e-8f,"echo missed the rotated office wall");
+            float Door(float offset)
+            {
+                float x=.601f*site.Plan.Scale+offset;
+                ear.Listen(map,Yard(x,-3),Vector2.right,7,false,sites);
+                return ear.Trace(Yard(x,-1.7f).World(1.38f)).Gain;
+            }
+            Check(Door(0)==1 && Door(.75f)<1,"tent entrance did not scale with the yard");
+            site.Side=-1;
+            Check(Office().Echo==0,"unseen yard contributed a reflection");
+
             var low=source.Ground().World(.1f);
             var mid=at+Vector2.right*2;
             ear.Listen(map,at,Vector2.right,7,false);
