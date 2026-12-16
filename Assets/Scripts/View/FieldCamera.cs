@@ -39,6 +39,8 @@ namespace Siltline
         // Share of the screen's width the HUD sidebar covers on the right: the
         // view centres on the open field to its left.
         public float Inset { get; set; }
+        public static Rect OpenField(float inset) => new Rect(0,0,1-inset,1);
+        public Rect FieldViewport => OpenField(Inset);
         // Q and E belong to the build tool while a building is being placed.
         public bool SpinLocked { get; set; }
         public float Bearing { get; private set; }
