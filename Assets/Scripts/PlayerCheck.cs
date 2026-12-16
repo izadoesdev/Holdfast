@@ -80,6 +80,42 @@ namespace Siltline
     {
         internal bool HasContactMark(int key) => hits.Any(hit=>hit.action==Action.AirContact && hit.id==key);
 
+        internal Camera StillOverlay => isActiveAndEnabled && canvas && canvas.isActiveAndEnabled &&
+            !canvasRenderer.cull && sheetMesh && sheetMesh.vertexCount>0 ? canvas.worldCamera : null;
+
+        internal void DrawStill(RenderTexture scene,RenderTexture still)
+        {
+            var texture=printMaterial.mainTexture;
+            bool srgb=GL.sRGBWrite;
+            bool linear=QualitySettings.activeColorSpace==ColorSpace.Linear && !canvas.vertexColorAlwaysGammaSpace;
+            GL.PushMatrix();
+            try
+            {
+                // Start with the resolved scene, without its depth or multisample attachments.
+                GL.sRGBWrite=still.sRGB;
+                Graphics.Blit(scene,still);
+                RenderTexture.active=still;
+                GL.LoadPixelMatrix(0,still.width,-still.height,0);
+                // CanvasRenderer normally supplies both the atlas and linear vertex tints.
+                if (linear)
+                {
+                    var colors=sheetMesh.colors32;
+                    for (int i=0;i<colors.Length;i++) colors[i]=((Color)colors[i]).linear;
+                    sheetMesh.colors32=colors;
+                }
+                printMaterial.mainTexture=sheet;
+                if (!printMaterial.SetPass(0)) throw new InvalidOperationException("Cannot draw the HUD print sheet");
+                Graphics.DrawMeshNow(sheetMesh,Matrix4x4.identity);
+            }
+            finally
+            {
+                GL.PopMatrix();
+                GL.sRGBWrite=srgb;
+                printMaterial.mainTexture=texture;
+                if (linear) sheetMesh.SetColors(tints,0,vertexCount);
+            }
+        }
+
         // The HUD is one mesh. Match the glyphs it actually submitted, using
         // Text to lay out the reference in the unused tail of the same buffers.
         internal bool ShowsReach(string text,ReachSurface surface)
@@ -7734,6 +7770,8 @@ namespace Siltline
             }
         }
 
+        static FieldHud captureHud;
+
         // A render texture misses ScreenSpaceOverlay. Keep the HUD after the
         // field grade, otherwise infrared also recolors the timer and controls.
         internal static void SetupCapture(Camera lens,FieldHud hud,RenderTexture target)
@@ -7754,6 +7792,7 @@ namespace Siltline
             hud.canvas.renderMode=RenderMode.ScreenSpaceCamera;
             hud.canvas.worldCamera=overlay;
             hud.canvas.planeDistance=1;
+            captureHud=hud;
         }
 
         internal static void CaptureTarget(Camera lens,RenderTexture target)
@@ -7764,33 +7803,45 @@ namespace Siltline
                 overlay.targetTexture=target;
         }
 
-        // A manual batch render has no display pass to submit the game canvas.
-        // Emit it for the HUD camera just before URP culls that camera.
-        internal static void Capture(Camera lens,RenderTexture target,Texture2D pixels=null)
+        internal static void Capture(Camera lens,RenderTexture target,Texture2D pixels=null,FieldHud stillHud=null)
         {
             Canvas.ForceUpdateCanvases();
             var stack=lens.GetUniversalAdditionalCameraData().cameraStack;
+            var overlay=pixels && stillHud ? stillHud.StillOverlay : null;
+            int mask=overlay ? overlay.cullingMask : 0;
             bool submitted=false;
             void SubmitHud(ScriptableRenderContext _,Camera camera)
             {
                 if (camera.targetTexture!=target || !stack.Contains(camera)) return;
-                ScriptableRenderContext.EmitGeometryForCamera(camera);
+                if (overlay && camera!=overlay) return;
+                if (!overlay) ScriptableRenderContext.EmitGeometryForCamera(camera);
                 submitted=true;
             }
             var previous=RenderTexture.active;
+            RenderTexture still=null;
             RenderPipelineManager.beginCameraRendering+=SubmitHud;
             try
             {
+                // Batch URP can visit the overlay without drawing its canvas. Give stills
+                // one explicit draw after grading, even when the stack could draw it too.
+                if (overlay) overlay.cullingMask=0;
                 RenderPipeline.SubmitRenderRequest(lens,new RenderPipeline.StandardRequest { destination=target });
                 Require(submitted ? null : "HUD camera missed the capture target");
                 if (!pixels) return;
-                RenderTexture.active=target;
+                if (overlay)
+                {
+                    still=RenderTexture.GetTemporary(target.width,target.height,0,target.format);
+                    stillHud.DrawStill(target,still);
+                }
+                RenderTexture.active=still ? still : target;
                 pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0,false);
             }
             finally
             {
                 RenderPipelineManager.beginCameraRendering-=SubmitHud;
+                if (overlay) overlay.cullingMask=mask;
                 RenderTexture.active=previous;
+                if (still) RenderTexture.ReleaseTemporary(still);
             }
         }
 
@@ -7802,6 +7853,7 @@ namespace Siltline
         internal static void Passed(string message)
         {
             writing.GetAwaiter().GetResult();
+            captureHud=null;
             rgb=null;
             Debug.Log(message);
         }
@@ -7811,7 +7863,7 @@ namespace Siltline
             var pixels=new Texture2D(buffer.width,buffer.height,TextureFormat.RGB24,false);
             try
             {
-                Capture(camera,buffer,pixels);
+                Capture(camera,buffer,pixels,captureHud);
                 inspect?.Invoke(pixels);
                 string dest=Path.GetFullPath(Path.Combine(Application.dataPath,"../../"+name+(jpg ? ".jpg" : ".png")));
                 if (jpg) { File.WriteAllBytes(dest,pixels.EncodeToJPG(92)); return; }
