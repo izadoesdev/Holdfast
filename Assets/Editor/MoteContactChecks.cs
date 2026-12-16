@@ -90,7 +90,9 @@ namespace Siltline.Editor
                   Mathf.Abs(settled.y-1.55f)<.001f,"bounce lost lift, friction, or radius");
             Check(Dry(dry.Stop+1)==settled && Dry((dry.Hit+dry.Stop)*.5f)==midpoint &&
                   Dry(.1f)==start+speed*.1f-Vector3.up*(.005f*g),"settled chip moved or rewinding changed the arc");
-            Check(float.IsPositiveInfinity(Drop(start,speed,.08f).Hit),"a short spark hit after expiry");
+            var shortFlight=Drop(start,speed,.08f);
+            Check(float.IsPositiveInfinity(shortFlight.Hit) && shortFlight.Normal==Vector3.up,
+                "a short spark hit or tilted toward a surface after expiry");
 
             var metal=new FieldEffects.TumblingPiece(map,surface,start,speed,.64f);
             var rubber=new FieldEffects.TumblingPiece(map,surface,start,speed,1.8f);
@@ -104,6 +106,10 @@ namespace Siltline.Editor
             var end=slope.Where(start,Vector3.zero,g,4);
             Check(end.x<start.x-.04f && Mathf.Abs(end.y-map.Bed(end.Ground())-r*Mathf.Sqrt(1.0625f))<.002f,
                 "slope did not turn the bounce downhill and support its radius");
+            var rebound=Drop(start,Vector3.zero,(slope.Hit+slope.Stop)*.5f);
+            surface.Support(rebound.Contact,r,out var normal);
+            Check(rebound.Hit<slope.Stop && float.IsPositiveInfinity(rebound.Stop) && rebound.Normal==normal,
+                "expiring in mid-bounce lost the slope of the first contact");
             start=new Vector3(32,2.15f,144);
             var uphill=Drop(start,Vector3.right*6);
             Check(uphill.Hit<Mathf.Sqrt(1.2f/g)-.016f,"carried the launch floor through rising ground");
@@ -125,6 +131,17 @@ namespace Siltline.Editor
             Check(after.Hit>before.Hit && Mathf.Abs(after.Where(over,Vector3.zero,g,4).y-
                   (map.Natural(over.Ground())+LandingSurface.Boards+r))<.002f,
                 "freshly excavated ground did not land debris on the boardwalk");
+
+            var scene=new FieldView.ContactScenery();
+            var at=start.Ground();
+            map.Fence(Works.Sandbags,at,at);
+            scene.Sync(map);
+            Check(scene.Near(at,false,1).Radius==0 && scene.Near(at,true,1).Radius==0,
+                "an empty wall segment became scenery");
+            map.Fence(Works.Sandbags,at-Vector2.up,at+Vector2.up);
+            scene.Sync(map);
+            Check(scene.Near(at,true,1).Radius>0 && scene.Near(at,false,1).Radius==0,
+                "a real wall after an empty segment should support a vault without making people duck");
         }
     }
 }
