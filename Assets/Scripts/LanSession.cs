@@ -48,6 +48,7 @@ namespace Siltline
         }
 
         internal const int MaxPlayers=LanLink.MaxPlayers;
+        const string BrowsePrompt="Choose a game or type its address";
         const int Hz=(int)(1f/Skirmish.Step), MaxPlayLag=Hz/2;
         static readonly int DistrictCount=Enum.GetValues(typeof(District)).Length;
         static double Now => (double)Stopwatch.GetTimestamp()/Stopwatch.Frequency;
@@ -113,7 +114,10 @@ namespace Siltline
             }
         }
         internal string Address { get; private set; }="";
-        internal string LocalAddress { get; private set; }="";
+        internal string LocalAddress => link?.LocalAddress ?? "";
+        internal bool Discovering => link?.Discovering==true;
+        internal bool Scanning => link?.Scanning==true;
+        internal bool CanRetry { get; private set; }
         internal string[] Found => link?.Found ?? Array.Empty<string>();
         internal LanOffer Offer(int index) => link?.Offer(index) ?? default;
         internal string Status { get; private set; }="";
@@ -172,7 +176,7 @@ namespace Siltline
             link=null;
             server=null;
             game=null;
-            Hosting=Guest=greeted=Paused=false;
+            Hosting=Guest=greeted=Paused=CanRetry=false;
             Speed=1;
             Summary="";
             Rules=default;
@@ -185,8 +189,15 @@ namespace Siltline
 
         void Fail(string message)
         {
+            bool retry=Guest;
             Dispose();
+            CanRetry=retry;
             Set(LanStage.Failed,message);
+        }
+
+        internal void Retry()
+        {
+            if (CanRetry) Join(Address,port);
         }
 
         internal void Browse(int port=LanLink.Port)
@@ -195,8 +206,15 @@ namespace Siltline
             if (!LanLink.Supported) { Fail("LAN play requires the desktop game."); return; }
             link=new LanLink();
             link.Browse(port);
-            LocalAddress=LanLink.LocalAddress;
-            Set(LanStage.Browse,"Choose a game or type its address");
+            if (link.Error!=null) { Fail(link.Error); return; }
+            Set(LanStage.Browse,BrowsePrompt);
+        }
+
+        internal void Rescan()
+        {
+            if (Stage!=LanStage.Browse) return;
+            link.Rescan();
+            Status=BrowsePrompt;
         }
 
         internal void ConfigureHost()
@@ -211,7 +229,6 @@ namespace Siltline
             link=new LanLink();
             link.Host(port);
             if (link.Error!=null) { Fail(link.Error); return; }
-            LocalAddress=LanLink.LocalAddress;
             Seed=Environment.TickCount;
             LocalSeat=0;
             seats[0]=new LanSeat { Name=LanLink.CleanName(Environment.MachineName), Side=1, Host=true, Ready=true, Connected=true };
@@ -219,24 +236,37 @@ namespace Siltline
             Configure(map,rules);
         }
 
+        void EditAddress(string text)
+        {
+            if (Stage!=LanStage.Browse) return;
+            Address=text;
+            Status=BrowsePrompt;
+        }
+
+        internal void ClearAddress() => EditAddress("");
+
 #if UNITY_5_3_OR_NEWER
+        internal void PasteAddress()
+        {
+            if (Stage!=LanStage.Browse) return;
+            var text=GUIUtility.systemCopyBuffer?.Trim();
+            if (LanLink.TryAddress(text,out _)) EditAddress(text);
+            else Status="Paste an IPv4 address";
+        }
+
         internal void Edit(Keyboard keyboard)
         {
             if (Stage!=LanStage.Browse) return;
-            if (keyboard.backspaceKey.wasPressedThisFrame && Address.Length>0) Address=Address.Substring(0,Address.Length-1);
-            if (keyboard.deleteKey.wasPressedThisFrame) Address="";
+            if (keyboard.backspaceKey.wasPressedThisFrame && Address.Length>0) EditAddress(Address.Substring(0,Address.Length-1));
+            if (keyboard.deleteKey.wasPressedThisFrame) ClearAddress();
             if (keyboard.vKey.wasPressedThisFrame && (keyboard.ctrlKey.isPressed || keyboard.leftMetaKey.isPressed))
-            {
-                var text=GUIUtility.systemCopyBuffer?.Trim();
-                if (LanLink.TryAddress(text,out _)) Address=text;
-                else Status="Paste an IPv4 address";
-            }
+                PasteAddress();
             if (Address.Length>=15) return;
             for (int i=0;i<10;i++)
                 if (keyboard[i==0 ? Key.Digit0 : Key.Digit1+i-1].wasPressedThisFrame ||
                     keyboard[Key.Numpad0+i].wasPressedThisFrame)
-                { Address+=(char)('0'+i); return; }
-            if (keyboard.periodKey.wasPressedThisFrame || keyboard.numpadPeriodKey.wasPressedThisFrame) Address+=".";
+                { EditAddress(Address+(char)('0'+i)); return; }
+            if (keyboard.periodKey.wasPressedThisFrame || keyboard.numpadPeriodKey.wasPressedThisFrame) EditAddress(Address+".");
         }
 
 #endif

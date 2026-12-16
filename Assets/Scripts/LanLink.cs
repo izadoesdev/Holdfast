@@ -57,14 +57,17 @@ namespace Siltline
         internal bool Connected { get; private set; }
         internal bool RemoteClosed { get; private set; }
         internal string[] Found { get; private set; } = Array.Empty<string>();
+        internal string LocalAddress { get; private set; } = "";
 
 #if UNITY_WEBGL
         internal static bool Supported => false;
+        internal bool Discovering => false;
+        internal bool Scanning => false;
+        internal void Rescan() { }
         bool Backlogged => true;
         internal LanLink Accept() => null;
         internal void Advertise(LanOffer game) { }
         internal LanOffer Offer(int index) => default;
-        internal static string LocalAddress => "";
         internal void Host(int port = Port) => Error = "LAN play requires the desktop game.";
         internal void Join(string address, int port = Port) => Host();
         internal void Browse(int port = Port) => Host();
@@ -74,7 +77,8 @@ namespace Siltline
         public void Dispose() { }
 #else
         internal static bool Supported => Socket.OSSupportsIPv4;
-        internal static string LocalAddress => networks.Count == 0 ? "127.0.0.1" : networks[0].address.ToString();
+        internal bool Discovering => udp != null;
+        internal bool Scanning => Discovering && Now < scanUntil;
 
         const int MaxPacket = 1024 * 1024, MaxBytes = 4 * MaxPacket, MaxPackets = 256;
         const int HeaderSize = sizeof(int);
@@ -86,7 +90,7 @@ namespace Siltline
 
         Socket listener, peer, udp;
         IAsyncResult connecting;
-        double connectDeadline, nextQuery, readDeadline, writeDeadline;
+        double connectDeadline, nextQuery, nextRefresh, scanUntil, readDeadline, writeDeadline;
         int port;
         bool closed, fromGuest;
         readonly Dictionary<string, (LanOffer game, double at)> seen = new();
@@ -102,46 +106,73 @@ namespace Siltline
         // A local pair must neither advertise on the LAN nor accept outside peers.
         static readonly IPAddress bindAddress = Array.IndexOf(Environment.GetCommandLineArgs(), "-lan-loopback") >= 0
             ? IPAddress.Loopback : IPAddress.Any;
-        static List<(IPAddress address, uint mask)> networks = Interfaces();
+        readonly List<(IPAddress address, uint mask)> networks = new();
         static uint Bits(IPAddress ip) => BitConverter.ToUInt32(ip.GetAddressBytes(), 0);
+        static bool SameSubnet(IPAddress ip, IPAddress address, uint mask) =>
+            ((Bits(ip) ^ Bits(address)) & mask) == 0;
 
-        static List<(IPAddress, uint)> Interfaces()
+        static bool AdapterError(Exception e) => e is NetworkInformationException or NotSupportedException
+            or NotImplementedException or SocketException;
+
+        static bool HasGateway(IPInterfaceProperties properties, IPAddress address, uint mask)
         {
-            var result = new List<(IPAddress, uint)>();
-            if (bindAddress == IPAddress.Loopback) return result;
             try
             {
-                foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+                foreach (var gateway in properties.GatewayAddresses)
+                    if (gateway.Address.AddressFamily == AddressFamily.InterNetwork &&
+                        SameSubnet(gateway.Address, address, mask)) return true;
+            }
+            catch (Exception e) when (AdapterError(e)) { } // Gateway metadata is optional on Mono.
+            return false;
+        }
+
+        void RefreshInterfaces()
+        {
+            networks.Clear();
+            LocalAddress = IPAddress.Loopback.ToString();
+            if (bindAddress == IPAddress.Loopback) return;
+            NetworkInterface[] adapters;
+            try { adapters = NetworkInterface.GetAllNetworkInterfaces(); }
+            catch (Exception e) when (AdapterError(e)) { return; }
+
+            int best = -1;
+            foreach (var nic in adapters)
+            {
+                try
                 {
                     if (nic.OperationalStatus != OperationalStatus.Up ||
                         nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
-                    foreach (var ip in nic.GetIPProperties().UnicastAddresses)
+                    var properties = nic.GetIPProperties();
+                    foreach (var ip in properties.UnicastAddresses)
                     {
-                        if (ip.Address.AddressFamily != AddressFamily.InterNetwork ||
-                            IPAddress.IsLoopback(ip.Address) || ip.IPv4Mask == null) continue;
-                        uint mask = Bits(ip.IPv4Mask);
+                        var address = ip.Address;
+                        if (address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(address) ||
+                            address.Equals(IPAddress.Any)) continue;
+                        var subnet = ip.IPv4Mask;
+                        if (subnet == null) continue;
+                        uint mask = Bits(subnet);
                         if (mask == 0 || mask == uint.MaxValue) continue;
-                        if (nic.NetworkInterfaceType == NetworkInterfaceType.Ethernet ||
-                            nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
-                            result.Insert(0, (ip.Address, mask));
-                        else result.Add((ip.Address, mask));
+                        networks.Add((address, mask));
+                        // Prefer a routed LAN over virtual bridges and self-assigned addresses.
+                        var bytes = address.GetAddressBytes();
+                        int rank = bytes[0] == 169 && bytes[1] == 254 ? 0 : 1;
+                        if (nic.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211) rank++;
+                        if (HasGateway(properties, address, mask)) rank += 2;
+                        if (rank <= best) continue;
+                        best = rank;
+                        LocalAddress = address.ToString();
                     }
                 }
+                catch (Exception e) when (AdapterError(e)) { } // A disappearing adapter must not hide the rest.
             }
-            catch (Exception e) when (e is NetworkInformationException or NotSupportedException or SocketException)
-            {
-                // Loopback remains usable when the OS cannot enumerate network adapters.
-            }
-            return result;
         }
 
-        static bool Local(IPAddress ip)
+        bool Local(IPAddress ip)
         {
             if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
             if (IPAddress.IsLoopback(ip)) return true;
-            uint address = Bits(ip);
             foreach (var net in networks)
-                if (((address ^ Bits(net.address)) & net.mask) == 0) return true;
+                if (SameSubnet(ip, net.address, net.mask)) return true;
             return false;
         }
 
@@ -151,7 +182,7 @@ namespace Siltline
 
         void Start(int number, string address, bool host)
         {
-            if (closed || listener != null || peer != null || udp != null)
+            if (closed || port != 0 || peer != null)
             {
                 Fail("Start a new LAN connection.");
                 return;
@@ -162,11 +193,11 @@ namespace Siltline
                 return;
             }
             port = number;
-            networks = Interfaces();
             try
             {
                 if (address != null)
                 {
+                    RefreshInterfaces();
                     if (!TryAddress(address, out var ip) || !Local(ip))
                     {
                         Fail("Enter an IPv4 address on this network.");
@@ -186,18 +217,41 @@ namespace Siltline
                 }
             }
             catch (SocketException e) { Fail(e.Message); return; }
+            PollDiscovery(Now);
+        }
 
-            // Failure to open the discovery port must not prevent direct joins.
+        internal void Rescan()
+        {
+            if (closed || port == 0 || listener != null || peer != null) return;
+            PollDiscovery(Now, rescan: true);
+        }
+
+        void PollDiscovery(double now, bool rescan = false)
+        {
             try
             {
-                udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-                udp.Blocking = false;
-                udp.EnableBroadcast = !host && bindAddress == IPAddress.Any;
-                udp.Bind(new IPEndPoint(bindAddress, host ? port : 0));
+                if (rescan || now >= nextRefresh)
+                {
+                    RefreshInterfaces();
+                    nextRefresh = now + 5;
+                    if (listener == null && (rescan || udp == null))
+                    {
+                        scanUntil = now + 3;
+                        nextQuery = now;
+                    }
+                    if (udp == null)
+                    {
+                        udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                        udp.Blocking = false;
+                        udp.EnableBroadcast = listener == null && bindAddress == IPAddress.Any;
+                        udp.Bind(new IPEndPoint(bindAddress, listener != null ? port : 0));
+                    }
+                }
+                Discover(now);
             }
-            catch (SocketException)
+            catch (Exception e) when (e is SocketException or NotSupportedException or ObjectDisposedException)
             {
-                // If broadcast or UDP is restricted, direct TCP joins still work.
+                // Retry discovery independently of the TCP listener and its guests.
                 StopDiscovery();
             }
         }
@@ -208,11 +262,7 @@ namespace Siltline
             try
             {
                 double now = Now;
-                if (udp != null)
-                {
-                    try { Discover(now); }
-                    catch (SocketException) { StopDiscovery(); }
-                }
+                if (port != 0 && peer == null) PollDiscovery(now);
                 if (connecting != null)
                 {
                     if (!connecting.IsCompleted)
@@ -398,22 +448,28 @@ namespace Siltline
             {
                 nextQuery = now + 1;
                 foreach (var ip in Found)
-                    if (now - seen[ip].at > 3) seen.Remove(ip);
+                    if (now - seen[ip].at > 3 || !Local(IPAddress.Parse(ip))) seen.Remove(ip);
                 if (Found.Length != seen.Count) Found = new List<string>(seen.Keys).ToArray();
-                SendDiscovery(Query, new IPEndPoint(IPAddress.Loopback, port));
+                if (udp == null) return;
+                bool sent = SendDiscovery(Query, new IPEndPoint(IPAddress.Loopback, port));
                 foreach (var net in networks)
                 {
-                    uint broadcast = Bits(net.address) | ~net.mask;
-                    SendDiscovery(Query, new IPEndPoint(new IPAddress(BitConverter.GetBytes(broadcast)), port));
+                    uint hosts = ~net.mask;
+                    if ((hosts & (hosts - 1)) == 0) continue; // A /31 has no broadcast address.
+                    uint broadcast = Bits(net.address) | hosts;
+                    sent |= SendDiscovery(Query, new IPEndPoint(new IPAddress(BitConverter.GetBytes(broadcast)), port));
                 }
+                if (!sent) StopDiscovery();
             }
 
+            if (udp == null) return;
             for (int i = 0; i < 16 && udp.Poll(0, SelectMode.SelectRead); i++)
             {
                 EndPoint source = new IPEndPoint(IPAddress.Any, 0);
                 int count;
                 try { count = udp.ReceiveFrom(datagram, ref source); }
-                catch (SocketException) { break; }
+                catch (SocketException e) when (e.SocketErrorCode is SocketError.WouldBlock
+                    or SocketError.ConnectionReset or SocketError.MessageSize) { break; }
                 var sender = (IPEndPoint)source;
                 if (!Local(sender.Address)) continue;
                 if (listener != null)
@@ -440,10 +496,10 @@ namespace Siltline
             }
         }
 
-        void SendDiscovery(byte[] bytes, EndPoint to)
+        bool SendDiscovery(byte[] bytes, EndPoint to)
         {
-            try { udp.SendTo(bytes, to); }
-            catch (SocketException) { } // Broadcast can be unavailable on individual adapters.
+            try { return udp.SendTo(bytes, to) == bytes.Length; }
+            catch (SocketException) { return false; } // Broadcast can be unavailable on individual adapters.
         }
 
         void StopDiscovery()

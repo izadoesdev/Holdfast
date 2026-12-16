@@ -506,18 +506,27 @@ namespace Siltline
         static void Lobby()
         {
             var rules=new MatchRules(BattleMode.Holdout,5);
-            Host.Host(District.Alder,rules,port);
-            using var browser=new LanSession("test");
+            using var browser=new LanSession("old");
+            using (var busy=new Socket(AddressFamily.InterNetwork,SocketType.Dgram,ProtocolType.Udp))
+            {
+                busy.Bind(new IPEndPoint(IPAddress.Loopback,port));
+                Host.Host(District.Alder,rules,port);
+                Require(Host.Stage==LanStage.Waiting && !Host.Discovering,"host without discovery");
+                browser.Join(Address,port);
+                Until(()=>browser.Stage==LanStage.Failed,"manual join",()=>{ browser.Poll(); Pump(); });
+                Require(browser.Status.Contains("version"),"version rejection without discovery");
+            }
             browser.Browse(port);
+            Require(browser.Discovering && browser.Scanning && !browser.CanRetry,"initial scan");
             void Browse() { browser.Poll(); Pump(); }
             int Index() => Array.IndexOf(browser.Found,Address);
-            Until(()=>Index()>=0,"discovery",Browse);
+            Until(()=>!browser.Scanning && Index()>=0,"discovery recovery",Browse,8000);
             var offer=browser.Offer(Index());
             Require(offer.Compatible && !offer.Battle && offer.Open==3 && offer.Name==Host.Seats[0].Name,"advertisement");
-            using var old=new LanSession("old");
-            old.Join(Address,port);
-            Until(()=>old.Stage==LanStage.Failed,"version",()=>{ old.Poll(); Pump(); });
-            Require(old.Status.Contains("version"),"version rejection");
+            browser.Rescan();
+            Require(browser.Scanning && browser.Address==Address && browser.Offer(Index()).Name==offer.Name,"rescan");
+            browser.ClearAddress();
+            Require(browser.Address=="" && Index()>=0,"clear address");
             Join(1); Join(2); Join(3);
             Host.Kick(2);
             Until(()=>!Host.Seats[2].Connected && players[2].Stage==LanStage.Failed,"kick");
@@ -593,8 +602,17 @@ namespace Siltline
         static void Rejoin(int i)
         {
             var p=players[i];
-            p.Browse(port);
-            p.Join(Address,port);
+            if (p.Stage==LanStage.Failed)
+            {
+                Require(p.CanRetry,"retry disconnected guest");
+                p.Retry();
+            }
+            else
+            {
+                p.Browse(port);
+                p.Join(Address,port);
+            }
+            Require(p.Stage==LanStage.Connecting && !p.CanRetry,"reconnecting");
             Until(()=>p.Stage==LanStage.Loading && !p.NeedsBuild,"rebuild");
             int start=Game.Ticks;
             Until(()=>Game.Ticks>=start+45,"no stall while rebuilding",()=>{
