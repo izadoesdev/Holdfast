@@ -1318,21 +1318,30 @@ def patient_doors(m):
 
 def crane(m):
     # A stowed knuckle boom. The hanging block and hook stay clear of the rear bench.
-    m.pipe((0,1.238,.052),(0,1.56,.052),.489,"trim",cap="steel",n=14)
-    m.pipe((0,1.544,.052),(0,1.883,.052),.362,"amber",.325,cap="alloy",n=12)
-    ankle,elbow,head=Vector((0,1.853,.055)),Vector((0,3.529,.733)),Vector((0,3.198,2.569))
+    m.pipe((0,1.338,.1),(0,1.56,.1),.478,"trim",cap="steel",n=14)
+    m.pipe((0,1.544,.1),(0,1.883,.1),.362,"amber",.325,cap="alloy",n=12)
+    ankle,elbow,head=Vector((0,1.853,.1)),Vector((0,3.529,.733)),Vector((0,3.198,2.569))
     m.bar(ankle,elbow,.464,.482,"amber",.058)
     m.bar(elbow,elbow.lerp(head,.731),.41,.398,"amber",.054)
     m.bar(elbow.lerp(head,.646),head,.269,.269,"steel",.024)
     m.bar(elbow.lerp(head,.592),elbow.lerp(head,.726),.447,.441,"trim",.034)
     m.bar(elbow.lerp(head,.177),elbow.lerp(head,.537),.421,.221,"hazard")
-    for pt,r in ((ankle,.225),(elbow,.268),(head,.187)):
+    # Through pins tie the paired lift rams into the column and the jib.
+    heel,eye=Vector((0,1.698,.411)),Vector((0,3.267,1.343))
+    for pt in (heel,eye):
+        m.block(pt+Vector((0,.046,-.066)),(.378,.225,.213),"amber",.032)
+    for pt,r,span in ((ankle,.225,.261),(elbow,.268,.261),(head,.187,.261),
+                      (heel,.098,.302),(eye,.076,.302)):
+        pin=Vector((span,0,0))
+        m.pipe(pt-pin,pt+pin,r,"amber",n=10)
         for s in SIDES:
-            m.pipe(pt,pt+Vector((s*.261,0,0)),r,"amber",cap="trim",n=10)
-            m.detail.pipe(pt+Vector((s*.255,0,0)),pt+Vector((s*.297,0,0)),r*.46,"steel",n=8)
+            end=pt+s*pin
+            m.detail.pipe(end,end+Vector((s*.032,0,0)),r*.71,"trim",cap="steel",n=8)
     for s in SIDES:
-        m.pipe((s*.238,1.66,.364),(s*.238,2.31,.743),.077,"alloy",n=8)
-        m.pipe((s*.238,2.31,.743),(s*.238,3.348,1.343),.043,"silver",n=8)
+        offset=Vector((s*.238,0,0))
+        sleeve=heel.lerp(eye,.42)+offset
+        m.pipe(heel+offset,sleeve,.077,"alloy",n=8)
+        m.pipe(sleeve,eye+offset,.043,"silver",n=8)
         m.detail.tube([(s*.245,1.758,.092),(s*.293,2.209,.152),(s*.29,3.416,.57),
                        (s*.286,3.719,.813),(s*.207,3.701,1.189),(s*.204,3.53,1.753)],.024,"rubber")
         m.pipe((s*.086,3.197,2.558),(s*.086,2.716,2.558),.023,"coal",n=6)
@@ -1347,14 +1356,19 @@ def recovery_cab(m):
     d=m.detail
     wheels(m,(-1.99,1.85),.987,.547,.397)
     m.rounded((0,.854,-2.764),(2.286,.235,.241),"steel",.046)
-    m.rounded((0,.931,2.696),(2.163,.214,.145),"alloy",.029)
-    m.block((0,.932,2.776),(.784,.129,.034),"hazard")
-    m.hull([(.87,1.462,1.277,.108,0,-2.119),(1.594,1.446,1.289,.126,0,-2.125),
+    # Drop the rear crossmember below the chest, between the lamp clusters.
+    m.block((0,.809,2.612),(2.163,.214,.145),"alloy",.029)
+    m.block((0,.809,2.689),(.784,.129,.034),"hazard")
+    m.hull([(.87,.852,1.277,.108,0,-2.119),(1.105,1.051,1.277,.108,0,-2.119),
+            (1.259,1.462,1.277,.108,0,-2.119),(1.594,1.446,1.289,.126,0,-2.125),
             (1.768,1.235,1.196,.153,0,-2.078)],"hull","panel")
     m.rounded((0,1.289,-2.789),(1.192,.625,.127),"trim",.044,side={(1,0):"grille"})
     for j in range(-5,6):
         d.block((j*.089,1.286,-2.862),(.03,.513,.023),"steel")
-    m.rounded((0,1.274,-1.031),(2.012,.906,1.201),"armor",.069,top="hull")
+    # The bottom of the cab steps back from the rising front tyres.
+    m.hull([(.821,2.012,.906,.069,0,-.891),(1.181,2.012,.906,.069,0,-.891),
+            (1.321,2.012,1.201,.069,0,-1.031),(1.727,2.012,1.201,.069,0,-1.031)],
+           "armor","hull")
     m.hull([(1.657,1.981,1.196,.084,0,-1.032),(2.538,1.861,1.069,.097,0,-.973)],
            "glass","trim")
     m.rounded((0,2.549,-1.061),(2.137,.167,1.382),"hull",.061)
@@ -1363,21 +1377,28 @@ def recovery_cab(m):
     m.block((0,2.137,-.393),(1.422,.518,.032),"glass",.014)
     m.pipe((0,2.617,-1.251),(0,2.693,-1.251),.153,"trim",n=12)
     m.lathe((0,2.685,-1.251),(0,2.865,-1.251),[(0,.137),(.84,.127),(1,.103)],"amber",12)
+    # Short crossmembers carry the steps and the tanks outside the rails.
+    m.block((0,.793,-.793),(1.848,.148,.643),"trim")
+    m.block((0,.921,.589),(1.663,.184,.583),"trim")
     for s in SIDES:
-        m.block((s*.507,.856,-.026),(.185,.394,5.444),"coal")
-        m.rounded((s*.957,1.367,-2.148),(.489,.212,1.284),"armor",.046)
+        x=s*.342
+        m.block((x,.856,-.393),(.185,.394,4.71),"coal")
+        m.block((x,.808,2.272),(.185,.305,.647),"coal")
+        m.block((x,1.16,.742),(.165,.233,2.278),"alloy")
+        m.rounded((s*.957,1.39,-2.148),(.489,.212,1.284),"armor",.046)
         m.bar((s*.956,1.286,-1.481),(s*.956,.608,-1.257),.468,.081,"dust")
         m.pipe((s*.925,1.225,-2.746),(s*.925,1.225,-2.867),.149,"trim",cap="lamp",n=14)
-        m.block((s*.925,1.498,-2.573),(.336,.073,.176),"amber",.018)
+        m.block((s*.925,1.521,-2.573),(.336,.073,.176),"amber",.018)
         m.rounded((s*.725,1.555,-2.117),(.071,.212,.753),"trim",.019,
                   side={(1,2 if s>0 else 6):"louver"})
         m.bar((s*.935,1.679,-1.604),(s*.877,2.531,-1.497),.088,.077,"hull")
         m.block((s*.924,2.09,-.521),(.113,.856,.179),"hull")
         m.block((s*1.018,1.534,-1.011),(.048,.209,1.072),"team")
         m.rounded((s*.969,.681,-.793),(.463,.166,.834),"steel",.034,top="vent")
-        m.pipe((s*.901,.808,-.238),(s*.901,.808,1.007),.277,"alloy",cap="steel",n=12)
-        for z in (-.028,.825):
-            m.pipe((s*.901,.808,z),(s*.901,.808,z+.069),.292,"trim",n=12)
+        m.pipe((s*.901,.808,.168),(s*.901,.808,1.007),.277,"alloy",cap="steel",n=12)
+        for z in (.245,.825):
+            m.pipe((s*.901,.808,z),(s*.901,.808,z+.069),.292,"trim",n=10)
+        m.block((s*.91,.949,2.684),(.365,.245,.134),"trim")
         m.block((s*.91,.98,2.778),(.318,.145,.078),"red")
         m.block((s*.966,.61,2.54),(.471,.834,.046),"rubber")
         d.block((s*.91,.98,2.824),(.124,.111,.026),"amber")
@@ -1393,38 +1414,77 @@ def workshop():
     m=FieldModel("Workshop")
     recovery_cab(m)
     d=m.detail
-    m.rounded((0,1.246,1.122),(2.377,.124,3.164),"steel",.032,top="plank")
+    # End the high deck at the spares. The tool well drops between the wheels.
+    m.rounded((0,1.317,.751),(2.377,.086,2.31),"steel",.032,top="plank")
     crane(m)
+    m.block((0,1.151,-.096),(2.121,.202,.337),"trim")
     for s in SIDES:
-        # Tool drawers flank the turntable. Keep a strip of open deck aft of them.
-        m.rounded((s*.858,1.658,.187),(.658,.732,1.046),"armor",.056,top="team")
+        # Retracted jack and foot on each end of the crossbeam.
+        x=s*1.057
+        m.block((x,.91,-.096),(.218,.699,.254),"alloy",.026)
+        m.pipe((x,.417,-.096),(x,.59,-.096),.08,"silver",n=8)
+        m.block((x,.408,-.096),(.288,.087,.319),"hazard",.024)
+        m.rounded((s*.851,1.687,.187),(.658,.68,1.046),"armor",.045,top="team")
         for j in range(3):
-            y=1.439+.209*j
-            m.block((s*1.185,y,.177),(.049,.177,.912),"panel",.017)
-            d.block((s*1.22,y+.039,.171),(.048,.048,.433),"trim")
-        m.block((s*1.143,1.327,1.698),(.097,.134,1.851),"team")
+            y=1.481+.195*j
+            m.block((s*1.181,y,.177),(.041,.169,.912),"panel")
+            d.block((s*1.214,y+.039,.171),(.048,.048,.433),"trim")
+        m.block((s*1.143,1.381,1.698),(.097,.134,1.851),"team")
         for z in (.911,1.962):
-            d.tube([(s*1.109,1.301,z),(s*1.11,1.445,z+.043),
-                    (s*1.11,1.445,z+.233),(s*1.109,1.301,z+.282)],.025,"steel")
-    # Spare tyres lie flat with the dished hub exposed.
-    for x in (-.548,.548):
-        m.lathe((x,1.292,1.286),(x,1.673,1.286),[(0,.444),(.16,.521),(.82,.521),
-                (.978,.456),(1,.321),(.774,.289)],"tire",16,top="hub")
-        m.pipe((x,1.571,1.286),(x,1.646,1.286),.157,"rim",cap="steel",n=10)
+            d.tube([(s*1.109,1.36,z),(s*1.11,1.509,z+.043),
+                    (s*1.11,1.509,z+.233),(s*1.109,1.36,z+.282)],.025,"steel")
+        x=s*.548
+        m.lathe((x,1.356,1.286),(x,1.737,1.286),[(0,.444),(.16,.521),(.82,.521),
+                (.978,.456),(1,.321),(.774,.289)],"tire",14,top="hub")
+        m.pipe((x,1.635,1.286),(x,1.71,1.286),.157,"rim",cap="steel",n=10)
         for z in (.982,1.59):
-            m.block((x,1.495,z),(.869,.373,.067),"web",.024)
-    m.rounded((0,1.524,2.278),(2.161,.423,.84),"armor",.044,top="plank")
-    bench=m.joint("Gate",(0,1.727,2.736))
-    bench.rounded((0,2.012,2.736),(1.601,.579,.083),"alloy",.021)
-    bench.block((0,2.179,2.784),(1.532,.194,.042),"hazard")
-    for x in (-.61,0,.61):
-        bench.pipe((x-.092,1.727,2.736),(x+.092,1.727,2.736),.049,"steel",n=9)
+            m.block((x,1.559,z),(.869,.373,.067),"web")
+            d.block((x,1.759,z),(.118,.036,.092),"steel")
+
+    # A carry case and a strapped pair of bottles leave the blue shoulders visible.
+    m.block((.851,2.126,.178),(.411,.203,.675),"red",.039)
+    m.block((.851,2.228,.178),(.436,.05,.693),"trim",.03,top="red")
+    d.tube([(.851,2.25,.046),(.851,2.326,.046),(.851,2.326,.31),(.851,2.25,.31)],.024,"alloy")
+    for z,tile in ((.046,"olive"),(.326,"red")):
+        m.lathe((-.85,2.02,z),(-.85,2.564,z),[(0,.125),(.84,.125),(.95,.082),(1,.052)],tile,8)
+        d.pipe((-.85,2.56,z),(-.85,2.624,z),.047,"amber",n=6)
+    m.block((-.85,2.321,.186),(.269,.071,.561),"web",.073)
+    m.block((-.986,2.208,.186),(.047,.368,.41),"alloy")
+
+    # Rear-facing cubbies. The short drawer bank leaves the right pocket
+    # free for the vise as the bench closes.
+    m.block((0,1.34,1.988),(1.369,.711,.204),"night")
+    m.block((0,.999,2.358),(1.369,.088,.543),"steel")
+    m.block((0,1.726,2.269),(2.16,.085,.829),"armor",.036,top="plank")
+    m.block((.177,1.359,2.374),(.047,.644,.579),"alloy")
+    for y,tile in ((1.215,"red"),(1.482,"panel")):
+        m.block((-.277,y,2.321),(.796,.233,.468),tile,.018)
+        d.block((-.277,y+.036,2.58),(.462,.054,.068),"steel")
+    m.block((.449,1.159,2.308),(.439,.198,.441),"olive",.025,top="trim")
+    d.block((.449,1.613,2.124),(.445,.071,.069),"lamp")
+    hinge,z=1.04,2.754
+    bench=m.joint("Gate",(0,hinge,z))
+    # Above the chest lip when stowed, the bright outer edge is still
+    # visible beyond the deck from the cab end when the bench is down.
+    bench.block((0,hinge+.481,z),(1.294,.93,.078),"alloy")
+    bench.block((0,hinge+.331,z-.05),(1.218,.514,.028),"plank")
+    bench.block((0,hinge+.753,z-.05),(1.218,.33,.028),"silver")
+    bench.block((0,hinge+.842,z+.052),(1.219,.124,.031),"hazard")
+    bench.pipe((-.659,hinge,z),(.659,hinge,z),.058,"steel",n=8)
     for s in SIDES:
-        d.rounded((s*.501,1.523,2.708),(.936,.33,.074),"panel",.014)
-        d.block((s*.501,1.576,2.763),(.395,.054,.048),"alloy")
-        m.rounded((s*.918,1.904,2.247),(.314,.377,.702),"tarp",.05)
-        m.block((s*.918,1.925,2.228),(.331,.38,.073),"web",.023)
-        bench.block((s*.68,1.926,2.794),(.081,.288,.063),"steel")
+        m.block((s*.875,1.48,2.268),(.424,.408,.826),"armor",.027)
+        m.block((s*.905,1.16,2.563),(.364,.25,.237),"armor")
+        m.block((s*.703,hinge,z-.048),(.084,.176,.234),"alloy",.019)
+        m.rounded((s*.918,1.949,2.247),(.314,.377,.702),"tarp",.05)
+        m.block((s*.918,1.97,2.228),(.331,.38,.073),"web",.023)
+        # Folded stays run along the underside, clipped at their feet.
+        bench.block((s*.336,hinge+.269,z+.063),(.568,.068,.052),"steel")
+        bench.block((s*.587,hinge+.269,z+.062),(.089,.097,.089),"trim")
+        bench.block((s*.064,hinge+.269,z+.069),(.044,.156,.087),"rubber")
+    bench.block((.451,hinge+.369,z-.112),(.214,.204,.103),"red",.021)
+    for y in (.302,.436):
+        bench.block((.451,hinge+y,z-.188),(.253,.055,.069),"steel")
+    bench.pipe((.451,hinge+.457,z-.138),(.451,hinge+.548,z-.138),.032,"silver",n=6)
     return m
 
 

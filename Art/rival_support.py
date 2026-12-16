@@ -161,12 +161,14 @@ def ambulance():
 
 def workshop():
     """Flat-front mobile machine shop. The hatches fold down as side benches."""
+    from mathutils import Vector
+
     m=FieldModel("Workshop")
     wheels(m,(-1.99,1.85),.987,.547,.397,dished=True)
     d=m.detail
-    m.block((0,.779,0),(1.389,.39,5.317),"coal",.062)
+    m.block((0,.779,-1.776),(.856,.39,1.766),"coal")
+    m.block((0,.779,.869),(1.36,.39,3.579),"coal")
     machines.fender(m,1.113,-2.821,-.748,-1.99,.585,1.462,.739,"armor")
-    machines.fender(m,1.134,-.736,2.693,1.85,.585,1.386,.74,"dust")
     m.hull([(1.379,2.231,2.044,.163,0,-1.791),(1.743,2.219,2.057,.137,0,-1.798),
             (2.346,2.14,1.852,.16,0,-1.696)],"hull","hull",
            {(1,i):"glass" for i in (0,2,6)})
@@ -176,55 +178,134 @@ def workshop():
     m.rounded((0,.763,-2.811),(2.288,.209,.202),"alloy",.035)
     for i in range(5):
         d.block((0,1.039+i*.106,-2.902),(1.216,.034,.019),"steel")
-    m.pipe((0,2.448,-1.437),(0,2.546,-1.437),.174,"trim",n=12)
-    m.pipe((0,2.531,-1.437),(0,2.709,-1.437),.121,"amber",n=12)
+    m.pipe((0,2.448,-1.437),(0,2.546,-1.437),.174,"trim",n=10)
+    m.pipe((0,2.531,-1.437),(0,2.709,-1.437),.121,"amber",n=10)
     bars(m,(0,2.483,-2.166),1.54,.473)
-    m.rounded((0,2.11,1.037),(2.081,1.611,3.311),"armor",.048)
+    # A narrow spine leaves space for two tool bays ahead of the wheel
+    # arches and a deeper power compartment between them at the rear.
+    m.block((0,1.347,.715),(1.36,.772,2.818),"night")
+    m.hull([(1.686,1.39,3.311,0,0,1.037),(2.09,1.39,3.311,0,0,1.037),
+            (2.133,2.208,3.311,0,0,1.037),(2.834,2.208,3.311,0,0,1.037)],"armor")
     m.rounded((0,2.886,1.036),(2.383,.151,3.417),"panel",.043)
-    m.rounded((0,1.447,1.039),(2.379,.191,3.419),"steel",.058)
+    m.block((0,1.004,2.373),(1.36,.09,.52),"steel")
+    m.block((0,.824,2.601),(2.225,.184,.157),"alloy")
+
+    # Build all three leaves in the same local frame. The inside face
+    # becomes the worktop. The clipped stays travel flat on the outside.
+    hinge=1.04
+    def bench(name,pivot,hand=0):
+        leaf=m.joint(name,pivot)
+        turn=rotation(0,90*hand)
+        def at(x,y,z):
+            return leaf.pivot+turn @ Vector((x,y,z))
+        def plate(x,y,z,size,tile):
+            leaf.block(at(x,y,z),size,tile,rot=turn)
+        if hand:
+            # The short end hinges between the wheels. The long outer
+            # surface stows above the arch, with the stripe as its stiffener.
+            aft=-hand*.762
+            plate(0,.231,0,(1.304,.42,.078),"panel")
+            plate(0,.261,-.05,(1.227,.36,.028),"plank")
+            plate(aft,.753,0,(2.828,.624,.078),"panel")
+            plate(aft,.738,-.05,(2.751,.594,.028),"silver")
+            plate(aft,.864,.053,(2.777,.157,.034),"team")
+        else:
+            plate(0,.322,0,(1.304,.602,.078),"panel")
+            plate(0,.337,-.05,(1.227,.512,.028),"steel")
+            plate(0,.487,.053,(1.253,.137,.034),"hazard")
+        leaf.pipe(at(-.659,0,0),at(.659,0,0),.058,"steel",n=8)
+        for s in SIDES:
+            m.block(at(s*.703,0,-.05),(.084,.179,.227),"alloy",rot=turn)
+            plate(s*.339,.241,.059,(.576,.067,.052),"steel")
+            plate(s*.585,.241,.066,(.095,.107,.082),"trim")
+            plate(s*.065,.241,.066,(.045,.154,.082),"rubber")
+        if hand>0:
+            # The jaws stow inside the open end of the tool rack.
+            plate(.428,.762,-.112,(.216,.204,.104),"red")
+            for y in (.696,.828):
+                plate(.428,y,-.191,(.246,.055,.071),"steel")
+            leaf.pipe(at(.428,.853,-.14),at(.428,.949,-.14),.031,"silver",n=6)
+        elif hand<0:
+            # A shallow parts channel along the far edge.
+            for y in (.93,1.016):
+                plate(0,y,-.083,(1.164,.022,.042),"alloy")
+            for x in (-.57,.17,.57):
+                plate(x,.973,-.083,(.024,.066,.042),"alloy")
+
     for s,side in zip(SIDES,"LR"):
         m.block((s*.914,1.242,-2.814),(.387,.237,.116),"lamp",.032)
         m.block((s*.906,1.583,-2.819),(.395,.123,.069),"team")
         m.block((s*1.075,2.006,-.957),(.098,.728,.156),"hull")
-        m.block((s*.91,.98,2.778),(.318,.145,.078),"red")
-        for z in (-.539,2.626):
-            m.block((s*1.087,2.173,z),(.211,1.345,.217),"hull",.028)
-        # Drawers and perforated backboard stay inside the opening.
-        m.block((s*1.047,2.414,.923),(.071,.786,2.651),"alloy",top="vent")
-        for j in range(3):
-            z=.064+j*.966
-            m.rounded((s*1.085,1.778,z),(.119,.422,.883),"panel",.022)
-            d.block((s*1.15,1.839,z),(.053,.059,.361),"steel")
-            for k in range(3):
-                d.block((s*1.119,2.347,z+(k-1)*.168),(.074,.445-k*.057,.074),"steel")
-        flap=m.joint("Door"+side,(s*1.174,1.56,1.049))
-        flap.rounded((s*1.174,2.171,1.049),(.106,1.216,2.919),"panel",.034)
-        flap.block((s*1.231,2.152,1.049),(.036,.314,2.784),"team")
-        flap.block((s*1.11,2.147,1.049),(.042,1.081,2.814),"plank")
-        for z in (-.146,1.041,2.244):
-            flap.pipe((s*1.175,1.558,z-.161),(s*1.175,1.558,z+.161),.057,"steel",n=8)
-            flap.block((s*1.239,2.611,z),(.046,.144,.198),"trim")
+        d.bar((s*.11,1.809,-2.819),(s*.783,1.99,-2.76),.026,.039,"trim")
         rail(d,(s*1.119,2.386,-2.426),(s*1.119,2.036,-2.426),(s*.227,0,-.073))
         d.rounded((s*1.347,2.195,-2.513),(.159,.329,.107),"trim",.025,side={(1,4):"glass"})
-    gate=m.joint("Gate",(0,1.513,2.749))
-    gate.rounded((0,2.116,2.749),(1.874,1.242,.091),"hull",.036)
-    gate.block((0,2.334,2.811),(1.736,.217,.056),"hazard")
-    for i in range(4):
-        gate.block((0,1.696+.147*i,2.811),(1.648,.053,.054),"steel")
+        arch(m,s*.973,1.85,.755,.449,.58)
+        m.block((s*.841,1.741,1.874),(.352,.742,1.63),"dust")
+        m.block((s*.909,1.159,2.631),(.488,.508,.237),"armor")
+        m.block((s*.91,.98,2.778),(.318,.145,.078),"red")
+        # Upper lockers carry the long team stripe even with the benches down.
+        for z in (-.555,2.598):
+            m.block((s*1.087,2.26,z),(.211,1.127,.217),"hull")
+        for z in (.264,1.739):
+            m.block((s*1.123,2.467,z),(.061,.645,1.399),"panel")
+            d.block((s*1.164,2.218,z),(.048,.063,.31),"alloy")
+        m.block((s*1.161,2.409,1.003),(.029,.271,2.904),"team")
+        m.block((s*1.16,2.661,1.741),(.033,.178,.99),"louver")
+        m.block((s*.487,2.266,2.702),(.934,.986,.058),"panel")
+        d.block((s*.129,2.185,2.745),(.056,.26,.053),"steel")
+        d.block((s*.876,2.651,2.741),(.092,.081,.039),"red")
+
+        # Jack sleeves double as the front jambs of the side cabinets.
+        m.block((s*.85,.792,.262),(.36,.389,1.473),"dust")
+        m.block((s*.91,1.573,-.526),(.48,1.126,.211),"armor")
+        m.block((s*.843,1.573,1.046),(.346,1.126,.211),"armor")
+        m.block((s*1.033,.832,-.566),(.216,.582,.227),"alloy")
+        m.pipe((s*1.033,.423,-.566),(s*1.033,.566,-.566),.079,"steel",n=6)
+        m.block((s*1.033,.406,-.566),(.282,.085,.286),"hazard")
+        m.block((s*.848,1.014,.256),(.34,.082,1.392),"steel")
+        m.block((s*.702,1.573,-.083),(.636,.961,.079),"alloy",
+                rot=rotation(0,-90*s),front="grille")
+        for y,tile in ((1.302,"panel"),(1.726,"red" if s>0 else "olive")):
+            m.block((s*.833,y,.586),(.322,.379,.597),tile)
+            d.block((s*1.001,y+.034,.586),(.035,.043,.324),"steel")
+        bench("Door"+side,(s*1.136,hinge,.26),s)
+
+    # Spanners on the right, restrained bottles on the left.
+    d.block((.754,1.685,-.086),(.038,.058,.54),"alloy")
+    for i in range(3):
+        z=-.285+i*.182
+        d.bar((.765,1.24+i*.106,z),(.765,1.773,z),.036,.046,"silver")
+        for s in SIDES:
+            d.bar((.766,1.757,z),(.766,1.835,z+s*.051),.038,.034,"silver")
+    for z,tile in ((-.239,"red"),(.032,"olive")):
+        m.lathe((-.883,1.054,z),(-.883,1.597,z),[(0,.112),(.83,.112),(.946,.057),(1,.045)],tile,8)
+        d.pipe((-.883,1.593,z),(-.883,1.659,z),.039,"amber",n=6)
+    m.block((-.874,1.342,-.105),(.274,.066,.534),"web",.077)
+
+    # The rear leaf uncovers a vented power unit and a cable reel.
+    m.block((-.273,1.345,2.338),(.773,.548,.438),"olive",rot=rotation(0,180),front="louver")
+    m.block((.174,1.378,2.374),(.043,.669,.517),"steel")
+    m.pipe((.44,1.379,2.12),(.44,1.379,2.554),.215,"rubber",cap="amber",n=12)
+    d.pipe((.44,1.379,2.552),(.44,1.379,2.596),.091,"alloy",cap="steel",n=8)
+    d.block((-.278,1.593,2.568),(.577,.074,.058),"lamp")
+    bench("Gate",(0,hinge,2.748))
     # A compact folded jib sits on one roof rail, leaving room for a tool chest.
-    m.rounded((.597,3.111,.689),(.843,.336,2.418),"olive",.058)
-    for z in (-.044,1.451):
-        m.block((.596,3.127,z),(.862,.352,.109),"web",.039)
-    m.pipe((-.553,2.929,1.942),(-.553,3.179,1.942),.454,"alloy",cap="steel",n=14)
-    base,elbow,end=(-.553,3.129,1.924),(-.553,3.837,1.422),(-.553,3.581,-.711)
+    m.rounded((.597,3.111,1.769),(.843,.336,1.552),"olive",.058)
+    for z in (1.267,2.249):
+        m.block((.596,3.127,z),(.862,.352,.109),"web")
+    m.pipe((-.553,2.929,1.942),(-.553,3.179,1.942),.454,"alloy",cap="steel",n=11)
+    base,elbow,end=(-.553,3.129,1.924),(-.553,3.837,1.422),(-.553,3.581,-.489)
     m.bar(base,elbow,.411,.385,"amber",.046)
     m.bar(elbow,end,.366,.302,"amber",.031)
     m.bar((-.55,3.721,.714),(-.55,3.654,.183),.388,.336,"hazard")
     for x,y,z in (base,elbow,end):
         m.pipe((x-.227,y,z),(x+.227,y,z),.186,"amber",cap="steel",n=10)
-    m.pipe(end,(-.553,3.161,-.711),.039,"trim",n=6)
-    m.tube([(-.553,3.18,-.711),(-.553,3.049,-.805),(-.553,2.965,-.754),
-            (-.553,2.948,-.678),(-.553,3.041,-.591)],.041,"alloy",7)
+    m.pipe((-.553,3.144,1.604),(-.553,3.394,1.116),.092,"alloy",n=8)
+    m.pipe((-.553,3.394,1.116),(-.553,3.626,.664),.049,"silver",n=8)
+    m.pipe(end,(-.553,3.243,-.489),.039,"trim",n=6)
+    m.tube([(-.553,3.25,-.489),(-.553,3.136,-.558),(-.553,3.071,-.506),
+            (-.553,3.061,-.412),(-.553,3.154,-.357)],.041,"alloy",7)
+    m.block((-.553,2.997,-.446),(.24,.084,.269),"trim")
     return m
 
 
