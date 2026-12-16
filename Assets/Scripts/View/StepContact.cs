@@ -17,6 +17,19 @@ namespace Siltline
             readonly float bottom, deck, first, stride;
             readonly bool flight, porch;
 
+            // Hinged doors sit on a concrete step, sliding doors on a slab.
+            static float DoorDistance(Structure room,float depth) => depth+room.Half.y+(room.HasPorch ? .48f : .06f);
+            static bool ReachedFirstStep(float distance) => distance>=0;
+
+            // The room is reserved out in the yard. Beyond the leg solver's
+            // range the boot still crosses the same edge, without a stair rig.
+            public static bool OnStructure(Battlefield map,Vector2 foot,int building,float storey)
+            {
+                if (building<0) return false;
+                var room=map.Structures[building];
+                return !room.CanAdapt || storey>0 || ReachedFirstStep(DoorDistance(room,room.ToLocal(foot).y));
+            }
+
             public StepRun(Structure room,Vector2 at,float storey,float datum,float yard)
             {
                 this=default;
@@ -41,9 +54,8 @@ namespace Siltline
                 }
                 else
                 {
-                    // Hinged doors sit on a concrete step, sliding doors on a slab.
                     porch=room.HasPorch;
-                    float into=local.y+room.Half.y+(porch ? .48f : .06f);
+                    float into=DoorDistance(room,local.y);
                     float end=porch ? 1.18f : .88f;
                     if (storey>0 || into>=end) return;
                     Along=(room.Center-room.Doorway).normalized;
@@ -67,9 +79,13 @@ namespace Siltline
             // At the changeover the downhill leg needs that reach back.
             public float Transfer => flight ? .062f*Mathf.Cos(2*Mathf.PI*(Distance-first)/stride)+.015f : 0;
 
-            public float Floor(float distance)
+            public float Floor(float distance) => Floor(distance,out _);
+
+            public float Floor(float distance,out bool onStructure)
             {
-                if (distance<0) return bottom;
+                bool reached=ReachedFirstStep(distance);
+                onStructure=flight || reached;
+                if (!reached) return bottom;
                 if (flight && distance<2.8f)
                     return bottom+.0245f+Rise*(1+Mathf.FloorToInt(distance/Run));
                 return porch && distance<.4f ? deck-.23f : deck;
@@ -136,11 +152,14 @@ namespace Siltline
                 f.Feet.Shift+=Vector3.up*(steps.Transfer*stepWeight*f.Stature);
             }
 
-            public bool Tread(Figure f,Vector3 point,out Vector3 at)
+            public bool Tread(Figure f,Vector3 point,out Vector3 at) => Tread(f,point,out at,out _);
+
+            public bool Tread(Figure f,Vector3 point,out Vector3 at,out bool onStructure)
             {
                 at=point;
+                onStructure=false;
                 if (stepWeight<=0) return false;
-                at.y=steps.Floor(steps.Distance+Vector2.Dot((point-f.DisplayPoint).Ground(),steps.Along));
+                at.y=steps.Floor(steps.Distance+Vector2.Dot((point-f.DisplayPoint).Ground(),steps.Along),out onStructure);
                 return true;
             }
 

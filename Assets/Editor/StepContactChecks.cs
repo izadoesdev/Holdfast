@@ -20,6 +20,8 @@ namespace Siltline.Editor
                 Mathf.Abs(At(0,-2.73f).Height-.46f)<.001f,"yard, step or sill at the wrong height");
             Check(At(.36f,1).Weight==0 && At(0,-3.13f,Structure.Upstairs).Weight==0,
                 "hall or upper landing inherited ground-floor contacts");
+            Flight(0).Floor(-.1f,out bool landing);
+            Check(landing,"the bottom of an indoor flight became yard");
             const float pitch=2.8f/11;
             var lower=Flight(1.5f*pitch-.02f);
             var upper=Flight(1.5f*pitch+.02f);
@@ -55,6 +57,46 @@ namespace Siltline.Editor
                 Mathf.Abs(still.Foot(true).y-still.Foot(false).y)>.2f,"feet not separated on pause");
         }
 
+        static void Doorway(Battlefield map,Structure room)
+        {
+            var sill=new FieldView.StepRun(room,room.Doorway,0,0,0);
+            var edge=room.Doorway-sill.Along*sill.Distance;
+            var yard=map.Layout.Winter ? FoleyTone.Snow : FoleyTone.Turf;
+            sill.Floor(0,out bool firstStep);
+            Check(firstStep,room.Model+" treated the leading edge as yard");
+
+            FieldView.StepRun Sample(float offset,FoleyTone left,FoleyTone right)
+            {
+                var at=edge+sill.Along*offset;
+                var run=new FieldView.StepRun(room,at,0,0,0);
+                void Boot(bool odd,FoleyTone expected)
+                {
+                    var sole=run.Foot(odd);
+                    var foot=at+run.Along*(sole.x-run.Distance);
+                    run.Floor(sole.x,out bool raised);
+                    bool distant=FieldView.StepRun.OnStructure(map,foot,room.Id,0);
+                    Check(FieldView.Tread(map,foot,raised)==expected && FieldView.Tread(map,foot,distant)==expected,
+                        room.Model+" lost the "+(odd ? "right" : "left")+" boot surface at "+offset);
+                }
+                Boot(false,left);
+                Boot(true,right);
+                return run;
+            }
+
+            // Straddling the edge, entry puts weight on the forward boot.
+            // Reverse across the same pair of footholds onto the yard boot.
+            Sample(-.45f,yard,yard);
+            var outside=Sample(-.02f,FoleyTone.Boards,yard);
+            var inside=Sample(.02f,FoleyTone.Boards,yard);
+            Sample(.45f,FoleyTone.Boards,FoleyTone.Boards);
+            Check(inside.Strike(outside.Distance,false)==FieldView.Beat.Left &&
+                outside.Strike(inside.Distance,false)==FieldView.Beat.Right &&
+                inside.Strike(outside.Distance,true)==FieldView.Beat.Right &&
+                outside.Strike(inside.Distance,true)==FieldView.Beat.Left &&
+                outside.Strike(outside.Distance,false)==FieldView.Beat.None,
+                room.Model+" missed the threshold on entry, reversal or pause");
+        }
+
         static void Pivot()
         {
             Check(FieldView.PivotShift(-1,true,0,0,0)==Vector3.zero &&
@@ -81,11 +123,18 @@ namespace Siltline.Editor
             var layout=Vale.Load();
             var rail=new Vale.Prop { model="SplitRail", variety="Paddock", size=1, x=31.98f, z=139.5f, yaw=90 };
             var bush=new Vale.Prop { model="Brush", size=1, x=36, z=140 };
-            layout.props=new[]{rail,bush};
+            layout.props=new[]{rail,bush,Array.Find(layout.props,p=>p.model=="Barn")};
             var map=new Battlefield(layout);
             House(map.Structures[0]);
             House(map.Structures[1]);
-            var terrace=new Structure(2,"Mill","Terrace",new Vector2(210,211),32,3.6f,map.Routes);
+            Doorway(map,map.Structures[0]);
+            Doorway(map,map.Structures[2]);
+            int bridge=layout.bridges[0];
+            var trench=map.Structures[0].Door;
+            map.Excavate(trench-Vector2.right,trench+Vector2.right);
+            Check(FieldView.Tread(map,new Vector2(layout.middle[bridge],bridge),false)==FoleyTone.Boards &&
+                FieldView.Tread(map,trench,false)==FoleyTone.Boards,"bridge or trench lost its boards");
+            var terrace=new Structure(map.Structures.Count,"Mill","Terrace",new Vector2(210,211),32,3.6f,map.Routes);
             var mid=terrace.ToWorld(new Vector2(-.26f,.875f));
             var lower=new FieldView.StepRun(terrace,mid,Structure.Upstairs*.5f,0,0);
             var upper=new FieldView.StepRun(terrace,mid,Structure.Upstairs*1.5f,0,0);

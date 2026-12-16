@@ -101,11 +101,8 @@ namespace Siltline
             if (groundBlend>0 || beat.Pending==Beat.None) return;
             // Beyond the IK range don't resolve the skeleton just for a print.
             // Still use each named foot's own stance, offset and landing lead.
-            if (f.LastRoom<0)
-            {
-                if ((beat.Pending&Beat.Left)!=0) DistantStep(f,after,false);
-                if ((beat.Pending&Beat.Right)!=0) DistantStep(f,after,true);
-            }
+            if ((beat.Pending&Beat.Left)!=0) DistantStep(f,after,false);
+            if ((beat.Pending&Beat.Right)!=0) DistantStep(f,after,true);
             beat.Pending=Beat.None;
         }
 
@@ -123,7 +120,9 @@ namespace Siltline
         void ObserveSnow(Figure f,in Motion pose,bool draw,float dt)
         {
             var snow=land.Snow;
-            if (snow==null || pose.Dead || pose.Indoors || pose.Shouldered || pose.Recovered) return;
+            if (snow==null || pose.Dead || pose.Shouldered || pose.Recovered) return;
+            bool low=pose.BeingDragged || pose.Stance==Stance.Prone || pose.Diving;
+            if (pose.Indoors && (!pose.CrossingDoor || low)) return;
             ref var path=ref f.Prints;
             Vector2 from=path.Point,delta=pose.Position-from;
             bool begin=path.Pass==0 || path.Pass!=wearPass-1;
@@ -140,7 +139,6 @@ namespace Siltline
             // Never stitch positions across an unseen interval or a relocation.
             if (begin || delta.sqrMagnitude>9) { path.Travel=0; return; }
             if (dt<=0 || delta==Vector2.zero || pose.Health==Condition.Unable && !pose.BeingDragged) return;
-            bool low=pose.BeingDragged || pose.Stance==Stance.Prone || pose.Diving;
             float step=low ? .24f : pose.Stance==Stance.Crouch ? .43f :
                 Mathf.Lerp(.57f,1.18f,Mathf.InverseLerp(1.36f,5.15f,pose.Speed));
             step*=f.Stature;
@@ -160,7 +158,8 @@ namespace Siltline
                 else
                 {
                     point+=Vector2.Perpendicular(along)*((path.Right ? -1 : 1)*.092f*f.Stature);
-                    snow.Boot(point,along,f.Stature);
+                    if (!StepRun.OnStructure(game.Map,point,pose.Building,pose.Storey))
+                        snow.Boot(point,along,f.Stature);
                     path.Right=!path.Right;
                 }
             }
@@ -172,9 +171,10 @@ namespace Siltline
             float phase=Mathf.Repeat(time+(right ? .5f : 0),1);
             float lead=(.5f*StanceTime(f.ClipName,right)-phase)*f.Speed*f.Clip.length/Mathf.Max(.01f,f.Pace);
             float width=f.ClipName=="Drag" ? .141f : .092f;
-            var foot=f.DisplayPoint+f.Feet.Course*lead+f.Bearing*new Vector3(right ? width : -width,0,-.052f)*f.Stature;
+            var foot=(f.DisplayPoint+f.Feet.Course*lead+f.Bearing*new Vector3(right ? width : -width,0,-.052f)*f.Stature).Ground();
             f.Prints.Land(right);
-            effects.Bootprint(foot.Ground(),(f.Bearing*Vector3.back).Ground(),f.Stature,null);
+            if (StepRun.OnStructure(game.Map,foot,f.LastRoom,f.LastFloor)) return;
+            effects.Bootprint(foot,(f.Bearing*Vector3.back).Ground(),f.Stature,null);
         }
 
         // Consume once, after animation, steering, support and glove IK. A
@@ -249,9 +249,9 @@ namespace Siltline
             Foley?.Offer(tone,at,volume*f.Opacity,f.Phase);
         }
 
-        internal static FoleyTone Tread(Battlefield map,Vector2 point,bool indoors)
+        internal static FoleyTone Tread(Battlefield map,Vector2 point,bool onStructure)
         {
-            if (indoors || map.Bridge(point) || map.CutWeight(point)>1.09f) return FoleyTone.Boards;
+            if (onStructure || map.Bridge(point) || map.CutWeight(point)>1.09f) return FoleyTone.Boards;
             if (map.Shore(point)<1.38f) return FoleyTone.Bank;
             return map.OnRoad(point) ? FoleyTone.Grit : map.Layout.Winter ? FoleyTone.Snow : FoleyTone.Turf;
         }
@@ -264,13 +264,17 @@ namespace Siltline
             if (forward.sqrMagnitude<.5f) return;
             var foot=ankle.Ground()+forward*(.052f*f.Stature);
             var map=game.Map;
-            float floor=f.Contact.Tread(f,foot.World(ankle.y),out var tread) ? tread.y :
+            bool solved=f.Contact.Tread(f,foot.World(ankle.y),out var tread,out bool onStructure);
+            float floor=solved ? tread.y :
                 surface!=null ? surface.Floor(ankle) : f.LastRoom>=0 ? f.DisplayPoint.y : map.Elevation(foot);
             bool settling=RestFeet(f.ClipName);
             if (ankle.y-floor>(settling ? .135f : .177f)*f.Stature) return;
-            var tone=Tread(map,foot,f.LastRoom>=0);
+            if (!solved) onStructure=StepRun.OnStructure(map,foot,f.LastRoom,f.LastFloor);
+            var tone=Tread(map,foot,onStructure);
             f.Prints.Land(right);
-            if (tone!=FoleyTone.Boards) effects.Bootprint(foot,forward,f.Stature,surface);
+            // The room's cached plane follows the pelvis up the step. Keep
+            // a trailing yard print on the terrain underneath.
+            if (tone!=FoleyTone.Boards) effects.Bootprint(foot,forward,f.Stature,f.LastRoom<0 ? surface : null);
             if (surface==null) return;
             // A running catch is heavier than a quiet pivot or follow step.
             float load=settling ? .35f+.43f*Mathf.InverseLerp(.4f,3,f.Feet.Drive.Gait) : f.ClipName switch
