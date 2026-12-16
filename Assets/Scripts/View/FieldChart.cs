@@ -249,12 +249,7 @@ namespace Siltline
                 if(job.Line) MapPath(job.Path,ExpandedMap?2.6f:1.3f,amber);
                 else Dot(MapPoint(job.Start),ExpandedMap?9:6,amber,true);
             }
-            if(Game.Inbound.OnMap)
-            {
-                var truck=MapPoint(Game.Inbound.Position);
-                Vehicle(truck,null);
-                if ((truck-mouse).sqrMagnitude<81) hint=Join(InboundName," / ",InboundLabel());
-            }
+            if (Game.Inbound.OnMap) Vehicle(MapPoint(Game.Inbound.Position),null);
             if(Game.HasRally)
             {
                 var p=MapPoint(Game.Rally);
@@ -428,6 +423,7 @@ namespace Siltline
         }
 
         string InboundName => Game.Own.RoadCarrier?.Name ?? Phrase("Truck {0}",Game.Inbound.Truck);
+        Color32 InboundTint => Game.Sites[0].Lost ? quiet : Game.Inbound.Blocked ? accent : amber;
         string InboundLabel() => DeliveryTiming.hold ?? (Game.Inbound.State==Freight.Homebound ?
             Game.Inbound.Activity : Join(Game.Inbound.Activity,Phrase(" / {0}s",Game.Inbound.Remaining)));
 
@@ -490,7 +486,11 @@ namespace Siltline
             var along=field ? new Vector2(Vector2.Dot(face,play.Rig.Right),-Vector2.Dot(face,play.Rig.North)) :
                 new Vector2(face.x,-face.y);
             bool waiting=owner.Sites[0].Lost || run?.Idle==true;
-            var tint=rival ? accent : waiting ? quiet : run?.State==Freight.Blocked ? accent : amber;
+            // The main convoy follows the delivery clock and has no site run.
+            var tint=rival ? accent : run==null ? InboundTint :
+                waiting ? quiet : run.State==Freight.Blocked ? accent : amber;
+            if (!rival && !field && run==null && (p-mouse).sqrMagnitude<81)
+                hint=Join(InboundName," / ",InboundLabel());
             Stroke(p-along*5,p+along*5,7,ink);
             Stroke(p-along*4,p+along*4,5,tint);
             if (!(run?.Loaded ?? owner.Inbound.Loaded)) Stroke(p-along*3,p+along,3,ink);
@@ -1176,7 +1176,7 @@ namespace Siltline
             }
             if(Game.Inbound.OnMap && Project(Game.Inbound.Position.World(Game.Map.Natural(Game.Inbound.Position)+3.7f),out var dock))
             {
-                if (near>.01f) Marker(dock,InboundName,InboundLabel(),9,amber,Action.Block,0,bounds,ConvoyKey,alpha:near);
+                if (near>.01f) Marker(dock,InboundName,InboundLabel(),9,InboundTint,Action.Block,0,bounds,ConvoyKey,alpha:near);
                 if (wide>.01f) { opacity=wide; Vehicle(dock,null,true); opacity=1; }
             }
             if(Game.HasRally && Project(Game.Rally.World(Game.Map.Elevation(Game.Rally)),out var rally))

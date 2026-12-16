@@ -599,7 +599,11 @@ namespace Siltline
             if (Game.Inbound.OnMap && !Game.Sites[0].Lost)
             {
                 var p=OnSupplyMap(Game.Inbound.Position);
-                if (bounds.Contains(p)) Vehicle(p,null);
+                if (bounds.Contains(p))
+                {
+                    reserved.Add(new Rect(p.x-9,p.y-9,18,18));
+                    Vehicle(p,null);
+                }
             }
             SupplyMarkers(bounds);
             if (draggingTruck) DrawTruckDrag();
