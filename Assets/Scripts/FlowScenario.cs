@@ -487,13 +487,22 @@ namespace Siltline
             }
 
             yield return Tap(click:Action.PinLayer,id:(int)MapLayer.Control);
-            Check(!hud.ExpandedMap && hud.Pinned==MapLayer.Control && hud.TerritoryOpacity>0,"wide pin ignored");
+            // The press folds the chart. On release the camera adopts the new
+            // inset, but the canvas still has the previous frame's flag positions.
+            Canvas.ForceUpdateCanvases();
+            var town=game.Towns[0];
+            string ViewState() => $"{town.Name} at {town.Center}, focus {rig.Focus}, span {rig.Span:F2}, "+
+                $"gliding {rig.Gliding}, camera/HUD inset {rig.Inset:F3}/{hud.Inset:F3}, panel {hud.OpenPanel}, "+
+                $"pin {hud.Pinned}, opacity {hud.TerritoryOpacity:F2}";
+            Check(!hud.ExpandedMap && hud.Pinned==MapLayer.Control && hud.TerritoryOpacity>0 &&
+                rig.Inset==hud.Inset && hud.Inset==0,"wide pin did not restore the full field: "+ViewState());
             yield return Tap(click:Action.TownLabel);
-            for (int i=0;i<24;i++) yield return null;
-            Check(Vector2.Distance(rig.Focus,game.Towns[0].Center)<1 && rig.Span<62 && hud.TerritoryOpacity>0,
-                "flag click lost the pinned close overlay");
+            Check(rig.Gliding,"flag click did not start navigation: "+ViewState());
+            for (int i=0;i<90 && rig.Gliding;i++) yield return null;
+            Check(!rig.Gliding && Vector2.Distance(rig.Focus,town.Center)<1 && rig.Span<62 &&
+                hud.Pinned==MapLayer.Control && hud.TerritoryOpacity>0,"flag click lost the pinned close overlay: "+ViewState());
             yield return Tap(click:Action.PinLayer);
-            Check(hud.Pinned==MapLayer.Field && hud.TerritoryOpacity==0,"unpin left close territory visible");
+            Check(hud.Pinned==MapLayer.Field && hud.TerritoryOpacity==0,"unpin left close territory visible: "+ViewState());
             Turn(1);
             rig.Frame(focus,62);
             yield return null;
