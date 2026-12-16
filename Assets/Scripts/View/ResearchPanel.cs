@@ -350,14 +350,19 @@ namespace Siltline
             Portrait(Art(Works.Research).picture,r.x+3,r.y+1,60);
             Portrait(Art(Works.Relay).picture,r.x+32,r.y+1,60);
             float left=r.x+89;
-            Text(fieldLab?"Main FOB research":build?"Build research lab":plan.Name,left,r.y+19,20,white,Type.Heavy);
+            var button=new Rect(r.xMax-47,r.y,47,r.height);
+            float span=(build?button.x:r.xMax)-left;
+            Text(fieldLab?"Main FOB research":build?"Build research lab":plan.Name,left,r.y+19,20,white,Type.Heavy,max:span-8);
             if (build)
             {
-                Icon(11,left,r.y+36,15,amber);
-                Text(Phrase("{0} supplies",plan.Cost),left+19,r.y+44,15,paper);
-                Icon(12,left+90,r.y+36,15,ice);
-                Text(Phrase("{0} people",plan.Staff),left+109,r.y+44,15,paper);
-                var button=new Rect(r.xMax-47,r.y,47,r.height);
+                float column=span/2;
+                void Cost(float x,int icon,int amount,Color32 tint)
+                {
+                    Icon(icon,x,r.y+36,16,tint);
+                    Text(Number(amount),x+20,r.y+44,16,paper,Type.Heavy,max:column-20-8);
+                }
+                Cost(left,11,plan.Cost,amber);
+                Cost(left+column,12,plan.Staff,ice);
                 Paint(button,hot?white:amber);
                 Text("+",button.center.x,button.center.y,32,ink,Type.Heavy,Align.Center);
             }
