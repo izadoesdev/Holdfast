@@ -984,7 +984,7 @@ namespace Siltline
                 annex:fleet?Picture(role):-1,insignia:unit.Human?Insignia(role):-1,purpose:complete?null:purpose);
         }
 
-        string helpText,helpFirst,helpSecond;
+        WrappedLine orderDescription;
         void OrderHelp(string name,string detail,string description,string action,string extra,bool blocked)
         {
             // A shared reading position keeps long descriptions off the order targets.
@@ -993,11 +993,7 @@ namespace Siltline
             float left=box.x+16,right=box.xMax-16,width=right-left;
             Text(name,left,box.y+22,20,white,Type.Heavy,max:202);
             Text(detail,right,box.y+22,15,quiet,align:Align.Right,max:width-210);
-            if (!ReferenceEquals(helpText,description))
-            {
-                helpText=description;
-                (helpFirst,helpSecond)=SplitLine(description,width);
-            }
+            var (helpFirst,helpSecond)=orderDescription.Fit(this,description,width);
             Text(helpFirst,left,box.y+51,15,paper,max:width);
             Text(helpSecond,left,box.y+70,15,paper,max:width);
             Block(left,box.y+86,width,1,steel);
@@ -2256,11 +2252,7 @@ namespace Siltline
             var net = play.Voices;
             if (net?.Caption!=null)
             {
-                if (!ReferenceEquals(net.Caption,spokenText))
-                {
-                    spokenText=net.Caption;
-                    (spokenFirst,spokenSecond)=SplitLine(spokenText,ticker.width-38);
-                }
+                var (spokenFirst,spokenSecond)=spoken.Fit(this,net.Caption,ticker.width-38);
                 bool two = spokenSecond!=null;
                 float wide = Mathf.Max(Length(spokenFirst,15),two?Length(spokenSecond,15):0);
                 float size = Mathf.Min(ticker.width,Mathf.Max(wide,Length(net.Speaker,10,Type.Mono)+40)+48);
@@ -2290,7 +2282,23 @@ namespace Siltline
             }
         }
 
-        string spokenText, spokenFirst, spokenSecond;
+        WrappedLine spoken;
+
+        internal struct WrappedLine
+        {
+            string source;
+            float width;
+            (string first,string second) lines;
+
+            internal (string first,string second) Fit(FieldHud hud,string text,float available)
+            {
+                if (ReferenceEquals(source,text) && width==available) return lines;
+                source=text;
+                width=available;
+                lines=hud.SplitLine(text,available);
+                return lines;
+            }
+        }
 
         // A caption on one line, or two split at the space nearest the middle.
         (string first,string second) SplitLine(string text,float width)
