@@ -174,7 +174,7 @@ namespace Siltline
             public readonly FieldEffects.ExhaustPath Exhaust=new();
             // Negative and positive local X respectively. The model faces -Z.
             public Vector2 Roll, EndRoll, Run;
-            public bool TracksDirty;
+            public bool TracksDirty, ShowingNegativeSide;
             public SnowTrail LeftTrail, RightTrail;
             const float deployRate=1.3f, coverRate=1.72f;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover, CargoBlend;
@@ -207,8 +207,8 @@ namespace Siltline
                 }
                 Wheels=Bind(layout.Wheels);
                 Hubs=Bind(layout.Hubs);
-                // Fixed lamps sit just outside the lens faces in machines.py
-                // and rival_support.py. Only the excavator's cab can turn.
+                // Fixed lamps sit just outside the exported lens faces.
+                // Only the excavator's cab can turn.
                 bool rival=asset!=model;
                 if (model=="Ambulance")
                     RoofLight=new Vector3(.619f,rival ? 2.775f : 3.11f,-1.352f);
@@ -222,7 +222,7 @@ namespace Siltline
                     "IFV"=>new Vector3(1.115f,1.94f,2.79f),
                     "Warden"=>new Vector3(.97f,1.319f,2.58f),
                     "AFV"=>new Vector3(.932f,1.445f,2.821f),
-                    "Tank" when rival=>new Vector3(1.376f,1.145f,2.952f),
+                    "Tank" when rival=>new Vector3(1.376f,1.145f,3.278f),
                     "Tank"=>new Vector3(1.27f,1.355f,3.7f),
                     _=>new Vector3(.91f,.98f,2.79f)
                 };
@@ -1023,17 +1023,20 @@ namespace Siltline
             }
         }
 
-        // Each imported hub spans BOTH sides of its axle. Display the phase
-        // of the facing side, switching only when the hub is seen edge-on.
-        internal static void DrawTracks(VehicleRig v,Quaternion chassis,Camera camera)
+        // Both ends of an axle share one mesh. A paused camera can cross to
+        // the other side after a turn, even when no new travel was sampled.
+        void DrawTracks(VehicleRig v)
         {
-            if (!v.TracksDirty || camera.orthographicSize>=DetailSize) return;
-            v.TracksDirty=false;
-            bool minus=Vector3.Dot(chassis*Vector3.right,camera.transform.forward)>0;
+            if (v.Hubs.Length==0 || detailForward==Vector3.zero) return;
+            bool minus=Vector3.Dot(v.Body.right,detailForward)>0;
+            if (!v.TracksDirty && v.ShowingNegativeSide==minus) return;
+            v.ShowingNegativeSide=minus;
             var wheel=Quaternion.Euler(minus ? v.Roll.x : v.Roll.y,0,0);
             var end=v.Cab ? Quaternion.Euler(minus ? v.EndRoll.x : v.EndRoll.y,0,0) : wheel;
             foreach (var hub in v.Hubs)
                 hub.localRotation=v.Cab && Mathf.Abs(hub.localPosition.z)>v.Rear-.1f ? end : wheel;
+            if (!v.TracksDirty) return;
+            v.TracksDirty=false;
             Slide(v.LeftBelt);
             Slide(v.RightBelt);
 

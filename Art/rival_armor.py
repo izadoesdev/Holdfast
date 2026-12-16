@@ -64,7 +64,9 @@ def heavy():
     nose,tilt=Vector((0,1.379,-2.529)),-12.12
     bars(m,nose,1.714,.659,tilt)
     bars(m,(0,1.467,.947),.947,.343)
-    lamps(m,(1.205,1.487,-2.775),(1.376,1.145,2.952))
+    # Seat the housings across the rear faces of the mud flaps. The brake
+    # light origin sits just beyond the red lens, as on the other bodies.
+    lamps(m,(1.205,1.487,-2.775),(1.376,1.145,3.278))
     slope=rotation(tilt)
     span=slope @ Vector((0,0,.327))
     for s in SIDES:

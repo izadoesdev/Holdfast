@@ -992,18 +992,30 @@ def cab_detail(m):
             (-.28,2.966,-2.0)],.021,"alloy",7)
 
 
-def running_gear(m, pivots, edge, segments, pitch, height):
+def running_gear(m, pivots, edge, segments, pitch, height, *, wheel_face=None):
     """The static tyre silhouette survives at any zoom. Only the close-up hubs
     and the two runs of shoes need movable meshes, not one object per pad."""
+    if wheel_face is None:
+        back,face,stud = edge-.012,edge+.026,edge+.052
+        rim,taper,bolt_circle = "alloy",1,.67
+    else:
+        # Seat the bevel in the fixed pressing and leave the axle cap proud.
+        back,face,stud = wheel_face-.004,wheel_face+.014,wheel_face+.030
+        rim,taper,bolt_circle = "steel",.91,.75
     for i,(y,z,r) in enumerate(pivots):
         hub = m.joint(f"Roll{i}_Detail",(0,y,z))
         for s in SIDES:
-            x = edge*s
-            hub.pipe((x-s*.012,y,z),(x+s*.026,y,z),r,"alloy",cap="hub",n=14)
+            hub.pipe((s*back,y,z),(s*face,y,z),r,rim,tip=taper*r,cap="hub",n=14)
             for a,b in circle(6):
-                v,w = y+r*a*.67,z+r*b*.67
-                hub.pipe((x+s*.023,v,w),(x+s*.052,v,w),.028,"steel",n=5)
-            hub.block((x+s*.034,y+.32*r,z),(.026,.4*r,.046),"cream")
+                v,w = y+r*a*bolt_circle,z+r*b*bolt_circle
+                hub.pipe((s*(face-.003),v,w),(s*stud,v,w),.028,"steel",n=5)
+            if wheel_face is None:
+                hub.block((s*(edge+.034),y+.32*r,z),(.026,.4*r,.046),"cream")
+            else:
+                # Stagger the paint marks between studs, out near the moving rim.
+                turn = rotation(150+60*i)
+                mark = Vector((s*(face+.003),y,z))+turn @ Vector((0,.63*r,0))
+                hub.block(mark,(.008,.48*r,.21*r),"cream",rot=turn)
     for s,side in zip(SIDES,"LR"):
         belt = m.joint("Belt"+side+"_Detail",(edge*s,height,0))
         for j in range(segments):
@@ -1590,15 +1602,22 @@ def tracks(m,rival=False):
     top=center+arc
     pivots=[(center if i in (0,count-1) else .5+rise,i*spacing*pitch-end,radius*.764)
             for i in range(count)]
-    running_gear(m,pivots,gauge+width*.46+.081,segments,pitch,.108)
+    tyre_edge=gauge+width*.46
+    # The skirt starts at 1.922 m. Recess the pressing and axle cap together
+    # so even the rotating stud heads clear it without moving the shoes.
+    skirted=not short and not rival
+    wheel_face=tyre_edge+(.010 if skirted else .045)
+    axle_cap=tyre_edge+(.040 if skirted else .080)
+    running_gear(m,pivots,tyre_edge+.081,segments,pitch,.108,
+                 wheel_face=None if short else wheel_face)
     for s in SIDES:
         x=gauge*s
-        edge=x+s*width*.46
+        edge=tyre_edge*s
         m.block((x,center,0),(width*.64,top-.11,end*2+.12),"night")
         for y,z,_ in pivots:
             m.pipe((x,y,z),(edge,y,z),radius,"coal",cap="tire",n=16)
-            m.pipe((edge,y,z),(edge+s*.045,y,z),radius*.86,"dust",cap="hub",n=16)
-            m.pipe((edge+s*.04,y,z),(edge+s*.08,y,z),radius*.265,"armor",cap="steel",n=8)
+            m.pipe((edge,y,z),(s*wheel_face,y,z),radius*.86,"dust",cap="hub",n=16)
+            m.pipe((s*(wheel_face-.005),y,z),(s*axle_cap,y,z),radius*.265,"armor",cap="steel",n=8)
         for j in range(segments):
             z=pitch*(j+.5)-end
             for y in (.06,top):
@@ -1617,13 +1636,14 @@ def tracks(m,rival=False):
         m.rounded((x,top+.12,0),(width+.09,.18,2*(end+arc+.1)),"dust",.042,top="hull")
         if short:
             continue
-        # Broad skirts end just above the lower belt. Leave
-        # the angled returns at the front and rear open against the ground.
+        # Keep the top seam. End the rubber trim at the end axle so the
+        # lower arc of each recessed wheel reads from the elevated camera.
+        hem, seam = center, 1.503
         for i in range(4):
             z=(i-1.5)*1.66
-            m.rounded((s*1.974,.942,z),(.104,1.122,1.639),"armor",.035,
+            m.rounded((s*1.974,(hem+seam)*.5,z),(.104,seam-hem,1.639),"armor",.035,
                       side={(1,2 if s>0 else 6):"panel"})
-            m.block((s*2.028,.456,z),(.031,.154,1.611),"rubber")
+            m.block((s*2.028,hem+.077,z),(.031,.154,1.611),"rubber")
             m.block((s*2.029,1.129,z),(.029,.299,1.618),"team" if i==1 else "hull")
             for dz in (-.513,.513):
                 m.block((s*2.029,1.422,z+dz),(.038,.093,.24),"alloy")

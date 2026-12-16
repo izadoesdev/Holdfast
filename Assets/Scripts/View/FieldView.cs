@@ -95,6 +95,7 @@ namespace Siltline
         const int DetailLayer = 8, NearLayer = 9, FarLayer = 10;
         const float DetailSize = 32, PersonSize = 24;
         (Camera lens,bool air,bool survey) levelView;
+        Vector3 detailForward;
         int levelTick;
 
         bool Levels(Camera camera,bool survey)
@@ -111,6 +112,7 @@ namespace Siltline
             bool ShowLayer(int layer,float limit) => size<limit &&
                 (!continuous || (previous & (1<<layer))!=0 || size<limit-.5f);
             bool detail=ShowLayer(DetailLayer,DetailSize);
+            detailForward=detail ? camera.transform.forward : Vector3.zero;
             int mask=previous & ~(1<<DetailLayer | 1<<NearLayer | 1<<FarLayer);
             if (detail) mask |= 1<<DetailLayer;
             mask |= 1<<(ShowLayer(NearLayer,PersonSize) ? NearLayer : FarLayer);
@@ -1646,7 +1648,11 @@ namespace Siltline
                         "Throw" or "Vault";
                 QueuePose(f);
             }
-            else Drive(f,role,pose,phase,dt);
+            else
+            {
+                Drive(f,role,pose,phase,dt);
+                DrawTracks(f.Vehicle);
+            }
             f.Point=pose.Position;
             f.PosedPhase=phase;
             f.Placed=true;
@@ -2034,6 +2040,7 @@ namespace Siltline
                 float alpha=ContactAlpha(f.Missing);
                 if (f.Died is int died) alpha=Mathf.Min(alpha,BodyAlpha(f.Person.Key,died,now));
                 Opacity(f,Mathf.Min(f.Opacity,alpha));
+                if (f.Vehicle!=null) DrawTracks(f.Vehicle);
                 if (!f.Animation || f.CarryHidden || !InFrame(camera,f.DisplayPoint,f.ModelRole)) continue;
                 f.Contact.Detail=Mathf.Min(f.Contact.SampledDetail,contactBlend);
                 QueuePose(f);

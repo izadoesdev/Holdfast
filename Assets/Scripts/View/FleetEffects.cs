@@ -14,7 +14,7 @@ namespace Siltline
             public FieldView.VehicleRig Rig;
             public Vector3 Point;
             public Quaternion Frame;
-            public float Speed, Wear, Seed, Age, PreviousAge, Work;
+            public float Speed, Wear, Seed, Age, PreviousAge, Work, Dust;
             public bool Lost;
 
             public readonly Vector3 Lamp(Vector3 lens,int side=1) =>
@@ -60,10 +60,11 @@ namespace Siltline
         internal void Motor(Role role,Vector3 point,Quaternion frame,in Motion pose,float seed,
                             float age,float work,FieldView.VehicleRig rig)
         {
-            if (pose.Dead ? age>=SmokeSeconds : pose.Wear==0 && pose.Speed<.25f && work==0 &&
-                !rig.TracksDirty && rig.DustUntil<=rig.LastPhase &&
-                rig.Brake<.04f && rig.Speed<.25f && Mathf.Abs(rig.YawRate)<.07f &&
-                role!=Role.Ambulance) return;
+            // Slow turns can scrub the ground even when the hubs are hidden.
+            float scrub=Mathf.Abs(rig.YawRate)*rig.Track;
+            float dust=Mathf.Clamp01((rig.Speed-.22f)*.19f+scrub*(rig.Hubs.Length>0 ? .47f : .16f)+rig.Brake*.31f);
+            if (pose.Dead ? age>=SmokeSeconds : pose.Wear==0 && pose.Speed<=.25f && work==0 &&
+                dust==0 && rig.DustUntil<=rig.LastPhase && rig.Brake<=.04f && role!=Role.Ambulance) return;
             // Motor runs before Render advances the event clocks. Capture the
             // previous age here, even if the last frame had no visible wakes.
             // A new integer tick can follow the same interpolated tick at pause.
@@ -71,7 +72,7 @@ namespace Siltline
             if (pose.Dead && started)
                 previous=rig.WreckTick>firedThrough ? -1 : (lastTick-rig.WreckTick)*Skirmish.Step;
             fleet.Add(new Wake { Role=role, Point=point, Frame=frame, Speed=pose.Speed, Rig=rig, PreviousAge=previous,
-                Wear=pose.Wear, Lost=pose.Dead, Seed=seed, Age=age, Work=work });
+                Wear=pose.Wear, Lost=pose.Dead, Seed=seed, Age=age, Work=work, Dust=dust });
         }
 
         void Fleet(Camera camera,float time,Vector3 right,Vector3 up,bool thermal)
@@ -91,7 +92,6 @@ namespace Siltline
                 float offset=time+v.Seed*4;
                 if (v.Wear>0) Damage(v,right,up,size,wind);
                 if (size>36) continue;
-                if (v.Rig.TracksDirty) FieldView.DrawTracks(v.Rig,v.Frame,camera);
                 if (v.Role==Role.Ambulance)
                 {
                     for (int s=-1;s<=1;s+=2)
@@ -173,7 +173,7 @@ namespace Siltline
             var rig=v.Rig;
             bool tracked=rig.Hubs.Length>0;
             float scrub=Mathf.Abs(rig.YawRate)*rig.Track;
-            float strength=Mathf.Clamp01((rig.Speed-.22f)*.19f+scrub*(tracked ? .47f : .16f)+rig.Brake*.31f);
+            float strength=v.Dust;
             if (strength<=0 && rig.DustUntil<=rig.LastPhase) return;
             if (map.Bridge(v.Point.Ground())) strength=0;
             int count=size>24 ? 1 : Particles/4;
