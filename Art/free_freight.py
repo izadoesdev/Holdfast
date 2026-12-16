@@ -1,6 +1,7 @@
 """Free Towns co-operative Branik lorries and Dorel public works excavator."""
 from machines import (SIDES, FieldModel, breach, cab_detail, debris,
-                      fender, lights, mole, wheels)
+                      fender, freight, lights, mole, truck_gate, wheels)
+from mathutils import Vector
 
 
 def stripes(m, x, y, z, width):
@@ -28,12 +29,8 @@ def branik(name, paint):
     m.block((0,.947,-4.111),(2.493,.31,.278),"alloy",.098)
     lights(m,.956,1.334,-4.081)
     cab_detail(m)
-    # The receiving lift clones this panel and the complete pallet stack.
-    m.block((0,1.249,1.438),(2.486,.23,5.315),"dust",.04,top="plank")
-    gate=m.joint("Gate",(0,1.365,4.171))
-    gate.block((0,1.675,4.171),(2.453,.602,.103),paint,.04)
-    gate.block((0,1.754,4.229),(1.051,.157,.024),"hazard")
-    m.block((0,1.003,4.089),(2.414,.19,.207),"trim",.028)
+    # Keep the lift's skid paths and suspension clearance on all Branik beds.
+    deck=truck_gate(m)
     for s in SIDES:
         m.bar((s*.34,2,-4.084),(s*.34,2.797,-3.804),.049,.057,"trim")
         for z in (-3.56,-2.029,-1.736):
@@ -50,46 +47,49 @@ def branik(name, paint):
         m.rounded((s*.972,.815,-.079),(.574,.596,1.811),"steel",.081)
         for z in (-.687,.511):
             m.block((s*.973,.814,z),(.589,.643,.097),"alloy",.042)
-        m.block((s*1.036,.836,3.751),(.449,.758,.072),"tire")
-        m.block((s*.951,1.011,4.207),(.394,.127,.053),"red")
         m.block((s*.915,1.327,4.087),(.352,.072,.066),"trim")
-        gate.pipe((s*.76,1.365,4.171),(s*1.07,1.365,4.171),.05,"steel")
-        for x in (.66,1.096):
-            gate.block((s*x,1.678,4.245),(.069,.55,.066),"alloy")
     m.pipe((.981,1.119,-1.365),(.981,3.071,-1.365),.087,"rust",cap="night")
     m.pipe((.981,1.463,-1.365),(.981,2.652,-1.365),.129,"alloy")
-    return m
+    return m,deck
 
 
 def farm():
-    m=branik("Hauler","rust")
+    m,deck=branik("Hauler","rust")
+    rows,gaps=freight(m,deck,("plank","cargo"))
     for s in SIDES:
         for i in range(3):
             m.block((s*1.185,1.464+i*.193,1.445),(.083,.176,5.293),"plank" if i!=1 else "wood")
-        for z in (-1.143,.162,1.467,2.772,4.042):
+        for z in (-1.143,*gaps,4.042):
             m.block((s*1.24,1.627,z),(.081,.799,.098),"rust")
             m.detail.block((s*1.25,1.328,z),(.109,.157,.143),"steel")
+            for y in (1.464,1.85):
+                m.detail.pipe((s*1.276,y,z),(s*1.311,y,z),.029,"alloy",n=6)
         m.bar((s*1.16,1.37,-1.145),(s*1.16,3.237,-1.145),.107,.093,"alloy")
     for y in (2.038,2.382,2.726,3.104):
         m.block((0,y,-1.145),(2.294,.165,.079),"wood")
     sheet=m.joint("Canopy",(0,1.96,-1.174))
     ties=m.joint("Canopy_Detail",sheet.pivot)
     bow=m.joint("Bow_Detail",(0,2.904,4.123))
-    # Open sides under a narrow pull-out rain fly.
-    sheet.block((0,2.899,1.477),(1.893,.047,5.225),"canvas")
-    bow.pipe((-.988,2.904,4.123),(.988,2.904,4.123),.086,"tarp",n=12)
+    # The cloth sags between seams, flattening where it meets the roller.
+    _,y,end=bow.pivot
+    layers=[]
+    stations=[(sheet.pivot.z,.154)]
+    for row,seam in zip(rows,(*gaps,end)):
+        stations.extend(((row,.052),(seam,.154 if seam!=end else 0)))
+    for z,rise in stations:
+        crown=[(-.946,y),(-.51,y+rise*.78),(0,y+rise),(.51,y+rise*.78),(.946,y)]
+        layers.append([Vector((x,h,z)) for x,h in crown]+
+                      [Vector((x,h-.032,z)) for x,h in reversed(crown)])
+    sheet.sweep(layers,"canvas",wrap=True)
+    bow.pipe((-.988,y,end),(.988,y,end),.086,"canvasroll",n=12)
     for s in SIDES:
+        bow.pipe((s*.881,y,end),(s*1.016,y,end),.096,"alloy",cap="steel",n=12)
         m.block((s*.964,2.854,1.485),(.061,.074,5.325),"steel")
         m.bar((s*1.19,1.93,4.036),(s*.964,2.86,4.036),.068,.071,"alloy")
-        for z in (-.677,.656,1.99,3.323):
-            ties.block((s*.889,2.923,z),(.133,.018,.074),"web")
-    load=m.joint("Freight",(0,1.364,1.494))
-    for x in (-.56,.56):
-        for z in (-.467,.814,2.095,3.376):
-            load.block((x,1.45,z),(1.091,.161,1.196),"plank")
-            load.block((x,2.006,z),(1.052,.964,1.145),"crate",.034,top="cargo")
-            for offset in (-.337,.337):
-                load.block((x+offset,2.015,z),(.065,.995,1.167),"web")
+        for z in gaps:
+            sheet.bar((s*.964,y,z),(s*.782,y+.048,z),.031,.097,"web")
+            ties.block((s*.956,y,z),(.094,.055,.138),"steel")
+            m.bar((s*1.194,1.933,z),(s*.964,2.853,z),.066,.069,"rust")
     return m
 
 
@@ -108,8 +108,8 @@ def deck_cover(m, half, y, start, end):
 
 
 def dairy():
-    m=branik("Bowser","cream")
-    load=m.joint("Freight",(0,1.364,1.494))
+    m,deck=branik("Bowser","cream")
+    load=m.joint("Freight",(0,deck,1.494))
     m.lathe((0,2.303,-1.124),(0,2.303,3.724),
             [(0,.541),(.016,.751),(.044,.847),(.079,.892),(.921,.892),
              (.956,.847),(.984,.751),(1,.541)],"cream",24,top="silver")
@@ -146,8 +146,8 @@ def dairy():
 
 
 def logging():
-    m=branik("Highland","olive")
-    load=m.joint("Freight",(0,1.364,1.494))
+    m,deck=branik("Highland","olive")
+    load=m.joint("Freight",(0,deck,1.494))
     for s in SIDES:
         m.tube([(s*.79,.951,-4.207),(s*.79,1.208,-4.334),
                 (s*.79,1.907,-4.334),(s*.79,1.964,-4.019)],.044,"rust",8)

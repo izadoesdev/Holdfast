@@ -19,25 +19,44 @@ def boat(name, length, beam, rail, paint, bow=.06, floor=None):
     stations = [(bow,-1),(.65+.35*bow,-.81),(1,-.49),(1,.72),(.84,1)]
     if bow == 1:
         stations = [(.87,-1),(1,-.91),(1,.91),(.87,1)]
+    elif name == "Tug":
+        stations = [(bow,-1),(.74,-.91),(.93,-.73),(1,-.49),(1,.65),
+                    (.96,.84),(.81,.96),(.57,1)]
     outline = [(x*s,z) for s in SIDES for x,z in stations[::s]]
     def ring(y, w, d):
         return [Vector((x*w*beam/2,y,z*d*length/2)) for x,z in outline]
 
-    layers = [ring(-rail*.75,.62,.83), ring(.035,.92,.96),
-              ring(rail*.83,1,1), ring(rail,1,1)]
-    finishes = ["rust",paint,"coal" if length >= 7 else "cream"]
+    keel = ring(-rail*.75,.62,.83)
+    if name == "Tug":
+        # Keep the broad bilge immersed through the roll. Turn the rubbing
+        # strake in over the deck and lift the bulwark at the stem.
+        layers = [keel,ring(.16,.94,.97),ring(rail-.21,1,1),
+                  ring(rail-.15,1.026,1.013),ring(rail+.08,1.026,1.013),
+                  ring(rail+.08,.95,.974),ring(rail,.95,.974)]
+        for layer in layers[3:6]:
+            for p in layer:
+                p.y += max(0,-p.z-length*.25)*.15
+        finishes = ["rust",paint,"alloy","tire","steel",paint]
+    else:
+        layers = [keel,ring(.035,.92,.96),ring(rail*.83,1,1),ring(rail,1,1)]
+        finishes = ["rust",paint,"coal" if length >= 7 else "cream"]
     if floor is not None:
         layers.extend([ring(rail,.89,.94),ring(floor,.79,.87)])
         finishes.extend(["wood",paint])
-    m.sweep(layers,"coal","plank",{(j,i):tile for j,tile in enumerate(finishes)
-                                   for i in range(len(outline))})
+    m.sweep(layers,"coal","wood" if name == "Tug" else "plank",
+            {(j,i):tile for j,tile in enumerate(finishes) for i in range(len(outline))})
     if length >= 7:
+        offset, radius = (.13,.31) if name == "Tug" else (.07,.235)
         for s in SIDES:
             x = s*beam/2
             for z in (-.21*length,.29*length):
                 # Tires hung by rope, paired mooring bitts inboard.
-                m.detail.bar((x-s*.18,rail,z),(x+s*.07,rail-.2,z),.043,.043,"rope")
-                rim = [(x+s*.07,rail-.35+a*.235,z+b*.235) for a,b in circle(10)]
+                at = x+s*offset
+                if name == "Tug":
+                    m.tube([(x-s*.09,rail+.04,z),(at,rail+.12,z),(at,rail-.16,z)],.036,"rope")
+                else:
+                    m.detail.bar((x-s*.18,rail,z),(at,rail-.2,z),.043,.043,"rope")
+                rim = [(at,rail-.35+a*radius,z+b*radius) for a,b in circle(10)]
                 m.tube(rim+rim[:1],.084,"tire",5)
                 for dz in (-.13,.13):
                     p = (x-s*.22,rail,z+dz)
@@ -144,15 +163,50 @@ def models():
     yield m
 
     m = boat("Tug",11.4,4.8,1.34,"coal",.47)
-    m.block((0,2.02,-.47),(3.46,1.38,5.37),"red",.38,top="cream")
+    d = m.detail
+    m.rounded((0,2.02,-.47),(3.46,1.38,5.37),"red",.09,top="cream",cut=.38)
+    m.block((0,1.4,-.47),(3.54,.16,5.45),"rust",.41)
     cabin(m,2.71,-1.58,3.08,2.67,"yellow")
     for s in SIDES:
         x = s*.89
-        m.lathe((x,2.71,1.16),(x,5.11,1.16),[(0,.42),(.68,.35),(.81,.35),(1,.37)],
-                "coal",side={(1,i):"yellow" for i in range(12)})
+        m.pipe((x,2.67,1.1),(x,2.91,1.1),.54,"alloy",cap="rust",n=12)
+        m.lathe((x,2.83,1.1),(x,5.11,1.41),[(0,.43),(.63,.35),(.78,.35),(.94,.35),
+                (.95,.4),(1,.4),(1,.29),(.84,.29)],"coal",top="black",
+                side={(1,i):"yellow" for i in range(12)},smooth=False)
+        m.block((s*.53,4.15,-.245),(.08,.84,.08),"cream")
+        m.block((s*1.54,3.73,-1.58),(.11,.092,2.45),"steel")
+        for z in (-2.23,-1.26,-.29,.68):
+            m.pipe((s*1.7,2.14,z),(s*1.79,2.14,z),.207,"steel",cap="glass",n=10)
+        m.tube([(s*2.15,1.32,-3.25),(s*2.15,2.1,-3.1),
+                (s*2.15,2.1,1.91),(s*2.15,1.32,2.08)],.042,"cream")
+        for z in (-1.52,.34):
+            d.pipe((s*2.15,1.33,z),(s*2.15,2.1,z),.034,"steel",n=6)
+        d.pipe((s*2.15,1.74,-3.17),(s*2.15,1.74,1.99),.025,"steel",n=6)
+        # Tow winch and reinforced bitts.
+        m.block((s*.81,1.64,2.96),(.17,.64,.88),"alloy",.06)
+        m.pipe((s*.63,1.93,2.96),(s*.74,1.93,2.96),.51,"yellow",cap="rust",n=12)
+        m.pipe((s*.7,1.93,2.96),(s*.97,1.93,2.96),.16,"steel",n=8)
+        m.pipe((s*.59,1.32,3.85),(s*.59,1.48,3.85),.3,"rust")
         m.pipe((s*.59,1.34,3.85),(s*.59,2.17,3.85),.19,"alloy")
+    m.pipe((-.66,1.93,2.96),(.66,1.93,2.96),.373,"rope",n=16)
+    for i in range(-5,6):
+        d.pipe((i*.11-.047,1.93,2.96),(i*.11+.047,1.93,2.96),.39,"rope",n=16)
     m.block((0,2.17,3.85),(1.97,.18,.43),"steel",.08)
-    m.rounded((0,1.04,-5.68),(2.32,1.17,.47),"tire",.14)
+    m.rounded((0,1.17,-5.68),(2.32,1.42,.57),"tire",.14)
+    # A ladder and life ring flank the engine-room hatch.
+    m.block((0,1.99,2.23),(.87,1.17,.09),"alloy",.04)
+    d.block((0,2.31,2.28),(.66,.36,.04),"vent")
+    for x in (-1.19,-.68):
+        d.tube([(x,1.32,2.38),(x,2.83,2.38),(x,2.83,2.07),(x,2.68,2.07)],.036,"steel")
+    for i in range(4):
+        d.pipe((-1.19,1.62+i*.29,2.38),(-.68,1.62+i*.29,2.38),.032,"silver",n=6)
+    rim = [(1+a*.342,2.05+b*.342,2.29) for a,b in circle(16)]
+    m.tube(rim+rim[:1],.098,"yellow",8)
+    for i in range(0,16,4):
+        d.pipe(rim[i],rim[i+1],.108,"cream",n=8)
+    m.pipe((0,4.64,-.48),(0,5.98,-.48),.079,"cream",tip=.052,n=8)
+    m.block((0,5.49,-.48),(1.61,.068,.085),"steel")
+    m.pipe((0,5.91,-.48),(0,6.11,-.48),.118,"alloy",cap="lamp",n=8)
     yield m
 
     m = boat("FloatingClinic",19,6.8,1.13,"cream",1)
