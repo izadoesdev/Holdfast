@@ -592,7 +592,7 @@ namespace Siltline
         {
             if (PostPurchase(post)!=null) return true;
             foreach (var team in Teams(post.Side))
-                if (team.ExitPost==post && !team.Wiped && !Gone(team)) return true;
+                if (team.ExitPost==post && CanServe(team)) return true;
             return false;
         }
 
@@ -622,7 +622,7 @@ namespace Siltline
             {
                 if (team.Role!=role) continue;
                 var g=Desk(team.Side).Units[team.Id];
-                if (!BoundFor(team,g,post) || Gone(team)) continue;
+                if (!BoundFor(team,g,post) || !CanServe(team)) continue;
                 if (g.Target==post.Host.Id && PostOccupancy(g,post).staffed) return g;
                 if (found==null || g.Target==post.Host.Id || team.ExitPost==post) found=g;
             }
@@ -637,8 +637,11 @@ namespace Siltline
             return null;
         }
 
-        bool PostCovered(Site post,Role role,StaffRequest skip=null) =>
-            PostGroup(post,role)!=null || PostPurchase(post,role,skip)!=null;
+        // A refused order clears the destination. The recovered team still
+        // owns the retry, even if it recovers on the last tick of training.
+        bool PostCovered(Site post,Role role,StaffRequest pending=null) =>
+            pending!=null && (pending.Cancelled || CanServe(pending.Team)) ||
+            PostGroup(post,role)!=null || PostPurchase(post,role,pending)!=null;
 
         // A pending order can still carry the previous assignment's reply.
         static string PostDelay(Site post,Group group)
@@ -682,34 +685,35 @@ namespace Siltline
             }
             var crew=CrewOf(post.Host);
             var request=RequestFor(crew,role);
-            return request==null ? null : !crew.Auto ? "Requests paused" : request.Waiting ?? "Requested";
+            if (request==null) return null;
+            if (!crew.Auto) return "Requests paused";
+            return request.Waiting ?? PostSourceError(post) ?? "Requested";
         }
 
         void Provision(Site post,StaffRequest request)
         {
             if (Ticks<request.Due) return;
-            // A player may send a team after the automatic purchase. Release
-            // that purchase while it's still queued and can be refunded.
-            bool covered=PostCovered(post,request.Role,request);
+            // After a refund the original team may still need its order.
             if (request.Training!=null)
             {
-                if (covered) RefundTraining(request);
-                return;
+                if (!PostCovered(post,request.Role,request)) return;
+                RefundTraining(request);
             }
-            if (covered) return;
+            if (PostCovered(post,request.Role)) return;
             // A declined hold (e.g. a temporarily blocked entrance) releases
             // the reservation. Retry with the same team unless the player
             // gave it another order. A failed walk must not buy a second unit.
             var team=request.Team;
             if (team is { Wiped:false } && (team.Safe || request.Assigned.Pending)) return;
-            if (team!=null && !team.Wiped && !Gone(team))
+            if (CanServe(team))
             {
                 if (team.InboundOrder) return;
-                request.Waiting=PostError(Of(post.Side),request.Role,post);
+                var group=request.Assigned;
+                if (!Orderable(group)) { request.Waiting=group.Activity; return; }
+                request.Waiting=PostSeatError(Of(post.Side),post,group.Present);
                 if (request.Waiting!=null) return;
                 request.Waiting="Cannot reach outpost";
                 request.Due=Ticks+5*Production.TicksPerSecond;
-                if (!Orderable(Desk(team.Side).Units[team.Id])) return;
                 HoldPosition(team,post.Host,staffing:request);
                 return;
             }
@@ -733,13 +737,18 @@ namespace Siltline
             return Mathf.Max(0,places);
         }
 
+        static string PostSourceError(Site post) => post.Parent is { Lost:false } ? null : "No supply FOB";
+
+        string PostSeatError(Force f,Site post,int members) =>
+            members<=PostVacancies(f,post) ? null : members==1 ? "Needs 1 free seat" : $"Needs {members} free seats";
+
         internal string PostError(Force f,Role role,Site post)
         {
             if (!AvailablePost(f,post)) return "Outpost unavailable";
-            if (post.Parent==null || post.Parent.Lost) return "No supply FOB";
+            if (PostSourceError(post) is string error) return error;
             var profile=Profile.Roster[(int)role];
             if (!profile.Human) return "Only infantry can hold an outpost";
-            return profile.Members>PostVacancies(f,post) ? $"Needs {profile.Members} free seats" : null;
+            return PostSeatError(f,post,profile.Members);
         }
 
         public int Posted(Site post,PostDuty duty)
@@ -756,6 +765,11 @@ namespace Siltline
         void Outposts(Force f)
         {
             var desk=Desk(f.Side);
+            // Redirecting a recovered team removes its watch before Provision
+            // can release the queued relief, including orders behind other jobs.
+            for (int i=f.Queue.Count-1;i>=0;--i)
+                if (Force.ReliefCancelled(f.Queue[i])) Refund(f,i);
+
             // Headquarters reserves seats at issue. Local duties follow the
             // accepted order, so a superseded transfer never touches them.
             foreach (var team in Teams(f.Side))

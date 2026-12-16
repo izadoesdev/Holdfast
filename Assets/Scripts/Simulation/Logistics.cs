@@ -254,16 +254,20 @@ namespace Siltline
             return depth;
         }
 
+        internal static bool ReliefCancelled(Production item) =>
+            item is { Outpost:not null, Request:{ Cancelled:true } };
+
         // A delay affects later orders at the same FOB only. Keep the
         // explanation and the time together for every destination.
         internal (int seconds,string blocked) DispatchEstimate(Production order)
         {
             if (order==null) return (-1,null);
+            if (ReliefCancelled(order)) return (-1,"Refund pending");
             if (order.Source.Lost) return (-1,"FOB unavailable");
             int ticks=0;
             foreach (var item in Queue)
             {
-                if (item.Source!=order.Source) continue;
+                if (item.Source!=order.Source || ReliefCancelled(item)) continue;
                 if (item.BlockReason is string reason) return (-1,reason);
                 ticks+=item.Left;
                 if (item==order)

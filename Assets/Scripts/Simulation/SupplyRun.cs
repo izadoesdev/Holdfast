@@ -801,7 +801,7 @@ namespace Siltline
         // A partly loaded truck already in reach tops up before starting the trip.
         // A truck can transfer single stores to a shared reserve. A vehicle
         // without freight space can only accept complete rounds.
-        static int MinimumLoad(Group target) => target!=null && !target.Stats.Human && target.Stats.Cargo==0
+        internal static int MinimumLoad(Group target) => target!=null && !target.Stats.Human && target.Stats.Cargo==0
             ? target.Stats.RoundCost : 1;
 
         internal bool PickupFirst(int cargo,int capacity,Vector2 at,Site source,Group target) =>
@@ -973,18 +973,22 @@ namespace Siltline
             return rounds.stock>=0 && rounds.stock<rounds.capacity;
         }
 
+        internal bool ContactAtStop(Site site,Group target,Site pickup,Vector2 anchor,out Site danger)
+        {
+            danger=pickup!=null && Contested(pickup) ? pickup : site!=null && Contested(site) ? site : null;
+            return danger!=null || target!=null && pickup==null &&
+                (Contested(target) || target.EnRoute && Contested(Desk(target.Side),anchor,Ticks));
+        }
+
         bool WaitForSupply(Section s,SupplyLine line,Vector2 anchor)
         {
             var target=line.Target;
             var site=line.Destination;
             bool unloading=site!=null && line.Stage==SupplyStage.Unloading && !s.Leader.TravelPending &&
                 line.Bay is Vector2 bay && DistanceSquared(s.Position,bay)<=SupplyRun.DockReach*SupplyRun.DockReach;
-            Site unsafeSite=line.Loading && Contested(line.Source) ? line.Source :
-                site!=null && !unloading && Contested(site) ? site : null;
             // An empty truck still loads at a quiet pickup, so it is ready
             // when the group needs stores or the fighting ends.
-            bool fighting=unsafeSite!=null || target!=null && !line.Loading &&
-                (Contested(target) || target.EnRoute && Contested(Desk(s.Side),anchor,Ticks));
+            bool fighting=ContactAtStop(unloading?null:site,target,line.Loading?line.Source:null,anchor,out var unsafeSite);
             // Keep the quiet period even if a stocked report intervenes.
             bool holding=line.ClearAt!=0 && line.Stage==SupplyStage.Waiting && line.Bay.HasValue;
             if (fighting) line.ClearAt=-1;

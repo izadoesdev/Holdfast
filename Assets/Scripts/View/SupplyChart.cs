@@ -403,7 +403,7 @@ namespace Siltline
         }
 
         bool PreviewTrip => DraftReady && !draggingTruck;
-        bool ShowTerminals => destination.Valid && !destination.Paused && Game.CanSupplyFrom(Pickup) &&
+        bool ShowTerminals => destination.Valid && !destination.Paused && Pickup!=null &&
             (PreviewTrip || Operating is { Stage:not SupplyStage.Waiting });
 
         void SupplyRoutes()
@@ -441,14 +441,7 @@ namespace Siltline
                 bool selected=g==truck, draft=selected && preview;
                 // Only an unconfirmed trip needs an estimate. Never probe for
                 // a free bay here: that would consult traffic and expire leases.
-                Vector2? next;
-                if (draft)
-                {
-                    bool pickup=Game.PickupFirst(vehicle.Stock,vehicle.Goal,g.Position,draftPickup,destination.Group);
-                    if (Game.DispatchWait(destination.Site,destination.Group,pickup)!=SupplyWait.None) continue;
-                    next=pickup ? draftPickup.Position : destination.Position;
-                }
-                else next=Report(g).NextStop;
+                var next=draft ? Draft.next : Report(g).NextStop;
                 if (next is not Vector2 stop) continue;
                 var color=selected?ice:amber;
                 if (selected) selectedStop=stop;
@@ -599,7 +592,8 @@ namespace Siltline
                     }
                     reserved.Add(badge);
                     if (Hitbox(badge,Action.SupplySite,null,Game.Sites.IndexOf(run.Destination)))
-                        hint=Join("Automatic truck  /  ",FreightLabel(owner),Phrase("  /  {0} stores",run.Cargo));
+                        hint=Join("Automatic truck  /  ",run.TurnedBack && run.Fighting && run.State!=Freight.Blocked ?
+                            run.Reason : FreightLabel(owner),Phrase("  /  {0} stores",run.Cargo));
                 }
                 else Vehicle(at,run);
             }
@@ -801,8 +795,10 @@ namespace Siltline
             if (!ClipSegment(bounds,ref a,ref b)) return;
             var direction=(b-a).normalized;
             var report=Report(truck);
-            var heading=Join(report.State," · ",Phrase("{0} m",Mathf.RoundToInt(Vector2.Distance(position,next))));
-            float width=Mathf.Max(168,Mathf.Max(Length(heading,17,Type.Heavy),Length(report.Why,16,Type.Heavy))+54);
+            var heading=Join(PreviewTrip?"Preview":report.State," · ",Phrase("{0} m",Mathf.RoundToInt(Vector2.Distance(position,next))));
+            string why=!PreviewTrip ? report.Why : next==draftPickup.Position ?
+                Join("Pickup at ",draftPickup.Name) : Join("To ",destination.Name);
+            float width=Mathf.Max(168,Mathf.Max(Length(heading,17,Type.Heavy),Length(why,16,Type.Heavy))+54);
             var panel=new Rect(Mathf.Clamp(b.x-width*.5f,bounds.x,bounds.xMax-width),
                 Mathf.Clamp(b.y-31,bounds.y,bounds.yMax-62),width,62);
             var edge=panel.position;
@@ -822,19 +818,29 @@ namespace Siltline
             Stroke(tip-direction*12-side,tip,3,ice);
             Stroke(tip-direction*12+side,tip,3,ice);
             Text(heading,panel.x+42,panel.y+18,17,white,Type.Heavy);
-            Text(report.Why,panel.x+42,panel.y+42,16,ice,Type.Heavy);
+            Text(why,panel.x+42,panel.y+42,16,ice,Type.Heavy);
             reserved.Add(panel);
         }
 
+        string TruckHint(Group driver,TruckReport report) =>
+            Join(driver.Call,"  /  ",TruckCaption(report),Join("  /  ",report.Why));
+
         string SupplyHint(SupplyPoint point)
         {
-            if (point.Truck)
-            {
-                var report=Report(point.Group);
-                return Join(point.Name,"  /  ",report.State,Join("  /  ",report.Why));
-            }
+            if (point.Truck) return TruckHint(point.Group,Report(point.Group));
             string stock=point.Site!=null?StockReport(point.Site):UnitStores(point.Group);
-            return Join(point.Name,"  /  ",stock,Join("  /  ",ServiceText(point)));
+            string service=ServiceText(point);
+            if (point.Same(destination) && DraftReady)
+                service=Draft.wait ?? (pickedTruck ? TruckSummary(truck) : service);
+            else if (!point.Paused && NeedsTruck(point))
+            {
+                var source=Game.SupplyPickup(point.Site,point.Position,point.Group);
+                if (source==null) service=NoPickup;
+                else if (Game.SupplyTruck(source,point.Position,point.Group) is Group driver)
+                    service=Shipment(point.Site,point.Group,source,driver).wait ?? service;
+                else service=NoFreeTruck;
+            }
+            return Join(point.Name,"  /  ",stock,Join("  /  ",service));
         }
 
         void PlaceSupplyPin(ref SupplyMark mark,Rect bounds,Rect hoveredTag)
@@ -989,6 +995,28 @@ namespace Siltline
         }
 
         internal TruckReport CheckTruck(Group group) => Report(group);
+
+        internal (BattleOrder? purchase,Production order,string wait) CheckTruckOrder()
+        {
+            ReadNetwork();
+            return (TruckPurchase,truckOrder,truckWait);
+        }
+
+        internal int CheckSupplyOffer(Site site)
+        {
+            ReadNetwork();
+            InspectStop(FindStop(site,null));
+            var choice=StopChoice(destination,true,out _);
+            return choice.Command==Action.SendSupply ? choice.Id : -1;
+        }
+
+        internal (Vector2? next,string wait,string row,string hint,string help) CheckDraft()
+        {
+            if (!DraftReady) return default;
+            var draft=Draft;
+            var action=StopChoice(destination,false,out string row);
+            return (draft.next,draft.wait,row,SupplyHint(destination),action.Help);
+        }
 
         internal (bool field,bool overlay,bool board) CheckLowStock(Site site)
         {
