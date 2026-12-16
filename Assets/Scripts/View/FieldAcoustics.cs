@@ -99,26 +99,34 @@ namespace Siltline
             }
         }
 
-        // Art/works.py: a yard is not a solid block. Fabric tents and steel
-        // containers have different returns.
+        // Art/works.py local metres. Import mirrors X, then FieldView.Make
+        // scales the assembled yard across the ground, never in height.
         void Yard(Site site)
         {
             var z=Footprint.ToWorld(Vector2.up,Vector2.zero,site.Yaw);
             var x=Vector2.Perpendicular(z);
-            float floor=map.Natural(site.Position);
+            float floor=map.Natural(site.Position), scale=site.Plan.Scale;
             void Box(float u,float v,float w,float d,bool tent=false)
             {
-                Shell(site.Position+x*u+z*v,x,z,new Vector2(w,d)*.5f,floor-.1f,floor+(tent ? 3.3f : 2.5f),
-                    tent ? .26f : .55f,tent ? .036f : .23f,tent ? .75f : 0,floor+2);
+                Shell(site.Position+(x*u+z*v)*scale,x,z,new Vector2(w,d)*(.5f*scale),floor-.1f,floor+(tent ? 3.3f : 2.5f),
+                    tent ? .26f : .55f,tent ? .036f : .23f,tent ? .75f*scale : 0,floor+2);
             }
+            // FieldView.Research seats the two unscaled models against opposite edges.
+            float Edge(Works type)
+            {
+                var part=Blueprint.Of(type);
+                return .5f*(site.Plan.Width/scale-part.Width/part.Scale);
+            }
+            void Hall(float u) => Box(u,0,8.39f,5.48f);
+            void Relay(float u) => Box(u-1.374f,.239f,2.423f,3.526f);
             switch (site.Type)
             {
-                case Works.ForwardBase: Box(-.6f,.46f,5.35f,6.61f,true); Box(4.12f,1.42f,2.45f,5.27f); break;
-                case Works.Research: Box(2.45f,0,5.88f,3.84f); Box(-4.46f,.17f,1.69f,2.47f); break;
-                case Works.Clinic: Box(-.71f,.33f,5.54f,5.53f,true); break;
-                case Works.Depot: Box(-3.49f,1.08f,2.39f,5.07f); Box(-.85f,1.08f,2.39f,5.07f); break;
-                case Works.Relay: Box(-1.37f,.24f,2.42f,3.53f); break;
-                case Works.Bunkhouse: Box(0,0,8.4f,5.48f); break;
+                case Works.ForwardBase: Box(-.601f,.461f,5.351f,6.614f,true); Box(4.117f,1.419f,2.447f,5.266f); break;
+                case Works.Research: Hall(Edge(Works.Bunkhouse)); Relay(-Edge(Works.Relay)); break;
+                case Works.Clinic: Box(-.71f,.329f,5.544f,5.533f,true); break;
+                case Works.Depot: Box(-3.491f,1.077f,2.392f,5.073f); Box(-.845f,1.077f,2.392f,5.073f); break;
+                case Works.Relay: Relay(0); break;
+                case Works.Bunkhouse: Hall(0); break;
             }
         }
 
