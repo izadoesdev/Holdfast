@@ -205,15 +205,15 @@ namespace Siltline
         {
             var map=game.Map;
             float volume=FieldAudio.EffectsVolume;
-            // AudioListener.pause already holds the samples. Only a local
-            // menu with an advancing field must discard old contacts.
-            if (stopped && !muted && volume>0 && Ear.Holding(map,phase)) return;
+            // A guest at fraction one can receive a new tick without a change
+            // of phase. Hold samples only if both clocks are still stopped.
+            if (stopped && !muted && volume>0 && Ear.Holding(map,phase,game.Ticks)) return;
             var at=rig.SoundFocus;
             float span=rig.SoundSpan;
             bool airborne=rig.AirCenter.HasValue;
             // Combat shares the listener, but has its own volume control.
             bool quiet=stopped || muted;
-            Ear.Listen(map,at,rig.SoundRight,span,quiet,game.Sites,game.Viewer,(effects,phase));
+            Ear.Listen(map,at,rig.SoundRight,span,quiet,game.Sites,game.Viewer,(effects,phase,game.Ticks));
             quiet|=volume<=0;
             Foley.Begin(phase,fast,quiet);
             if (quiet)

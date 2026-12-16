@@ -611,10 +611,10 @@ namespace Siltline.Editor
             Check(ear.Cut,"resume retained stale sounds");
             ear.Listen(map,at,Vector2.left,7,false);
             Check(!ear.Cut,"continuous listener reset");
-            ear.Listen(map,at,Vector2.left,7,false,weather:(null,12));
-            Check(!ear.Cut && ear.Holding(map,12) && !ear.Holding(map,13),
+            ear.Listen(map,at,Vector2.left,7,false,weather:(null,12,239));
+            Check(!ear.Cut && ear.Holding(map,12,239) && !ear.Holding(map,12,240) && !ear.Holding(map,13,239),
                 "shared pause and advancing weather used the same playback state");
-            ear.Listen(map,at,Vector2.left,7,false,weather:(null,3));
+            ear.Listen(map,at,Vector2.left,7,false,weather:(null,3,60));
             Check(ear.Cut,"rewind blended tyre noise from a later shower");
             ear.Listen(map,at,Vector2.left,150,false);
             Check(ear.Silent,"district retained local sounds");

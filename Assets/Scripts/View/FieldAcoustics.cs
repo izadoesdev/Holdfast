@@ -24,7 +24,7 @@ namespace Siltline
         readonly Wall[] walls=new Wall[96];
         int count;
         Battlefield map;
-        (FieldEffects source,float phase) weather;
+        (FieldEffects source,float phase,int tick) weather;
         Structure house;
         Vector2 right;
         float height, widthSq, detail, ceiling;
@@ -33,13 +33,14 @@ namespace Siltline
         public bool Silent { get; private set; }=true;
         public bool Cut { get; private set; }
         public bool WallsChanged { get; private set; }
-        public bool Holding(Battlefield field,float phase) => map==field && !Silent && weather.phase==phase;
+        public bool Holding(Battlefield field,float phase,int tick) =>
+            map==field && !Silent && weather.tick==tick && weather.phase==phase;
 
         public void Listen(Battlefield field,Vector2 focus,Vector2 across,float span,bool quiet,List<Site> sites=null,
-            int viewer=1,(FieldEffects source,float phase) weather=default)
+            int viewer=1,(FieldEffects source,float phase,int tick) weather=default)
         {
             bool silent=quiet || span>=150;
-            Cut=map!=field || Silent && !silent || weather.phase<this.weather.phase ||
+            Cut=map!=field || Silent && !silent || weather.phase<this.weather.phase || weather.tick<this.weather.tick ||
                 (Focus-focus).sqrMagnitude>64 || span>Span*2 || Span>span*2;
             int previous=count;
             WallsChanged=Cut || !Focus.Equals(focus);
