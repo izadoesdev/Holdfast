@@ -354,17 +354,24 @@ namespace Siltline
         {
             internal float Top;
             internal readonly float Ceiling;
+            internal (Structure building,float top)[] Walls;
             float silhouette, canopy;
             internal SightCell(float ceiling)
             {
                 Top=Ceiling=ceiling;
+                Walls=null;
                 // Zero is a real height above some trench floors.
                 silhouette=canopy=float.NegativeInfinity;
             }
             internal float Silhouette { get=>silhouette; set { silhouette=value; Update(); } }
             internal float Canopy { get=>canopy; set { canopy=value; Update(); } }
             internal float Obstacle => Mathf.Max(canopy,silhouette);
-            void Update() => Top=Mathf.Max(Ceiling,Obstacle);
+            internal void Update()
+            {
+                Top=Mathf.Max(Ceiling,Obstacle);
+                if (Walls!=null)
+                    foreach (var wall in Walls) Top=Mathf.Max(Top,wall.top);
+            }
         }
         readonly SightCell[] sight=new SightCell[Width*Height];
         int sightRevision=1;
@@ -609,14 +616,25 @@ namespace Siltline
         // a corner. Use the actual walls for vision, including after collapse.
         void Silhouette(Structure b)
         {
-            int r=Mathf.CeilToInt(b.Half.magnitude);
             float top=Natural(b.Center)+(b.Collapsed ? 1.1f : b.Model=="Ruin" ? 2 : b.WallHeight);
-            for (int z=(int)b.Center.y-r;z<=(int)b.Center.y+r;z++)
-            for (int x=(int)b.Center.x-r;x<=(int)b.Center.x+r;x++)
+            var wall=new[]{(building:b,top)};
+            foreach (var point in b.FootprintCells())
             {
-                if (x<0 || x>=Width || z<0 || z>=Height || !b.Contains(new Vector2(x+.5f,z+.5f))) continue;
-                ref var cell=ref EditSight(z*Width+x);
-                cell.Silhouette=b.Collapsed ? top : Mathf.Max(cell.Silhouette,top);
+                if (!Inside(point)) continue;
+                ref var cell=ref EditSight((int)point.y*Width+(int)point.x);
+                // Share the same entry unless two footprints touch this cell.
+                if (cell.Walls==null || cell.Walls.Length==1 && cell.Walls[0].building==b) cell.Walls=wall;
+                else
+                {
+                    int i=Array.FindIndex(cell.Walls,w=>w.building==b);
+                    if (i<0)
+                    {
+                        i=cell.Walls.Length;
+                        Array.Resize(ref cell.Walls,i+1);
+                    }
+                    cell.Walls[i]=wall[0];
+                }
+                cell.Update();
             }
         }
 
@@ -967,6 +985,9 @@ namespace Siltline
                 ref readonly var cell=ref sight[(int)y*Width+(int)x];
                 if (cell.Top<=h) continue;
                 var p=new Vector2((float)x,(float)y);
+                if (cell.Walls!=null)
+                    foreach (var wall in cell.Walls)
+                        if (wall.top>h && wall.building!=from && wall.building!=into && wall.building.Contains(p)) return false;
                 if (cell.Obstacle>h && !AtWindow(from,p) && !AtWindow(into,p)) return false;
                 if (cell.Ceiling > h && Elevation(p) > h) return false;
             }
@@ -997,12 +1018,18 @@ namespace Siltline
                 double low=HeightAt(enter);
                 if (leave>enter && cell.Top>low)
                 {
+                    Vector2 Below(float height) => Point(HeightAt(leave)<=height ? leave : (height-(double)start)/rise);
+                    // A facade can share a cell with the pavement outside it.
+                    if (cell.Walls!=null)
+                        foreach (var wall in cell.Walls)
+                            if (wall.top>low && wall.building!=from && wall.building!=into &&
+                                wall.building.Crosses(Point(enter),Below(wall.top))) return false;
                     float top=cell.Obstacle;
                     if (top>low)
                     {
                         if (from==null && into==null) return false;
                         var p=Point(enter);
-                        var q=Point(HeightAt(leave)<=top ? leave : (top-(double)start)/rise);
+                        var q=Below(top);
                         // The padded footprint is convex, so its two ends suffice.
                         bool Opening(Structure s) => AtWindow(s,p) && AtWindow(s,q);
                         if (!Opening(from) && !Opening(into)) return false;
