@@ -21,6 +21,7 @@ namespace Siltline
         internal bool MarkForCheck(Shot shot,float size) => effects.WallMark(this,shot,size,out _,out _);
         internal int VisibleWallSectors(int id) => effects.VisibleWallSectors(id);
         internal bool HasPressureFront(int tick) => effects.HasPressureFront(tick);
+        internal int ActiveWaves => effects.ActiveWaves;
         internal bool HasGroundMark(Vector2 at) => effects.HasGroundMark(at);
         internal bool ShowsRescue(Person patient,Person helper)
         {
@@ -33,6 +34,7 @@ namespace Siltline
 
     public sealed partial class FieldEffects
     {
+        internal int ActiveWaves => waves.Count;
         internal bool HasPressureFront(int tick) => waves.Exists(w=>w.Born==tick);
         internal bool HasGroundMark(Vector2 at)
         {
@@ -4345,6 +4347,11 @@ namespace Siltline
 
         static IEnumerator Firefight(FieldGame field,Camera lens,RenderTexture target)
         {
+            if (Flag("-profile-vfx"))
+            {
+                yield return ProfileVfx(field,target);
+                yield break;
+            }
             bool close=Flag("-cinematic");
             if (close) yield return CleanView(field);
             if (Flag("-blast-replay"))
@@ -4667,6 +4674,137 @@ namespace Siltline
             yield return Armor(field,lens,target,false,true);
         }
 
+        // scenario fire -- -profile-vfx. Warm each lens with the same sequence.
+        // Ten seconds includes the last column's drift and fade before the next pass.
+        static IEnumerator ProfileVfx(FieldGame field,RenderTexture target)
+        {
+            const int fps=60, seconds=10, frames=seconds*fps, spacing=fps/4, grid=3;
+            Require(target.width==1440 && target.height==900 && Time.captureFramerate==fps && field.MatchSpeed==1
+                ? null : "VFX profile needs the standard 1440x900, 60 Hz, 1x fire scenario");
+            var game=field.Game;
+            var rig=field.Rig;
+            var right=rig.Right;
+            var center=game.OpenField(right);
+            var subject=game.StageCheck(1,Role.Line,center+right*5).People[0];
+            bool captures=Flag("-vfx-captures");
+            writing.GetAwaiter().GetResult(); // Finish the scenario's opening PNG.
+            var samples=new (int tick,float phase,int age,double wall,double view,double effects,
+                long? events,int collections,int sprites,int waves)[2*frames];
+            var runs=new (int start,ulong before,ulong after,float span)[2];
+            using var counter=AllocationCheck.TryCreateForPlayer();
+            int sync=QualitySettings.vSyncCount,limit=Application.targetFrameRate;
+            bool timed=Timings.On;
+            try
+            {
+                QualitySettings.vSyncCount=0;
+                Application.targetFrameRate=-1;
+                Timings.On=true;
+                Timings.Reset();
+                for (int run=0;run<runs.Length;run++)
+                {
+                    if (run==0) rig.Frame(center+right*1.8f,12);
+                    else rig.Center(center,fieldZoom:true);
+                    yield return null;
+                    yield return posed;
+                    int first=run*frames, landing=0, initialFrame=0, lastCapture=-1;
+                    for (int i=-frames;i<frames;i++)
+                    {
+                        int f=i<0 ? i+frames : i;
+                        if (i==0)
+                        {
+                            initialFrame=Time.frameCount;
+                            runs[run]=(game.Ticks,game.StateHash(),0,rig.Span);
+                        }
+                        // One close impact or three rows a quarter second apart.
+                        int side=run==0 ? 1 : grid;
+                        if (f%spacing==0 && f/spacing<side)
+                        {
+                            var row=center+rig.North*((f/spacing-side/2)*5);
+                            for (int j=0;j<side;j++)
+                            {
+                                var shot=StageBurst(game,subject,row+right*((j-side/2)*6),right);
+                                if (f==0 && j==0) landing=shot.LandingTick;
+                            }
+                        }
+                        int gc=GC.CollectionCount(0);
+                        counter?.Start();
+                        double at=Time.realtimeSinceStartupAsDouble;
+                        yield return null;
+                        yield return posed;
+                        double wall=(Time.realtimeSinceStartupAsDouble-at)*1000;
+                        long? events=counter?.StopFrame();
+                        int age=game.Ticks-landing;
+                        if (i<0)
+                        {
+                            if (captures && (age is 0 or 5 or 20 or 60) && age!=lastCapture)
+                            {
+                                lastCapture=age;
+                                Save(rig.Lens,target,$"Vfx{run}-{age}",jpg:true);
+                            }
+                            continue;
+                        }
+                        // FinishFrame publishes the sprites in LateUpdate. NoteFrame
+                        // closes that same frame's CPU intervals in the NEXT Update.
+                        samples[first+i]=(game.Ticks,field.Phase,age,wall,0,0,events,GC.CollectionCount(0)-gc,
+                            field.View.EffectSprites,field.View.ActiveWaves);
+                        if (i>0) Record(first+i-1);
+                    }
+                    runs[run].after=game.StateHash();
+                    Require(Time.frameCount-initialFrame==frames && game.Ticks-runs[run].start==seconds*Production.TicksPerSecond
+                        ? null : "VFX profile lost frame or tick parity");
+                    yield return null;
+                    Record(first+frames-1);
+                }
+            }
+            finally
+            {
+                Timings.On=timed;
+                QualitySettings.vSyncCount=sync;
+                Application.targetFrameRate=limit;
+            }
+
+            void Record(int index)
+            {
+                samples[index].view=Timings.Last(Timings.Part.View);
+                samples[index].effects=Timings.Last(Timings.Part.Effects);
+            }
+
+            static string Events(long? n) => n?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
+            var path=Path.GetFullPath(Path.Combine(Application.dataPath,"../../Vfx.csv"));
+            using var output=new StreamWriter(path);
+            output.WriteLine("workload,frame,tick,phase_s,age_ticks,wall_ms,view_ms,effects_ms,main_thread_gc_alloc_events,collections,sprites,waves,thread_cpu,span,start_hash,end_hash");
+            bool valid=true;
+            for (int run=0;run<runs.Length;run++)
+            {
+                string name=run==0 ? "close" : "field";
+                var info=runs[run];
+                long? events=0;
+                for (int f=0;f<frames;f++)
+                {
+                    var s=samples[run*frames+f];
+                    events+=s.events;
+                    output.WriteLine(FormattableString.Invariant($"{name},{f},{s.tick},{s.phase:R},{s.age},{s.wall:F6},{s.view:F6},{s.effects:F6},{Events(s.events)},{s.collections},{s.sprites},{s.waves},{Timings.MeasuresCpu},{info.span:R},{info.before:X16},{info.after:X16}"));
+                }
+                var rows=samples.Skip(run*frames).Take(frames);
+                int waves=rows.Max(s=>s.waves);
+                Debug.Log($"VFX {name} span={info.span} frames={frames} ticks={info.start}..{rows.Last().tick} hash={info.before:X16}..{info.after:X16} "+
+                    $"thread_cpu={Timings.MeasuresCpu} peak_ms effects={rows.Max(s=>s.effects):F4} view={rows.Max(s=>s.view):F4} wall={rows.Max(s=>s.wall):F4} "+
+                    $"view_over_4ms={rows.Count(s=>s.view>4)} waves={waves} sprites={rows.Max(s=>s.sprites)} "+
+                    $"main_thread_gc_alloc_events={Events(events)} collections={rows.Sum(s=>s.collections)} csv={path}");
+                valid &= waves==(run==0 ? 1 : grid*grid) && rows.Any(s=>s.sprites>0) && rows.All(s=>s.view>0 && s.effects>0);
+            }
+            Require(valid ? null : "Unexpected VFX wave count, missing sprites or incomplete frame timings");
+        }
+
+        static Shot StageBurst(Skirmish game,Person subject,Vector2 at,Vector2 right)
+        {
+            var point=at.World(game.Map.Elevation(at));
+            var shot=new Shot(point-right.World(0)*26+Vector3.up*2,point,-1,game.Ticks+1,
+                false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
+            game.StageFlight(shot,subject);
+            return shot;
+        }
+
         // A ground impact beside the selected actor, through the same flight,
         // motion and effect queues as a live match. No staged injuries.
         static IEnumerator BlastReplay(FieldGame field,Camera lens,RenderTexture target)
@@ -4687,11 +4825,7 @@ namespace Siltline
             for (int i=0;i<12;i++) yield return null;
             Save(lens,target,"BurstBefore");
             var subject=squad.People[0];
-            var at=subject.Position-right;
-            var point=at.World(game.Map.Elevation(at));
-            var shot=new Shot(point-right.World(0)*26+Vector3.up*2,point,-1,game.Ticks+1,
-                false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
-            game.StageFlight(shot,subject);
+            var shot=StageBurst(game,subject,subject.Position-right,right);
             int age=-1;
             for (int frame=0;frame<360 && age<64;frame++)
             {
