@@ -440,6 +440,12 @@ namespace Siltline
             }
             if (!found.Value)
             {
+                // Release the pair while the helper still owns the failed leg.
+                if (patient!=null && Duty is Duty.Assisting or Duty.Carrying)
+                {
+                    DeferAid(patient,tick);
+                    return true;
+                }
                 heldDuty=Duty;
                 stalledAt=tick;
                 Stalled=true;
@@ -622,14 +628,12 @@ namespace Siltline
             if (!map.Routes.Reachable(Position,other.Position,Travel.Foot) ||
                 (other.Health==Condition.Dead && !map.Routes.Reachable(other.Position,returnTo.Value,Travel.Foot)))
             {
-                unreachable=other;
-                retryAid=tick+160;
+                DeferAid(other,tick);
                 return;
             }
             if (!Route(map,other.Position,Duty.Assisting) || Short)
             {
-                unreachable=other;
-                retryAid=tick+160;
+                DeferAid(other,tick);
                 Route(map,Goal,Duty.Moving);
                 return;
             }
@@ -637,9 +641,16 @@ namespace Siltline
             delivered=false;
             aidProgressAt=tick;
             aidDistance=float.PositiveInfinity;
-            ReturningPatient=returnTo.HasValue;
+            ReturningPatient=returnTo.HasValue && !other.Mobile;
             carePoint=returnTo.GetValueOrDefault();
             patient.Helper = this;
+        }
+
+        void DeferAid(Person other,int tick)
+        {
+            unreachable=other;
+            retryAid=tick+160;
+            if (patient==other) Release();
         }
 
         void EndCarry()
@@ -689,9 +700,7 @@ namespace Siltline
                 if (distance<aidDistance-.5f) { aidDistance=distance; aidProgressAt=tick; }
                 if (tick-aidProgressAt>240 || Short || Stalled)
                 {
-                    unreachable=patient;
-                    retryAid=tick+160;
-                    Release();
+                    DeferAid(patient,tick);
                     Route(map,Goal,Duty.Moving);
                     return false;
                 }
@@ -720,9 +729,12 @@ namespace Siltline
                     if (ReturningPatient && patient.Health==Condition.Dead)
                     {
                         patient.Recovered=(Position-carePoint).sqrMagnitude<16;
-                        if (patient.Recovered) patient.SetInjuryCue();
-                        if (!patient.Recovered) { unreachable=patient; retryAid=tick+160; }
-                        Release();
+                        if (patient.Recovered)
+                        {
+                            patient.SetInjuryCue();
+                            Release();
+                        }
+                        else DeferAid(patient,tick);
                         Route(map,Goal,Duty.Moving);
                         return true;
                     }
@@ -749,14 +761,11 @@ namespace Siltline
                     ReturningPatient=false;
                     if (patient.Health==Condition.Dead)
                     {
-                        unreachable=patient;
-                        retryAid=tick+160;
-                        Release();
+                        DeferAid(patient,tick);
                         Route(map,Goal,Duty.Moving);
                         return true;
                     }
                     steps.Clear();
-                    Duty=Duty.Assisting;
                 }
                 if (!delivered && !HoldingStation && patient.Health == Condition.Unable && patient.Aid == 0)
                 {
@@ -771,6 +780,8 @@ namespace Siltline
                         return true;
                     }
                 }
+                // Either carry route can fail immediately and leave us helping here.
+                Duty=Duty.Assisting;
                 if (gap > .016f) TurnOnFoot(delta);
                 bool medic=Team.Role==Role.Medic;
                 float amount=Skirmish.Step/(medic ? 4 : 8);
@@ -786,9 +797,7 @@ namespace Siltline
             if (tick%14 == Key%14 && (!Walking || (patient.Position-destination).sqrMagnitude>1) &&
                 (!Route(map,patient.Position,Duty.Assisting) || Short))
             {
-                unreachable=patient;
-                retryAid=tick+160;
-                Release();
+                DeferAid(patient,tick);
                 Route(map,Goal,Duty.Moving);
             }
             return false;
@@ -1045,11 +1054,7 @@ namespace Siltline
             {
                 if (tick<alarmUntil && patient==null) TurnOnFoot(danger-Position);
                 if (patient!=null && tick-aidProgressAt>100 && (patient.Position-Position).sqrMagnitude>=2.38f)
-                {
-                    unreachable=patient;
-                    retryAid=tick+160;
-                    Release();
-                }
+                    DeferAid(patient,tick);
                 Velocity = Vector2.zero;
                 return;
             }
