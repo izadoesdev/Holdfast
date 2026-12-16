@@ -44,6 +44,7 @@ namespace Siltline
     {
         internal int Ticket;
         internal const int QueueLimit=4, TicksPerSecond=(int)(1f/Skirmish.Step), RefundSeconds=30, ConvoySeconds=30;
+        internal const float VehicleRadius=3.2f;
         internal Profile Stats=Profile.Roster[0];
         public Role Role { get => Stats.Family; set => Stats=Profile.Roster[(int)value]; }
         public Site Source, Outpost;
@@ -318,16 +319,29 @@ namespace Siltline
         internal bool TryExit(Force f,Production item,out Vector2 leg)
         {
             var stats=item.Stats;
-            float radius=stats.Human ? .49f : 3.2f;
+            float radius=stats.Human ? .49f : Production.VehicleRadius;
             bool Clear(Vector2 a,Vector2 b,bool gate=false)
             {
                 if (f.Inbound.Reserved(b,radius) || Underfoot(f,b,radius)) return false;
                 if (WreckInWay(item.Role,a,gate ? a+item.Front*3 : b,item.Front,stats.Human ? radius : 0)) return false;
                 if (f.Inbound.Visible && Battlefield.DistanceToLine(f.Inbound.Position,a,b)<radius+3) return false;
+                // Freight advances after the road snapshot. Use the current pose
+                // for the lane and check the overhangs at the spawn point.
+                foreach (var side in sides)
+                foreach (var site in side.Sites)
+                {
+                    if (site.Lost || site.Run is not { Idle:false, Wrecked:false } run ||
+                        !Battlefield.Inside(run.Position)) continue;
+                    if (Battlefield.DistanceToLine(run.Position,a,b)<radius+Production.VehicleRadius) return false;
+                    if (!gate) continue;
+                    if (stats.Human ? InRect(a,run.Position,Vector2.SignedAngle(run.Facing,Vector2.right),
+                            2*run.Driver.HalfLength,2*RoadUser.HalfWidth,radius) :
+                        Routes.Overlap(item.Role,a,item.Front,Role.Hauler,run.Position,run.Facing)) return false;
+                }
                 foreach (var p in people)
                 {
                     if (!p.Mobile || p.Inside) continue;
-                    float gap=radius+(p.Team.Stats.Human ? .46f : 3.2f);
+                    float gap=radius+(p.Team.Stats.Human ? .46f : Production.VehicleRadius);
                     if (Battlefield.DistanceToLine(p.Position,a,b)<gap) return false;
                     if (p.Team.Side==f.Side && p.TravelPending && DistanceSquared(p.Goal,b)<gap*gap) return false;
                 }
