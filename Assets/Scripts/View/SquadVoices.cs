@@ -35,6 +35,7 @@ namespace Siltline
         readonly Dictionary<string,(string key,int slot,string text)> signs = new();
         readonly List<int> slots = new();
         readonly Dictionary<(int slot,string line,int variant),AudioClip> clips = new();
+        readonly List<Part> sequence = new();
         readonly Dictionary<string,int> lastVariant = new();
         readonly List<Exchange> queue = new();
         readonly (BattleBus.Sound sound,float[] samples)[] fight;
@@ -153,6 +154,7 @@ namespace Siltline
         internal System.Action<string,string,float[],int> Heard;
         internal (RadioCall call,bool first) Transmission => (current.Call,next==1);
         internal bool PreparingRecording => prepared.Line?.Recording!=null;
+        internal bool PreparingClips => prepared.End>0 && prepared.NextPart<sequence.Count;
 
         // Once a drawn frame: take new calls, then keep the net talking.
         public void Update(bool paused) => Update(paused,Time.deltaTime);
@@ -243,9 +245,12 @@ namespace Siltline
             // Only this line owns mix. Recheck pause, priority and losses
             // before each block and keep the caption off air until playback.
             bool speak = CanSpeak(line);
-            if (speak && prepared.Line != line)
+            if (speak && (prepared.Line != line || PreparingClips))
             {
-                Prepare(line);
+                long started = Timings.Now;
+                if (prepared.Line != line) Prepare(line);
+                if (PreparingClips) prepared.End = Stitch();
+                Timings.Lap(Timings.Part.VoiceClips,started);
                 return;
             }
             if (speak && !FilterBlock()) return;
@@ -648,25 +653,25 @@ namespace Siltline
 
         // Decide at playback, since another speaker can cut in or an order
         // can expire. A direct answer needn't repeat the name just heard.
-        int Introduce(Line line,string recipient,out int prefix)
+        int Introduce(Line line,string recipient)
         {
             var sign = Sign(line.Unit < 0 ? recipient : line.Speaker,out string digits);
             bool reply = line.Unit >= 0 && lastUnit == line.Unit && clock-lineEnd < 6;
             words.Clear();
-            prefix = 0;
-            if (line.NamedUnit >= 0 && !reply && sign.key != null)
+            bool named = line.NamedUnit >= 0 && !reply && sign.key != null;
+            if (named)
             {
                 int variant = line.Unit >= 0 && line.Urgency > 0 ? 1 : 0;
-                line.Parts.Insert(prefix++,new Part { Line = sign.key, Variant = variant });
+                sequence.Add(new Part { Line = sign.key, Variant = variant });
                 words.Append(sign.text);
                 foreach (char digit in digits)
                 {
                     string key = "Number"+digit;
-                    line.Parts.Insert(prefix++,new Part { Line = key });
+                    sequence.Add(new Part { Line = key });
                     words.Append(' ').Append(captions.TryGetValue(key,out var number) ? number[0] : digit.ToString());
                 }
             }
-            for (int i=prefix;i<line.Parts.Count;i++)
+            for (int i=0;i<line.Parts.Count;i++)
             {
                 var part = line.Parts[i];
                 // Only a phrase that actually went on air counts as a repeat.
@@ -678,12 +683,13 @@ namespace Siltline
                     if (last>=0 && part.Variant>=last) ++part.Variant;
                     line.Parts[i] = part;
                 }
+                sequence.Add(part);
                 string text = variants[part.Variant];
-                if (i > prefix) words.Append(' ');
-                else if (prefix > 0) words.Append(char.IsLower(text[0]) ? ", " : ". ");
+                if (i > 0) words.Append(' ');
+                else if (named) words.Append(char.IsLower(text[0]) ? ", " : ". ");
                 words.Append(text);
             }
-            line.SetCaption(words,prefix == 0 ? recipient : null);
+            line.SetCaption(words,named ? null : recipient);
             if (line.Unit < 0) return -1;
             // A recorded name fixes its speaker. Otherwise spread the
             // roster across the available voices, independent of spelling.
@@ -771,21 +777,11 @@ namespace Siltline
 
         // ---- the handset ----
 
-        AudioClip Clip(int slot,in Part part)
-        {
-            var key = (slot,part.Line,part.Variant);
-            if (clips.TryGetValue(key,out var clip) && clip != null) return clip;
-            string folder = slot < 0 ? "Command" : "Field"+slot;
-            string path = $"Field/Voices/{folder}/{part.Line}{part.Variant}";
-            clip = Resources.Load<AudioClip>(path);
-            if (clip != null) clips[key] = clip;
-            return clip;
-        }
-
         void Prepare(Line line)
         {
-            long started = Timings.Now;
             prepared = new Handset { Line = line };
+            // A cut-in can change the name on retry. Keep it off the queued line.
+            sequence.Clear();
             if (current.Say==Say.FallBack) line.NamedUnit = Draw()<.5 ? -1 : line.Unit;
             if (current.Say==Say.Incoming && next==0 && current.Lines.Count>1)
                 prepared.SkipReply = Draw()>=.35f;
@@ -805,14 +801,11 @@ namespace Siltline
             if (end == 0)
             {
                 line.Recording = null;
-                int slot = Introduce(line,recipient,out int prefix);
-                end = Stitch(line,slot,start);
-                // A cut-in can change whether the next attempt needs a name.
-                line.Parts.RemoveRange(0,prefix);
+                prepared.Slot = Introduce(line,recipient);
+                end = start;
             }
             prepared.Start = start;
             prepared.End = end;
-            Timings.Lap(Timings.Part.VoiceClips,started);
         }
 
         void Play()
@@ -876,26 +869,38 @@ namespace Siltline
             resumeAt = lineEnd + (Urgent ? .055f : .12f) + gap;
         }
 
-        int Stitch(Line line,int slot,int at)
+        int Stitch()
         {
-            int gap = 0;
-            foreach (var part in line.Parts)
+            int slot = prepared.Slot, at = prepared.End;
+            bool loaded = false;
+            for (;prepared.NextPart<sequence.Count;prepared.NextPart++)
             {
+                var part = sequence[prepared.NextPart];
+                var key = (slot,part.Line,part.Variant);
+                if (!clips.TryGetValue(key,out var clip) || clip == null)
+                {
+                    // Unity decompresses on load. Allow one cold clip per frame.
+                    if (loaded) return at;
+                    string folder = slot < 0 ? "Command" : "Field"+slot;
+                    clip = Resources.Load<AudioClip>($"Field/Voices/{folder}/{part.Line}{part.Variant}");
+                    if (clip == null) return 0;
+                    clips[key] = clip;
+                    loaded = true;
+                }
                 // The source takes already include a short fade at either
                 // end. Don't put a phrase break inside a long serial number.
                 bool digit = part.Line.StartsWith("Number");
-                if (!digit) at += gap;
-                var clip = Clip(slot,part);
-                if (clip == null || clip.channels != 1) return 0;
+                if (!digit) at += prepared.Gap;
+                if (clip.channels != 1) return 0;
                 int n = clip.samples;
                 if (n <= 0 || n >= mix.Length-Rate-at) return 0;
                 // Parts never overlap. Read straight into the cleared line.
                 if (!clip.GetData(new System.Span<float>(mix,at,n),0)) return 0;
                 at += n;
                 bool call = digit || part.Line.StartsWith("Call");
-                gap = (int)(Rate*(call ? (line.Urgency > 0 ? .015f : .045f) : .065f));
+                prepared.Gap = (int)(Rate*(call ? (prepared.Line.Urgency > 0 ? .015f : .045f) : .065f));
             }
-            return at + gap;
+            return at + prepared.Gap;
         }
 
         // Filter each field take once, before reducing the rate so the sharp
@@ -962,6 +967,7 @@ namespace Siltline
             const int Block = 16384;
             public Line Line;
             public int Start, End, Length, Draws;
+            public int Slot, NextPart, Gap;
             public bool SkipReply;
             int at, scaled, tail;
             float drive, norm, hiss, click, release, peak;
