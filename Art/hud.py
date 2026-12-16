@@ -144,6 +144,28 @@ for prefix in (("Free",) if free_only else ("","Free")):
     muster = Image.open(ROOT/"Art"/(prefix+"Muster.png"))
     assert 3200+muster.height <= sheet.height, muster.size
     sheet.paste(muster,(0,3200))
+    if prefix:
+        # Keep the common chart, type and portrait coordinates unchanged. Leave
+        # the top of the extension empty, since Ink treats those rows as type.
+        expanded=Image.new("RGBA",(2768,4096))
+        expanded.paste(sheet)
+        if "--aid" in sys.argv:
+            root=ROOT/"Builds"/"FreeTowns"
+            paths=[p for family in ("air","cars","civic","crews","industry","municipal",
+                    "props","rail","reserve","river","rural") for p in (root/family).glob("Free*.png")
+                   if p.stem!="FreeFieldBus"]
+            paths.extend(root/"works"/f"Free{name}.png" for name in ("Barracks","MotorPool","Watchtower"))
+            paths.sort(key=lambda p:p.stem)
+            assert len(paths)==len({p.stem for p in paths})==169, "Run bake.py --free-towns before --aid"
+            for i,path in enumerate(paths):
+                img=Image.open(path).convert("RGBA")
+                expanded.paste(img.resize((112,112),Image.Resampling.LANCZOS),(2052+i%6*120,596+i//6*120))
+            (FIELD/"AidPortraits.txt").write_text("".join(p.stem[4:]+"\n" for p in paths))
+        else:
+            current=Image.open(FIELD/"Print_Free.png")
+            assert current.size==expanded.size, "Repack the aid portraits with --aid"
+            expanded.paste(current.crop((2048,0,2768,4096)),(2048,0))
+        sheet=expanded
     sheet.save(FIELD/("Print_Free.png" if prefix else "Print.png"))
 if not free_only and "--sheet-only" not in sys.argv:
     (FIELD/"Widths.json").write_text(json.dumps(metrics,indent=1))

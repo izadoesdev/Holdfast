@@ -269,7 +269,7 @@ namespace Siltline
             (ResearchNode.RequiredFor(role) is not ResearchNode study || Learned(study.Id));
         public int DeliveryStores => DeliverySchedule.Stores+Bonus(Tech.Freight);
         public int DeliveryRecruits => DeliverySchedule.Recruits+Bonus(Tech.Volunteers);
-        public int NextRecruits => VolunteersDue+(Inbound.Deliveries==0
+        public int NextRecruits => VolunteersDue+(NextAid?.Recruits ?? 0)+(Inbound.Deliveries==0
             ? DeliverySchedule.FirstRecruits+Bonus(Tech.Volunteers) : DeliveryRecruits);
         public int QueueLimit => Production.QueueLimit+Bonus(Tech.Scheduling);
         public int ConvoySeconds => Production.ConvoySeconds-Bonus(Tech.Staging);

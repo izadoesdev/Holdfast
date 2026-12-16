@@ -430,6 +430,13 @@ namespace Siltline
                 Application.Quit();
                 yield break;
             }
+            if (Flag("-check-free"))
+            {
+                yield return FreeTownsChecks(field,hud,lens,target);
+                Debug.Log("Headless check passed: district support, volunteer call and four delivery routes");
+                Application.Quit();
+                yield break;
+            }
             if (Flag("-check-lan"))
             {
                 yield return CheckLan(field,hud,lens,target,Flag("-lan-host"));

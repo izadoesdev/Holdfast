@@ -53,12 +53,16 @@ namespace Siltline
         int read, written, incomingBytes, outgoingBytes;
 
         // Only talk to addresses on an attached IPv4 subnet or this machine.
+        // A two-seat check on one Mac must not advertise a game on the user's LAN.
+        static readonly IPAddress bindAddress=Array.IndexOf(Environment.GetCommandLineArgs(),"-check-lan")>=0
+            ? IPAddress.Loopback : IPAddress.Any;
         static List<(IPAddress address, uint mask)> networks = Interfaces();
         static uint Bits(IPAddress ip) => BitConverter.ToUInt32(ip.GetAddressBytes(), 0);
 
         static List<(IPAddress, uint)> Interfaces()
         {
             var result = new List<(IPAddress, uint)>();
+            if (bindAddress==IPAddress.Loopback) return result;
             try
             {
                 foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
@@ -131,7 +135,7 @@ namespace Siltline
                 {
                     listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
                     listener.Blocking = false;
-                    listener.Bind(new IPEndPoint(IPAddress.Any, port));
+                    listener.Bind(new IPEndPoint(bindAddress, port));
                     listener.Listen(1);
                 }
             }
@@ -142,8 +146,8 @@ namespace Siltline
             {
                 udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
                 udp.Blocking = false;
-                udp.EnableBroadcast = !host;
-                udp.Bind(new IPEndPoint(IPAddress.Any, host ? port : 0));
+                udp.EnableBroadcast = !host && bindAddress!=IPAddress.Loopback;
+                udp.Bind(new IPEndPoint(bindAddress, host ? port : 0));
             }
             catch (SocketException)
             {

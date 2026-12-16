@@ -5,14 +5,15 @@ SIDES = (-1, 1)
 
 
 def running_gear(m, stations, radius=.53):
-    for z in stations:
+    for i,z in enumerate(stations):
         m.block((0,radius,z),(2,.22,.24),"coal")
         for s in SIDES:
-            m.lathe((s*.77,radius,z),(s*1.19,radius,z),
+            tyre=m.joint(f"Wheel{int(s>0)}{i}",(s*.98,radius,z))
+            tyre.lathe((s*.77,radius,z),(s*1.19,radius,z),
                     [(0,radius*.83),(.12,radius),(.86,radius),(1,radius*.85)],
                     "tire",16)
-            m.pipe((s*1.18,radius,z),(s*1.21,radius,z),radius*.57,"steel",cap="zinc",n=12)
-            m.pipe((s*1.2,radius,z),(s*1.24,radius,z),radius*.26,"alloy",cap="steel",n=8)
+            tyre.pipe((s*1.18,radius,z),(s*1.21,radius,z),radius*.57,"steel",cap="zinc",n=12)
+            tyre.pipe((s*1.2,radius,z),(s*1.24,radius,z),radius*.26,"alloy",cap="steel",n=8)
 
 
 def cab(m, z, paint, light):

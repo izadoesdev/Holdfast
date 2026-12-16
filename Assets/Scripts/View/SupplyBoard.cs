@@ -514,7 +514,7 @@ namespace Siltline
                 Code(Minutes(inbound.Remaining),r.xMax-6,y+22,amber,16,Align.Right);
                 Block(x+6,y+43,r.width-12,4,steel);
                 Block(x+6,y+43,(r.width-12)*inbound.CycleProgress,4,amber);
-                Text(Join(Phrase("{0} supplies   /   ",Game.Company.DeliveryStores),
+                Text(Join(Phrase("{0} supplies   /   ",Game.Company.NextStores),
                     Phrase("{0} people",Game.Company.NextRecruits)),
                     x+6,y+70,16,white,Type.Heavy);
                 Text("Choose a group or site to send stores from here.",x+6,y+103,14,quiet,max:r.width-10);

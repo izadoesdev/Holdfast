@@ -24,6 +24,14 @@ import free_fleet
 import free_freight
 import free_works
 import free_cars
+import free_air, free_municipal, free_rail, free_reserve, free_river, free_rural
+
+
+def free_aid():
+    for family in (free_cars,free_municipal,free_rural,free_reserve,free_river,free_rail,free_air):
+        for model in family.models():
+            if model.name!="FreeFieldBus":
+                yield model
 
 def free_machines():
     for family in (free_light, free_freight, free_fleet, free_works):
@@ -45,7 +53,7 @@ SOURCES = {"people": people.models, "machines": machines.models, "works": works.
            "valley": valley.models, "district": district.models, "landmarks": landmarks.models,
            "streets": streets.models, "rival_people": rival_people,
            "rival_machines": lambda: machines.models(rival=True),
-           "free_people": free_people.models, "free_machines": free_machines}
+           "free_people": free_people.models, "free_machines": free_machines, "free_aid": free_aid}
 
 
 def selection():
@@ -251,8 +259,7 @@ def display_model(group, offset):
 
 def free_collection(scene, mat):
     """Pack the whole art collection without putting display models in the player."""
-    import free_air, free_civic, free_crews, free_industry, free_municipal
-    import free_props, free_rail, free_reserve, free_river, free_rural
+    import free_civic, free_crews, free_industry, free_props
     families = (free_people, free_light, free_freight, free_fleet, free_works,
                 free_crews, free_cars, free_municipal, free_rural, free_reserve,
                 free_river, free_rail, free_air, free_civic, free_industry, free_props)
@@ -303,7 +310,7 @@ def bake():
         group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
         # Export the common material slot for Unity. Show the faction's own
         # paint in the editable Blender collection.
-        if m.name.startswith(("Rival","Free")):
+        if m.name.startswith(("Rival","Free")) and m.atlas.name in ("Uniform","VehicleWorks"):
             for obj in group.objects:
                 if obj.type=="MESH":
                     obj.active_material=mat(m.atlas,"_Rival" if m.name.startswith("Rival") else "_Free")

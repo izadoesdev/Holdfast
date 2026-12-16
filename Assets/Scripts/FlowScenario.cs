@@ -205,16 +205,7 @@ namespace Siltline
                 Input();
                 yield return null;
                 Frame(Panel.Field);
-                if (battle==0)
-                {
-                    field.Act(Action.Tab,4);
-                    yield return null;
-                    Frame(Panel.Field);
-                    Check(hud.HasPanelControl(Action.Buy,(int)Role.Hauler) &&
-                        hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId)==field.Game.Rules.FreeTowns,
-                        "wrong command bus availability in Support");
-                    field.Act(Action.Back);
-                }
+                if (battle==0) yield return DistrictOrders(lens);
                 Input(Key.Space);
                 yield return null;
                 Frame(Panel.Field);
@@ -274,6 +265,57 @@ namespace Siltline
             foreach (var pair in peaks) result+=FormattableString.Invariant($" {pair.Key}={pair.Value:F2}");
             Debug.Log("Headless check passed: FLOW passed "+result);
             Application.Quit();
+        }
+
+        IEnumerator FieldClick(Action action,int id=0)
+        {
+            Input(click:action,id:id);
+            yield return null;
+            Input();
+            yield return null;
+            Frame(Panel.Field);
+        }
+
+        IEnumerator DistrictOrders(Camera lens)
+        {
+            phase="district";
+            var game=field.Game;
+            int paused=game.Ticks;
+            bool free=game.Rules.FreeTowns;
+            yield return FieldClick(Action.Recruit);
+            yield return FieldClick(Action.Tab,4);
+            Check(hud.HasPanelControl(Action.Buy,(int)Role.Hauler) &&
+                hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId)==free,
+                "wrong command bus availability in Support");
+            yield return FieldClick(Action.Back);
+            Check(hud.HasPanelControl(Action.Aid,0)==free && game.Company.BookedAid==null,
+                "wrong aid access or stale booking");
+            if (free)
+            {
+                yield return FieldClick(Action.Aid);
+                yield return FieldClick(Action.BookAid);
+                var first=game.Company.BookedAid;
+                Check(first!=null,"aid booking ignored");
+                yield return FieldClick(Action.AidNext,1);
+                Check(game.Company.BookedAid==first,"browsing changed the booked load");
+                yield return FieldClick(Action.BookAid);
+                Check(game.Company.BookedAid!=null && game.Company.BookedAid!=first,"aid change ignored");
+                PlayerCheck.Save(lens,lens.targetTexture,"DistrictAid");
+                yield return FieldClick(Action.Back);
+                Check(hud.OpenPanel==Action.Ground && game.Company.BookedAid!=null,"closing lost the booked load");
+            }
+            Input(Key.K);
+            yield return null;
+            Frame(Panel.Field);
+            if (free)
+            {
+                yield return FieldClick(Action.BookAid,-1);
+                Check(game.Company.BookedAid==null,"aid cancellation ignored");
+                yield return FieldClick(Action.Back);
+            }
+            else Check(!hud.HasPanelControl(Action.BookAid,0),"Alder could book district aid");
+            Check(hud.OpenPanel==Action.Ground && field.Paused && game.Ticks==paused,
+                "district orders left a drawer open or advanced paused time");
         }
 
         IEnumerator VisitAlerts(Town town)

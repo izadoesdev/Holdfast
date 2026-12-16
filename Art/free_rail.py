@@ -12,9 +12,10 @@ def colours(m, y, z, size=1):
 
 
 def axle(m, z, r):
-    m.pipe((-.93,r,z),(.93,r,z),r*.24,"alloy",n=6)
+    wheels=m.joint(f"Wheel{len(m.parts):02}",(0,r,z))
+    wheels.pipe((-.93,r,z),(.93,r,z),r*.24,"alloy",n=6)
     for s in SIDES:
-        m.pipe((s*.65,r,z),(s*.83,r,z),r,"steel",cap="coal",n=12)
+        wheels.pipe((s*.65,r,z),(s*.83,r,z),r,"steel",cap="coal",n=12)
         m.block((s*.92,r,z),(.18,r*.8,r*.86),"alloy",top="rust")
 
 

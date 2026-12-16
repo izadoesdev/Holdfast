@@ -18,14 +18,15 @@ def chassis(name, width, length, deck, axles):
         m.detail.block((s*(half+.018), deck-.17, .17*s), (.018, .105, .23), "rust")
     if axles:
         r = (deck-.45)/2
-        for z in axles:
+        for i,z in enumerate(axles):
             m.pipe((-half+.14,r,z), (half-.14,r,z), .09, "alloy")
             for s in SIDES:
                 x = s*half
-                m.lathe((x-.31*s,r,z), (x+.06*s,r,z),
+                tyre=m.joint(f"Wheel{int(s>0)}{i}",(x-.125*s,r,z))
+                tyre.lathe((x-.31*s,r,z), (x+.06*s,r,z),
                         [(0,.84*r),(.15,r),(.83,r),(1,.85*r)], "tire", 16, "coal")
-                m.pipe((x+.05*s,r,z), (x+.09*s,r,z), .58*r, "steel", cap="sand", n=12)
-                m.pipe((x+.08*s,r,z), (x+.12*s,r,z), .26*r, "alloy", cap="ochre")
+                tyre.pipe((x+.05*s,r,z), (x+.09*s,r,z), .58*r, "steel", cap="sand", n=12)
+                tyre.pipe((x+.08*s,r,z), (x+.12*s,r,z), .26*r, "alloy", cap="ochre")
                 m.block((x-.09*s,deck-.42,z), (.39,.07,2*r+.19), "roof", .03)
     else:
         for s in SIDES:

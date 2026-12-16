@@ -21,6 +21,7 @@ def roll(m, x, y, z, w, color="canvas"):
 
 
 def wheel(m, x, z, r, w):
+    m = m.joint(f"Wheel{len(m.parts):02}",(x,r,z))
     side = 1 if x >= 0 else -1
     edge = x+side*w*.5
     m.lathe((x-side*w*.5,r,z),(edge,r,z),
@@ -29,7 +30,7 @@ def wheel(m, x, z, r, w):
     m.pipe((edge,r,z),(edge+side*.055,r,z),r*.26,"steel",cap="rust",n=8)
     for i in range(16):
         a = 2*pi*(i+.5)/16
-        m.detail.block((x,r+.957*r*cos(a),z+.957*r*sin(a)),
+        m.block((x,r+.957*r*cos(a),z+.957*r*sin(a)),
                        (w*.9,.09*r,.16*r),"coal",rot=rotation(x=360*(i+.5)/16))
 
 
@@ -41,6 +42,7 @@ def axle(m, track, z, r, w):
 
 def spokes(m, x, z):
     # Open centres keep daylight through the bike wheels.
+    m = m.joint(f"Wheel{len(m.parts):02}",(x,.35,z))
     rim = circle(16)
     start = len(m.verts)
     section = [(-.068,.265),(-.068,.31),(0,.35),(.068,.31),(.068,.265)]

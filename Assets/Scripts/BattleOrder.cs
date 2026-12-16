@@ -12,7 +12,7 @@ namespace Siltline
         Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam, Runner,
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
         Priority, Deliver, Assign, PauseRoute, Detach, Study, RemoveStudy, ClearStudies,
-        Auto, Resume, CancelStudy, RingBell
+        Auto, Resume, CancelStudy, RingBell, BookAid
     }
 
     internal struct Receipt
@@ -64,6 +64,7 @@ namespace Siltline
             switch (Kind)
             {
                 case Request.RingBell: result.Error=game.RingBell(Value,Flag); break;
+                case Request.BookAid: result.Error=game.BookAid(Value,Ticket); break;
                 case Request.Move: accepted=game.Move(Unit,Point,Flag,Heading); break;
                 case Request.Hold: game.Stop(Unit); break;
                 case Request.Posture: accepted=game.SetPosture(Unit,Value<0 ? null : (Stance)Value); break;
@@ -216,6 +217,8 @@ namespace Siltline
                 case Request.Care: return Unit!=null && Site!=null;
                 case Request.Base: case Request.Priority: return (uint)Value<game.Sites.Count;
                 case Request.RingBell: return game.Rules.FreeTowns && (uint)Value<game.Towns.Count;
+                case Request.BookAid: return game.Rules.FreeTowns && Ticket>0 && (Value==-1 ||
+                    (uint)Value<DistrictAid.All.Length && DistrictAid.All[Value].Available(game.Map.Layout));
                 case Request.Recruit: return (uint)Value<Profile.Orders.Length && game.Company.Offers(Profile.Orders[Value]);
                 case Request.Assign: return Unit!=null && Source!=null && (Target!=null ^ Site!=null);
                 case Request.Deliver: return Target!=null ^ Site!=null;

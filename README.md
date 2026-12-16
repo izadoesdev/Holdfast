@@ -36,6 +36,25 @@ inside the circle first. With the bus there, choose **Ring & keep** to
 continue scoring. Only infantry can hold the flag. Each town answers once
 per battle.
 
+### Mutual aid
+
+As the Free Towns, open **Aid** with **K**. Select **Road**, **Air**, **River**
+or **Rail**, pick a service and book the numbered delivery. Each extra person
+takes the place of 20 supplies. The district bus brings four extra people.
+A logging truck gives up three seats for 60 more supplies. Neither choice
+changes your delivery interval or the number of volunteers from a town.
+
+Change or cancel a booking until dispatch. If a load is already on the way,
+the desk shows the next available delivery number. Each booking lasts one trip.
+Your partner in LAN co-op sees the same booking and can change it.
+
+All four maps have road and air service. Alder Reach and Frostmill have
+river routes. Frostmill also has rail service. Road vehicles come to the yard
+in place of the regular truck. For the other routes, a truck handles the
+last leg. Select **Locate** in Aid when a service is on the map to see it
+arrive. The issuing building, crew and kit identify the district service.
+You control the shipment through Aid. Field units still come from Recruit.
+
 ### LAN co-op
 
 Use the same desktop build on two computers on a trusted local network.
@@ -466,6 +485,7 @@ A truck that has to park short of its destination reports the remaining distance
 | X | Hold until reassigned. Clear queued work and end supply routes. Planned jobs remain. |
 | Z / R | Cycle Base and Defence / Infantry, Ground and Support. Press the displayed row number (1–9, then 0). |
 | U | Open research. Pick a goal to queue its path, or enable Auto. Esc or U closes the tree. |
+| K | Open Free Towns aid. Book, change or cancel a delivery, or locate the vehicle on its way. |
 | T / B / H | Draw a trench / place a forward base / place a medbay |
 | Hold C while placing a blocked building | Snap to the suggested green site. Click to place it. |
 | Hold Q/E, R or drag while placing a building | Rotate smoothly, turn 90° or face the drag direction. Hold V for exact placement without trench fitting or added access. The outline shows the rotated footprint and any free access trench. |
@@ -856,6 +876,10 @@ adds both macOS Game Mode keys to `Info.plist`, then ad-hoc signs the bundle
 and runs `codesign --verify --strict`. This is a local build, not a notarized
 release. Keep logs and provenance files outside the signed bundle.
 
+For the Free Towns, run `python3 Tools/siltline.py build --out Builds/FreeTowns/Siltline.app --check Art,Towns,Vehicles,Roster --scenarios free,flow,lan`.
+The checks cover four delivery routes, the volunteer call, faction selection
+and booking from the guest seat. The LAN check binds both players to localhost.
+
 Compatible headless scenarios share one player and reload the scene between
 checks. Grouped scenarios and batch editor checks decode the Alder map once
 and copy its arrays on every load. Each scenario has its own log in
@@ -949,6 +973,7 @@ npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsourc
 Use `Art/bake.py --only people,machines` for Alder,
 `Art/bake.py --only rival_people,rival_machines` for the resident force and
 `Art/bake.py --only free_people,free_machines` for the Free Towns.
+Rebuild the 76 aid vehicles with `Art/bake.py --only free_aid --skip-portraits`.
 Rebuild all three after changing shared joints. Each alternate uniform uses
 its role's animation clips and has its own two meshes and wardrobe shapes.
 `Art/bake.py --only Mole,RivalMole` rebuilds the excavator models for both sides.
@@ -958,11 +983,12 @@ after changing portraits, or `Art/hud.py --free-towns` for a Free Towns-only
 update. Then run **Siltline → Refresh field materials** in Unity.
 
 `Art/bake.py --free-towns` packs the separate `Art/FreeTowns.blend` collection
-and renders previews under `Builds/FreeTowns/`. It includes display models
-such as the district crews, inventory, aircraft, railway and river fleet.
-Only the ten infantry roles, thirteen ground vehicles and eight field buildings
-are exported to Unity. Barracks, motor pool and watchtower have no separate
-construction orders.
+and renders previews under `Builds/FreeTowns/`. Run
+`Art/hud.py --free-towns --aid` after those previews to repack the aid
+portraits and index. A normal HUD refresh keeps that section intact.
+Unity uses ten infantry roles, thirteen ground vehicles, eight field buildings
+and 76 transports. Barracks, motor pool and watchtower appear as aid partners.
+The other partners, crew members and inventory editions appear on the manifests.
 
 `Art/sounds.py` layers edited recordings in `Art/Field takes.wav` with synthetic
 effects and writes the bank to `Assets/Resources/Field/Sounds` using NumPy and

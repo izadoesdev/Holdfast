@@ -82,6 +82,12 @@ namespace Siltline
                 }
                 if (direct)
                 {
+                    // The guest books a train after the opening truck has set out.
+                    var train=Array.Find(DistrictAid.All,a=>a.Model=="Passenger");
+                    yield return Until(()=>game.Inbound.BookingDelivery==2,"first dispatch");
+                    if (!host) Require(field.Order(new BattleOrder(Request.BookAid,value:train.Id){Ticket=2}).Error);
+                    yield return Until(()=>game.Company.BookedAid==train,"shared aid booking");
+                    yield return Until(()=>game.Company.AidInTransit==train,"shared rail service",90);
                     yield return Until(()=>field.Menu==Panel.Report,"final report",180);
                     Require(game.Winner!=0 && lan.Active ? null : "Lost LAN before the report");
                     Debug.Log($"LAN {role} full battle {game.Ticks} ticks, winner {game.Winner}, hash {game.LanFingerprint():X8}");

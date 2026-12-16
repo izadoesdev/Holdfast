@@ -701,7 +701,20 @@ namespace Siltline.Editor
             foreach(var shader in new[]{"Current","AmberGround","Ink","Weather","Glazing"})
                 Require(!ShaderUtil.ShaderHasError(Resources.Load<Shader>("Field/"+shader)),shader+" errors");
             Require(Resources.Load<Texture2D>("Field/Print").width==2048 && Resources.Load<Texture2D>("Field/Canopy"),"missing map or UI");
-            Require(Resources.Load<Texture2D>("Field/Print_Free").width==2048 &&
+            var names=Resources.Load<TextAsset>("Field/AidPortraits").text.TrimEnd().Split('\n');
+            var expected=new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var aid in DistrictAid.All)
+            {
+                expected.Add(aid.Model); expected.Add(aid.Building); expected.Add(aid.Crew); expected.Add(aid.Kit);
+                var vehicle=Resources.Load<GameObject>("Field/Models/Free"+aid.Model);
+                Require(vehicle && vehicle.GetComponentInChildren<MeshFilter>(),"missing district transport "+aid.Model);
+                foreach (var mesh in vehicle.GetComponentsInChildren<MeshRenderer>())
+                    Require(mesh.sharedMaterial && mesh.sharedMaterial.mainTexture,"unpainted "+mesh.name);
+            }
+            Require(expected.Count==names.Length && expected.SetEquals(names),"district portraits and bookings differ");
+            for (int i=1;i<names.Length;i++)
+                Require(string.CompareOrdinal(names[i-1],names[i])<0,"district portraits out of order");
+            Require(Resources.Load<Texture2D>("Field/Print_Free").width==2768 &&
                 Resources.Load<Material>("Field/Materials/Uniform_Free") &&
                 Resources.Load<Material>("Field/Materials/VehicleWorks_Free"),"missing Free Towns paint or portraits");
             return "Skin, clips, chart and river assets present.";

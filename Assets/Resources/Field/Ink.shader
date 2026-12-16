@@ -27,7 +27,7 @@ Shader "Siltline/Ink"
             }
             half4 Frag(Print i):SV_Target
             {
-                // The sheet is 2048 x 4096; letterforms fill its top 576 rows.
+                // Both sheets are 4096 high. Letterforms fill the top 576 rows.
                 float texels = fwidth(i.uv.y)*4096;
                 if (i.uv.y >= 1-576.0/4096)
                 {

@@ -127,6 +127,7 @@ namespace Siltline
             public void Economy(Force f)
             {
                 Add(f.Side); Add(f.LastTicket); Add(f.Supplies); Add(f.Personnel); Add(f.VolunteersDue); Add(f.Reserved); Add(f.Count); Add(f.Built);
+                if (f.FreeTowns) { Add(f.BookedAid?.Id ?? -1); Add(f.AidInTransit?.Id ?? -1); }
                 foreach (int serial in f.Serials) Add(serial);
                 Add(f.DeploymentBase); Add(f.HasRally);
                 if (f.HasRally) Add(f.Rally);

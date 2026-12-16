@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline
@@ -104,6 +105,152 @@ namespace Siltline
             }
         }
 
+        // Only the booked vehicle is present. A road carrier takes the reserved
+        // spur itself. Off-road services hand over to the ordinary yard truck.
+        AidTrip aidTrip;
+        internal Vector3? AidPosition => aidTrip!=null && Battlefield.Inside(aidTrip.Position.Ground())
+            ? aidTrip.Position : null;
+        sealed class AidTrip
+        {
+            public readonly DistrictAid Order;
+            readonly Transform body, engine;
+            public Vector3 Position => body.position;
+            readonly Vector2 half;
+            readonly bool drone;
+            readonly List<(Transform part,Vector3 axis,float rate)> moving=new(8);
+            Vector3 lastRail;
+            float railMetres;
+
+            public AidTrip(FieldView view,DistrictAid order)
+            {
+                Order=order;
+                drone=order.Model is "Surveyor" or "Parcel";
+                body=view.Model("Free"+order.Model,1,out var pieces);
+                Bind(pieces);
+                if (order.Route==AidRoute.Rail && order.Model is not ("Shunter" or "RailBike" or "Trolley"))
+                {
+                    engine=view.Model("FreeShunter",1,out var locomotive);
+                    Bind(locomotive);
+                }
+                var bounds=new Bounds(body.position,Vector3.zero);
+                foreach (var piece in pieces) bounds.Encapsulate(piece.bounds);
+                half=bounds.extents.Ground();
+            }
+
+            void Bind(Renderer[] pieces)
+            {
+                foreach (var piece in pieces)
+                {
+                    var pivot=piece.transform;
+                    string name=piece.name;
+                    if (name.Contains("_Wheel") && pivot.localPosition.y>0)
+                        moving.Add((pivot,Vector3.right,-Mathf.Rad2Deg/pivot.localPosition.y));
+                    else if (name.Contains("_Prop")) moving.Add((pivot,Vector3.forward,8930));
+                    else if (name.Contains("_TailRotor")) moving.Add((pivot,Vector3.right,7410));
+                    else if (name.Contains("_Rotor"))
+                        moving.Add((pivot,Vector3.up,(name.Contains("_Rotor-")?-1:1)*(drone ? 8130 : 1640)));
+                }
+            }
+
+            public void Clear()
+            {
+                Object.Destroy(body.gameObject);
+                if (engine) Object.Destroy(engine.gameObject);
+            }
+
+            public void Display(FieldView view,DeliverySchedule arrival,float phase,float fraction)
+            {
+                var map=view.game.Map;
+                var yard=map.Layout.home;
+                const int arrivalTick=DeliverySchedule.TravelTicks+DeliverySchedule.UnloadTicks;
+                const int tripTicks=arrivalTick+DeliverySchedule.TravelTicks;
+                float tick=arrival.TripProgress(fraction)*tripTicks;
+                // Both vehicles wait if a blockage stops the dispatch clock.
+                float leg=Mathf.SmoothStep(0,1,Mathf.Min(tick,tripTicks-tick)/DeliverySchedule.TravelTicks);
+                float travel=phase;
+                switch (Order.Route)
+                {
+                    case AidRoute.Road:
+                        var at=Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
+                        var facing=arrival.Direction;
+                        travel=Vector2.Dot(at-yard,facing);
+                        var fore=facing*half.y*.62f;
+                        var side=Vector2.Perpendicular(facing)*half.x*.8f;
+                        float front=map.Natural(at+fore), rear=map.Natural(at-fore);
+                        var forward=facing.World((front-rear)/(2*fore.magnitude));
+                        var across=side.World((map.Natural(at+side)-map.Natural(at-side))*.5f);
+                        var rotation=Quaternion.LookRotation(-forward,Vector3.Cross(across,forward));
+                        var point=at.World((front+rear)*.5f);
+                        body.SetPositionAndRotation(point,rotation);
+                        view.footing.Add(point,rotation,half,1);
+                        break;
+                    case AidRoute.Air:
+                        bool north=yard.y>Battlefield.Height*.5f;
+                        if (drone)
+                        {
+                            // Small couriers hover over the yard and retrace
+                            // the short leg to the district boundary.
+                            float edge=north ? Battlefield.Height+40 : -40;
+                            float h=map.Natural(yard)+Mathf.Lerp(27,13,leg);
+                            var p=new Vector3(yard.x,h,Mathf.Lerp(edge,yard.y,leg));
+                            body.SetPositionAndRotation(p,Quaternion.Euler(0,north?0:180,0));
+                            break;
+                        }
+                        // Cross the yard at handover, approaching from the
+                        // interior of the district and leaving over its edge.
+                        float run=(tick-arrivalTick)*Skirmish.Step*44;
+                        float height=map.Layout.Id==District.WhiteBasin ? 54 : 42;
+                        var course=new Vector3(.15f,0,north ? 1 : -1).normalized;
+                        body.SetPositionAndRotation(yard.World(height)+course*run,Quaternion.LookRotation(-course));
+                        break;
+                    case AidRoute.River:
+                        // Use the unbridged end nearest the yard. The longest
+                        // barge needs 12 m clear of the local launches.
+                        bool south=map.Layout.Id==District.Frostmill;
+                        float z=Mathf.Lerp(-40,36,leg);
+                        if (!south) z=Battlefield.Height-z;
+                        var bank=map.Layout.middle;
+                        float Channel(float row)
+                        {
+                            row=Mathf.Clamp(row,0,Battlefield.Height);
+                            int i=Mathf.Min((int)row,Battlefield.Height-1);
+                            return Mathf.Lerp(bank[i],bank[i+1],row-i);
+                        }
+                        var tangent=new Vector3(Channel(z+4)-Channel(z-4),0,8);
+                        var motion=Quaternion.Euler(.55f*Mathf.Sin(phase*2),0,1.1f*Mathf.Sin(phase*1.6f));
+                        body.SetPositionAndRotation(new Vector3(Channel(z),.035f*Mathf.Sin(phase*1.84f),z),
+                            Quaternion.LookRotation(south ? -tangent : tangent)*motion);
+                        break;
+                    case AidRoute.Rail:
+                        // Between the viaduct and the freight sheds, before the
+                        // first crossing. Follow the coupling length around bends.
+                        float x=Mathf.Lerp(-44,108,leg);
+                        var cab=Vale.Railway(x);
+                        if (lastRail!=Vector3.zero)
+                            railMetres+=(cab-lastRail).magnitude*Mathf.Sign(x-lastRail.x);
+                        lastRail=cab;
+                        travel=railMetres;
+                        if (engine)
+                        {
+                            Rail(engine,x,2.3f);
+                            x-=8.68f;
+                            for (int i=0;i<2;i++) x+=(cab-Vale.Railway(x)).magnitude-8.68f;
+                        }
+                        Rail(body,x,engine ? 2.88f : Order.Model=="Shunter" ? 2.3f : 1);
+                        break;
+                }
+                foreach (var joint in moving)
+                    joint.part.localRotation=Quaternion.AngleAxis(travel*joint.rate,joint.axis);
+            }
+
+            static void Rail(Transform car,float x,float wheelbase)
+            {
+                var rear=Vale.Railway(x-wheelbase);
+                var front=Vale.Railway(x+wheelbase);
+                car.SetPositionAndRotation((rear+front)*.5f+Vector3.up*.133f,Quaternion.LookRotation(rear-front));
+            }
+        }
+
         void Deliveries(Force owner,ref Figure incoming,Camera camera,float phase,float dt,float fraction)
         {
             bool show=owner.Side>0 || RevealEnemies;
@@ -111,7 +258,16 @@ namespace Siltline
             if (show)
             {
                 incoming??=Create(stats,owner.Side,0);
-                Hauler(owner,incoming,camera,phase,dt,fraction);
+                var aid=owner.AidInTransit;
+                if (owner.Side>0 && aidTrip?.Order!=aid)
+                {
+                    aidTrip?.Clear();
+                    aidTrip=aid==null ? null : new AidTrip(this,aid);
+                    incoming.Body.gameObject.SetActive(aid?.Route!=AidRoute.Road);
+                    incoming.Placed=false;
+                }
+                if (aid!=null) aidTrip.Display(this,owner.Inbound,phase,fraction);
+                if (aid?.Route!=AidRoute.Road) Hauler(owner,incoming,camera,phase,dt,fraction);
             }
             else if (incoming!=null)
             {

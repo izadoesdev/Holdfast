@@ -475,8 +475,52 @@ namespace Siltline.Editor
                 "district office lost the flag or paid the wrong number of volunteers");
         }
 
+        static void MutualAid(Vale vale,Skirmish alder)
+        {
+            var game=new Skirmish(vale,new MatchRules(BattleMode.Conquest,freeTowns:true),17);
+            var f=game.Company;
+            var trip=game.Inbound;
+            var models=new HashSet<string>();
+            foreach (var offer in DistrictAid.All)
+            {
+                Require(models.Add(offer.Model) && DistrictAid.All[offer.Id]==offer,"ambiguous aid vehicle "+offer.Model);
+                Require(offer.Stores*offer.Recruits<0 && f.DeliveryStores+offer.Stores>=0 &&
+                    f.DeliveryRecruits+offer.Recruits>=0,"invalid aid load "+offer.Model);
+                if (offer.Route==AidRoute.Rail && vale.Id!=Siltline.District.Frostmill ||
+                    offer.Route==AidRoute.River && !vale.HasRiver)
+                    Require(game.BookAid(offer.Id,1)!=null,"route outside surveyed district "+offer.Model);
+            }
+
+            var bus=Array.Find(DistrictAid.All,a=>a.Model=="DistrictBus");
+            var freight=Array.Find(DistrictAid.All,a=>a.Model=="Courier");
+            Require(alder.BookAid(bus.Id,1)!=null && game.BookAid(-2,1)!=null &&
+                game.BookAid(DistrictAid.All.Length,1)!=null && f.BookedAid==null,"invalid district order accepted");
+            int crew=f.NextRecruits, stores=f.NextStores;
+            Require(game.BookAid(freight.Id,1)==null && game.BookAid(bus.Id,1)==null &&
+                game.BookAid(-1,1)==null && f.NextRecruits==crew && f.NextStores==stores,"cancelled load still due");
+
+            using var packet=new System.IO.MemoryStream();
+            new BattleOrder(Request.BookAid,value:bus.Id) { Ticket=1 }.Write(new System.IO.BinaryWriter(packet),game);
+            packet.Position=0;
+            var booking=BattleOrder.Read(new System.IO.BinaryReader(packet),game);
+            Require(booking.Apply(game).Ok && f.BookedAid==bus && f.AidInTransit==null,"lost aid booking");
+            float start=f.Supplies;
+            for (int i=1;i<DeliverySchedule.First*Production.TicksPerSecond;i++) game.Tick();
+            Require(trip.BookingDelivery==2 && !booking.Apply(game).Ok && game.BookAid(freight.Id,2)==null &&
+                f.AidInTransit==bus && f.NextAid==bus && f.Supplies==start && f.Personnel==0,
+                "inbound load changed or paid before unloading");
+            game.Tick();
+            Require(f.Supplies==start+stores+bus.Stores && f.Personnel==crew+bus.Recruits &&
+                f.AidInTransit==bus && f.NextAid==freight && f.NextRecruits==f.DeliveryRecruits+freight.Recruits &&
+                f.NextStores==f.DeliveryStores+freight.Stores,"wrong load credited or forecast");
+            for (int i=0;trip.Visible && i<DeliverySchedule.First*Production.TicksPerSecond;i++) game.Tick();
+            Require(!trip.Visible && f.AidInTransit==null && f.BookedAid==freight && game.BookAid(-1,2)==null &&
+                f.NextAid==null && f.NextRecruits==f.DeliveryRecruits,"returning vehicle erased the next booking");
+        }
+
         static void FreeTowns(Vale vale,Skirmish alder)
         {
+            MutualAid(vale,alder);
             var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl,freeTowns:true),17);
             var f=game.Company;
             Require(game.OpeningCount==alder.OpeningCount+2 && game.Rival.Count==alder.Rival.Count &&

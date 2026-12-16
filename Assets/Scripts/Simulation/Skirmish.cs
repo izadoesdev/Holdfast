@@ -785,7 +785,12 @@ namespace Siltline
             void Mix(int v) { h = (h ^ (uint)v) * 1099511628211; }
             void Real(float v) => Mix(System.BitConverter.SingleToInt32Bits(v));
             Mix(Ticks); Mix(Winner); Mix((int)seed);
-            if (Rules.FreeTowns) Mix(Company.VolunteersDue);
+            if (Rules.FreeTowns)
+            {
+                Mix(Company.VolunteersDue);
+                Mix(Company.BookedAid?.Id ?? -1);
+                Mix(Company.AidInTransit?.Id ?? -1);
+            }
             if (Rules.Towns)
             {
                 Mix(CompanyScore); Mix(RivalScore);

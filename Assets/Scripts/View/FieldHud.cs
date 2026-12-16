@@ -45,8 +45,9 @@ namespace Siltline
         public override Texture mainTexture => sheet;
         public float Scale { get; private set; } = 1;
         public float Inset { get; private set; }
-        // The draw sheet is 2048 wide and 4096 tall (Art/hud.py).
-        const float SheetWidth = 2048, SheetHeight = 4096;
+        // The Free Towns sheet extends the shared sheet on the right.
+        float sheetWidth;
+        const float SheetHeight = 4096;
         float w, h;
         Vector2 mouse;
         Rect chart;
@@ -101,6 +102,7 @@ namespace Siltline
             var next=Resources.Load<Texture2D>(freeTowns ? "Field/Print_Free" : "Field/Print");
             if (sheet==next) return;
             sheet=next;
+            sheetWidth=sheet.width;
             sheet.filterMode=FilterMode.Trilinear;
             sheet.mipMapBias=-.76f;
             SetMaterialDirty();
@@ -194,7 +196,7 @@ namespace Siltline
             vertexCount += 4;
             if (opacity < 1) tint.a = (byte)(tint.a*opacity);
             var uv = src.size == Vector2.zero ? new Rect(7,605,1,1) : src;
-            float l = uv.x/SheetWidth, r = uv.xMax/SheetWidth, t = 1-uv.y/SheetHeight, bottom = 1-uv.yMax/SheetHeight;
+            float l = uv.x/sheetWidth, r = uv.xMax/sheetWidth, t = 1-uv.y/SheetHeight, bottom = 1-uv.yMax/SheetHeight;
             positions[k]=new Vector3(a.x*Scale,-a.y*Scale);
             positions[k+1]=new Vector3(b.x*Scale,-b.y*Scale);
             positions[k+2]=new Vector3(c.x*Scale,-c.y*Scale);

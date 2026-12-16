@@ -28,12 +28,15 @@ namespace Siltline
         internal void ResetPanels()
         {
             detailGroup=null;
+            aidIndex=0;
             UsePortraits(Game.Rules.FreeTowns);
             award=lastEarned=0;
         }
 
         internal void ShowPanel(Action action)
         {
+            if (action==Action.Aid && (Game.Company.BookedAid ?? Game.Company.NextAid) is DistrictAid service)
+                aidIndex=service.Id;
             if (action==Action.Research)
             {
                 ResearchOpen=true;
@@ -343,14 +346,17 @@ namespace Siltline
             Hitbox(nav,Action.Block);
             void Link(int index,string label,string key,Action action,string help)
             {
-                var cell=new Rect(nav.x+index%3*(DockWidth/3)+1,nav.y+index/3*NavRow,DockWidth/3-1,NavRow-1);
+                bool second=index>=3;
+                float width=second && Game.Rules.FreeTowns ? DockWidth/4 : DockWidth/3;
+                var cell=new Rect(nav.x+(second?index-3:index)*width+1,nav.y+(second?NavRow:0),width-1,NavRow-1);
                 bool active=OpenPanel==action;
                 bool hot=Hitbox(cell,action,active?"Close and return to field   Esc":help);
                 Paint(cell,active?paper:hot?raised:slate);
                 if (active) Block(cell.x,cell.yMax-4,cell.width,4,amber);
                 else Block(cell.x,cell.y,cell.width,1,steel);
-                Text(label,cell.x+11,cell.center.y-1,17,active?ground:hot?white:paper,Type.Heavy,max:cell.width-(key==null?20:36));
-                if (key!=null) Code(key,cell.xMax-10,cell.center.y,active?ink:quiet,13,Align.Right);
+                bool compact=width<100;
+                Text(label,cell.x+(compact?6:11),cell.center.y-1,compact?15:17,active?ground:hot?white:paper,Type.Heavy,max:cell.width-(compact ? 23 : key==null?20:36));
+                if (key!=null) Code(key,cell.xMax-(compact?6:10),cell.center.y,active?ink:quiet,13,Align.Right);
             }
             if (play.Prefs.Roster.Enabled)
                 Link(0,Phrase("Units ({0})",rosterUnits.Count),null,Action.ToggleRoster,"Select a unit   /   Select again to locate it");
@@ -361,6 +367,7 @@ namespace Siltline
             Link(3,"Map","M",Action.Chart,"District, control and supply maps   M");
             Link(4,"Research","U",Action.Research,"Choose studies and manage the research queue   U");
             Link(5,"Radio","L",Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
+            if (Game.Rules.FreeTowns) Link(6,"Aid","K",Action.Aid,"Choose people or supplies for the next delivery   K");
             if (companyHidden && !Dispatches && FieldLayer!=MapLayer.Field)
             {
                 var pin=new Rect(x+1,DrawerTop,DockWidth-1,36);
@@ -391,8 +398,8 @@ namespace Siltline
                 Text(value,left,r.y+34,19,tint,Type.Heavy,max:space);
             }
             Stock(0,105,"Supplies",Number((int)Game.Supplies),11,paper,
-                Join(Phrase("{0} supplies and ",f.DeliveryStores),Phrase("{0} people every ",f.DeliveryRecruits),
-                    Phrase("{0}s after the first truck",Game.Inbound.Interval)));
+                Join(Phrase("Next truck brings {0} supplies",f.NextStores),
+                    Phrase(" and {0} people",f.NextRecruits),Phrase(" / Then every {0}s",Game.Inbound.Interval)));
             Stock(105,94,"People",Number(Game.Personnel),12,ice,
                 Join(Phrase("Next truck brings {0} people",f.NextRecruits),
                     Phrase(" / Then {0} per truck",f.DeliveryRecruits)," / Shared by buildings, units and replacements"));
@@ -461,6 +468,11 @@ namespace Siltline
             Block(x,panel.y,1,panel.height,steel);
             Hitbox(panel,Action.Block);
             var body=new Rect(x+12,panel.y+6,DockWidth-24,panel.height-16);
+            if (page==Action.Aid)
+            {
+                AidPanel(body);
+                return;
+            }
             if (ExpandedMap && layer!=MapLayer.Field)
             {
                 LayerPanel(body);

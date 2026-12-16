@@ -21,7 +21,8 @@ namespace Siltline
         DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
         PostRunners, NextModel, FindReport, VisitReport, NextAlert, ReturnView,
         AutoResearch, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
-        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic
+        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
+        Aid, AidRoute, AidNext, AidSelect, BookAid, LocateAid
     }
 
     public sealed class FieldGame : MonoBehaviour
@@ -1210,6 +1211,7 @@ namespace Siltline
             if (k.backquoteKey.wasPressedThisFrame) Act(Action.Overview);
             if (k.mKey.wasPressedThisFrame) Act(Action.Chart);
             if (k.uKey.wasPressedThisFrame) Act(Action.Research);
+            if (k.kKey.wasPressedThisFrame && Game.Rules.FreeTowns) Act(Action.Aid);
             if (k.zKey.wasPressedThisFrame) Act(Action.Build);
             if (k.lKey.wasPressedThisFrame) Act(Action.Traffic);
             if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,(SelectedPerson+1)%First.People.Length);
@@ -1253,7 +1255,7 @@ namespace Siltline
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
             // A sidebar destination replaces the popup on the first click.
             if (House!=null && click && !order && hit.action is Action.Menu or Action.Back or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
-                Action.Research or Action.Traffic or Action.Build or Action.Recruit or Action.Tab)
+                Action.Research or Action.Traffic or Action.Build or Action.Recruit or Action.Tab or Action.Aid)
                 House=null;
             if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
             {
@@ -1613,6 +1615,7 @@ namespace Siltline
             {
                 case Action.ToggleUnit: hud.ToggleUnit(); break;
                 case Action.ToggleRoster:
+                case Action.Aid when Game.Rules.FreeTowns:
                 case Action.ToggleScore:
                 case Action.Traffic:
                 case Action.Chart:
@@ -1636,6 +1639,22 @@ namespace Siltline
                     if (next<=last) hud.ShowOrders(next,true);
                     break;
                 }
+                case Action.AidRoute: case Action.AidNext: case Action.AidSelect:
+                    if (hud.OpenPanel==Action.Aid) hud.BrowseAid(action,id);
+                    break;
+                case Action.LocateAid:
+                    if (View.AidPosition is Vector3 arrival)
+                    {
+                        BeginNavigation();
+                        Rig.Frame(arrival.Ground(),Game.Company.AidInTransit?.Route==AidRoute.Air ? 100 : 24);
+                    }
+                    break;
+                case Action.BookAid:
+                    if (hud.OpenPanel!=Action.Aid) break;
+                    var aid=hud.AidSelection;
+                    Result(Order(new(Request.BookAid,value:id<0 ? -1 : aid.Id){Ticket=hud.AidDelivery}).Error,
+                        id<0 ? "Standard delivery restored" : aid.Name+" requested");
+                    break;
                 case Action.ResearchBranch:
                     hud.SelectResearch(ResearchNode.For((Tech)id));
                     break;
