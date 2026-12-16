@@ -196,7 +196,9 @@ namespace Siltline
             }
             var network=s.Side>0 ? outbound : inland;
             s.NextMortar=Mathf.Max(s.NextMortar,Ticks+1);
-            network.Send(s,Supported(s),() =>
+            var payload=new LanHash(RadioEvent.Mission);
+            payload.Add(serial); payload.Add(at); payload.Add(ordered);
+            network.Send(s,Supported(s),payload,() =>
             {
                 if (!ordered)
                 {

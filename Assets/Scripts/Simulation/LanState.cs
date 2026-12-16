@@ -8,6 +8,8 @@ namespace Siltline
         internal uint DecisionState => luck;
     }
 
+    internal enum RadioEvent { Surrender, Site, Order, Mission, Local }
+
     internal sealed partial class Radio
     {
         // Sample queued snapshots in send order. Advance uses that order to
@@ -20,7 +22,11 @@ namespace Siltline
             {
                 h.Add(entry.Due);
                 h.Add(entry.Callback!=null);
-                if (entry.Callback!=null) continue;
+                if (entry.Callback!=null)
+                {
+                    h.Add(entry.CallbackHash);
+                    continue;
+                }
                 h.Add(entry.Contact!=null);
                 if (entry.Contact!=null)
                 {
@@ -157,13 +163,18 @@ namespace Siltline
         {
             public uint Value;
             public static LanHash Start => new LanHash { Value=2166136261u };
+            internal LanHash(RadioEvent kind)
+            {
+                this=Start;
+                Add((int)kind);
+            }
             public void Add(uint v) => Value=unchecked((Value^v)*16777619u);
             public void Add(int v) => Add(unchecked((uint)v));
             public void Add(bool v) => Add(v ? 1 : 0);
             public void Add(float v) => Add(Mathf.RoundToInt(v*1024));
             public void Add(Vector2 v) { Add(Mathf.RoundToInt(v.x*32)); Add(Mathf.RoundToInt(v.y*32)); }
             public void Add(Vector3 v) { Add(v.Ground()); Add(Mathf.RoundToInt(v.y*32)); }
-            void Point(Vector2? v) { Add(v.HasValue); if (v.HasValue) Add(v.Value); }
+            internal void Point(Vector2? v) { Add(v.HasValue); if (v.HasValue) Add(v.Value); }
             void SiteRef(Force f,Site site) => Add(site==null ? -1 : f.Sites.IndexOf(site));
             void JobRef(Force f,Assignment job) => Add(job==null ? -1 : f.Works.IndexOf(job));
 

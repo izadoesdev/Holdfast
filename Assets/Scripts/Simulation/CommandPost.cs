@@ -389,6 +389,7 @@ namespace Siltline
         {
             public int Due, Slot;
             public System.Action Callback;
+            public uint CallbackHash;
             public Section Team;
             public PersonReport Status;
             public RollCall Packet;
@@ -447,13 +448,21 @@ namespace Siltline
             this.camp = camp;
         }
 
-        Message Enqueue(int due, System.Action deliver = null)
+        Message Enqueue(int due)
         {
             var entry = spare.Count > 0 ? spare.Pop() : new Message();
             entry.Due = due;
-            entry.Callback = deliver;
             messages.Add(entry);
             return entry;
+        }
+
+        // Freeze the callback's inputs before a new order or observation replaces them.
+        void Enqueue(int due,Section team,Skirmish.LanHash payload,System.Action deliver)
+        {
+            payload.Add(team.Side); payload.Add(team.Id);
+            var entry=Enqueue(due);
+            entry.Callback=deliver;
+            entry.CallbackHash=payload.Value;
         }
 
         // Everything due arrives, latest sent first as before; the rest keep
@@ -495,8 +504,13 @@ namespace Siltline
             return Mathf.Max(2, Mathf.RoundToInt((4 + distance*separation + 24*load)*equipment*service));
         }
 
-        public void Send(Section s, bool supported, System.Action deliver) =>
-            Enqueue(ReserveChannel(s,supported),deliver);
+        public void Send(Section s,bool supported,Skirmish.LanHash payload,System.Action deliver) =>
+            Enqueue(ReserveChannel(s,supported),s,payload,deliver);
+
+#if UNITY_EDITOR
+        // RadioChecks injects a callback just to observe delivery order.
+        public void Send(Section s,bool supported,System.Action deliver) => Send(s,supported,default,deliver);
+#endif
 
         int ReserveChannel(Section s, bool supported)
         {
@@ -595,11 +609,14 @@ namespace Siltline
                 drone.LastDroneReport=report;
         }
 
-        public void Local(Person p, int slot, int serial, System.Action order)
+        public void Local(Person p,int slot,int serial,System.Action order,Structure post=null,Vector2? point=null)
         {
             int response = 2 + (slot*13+p.Key*7+serial*3)%17;
             response=Mathf.RoundToInt(response*(1-p.Team.Bonus(Tech.Briefings)/100f));
-            Enqueue(now+1+response/(p.Team.Radio+1), () =>
+            var payload=new Skirmish.LanHash(RadioEvent.Local);
+            payload.Add(p.Key); payload.Add(slot); payload.Add(serial);
+            payload.Add(post?.Id ?? -1); payload.Point(point);
+            Enqueue(now+1+response/(p.Team.Radio+1),p.Team,payload,() =>
             {
                 // The team can finish or abandon the trip before this member hears it.
                 if (p.Team.LastOrder==serial && p.LastOrder<serial && !p.Team.Wiped && !p.Team.Safe) order();

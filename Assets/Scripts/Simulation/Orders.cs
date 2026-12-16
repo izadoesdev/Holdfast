@@ -198,7 +198,10 @@ namespace Siltline
                 Intent.Hold or Intent.SupplyWait => Tasking.Hold, _ => run ? Tasking.Run : Tasking.Move
             };
             int serial=IssueOrder(s,intent,at,text,task,job,building,posts,staffing,purpose);
-            network.Send(s,Supported(s),() =>
+            var payload=new LanHash(RadioEvent.Order);
+            payload.Add(serial); payload.Order(record.Details); payload.Add(job?.Ticket ?? -1);
+            payload.Add(at); payload.Add(arrival); payload.Add(run); payload.Add(finishCare);
+            network.Send(s,Supported(s),payload,() =>
             {
                 if (!ReceiveOrder(s,record,serial,network,building:building)) return;
                 s.Respond("Copy: "+text.ToLowerInvariant(),OrderReply.Acknowledged);
@@ -226,7 +229,7 @@ namespace Siltline
                     else for (int i=0;i<s.People.Length;i++)
                     {
                         var person=s.People[i];
-                        if (person!=s.Leader) network.Local(person,i,serial,()=>person.Hold(Map,post,serial));
+                        if (person!=s.Leader) network.Local(person,i,serial,()=>person.Hold(Map,post,serial),post:post);
                     }
                 }
                 else
@@ -279,6 +282,8 @@ namespace Siltline
                         Vector2 point = halt ? (person==s.Leader?s.Destination:person.Position) :
                             s.MarchOrder==serial ? person.MarchGoal : at+s.Slot(i,heading,serial);
                         if (job != null) point = WorkSpot(job,s,i);
+                        // A halt follows the walker until the order arrives.
+                        Vector2? target=halt && s.Stats.Human ? null : point;
                         if (person == s.Leader)
                         {
                             if (!person.Accept(Map,job == null && !halt ? at : point,serial))
@@ -295,7 +300,7 @@ namespace Siltline
                             }
                         }
                         else network.Local(person,i,serial,() =>
-                            person.Accept(Map,halt && s.Stats.Human ? person.Position : point,serial));
+                            person.Accept(Map,target ?? person.Position,serial),point:target);
                     }
                 }
                 network.Report(s,Supported(s));
