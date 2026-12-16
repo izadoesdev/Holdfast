@@ -74,15 +74,26 @@ Shader "Siltline/Wind"
                 float sun=dot(p,_MainLightPosition.xyz);
                 float sunStep=dot(advance,_MainLightPosition.xyz);
                 float extinction=-2.2*stepLength*i.tint.a;
+                // Direct sun picks out folds in dense smoke. Soot scatters
+                // little light, while pale haze is dominated by sky fill.
+                float albedo=max(i.tint.r,max(i.tint.g,i.tint.b));
+                float relief=smoothstep(.42,.65,i.tint.a)*saturate(min(8*albedo,2-4*albedo))
+                    *saturate((_MainLightColor.r-1)*.75);
+                float thickness=1+.75*relief;
+                float protrusion=2.25*relief;
                 float through=1,light=0;
                 [loop] for (int j=0;j<(int)_VolumeSteps;j++)
                 {
                     float n=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,p*.52+phase,0).r;
                     float core=max(0,chord-z*z);
-                    float density=saturate(core*1.36+(n-.52)*1.82-.22)*saturate(core*6);
+                    float eddy=n-.52;
+                    float density=saturate(core*1.36+eddy*1.82-.22)*saturate(core*6);
                     UNITY_BRANCH if (density>0)
                     {
                         float path=sqrt(core+sun*sun)-sun;
+                        // Dense folds reach the sun before the hollows between
+                        // them. Keep the eye ray and its coverage unchanged.
+                        path=max(0,path*thickness-eddy*protrusion);
                         float remaining=through*exp2(extinction*density);
                         light+=(through-remaining)*exp2(-path*(.76+density));
                         through=remaining;
@@ -93,7 +104,7 @@ Shader "Siltline/Wind"
                 }
                 // The constant fill sums to the total absorbed fraction.
                 float alpha=1-through;
-                light=.48*alpha+1.02*light;
+                light=lerp(.48*alpha+1.02*light,.16*alpha+2.1*light,relief);
                 return half4(i.tint.rgb*(SkyFill()*(light/max(.0001,alpha))+i.flash),alpha);
             }
 
