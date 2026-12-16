@@ -34,6 +34,9 @@ namespace Siltline
         readonly Mesh tracks, scars, clouds, fire, contacts;
         readonly Material dust, smoke;
         readonly Texture3D turbulence;
+        readonly Texture2D weather;
+        static readonly int WeatherMap=Shader.PropertyToID("_FieldWeather");
+        static readonly int WeatherUV=Shader.PropertyToID("_FieldWeatherUV");
         internal readonly struct TintVertex
         {
             public readonly Vector3 Position;
@@ -117,6 +120,9 @@ namespace Siltline
             swiftOrbits=SwiftOrbits(map);
             landscape=land;
             snow=land.Snow;
+            if (map.Layout.Id==District.Alder) weather=Showers();
+            Shader.SetGlobalTexture(WeatherMap,weather ? weather : Texture2D.blackTexture);
+            Shader.SetGlobalVector(WeatherUV,weather ? WeatherFrame(0) : Vector4.zero);
             dust = new Material(Resources.Load<Shader>("Field/Orders"));
             smoke = new Material(Resources.Load<Shader>("Field/Weather"));
             smoke.mainTexture = Resources.Load<Texture2D>("Field/Vapour");
@@ -239,6 +245,7 @@ namespace Siltline
             // even when the field clock has stopped or been set back.
             if (time<=trackTime) lastUpload=float.NegativeInfinity;
             WeatherTracks(time);
+            if (weather) Shader.SetGlobalVector(WeatherUV,WeatherFrame(time));
             RefreshWalls(field,field.WallCount);
             vertices.Clear(); sparks.Clear();
             var view = camera.transform;
@@ -302,6 +309,8 @@ namespace Siltline
             litLastFrame=lit;
             Upload(fire,sparks,faces);
             DrawSmoke(right,up);
+            if (weather && wildlife>0 && !field.Thermal)
+                Rain(air,AirCenter(camera,4,pixel),time,toward,pixel,wildlife);
             Upload(clouds,vertices,faces);
         }
 
@@ -619,6 +628,116 @@ namespace Siltline
             return ray.GetPoint(distance);
         }
 
+        const float WeatherSpan=1024;
+        const int WeatherSize=256;
+        static readonly Vector2 Downwind=Landscape.Breeze.Ground().normalized/WeatherSpan;
+        static readonly float WeatherSpeed=Landscape.Breeze.magnitude/WeatherSpan;
+
+        // A row follows one patch of land as the wind carries successive
+        // showers over it. Bake its history once, so a seek or a camera cut
+        // recovers the same saturated soil and receding water as continuous play.
+        static Texture2D Showers()
+        {
+            var texture=new Texture2D(WeatherSize,WeatherSize,TextureFormat.RGBA32,false,true)
+                { name="Passing showers",wrapMode=TextureWrapMode.Repeat,filterMode=FilterMode.Bilinear };
+            var pixels=texture.GetPixelData<Color32>(0);
+            var rainfall=new float[WeatherSize];
+            float seconds=1/(WeatherSize*WeatherSpeed);
+            for (int y=0;y<WeatherSize;y++)
+            {
+                float v=(y+.5f)*(2*Mathf.PI/WeatherSize);
+                for (int x=0;x<WeatherSize;x++)
+                {
+                    float u=(x+.5f)*(2*Mathf.PI/WeatherSize);
+                    float front=4*u+1.2f+.95f*Mathf.Sin(u+2*v)+.42f*Mathf.Sin(2*u-5*v);
+                    float cloud=Mathf.Cos(front)+.31f*Mathf.Sin(3*u+4*v)+.15f*Mathf.Cos(9*u-11*v);
+                    rainfall[x]=Mathf.SmoothStep(0,1,(cloud-.54f)*1.69f);
+                }
+                // At a fixed point the wind samples decreasing U. Start one
+                // cycle earlier to carry the drying tail across the wrap.
+                float soil=0,water=0;
+                for (int i=2*WeatherSize-1;i>=0;i--)
+                {
+                    int x=i%WeatherSize;
+                    float rain=rainfall[x];
+                    soil=Mathf.Clamp01(soil+seconds*(rain/9-(1-rain)/83));
+                    water=Mathf.Clamp01(water+seconds*(soil*rain/17-(1-rain)/39));
+                    if (i<WeatherSize) pixels[y*WeatherSize+x]=new Color(rain,soil,water);
+                }
+            }
+            texture.Apply(false);
+            return texture;
+        }
+
+        static Vector4 WeatherFrame(float seconds) =>
+            new(Downwind.x,Downwind.y,-Mathf.Repeat(seconds*WeatherSpeed,1),0);
+
+        // Match AmberGround's texel centres. Use field seconds at the contact,
+        // never the individually staggered clock of a wheel or a falling drop.
+        internal Color WeatherAt(Vector2 point,float seconds)
+        {
+            if (!weather) return Color.clear;
+            const float halfTexel=.5f/WeatherSize;
+            var frame=WeatherFrame(seconds);
+            return weather.GetPixelBilinear(point.x*frame.x+point.y*frame.y+frame.z-halfTexel,
+                                            point.y*frame.x-point.x*frame.y-halfTexel);
+        }
+
+        readonly List<Structure> rainRoofs=new();
+
+        void Rain(in AirView air,Vector3 center,float time,Vector3 toward,float pixel,float fade)
+        {
+            const float spacing=1.5f;
+            float reach=Mathf.Min(44,air.Width+air.Height+9);
+            var origin=center.Ground();
+            rainRoofs.Clear();
+            foreach (var house in map.Structures)
+            {
+                if (house.Collapsed || house.Model=="Ruin") continue;
+                float radius=reach+house.Half.magnitude+3;
+                if ((house.Center-origin).sqrMagnitude<radius*radius) rainRoofs.Add(house);
+            }
+
+            int left=Mathf.FloorToInt((center.x-reach)/spacing);
+            int bottom=Mathf.FloorToInt((center.z-reach)/spacing);
+            for (int x=left;x*spacing<center.x+reach;x++)
+            for (int z=bottom;z*spacing<center.z+reach;z++)
+            {
+                float seed=Mathf.Repeat(Mathf.Sin(x*12.38f+z*57.17f)*753.3f,1);
+                if (seed*16>=Particles) continue;
+                float rate=.9f+.36f*Mathf.Repeat(seed*29,1);
+                float clock=time*rate+seed*73;
+                float cycle=Mathf.Floor(clock), age=clock-cycle;
+                var at=spacing*new Vector2(x+Mathf.Repeat(seed*41+cycle*.754878f,1),
+                                           z+Mathf.Repeat(seed*53+cycle*.56984f,1));
+                float rain=WeatherAt(at,time).r;
+                if (rain<=0) continue;
+                float alpha=rain*fade*Mathf.Clamp01((reach-(at-origin).magnitude)*.15f);
+                if (alpha<=0) continue;
+
+                // Anchor the whole slant to its landing. A lifted roof is a
+                // cutaway for the viewer and still shelters the room below.
+                float gust=Landscape.Gust(time+(1-age)/rate,at.x,at.y);
+                var drift=Landscape.Breeze*((.68f+.51f*gust)/rate);
+                var mid=at-drift.Ground()*.5f;
+                float margin=.16f+.5f*drift.magnitude;
+                bool sheltered=false;
+                foreach (var roof in rainRoofs)
+                    if (roof.Contains(mid,margin)) { sheltered=true; break; }
+                if (sheltered) continue;
+
+                var landing=at.World(map.Elevation(at));
+                if (landing.y<0 && InRiver(landing)) landing.y=0;
+                var fall=Vector3.down*8+drift;
+                var head=landing-fall*(1-age);
+                if (!air.Contains(head,.6f)) continue;
+                var edge=Vector3.Cross(fall,toward).normalized*Mathf.Max(.009f,pixel*.92f);
+                alpha*=Mathf.Clamp01(Mathf.Min(age*8,(1-age)*24));
+                var tint=new Color(.46f,.54f,.6f,alpha*.34f);
+                Vapour(head,edge,head-fall*(rate*.063f),edge*.48f,tint,tint);
+            }
+        }
+
         void Snow(in AirView air,Vector3 center,float time,Vector3 right,Vector3 up,float fade)
         {
             int left=Mathf.FloorToInt(center.x/3),bottom=Mathf.FloorToInt(center.z/3);
@@ -661,6 +780,7 @@ namespace Siltline
                 var p=at.World(Mathf.Max(0,map.Elevation(at))+height);
                 if (!air.Contains(p)) continue;
                 float alpha=opacity*Mathf.Sin(age*Mathf.PI)*(.24f+.45f*gust);
+                if (weather) alpha*=1-WeatherAt(at,time).r;
                 Puff(p,right*.047f,up*.042f,new Color(1.54f,1.31f,.79f,alpha));
                 if (x%12==0 && z%8==0 && map.Shore(at)>1)
                 {
@@ -2551,6 +2671,12 @@ namespace Siltline
 
         public void Dispose()
         {
+            if (weather && Shader.GetGlobalTexture(WeatherMap)==weather)
+            {
+                Shader.SetGlobalTexture(WeatherMap,Texture2D.blackTexture);
+                Shader.SetGlobalVector(WeatherUV,Vector4.zero);
+            }
+            Object.Destroy(weather);
             if (litLastFrame)
             {
                 System.Array.Clear(flashes,0,flashes.Length);

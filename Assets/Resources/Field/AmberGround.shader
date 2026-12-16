@@ -49,6 +49,8 @@ Shader "Siltline/Amber ground"
             SAMPLER(sampler_Canopy);
             TEXTURE2D(_SnowRelief);
             SAMPLER(sampler_SnowRelief);
+            TEXTURE2D(_FieldWeather);
+            float4 _FieldWeatherUV;
             float4 _SnowArea;
             half _PowderWeight;
             float _FieldTime;
@@ -124,6 +126,19 @@ Shader "Siltline/Amber ground"
                 return saturate(density*1.56h)*(1-cut);
             }
 
+            // A drop dimples only the water surface. Decay the ring before
+            // it reaches the edge of its cell or becomes smaller than a pixel.
+            float2 Dimple(float2 xy)
+            {
+                float2 p=xy*1.7;
+                float seed=frac(dot(floor(p),float2(.754878,.56984)));
+                float age=frac(_FieldTime*(1.63+.52*seed)+seed*17);
+                float2 d=frac(p)-.5-.36*(frac(seed*float2(41,53))-.5);
+                float r=length(d);
+                float wave=(r-.28*age)*21;
+                return d/max(r,.001)*wave*saturate(1-abs(wave))*(1-age);
+            }
+
             Varyings Vert(float3 position : POSITION, half3 normal : NORMAL, half4 mask : COLOR)
             {
                 Varyings o;
@@ -148,7 +163,7 @@ Shader "Siltline/Amber ground"
                 half canopyWeight = smoothstep(58,90,unity_OrthoParams.y);
                 half3 albedo = 0;
                 half3 n = normalize(i.normal);
-                half wet = 0;
+                half wet = 0, pool = 0;
                 half dug = smoothstep(.045,.46,i.dirtFog.x);
                 half4 ground = 0;
                 half4 coverShade=0;
@@ -217,6 +232,34 @@ Shader "Siltline/Amber ground"
                         float height=i.world.y+.19*(loam.g-.25)+stones*.24*(gravel.r-.19);
                         wet=reliefWeight*exposed*(1-smoothstep(.035,.48,height));
                         albedo*=lerp(half3(1,1,1),half3(.56,.63,.71),wet);
+                    }
+                    if (any(_FieldWeatherUV.xy!=0))
+                    {
+                        float2 wind=_FieldWeatherUV.xy;
+                        float2 at=float2(dot(xy,wind)+_FieldWeatherUV.z,dot(xy,float2(-wind.y,wind.x)));
+                        half3 weather=SAMPLE_TEXTURE2D_LOD(_FieldWeather,sampler_LinearRepeat,at,0).rgb;
+                        half earth=max(dug,lerp(soil,1,stones));
+                        half damp=weather.g*lerp(.34h,1,earth);
+                        albedo*=1-half3(.38,.32,.26)*damp*(1-wet);
+                        wet=max(wet,damp*reliefWeight);
+                        if (weather.b>0 && reliefWeight>0)
+                        {
+                            // Water retreats into the same ruts and hollows as
+                            // it dries. Use the terrain grade before fine relief.
+                            half slope=dot(i.normal.xz,i.normal.xz);
+                            half retention=1-smoothstep(.001,.016,slope);
+                            half bed=.66*clods+.52*ground.g+.84*(loam.g-.25)+.13*stones+.1*furrow;
+                            half level=.36*weather.b;
+                            pool=earth*retention*reliefWeight*saturate(4*weather.b)
+                                *(1-smoothstep(level-.046,level+.046,bed));
+                            if (pool>0)
+                            {
+                                float2 tilt=0;
+                                half drops=weather.r*(1-smoothstep(12,39,unity_OrthoParams.y));
+                                if (drops>0) tilt=Dimple(xy)*(.37*drops);
+                                n=normalize(lerp(n,float3(tilt.x,1,tilt.y),.94*pool));
+                            }
+                        }
                     }
                 }
                 if (_Frostmill==0 && distant>0)
@@ -344,6 +387,13 @@ Shader "Siltline/Amber ground"
                     half grazing=1-saturate(dot(n,eye));
                     color+=wet*SkyFill()*half3(.065,.112,.17)*grazing*grazing;
                     color += wet * sun.color * diffuse * .14h * pow(saturate(dot(n,h)),24);
+                    if (pool>0)
+                    {
+                        float3 ray=reflect(-eye,n);
+                        half3 sky=lerp(half3(.64,.72,.78),half3(.18,.32,.51),saturate(ray.y));
+                        sky+=SkyCloud(i.world,ray)*half3(.31,.29,.25);
+                        color=lerp(color,sky*SkyFill(),pool*(.095h+.54h*Pow4(grazing)));
+                    }
                 }
                 if (_TerritoryWeight>0)
                 {
@@ -351,7 +401,7 @@ Shader "Siltline/Amber ground"
                     if (all(xy>=0) && all(xy<=_Vale.xy))
                         color=lerp(color,wash.rgb,wash.a*_TerritoryWeight);
                 }
-                return half4(ValleyMist(MixFog(color,i.dirtFog.y),xy),1);
+                return half4(ValleyMist(MixFog(color,i.dirtFog.y),i.world),1);
             }
             ENDHLSL
         }

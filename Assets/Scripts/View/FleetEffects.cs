@@ -138,6 +138,11 @@ namespace Siltline
             public bool Wet, Powder;
         }
 
+        // Damp ground binds loose soil well before a puddle forms. River
+        // spray and winter powder keep their own surface response.
+        float LooseDust(Vector2 at,float seconds) =>
+            1-Mathf.SmoothStep(0,1,WeatherAt(at,seconds).g*2);
+
         // A parked chassis still loads the ground. Release the dust once,
         // at the two contact strips, so it stays behind when the hull moves.
         void SettleDust(FieldView.VehicleRig rig,float tick,bool heavy)
@@ -156,6 +161,7 @@ namespace Siltline
                 bool powder=!wet && !road && snow!=null && map.CutWeight(contact)<.1f;
                 var tint=wet ? new Color(.69f,.82f,.86f,.48f) : powder ? new Color(.83f,.91f,1,.6f) : Soil(road ? .21f : .49f);
                 if (wet) at.y=0;
+                else if (!powder) tint.a*=LooseDust(contact,tick*Skirmish.Step);
                 float weight=(heavy ? 1 : .61f)*(.74f+.46f*Noise());
                 var drift=side*(s*(1.8f+Noise()*2.3f)*weight)+Vector3.up*(wet ? 1.6f : .54f);
                 ref var m=ref Add(wet ? Kind.Puff : Kind.Dust,at+Vector3.up*.09f,drift,tick+.65f+Noise()*2.2f,
@@ -203,6 +209,7 @@ namespace Siltline
                         if (puff.Powder) puff.Drift+=along*(.21f*Mathf.Abs(speed))+side*(s*.32f);
                         puff.Strength=strength*(front ? .61f : 1)*(road && !puff.Wet ? .34f : 1);
                         puff.Born=rig.LastPhase-age;
+                        if (!puff.Wet && !puff.Powder) puff.Strength*=LooseDust(at,puff.Born);
                         rig.DustUntil=Mathf.Max(rig.DustUntil,puff.Born+life);
                     }
                     float t=(rig.LastPhase-puff.Born)/life;
