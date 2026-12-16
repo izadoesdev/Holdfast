@@ -20,7 +20,7 @@ up to 4 desktop players. **What's new** opens the release notes.
 
 Choose **Union** or **Frontier** in **New battle**. Your opponent gets the
 other faction. On the map and scoreboard, two bars mark Union and chevrons
-mark Frontier. Friendly highlights are ivory for either faction.
+mark Frontier. Friendly unit highlights are ivory for either faction.
 
 - **Union** builders work faster near stocked, uncontested bases, depots and
   outposts. This gives the same benefit as a workshop. Parking a workshop there
@@ -152,7 +152,18 @@ the main FOB provides the lab. [All research branches](README.md#research).
 ## Reports and the radio log
 
 **Units** and **Map** show the latest reports. A gold order is waiting
-for a reply. **Map → Control** shows estimated control of the district.
+for a reply.
+
+Zoom out to see estimated control appear automatically on the terrain
+and minimap. **Map → Control** shows the same estimate. Mint
+marks friendly ground, coral marks enemy ground and amber marks contested
+ground. Neutral ground stays clear. Inside each capture circle, the flag
+decides control.
+
+Field overlays appear only in select mode. Use **Keep control at close zoom**
+to pin the colors. Pinning **Supply** replaces them with supply routes.
+Choose **Unpin control** to let the colors fade in and out with zoom.
+[How the map estimates control](README.md#map-views).
 
 ## Supply
 

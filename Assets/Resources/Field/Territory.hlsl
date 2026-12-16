@@ -21,8 +21,8 @@ half4 Territory(float2 uv)
     half core = 1-smoothstep(.36,1.42,edge);
     half glow = exp2(-.48*edge);
     half fill = smoothstep(-1.25,1.25,outer)*(.25h+.1h*saturate(max(presence.x,presence.y)*6));
-    half line = saturate(.8h*core+.33h*glow);
-    half opacity = line + fill*(1-line);
-    return half4(lerp(stain,rim,line/max(opacity,.001h)),opacity);
+    half stroke = saturate(.8h*core+.33h*glow);
+    half opacity = stroke + fill*(1-stroke);
+    return half4(lerp(stain,rim,stroke/max(opacity,.001h)),opacity);
 }
 #endif

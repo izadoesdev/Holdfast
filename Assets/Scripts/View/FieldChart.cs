@@ -3,12 +3,19 @@ using UnityEngine;
 
 namespace Siltline
 {
+    public sealed partial class FieldGame
+    {
+        // A drag from the district overview returns to field zoom on press.
+        // Keep its map under the pointer until the gesture ends.
+        internal bool DraggingMap => draggingMap;
+    }
+
     public sealed partial class FieldHud
     {
         readonly List<Rect> reserved=new List<Rect>(80);
         readonly List<(Rect rect,string title,string status,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)> labels=new(48);
         readonly HashSet<int> labeledHosts=new();
-        readonly Color32 landLine=new Color32(240,236,218,48);
+        static readonly Color32 chartPaper=new(246,224,188,255);
         readonly Vector2[] footprint=new Vector2[10], clipping=new Vector2[10];
         static readonly string[] columns={"A","B","C","D","E","F","G","H"};
         readonly Dictionary<Vector2,string> gridNames=new();
@@ -31,9 +38,9 @@ namespace Siltline
             _ => new Rect(1040,640,640,512)
         };
 
-        void Survey(Rect box,Vale layout)
+        void Survey(Rect box,Vale layout,Color32? paperTint=null)
         {
-            Paint(box,white,SurveyArt(layout));
+            Paint(box,paperTint??white,SurveyArt(layout));
             if (layout.Id!=District.Frostmill) return;
             float sx=box.width/Battlefield.Width,sy=box.height/Battlefield.Height;
             foreach (var street in Vale.Streets)
@@ -81,7 +88,17 @@ namespace Siltline
             }
         }
 
-        // The chart: in its sidebar slot (set by Sidebar), or large over the field on M.
+        // The drawer owns its inset. On the open field, use only the space
+        // below the current stack of navigation, air and pinned-layer controls.
+        void MeasureFieldInset()
+        {
+            if (OpenPanel!=Action.Ground || play.House!=null || UnitDetails || play.Mode!=Tool.Select ||
+                !(play.Rig.Wide || play.DraggingMap)) return;
+            float width=Mathf.Min(fieldControls.width-24,h*.27f);
+            chart=new Rect(fieldControls.xMax-12-width,fieldControls.yMax+10,width,width*Battlefield.Height/Battlefield.Width);
+            reserved.Add(chart);
+        }
+
         void MeasureChart()
         {
             if (SupplyOpen) { MeasureSupply(); return; }
@@ -91,57 +108,82 @@ namespace Siltline
 
         void CloseMap(Rect r) => StationButton(r,"Close   M",Action.Chart,0,paper,"Return to the field   M or Esc");
 
+        void ChartHeader()
+        {
+            var frame=new Rect(chart.x-7,chart.y-35,chart.width+14,chart.height+42);
+            var tabs=new Rect(frame.center.x-138,frame.y+2,276,31);
+            var overview=new Rect(frame.xMax-132,frame.y+3,34,29);
+            PanelPlate(frame,Fade(ink,.84f));
+            Icon(28,frame.x+12,frame.y+9,17,quiet);
+            Text(ChartTitle,frame.x+36,tabs.center.y,15,white,Type.Heavy,max:tabs.x-frame.x-46);
+            LayerTabs(tabs);
+            ToolIcon(overview,18,Action.Overview,"Zoom to district   `");
+            CloseMap(new Rect(frame.xMax-94,frame.y+3,88,29));
+
+            // A measured length, independent of the window and HUD scale.
+            const int metres=50;
+            float length=metres*chart.width/Battlefield.Width;
+            float x=(tabs.xMax+overview.x-length)*.5f,y=frame.y+26;
+            Text(Metres(metres),x+length*.5f,y-12,14,paper,Type.Heavy,Align.Center);
+            Block(x,y,length,1.5f,quiet);
+            Block(x,y-4,1.5f,4,quiet);
+            Block(x+length-1.5f,y-4,1.5f,4,quiet);
+        }
+
+        void ChartGrid()
+        {
+            // Leave the small survey uninterrupted. On the district chart
+            // the two margins read the pointer, or the view when off the map.
+            const int rows=6;
+            float dx=chart.width/columns.Length,dy=chart.height/rows;
+            var uv=Rect.PointToNormalized(chart,chart.Contains(mouse) ? mouse : MapPoint(play.Rig.Focus));
+            int column=Mathf.Min((int)(uv.x*columns.Length),columns.Length-1);
+            int row=Mathf.Min((int)(uv.y*rows),rows-1);
+            var line=Game.Map.Layout.Winter ? Fade(ink,.18f) : Fade(paper,.11f);
+            float pixel=1/Scale;
+            Shade(new Rect(chart.x,chart.y,chart.width,36),ground,Fade(ground,0),true);
+            Shade(new Rect(chart.x,chart.y,36,chart.height),ground,Fade(ground,0));
+            for (int i=0;i<columns.Length;i++)
+            {
+                float x=chart.x+i*dx;
+                if (i>0) Block(x,chart.y,pixel,chart.height,line);
+                Text(columns[i],x+dx*.5f,chart.y+11,15,i==column?amber:paper,Type.Heavy,Align.Center);
+            }
+            for (int i=0;i<rows;i++)
+            {
+                float y=chart.y+i*dy;
+                if (i>0) Block(chart.x,y,chart.width,pixel,line);
+                Text(Number(i+1),chart.x+11,y+dy*.5f,15,i==row?amber:paper,Type.Heavy,Align.Center);
+            }
+        }
+
         void Map()
         {
             if (SupplyOpen) { SupplyChart(); return; }
-            if (ExpandedMap)
-            {
-                var frame=new Rect(chart.x-7,chart.y-35,chart.width+14,chart.height+42);
-                PanelPlate(frame,ink);
-                Icon(28,frame.x+11,frame.y+9,17,ice);
-                Code(ChartTitle,frame.x+35,frame.y+17,paper,12);
-                LayerTabs(new Rect(frame.center.x-138,frame.y+2,276,31));
-                ToolIcon(new Rect(frame.xMax-132,frame.y+3,34,29),18,Action.Overview,"Zoom to district   `");
-                CloseMap(new Rect(frame.xMax-94,frame.y+3,88,29));
-            }
-            float wide=chart.width;
+            if (ExpandedMap) ChartHeader();
+            else if (companyHidden) Paint(Grow(chart,3),Fade(ink,.82f));
+            // Register after fieldHits so the map wins over counters below it.
             Hitbox(chart,Action.Map);
-            Survey(chart,Game.Map.Layout);
-            if (ExpandedMap && layer==MapLayer.Control || FieldLayer==MapLayer.Control) ControlOverlay();
+            Survey(chart,Game.Map.Layout,chartPaper);
+            if (ExpandedMap ? layer==MapLayer.Control : FieldLayer==MapLayer.Control || TerritoryOpacity>0)
+                ControlOverlay();
+            if (ExpandedMap) ChartGrid();
             if (FieldLayer==MapLayer.Supply)
                 foreach (var group in Units)
                     if (Game.SupplyFor(group) is SupplyLine line)
                         RouteStroke(line.Source.Position,line.Destination?.Position??line.Target.Position,line.Destination?.Priority==Urgency.Paused?quiet:amber);
             if (play.Mode==Tool.Build) ConstructionAreas();
-            if (ExpandedMap)
-            {
-                Block(chart.x,chart.y,chart.width,22,Fade(ink,.65f));
-                Block(chart.x,chart.y+22,22,chart.height-22,Fade(ink,.65f));
-            }
-            for(int i=0;i<8;i++)
-            {
-                float x=chart.x+i*wide/8;
-                if(i>0) Block(x,chart.y,1,chart.height,landLine);
-                if (ExpandedMap) Code(columns[i],x+wide/16,chart.y+11,paper,12,Align.Center);
-            }
-            for(int i=0;i<6;i++)
-            {
-                float y=chart.y+i*chart.height/6;
-                if(i>0) Block(chart.x,y,wide,1,landLine);
-                if (ExpandedMap) Code(Number(i+1),chart.x+11,y+chart.height/12,paper,12,Align.Center);
-            }
             if (ExpandedMap && layer==MapLayer.Control && chart.Contains(mouse))
                 ChartRing(ToMap(play.Pointer),InspectReach,Fade(white,.78f),true);
-            Border(chart,steel);
-            Viewport();
-            var north=new Vector2(chart.xMax-14,chart.y+15);
-            Dot(north,21,ink);
-            Icon(24,north.x-6,north.y-7,12,white);
+            if (ExpandedMap) Viewport();
+            var north=chart.min+new Vector2(11,11);
+            if (!ExpandedMap) Dot(north,17,Fade(ink,.84f));
+            Icon(24,north.x-6,north.y-6,12,white);
             reserved.Clear();
+            var inside=new Rect(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
             if (ExpandedMap && layer!=MapLayer.Field)
             {
-                var space=new Rect(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
-                ControlMarkers(space);
+                ControlMarkers(inside);
                 PaintLabels();
                 return;
             }
@@ -150,12 +192,15 @@ namespace Siltline
                 Stroke(MapPoint(line.a),MapPoint(line.b),ExpandedMap?3:1.4f,line.type==Works.Wire?Fade(paper,.8f):line.type==Works.TankTraps?quiet:amber);
             foreach(var b in Buildings)
             {
-                if (b.Collapsed) continue;
+                // The survey already shows the district's roofs. Mark new
+                // structures and reported changes of control above that ink.
+                if (b.Collapsed || b.BuiltBy==0 && !Occupied(b)) continue;
                 var known=Known(b);
                 var p=MapPoint(b.Center);
                 float size=ExpandedMap?7:4.5f;
                 Paint(new Rect(p.x-size*.5f-1,p.y-size*.5f-1,size+2,size+2),ink);
-                Paint(new Rect(p.x-size*.5f,p.y-size*.5f,size,size),known.entry.Active?amber:known.side>0?friendlyMark:known.side<0?accent:Fade(paper,.6f));
+                var tint=known.entry.Active?amber:known.side>0?territoryFriendly:known.side<0?territoryEnemy:quiet;
+                Paint(new Rect(p.x-size*.5f,p.y-size*.5f,size,size),tint);
             }
             var depot=Game.Own.Depot;
             for(int i=0;i<Game.Sites.Count;++i)
@@ -164,12 +209,8 @@ namespace Siltline
                 if (!play.View.ShowsSite(site)) continue;
                 bool muster=site.Type==Works.ForwardBase && !site.Lost;
                 var p=MapPoint(site.Position);
-                var badge=new Rect(p.x-8,p.y-8,16,16);
-                reserved.Add(badge);
-                Paint(badge,ink);
-                var color=site.Lost?quiet:site.Type==Works.Clinic?calm:site==depot?amber:friendlyMark;
-                Border(badge,color);
-                Icon(site.Lost?15:Glyph(site.Type),p.x-6,p.y-6,12,color);
+                var color=site.Type==Works.Clinic?calm:site==depot?amber:territoryFriendly;
+                var badge=ChartSite(p,site,site.Lost,color);
                 if(muster)
                 {
                     bool hot=Hitbox(badge,Action.Base,null,i);
@@ -199,13 +240,8 @@ namespace Siltline
                 var site=Game.Foe.Sites[i];
                 if (!play.View.ShowsSite(site)) continue;
                 var p=MapPoint(site.Position);
-                var badge=new Rect(p.x-8,p.y-8,16,16);
-                reserved.Add(badge);
-                Paint(badge,ink);
                 bool taken=play.View.RivalSiteTaken(i);
-                var color=taken?quiet:accent;
-                Border(badge,color);
-                Icon(taken?15:Glyph(site.Type),p.x-6,p.y-6,12,color);
+                var badge=ChartSite(p,site,taken,territoryEnemy);
                 if (Hitbox(badge,Action.Enemy,null,i)) hint=Join("Enemy ",site.Name,taken?" (taken)":null);
             }
             foreach(var job in Game.WorksInProgress)
@@ -267,9 +303,9 @@ namespace Siltline
                         if (ExpandedMap) reserved.Add(new Rect(air.x-8,air.y-8,16,16));
                     }
                 }
-                float size=picked?9:6;
+                float size=picked?9:ExpandedMap?6:4.5f;
                 Dot(p,size+3,ink);
-                Dot(p,size,g.Party>=0?amber:picked?white:friendlyMark);
+                Dot(p,size,g.Party>=0?amber:picked?white:territoryFriendly);
                 if (!ExpandedMap) continue;
                 var rect=new Rect(p.x-8,p.y-8,16,16);
                 reserved.Add(rect);
@@ -279,7 +315,7 @@ namespace Siltline
             {
                 Vector2 p=MapPoint(contact.Position);
                 Dot(p,11,ink);
-                Dot(p,8,accent,Game.Ticks-contact.At>130 && !play.View.InSight.Contains(contact.Key));
+                Dot(p,8,territoryEnemy,Game.Ticks-contact.At>130 && !play.View.InSight.Contains(contact.Key));
             }
             foreach (var mark in memberMarks)
             {
@@ -300,10 +336,17 @@ namespace Siltline
                 if (ExpandedMap) reserved.Add(new Rect(p.x-7,p.y-7,14,14));
                 if ((p-mouse).sqrMagnitude<49) MemberHint(mark.group,mark.index);
             }
+            // At inset scale the home badge can cover the entire view.
+            if (!ExpandedMap) Viewport();
             SupportOverlay(true);
-            var inside=new Rect(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
             if (Game.Rules.Towns) TownMarkers(inside,true);
-            if(!ExpandedMap) return;
+            if (!ExpandedMap)
+            {
+                // The marker pass reused the reservation list. Keep field
+                // tooltips clear of the floating map as well.
+                if (companyHidden) reserved.Add(chart);
+                return;
+            }
             foreach(var g in Units)
                 if(!g.Safe && !g.Archived(Game.Ticks) && g.ActiveOrder && g.Course.Count>0)
                     Destination(MapPoint(g.Course[g.Course.Count-1]),g,chart);
@@ -315,6 +358,15 @@ namespace Siltline
                 Marker(p,g.Call,activity=="Idle"?null:activity,Insignia(g.Role),play.Selection.Contains(g)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
             }
             PaintLabels();
+        }
+
+        Rect ChartSite(Vector2 p,Site site,bool lost,Color32 tint)
+        {
+            var badge=new Rect(p.x-8,p.y-8,16,16);
+            reserved.Add(badge);
+            Paint(badge,Fade(ink,.9f));
+            Icon(lost?15:Glyph(site.Type),p.x-7,p.y-7,14,lost?quiet:tint);
+            return badge;
         }
 
         void ScoutArea(Vector2 center)
@@ -455,6 +507,7 @@ namespace Siltline
             input[1]=MapPoint(play.Rig.ViewCorner(new Vector2(field.xMax,field.yMin)));
             input[2]=MapPoint(play.Rig.ViewCorner(field.max));
             input[3]=MapPoint(play.Rig.ViewCorner(new Vector2(field.xMin,field.yMax)));
+            var front=(input[2]+input[3])*.5f;
             int count=4;
             for (int edge=0;edge<4;edge++)
             {
@@ -475,14 +528,19 @@ namespace Siltline
                 count=n;
                 (input,output)=(output,input);
             }
+            float weight=Mathf.Max(1.6f,1/Scale);
             for(int i=0;i<count;i++)
             {
                 var a=input[i];
                 var b=input[(i+1)%count];
-                if (i>0 && i<count-1) Quad(input[0],a,b,b,Fade(white,.055f),default);
-                Stroke(a,b,3.2f,shadow);
-                Stroke(a,b,1.4f,white);
+                if (i>0 && i<count-1) Quad(input[0],a,b,b,Fade(white,.065f),default);
+                Trace(a,b,white,weight);
             }
+            // Only the real top edge carries the heading, never a clipped bank.
+            float size=ExpandedMap ? 9 : 6;
+            var forward=play.Rig.North;
+            var direction=new Vector2(forward.x,-forward.y);
+            if (Grow(chart,-size-3).Contains(front)) ArrowHead(front+direction*size,direction,white,size);
         }
 
         // The HUD has already measured this draw's drawer. Point marks need
@@ -600,6 +658,8 @@ namespace Siltline
         }
 
         const float BadgeWidth=26, LabelHitAlpha=.5f;
+        float MarkerTextSize => ExpandedMap ? Mathf.Clamp(9/Scale,14,16) : 14;
+
         bool Marker(Vector2 point,string title,string status,int icon,Color32 tint,Action action,int id,
                     Rect bounds,int key,bool onChart=false,float rise=16,float alpha=1,HostLine? host=null)
         {
@@ -609,7 +669,8 @@ namespace Siltline
             float offset=number!=null?22:0;
             // Wide enough for the longer line, so text keeps its size.
             float minimum=tall?111:92;
-            float length=Mathf.Clamp(Mathf.Max(Length(title,14,Type.Heavy)+33,Length(status,14)+16)+offset,minimum,190);
+            float size=MarkerTextSize;
+            float length=Mathf.Clamp(Mathf.Max(Length(title,size,Type.Heavy)+33,Length(status,size)+16)+offset,minimum,190);
             // Keep quiet units and sites identifiable without a repeated nameplate.
             if ((CanFold || Station!=null) && !onChart && !tall && FieldLayer==MapLayer.Field &&
                 (action==Action.Unit && !play.Selection.Contains(Game.OwnGroups[id]) ||
@@ -780,11 +841,11 @@ namespace Siltline
                 return;
             }
             Paint(r,over?raised:Fade(ink,.9f));
-            float offset=number==null?0:22;
-            if (number!=null) Text(number,r.x+14,r.center.y,14,tint,Type.Heavy,Align.Center);
+            float offset=number==null?0:22, size=MarkerTextSize;
+            if (number!=null) Text(number,r.x+14,r.center.y,size,tint,Type.Heavy,Align.Center);
             Icon(icon,r.x+6+offset,r.y+5,14,tint);
-            Text(title,r.x+25+offset,r.y+12,14,white,Type.Heavy,max:r.width-29-offset);
-            if(status!=null) Text(status,r.x+8+offset,r.y+29,14,host?.Tint??tint,max:r.width-14-offset);
+            Text(title,r.x+25+offset,r.y+12,size,white,Type.Heavy,max:r.width-29-offset);
+            if(status!=null) Text(status,r.x+8+offset,r.y+29,size,host?.Tint??tint,max:r.width-14-offset);
         }
 
         int labelFrame;
@@ -899,6 +960,7 @@ namespace Siltline
             reserved.Clear();
             reserved.Add(roster);
             reserved.Add(fieldControls);
+            MeasureFieldInset();
             if (Station!=null) reserved.Add(stationPanel);
             if (card.width>0) reserved.Add(card);
             reserved.Add(ticker);

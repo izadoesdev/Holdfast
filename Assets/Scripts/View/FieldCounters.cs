@@ -8,13 +8,15 @@ namespace Siltline
     // the view exactly and never bob with a walking soldier. Counters that
     // would overlap gather into a grid ordered by roster number around their
     // shared centre; every change of place eases over about 150 ms.
-    // A counter carries no words: a role icon in the side's colour and only
-    // the marks that need a glance (in contact, pinned, hurt, under strength,
-    // order unanswered, picked). Names and activity are on hover, the roster
-    // and unit card, and the close labels.
+    // A counter carries no words: a role silhouette, reported strength and
+    // any alerts. Names and activity are on hover, the roster and unit card,
+    // and the close labels.
     public sealed partial class FieldHud
     {
-        const float CounterWidth = 24, CounterHeight = 22, CounterPad = 10;
+        const float CounterWidth = 34, CounterHeight = 28;
+        // Give the artwork more of the existing pointer target. Keep its
+        // centre and reach the same for every combination of alerts.
+        static readonly Vector2 counterHitSize = new(44,42);
         // Critically damped: a move between places starts gently and is 97% done in 150 ms.
         // Long moves are capped at a speed the eye can follow (14 px a frame at 60 Hz).
         const float Glide = .055f, GlideSpeed = 840;
@@ -38,7 +40,7 @@ namespace Siltline
             public Rect Rect;          // counter drawn this frame
             public int Cluster, Previous, Slot, Hops;
             public float Hold;         // seconds this counter's cluster stays as it is after a change
-            public bool Known, Shown;
+            public bool Known, Shown, Picked;
         }
 
         Track[] tracks = new Track[64];
@@ -103,7 +105,7 @@ namespace Siltline
             Vector3 sum = Vector3.zero;
             float count = 0;
             bool human=g.Stats.Human;
-            bool picked=human && play.Selection.Contains(g);
+            bool picked=human && track.Picked;
             bool squad=human && n>1 && g.Party<0 && g.Ready;
             var core=squad ? SquadCore(g) : default;
             bool fresh=!track.Known || track.Influence==null || track.Influence.Length!=n;
@@ -184,6 +186,7 @@ namespace Siltline
                 t.Previous = t.Cluster;
                 t.Cluster = -1;
                 if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) { t.Known = t.Shown = false; continue; }
+                t.Picked = play.Selection.Contains(g);
                 var centre = Centre(g,ref t);
                 bool fresh = !t.Known || (t.World-centre).sqrMagnitude > 64;
                 t.World = fresh ? centre : Vector3.Lerp(t.World,centre,settle);
@@ -192,7 +195,7 @@ namespace Siltline
                 t.Anchor=t.Ground;
                 // Lift before clustering so the layout accounts for the space
                 // above selected infantry and leaves their actual positions clear.
-                if (t.Shown && g.Stats.Human && play.Selection.Contains(g)) t.Anchor.y-=29;
+                if (t.Shown && g.Stats.Human && t.Picked) t.Anchor.y-=29;
                 var previous=t.Raw;
                 if (t.World.Equals(centre)) t.Raw=t.Ground;
                 else Place(centre,out t.Raw);
@@ -263,13 +266,14 @@ namespace Siltline
             // At map scale the clickable plates are wider than their artwork.
             // Reserve the pick halo as a group approaches, so a convoy joins
             // together instead of reshuffling the grid one vehicle at a time.
-            const float clusterWidth=CounterWidth+2*CounterPad;
+            float clusterWidth=counterHitSize.x;
             // During a pullback reserve the vertical hit area as well.
             // Otherwise two rows can overlap for a notch before joining.
-            float clusterHeight=CounterHeight+(clusterGrace>0 ? 2*CounterPad : 0);
-            float halo=CounterPad*(clusterGrace>0 ? 1 : wideness);
+            float clusterHeight=clusterGrace>0 ? counterHitSize.y : CounterHeight;
+            const float approach=10;
+            float halo=approach*(clusterGrace>0 ? 1 : wideness);
             const float previousMargin=10;
-            float maxReach=clusterWidth+3+(halo+previousMargin+(clusterGrace>0 ? CounterPad : 0));
+            float maxReach=clusterWidth+3+(halo+previousMargin+(clusterGrace>0 ? approach : 0));
             for (int k = 0; k < shownCount; ++k) parent[shown[k]] = shown[k];
             for (int a = 0; a < shownCount; ++a)
             for (int b = a+1; b < shownCount; ++b)
@@ -324,7 +328,7 @@ namespace Siltline
                         // before committing to a layout that will immediately move.
                         bool settling=clusterGrace<=0 && (p.Hold>0 || q.Hold>0);
                         float margin=(settling ? 0 : halo)+(p.Previous>=0 && p.Previous==q.Previous ? previousMargin : 0);
-                        if (clusterGrace>0 && (sums[Root(i)].Size>1 || sums[Root(j)].Size>1)) margin+=CounterPad;
+                        if (clusterGrace>0 && (sums[Root(i)].Size>1 || sums[Root(j)].Size>1)) margin+=approach;
                         if (dx < clusterWidth+3+margin &&
                             Mathf.Abs(r.y-(q.Target.y+q.Anchor.y)) < clusterHeight+5+margin)
                             merged |= Join(i,j);
@@ -375,7 +379,9 @@ namespace Siltline
                 int columns = size <= 3 ? size : Mathf.CeilToInt(Mathf.Sqrt(size));
                 int rows = (size+columns-1)/columns;
                 int row = index/columns, inRow = Mathf.Min(columns,size-row*columns);
-                var place = centre+new Vector2((index%columns-(inRow-1)*.5f)*(CounterWidth+4),(row-(rows-1)*.5f)*(CounterHeight+8));
+                // The last row can sit half a column across. Leave enough
+                // room that its padded targets don't reach the row above.
+                var place = centre+new Vector2((index%columns-(inRow-1)*.5f)*(CounterWidth+6),(row-(rows-1)*.5f)*(CounterHeight+10));
                 target = place-t.Anchor;
                 t.Cluster = root;
             }
@@ -400,31 +406,41 @@ namespace Siltline
             if (wideness <= 0) return;
             int drawn = glyphs;
             opacity = wideness;
-            // Ticks from a pushed counter back to its unit go under every plate.
+            var hovered = play.Dragging ? null : play.Hovered;
+            var units = Units;
+            // At district zoom several anchors can fit under one plate. Only
+            // lead back to exposed ground, and emphasize the unit in focus.
             for (int k = 0; k < shownCount; ++k)
             {
-                ref var t = ref tracks[shown[k]];
-                if ((t.Rect.center-t.Ground).sqrMagnitude < 49) continue;
+                int id = shown[k];
+                ref var t = ref tracks[id];
                 var r = t.Rect;
-                var end = new Vector2(Mathf.Clamp(t.Ground.x,r.x+3,r.xMax-3),Mathf.Clamp(t.Ground.y,r.y,r.yMax));
-                Stroke(t.Ground,end,2.6f,shadow);
-                Stroke(t.Ground,end,1.1f,paper);
+                var end = new Vector2(Mathf.Clamp(t.Ground.x,r.x,r.xMax),Mathf.Clamp(t.Ground.y,r.y,r.yMax));
+                float length = (end-t.Ground).magnitude;
+                if (length<3) continue;
+                if (!t.Picked && units[id]!=hovered)
+                {
+                    float fade = Mathf.Clamp01(length*Scale/CounterHeight);
+                    Stroke(t.Ground,end,Mathf.Max(1,1/Scale),Fade(paper,.5f*fade));
+                    continue;
+                }
+                Stroke(t.Ground,end,3,shadow);
+                Stroke(t.Ground,end,Mathf.Max(1.5f,1/Scale),paper);
                 if (t.Ground==t.Anchor)
                 {
                     Dot(t.Ground,6,ink);
-                    Dot(t.Ground,3.5f,friendlyMark);
+                    Dot(t.Ground,3.5f,amber);
                 }
             }
             // The unit a click would pick: its counter, its close label or its people.
-            var hovered = play.Dragging ? null : play.Hovered;
-            var units = Units;
             for (int k = 0; k < shownCount; ++k)
             {
                 int id = shown[k];
                 var g = units[id];
                 ref var t = ref tracks[id];
-                bool over = CounterShown(id) && Hitbox(Grow(t.Rect,CounterPad),Action.Unit,null,id);
-                Counter(g,t.Rect,play.Selection.Contains(g),over || hovered==g);
+                var hit = new Rect(t.Rect.center-counterHitSize*.5f,counterHitSize);
+                bool over = CounterShown(id) && Hitbox(hit,Action.Unit,null,id);
+                Counter(g,t.Rect,t.Picked,over || hovered==g);
                 if (over) hint = counterHint = Join(g.Call,"  /  ",TaskLine(g,w-Side-120,out _));
             }
             opacity = 1;
@@ -433,43 +449,39 @@ namespace Siltline
 
         void Counter(Group g,Rect r,bool picked,bool hot)
         {
-            var side = g.Party >= 0 ? amber : friendlyMark;
+            Shade(r,hot ? raised : picked ? slate : Fade(ink,.88f),ink,true);
+            if (picked) Block(r.x+1,r.y+4,3,r.height-10,amber);
             if (g.Contact || g.PinnedDown)
             {
-                Border(Grow(r,4),Fade(ink,.8f),1);
-                Border(Grow(r,3),accent,2);
-                // Pinned: a heavy bar over the frame, readable without colour.
-                if (g.PinnedDown)
-                {
-                    Block(r.x-4,r.y-8,r.width+8,5,ink);
-                    Block(r.x-3,r.y-7,r.width+6,3,accent);
-                }
+                Border(Grow(r,1),accent,2);
+                if (g.PinnedDown) Block(r.x-1,r.y-2,r.width+2,4,accent);
             }
-            if (picked) Border(Grow(r,1.5f),white,2);
-            else Border(Grow(r,1),Fade(ink,.9f));
-            Paint(r,hot ? raised : ink);
-            if (hot && !picked) Border(r,Fade(paper,.6f));
-            Block(r.x,r.y,2,r.height,side);
-            Icon(Insignia(g.Role),r.x+3,r.y+1,20,picked ? white : side);
-            // Strength only once someone is missing: people present out of the full number.
-            float share = g.Reports.Length > 0 ? Mathf.Clamp01(g.Present/(float)g.Reports.Length) : 0;
-            if (share < 1)
+
+            // Keep both alerts inside their own plate, clear of the next row
+            // and the neighbouring unit's silhouette even in a full grid.
+            bool hurt = g.Wounded>0 || g.Damaged;
+            bool alerts = hurt || g.Pending;
+            float size = alerts || g.PinnedDown ? 22 : 24;
+            float x = alerts ? r.x+14 : r.center.x;
+            var tint = !g.Ready ? quiet : g.Party>=0 ? amber : hot || picked ? white : paper;
+            Icon(Insignia(g.Role),x-size*.5f,r.y+12-size*.5f,size,tint);
+            if (hurt)
             {
-                Block(r.x,r.yMax,r.width,3,ink);
-                Block(r.x,r.yMax+.5f,r.width*share,2,share < .5f ? accent : amber);
+                Block(r.xMax-10,r.y+6,8,3,accent);
+                Block(r.xMax-7.5f,r.y+3.5f,3,8,accent);
             }
-            if (g.Pending)
-            {
-                Dot(new Vector2(r.xMax,r.y),10,ink);
-                Dot(new Vector2(r.xMax,r.y),7,amber);
-            }
-            if (g.Wounded > 0 || g.Damaged)
-            {
-                var mark = new Rect(r.x-4,r.y-4,10,10);
-                Paint(mark,accent);
-                Block(mark.x+4,mark.y+2,2,6,white);
-                Block(mark.x+2,mark.y+4,6,2,white);
-            }
+            if (g.Pending) Dot(new Vector2(r.xMax-6,r.y+17),7,amber);
+
+            // Use the last roll call for people and the same reported hull
+            // as the unit card. A vehicle has only one slot, even when damaged.
+            int full = g.Stats.Human ? g.Reports.Length : Profile.Durability(g.Role);
+            int left = g.Stats.Human ? g.Present : g.Hull;
+            float share = full>0 ? Mathf.Clamp01(left/(float)full) : 0;
+            var bar = new Rect(r.x+4,r.yMax-4,r.width-8,Mathf.Max(2,1/Scale));
+            if (share<1) Paint(bar,Fade(paper,.27f));
+            if (share<=0) return;
+            bar.width = Mathf.Max(1/Scale,bar.width*share);
+            Paint(bar,share<.5f ? accent : share<1 ? amber : friendlyMark);
         }
 
         static readonly Vector2[] ringOffsets=BuildRingOffsets();
@@ -558,18 +570,22 @@ namespace Siltline
                 var p = cluster.At;
                 var c = play.Picture[cluster.First];
                 bool hot = m == over;
-                Dot(p,27,ink);
-                Dot(p,25,Fade(accent,.28f),true);
+                Dot(p,27,hot ? raised : ink);
                 float left = cluster.InSight ? 1 : 1-Mathf.Clamp01(cluster.Age/(float)CommandPost.Expiry);
-                float extent=24*left;
-                int steps = Mathf.CeilToInt(extent);
-                for (int s = 0; s < steps; ++s)
+                // A full report ring is already on the sheet. Only a fading
+                // report needs a partial arc built from individual strokes.
+                Dot(p,26,left==1 ? accent : Fade(accent,.28f),true);
+                if (left<1)
                 {
-                    var end=s+1<=extent ? ringOffsets[s+1] : RingOffset(extent);
-                    Stroke(p+ringOffsets[s],p+end,2.4f,accent);
+                    float extent=24*left;
+                    int steps = Mathf.CeilToInt(extent);
+                    for (int s = 0; s < steps; ++s)
+                    {
+                        var end=s+1<=extent ? ringOffsets[s+1] : RingOffset(extent);
+                        Stroke(p+ringOffsets[s],p+end,2.4f,accent);
+                    }
                 }
-                if (hot) Dot(p,19,raised);
-                Icon(Insignia(c.Shape),p.x-8,p.y-8,16,accent);
+                Icon(Insignia(c.Shape),p.x-9,p.y-9,18,accent);
                 // One pip for each merged report, a bar beyond four; the count is on hover.
                 int pips = Mathf.Min(cluster.Count,4);
                 float row = pips*6-2;

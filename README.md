@@ -262,15 +262,25 @@ a dedicated squad.
 
 ## Map views
 
-Select **Control** or **Supply** below the small map, or open **M** and use
-the tabs. Use **Show control on the field** or **Show supply on the field**
-to keep the overlay while giving orders. Click the highlighted tab to reopen its map.
-Use the × beside that tab to remove the overlay.
+Zoom out to see control fade in automatically on the terrain and minimap.
+The **Control** tab shows the same estimate. Mint marks friendly ground,
+coral marks enemy ground and amber marks contested ground. Neutral ground
+stays clear.
 
-**Control** estimates friendly, enemy, contested and unclaimed ground from
-known sites and the last 30 seconds of reports. Hover to inspect the area
-within 60 m. In Town Control, flags take precedence inside each capture circle.
-Click a town in the list to focus the camera there.
+The estimate uses known bases, towns held by either side and the last
+30 seconds of unit reports. It extends farther along roads. Steep slopes
+and trees limit its reach, and rivers block it except at bridges. Inside a
+capture circle, the flag takes precedence, even when neutral. The overlay
+has no effect on building placement, visibility or scoring.
+
+Select **Control** or **Supply** below the minimap or press **M** and use
+the tabs. In **Control**, hover to inspect reports within 60 m or click
+a town to focus on it.
+
+Field overlays appear only in select mode. **Keep control at close zoom**
+pins the colors as you zoom in. **Show supply on the field** replaces
+control with supply routes. Choose **Unpin control** to restore automatic
+zoom behavior. Use **Remove field overlay** to unpin supply routes.
 
 Choose **Send truck** on a unit or outpost to start a repeating delivery.
 **Freight 01** starts with 360 stores. A free truck and pickup are chosen

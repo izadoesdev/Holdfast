@@ -299,32 +299,51 @@ namespace Siltline
             if (Clinic!=null && (Clinic.Lost || Clinic.Host?.Collapsed==true)) Clinic=null;
         }
 
-        // The top edge answers what we have, how the battle is going and
-        // whether the clock is running. Navigation stays put as drawers change.
+        // Clip the corners without layering translucent fills over each other.
+        void TopPlate(Rect r,bool hot=false)
+        {
+            var tint=hot ? raised : Fade(ink,.90f);
+            const float cut=3;
+            float left=r.x, right=r.xMax, top=r.y, bottom=r.yMax;
+            Quad(new(left+cut,top),new(right-cut,top),new(right,top+cut),new(left,top+cut),tint,default);
+            Block(left,top+cut,r.width,r.height-2*cut,tint);
+            Quad(new(left,bottom-cut),new(right,bottom-cut),new(right-cut,bottom),new(left+cut,bottom),tint,default);
+        }
+
+        void TopButton(Rect cell,string label,Action action,string help)
+        {
+            bool active=OpenPanel==action;
+            bool hot=Hitbox(cell,action,active?"Close   Esc":help);
+            var face=new Rect(cell.x+4,cell.center.y-16,cell.width-8,32);
+            TopPlate(face,hot);
+            Text(label,face.center.x,face.center.y,15,hot?white:paper,
+                active?Type.Heavy:Type.Book,Align.Center,max:face.width-6);
+            if (active) Block(face.center.x-16,face.yMax-2,32,2,amber);
+        }
+
+        // Inset only the ink. The entire reserved edge still catches clicks,
+        // and controls stay under the pointer as the drawers change.
         void FieldBar()
         {
             float x=w-DockWidth;
-            var bar=new Rect(ExpandedMap?x:0,0,ExpandedMap?DockWidth:w,BarHeight);
-            Paint(bar,ink);
-            Hitbox(bar,Action.Block);
+            Hitbox(ExpandedMap ? new Rect(x,0,DockWidth,BarHeight) : roster,Action.Block);
             if (!ExpandedMap)
             {
+                TopPlate(new Rect(8,8,StockWidth-8,BarHeight-8));
                 ResourcesBar(0,0,StockWidth);
                 if (page==Action.ToggleScore) Objective();
                 else ScoreSummary(ObjectiveCenter);
             }
             Playback(new Rect(x+5,6,DockWidth-72,BarHeight-12));
-            TextLink(new Rect(w-64,6,64,BarHeight-12),"Menu",Action.Menu,0,paper,
+            TopButton(new Rect(w-64,6,64,BarHeight-12),"Menu",Action.Menu,
                 play.Lan.Active?"Local menu   Esc":"Pause menu   Esc");
 
             var nav=new Rect(x,BarHeight,DockWidth,2*NavRow);
-            Paint(nav,ink);
             Hitbox(nav,Action.Block);
             void Link(int index,string label,Action action,string help)
             {
                 var cell=new Rect(nav.x+index%3*(DockWidth/3),nav.y+index/3*NavRow,DockWidth/3,NavRow);
-                bool active=OpenPanel==action;
-                TextLink(cell,label,action,0,active?amber:paper,active?"Close   Esc":help);
+                TopButton(cell,label,action,help);
             }
             if (play.Prefs.Roster.Enabled)
                 Link(0,Phrase("Units ({0})",rosterUnits.Count),Action.ToggleRoster,"Select a unit   /   Select again to locate it");
@@ -338,7 +357,7 @@ namespace Siltline
             if (companyHidden && !Dispatches && FieldLayer!=MapLayer.Field)
             {
                 var pin=new Rect(x+1,DrawerTop+AirRow,DockWidth-1,36);
-                StationButton(pin,FieldLayer==MapLayer.Supply?"Remove supply overlay":"Remove control overlay",
+                StationButton(pin,FieldLayer==MapLayer.Supply?"Remove supply overlay":"Unpin control",
                     Action.PinLayer,0,ice);
             }
         }
@@ -348,28 +367,35 @@ namespace Siltline
             var f=Game.Own;
             int used=Game.Count+f.Reserved;
             float unit=width/StockWidth;
-            void Stock(float start,float size,string label,string value,int icon,Color32 tint,string help)
+            Rect Stock(float start,float size,string label,string value,int icon,Color32 tint,string help,string gain=null)
             {
                 var r=new Rect(x+start*unit,y,size*unit,BarHeight-1);
-                bool hot=Hitbox(r,Action.Block,help);
-                if (hot) Paint(r,slate);
-                float left=r.x+10;
+                float left=r.x+(start==0?18:9)*unit;
+                float right=r.xMax-6;
+                if (Hitbox(r,Action.Block,help))
+                    Block(left-5,y+11,right-left+10,BarHeight-14,Fade(paper,.10f));
+                Text(label,left,y+40,13,ice,Type.Heavy,spacing:.45f,max:right-left);
                 if (icon>=0)
                 {
-                    Icon(icon,left,r.center.y-10,20,tint);
-                    left+=26;
+                    Icon(icon,left,y+12,18,ice);
+                    left+=22;
                 }
-                float space=r.xMax-left-5;
-                Text(label,left,r.y+14,13,quiet,max:space);
-                Text(value,left,r.y+34,19,tint,Type.Heavy,max:space);
+                if (gain!=null)
+                {
+                    float space=Mathf.Min(Length(gain,14,Type.Heavy),(right-left)*.4f);
+                    Text(gain,right,y+21,14,calm,Type.Heavy,Align.Right,max:space);
+                    right-=space+4;
+                }
+                Text(value,left,y+21,20,tint,Type.Heavy,max:right-left);
+                return r;
             }
-            Stock(0,105,"Supplies",Number((int)Game.Supplies),11,paper,
+            Stock(0,105,"SUPPLIES",Number((int)Game.Supplies),11,white,
                 Join(Phrase("{0} supplies and ",f.DeliveryStores),Phrase("{0} people every ",f.DeliveryRecruits),
                     Phrase("{0}s after the first truck",Game.Inbound.Interval)));
-            Stock(105,94,"People",Number(Game.Personnel),12,ice,
+            Stock(105,94,"PEOPLE",Number(Game.Personnel),12,white,
                 Join(Phrase("Next truck brings {0} people",f.NextRecruits),
                     Phrase(" / Then {0} per truck",f.DeliveryRecruits)," / Shared by buildings, units and replacements"));
-            Stock(199,74,"Unit slots",Pair(used,Game.Slots),-1,used>=Game.Slots?accent:paper,
+            Stock(199,74,"SLOTS",Pair(used,Game.Slots),-1,used>=Game.Slots?accent:white,
                 Join(Phrase("{0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
                     Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)));
             var study=f.ActiveStudy??f.NextProject;
@@ -377,8 +403,6 @@ namespace Siltline
             if (f.ActiveStudy!=null)
                 status=status==null ? Minutes(f.StudySecondsLeft) : Join(status,"   /   ",Minutes(f.StudySecondsLeft));
             else status??=f.AutoResearch ? "Auto research on" : "Choose studies in Research   U";
-            Stock(273,101,"Research",Phrase("{0} RP",f.ResearchPoints),-1,paper,
-                study==null?status:Join(study.Name,"   /   ",status));
             int earned=f.EarnedPoints;
             if (earned!=lastEarned)
             {
@@ -387,9 +411,10 @@ namespace Siltline
                 lastEarned=earned;
                 awardUntil=Time.unscaledTime+2.5f;
             }
-            if (award>0 && Time.unscaledTime<awardUntil)
-                Text(Phrase("+{0}",award),x+width-4,y+14,14,calm,Type.Heavy,Align.Right,max:Mathf.Max(12,101*unit-70));
-            if (study!=null) Block(x+273*unit,y+BarHeight-3,101*unit*f.StudyProgress,3,f.HasLab?ice:quiet);
+            var research=Stock(273,101,"RESEARCH",Phrase("{0} RP",f.ResearchPoints),-1,white,
+                study==null?status:Join(study.Name,"   /   ",status),
+                award>0 && Time.unscaledTime<awardUntil ? Phrase("+{0}",award) : null);
+            if (study!=null) Block(research.x+6,research.yMax-2,(research.width-12)*f.StudyProgress,2,f.HasLab?ice:quiet);
         }
 
         void Playback(Rect bar)
@@ -397,11 +422,12 @@ namespace Siltline
             bool paused=play.Paused;
             var pause=new Rect(bar.x,bar.y,90,bar.height);
             bool hot=Hitbox(pause,Action.Pause,play.Lan.Active?"Space pauses or resumes for everyone":paused?"Resume   Space":"Pause   Space");
-            if (hot) Paint(pause,raised);
+            TopPlate(new Rect(pause.x,pause.y+4,pause.width-2,pause.height-8),hot);
             var tint=paused?amber:white;
             Icon(paused?13:14,pause.x+6,pause.center.y-9,18,tint);
             Text(paused?"Resume":"Pause",pause.x+28,pause.center.y,15,tint,Type.Heavy,max:pause.width-34);
             var track=new Rect(pause.xMax+4,bar.y,bar.width-pause.width-4,bar.height);
+            TopPlate(new Rect(track.x,track.y+4,track.width,track.height-8));
             float pitch=track.width/(FieldGame.MaxSpeed+1);
             for (int step=0;step<=FieldGame.MaxSpeed;step++)
             {
@@ -412,8 +438,9 @@ namespace Siltline
                 if (over)
                     hint=Join(paused?"Set resume speed to ":"Play at ",rate,"   /   [ ] change speed",
                         Phrase("   /   Period toggles 1x and {0}x",play.Prefs.Fast.Value));
-                if (over) Paint(cell,raised);
-                Text(rate,cell.center.x,cell.center.y,15,active?amber:over?white:quiet,
+                if (over) Block(cell.x+1,cell.y+6,pitch-2,cell.height-12,Fade(paper,.12f));
+                if (active) Block(cell.x+6,cell.yMax-6,pitch-12,2,amber);
+                Text(rate,cell.center.x,cell.center.y,15,active?amber:over?white:ice,
                     active?Type.Heavy:Type.Book,Align.Center,max:pitch-3);
             }
         }
@@ -1684,31 +1711,42 @@ namespace Siltline
             var rules=Game.Rules;
             var bar=new Rect(cx-215,0,430,BarHeight-1);
             bool hot=Hitbox(bar,Action.ToggleScore,"Show objective details");
-            if (hot) Paint(bar,slate);
             bool timed=rules.Deadline>0;
             bool elapsed=play.Prefs.Clock.Enabled;
             bool clock=timed || elapsed || play.Prefs.Lighting.Value==VideoSettings.Cycle;
+            var score=new Rect(bar.x,8,bar.width-(clock?100:0),BarHeight-8);
+            TopPlate(score,hot);
+            float mid=score.center.x;
+            string details="BASES";
             if (rules.Towns)
             {
-                Text(Objective(rules,Game.Map.Layout),bar.x+14,15,16,paper,Type.Heavy,max:232);
-                Crest(Game.Own.Faction,bar.x+14,28,14,ice);
-                Text(Join(FactionName(Game.Own.Faction),"  ",Number(Game.OwnScore)),bar.x+33,35,16,ice,Type.Heavy,max:89);
-                Crest(Game.Foe.Faction,bar.x+130,28,14,accent);
-                Text(Join(FactionName(Game.Foe.Faction),"  ",Number(Game.FoeScore)),bar.x+149,35,16,accent,Type.Heavy,max:94);
+                if (hot) hint=Join(Objective(rules,Game.Map.Layout),"   /   Show objective details");
+                details=Phrase(Game.Map.Layout.OpenCountry?"FLAGS · GOAL {0}":"TOWNS · GOAL {0}",rules.TownTarget);
+                Crest(Game.Own.Faction,score.x+12,13,16,OwnerTint(Game.Viewer));
+                Crest(Game.Foe.Faction,score.xMax-28,13,16,OwnerTint(-Game.Viewer));
+                Text(Number(Game.OwnScore),score.x+34,21,21,white,Type.Heavy,max:62);
+                Text(Number(Game.FoeScore),score.xMax-34,21,21,white,Type.Heavy,Align.Right,max:62);
+                Text(Upper(FactionName(Game.Own.Faction)),score.x+12,40,13,ice,Type.Heavy,spacing:.45f);
+                Text(Upper(FactionName(Game.Foe.Faction)),score.xMax-12,40,13,ice,Type.Heavy,Align.Right,.45f);
+                for (int i=0;i<Game.Towns.Count;i++)
+                    TownDiamond(i,new Vector2(mid+(i-(Game.Towns.Count-1)*.5f)*24,21),10);
             }
             else
-            {
-                Text(Objective(rules,Game.Map.Layout),bar.x+8,bar.center.y,15,paper,max:clock?244:320);
-            }
+                Text(Objective(rules,Game.Map.Layout),mid,21,15,white,Type.Heavy,Align.Center,max:score.width-24);
+            float label=Length(details,13,Type.Heavy,.45f);
+            Text(details,mid-8-label*.5f,40,13,ice,Type.Heavy,spacing:.45f);
+            var tip=new Vector2(mid+label*.5f+4,42);
+            Stroke(tip+new Vector2(-4,-4),tip,2,hot?amber:ice);
+            Stroke(tip,tip+new Vector2(4,-4),2,hot?amber:ice);
             if (clock)
             {
+                var timer=new Rect(score.xMax+6,score.y,94,score.height);
+                TopPlate(timer,hot);
                 int seconds=timed?(rules.Deadline-Game.Ticks+19)/20:Game.Ticks/20;
                 string time=timed || elapsed ? TownTime(Mathf.Max(0,seconds)) : Minutes((int)(VideoSettings.Hour(play.Phase)*60));
-                Text(timed?"Time left":elapsed?"Elapsed":"Local time",bar.xMax-126,14,14,quiet,align:Align.Center);
-                Text(time,bar.xMax-126,34,17,timed && seconds<=60?accent:white,Type.Mono,Align.Center,max:74);
+                Text(time,timer.center.x,21,19,timed && seconds<=60?accent:white,Type.Mono,Align.Center,max:82);
+                Text(timed?"TIME LEFT":elapsed?"ELAPSED":"LOCAL TIME",timer.center.x,40,13,ice,Type.Heavy,Align.Center,.45f);
             }
-            string details=rules.Towns ? Game.Map.Layout.OpenCountry?"Flags":"Towns" : "Bases";
-            TextLink(new Rect(bar.xMax-80,7,72,37),details,Action.ToggleScore,0,paper,"Show objective details");
         }
 
         // Expanded objectives keep the score in place and expose map targets.
@@ -1716,13 +1754,12 @@ namespace Siltline
         {
             float cx=ObjectiveCenter;
             var close=new Rect(cx-64,objectiveBounds.yMax-40,128,34);
-            StationButton(close,"Close   Esc",Action.Back,0,paper,"Return to the field");
-            Block(cx-215,0,430,3,amber);
+            TopButton(close,"Close   Esc",Action.Back,"Return to the field");
             if (Game.Rules.Towns) { TownBoard(cx); return; }
             var r = new Rect(cx-200,12,400,54);
-            PanelPlate(r,ink);
-            if (CanFold) Hitbox(r,Action.ToggleScore,"Hide objective details");
-            Block(r.x,r.y,r.width,2,Game.Winner!=0?amber:steel);
+            Hitbox(r,Action.Block);
+            bool hot=CanFold && Hitbox(r,Action.ToggleScore,"Hide objective details");
+            TopPlate(r,hot);
             int left=(Game.Rules.Deadline-Game.Ticks+19)/20;
             bool both=play.Prefs.Clock.Enabled && Game.Rules.Deadline>0;
             Text(Objective(Game.Rules,Game.Map.Layout),r.x+12,r.y+40,14,paper,Type.Heavy,max:both?244:309);
@@ -1744,7 +1781,7 @@ namespace Siltline
                     Game.Viewer>0 && Game.Rules.Mode==BattleMode.Holdout?"Losing Alder ends the battle.":"Lose every FOB and you lose.":
                     Game.Viewer<0 && Game.Rules.Mode==BattleMode.Holdout?"Take Alder before the deadline.":
                     Game.Viewer>0 && Game.Rules.Mode==BattleMode.Breakthrough?"Take Thorn before the deadline.":"Take every enemy FOB to win.",0);
-                ControlFace(cell,over);
+                if (over) Paint(cell,Fade(paper,.12f));
                 var tint = i==0?friendlyMark:accent;
                 Icon(10,cell.x+6,cell.y+4,16,tint);
                 Text(i==0?"YOUR FOBS":"ENEMY FOBS",cell.x+28,cell.y+12,13,paper,Type.Heavy);

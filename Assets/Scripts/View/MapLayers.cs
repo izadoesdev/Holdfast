@@ -67,7 +67,7 @@ namespace Siltline
         static readonly Color32[] zoneInk={new(182,174,159,255),territoryFriendly,territoryEnemy,new(244,210,144,255)};
         static readonly int territoryMap=Shader.PropertyToID("_TerritoryMap"), territoryWeight=Shader.PropertyToID("_TerritoryWeight");
         Texture2D territory;
-        (int tick,int viewer,int? observer,bool revealed) control;
+        (int tick,int viewer,int? observer,bool revealed,int flags) control;
 
         // Blue holds a static crossing cost. Use only the published district,
         // never pathfinding obstacles, live traffic or unseen construction.
@@ -163,17 +163,32 @@ namespace Siltline
 
         bool Current(Group g) => g.ReportedAt>=0 && g.LostAt<0 && !g.Safe && Game.Ticks-g.ReportedAt<=ReportLife;
         bool Current(Sighting report) => Game.Ticks-report.At<=ReportLife;
-        static int Zone(Color32 s) => (s.r>=BorderLevel?1:0) | (s.g>=BorderLevel?2:0);
-        internal byte ZoneAt(Vector2 p) => (byte)Zone(influence[CellAt(p)]);
+        static byte Zone(float own,float foe) => (byte)((own>=BorderLevel-.5f?1:0) | (foe>=BorderLevel-.5f?2:0));
+        internal byte ZoneAt(Vector2 p)
+        {
+            // Match the bilinear texture lookup on either side of a frontier.
+            float x=Mathf.Clamp(p.x/Cell-.5f,0,Across-1), y=Mathf.Clamp(p.y/Cell-.5f,0,Down-1);
+            int i=(int)y*Across+(int)x, dx=(int)x==Across-1?0:1, dy=(int)y==Down-1?0:Across;
+            var a=influence[i]; var b=influence[i+dx];
+            var c=influence[i+dy]; var d=influence[i+dy+dx];
+            float u=x-(int)x,v=y-(int)y;
+            float Blend(float l,float r,float t,float s) => Mathf.Lerp(Mathf.Lerp(l,r,u),Mathf.Lerp(t,s,u),v);
+            return Zone(Blend(a.r,b.r,c.r,d.r),Blend(a.g,b.g,c.g,d.g));
+        }
         internal bool ContestedAt(Vector2 position) => ZoneAt(position)==3;
 
         void RefreshFieldControl()
         {
             bool revealed=play.View.RevealEnemies;
             int? observer=revealed || play.SelectedPerson<0 ? null : play.First.Reports[play.SelectedPerson].Key;
-            if (control.viewer==Game.Viewer && control.revealed==revealed && control.observer==observer &&
+            // Public claims can change immediately before the player pauses.
+            int flags=0;
+            if (Game.Rules.Towns)
+                foreach (var town in Game.Towns)
+                    flags=flags*4+(town.Contested ? 3 : town.Owner+1);
+            if (control.flags==flags && control.viewer==Game.Viewer && control.revealed==revealed && control.observer==observer &&
                 (uint)(Game.Ticks-control.tick)<5) return;
-            control=(Game.Ticks,Game.Viewer,observer,revealed);
+            control=(Game.Ticks,Game.Viewer,observer,revealed,flags);
             for (int i=0;i<influence.Length;i++) influence[i].r=influence[i].g=0;
             foreach (var site in Game.Sites)
                 if (site.Node && !site.Lost) Presence(site.Position,Skirmish.BaseReach(site),true);
@@ -196,7 +211,7 @@ namespace Siltline
             if (Game.Rules.Towns)
                 foreach (var town in Game.Towns) Flag(town);
             System.Array.Clear(totals,0,totals.Length);
-            foreach (var s in influence) totals[Zone(s)]++;
+            foreach (var s in influence) totals[Zone(s.r,s.g)]++;
 
             if (!territory)
             {
@@ -320,8 +335,8 @@ namespace Siltline
                     var town=Game.Towns[i];
                     var b=new Rect(r.x,y0+16+pitch*i,r.width,pitch);
                     if (Hitbox(b,Action.TownLabel,TownHint(town),i)) Paint(b,raised);
-                    var tint=town.Contested?amber:OwnerTint(town.Owner);
-                    Dot(new Vector2(r.x+10,b.center.y),9,tint,ring:town.Owner==0);
+                    var tint=TownTint(town);
+                    TownDiamond(i,new Vector2(r.x+10,b.center.y),10);
                     Text(town.Name,r.x+25,b.center.y,15,paper,Type.Heavy,max:125);
                     Text(TownStatus(town),r.xMax-4,b.center.y,14,tint,Type.Heavy,Align.Right,max:155);
                     TownProgress(town,r.x,b.yMax-2,r.width,2);
