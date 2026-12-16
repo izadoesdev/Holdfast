@@ -12,18 +12,26 @@ def truck():
     m.block((0,.776,0),(1.473,.409,7.988),"coal",.087)
     m.rounded((0,.908,-4.114),(2.499,.284,.263),"steel",.052)
     m.hull([(1.072,2.041,1.588,.152,0,-2.216),(1.899,2.189,1.622,.162,0,-2.221),
-            (2.783,2.078,1.393,.154,0,-2.129)],"hull","armor",
-           {(1,i):"glass" for i in (0,2,6)})
+            (1.951,2.068,1.507,.15,0,-2.221),(2.709,1.98,1.329,.145,0,-2.139),
+            (2.78,2.11,1.431,.154,0,-2.139)],"hull","armor",
+           {(2,i):"glass" if i in (0,2,6) else "trim" for i in range(8)})
     m.rounded((0,2.838,-2.134),(2.237,.166,1.681),"armor",.065,cut=.165)
-    m.bar((0,1.875,-3.047),(0,2.799,-2.831),.061,.057,"hull")
+    m.bar((0,1.895,-3.009),(0,2.779,-2.817),.061,.088,"hull")
     for s in SIDES:
-        m.block((s*1.073,2.337,-1.673),(.093,.953,.195),"armor")
-        m.block((s*1.097,1.749,-2.039),(.054,.214,.924),"team")
+        m.bar((s*1.049,1.888,-2.829),(s*1.003,2.776,-2.661),.113,.111,"armor")
+        m.bar((s*1.053,1.888,-1.673),(s*1.012,2.776,-1.673),.118,.195,"armor")
+        m.block((s*1.074,1.666,-2.194),(.076,.452,1.147),"panel")
+        m.block((s*1.118,1.68,-2.194),(.029,.199,1.105),"team")
+        d.block((s*1.131,1.829,-1.811),(.052,.051,.212),"trim")
         m.block((s*1.149,.697,-1.657),(.474,.129,.641),"steel",.049,top="vent")
+        for z in (-1.883,-1.525):
+            m.bar((s*1.145,.692,z),(s*1.05,1.376,z),.068,.074,"alloy")
         m.rounded((s*.967,1.278,-4.056),(.486,.41,.177),"hull",.067)
         m.pipe((s*.962,1.329,-4.123),(s*.962,1.329,-4.212),.153,"rim",cap="lamp",n=14)
-        d.bar((s*.107,1.944,-3.042),(s*.764,2.21,-2.984),.029,.026,"alloy")
-        d.rounded((s*1.324,2.39,-2.845),(.169,.362,.115),"alloy",.037,side={(1,4):"glass"})
+        d.bar((s*.107,1.951,-3.002),(s*.764,2.21,-2.936),.029,.026,"alloy")
+        m.rounded((s*1.324,2.39,-2.845),(.169,.362,.115),"alloy",.037,side={(1,4):"glass"})
+        m.tube([(s*1.019,2.718,-2.683),(s*1.231,2.656,-2.873),
+                (s*1.323,2.523,-2.848)],.022,"steel",6)
     # Rounded bonnet with a crown down the spine and a recessed radiator.
     m.hull([(1.365,1.602,1.26,.137,0,-3.436),
             (1.821,1.542,1.264,.131,0,-3.441),
@@ -47,8 +55,6 @@ def truck():
             d.tube([(s*x,1.22,-4.127),(s*x,1.246,-4.222),
                     (s*x,1.43,-4.222),(s*x,1.449,-4.083)],.013,"alloy",5)
         m.rounded((s*1.053,1.383,-2.268),(.336,.113,1.532),"dust",.036)
-        d.tube([(s*1.056,2.718,-2.886),(s*1.231,2.656,-2.873),
-                (s*1.323,2.523,-2.848)],.022,"steel",6)
     # Mushroom air intake beside the driver's post, with a separate filter bowl.
     m.tube([(-.715,1.771,-3.08),(-.981,1.805,-3.12),
             (-1.074,1.928,-3.122),(-1.074,2.907,-3.122)],.068,"rubber",9)
@@ -64,51 +70,46 @@ def truck():
         d.tube([(s*.918,3.064,-2.664),(s*.918,3.214,-2.593),
                 (s*.918,3.214,-1.846),(s*.918,3.064,-1.774)],.023,"steel")
 
-
     open_bed(m)
     return m
 
 
 def open_bed(m):
-    # Match the receiving lift's deck, tailboard and two removable skids.
-    m.block((0,1.249,1.495),(2.486,.23,5.429),"dust",.04,top="plank")
-    machines.truck_gate(m)
-    load=machines.freight(m)
-    # The skids stay a single mesh. Recessed, alternating lids and latches
-    # keep the individual crates visible under the restraint straps.
-    for x in (-.56,.56):
-        for i,z in enumerate((-.467,.814,2.095,3.376)):
-            load.block((x,2.504,z),(.573,.041,.967),"olive" if i%2 else "plank",.042)
-            load.block((x,2.534,z+.169),(.253,.027,.171),"cream")
-            load.block((x,2.527,z-.497),(.206,.072,.086),"steel")
-    m.rounded((0,.971,4.11),(2.396,.201,.241),"trim",.027)
-    m.block((0,1.934,-1.191),(2.44,1.177,.097),"plank")
+    deck=machines.truck_gate(m)
+    _,gaps=machines.freight(m,deck,("plank","olive"))
+    net=m.joint("Canopy",(0,2.523,-1.167))
+    ties=m.joint("Canopy_Detail",net.pivot)
+    bow=m.joint("Bow_Detail",(0,2.527,4.061))
+    front,back=net.pivot.z,bow.pivot.z
+    for i in range(5):
+        m.block((0,deck+.116+i*.231,-1.191),(2.44,.225,.097),"plank")
     for s in SIDES:
         m.pipe((s*.989,.821,-1.02),(s*.989,.821,.756),.324,"armor",cap="alloy",n=14)
         for z in (-.794,.493):
             m.pipe((s*.989,.821,z),(s*.989,.821,z+.108),.339,"steel",n=14)
         for i in range(3):
             m.block((s*1.202,1.493+.256*i,1.476),(.083,.179,5.296),"plank" if i<2 else "hull")
-        for j in range(5):
-            z=-1.122+1.291*j
-            m.block((s*1.267,1.732,z),(.094,.991,.107),"alloy")
+        m.block((s*1.192,2.121,1.476),(.106,.064,5.296),"trim")
+        for z in (front,*gaps,back):
+            m.block((s*1.267,1.77,z),(.094,.916,.107),"alloy")
             for y in (1.496,1.752,2.008):
                 m.detail.pipe((s*1.299,y,z),(s*1.339,y,z),.033,"steel",n=6)
-        m.block((s*1.038,.756,3.736),(.521,.835,.068),"rubber")
-        m.block((s*.95,1,4.229),(.331,.133,.066),"red",.021)
-    # A light webbing net retracts on the same roller as the company's cover.
-    net=m.joint("Canopy",(0,2.523,-1.167))
-    ties=m.joint("Canopy_Detail",net.pivot)
-    for x in (-.957,0,.957):
-        net.block((x,2.542,1.468),(.081,.024,5.287),"web")
-    for z in (.177,1.451,2.723):
-        net.block((0,2.564,z),(2.228,.032,.076),"web")
+    # The net runs on the top rails even with the small lift skids under it.
+    for x in (-.897,0,.897):
+        net.block((x,2.49,(front+back)/2),(.082,.026,back-front),"web")
+    # Pull each pair of lashings forward to a shared buckle over the spine.
+    for z in gaps:
+        ties.block((0,2.532,z-.32),(.138,.047,.121),"steel")
         for s in SIDES:
-            ties.bar((s*1.096,2.533,z),(s*1.244,2.058,z),.053,.041,"web")
-    bow=m.joint("Bow_Detail",(0,2.527,4.061))
-    bow.pipe((-1.159,2.527,4.061),(1.159,2.527,4.061),.068,"web",n=10)
-    for x in (-.94,.94):
-        bow.pipe((x-.04,2.527,4.061),(x+.04,2.527,4.061),.086,"steel",n=8)
+            net.block((s*.56,2.515,z-.16),(1.165,.032,.092),"web",rot=rotation(0,-s*16))
+    for z in (*gaps,back):
+        for s in SIDES:
+            net.bar((s*1.102,2.519,z),(s*1.196,2.129,z),.041,.092,"web")
+            ties.block((s*1.174,2.224,z),(.068,.064,.119),"steel")
+    y=bow.pivot.y
+    bow.pipe((-1.159,y,back),(1.159,y,back),.044,"web",n=10)
+    for x in (-1.128,1.128):
+        bow.pipe((x-.033,y,back),(x+.033,y,back),.072,"steel",n=8)
 
 
 def ambulance():

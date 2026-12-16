@@ -722,34 +722,31 @@ def hauler():
     wheels(m,(-2.736,1.556,3.019),1.035,.57,.437)
     m.block((0,.786,.038),(1.388,.382,7.927),"coal",.096)
     fender(m,1.202,-4.04,-1.477,-2.736,.608,1.414,.741,"dust")
+    # The sill steps in to the glazing, then back out under the rolled roof.
     m.hull([(1.411,2.4,2.573,.13,0,-2.756),(1.981,2.452,2.621,.14,0,-2.762),
-            (2.784,2.342,2.275,.16,0,-2.652)],"hull","armor",
-           {(1,i):"glass" if i in (0,2,6) else "armor" for i in range(8)})
-    m.block((0,2.813,-2.658),(2.424,.139,2.347),"armor",.145,top="panel")
+            (2.026,2.34,2.531,.145,0,-2.779),(2.704,2.241,2.25,.15,0,-2.679),
+            (2.764,2.374,2.312,.15,0,-2.658)],"hull","armor",
+           {(2,i):"glass" if i in (0,2,6) else "trim" for i in range(8)})
+    m.rounded((0,2.813,-2.658),(2.424,.139,2.347),"armor",.036,cut=.145,top="panel")
     m.block((0,2.903,-2.979),(2.246,.058,.599),"team",.025)
     m.pipe((-.436,2.871,-2.134),(-.436,2.97,-2.134),.392,"armor",cap="hull",n=14)
-    m.block((0,1.567,-4.063),(1.437,.685,.153),"trim",.063,front="vent")
-    m.block((0,.947,-4.111),(2.493,.31,.278),"alloy",.098)
-    m.bar((0,1.966,-4.081),(0,2.813,-3.806),.075,.071,"trim")
+    m.rounded((0,1.567,-4.063),(1.437,.685,.153),"trim",.042,cut=.063,side={(1,0):"grille"})
+    m.rounded((0,.947,-4.111),(2.493,.31,.278),"alloy",.044,cut=.098)
+    m.bar((0,1.98,-4.069),(0,2.757,-3.799),.078,.098,"trim")
     lights(m,.956,1.334,-4.081)
-    m.block((0,1.249,1.495),(2.486,.23,5.429),"dust",.04,top="plank")
-    truck_gate(m)
-    m.block((0,1.003,4.089),(2.414,.19,.207),"trim",.028)
     for s in SIDES:
-        for z in (-3.702,-2.016,-1.688):
-            m.block((s*1.197,2.387,z),(.082,.852,.086),"armor")
+        for sill,roof in ((-3.89,-3.636),(-2.016,-2.016),(-1.688,-1.704)):
+            m.bar((s*1.192,1.971,sill),(s*1.146,2.761,roof),.108,.106,"armor")
         m.block((1.224*s,1.67,-2.761),(.061,.55,1.772),"panel")
         m.block((1.263*s,1.741,-2.806),(.03,.274,1.623),"team")
         m.block((s*1.294,1.89,-2.176),(.042,.068,.261),"trim")
-        m.bar((s*1.151,2.647,-3.627),(s*1.416,2.552,-3.771),.036,.036,"alloy")
+        m.bar((s*1.151,2.647,-3.651),(s*1.416,2.552,-3.771),.036,.036,"alloy")
         m.block((s*1.416,2.314,-3.771),(.134,.494,.12),"trim",.03)
         for y in (.524,.799):
             m.block((s*1.105,y,-1.739),(.446,.074,.433),"steel",top="vent")
         m.block((s*.972,.815,-.079),(.574,.596,1.811),"armor",.083,front="dust")
         for z in (-.687,.511):
             m.block((s*.973,.814,z),(.589,.643,.097),"alloy")
-        m.block((s*1.036,.836,3.751),(.449,.758,.072),"tire")
-        m.block((s*.951,1.011,4.207),(.394,.127,.053),"red")
         m.bar((s*.125,2.012,-4.084),(s*.637,2.272,-4.004),.031,.038,"coal")
     m.pipe((.981,1.119,-1.365),(.981,3.071,-1.365),.087,"coal",cap="night")
     m.pipe((.981,1.463,-1.365),(.981,2.652,-1.365),.129,"alloy")
@@ -759,68 +756,120 @@ def hauler():
 
 
 def truck_gate(m):
-    gate = m.joint("Gate",(0,1.365,4.171))
-    gate.block((0,1.675,4.171),(2.453,.602,.103),"panel",.04)
-    gate.block((0,1.739,4.23),(1.15,.159,.025),"hazard")
+    """Both beds meet the lift at the same sill. Leave travel above the rear tyres."""
+    deck = 1.364
+    m.block((0,1.133,1.45),(1.56,.34,5.34),"coal")
+    m.block((0,deck-.042,1.472),(2.486,.04,5.384),"dust",.04,top="trim")
+    m.block((0,1.213,-.185),(2.42,.184,2.01),"dust",.04)
+    m.block((0,1.185,3.935),(2.44,.243,.44),"dust",.035)
+    m.rounded((0,.995,4.103),(2.414,.205,.237),"trim",.028)
+
+    # The lift also instances this panel as its deck and arms. Taper the
+    # leading edge down to the hinge and keep both faces inside 2.453 x .602 x .103.
+    hinge = deck+.001
+    gate = m.joint("Gate",(0,hinge,4.171))
+    gate.hull([(hinge+.009,2.453,.043,0,0,4.1875),
+               (hinge+.16,2.453,.074,0,0,4.172),
+               (hinge+.611,2.453,.074,0,0,4.172)],"armor",side={(1,0):"panel",(1,2):"panel"})
+    gate.block((0,1.739,4.214),(1.15,.159,.017),"hazard")
     for s in SIDES:
-        gate.block((s*.87,1.86,4.246),(.24,.055,.064),"alloy")
-        gate.pipe((s*.76,1.36,4.223),(s*1.07,1.36,4.223),.047,"steel",n=8)
+        # Stagger the board ends. The steel skid paths continue onto the open gate.
+        for i,x in enumerate((.135,.405,.675,1.114)):
+            offset = .312*s*(-1)**i
+            ends = (-1.19,.56+offset,2.34+offset,4.09)
+            for a,b in zip(ends,ends[1:]):
+                m.block((s*x,deck-.013,(a+b)/2),(.259,.026,b-a-.009),"plank")
+        x = s*.897
+        m.block((x,deck-.013,1.45),(.174,.026,5.338),"steel")
+        gate.hull([(hinge+.009,.174,.009,0,x,4.165),
+                   (hinge+.16,.174,.022,0,x,4.1305),
+                   (hinge+.611,.174,.022,0,x,4.1305)],"steel")
+        gate.block((s*.405,1.748,4.133),(.083,.368,.021),"armor")
+        gate.block((s*.87,1.86,4.214),(.24,.055,.017),"alloy")
+        m.detail.pipe((s*.53,hinge,4.171),(s*.764,hinge,4.171),.028,"steel",n=8)
+        m.block((s*1.038,.808,3.751),(.52,.841,.072),"rubber")
+        m.block((s*.95,1,4.228),(.373,.143,.062),"red",.019)
+    return deck
 
 
 def canvas_bed(m):
+    deck = truck_gate(m)
+    rows, gaps = freight(m,deck,("cargo","olive"))
+    canopy = m.joint("Canopy",(0,1.96,-1.174))
+    ties = m.joint("Canopy_Detail",canopy.pivot)
+    bow = m.joint("Bow_Detail",(0,2.904,4.123))
+    hoops = (canopy.pivot.z,*gaps,bow.pivot.z)
+    m.block((0,1.986,-1.159),(2.359,1.268,.065),"armor",.03)
+    m.block((0,2.697,-1.159),(2.345,.16,.065),"louver")
+    # The front curtain closes the tilt above the headboard.
+    m.hull([(2.77,2.345,.073,0,0,-1.159),(2.839,2.331,.073,0,0,-1.159),(3.115,1.551,.073,0,0,-1.159),
+            (3.196,.242,.073,0,0,-1.159)],"canvas")
     for s in SIDES:
         m.block((s*1.207,1.673,1.474),(.117,.619,5.355),"armor",.021)
         m.block((s*1.26,1.953,1.474),(.06,.093,5.356),"hull")
-        for j in range(5):
-            z = -1.192+j*1.327
+        for z in hoops:
             m.block((s*1.263,1.661,z),(.073,.741,.089),"dust")
-            if j<4:
-                m.block((s*1.272,1.644,z+.664),(.019,.44,1.198),"panel")
-    # The hoop frame stays when the canvas folds away over the empty bed.
-    canopy = m.joint("Canopy",(0,1.96,-1.174))
-    outline = [(-1.22,1.96),(-1.22,2.738),(-1.107,2.971),(-.72,3.13),
-               (0,3.21),(.72,3.13),(1.107,2.971),(1.22,2.738),(1.22,1.96)]
-    for j in range(5):
-        z = -1.174+j*1.323
-        for (x,y),(u,v) in zip(outline, outline[1:]):
-            m.bar((x,y,z),(u,v,z),.054,.064,"web")
-            if j<4:
-                for k in range(2):
-                    a,b = z+k*.6615,z+(k+1)*.6615
-                    sag = -.044 if k else 0
-                    points = [(x,y+sag,a),(x,y-.044-sag,b),(u,v-.044-sag,b),(u,v+sag,a)]
-                    for side in SIDES:
-                        start = len(canopy.verts)
-                        canopy.verts.extend((u*(1+side*.007),v+side*.009,w) for u,v,w in points)
-                        canopy.face(tuple(range(start,start+4))[::side],"team" if j==1 and k==0 else "canvas")
-    m.block((0,2.416,-1.159),(2.359,1.012,.065),"canvas",.03)
-    m.hull([(2.839,2.331,.073,0,0,-1.159),(3.115,1.551,.073,0,0,-1.159),
-            (3.196,.242,.073,0,0,-1.159)],"canvas")
-    ties=m.joint("Canopy_Detail",canopy.pivot)
+        for a,b,z in zip(hoops,hoops[1:],rows):
+            m.block((s*1.272,1.644,(a+b)/2),(.019,.44,b-a-.117),"panel")
+            # Only the cloth and lacing gather. The cleat stays on the drop side.
+            m.detail.tube([(s*1.272,1.747,z-.074),(s*1.323,1.709,z-.074),
+                           (s*1.323,1.709,z+.074),(s*1.272,1.747,z+.074)],.02,"alloy",4)
+            canopy.bar((s*1.243,2.154,z),(s*1.298,1.717,z),.032,.083,"web")
+            ties.block((s*1.274,2.028,z),(.043,.059,.107),"steel")
+            ties.tube([(s*1.276,2.044,z),(s*1.304,1.939,z+.144),(s*1.316,1.711,z+.067),
+                       (s*1.309,1.679,z-.068),(s*1.299,1.94,z-.144),(s*1.276,2.044,z)],.014,"rope",5)
+
+    # Form each bay over its two supports. The swatch runs from the hem
+    # to the ridge on both slopes, independent of the number of subdivisions.
+    half = [(1.225,1.965,1),(1.225,2.682,.705),(1.186,2.949,.607),
+            (.994,3.147,.49),(.558,3.194,.32),(0,3.219,.091)]
+    profile = [(-x,y,v) for x,y,v in half[:-1]] + half[::-1]
+    for z in hoops:
+        m.tube([(x*.968,y-.048,z-.023) for x,y,_ in profile],.026,"alloy",4,False)
+    n = len(profile)
+    for j,(a,b) in enumerate(zip(hoops,hoops[1:])):
+        for side,steps in ((-1,2),(1,4)):
+            for k in range(steps+1):
+                t = k/steps
+                dip = sin(pi*t)
+                start = len(canopy.verts)
+                for x,y,_ in profile:
+                    u = x*(1+.012*dip+.005*side)
+                    canopy.verts.append((u,y-.045*dip+.006*side,a+(b-a)*t))
+                if k==0:
+                    continue
+                tile = "team" if j==1 and t<=.5 else "canvas"
+                for i in range(n-1):
+                    p = start+i
+                    v,w = profile[i][2],profile[i+1][2]
+                    uv = ((t-1/steps,v),(t,v),(t,w),(t-1/steps,w))
+                    canopy.smooth.append(len(canopy.faces))
+                    canopy.face((p-n,p,p+1,p+1-n)[::side],tile,uv[::side])
+
+    # Suspend the roll below the hoops so it clears each one on the way in.
+    _,y,z = bow.pivot
+    bow.pipe((-.936,y,z),(.936,y,z),.072,"canvasroll",n=12)
     for s in SIDES:
-        for z in (-.504,.827,2.145,3.468):
-            canopy.block((s*1.234,2.08,z),(.035,.21,.055),"web")
-            canopy.block((s*1.252,2.028,z),(.035,.059,.074),"steel")
-            ties.tube([(s*1.264,2.044,z),(s*1.299,1.939,z+.13),(s*1.305,1.72,z+.11),
-                       (s*1.296,1.695,z),(s*1.295,1.711,z-.115),(s*1.282,2.03,z)],.012,"rope",5)
-            ties.block((s*1.29,1.713,z),(.038,.052,.102),"alloy")
-    bow=m.joint("Bow_Detail",(0,2.904,4.123))
-    bow.pipe((-1.153,2.904,4.123),(1.153,2.904,4.123),.109,"tarp",n=14)
-    for x in (-1.025,-.51,.51,1.025):
-        bow.pipe((x-.035,2.904,4.123),(x+.035,2.904,4.123),.117,"web",n=14)
-        bow.block((x,2.952,4.22),(.074,.056,.042),"alloy")
-    freight(m)
+        x = s*.758
+        ties.block((x,3.037,z),(.077,.269,.026),"web")
+        bow.pipe((x-.043,y,z),(x+.043,y,z),.081,"web",n=10)
 
 
-def freight(m):
-    load = m.joint("Freight",(0,1.364,1.494))
+def freight(m, deck, lids):
+    """The lift copies this whole mesh. Keep the runners, lids and bands on the load."""
+    load = m.joint("Freight",(0,deck,1.494))
+    rows = tuple(-.467+i*1.281 for i in range(4))
     for x in (-.56,.56):
-        for z in (-.467,.814,2.095,3.376):
-            load.block((x,1.45,z),(1.091,.161,1.196),"plank")
-            load.block((x,2.006,z),(1.052,.964,1.145),"crate",.034,top="cargo")
-            for offset in (-.337,.337):
-                load.block((x+offset,2.015,z),(.065,.995,1.167),"web")
-    return load
+        for i,z in enumerate(rows):
+            load.block((x,deck+.13,z),(1.091,.058,1.196),"plank")
+            load.block((x,1.986,z),(1.052,.93,1.145),"crate",.034,top="cargo")
+            load.block((x,2.454,z),(.566,.034,.966),lids[i%2])
+            load.block((x,2.474,z+.169),(.253,.012,.171),"cream")
+            load.block((x,2.462,z-.497),(.206,.036,.086),"steel")
+            for u in (x-.337,x+.337):
+                load.block((u,deck+.051,z),(.163,.102,1.173),"wood")
+                load.block((u,1.971,z),(.086,1.01,1.19),"web")
+    return rows, tuple((a+b)/2 for a,b in zip(rows,rows[1:]))
 
 
 def cab_detail(m):
