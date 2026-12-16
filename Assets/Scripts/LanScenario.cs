@@ -12,6 +12,7 @@ namespace Siltline
         {
             var lan=field.Lan;
             const string local="127.0.0.1";
+            bool loopback=Flag("-lan-loopback");
             bool victoryReplay=Flag("-lan-victory-replay");
             bool countSet=Flag("-lan-players"), versus=victoryReplay || Flag("-lan-versus"), multi=countSet || versus;
             int players=2,seat=host ? 0 : 1;
@@ -40,6 +41,7 @@ namespace Siltline
             {
                 int index=Array.IndexOf(lan.Found,local);
                 if (index<0) return false;
+                if (loopback) Verify(lan.Found.Length==1,"unexpected host in local discovery");
                 var offer=lan.Offer(index);
                 return offer.Compatible && !offer.Battle && offer.Open==LanSession.MaxPlayers-seat;
             }
@@ -115,6 +117,7 @@ namespace Siltline
             field.Act(Action.Lan);
             yield return null;
             Verify(field.Menu==Panel.Lan && lan.Stage==LanStage.Browse,"no lobby");
+            if (loopback) Verify(lan.LocalAddress==local,"discovery used a network interface");
             if (multi)
             {
                 Verify(!victoryReplay || players==2,"victory replay needs two players");
