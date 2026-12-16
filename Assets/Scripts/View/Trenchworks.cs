@@ -424,10 +424,20 @@ namespace Siltline
             float length = (b-a).magnitude;
             var dir = (b-a)/length;
             var left = Vector2.Perpendicular(dir);
-            if (start == default) start = left;
-            if (end == default) end = left;
             run.Mid = (a+b)*.5f;
             run.Reach = 0;
+            if (start == default)
+            {
+                // Where a mitre won't fit, the brush rounds the outside between the two square ends.
+                if ((i > 0 || a == run.Points[cuts]) && !run.Open(a,LipHalf+Spill))
+                {
+                    var incoming = (a-run.Points[i == 0 ? cuts-1 : i-1]).normalized;
+                    float outside = Mathf.Sign(Vector2.Dot(incoming,left));
+                    RoundBank(a,Vector2.Perpendicular(incoming)*outside,(incoming-dir).normalized,left*outside);
+                }
+                start = left;
+            }
+            if (end == default) end = left;
             piece = i*977;
             int bay = run.Cuts[i].bay;
             bool bayStart = i == 0 || run.Cuts[i-1].bay != bay;
@@ -479,8 +489,8 @@ namespace Siltline
             if (bayStart && (!run.Ring || i%(Skirmish.PostRingSides/4)==1) && !run.Open(a,1.6f)) Props(run,i,a,dir,left);
             if (run.Points[0]!=run.Points[cuts])
             {
-                if (i == 0 && !run.Open(a,.6f)) Cap(a,-dir);
-                if (i == cuts-1 && !run.Open(b,.6f)) Cap(b,dir);
+                if (i == 0 && !run.Open(a,.6f)) RoundBank(a,left,-dir,-left);
+                if (i == cuts-1 && !run.Open(b,.6f)) RoundBank(b,-left,dir,left);
             }
             run.Cuts[i] = (bay,run.Reach);
         }
@@ -782,14 +792,15 @@ namespace Siltline
             }
         }
 
-        // Follow the brush's rounded end. This half-circle of earth comes
-        // off as soon as the next metre is dug or another cut opens the end.
-        void Cap(Vector2 end, Vector2 dir)
+        // Split the arc at its outward bisector so even a full end cap never
+        // interpolates between opposite directions through the centre of the cut.
+        void RoundBank(Vector2 at, Vector2 start, Vector2 middle, Vector2 end)
         {
-            var across = Vector2.Perpendicular(dir);
-            const float quarter = LipHalf*Mathf.PI*.5f;
-            Bank(end,end,-across,dir,quarter);
-            Bank(end,end,dir,across,quarter);
+            float half = LipHalf*Vector2.Angle(start,middle)*Mathf.Deg2Rad;
+            Bank(at,at,start,middle,half);
+            var join = crest[^1];
+            Bank(at,at,middle,end,half);
+            Debug.Assert(crest[0] == join && Vector2.Dot(start+end,middle) >= 0);
         }
 
         // One continuous cross section from the damp wall behind the boards
@@ -808,18 +819,20 @@ namespace Siltline
                 var outwards = i == spans ? end : Vector2.Lerp(start,end,t);
                 if (rounded && !joint) outwards.Normalize();
                 var normal = outwards.World(0).normalized;
-                int key = (int)Hash(at+outwards*LipHalf);
+                var rim = at+outwards*LipHalf;
+                var up = Landscape.BedNormal(field,rim);
+                int key = (int)Hash(rim);
                 float grain = Roll(seed,key,761);
                 var earth = soil*(.68f+grain*.64f);
                 int k = positions.Count;
-                Point(FloorHalf-.03f,-Depth-.04f,Vector3.up*.4f-normal,.19f);
-                Point(TopHalf-.08f+Roll(seed,key,762)*.08f,Roll(seed,key,763)*.12f-.09f,Vector3.up-normal,.62f);
-                Point(LipHalf-.04f-Roll(seed,key,764)*.09f,LipRise+(Roll(seed,key,765)-.5f)*.12f,Vector3.up,1.22f);
+                Point(FloorHalf-.03f,-Depth-.04f,up*.4f-normal,.19f);
+                Point(TopHalf-.08f+Roll(seed,key,762)*.08f,Roll(seed,key,763)*.12f-.09f,up-normal,.62f);
+                Point(LipHalf-.04f-Roll(seed,key,764)*.09f,LipRise+(Roll(seed,key,765)-.5f)*.12f,up,1.22f);
                 crest.Add(positions[^1]);
                 // Loose soil spreads between joints. Bury the shared edge at
                 // the same radius even where the next cut has less room.
                 float loose = joint ? 0 : spill*Roll(seed,key,766);
-                Point(LipHalf+loose,-.08f,Vector3.up+normal*.6f,.52f);
+                Point(LipHalf+loose,-.08f,up+normal*.6f,.52f);
 
                 void Point(float width, float height, Vector3 facing, float light)
                 {

@@ -153,7 +153,8 @@ Shader "Siltline/Amber ground"
                 o.breeze=.38*sin(_FieldTime*1.36-dot(p,float2(.23,.09)))
                         +.2*sin(_FieldTime*3.1-dot(p,float2(.47,-.38)));
                 o.clip = TransformWorldToHClip(o.world);
-                o.normal = TransformObjectToWorldNormal(normal);
+                // Refined edges carry the original triangle's interpolated normal.
+                o.normal = TransformObjectToWorldNormal(normal,false);
                 o.dirtFog = half4(mask.r, ComputeFogFactor(o.clip.z),mask.ba);
                 return o;
             }
@@ -166,7 +167,8 @@ Shader "Siltline/Amber ground"
                 half reliefWeight = 1-smoothstep(17,82,unity_OrthoParams.y);
                 half canopyWeight = smoothstep(58,90,unity_OrthoParams.y);
                 half3 albedo = 0;
-                half3 n = normalize(i.normal);
+                half3 grade = normalize(i.normal);
+                half3 n = grade;
                 half wet = 0, pool = 0;
                 half dug = smoothstep(.045,.46,i.dirtFog.x);
                 half4 ground = 0;
@@ -223,24 +225,26 @@ Shader "Siltline/Amber ground"
                     detail = lerp(detail,gravel,stones);
                     albedo = ground.rgb * (4.12h + .73h*furrow)*detail;
                     albedo *= 1+i.breeze*(1-soil)*(1-stones)*(.045h+.23h*cover.b);
-                    dug = smoothstep(.045,.46,i.dirtFog.x*(.84h+.64h*loam.g));
-                    albedo = lerp(albedo,half3(.36,.235,.157)*loam,dug);
+                    // The grain breaks up only the close edge. The distant blend
+                    // must reach the same brush mask when the scans drop out.
+                    half cut = smoothstep(.045,.46,i.dirtFog.x*(.84h+.64h*loam.g));
+                    albedo = lerp(albedo,half3(.36,.235,.157)*loam,cut);
+                    half earth=max(cut,lerp(soil,1,stones));
                     if (reliefWeight>0)
                     {
-                        float relief = lerp(detail.g,loam.g,dug)*lerp(.036,.054,stones)
+                        // Digging removes the old furrows, paving and ruts with the turf.
+                        float relief = detail.g*lerp(.036,.054,stones)
                                      + furrow*.012 + ground.g*.085 - soil*.023;
-                        n=ReliefNormal(n,xy,relief,reliefWeight);
+                        n=ReliefNormal(n,xy,lerp(relief,loam.g*.036,cut),reliefWeight);
                         // Capillary fringe at the river plane. Grit breaks up
                         // the waterline; raised stones dry before the silt.
-                        half exposed=lerp(soil,1,stones);
-                        float height=i.world.y+.19*(loam.g-.25)+stones*.24*(gravel.r-.19);
-                        wet=reliefWeight*exposed*(1-smoothstep(.035,.48,height));
+                        float height=i.world.y+.19*(loam.g-.25)+(1-cut)*stones*.24*(gravel.r-.19);
+                        wet=reliefWeight*earth*(1-smoothstep(.035,.48,height));
                         albedo*=lerp(half3(1,1,1),half3(.56,.63,.71),wet);
                     }
                     half3 weather=SurfaceWeather(xy);
                     if (any(weather.gb>0))
                     {
-                        half earth=max(dug,lerp(soil,1,stones));
                         half damp=weather.g*lerp(.34h,1,earth);
                         albedo*=1-half3(.38,.32,.26)*damp*(1-wet);
                         wet=max(wet,damp*reliefWeight);
@@ -248,12 +252,12 @@ Shader "Siltline/Amber ground"
                         {
                             // Water retreats into the same ruts and hollows as
                             // it dries. Use the terrain grade before fine relief.
-                            half slope=dot(i.normal.xz,i.normal.xz);
+                            half slope=dot(grade.xz,grade.xz);
                             half retention=1-smoothstep(_RainRetention.x,_RainRetention.y,slope);
                             // Only the water level moves. Tyres sample the same
                             // stationary hollows before the fine grain is added.
                             half bed=SAMPLE_TEXTURE2D_LOD(_FieldWeather,sampler_LinearRepeat,xy*_RainRetention.w,0).a;
-                            bed+=.52*(ground.g-.25)+.84*(loam.g-.25)+.13*stones+.1*furrow;
+                            bed+=.84*(loam.g-.25)+(1-cut)*(.52*(ground.g-.25)+.13*stones+.1*furrow);
                             half level=_RainRetention.z*weather.b;
                             pool=earth*retention*reliefWeight*saturate(4*weather.b)
                                 *(1-smoothstep(level-.046,level+.046,bed));
@@ -353,7 +357,7 @@ Shader "Siltline/Amber ground"
                 {
                     float height=i.world.y;
                     half high=smoothstep(2,18,height);
-                    half relief=clamp(dot(i.normal.xz,normalize(_MainLightPosition.xz)),-.53,.53);
+                    half relief=clamp(dot(grade.xz,normalize(_MainLightPosition.xz)),-.53,.53);
                     half3 valley=_Frostmill>0 ? half3(.67,.79,.9) : half3(.79,.91,.78);
                     albedo*=lerp(valley,half3(1.14,1.11,1.04),high)*(1+.49*relief);
                     if (unity_OrthoParams.y>92)
@@ -375,7 +379,7 @@ Shader "Siltline/Amber ground"
                 if (canopyWeight>0)
                 {
                     canopy=CrownShade(coverShade.r,xy)*canopyWeight;
-                    float2 stepXZ=3.55*sun.direction.xz/max(.62,dot(i.normal,sun.direction));
+                    float2 stepXZ=3.55*sun.direction.xz/max(.62,dot(grade,sun.direction));
                     float2 shift=stepXZ/_Vale.z;
                     half low=SAMPLE_TEXTURE2D_BIAS(_Canopy,sampler_Canopy,uv+shift,1.1).r;
                     half high=SAMPLE_TEXTURE2D_BIAS(_Canopy,sampler_Canopy,uv+shift*2,1.65).r;
@@ -384,7 +388,7 @@ Shader "Siltline/Amber ground"
                     diffuse*=1-min(.77h,shade);
                 }
                 half3 indirect = SkyFill()*half3(.31,.389,.493)
-                               *(.56h+.44h*saturate(i.normal.y)-.23h*canopy);
+                               *(.56h+.44h*saturate(grade.y)-.23h*canopy);
                 half3 color = albedo * (indirect + sun.color * diffuse * .59 + LampLight(i.world)+FlashLight(i.world,n));
                 if (wet>0)
                 {

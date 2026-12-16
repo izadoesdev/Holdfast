@@ -582,21 +582,10 @@ namespace Siltline
             }
         }
 
-        Color32 SurfaceMask(Vector2 p,byte cut)
-        {
-            Color32 mask=default;
-            if (winterWear!=null)
-            {
-                // Match the original grid's diagonal when a trench introduces
-                // half-metre vertices, including at the last map row.
-                int x=(int)p.x,z=(int)p.y,index=z*WearStride+x;
-                bool halfX=x!=p.x,halfZ=z!=p.y;
-                mask=halfX || halfZ ? Color32.Lerp(winterWear[index+(halfX?1:0)],
-                    winterWear[index+(halfZ?WearStride:0)],.5f) : winterWear[index];
-            }
-            mask.r=cut;
-            return mask;
-        }
+        // Keep Y at one so a bank's own profile can be added before normalization.
+        internal static Vector3 BedNormal(Battlefield field,Vector2 p) =>
+            new Vector3(field.Bed(p-Vector2.right)-field.Bed(p+Vector2.right),2,
+                field.Bed(p-Vector2.up)-field.Bed(p+Vector2.up))*.5f;
 
         internal static void Border(Battlefield field,Vector2Int key,Mesh mesh,GroundVertex[] vertices)
         {
@@ -614,8 +603,7 @@ namespace Siltline
                 vertex.Position=p.World(field.Bed(p));
                 vertex.Mask=default;
                 // Match Recompute's slope across the join, even on the long axis.
-                vertex.Normal=new Vector3(field.Bed(p-Vector2.right)-field.Bed(p+Vector2.right),2,
-                    field.Bed(p-Vector2.up)-field.Bed(p+Vector2.up)).normalized;
+                vertex.Normal=BedNormal(field,p).normalized;
             }
             UploadGround(mesh,vertices,count,dx==1 ? endTriangles : dz==1 ? sideTriangles : cornerTriangles);
         }
@@ -659,6 +647,29 @@ namespace Siltline
                     Mathf.Abs(bounds.size.x-Size)>.01f || Mathf.Abs(bounds.size.z-Size)>.01f)
                     throw new System.InvalidOperationException($"Missing ground at {patch.Key}: {mesh.vertexCount} vertices, {mesh.subMeshCount} submeshes, bounds {bounds}");
                 ++count;
+                if (!patch.Fine) continue;
+                var points=mesh.vertices;
+                var normals=mesh.normals;
+                var mask=mesh.colors32;
+                for (int z=0;z<=edges;z++)
+                for (int x=0;x<=edges;x++)
+                {
+                    int i=z*(edges+1)+x;
+                    if (mask[i].r!=0)
+                    {
+                        var p=points[i].Ground();
+                        if (!field.Bridge(p) && !Mathf.Approximately(points[i].y,field.Elevation(p)))
+                            throw new System.InvalidOperationException($"Ground missed excavation at {p}");
+                        continue;
+                    }
+                    // A half step lies on a horizontal, vertical or descending diagonal edge.
+                    int offset=(z%2)*(edges+1)-x%2;
+                    if (offset==0) continue;
+                    int a=i-offset, b=i+offset;
+                    if (mask[a].r!=0 || mask[b].r!=0) continue;
+                    if (points[i]!=(points[a]+points[b])*.5f || normals[i]!=(normals[a]+normals[b])*.5f)
+                        throw new System.InvalidOperationException($"Refinement changed uncut ground at {points[i]}");
+                }
             }
             if (count!=Battlefield.Width/Size*(Battlefield.Height/Size))
                 throw new System.InvalidOperationException($"Incomplete landscape: {count} ground tiles");
@@ -686,13 +697,38 @@ namespace Siltline
                 if (x < x0 || x > x1 || z < z0 || z > z1) continue;
                 ref var vertex = ref vertices[z*side+x];
                 vertex.Position = p.World(h);
-                vertex.Mask = SurfaceMask(p,(byte)(Mathf.Clamp01(mask*.88f)*255+.5f));
+                vertex.Mask = winterWear==null ? default : winterWear[(int)p.y*WearStride+(int)p.x];
+                vertex.Mask.r = (byte)(Mathf.Clamp01(mask*.88f)*255+.5f);
             }
             for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x)
             {
                 int c = (z-z0+1)*span+(x-x0+1);
-                vertices[z*side+x].Normal = new Vector3(heights[c-1]-heights[c+1],2*step,heights[c-span]-heights[c+span]).normalized;
+                int i = z*side+x;
+                vertices[i].Normal = new Vector3(heights[c-1]-heights[c+1],2*step,heights[c-span]-heights[c+span]).normalized;
+                if (!patch.Fine || (x&1)!=0 || (z&1)!=0) continue;
+                // At each metre corner the preceding edges and diagonal now have both endpoints.
+                if (x>x0) Midpoint(i-1,1);
+                if (z>z0) Midpoint(i-side,side);
+                if (x>x0 && z>z0) Midpoint(i-side-1,side-1);
+            }
+
+            // Subdivide the original triangles wherever the brush hasn't reached.
+            // Bilinear heights would move an untouched ridge relative to boot contact.
+            void Midpoint(int i,int offset)
+            {
+                ref var point=ref vertices[i];
+                ref readonly var a=ref vertices[i-offset];
+                ref readonly var b=ref vertices[i+offset];
+                byte cut=point.Mask.r;
+                if (winterWear!=null)
+                {
+                    point.Mask=Color32.Lerp(a.Mask,b.Mask,.5f);
+                    point.Mask.r=cut;
+                }
+                if (cut!=0 || a.Mask.r!=0 || b.Mask.r!=0) return;
+                point.Position.y=(a.Position.y+b.Position.y)*.5f;
+                point.Normal=(a.Normal+b.Normal)*.5f;
             }
         }
 
@@ -731,8 +767,9 @@ namespace Siltline
             {
                 if (!tiles.TryGetValue(new Vector2Int(x,z),out var patch) || !Battlefield.Inside((Vector2)patch.Key*Size)) continue;
                 Vector2 start = (Vector2)patch.Key*Size;
-                int x0 = Mathf.Clamp(Mathf.FloorToInt((low.x-start.x)*2),0,Edges), x1 = Mathf.Clamp(Mathf.CeilToInt((high.x-start.x)*2),0,Edges);
-                int z0 = Mathf.Clamp(Mathf.FloorToInt((low.y-start.y)*2),0,Edges), z1 = Mathf.Clamp(Mathf.CeilToInt((high.y-start.y)*2),0,Edges);
+                // Include both metre endpoints of every subdivided edge in the scratch buffer.
+                int x0 = Mathf.Clamp(Mathf.FloorToInt(low.x-start.x)*2,0,Edges), x1 = Mathf.Clamp(Mathf.CeilToInt(high.x-start.x)*2,0,Edges);
+                int z0 = Mathf.Clamp(Mathf.FloorToInt(low.y-start.y)*2,0,Edges), z1 = Mathf.Clamp(Mathf.CeilToInt(high.y-start.y)*2,0,Edges);
                 if (!patch.Pending)
                 {
                     patch.Pending = true;
