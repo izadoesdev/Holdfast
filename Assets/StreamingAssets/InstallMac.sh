@@ -20,19 +20,17 @@ invalid_bundle() {
     if [ "$format" = xz ]; then failed "$1 Download the ZIP instead." full; fi
     failed "$1"
 }
-prepared=no
+discard_new=no
 installed=no
 finish() {
     set +e
-    rm -f ready progress
+    rm -f ready progress apply
     if [ "$installed" = no ] && [ ! -f cancel ] && [ ! -f failed ]; then
         printf '%s\n' 'Could not prepare this update.' > failed
     fi
-    # Only remove the scratch directory this process created, never a backup.
-    if [ "$prepared" = yes ] && [ ! -d previous.app ]; then rm -rf ./new; fi
+    if [ "$discard_new" = yes ]; then rm -rf ./new; fi
     if [ "$installed" = yes ]; then
         rmdir new 2>/dev/null
-        rm -f apply
         # Leave manual archives and any newer download alone.
         case "$archive" in
             */Updates/Siltline-mac.zip)
@@ -48,13 +46,14 @@ finish() {
     fi
 }
 trap finish EXIT
+[ ! -f cancel ] || exit 1
 [ -d "$app/Contents" ] && [ ! -L "$app" ] || failed "Move Siltline to a writable folder first."
 [ -f "$archive" ] || failed "Download missing. Check for updates again." check
 actual=$(openssl dgst -sha256 -r < "$archive")
 [ "${actual%% *}" = "$digest" ] || failed "File verification failed. Check for updates again." check
 advance
 mkdir new
-prepared=yes
+discard_new=yes
 if [ "$format" = xz ]; then
     # Keep the bundle's executable modes despite the private staging umask.
     if ! /usr/bin/tar -xpf "$archive" -C new Siltline.app; then
@@ -69,18 +68,22 @@ fi
 next="$stage/new/Siltline.app"
 [ -d "$next/Contents" ] && [ ! -L "$next" ] || invalid_bundle "Missing Siltline app."
 data="$next/Contents/Resources/Data"
-# Compress newly unpacked data where supported. Keep reused files as copy-on-write clones.
+# Only newly written data benefits. Leave copy-on-write clones alone.
+compress_resource() {
+    [ ! -f cancel ] || exit 1
+    if [ -x /usr/bin/aa ] && [ -f "$dst" ] && [ ! -L "$dst" ] &&
+        aa archive -d "$data" -include-path "$name" -a raw | aa extract -d new -afsc lzfse -afsc-all &&
+        [ "$(stat -f %b "new/$name")" -lt "$(stat -f %b "$dst")" ] && cmp -s "$dst" "new/$name"; then
+        mv -f "new/$name" "$dst"
+    fi
+    rm -f "new/$name"
+}
 for name in resources.assets resources.assets.resS; do
     advance
     src="$app/Contents/Resources/Data/$name"
     dst="$data/$name"
     if [ ! -f "$dst.reuse" ]; then
-        if [ -x /usr/bin/aa ] && [ -f "$dst" ] && [ ! -L "$dst" ] &&
-            aa archive -d "$data" -include-path "$name" -a raw | aa extract -d new -afsc lzfse -afsc-all &&
-            [ "$(stat -f %b "new/$name")" -lt "$(stat -f %b "$dst")" ] && cmp -s "$dst" "new/$name"; then
-            mv -f "new/$name" "$dst"
-        fi
-        rm -f "new/$name"
+        compress_resource
         continue
     fi
     [ "$format" != xz ] || invalid_bundle "Incomplete game data."
@@ -118,6 +121,7 @@ for name in resources.assets resources.assets.resS; do
             failed "Could not rebuild game data. Check free disk space and folder permissions."
         }
         rm "$dst.blocks" "$dst.pieces"
+        compress_resource
     else
         cp -c "$src" "$dst" 2>/dev/null || cp "$src" "$dst" || failed "Could not copy game data. Check free disk space."
     fi
@@ -129,12 +133,13 @@ advance
 codesign --verify --strict --deep -R='identifier "game.siltline.vale"' "$next" || invalid_bundle "The Mac game failed its signature check."
 [ "$(plutil -extract CFBundleShortVersionString raw -o - "$next/Contents/Info.plist")" = "$version" ] ||
     invalid_bundle "The game version does not match the release."
+[ ! -f cancel ] || exit 1
 touch ready
 # Never replace the application after cancellation, a crash or a hung shutdown.
 i=0
 while [ ! -f apply ]; do
     [ -d "$stage" ] && [ ! -f cancel ] || exit 1
-    if [ "$i" -ge 1200 ] || ! kill -0 "$game" 2>/dev/null; then
+    if [ ! -f ready ] || [ "$i" -ge 1200 ] || ! kill -0 "$game" 2>/dev/null; then
         rm -f ready
         [ -f apply ] || failed "Installer timed out. Your game is unchanged."
         break
@@ -144,20 +149,34 @@ while [ ! -f apply ]; do
 done
 i=0
 while kill -0 "$game" 2>/dev/null; do
-    [ ! -f cancel ] && [ "$i" -lt 1200 ] || exit 1
+    [ ! -f cancel ] && [ -f apply ] || exit 1
+    [ "$i" -lt 1200 ] || failed "Siltline did not close. Your game is unchanged."
     i=$((i+1))
     sleep .05
 done
-[ ! -f cancel ] || exit 1
-restore() {
-    mv previous.app "$app" || failed "Could not restore the previous game. The backup is in previous.app."
-    open "$app" --args -siltline-update-restored || :
+[ ! -f cancel ] && [ -f apply ] && [ ! -f ready ] || exit 1
+# mv would put the bundle inside an existing directory, including a backup.
+move_app() {
+    [ -d "$1" ] && [ ! -L "$1" ] && [ ! -e "$2" ] && [ ! -L "$2" ] && mv "$1" "$2"
+}
+reopen() {
+    [ -d "$app/Contents" ] && [ ! -L "$app" ] && open "$app" --args -siltline-update-restored ||
+        failed "Could not reopen the previous game. Open Siltline manually."
     failed "$1"
 }
-mv "$app" previous.app || failed "Could not move the old game."
-mv "$next" "$app" || restore "Could not replace the game."
+restore() {
+    move_app previous.app "$app" || failed "Could not restore the previous game. The backup is in previous.app."
+    discard_new=yes
+    reopen "$1"
+}
+move_app "$app" previous.app || reopen "Could not move the old game."
+# Keep both bundles if rollback cannot finish.
+discard_new=no
+move_app "$next" "$app" || restore "Could not replace the game."
 if ! open "$app"; then
-    mv "$app" "$next"
+    if [ -e "$app" ] || [ -L "$app" ]; then
+        move_app "$app" "$next" || failed "Could not set aside the update. The backup is in previous.app."
+    fi
     restore "Could not start the update. The previous game was restored."
 fi
 installed=yes

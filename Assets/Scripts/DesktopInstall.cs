@@ -10,6 +10,7 @@ namespace Siltline
     internal sealed class DesktopInstall
     {
         string stage;
+        const int StallSeconds=180;
         double deadline,nextPoll;
         FileInfo progress;
         // The helper appends one byte after each step. Only ready can authorize a restart.
@@ -21,9 +22,9 @@ namespace Siltline
         internal bool Restarting => step==steps.Length-1;
         internal bool Busy => stage!=null || Restarting;
         internal string Error { get; private set; }=!SavedOptions.Check && SavedOptions.Flag("-siltline-update-restored")
-            ? "The update failed to start. Your previous version was restored." : null;
+            ? "The update failed. You're running the previous version." : null;
         internal bool Auto { get; private set; }=SavedOptions.Read("DownloadUpdates",0)==1;
-        bool started;
+        bool started,claimed;
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
         int worker;
         bool WorkerExited => worker>0 && Wait(worker,NoHang);
@@ -66,7 +67,7 @@ namespace Siltline
                 stage=Path.Combine(folder,".siltline-"+Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(stage);
                 Start(root,update);
-                deadline=Time.realtimeSinceStartupAsDouble+180;
+                deadline=Time.realtimeSinceStartupAsDouble+StallSeconds;
             }
             catch (Exception)
             {
@@ -85,7 +86,7 @@ namespace Siltline
             }
             if (stage==null) return;
             double now=Time.realtimeSinceStartupAsDouble;
-            if (!Restarting && now<nextPoll) return;
+            if ((!Restarting || claimed) && now<nextPoll) return;
             nextPoll=now+.1;
             bool stopped=WorkerExited;
             try
@@ -100,32 +101,54 @@ namespace Siltline
                     Abort(lines.Length>0 ? lines[0] : "Could not run the installer. Use View releases to get the ZIP.",stopped);
                     // Only a rejected input invalidates the download. Local errors can retry installation offline.
                     if (lines.Length>1) update.InstallFailed(lines[1]);
+                    if (update.State==DesktopUpdate.Phase.Checking) Error=null;
+                    return;
                 }
-                else if (now>deadline)
-                    Abort("Installer timed out. Your game is unchanged.");
-                else if (File.Exists(ready))
-                {
-                    // Draw the handoff before quitting. Back can still cancel on the next frame.
-                    if (!Restarting) { step=steps.Length-1; return; }
-                    // Claim the helper's live invitation. If it expires first,
-                    // the rename fails and the current game stays open.
-                    File.Move(ready,Path.Combine(stage,"apply"));
-                    stage=null;
-                    Application.Quit();
-                }
-                else if (step<steps.Length-2)
+                if (step<steps.Length-2)
                 {
                     progress??=new FileInfo(Path.Combine(stage,"progress"));
                     progress.Refresh();
-                    if (progress.Exists) step=(int)Math.Min(progress.Length,steps.Length-2);
+                    if (progress.Exists && progress.Length>step)
+                    {
+                        step=(int)Math.Min(progress.Length,steps.Length-2);
+                        deadline=now+StallSeconds;
+                    }
+                }
+                if (now>deadline)
+                    Abort("Installer timed out. Your game is unchanged.");
+                else if (claimed) return;
+                else if (Restarting)
+                {
+                    // Claim the helper's live invitation. If it expires first,
+                    // the rename fails and the current game stays open.
+                    File.Move(ready,Path.Combine(stage,"apply"));
+                    claimed=true;
+                    Application.quitting+=Quitting;
+                    Application.Quit();
+                }
+                else if (File.Exists(ready))
+                {
+                    // Draw the handoff before quitting. Back can still cancel on the next frame.
+                    step=steps.Length-1;
                 }
             }
             catch (IOException) { Abort("Could not verify the update. Your game is unchanged.",stopped); }
             catch (UnauthorizedAccessException) { Abort("The game folder is read-only.",stopped); }
         }
 
+        // A quit request can be declined. Keep polling until Unity commits to closing,
+        // then leave the handoff alone when FieldGame is destroyed.
+        void Quitting()
+        {
+            Application.quitting-=Quitting;
+            claimed=false;
+            stage=null;
+        }
+
         internal void Abort(string reason=null,bool stopped=false)
         {
+            if (claimed) Application.quitting-=Quitting;
+            claimed=false;
             Error=reason;
             step=0;
             progress=null;
@@ -145,12 +168,15 @@ namespace Siltline
             if (!Busy) return;
             try
             {
-                File.WriteAllText(Path.Combine(stage,"cancel"),"");
+                var cancel=Path.Combine(stage,"cancel");
+                var apply=Path.Combine(stage,"apply");
+                if (File.Exists(apply)) File.Move(apply,cancel);
+                else File.WriteAllText(cancel,"");
                 // If the helper is still unwinding, it owns cleanup. Never
                 // recursively delete a stage that may contain a backup.
                 if (stopped || File.Exists(Path.Combine(stage,"finished")))
                 {
-                    foreach (var file in new[]{"cancel","failed","ready","progress","finished"})
+                    foreach (var file in new[]{"cancel","failed","ready","apply","progress","finished"})
                         File.Delete(Path.Combine(stage,file));
                     Directory.Delete(stage);
                 }

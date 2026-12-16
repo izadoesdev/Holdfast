@@ -23,15 +23,16 @@ namespace Siltline
         internal long Size => offer?.size ?? 0;
         internal long SavedBytes => (offer?.ZipSize ?? Size)-Size;
         internal string ArchiveFormat => offer?.name.EndsWith(".tar.xz",StringComparison.Ordinal)==true ? "xz" : "zip";
-        internal float Progress => State==Phase.Ready ? 1 : active?.Progress ?? offer?.Resume ?? 0;
-        internal bool Verifying => active?.Verifying==true;
-        internal float BytesPerSecond => active!=null && Stopwatch.GetTimestamp()-Interlocked.Read(ref active.SampleAt)<3*Stopwatch.Frequency
+        internal long Downloaded => State==Phase.Ready ? Size : active?.Received ?? offer?.Bytes ?? 0;
+        internal float Progress => Size>0 ? (float)Downloaded/Size : 0;
+        internal bool Verifying => active is { Stopping:false, Verifying:true };
+        internal float BytesPerSecond => active is { Stopping:false } && Stopwatch.GetTimestamp()-Interlocked.Read(ref active.SampleAt)<3*Stopwatch.Frequency
             ? active.BytesPerSecond : 0;
         internal int RetrySeconds
         {
             get
             {
-                if (active==null) return 0;
+                if (active==null || active.Stopping) return 0;
                 long left=Interlocked.Read(ref active.RetryUntil)-Stopwatch.GetTimestamp();
                 return left<=0 ? 0 : (int)((left+Stopwatch.Frequency-1)/Stopwatch.Frequency);
             }
@@ -55,7 +56,10 @@ namespace Siltline
         sealed class Request
         {
             internal readonly CancellationTokenSource Stop=new();
-            internal volatile float Progress, BytesPerSecond;
+            internal bool Stopping;
+            long received;
+            internal long Received { get => Interlocked.Read(ref received); set => Interlocked.Exchange(ref received,value); }
+            internal volatile float BytesPerSecond;
             internal volatile bool Verifying;
             internal long RetryUntil, SampleAt;
         }
@@ -75,9 +79,9 @@ namespace Siltline
             internal Asset Fallback { get; set; }
             internal long ZipSize => Fallback?.ZipSize ?? size;
             internal string RejectedKey => "UpdateRejected-"+Hash;
-            internal long Remaining { get; set; }
+            internal long Bytes { get; set; }
+            internal long Remaining => size-Bytes;
             internal bool Verified { get; set; }
-            internal float Resume { get; set; }
             internal string Hash => digest.Substring(7).ToLowerInvariant();
         }
 
@@ -103,10 +107,11 @@ namespace Siltline
                 RuntimePlatform.WindowsPlayer => "Siltline-windows.zip",
                 _ => null
             };
-            if (name==null || !Path.IsPathRooted(Application.persistentDataPath)) return;
+            if (name==null) return;
             installed=Application.version;
-            archive=Path.Combine(Application.persistentDataPath,"Updates",name);
             NewsPending=SavedOptions.Read(NewsKey,0)==0;
+            if (!Path.IsPathRooted(Application.persistentDataPath)) return;
+            archive=Path.Combine(Application.persistentDataPath,"Updates",name);
             State=Phase.Current;
             Check();
         }
@@ -139,14 +144,18 @@ namespace Siltline
 
         internal void Download()
         {
-            if (!SavedOptions.Check && State==Phase.Available) _=Run(offer);
+            if (SavedOptions.Check || State!=Phase.Available) return;
+            // If a pause is still unwinding, resume once that worker has released the file.
+            if (active!=null) State=Phase.Downloading;
+            else _=Run(offer);
         }
 
         internal void Cancel()
         {
             if (State!=Phase.Downloading) return;
-            offer.Resume=Progress;
-            Stop(Phase.Available);
+            State=Phase.Available;
+            active.Stopping=true;
+            active.Stop.CancelAfter(0);
         }
 
         internal void InstallFailed(string recovery)
@@ -155,6 +164,7 @@ namespace Siltline
             {
                 // The helper rejected these exact bytes, which can still be cached after restart.
                 SavedOptions.Write(offer.RejectedKey,1);
+                SavedOptions.Save();
                 OfferFull();
             }
             else if (recovery=="check") Check();
@@ -166,21 +176,19 @@ namespace Siltline
             State=Phase.Available;
         }
 
-        public void Dispose() => Stop(Phase.Disabled);
-
-        void Stop(Phase next)
+        public void Dispose()
         {
             // Do not wait for a socket or a file to close on the game thread.
             active?.Stop.CancelAfter(0);
             active=null;
-            State=next;
+            State=Phase.Disabled;
         }
 
         static bool Interrupted(Exception e) => e is HttpRequestException or OperationCanceledException or EndOfStreamException;
 
         async Task Run(Asset selected)
         {
-            var request=active=new Request { Progress=selected?.Resume ?? 0 };
+            var request=active=new Request { Received=selected?.Bytes ?? 0 };
             using var stop=request.Stop;
             bool download=selected!=null;
             State=download ? Phase.Downloading : Phase.Checking;
@@ -190,17 +198,42 @@ namespace Siltline
             {
                 var choices=await Task.Run(()=>Process(request,selected),stop.Token);
                 if (active!=request) return;
-                if (!download) offer=Choose(choices);
-                State=offer==null ? Phase.Current : download || offer.Verified ? Phase.Ready : Phase.Available;
+                if (download)
+                {
+                    Debug.Assert(request.Received==selected.size,"Incomplete transfer reported as ready");
+                    selected.Verified=true;
+                }
+                else
+                {
+                    offer=Choose(choices);
+                    // A quit between the last write and the rename can leave a whole file in .part.
+                    // Verify only the chosen candidate. A corrupt one must not win on cost again.
+                    while (!fixture && offer is { Verified:false, Remaining:0 })
+                    {
+                        request.Verifying=true;
+                        var candidate=offer;
+                        bool recovered=await Task.Run(()=>Recover(candidate,stop.Token),stop.Token);
+                        if (active!=request) return;
+                        if (recovered) { candidate.Verified=true; break; }
+                        candidate.Bytes=0;
+                        offer=Choose(choices);
+                    }
+                }
+                State=offer==null ? Phase.Current : offer.Verified ? Phase.Ready : Phase.Available;
             }
             catch (Exception e)
             {
                 if (active!=request) return;
-                if (download && Interrupted(e))
+                if (download && (request.Stopping || Interrupted(e)))
                 {
-                    selected.Resume=request.Progress;
+                    selected.Bytes=request.Received;
+                    if (request.Stopping)
+                    {
+                        if (State==Phase.Downloading) _=Run(selected);
+                        return;
+                    }
                     State=Phase.Available;
-                    Error=request.Progress>0 ? "Connection interrupted. Resume when you're back online." :
+                    Error=selected.Bytes>0 ? "Connection interrupted. Resume when you're back online." :
                         "Could not connect. Try downloading again later.";
                     return;
                 }
@@ -210,6 +243,7 @@ namespace Siltline
                     Error="Small update failed verification. Download the full game instead.";
                     return;
                 }
+                offer=null;
                 State=Phase.Failed;
                 Error=e is InvalidDataException ? "Update could not be verified. Check again." :
                     e is UnauthorizedAccessException ? "Cannot write to the updates folder." :
@@ -221,7 +255,8 @@ namespace Siltline
                 if (active==request)
                 {
                     active=null;
-                    if (!download) nextCheck=Time.realtimeSinceStartupAsDouble+(State==Phase.Failed ? 120 : 900);
+                    if (!download || State==Phase.Failed)
+                        nextCheck=Time.realtimeSinceStartupAsDouble+(State==Phase.Failed ? 120 : 900);
                 }
             }
         }
@@ -267,10 +302,7 @@ namespace Siltline
                 asset.Version=full.Version;
                 asset.Verified=cached && asset!=full && Verify(archive,asset,token);
                 var partial=new FileInfo(PartialPath(asset));
-                long bytes=partial.Exists ? partial.Length : 0;
-                if (bytes>asset.size) bytes=0;
-                asset.Resume=(float)bytes/asset.size;
-                asset.Remaining=asset.size-bytes;
+                if (partial.Exists && partial.Length<=asset.size) asset.Bytes=partial.Length;
             }
             return choices;
         }
@@ -382,7 +414,7 @@ namespace Siltline
 #endif
         static async Task<IDisposable> TakeLock(string path,CancellationToken token)
         {
-            // Allow a cancelled worker to close its stream before an immediate retry.
+            // Another running copy may be finishing its transfer.
             for (int attempt=0;;attempt++)
             {
                 token.ThrowIfCancellationRequested();
@@ -396,6 +428,23 @@ namespace Siltline
                 }
                 catch (IOException) when (attempt<20) { await Task.Delay(50,token); }
             }
+        }
+
+        async Task<bool> Recover(Asset asset,CancellationToken token)
+        {
+            using var ownership=await TakeLock(archive+".lock",token);
+            string partial=PartialPath(asset);
+            var file=new FileInfo(partial);
+            if (!file.Exists) return File.Exists(archive) && Verify(archive,asset,token);
+            if (file.Length!=asset.size) return false;
+            if (!Verify(partial,asset,token))
+            {
+                token.ThrowIfCancellationRequested();
+                File.Delete(partial);
+                return false;
+            }
+            Publish(partial,token);
+            return true;
         }
 
         async Task Fetch(HttpClient client,Asset asset,Request request)
@@ -414,7 +463,7 @@ namespace Siltline
                 {
                     token.ThrowIfCancellationRequested();
                     bool cached=file.Length>0;
-                    request.Progress=(float)file.Length/asset.size;
+                    request.Received=file.Length;
                     request.Verifying=cached;
                     using var hash=SHA256.Create();
                     int count;
@@ -423,17 +472,23 @@ namespace Siltline
                         token.ThrowIfCancellationRequested();
                         hash.TransformBlock(buffer,0,count,buffer,0);
                     }
-                    request.Verifying=false;
+                    request.Verifying=file.Position==asset.size;
                     // Keep the open file and its running digest across short outages.
+                    bool useRange=true;
                     while (file.Position<asset.size)
                     {
                         int delay=2<<retries;
                         try
                         {
-                            long offset=file.Position;
+                            long offset=useRange ? file.Position : 0;
                             using var response=await Get(client,asset,offset,token);
-                            bool restart=offset>0 && response.StatusCode==HttpStatusCode.RequestedRangeNotSatisfiable;
-                            if (!restart && !response.IsSuccessStatusCode)
+                            if (offset>0 && response.StatusCode==HttpStatusCode.RequestedRangeNotSatisfiable)
+                            {
+                                // Keep the prefix until a replacement response passes the header checks.
+                                useRange=false;
+                                continue;
+                            }
+                            if (!response.IsSuccessStatusCode)
                             {
                                 // Refresh release metadata on permanent failures instead of retrying a stale URL.
                                 if ((int)response.StatusCode is not (408 or 429 or 500 or 502 or 503 or 504))
@@ -444,32 +499,41 @@ namespace Siltline
                                 if (wait?.TotalSeconds>delay) delay=(int)Math.Ceiling(wait.Value.TotalSeconds);
                                 response.EnsureSuccessStatusCode();
                             }
-                            if (restart || BodyStart(response,asset.size,offset)==0 && offset>0)
+                            if (BodyStart(response,asset.size,offset)==0 && file.Position>0)
                             {
                                 file.SetLength(0);
                                 hash.Initialize();
                                 cached=false;
-                                request.Progress=0;
-                                if (restart) continue;
+                                request.Received=0;
+                                request.BytesPerSecond=0;
                             }
+                            useRange=true;
                             await Save(response.Content,file,hash,buffer,request,asset.size);
                         }
                         catch (Exception e) when (retries<3 && !token.IsCancellationRequested && Interrupted(e))
                         {
+                            // All expected bytes arrived before the disconnect. Only the digest is left.
+                            if (file.Position==asset.size) break;
                             retries++;
                             request.BytesPerSecond=0;
                             Interlocked.Exchange(ref request.RetryUntil,Stopwatch.GetTimestamp()+delay*Stopwatch.Frequency);
                             await Task.Delay(delay*1000,token);
                         }
                     }
-                    request.Verifying=true;
                     hash.TransformFinalBlock(Array.Empty<byte>(),0,0);
                     if (Matches(hash.Hash,asset)) break;
                     file.SetLength(0);
+                    request.Received=0;
+                    request.BytesPerSecond=0;
                     if (!cached) throw new InvalidDataException();
                     // A bad prefix gets exactly one clean download.
                 }
             }
+            Publish(partial,token);
+        }
+
+        void Publish(string partial,CancellationToken token)
+        {
             token.ThrowIfCancellationRequested();
             if (File.Exists(archive)) File.Replace(partial,archive,null);
             else File.Move(partial,archive);
@@ -534,12 +598,14 @@ namespace Siltline
                 if (read>size-total)
                 {
                     output.SetLength(start);
+                    request.Received=start;
                     throw new InvalidDataException();
                 }
                 output.Write(buffer,0,read);
                 hash.TransformBlock(buffer,0,read,buffer,0);
                 total+=read;
-                request.Progress=(float)total/size;
+                request.Received=total;
+                request.Verifying=total==size;
                 long now=Stopwatch.GetTimestamp();
                 double elapsed=(now-mark)/(double)Stopwatch.Frequency;
                 if (elapsed>=.5)
