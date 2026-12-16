@@ -569,6 +569,16 @@ namespace Siltline
         static bool BoundFor(Section team,Group report,Site post) => !team.Wiped && !report.Safe &&
             (team.ExitPost==post || report.Target==post.Host.Id || report.Garrison==post.Host.Id);
 
+        // IncomingCrew covers issued orders. A seat alone says nothing about
+        // reinforcements still in production or walking out of the FOB.
+        bool ReinforcementsDue(Site post)
+        {
+            if (PostPurchase(post)!=null) return true;
+            foreach (var team in Teams(post.Side))
+                if (team.ExitPost==post && !team.Wiped && !Gone(team)) return true;
+            return false;
+        }
+
         // Show the actual team, including a player assignment that satisfies
         // a request. Prefer the team already there if another is on the way.
         public Group PostGroup(Site post,Role role)
@@ -579,17 +589,17 @@ namespace Siltline
             {
                 if (team.Role!=role) continue;
                 var g=Desk(team.Side).Units[team.Id];
-                if (!BoundFor(team,g,post)) continue;
+                if (!BoundFor(team,g,post) || Gone(team)) continue;
                 if (g.Garrison==post.Host.Id && g.Held>0 && g.Target==post.Host.Id) return g;
                 if (found==null || g.Target==post.Host.Id || team.ExitPost==post) found=g;
             }
             return found;
         }
 
-        Production PostPurchase(Site post,Role role,StaffRequest skip=null)
+        Production PostPurchase(Site post,Role? role=null,StaffRequest skip=null)
         {
             foreach (var item in Of(post.Side).Queue)
-                if (item.Outpost==post && item.Role==role && (skip==null || item.Request!=skip))
+                if (item.Outpost==post && (role==null || item.Role==role) && (skip==null || item.Request!=skip))
                     return item;
             return null;
         }
@@ -650,9 +660,10 @@ namespace Siltline
             // the reservation. Retry with the same team unless the player
             // gave it another order. A failed walk must not buy a second unit.
             var team=request.Team;
-            if (team!=null && !team.Wiped)
+            if (team is { Wiped:false } && (team.Safe || request.Assigned.Pending)) return;
+            if (team!=null && !team.Wiped && !Gone(team))
             {
-                if (team.Safe || team.InboundOrder || request.Assigned.Pending) return;
+                if (team.InboundOrder) return;
                 request.Waiting=PostError(Of(post.Side),request.Role,post);
                 if (request.Waiting!=null) return;
                 request.Waiting="Cannot reach outpost";

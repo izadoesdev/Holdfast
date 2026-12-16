@@ -39,6 +39,15 @@ namespace Siltline
         static bool ActiveCrewWork(Structure b) =>
             b!=null && Crewed(b) && !b.Collapsed && b.Service?.Lost!=true;
 
+        // An incapacitated occupant keeps the seat but cannot cover the shift.
+        static bool Staffed(Structure b)
+        {
+            if (b.Inside==0 || b.Side!=b.BuiltBy) return false;
+            foreach (var p in b.Holders)
+                if (p is { Inside:true, Mobile:true } && p.Building==b && p.Team.Side==b.BuiltBy) return true;
+            return false;
+        }
+
         Crew CrewOf(Structure b)
         {
             if (crews.TryGetValue(b,out var c)) return c;
@@ -63,14 +72,15 @@ namespace Siltline
         {
             if (Winner!=0) return "Battle over";
             if (b == null || !Crewed(b) || b.Collapsed || b.BuiltBy != side) return "Nothing to man";
-            if (b.Inside>0 && b.Side==b.BuiltBy) return "Already staffed";
+            if (Staffed(b)) return "Already staffed";
             if (IncomingCrew(b)!=null) return "A crew is already on the way";
             var c = CrewOf(b);
             return Staff(b,c,automatic:false) ? null : c.Reason;
         }
 
         internal bool NeedsCrew(Structure b) => Winner==0 && ActiveCrewWork(b) &&
-            crews.TryGetValue(b,out var crew) && crew.State==Crewing.Unmanned && crew.Watch==null;
+            crews.TryGetValue(b,out var crew) && crew.Watch==null &&
+            crew.State is Crewing.Unmanned or Crewing.CrewDown;
 
         // Label text: null when the work is manned and stocked.
         public string CrewStatus(Structure b)
@@ -105,15 +115,15 @@ namespace Siltline
                 c.Lost = true;
                 c.Team = null;
             }
-            if (b.Inside > 0 && b.Side == b.BuiltBy) { Set(b,c,Crewing.Manned,null); c.Lost = false; return; }
+            if (Staffed(b)) { Set(b,c,Crewing.Manned,null); c.Lost = false; return; }
+            if (b.Inside>0 && b.Side==b.BuiltBy) c.Lost=true;
             c.Team=IncomingCrew(b);
             if (c.Team!=null)
             {
                 Set(b,c,Crewing.OnTheWay,c.Team);
                 return;
             }
-            if (b.Service is { Type: Works.Outpost } post &&
-                PostVacancies(Of(post.Side),post)<b.Capacity)
+            if (b.Service is { Type: Works.Outpost } post && ReinforcementsDue(post))
             {
                 Set(b,c,Crewing.OnTheWay,null);
                 return;
@@ -160,7 +170,7 @@ namespace Siltline
                 if (!g.Ready || g.ReportedAt<0 || g.ActiveOrder || g.Reserved || g.Party>=0 || !g.Stats.Human ||
                     g.Posted || g.Role==Role.Medic || g.FlightState!=DroneState.Grounded || g.OnMission) continue;
                 var s = Teams(side)[g.Id];
-                if (s.Wiped || s.InboundOrder || s.Work!=null || s.Mission!=null || s.Queue.Count>0) continue;
+                if (s.Wiped || s.InboundOrder || s.Work!=null || s.Mission!=null || s.Queue.Count>0 || Gone(s)) continue;
                 float d = Vector2.Distance(g.Position,b.Door);
                 // Builders only on an explicit order, so construction carries on.
                 if (g.Role is Role.Engineer or Role.Specialist)
