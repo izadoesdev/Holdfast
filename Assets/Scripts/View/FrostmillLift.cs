@@ -4,7 +4,8 @@ namespace Siltline
 {
     public sealed partial class Trenchworks
     {
-        const float RopeHeight=10.6f, SupportHeight=12.8f, TrackOffset=2.04f;
+        const float RopeHeight=10.6f, SupportHeight=12.8f, TrackOffset=2.04f, RopeRadius=.032f;
+        const float CabinLength=2.89f, CabinWidth=1.97f, CabinDrop=3.685f;
         Vector3 valley, saddle, summit;
         Transform uphill, downhill;
 
@@ -18,6 +19,14 @@ namespace Siltline
             p.y-=3.32f*t*(1-t);
             p.z+=side*TrackOffset;
             return p;
+        }
+
+        // Hang each roller from its own axle height, including on the sloping saddle.
+        void Sheave(float x,int side,float radius,float beam,Color32 paint)
+        {
+            var axle=CablePoint(origin.x+x,side)-origin+Vector3.up*(radius+RopeRadius);
+            Drum(axle,Vector3.forward,radius,.26f,paint);
+            Box(x,(beam+axle.y)*.5f,axle.z-side*.165f,.15f,beam-axle.y,.12f,steel);
         }
 
         void BuildLift()
@@ -42,15 +51,15 @@ namespace Siltline
                     Spar(new Vector3(w,h,s*.58f),new Vector3(-w,h+1.46f,s*.58f),.051f,teal);
                     Spar(new Vector3(s*.58f,h,w),new Vector3(s*.58f,h+1.46f,-w),.051f,teal);
                 }
-                Box(0,.68f,s*TrackOffset,2.35f,.22f,1.03f,gold);
-                for (int k=-1;k<=1;k++)
-                    Drum(new Vector3(k*.62f,.365f,s*TrackOffset),Vector3.forward,.245f,.26f,black);
+                const float beam=.88f;
+                Box(0,beam,s*TrackOffset,2.35f,.22f,1.03f,gold);
+                for (int k=-1;k<=1;k++) Sheave(k*.62f,s,.245f,beam,black);
             }
             for (int k=0;k<32;k++) Box(0,-12+k*.36f,-.68f,.91f,.05f,.07f,ivory);
             origin=Vector3.zero;
             for (int side=-1;side<=1;side+=2)
             for (float x=valley.x;x<summit.x;x++)
-                Spar(CablePoint(x,side),CablePoint(x+1,side),.032f,black);
+                Spar(CablePoint(x,side),CablePoint(x+1,side),RopeRadius,black);
             FinishSection("East ridge · lift cables");
             uphill=Cabin("Ridge car 1",red,1);
             downhill=Cabin("Ridge car 2",gold,2);
@@ -60,13 +69,26 @@ namespace Siltline
         void Terminal(Vector3 anchor,int direction,Color32 paint)
         {
             origin=anchor;
-            // Timber loading floor and glazed ticket office beneath the bays.
-            Box(0,-7.41f,0,6.74f,6.53f,7.85f,paint,0);
-            Box(0,-4.08f,0,7,.22f,8,wood,0);
+            // Keep boarding level beside the tracks. The nose enters the bay
+            // while the grip is still half a cabin length outside the building.
+            const float halfLength=3.5f, halfBay=CabinWidth*.5f+.1f, boarding=-CabinDrop-.285f;
+            const float halfWidth=4, wing=halfWidth-TrackOffset-halfBay;
+            float approach=anchor.x+direction*(halfLength+CabinLength*.5f);
+            float well=boarding+Mathf.Min(0,CablePoint(approach,0).y-anchor.y);
+            void Platform(float z,float width,float top,float overhang=0)
+            {
+                const float bottom=-10.675f, planks=.22f;
+                Box(0,(bottom+top-planks)*.5f,z-Mathf.Sign(z)*overhang*.5f,6.74f,top-planks-bottom,width-overhang,paint,0);
+                Box(0,top-planks*.5f,z,2*halfLength,planks,width,wood,0);
+            }
+            Platform(0,2*(TrackOffset-halfBay),boarding);
             Box(0,-9.98f,0,6.94f,1.42f,7.98f,steel);
-            Box(-direction*2.74f,-2.06f,0,1.25f,3.89f,7.81f,paint,0);
+            const float back=2.74f, lintel=.835f;
+            Box(-direction*back,(well+lintel)*.5f,0,1.25f,lintel-well,7.81f,paint,0);
             for (int side=-1;side<=1;side+=2)
             {
+                Platform(side*TrackOffset,2*halfBay,well);
+                Platform(side*(halfWidth-wing*.5f),wing,boarding,.075f);
                 for (int i=-3;i<=3;i++)
                 {
                     Box(i,-6.62f,side*3.94f,.84f,1.83f,.12f,i%3==0?gold:glass);
@@ -78,14 +100,16 @@ namespace Siltline
                 Box(0,.7f,side*3.93f,7.4f,.37f,.23f,paint);
                 Box(0,-4.3f,side*3.91f,7.27f,.23f,.36f,ivory);
                 Box(side*3.4f,-9.21f,0,.12f,2.86f,2.43f,wood);
-                Box(side*3.51f,-7.66f,0,.89f,.15f,3.01f,frost);
-                var slope=new Vector3(0,-.75f,side*2.24f);
-                var normal=new Vector3(0,1,side*.335f).normalized;
-                var centre=origin+new Vector3(0,1.61f,side*2.24f);
+                Box(side*3.51f,-7.66f,0,.89f,.15f,3.01f,frost,3);
+                const float roof=1.61f, run=2.24f, pitch=.75f/run;
+                var slope=new Vector3(0,-pitch*run,side*run);
+                var normal=new Vector3(0,1,side*pitch).normalized;
+                var centre=origin+new Vector3(0,roof,side*run);
                 Block(centre,Vector3.right*3.94f,slope,normal*.16f,steel,2);
                 Block(centre+normal*.21f,Vector3.right*3.99f,slope,normal*.101f,frost,3);
-                Drum(new Vector3(0,.42f,side*TrackOffset),Vector3.forward,.32f,.25f,steel);
-                Box(0,.83f,side*TrackOffset,.31f,.43f,.21f,black);
+                Sheave(0,side,.32f,roof+pitch*(run-TrackOffset),steel);
+                var tail=Vector3.forward*(side*TrackOffset);
+                Spar(tail,tail-Vector3.right*(direction*back),RopeRadius,black);
             }
             Box(0,2.59f,0,8,.17f,.19f,paint);
             Box(-1.42f,2.27f,2.94f,.57f,2.4f,.56f,wood);
@@ -96,15 +120,19 @@ namespace Siltline
         Transform Cabin(string name,Color32 paint,int number)
         {
             origin=Vector3.zero;
-            Box(0,-.02f,0,.92f,.19f,.22f,steel);
+            // A round grip sits beneath the rope even as its pitch changes.
+            const float grip=.16f;
+            var pin=Vector3.down*(grip+RopeRadius);
+            Drum(pin,Vector3.forward,grip,.22f,steel);
             for (int side=-1;side<=1;side+=2)
-                Spar(new Vector3(side*.34f,-.09f,0),new Vector3(0,-1.29f,0),.055f,black);
-            Box(0,-1.34f,0,2.89f,.17f,1.97f,frost);
+                Spar(pin,new Vector3(side*.34f,-1.29f,0),.055f,black);
+            Box(0,-1.34f,0,CabinLength,.17f,CabinWidth,frost,3);
             Box(0,-1.49f,0,2.84f,.18f,1.92f,paint);
             Box(0,-2.15f,0,2.68f,1.19f,1.79f,glass);
             Box(0,-3.14f,0,2.74f,.85f,1.83f,paint);
             Box(0,-2.73f,0,2.8f,.1f,1.87f,ivory);
-            Box(0,-3.61f,0,2.66f,.15f,1.77f,black);
+            const float baseHeight=.15f;
+            Box(0,-CabinDrop+baseHeight*.5f,0,2.66f,baseHeight,1.77f,black);
             for (int i=-2;i<=2;i++) Box(i*.66f,-2.12f,0,.068f,1.18f,1.83f,paint);
             for (int i=0;i<number;i++) Box(.14f*i,-3.15f,0,.081f,.4f,1.86f,ivory);
             return FinishSection(name);

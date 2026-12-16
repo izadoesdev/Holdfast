@@ -42,7 +42,7 @@ namespace Siltline
                 // Sapwood shows only at sawn ends.
                 for (int side=-1;side<=1;side+=2)
                     Drum(center+Vector3.right*(side*length*.5f),Vector3.right,.183f,.015f,ivory,8);
-                if (row==3) Box(0,center.y+.215f,z,length,.07f,.36f,frost);
+                if (row==3) Box(0,center.y+.215f,z,length,.07f,.36f,frost,3);
             }
             for (int side=-1;side<=1;side+=2)
             for (int end=-1;end<=1;end+=2)
@@ -56,7 +56,7 @@ namespace Siltline
             for (int plank=0;plank<5;plank++)
                 Box(0,.28f+layer*.166f,(plank-2)*.406f,5.94f-.05f*((layer+plank)%3),.15f,.39f,
                     (layer+plank)%3==0?ivory:new Color32(122,68,30,255),0);
-            Box(0,1.56f,0,6,.1f,2.05f,frost);
+            Box(0,1.56f,0,6,.1f,2.05f,frost,3);
             for (int i=-1;i<=1;i++) Box(i*2, .88f,0,.085f,1.48f,2.11f,steel);
         }
 
@@ -66,7 +66,7 @@ namespace Siltline
             Box(0,1.13f,0,1.65f,1.66f,2.17f,teal);
             for (int side=-1;side<=1;side+=2)
             for (int i=-5;i<=5;i++) Box(side*.94f,1.15f,i*.19f,.43f,1.38f,.086f,steel);
-            Box(0,1.99f,0,2.04f,.13f,2.25f,frost);
+            Box(0,1.99f,0,2.04f,.13f,2.25f,frost,3);
             Box(0,1.21f,-1.11f,.52f,.45f,.04f,gold);
             for (int i=-1;i<=1;i++)
             {
@@ -141,7 +141,7 @@ namespace Siltline
                 }
             }
             Box(cab,top,0,roof+.06f,.11f,width-.1f,paint);
-            Box(cab,top+.078f,0,roof,.066f,width-.15f,frost);
+            Box(cab,top+.078f,0,roof,.066f,width-.15f,frost,3);
             Box(length*.5f,hood-.17f,0,.047f,.23f,.84f,black);
             for (int side=-1;side<=1;side+=2)
             {
@@ -209,24 +209,27 @@ namespace Siltline
                 }
                 // Join uneven triangular ridges and taper them into the
                 // ground at each opening rather than piling up square curbs.
-                Vector3 Ridge(float u,int edge)
+                (Vector3 crest,Vector3 inner,Vector3 outer) Ridge(float u)
                 {
                     float offset=.59f+.11f*Mathf.Sin(2.1f*u);
                     float radius=.39f+.091f*Mathf.Sin(4.36f*u);
-                    var q=new Vector2(u,p.y+side*(offset+edge*radius));
+                    var q=new Vector2(u,p.y+side*offset);
+                    var inner=new Vector2(u,p.y+side*(offset-radius));
+                    var outer=new Vector2(u,p.y+side*(offset+radius));
                     float lift=.21f+.062f*Mathf.Sin(u*2.4f)+.043f*Mathf.Sin(u*7);
                     lift*=Mathf.Clamp01((1.5f-Mathf.Abs(u-a))*2);
                     foreach (var house in field.Structures)
                         if ((house.Door-q).sqrMagnitude<3) { lift=0; break; }
-                    return q.World(field.Natural(q)+(edge==0?lift-.016f:-.067f));
+                    return (q.World(field.Natural(q)+(lift-.016f)),
+                        inner.World(field.Natural(inner)-.067f),outer.World(field.Natural(outer)-.067f));
                 }
-                for (int j=-3;j<3;j++)
+                var start=Ridge(a-1.5f);
+                for (int j=-2;j<=3;j++)
                 {
-                    float u=a+.5f*j;
-                    var start=Ridge(u,0);
-                    var end=Ridge(u+.5f,0);
-                    for (int edge=-1;edge<=1;edge+=2)
-                        Panel(start,end,Ridge(u+.5f,edge),Ridge(u,edge),frost,new Vector2(0,3),new Vector2(.5f,3));
+                    var end=Ridge(a+.5f*j);
+                    Panel(start.crest,end.crest,end.inner,start.inner,frost,new Vector2(0,3),new Vector2(.5f,3));
+                    Panel(start.crest,end.crest,end.outer,start.outer,frost,new Vector2(0,3),new Vector2(.5f,3));
+                    start=end;
                 }
             }
         }

@@ -29,7 +29,7 @@ namespace Siltline
             => Block(origin+new Vector3(a,b,c),Vector3.right*(w*.5f),Vector3.up*(h*.5f),Vector3.forward*(d*.5f),color,grain);
 
         // Wheels, boiler jackets, hoops and circular dials.
-        void Drum(Vector3 at,Vector3 axis,float radius,float length,Color32 color,int sides=12)
+        void Drum(Vector3 at,Vector3 axis,float radius,float length,Color32 color,int sides=12,int grain=2)
         {
                 var x=Vector3.right;
                 var y=Vector3.up;
@@ -43,7 +43,7 @@ namespace Siltline
                     float angle=2*Mathf.PI*i/sides;
                     var next=(u*Mathf.Cos(angle)+v*Mathf.Sin(angle))*radius;
                     var mid=(prev+next)*.5f;
-                    Face(centre+mid,(next-prev)*.5f,end,mid,color,2);
+                    Face(centre+mid,(next-prev)*.5f,end,mid,color,grain);
                     int start=positions.Count;
                     for (int side=-1;side<=1;side+=2)
                     {
@@ -53,13 +53,37 @@ namespace Siltline
                         {
                             normals.Add(axis*side);
                             colors.Add(color);
-                            grains.Add(new Vector2(0,2));
+                            grains.Add(new Vector2(0,grain));
                         }
                         triangles.Add(start); triangles.Add(start+(side<0?2:1)); triangles.Add(start+(side<0?1:2));
                         start+=3;
                     }
                     prev=next;
                 }
+        }
+
+        void Crossing(RectInt street)
+        {
+            // Follow the curve at each post so the gates clear the freight road.
+            var y=Vector3.up;
+            var z=Vector3.forward;
+            for (int side=-1;side<=1;side+=2)
+            {
+                float x=street.center.x-side*(street.width*.5f+1.15f);
+                var p=new Vector2(x,Vale.Railway(x).z-side*Vale.CrossingSetback);
+                origin=p.World(field.Natural(p));
+                Box(0,1.34f,0,.12f,2.88f,.12f,steel);
+                Box(0,.33f,0,.48f,.72f,.43f,black);
+                for (int stripe=0;stripe<8;stripe++)
+                    Box(side*.27f,.8f+stripe*.41f,0,.13f,.41f,.13f,stripe%2==0?red:ivory);
+                foreach (int dir in new[]{-1,1})
+                {
+                    Block(origin+y*2.47f-z*(side*.13f),new Vector3(.57f,.36f*dir,0),
+                        new Vector3(-.04f*dir,.066f,0),z*.03f,ivory,2);
+                    Drum(new Vector3(.2f*dir,1.74f,0),z,.18f,.26f,black);
+                    Drum(new Vector3(.2f*dir,1.74f,-side*.14f),z,.114f,.036f,red);
+                }
+            }
         }
 
         void BuildStation()
@@ -117,7 +141,7 @@ namespace Siltline
                 float edge=side*1.75f;
                 Box(12,-.15f,edge,24,.59f,.23f,teal);
                 Box(12,4.95f,edge,24,.28f,.25f,teal);
-                Box(12,5.13f,edge,24,.09f,.29f,frost);
+                Box(12,5.13f,edge,24,.09f,.29f,frost,3);
                 for (int bay=0;bay<=8;bay++)
                 {
                     float at=bay*3;
@@ -133,25 +157,7 @@ namespace Siltline
             }
             FinishSection("Alder rail viaduct");
 
-            // Paired crossbucks, raised striped gates and signal lanterns
-            // sit outside the carriageway. The parked engine never enters it.
-            foreach (int road in new[]{137,164,185})
-            for (int side=-1;side<=1;side+=2)
-            {
-                var p=new Vector2(road+side*3.15f,Vale.Railway(road).z-side*2.72f);
-                origin=p.World(field.Natural(p));
-                Box(0,1.34f,0,.12f,2.88f,.12f,steel);
-                Box(0,.33f,0,.48f,.72f,.43f,black);
-                for (int stripe=0;stripe<8;stripe++)
-                    Box(-side*.27f,.8f+stripe*.41f,0,.13f,.41f,.13f,stripe%2==0?red:ivory);
-                foreach (int dir in new[]{-1,1})
-                {
-                    Block(origin+y*2.47f-z*(side*.13f),new Vector3(.57f,.36f*dir,0),
-                        new Vector3(-.04f*dir,.066f,0),z*.03f,ivory,2);
-                    Drum(new Vector3(.2f*dir,1.74f,0),z,.18f,.26f,black);
-                    Drum(new Vector3(.2f*dir,1.74f,-side*.14f),z,.114f,.036f,red);
-                }
-            }
+            foreach (var street in Vale.StationCrossings) Crossing(street);
             origin=Vale.Train.World(field.Natural(Vale.Train));
             // Scarlet postal coach with a clerestory and four sprung axles.
             Box(-4.65f,1,0,8.45f,.41f,2.38f,black);
@@ -177,9 +183,9 @@ namespace Siltline
             }
             Box(-4.65f,1.84f,0,8.23f,.055f,2.52f,gold);
             Box(-4.65f,3.34f,0,8.55f,.22f,2.67f,steel);
-            Box(-4.65f,3.49f,0,8.61f,.12f,2.72f,frost);
+            Box(-4.65f,3.49f,0,8.61f,.12f,2.72f,frost,3);
             Box(-4.65f,3.63f,0,6.86f,.24f,1.36f,teal);
-            Box(-4.65f,3.8f,0,7,.12f,1.55f,frost);
+            Box(-4.65f,3.8f,0,7,.12f,1.55f,frost,3);
             for (int i=0;i<5;i++) Drum(new Vector3(-7.3f+i*1.32f,3.94f,0),y,.14f,.19f,steel);
             for (int i=0;i<4;i++)
                 Drum(new Vector3(-8+(i/2)*5.5f+(i%2)*1.12f,.54f,0),z,.425f,1.96f,steel);
@@ -190,7 +196,7 @@ namespace Siltline
             Box(1.42f,2.98f,0,1.77f,.89f,2.45f,glass);
             Box(1.42f,2.98f,0,.11f,.91f,2.47f,ivory);
             Box(1.46f,3.77f,0,2.9f,.19f,2.64f,steel);
-            Box(1.46f,3.92f,0,2.95f,.12f,2.68f,frost);
+            Box(1.46f,3.92f,0,2.95f,.12f,2.68f,frost,3);
             Drum(new Vector3(5.45f,2.34f,0),x,.91f,5.64f,steel,16);
             for (int i=0;i<4;i++) Drum(new Vector3(3+i*1.52f,2.34f,0),x,.933f,.09f,i==3?black:gold,16);
             Drum(new Vector3(8.29f,2.34f,0),x,.74f,.14f,black);
@@ -213,7 +219,7 @@ namespace Siltline
             // Station canopy, benches, departure board and clock.
             origin=Vale.Platform.World(field.Natural(Vale.Platform));
             Box(0,.32f,0,13,.78f,2.55f,wood,0);
-            Box(0,.74f,0,13,.09f,2.59f,frost);
+            Box(0,.74f,0,13,.09f,2.59f,frost,3);
             Box(0,.77f,-1.12f,13,.06f,.12f,gold);
             for (int i=-2;i<=2;i++)
             {
@@ -221,7 +227,7 @@ namespace Siltline
                 Box(3*i,3.99f,0,.19f,.21f,2.75f,teal);
             }
             Box(0,4.18f,0,13.33f,.23f,2.91f,teal);
-            Box(0,4.35f,0,13.39f,.14f,2.98f,frost);
+            Box(0,4.35f,0,13.39f,.14f,2.98f,frost,3);
             for (int i=-5;i<=5;i++) Box(i*1.16f,4.42f,0,.039f,.036f,2.96f,steel);
             Box(-4.5f,2.74f,0,2.4f,1.29f,.12f,black);
             for (int i=0;i<5;i++) Box(-4.7f,3.14f-i*.2f,0,1.53f,.055f,.15f,ivory);
@@ -257,7 +263,7 @@ namespace Siltline
                 var a=Quaternion.Euler(0,18*i,0)*x;
                 var b=Quaternion.Euler(0,18*(i+1),0)*x;
                 Panel(origin+y*10.4f+a*2.44f,origin+y*10.4f+b*2.44f,
-                    origin+y*11.52f+b*.19f,origin+y*11.52f+a*.19f,frost,Vector2.zero,Vector2.right);
+                    origin+y*11.52f+b*.19f,origin+y*11.52f+a*.19f,frost,new Vector2(0,3),new Vector2(1,3));
             }
             Drum(y*11.57f,y,.22f,.2f,steel);
             for (int side=-1;side<=1;side+=2) Box(side*.34f,5.24f,-2.24f,.08f,10.6f,.08f,steel);

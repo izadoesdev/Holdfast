@@ -5,8 +5,11 @@ namespace Siltline
     public sealed partial class Trenchworks
     {
         Transform derrick, lighter, hoist, sling;
-        const float Pulley=7.8f, Rigging=1.62f, Freeboard=.68f;
+        const float Pulley=7.8f, Rigging=1.62f, Freeboard=.68f, Bob=.038f;
+        static readonly Vector3 berth=Vale.Quay.World(0)-Vector3.right*Vale.CraneReach;
         static readonly Color32 pine=new(117,69,33,255), oxide=new(75,24,13,255);
+
+        static Vector3 Cleat(int side) => new(1.12f,.8f,side*3.47f);
 
         // All points in each batch are relative to its pivot. The changing
         // cable length is a transform, never a mesh rebuild.
@@ -52,17 +55,19 @@ namespace Siltline
             for (int side=-1;side<=1;side+=2)
             {
                 Box(side*2.27f,-.35f,0,.33f,.45f,12,wood,0);
+                const float pitch=2.72f, postX=2.3f;
                 for (int i=-2;i<=2;i++)
                 {
-                    float at=i*2.72f;
-                    Drum(new Vector3(side*2.3f,-1.55f,at),Vector3.up,.174f,3.72f,wood,8);
-                    Drum(new Vector3(side*2.3f,.25f,at),Vector3.up,.19f,.14f,steel,8);
-                    Drum(new Vector3(side*2.3f,.35f,at),Vector3.up,.182f,.065f,frost,8);
+                    float at=i*pitch;
+                    Drum(new Vector3(side*postX,-1.55f,at),Vector3.up,.174f,3.72f,wood,8);
+                    Drum(new Vector3(side*postX,.25f,at),Vector3.up,.19f,.14f,steel,8);
+                    Drum(new Vector3(side*postX,.35f,at),Vector3.up,.182f,.065f,frost,8,3);
                 }
-                // Taut mooring lines terminate at the barge's inboard cleats.
-                Spar(new Vector3(-2.3f,.2f,side*5.44f),new Vector3(-3.23f,-.52f,side*3.47f),.035f,ivory);
+                // The line stays inside the tall cleat throughout the lighter's bob.
+                var post=new Vector3(-postX,.2f,side*2*pitch);
+                Spar(post,berth-origin+Cleat(side),.035f,ivory);
                 for (int i=0;i<3;i++)
-                    Drum(new Vector3(-2.3f,.06f+i*.051f,side*5.44f),Vector3.up,.206f,.047f,ivory);
+                    Drum(post+Vector3.up*(-.14f+i*.051f),Vector3.up,.206f,.047f,ivory);
             }
             Freight(.8f,0,-4.9f,2.1f);
             Freight(.8f,0,-3.75f,2.1f);
@@ -89,7 +94,8 @@ namespace Siltline
             for (int s=-1;s<=1;s+=2)
             {
                 Box(s*1.27f,.72f,0,.105f,.16f,8.2f,steel);
-                Box(1.12f,.8f,s*3.47f,.13f,.26f,.4f,black);
+                var cleat=Cleat(s);
+                Box(cleat.x,cleat.y,cleat.z,.13f,.26f,.4f,black);
                 for (int i=-2;i<=2;i++)
                     Drum(new Vector3(s*1.32f,.48f,i*1.63f),Vector3.right,.235f,.15f,black);
             }
@@ -104,7 +110,7 @@ namespace Siltline
                 for (int i=-3;i<=3;i++) Box(side*1.13f,.85f,i*.84f,.045f,.35f,.045f,steel);
             }
             Box(0,2.02f,3.31f,2.34f,.105f,1.4f,red);
-            Box(0,2.1f,3.31f,2.3f,.08f,1.35f,frost);
+            Box(0,2.1f,3.31f,2.3f,.08f,1.35f,frost,3);
             lighter=FinishSection("Timber lighter");
 
             // The jib points down local -X. Both ropes pass over the head
@@ -113,12 +119,14 @@ namespace Siltline
             Box(1.04f,3.02f,0,1.17f,.96f,1.76f,steel);
             Box(-.42f,3.48f,.53f,1.48f,1.81f,1.04f,gold);
             Box(-.42f,3.79f,.53f,1.53f,.91f,1.08f,glass);
-            Box(-.42f,4.43f,.53f,1.69f,.14f,1.24f,frost);
+            Box(-.42f,4.43f,.53f,1.69f,.14f,1.24f,frost,3);
             Box(-.44f,3.8f,.53f,.058f,.92f,1.1f,steel);
             for (int s=-1;s<=1;s+=2)
             {
-                Vector3 a=new(-1,2.78f,s*.41f), b=new(-Vale.CraneReach,Pulley,s*.23f);
+                // Both feet land on the exposed side of the turntable beside the cab.
+                Vector3 a=new(-1.26f,2.55f,s*.32f-.58f), b=new(-Vale.CraneReach,Pulley,s*.23f);
                 Vector3 rib=new(.48f,.32f,0);
+                Spar(a,a+rib,.08f,gold);
                 Spar(a,b,.08f,gold);
                 Spar(a+rib,b+rib,.072f,gold);
                 for (int i=0;i<10;i++)
@@ -130,6 +138,7 @@ namespace Siltline
             }
             Drum(new Vector3(-Vale.CraneReach,Pulley,0),Vector3.forward,.28f,.61f,steel);
             derrick=FinishSection("Quay derrick");
+            derrick.localPosition=Vale.Quay.World(Vale.WharfDeck);
             for (int s=-1;s<=1;s+=2) Box(0,-.5f,s*.09f,.034f,1,.034f,black);
             hoist=FinishSection("Quay cable");
             Freight(0,0,0,1.86f);
@@ -200,22 +209,19 @@ namespace Siltline
 
         internal void HarborTime(float time)
         {
-            if (!derrick) return;
-            float bob=.038f*Mathf.Sin(time*1.84f);
-            lighter.localPosition=Vale.Quay.World(bob)-Vector3.right*Vale.CraneReach;
+            float bob=Bob*Mathf.Sin(time*1.84f);
+            lighter.localPosition=berth+Vector3.up*bob;
             float t=Mathf.PingPong(time,12);
             float turn=Mathf.SmoothStep(0,1,Mathf.InverseLerp(3,9,t));
             float lift=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.7f,3.5f,Mathf.Min(t,12-t)));
-            float floor=Mathf.Lerp(Freeboard+bob,Vale.WharfDeck,turn);
-            float height=Mathf.Lerp(floor,3.94f,lift);
+            // Pay out to the lowest waterline. Only a load resting on the deck follows its motion.
+            float floor=Mathf.Lerp(Freeboard-Bob,Vale.WharfDeck,turn);
+            float height=Mathf.Max(Freeboard+bob,Mathf.Lerp(floor,3.94f,lift));
             var rotation=Quaternion.Euler(0,90*turn,0);
-            derrick.localPosition=Vale.Quay.World(Vale.WharfDeck);
             derrick.localRotation=rotation;
             var offset=rotation*Vector3.left*Vale.CraneReach;
-            sling.localPosition=Vale.Quay.World(height)+offset;
-            sling.localRotation=rotation;
-            hoist.localPosition=Vale.Quay.World(Vale.WharfDeck+Pulley)+offset;
-            hoist.localRotation=rotation;
+            sling.SetLocalPositionAndRotation(Vale.Quay.World(height)+offset,rotation);
+            hoist.SetLocalPositionAndRotation(Vale.Quay.World(Vale.WharfDeck+Pulley)+offset,rotation);
             hoist.localScale=new Vector3(1,Vale.WharfDeck+Pulley-height-Rigging,1);
         }
     }

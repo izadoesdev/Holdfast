@@ -92,6 +92,12 @@ namespace Siltline
             new(294,258,8,4),new(347,258,14,4)
         };
 
+        // Only the surveyed station streets have signals. The baked district
+        // roads also meet the track and get planked sleepers along the line.
+        internal const float CrossingSetback=2.5f;
+        internal static readonly RectInt[] StationCrossings=Array.FindAll(Streets,street=>
+            street.Contains(Vector2Int.FloorToInt(Railway(street.center.x).Ground())));
+
         // Batch editors and grouped captures have fixed inputs for the life
         // of the process. Keep the decoded survey private. Tests legitimately
         // flatten terrain, remove props and change roads on their own copy.

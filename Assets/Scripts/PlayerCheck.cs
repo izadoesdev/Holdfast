@@ -191,17 +191,35 @@ namespace Siltline
                 foreach (var house in district.Structures)
                     Require(district.Routes.Reachable(district.Yard,house.Door,Travel.Foot)
                         ? null : "Unreachable Frostmill door: "+house.Name);
-                Require(district.Routes.Reachable(new Vector2(155,148),new Vector2(128,162),Travel.Wheel)
+                var freightYard=new Vector2(128,162);
+                Require(district.Routes.Reachable(new Vector2(155,148),freightYard,Travel.Wheel)
                     ? null : "Freight yard disconnected from High Street");
                 Require(!district.Routes.Free(Vale.Train,Travel.Foot) && !district.Routes.Free(Vale.Tower,Travel.Wheel)
                     && !district.Routes.Free(Vale.Platform,Travel.Foot) ? null : "Missing station footprints");
-                foreach (int crossing in new[]{137,164,185})
-                    Require(district.Routes.Reachable(new Vector2(crossing,155),new Vector2(155,148),Travel.Wheel)
-                        ? null : "Blocked rail crossing at "+crossing);
+                Require(Vale.StationCrossings.Length>0 ? null : "No station rail crossings");
+                foreach (var street in Vale.StationCrossings)
+                {
+                    var at=Vale.Railway(street.center.x).Ground();
+                    var south=at-Vector2.up*Vale.CrossingSetback;
+                    var north=at+Vector2.up*Vale.CrossingSetback;
+                    // A route to the yard alone can detour through another crossing.
+                    Require(district.OnRoad(south) && district.OnRoad(at) && district.OnRoad(north) &&
+                        district.Routes.OpenSegment(south,north,Travel.Wheel) &&
+                        district.Routes.Reachable(north,freightYard,Travel.Wheel)
+                        ? null : "Blocked rail crossing at "+at);
+                }
                 for (int x=0;x<=Battlefield.Width;x++)
                 {
                     var rail=Vale.Railway(x);
                     if (x>Vale.WestPier && x<Vale.EastPier) continue;
+                    // Check every stamped road cell along the survey, independently of street centres.
+                    if (district.OnRoad(rail.Ground()))
+                    {
+                        var cell=Vector2Int.FloorToInt(rail.Ground());
+                        foreach (var street in Vale.Streets)
+                            if (street.Contains(cell))
+                                Require(Vale.StationCrossings.Contains(street) ? null : "Missing rail crossing at "+cell);
+                    }
                     Require(Mathf.Abs(district.Bed(rail.Ground())-rail.y)<.02f ? null : "Railway bed mismatch at "+x);
                     foreach (var building in district.Structures)
                         Require(!building.Contains(rail.Ground(),1.6f) ? null : "Railway clips "+building.Name);
