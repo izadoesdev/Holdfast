@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using Unity.Profiling;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -208,54 +207,5 @@ namespace Siltline.Editor
                 "saved result differs from the relayed report");
             Require(!string.IsNullOrWhiteSpace(File.ReadAllText(summary)),"empty match summary");
         }
-    }
-
-    // The editor's Boehm runtime stubs GetAllocatedBytesForCurrentThread.
-    // Count GC.Alloc events on this thread as Unity Test Framework does.
-    internal sealed class AllocationCheck : IDisposable
-    {
-        ProfilerRecorder recorder=new(ProfilerCategory.Memory,"GC.Alloc",1,
-            ProfilerRecorderOptions.CollectOnlyOnCurrentThread | ProfilerRecorderOptions.SumAllSamplesInFrame);
-
-        internal AllocationCheck()
-        {
-            try
-            {
-                if (!recorder.Valid) throw new InvalidOperationException("GC.Alloc recorder unavailable");
-                // Warm the recording path before testing a real allocation and a clean interval.
-                Start();
-                Stop();
-                Start();
-                GC.KeepAlive(new object());
-                long positive=Stop();
-                Start();
-                GC.KeepAlive(this);
-                long recovery=Stop();
-                if (positive<=0 || recovery!=0)
-                    throw new InvalidOperationException($"GC.Alloc controls failed (new object {positive}, "+
-                        $"existing object {recovery}, Profiler.enabled={UnityEngine.Profiling.Profiler.enabled})");
-            }
-            catch
-            {
-                Dispose();
-                throw;
-            }
-        }
-
-        internal void Start()
-        {
-            recorder.Reset();
-            recorder.Start();
-        }
-
-        internal long Stop()
-        {
-            recorder.Stop();
-            // Stop flushes one aggregate even for an empty interval.
-            if (recorder.Count!=1) throw new InvalidOperationException("GC.Alloc recorder missing interval sample");
-            return recorder.GetSample(0).Count;
-        }
-
-        public void Dispose() => recorder.Dispose();
     }
 }

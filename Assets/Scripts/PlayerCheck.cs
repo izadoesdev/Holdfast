@@ -3174,7 +3174,8 @@ namespace Siltline
             if (targets.Length!=10) throw new Exception("Need ten intact buildings");
             if (!field.Fast) field.Act(Action.Speed);
             int frames=Flag("-destruction-soak") ? 9000 : 450;
-            var samples=new (double wall,double view,double effects,double mesh,long bytes,int sprites,int parts)[frames];
+            using var counter=AllocationCheck.TryCreateForPlayer();
+            var samples=new (double wall,double view,double effects,double mesh,long? events,int sprites,int parts)[frames];
             int start=game.Ticks,next=0;
             Timings.On=true;
             Timings.Reset();
@@ -3189,11 +3190,11 @@ namespace Siltline
                     b.BreakOrigin=b.Corner(b.Id%4);
                     b.PendingDamage=1;
                 }
-                long allocated=GC.GetAllocatedBytesForCurrentThread();
+                counter?.Start();
                 double at=Time.realtimeSinceStartupAsDouble;
                 yield return null;
                 samples[f]=((Time.realtimeSinceStartupAsDouble-at)*1000,0,0,0,
-                    GC.GetAllocatedBytesForCurrentThread()-allocated,field.View.EffectSprites,field.View.FractureMeshes);
+                    counter?.StopFrame(),field.View.EffectSprites,field.View.FractureMeshes);
                 // FieldGame closes the previous frame's timings at the start of Update.
                 if (f>0) Record(f-1);
             }
@@ -3206,19 +3207,25 @@ namespace Siltline
                 samples[i].effects=Timings.Last(Timings.Part.Effects);
                 samples[i].mesh=Timings.Last(Timings.Part.Fracturing);
             }
+            static string Events(long? count) => count?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
+            long? totalEvents=0;
             var path=Path.GetFullPath(Path.Combine(Application.dataPath,"../../Destruction.csv"));
             using (var output=new StreamWriter(path))
             {
-                output.WriteLine("frame,wall_ms,view_ms,effects_ms,mesh_ms,allocated_bytes,sprites,mesh_copies");
+                output.WriteLine("frame,wall_ms,view_ms,effects_ms,mesh_ms,main_thread_gc_alloc_events,sprites,mesh_copies");
                 for (int i=0;i<frames;i++)
                 {
                     var s=samples[i];
-                    output.WriteLine(FormattableString.Invariant($"{i},{s.wall:F4},{s.view:F4},{s.effects:F4},{s.mesh:F4},{s.bytes},{s.sprites},{s.parts}"));
+                    totalEvents+=s.events;
+                    output.WriteLine(FormattableString.Invariant($"{i},{s.wall:F4},{s.view:F4},{s.effects:F4},{s.mesh:F4},{Events(s.events)},{s.sprites},{s.parts}"));
                 }
             }
             int slow=samples.Skip(60).Count(s=>s.wall>25);
             double view=samples.Max(s=>s.view);
-            Debug.Log($"DESTRUCTION frames={frames} ticks={elapsed} collapsed={targets.Count(b=>b.Collapsed)} view={view:F3} effects={samples.Max(s=>s.effects):F3} mesh={samples.Max(s=>s.mesh):F3} wall={samples.Skip(60).Max(s=>s.wall):F3} slow={slow} bytes={samples.Sum(s=>s.bytes)} sprites={samples.Max(s=>s.sprites)} copies={samples.Max(s=>s.parts)} final={samples.Last().parts}");
+            Debug.Log($"DESTRUCTION frames={frames} ticks={elapsed} collapsed={targets.Count(b=>b.Collapsed)} view={view:F3} "+
+                $"effects={samples.Max(s=>s.effects):F3} mesh={samples.Max(s=>s.mesh):F3} wall={samples.Skip(60).Max(s=>s.wall):F3} "+
+                $"slow={slow} main_thread_gc_alloc_events={Events(totalEvents)} sprites={samples.Max(s=>s.sprites)} "+
+                $"copies={samples.Max(s=>s.parts)} final={samples.Last().parts}");
             Debug.Log("DESTRUCTION view "+Timings.Report(Timings.FirstView,Timings.Part.Counters));
             if (targets.Any(b=>!b.Collapsed) || Math.Abs(elapsed-frames*4/3)>2 ||
                 view>=4 || slow!=0) throw new Exception("Destruction budget or progression failed");
@@ -6533,6 +6540,79 @@ namespace Siltline
 #if UNITY_EDITOR || UNITY_STANDALONE_OSX
 namespace Siltline
 {
+    using System;
+    using Unity.Profiling;
+
+    // Unity's Mono and IL2CPP stub GetAllocatedBytesForCurrentThread.
+    // Count GC.Alloc events on this thread as Unity Test Framework does.
+    internal sealed class AllocationCheck : IDisposable
+    {
+        // A yield spans two aggregates (NewFrame and Stop). Leave a third
+        // slot so an extra flush can never look like a complete interval.
+        ProfilerRecorder recorder=new(ProfilerCategory.Memory,"GC.Alloc",3,
+            ProfilerRecorderOptions.CollectOnlyOnCurrentThread | ProfilerRecorderOptions.SumAllSamplesInFrame);
+
+        internal static AllocationCheck TryCreateForPlayer()
+        {
+            // Non-development players omit the GC.Alloc producer. Looking up
+            // the name can still create a valid marker that never fires.
+            if (!Debug.isDebugBuild) return null;
+            try { return new AllocationCheck(); }
+            catch (Exception error) when (error is InvalidOperationException or NotSupportedException)
+            {
+                Debug.LogWarning(error.Message);
+                return null;
+            }
+        }
+
+        internal AllocationCheck()
+        {
+            try
+            {
+                if (!recorder.Valid) throw new InvalidOperationException("GC.Alloc recorder unavailable");
+                // Warm the recording path before testing a real allocation and a clean interval.
+                Start();
+                Stop();
+                Start();
+                GC.KeepAlive(new object());
+                long positive=Stop();
+                Start();
+                GC.KeepAlive(this);
+                long recovery=Stop();
+                if (positive<=0 || recovery!=0)
+                    throw new InvalidOperationException($"GC.Alloc controls failed (new object {positive}, "+
+                        $"existing object {recovery}, Profiler.enabled={UnityEngine.Profiling.Profiler.enabled})");
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        internal void Start()
+        {
+            recorder.Reset();
+            recorder.Start();
+        }
+
+        // Synchronous editor checks and both controls require a complete sample,
+        // even when there were no events. The player can report a missing frame.
+        internal long Stop() => Stop(1) ?? throw new InvalidOperationException("GC.Alloc recorder missing interval sample");
+        internal long? StopFrame() => Stop(2);
+
+        long? Stop(int expected)
+        {
+            recorder.Stop();
+            if (recorder.Count!=expected) return null;
+            long events=0;
+            for (int i=0;i<expected;i++) events+=recorder.GetSample(i).Count;
+            return events;
+        }
+
+        public void Dispose() => recorder.Dispose();
+    }
+
     public sealed partial class Skirmish
     {
         internal (int fresh,int sent,int slots) RollCallCounts =>
