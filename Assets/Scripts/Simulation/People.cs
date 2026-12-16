@@ -322,6 +322,7 @@ namespace Siltline
             }
             if (mode==Travel.Foot)
             {
+                if (UseTrenchRoute(map,point,next)) return true;
                 if (refugePath!=null)
                 {
                     // Refuge already searched this detour to measure its length.
@@ -448,10 +449,9 @@ namespace Siltline
             }
             if (!found.Value)
             {
-                // Release the pair while the helper still owns the failed leg.
                 if (patient!=null && Duty is Duty.Assisting or Duty.Carrying)
                 {
-                    DeferAid(patient,tick);
+                    FailedRescueLeg(nav,tick);
                     return true;
                 }
                 heldDuty=Duty;
@@ -570,8 +570,8 @@ namespace Siltline
         internal bool HasTeamOrder => LastOrder==Team.LastOrder;
         internal bool HoldingStation => LastOrder>0 && HasTeamOrder && Team.MarchOrder!=LastOrder;
         const float AidReachSquared=2.38f;
-        bool AtPatient(Battlefield map) => (patient.Position-Position).sqrMagnitude<AidReachSquared &&
-            map.Routes.OpenSegment(Position,patient.Position,Travel.Foot);
+        bool AtPatient(Routes nav) => (patient.Position-Position).sqrMagnitude<AidReachSquared &&
+            nav.OpenSegment(Position,patient.Position,Travel.Foot);
 
         internal bool AvailableForAid(int tick) =>
             Team.Stats.Human && Team.Party<0 && Team.Work==null && Team.Garrison==null &&
@@ -625,6 +625,10 @@ namespace Siltline
             return gap+(own ? 0 : 24)-Mathf.Max(0,300-left)*1.5f;
         }
 
+        (Site Site,Vector2 Point)? Evacuation(Battlefield map,Person other) =>
+            Team.Role==Role.Medic && !HoldingStation && Team.Company!=null
+                ? Skirmish.CareDestination(map,Team.Company,other.Position) : null;
+
         public void Assist(Battlefield map, Person other,Vector2? returnTo=null,int tick=0)
         {
             if (other == null || other == this || other.Helper != null || patient != null || other.Recovered ||
@@ -640,8 +644,7 @@ namespace Siltline
             if (!other.Mobile)
             {
                 if (returnTo is Vector2 point) handoff=(null,point);
-                else if (Team.Role==Role.Medic && !HoldingStation && Team.Company!=null)
-                    handoff=Skirmish.CareDestination(map,Team.Company,other.Position);
+                else handoff=Evacuation(map,other);
             }
             if (!map.Routes.Reachable(Position,other.Position,Travel.Foot) ||
                 (other.Health==Condition.Dead && (!handoff.HasValue ||
@@ -671,19 +674,29 @@ namespace Siltline
             if (patient==other) Release();
         }
 
-        bool StartReturn(Battlefield map,int tick)
+        void FailedRescueLeg(Routes nav,int tick)
         {
-            if (ReturnTo is not { } care || !Route(map,care.Point,Duty.Carrying) || Short) return false;
+            // A blocked evacuation needn't interrupt care at the pickup point.
+            if (Duty==Duty.Carrying && patient.Health==Condition.Unable && AtPatient(nav)) EndCarry();
+            else DeferAid(patient,tick);
+        }
+
+        bool StartCarry(Battlefield map,Vector2 point,int tick,List<Vector2> refugePath=null)
+        {
+            if (!Route(map,point,Duty.Carrying,refugePath:refugePath) || Short) return false;
             patient.Duty=Duty.Evacuated;
             aidDistance=float.PositiveInfinity;
             aidProgressAt=tick;
-            Dragging=false;
+            Dragging=!ReturningPatient && (Strain>.1f || HasNews(tick) || patient.HasNews(tick));
             return true;
         }
 
         void EndCarry()
         {
             ReturnTo=null;
+            // Regaining mobility ends this pickup. A later wound can need a
+            // fresh evacuation even while the same helper is still here.
+            delivered=patient.Health==Condition.Unable;
             // Care can restore mobility before pickup. Keep the approach in that case.
             if (patient.Duty!=Duty.Evacuated) return;
             Dragging=pendingFoot=Stalled=Short=false;
@@ -692,7 +705,6 @@ namespace Siltline
             Velocity=Vector2.zero;
             Duty=Duty.Assisting;
             patient.Duty=Duty.Recovering;
-            delivered=true;
         }
 
         void Release()
@@ -724,7 +736,7 @@ namespace Siltline
                 return false;
             }
             // A route can end close to the patient on the wrong side of a wall.
-            bool contact=Duty!=Duty.Carrying && AtPatient(map);
+            bool contact=Duty!=Duty.Carrying && AtPatient(map.Routes);
             if (contact) aidProgressAt=tick;
             else if (Walking && !pendingFoot)
             {
@@ -733,9 +745,9 @@ namespace Siltline
             }
             if (!pendingFoot && (tick-aidProgressAt>240 || Walking && (Short || Stalled)))
             {
-                DeferAid(patient,tick);
-                Route(map,Goal,Duty.Moving);
-                return false;
+                FailedRescueLeg(map.Routes,tick);
+                if (patient==null) Route(map,Goal,Duty.Moving);
+                return patient!=null;
             }
             var delta=patient.Position-Position;
             float gap=delta.sqrMagnitude;
@@ -754,7 +766,7 @@ namespace Siltline
                 ReturnTo=Skirmish.CareDestination(map,Team.Company,patient.Position);
                 if (Duty==Duty.Carrying)
                 {
-                    if (StartReturn(map,tick)) return true;
+                    if (ReturnTo is { } alternate && StartCarry(map,alternate.Point,tick)) return true;
                     if (patient.Health!=Condition.Dead)
                     {
                         EndCarry();
@@ -773,6 +785,9 @@ namespace Siltline
             {
                 TravelStep(map,tick);
                 var trailing = Position-Facing*.89f;
+                // The last step may put only the carrier on the trench floor.
+                if (!Walking && !ReturningPatient && map.CutWeight(Position)>=Battlefield.TrenchFloor &&
+                    map.CutWeight(trailing)<Battlefield.TrenchFloor) trailing=Position;
                 if (map.Routes.OpenSegment(Position,trailing,Travel.Foot) &&
                     map.Routes.OpenSegment(patient.Position,trailing,Travel.Foot)) patient.Position=trailing;
                 else if (map.Routes.OpenSegment(patient.Position,Position,Travel.Foot)) patient.Position=Position;
@@ -801,9 +816,11 @@ namespace Siltline
             {
                 steps.Clear();
                 Velocity = Vector2.zero;
-                if (ReturningPatient)
+                bool pickup=!delivered && !HoldingStation && patient.Health==Condition.Unable && patient.Aid==0;
+                if (pickup && !ReturningPatient) ReturnTo=Evacuation(map,patient);
+                if (ReturnTo is { } handoff)
                 {
-                    if (StartReturn(map,tick)) return true;
+                    if (StartCarry(map,handoff.Point,tick)) return true;
                     ReturnTo=null;
                     if (patient.Health==Condition.Dead)
                     {
@@ -813,22 +830,18 @@ namespace Siltline
                     }
                     steps.Clear();
                 }
-                if (!delivered && !HoldingStation && patient.Health == Condition.Unable && patient.Aid == 0)
+                if (pickup && (!map.RefugeGround(patient.Position,out _,out _) || !CoveredHere(map,patient.Position,tick)))
                 {
-                    var refuge = map.Sheltered(patient.Position) ? patient.Position : map.Shelter(patient.Position,patient.Key);
-                    if ((refuge-Position).sqrMagnitude > 4 && Route(map,refuge,Duty.Carrying))
-                    {
-                        patient.Aid = .001f;
-                        aidDistance=float.PositiveInfinity;
-                        aidProgressAt=tick;
-                        patient.Duty = Duty.Evacuated;
-                        Dragging = Strain > .1f || HasNews(tick) || patient.HasNews(tick);
-                        return true;
-                    }
+                    var refuge=map.Refuge(this,tick,out var path);
+                    if (refuge!=Position && StartCarry(map,refuge,tick,path)) return true;
+                    steps.Clear();
                 }
                 // Either carry route can fail immediately and leave us helping here.
                 Duty=Duty.Assisting;
                 if (gap > .016f) TurnOnFoot(delta);
+                // A downed patient misses nearby impacts. Keep the helper's
+                // remaining pressure at contact, never restart it on recovery.
+                patient.RestUntil=Mathf.Max(patient.RestUntil,pressureUntil);
                 if (!Skirmish.BeginFieldAid(patient,tick)) return true;
                 bool medic=Team.Role==Role.Medic;
                 float amount=Skirmish.Step/(medic ? 4 : 8);
@@ -858,11 +871,14 @@ namespace Siltline
             Health = Health == Condition.Unable ? Condition.Injured : Condition.Fit;
             SetInjuryCue();
             Bleeding = 0;
-            Aid = Strain = 0;
+            Aid = 0;
             Fatigue = .2f-Team.Bonus(Tech.Convalescence)/100f;
             if (Health==Condition.Injured) Helper?.EndCarry();
             Duty = AtPost ? Duty.Holding : Duty.Resting;
-            RestUntil = 0;
+            // The helper may step after the patient. Restore mobility low
+            // before the next observation, without clearing real pressure.
+            if (!Inside && (Health==Condition.Injured || Team.OrderedStance==Stance.Prone))
+                Stance=Stance.Prone;
             NextCheck=0;
             steps.Clear();
         }
@@ -949,6 +965,14 @@ namespace Siltline
             }
             bool ready=tick>=nextCover;
             React(map,tick);
+            if (resting && !Inside && (Helper!=null || Injuries>restedInjuries))
+            {
+                // A collapse already interrupted this march. A sighting alone
+                // mustn't keep the recovered walker here once pressure lifts.
+                if (OnMarch) interruptedOrder=LastOrder;
+                RestUntil=Mathf.Max(RestUntil,pressureUntil);
+                if (Helper!=null || tick<RestUntil || UnderFire(tick)) Stance=Stance.Prone;
+            }
             bool alert=tick<alarmUntil || Strain>=.3f;
             if (!alert || Sheltered) exposedSince=-1;
             else if (exposedSince<0) exposedSince=tick;
@@ -1091,7 +1115,8 @@ namespace Siltline
                 rushing=false;
                 // A stance is a standing preference, independent of the route.
                 // Resume after aid, building work, forced dives or entering rooms.
-                if (Team.OrderedStance is Stance order && CanSetPosture && tick>=DiveUntil)
+                if (Team.OrderedStance is Stance order && tick>=DiveUntil &&
+                    (CanSetPosture || order==Stance.Prone && Duty==Duty.Resting && !Inside))
                     Stance=order;
             }
             if (tick < DiveUntil) { DiveStep(map,tick); return; }
@@ -1100,7 +1125,7 @@ namespace Siltline
                 (patient == null || Team.Role != Role.Medic))
             {
                 if (tick<alarmUntil && patient==null) TurnOnFoot(danger-Position);
-                if (patient!=null && tick-aidProgressAt>100 && !AtPatient(map))
+                if (patient!=null && tick-aidProgressAt>100)
                     DeferAid(patient,tick);
                 Velocity = Vector2.zero;
                 return;
@@ -1129,7 +1154,7 @@ namespace Siltline
                     Team.Garrison==null && Building==null && (Goal-Position).sqrMagnitude>1)
                     Route(map,Goal,Duty.Moving);
             }
-            if (Duty == Duty.Resting && tick >= RestUntil && Health != Condition.Exhausted &&
+            if (Duty == Duty.Resting && Helper==null && tick >= RestUntil && Health != Condition.Exhausted &&
                 Fatigue < (Health == Condition.Injured ? .48f : .62f) &&
                 (Building != null || Team.Party >= 0 || Strain < RestThreshold*.55f))
             {

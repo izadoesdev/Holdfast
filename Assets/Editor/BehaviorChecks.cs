@@ -36,6 +36,7 @@ namespace Siltline.Editor
             Displacement(flat,start);
             Triage(flat,start);
             Volunteers(flat,start);
+            TrenchCare(flat,start);
             Rendezvous(flat,start);
             SharedCare(flat);
             MobilityDuringRescue(flat,start);
@@ -760,6 +761,73 @@ namespace Siltline.Editor
             Check(float.IsPositiveInfinity(steady.AidCost(second,100,3)),"guard left its local area");
         }
 
+        static void TrenchCare(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            map.Excavate(at-Vector2.up*7,at+Vector2.up*7);
+            var team=new Section(0,1,Role.Line,"Watch",at,-1,map,0);
+            var patient=team.Leader;
+            var helper=team.People[1];
+            patient.Position=patient.Previous=at;
+            helper.Position=helper.Goal=at-Vector2.up;
+            var goal=at+Vector2.up*4;
+            team.LastOrder=team.MarchOrder=team.TrenchOrder=1;
+            patient.MarchGoal=goal;
+            patient.Accept(map,goal,1);
+            patient.Suppress(at+Vector2.right*20,.2f,1);
+            patient.Wound(true,1);
+            helper.Assist(map,patient,tick:1);
+            Check(patient.Helper==helper,"missing volunteer at the trench");
+            for (int t=2;t<=110;t++)
+            {
+                helper.Strain=1;
+                helper.Step(map,t);
+                patient.Step(map,t);
+            }
+            Check(patient.Helper==null && !helper.InCare,"pinned volunteer prevented relief at the patient");
+
+            var medic=new Section(1,1,Role.Medic,"Relief",at+Vector2.up,-1,map,40).Leader;
+            medic.Assist(map,patient,tick:111);
+            patient.ReceiveAid(.999f);
+            patient.Step(map,111);
+            medic.Step(map,111);
+            Check(patient.Health==Condition.Injured && patient.Stance==Stance.Prone && patient.Strain>0,
+                "stabilization raised the patient or erased pressure before the next step");
+            patient.Step(map,112);
+            Check(patient.InTrench && patient.Sheltered && patient.Stance==Stance.Prone && !patient.Walking,
+                "treatment lifted the patient out of cover");
+            medic.Suppress(at+Vector2.right*20,.2f,112);
+            patient.ReceiveAid(.999f);
+            medic.Step(map,112);
+            medic.Step(map,113);
+            patient.Step(map,113);
+            Check(patient.Health==Condition.Fit && patient.Helper==null && patient.Stance==Stance.Prone &&
+                patient.Position==at && !patient.Walking,"discharge resumed the march under pressure");
+            team.OrderedStance=Stance.Prone;
+            for (int t=114;t<=220 && !patient.Walking;t++)
+            {
+                patient.See(new Sighting(90,t,"Contact",at+Vector2.right*20,Vector2.left,Role.Line));
+                patient.Step(map,t);
+            }
+            Check(patient.Walking && patient.Destination==goal && patient.Stance==Stance.Prone,
+                "recovery lost the trench order or stood up to resume it");
+
+            // The bank counts as rough cover, but is not the floor.
+            var cut=at+Vector2.right*12;
+            map.Excavate(cut-Vector2.up*5,cut+Vector2.up*5);
+            var fallen=team.People[2];
+            var carrier=team.People[3];
+            fallen.Position=cut+Vector2.right;
+            carrier.Position=carrier.Goal=fallen.Position+Vector2.right;
+            fallen.Wound(true,221);
+            carrier.Assist(map,fallen,tick:221);
+            carrier.Step(map,221);
+            Check(fallen.Duty==Duty.Evacuated && fallen.Aid==0,"treated on the bank or credited aid at pickup");
+            for (int t=222;t<=320 && carrier.Walking;t++) carrier.Step(map,t);
+            Check(fallen.Duty==Duty.Recovering && map.CutWeight(fallen.Position)>=Battlefield.TrenchFloor,
+                "carrier reached the floor but left the patient on the bank");
+        }
+
         static void StartLeg(Battlefield map,Person p,Vector2 at)
         {
             p.Position=p.Previous=at;
@@ -1106,7 +1174,16 @@ namespace Siltline.Editor
                 Check(!medic.ReturningPatient && !patient.Recovered && patient.Duty==Duty.Recovering,
                     "closed base received the carry");
                 if (condition==Condition.Unable)
+                {
                     Check(patient.Helper==medic && patient.Aid>0 && !medic.Walking,"lost on-site treatment");
+                    patient.ReceiveAid(1);
+                    clinic.Capture=0;
+                    patient.ResolveInjury(game.Map,false,1,5);
+                    medic.Step(game.Map,5);
+                    Check(patient.Health==Condition.Unable && patient.Helper==medic && patient.Aid==0 &&
+                        patient.Duty==Duty.Evacuated && medic.ReturnTo?.Site==clinic,
+                        "the same helper repeated field care instead of evacuating a new injury");
+                }
                 else
                     Check(patient.Helper==null && !medic.InCare,"unavailable return retained the pair");
             }
@@ -1114,7 +1191,7 @@ namespace Siltline.Editor
 
         static void QueuedCarry(Vale flat)
         {
-            foreach (bool halt in new[]{true,false})
+            foreach (var order in new Intent?[]{Intent.Hold,Intent.Move,null})
             {
                 var game=new Skirmish(flat);
                 game.StageEncounter(0);
@@ -1140,12 +1217,23 @@ namespace Siltline.Editor
                     medic.Duty==Duty.Carrying && medic.StepsLeft==1 && medic.Destination==care &&
                     patient.Helper==medic && patient.Duty==Duty.Evacuated,"carry never queued");
 
-                if (halt) game.Stop(group);
+                if (order==null)
+                {
+                    // Close the detour while the carry is still queued.
+                    float wall=at.x+5;
+                    nav.Wall(new Vector2(wall,0),new Vector2(wall,Battlefield.Height));
+                    while (patient.Duty==Duty.Evacuated && game.Ticks<60) game.Tick();
+                    game.Tick();
+                    Check(patient.Helper==medic && patient.Aid>0 && medic.Duty==Duty.Assisting &&
+                        !medic.ReturningPatient && !medic.Walking,"blocked evacuation abandoned local care");
+                    continue;
+                }
+                if (order==Intent.Hold) game.Stop(group);
                 else Check(game.Move(group,move),"move refused during carry");
                 while (team.LastOrder==0 && game.Ticks<60) game.Tick();
                 Check(team.LastOrder>0 && medic.LastOrder==group.Issued && nav.FootSpent==nav.WalkSlice,
                     "order missed the queued carry");
-                if (halt)
+                if (order==Intent.Hold)
                 {
                     Check(patient.Helper==null && patient.Duty==Duty.Recovering &&
                         !medic.Walking && !medic.ReturningPatient,"halt kept the carry");
