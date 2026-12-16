@@ -13,7 +13,7 @@ namespace Siltline
     public sealed partial class FieldHud
     {
         readonly List<Rect> reserved=new List<Rect>(80);
-        readonly List<(Rect rect,string title,string status,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)> labels=new(48);
+        readonly List<(Rect rect,string title,string status,string[] rows,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)> labels=new(48);
         readonly HashSet<int> labeledHosts=new();
         static readonly Color32 chartPaper=new(246,224,188,255);
         readonly Vector2[] footprint=new Vector2[10], clipping=new Vector2[10];
@@ -657,11 +657,39 @@ namespace Siltline
                 Mathf.Clamp(cy-height/2,bounds.y,bounds.yMax-height),length,height);
         }
 
-        const float BadgeWidth=26, LabelHitAlpha=.5f;
+        const float BadgeWidth=26, LabelHitAlpha=.5f, MarkerWidth=190;
+        const float ReportHeight=39, ReportStep=16, ReportPadding=14;
         float MarkerTextSize => ExpandedMap ? Mathf.Clamp(9/Scale,14,16) : 14;
 
+        // Keep the complete report for hover. Break the field copy between facts,
+        // never inside a count such as "8/12 held". Cache only reports that wrap.
+        readonly Dictionary<(string,float),(string[] rows,float width)> reportRows=new();
+        (string[] rows,float width) ReportRows(string text,float size)
+        {
+            if (reportRows.TryGetValue((text,size),out var layout)) return layout;
+            var rows=new List<string>();
+            float width=0;
+            int start=0,split=-1;
+            for (int i=1;i<=text.Length;i++)
+            {
+                if (i<text.Length && text[i]!=',' && !(text[i]=='/' && text[i-1]==' ')) continue;
+                if (split>start && Length(text.Substring(start,i-start),size)>MarkerWidth-ReportPadding)
+                {
+                    rows.Add(text.Substring(start,split-start).TrimEnd());
+                    start=split+1;
+                    while (start<i && text[start]==' ') ++start;
+                }
+                split=i;
+            }
+            rows.Add(text.Substring(start));
+            foreach (var row in rows) width=Mathf.Max(width,Length(row,size));
+            layout=(rows.ToArray(),width);
+            Store(reportRows,(text,size),layout);
+            return layout;
+        }
+
         bool Marker(Vector2 point,string title,string status,int icon,Color32 tint,Action action,int id,
-                    Rect bounds,int key,bool onChart=false,float rise=16,float alpha=1,HostLine? host=null)
+                    Rect bounds,int key,bool onChart=false,float rise=16,float alpha=1,HostLine? host=null,bool buildingReport=false)
         {
             if (alpha<=.01f) return false;
             string number=action==Action.Unit || (action==Action.Group && onChart) ? Game.OwnGroups[id].Number : null;
@@ -670,13 +698,18 @@ namespace Siltline
             // Wide enough for the longer line, so text keeps its size.
             float minimum=tall?111:92;
             float size=MarkerTextSize;
-            float length=Mathf.Clamp(Mathf.Max(Length(title,size,Type.Heavy)+33,Length(status,size)+16)+offset,minimum,190);
+            string[] rows=null;
+            float report=Length(status,size);
+            // Keep near fits on one line, including the compact "No report" badge.
+            if ((buildingReport || host!=null) && report>MarkerWidth) (rows,report)=ReportRows(status,size);
+            float length=Mathf.Clamp(Mathf.Max(Length(title,size,Type.Heavy)+33,report+16)+offset,minimum,MarkerWidth);
             // Keep quiet units and sites identifiable without a repeated nameplate.
             if ((CanFold || Station!=null) && !onChart && !tall && FieldLayer==MapLayer.Field &&
                 (action==Action.Unit && !play.Selection.Contains(Game.OwnGroups[id]) ||
                  action is Action.Base or Action.Research or Action.Care or Action.Outpost))
                 length=BadgeWidth;
-            float height=tall?39:24;
+            float height=tall?ReportHeight:24;
+            if (rows!=null) height+=(rows.Length-1)*ReportStep;
             slots.TryGetValue(key,out var slot);
             bool fresh=slot.Frame<labelFrame-1 || slot.Drawn.width==0;
             bool again=slot.Frame==labelFrame;
@@ -705,8 +738,15 @@ namespace Siltline
             {
                 for(int attempt=0;attempt<52;attempt++)
                     if (Clear(Grow(Candidate(attempt,point,length,height,rise,bounds),1))) { chosen=attempt; break; }
-                if (chosen>=0 || host==null || length<=minimum) break;
-                length=minimum;
+                if (chosen>=0) break;
+                if (height>ReportHeight)
+                {
+                    // Preserve the original two hit regions in a tight gap. The
+                    // complete building report is still available on hover.
+                    height=ReportHeight;
+                }
+                else if (host!=null && length>minimum) length=minimum;
+                else break;
                 current=Candidate(slot.Index,point,length,height,rise,bounds);
             }
             opacity=alpha;
@@ -779,14 +819,14 @@ namespace Siltline
             Dot(point,7,ink);
             Dot(point,4,tint);
             opacity=1;
-            labels.Add((r,title,status,number,icon,tint,action,id,alpha,host));
+            labels.Add((r,title,status,rows,number,icon,tint,action,id,alpha,host));
             return true;
         }
 
         void PaintLabels()
         {
             // All connector lines go down first so none can cross a unit name.
-            foreach (var label in labels) PaintLabel(label.rect,label.title,label.status,label.number,
+            foreach (var label in labels) PaintLabel(label.rect,label.title,label.status,label.rows,label.number,
                 label.icon,label.tint,label.action,label.id,label.alpha,label.host);
             labels.Clear();
             opacity=1;
@@ -794,7 +834,7 @@ namespace Siltline
 
         bool LabelHit(Rect r,Action action,int id) => opacity>=LabelHitAlpha && action!=Action.Block && Hitbox(r,action,null,id);
 
-        void PaintLabel(Rect r,string title,string status,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)
+        void PaintLabel(Rect r,string title,string status,string[] rows,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)
         {
             opacity=alpha;
             // When both orders are available the name targets the site and
@@ -845,7 +885,13 @@ namespace Siltline
             if (number!=null) Text(number,r.x+14,r.center.y,size,tint,Type.Heavy,Align.Center);
             Icon(icon,r.x+6+offset,r.y+5,14,tint);
             Text(title,r.x+25+offset,r.y+12,size,white,Type.Heavy,max:r.width-29-offset);
-            if(status!=null) Text(status,r.x+8+offset,r.y+29,size,host?.Tint??tint,max:r.width-14-offset);
+            if (status==null) return;
+            bool compact=rows is { Length:>1 } && r.height==ReportHeight;
+            if (compact && over && action is Action.Route or Action.Care or Action.Man)
+                hint=hint==null ? status : Join(status,"  /  ",hint);
+            int count=compact ? 1 : (rows?.Length??1);
+            for (int i=0;i<count;i++)
+                Text(rows?[i]??status,r.x+8+offset,r.y+29+i*ReportStep,size,host?.Tint??tint,max:r.width-ReportPadding-offset);
         }
 
         int labelFrame;
@@ -1046,7 +1092,7 @@ namespace Siltline
             }
             float district=Mathf.Max(wide,Mathf.InverseLerp(41,37,play.Rig.Span));
             labeledHosts.Clear();
-            void SiteMarker(Site site,int i,Vector2 p,string status,Color32 tint,Action action,float alpha)
+            void SiteMarker(Site site,int i,Vector2 p,string status,Color32 tint,Action action,float alpha,bool buildingReport=false)
             {
                 int key=(action==Action.Enemy?EnemySiteKey:SiteKey)|i;
                 int id=action==Action.Structure?site.Host.Id:i;
@@ -1067,7 +1113,7 @@ namespace Siltline
                     alpha=Mathf.Max(alpha,near);
                 }
                 // A placed site already names its building. A dot or a blocked label leaves the roof available.
-                if (Marker(p,title,status,Glyph(site.Type),tint,action,id,bounds,key,alpha:alpha,host:host) && building!=null)
+                if (Marker(p,title,status,Glyph(site.Type),tint,action,id,bounds,key,alpha:alpha,host:host,buildingReport:buildingReport) && building!=null)
                     labeledHosts.Add(building.Id);
             }
             for(int i=0;i<Game.Sites.Count;++i)
@@ -1091,10 +1137,12 @@ namespace Siltline
                             ward.Treating>0?Phrase(" / {0} in care",ward.Treating):" / Ready",
                             ward.Requested?" / ":null,ward.Requested?ward.Status:null);
                     }
+                    bool buildingReport=false;
                     if (!site.Lost && site.Host!=null && type!=Works.Outpost)
                     {
                         var held=Known(site.Host);
-                        if (held.held>0 || site.Host.Damaged || site.Host.Fortification>0)
+                        buildingReport=held.held>0 || site.Host.Damaged || site.Host.Fortification>0;
+                        if (buildingReport)
                             status=Join(status,status!=null?"  /  ":null,StructureStatus(site.Host,held));
                         if (action==Action.Block) action=Action.Structure;
                     }
@@ -1104,7 +1152,7 @@ namespace Siltline
                         string crew=Game.CrewStatus(site.Host) ?? Join(Pair(held,site.Host.Capacity)," inside");
                         status=Join(crew," / ",status);
                     }
-                    SiteMarker(site,i,p,site==Station ? null : status,tint,action,alpha);
+                    SiteMarker(site,i,p,site==Station ? null : status,tint,action,alpha,buildingReport);
                 }
                 if (site.Run==null || site.Lost || !Project(site.Run.Position.World(Game.Map.Natural(site.Run.Position)+2),out var car)) continue;
                 if (near>.01f)
@@ -1145,7 +1193,7 @@ namespace Siltline
                     if (!StructureLabel(b,out var top,out var line)) continue;
                     var namedSite=b.Service is Site site && play.View.ShowsSite(site) ? site : null;
                     int icon=namedSite!=null ? Glyph(namedSite.Type) : 30;
-                    Marker(top,namedSite?.Name ?? b.Name,line.Status,icon,line.Tint,line.Action,b.Id,bounds,StructureKey|b.Id,alpha:near);
+                    Marker(top,namedSite?.Name ?? b.Name,line.Status,icon,line.Tint,line.Action,b.Id,bounds,StructureKey|b.Id,alpha:near,buildingReport:true);
                 }
             foreach(var job in Game.WorksInProgress)
             {

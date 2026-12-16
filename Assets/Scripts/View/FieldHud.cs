@@ -346,10 +346,10 @@ namespace Siltline
             return text;
         }
 
-        static void Store<T>(Dictionary<T,string> cache,T key,string text)
+        static void Store<TKey,TValue>(Dictionary<TKey,TValue> cache,TKey key,TValue value)
         {
             if (cache.Count>=512) cache.Clear();
-            cache.Add(key,text);
+            cache.Add(key,value);
         }
 
         // Labels that change a few times a second are built once per value,
