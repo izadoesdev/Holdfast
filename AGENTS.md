@@ -15,7 +15,7 @@ Before adding a player ability, place it in the existing progression and economy
 - The shared checkout at `/Users/iza/.t3/scratch/2026-12-12-i-wanna-create-a-rts-ec8c30e2/Siltline` belongs to the lead. It is what T3's Play and Build buttons use. Don't edit, commit, stash or reset there.
 - Start each task in your own T3 worktree. Use the lead's integration commit for dependent work.
 
-Give each independent item its own Siltline thread as soon as it is clear. Reuse its dedicated owner for follow-ups. Give independent experiments, including new art tools, their own thread through visual review. Keep account setup and API keys with the lead. Opus 5.5 coordinates where available. When Opus is rate limited, use the approved Codex Astra route for the work and Gemini 4 Neon for independent read-only review. Keep one verification team for combined builds, player scenarios, captures and performance checks in its own worktree.
+Give each independent item its own top-level Siltline thread and T3 worktree as soon as it is clear. Reuse its dedicated owner for follow-ups. Give independent experiments, including new art tools, their own thread through visual review. Keep account setup and API keys with the lead. Opus 5.5 coordinates where available. When Opus is rate limited, use the approved Codex Astra route for the work and Gemini 4 Neon for independent read-only review. Keep one verification team for combined builds, player scenarios, captures and performance checks in its own worktree.
 
 Use OpenAI Codex exclusively for Astra, including council seats. In T3 use `providerInstanceId: "codex"`, `model: "gpt-6.3-astra"`, `options: { reasoningEffort: "ultra" }`. Never route Astra via Grok Build or Cursor. The Opus 5.5 lead coordinates the team and checks evidence. GPT-6.3 Astra leads the design and decides the visual, interaction and technical direction after independent review.
 
@@ -25,7 +25,7 @@ Run independent items in parallel with one writer per surface. Implement small c
 
 Return one handoff per item with the change and any existing evidence. Interrupt the lead sooner only for a blocker or a decision that changes the work.
 
-The integrator checks both the Siltline project and its parent workspace for stopped or waiting assignments, including child threads. Compare each handoff with current source. Resume useful unfinished work with one owner, or record the specific dependency and owner. Archive finished assignments and superseded attempts after confirming the replacement. Never count a stopped attempt as verification. Keep active, blocked and partially verified work open. Preserve branches, worktrees and evidence.
+The integrator checks both the Siltline project and its parent workspace for stopped or waiting assignments, including child threads. Compare each handoff with current source. Resume useful unfinished work with one owner, or record the specific dependency and owner. Archive finished assignments and superseded attempts after confirming the replacement. Never count a stopped attempt as verification. Keep active, blocked and partially verified work open. Preserve branches and evidence. Resolve handoff recommendations against current source, archive completed threads and remove their clean worktrees. Preserve outstanding edits before removing a checkout. Keep the shared verification worktree available.
 
 ## Handing work over
 
