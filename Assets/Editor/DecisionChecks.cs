@@ -91,6 +91,7 @@ namespace Siltline.Editor
             ServiceRounds(vale,field);
             ReportedLoads(vale,field);
             ServiceBudget(vale,field);
+            ServiceBudget(vale,field,new[]{new Town(field,2),new Town(field,3),new Town(field,4)});
             Coverage(vale,field);
             Delivery();
             AmbulanceArrival();
@@ -515,7 +516,7 @@ namespace Siltline.Editor
                 !ai.Orders.Exists(d=>d.Group==carrier.Id),"Delivery missed the empty carrier or sent it away");
         }
 
-        static void ServiceBudget(Vale vale,Battlefield field)
+        static void ServiceBudget(Vale vale,Battlefield field,Town[] towns=null)
         {
             const int tick=12*60*20;
             var home=vale.home;
@@ -533,11 +534,16 @@ namespace Siltline.Editor
             foreach (var role in new[]{Role.Engineer,Role.Engineer,Role.Line,Role.Line,Role.Guard,
                 Role.Medic,Role.Tank,Role.Warden})
                 Register(desk,field,role,home,tick);
+            if (towns!=null)
+            {
+                Register(desk,field,Role.AFV,home,tick);
+                Register(desk,field,Role.IFV,home,tick);
+            }
             Register(desk,field,Role.Line,home+Vector2.right*90,tick,Condition.Injured,0);
             own.Count=desk.Units.Count;
             own.Works.Add(new Assignment { Type=Works.Bunker,Side=-1,Start=home+Vector2.up*50 });
             own.Works.Add(new Assignment { Type=Works.Outpost,Side=-1,Start=home+Vector2.right*70 });
-            var ai=new Commander(own,vale.relays);
+            var ai=new Commander(own,vale.relays,towns:towns);
             bool Wants(Role role)=>ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==role);
             ai.Think(desk,tick);
             Require(!ai.Orders.Exists(d=>d.Kind is Directive.Recruit or Directive.Build or Directive.Line or Directive.ExpandFleet),
@@ -558,6 +564,9 @@ namespace Siltline.Editor
             ai.Think(desk,tick);
             Require(ai.Orders.Exists(d=>d.Kind==Directive.Build && d.Type==Works.Bunkhouse) &&
                 !ai.Orders.Exists(d=>d.Kind==Directive.Recruit),"Service growth exceeded capacity");
+            own.Count=desk.Units.Count;
+            ai.Think(desk,tick+300);
+            Require(!Wants(Role.Ambulance) && !Wants(Role.Workshop),"Expired reports or finished work triggered support");
         }
 
         static void ObjectiveCosts(Vale vale,Battlefield field)

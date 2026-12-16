@@ -1111,6 +1111,13 @@ namespace Siltline
                 if (service.HasValue || roster[(int)role]>0 || !Eligible(role)) return;
                 service=role;
             }
+            bool lateSupport=vehicle is not Role.Warden && minutes>=8;
+            void FieldSupport()
+            {
+                if (fieldShortages>0) Need(Role.Hauler);
+                if (fieldPatients>0 && medic>0) Need(Role.Ambulance);
+                if (lateSupport && backlogWork) Need(Role.Workshop);
+            }
             bool townMatch=towns.Count>0;
             int posts=line+guard+atTeams+roster[(int)Role.Sniper];
             if (canOrder && crews>0 && sawArmor>0) Need(Role.AntiArmor);
@@ -1130,7 +1137,7 @@ namespace Siltline
                 if (fieldPatients>0) Need(Role.Medic);
                 if (sawArmor>0) Need(Role.Tank);
                 Need(Role.IFV);
-                if (fieldShortages>0) Need(Role.Hauler);
+                FieldSupport();
                 Need(Role.Drone);
                 Need(Role.Sniper);
                 Need(Role.Tank);
@@ -1139,15 +1146,13 @@ namespace Siltline
             {
                 if (vehicle is not (Role.Tank or Role.IFV)) Need(Role.Mortar);
                 if (fieldPatients>0 && medic==0) Need(Role.Medic);
-                if (fieldShortages>0) Need(Role.Hauler);
-                if (fieldPatients>0 && medic>0) Need(Role.Ambulance);
-                if (vehicle is not Role.Warden && minutes>=8)
+                FieldSupport();
+                if (lateSupport && secured>=1)
                 {
-                    if (backlogWork) Need(Role.Workshop);
-                    if (secured>=1) Need(Role.Hauler);
+                    Need(Role.Hauler);
                     if (secured>=2 && minutes>=10 && medic>0) Need(Role.Ambulance);
-                    if (secured>=1) Need(Role.Drone);
-                    if (secured>=1) Need(Role.Sniper);
+                    Need(Role.Drone);
+                    Need(Role.Sniper);
                 }
             }
             bool saveForUnit=service.HasValue || vehicle.HasValue ||
