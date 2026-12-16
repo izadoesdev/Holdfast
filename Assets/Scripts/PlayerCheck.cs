@@ -994,6 +994,11 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.Research));
                 Require(hud.ResearchOpen && hud.HasPanelControl(Action.Blueprint,(int)Works.Research) ? null : "Missing lab action");
                 Save(lens,target,"ResearchStart");
+                bool wasPaused=field.Paused;
+                if (!wasPaused) field.Act(Action.Pause);
+                yield return CompactStation(lens,"ResearchStartNarrow",Action.Blueprint,(int)Works.Research);
+                yield return CompactStation(lens,"ResearchStartSmall",Action.Blueprint,(int)Works.Research,585,338);
+                if (!wasPaused) field.Act(Action.Pause);
                 yield return Click(mouse,hud.ControlCenter(Action.Blueprint,(int)Works.Research));
                 Require(!hud.ResearchOpen && field.Mode==Tool.Build && field.Construction==Works.Research
                     ? null : "Lab did not enter placement");
