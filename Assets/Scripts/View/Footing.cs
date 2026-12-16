@@ -10,6 +10,7 @@ namespace Siltline
     {
         const int Columns = 5, Rows = 9, Vertices = Columns*Rows, Indices = (Columns-1)*(Rows-1)*6;
         const int Capacity = 64;
+        const float Lift = .018f;
         (Vector3 at, Vector3 across, Vector3 along, Vector2 core, float feather, int cuts, float strength)[] patches =
             new (Vector3, Vector3, Vector3, Vector2, float, int, float)[Capacity];
         Vector3[] points = new Vector3[Capacity*Vertices];
@@ -62,7 +63,7 @@ namespace Siltline
         public void Add(Battlefield map, FieldView.VehicleRig rig, Quaternion groundTilt, float opacity)
         {
             if (opacity <= .01f) return;
-            float strength = opacity*Contrast*(rig.WreckTick >= 0 ? .7f : 1);
+            float strength = opacity*Contrast;
             var origin = rig.Body.position;
             var across = rig.Body.right;
             var along = rig.Body.forward;
@@ -88,13 +89,26 @@ namespace Siltline
                 foreach (var wheel in rig.Wheels)
                 {
                     // The axle follows steering and damage but not tyre spin.
-                    // Drop a radius in the wheel plane after suspension travel.
                     var axle = wheel.right;
-                    var run = Vector3.Cross(axle,normal).normalized;
-                    var sole = wheel.position+Vector3.Cross(axle,run)*rig.Radius;
+                    var sole = TyreContact(map,wheel.position,axle,normal,rig.Radius,out var run);
                     Patch(map,sole,axle,run,core,.21f,.55f*strength);
                 }
             }
+        }
+
+        // On a crest the front and rear tyres touch different slopes. Fit
+        // the tangent in the steered wheel's plane over the contact length.
+        internal static Vector3 TyreContact(Battlefield map, Vector3 hub, Vector3 axle, Vector3 normal,
+            float radius, out Vector3 run)
+        {
+            run = Vector3.Cross(axle,normal).normalized;
+            var down = Vector3.Cross(axle,run);
+            var at = (hub+down*radius).Ground();
+            var reach = run.Ground()*(radius*.5f);
+            float rise = (map.Natural(at+reach)-map.Natural(at-reach))/radius;
+            // Bound the correction where a single probe leaves the bridge.
+            run = (run-down*Mathf.Clamp(rise-run.y,-.35f,.35f)).normalized;
+            return hub+Vector3.Cross(axle,run)*radius;
         }
 
         void Patch(Battlefield map, Vector3 at, Vector3 across, Vector3 along, Vector2 core, float feather, float strength)
@@ -130,11 +144,16 @@ namespace Siltline
                     if (project)
                     {
                         var ground = p.Ground();
-                        points[i] = ground.World(map.Elevation(ground)+BoardLift(map,ground)+.018f);
+                        points[i] = ground.World(map.Elevation(ground)+BoardLift(map,ground)+Lift);
                     }
-                    float gap = p.y-points[i].y;
+                    // Ignore the render offset and the small clearance of a
+                    // distant rig. Dim only the parts sinking into the dirt
+                    // as a wreck settles, without a switch on the impact frame.
+                    float gap = p.y-points[i].y+Lift;
                     float weight = end || edge ? 0 : (col == 2 ? 1 : .78f)*(1-.22f*t*t);
-                    float alpha = strength*weight*(1-Mathf.SmoothStep(0,1,gap/feather));
+                    float support = gap < 0 ? Mathf.SmoothStep(1,.7f,(-gap-.09f)/.13f) :
+                        Mathf.SmoothStep(1,0,(gap-.026f)/feather);
+                    float alpha = strength*weight*support;
                     faded |= colors[i].a != alpha;
                     colors[i] = new Color(.009f,.009f,.012f,alpha);
                 }

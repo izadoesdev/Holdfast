@@ -163,6 +163,36 @@ namespace Siltline.Editor
                 "material, scale or replay changed the motion unexpectedly");
         }
 
+        static void ContactShade(Battlefield map)
+        {
+            // The chassis is still level as the leading wheel reaches the
+            // grade. Turning across it must bring contact back under the hub.
+            var at=new Vector2(37,144);
+            float floor=map.Natural(at);
+            var hub=at.World(floor+.6f);
+            var climb=Footing.TyreContact(map,hub,Vector3.back,Vector3.up,.6f,out var run);
+            var across=Footing.TyreContact(map,hub,Vector3.right,Vector3.up,.6f,out _);
+            Check(climb.x>hub.x && Mathf.Abs(run.y/run.x-.25f)<.001f &&
+                Mathf.Abs((hub-climb).magnitude-.6f)<.001f && across==at.World(floor) &&
+                Footing.TyreContact(map,hub,Vector3.back,Vector3.up,.6f,out _)==climb,
+                "tyre contact missed the grade or drifted after steering back");
+
+            var heel=at.World(floor);
+            var front=at+Vector2.right*.2f;
+            var toe=front.World(map.Natural(front));
+            float top=toe.y;
+            Check(FieldView.SoleContact(ref heel,ref toe,floor,top,1)==1 && heel!=toe,
+                "a boot planted along the slope lost one end");
+            Check(FieldView.SoleContact(ref heel,ref toe,floor,top+.23f,1)==1 && toe==heel,
+                "a higher tread took weight through the toe before it landed");
+            heel.y+=.06f;
+            toe.y=heel.y;
+            float lift=FieldView.SoleContact(ref heel,ref toe,floor,floor,1);
+            heel.y=toe.y=floor+.15f;
+            Check(lift>0 && lift<1 && FieldView.SoleContact(ref heel,ref toe,floor,floor,1)==0,
+                "a lifting boot kept a full shadow or failed to release");
+        }
+
         public static void Run()
         {
             FrameEvents();
@@ -189,6 +219,7 @@ namespace Siltline.Editor
             for (int x=20;x<=53;x++)
                 layout.levels[z*(Battlefield.Width+1)+x]=150+25*Mathf.Clamp(x-33,0,8);
             var map=new Battlefield(layout);
+            ContactShade(map);
             var surface=new LandingSurface();
             const float g=9.8f,r=.05f;
             FieldEffects.Debris Drop(Vector3 at,Vector3 velocity,float life=5) =>
