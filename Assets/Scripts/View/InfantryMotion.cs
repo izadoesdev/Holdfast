@@ -939,6 +939,56 @@ namespace Siltline
             }
         }
 
+        // Both uniforms bind the pack, webbing and shoulder yoke to Chest.
+        // Follow a point high on the load in world space, so a planted turn
+        // sweeps it sideways and a change of stride also moves it vertically.
+        struct ShoulderLoad
+        {
+            Vector3 lastPoint, velocity, lag;
+            float mass, elapsed;
+            bool placed;
+
+            public void Sample(Individual person,float load,float dt)
+            {
+                // Without a pack only the close-fitting vest pulls the shoulders.
+                mass=person.Load==FieldLoad.NoPack ? .18f : .48f+.52f*load;
+                elapsed=dt;
+            }
+
+            public void Apply(Figure f,Transform chest,Transform neck,float weight)
+            {
+                if (mass==0 || weight<=0) return;
+                var lever=chest.rotation*new Vector3(0,.18f,.11f+.15f*mass)*f.Stature;
+                var point=chest.position+lever;
+                if (!placed)
+                {
+                    velocity=f.Feet.Course*f.Speed;
+                    placed=true;
+                }
+                else if (elapsed>0)
+                {
+                    // Integrate relative to this frame's moving attachment.
+                    // Steady travel leaves no drag. Keep the load's world
+                    // velocity through braking, reversals and the final catch.
+                    var anchorVelocity=(point-lastPoint)/elapsed;
+                    float rate=2.55f-.9f*mass;
+                    var relative=(velocity-anchorVelocity)/rate;
+                    Spring(ref lag,ref relative,elapsed*rate);
+                    velocity=anchorVelocity+relative*rate;
+                }
+                lastPoint=point;
+                elapsed=0; // A held sighting can reapply this pose without another sample.
+
+                // The straps take up the slack. Rotate above the planted
+                // pelvis, keeping both grips together and the gaze level.
+                var pull=Vector3.ClampMagnitude(lag,.078f*f.Stature)*(.44f*mass*weight);
+                if (pull.sqrMagnitude<1e-8f) return;
+                var gaze=neck.rotation;
+                chest.rotation=Quaternion.FromToRotation(lever,lever+pull)*chest.rotation;
+                neck.rotation=gaze;
+            }
+        }
+
         struct Carriage
         {
             public OperatorKit Operator;
@@ -948,6 +998,7 @@ namespace Siltline
             Vector2 strideSwing;
             Manner manner;
             TurnResponse turn;
+            ShoulderLoad shoulderLoad;
             float wind, brace, settle;
             bool following;
             public bool Signalling => manner.Current==Habit.Signal;
@@ -971,6 +1022,7 @@ namespace Siltline
                 AimYaw=!f.Placed || f.ReachWeight<=0 ? yaw : Mathf.MoveTowards(AimYaw,yaw,dt*360);
 
                 bool continuous=following && f.Feet.Continuous;
+                if (!continuous || phase<f.PosedPhase) shoulderLoad=default;
                 if (!continuous)
                 {
                     turn=default;
@@ -1065,7 +1117,8 @@ namespace Siltline
                 roll+=support*(2+3*load+2*Effort)+person.Bias*(2.8f-1.45f*speed);
                 // The stride blend already knows which boot is supporting
                 // the body. Let the arms trail that change, including stops.
-                if (!busy && !f.WindowBlend && !f.Hit.Active && f.Flat==0 && pose.SmokeSeconds==0)
+                bool loose=!busy && !f.WindowBlend && !f.Hit.Active && f.Flat==0 && pose.SmokeSeconds==0;
+                if (loose)
                 {
                     float step=FreeStride(f.ClipName) ? support : 0;
                     var swing=new Vector2((step*step-.5f*speed)*(5+running*3),-step*(5+load*2));
@@ -1073,6 +1126,9 @@ namespace Siltline
                     ArmSwing+=strideSwing*(Detail*(1-f.ReachWeight));
                 }
                 else strideSwing=default;
+                if (loose && !f.Helping && !f.InTransfer && !pose.Transferring && f.ReachWeight<1)
+                    shoulderLoad.Sample(person,load,dt);
+                else shoulderLoad=default;
                 pitch-=Effort*(4+3*quiet)+style.Drive*(2.35f+running*3.5f);
                 float nod=0, check=0;
                 float pitchDrive=3.1f*change.z-21*f.Contact.Grade*speed;
@@ -1215,6 +1271,7 @@ namespace Siltline
                 var ribs=shoulders*weight+new Vector3(0,twist*.64f,bank*.6f)+shift*.28f;
                 if (ribs.sqrMagnitude>.0001f)
                     bones[1].rotation=frame*Quaternion.Euler(ribs)*inv*bones[1].rotation;
+                shoulderLoad.Apply(f,bones[1],bones[2],weight);
                 float gaze=turn.Gaze*weight-twist+.73f*(lead-f.Feet.Lead*weight);
                 var glance=Look*weight+new Vector3(9*support+Mathf.Abs(bank)*.4f,gaze,-5*support-bank*.83f)-shift*.36f;
                 glance+=new Vector3(-16*tuck,9*tuck*f.Person.Bias+5*settle,-6*tuck*f.Person.Bias);
