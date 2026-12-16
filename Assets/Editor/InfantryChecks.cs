@@ -617,9 +617,9 @@ namespace Siltline.Editor
             Check(tucked.Ducked && !tucked.Aiming && risen.Aiming && !risen.Ducked,
                 "held sighting prevented settling or returning to the watch");
             // Resting on the elbows permits a look without a standing gesture.
-            int FirstLook(int key)
+            int FirstLook(int key,Duty duty)
             {
-                var resting=new Person("Rest",team,Vector2.zero,key,0) { Duty=Duty.Resting, Stance=Stance.Prone };
+                var resting=new Person("Rest",team,Vector2.zero,key,0) { Duty=duty, Stance=Stance.Prone };
                 var individual=new FieldView.Individual(key);
                 var style=FieldView.BearingStyle.For(team.Role,individual,resting.Temper);
                 var action=new FieldView.Manner();
@@ -641,6 +641,9 @@ namespace Siltline.Editor
                     }
                     Check(firstHead>0 && firstChest>firstHead && torso.x>4 && torso.y*head.y>0 &&
                         torso.z*torso.y<0,"resting glance lost the head lead or the weight transfer");
+                    torso=head=Vector3.zero;
+                    action.Express(style,1,0,ref torso,ref head);
+                    Check(head==Vector3.zero && torso==Vector3.zero,"idle glance fought a change of direction");
                     resting.Suppress(Vector2.right,.2f,tick);
                     action.Advance(new Motion(resting,1,tick),individual,style,0,true,.05f);
                     Check(action.Current==FieldView.Habit.None,"low glance continued through a flinch");
@@ -648,7 +651,9 @@ namespace Siltline.Editor
                 }
                 throw new InvalidOperationException("No glance while resting");
             }
-            Check(FirstLook(1)!=FirstLook(2),"neighbours turn their heads in lockstep");
+            int relaxed=FirstLook(1,Duty.Resting);
+            Check(relaxed!=FirstLook(2,Duty.Resting),"neighbours turn their heads in lockstep");
+            Check(FirstLook(1,Duty.Holding)<relaxed,"a relaxed figure scanned as often as a lookout");
             // Give the same rig and the same delay to all five dispositions.
             var person=new FieldView.Individual(1_000_001);
             int responses=0;
@@ -960,6 +965,79 @@ namespace Siltline.Editor
                 var recovered=pelvis.position.Ground();
                 Check(Drawn(carried) && (recovered-landing).sqrMagnitude<(recovered-replacement.Position).sqrMagnitude,
                     "recovery left the patient on the helper");
+
+                // Follow one imported rig through both skin levels and the
+                // instanced overview. Compare actual contacts after FitFeet.
+                var prone=people[0];
+                prone.Previous=prone.Position;
+                prone.Stance=Stance.Prone;
+                prone.Duty=Duty.Resting;
+                lens.orthographicSize=8;
+                Frame(farm.Center);
+                Frame(prone.Position);
+                var figure=BodyAt(view.Member(game.Groups[prone.Team.Id],prone.Slot));
+                var joints=figure.GetComponentsInChildren<Transform>();
+                Transform Bone(string name) => Array.Find(joints,b=>b.name==name);
+                var hip=Bone("Hips");
+                var head=Bone("Head");
+                var prop=Bone("Prop");
+                var left=Bone("HandL");
+                var right=Bone("HandR");
+                var rest=hip.position;
+                var face=head.rotation;
+                var held=prop.rotation;
+                var gripL=FieldView.GripPoint(prop,left);
+                var gripR=FieldView.GripPoint(prop,right);
+                bool Gripping() => (FieldView.GripPoint(prop,left)-gripL).sqrMagnitude<1e-5f &&
+                    (FieldView.GripPoint(prop,right)-gripR).sqrMagnitude<1e-5f;
+                bool Supported() => figure.InverseTransformPoint(right.parent.position).y is >.06f and <.11f;
+                Frame(prone.Position,.83f);
+                Check((hip.position-rest).sqrMagnitude<1e-6f && Supported(),"prone idle lost the hip or elbow contact");
+                var forward=-figure.forward;
+                prone.Duty=Duty.Holding;
+                prone.Facing=(Quaternion.AngleAxis(16,Vector3.up)*forward).Ground();
+                Frame(prone.Position,.15f);
+                float Yaw(Transform bone,Quaternion before) => Vector3.SignedAngle(forward,
+                    Vector3.ProjectOnPlane(bone.rotation*Quaternion.Inverse(before)*forward,Vector3.up),Vector3.up);
+                Check(Yaw(head,face)>Yaw(prop,held) && Yaw(prop,held)>1 && (hip.position-rest).sqrMagnitude<1e-6f,
+                    "small prone turn lost the head lead or swivelled the pelvis");
+                Check(Gripping() && Supported(),"glove or elbow slipped as the shoulders turned");
+                var gaze=head.rotation;
+                var hand=left.position;
+                foreach (float size in new[]{25,50,8})
+                {
+                    lens.orthographicSize=size;
+                    Frame(prone.Position,0);
+                }
+                Check(Quaternion.Angle(gaze,head.rotation)<.1f && (hand-left.position).sqrMagnitude<1e-6f,
+                    "paused zoom restarted the prone gesture");
+
+                var animation=figure.GetComponentInChildren<Animation>();
+                prone.Acquire(people.Find(p=>p.Team.Side<0),game.Ticks);
+                prone.LookFacing=prone.Facing;
+                Frame(prone.Position,.09f);
+                Frame(prone.Position,.18f);
+                Check(animation["ProneAim"].weight>.99f && (hip.position-rest).sqrMagnitude<1e-6f && Gripping() && Supported(),
+                    "taking up a held pose shifted a prone contact");
+                prone.Acquire(null,game.Ticks);
+                prone.Duty=Duty.Moving;
+                var crawl=animation["Crawl"];
+                void Pull(float size)
+                {
+                    lens.orthographicSize=size;
+                    prone.Previous=prone.Position;
+                    prone.Position+=prone.Facing*.03f;
+                    Frame(prone.Position,Skirmish.Step);
+                }
+                Pull(8);
+                float start=crawl.normalizedTime;
+                Pull(8);
+                float step=Mathf.Repeat(crawl.normalizedTime-start,1);
+                Pull(50);
+                lens.orthographicSize=8;
+                Frame(prone.Position,0);
+                Check(crawl.enabled && step>0 && Mathf.Abs(Mathf.Repeat(crawl.normalizedTime-start,1)-2*step)<.001f,
+                    "overview broke the distance between consecutive crawl contacts");
             }
             finally
             {
