@@ -3167,7 +3167,12 @@ namespace Siltline.Editor
             long peakCells=0;
             long movingTicks=0, delayedTicks=0, heldTicks=0;
             int longestFoot=0, longestWheel=0;
-            while (played<Total)
+
+            // Mono can treat stale stack words as heap pointers. Return from
+            // each battle before sampling the final heap so that its temporary
+            // references expire while the last game and budget stay live.
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+            void PlayBattle()
             {
                 var game=last=new Skirmish(vale);
                 uint playerSeed=seed+(uint)battles*7919u;
@@ -3266,6 +3271,8 @@ namespace Siltline.Editor
                 if (game.Winner>0) ++wins;
                 else if (game.Winner<0) ++losses;
             }
+
+            while (played<Total) PlayBattle();
             double average=spent/played;
             long grown=GC.GetTotalMemory(true)-heapStart;
             budget.Report(last);
