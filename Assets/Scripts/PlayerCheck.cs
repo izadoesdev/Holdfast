@@ -488,7 +488,7 @@ namespace Siltline
                 Require(check.State==DesktopUpdate.Phase.Ready ? null : "Desktop release "+check.State+" / "+check.Error);
                 yield return null;
                 Canvas.ForceUpdateCanvases();
-                Require(field.Menu==Panel.Updates && hud.HasPanelControl(Action.GetUpdate,0) ? null : "Missing update action");
+                Require(field.Menu==Panel.Updates && hud.HasPanelControl(Action.GetUpdate,(int)DesktopUpdate.Phase.Ready) ? null : "Missing update action");
                 Save(lens,target,"UpdatesReady");
                 field.Act(Action.Back);
                 Require(field.Menu==Panel.Main ? null : "Updates did not return to the title");

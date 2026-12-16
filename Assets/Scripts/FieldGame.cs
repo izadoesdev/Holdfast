@@ -818,7 +818,6 @@ namespace Siltline
 
         void Update()
         {
-            Installer.Tick(Updates,Menu==Panel.Main || Menu==Panel.Updates);
             if (!InAir) Rig?.EndSurveyShot();
             bool arriving=loading!=null;
             if (arriving)
@@ -950,6 +949,8 @@ namespace Siltline
             if (acceptInput && mouse!=null && Menu==before && Modal==wasModal &&
                 controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode==Tool.AirStation,Linking))
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
+            // Let Back cancel before claiming a helper that became ready this frame.
+            Installer.Tick(Updates,Menu==Panel.Main || Menu==Panel.Updates);
             // Space and a click on the same displayed button mean one toggle.
             if (pauseRequested) Act(Action.Pause);
             // Recorded before the loading screen returns early, so a long frame
@@ -1218,7 +1219,9 @@ namespace Siltline
                 else if (Menu==Panel.Updates)
                 {
                     if (k.nKey.wasPressedThisFrame) Act(Action.WhatsNew);
-                    else if (enter) Act(Action.GetUpdate);
+                    else if (enter && Updates.State!=DesktopUpdate.Phase.Downloading &&
+                        hud.HasPanelControl(Action.GetUpdate,(int)Updates.State))
+                        Act(Action.GetUpdate,(int)Updates.State);
                 }
                 else if (Menu is Panel.Main or Panel.Pause)
                 {
@@ -2242,7 +2245,8 @@ namespace Siltline
                     if (Menu==Panel.Updates && !Installer.Busy) Installer.Toggle();
                     break;
                 case Action.GetUpdate:
-                    if (Menu!=Panel.Updates || Installer.Busy) break;
+                    // A displayed Cancel must never become Install when a download finishes.
+                    if (Menu!=Panel.Updates || Installer.Busy || id!=(int)Updates.State) break;
                     Installer.Abort();
                     switch (Updates.State)
                     {

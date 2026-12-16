@@ -455,7 +455,7 @@ namespace Siltline
                 Button(new Rect(x+321,y+343,129,52),"View releases",Action.ReleasePage);
                 if (state is not (DesktopUpdate.Phase.Disabled or DesktopUpdate.Phase.Checking))
                     Button(new Rect(page.xMax-298,y+343,298,52),ready?"Install and restart":available?"Download":
-                        download?"Cancel download":"Check again",Action.GetUpdate,!download);
+                        download?"Cancel download":"Check again",Action.GetUpdate,!download,(int)state);
             }
             Block(x,y+311,page.width,1,steel);
             Button(new Rect(x,y+343,155,52),installer.Busy?"Cancel":"Back   [Esc]",Action.Back);
