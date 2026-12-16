@@ -747,7 +747,6 @@ namespace Siltline
             var line = prepared.Line;
             int length = prepared.Length;
             bool recorded = prepared.Recorded;
-            float jitter = prepared.Jitter;
             prepared = default;
             Speaker = line.Speaker;
             Caption = line.Caption;
@@ -795,7 +794,8 @@ namespace Siltline
                 // The bank averages 16 characters/s. Give short calls two seconds.
                 lineEnd = clock + System.Math.Max(2,Caption.Length/16f);
             }
-            resumeAt = lineEnd + (Urgent ? .055f : .12f) + jitter;
+            // A withdrawn order never went on air. Its gap must not advance the next phrase choice.
+            resumeAt = lineEnd + (Urgent ? .055f : .12f) + (float)dice.NextDouble()*.11f;
         }
 
         int Stitch(Line line,int slot,int at)
@@ -868,8 +868,6 @@ namespace Siltline
                         int offset = (int)(t*Rate);
                         MixFight(take.samples,new System.Span<float>(mix,offset,end-offset),gain);
                     }
-                // Draw the gap after the effects, before new calls can draw variants.
-                prepared.Jitter = (float)dice.NextDouble()*.11f;
                 if (!audio) return true;
                 started = Timings.Lap(Timings.Part.VoiceEffects,started);
                 prepared.Begin(game,mix.Length);
@@ -886,7 +884,6 @@ namespace Siltline
             const int Block = 16384;
             public Line Line;
             public bool Recorded;
-            public float Jitter;
             public int Start, End, Length;
             int at, scaled, tail;
             float drive, norm, hiss, click, release, peak;

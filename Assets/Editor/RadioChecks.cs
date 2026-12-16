@@ -67,11 +67,15 @@ namespace Siltline.Editor
         static bool ReportsFight(RadioCall call) => call.Say is Say.Contact or Say.TakingFire or
             Say.Pinned or Say.Flanked or Say.Surrounded or Say.Swarmed;
 
-        static void Tick(Skirmish game,SquadVoices voices)
+        static void Tick(Skirmish game,SquadVoices voices,SquadVoices control=null)
         {
             game.Tick();
             // Three drawn frames a tick: the net keeps up at 1x.
-            for (int f=0;f<3;f++) voices.Update(false,Skirmish.Step/3);
+            for (int f=0;f<3;f++)
+            {
+                voices.Update(false,Skirmish.Step/3);
+                control?.Update(false,Skirmish.Step/3);
+            }
         }
 
         public static string Run(Vale vale)
@@ -109,6 +113,9 @@ namespace Siltline.Editor
             var medic=game.StageCheck(1,Role.Medic,Open(start+new Vector2(-40,10)),"Medic 01");
             var host=new GameObject("Radio check");
             var voices=new SquadVoices(game,host.transform);
+            var beforeFilter=new SquadVoices(game,host.transform);
+            var control=new List<(string speaker,string caption)>();
+            beforeFilter.Heard=(speaker,caption,_,_)=>control.Add((speaker,caption));
             var heard=new List<(string speaker,string caption)>();
             var orders=new List<(int serial,Tasking task)>();
             var recording=new List<float>();
@@ -133,7 +140,7 @@ namespace Siltline.Editor
             net.Sent+=calls.Add;
             void Run(int ticks)
             {
-                for (int i=0;i<ticks;i++) Tick(game,voices);
+                for (int i=0;i<ticks;i++) Tick(game,voices,beforeFilter);
             }
             List<RadioCall> Of(Section s) => calls.FindAll(c => c.Unit==s.Id);
             bool Addressed((string speaker,string caption) line,Section unit,string spokenName) =>
@@ -143,15 +150,21 @@ namespace Siltline.Editor
             {
                 Run(20);
                 var group=game.Groups[squad.Id];
-                // Withdraw the order while its audio is partially filtered.
+                // Only one listener starts filtering Hold before Move replaces it.
                 game.Stop(group);
+                beforeFilter.Update(false,0);
                 voices.Update(false,0);
                 voices.Update(false,0);
                 Check(heard.Count==0 && voices.Caption==null,"order aired before it could be replaced");
                 Check(game.Move(group,Open(start+new Vector2(0,24))),"move refused");
                 int move=net.Serial;
                 voices.Update(true,0);
+                beforeFilter.Update(true,0);
                 Run(200);
+                Check(heard.Count>=2 && heard.SequenceEqual(control),
+                    "filtering a withdrawn order changed later calls: "+Transcript(heard)+" vs "+Transcript(control));
+                beforeFilter.Dispose();
+                beforeFilter=null;
                 // This time both orders arrive on paused frames of one tick.
                 var other=game.Groups[second.Id];
                 Check(game.Move(other,Open(second.Position+Vector2.up*18)),"paused move refused");
@@ -283,6 +296,7 @@ namespace Siltline.Editor
             finally
             {
                 net.Sent-=calls.Add;
+                beforeFilter?.Dispose();
                 voices.Dispose();
                 UnityEngine.Object.DestroyImmediate(host);
             }
