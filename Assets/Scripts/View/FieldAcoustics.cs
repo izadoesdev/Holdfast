@@ -182,6 +182,44 @@ namespace Siltline
             return .88f*Vector2.Dot(d,right)/Mathf.Sqrt(widthSq+d.sqrMagnitude);
         }
 
+        internal struct WheelContact
+        {
+            public Path Sound;
+            public float Soft, Deck, Snow;
+        }
+
+        // A tyre can be behind a low wall while the engine is clear. Trace
+        // the rolling bed once, but sample both sides of each axle so the
+        // near verge and the far end of a crossing come in progressively.
+        internal WheelContact Wheels(in Motion pose,in AxleLayout axles,float detail)
+        {
+            var contact=new WheelContact
+            {
+                Sound=Trace(pose.Position.World(map.Natural(pose.Position)+.18f),true)
+            };
+            contact.Sound.Echo*=detail;
+            float weight=detail*.25f;
+            var side=Vector2.Perpendicular(pose.Facing)*axles.HalfTrack;
+            var rear=pose.Position-pose.Facing*axles.Rear;
+            var front=rear+pose.Facing*axles.Wheelbase;
+            Sample(front-side);
+            Sample(front+side);
+            Sample(rear-side);
+            Sample(rear+side);
+            return contact;
+
+            void Sample(Vector2 at)
+            {
+                switch (FieldView.Tread(map,at,false))
+                {
+                    case FoleyTone.Grit: break; // The tyre recording is a gravel road.
+                    case FoleyTone.Boards when map.Bridge(at): contact.Deck+=weight; break;
+                    case FoleyTone.Snow: contact.Snow+=weight; break;
+                    default: contact.Soft+=weight; break;
+                }
+            }
+        }
+
         public Path Trace(Vector3 source,bool reflect=false)
         {
             if (Silent) return default;

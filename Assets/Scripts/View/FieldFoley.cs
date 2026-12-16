@@ -22,6 +22,13 @@ namespace Siltline
         readonly FieldVoice[] voices=new FieldVoice[Voices];
         readonly FieldVoice echo;
         readonly AudioClip[] clips=new AudioClip[(int)FoleyTone.Snow+1];
+        // Art/district.py lays a cross timber every .372 m. At normal
+        // pitch the deck loop passes 18 per second, with staggered joints
+        // in the two wheel boards every nine timbers.
+        const int Timbers=18;
+        internal const float DeckSpeed=.372f*Timbers;
+        internal readonly BattleBus.Sound Deck=new(Make(FoleyTone.Boards,true));
+        internal readonly BattleBus.Sound Powder=new(Make(FoleyTone.Snow,true));
         readonly Pick[] playing=new Pick[Voices], picks=new Pick[2*Lanes];
         readonly float[] next=new float[Lanes];
         float gain, clock, interval, breath, bounce;
@@ -192,13 +199,12 @@ namespace Siltline
             voices[slot].Set(level,path.Pan,path.Cutoff);
         }
 
-        // One short sample per material, made once with a private noise
-        // stream. Separate the initial load, the sole rolling down, and
-        // the much softer shift of cloth, gravel or fittings afterwards.
-        internal static AudioClip Make(FoleyTone tone)
+        // One contact per material and two continuous wheel textures,
+        // made once with private noise streams, shared across matches.
+        internal static AudioClip Make(FoleyTone tone,bool rolling=false)
         {
             const int rate=22050;
-            var data=new float[tone==FoleyTone.Breath ? rate*43/100 : rate/4];
+            var data=new float[rolling ? rate*2 : tone==FoleyTone.Breath ? rate*43/100 : rate/4];
             var random=new System.Random(9053+(int)tone);
             float low=0,mid=0,high=0,crust=0;
             for (int i=0;i<data.Length;i++)
@@ -208,6 +214,16 @@ namespace Siltline
                 low+=(n-low)*.033f;
                 mid+=(n-mid)*.21f;
                 high+=(n-high)*.74f;
+                if (rolling && tone==FoleyTone.Boards)
+                {
+                    const int plank=rate/Timbers;
+                    float age=(i%plank)/(float)rate;
+                    float joint=(i/plank)%9 is 0 or 4 ? 1 : .5f;
+                    float knock=.42f*Mathf.Sin(659*age)+.26f*Mathf.Sin(1245*age)+mid;
+                    data[i]=joint*knock*Mathf.Exp(-45*age)*Mathf.Clamp01(age*900)*
+                        Mathf.Clamp01((plank-i%plank)*.01f);
+                    continue;
+                }
                 if (tone==FoleyTone.Breath)
                 {
                     // A soft rush of air, briefly brighter at the lips, then
@@ -217,8 +233,6 @@ namespace Siltline
                     continue;
                 }
                 float thump=(.35f*Mathf.Sin((658-2200*t)*t)+1.4f*low)*Mathf.Exp(-36*t);
-                float scrape=(mid-low)*Mathf.Exp(-15*t)*Mathf.Clamp01(t*45);
-                float tick=(high-mid)*Mathf.Exp(-64*t);
                 float u=Mathf.Max(0,t-.054f);
                 float follow=Mathf.Clamp01(u*340)*Mathf.Exp(-37*u);
                 // A boot breaks the crust in little clusters, then the
@@ -227,12 +241,21 @@ namespace Siltline
                 {
                     crust*=.941f;
                     if (random.NextDouble()<.014) crust=.2f+.8f*Mathf.Abs(n);
-                    float press=Mathf.Clamp01(t*115)*Mathf.Exp(-23*t)+.68f*follow;
                     float grains=(high-mid)*(.18f+.93f*crust)+(mid-low)*(.82f+.45f*crust);
+                    if (rolling)
+                    {
+                        // Continuous compression, without the heel strike.
+                        float edge=Mathf.Clamp01(Mathf.Min(i,data.Length-1-i)*.02f);
+                        data[i]=edge*Mathf.Clamp(.72f*grains,-.76f,.76f);
+                        continue;
+                    }
+                    float press=Mathf.Clamp01(t*115)*Mathf.Exp(-23*t)+.68f*follow;
                     data[i]=Mathf.Clamp(.57f*thump+press*grains,-.76f,.76f)*
                         Mathf.Clamp01(t*570)*Mathf.Clamp01((.25f-t)*35);
                     continue;
                 }
+                float scrape=(mid-low)*Mathf.Exp(-15*t)*Mathf.Clamp01(t*45);
+                float tick=(high-mid)*Mathf.Exp(-64*t);
                 float sound=tone switch
                 {
                     FoleyTone.Grit=>thump*.75f+tick*.55f+scrape*.68f+(n-low)*follow*.17f,
@@ -247,7 +270,7 @@ namespace Siltline
                 };
                 data[i]=Mathf.Clamp(sound,-.75f,.75f)*Mathf.Clamp01(t*660)*Mathf.Clamp01((.25f-t)*39);
             }
-            var clip=AudioClip.Create(tone.ToString(),data.Length,1,rate,false);
+            var clip=AudioClip.Create(rolling ? "Rolling "+tone : tone.ToString(),data.Length,1,rate,false);
             clip.SetData(data,0);
             return clip;
         }
@@ -256,6 +279,8 @@ namespace Siltline
         {
             Reset();
             foreach (var clip in clips) Object.Destroy(clip);
+            Object.Destroy(Deck.Clip);
+            Object.Destroy(Powder.Clip);
         }
     }
 }
