@@ -1133,6 +1133,9 @@ namespace Siltline
         // Return the walking state used for this tick's neighbour checks.
         internal bool CheckPassage(Routes nav)
         {
+            // The guide can replace MarchGoal before the local order
+            // arrives. Preserve the last accepted post across rest or aid.
+            if (HasTeamOrder) postOrder=Team.TrenchOrder==LastOrder && Goal==MarchGoal ? LastOrder : -1;
             if (!Walking) { InPassage=false; return false; }
             var next=steps[cursor];
             var delta=next-Position;
@@ -1163,7 +1166,7 @@ namespace Siltline
         internal void PassStationary(Vector2 ahead,float proximity)
         {
             bool trench=FollowingTrench;
-            if (InPassage && !trench || Duty!=Duty.Moving || !OnMarch) return;
+            if (!trench && (InPassage || Duty!=Duty.Moving || !OnMarch)) return;
             float along=Vector2.Dot(ahead,Leg);
             if (along<=0 || (!trench || cursor==steps.Count-1) && (steps[cursor]-Position).sqrMagnitude<=along*along) return;
             var side=Vector2.Perpendicular(Leg);
@@ -1173,12 +1176,23 @@ namespace Siltline
                 Steering-=side*(Mathf.Sign(offset)*clearance*Mathf.Min(1.7f,proximity*3));
         }
 
-        // Separation alone cannot escape a head-on stop: the forward-progress
-        // fallback cancels sideways steps. Give the walker a short, visible
-        // intermediate goal, without changing the shared terrain or searching it.
-        void StepAround(Routes nav,int tick)
+        // Separation alone cannot escape a head-on stop because the
+        // forward-progress fallback cancels sideways steps.
+        void StepAround(Battlefield map,int tick)
         {
             nextBypass=tick+40;
+            // A casualty can occupy the bend itself. Reuse the floor
+            // search so the bypass can go either way around that turn.
+            if (FollowingTrench)
+            {
+                if (Team.TrenchPaths.Plan(map,Position,destination,steps,body:Blocker.Previous))
+                {
+                    FollowTrench();
+                    detourAt=nextBypass;
+                }
+                return;
+            }
+            var nav=map.Routes;
             var next=steps[cursor];
             var forward=(next-Position).normalized;
             var across=Vector2.Perpendicular(forward);
@@ -1217,13 +1231,15 @@ namespace Siltline
         internal bool Running => RunEffort>.05f && Velocity.sqrMagnitude>3.4f*3.4f;
 
         internal bool TrenchDuty => Team.TrenchOrder==LastOrder && OnMarch;
-        internal bool AtTrench => TrenchDuty && InTrench && (Position-Goal).sqrMagnitude<.25f;
+        internal const float AtPostSquared=.25f;
+        internal bool AtTrench => TrenchDuty && InTrench && (Position-Goal).sqrMagnitude<AtPostSquared;
 
         // A sideways step must leave a clear return to the next bend. The
         // last body correction can happen after the route has finished.
         internal bool KeepsTrench(Battlefield map,Vector2 point)
         {
-            if (Walking ? !FollowingTrench : !TrenchDuty || map.CutWeight(Position)<Battlefield.TrenchFloor) return true;
+            if (!trenchRoute && (Walking || !InTrench && !OwnPost)) return true;
+            if (!Walking && map.CutWeight(Position)<Battlefield.TrenchFloor) return true;
             return TrenchWalk.OnFloor(map,Position,point) &&
                 (Previous==Position || TrenchWalk.OnFloor(map,Previous,point)) &&
                 (!Walking || TrenchWalk.Open(map,point,steps[cursor]));
@@ -1251,7 +1267,8 @@ namespace Siltline
             if (Duty!=Duty.Waiting || Stalled || (TrenchDuty ? AtTrench : gap<=25) || !nav.Spare ||
                 !nav.Free(Position,Travel.Foot)) return;
             nextRegroup=tick+100+Key%17;
-            if (nav.OpenSegment(Position,Goal,Travel.Foot) || nav.Reachable(Position,Goal,Travel.Foot))
+            if (nav.OpenSegment(Position,Goal,Travel.Foot) || nav.Reachable(Position,Goal,Travel.Foot) ||
+                TrenchDuty && Team.TrenchPaths.Plan(map,Position,Goal,null))
             {
                 Route(map,Goal,Duty.Moving);
                 return;
@@ -1525,8 +1542,7 @@ namespace Siltline
                         if (!driver.BlocksStep(Position,steps[cursor])) continue;
                         if (Team.TrenchPaths.Plan(map,Position,destination,steps,driver))
                         {
-                            cursor=0;
-                            tailCursor=-1;
+                            FollowTrench();
                             detourAt=tick+40;
                             continue;
                         }
@@ -1947,6 +1963,8 @@ namespace Siltline
         {
             var nav = map.Routes;
             var mode = Team.Stats.Travel;
+            if (!trenchRoute && Walking && (Duty==Duty.Moving && OwnPost ||
+                Duty is Duty.Assisting or Duty.Carrying)) RejoinTrench(map);
             if (AwaitingFootRoute())
             {
                 StartFootOrder(nav);
@@ -2136,9 +2154,10 @@ namespace Siltline
                 confined=0;
             }
             ++confined;
-            if (mode==Travel.Foot && confined>=30 && Blocker!=null && !FollowingTrench && tick>=nextBypass && tick>=detourAt &&
-                (Duty==Duty.Moving || Duty==Duty.Returning) && (steps[cursor]-Position).sqrMagnitude>2.25f)
-                StepAround(nav,tick);
+            if (mode==Travel.Foot && confined>=30 && Blocker!=null && tick>=nextBypass && tick>=detourAt &&
+                (FollowingTrench || (Duty==Duty.Moving || Duty==Duty.Returning) &&
+                    (steps[cursor]-Position).sqrMagnitude>2.25f))
+                StepAround(map,tick);
             if (confined>=100) independentUntil=tick+140;
             // A blocked formation typically hits its retry threshold together.
             // Spread discretionary foot retries across four ticks (<=150 ms).
