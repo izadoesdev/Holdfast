@@ -1032,14 +1032,17 @@ namespace Siltline
             double CrossZ(double edge) => dz==0 ? double.PositiveInfinity : (edge-a.y)/dz;
             Vector2 Point(double t) => new((float)(a.x+dx*t),(float)(a.y+dz*t));
             double HeightAt(double t) => start+rise*t;
-            int firstX=(int)a.x, firstZ=(int)a.y;
-            return Walk(firstX&~(TileSize-1),firstZ&~(TileSize-1),TileSize,0,1);
+            int cellX=(int)a.x, cellZ=(int)a.y;
+            double nextX=0, nextZ=0;
+            return Walk(cellX&~(TileSize-1),cellZ&~(TileSize-1),TileSize,0,1);
 
             bool Walk(int x,int z,int size,double enter,double stop)
             {
                 int stepX=dx>0 ? size : -size, stepZ=dz>0 ? size : -size;
                 int edgeX=dx>0 ? size : 0, edgeZ=dz>0 ? size : 0;
-                double tx=CrossX(x+edgeX), tz=CrossZ(z+edgeZ);
+                // A pending crossing beyond entry is still the next edge on that axis.
+                double tx=size==1 && nextX>enter ? nextX : CrossX(x+edgeX);
+                double tz=size==1 && nextZ>enter ? nextZ : CrossZ(z+edgeZ);
                 while (true)
                 {
                     double leave=tx<tz ? tx : tz;
@@ -1056,20 +1059,25 @@ namespace Siltline
                         {
                             float top=tileTops[Tile(x,z)];
                             if (top==float.PositiveInfinity) top=RefreshTop(x,z);
-                            // Entry is the lowest point. Start from the clamped origin
-                            // to avoid rounding a corner into the wrong cell. Earlier
-                            // crossings advance without testing cells before entry.
-                            if (top>low && !Walk(Mathf.Clamp(firstX,x,x+size-1),Mathf.Clamp(firstZ,z,z+size-1),
+                            // Resume from the last cell, clamped past any skipped tiles.
+                            // Rounding the entry point could miss a sliver at a corner.
+                            if (top>low && !Walk(Mathf.Clamp(cellX,x,x+size-1),Mathf.Clamp(cellZ,z,z+size-1),
                                 1,enter,leave)) return false;
                         }
                         enter=leave;
                     }
-                    if (enter>=stop) return true;
+                    if (enter>=stop) break;
                     // Only the crossed axis needs a new parameter. Recompute from
                     // the original endpoint so exact corners still advance both.
                     if (tx==leave) { x+=stepX; tx=(x+edgeX-(double)a.x)/dx; }
                     if (tz==leave) { z+=stepZ; tz=(z+edgeZ-(double)a.y)/dz; }
                 }
+                if (size==1)
+                {
+                    cellX=x; cellZ=z;
+                    nextX=tx; nextZ=tz;
+                }
+                return true;
             }
 
             bool ClearCell(in SightCell cell,int x,int z,double low,double enter,double stop)

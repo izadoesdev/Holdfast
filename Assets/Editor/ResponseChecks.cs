@@ -214,6 +214,16 @@ namespace Siltline.Editor
             map.BlockSite(new Vector2(108.5f,156.5f),.2f);
             CheckSight(map,a,b,1.5f,false);
 
+            // After two detailed tiles and one clear tile, lowering the start
+            // by one float step clips the cell just below the corner (32,247).
+            a=new Vector2(20,245.5f);
+            b=new Vector2(36,247.5f);
+            map.BlockSite(new Vector2(22.5f,244.5f),.2f);
+            map.BlockSite(new Vector2(26.5f,245.5f),.2f);
+            map.BlockSite(new Vector2(32.5f,246.5f),.2f);
+            CheckSight(map,a,b,1.5f,true);
+            CheckSight(map,new Vector2(20,245.49998f),b,1.5f,false);
+
             // A falling diagonal only touches the corner. Moving it uphill
             // crosses a short piece of the cell between the old samples.
             a=new Vector2(40,210);
