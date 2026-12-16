@@ -275,8 +275,9 @@ namespace Siltline
                 new Rect(((i-32)%8)*128,2732+((i-32)/8)*128,128,128));
         void Dot(Vector2 p,float size,Color32 tint,bool ring = false) =>
             Paint(new Rect(p.x-size/2,p.y-size/2,size,size),tint,new Rect(ring?1847:1697,647,134,134));
+        static Rect PortraitSource(int slot) => new(8+slot%8*254,1196+slot/8*254,236,236);
         void Portrait(int slot,float x,float y,float size,float alpha = 1) =>
-            Paint(new Rect(x,y,size,size),new Color(1,1,1,alpha),new Rect(8+slot%8*254,1196+slot/8*254,236,236));
+            Paint(new Rect(x,y,size,size),new Color(1,1,1,alpha),PortraitSource(slot));
 
         // Art/hud.py reads this order after the 95 printable ASCII slots.
         const string ExtraGlyphs = "°·×–’•…→−";

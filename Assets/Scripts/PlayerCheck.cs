@@ -1111,6 +1111,35 @@ namespace Siltline
                         }
                     }
                 }
+                IEnumerator CheckBuildOrders(RenderTexture buffer,string suffix)
+                {
+                    int previousTab=hud.Tab;
+                    var pointer=mouse.position.ReadValue();
+                    var centers=Enumerable.Range(0,5).Select(i=>hud.ControlCenter(Action.Tab,i)).ToArray();
+                    var bounds=new Rect(0,0,buffer.width,buffer.height);
+                    foreach (var (tab,name,plans) in new[] {
+                        (0,"Base",new[]{Works.ForwardBase,Works.Outpost,Works.Research,Works.Clinic}),
+                        (1,"Defence",new[]{Works.Trench,Works.Sandbags,Works.Wire,Works.TankTraps}) })
+                    {
+                        yield return Click(mouse,centers[tab]);
+                        Point(mouse,new Vector2(8,24));
+                        yield return null;
+                        Require(hud.OpenPanel==Action.Build && hud.Tab==tab ? null : "Missing drawer "+name+suffix);
+                        for (int i=0;i<centers.Length;i++)
+                            Require(hud.ControlCenter(Action.Tab,i)==centers[i] ? null : "Order tabs moved on "+name+suffix);
+                        foreach (var plan in plans)
+                        {
+                            var cell=hud.ControlCenter(Action.Blueprint,(int)plan);
+                            var hit=hud.Hit(cell,out bool label);
+                            Require(bounds.Contains(cell) && !label && hit==(Action.Blueprint,(int)plan)
+                                ? null : "Unreachable blueprint "+plan+" on "+name+suffix);
+                        }
+                        Save(lens,buffer,name+suffix);
+                    }
+                    yield return Click(mouse,centers[previousTab]);
+                    Point(mouse,pointer);
+                    yield return null;
+                }
                 yield return CheckBranches();
                 yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)Tech.Snipers));
                 Save(lens,small,"ResearchCompact");
@@ -1128,6 +1157,7 @@ namespace Siltline
                     Require(!label && hit==(Action.Buy,(int)role) ? null : "Covered infantry order "+role);
                 }
                 Save(lens,small,"InfantryCompact");
+                yield return CheckBuildOrders(small,"Compact");
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Drone));
                 Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Drones && f.Queue.Count==0
                     ? null : "Locked recruit missed its study");
@@ -1145,8 +1175,14 @@ namespace Siltline
                         var hit=hud.Hit(hud.ControlCenter(Action.Buy,(int)vehicle),out bool label);
                         Require(!label && hit==(Action.Buy,(int)vehicle) && f.Queue.Count==0 ? null : "Covered vehicle order "+vehicle);
                     }
+                    if (tab==4)
+                    {
+                        var convoy=hud.Hit(hud.ControlCenter(Action.Fleet,(int)Role.Hauler),out bool label);
+                        Require(!label && convoy==(Action.Fleet,(int)Role.Hauler) ? null : "Covered convoy upgrade");
+                    }
                     Save(lens,narrow,tab==4?"SupportModels":"GroundModels");
                 }
+                yield return CheckBuildOrders(narrow,"Narrow");
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Tank));
                 Require(hud.ResearchFocus==Tech.Tanks && f.Queue.Count==0 && hud.HasPanelControl(Action.Study,(int)Tech.Carriers)
                     ? null : "Locked heavy armor missed its branch");
@@ -1181,6 +1217,7 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"InfantryOrders");
+                yield return CheckBuildOrders(target,"Orders");
                 var starter=game.Groups[game.OpeningCount-1];
                 Require(game.AvailableTruck(starter) ? null : "No free starting truck");
                 field.Act(Action.Group,0);
