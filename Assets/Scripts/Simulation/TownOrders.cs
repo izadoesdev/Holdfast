@@ -23,7 +23,7 @@ namespace Siltline
             float nearest=float.PositiveInfinity;
             foreach (var town in towns)
             {
-                if (town.Owner!=own.Side || town.Contested || town.VacantSeconds>0) continue;
+                if (!town.SecureFor(own.Side)) continue;
                 float distance=(town.Center-home).sqrMagnitude;
                 if (distance>=nearest) continue;
                 nearest=distance;
@@ -57,10 +57,9 @@ namespace Siltline
         }
 
         static bool TownSection(Role role) => role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper;
-        static bool InsideTown(Vector2 at,Town town) => (at-town.Center).sqrMagnitude<=Town.Radius*Town.Radius;
 
-        static bool OnPost(Group g,Town town) => InsideTown(g.Position,town) &&
-            (!g.EnRoute || InsideTown(g.Destination,town));
+        static bool OnPost(Group g,Town town) => town.Contains(g.Position) &&
+            (!g.EnRoute || town.Contains(g.Destination));
 
         // A section waiting for relief still holds the flag. Leave its post
         // open in the plan until another section actually reports in there.
@@ -108,14 +107,14 @@ namespace Siltline
                 if (!g.Pending || !g.Ready || g.Party>=0 || recovering.ContainsKey(g.Id)) continue;
                 for (int i=0;i<towns.Count;++i)
                 {
-                    if (TownSection(g.Role) && InsideTown(g.Destination,towns[i])) Post(g,i);
+                    if (TownSection(g.Role) && towns[i].Contains(g.Destination)) Post(g,i);
                     if (Profile.Armored(g.Role) && (g.Destination-towns[i].Center).sqrMagnitude<30*30) ++townSupport[i];
                 }
             }
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
-                bool quiet=town.Owner==own.Side && !town.Contested && town.Claim==0;
+                bool quiet=town.SecureFor(own.Side);
                 Group guard=null;
                 float best=float.PositiveInfinity;
                 foreach (var g in available)
@@ -134,9 +133,9 @@ namespace Siltline
                 if (guard==null) continue;
                 available.Remove(guard);
                 Post(guard,i);
+                if (guard.Garrison>=0) continue;
                 if (quiet)
                 {
-                    if (guard.Garrison>=0) continue;
                     // Man our own gun pit at the flag before any house.
                     var pit=TownPit(guard,town.Center,reports);
                     if (pit!=null)
@@ -161,7 +160,7 @@ namespace Siltline
                 for (int i=0;i<towns.Count;i++)
                 {
                     var t=towns[i];
-                    if (!InsideTown(g.Destination,t)) continue;
+                    if (!t.Contains(g.Destination)) continue;
                     bool response=g.Role==Role.AntiArmor && i==reported && !responding;
                     if (townGuarded[i] && !response) continue;
                     Post(g,i);
@@ -178,7 +177,7 @@ namespace Siltline
                 int index=g.Role==Role.AntiArmor && reported>=0 && !responding ? reported : TownChoice(g,reports,false,reported);
                 var town=towns[index];
                 Post(g,index);
-                if (InsideTown(g.Position,town) && !g.EnRoute) continue;
+                if (town.Contains(g.Position) && !g.EnRoute) continue;
                 string reason=town.Owner==own.Side ? "Reinforce town" : town.Owner!=0 ? "Retake town" : "Secure town";
                 Task(g,new Direction(g.Id,town.Center,reason),now,200);
             }
@@ -216,7 +215,7 @@ namespace Siltline
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
-                bool danger=town.Contested || town.Claim*own.Side<0;
+                bool danger=town.Contested || town.Claimant==-own.Side;
                 bool ours=town.Owner==own.Side;
                 float cost=Vector2.Distance(g.Position,town.Center);
                 if (g.EnRoute && (g.Destination-town.Center).sqrMagnitude<24*24) cost-=100;
@@ -241,7 +240,7 @@ namespace Siltline
                     if (townPosts[i]==0 && town.Owner==0 && !danger)
                     {
                         var other=Battlefield.Mirror(home);
-                        if (!InsideTown((home+other)*.5f,town)) cost-=55;
+                        if (!town.Contains((home+other)*.5f)) cost-=55;
                         else if ((town.Center-home).sqrMagnitude<(town.Center-other).sqrMagnitude) cost-=110;
                     }
                     cost+=townPosts[i]*500;

@@ -9,7 +9,7 @@ namespace Siltline
         string TownState(Town town)
         {
             if (town.Contested) return "Contested";
-            if (town.VacantSeconds>0 && town.Scoring!=0) return Phrase("Empty {0}s",Town.Grace-town.VacantSeconds+1);
+            if (town.Empty) return Phrase("Empty {0}s",Town.Grace-town.VacantSeconds+1);
             if (town.Claim==0) return OwnerName(town.Owner);
             if (town.Receding)
                 return Phrase(town.Owner!=0 ? "Recovery {0}s" : "Fading {0}s",town.PhaseLeft);
@@ -18,12 +18,12 @@ namespace Siltline
             return Phrase(town.Claimant==Game.Viewer ? "Yours in {0}s" : "Rival in {0}s",town.PhaseLeft);
         }
 
-        string TownStatus(Town town) => town.Contested || town.Claim!=0 && town.Owner!=0
+        string TownStatus(Town town) => town.Contested || town.Empty || town.Claim!=0 && town.Owner!=0
             ? Join(OwnerName(town.Owner)," / ",TownState(town)) : TownState(town);
 
         string TownHint(Town town) => Join(Join(town.Name,"  /  ",TownStatus(town)),
             town.Contested ? "  /  Scoring and capture paused" :
-            town.Income!=0 ? town.VacantSeconds>0 ? "  /  +1/s until the flag expires" : "  /  +1/s" :
+            town.Income!=0 ? town.Empty ? "  /  +1/s until the flag expires" : "  /  +1/s" :
             town.Scoring!=0 ? "  /  Last point paid" :
             town.Owner!=0 ? Phrase("  /  Neutral first, then {0}s to capture",Town.Seconds) : "",
             play.VehiclesOnly ? "  /  Right-click to move. Only infantry can hold flags." :
@@ -40,7 +40,7 @@ namespace Siltline
             if (Game.CompanyScore+Game.RivalScore==0)
                 return Phrase("Hold a flag with infantry for {0}s to earn 1 point/s.",Town.Seconds);
             for (int i=0;i<Game.Towns.Count;i++)
-                if (Game.Towns[i].VacantSeconds>0 && Game.Towns[i].Scoring!=0)
+                if (Game.Towns[i].Empty)
                     return "Empty flags will expire. Hold a flag with infantry to score.";
             return "Scoring paused. Hold a flag without opposition to score.";
         }
@@ -81,7 +81,7 @@ namespace Siltline
                 bool hot=Hitbox(cell,Action.Town,TownHint(town),i);
                 ControlFace(cell,hot);
                 var owner=OwnerTint(town.Owner);
-                var state=town.Contested || town.VacantSeconds>0 ? amber : town.Scoring==0 && town.Claim!=0 ? OwnerTint(town.Claimant) : owner;
+                var state=town.Contested || town.Empty ? amber : town.Scoring==0 && town.Claim!=0 ? OwnerTint(town.Claimant) : owner;
                 Block(cell.x,cell.y,cell.width,2,owner);
                 Text(town.Name,cell.center.x,cell.y+12,15,owner,Type.Heavy,Align.Center,max:width-5);
                 Text(TownState(town),cell.center.x,cell.y+28,13,state,align:Align.Center,max:width-5);

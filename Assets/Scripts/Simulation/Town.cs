@@ -56,6 +56,10 @@ namespace Siltline
         public float Progress => Mathf.Abs(Claim)/(float)Seconds;
         public int Scoring { get; private set; }
         public int VacantSeconds { get; private set; }
+        // A lone challenger pauses the vacancy clock while taking control.
+        internal bool Empty => VacantSeconds>0 && Scoring!=0;
+        internal bool SecureFor(int side) => Owner==side && !Contested && Claim==0 && VacantSeconds==0;
+        internal bool Contains(Vector2 point) => (point-Center).sqrMagnitude<=Radius*Radius;
         int previousClaim;
         internal bool Receding => Mathf.Abs(Claim)<Mathf.Abs(previousClaim);
         internal int PhaseLeft => Receding ? Mathf.Abs(Claim) : Seconds-Mathf.Abs(Claim);
@@ -107,7 +111,6 @@ namespace Siltline
         }
 
         internal bool Abandoned { get; private set; }
-        internal int LastActivity { get; private set; }
 
         internal Town(Battlefield map,int index)
         {
@@ -125,7 +128,7 @@ namespace Siltline
             foreach (var p in people)
             {
                 if (!p.Mobile || !p.Team.Stats.Human || p.Team.Isolated || p.Team.Party>=0 ||
-                    p.Duty==Duty.Evacuated || p.Recovered || (p.Position-Center).sqrMagnitude>Radius*Radius) continue;
+                    p.Duty==Duty.Evacuated || p.Recovered || !Contains(p.Position)) continue;
                 if (p.Team.Side>0) blue=true; else red=true;
                 if (blue && red) break;
             }
@@ -135,27 +138,30 @@ namespace Siltline
         int previousHolder, contestAt=-1;
 
         // Use only public changes. Brief interruptions need no second radio call.
-        internal string Report(int tick,int previous,bool wasContested)
+        internal string Report(int tick,(int Owner,bool Contested,int Scoring) previous)
         {
-            if (Contested || Owner!=previous || Scoring!=Owner) LastActivity=tick;
             if (Contested)
             {
-                if (wasContested) return null;
+                if (previous.Contested) return null;
                 contestAt=tick;
                 return Name+" contested";
             }
-            if (Owner!=previous)
+            if (Owner!=previous.Owner)
             {
                 contestAt=-1;
                 if (Owner==0)
                 {
-                    previousHolder=previous;
+                    previousHolder=previous.Owner;
                     return Name+(Abandoned ? " left unoccupied" : " neutralized");
                 }
                 if (previousHolder==Owner)
                     return (Owner>0 ? "Company reclaimed " : "Residents reclaimed ")+Name;
                 return Name+(Owner>0 ? " held by company" : " held by residents");
             }
+            // Warn on the first challenge, even just after capture, and again
+            // if scoring resumed before the earlier claim fully receded.
+            if (Owner!=0 && Scoring==0 && (previousClaim==0 || previous.Scoring!=0))
+                return Name+(Owner>0 ? " / Company losing control" : " / Residents losing control");
             if (contestAt<0 || Scoring==0) return null;
             int duration=tick-contestAt;
             contestAt=-1;
@@ -211,18 +217,14 @@ namespace Siltline
         {
             foreach (var town in towns)
             {
-                int previous=town.Owner;
-                bool contested=town.Contested, unchallenged=town.Claim==0;
+                var previous=(town.Owner,town.Contested,town.Scoring);
                 town.Sample(people);
                 if (town.Scoring>0) ++CompanyScore;
                 if (town.Scoring<0) ++RivalScore;
-                string report=town.Report(Ticks,previous,contested);
-                // A lone challenger interrupts income before a contest begins.
-                bool losing=previous!=0 && unchallenged && town.Claim!=0;
-                if (losing) report=town.Name+(previous>0 ? " / Company losing control" : " / Residents losing control");
+                string report=town.Report(Ticks,previous);
                 if (report==null) continue;
-                Headquarters.LogAt(Ticks,report,town.Contested || previous>0 && (losing || town.Owner==0),town.Center);
-                ResidentDesk.LogAt(Ticks,report,town.Contested || previous<0 && (losing || town.Owner==0),town.Center);
+                Headquarters.LogAt(Ticks,report,town.Contested || previous.Owner>0 && town.Scoring==0,town.Center);
+                ResidentDesk.LogAt(Ticks,report,town.Contested || previous.Owner<0 && town.Scoring==0,town.Center);
             }
             // Both planners see the same score projection as the player.
             int winner=Town.Forecast(towns,Rules.TownTarget,CompanyScore,RivalScore).winner;
