@@ -10,7 +10,7 @@ from mathutils import Vector
 from PIL import Image
 
 from mesh import KIT, MODELS, RESOURCES, ROOT, paint
-from rig import export_character
+from rig import export_character, key_motion, make_skin
 from uniform import UNIFORM, paint_uniform
 from wardrobe import FACES
 import district
@@ -21,6 +21,26 @@ import people
 import streets
 import valley
 import works
+import free_people
+import free_light
+import free_fleet
+import free_freight
+import free_works
+import free_cars
+import free_air, free_municipal, free_rail, free_reserve, free_river, free_rural
+
+
+def free_aid():
+    for family in (free_cars,free_municipal,free_rural,free_reserve,free_river,free_rail,free_air):
+        for model in family.models():
+            if model.name!="FreeFieldBus":
+                yield model
+
+def free_machines():
+    for family in (free_light, free_freight, free_fleet, free_works):
+        yield from family.models()
+    yield free_cars.field_bus()
+
 
 def rival_people():
     for role in people.LIVERY:
@@ -35,12 +55,15 @@ def rival_people():
 SOURCES = {"people": people.models, "machines": machines.models, "works": works.models,
            "valley": valley.models, "district": district.models, "landmarks": landmarks.models,
            "streets": streets.models, "rival_people": rival_people,
-           "rival_machines": lambda: machines.models(rival=True)}
+           "rival_machines": lambda: machines.models(rival=True),
+           "free_people": free_people.models, "free_machines": free_machines, "free_aid": free_aid}
 
 
 def selection():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--only", action="append", metavar="NAME[,NAME...]",
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--free-towns", action="store_true", help="Pack the separate Free Towns collection")
+    target.add_argument("--only", action="append", metavar="NAME[,NAME...]",
                         help="Model names or families: " + ", ".join(SOURCES))
     parser.add_argument("--skip-portraits", action="store_true")
     args = parser.parse_args()
@@ -58,11 +81,12 @@ def catalogue(chosen):
         chosen = SOURCES.keys()
     pending = chosen - SOURCES.keys()
     groups = {key: generate() for key, generate in SOURCES.items() if key in chosen}
-    # Look up roster roles first for infantry, otherwise try the two fleets
+    # Look up roster roles first for infantry, otherwise try the fleets
     # together. Only an actual generator result can satisfy a name.
-    first = "people" if any(n.removeprefix("Rival") in people.LIVERY for n in pending) else "machines"
-    for key in sorted(SOURCES, key=lambda k: (k not in chosen, k.removeprefix("rival_") != first)):
-        names = {n for n in pending if n.startswith("Rival") == key.startswith("rival_")}
+    first = "people" if any(n.removeprefix("Rival").removeprefix("Free") in people.LIVERY for n in pending) else "machines"
+    for key in sorted(SOURCES, key=lambda k: (k not in chosen, k.removeprefix("rival_").removeprefix("free_") != first)):
+        names = {n for n in pending if n.startswith("Rival")==key.startswith("rival_")
+                 and n.startswith("Free")==key.startswith("free_")}
         if not names:
             continue
         if key in chosen:
@@ -159,18 +183,20 @@ def studio(scene):
 MUSTER_ROLES = [role for role in people.LIVERY if role != "Drone"]
 
 
-def muster_sheet(chosen):
-    roles = set(MUSTER_ROLES)
-    selected = roles if chosen is None or "people" in chosen else roles & chosen
+def muster_sheet(chosen, free=False):
+    roles = {"Free"+role if free else role for role in MUSTER_ROLES}
+    family = "free_people" if free else "people"
+    path = hud.FREE_MUSTER if free else hud.MUSTER
+    selected = roles if chosen is None or family in chosen else roles & chosen
     if not selected:
         return None
     rows = (len(roles)*len(FACES)+15)//16
     size = (2048,rows*128)
     if selected == roles:
         return Image.new("RGBA",size)
-    if not hud.MUSTER.exists():
-        raise SystemExit("Missing Muster.png. Bake --only people before patching individual portraits.")
-    return hud.load(hud.MUSTER,size)
+    if not path.exists():
+        raise SystemExit(f"Missing {path.name}. Bake --only {family} before patching individual portraits.")
+    return hud.load(path,size)
 
 
 def render_still(scene, path):
@@ -181,7 +207,7 @@ def render_still(scene, path):
 
 def muster(scene, group, sheet):
     """Patch this role's head choices on the shared HUD sheet."""
-    first = MUSTER_ROLES.index(group.name)*len(FACES)
+    first = MUSTER_ROLES.index(group.name.removeprefix("Free"))*len(FACES)
     body = next(o for o in group.objects if o.type=="MESH" and not o.hide_render)
     faces = body.data.shape_keys.key_blocks
     cam = scene.camera
@@ -214,13 +240,13 @@ def muster(scene, group, sheet):
         render.resolution_x,render.resolution_y,render.filepath,scene.cycles.samples = original
 
 
-def portrait(scene, group, sheet):
-    folder = RESOURCES / "Portraits"
-    folder.mkdir(exist_ok=True)
-    view = Vector((1.16, 1, .716))
-    if group.name in people.LIVERY:
+def portrait(scene, group, sheet=None, folder=RESOURCES / "Portraits", view=None):
+    folder.mkdir(parents=True, exist_ok=True)
+    role = group.name.removeprefix("Free")
+    view = view or Vector((1.16, 1, .716))
+    if role in people.LIVERY:
         view = Vector((.48, 1, .235))
-    if group.name == "Mole":
+    if role == "Mole":
         view = Vector((1.52, .844, .739))
     q = view.to_track_quat("Z", "Y")
     cam = scene.camera
@@ -233,7 +259,7 @@ def portrait(scene, group, sheet):
     cam.location = q @ Vector(center) + view.normalized()*38
     cam.data.ortho_scale = max(np.ptp(bounds, axis=0)[:2])*1.092
     render_still(scene,folder / f"{group.name}.png")
-    if any(o.type=="ARMATURE" for o in group.objects):
+    if folder==RESOURCES / "Portraits" and role in people.LIVERY:
         # Frame the eyes and the chest patch rather than the outstretched hands.
         cam.data.ortho_scale = .806
         cam.location = Vector((0,.056,1.476)) + view.normalized()*38
@@ -244,7 +270,7 @@ def portrait(scene, group, sheet):
             render_still(scene,folder / f"{bust}.png")
         finally:
             scene.cycles.samples = samples
-        if group.name in MUSTER_ROLES:
+        if role in MUSTER_ROLES:
             muster(scene,group,sheet)
         return group.name,bust
     return (group.name,)
@@ -282,20 +308,61 @@ def display_model(group, offset):
         obj.hide_set(obj.hide_render)
 
 
+def free_collection(scene, mat, skip_portraits):
+    """Pack the whole art collection without putting display models in the player."""
+    import free_civic, free_crews, free_industry, free_props
+    families = (free_people, free_light, free_freight, free_fleet, free_works,
+                free_crews, free_cars, free_municipal, free_rural, free_reserve,
+                free_river, free_rail, free_air, free_civic, free_industry, free_props)
+    groups = []
+    for family in families:
+        label = family.__name__.removeprefix("free_")
+        row = bpy.data.collections.new(label.title())
+        scene.collection.children.link(row)
+        for model in family.models():
+            group = bpy.data.collections.new(model.name)
+            assert group.name==model.name, model.name
+            row.children.link(group)
+            paint = mat(model.atlas, "_Free" if model.atlas.name in ("Uniform","VehicleWorks") else "")
+            if getattr(model,"articulated",False):
+                bpy.ops.object.select_all(action="DESELECT")
+                rig,rest = make_skin(model,group,paint)
+                key_motion(rig,rest,model.name.removeprefix("Free"),stand_only=True)
+            else:
+                for part in model.parts:
+                    part.object(paint,group)
+            for obj in group.objects:
+                obj.hide_render = obj.name.endswith(("_Site","_Frame","_Debris","_Breach","_LOD1"))
+            bpy.context.view_layer.update()
+            if not skip_portraits:
+                view = Vector((.39,1,.32)) if family in (free_crews,free_props) else None
+                portrait(scene,group,folder=ROOT/"Builds"/"FreeTowns"/label,view=view)
+            group.hide_render = True
+            groups.append(group)
+            print(triangles(group),flush=True)
+    return groups
+
+
 def bake():
     args = selection()
     chosen = args.only
-    models = catalogue(chosen)
-    sheet = None if args.skip_portraits else muster_sheet(chosen)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
+    mat = Paints()
+    studio(scene)
+    if args.free_towns:
+        groups = free_collection(scene,mat,args.skip_portraits)
+        save_library(scene,groups,"FreeTowns",14,28)
+        return
+    models = catalogue(chosen)
+    sheet = None if args.skip_portraits else muster_sheet(chosen)
+    free_sheet = None if args.skip_portraits else muster_sheet(chosen,free=True)
     if chosen is None:
         # Runtime fallback materials still use these sheets, even without a kit FBX.
         paint.paint_kit(MODELS)
-    mat = Paints()
-    studio(scene)
     groups = []
     rendered = []
+    free_rendered = False
     for m in models:
         # Like the cached fleet, village and grove painters, refresh once per
         # selected atlas. The unrigged distance model also needs this sheet.
@@ -305,13 +372,16 @@ def bake():
         group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
         # Export the common material slot for Unity. Show the faction's own
         # paint in the editable Blender collection.
-        if m.name.startswith("Rival"):
+        if m.name.startswith(("Rival","Free")) and m.atlas.name in ("Uniform","VehicleWorks"):
             for obj in group.objects:
                 if obj.type=="MESH":
-                    obj.active_material=mat(m.atlas,"_Rival")
+                    obj.active_material=mat(m.atlas,"_Rival" if m.name.startswith("Rival") else "_Free")
         groups.append(group)
         if not args.skip_portraits and m.name in hud.PORTRAITS:
             rendered.extend(portrait(scene, group, sheet))
+        elif not args.skip_portraits and m.name in hud.FREE_PORTRAITS:
+            portrait(scene, group, free_sheet)
+            free_rendered = True
         group.hide_render = True
         print(triangles(group), flush=True)
     if chosen is None:
@@ -322,22 +392,25 @@ def bake():
             hud.save(sheet,hud.MUSTER)
             regions.append("--muster")
         hud.main(regions)
+    if free_rendered:
+        if free_sheet is not None:
+            hud.save(free_sheet,hud.FREE_MUSTER)
+        hud.main(["--free-towns"])
     suffix = "; Siltline.blend unchanged" if chosen is not None else ""
     print(f"Exported {len(groups)} models to {MODELS}{suffix}.")
 
 
-def save_library(scene, groups):
+def save_library(scene, groups, name="Siltline", columns=8, pitch=20):
     # Store full-size, fully editable source objects together in a packed .blend.
-    columns = 8
     rows = -(-len(groups)//columns)
     for i, group in enumerate(groups):
         group.hide_render = False
-        display_model(group,Vector(((i%columns-(columns-1)/2)*19, (i//columns-(rows-1)/2)*20, 0)))
+        display_model(group,Vector(((i%columns-(columns-1)/2)*(pitch-1), (i//columns-(rows-1)/2)*pitch, 0)))
     for path in sorted((ROOT / "Art").glob("*.py")):
         text = bpy.data.texts.load(str(path), internal=True)
         text.use_fake_user = True
-    scene.camera.data.ortho_scale = 1.1*np.hypot(columns*19,rows*20)
-    scene.camera.location = (145, 190, 220)
+    scene.camera.data.ortho_scale = 1.1*np.hypot(columns*(pitch-1),rows*pitch)
+    scene.camera.location = Vector((145,190,220))*max(1,scene.camera.data.ortho_scale/320)
     scene.camera.rotation_euler = scene.camera.location.to_track_quat("Z", "Y").to_euler()
     # Start on the whole collection in textured solid mode. Hide the armature
     # overlays in the opening view so the surfaces and poses are visible.
@@ -357,7 +430,7 @@ def save_library(scene, groups):
     bpy.ops.object.select_all(action="DESELECT")
     if "FINISHED" not in bpy.ops.file.pack_all():
         raise SystemExit("Could not pack the model library")
-    path = ROOT / "Art" / "Siltline.blend"
+    path = ROOT / "Art" / f"{name}.blend"
     if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=True):
         raise SystemExit(f"Could not save {path.name}")
 

@@ -33,9 +33,10 @@ class Kit:
     """One description of a soldier at two levels of detail on the same rig. The fine
     mesh doubles garment sections and ring segments, bevels hard kit and adds small
     fittings; the coarse mesh is the cheap version the game draws from further out."""
-    def __init__(self, fine, rival=False):
+    def __init__(self, fine, rival=False, workwear=None):
         self.fine = fine
         self.rival = rival
+        self.workwear = workwear
 
     def n(self, count):
         return count+round(count*.5) if self.fine else count
@@ -594,7 +595,8 @@ def headgear(m,role,kit):
                           (0,1.495,-.016,.104,.108),(0,1.511,-.011,.094,.091)],color,14 if kit.fine else 7,.004)
     h = m.joint("Head",(0,1.531,-.012))
     face(h,role,kit)
-    weather_gear(h,role,kit)
+    if not kit.workwear or not kit.workwear.soft_hat:
+        weather_gear(h,role,kit)
     for s in (-1,1):
         h.bar((s*.091,1.658,-.046),(s*.068,1.552,-.085),.014,.013,"strap")
         h.bar((s*.068,1.552,-.085),(s*.036,1.507,-.106),.014,.014,"web")
@@ -609,6 +611,9 @@ def headgear(m,role,kit):
     if kit.fine:
         h.tube([(.119,1.589,-.036),(.111,1.565,-.107),(.07,1.546,-.155),(.05,1.544,-.161)],.0035,"carbon")
         h.bulb((.039,1.544,-.161),(.016,.008,.009),"grille",7,4)
+    if kit.workwear and kit.workwear.soft_hat:
+        kit.workwear.hat(h,kit)
+        return
     if role=="Sniper" and not kit.rival:
         garment(h,[(0,1.66,-.009,.12,.137),(0,1.677,-.017,.195,.214),
                    (0,1.69,-.016,.19,.208),(0,1.711,-.012,.126,.143),
@@ -963,7 +968,9 @@ def vest(chest,role,kit):
         if kit.fine:
             chest.bar((s*.119,1.319,-.18),(s*.136,1.46,-.121),.037,.011,"web")
             chest.block((s*.128,1.415,-.151),(.058,.009,.01),"steel",rot=rotation(21))
-    if kit.rival:
+    if kit.workwear:
+        kit.workwear.jacket(chest,kit)
+    elif kit.rival:
         field_harness(chest,kit)
     else:
         fitted_vest(chest,role,kit)
@@ -1075,6 +1082,8 @@ def carrier(m,role,kit):
                 (0,1.22,0,.183,.129),(0,1.35,0,.208,.135),
                 (0,1.411,0,.221,.113),(0,1.468,0,.15,.094)],LIVERY[role][0],12,.004,kit)
     shirt = BVHTree.FromPolygons(m.verts,m.faces)
+    if kit.workwear:
+        kit.workwear.hem(m,kit)
     if kit.rival:
         # Flared smock hem with a short button fly under the belt.
         garment(m,[(0,.843,.026,.203,.135),(0,.872,.018,.206,.144),
@@ -1348,11 +1357,11 @@ def props(m,role,kit):
     passenger(m,kit)
 
 
-def trooper(role,fine=True,rival=False):
+def trooper(role,fine=True,rival=False,workwear=None):
     m = Model(role,UNIFORM)
     m.articulated = True
     m.rival = rival
-    kit = Kit(fine,rival)
+    kit = Kit(fine,rival,workwear)
     uniform = "Scout" if role=="Drone" else role
     chest = carrier(m,uniform,kit)
     if role=="Drone":
@@ -1369,7 +1378,7 @@ def trooper(role,fine=True,rival=False):
     props(m,role,kit)
     if fine:
         # The cheaper mesh for mid zoom shares this rig and all its takes.
-        m.lod1 = trooper(role,False,rival)
+        m.lod1 = trooper(role,False,rival,workwear)
     return m
 
 

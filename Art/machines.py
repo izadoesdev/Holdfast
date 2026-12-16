@@ -14,6 +14,7 @@ SIDES = (-1, 1)
 LIVERIES = {
     "": ("bca481", "8e7c60", "78644c", "286eb1", "938364"),
     "_Rival": ("57664b", "404d3d", "554f3e", "cd502e", "566047"),
+    "_Free": ("69776c", "48554d", "876e52", "ce8e32", "8f8469"),
     "_Neutral": ("898b85", "616360", "696356", "b2afa0", "71746d"),
 }
 COLORS = {
@@ -285,6 +286,9 @@ def surface(key, livery, vehicle, coords, texture, damage):
         if rival:
             for a in (56,122):
                 draw.polygon([(a,181),(a+29,181),(a+80,75),(a+51,75)],"#ebe9d4")
+        elif livery==LIVERIES["_Free"]:
+            for y in (72,116,160):
+                draw.rectangle((46,y,210,y+23),"#eee9d6")
         else:
             draw.line([(60,167),(128,98),(196,167)], "#d9d4bb", 25, joint="curve")
     if key == "aid" and vehicle:
@@ -1584,12 +1588,14 @@ def workshop():
     return m
 
 
-def tracks(m,rival=False):
+def tracks(m,rival=False,*,free=False):
     # Keep the belt pitch fixed. Space the axles independently of the shoe
     # joints so the six-wheel frames can have different lengths.
-    short=m.name=="IFV"
+    short=free or m.name=="IFV"
     gauge,width=(1.255,.684) if short else (1.49,.84)
-    if rival:
+    if free:
+        count,segments,radius=7,18,.411
+    elif rival:
         count,segments,radius=(6,15,.377) if short else (6,18,.469)
     else:
         count,segments,radius=(5,16,.525) if short else (8,21,.411)
@@ -1634,6 +1640,12 @@ def tracks(m,rival=False):
                 m.block((x,top-.117,sign*(end+.542)),(width+.043,.48,.061),"rubber",rot=rotation(-sign*13))
             continue
         m.rounded((x,top+.12,0),(width+.09,.18,2*(end+arc+.1)),"dust",.042,top="hull")
+        if free:
+            for i,(_,z,_) in enumerate(pivots):
+                m.rounded((edge+s*.06,1.19,z),(.159,.66,.816),"armor",.036,
+                          side={(1,2 if s>0 else 6):"panel"})
+                m.block((edge+s*.146,1.25,z),(.02,.24,.804),"team" if i in (2,3) else "hull")
+                m.block((edge+s*.147,1.459,z),(.045,.058,.31),"alloy")
         if short:
             continue
         # Keep the top seam. End the rubber trim at the end axle so the

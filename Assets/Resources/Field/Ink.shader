@@ -31,7 +31,7 @@ Shader "Siltline/Ink"
                 // One survey quad shares the field's control texture.
                 if (i.uv.x<-.5)
                     return Territory(i.uv+float2(2,0))*i.tint;
-                // The sheet is 2048 x 4096; letterforms fill its top 576 rows.
+                // Both sheets are 4096 high. Letterforms fill the top 576 rows.
                 float texels = fwidth(i.uv.y)*4096;
                 if (i.uv.y >= 1-576.0/4096)
                 {

@@ -143,7 +143,7 @@ namespace Siltline
             if (home)
             {
                 var (hold,clock)=DeliveryTiming;
-                Line("NEXT LOAD",Join("+",OrderCost(Game.Own.DeliveryStores,Game.Own.NextRecruits),
+                Line("NEXT LOAD",Join("+",OrderCost(Game.Own.NextStores,Game.Own.NextRecruits),
                     hold==null?Join("    ",clock):null),83);
                 Paint(bar,steel);
                 Block(x,bar.y,bar.width*inbound.CycleProgress,bar.height,paper);
@@ -250,7 +250,7 @@ namespace Siltline
                 help=requested?"End replacements, refund any queued order and recall the team sent here.":
                     Join("Request from ",Station.Parent?.Name??"the supply base"," · 1 unit slot. Replacements cost full price.");
             }
-            StationRow(row,unit.Name,Action.PostTeam,(int)role,help,cost,unit.Personnel,state,
+            StationRow(row,unit.NameFor(Game.Own.Faction),Action.PostTeam,(int)role,help,cost,unit.Personnel,state,
                 next!=null?quiet:white,command,team);
         }
 
@@ -283,7 +283,7 @@ namespace Siltline
                 string help=locked?Join("Requires ",next.Name):requested?"Remove this team from the plan":
                     Join(cost," and 1 unit slot. Replacements cost the same.");
                 float y=row.center.y, height=Mathf.Min(32,row.height-4);
-                Text(unit.Name,row.x+4,y,15,locked?quiet:paper,Type.Heavy,max:84);
+                Text(unit.NameFor(Game.Own.Faction),row.x+4,y,15,locked?quiet:paper,Type.Heavy,max:84);
                 Text(state??cost,row.x+88,y,14,requested?calm:quiet,max:132);
                 StationButton(new Rect(row.xMax-84,y-height/2,84,height),locked?"Locked":requested?"Remove":"Add",
                     Action.PostTeam,(int)role,locked?quiet:requested?paper:ice,help);
@@ -335,7 +335,7 @@ namespace Siltline
 
             var medic=Profile.Roster[(int)Role.Medic];
             Portrait(Bust(Role.Medic),x,y+131,48);
-            Text("Medic team",x+54,y+144,17,white,Type.Heavy);
+            Text(Game.Own.FreeTowns?medic.NameFor(Game.Own.Faction):"Medic team",x+54,y+144,17,white,Type.Heavy);
             var order=ward.Order;
             string status=ward.Status;
             if (order!=null && !order.Waiting)
@@ -345,7 +345,8 @@ namespace Siltline
                 StationButton(new Rect(r.xMax-110,y+127,110,29),ward.Team.Call,Action.LocateTeam,ward.Team.Id,ice,"Locate team");
             if (order!=null) Block(x+54,y+176,(r.width-60)*order.Progress,3,calm);
             var b=new Rect(x,y+185,r.width,37);
-            StationButton(b,ward.Requested?order!=null?"Cancel and refund":"End automatic cover":"Request medic team",
+            StationButton(b,ward.Requested?order!=null?"Cancel and refund":"End automatic cover":
+                Game.Own.FreeTowns?"Request rescue crew":"Request medic team",
                 Action.CareTeam,0,ward.Requested?amber:calm,
                 ward.Requested?"Stop replacement orders and release this squad":"Train a squad at the FOB and send it here");
             Text(Join(Phrase("{0} supplies",Game.Own.UnitCost(Role.Medic)),Phrase("   /   {0} people",medic.Personnel),"   /   1 slot per team"),

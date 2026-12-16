@@ -262,6 +262,7 @@ namespace Siltline
                 {
                     hud.NavigateMenu(0);
                     Verify(field.Menu==Panel.Setup,"could not configure host");
+                    field.Act(Action.ChooseFaction,(int)(direct ? Faction.FreeTowns : Faction.Union));
                     field.Act(Action.District,direct?1:0);
                     field.Act(Action.ChangeMode,(int)(direct?BattleMode.Holdout:BattleMode.TownControl));
                     field.Act(Action.Duration,5);
@@ -288,7 +289,7 @@ namespace Siltline
 
                 yield return Until(()=>lan.Active && field.Menu==Panel.Field,"start");
                 var game=field.Game;
-                Verify(game.Map.Layout.Winter==direct && game.Rules.Towns!=direct && game.Rules.Minutes==5,
+                Verify(game.Map.Layout.Winter==direct && game.Rules.Towns!=direct && game.Rules.Minutes==5 && game.Own.FreeTowns==direct,
                     "setup did not match the host");
                 if (host)
                 {
@@ -297,12 +298,19 @@ namespace Siltline
                 }
                 if (direct)
                 {
+                    // The guest books a train after the opening truck has set out.
+                    var train=Array.Find(DistrictAid.All,a=>a.Model=="Passenger");
+                    yield return Until(()=>game.Inbound.BookingDelivery==2,"first dispatch");
+                    if (!host) Require(field.Order(new BattleOrder(Request.BookAid,value:train.Id){Ticket=2}).Error);
+                    yield return Until(()=>game.Company.BookedAid==train,"shared aid booking");
+                    yield return Until(()=>game.Company.AidInTransit==train,"shared rail service",90);
                     yield return Until(()=>field.Menu==Panel.Report,"final report",180);
                     Verify(game.Winner!=0 && lan.Active,"lost LAN before the report");
                     Debug.Log($"LAN {role} full battle {game.Ticks} ticks, winner {game.Winner}, hash {game.LanFingerprint():X8}");
                     Capture(role+"Report");
                     field.Act(Action.Main);
                     yield return Until(()=>field.Menu==Panel.Main,"leave report");
+                    Require(!field.Setup.FreeTowns ? null : "LAN faction replaced solo setup");
                     yield break;
                 }
 

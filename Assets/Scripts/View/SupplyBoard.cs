@@ -214,7 +214,7 @@ namespace Siltline
                     if (!site.Lost && site.Run is { Wrecked:false }) { hasRoadTruck=true; break; }
             truckOrder=null;
             foreach (var job in Game.Own.Queue)
-                if (job.Role==Role.Hauler && !job.Fleet) { truckOrder=job; break; }
+                if (job.Stats==Profile.Roster[(int)Role.Hauler] && !job.Fleet) { truckOrder=job; break; }
             foreach (var g in Units)
             {
                 if (!Game.CanHaul(g)) continue;
@@ -777,7 +777,7 @@ namespace Siltline
                 else if (!roster && destination.Site==Game.Sites[0] && line==null)
                 {
                     var inbound=Game.Inbound;
-                    Text(Join(Phrase("{0} supplies · ",Game.Own.DeliveryStores),Phrase("{0} people",Game.Own.NextRecruits)),
+                    Text(Join(Phrase("{0} supplies · ",Game.Own.NextStores),Phrase("{0} people",Game.Own.NextRecruits)),
                         x+5,y+14,16,paper,Type.Heavy,max:width-90);
                     Code(DeliveryTiming.clock,r.xMax-5,y+14,amber,16,Align.Right);
                     Block(x+5,y+29,width-10,3,steel);

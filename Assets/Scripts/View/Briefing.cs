@@ -365,10 +365,10 @@ namespace Siltline
 
         static readonly (string topic,int icon,int picture,string title,string first,string second,string third)[] news =
         {
-            ("Armor",Insignia(Role.Tank),Picture(Role.Tank),"Two rounds, one tank",
-                "Tanks carry 12 Punch for vehicles and 12 Blast for infantry.",
-                "Run out of one type and the crew switches to the other.",
-                "Tanks and AT teams hit armor harder than light vehicles do."),
+            ("Free Towns",30,Art(Works.Bunkhouse).picture,"Lead the Free Towns",
+                "Choose Free Towns in New battle to play as the rebels.",
+                "Press K to open Aid and choose extra people or supplies.",
+                "On the map, ring a town's bell to trade its flag for volunteers."),
             ("Supply",Insignia(Role.Hauler),Picture(Role.Hauler),"Send a truck",
                 "Open Map, then Supply. Select Send beside a shortage.",
                 "Trucks choose where to load and wait clear of fighting.",
@@ -558,7 +558,7 @@ namespace Siltline
             var rules=lan.Rules;
             string goal=rules.Towns ? Phrase(" / {0} points",rules.TownTarget) :
                 rules.Deadline>0 ? Phrase(" / {0} min",rules.Minutes) : " / No time limit";
-            string ai=lan.Versus ? Join(" / ",difficulties[(int)rules.Rival]," AI if Thorn disconnects") : " / Co-op against the AI";
+            string ai=lan.Versus ? Join(" / ",difficulties[(int)rules.Rival]," AI if a side disconnects") : " / Co-op against the AI";
             return Join(lan.Summary,ai,goal,Phrase(" / {0} supplies per side",rules.Supplies));
         }
 
@@ -741,9 +741,12 @@ namespace Siltline
             Text(lan.Status,r.xMax,r.yMax-24,19,quiet,align:Align.Right,max:r.width-176);
         }
 
-        static string FactionName(Faction faction) => faction==Faction.Union ? "Union" : "Frontier";
+        static string FactionName(Faction faction) => faction switch
+        {
+            Faction.Union => "Union", Faction.Frontier => "Frontier", _ => "Free Towns"
+        };
 
-        // Match the two bars on the gantry and the split chevron on the fly.
+        // Match the field markings on the gantry, flag and district vehicles.
         void Crest(Faction faction,float x,float y,float size,Color32 tint)
         {
             float k=size/24;
@@ -752,6 +755,10 @@ namespace Siltline
                 for (int i=0;i<2;i++)
                     Block(x+(4+i*10)*k,y+2*k,6*k,15*k,tint);
                 Block(x+k,y+19*k,22*k,4*k,tint);
+            }
+            else if (faction==Faction.FreeTowns)
+            {
+                for (int i=0;i<3;i++) Block(x+k,y+(2+i*8)*k,22*k,4*k,tint);
             }
             else
             {
@@ -771,19 +778,24 @@ namespace Siltline
             ControlFace(box,hot,selected);
             var title=selected?ground:white;
             var copy=selected?ground:paper;
-            Crest(faction,box.x+13,box.y+11,25,selected?ground:amber);
-            Text(FactionName(faction),box.x+48,box.y+23,24,title,Type.Heavy);
+            Crest(faction,box.x+10,box.y+9,22,selected?ground:amber);
+            Text(FactionName(faction),box.x+39,box.y+20,21,title,Type.Heavy,max:box.width-69);
             if (selected)
             {
-                var p=new Vector2(box.xMax-23,box.y+24);
+                var p=new Vector2(box.xMax-16,box.y+20);
                 Stroke(p+new Vector2(-7,0),p+new Vector2(-2,5),3,ground);
                 Stroke(p+new Vector2(-3,5),p+new Vector2(7,-6),3,ground);
             }
-            bool union=faction==Faction.Union;
-            Text(union?"Stocked posts speed up building.":"Park a loaded truck off road",
-                box.x+13,box.y+54,17,copy,max:box.width-26);
-            Text(union?"Each depot adds a unit slot.":"for first aid and radio coverage.",
-                box.x+13,box.y+76,17,copy,max:box.width-26);
+            var (first,second,third)=faction switch
+            {
+                Faction.Union => ("Stocked posts speed up","building. Each depot","adds a unit slot."),
+                Faction.Frontier => ("Park a loaded truck","off road for first aid","and radio coverage."),
+                _ when play.Setup.Towns => ("Rebels start with extra","volunteers and a pickup.","Ring bells to recruit."),
+                _ => ("Rebels get a pickup,","faster conversions and","one Titan per battle.")
+            };
+            Text(first,box.x+10,box.y+44,16,copy,max:box.width-20);
+            Text(second,box.x+10,box.y+63,16,copy,max:box.width-20);
+            Text(third,box.x+10,box.y+82,16,copy,max:box.width-20);
         }
 
         static readonly string[] difficulties=System.Enum.GetNames(typeof(Difficulty));
@@ -799,8 +811,11 @@ namespace Siltline
             Code(Season(layout),x+545,y+29,amber,15,Align.Right);
             Block(x,y+59,546,1,steel);
             Text(play.Lan.Hosting?"Faction at FOB Alder":"Your faction",x,y+80,19,paper,Type.Heavy);
-            FactionChoice(new Rect(x,y+98,269,96),Faction.Union);
-            FactionChoice(new Rect(x+277,y+98,269,96),Faction.Frontier);
+            if (play.Lan.Hosting && BriefingSide<0)
+                Text(Join("You command Thorn  /  ",FactionName(rules.FactionFor(BriefingSide))),x+546,y+80,17,quiet,align:Align.Right);
+            FactionChoice(new Rect(x,y+98,178,96),Faction.Union);
+            FactionChoice(new Rect(x+184,y+98,178,96),Faction.Frontier);
+            FactionChoice(new Rect(x+368,y+98,178,96),Faction.FreeTowns);
             Text("Game mode",x,y+217,19,paper,Type.Heavy);
             var map=new Rect(w-x-424,y+54,424,339);
             Block(map.x,y+53,map.width,1,steel);
@@ -844,7 +859,7 @@ namespace Siltline
             Text("Difficulty",x,y+484,20,paper,Type.Heavy);
             for (int i=0;i<difficulties.Length;i++)
                 Option(new Rect(x+186+i*121,y+463,116,42),difficulties[i],Action.Rival,(int)rules.Rival==i,i);
-            Text(play.Lan.Versus ? "Difficulty applies if the AI takes over for disconnected Thorn players." :
+            Text(play.Lan.Versus ? "Difficulty applies if the AI takes over for a disconnected side." :
                 $"Rival reviews plans every {rules.ReviewInterval/20f:0.#}s and responds after {rules.StaffDelay/20}s.",
                 x,y+524,17,quiet,max:546);
             Button(new Rect(x,y+544,144,54),"Back   [Esc]",Action.Back);
@@ -1077,6 +1092,7 @@ namespace Siltline
                 ("Y","Support / research, dispatch or view"),
                 ("I / Enter","Reaper Drone, infrared / strike"),
                 ("M","Map / choose Supply for stores"),
+                ("K","Open or close Aid as Free Towns"),
                 ("L","Open or close Radio"),
                 ("N","Visit the next urgent report"),
                 ("Shift+N","Return to your previous view"),

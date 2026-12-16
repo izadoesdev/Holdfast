@@ -494,12 +494,12 @@ namespace Siltline
             return null;
         }
 
-        public static string WatchSummary(PostRoster watch)
+        public static string WatchSummary(PostRoster watch,Faction faction=Faction.Union)
         {
             if (watch.Slots==0) return "No teams requested";
             if (watch.Slots==1)
                 foreach (var role in WatchRoles)
-                    if (watch.Has(role)) return Profile.Roster[(int)role].Name+" requested";
+                    if (watch.Has(role)) return Profile.Roster[(int)role].NameFor(faction)+" requested";
             return $"{watch.Slots} teams requested";
         }
 

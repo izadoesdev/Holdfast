@@ -38,7 +38,8 @@ namespace Siltline.Editor
             foreach (var model in Profile.Orders)
             {
                 if (model.Human) continue;
-                var game=new Skirmish(Vale.Load());
+                var faction=model==Profile.FieldBus ? Faction.FreeTowns : Faction.Union;
+                var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,alderFaction:faction));
                 var f=game.Company;
                 f.Personnel=40;
                 f.Supplies=900;
@@ -51,7 +52,7 @@ namespace Siltline.Editor
                 int start=f.Count, cost=f.UnitCost(role), staff=f.Personnel;
                 float cash=f.Supplies;
                 Require(game.Enqueue(role)==null && game.Enqueue(model)==null &&
-                    f.Queue[1].Stats==model && f.Queue[1].Waiting && f.Queue[1].Name==model.Name,
+                    f.Queue[1].Stats==model && f.Queue[1].Waiting && f.Queue[1].Name==model.NameFor(faction),
                     model.Model+" lost its second order");
                 game.CancelProduction(0);
                 Require(!f.Queue[0].Waiting && f.Supplies==cash-cost && f.Personnel==staff-model.Personnel,
@@ -240,7 +241,7 @@ namespace Siltline.Editor
         static void RunningGear(Battlefield map)
         {
             foreach (var model in Profile.Orders)
-            foreach (var asset in new[]{model.Model,model.RivalModel})
+            foreach (var asset in model==Profile.FieldBus ? new[]{model.FreeModel} : new[]{model.Model,model.RivalModel})
             {
                 if (model.Travel!=Travel.Wheel) continue;
                 var role=model.Family;
@@ -359,7 +360,8 @@ namespace Siltline.Editor
             var unit=new Section(0,1,model,"Rig",map.Yard,-1,map,0).Leader;
             body.position=map.Yard.World(map.Natural(map.Yard));
             var moving=role switch {
-                Role.Mole=>rig.Stick, Role.Hauler=>body.Find(asset+"_Bow_Detail"), Role.IFV or Role.Workshop=>rig.Gate,
+                Role.Mole=>rig.Stick, Role.IFV or Role.Workshop=>rig.Gate,
+                Role.Hauler=>body.Find(asset+(model==Profile.FieldBus?"_Mast":"_Bow_Detail")),
                 _=>body.Find(asset+"_Step_Detail")
             };
             unit.Team.Reserve=1;

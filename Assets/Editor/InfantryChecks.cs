@@ -50,7 +50,7 @@ namespace Siltline.Editor
                 {
                     var rig=body.GetComponentInChildren<Animation>();
                     var prop=Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name=="Prop");
-                    var rival=FieldView.RivalUniform(model);
+                    var rival=FieldView.LoadUniform(model.RivalModel);
                     var skins=body.GetComponentsInChildren<SkinnedMeshRenderer>();
                     FieldView.OperatorKit equipment=null;
                     if (model.Family==Role.Drone)

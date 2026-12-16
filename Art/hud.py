@@ -14,7 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 FIELD = ROOT/"Assets"/"Resources"/"Field"
 FONTS = ROOT/".art-tools"/"node_modules"/"@fontsource"
 PRINT = FIELD/"Print.png"
+FREE_PRINT = FIELD/"Print_Free.png"
+FREE_SIZE = (2768,4096)
 MUSTER = ROOT/"Art"/"Muster.png"
+FREE_MUSTER = ROOT/"Art"/"FreeMuster.png"
 PORTRAIT_SIZE = (384,384)
 SIZE = (2048,4096)
 CLEAR = (255,255,255,0)
@@ -28,7 +31,15 @@ PORTRAITS = models+["Bust"+key for key in infantry]+[
     "MGNest","Sandbags","Wire","TankTraps","Depot","Relay","Bunkhouse","Stores",
     # Later roles go on the end, so no earlier slot moves.
     "Mortar","BustMortar","Drone","BustDrone"]
-assert len(PORTRAITS)<=48, "portrait sheet overlaps icons"
+# Free Towns use the motor pool slot for the Branik bus. Shared works
+# keep the ordinary portrait. The last four cells belong to the art collection.
+SHARED = {"Cut","Frame","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores"}
+FREE_PORTRAITS = [
+    name if name in SHARED else "FreeFieldBus" if name=="MotorPool" else
+    "BustFree"+name[4:] if name.startswith("Bust") else "Free"+name
+    for name in PORTRAITS
+] + ["FreeBradley","FreeMarten","FreeBowser","FreeHighland"]
+assert len(FREE_PORTRAITS)<=48, "portrait sheet overlaps icons"
 
 
 def load(path, size=None):
@@ -54,8 +65,8 @@ def maps():
         yield name, (1612,y), image.resize((430,216),Image.Resampling.LANCZOS)
 
 
-def portraits(names):
-    for i,name in enumerate(PORTRAITS):
+def portraits(names, cards=PORTRAITS):
+    for i,name in enumerate(cards):
         if names and name not in names:
             continue
         image = load(FIELD/"Portraits"/(name+".png"),PORTRAIT_SIZE)
@@ -191,8 +202,21 @@ def background():
     return sheet
 
 
-def verify(sheet, regions, files):
-    difference = ImageChops.difference(sheet,load(PRINT,SIZE))
+def aid_portraits(files):
+    root = ROOT/"Builds"/"FreeTowns"
+    families = ("air","cars","civic","crews","industry","municipal","props","rail","reserve","river","rural")
+    paths = [p for family in families for p in (root/family).glob("Free*.png") if p.stem!="FreeFieldBus"]
+    paths.extend(root/"works"/f"Free{name}.png" for name in ("Barracks","MotorPool","Watchtower"))
+    paths.sort(key=lambda p:p.stem)
+    if len(paths)!=169 or len({p.stem for p in paths})!=169:
+        raise SystemExit("Run bake.py --free-towns before --aid")
+    files[FIELD/"AidPortraits.txt"] = "".join(p.stem[4:]+"\n" for p in paths).encode()
+    for i,path in enumerate(paths):
+        yield path.stem, (2052+i%6*120,596+i//6*120), load(path).resize((112,112),Image.Resampling.LANCZOS)
+
+
+def verify(sheet, regions, files, path):
+    difference = ImageChops.difference(sheet,load(path,sheet.size))
     # Opaque maps can change entirely without a single alpha difference.
     stale = [name for name,(x,y),image in regions
              if difference.crop((x,y,x+image.width,y+image.height)).getbbox(alpha_only=False)]
@@ -200,11 +224,13 @@ def verify(sheet, regions, files):
         stale.append("sheet background")
     stale.extend(path.name for path,data in files.items() if not path.exists() or path.read_bytes()!=data)
     if stale:
-        raise SystemExit("Out of date: " + ", ".join(stale))
+        raise SystemExit(f"{path.name} out of date: " + ", ".join(stale))
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--free-towns",action="store_true",help="Repack only Free Towns from the current Print.png")
+    parser.add_argument("--aid",action="store_true",help="Refresh the aid strip from the Free Towns collection")
     parser.add_argument("--icons",action="store_true")
     parser.add_argument("--marks",action="store_true")
     parser.add_argument("--maps",action="store_true")
@@ -218,6 +244,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     full = not (args.icons or args.marks or args.maps or args.portraits is not None or args.muster or args.fonts)
+    if args.free_towns and not full:
+        parser.error("--free-towns copies all shared regions from Print.png")
+    full = full and not args.free_towns
     sheet = background() if full else load(PRINT,SIZE)
     regions = []
     files = {}
@@ -241,10 +270,30 @@ def main(argv=None):
         if x+image.width > sheet.width or y+image.height > sheet.height:
             raise SystemExit(f"{name} exceeds the sheet")
         sheet.paste(image,(x,y))
+    # Start with the current shared sheet, retaining the separate aid strip.
+    free = Image.new("RGBA",FREE_SIZE) if args.aid else load(FREE_PRINT,FREE_SIZE)
+    if full or args.free_towns:
+        free.paste(sheet)
+        overrides = list(portraits(set(FREE_PORTRAITS)-SHARED,FREE_PORTRAITS))
+        overrides.append(("FreeMuster",(0,3200),load(FREE_MUSTER,(2048,896))))
+    else:
+        overrides = [region for region in regions if region[0] not in PORTRAITS or region[0] in SHARED]
+        overrides = [region for region in overrides if region[0]!="Muster"]
+        if args.aid:
+            free.paste(load(FREE_PRINT,FREE_SIZE).crop((0,0,*SIZE)))
+    if args.aid:
+        overrides.extend(aid_portraits(files))
+    for _,at,image in overrides:
+        free.paste(image,at)
     if args.verify:
-        return verify(sheet,regions,files)
+        if not args.free_towns:
+            verify(sheet,regions,files,PRINT)
+        return verify(free,overrides,files,FREE_PRINT)
 
-    save(sheet,PRINT)
+    if not args.free_towns:
+        save(sheet,PRINT)
+    if overrides:
+        save(free,FREE_PRINT)
     for path,data in files.items():
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(data)

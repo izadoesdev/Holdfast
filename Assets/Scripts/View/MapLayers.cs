@@ -238,7 +238,7 @@ namespace Siltline
             RefreshFieldControl();
             // Negative U selects the same survey in Ink without touching the
             // portrait atlas or spending one canvas quad per row of cells.
-            Paint(chart,Fade(white,ExpandedMap?1:TerritoryOpacity),new Rect(-2*SheetWidth,0,SheetWidth,SheetHeight));
+            Paint(chart,Fade(white,ExpandedMap?1:TerritoryOpacity),new Rect(-2*sheetWidth,0,sheetWidth,SheetHeight));
         }
 
         void ControlMarkers(Rect space)
@@ -341,11 +341,12 @@ namespace Siltline
                 {
                     var town=Game.Towns[i];
                     var b=new Rect(r.x,y0+16+pitch*i,r.width,pitch);
+                    bool bell=BellButton(ref b,i);
                     if (Hitbox(b,Action.TownLabel,TownHint(town),i)) Paint(b,raised);
                     var tint=TownTint(town);
                     TownDiamond(i,new Vector2(r.x+10,b.center.y),10);
                     Text(town.Name,r.x+25,b.center.y,15,paper,Type.Heavy,max:125);
-                    Text(TownStatus(town),r.xMax-4,b.center.y,14,tint,Type.Heavy,Align.Right,max:155);
+                    if (!bell) Text(TownStatus(town),r.xMax-4,b.center.y,14,tint,Type.Heavy,Align.Right,max:155);
                     TownProgress(town,r.x,b.yMax-2,r.width,2);
                 }
             }

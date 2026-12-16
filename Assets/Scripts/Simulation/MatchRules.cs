@@ -1,6 +1,6 @@
 namespace Siltline
 {
-    public enum Faction { Union, Frontier }
+    public enum Faction { Union, Frontier, FreeTowns }
     public enum BattleMode { Conquest, Holdout, Breakthrough, TownControl }
     public enum Difficulty { Easy, Regular, Veteran }
     public enum Ending { None, BasesLost, BasesTaken, AlderLost, ThornTaken, Held, Expired, TownsWon, TownsLost }
@@ -10,9 +10,9 @@ namespace Siltline
         public readonly BattleMode Mode;
         public readonly Difficulty Rival;
         public readonly bool Versus;
-        // Map ends and factions are independent. The host chooses the faction
-        // based at Alder. Thorn always fields the other one.
+        // Thorn fields Union against either Frontier or the Free Towns.
         public readonly Faction AlderFaction;
+        public bool FreeTowns => AlderFaction==Faction.FreeTowns;
         public Faction FactionFor(int side) => side>0 ? AlderFaction :
             AlderFaction==Faction.Union ? Faction.Frontier : Faction.Union;
 

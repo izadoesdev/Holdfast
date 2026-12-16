@@ -540,6 +540,13 @@ namespace Siltline
                 Application.Quit();
                 yield break;
             }
+            if (Flag("-check-free"))
+            {
+                yield return FreeTownsChecks(field,hud,lens,target);
+                Passed("Headless check passed: district support, volunteer call and four delivery routes");
+                Application.Quit();
+                yield break;
+            }
             if (Flag("-check-lan"))
             {
                 var session=CheckLan(field,hud,lens,target,Flag("-lan-host"));
@@ -579,7 +586,7 @@ namespace Siltline
                 yield return PressKey(UnityEngine.InputSystem.Key.DownArrow);
                 Require(hud.NewsIndex==8 ? null : "Cannot advance to update notes");
                 yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
-                Require(hud.NewsIndex==0 ? null : "Notes did not wrap to armor");
+                Require(hud.NewsIndex==0 ? null : "Notes did not wrap to Free Towns");
                 yield return Escape();
                 Require(field.Menu==Panel.Main ? null : "Notes lost the title menu");
                 yield return Click(mouse,hud.ControlCenter(Action.Updates));

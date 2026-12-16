@@ -776,9 +776,10 @@ namespace Siltline
         public bool CanHaul(Group truck) => Orderable(truck) && truck.Role==Role.Hauler &&
             truck.Stats.Cargo>0 && Team(truck) is { Wiped:false, Safe:false, Leader:{ Mobile:true } };
 
-        // The player can pick a parked truck on Hold. Suggestions cannot.
+        // Only an explicit assignment may divert a held truck or the district office.
         internal bool AvailableTruck(Group truck,bool selected=false) =>
-            CanHaul(truck) && !truck.ActiveOrder && SupplyFor(truck)==null && (selected || truck.AllowsDispatch);
+            CanHaul(truck) && !truck.ActiveOrder && SupplyFor(truck)==null &&
+            (selected || truck.Stats!=Profile.FieldBus && truck.AllowsDispatch);
 
         public bool CanSupplyGroup(Group target) => Orderable(target) && target.Role!=Role.Hauler &&
             (Team(target).Capacity>0 || target.Stats.PersonalStores>0) && !Team(target).Wiped && !Team(target).Safe;

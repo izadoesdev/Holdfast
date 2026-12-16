@@ -84,6 +84,81 @@ namespace Siltline
             }
         }
 
+        // Check the visible vehicle against the manifest the simulation actually pays.
+        static IEnumerator FreeTownsChecks(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        {
+            field.Act(Action.District,(int)District.Frostmill);
+            field.Restart(new MatchRules(BattleMode.TownControl,alderFaction:Faction.FreeTowns));
+            field.Act(Action.Pause);
+            var game=field.Game;
+            var town=game.Towns[0];
+            game.StageCheck(1,Role.Line,town.Center);
+            var bus=game.StageCheck(1,Profile.FieldBus,town.Center+Vector2.right*6);
+            field.Rig.Frame(town.Center,17);
+            yield return null;
+            field.Act(Action.Support);
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            Require(hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId) ? null : "No district bus in Support");
+            Save(lens,target,"FreeSupport");
+            field.Act(Action.Back);
+            var canvas=hud.canvas;
+            int delivery=0;
+            foreach (string key in new[]{"DistrictBus","Passenger","Tug","Lifeline"})
+            {
+                var aid=Array.Find(DistrictAid.All,a=>a.Model==key);
+                Require(field.Order(new BattleOrder(Request.BookAid,value:aid.Id){Ticket=++delivery}).Error);
+                int limit=game.Ticks+Production.TicksPerSecond*60;
+                void AdvanceTo(int tick)
+                {
+                    while (game.Ticks<tick && game.Winner==0) game.Tick();
+                    Require(game.Ticks==tick ? null : "Battle ended before "+key);
+                }
+                while (game.Inbound.UnloadLeft>1 && game.Ticks<limit) AdvanceTo(game.Ticks+1);
+                Require(game.Company.AidInTransit==aid && game.Inbound.UnloadLeft==1 ? null : "Missing arrival "+key);
+                yield return null;
+                var vehicle=GameObject.Find("Free"+key);
+                Require(vehicle ? null : "No rendered "+key);
+                var body=vehicle.transform;
+                if (body.parent && body.parent.name==body.name) body=body.parent;
+                field.Act(Action.Aid);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Require(hud.AidSelection==aid && hud.HasPanelControl(Action.LocateAid,0) ? null : "Cannot locate "+key);
+                field.Act(Action.LocateAid);
+                yield return null;
+                var screen=lens.WorldToViewportPoint(body.position);
+                Require(screen.x>0 && screen.x<.8f && screen.y>0 && screen.y<1 ? null : key+" outside view "+screen);
+                if (delivery==2) Save(lens,target,"FreeArrival");
+                field.Act(Action.Back);
+                canvas.enabled=false;
+                yield return null;
+                Photo(lens,target,"Free"+key,body);
+                canvas.enabled=true;
+                int people=game.Personnel, expected=game.Company.NextRecruits;
+                AdvanceTo(game.Ticks+1);
+                Require(game.Inbound.Deliveries==delivery && game.Personnel==people+expected ? null : key+" failed to unload");
+                AdvanceTo(game.Ticks+DeliverySchedule.TravelTicks+1);
+                yield return null;
+                yield return null;
+                Require(!vehicle && game.Company.AidInTransit==null ? null : key+" stayed after departure");
+                if (delivery==1)
+                {
+                    field.Rig.Frame(bus.Position,13);
+                    yield return null;
+                    Save(lens,target,"FreeVolunteers");
+                    field.Act(Action.Chart);
+                    yield return null;
+                    Canvas.ForceUpdateCanvases();
+                    Save(lens,target,"FreeBell");
+                    Require(hud.HasPanelControl(Action.RingAndKeep,0) ? null : "Branik failed to cover the flag");
+                    field.Act(Action.RingAndKeep,0);
+                    Require(town.Called && town.Income==1 ? null : "Volunteers surrendered a staffed flag");
+                    field.Act(Action.Back);
+                }
+            }
+        }
+
         // Stage through the normal roster and presentation path. Only the clock
         // and actor inputs are scripted; no substitute meshes or animation calls.
         static IEnumerator ModelChecks(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool fleet,bool rival)
@@ -97,7 +172,7 @@ namespace Siltline
             field.Rig.Center(center);
             var cameraHome=lens.transform.position;
             bool packless=false;
-            var models=Profile.Orders.Where(unit=>unit.Human!=fleet).ToArray();
+            var models=Profile.SharedOrders.Where(unit=>unit.Human!=fleet).ToArray();
             Require(models.Length==(fleet ? 8 : 10) ? null : "Update the model replay for the changed roster");
             Require(fleet || models.Any(m=>m.Family==Role.Medic && !Profile.Retired(m.Family))
                 ? null : "Missing active medic for the carry replay");

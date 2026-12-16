@@ -139,6 +139,7 @@ namespace Siltline
             public readonly Transform Cradle, Emitter;
             readonly Transform step, bow, mast;
             Vector2 mastTilt,mastRate;
+            float mastFold;
             readonly Vector3 bowTravel;
             public readonly Vector3 TailLight, LoadingLight, RoofLight;
             public readonly int Livery;
@@ -211,14 +212,21 @@ namespace Siltline
                 Hubs=Bind(layout.Hubs);
                 // Fixed lamps sit just outside the exported lens faces.
                 // Only the excavator's cab can turn.
-                bool rival=asset!=model;
+                bool rival=asset.StartsWith("Rival",System.StringComparison.Ordinal);
+                bool free=asset.StartsWith("Free",System.StringComparison.Ordinal);
                 if (model=="Ambulance")
-                    RoofLight=new Vector3(.619f,rival ? 2.775f : 3.11f,-1.352f);
+                    RoofLight=free ? new Vector3(.556f,2.57f,-.979f) : new Vector3(.619f,rival ? 2.775f : 3.11f,-1.352f);
                 else if (model=="Workshop")
-                    RoofLight=rival ? new Vector3(0,2.714f,-1.437f) : new Vector3(0,2.87f,-1.251f);
+                    RoofLight=free ? new Vector3(.853f,2.696f,-1.491f) :
+                        rival ? new Vector3(0,2.714f,-1.437f) : new Vector3(0,2.87f,-1.251f);
                 TailLight=model switch
                 {
+                    "Hauler" when free=>new Vector3(.951f,1.011f,4.24f),
                     "Hauler"=>new Vector3(.95f,1,4.29f),
+                    "FieldBus"=>new Vector3(.95f,1,4.242f),
+                    "Warden" when free=>new Vector3(1,1.48f,4.01f),
+                    "AFV" when free=>new Vector3(.805f,1.32f,2.57f),
+                    "IFV" when free=>new Vector3(1.115f,1.94f,3.31f),
                     "Workshop"=>new Vector3(.91f,.98f,rival ? 2.82f : 2.84f),
                     "IFV" when rival=>new Vector3(1.191f,1.327f,2.903f),
                     "IFV"=>new Vector3(1.115f,1.94f,2.79f),
@@ -231,7 +239,7 @@ namespace Siltline
                 // Only the carriers have separate amber lenses. The truck
                 // flashes the same red pair it uses for braking.
                 LoadingLight=model!="IFV" ? TailLight : rival
-                    ? new Vector3(1.307f,1.327f,2.877f) : new Vector3(1.29f,1.94f,2.79f);
+                    ? new Vector3(1.307f,1.327f,2.877f) : new Vector3(1.29f,1.94f,TailLight.z);
                 // Presentation tuning: longitudinal and lateral compliance,
                 // spring rate relative to the empty truck, tread half-width.
                 (PitchGain,RollGain,RideRate,PrintWidth)=model switch
@@ -260,7 +268,7 @@ namespace Siltline
                     Radius=model switch
                     {
                         "Tank"=>rival ? .469f : .411f,
-                        "IFV"=>rival ? .377f : .525f,
+                        "IFV"=>free ? .411f : rival ? .377f : .525f,
                         _=>.289f
                     };
                     // Each hub mesh spans the hull. The ground under its
@@ -511,7 +519,12 @@ namespace Siltline
                         mastRate+=((target-mastTilt)*242-9*mastRate)*h;
                         mastTilt+=mastRate*h;
                     }
-                    mast.localRotation=Quaternion.Euler(mastTilt.x,0,mastTilt.y);
+                    if (role==Role.Hauler)
+                    {
+                        float fold=pose.BusDeployed ? 0 : 1;
+                        mastFold=placed ? Mathf.MoveTowards(mastFold,fold,dt) : fold;
+                    }
+                    mast.localRotation=Quaternion.Euler(mastTilt.x-76*Mathf.SmoothStep(0,1,mastFold),0,mastTilt.y);
                 }
                 if (!Cab && !Gate && !LeftDoor) return;
                 float previous=Work;

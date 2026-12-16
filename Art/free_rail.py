@@ -1,0 +1,182 @@
+"""Free Towns rolling stock. Rail heads at x = ±.74, y = 0, nose toward -Z."""
+from mesh import Model
+
+SIDES = (-1, 1)
+
+
+def colours(m, y, z, size=1):
+    # A roof patch reads even when the viaduct masks the sides.
+    m.block((0,y+.012,z),(size,.03,size*.74),"yellow",.04)
+    for i in (-1,0,1):
+        m.block((0,y+.032,z+i*.17*size),(.64*size,.016,.085*size),"cream")
+
+
+def axle(m, z, r):
+    wheels=m.joint(f"Wheel{len(m.parts):02}",(0,r,z))
+    wheels.pipe((-.93,r,z),(.93,r,z),r*.24,"alloy",n=6)
+    for s in SIDES:
+        wheels.pipe((s*.65,r,z),(s*.83,r,z),r,"steel",cap="coal",n=12)
+        m.block((s*.92,r,z),(.18,r*.8,r*.86),"alloy",top="rust")
+
+
+def frame(name, half=4.2):
+    m = Model(name)
+    m.block((0,.87,0),(2.4,.34,2*half),"coal",.09,top="plate")
+    for s in SIDES:
+        mid = s*(half-1.32)
+        for z in (mid-.57,mid+.57):
+            axle(m,z,.39)
+        for x in (-.94,.94):
+            m.block((x,.57,mid),(.14,.28,1.88),"alloy",.04)
+            m.block((x,.42,mid),(.18,.14,.69),"steel")
+        m.block((s*1.19,.97,0),(.05,.09,half*2-.28),"ochre")
+        m.block((0,.86,s*half),(2.31,.32,.14),"rust")
+        m.block((0,.84,s*(half+.2)),(.36,.22,.46),"alloy",.06)
+        for x in (-.8,.8):
+            m.pipe((x,.86,s*half),(x,.86,s*(half+.34)),.135,"coal",cap="steel",n=8)
+    return m
+
+
+def bike():
+    m = Model("FreeRailBike")
+    for z in (-.8,.8):
+        axle(m,z,.23)
+        m.block((0,.36,z),(.13,.28,.13),"alloy")
+    m.block((0,.47,0),(.16,.12,1.76),"steel")
+    for s in SIDES:
+        m.block((s*.9,.405,0),(.11,.2,2.08),"ochre")
+        m.bar((0,.55,.16),(s*.9,.45,.8),.085,.085,"steel")
+    m.block((0,.49,0),(1.7,.1,1.02),"plank")
+    m.block((0,.68,.05),(.49,.37,.73),"vent",.06)
+    m.bar((0,.61,.33),(0,1.04,.39),.09,.09,"steel")
+    m.block((0,1.05,.39),(.47,.13,.42),"boot",.1)
+    m.bar((0,.48,-.8),(0,1.35,-.46),.11,.11,"alloy")
+    m.block((0,1.35,-.46),(.89,.065,.07),"steel")
+    m.pipe((0,1.18,-.47),(0,1.18,-.74),.14,"ochre",cap="lamp")
+    colours(m,.865,0,.44)
+    return m
+
+
+def trolley():
+    m = Model("FreeTrolley")
+    for z in (-1.18,1.18):
+        axle(m,z,.28)
+    m.block((0,.62,0),(2.12,.22,3.46),"ochre",.06,top="plank")
+    for s in SIDES:
+        m.block((s*.93,.46,0),(.13,.21,3.19),"alloy")
+        m.block((s*.74,.93,.23),(.49,.43,2.12),"crate",top="wood")
+        m.block((s*.98,1.27,.23),(.08,.58,2.12),"plank")
+        for z in (-1.43,1.43):
+            m.block((s*.94,1.52,z),(.084,1.68,.084),"steel")
+    m.block((0,1.1,-1.43),(1.86,.78,.26),"yellow")
+    m.block((0,1.9,-1.43),(1.85,.82,.08),"glass")
+    m.block((0,1.9,-1.48),(.08,.84,.06),"alloy")
+    m.block((0,2.38,0),(2.19,.14,3.28),"canvas",.17)
+    colours(m,2.45,-.78)
+    return m
+
+
+def shunter():
+    m = frame("FreeShunter",3.62)
+    m.block((0,2.22,1.36),(2.37,2.4,2.13),"yellow",.12)
+    m.block((0,2.89,1.36),(2.4,.84,2.16),"glass",.13)
+    for s in SIDES:
+        for z in (.46,1.53,2.26):
+            m.block((1.2*s,2.89,z),(.06,.89,.1),"ochre")
+        m.block((0,2.89,1.36+s*1.08),(.12,.88,.05),"yellow")
+        m.tube([(s*1.13,1,-3.34),(s*1.13,1.91,-3.34),
+                (s*1.13,1.91,.07),(s*1.13,1,.07)],.04,"steel",5)
+        m.block((s*.81,1.92,-1.52),(.072,.74,2.46),"vent")
+        for z in (-2.23,-1.33,-.43):
+            m.block((s*.85,1.92,z),(.05,.82,.06),"ochre")
+        m.pipe((s*.55,2.28,-3.07),(s*.55,2.28,-3.32),.124,"coal",cap="lamp")
+    m.rounded((0,1.81,-1.4),(1.63,1.57,3.55),"ochre",.12,side={(1,0):"vent"})
+    m.block((0,1.58,2.87),(1.82,1.12,1.05),"armor",.13)
+    m.pipe((0,2.52,-2.21),(0,2.68,-2.21),.6,"alloy",cap="vent",n=12)
+    m.lathe((0,2.54,-.57),(0,3.31,-.57),[(0,.21),(.68,.19),(.74,.13),(1,.13)],"coal",8)
+    m.block((0,3.49,1.36),(2.62,.19,2.42),"roof",.16)
+    colours(m,3.585,1.36,1.32)
+    return m
+
+
+def freight():
+    m = frame("FreeFreight")
+    for s in SIDES:
+        m.block((0,1.85,s*4),(2.39,1.68,.15),"plank")
+        m.block((s*1.13,1.54,0),(.14,1.06,7.96),"plank",top="steel")
+        for i in range(-3,4):
+            m.block((s*1.21,1.68,1.25*i),(.11,1.46,.13),"rust" if i%3 else "yellow")
+    for y,count in ((1.305,4),(1.75,3),(2.195,2)):
+        for i in range(count):
+            x = (i-(count-1)*.5)*.52
+            m.pipe((x,y,-3.78),(x,y,3.66+.09*(i%3)),.269,"bark",cap="wood",n=8)
+    for z in (-2.5,2.5):
+        m.tube([(-1.17,2,z),(-.53,2.46,z),(.53,2.46,z),(1.17,2,z)],.052,"steel",5)
+    m.block((0,2.49,0),(1.26,.12,1.06),"plank")
+    colours(m,2.55,0)
+    return m
+
+
+def coach(kind, paint, bays):
+    m = frame("Free"+kind)
+    m.block((0,2.12,0),(2.46,2.2,8.14),paint,.09)
+    m.hull([(3.19,2.65,8.34,.1,0,0),(3.32,2.65,8.34,.1,0,0),
+            (3.55,1.81,8.22,.08,0,0)],"alloy",top="zinc")
+    for s in SIDES:
+        m.block((0,2.07,s*4.09),(.93,2.06,.12),"trim",front="cargo")
+        m.block((0,2.57,s*4.16),(.62,.7,.04),"glass")
+        m.block((s*1.23,1.98,0),(.04,.1,7.98),"yellow")
+        m.block((s*1.24,2.09,-3.47),(.06,2.12,.86),"ochre")
+        m.block((s*1.28,2.59,-3.47),(.04,.71,.62),"glass")
+        m.block((s*1.31,.78,-3.47),(.26,.11,.94),"steel")
+        m.block((s*1.3,1.97,-2.98),(.06,1.47,.055),"silver")
+        for z in bays:
+            m.block((s*1.24,2.57,z),(.053,.82,.77),"glass")
+            m.block((s*1.27,2.75,z),(.035,.056,.79),"steel")
+        if kind == "HospitalCar":
+            m.block((s*1.26,2.22,.33),(.09,1.77,1.77),"aid")
+        elif kind == "WorkshopCar":
+            m.block((s*1.26,2.11,.36),(.11,2.1,3.08),"plank")
+            m.block((s*1.32,3.13,.36),(.08,.11,4.7),"steel")
+            for d in SIDES:
+                m.bar((s*1.33,1.14,.36),(s*1.33,3.08,.36+d*1.46),.09,.09,"yellow")
+    if kind == "Passenger":
+        m.block((0,3.65,.41),(1.31,.32,5.79),"glass",.09)
+        m.block((0,3.86,.41),(1.52,.13,5.96),"roof",.11)
+        for z in (-1.62,-.62,.38,1.38,2.38):
+            m.block((0,3.67,z),(1.36,.29,.09),"alloy")
+    elif kind == "HospitalCar":
+        m.block((0,3.57,.33),(1.8,.07,1.8),"aid")
+        for z in (-1.59,2.26,3.19):
+            m.pipe((0,3.51,z),(0,3.83,z),.26,"cream",n=8)
+    elif kind == "WorkshopCar":
+        for z in (-1.47,-.43,.61,1.65):
+            m.block((0,3.68,z),(1.56,.31,.81),"steel",.06,top="vent")
+        m.pipe((0,3.53,3.12),(0,4.13,3.12),.18,"rust",n=8)
+        m.pipe((0,4.12,3.12),(0,4.24,3.12),.31,"coal",tip=.16,n=8)
+    elif kind == "Sleeper":
+        for s in SIDES:
+            for z in (-1.78,-.11,1.56,3.23):
+                m.block((s*.54,3.62,z),(.56,.19,.88),"roof",.08)
+                m.block((s*1.24,1.57,z),(.05,.32,.73),"visor")
+    else:
+        m.block((0,3.78,.56),(1.76,.55,2.26),"armor",.17)
+        m.block((0,3.97,.56),(1.8,.22,2.3),"visor",.18)
+        m.block((0,4.12,.56),(1.94,.13,2.44),"alloy",.19)
+        for s in SIDES:
+            m.pipe((s*.61,3.54,2.89),(s*.61,4.43,2.89),.047,"steel",n=6)
+            m.block((s*.61,4.41,2.89),(.09,.08,1.54),"steel")
+    colours(m,3.55,-3.18,1.29)
+    return m
+
+
+def models():
+    yield bike()
+    yield trolley()
+    yield shunter()
+    yield coach("Passenger","team",(-2.38,-1.43,-.48,.47,1.42,2.37,3.32))
+    yield freight()
+    yield coach("HospitalCar","cream",(-2.38,-1.43,2.37,3.32))
+    yield coach("WorkshopCar","armor",(-2.38,2.66,3.54))
+    yield coach("Sleeper","badge",(-1.78,-.11,1.56,3.23))
+    yield coach("CommandCar","field",(-2.38,-1.43,2.37,3.32))

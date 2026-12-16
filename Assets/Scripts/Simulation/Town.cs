@@ -110,6 +110,19 @@ namespace Siltline
             }
         }
 
+        // A parked district office can cover for the volunteers who leave.
+        internal bool Called { get; private set; }
+        internal bool CanRing => !Called && SecureFor(1);
+
+        internal void CallVolunteers(bool keep)
+        {
+            Called=true;
+            if (keep) return;
+            previousHolder=Owner;
+            Owner=Scoring=0;
+            contestAt=-1;
+        }
+
         internal bool Abandoned { get; private set; }
 
         internal Town(Battlefield map,int index)
@@ -212,6 +225,31 @@ namespace Siltline
         public int RivalScore { get; private set; }
         internal int OwnScore => Viewer>0 ? CompanyScore : RivalScore;
         internal int FoeScore => Viewer>0 ? RivalScore : CompanyScore;
+
+        internal bool BusAt(Town town)
+        {
+            foreach (var vehicle in vehicles)
+                if (vehicle.Team.Side==town.Owner && vehicle.BusDeployed && town.Contains(vehicle.Position)) return true;
+            return false;
+        }
+
+        internal string RingBell(int index,bool requireBus=false,int side=1)
+        {
+            var force=Of(side);
+            if (Winner!=0 || !force.FreeTowns || (uint)index>=towns.Length || !towns[index].CanRing)
+                return "No volunteers available";
+            var town=towns[index];
+            bool keep=BusAt(town);
+            // A delayed co-op order must never surrender a flag the player chose to keep.
+            if (requireBus && !keep) return "Command bus has left the flag";
+            town.CallVolunteers(keep);
+            int count=DeliverySchedule.FirstRecruits;
+            force.VolunteersDue+=count;
+            string result=keep ? "held by the district office" : "released";
+            Desk(side).LogAt(Ticks,$"{town.Name} {result} / {count} volunteers on the next delivery",position:town.Center);
+            if (!keep) Desk(-side).LogAt(Ticks,town.Name+" neutralized",position:town.Center);
+            return null;
+        }
 
         void ScoreTowns()
         {

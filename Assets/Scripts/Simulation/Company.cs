@@ -23,6 +23,18 @@ namespace Siltline
         internal Role Family { get; private set; }
         internal string Model { get; private set; }
         internal string RivalModel { get; private set; }
+        internal string FreeModel { get; private set; }
+        internal string NameFor(bool freeTowns) => !freeTowns ? Name : Family switch
+        {
+            Role.Line => "Volunteers", Role.Scout => "Rangers", Role.Medic => "Rescue crew",
+            Role.Engineer => "Road workers", Role.Specialist => "Civil engineers", Role.Guard => "Town guard",
+            Role.Drone => "Survey crew", Role.Sniper => "Wardens",
+            Role.Warden => "Dorna Utility", Role.AFV => "Dorna Signal",
+            Role.Hauler when this!=FieldBus => "Branik Flatbed",
+            Role.Mole => "Dorel Excavator", Role.Ambulance => "Velin Rescue", Role.Workshop => "Velin Workshop",
+            Role.IFV => "Vardan Wolf", Role.Tank => "Vardan Titan",
+            _ => Name
+        };
         // A delivered report describes the opposing vehicle, even after
         // the contact has left sight. The two sides share the order rules.
         internal string RivalName => Family switch
@@ -37,13 +49,16 @@ namespace Siltline
             Role.Mole => "Krot excavator",
             _ => Name
         };
-        // Each faction keeps its own vehicles, uniforms and names whichever
-        // side sees it. Frontier fields the Rival assets; foot soldiers share
-        // one rig and only Frontier swaps in the Rival uniform meshes.
-        internal string ModelFor(Faction faction) => faction==Faction.Frontier && !Human ? RivalModel : Model;
+        // Infantry share a rig and swap uniforms. Vehicles use a complete faction model.
+        internal string ModelFor(Faction faction) => Human ? Model : faction switch
+        {
+            Faction.Frontier => RivalModel,
+            Faction.FreeTowns => FreeModel,
+            _ => Model
+        };
         internal bool RivalUniformFor(Faction faction) => faction==Faction.Frontier && Human;
-        internal string NameFor(Faction faction) => faction==Faction.Frontier ? RivalName : Name;
-        internal int OrderId => (int)Family;
+        internal string NameFor(Faction faction) => faction==Faction.Frontier ? RivalName : NameFor(faction==Faction.FreeTowns);
+        internal int OrderId { get; private set; }
         internal readonly int RelayRange;
         public readonly int Members, Cost, Personnel, Cargo;
         public int StockLimit(int members) => Human ? members*12 : Cargo;
@@ -74,8 +89,9 @@ namespace Siltline
         Profile(string name, string description, Travel travel, int members, int cost, float speed, int crew = 0, int cargo = 0, int relay = 0)
         {
             Name = name;
-            Description = relay>0 ? $"{description} Speeds messages within {relay} m." :
-                cargo>0 ? $"{description} Carries {cargo} stores." : description;
+            Description = description;
+            if (relay>0) Description+=$" Speeds messages within {relay} m.";
+            if (cargo>0) Description+=$" Carries {cargo} stores.";
             if (travel == Travel.Foot && members > 6) throw new System.ArgumentOutOfRangeException(nameof(members));
             Members = members;
             Personnel = crew > 0 ? crew : members;
@@ -112,19 +128,27 @@ namespace Siltline
             new Profile("Drones", $"Scouts a {Skirmish.DroneRadius:0} m radius while idle. Recalls the drone to move or work.", Travel.Foot,2,100,2.8f)
         };
 
-        // The role index is also the recruit order ID on the wire.
-        internal static Profile[] Orders => Roster;
+        // The command bus shares the truck's cost and crew, but has its own order ID after the stable role IDs.
+        internal static readonly Profile FieldBus=new("Branik Command","Park to raise the mast.",Travel.Wheel,1,
+            Roster[(int)Role.Hauler].Cost,5.4f,Roster[(int)Role.Hauler].Personnel,90,50) { Family=Role.Hauler, Model="FieldBus" };
+        internal static Profile[] SharedOrders => Roster;
+        internal static readonly Profile[] Orders=new List<Profile>(Roster) { FieldBus }.ToArray();
 
         static Profile()
         {
-            for (int i=0;i<Roster.Length;i++)
+            for (int i=0;i<Orders.Length;i++)
             {
-                var profile=Roster[i];
-                profile.Family=(Role)i;
-                profile.Model=profile.Family.ToString();
+                var profile=Orders[i];
+                profile.OrderId=i;
+                if (i<Roster.Length)
+                {
+                    profile.Family=(Role)i;
+                    profile.Model=profile.Family.ToString();
+                }
                 if (profile.Human || Armored(profile.Family))
                     profile.PersonalStores=Person.StartingStores(profile.Family);
                 profile.RivalModel="Rival"+profile.Model;
+                profile.FreeModel="Free"+profile.Model;
             }
         }
     }

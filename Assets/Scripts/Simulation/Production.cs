@@ -179,6 +179,12 @@ namespace Siltline
                 string error=f.ResearchError(role);
                 if (error!=null) return new OrderCheck(error);
                 if (post!=null && PostError(f,role,post) is string reason) return new OrderCheck(reason);
+                if (f.FreeTowns && role==Role.Tank)
+                {
+                    if (f.Serials[(int)role]>0) return new OrderCheck("District Titan already issued");
+                    foreach (var job in f.Queue)
+                        if (job.Role==role) return new OrderCheck("District Titan already reserved");
+                }
             }
 
             var source=f.ProductionSite(out int depth,fleet,post);
@@ -195,13 +201,17 @@ namespace Siltline
         }
 
         public string Enqueue(Role role,bool fleet=false,Site post=null) => OrderUnit(Company,role,fleet,post);
-        internal string Enqueue(Profile unit,Site post=null) => OrderUnit(Company,unit.Family,false,post);
+        internal string Enqueue(Profile unit,Site post=null) => OrderUnit(Company,unit,false,post);
 
-        internal string OrderUnit(Force f,Role role,bool fleet=false,Site post=null,StaffRequest request=null)
+        internal string OrderUnit(Force f,Role role,bool fleet=false,Site post=null,StaffRequest request=null) =>
+            OrderUnit(f,Profile.Roster[(int)role],fleet,post,request);
+
+        internal string OrderUnit(Force f,Profile unit,bool fleet=false,Site post=null,StaffRequest request=null)
         {
-            var unit=Profile.Roster[(int)role];
+            var role=unit.Family;
             string error=CheckRecruit(f,role,fleet,post,out var order).Error;
             if (error!=null) return error;
+            if (!f.Offers(unit)) return "Unit unavailable for this faction";
             // Keep the dispatch time, FOB and any destination post the player
             // chose. Research and base changes only affect subsequent orders.
             var item=new Production { Stats=unit, Faction=f.Faction, Source=order.source, Outpost=post, Request=request, Fleet=fleet, Waiting=order.waiting,
@@ -404,7 +414,7 @@ namespace Siltline
 
         Section Muster(Force f,Role role,Vector2 entry,string source,Production order=null,Vector2 leg=default)
         {
-            var s=Add(f.Side,order?.Stats ?? Profile.Roster[(int)role],NextCall(f,role),entry,order:order,leg:leg);
+            var s=Add(f.Side,order?.Stats ?? Profile.Roster[(int)role],NextCall(f,role,order?.Stats),entry,order:order,leg:leg);
             Desk(f.Side).Units[s.Id].Place=s.Accepted.Place=source;
             Desk(f.Side).LogAt(Ticks,order?.Main==true ? $"{s.Call} inbound to {source}" : $"{s.Call} ready at {source}",
                 position:order?.Source.Position ?? entry);

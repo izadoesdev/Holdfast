@@ -51,7 +51,7 @@ namespace Siltline
             effects.Particles=particles;
         }
         readonly Dictionary<string,GameObject> library = new Dictionary<string,GameObject>();
-        readonly Dictionary<Profile,(Mesh near,Mesh far)> rivalUniforms = new();
+        readonly Dictionary<string,(Mesh near,Mesh far)> uniforms = new();
         readonly Material friendly, rival, neutral, distantPaint;
         readonly Dictionary<(Material,int),Material> painted = new Dictionary<(Material,int),Material>();
         readonly Mesh distantPerson,distantPack;
@@ -435,7 +435,7 @@ namespace Siltline
             foreach (var part in far.GetComponentsInChildren<MeshFilter>())
                 if (part.name.EndsWith("_Pack")) distantPack=part.sharedMesh;
                 else distantPerson=part.sharedMesh;
-            distantPaint=far.GetComponentInChildren<MeshRenderer>().sharedMaterial;
+            distantPaint=Team(far.GetComponentInChildren<MeshRenderer>().sharedMaterial,1);
             var district = new GameObject("Amber Vale").transform;
             district.SetParent(parent,false);
             land = new Landscape(game.Map,district,friendly);
@@ -468,22 +468,21 @@ namespace Siltline
             // Warm both factions for the active roster. Replays bind retired
             // roles on demand through the same prefab and uniform caches.
             clock.Restart();
-            foreach (var profile in Profile.Roster)
+            foreach (var profile in Profile.Orders)
             {
-                if (Profile.Retired(profile.Family)) continue;
+                if (!game.Company.Offers(profile) && !game.Rival.Offers(profile)) continue;
                 if (profile.Human)
                 {
                     foreach (var skin in Prefab(profile.Model).GetComponentsInChildren<SkinnedMeshRenderer>(true))
                         Individual.Prepare(skin.sharedMesh);
-                    var outfit=RivalUniform(profile);
-                    rivalUniforms[profile]=outfit;
+                    var outfit=game.Rules.FreeTowns ? Uniform(profile.FreeModel) : RivalUniform(profile);
                     Individual.Prepare(outfit.near);
                     Individual.Prepare(outfit.far);
                 }
                 else
                 {
-                    Chassis(profile.Model);
-                    Chassis(profile.RivalModel);
+                    if (game.Company.Offers(profile)) Chassis(profile.ModelFor(game.Company.Faction));
+                    if (game.Rival.Offers(profile)) Chassis(profile.ModelFor(game.Rival.Faction));
                 }
                 if (clock.ElapsedMilliseconds<9) continue;
                 yield return "Mustering the company";
@@ -703,18 +702,22 @@ namespace Siltline
                 parts=post.GetComponentsInChildren<Renderer>();
                 return post;
             }
+            var faction=(side>0 ? game.Own : game.Foe).Faction;
+            bool free=side!=0 && faction==Faction.FreeTowns;
+            GameObject BlueprintPrefab(string part) =>
+                Prefab(free && part is ("Command" or "Clinic" or "Depot" or "Bunkhouse" or "Relay") ? "Free"+part : part);
             Transform t;
             if (name=="Research")
             {
                 if (!labStudy) labStudy=kit.Study();
-                t=Research(root,Prefab,labStudy,kit.Paint);
+                t=Research(root,BlueprintPrefab,labStudy,kit.Paint);
             }
             else
             {
-                t=Object.Instantiate(Prefab(name),root,false).transform;
+                t=Object.Instantiate(BlueprintPrefab(name),root,false).transform;
                 t.name=name;
             }
-            if (name=="Command" && side!=0) CoverCommand(t,(side>0 ? game.Own : game.Foe).Faction);
+            if (name=="Command" && side!=0 && !free) CoverCommand(t,faction);
             parts=t.GetComponentsInChildren<Renderer>();
             foreach (var renderer in parts)
             {
@@ -722,7 +725,7 @@ namespace Siltline
                 var part=renderer.name;
                 if (part.EndsWith("_Detail") || part.EndsWith("_Glass")) renderer.gameObject.layer = DetailLayer;
                 else if (renderer is SkinnedMeshRenderer) renderer.gameObject.layer = part.EndsWith("_LOD1") ? FarLayer : NearLayer;
-                if (side>0) continue;
+                if (side>0 && faction==Faction.Union) continue;
                 var slots = renderer.sharedMaterials;
                 for (int i = 0; i < slots.Length; ++i) slots[i] = Team(slots[i],side);
                 renderer.sharedMaterials = slots;
@@ -730,15 +733,21 @@ namespace Siltline
             return t;
         }
 
-        // Each model keeps its imported materials; opposing and unclaimed models use the
-        // _Rival and _Neutral versions from Resources/Field/Materials when they exist.
+        // Model paint follows the faction even when the LAN viewer is on Thorn.
+        // The generic field kit retains its friendly, opposing and neutral colours.
         Material Team(Material paint,int side)
         {
             if (!paint) return paint;
-            if (paint == friendly) return side < 0 ? rival : neutral;
+            if (paint == friendly) return side < 0 ? rival : side>0 ? friendly : neutral;
             if (!painted.TryGetValue((paint,side),out var result))
             {
-                result = Resources.Load<Material>("Field/Materials/"+paint.name+(side < 0 ? "_Rival" : "_Neutral"));
+                string suffix=side==0 ? "_Neutral" : (side>0 ? game.Own : game.Foe).Faction switch
+                {
+                    Faction.FreeTowns => "_Free",
+                    Faction.Frontier => "_Rival",
+                    _ => null
+                };
+                result = suffix==null ? paint : Resources.Load<Material>("Field/Materials/"+paint.name+suffix);
                 if (!result) result = paint;
                 painted.Add((paint,side),result);
             }
@@ -767,9 +776,18 @@ namespace Siltline
 
         // Swap the two weighted meshes before applying personal kit. Sharing
         // the animated rig also keeps the same pose when a unit changes LOD.
-        internal static (Mesh near,Mesh far) RivalUniform(Profile unit)
+        (Mesh near,Mesh far) RivalUniform(Profile unit) => Uniform(unit.RivalModel);
+
+        (Mesh near,Mesh far) Uniform(string name)
         {
-            var prefab=Resources.Load<GameObject>("Field/Models/"+unit.RivalModel);
+            if (!uniforms.TryGetValue(name,out var pair))
+                uniforms.Add(name,pair=LoadUniform(name));
+            return pair;
+        }
+
+        internal static (Mesh near,Mesh far) LoadUniform(string name)
+        {
+            var prefab=Resources.Load<GameObject>("Field/Models/"+name);
             Mesh near=null,far=null;
             foreach (var skin in prefab.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 if (skin.name.EndsWith("_LOD1")) far=skin.sharedMesh;
@@ -802,10 +820,9 @@ namespace Siltline
             if (unit.Human) f.Animation=body.GetComponentInChildren<Animation>();
             if (f.Animation)
             {
-                if (unit.RivalUniformFor(faction))
+                if (faction==Faction.FreeTowns || unit.RivalUniformFor(faction))
                 {
-                    if (!rivalUniforms.TryGetValue(unit,out var outfit))
-                        rivalUniforms.Add(unit,outfit=RivalUniform(unit));
+                    var outfit=faction==Faction.FreeTowns ? Uniform(unit.FreeModel) : RivalUniform(unit);
                     foreach (var part in parts)
                         if (part is SkinnedMeshRenderer skin)
                             skin.sharedMesh=part.gameObject.layer==FarLayer ? outfit.far : outfit.near;
@@ -888,7 +905,9 @@ namespace Siltline
                 post.SetPositionAndRotation(data.Center.World(game.Map.Natural(data.Center)),Quaternion.Euler(0,data.Yaw,0));
                 SeatPost(post);
                 var station=kit.Station(post,game.Of(data.BuiltBy).Faction);
-                return new Building { Data=data,Body=post,Station=station,Shown=1 };
+                int side=game.Relative(data.BuiltBy);
+                station.Panels.sharedMaterial=Team(kit.Paint,side);
+                return new Building { Data=data,Body=post,Station=station,Shown=side };
             }
             // The two search sites keep their unclaimed paint.
             var body = Place(data.Model,data.Center,data.Id < 2 ? 0 : 1,data.Yaw,out var parts);
@@ -1153,7 +1172,7 @@ namespace Siltline
                     var (progress,paint)=ConstructionKit.StationState(s.Service,game.Viewer,RevealEnemies);
                     if (b.Shown!=paint)
                     {
-                        b.Station.Panels.sharedMaterial=paint==1 ? kit.Paint : Team(kit.Paint,paint);
+                        b.Station.Panels.sharedMaterial=Team(kit.Paint,paint);
                         b.Shown=paint;
                     }
                     b.Station.Show(progress);
@@ -2319,11 +2338,9 @@ namespace Siltline
                 project.Annex=kit.Assemble(body.Find(LabRelay.Model),parts,faction:faction);
             }
             else project.Main=kit.Assemble(body,parts,faction:faction);
-            if (work.Side!=game.Viewer)
-            {
-                project.Main.Panels.sharedMaterial=Team(kit.Paint,-1);
-                if (project.Annex!=null) project.Annex.Panels.sharedMaterial=Team(kit.Paint,-1);
-            }
+            var paint=Team(kit.Paint,game.Relative(work.Side));
+            project.Main.Panels.sharedMaterial=paint;
+            if (project.Annex!=null) project.Annex.Panels.sharedMaterial=paint;
             return project;
         }
 

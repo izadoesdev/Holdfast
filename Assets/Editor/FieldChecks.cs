@@ -400,7 +400,7 @@ namespace Siltline.Editor
 
         static void Livery(Vale vale)
         {
-            foreach (var unit in Profile.Orders)
+            foreach (var unit in Profile.SharedOrders)
                 Require(Resources.Load<GameObject>("Field/Models/"+unit.RivalModel),"missing Frontier art: "+unit.RivalModel);
 
             foreach (var (alder,unionSide) in new[]{ (Faction.Union,1),(Faction.Frontier,-1) })
@@ -411,7 +411,7 @@ namespace Siltline.Editor
                     game.Viewer=viewer;
                     var (union,frontier)=viewer==unionSide ? (game.Own.Faction,game.Foe.Faction) : (game.Foe.Faction,game.Own.Faction);
                     Require(union==Faction.Union && frontier==Faction.Frontier,$"factions reversed for Alder {alder}, viewer {viewer}");
-                    foreach (var unit in Profile.Orders)
+                    foreach (var unit in Profile.SharedOrders)
                     {
                         Require(unit.ModelFor(union)==unit.Model && !unit.RivalUniformFor(union) && unit.NameFor(union)==unit.Name,
                             $"wrong Union livery for {unit.Family}, viewer {viewer}");
@@ -660,24 +660,26 @@ namespace Siltline.Editor
                 Require(!symbols.TryGetValue(icon,out var other),$"{plan.Name} and {other} share the same map symbol");
                 symbols.Add(icon,plan.Name);
             }
-            foreach (var unit in Profile.Orders)
+            foreach (var unit in Profile.SharedOrders)
+            foreach (var free in new[]{false,true})
             {
                 var role=unit.Family;
+                var variant=free ? unit.FreeModel : unit.RivalModel;
                 var model=Resources.Load<GameObject>("Field/Models/"+unit.Model);
-                var rival=Resources.Load<GameObject>("Field/Models/"+unit.RivalModel);
-                Require(model && Resources.Load<Texture2D>("Field/Portraits/"+unit.Model),"missing art: "+unit.Model);
-                Require(rival && rival!=model,"missing opposing art: "+unit.RivalModel);
+                var rival=Resources.Load<GameObject>("Field/Models/"+variant);
+                Require(model && Resources.Load<Texture2D>("Field/Portraits/"+(free ? variant : unit.Model)),"missing art: "+unit.Model);
+                Require(rival && rival!=model,"missing opposing art: "+variant);
                 if (!unit.Human)
                 {
                     void Pivot(string part)
                     {
                         Require(model.transform.Find(unit.Model+"_"+part),unit.Model+" missing "+part);
-                        Require(rival.transform.Find(unit.RivalModel+"_"+part),unit.RivalModel+" missing "+part);
+                        Require(rival.transform.Find(variant+"_"+part),variant+" missing "+part);
                     }
                     var shell=role==Role.Mole ? "_Cab" : "";
                     var hull=model.transform.Find(unit.Model+shell).GetComponent<MeshFilter>().sharedMesh;
-                    var other=rival.transform.Find(unit.RivalModel+shell).GetComponent<MeshFilter>().sharedMesh;
-                    Require(other.vertexCount!=hull.vertexCount && unit.RivalName!=unit.Name,
+                    var other=rival.transform.Find(variant+shell).GetComponent<MeshFilter>().sharedMesh;
+                    Require(other.vertexCount!=hull.vertexCount && (free ? unit.NameFor(Faction.FreeTowns) : unit.RivalName)!=unit.Name,
                         unit.Model+" has no distinct opposing body or name");
                     Pivot("Debris");
                     Pivot("Breach");
@@ -687,8 +689,12 @@ namespace Siltline.Editor
                         Pivot("Roll0_Detail"); Pivot("BeltL_Detail"); Pivot("BeltR_Detail");
                     }
                     else if (unit.Travel==Travel.Wheel) Pivot("Wheel00");
-                    if (role==Role.AFV) { Pivot("Wheel02"); Pivot("Wheel12"); Pivot("Mast"); }
-                    if (role==Role.IFV) Pivot("Gate_Detail");
+                    if (role==Role.AFV)
+                    {
+                        Pivot("Wheel01"); Pivot("Wheel10"); Pivot("Wheel11");
+                        if (!free) { Pivot("Wheel02"); Pivot("Wheel12"); Pivot("Mast"); }
+                    }
+                    if (role==Role.IFV && !free) Pivot("Gate_Detail");
                     if (role==Role.Mole)
                     {
                         Pivot("Cab"); Pivot("Boom"); Pivot("Stick"); Pivot("Bucket");
@@ -703,9 +709,9 @@ namespace Siltline.Editor
                     if (role==Role.Hauler) { Pivot("Freight"); Pivot("Canopy"); Pivot("Bow_Detail"); }
                     continue;
                 }
-                Require(Resources.Load<Texture2D>("Field/Portraits/Bust"+role),"missing bust: "+role);
+                Require(Resources.Load<Texture2D>("Field/Portraits/Bust"+(free ? variant : unit.Model)),"missing bust: "+role);
                 var skins=model.GetComponentsInChildren<SkinnedMeshRenderer>();
-                var uniforms=FieldView.RivalUniform(unit);
+                var uniforms=FieldView.LoadUniform(variant);
                 var opposing=rival.GetComponentsInChildren<SkinnedMeshRenderer>();
                 Require(Array.Exists(skins,s=>s.name.EndsWith("_LOD1") && s.bones.Length>=13) &&
                     Array.Exists(skins,s=>!s.name.EndsWith("_LOD1") && s.bones.Length>=13),role+" near/far skins");
@@ -713,7 +719,7 @@ namespace Siltline.Editor
                 {
                     var mesh=skin.name.EndsWith("_LOD1") ? uniforms.far : uniforms.near;
                     var alternate=Array.Find(opposing,s=>s.sharedMesh==mesh);
-                    Require(mesh && alternate,$"{unit.RivalModel} missing {skin.name} among {opposing.Length} imported skins");
+                    Require(mesh && alternate,$"{variant} missing {skin.name} among {opposing.Length} imported skins");
                     Require(mesh.vertexCount!=skin.sharedMesh.vertexCount,skin.name+" reused the same uniform");
                     // The imported order matters when sharing a rig. A skin
                     // with the right joint names in the wrong slots tears.
@@ -724,7 +730,7 @@ namespace Siltline.Editor
                     Require(otherBones.Length==bones.Length && otherBind.Length==bind.Length,skin.name+" skeleton mismatch");
                     for (int i=0;i<bones.Length;i++)
                         Require(bones[i].name==otherBones[i].name && bind[i]==otherBind[i],
-                            skin.name+" different rival binding at "+bones[i].name);
+                            skin.name+" different alternate binding at "+bones[i].name);
                     foreach (string side in new[]{"L","R"})
                         foreach (string joint in new[]{"Pad","Thumb","Index","IndexTip","Fingers","FingerTips"})
                             Require(Array.Exists(skin.bones,b=>b && b.name==joint+side),skin.name+" missing "+joint+side);
@@ -738,7 +744,11 @@ namespace Siltline.Editor
                     "Throw","Dive","Drag","Dead","Prone","Crawl","Aim","KneelAim","ProneAim","CrouchWalk","Lower","Rise"})
                     Require(animation && animation[clip]!=null && animation[clip].length>.3f,role+" missing "+clip);
             }
-            foreach (var model in new[]{"Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
+            var bus=Resources.Load<GameObject>("Field/Models/"+Profile.FieldBus.FreeModel);
+            Require(bus && Resources.Load<Texture2D>("Field/Portraits/"+Profile.FieldBus.FreeModel),"missing Branik command bus");
+            foreach (string part in new[]{"Wheel00","Wheel01","Wheel10","Wheel11","Mast","Debris","Breach"})
+                Require(bus.transform.Find(Profile.FieldBus.FreeModel+"_"+part),"Branik bus missing "+part);
+            foreach (var model in new[]{"FreeCommand","FreeBunkhouse","FreeClinic","FreeRelay","FreeDepot","Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
                 Require(Resources.Load<GameObject>("Field/Models/"+model),"missing "+model);
             // Each imported smoke anchor must sit in its own octagonal pipe rim.
             foreach (var (model,count) in new[]{("Command",1),("Clinic",1),("Barracks",2)})
@@ -767,6 +777,22 @@ namespace Siltline.Editor
             foreach(var shader in new[]{"Current","AmberGround","Ink","Weather","Glazing"})
                 Require(!ShaderUtil.ShaderHasError(Resources.Load<Shader>("Field/"+shader)),shader+" errors");
             Require(Resources.Load<Texture2D>("Field/Print").width==2048 && Resources.Load<Texture2D>("Field/Canopy"),"missing map or UI");
+            var names=Resources.Load<TextAsset>("Field/AidPortraits").text.TrimEnd().Split('\n');
+            var expected=new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var aid in DistrictAid.All)
+            {
+                expected.Add(aid.Model); expected.Add(aid.Building); expected.Add(aid.Crew); expected.Add(aid.Kit);
+                var vehicle=Resources.Load<GameObject>("Field/Models/Free"+aid.Model);
+                Require(vehicle && vehicle.GetComponentInChildren<MeshFilter>(),"missing district transport "+aid.Model);
+                foreach (var mesh in vehicle.GetComponentsInChildren<MeshRenderer>())
+                    Require(mesh.sharedMaterial && mesh.sharedMaterial.mainTexture,"unpainted "+mesh.name);
+            }
+            Require(expected.Count==names.Length && expected.SetEquals(names),"district portraits and bookings differ");
+            for (int i=1;i<names.Length;i++)
+                Require(string.CompareOrdinal(names[i-1],names[i])<0,"district portraits out of order");
+            Require(Resources.Load<Texture2D>("Field/Print_Free").width==2768 &&
+                Resources.Load<Material>("Field/Materials/Uniform_Free") &&
+                Resources.Load<Material>("Field/Materials/VehicleWorks_Free"),"missing Free Towns paint or portraits");
             return "Skin, clips, chart and river assets present.";
         }
 
@@ -4190,7 +4216,7 @@ namespace Siltline.Editor
 
         static void SupersededOrders(Vale vale)
         {
-            foreach (var model in Profile.Orders)
+            foreach (var model in Profile.SharedOrders)
             {
                 var role=model.Family;
                 if (Profile.Retired(role)) continue;

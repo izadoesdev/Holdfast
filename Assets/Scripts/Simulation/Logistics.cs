@@ -13,7 +13,7 @@ namespace Siltline
         public static int FirstRecruits => Profile.Roster[(int)Role.Line].Personnel;
         // Allow four more seconds on either leg for the road beyond the
         // boundary. Even the shortest fleet cycle leaves the lane empty.
-        const int TravelTicks = 220, UnloadTicks = 60;
+        internal const int TravelTicks = 220, UnloadTicks = 60;
         readonly Vector2 gate, bay, approach, terminus;
         internal Vector2 Approach => approach;
         int tick, due=First*20, last=-10000;
@@ -28,6 +28,12 @@ namespace Siltline
         internal bool Blocked { get; private set; }
         public int Remaining => Mathf.CeilToInt((Due-tick)*Skirmish.Step);
         internal int UnloadLeft => Due-tick;
+        // Once the trip is under way the next available manifest belongs to the following truck.
+        internal int BookingDelivery => Deliveries+(Visible && State!=Freight.Homebound ? 2 : 1);
+        internal int BookingSeconds => Mathf.CeilToInt((UnloadLeft+(BookingDelivery-Deliveries-1)*Interval*Production.TicksPerSecond-
+            TravelTicks-UnloadTicks)*Skirmish.Step);
+        internal float TripProgress(float fraction) => Mathf.Clamp01(
+            (TravelTicks+UnloadTicks+(State==Freight.Homebound ? tick-last : -UnloadLeft)+fraction)/(2*TravelTicks+UnloadTicks));
         internal float UnloadProgress(float fraction) => Mathf.Clamp01(1-(UnloadLeft-fraction)/UnloadTicks);
         // Adding a truck shortens the next cycle. This load keeps its
         // original due date, including while the main yard is offline.
@@ -127,6 +133,11 @@ namespace Siltline
         public readonly Faction Faction;
         public readonly Vector2 Yard;
         public readonly bool OpenCountry;
+        public bool FreeTowns => Faction==Faction.FreeTowns;
+        internal int VolunteersDue;
+        internal bool Offers(Role role) => FreeTowns || !Profile.Retired(role);
+        internal bool Offers(Profile model) => model==Profile.FieldBus ? FreeTowns : Offers(model.Family);
+        internal string UnitName(Profile unit) => unit.NameFor(Faction);
         public readonly DeliverySchedule Inbound;
         public readonly List<Site> Sites = new List<Site>();
         // A delayed cancellation must never consume the next item in the same slot.
@@ -329,7 +340,7 @@ namespace Siltline
             {
                 if (vehicle.Team.Side!=s.Side) continue;
                 int range=vehicle.Team.Stats.RelayRange;
-                if (range==0) continue;
+                if (range==0 || vehicle.Team.Stats==Profile.FieldBus && !vehicle.BusDeployed) continue;
                 range+=bonus;
                 if (!vehicle.Team.Safe && vehicle.Mobile && !vehicle.Team.Isolated && DistanceSquared(vehicle.Position,at)<range*range)
                     return true;
@@ -337,10 +348,10 @@ namespace Siltline
             return FieldStationAt(Of(s.Side),at);
         }
 
-        string NextCall(Force f,Role role)
+        string NextCall(Force f,Role role,Profile model=null)
         {
             bool union=f.Faction==Faction.Union;
-            string name=role switch
+            string name=f.FreeTowns ? f.UnitName(model ?? Profile.Roster[(int)role]) : role switch
             {
                 Role.Drone=>"Drone", Role.AntiArmor=>"AT",
                 Role.Tank=>"Tank", Role.IFV=>"IFV", Role.AFV=>"AFV",
@@ -523,7 +534,7 @@ namespace Siltline
                 Map.TrenchHubs.Add(hub);
                 DigPost(hub,w.Yaw);
                 Link(f);
-                Desk(f.Side).LogAt(Ticks,post.Name+(PlayerSide(f.Side) ? " ready / "+WatchSummary(w.Watch) : " ready"),position:post.Position);
+                Desk(f.Side).LogAt(Ticks,post.Name+(PlayerSide(f.Side) ? " ready / "+WatchSummary(w.Watch,f.Faction) : " ready"),position:post.Position);
                 return;
             }
             if (!w.Conversion)
@@ -606,13 +617,17 @@ namespace Siltline
             var desk = Desk(f.Side);
             if (f.AdvanceResearch() is ResearchNode completed)
                 desk.LogAt(Ticks,"Research complete / "+completed.Name);
-            int recruits=f.NextRecruits;
-            if (!f.Sites[0].Lost && f.Inbound.Advance(this))
+            int recruits=f.NextRecruits, stores=f.NextStores;
+            bool visible=f.Inbound.Visible;
+            bool received=!f.Sites[0].Lost && f.Inbound.Advance(this);
+            if (f.FreeTowns && f.Inbound.Visible!=visible) f.AdvanceAid();
+            if (received)
             {
-                f.Supplies+=f.DeliveryStores;
+                f.Supplies+=stores;
                 f.Personnel+=recruits;
+                f.VolunteersDue=0;
                 f.Sites[0].Ammo=Mathf.Min(2400+f.Bonus(Tech.Warehouse),f.Sites[0].Ammo+360+f.Bonus(Tech.Pallets));
-                desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{f.DeliveryStores} supplies  +{recruits} personnel  /  ammo stocked",
+                desk.LogAt(Ticks,$"{f.AidInTransit?.Name ?? f.Sites[0].Name}  +{stores} supplies  +{recruits} personnel  /  ammo stocked",
                     position:f.Sites[0].Position);
             }
             SupplyTrucks(f);

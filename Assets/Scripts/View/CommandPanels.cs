@@ -30,11 +30,15 @@ namespace Siltline
             ResetControl();
             detailGroup=null;
             discipline=null;
+            aidIndex=0;
+            UsePortraits(Game.Own.FreeTowns);
             award=lastEarned=0;
         }
 
         internal void ShowPanel(Action action)
         {
+            if (action==Action.Aid && (Game.Own.BookedAid ?? Game.Own.NextAid) is DistrictAid service)
+                aidIndex=service.Id;
             if (action==Action.Research)
             {
                 ResearchOpen=true;
@@ -69,6 +73,7 @@ namespace Siltline
             public readonly int Id;
             public Choice(Works type) => (Command,Id)=(Action.Blueprint,(int)type);
             public Choice(Role role,Action command=Action.Buy) => (Command,Id)=(command,(int)role);
+            public Choice(Profile model) => (Command,Id)=(Action.Buy,model.OrderId);
         }
         static readonly (int icon,string help,Choice[] cards)[] tabs =
         {
@@ -85,7 +90,16 @@ namespace Siltline
                 new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet) })
         };
         static readonly Choice[] fieldBase=System.Array.FindAll(tabs[0].cards,c=>c.Id!=(int)Works.Research);
-        Choice[] Cards => Tab==0 && Game.Own.OpenCountry ? fieldBase : tabs[Tab].cards;
+        static readonly Choice[] volunteers=new List<Choice>(tabs[2].cards)
+            {new(Role.Scout),new(Role.Specialist)}.ToArray();
+        static readonly Choice[] districtSupport=new List<Choice>(tabs[SupportTab].cards) {new(Profile.FieldBus)}.ToArray();
+        Choice[] Cards => Tab switch
+        {
+            0 when Game.Own.OpenCountry => fieldBase,
+            2 when Game.Own.FreeTowns => volunteers,
+            SupportTab when Game.Own.Offers(Profile.FieldBus) => districtSupport,
+            _ => tabs[Tab].cards
+        };
         internal void ShowBlueprint(Works type,bool numbered)
         {
             for (int i=0;i<2;i++)
@@ -146,7 +160,8 @@ namespace Siltline
         // The mortar team came after the building portraits filled their rows,
         // so its team portrait and bust sit after them.
         static int Picture(Role role) => role==Role.Drone ? 42 : role==Role.Mortar ? 40 : (int)role;
-        static int Picture(Profile unit) => unit.Human ? Bust(unit.Family) : Picture(unit.Family);
+        static int Picture(Profile unit) => unit.Human ? Bust(unit.Family) :
+            unit==Profile.FieldBus ? 29 : Picture(unit.Family);
         static int Bust(Role role) => role==Role.Drone ? 43 : role==Role.Mortar ? 41 : 16+InfantryIndex(role);
 
         static (int picture,int icon) Art(Works type) => type switch
@@ -368,9 +383,11 @@ namespace Siltline
             SupportButton(new Rect(left,nav.y,nav.xMax-left,NavRow));
             left=x;
             nav.y+=NavRow;
-            Link(DockWidth/3,"Map",Action.Chart,"District, control and supply maps   M");
-            Link(DockWidth/3,"Research",Action.Research,"Choose studies and manage the research queue   U");
-            Link(DockWidth/3,"Radio",Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
+            float linkWidth=DockWidth/(Game.Own.FreeTowns?4:3);
+            Link(linkWidth,"Map",Action.Chart,"District, control and supply maps   M");
+            Link(linkWidth,"Research",Action.Research,"Choose studies and manage the research queue   U");
+            Link(linkWidth,"Radio",Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
+            if (Game.Own.FreeTowns) Link(linkWidth,"Aid",Action.Aid,"Choose people or supplies for a delivery   K");
             if (companyHidden && !Dispatches && FieldLayer!=MapLayer.Field)
             {
                 var pin=new Rect(x+1,DrawerTop,DockWidth-1,36);
@@ -407,11 +424,11 @@ namespace Siltline
                 return r;
             }
             Stock(0,105,"SUPPLIES",Number((int)Game.Supplies),11,white,
-                Join(Phrase("{0} supplies and ",f.DeliveryStores),Phrase("{0} people every ",f.DeliveryRecruits),
-                    Phrase("{0}s after the first truck",Game.Inbound.Interval)));
+                Join(Phrase("Next delivery brings {0} supplies",f.NextStores),
+                    Phrase(" and {0} people",f.NextRecruits),Phrase(" / Then every {0}s",Game.Inbound.Interval)));
             Stock(105,94,"PEOPLE",Number(Game.Personnel),12,white,
-                Join(Phrase("Next truck brings {0} people",f.NextRecruits),
-                    Phrase(" / Then {0} per truck",f.DeliveryRecruits)," / Shared by buildings, units and replacements"));
+                Join(Phrase("Next delivery brings {0} people",f.NextRecruits),
+                    Phrase(" / Standard load {0}",f.DeliveryRecruits)," / Shared by buildings, units and replacements"));
             Stock(199,74,"SLOTS",Pair(used,Game.Slots),-1,used>=Game.Slots?accent:white,
                 Join(Phrase("{0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
                     Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)));
@@ -475,12 +492,17 @@ namespace Siltline
             var panel=new Rect(x,DrawerTop,DockWidth,h-DrawerTop);
             bool service=Clinic!=null || WatchJob!=null || PlanningWatch;
             bool support=OpenPanel==Action.Support;
-            if (service || ExpandedMap || page==Action.ToggleRoster || support)
+            if (service || ExpandedMap || page is Action.ToggleRoster or Action.Aid || support)
             {
                 Shade(new Rect(x-10,panel.y,10,panel.height),Fade(ink,0),shadow);
                 PanelPlate(panel,ground);
             }
             var body=new Rect(x+12,panel.y+6,DockWidth-24,panel.height-16);
+            if (page==Action.Aid)
+            {
+                AidPanel(body);
+                return;
+            }
             if (ExpandedMap && layer!=MapLayer.Field)
             {
                 LayerPanel(body);
@@ -540,7 +562,7 @@ namespace Siltline
                 else PostOrders(body);
                 return;
             }
-            // Keep the five Support choices together. The map links and
+            // Keep the Support choices together. The map links and
             // category shortcuts stay below the queue on this page.
             float strip=support ? body.yMax-40 : body.y;
             float pitch=(body.width-32)/tabs.Length;
@@ -667,11 +689,12 @@ namespace Siltline
             {
                 var town=Game.Towns[i];
                 var row=new Rect(area.x,y+i*pitch,area.width,pitch-2);
+                bool bell=BellButton(ref row,i);
                 bool hot=Hitbox(row,Action.Town,TownHint(town),i);
                 Paint(row,hot?raised:slate);
                 Block(row.x,row.y,3,row.height,OwnerTint(town.Owner));
-                Text(town.Name,row.x+12,row.center.y,16,white,Type.Heavy,max:140);
-                Text(TownStatus(town),row.xMax-8,row.center.y,15,town.Contested?amber:quiet,align:Align.Right,max:144);
+                Text(town.Name,row.x+12,row.center.y,16,white,Type.Heavy,max:bell ? row.width-65 : 140);
+                Text(TownStatus(town),row.xMax-8,row.center.y,15,town.Contested?amber:quiet,align:Align.Right,max:bell ? 50 : 144);
             }
         }
 
@@ -776,6 +799,8 @@ namespace Siltline
         string UnitDescription(Profile unit)
         {
             string description=unit.Description;
+            if (unit==Profile.FieldBus && Game.Rules.Towns)
+                return Join(description," Park at a town to ring its bell without losing the flag.");
             if (unit.Family==Role.Hauler && Game.Own.Faction==Faction.Frontier)
                 return Phrase("Park off road with stores and no delivery job for aid and radio within {0} m.",Game.Own.TruckReach);
             return unit.Family==Role.Workshop ? Join(Phrase("+{0}% construction speed. ",Game.Own.WorkshopPercent),description) : description;
@@ -808,7 +833,7 @@ namespace Siltline
             string unlock=UnlockNote(role,out var next);
             int price=fleet?Game.FleetPrice:f.UnitCost(role);
             var key=((int)Game.Supplies,Game.Personnel,full ?? f.Count+f.Reserved>=f.Slots,
-                source,depth,f.QueueLimit,Game.Inbound.Fleet,price,fleet && ordered,next);
+                source,depth,f.QueueLimit,Game.Inbound.Fleet,price,ordered,next);
             ref var check=ref recruitChecks[fleet?Profile.Orders.Length:unit.OrderId];
             if (check.key!=key) check=(key,Game.CheckRecruit(f,role,fleet,null,out _));
             bool complete=fleet && Game.Inbound.FleetFull;
@@ -819,6 +844,12 @@ namespace Siltline
         {
             var role=unit.Family;
             var f=Game.Own;
+            if (f.FreeTowns && role==Role.Tank && f.Serials[(int)role]>0)
+            {
+                if (over) hint=Game.RecruitError(role);
+                Card(c,Picture(unit),unit.NameFor(f.Faction),"MAX",0,default,over,false,index,"Already issued",true);
+                return;
+            }
             queued.TryGetValue((unit,fleet),out var entry);
             var (first,n,_)=entry;
             var (check,source,price,staff,complete,next,unlock)=RecruitQuote(unit,full,fleet,n>0);
@@ -842,7 +873,7 @@ namespace Siltline
                 first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds);
             else if (full && !fleet) note="No unit slots";
             else if (over) note=Phrase("{0}s",seconds);
-            Card(c,Picture(role),fleet?"Convoy truck":unit.NameFor(f.Faction),complete?"MAX":Number(price),
+            Card(c,unit.Human?Picture(role):Picture(unit),fleet?"Convoy truck":unit.NameFor(f.Faction),complete?"MAX":Number(price),
                 staff,check.Missing,over,n>0,index,note,next!=null,annex:fleet?Picture(role):-1,
                 insignia:unit.Human?Insignia(role):-1);
         }
@@ -1076,14 +1107,12 @@ namespace Siltline
             }
         }
 
-        static bool NamedByRole(Group g) => g.Call.StartsWith(g.Stats.Name,System.StringComparison.Ordinal) &&
-            (g.Call.Length==g.Stats.Name.Length || g.Call[g.Stats.Name.Length]==' ');
-
         // A call like "Tank 01" still needs the model name on a Frontier card.
         string RoleLabel(Group g)
         {
             string name=g.Stats.NameFor(Game.Own.Faction);
-            return name==g.Stats.Name && NamedByRole(g) ? null : name;
+            return g.Call.StartsWith(name,System.StringComparison.Ordinal) &&
+                (g.Call.Length==name.Length || g.Call[name.Length]==' ') ? null : name;
         }
 
         // The roster shares the order drawer. Selection stays in the field,
@@ -1717,7 +1746,7 @@ namespace Siltline
             string job=member.Family switch
             {
                 Role.AntiArmor => "Launcher", Role.Guard => "Gunner", Role.Sniper => "Marksman",
-                Role.Line => "Rifleman", _ => member.NameFor(Game.Own.Faction)
+                Role.Line => Game.Own.FreeTowns ? "Volunteer" : "Rifleman", _ => member.NameFor(Game.Own.Faction)
             };
             Text(job,left+352,r.y+23,14,quiet,max:120);
             Text(PersonLine(p),left,r.y+46,15,StatusTint(p),max:r.xMax-left-130);

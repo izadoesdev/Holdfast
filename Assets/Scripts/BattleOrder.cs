@@ -12,7 +12,7 @@ namespace Siltline
         Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam,
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
         Priority, Deliver, Assign, Detach, Study, RemoveStudy, ClearStudies,
-        Auto, Resume, CancelStudy, PrioritizeStudy, CallAir, RecallAir, Strike
+        Auto, Resume, CancelStudy, PrioritizeStudy, CallAir, RecallAir, Strike, RingBell, BookAid
     }
 
     internal struct Receipt
@@ -90,6 +90,8 @@ namespace Siltline
             bool accepted=true;
             switch (Kind)
             {
+                case Request.RingBell: result.Error=game.RingBell(Value,Flag,side); break;
+                case Request.BookAid: result.Error=game.BookAid(Value,Ticket,side); break;
                 case Request.CallAir: result.Error=game.CallAir(force,Ticket,Point); break;
                 case Request.RecallAir: result.Error=game.RecallAir(force,Ticket); break;
                 case Request.Strike: result.Error=game.OrderStrike(force,Ticket,Value); break;
@@ -126,7 +128,8 @@ namespace Siltline
                 case Request.Recruit:
                     // A teammate can change muster while the station purchase is in flight.
                     if (Source!=null && (Site!=null || Source.Lost || Source!=force.Depot)) result.Error=Stale;
-                    else result.Error=game.OrderUnit(force,(Role)Value,false,Site);
+                    else if ((uint)Value>=Profile.Orders.Length) result.Error=Stale;
+                    else result.Error=game.OrderUnit(force,Profile.Orders[Value],false,Site);
                     break;
                 case Request.Fleet: result.Error=game.OrderUnit(force,Role.Hauler,true); break;
                 case Request.Refund:
@@ -258,11 +261,11 @@ namespace Siltline
                 order.Path=new List<Vector2>(count);
                 for (int i=0;i<count;i++) order.Path.Add(ReadPoint(r));
             }
-            if (!order.Valid(sites.Count)) throw new InvalidDataException();
+            if (!order.Valid(game)) throw new InvalidDataException();
             return order;
         }
 
-        bool Valid(int siteCount)
+        bool Valid(Skirmish game)
         {
             if (!(Mathf.Abs(Yaw)<100000) || (Kind!=Request.Commission && Kind!=Request.Occupy && Path!=null)) return false;
             switch (Kind)
@@ -283,8 +286,11 @@ namespace Siltline
                 case Request.PostTeam: return Site!=null && Skirmish.IsWatchRole((Role)Value);
                 case Request.Medic: return Site!=null;
                 case Request.Care: return Unit!=null && Site!=null;
-                case Request.Base: case Request.Priority: return (uint)Value<siteCount;
-                case Request.Recruit: return (uint)Value<Profile.Roster.Length && !Profile.Retired((Role)Value);
+                case Request.Base: case Request.Priority: return (uint)Value<game.Of(Side).Sites.Count;
+                case Request.Recruit: return (uint)Value<Profile.Orders.Length && game.Of(Side).Offers(Profile.Orders[Value]);
+                case Request.RingBell: return game.Of(Side).FreeTowns && (uint)Value<game.Towns.Count;
+                case Request.BookAid: return game.Of(Side).FreeTowns && Ticket>0 && (Value==-1 ||
+                    (uint)Value<DistrictAid.All.Length && DistrictAid.All[Value].Available(game.Map.Layout));
                 case Request.Assign: return Unit!=null && Source!=null && (Target!=null ^ Site!=null);
                 case Request.Deliver: return Target!=null ^ Site!=null;
                 case Request.Study: case Request.RemoveStudy: case Request.CancelStudy:

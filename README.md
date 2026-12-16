@@ -14,6 +14,49 @@ To play from source, open the project in Unity **6000.7.0f1**, load
 `Assets/Scenes/LowWater.unity` and press Play. The scene generates the field
 at runtime. The imported art is included; you don't need Blender to play.
 
+### Free Towns
+
+Choose **New battle → Free Towns** in any mode. Solo play remembers your
+choice. In LAN play the host picks the faction for FOB Alder. If Alder is
+Free Towns, FOB Thorn fields Union.
+
+The Free Towns start with an extra Dorna pickup. Rangers and civil engineers
+join the Infantry tab. Building conversions get a 25% work rate bonus.
+The district can issue one Vardan Titan per battle. Cancelling the order
+before it arrives releases the reservation.
+
+Order a **Branik Command** bus from **Support**. It carries 90 stores and
+speeds up messages within 50 m when parked. The mast folds while driving
+or assigned to a supply route. You can assign the bus to a route yourself.
+Automatic dispatch leaves it in place.
+
+In Town Control the Free Towns start with a second squad of volunteers.
+Open the map with **M** and choose **Ring the bell** beside a flag your
+infantry hold uncontested. Six volunteers arrive on the next delivery.
+The flag turns neutral and stops scoring unless you park a Branik Command
+inside the circle first. With the bus there, choose **Ring & keep** to
+continue scoring. Only infantry can hold the flag. Each town answers once
+per battle.
+
+### Mutual aid
+
+As the Free Towns, open **Aid** with **K**. Select **Road**, **Air**, **River**
+or **Rail**, pick a service and book the numbered delivery. Each extra person
+takes the place of 20 supplies. The district bus brings four extra people.
+A logging truck gives up three seats for 60 more supplies. Neither choice
+changes your delivery interval or the number of volunteers from a town.
+
+Change or cancel a booking until dispatch. If a load is already on the way,
+the desk shows the next available delivery number. Each booking lasts one trip.
+Your partner in LAN co-op sees the same booking and can change it.
+
+All four maps have road and air service. Alder Reach and Frostmill have
+river routes. Frostmill also has rail service. Road vehicles come to the yard
+in place of the regular truck. For the other routes, a truck handles the
+last leg. Select **Locate** in Aid when a service is on the map to see it
+arrive. The issuing building, crew and kit identify the district service.
+You control the shipment through Aid. Field units still come from Recruit.
+
 ### LAN co-op and versus
 
 Use the same desktop version on every computer on a trusted local network.
@@ -829,6 +872,10 @@ adds both macOS Game Mode keys to `Info.plist`, then ad-hoc signs the bundle
 and runs `codesign --verify --strict`. This is a local build, not a notarized
 release. Keep logs and provenance files outside the signed bundle.
 
+For Free Towns, the `free` and `flow` scenarios cover four delivery routes,
+the volunteer call and faction selection. Run `scenario --app "$app" lan -- -lan-loopback`
+for local co-op and a guest booking on this Mac.
+
 Compatible headless scenarios share one player and reload the scene between
 checks. Grouped scenarios and batch editor checks decode the Alder map once
 and copy its arrays on every load. Each scenario has its own log in
@@ -927,9 +974,10 @@ Only lettering needs the fonts (`--font-root` can point to another
 `@fontsource` directory). Run `Art/icons.py` before `Art/hud.py --icons`
 when changing the site symbols.
 
-Use `Art/bake.py --only people,machines` for the player and
-`Art/bake.py --only rival_people,rival_machines` for the opposing force.
-Rebuild both after changing shared joints. Each rival uniform uses its
+Use `Art/bake.py --only people,machines` for Union,
+`Art/bake.py --only rival_people,rival_machines` for Frontier and
+`Art/bake.py --only free_people,free_machines` for Free Towns.
+Rebuild all three after changing shared joints. Each alternate uniform uses its
 role's animation clips and has its own two meshes and wardrobe shapes.
 `Art/bake.py --only Mole,RivalMole` rebuilds the excavator models for both sides.
 Targeted bakes leave `Art/Siltline.blend` unchanged. A successful bake updates
@@ -941,6 +989,12 @@ Run `Art/hud.py --portraits --muster` after editing those images by hand.
 A full `Art/hud.py` run rebuilds the sheet, including lettering. Add
 `--sheet-only` to leave widths and licenses alone. After updating the sheet, use
 **Siltline → Refresh field materials** in Unity.
+
+Rebuild the aid fleet with `Art/bake.py --only free_aid --skip-portraits`.
+`Art/bake.py --free-towns` packs the separate `Art/FreeTowns.blend` collection
+and renders previews under `Builds/FreeTowns/`. Run
+`Art/hud.py --free-towns --aid` after those previews to repack the aid
+portraits and index. The manifest identifies the crew, partner and kit for each trip.
 
 `Art/sounds.py` layers edited recordings in `Art/Field takes.wav` with synthetic
 effects and writes the bank to `Assets/Resources/Field/Sounds` using NumPy and

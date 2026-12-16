@@ -111,7 +111,7 @@ namespace Siltline
             if (read==1)
                 Check(field.Prefs.Distance.Value==90 && Pipeline.shadowDistance==90 &&
                     field.Setup.Mode==BattleMode.Holdout && field.Setup.Rival==Difficulty.Regular &&
-                    field.Setup.AlderFaction==Faction.Frontier,
+                    field.Setup.AlderFaction==Faction.FreeTowns,
                     "settings not restored across processes");
 
             phase="settings";
@@ -194,7 +194,7 @@ namespace Siltline
             Input();
             yield return null;
             Frame(Panel.Setup);
-            var chosen=read==0 ? Faction.Frontier : Faction.Union;
+            var chosen=read==0 ? Faction.FreeTowns : Faction.Union;
             Input(click:Action.ChooseFaction,id:(int)chosen);
             yield return null;
             Frame(Panel.Setup);
@@ -224,6 +224,7 @@ namespace Siltline
             Check(field.Game.Rules.Mode==mode && field.Game.Rules.Rival==difficulty && field.Game.Own.Faction==chosen && !field.Paused,"wrong match");
             for (int battle=0;battle<3;battle++)
             {
+                Check(field.Game.Rules.FreeTowns==(read==0),"faction lost on deploy or restart");
                 var focus=field.Rig.Focus;
                 Input(Key.D);
                 yield return null;
@@ -248,6 +249,7 @@ namespace Siltline
                 Input();
                 yield return null;
                 Frame(Panel.Field);
+                if (battle==0) yield return DistrictOrders(lens);
                 Input(Key.Space);
                 yield return null;
                 Frame(Panel.Field);
@@ -344,6 +346,56 @@ namespace Siltline
             foreach (var pair in peaks) result+=FormattableString.Invariant($" {pair.Key}={pair.Value:F2}");
             PlayerCheck.Passed("Headless check passed: FLOW passed "+result);
             Application.Quit();
+        }
+
+        IEnumerator FieldClick(Action action,int id=0)
+        {
+            Input(click:action,id:id);
+            yield return null;
+            Input();
+            yield return null;
+            Frame(Panel.Field);
+        }
+
+        IEnumerator DistrictOrders(Camera lens)
+        {
+            phase="district";
+            var game=field.Game;
+            int paused=game.Ticks;
+            bool free=game.Rules.FreeTowns;
+            yield return FieldClick(Action.Support);
+            Check(hud.HasPanelControl(Action.Buy,(int)Role.Hauler) &&
+                hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId)==free,
+                "wrong command bus availability in Support");
+            yield return FieldClick(Action.Back);
+            Check(hud.HasPanelControl(Action.Aid,0)==free && game.Company.BookedAid==null,
+                "wrong aid access or stale booking");
+            if (free)
+            {
+                yield return FieldClick(Action.Aid);
+                yield return FieldClick(Action.BookAid);
+                var first=game.Company.BookedAid;
+                Check(first!=null,"aid booking ignored");
+                yield return FieldClick(Action.AidNext,1);
+                Check(game.Company.BookedAid==first,"browsing changed the booked load");
+                yield return FieldClick(Action.BookAid);
+                Check(game.Company.BookedAid!=null && game.Company.BookedAid!=first,"aid change ignored");
+                PlayerCheck.Save(lens,lens.targetTexture,"DistrictAid");
+                yield return FieldClick(Action.Back);
+                Check(hud.OpenPanel==Action.Ground && game.Company.BookedAid!=null,"closing lost the booked load");
+            }
+            Input(Key.K);
+            yield return null;
+            Frame(Panel.Field);
+            if (free)
+            {
+                yield return FieldClick(Action.BookAid,-1);
+                Check(game.Company.BookedAid==null,"aid cancellation ignored");
+                yield return FieldClick(Action.Back);
+            }
+            else Check(!hud.HasPanelControl(Action.BookAid,0),"Union could book district aid");
+            Check(hud.OpenPanel==Action.Ground && field.Paused && game.Ticks==paused,
+                "district orders left a drawer open or advanced paused time");
         }
 
         IEnumerator VisitAlerts(Town town)

@@ -45,8 +45,9 @@ namespace Siltline
         public override Texture mainTexture => sheet;
         public float Scale { get; private set; } = 1;
         public float Inset { get; private set; }
-        // The draw sheet is 2048 wide and 4096 tall (Art/hud.py).
-        const float SheetWidth = 2048, SheetHeight = 4096;
+        // The Free Towns sheet extends the shared sheet on the right.
+        float sheetWidth;
+        const float SheetHeight = 4096;
         float w, h;
         Vector2 mouse;
         Rect chart;
@@ -88,9 +89,7 @@ namespace Siltline
             rect.pivot = Vector2.up;
             rect.offsetMin = rect.offsetMax = Vector2.zero;
             graphic.raycastTarget = false;
-            graphic.sheet = Resources.Load<Texture2D>("Field/Print");
-            graphic.sheet.filterMode = FilterMode.Trilinear;
-            graphic.sheet.mipMapBias = -.76f;
+            graphic.UsePortraits(game.Setup.FreeTowns);
             graphic.printMaterial = new Material(Resources.Load<Shader>("Field/Ink"));
             graphic.material = graphic.printMaterial;
             var data = JsonUtility.FromJson<Metrics>(Resources.Load<TextAsset>("Field/Widths").text);
@@ -98,6 +97,17 @@ namespace Siltline
             graphic.play = game;
             graphic.SetMaterialDirty();
             return graphic;
+        }
+
+        void UsePortraits(bool freeTowns)
+        {
+            var next=Resources.Load<Texture2D>(freeTowns ? "Field/Print_Free" : "Field/Print");
+            if (sheet==next) return;
+            sheet=next;
+            sheetWidth=sheet.width;
+            sheet.filterMode=FilterMode.Trilinear;
+            sheet.mipMapBias=-.76f;
+            SetMaterialDirty();
         }
 
         protected override void OnDestroy()
@@ -200,7 +210,7 @@ namespace Siltline
             vertexCount += 4;
             if (opacity < 1) tint.a = (byte)(tint.a*opacity);
             var uv = src.size == Vector2.zero ? new Rect(7,605,1,1) : src;
-            float l = uv.x/SheetWidth, r = uv.xMax/SheetWidth, t = 1-uv.y/SheetHeight, bottom = 1-uv.yMax/SheetHeight;
+            float l = uv.x/sheetWidth, r = uv.xMax/sheetWidth, t = 1-uv.y/SheetHeight, bottom = 1-uv.yMax/SheetHeight;
             positions[k]=new Vector3(a.x*Scale,-a.y*Scale);
             positions[k+1]=new Vector3(b.x*Scale,-b.y*Scale);
             positions[k+2]=new Vector3(c.x*Scale,-c.y*Scale);
@@ -282,7 +292,7 @@ namespace Siltline
         // Art/hud.py reads this order after the 95 printable ASCII slots.
         const string ExtraGlyphs = "°·×–’•…→−";
         const int GlyphStride = 56;
-        const int GlyphColumns = (int)SheetWidth/GlyphStride;
+        const int GlyphColumns = 2048/GlyphStride; // Both sheets share the same lettering block.
 
         static int Index(char c)
         {

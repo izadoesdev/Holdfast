@@ -60,6 +60,13 @@ namespace Siltline
             return map.Bridge(p,offset+half) && !map.Bridge(p,offset-half) ? .0845f : 0;
         }
 
+        // Visiting district vehicles have hull bounds but no field wheel rig.
+        internal void Add(Battlefield map, Transform body, Vector2 half, float centre=0, float opacity=1)
+        {
+            Patch(map,body.position+body.forward*centre,body.right,body.forward,
+                new Vector2(half.x*.52f,half.y*.76f),half.x*.48f+.28f,.45f*(opacity*Contrast));
+        }
+
         public void Add(Battlefield map, FieldView.VehicleRig rig, Quaternion groundTilt, float opacity)
         {
             if (opacity <= .01f) return;
@@ -70,8 +77,7 @@ namespace Siltline
             // Only the fixed chassis blocks the sky between the two runs.
             // Its penumbra is already fading where the tyres meet the road.
             float width = rig.Track > 0 ? rig.Track : rig.Hull.extents.x;
-            Patch(map,origin+along*rig.Hull.center.z,across,along,
-                new Vector2(width*.52f,rig.Hull.extents.z*.76f),width*.48f+.28f,.45f*strength);
+            Add(map,rig.Body,new Vector2(width,rig.Hull.extents.z),rig.Hull.center.z,opacity);
 
             if (rig.Hubs.Length > 0)
             {

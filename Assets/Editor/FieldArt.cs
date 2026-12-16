@@ -15,7 +15,7 @@ namespace Siltline.Editor
         public static void Prepare()
         {
             foreach (string image in new[] { "Models/kit", "Rival", "Neutral", "Ground", "Canopy",
-                                             "HollowGround", "HollowCanopy", "Grit", "Wear", "Icons", "Print" })
+                                             "HollowGround", "HollowCanopy", "Grit", "Wear", "Icons", "Print", "Print_Free" })
                 PrepareTexture(image);
             var main = SetMaterial("Company", "Models/kit");
             SetMaterial("Opposition", "Rival");
@@ -36,8 +36,8 @@ namespace Siltline.Editor
                 bool readable = Structure.Enterable(model) && !importer.isReadable;
                 bool rigged = Enum.TryParse(model,out Role role) && Profile.Roster[(int)role].Human;
                 // None flattens a skinned model into static geometry. Import
-                // the rival bind pose, but keep takes on the shared rig only.
-                bool uniform=Array.Exists(Profile.Roster,p=>p.Human && p.RivalModel==model);
+                // alternate bind poses, but keep takes on the shared rig only.
+                bool uniform=Array.Exists(Profile.Roster,p=>p.Human && (p.RivalModel==model || p.FreeModel==model));
                 var animation = rigged || uniform ? ModelImporterAnimationType.Legacy : ModelImporterAnimationType.None;
                 bool changed = readable || importer.animationType != animation || importer.importAnimation != rigged;
                 if (readable) importer.isReadable = true;
@@ -115,13 +115,14 @@ namespace Siltline.Editor
             bool alpha = !normal && !ground && image is not ("Canopy" or "HollowCanopy" or "Grit");
             bool cutout = atlas && !normal;
             var scale = atlas || ground ? TextureImporterNPOTScale.ToLarger : TextureImporterNPOTScale.None;
-            var compression = image is "Icons" or "Print"
+            bool hud = image is "Print" or "Print_Free";
+            var compression = image == "Icons" || hud
                 ? TextureImporterCompression.Uncompressed : TextureImporterCompression.CompressedHQ;
             if ((npot && importer.npotScale != scale) || importer.maxTextureSize < size ||
                 importer.anisoLevel != 4 || importer.alphaIsTransparency != alpha || importer.textureCompression != compression ||
                 (normal && importer.textureType != TextureImporterType.NormalMap) ||
                 (cutout && (!importer.mipMapsPreserveCoverage || importer.alphaTestReferenceValue != .5f)) ||
-                (image == "Print" && (importer.mipMapsPreserveCoverage || !importer.ignoreMipmapLimit)))
+                (hud && (importer.mipMapsPreserveCoverage || !importer.ignoreMipmapLimit)))
             {
                 if (normal) importer.textureType = TextureImporterType.NormalMap;
                 if (npot) importer.npotScale = scale;
@@ -134,7 +135,7 @@ namespace Siltline.Editor
                     importer.mipMapsPreserveCoverage = true;
                     importer.alphaTestReferenceValue = .5f;
                 }
-                if (image == "Print")
+                if (hud)
                 {
                     importer.mipMapsPreserveCoverage = false;
                     importer.ignoreMipmapLimit = true;
@@ -145,9 +146,8 @@ namespace Siltline.Editor
         }
 
         // Model art contract: an FBX material slot named N uses Models/N.png (albedo, alpha
-        // as cutout) and Models/N_Normal.png when present. N_Rival.png and N_Neutral.png
-        // repaint opposing and unclaimed models; the runtime falls back to N otherwise.
-        // Materials land in Resources/Field/Materials as N, N_Rival and N_Neutral.
+        // as cutout) and Models/N_Normal.png when present. Optional _Rival, _Neutral and _Free
+        // textures get their own materials. Other models keep the shared paint.
         static Material PreparePaint(string name)
         {
             const string materials = Folder + "Materials/";
@@ -155,7 +155,7 @@ namespace Siltline.Editor
             string source = "Models/" + name;
             var normal = PrepareTexture(source + "_Normal", atlas: true);
             Material first = null;
-            foreach (var side in new[] { "", "_Rival", "_Neutral" })
+            foreach (var side in new[] { "", "_Rival", "_Neutral", "_Free" })
             {
                 var image = PrepareTexture(source + side, atlas: true);
                 if (!image)

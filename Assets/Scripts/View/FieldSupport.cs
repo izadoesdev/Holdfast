@@ -170,7 +170,7 @@ namespace Siltline
             string issue=mortar || drone ? null : SpecialistStatus(g);
             string title=mortar ? Join("Mortars  /  ",missionReach) :
                 drone ? Join("Drone  /  ",DroneReach,g.Scouting ? Phrase("  /  {0} in view",droneContacts.Count) : null) :
-                issue ?? Join(g.Stats.Name,"  /  ",Metres(team.People[0].Range));
+                issue ?? Join(g.Stats.NameFor(Game.Own.Faction),"  /  ",Metres(team.People[0].Range));
             string first=mortar ? "Red dashes   Too close" : !drone ? "Dashed ring   Range" :
                 g.Scouting ? "White dashes   Patrol" : Activity(g);
             string second=mortar ? Game.MissionPoint(g)==null && CoversDistrict(g.Position) ? DistrictReach : "Gold line   Target" :

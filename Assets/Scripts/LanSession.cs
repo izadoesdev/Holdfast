@@ -377,7 +377,7 @@ namespace Siltline
             int minutes=r.ReadInt32(), supplies=r.ReadInt32(), target=r.ReadInt32();
             bool versus=Bit(r);
             var faction=(Faction)r.ReadByte();
-            Check(faction is Faction.Union or Faction.Frontier);
+            Check(faction is Faction.Union or Faction.Frontier or Faction.FreeTowns);
             var rules=new MatchRules(mode,minutes,supplies,difficulty,target,versus,faction);
             Check((uint)map<DistrictCount && mode<=BattleMode.TownControl && difficulty<=Difficulty.Veteran &&
                 minutes>=5 && minutes<=30 && supplies>=100 && supplies<=300 && rules.TownTarget==target);

@@ -236,7 +236,7 @@ namespace Siltline
                 float labelX=move ? priority.xMax+6 : r.x+28;
                 var body=Rect.MinMaxRect(move ? priority.xMax : r.x,r.y,remove.x,r.yMax);
                 bool over=Hitbox(body,Action.ShowStudy,id:(int)step.Id);
-                if (over) hint=Join("Show in tree   /   ",StudyForecast(f,step.Id));
+                if (over) hint=Join("Show in tree   /   ",StudyForecast(f,step.Id),"   /   ",step.BenefitFor(f.Faction));
                 bool cut=Hitbox(remove,Action.RemoveStudy,Join("Remove ",step.Name," and goals that require it"),(int)step.Id);
                 Paint(r,over?raised:slate);
                 if (first+i==0) Block(r.x,r.y,3,r.height,ice);

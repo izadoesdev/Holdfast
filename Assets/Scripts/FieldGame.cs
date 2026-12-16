@@ -14,7 +14,7 @@ namespace Siltline
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
-        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
+        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel, RingBell, RingAndKeep,
         Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, SendSupply, FindGround, Care, Posture,
@@ -23,7 +23,7 @@ namespace Siltline
         AutoResearch, PrioritizeStudy, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
-        TrenchShape, Support
+        TrenchShape, Support, Aid, AidRoute, AidNext, AidSelect, BookAid, LocateAid
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -259,7 +259,6 @@ namespace Siltline
             fail = Tone(278, 165, .18f);
             Lan.Feedback+=Notify;
             Training=new Training(this);
-            hud = FieldHud.Create(this);
             ReadDistrict();
             // Direct-to-field fixtures predate the menu and exercise base conquest.
             bool fixture=SavedOptions.Check && !SavedOptions.Flag("-check-menus") &&
@@ -267,12 +266,14 @@ namespace Siltline
                 !SavedOptions.Flag("-check-lan") && !SavedOptions.Flag("-check-updates");
             int mode=fixture ? (int)BattleMode.Conquest : SavedOptions.Read("BattleMode",(int)BattleMode.TownControl);
             int rival=SavedOptions.Read("RivalCommand",(int)Difficulty.Veteran);
+            int faction=SavedOptions.Read("AlderFaction",0);
             Setup = new MatchRules((BattleMode)Mathf.Clamp(mode,0,(int)BattleMode.TownControl),
                 Mathf.Clamp(SavedOptions.Read("BattleMinutes",15),5,30),
                 Mathf.Clamp(SavedOptions.Read("BattleSupplies",100),100,300),
                 ValidDifficulty(rival) ? (Difficulty)rival : Difficulty.Veteran,
                 SavedOptions.Read("TownTarget",Town.Standard),
-                alderFaction:SavedOptions.Read("AlderFaction",0)==(int)Faction.Frontier ? Faction.Frontier : Faction.Union);
+                alderFaction:(uint)faction<=(uint)Faction.FreeTowns ? (Faction)faction : Faction.Union);
+            hud = FieldHud.Create(this);
             lens=Camera.main;
             if (!lens)
             {
@@ -1353,6 +1354,7 @@ namespace Siltline
             if (k.backquoteKey.wasPressedThisFrame) Act(Action.Overview);
             if (k.mKey.wasPressedThisFrame) Act(Action.Chart);
             if (k.uKey.wasPressedThisFrame) Act(Action.Research);
+            if (k.kKey.wasPressedThisFrame && Game.Own.FreeTowns) Act(Action.Aid);
             if (k.zKey.wasPressedThisFrame) Act(Action.Build);
             if (k.lKey.wasPressedThisFrame) Act(Action.Traffic);
             if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,First.FollowSlot(Following ? SelectedPerson : -1));
@@ -1408,7 +1410,7 @@ namespace Siltline
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
             // A sidebar destination replaces the popup on the first click.
             if (House!=null && click && !order && hit.action is Action.Menu or Action.Back or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
-                Action.Research or Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab)
+                Action.Research or Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab or Action.Aid)
                 House=null;
             if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
             {
@@ -1628,7 +1630,7 @@ namespace Siltline
                 Result(hud.PlacementReason(error),(crews > 0 ? (crews == 1 ? builder : crews+" units")+(shift ? " will build" : " to build") :
                     "Planned: the next free crew builds")+$" the {Plan.Name.ToLowerInvariant()} at {Skirmish.Grid(at)}"+
                     (linked ? $"  /  {AccessLength} m access trench queued" : "")+
-                    (ring ? "  /  "+Skirmish.WatchSummary(Watch) : ""));
+                    (ring ? "  /  "+Skirmish.WatchSummary(Watch,Game.Own.Faction) : ""));
                 if (error == null)
                 {
                     Mark(at);
@@ -1867,6 +1869,7 @@ namespace Siltline
                     break;
                 case Action.ToggleUnit: hud.ToggleUnit(); break;
                 case Action.ToggleRoster:
+                case Action.Aid when Game.Own.FreeTowns:
                 case Action.ToggleScore:
                 case Action.Traffic:
                 case Action.Chart:
@@ -1893,6 +1896,22 @@ namespace Siltline
                     if (next<=last) hud.ShowOrders(next,true);
                     break;
                 }
+                case Action.AidRoute: case Action.AidNext: case Action.AidSelect:
+                    if (hud.OpenPanel==Action.Aid) hud.BrowseAid(action,id);
+                    break;
+                case Action.LocateAid:
+                    if (View.AidPosition is Vector3 arrival)
+                    {
+                        BeginNavigation();
+                        Rig.Frame(arrival.Ground(),Game.Own.AidInTransit?.Route==AidRoute.Air ? 100 : 24);
+                    }
+                    break;
+                case Action.BookAid:
+                    if (hud.OpenPanel!=Action.Aid) break;
+                    var aid=hud.AidSelection;
+                    Result(Order(new(Request.BookAid,value:id<0 ? -1 : aid.Id){Ticket=hud.AidDelivery}).Error,
+                        id<0 ? "Standard delivery restored" : aid.Name+" requested");
+                    break;
                 case Action.ResearchBranch:
                     hud.SelectResearch(ResearchNode.For((Tech)id));
                     break;
@@ -2109,6 +2128,10 @@ namespace Siltline
                     BeginNavigation();
                     Rig.Frame(Game.BasePosition(id));
                     break;
+                case Action.RingBell: case Action.RingAndKeep:
+                    Result(Order(new(Request.RingBell,value:id,flag:action==Action.RingAndKeep)).Error,
+                        "Volunteers requested from "+Game.Towns[id].Name);
+                    break;
                 case Action.Town:
                 case Action.TownLabel:
                     BeginNavigation();
@@ -2316,7 +2339,7 @@ namespace Siltline
                         Setup=Setup.With(rival:(Difficulty)id);
                     break;
                 case Action.ChooseFaction:
-                    if (Menu==Panel.Setup && (uint)id<=(uint)Faction.Frontier)
+                    if (Menu==Panel.Setup && (uint)id<=(uint)Faction.FreeTowns)
                         Setup=Setup.With(alderFaction:(Faction)id);
                     break;
                 case Action.ChangeMode: Setup=Setup.With(mode:(BattleMode)id); break;
@@ -2379,10 +2402,10 @@ namespace Siltline
                             current.With(request,!current.Has(request));
                         string watchError=hud.WatchJob==null ? Game.WatchError(chosen) : Order(new(Request.Watch){Ticket=hud.WatchJob.Ticket,Watch=chosen}).Error;
                         if (watchError==null && hud.WatchJob==null) Watch=chosen;
-                        Result(watchError,Skirmish.WatchSummary(chosen));
+                        Result(watchError,Skirmish.WatchSummary(chosen,Game.Own.Faction));
                         break;
                     }
-                    if (Profile.Retired(request)) break;
+                    if (!Game.Own.Offers(request)) break;
                     if (!Game.Own.CanRecruit(request))
                     {
                         Act(Action.Research);
@@ -2391,12 +2414,12 @@ namespace Siltline
                     }
                     bool enable=!Game.PostRequested(ring,request);
                     Result(Order(new(Request.PostTeam,value:(int)request,flag:enable){Site=ring}).Error,enable ?
-                        $"{Profile.Roster[id].Name} requested for {ring.Name}" : $"{Profile.Roster[id].Name} request cancelled at {ring.Name}");
+                        $"{Profile.Roster[id].NameFor(Game.Own.Faction)} requested for {ring.Name}" : $"{Profile.Roster[id].NameFor(Game.Own.Faction)} request cancelled at {ring.Name}");
                     break;
                 case Action.Buy:
                     var model=Profile.Orders[id];
                     var role=model.Family;
-                    if (Profile.Retired(role)) break;
+                    if (!Game.Own.Offers(model)) break;
                     if (!Game.Own.CanRecruit(role))
                     {
                         if (!hud.ResearchOpen) Act(Action.Research);
@@ -2406,7 +2429,7 @@ namespace Siltline
                     var buy=BattleOrder.Recruit(model,hud.Station);
                     var post=buy.Site;
                     string route=post!=null ? $"{post.Parent?.Name} to {post.Name}" : Game.DepotName;
-                    Result(Order(buy).Error,$"{model.Name} / {route} / {Game.Own.DispatchSeconds(role)}s");
+                    Result(Order(buy).Error,$"{model.NameFor(Game.Own.Faction)} / {route} / {Game.Own.DispatchSeconds(role)}s");
                     break;
                 case Action.TrenchShape:
                     if (Mode==Tool.Build && Construction==Works.Trench && !DiggingIn && !Dragging &&

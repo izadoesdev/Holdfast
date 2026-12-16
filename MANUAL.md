@@ -18,9 +18,10 @@ up to 4 desktop players. **What's new** opens the release notes.
 
 ## Factions
 
-Choose **Union** or **Frontier** in **New battle**. Your opponent gets the
-other faction. On the map and scoreboard, two bars mark Union and chevrons
-mark Frontier. Friendly unit highlights are ivory for either faction.
+Choose **Union**, **Frontier** or **Free Towns** in **New battle**.
+Union faces Frontier. Both Frontier and Free Towns face Union.
+On the map and scoreboard, two upright bars mark Union, chevrons mark
+Frontier and three horizontal bars mark Free Towns.
 
 - **Union** builders work faster near stocked, uncontested bases, depots and
   outposts. This gives the same benefit as a workshop. Parking a workshop there
@@ -29,6 +30,13 @@ mark Frontier. Friendly unit highlights are ivory for either faction.
   with supplies and no delivery assignment. Detach a truck from its route to set up.
   Moving it or running out of supplies ends both services. An ambulance treats
   patients faster.
+- **Free Towns** start with a Dorna pickup and convert buildings 25% faster.
+  Press **K** to book [mutual aid](README.md#mutual-aid) for the next available
+  delivery. Change or cancel it until dispatch. In Town Control, hold a flag
+  uncontested and choose **Ring the bell** on the map to call six volunteers
+  on the next delivery. The flag goes neutral. To keep scoring, park a
+  **Branik Command** bus from **Support** inside the circle with your infantry
+  and choose **Ring & keep**. Each town answers once.
 
 ## Your first battle
 
@@ -340,7 +348,7 @@ against the AI. Players on opposing sides play versus. Each side sees
 only what its own troops report. Training is solo only.
 
 1. Use the same desktop version on every computer on the local network.
-2. The host opens **LAN → Set up game**, chooses the faction for Alder, the district and the rules, then selects **Host game**. Thorn gets the opposite faction.
+2. The host opens **LAN → Set up game**, chooses the faction for Alder, the district and the rules, then selects **Host game**. Thorn fields Frontier against Union and Union against the other two factions.
 3. Guests open **LAN** and select the game, or type the host's IPv4 address and choose **Join**.
 4. The host assigns each player to **FOB Alder** or **FOB Thorn**. For co-op, put everyone on Alder.
 5. Guests press **Ready**. If the host changes teams or settings, press **Ready** again. Once everyone is ready, the host selects **Start battle**.
@@ -348,7 +356,7 @@ only what its own troops report. Training is solo only.
 Teammates share orders, resources and research. Each player has a separate
 camera, selection and panels. Opening the guide or menu leaves the clock
 alone. Back on the field, press **Space** to pause or resume for all players.
-Everyone shares the same speed.
+Everyone shares the same speed. When you leave a local menu, field sounds resume at the current point in the battle.
 
 A disconnected guest can rejoin with the same host address. If the host
 leaves, the battle ends. See [network details](README.md#lan-co-op-and-versus).
@@ -401,6 +409,7 @@ cards. **Num** means the numeric keypad.
 | Shift | Placing work | Queue the job and keep placing. |
 | Delete / Backspace | Outside placement | Cancel unfinished work under the pointer. |
 | U | Field | Open or close Research. |
+| K | Free Towns | Open or close Aid to book a delivery or locate an incoming service. |
 | Y | Field | Shortcut to the Reaper Drone in Support. Show research, dispatch or reopen the view. |
 | WASD / Arrows / Wheel / = / - | Reaper Drone | Pan with keys and zoom with the wheel or zoom keys. |
 | Middle-drag / Home | Reaper Drone | Drag the picture or return to the station and its starting zoom. |
