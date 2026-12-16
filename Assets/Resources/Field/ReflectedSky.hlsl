@@ -90,23 +90,40 @@ half3 ValleyMist(half3 colour, float3 world)
     float2 p=(world.xz-_SiltlineGlassDrift.xy*.32)/border;
     float swell=sin(1.7*p.x-1.26*p.y)+.65*sin(3.8*p.y+2.1*p.x)+.3*cos(6.7*p.x-4.1*p.y);
 
+    // Use the wet ground left by the passing front. The red channel is
+    // for individual drop impacts and disappears as the lens pulls back.
+    half damp=SurfaceWeather(world.xz).g;
     // The sun rises in +X. Only overcast has a positive red sky offset.
-    // The moon uses the same light, so fade the layer out with daylight.
+    half overcast=saturate(_FieldSky.r*3.5);
+    half humidity=max(damp,overcast);
     half highSun=smoothstep(.27,.7,_MainLightPosition.y);
     half morning=(1-highSun)*smoothstep(0,.6,_MainLightPosition.x);
-    half overcast=saturate(_FieldSky.r*3.5);
-    half density=lerp(.04,.018,highSun)+.075*morning+.04*overcast;
+    half density=lerp(.006,.002,highSun)+.013*morning+.005*humidity;
 
-    // The river is at zero metres. Mist spreads upward as it thins.
-    // Use the surface height even on bridges, roofs and passing vehicles.
-    half layer=1-smoothstep(-.8,5.5+1.5*highSun+swell,world.y);
-    half mist=density*layer*(.76+.12*swell)*(1-_FieldSky.w);
+    // Trace back from the visible surface to the top of the shallow bank.
+    // Sample its finer streaks halfway up that ray so they cross the land
+    // in front of a slope and part around roofs and treetops.
+    float3 ray=GetViewForwardDir();
+    float column=max(0,5.5+1.5*highSun+damp+swell-world.y);
+    float path=column/max(.55,-ray.y);
+    float2 mid=p-.5*path*ray.xz/border;
+    half streak=sin(7.3*mid.x-14*mid.y+1.8*swell);
+    half bank=path*smoothstep(0,1.8,column)*(.74+.1*swell+.14*streak);
 
-    // Distance fog is already applied. Oblique rays cross more of the
-    // shallow layer than a top-down view. Keep the command map clear.
-    mist*=.55/max(.55,-GetViewForwardDir().y);
-    mist*=1-.7*smoothstep(22,92,unity_OrthoParams.y);
+    // Start separating distant ridges just before the lens's linear fog.
+    // Ease off at close zoom where the whole view spans only a few metres.
+    // The caller already applied URP fog, so leave fully fogged pixels alone.
+    float eyeDepth=-TransformWorldToView(world).z-_ProjectionParams.y;
+    float visibility=eyeDepth*unity_FogParams.z+unity_FogParams.w;
+    half farAir=smoothstep(-.28,.12,1-visibility)*smoothstep(0,14,unity_OrthoParams.y);
+    half opticalDepth=density*bank*lerp(.3,1,farAir)+farAir*(.01+.02*humidity+.016*morning);
+    half mist=(1-exp2(-opticalDepth))*saturate(visibility)*(1-_FieldSky.w);
+    mist*=1-.8*smoothstep(22,92,unity_OrthoParams.y);
+
+    // Looking into the low sun lights drifting droplets from behind.
+    half forward=Pow4(saturate(.5+.5*dot(ray,_MainLightPosition.xyz)));
     half3 air=lerp(SkyFill()*half3(.31,.38,.46),sky,.48h);
+    air+=_MainLightColor.rgb*(.095*forward*(1-.8*humidity));
     colour=lerp(colour,air,mist);
 
     // Let the outer haze disappear into the camera's clear colour.
