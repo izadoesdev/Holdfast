@@ -41,8 +41,7 @@ namespace Siltline
             if (g.Role is Role.Sniper or Role.AntiArmor && g.HasReports)
                 foreach (ref readonly var member in g.Reports)
                 {
-                    if (!member.Focused || member.Direct is not Sighting seen ||
-                        member.Condition is Condition.Dead or Condition.Unable ||
+                    if (!member.CanReport || !member.Focused || member.Direct is not Sighting seen ||
                         !Sighting.Recent(seen.At,-1,Game.Ticks) || !play.Picture.ContainsKey(seen.Key)) continue;
                     if (!latest.HasValue || seen.At>latest.Value.At) latest=seen;
                 }

@@ -75,7 +75,7 @@ namespace Siltline
         {
             foreach (ref readonly var p in people)
             {
-                if (!p.CanFollow || p.Condition==Condition.Unable) continue;
+                if (!p.CanReport) continue;
                 if (p.Direct is { } direct && IsContact(direct,now) ||
                     p.Shared is { } shared && IsContact(shared,now)) return true;
             }
@@ -150,7 +150,7 @@ namespace Siltline
             int pinned = 0, present = 0;
             foreach (var p in report.People)
             {
-                if (p.Condition is Condition.Dead or Condition.Unable || p.Recovered) continue;
+                if (!p.CanReport) continue;
                 ++present;
                 incoming |= p.UnderFire;
                 worst = Mathf.Max(worst, p.Strain);

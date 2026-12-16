@@ -265,6 +265,19 @@ namespace Siltline.Editor
             if (desk.Contacts[42].At!=17) throw new InvalidOperationException("A roll call moved the map marker");
             radio.Advance(expiry);
             if (desk.Contacts.ContainsKey(42)) throw new InvalidOperationException("A map marker outlived its report");
+
+            var cluster=new FieldHud.EnemyCluster();
+            cluster.Add(1,20,false);
+            cluster.Add(2,2,false);
+            if (cluster.First!=2 || cluster.Visible!=0) throw new InvalidOperationException("Map lost the latest report");
+            cluster.Add(3,10,true);
+            cluster.Add(4,1,false);
+            if (cluster.First!=3 || cluster.Visible!=1 || cluster.Count!=4)
+                throw new InvalidOperationException("A newer historical report replaced the visible map icon");
+            cluster.Add(5,5,true);
+            cluster.Add(6,5,true);
+            if (cluster.First!=5 || cluster.Age!=5 || cluster.Visible!=3 || cluster.Count!=6)
+                throw new InvalidOperationException("Map lost the newest visible report or changed on a tie");
         }
 
         static void SimultaneousReports(Battlefield map,Vector2 town)

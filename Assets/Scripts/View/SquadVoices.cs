@@ -588,18 +588,22 @@ namespace Siltline
         // confirmation needs a recent sighting of the same person or vehicle.
         internal bool SeesSameContact(Group caller,Group other,int? key=null)
         {
+            if (!caller.Ready || !other.Ready) return false;
             int now=game.Ticks;
             foreach (ref readonly var witness in other.Reports)
             {
-                if (witness.Direct is not Sighting seen || !game.OwnDesk.IsContact(seen,now)) continue;
+                if (!witness.CanReport || witness.Direct is not Sighting seen || !game.OwnDesk.IsContact(seen,now)) continue;
                 if (key.HasValue)
                 {
                     if (seen.Key==key.Value) return true;
                     continue;
                 }
                 foreach (ref readonly var member in caller.Reports)
+                {
+                    if (!member.CanReport) continue;
                     if ((member.Direct?.Key==seen.Key && Sighting.Recent(member.SawAt,-1,now)) ||
                         (member.Shared?.Key==seen.Key && Sighting.Recent(-1,member.HeardAt,now))) return true;
+                }
             }
             return false;
         }

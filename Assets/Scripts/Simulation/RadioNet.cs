@@ -188,7 +188,7 @@ namespace Siltline
             foreach (var p in report.People)
             {
                 injuries+=p.Injuries;
-                if (p.Condition is Condition.Dead or Condition.Unable || p.Recovered) continue;
+                if (!p.CanReport) continue;
                 ++present;
                 incoming|=p.UnderFire;
                 worst=Mathf.Max(worst,p.Strain);

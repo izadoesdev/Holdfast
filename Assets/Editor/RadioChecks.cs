@@ -482,15 +482,26 @@ namespace Siltline.Editor
                 Distress(game.Ticks+1,Say.Surrounded);
                 Distress(game.Ticks+401,Say.Swarmed);
                 var scout=game.StageCheck(1,Role.Scout,Open(start+Vector2.up*30),"Scout 01");
+                var observer=game.Groups[scout.Id];
+                var caller=game.Groups[third.Id];
+                var witness=scout.People[0];
                 bool Confirms(int key,int age)
                 {
-                    scout.Leader.Seen=new Sighting(key,game.Ticks-age,"Scout",start,Vector2.up,Role.Line);
-                    var observer=game.Groups[scout.Id];
-                    observer.People[0]=new PersonReport(scout.Leader,game.Ticks);
-                    return voices.SeesSameContact(game.Groups[third.Id],observer);
+                    witness.Seen=new Sighting(key,game.Ticks-age,"Scout",start,Vector2.up,Role.Line);
+                    observer.People[0]=new PersonReport(witness,game.Ticks);
+                    return voices.SeesSameContact(caller,observer);
                 }
                 Check(!Confirms(999,0) && !Confirms(1,200) && Confirms(1,0),
                     "unrelated, stale or shared contacts wrongly confirmed");
+                witness.Health=Condition.Unable;
+                observer.People[0]=new PersonReport(witness,game.Ticks);
+                Check(observer.People[0].Direct?.Key==1 && !voices.SeesSameContact(caller,observer,1) &&
+                    !voices.SeesSameContact(caller,observer) && !voices.SeesSameContact(observer,caller),
+                    "an inactive witness confirmed a contact or lost its history");
+                scout.People[1].Seen=witness.Seen;
+                observer.People[1]=new PersonReport(scout.People[1],game.Ticks);
+                Check(voices.SeesSameContact(caller,observer,1) && voices.SeesSameContact(observer,caller),
+                    "a second witness could not confirm the same contact");
                 FieldChecks.WriteAudio("RadioNet",recording,22050);
                 Debug.Log("RADIO transcript: "+Transcript(heard));
                 return $"{net.Serial} calls, {voices.Spoken} lines spoken ({voices.Recorded} local), {voices.Dropped} dropped as stale or superseded, " +

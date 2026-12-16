@@ -54,11 +54,23 @@ namespace Siltline
         // Faded in from the field view outwards (FieldCamera.Wideness).
         float wideness;
         // Enemy reports merged by screen position, rebuilt each frame.
-        struct EnemyCluster
+        internal struct EnemyCluster
         {
             public Vector2 At;
-            public int Count, Age, First;
-            public bool InSight;
+            public int Count, Age, First, Visible;
+
+            internal void Add(int key,int age,bool seen)
+            {
+                // Keep the anchor fixed, but prefer a visible report for the icon and source.
+                bool live=Visible>0;
+                if (Count==0 || (seen==live ? age<Age : seen))
+                {
+                    First=key;
+                    Age=age;
+                }
+                ++Count;
+                if (seen) ++Visible;
+            }
         }
         int[] contactKeys = new int[256], contactOrder = new int[256];
         int contactCount;
@@ -556,12 +568,10 @@ namespace Siltline
                 ref var cluster=ref enemies[m];
                 if (m == clusters)
                 {
-                    cluster=new EnemyCluster { At=q, Age=int.MaxValue };
+                    cluster=new EnemyCluster { At=q };
                     ++clusters;
                 }
-                ++cluster.Count;
-                if (age < cluster.Age) { cluster.Age = age; cluster.First = c.Key; }
-                cluster.InSight |= seen;
+                cluster.Add(c.Key,age,seen);
             }
             // Reports never claim a click. Only inspect the nearest one on unclaimed ground.
             int over = -1;
@@ -582,7 +592,7 @@ namespace Siltline
                 var c = play.Picture[cluster.First];
                 bool hot = m == over;
                 Dot(p,27,hot ? raised : ink);
-                float left = cluster.InSight ? 1 : 1-Mathf.Clamp01(cluster.Age/(float)CommandPost.Expiry);
+                float left = cluster.Visible>0 ? 1 : 1-Mathf.Clamp01(cluster.Age/(float)CommandPost.Expiry);
                 // A full report ring is already on the sheet. Only a fading
                 // report needs a partial arc built from individual strokes.
                 Dot(p,26,left==1 ? accent : Fade(accent,.28f),true);
@@ -608,7 +618,8 @@ namespace Siltline
                     hint=Join(cluster.Count>1 ? Phrase("{0} enemies",cluster.Count) : ContactName(c),"  /  Live view");
                 else if (hot)
                     hint=Join(cluster.Count>1 ? Phrase("{0} enemy reports",cluster.Count) : ContactName(c),"  /  ",c.Source,
-                        cluster.InSight ? "  /  In sight" : Join("  /  Last seen at ",Clock(c.At)));
+                        cluster.Visible==0 ? Join("  /  Last seen at ",Clock(c.At)) :
+                        cluster.Visible==cluster.Count ? "  /  In sight" : Phrase("  /  {0} in sight",cluster.Visible));
             }
             opacity = 1;
             counterGlyphs = glyphs-drawn;

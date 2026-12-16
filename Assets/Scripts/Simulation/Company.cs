@@ -335,6 +335,7 @@ namespace Siltline
         public int HeardAt => shared?.Value.At ?? -1;
         public readonly bool Sheltered, Recovered, Running, Smoking, Pinned;
         internal bool CanFollow => Condition!=Condition.Dead && !Recovered;
+        internal bool CanReport => CanFollow && Condition!=Condition.Unable;
         // A wounded member on the ground still has a position of their own.
         // During a carry only the helper supplies a point for field interaction.
         internal bool OnField => CanFollow && Duty!=Duty.Evacuated;
