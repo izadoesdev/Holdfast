@@ -21,9 +21,11 @@ Use OpenAI Codex exclusively for Astra, including council seats. In T3 use `prov
 
 Find the root cause before patching a symptom. Trace consumers back to the owning rule, asset generator or shared state. Keep one implementation of the rule, simplify its callers and check both the failure and the recovery.
 
-Run independent items in parallel with one writer per surface. Implement small changes quickly and hand them over as soon as the diff is ready. During iteration use source and diff review. Run a narrow functional check only when needed to unblock implementation. Skip routine suites, repeated compiles, individual player builds and test-only assignments. Defer all performance work, including profiling, load tests, shader timing, benchmarks and budget investigations, until the changes are integrated at the very end.
+Run independent items in parallel with one writer per surface. Keep each category lead and its Astra subagents in persistent T3 threads. Have independent subagents implement a fix and challenge it with a competing approach. The lead traces the whole player action, compares both approaches against the same failure and recovery cases, resolves concrete objections and checks adjacent consumers. Keep changes small and send reviewed increments as they land. Continue through the remaining issues in the category before closing it.
 
-Return one handoff per item with the change and any existing evidence. Interrupt the lead sooner only for a blocker or a decision that changes the work.
+During iteration use source and diff review. Run a narrow functional check only when needed to unblock implementation. Skip routine suites, repeated compiles, individual player builds and test-only assignments. Defer all performance work, including profiling, load tests, shader timing, benchmarks and budget investigations, until the changes are integrated at the very end.
+
+Consolidate the evidence, rejected alternatives and outstanding risks in one final handoff per category. Flag blockers and ownership conflicts as soon as they appear.
 
 The integrator checks both the Siltline project and its parent workspace for stopped or waiting assignments, including child threads. Compare each handoff with current source. Resume useful unfinished work with one owner, or record the specific dependency and owner. Archive finished assignments and superseded attempts after confirming the replacement. Never count a stopped attempt as verification. Keep active, blocked and partially verified work open. Preserve branches and evidence. Resolve handoff recommendations against current source, archive completed threads and remove their clean worktrees. Preserve outstanding edits before removing a checkout. Keep the shared verification worktree available.
 
