@@ -327,10 +327,12 @@ a dedicated squad.
 
 ## Map views
 
-Zoom out to see control fade in automatically on the terrain and minimap.
+Pull back to the district view to see control fade in on the terrain and
+minimap. It stays visible all the way out. Choose **Keep control visible**
+to see it up close too.
 The **Control** tab shows the same estimate. Mint marks friendly ground,
 coral marks enemy ground and amber marks contested ground. Neutral ground
-stays clear. The terrain overlay fades out again at wide zoom. Pin it with **Keep control visible** or use the minimap.
+stays clear.
 
 The estimate uses known bases, towns held by either side and the last
 30 seconds of unit reports. Claims remain when a unit moves away. Live opposing reports contest the ground, and the last uncontested owner keeps it if both sides withdraw. Control extends farther along roads. Steep slopes

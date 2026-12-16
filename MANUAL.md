@@ -198,7 +198,10 @@ the main FOB provides the lab. [All research branches](README.md#research).
 **Units** and **Map** show the latest reports. A gold order is waiting
 for a reply.
 
-Zoom out to see estimated control appear on the terrain and minimap. At the widest views, the colors fade off the terrain and stay on the minimap. Reported ground stays claimed when a unit leaves. If both sides leave a contested area, the last uncontested owner keeps it. **Map → Control** shows the same estimate. Mint
+Pull back to the district view to see estimated control on the terrain
+and minimap. The colors stay visible at the widest zoom. Reported ground
+stays claimed when a unit leaves. If both sides leave a contested area,
+the last uncontested owner keeps it. **Map → Control** shows the same estimate. Mint
 marks friendly ground, coral marks enemy ground and amber marks contested
 ground. Neutral ground stays clear. Inside each capture circle, the flag
 decides control.

@@ -55,9 +55,14 @@ namespace Siltline
 
         internal float TerritoryOpacity => play.Minimal || play.InAir || play.Modal || ExpandedMap ||
             play.Mode!=Tool.Select || Pinned==MapLayer.Supply ? 0 : Pinned==MapLayer.Control ? 1 : zoomControl;
-        // Keep the overview map useful after the field has faded to unobstructed terrain.
-        internal float GroundOpacity => Pinned==MapLayer.Control ? TerritoryOpacity :
-            TerritoryOpacity*Mathf.SmoothStep(1,0,Mathf.InverseLerp(62,88,play.Rig.Span));
+        internal float GroundOpacity => Shader.GetGlobalFloat(territoryWeight);
+
+        // Ease wheel steps into district view. Jumping back to a unit clears the overlay immediately.
+        internal static float ControlFade(float span,float current,float elapsed)
+        {
+            float target=Mathf.SmoothStep(0,1,Mathf.InverseLerp(150,300,span));
+            return target==0 ? 0 : Mathf.MoveTowards(current,target,elapsed*10);
+        }
 
         const int Cell=4, Across=Battlefield.Width/Cell, Down=Battlefield.Height/Cell;
         const int ReportLife=600, InspectReach=60, BorderLevel=128, SurveyTicks=5;
@@ -294,11 +299,10 @@ namespace Siltline
             // Record the journey even at close zoom. Upload only for a visible survey.
             RefreshFieldControl();
             if (play.Paused) frontStart=Game.Ticks-SurveyTicks;
-            // Start beyond opening zoom. Ease even a wheel step that skips the band.
-            float target=Mathf.SmoothStep(0,1,Mathf.InverseLerp(42,50,play.Rig.Span));
-            zoomControl=Mathf.Min(target,zoomControl+Time.unscaledDeltaTime*10);
-            Shader.SetGlobalFloat(territoryWeight,GroundOpacity);
-            if (TerritoryOpacity==0 && !(ExpandedMap && layer==MapLayer.Control)) return;
+            zoomControl=ControlFade(play.Rig.Span,zoomControl,Time.unscaledDeltaTime);
+            float weight=TerritoryOpacity;
+            Shader.SetGlobalFloat(territoryWeight,weight);
+            if (weight==0 && !(ExpandedMap && layer==MapLayer.Control)) return;
             if (territoryDirty)
             {
                 territory.SetPixels32(fronts);
@@ -312,7 +316,7 @@ namespace Siltline
         {
             // Negative U selects the same survey in Ink without touching the
             // portrait atlas or spending one canvas quad per row of cells.
-            Paint(chart,Fade(white,ExpandedMap?1:TerritoryOpacity),new Rect(-2*sheetWidth,0,sheetWidth,SheetHeight));
+            Paint(chart,Fade(Color.white,ExpandedMap?1:TerritoryOpacity),new Rect(-2*sheetWidth,0,sheetWidth,SheetHeight));
         }
 
         void ControlMarkers(Rect space)
