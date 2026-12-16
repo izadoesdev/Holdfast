@@ -95,9 +95,11 @@ namespace Siltline
             int dress=f.Person.Dress;
             if (leg) return dress is 1 or 3 or 4 ? 24 : 0;
             if (dress is 2 or 4) return 5;
-            if (dress is 1 or 5) return f.Wear.Model==Role.Scout ? 32 : 24;
-            return f.Wear.Model switch {
-                Role.Medic=>37, Role.Engineer=>2, Role.Drone or Role.Scout or Role.AntiArmor=>33,
+            // Art/people.py dresses drone operators in the scout uniform.
+            var uniform=f.ModelRole==Role.Drone ? Role.Scout : f.ModelRole;
+            if (dress is 1 or 5) return uniform==Role.Scout ? 32 : 24;
+            return uniform switch {
+                Role.Medic=>37, Role.Engineer=>2, Role.Scout or Role.AntiArmor=>33,
                 Role.Sniper=>24, Role.Specialist=>30, _=>32
             };
         }
