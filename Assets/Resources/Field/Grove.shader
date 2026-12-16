@@ -49,40 +49,64 @@ Shader "Siltline/Grove"
 
             // Art/valley.py packs the distant crowns into the right half of
             // the birch swatch. Classify by UV so filtering can't light wood.
-            half LeafWeight(float2 uv)
+            half LeafWeight(float2 uv, out half sheetWeight)
             {
                 float2 grid=float2(uv.x,1-uv.y)*float2(4,8);
                 int tile=int(grid.y)*4+int(grid.x);
+                float2 pixel=fwidth(grid);
+                float footprint=max(pixel.x,pixel.y);
+                sheetWeight=0;
                 if (tile==3 || (tile==7 && grid.x<3.5) || (tile>=12 && tile<=14)) return 0;
 
-                // Sprays run from the shaded stem to the exposed tips.
                 half tip=1-smoothstep(.15,.9,frac(grid.y));
-                if (tile>=11 && tile<28) return .8h*tip; // grass, reeds and crops
+                if (tile>=11 && tile<28)
+                {
+                    // Upright crops keep a single sheet down to a few pixels.
+                    sheetWeight=.75h*(1-smoothstep(.035,.16,footprint));
+                    return .8h*tip;
+                }
+
+                // As sprays shrink, converge on a shared mix of tips and
+                // stems. A crown occupies a quarter swatch on each axis.
+                half detail=1-smoothstep(.015,.065,footprint*(tile==7 ? 4 : 1));
                 bool needles=tile<3 || tile==31;
                 if (tile==7)
                 {
-                    // Each crown mixes tips and stems. The first three cells
-                    // in CROWN_CELLS are fir, leader and spruce.
-                    int2 cell=int2((grid-float2(3.5,1))*4);
-                    needles=cell.y*2+cell.x<3;
-                    tip=.5h;
+                    // CROWN_CELLS starts with fir, leader and spruce. The
+                    // sprays point outwards from each dense, overlapping hub.
+                    float2 cell=(grid-float2(3.5,1))*4;
+                    needles=int(cell.y)*2+int(cell.x)<3;
+                    float2 offset=frac(cell)-.5;
+                    tip=smoothstep(.025,.18,dot(offset,offset));
                 }
+                else sheetWeight=.35h*detail;
+                tip=lerp(.5h,tip,detail);
                 return (needles ? .42h : 1.0h)*lerp(.4h,1.0h,tip);
             }
 
             half3 TransmittedSun(float2 uv, InputData data, SurfaceData surface)
             {
+                // Opposite sides share the authored shading normal. Only
+                // transmission needs the plane of the wind-bent spray.
+                half3 sheet=SafeNormalize(cross(ddx(data.positionWS),ddy(data.positionWS)));
+                half sheetWeight;
+                half weight=LeafWeight(uv,sheetWeight);
                 AmbientOcclusionFactor ao=CreateAmbientOcclusionFactor(data,surface,IsSurfaceTypeTransparent());
                 Light sun=GetMainLight(data,CalculateShadowMask(data),ao,ReceiveShadows(),IsSurfaceTypeTransparent());
-                if (!IsMatchingLightLayer(sun,GetMeshRenderingLayer())) return 0;
+                if (weight<=0 || !IsMatchingLightLayer(sun,GetMeshRenderingLayer())) return 0;
 
-                // Both sides share the wind-transformed canopy normal. A broad
-                // forward lobe also catches upright blades under a low sun.
+                // Light crosses the sheet when sun and eye are on opposite
+                // sides. The product fades edge-on blades whichever side faces us.
+                half through=saturate(-dot(sheet,sun.direction)*dot(sheet,data.viewDirectionWS));
                 half facing=dot(data.normalWS,sun.direction);
+                half canopy=saturate(-facing)*saturate(dot(data.normalWS,data.viewDirectionWS));
+                half back=lerp(canopy,through,sheetWeight);
                 half towardSun=saturate(.5h-.5h*dot(data.viewDirectionWS,sun.direction));
-                half scatter=.16h*saturate(-facing)+.48h*Pow4(towardSun)*(1-saturate(facing));
-                half beam=sun.distanceAttenuation*sun.shadowAttenuation*(1-_FieldSky.w);
-                return surface.albedo*half3(.93h,1,.56h)*sun.color*(beam*scatter*LeafWeight(uv));
+                half scatter=.23h*back+(.36h+.2h*back)*Pow4(towardSun)*(1-saturate(facing));
+                // Keep URP's indirect fill in shade without treating its
+                // residual shadow brightness as an unobstructed beam.
+                half beam=sun.distanceAttenuation*sun.shadowAttenuation*sun.shadowAttenuation*(1-_FieldSky.w);
+                return surface.albedo*half3(.93h,1,.56h)*sun.color*(beam*scatter*weight);
             }
 
             URP_LIGHT_ACCUM4 GroveFragment(Varyings input) : SV_Target
