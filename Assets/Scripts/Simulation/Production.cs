@@ -230,7 +230,7 @@ namespace Siltline
             Refund(f,index);
             // Cancelling the last purchase must not buy the same team again
             // on the next network tick, including an original one-off order.
-            if (item.Outpost is Site post && PostAssignment(post,item.Role)==null)
+            if (item.Outpost is Site post && !PostCovered(post,item.Role))
                 SetPostRequest(post,item.Role,false);
         }
 
@@ -276,6 +276,13 @@ namespace Siltline
                 if (item.Source.Lost || item.Outpost?.Lost==true) { Refund(f,i); continue; }
                 if (item.Waiting) continue;
                 if (item.Left>0 && --item.Left>0) continue;
+                // A team can recover between the last staffing review and
+                // dispatch. Refund the spare order and keep the request.
+                if (item.Outpost is Site post && item.Request!=null && PostCovered(post,item.Role,item.Request))
+                {
+                    Refund(f,i);
+                    continue;
+                }
                 if (item.BlockedSince>=0 && (Ticks-item.BlockedSince)%Production.TicksPerSecond!=0) continue;
                 if (item.Fleet)
                 {

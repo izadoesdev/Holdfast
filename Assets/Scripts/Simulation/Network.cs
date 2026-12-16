@@ -579,6 +579,22 @@ namespace Siltline
             return false;
         }
 
+        // Present reserves a place for each mobile member, including those
+        // still walking in. Incapacitated occupants need their own seats.
+        static (int seats,bool staffed) PostOccupancy(Group group,Site post)
+        {
+            int seats=group.Present;
+            bool staffed=false;
+            if (group.Held>0)
+                foreach (ref readonly var member in group.Reports)
+                {
+                    if (member.Building!=post.Host.Id) continue;
+                    if (member.Condition is Condition.Dead or Condition.Unable) ++seats;
+                    else staffed=true;
+                }
+            return (seats,staffed);
+        }
+
         // Show the actual team, including a player assignment that satisfies
         // a request. Prefer the team already there if another is on the way.
         public Group PostGroup(Site post,Role role)
@@ -590,7 +606,7 @@ namespace Siltline
                 if (team.Role!=role) continue;
                 var g=Desk(team.Side).Units[team.Id];
                 if (!BoundFor(team,g,post) || Gone(team)) continue;
-                if (g.Garrison==post.Host.Id && g.Held>0 && g.Target==post.Host.Id) return g;
+                if (g.Target==post.Host.Id && PostOccupancy(g,post).staffed) return g;
                 if (found==null || g.Target==post.Host.Id || team.ExitPost==post) found=g;
             }
             return found;
@@ -604,6 +620,9 @@ namespace Siltline
             return null;
         }
 
+        bool PostCovered(Site post,Role role,StaffRequest skip=null) =>
+            PostGroup(post,role)!=null || PostPurchase(post,role,skip)!=null;
+
         // Countdown to dispatch at this FOB, then an approximate walk from
         // the last radio fix. Other FOBs work in parallel.
         public int PostEta(Site post,Role role)
@@ -612,33 +631,29 @@ namespace Siltline
             var g=PostGroup(post,role);
             if (g!=null)
             {
-                if (g.Garrison==post.Host.Id && g.Held>0) return g.Target==post.Host.Id ? 0 : -1;
+                if (PostOccupancy(g,post).staffed) return g.Target==post.Host.Id ? 0 : -1;
                 if (g.ReportedAt<0 || !g.Ready) return -1;
                 return Mathf.Max(1,Mathf.CeilToInt(Vector2.Distance(g.Position,post.Host.Door)/g.Stats.Speed));
             }
             return Of(post.Side).DispatchEstimate(PostPurchase(post,role)).seconds;
         }
 
-        string PostAssignment(Site post,Role role,StaffRequest skip=null)
-        {
-            var g=PostGroup(post,role);
-            if (g!=null)
-            {
-                if (g.Garrison==post.Host.Id && g.Held>0)
-                    return g.Holding ? "Holding" : g.Target==post.Host.Id ? "On duty" : "Leaving";
-                return "En route";
-            }
-            var item=PostPurchase(post,role,skip);
-            if (item==null) return null;
-            if (Of(post.Side).DispatchEstimate(item).blocked is string reason) return reason;
-            if (item.Request?.Team?.Wiped==true) return item.Waiting ? "Replacement queued" : "Replacing";
-            return item.Waiting ? "Queued" : "Preparing";
-        }
-
         public string PostStatus(Site post,Role role)
         {
             if (!AvailablePost(post)) return "Outpost unavailable";
-            if (PostAssignment(post,role) is string assignment) return assignment;
+            var g=PostGroup(post,role);
+            if (g!=null)
+            {
+                if (PostOccupancy(g,post).staffed)
+                    return g.Holding ? "Holding" : g.Target==post.Host.Id ? "On duty" : "Leaving";
+                return "En route";
+            }
+            if (PostPurchase(post,role) is { } item)
+            {
+                if (Of(post.Side).DispatchEstimate(item).blocked is string reason) return reason;
+                if (item.Request?.Team!=null) return item.Waiting ? "Replacement queued" : "Replacing";
+                return item.Waiting ? "Queued" : "Preparing";
+            }
             var crew=CrewOf(post.Host);
             var request=RequestFor(crew,role);
             return request==null ? null : !crew.Auto ? "Requests paused" : request.Waiting ?? "Requested";
@@ -649,7 +664,7 @@ namespace Siltline
             if (Ticks<request.Due) return;
             // A player may send a team after the automatic purchase. Release
             // that purchase while it's still queued and can be refunded.
-            bool covered=PostAssignment(post,request.Role,request)!=null;
+            bool covered=PostCovered(post,request.Role,request);
             if (request.Training!=null)
             {
                 if (covered) RefundTraining(request);
@@ -687,7 +702,7 @@ namespace Siltline
             {
                 var report=reports[team.Id];
                 if (BoundFor(team,report,post))
-                    places-=Mathf.Max(report.Present,report.Held);
+                    places-=PostOccupancy(report,post).seats;
             }
             return Mathf.Max(0,places);
         }
