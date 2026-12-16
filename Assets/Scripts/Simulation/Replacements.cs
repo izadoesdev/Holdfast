@@ -4,8 +4,45 @@ namespace Siltline
 {
     internal sealed partial class Section
     {
-        internal Site ReplacementBase;
+        internal (Site Base,int Key,int Order) Replacement;
         internal int ReplacementDue;
+        internal Person ActingLeader { get; private set; }
+        internal int HandoverTicks { get; private set; }
+
+        internal void AdmitRecruit(Person recruit,int tick)
+        {
+            // A lower slot normally takes command. Keep the survivor's position
+            // and radio role until the two can meet during a quiet stop.
+            var leader=Leader;
+            if (recruit.Slot<leader.Slot)
+            {
+                ActingLeader=leader;
+                HandoverTicks=0;
+            }
+            People[recruit.Slot]=recruit;
+            LocalReports[recruit.Slot]=new PersonReport(recruit,tick);
+            NextReport=tick+1;
+            Replacement=default;
+            ReplacementDue=0;
+        }
+
+        internal void ReviewHandover(int tick,bool quiet)
+        {
+            if (ActingLeader==null) return;
+            var next=FirstMobile;
+            if (ActingLeader.Mobile && ActingLeader!=next)
+            {
+                if (!quiet || (next.Position-ActingLeader.Position).sqrMagnitude>=4*4)
+                {
+                    HandoverTicks=0;
+                    return;
+                }
+                if (++HandoverTicks<2*Production.TicksPerSecond) return;
+            }
+            ActingLeader=null;
+            HandoverTicks=0;
+            NextReport=tick;
+        }
     }
 
     public sealed partial class Skirmish
@@ -22,16 +59,19 @@ namespace Siltline
             int radius=20+f.Bonus(Tech.Reception);
             foreach (var s in Teams(f.Side))
             {
-                if (!s.Stats.Human || s.Party>=0 || s.Wiped || s.Safe || s.Isolated) continue;
+                if (!s.Stats.Human || s.Party>=0) continue;
                 var g=desk.Units[s.Id];
                 int cost=(s.Stats.Cost+s.Stats.Members-1)/s.Stats.Members;
                 if (f.Learned(Tech.Cadre)) cost=Mathf.RoundToInt(cost*(100-f.Bonus(Tech.Cadre))/100f);
-                var vacancy=g.Dead>0 && !g.Pending && f.Personnel>0 && f.Supplies>=cost
+                var vacancy=!s.Wiped && !s.Safe && !s.Isolated && g.Dead>0 && !g.Pending && f.Personnel>0 && f.Supplies>=cost
                     ? Vacancy(s,g) : null;
                 var site=vacancy==null ? null : ReplacementSite(f,s,radius);
-                if (site!=s.ReplacementBase)
+                // A different vacancy or accepted order cannot inherit time
+                // spent assembling an earlier replacement at the same FOB.
+                var muster=site==null ? default : (site,vacancy.Key,s.LastOrder);
+                if (muster!=s.Replacement)
                 {
-                    s.ReplacementBase=site;
+                    s.Replacement=muster;
                     s.ReplacementDue=site==null ? 0 : Ticks+(f.Learned(Tech.Replacements) ? ReplacementTicks/2 : ReplacementTicks);
                 }
                 if (site==null || Ticks<s.ReplacementDue || !EntryPoint(f,s,site,radius,out var at)) continue;
@@ -49,11 +89,8 @@ namespace Siltline
                 {
                     Experience=f.Bonus(Tech.ReliefTraining), LastOrder=s.LastOrder
                 };
-                people[index]=s.People[recruit.Slot]=recruit;
-                s.LocalReports[recruit.Slot]=new PersonReport(recruit,Ticks);
-                s.NextReport=Ticks+1;
-                s.ReplacementBase=null;
-                s.ReplacementDue=0;
+                people[index]=recruit;
+                s.AdmitRecruit(recruit,Ticks);
                 f.Supplies-=cost;
                 --f.Personnel;
                 desk.LogAt(Ticks,$"{s.Call} / {name} joined at {site.Name} (-{cost} supplies, -1 personnel)");
@@ -71,7 +108,7 @@ namespace Siltline
                     // Wait for recovery AND its radio confirmation, so even a
                     // delayed roll call records the loss before we fill the slot.
                     ref readonly var report=ref g.Reports[p.Slot];
-                    if (vacancy==null && p.Recovered && p.Helper==null && report.Key==p.Key &&
+                    if ((vacancy==null || p.Key==s.Replacement.Key) && p.Recovered && p.Helper==null && report.Key==p.Key &&
                         report.Condition==Condition.Dead && report.Recovered) vacancy=p;
                 }
                 else if (!p.HasTeamOrder || p.TravelPending || p.Inside || p.UnderFire(Ticks) || p.HasNews(Ticks) ||
@@ -84,17 +121,13 @@ namespace Siltline
         {
             foreach (var site in f.Sites)
             {
-                if (site.Side!=f.Side || site.Type!=Works.ForwardBase || site.Lost || site.Capture>0 ||
+                if (site.Side!=f.Side || site.Type!=Works.ForwardBase || site.Lost || Contested(site) ||
                     (site!=f.Sites[0] && (f.Sites[0].Lost || site.Run?.Linked!=true))) continue;
-                bool safe=true;
+                bool assembled=true;
                 foreach (var p in s.People)
                     if (p.Health!=Condition.Dead && DistanceSquared(p.Position,site.Position)>radius*radius)
-                    { safe=false; break; }
-                if (!safe) continue;
-                foreach (var p in people)
-                    if (p.Team.Side!=f.Side && p.Mobile && !p.Team.Isolated &&
-                        DistanceSquared(p.Position,site.Position)<32*32) { safe=false; break; }
-                if (safe) return site;
+                    { assembled=false; break; }
+                if (assembled) return site;
             }
             return null;
         }

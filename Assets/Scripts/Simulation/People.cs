@@ -1182,7 +1182,7 @@ namespace Siltline
                 return;
             }
             bool changed=watchOrder!=LastOrder;
-            if (!changed && tick<nextWatch && (RearWatch==null || RearWatch.FreeToWatch(tick))) return;
+            if (!changed && tick<nextWatch && (RearWatch==null || RearWatch!=Leader && RearWatch.FreeToWatch(tick))) return;
             watchOrder=LastOrder;
             nextWatch=tick+12+Id%5;
             var guide=Leader;
@@ -1296,7 +1296,9 @@ namespace Siltline
             !p.Short && !p.Delayed && !p.UnderFire(tick) && !p.HasNews(tick) && tick>=p.DiveUntil &&
             (p.Goal-p.Position).sqrMagnitude>49;
 
-        public Person Leader
+        public Person Leader => ActingLeader is { Mobile:true } ? ActingLeader : FirstMobile;
+
+        Person FirstMobile
         {
             get
             {

@@ -423,6 +423,7 @@ namespace Siltline
             }
             if (s.Stats.Human)
             {
+                s.ReviewHandover(Ticks,quiet);
                 s.BreakStep(Ticks,quiet);
                 s.WatchStep(Ticks);
             }
@@ -861,10 +862,16 @@ namespace Siltline
                 var post=Desk(f.Side);
                 Mix(post.Fatalities);
                 foreach (var c in post.Contacts.Values) { Mix(c.Key); Mix(c.At); Real(c.Position.x); Real(c.Position.y); }
-                foreach (var g in post.Units) { Mix(g.Issued); Mix(g.Acknowledged); Mix(g.ReportedAt); Mix(g.Garrison); }
+                foreach (var g in post.Units) { Mix(g.Issued); Mix(g.Acknowledged); Mix(g.ReportedAt); Mix(g.Garrison); Mix(g.LeaderSlot); }
                 foreach (var s in Teams(f.Side))
                 {
                     Mix(s.Stats.OrderId); Mix(s.Reserve); Real(s.Spacing); Mix(s.NextAreaEvent);
+                    Mix(s.ActingLeader?.Key ?? -1); Mix(s.HandoverTicks);
+                    if (s.Replacement.Base!=null)
+                    {
+                        Mix(f.Sites.IndexOf(s.Replacement.Base)); Mix(s.Replacement.Key);
+                        Mix(s.Replacement.Order); Mix(s.ReplacementDue);
+                    }
                     if (s.Holding) Mix(-1);
                     if (s.Surrendered) Mix(-2);
                     if (s.BreakingSince>=0) Mix(s.BreakingSince);

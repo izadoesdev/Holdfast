@@ -244,6 +244,9 @@ To order new teams, choose **Add** before or during construction, or
 starts queuing planned teams five seconds after construction and charges
 for each as it enters the queue.
 
+An incapacitated occupant keeps their seat but cannot cover a shift.
+If nobody in a requested team can serve, the base orders relief when
+there are enough free seats. Recovery before dispatch refunds that order.
 The base replaces requested teams at full cost. **Cancel** refunds a queued
 order. **Stop** ends replacements and recalls the team the base sent.
 It leaves teams you sent yourself in place. Giving a requested team another
@@ -634,7 +637,11 @@ the radio log reports each unit's first casualties and its losses once per
 report rather than each soldier. Death is permanent. After recovery
 and reporting, a depleted foot unit can take a replacement after 10 quiet
 seconds together at an active, supplied FOB. **Relief crews** cuts this to
-five seconds. Each replacement costs one person and the unit's per-member
+five seconds. A capture in progress or a recent enemy report near the FOB
+interrupts the muster. A new assignment starts a fresh countdown. When a
+replacement is next in line to lead, the acting leader stays in charge
+until the two are within four metres for two quiet seconds.
+Each replacement costs one person and the unit's per-member
 supply cost rounded up. **Reserve cadre** discounts that cost by 20% and
 **Induction** gives replacements 12 starting XP.
 

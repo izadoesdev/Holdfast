@@ -77,6 +77,81 @@ namespace Siltline.Editor
                 "Trained rest did not help an exhausted recruit in a trench");
         }
 
+        static void CommandHandover()
+        {
+            var game=new Skirmish(Vale.Load());
+            game.StageEncounter(0);
+            var team=game.Sections(1)[0];
+            var lost=team.Leader;
+            lost.Health=Condition.Dead;
+            Recover(game,lost);
+            game.Company.Personnel=1;
+            game.Company.Supplies=14;
+            Advance(game,80);
+            Require(team.ReplacementDue>game.Ticks,"Missing command replacement");
+            var acting=team.Leader;
+            acting.FireUntil=team.ReplacementDue+60;
+            Advance(game,team.ReplacementDue-game.Ticks-1);
+            var before=team.Position;
+            game.Tick();
+            Require(team.People[0]!=lost && team.Leader==acting && (team.Position-before).sqrMagnitude<.01f,
+                "Recruit moved the command point during contact");
+            Advance(game,50);
+            var group=game.Groups[team.Id];
+            Require(team.Leader==acting && group.LeaderSlot==acting.Slot && group.Reports[0].Key==team.People[0].Key,
+                "The first roll call missed the recruit or transferred command during contact");
+            int lastReport=group.Reports[acting.Slot].At;
+            for (int i=0;i<80 && group.LeaderSlot==acting.Slot;i++) game.Tick();
+            Require(team.Leader==team.People[0] && group.LeaderSlot==0,"Quiet team did not hand over");
+            Require(group.Reports[acting.Slot].At>=lastReport,"Handover replayed an older member report");
+        }
+
+        static void BaseReports(bool reported)
+        {
+            var game=new Skirmish(Vale.Load());
+            game.StageEncounter(0);
+            var team=game.Sections(1)[0];
+            var lost=team.People[1];
+            lost.Health=Condition.Dead;
+            Recover(game,lost);
+            game.Company.Personnel=1;
+            game.Company.Supplies=14;
+            Advance(game,80);
+            Require(team.ReplacementDue>game.Ticks,"Missing muster");
+            Advance(game,team.ReplacementDue-game.Ticks-1);
+            // Keep the visitor outside the team's close glance and defer its
+            // next full scan for one tick. Only the desk report differs.
+            var visitor=game.StageCheck(-1,Role.Scout,game.Company.Yard+Vector2.up*29).Leader;
+            foreach (var person in game.People) person.NextCheck=game.Ticks+2;
+            if (reported)
+                game.Headquarters.Receive(new Sighting(visitor.Key,game.Ticks,"Watch",visitor.Position,visitor.Facing,visitor.Team.Stats),game.Ticks);
+            game.Tick();
+            Require(game.Headquarters.Contacts.ContainsKey(visitor.Key)==reported &&
+                (team.People[1]==lost)==reported && game.Personnel==(reported ? 1 : 0),
+                "Replacement ignored base reports or used hidden positions");
+        }
+
+        static void TwoVacancies()
+        {
+            var game=new Skirmish(Vale.Load());
+            game.StageEncounter(0);
+            var team=game.Sections(1)[0];
+            var first=team.People[2];
+            var second=team.People[1];
+            game.Company.Personnel=1;
+            game.Company.Supplies=14;
+            first.Health=Condition.Dead;
+            Recover(game,first);
+            Advance(game,80);
+            int due=team.ReplacementDue;
+            Require(due>game.Ticks,"Missing first muster");
+            second.Health=Condition.Dead;
+            Recover(game,second);
+            Advance(game,due-game.Ticks);
+            Require(game.Groups[team.Id].Reports[1].Recovered && team.People[1]==second &&
+                team.People[2]!=first && game.Personnel==0,"Newer vacancy took the first recruit");
+        }
+
         public static void Run()
         {
             var game=new Skirmish(Vale.Load());
@@ -158,6 +233,10 @@ namespace Siltline.Editor
             Require(team.Wiped && blocked.Groups[0].Dead==4 && blocked.Headquarters.Fatalities==4 &&
                 team.People[0]==casualty,"Wiped section revived");
             TrainedRelief();
+            CommandHandover();
+            TwoVacancies();
+            BaseReports(false);
+            BaseReports(true);
             Debug.Log("Replacement checks passed");
         }
     }

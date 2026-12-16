@@ -284,7 +284,18 @@ namespace Siltline
                 Add(s.Destination); Add(s.Heading); Add(s.ArrivalOrder); Add(s.MarchOrder); Add(s.RunOrder); Add(s.TrenchOrder);
                 Add(s.OrderedStance.HasValue ? (int)s.OrderedStance.Value : -1); Add(s.SuppressionOrdered);
                 Add(s.Overwatch); Add(s.Bound); Add(s.NextBound); Add(s.NextAreaEvent); Add(s.Spacing); Add(s.Garrison?.Id ?? -1);
-                Point(s.ExitRally); SiteRef(f,s.ExitPost); SiteRef(f,s.ReplacementBase); Add(s.ReplacementDue);
+                Add(g.LeaderSlot); Add(s.ActingLeader?.Key ?? -1); Add(s.HandoverTicks);
+                Add(g.Held);
+                if (g.Held>0 || g.Dead>0)
+                    foreach (ref readonly var report in g.Reports)
+                    {
+                        Add(report.Key); Add(report.Building); Add((int)report.Condition); Add(report.Recovered);
+                    }
+                Point(s.ExitRally); SiteRef(f,s.ExitPost); SiteRef(f,s.Replacement.Base);
+                if (s.Replacement.Base!=null)
+                {
+                    Add(s.Replacement.Key); Add(s.Replacement.Order); Add(s.ReplacementDue);
+                }
                 JobRef(f,g.PendingWork); JobRef(f,s.Work); Add(s.Queue.Count);
                 foreach (var job in s.Queue) JobRef(f,job);
                 if (s.Role==Role.Drone) { Add((int)g.FlightState); Add(s.Flight); Add(s.DronePoint); }

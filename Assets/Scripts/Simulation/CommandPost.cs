@@ -216,7 +216,7 @@ namespace Siltline
             bool contact = HasContact(report.People,now);
             // Strength and movement follow from member conditions and duties below.
             ReviewPending = ReviewPending || first || report.Safe || report.At-g.ReportedAt>=240 ||
-                report.Number!=g.Acknowledged || report.AtPoint!=g.Position || contact!=g.Contact ||
+                report.Number!=g.Acknowledged || report.LeaderSlot!=g.LeaderSlot || report.AtPoint!=g.Position || contact!=g.Contact ||
                 report.Working!=g.Busy || report.Paused!=g.WorkPaused || report.Reply!=g.Reply ||
                 report.Garrison!=g.Garrison || report.Held!=g.Held || report.Entry.Active!=g.Entry.Active ||
                 report.Number>=g.Issued && report.Destination!=g.Destination;
@@ -523,6 +523,9 @@ namespace Siltline
             ++ReportsSent;
             if (buffers.Count==0) { ++FreshArrays; FreshSlots+=s.People.Length; }
             var packet = new RollCall(s,now,game!=null && game.FieldStation(s),buffers.Count>0 ? buffers.Pop() : null);
+            // The leader reports directly. Preserve that sample locally so a
+            // successor's first roll call cannot rewind the previous leader.
+            s.LocalReports[packet.LeaderSlot]=packet.People[packet.LeaderSlot];
             Enqueue(ReserveChannel(s,supported)).Packet = packet;
             s.NextReport = now + s.ReportInterval;
         }
