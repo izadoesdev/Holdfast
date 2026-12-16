@@ -460,6 +460,7 @@ namespace Siltline
 
             internal Build Station(Transform body,Faction faction=Faction.Frontier)
             {
+                const int ready=(int)(100*StationReady);
                 bool rigid=faction==Faction.Union;
                 var frame=rigid ? Tile.Alloy : Tile.Log;
                 ResetParts();
@@ -491,21 +492,23 @@ namespace Siltline
 
                 if (rigid)
                 {
+                    // Both roof halves and the fascia fit between the side rails.
+                    const float panelWidth=1.34f;
                     for (int s=-1;s<=1;s+=2)
                     {
                         Box(37,Tile.Steel,0,2.09f,.35f+s*.62f,2.6f,.13f,.13f);
-                        Box(43+s,Tile.Roof,s*.7f,2.22f,.35f,1.39f,.13f,1.67f);
-                        Box(51,Tile.Alloy,s*1.38f,2.18f,.35f,.08f,.24f,1.67f);
+                        Box(43+s,Tile.Roof,s*panelWidth*.5f,2.22f,.35f,panelWidth,.13f,1.67f);
+                        Box(51,Tile.Alloy,s*(panelWidth+.04f),2.18f,.35f,.08f,.24f,1.67f);
                     }
-                    Bars(0,2.285f,-.485f,2.84f,1.42f,55,101);
+                    Bars(0,2.285f,-.485f,2*panelWidth,1.42f,55,101);
                     // A braced header across the two uprights instead of a flag.
                     for (int s=-1;s<=1;s+=2)
                     {
                         Box(62,Tile.Alloy,s*1.18f,2.99f,-.27f,.11f,1.68f,.11f);
-                        Rail(66,Tile.Steel,new(s*1.18f,3.01f,-.27f),new(s*.58f,3.67f,-.27f),.105f,.1f);
-                        Box(74,Tile.Cream,s*.21f,3.72f,-.27f,.17f,.36f,.25f);
+                        Rail(68,Tile.Steel,new(s*1.18f,3.01f,-.27f),new(s*.58f,3.67f,-.27f),.105f,.1f);
+                        Box(ready,Tile.Cream,s*.21f,3.72f,-.27f,.17f,.36f,.25f);
                     }
-                    Box(70,Tile.Team,0,3.72f,-.27f,2.66f,.34f,.22f);
+                    Box(74,Tile.Team,0,3.72f,-.27f,2.66f,.34f,.22f);
                 }
                 else
                 {
@@ -527,20 +530,21 @@ namespace Siltline
                     }
                     Box(56,Tile.Team,0,2.566f,.35f,.135f,.06f,1.63f);
 
-                    Box(62,Tile.Steel,-1.21f,2.06f,-.78f,.065f,3.88f,.065f);
-                    Box(64,Tile.Alloy,-1.21f,3.98f,-.78f,.11f,.12f,.11f);
-                    Pennant(-1.21f,3.59f,-.78f,1,74,101);
+                    Box(64,Tile.Steel,-1.21f,2.04f,-.78f,.065f,3.68f,.065f);
+                    Box(72,Tile.Alloy,-1.21f,3.94f,-.78f,.11f,.12f,.11f);
+                    Pennant(-1.21f,3.54f,-.78f,1,ready,101);
                 }
 
-                // Lidded chests sit on the two flanks, below the sight line.
+                // Run the chests lengthwise between the landing and the mast.
                 for (int i=0;i<4;i++)
                 {
-                    int step=85+5*i;
-                    float x=i%2==0 ? .86f : -.76f, y=.36f+i/2*.34f;
-                    Box(step,Tile.Crate,x,y,-.76f,.69f,.31f,.5f);
-                    Box(step,Tile.Web,x,y+.16f,-.76f,.72f,.04f,.53f);
+                    int step=ready+5*(i+1);
+                    const float z=-.7f;
+                    float x=(i%2==0 ? 1 : -1)*.88f, y=.36f+i/2*.34f;
+                    Box(step,Tile.Crate,x,y,z,.5f,.31f,.69f);
+                    Box(step,Tile.Web,x,y+.16f,z,.53f,.04f,.72f);
                     for (int s=-1;s<=1;s+=2)
-                        Box(step,Tile.Hazard,x+s*.23f,y+.015f,-.76f,.044f,.34f,.54f);
+                        Box(step,Tile.Hazard,x,y+.015f,z+s*.23f,.54f,.34f,.044f);
                 }
                 return new Build(this,body,null);
             }
