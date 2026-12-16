@@ -6428,12 +6428,12 @@ namespace Siltline
                     for (int id=0;id<game.Groups.Count;id++)
                     {
                         bool tracked=hud.CounterTracked(id), gliding=hud.CounterGliding(id);
-                        var mark=hud.CounterCentre(id);
+                        var counterCenter=hud.CounterCentre(id);
                         var place=hud.CounterPlace(id);
                         if (tracked && !gliding)
-                            Require((mark-place).sqrMagnitude<.0001f ? null : $"Settled counter {id} at {mark} drifted from {place}");
-                        zoom.Add(id,tracked,mark,place,hud.CounterHops(id),gliding);
-                        zoomUnits.Add(id,tracked,mark,hud.UnitCentre(id),hud.CounterHops(id),gliding);
+                            Require((counterCenter-place).sqrMagnitude<.0001f ? null : $"Settled counter {id} at {counterCenter} drifted from {place}");
+                        zoom.Add(id,tracked,counterCenter,place,hud.CounterHops(id),gliding);
+                        zoomUnits.Add(id,tracked,counterCenter,hud.UnitCentre(id),hud.CounterHops(id),gliding);
                     }
                     Capture(lens,target,pixels);
                     byte[] frame=pixels.EncodeToJPG(88);
