@@ -182,8 +182,14 @@ namespace Siltline
             else
             {
                 bool done=f.CompletedStudies==ResearchNode.Tree.Length;
-                Text(done?"Research complete":StudyWait(f)??"Lab idle",job.x+2,job.center.y,18,done?calm:paper,Type.Heavy);
-                if (!done) Text("Select a study or turn on auto.",job.x+100,job.center.y,17,paper);
+                string status=done?"Research complete":StudyWait(f)??"Lab idle";
+                float x=job.x+2;
+                Text(status,x,job.center.y,18,done?calm:paper,Type.Heavy,max:job.xMax-x);
+                if (!done)
+                {
+                    x+=Length(status,18,Type.Heavy)+12;
+                    Text("Select a study or use Auto.",x,job.center.y,17,paper,max:job.xMax-x);
+                }
             }
 
             float right=box.xMax-10;
