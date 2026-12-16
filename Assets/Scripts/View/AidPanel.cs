@@ -11,29 +11,34 @@ namespace Siltline
         // A manifest stays local while browsing. Only a confirmed booking goes to both desks.
         internal void BrowseAid(Action action,int value)
         {
-            var all=DistrictAid.All;
+            var offer=AidSelection;
             if (action==Action.AidRoute)
             {
-                for (int i=0;i<all.Length;i++)
-                    if ((int)all[i].Route==value && all[i].Available(Game.Map.Layout)) { aidIndex=i; break; }
+                var item=ServiceFor(offer,(AidRoute)value);
+                if (item!=null && item.Available(Game.Map.Layout)) aidIndex=item.Id;
             }
             else if (action==Action.AidNext)
             {
-                var (first,count)=RouteRange();
-                aidIndex=first+(aidIndex-first+count+value)%count;
+                var vehicles=offer.RouteVariants;
+                int offset=(offer.VehicleIndex+value)%vehicles.Length;
+                if (offset<0) offset+=vehicles.Length;
+                aidIndex=vehicles[offset].Id;
             }
-            else if ((uint)value<all.Length && all[value].Available(Game.Map.Layout)) aidIndex=value;
+            else if ((uint)value<DistrictAid.All.Length && DistrictAid.All[value].Available(Game.Map.Layout)) aidIndex=value;
+            Debug.Assert(action==Action.AidSelect || AidSelection.Recruits==offer.Recruits && AidSelection.Stores==offer.Stores,
+                "Changing the vehicle changed the delivery load");
             SetVerticesDirty();
         }
 
-        (int first,int count) RouteRange()
+        DistrictAid ServiceFor(DistrictAid load,AidRoute route)
         {
-            var all=DistrictAid.All;
-            var route=AidSelection.Route;
-            int first=aidIndex, end=aidIndex+1;
-            while (first>0 && all[first-1].Route==route) first--;
-            while (end<all.Length && all[end].Route==route) end++;
-            return (first,end-first);
+            var selected=AidSelection;
+            if (selected.Variants==load.Variants && selected.Route==route) return selected;
+            var booked=Game.Own.BookedAid;
+            if (booked?.Variants==load.Variants && booked.Route==route) return booked;
+            foreach (var item in load.Variants)
+                if (item.Route==route) return item;
+            return null;
         }
 
         static readonly string[] routeNames={"Road","Air","River","Rail"};
@@ -54,10 +59,96 @@ namespace Siltline
             var booked=f.BookedAid;
             DisplayedAid=(delivery,offer,booked);
             DrawerHeading(new Rect(r.x,r.y,r.width,46),"Mutual aid");
-            float x=r.x, y=r.y+49, width=r.width;
+            float x=r.x, y=r.y+48, width=r.width;
+            var (hold,clock)=DeliveryTiming;
+            bool next=delivery==trip.Deliveries+1;
+            bool locate=!next && play.View.AidPosition.HasValue;
+            float room=locate?width-76:width;
+            Text(Join(Phrase("Delivery {0}  ·  ",trip.Deliveries+1),hold ?? Join("Due in ",clock)),
+                x,y+12,18,hold==null?white:accent,Type.Heavy,max:room);
+            string service=next && booked!=null ? Join("Booked · ",booked.Name) : f.NextAid?.Name ?? "Standard load";
+            Text(Join(OrderCost(f.NextStores,f.NextRecruits),"  ·  ",service),
+                x,y+35,15,paper,max:room);
+            if (locate) StationButton(new Rect(r.xMax-70,y+4,70,40),"Locate",Action.LocateAid,0,paper,"Show the arriving vehicle");
+            y+=50;
+            Block(x,y,width,1,steel);
+            Text(next?"Choose a load":Phrase("Load for delivery {0}",delivery),x,y+21,18,white,Type.Heavy,max:width-126);
+            Code(hold==null ? Join("Locks in ",Minutes(trip.BookingSeconds)) : "Lock paused",
+                r.xMax,y+21,amber,13,Align.Right);
+            y+=38;
+
+            // The first truck and town volunteers belong only to the next arrival.
+            int people=next ? f.NextRecruits-(f.NextAid?.Recruits ?? 0) : f.DeliveryRecruits;
+            string Total(DistrictAid load) => OrderCost(f.DeliveryStores+(load?.Stores ?? 0),people+(load?.Recruits ?? 0));
+            // Reserve space for the booking and vehicle controls even at the largest HUD scale.
+            float row=Mathf.Min(110,(r.yMax-y-112-140)/2);
+            void Choices(string label,DistrictAid[] loads)
+            {
+                Text(label,x,y+11,15,paper,Type.Heavy);
+                float pitch=(width+4)/loads.Length;
+                float left=x;
+                foreach (var load in loads)
+                {
+                    var item=ServiceFor(load,offer.Route);
+                    var cell=new Rect(left,y+24,pitch-4,row-28);
+                    left+=pitch;
+                    Debug.Assert(item!=null,"Missing district service for this load and route");
+                    if (item==null) continue;
+                    bool selected=offer==item;
+                    bool hot=Hitbox(cell,Action.AidSelect,id:item.Id);
+                    if (hot) Text(Total(item),r.xMax,y+11,14,quiet,align:Align.Right);
+                    ControlFace(cell,hot,selected);
+                    bool recruits=item.Recruits>0;
+                    Text(Phrase("+{0}",recruits?item.Recruits:item.Stores),cell.center.x,cell.center.y-9,19,
+                        selected?ink:white,Type.Heavy,Align.Center);
+                    string cost=recruits ? Phrase("−{0} supplies",-item.Stores) :
+                        item.Recruits==-1 ? "−1 person" : Phrase("−{0} people",-item.Recruits);
+                    Text(cost,cell.center.x,cell.center.y+10,14,selected?ink:quiet,align:Align.Center,max:cell.width-4);
+                }
+                y+=row;
+            }
+            Choices("More people",DistrictAid.MorePeople);
+            Choices("More supplies",DistrictAid.MoreSupplies);
+
+            // When the booking is already shown at the top, compare against the standard load.
+            var comparison=next ? null : booked;
+            Text(comparison==null?"Standard":Join("Booked · ",comparison.Name),x,y+14,14,comparison==null?quiet:calm,max:width-154);
+            Text(Total(comparison),r.xMax,y+14,14,paper,align:Align.Right,max:150);
+            Text("Selected",x,y+39,17,white,Type.Heavy);
+            Text(Total(offer),r.xMax,y+39,17,white,Type.Heavy,Align.Right,max:width-86);
+            y+=57;
+            var button=new Rect(x,y,width-98,40);
+            if (Game.Sites[0].Lost)
+                Text("Recapture the main FOB to resume deliveries.",x,button.center.y,16,quiet,max:width);
+            else
+            {
+                if (booked==offer)
+                {
+                    Paint(button,slate);
+                    Text(Phrase("Delivery {0} booked",delivery),button.center.x,button.center.y,16,calm,Type.Heavy,Align.Center);
+                }
+                else StationButton(button,Phrase(booked==null ? "Book delivery {0}" : "Change delivery {0}",delivery),Action.BookAid,0,amber,
+                    booked?.Variants==offer.Variants ? "Change only the vehicle for this delivery." :
+                    "Change the split between people and supplies for one trip.");
+                var cancel=new Rect(button.xMax+4,y,94,button.height);
+                if (booked!=null) StationButton(cancel,"Cancel",Action.BookAid,-1,paper,Join("Restore ",Total(null)));
+                else Text("One trip",cancel.center.x,cancel.center.y,15,quiet,align:Align.Center);
+            }
+
+            AidVehicle(Rect.MinMaxRect(x,button.yMax+14,r.xMax,r.yMax),offer);
+        }
+
+        void AidVehicle(Rect r,DistrictAid offer)
+        {
+            float x=r.x, y=r.y, width=r.width;
+            Block(x,y,width,1,steel);
+            Text("Vehicle",x,y+20,16,paper,Type.Heavy);
+            Text("Same load and timing",r.xMax,y+20,14,quiet,align:Align.Right);
+            y+=38;
+            float pitch=width/routeNames.Length;
             for (int i=0;i<routeNames.Length;i++)
             {
-                var tab=new Rect(x+width*i/4,y,width/4,34);
+                var tab=new Rect(x+pitch*i,y,pitch,34);
                 var route=(AidRoute)i;
                 if (DistrictAid.Available(route,Game.Map.Layout))
                     PanelTab(tab,routeNames[i],Action.AidRoute,i,offer.Route==route);
@@ -67,77 +158,37 @@ namespace Siltline
                     Text(routeNames[i],tab.center.x,tab.center.y,15,steel,Type.Heavy,Align.Center);
                 }
             }
-            y+=42;
-            var (start,count)=RouteRange();
-            int offset=aidIndex-start;
-            StationButton(new Rect(x,y,38,36),"<",Action.AidNext,-1,paper,"Previous vehicle");
-            StationButton(new Rect(r.xMax-38,y,38,36),">",Action.AidNext,1,paper,"Next vehicle");
-            Text(offer.Name,r.center.x,y+10,21,white,Type.Heavy,Align.Center,max:width-86);
-            Code(Pair(offset+1,count),r.center.x,y+30,quiet,12,Align.Center);
             y+=40;
-            // Keep the dispatch controls on screen even at the largest HUD setting.
-            float hero=Mathf.Clamp(r.yMax-y-300,84,150);
-            Paint(new Rect(x,y,width,hero),ink);
-            AidPicture(offer.Model,x+2,y,hero);
-            float stats=x+hero+7;
-            bool next=delivery==trip.Deliveries+1;
-            int people=(next ? f.NextRecruits-(f.NextAid?.Recruits ?? 0) : f.DeliveryRecruits)+offer.Recruits;
-            string Delta(int value) => Phrase(value>0 ? "  (+{0})" : "  ({0})",value);
-            Text(Join(Phrase("{0} supplies",f.DeliveryStores+offer.Stores),Delta(offer.Stores)),
-                stats,y+hero*.3f,19,offer.Stores>0 ? calm : paper,Type.Heavy,max:r.xMax-stats);
-            Text(Join(Phrase("{0} people",people),Delta(offer.Recruits)),
-                stats,y+hero*.55f,19,offer.Recruits>0 ? calm : paper,Type.Heavy,max:r.xMax-stats);
-            Text(Phrase("Delivery {0}",delivery),stats,y+hero*.8f,14,quiet);
-            y+=hero+6;
-            int pageStart=start+offset/5*5;
-            float pitch=(width-64)/5;
-            StationButton(new Rect(x,y,30,48),"<<",Action.AidNext,-5,quiet,"Back five vehicles");
-            StationButton(new Rect(r.xMax-30,y,30,48),">>",Action.AidNext,5,quiet,"Forward five vehicles");
-            for (int i=0;i<5 && pageStart+i<start+count;i++)
+            int count=offer.RouteVariants.Length;
+            float size=Mathf.Min(88,r.yMax-y);
+            float cy=y+size/2;
+            if (count>1)
             {
-                var item=DistrictAid.All[pageStart+i];
-                var tile=new Rect(x+33+pitch*i,y,pitch-2,48);
-                bool hot=Hitbox(tile,Action.AidSelect,item.Name,item.Id);
-                Paint(tile,hot?raised:item==offer?slate:ink);
-                AidPicture(item.Model,tile.x,tile.y,tile.width);
-                if (item==offer || item==booked) Block(tile.x,tile.yMax-3,tile.width,3,item==offer?amber:calm);
+                StationButton(new Rect(x,cy-20,38,40),"<",Action.AidNext,-1,paper,"Previous vehicle");
+                StationButton(new Rect(r.xMax-38,cy-20,38,40),">",Action.AidNext,1,paper,"Next vehicle");
             }
-            y+=54;
-            float row=Mathf.Clamp((r.yMax-y-118)/3,34,56);
+            var face=new Rect(x+42,y,width-84,size);
+            AidPicture(offer.Model,face.x,y,size);
+            float left=face.x+size+4;
+            Text(offer.Name,left,cy-10,16,white,Type.Heavy,max:face.xMax-left);
+            string details=count>1 ? Pair(offer.VehicleIndex+1,count) : null;
+            if (play.Prefs.Hints.Enabled) details=Join(details,count>1?"  ·  ":null,"Hover for details");
+            Text(details,left,cy+10,14,quiet,max:face.xMax-left);
+            if (!Hitbox(face,Action.Block) || !play.Prefs.Hints.Enabled) return;
+
+            var box=new Rect(w-DockWidth-324,DrawerTop+12,312,180);
+            PanelPlate(box,ink,false);
+            float top=box.y+6;
             void Detail(string model,string label,string name)
             {
-                AidPicture(model,x,y,row);
-                Text(label,x+row+6,y+row*.5f,14,quiet);
-                Text(name,r.xMax-3,y+row*.5f,16,paper,Type.Heavy,Align.Right,max:width-row-72);
-                y+=row;
+                AidPicture(model,box.x+6,top,56);
+                Text(label,box.x+68,top+28,14,quiet);
+                Text(name,box.xMax-12,top+28,16,paper,Type.Heavy,Align.Right,max:box.width-128);
+                top+=56;
             }
             Detail(offer.Building,"From",offer.BuildingName);
             Detail(offer.Crew,"Crew",offer.CrewName);
             Detail(offer.Kit,"Kit",offer.KitName);
-            y=r.yMax-111;
-            Block(x,y,width,1,steel);
-            bool locate=!next && play.View.AidPosition.HasValue;
-            if (locate) StationButton(new Rect(r.xMax-72,y+6,72,36),"Locate",Action.LocateAid,0,paper,"Show the arriving vehicle");
-            var (hold,clock)=DeliveryTiming;
-            Text(Join(hold ?? Join("Due in ",clock),"   /   ",f.NextAid?.Name ?? "Standard load"),x,y+15,15,hold==null?paper:accent,Type.Heavy,max:locate?width-76:width);
-            Text(Join(Phrase("{0} supplies",f.NextStores),Phrase("   /   {0} people",f.NextRecruits)),x,y+35,14,quiet);
-            if (Game.Sites[0].Lost)
-            {
-                Text("Recapture the main FOB to resume deliveries.",x,y+75,16,quiet,max:width);
-                return;
-            }
-            Text(booked?.Name ?? "No booking",x,y+59,15,booked==null?quiet:calm,Type.Heavy,max:width-122);
-            Code(hold==null ? Join("Locks ",Minutes(trip.BookingSeconds)) : "Lock paused",
-                r.xMax,y+59,amber,12,Align.Right);
-            var button=new Rect(x,y+73,booked==null?width:width-99,38);
-            if (booked==offer)
-            {
-                Paint(button,slate);
-                Text(Phrase("Delivery {0} booked",delivery),button.center.x,button.center.y,16,calm,Type.Heavy,Align.Center);
-            }
-            else StationButton(button,Phrase(booked==null ? "Book delivery {0}" : "Change delivery {0}",delivery),Action.BookAid,0,amber,
-                "This load replaces the usual split between people and supplies. It lasts one trip.");
-            if (booked!=null) StationButton(new Rect(r.xMax-94,button.y,94,button.height),"Cancel",Action.BookAid,-1,paper,"Restore the standard load");
         }
     }
 }

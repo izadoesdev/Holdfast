@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace Siltline
 {
     internal enum AidRoute { Road, Air, River, Rail }
@@ -10,6 +12,10 @@ namespace Siltline
         internal readonly AidRoute Route;
         internal readonly int Recruits, Stores;
         internal int Id { get; private set; }
+        internal DistrictAid[] Variants { get; private set; }
+        internal DistrictAid[] RouteVariants { get; private set; }
+        internal int VehicleIndex => System.Array.IndexOf(RouteVariants,this);
+        internal static readonly DistrictAid[] MorePeople, MoreSupplies;
 
         DistrictAid(AidRoute route,string model,string name,int seats,string building,string crew,string kit)
         {
@@ -129,6 +135,26 @@ namespace Siltline
         static DistrictAid()
         {
             for (int i=0;i<All.Length;i++) All[i].Id=i;
+
+            // Group by load, then route, without reordering the shared catalog.
+            var people=new List<DistrictAid>();
+            var supplies=new List<DistrictAid>();
+            foreach (var offer in All)
+            {
+                if (offer.Variants==null)
+                {
+                    var variants=System.Array.FindAll(All,a=>a.Recruits==offer.Recruits && a.Stores==offer.Stores);
+                    foreach (var variant in variants) variant.Variants=variants;
+                    (offer.Recruits>0 ? people : supplies).Add(offer);
+                }
+                if (offer.RouteVariants!=null) continue;
+                var vehicles=System.Array.FindAll(offer.Variants,a=>a.Route==offer.Route);
+                foreach (var vehicle in vehicles) vehicle.RouteVariants=vehicles;
+            }
+            people.Sort((a,b)=>a.Recruits.CompareTo(b.Recruits));
+            supplies.Sort((a,b)=>a.Stores.CompareTo(b.Stores));
+            MorePeople=people.ToArray();
+            MoreSupplies=supplies.ToArray();
         }
     }
 
