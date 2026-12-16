@@ -244,8 +244,9 @@ namespace Siltline
             var right = view.right;
             var up = view.up;
             var toward = view.forward;
-            float pixel=2*camera.orthographicSize/Mathf.Max(1,camera.pixelHeight);
-            BeginSmoke(toward,camera.orthographicSize,pixel);
+            var air=new AirView(camera);
+            float pixel=2*air.Height/Mathf.Max(1,camera.pixelHeight);
+            BeginSmoke(toward,air.Height,pixel);
             for (int i=0; i<PuffCount; ++i)
             {
                 float spin=i*2.17f+time*.182f;
@@ -253,7 +254,7 @@ namespace Siltline
                 puffRight[i]=right*cos+up*sin;
                 puffUp[i]=up*cos-right*sin;
             }
-            Chimneys(camera,time,openRoofs,field.Stoves);
+            Chimneys(air,time,openRoofs,field.Stoves);
             foreach (var team in game.Drones)
             {
                 var g=game.OwnGroups[team.Id];
@@ -265,10 +266,9 @@ namespace Siltline
             // damage smoke and burning wrecks (FleetEffects).
             Burning.Clear();
             bool clearing=map.Cleared.Count>0 && game.Ticks-map.Cleared[^1].tick<42;
-            float wildlife=1-Mathf.InverseLerp(14,32,camera.orthographicSize);
+            float wildlife=1-Mathf.InverseLerp(14,32,air.Height);
             if (wildlife>0)
             {
-                var air=new AirView(camera);
                 BirdFlight(air,time,wildlife);
                 if (map.Layout.Winter) Snow(air,AirCenter(camera,7,pixel),time,right,up,wildlife);
                 else
@@ -318,8 +318,14 @@ namespace Siltline
             if (tints!=null) mesh.SetVertexBufferData(tints,0,0,(pending-first)*4,1,keep);
         }
 
-        void Chimneys(Camera camera,float time,HashSet<int> openRoofs,List<Vector3> stoves)
+        void Chimneys(AirView air,float time,HashSet<int> openRoofs,List<Vector3> stoves)
         {
+            // Bound the entire bent plume, including the largest rotating
+            // corner. A screen fraction hides tall smoke at close range and
+            // builds plumes hundreds of metres offscreen at map scale.
+            const float rate=.144f,frequency=1.36f;
+            var middle=Landscape.Breeze*((1/rate+.24f*2/frequency)*.5f)+Vector3.up*3;
+            float reach=middle.magnitude+1+(.23f+2.65f)*1.72f*Mathf.Sqrt(2);
             foreach (var vent in vents)
             {
                 var origin=vent.origin;
@@ -341,15 +347,14 @@ namespace Siltline
 
             void Plume(Vector3 origin,bool chimney)
             {
-                var v = camera.WorldToViewportPoint(origin);
-                if (v.x < -.49f || v.x > 1.4f || v.y < -.63f || v.y > 1.1f) return;
+                if (!air.Contains(origin+middle,reach)) return;
                 // Revealing or losing a site must not rephase the other plumes.
                 int seed=Mathf.RoundToInt(origin.x*17+origin.z*31)&255;
                 var color=chimney ? new Color(.681f,.688f,.679f,.213f) : new Color(.105f,.091f,.076f,.42f);
                 float opacity=color.a;
                 // Integrate the wind over each puff's lifetime. A gust carries
                 // the older smoke onward instead of swinging the whole column.
-                float phase=time*1.36f-origin.x*.23f-origin.z*.09f;
+                float phase=time*frequency-origin.x*.23f-origin.z*.09f;
                 float now=Mathf.Cos(phase);
                 float eddy=time*.7f+seed*2.4f;
                 if (chimney)
@@ -359,12 +364,12 @@ namespace Siltline
                 }
                 for (int i=0; i<Particles; ++i)
                 {
-                    float t=Mathf.Repeat(time*.144f+(float)i/Particles+seed*.3f,1);
+                    float t=Mathf.Repeat(time*rate+(float)i/Particles+seed*.3f,1);
                     // The stream accelerates out of the narrow pot. Keep the
                     // small, newly emitted parcels close enough to overlap.
                     if (chimney) t*=Mathf.Sqrt(t);
-                    float age=t/.144f;
-                    float gust=(Mathf.Cos(phase-1.36f*age)-now)/1.36f;
+                    float age=t/rate;
+                    float gust=(Mathf.Cos(phase-frequency*age)-now)/frequency;
                     float travel=(age+.24f*gust)*(.28f+.72f*t);
                     float curl=Mathf.Sin(eddy-9*t)*t;
                     var point=origin+Landscape.Breeze*travel+
@@ -1105,7 +1110,7 @@ namespace Siltline
             {
                 var shot=shots[i];
                 int lands=shot.LandingTick;
-                bool fire=view.ShowsLaunch(shot) && events.Launch(shot.Tick);
+                bool fire=events.Launch(shot.Tick) && view.ShowsLaunch(shot);
                 bool land=events.Landing(lands);
                 if (!fire && !land) continue;
                 var rig=view.ShotRig(shot);
@@ -2233,8 +2238,16 @@ namespace Siltline
             {
                 var shot=game.Shots[i];
                 float age=(tick-shot.Tick)*Skirmish.Step;
-                if (age<0 || age>shot.Flight+.45f) continue;
                 float flight=shot.Flight;
+                if (age<0 || age>flight+.45f) continue;
+                // Retained history is longer than most visuals. Resolve a
+                // moving rig or wall contact only while something can draw.
+                bool marksman=shot.Weapon==Weapon.Marksman, cannon=shot.Weapon==Weapon.Cannon, gun=shot.Weapon==Weapon.Machinegun,
+                    auto=shot.Weapon==Weapon.Autocannon, rocket=shot.Weapon==Weapon.Launcher;
+                float flash=gun ? .065f : cannon ? .19f : auto ? .115f : rocket ? .091f : .076f;
+                bool impact=age>=flight && age<flight+.21f && (cannon || auto || rocket);
+                bool launch=(age<flight || age<flash || marksman && age<flight+.45f) && view.ShowsLaunch(shot);
+                if (!impact && !launch) continue;
                 var rig=view.ShotRig(shot);
                 Vector3 from=view.LaunchPoint(shot,rig,out var liveTip),to=shot.Impact;
                 FieldView.VehicleRig hull=null;
@@ -2242,7 +2255,7 @@ namespace Siltline
                 if (shot.StruckVehicle>=0) hull=view.HullContact(shot,from,out to,out normal);
                 // A visible impact can light its surroundings even when the
                 // source isn't known. Never light the hidden source itself.
-                if (age>=flight && age<flight+.21f && shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher)
+                if (impact)
                 {
                     float after=1-(age-flight)/.21f;
                     bool light=shot.Weapon==Weapon.Autocannon;
@@ -2259,11 +2272,9 @@ namespace Siltline
                     else if (shot.StruckVehicle<0)
                         Illuminate(camera,to+Vector3.up*.45f,(light ? 19 : 76)*after*after);
                 }
-                if (!view.ShowsLaunch(shot)) continue;
+                if (!launch) continue;
                 float length=Vector3.Distance(from,to);
                 var along=(to-from)/Mathf.Max(.01f,length);
-                bool marksman=shot.Weapon==Weapon.Marksman, cannon=shot.Weapon==Weapon.Cannon, gun=shot.Weapon==Weapon.Machinegun,
-                    auto=shot.Weapon==Weapon.Autocannon, rocket=shot.Weapon==Weapon.Launcher;
                 // A little above 1: bright after tonemapping without bleaching to white.
                 var hot=Tracer(shot.Side);
                 if (age<flight)
@@ -2301,7 +2312,6 @@ namespace Siltline
                     var trail=new Color(1.3f,1.25f,1.15f,.14f*fade);
                     Streak(from,end,toward,stroke*.5f,new Color(trail.r,trail.g,trail.b,0),trail);
                 }
-                float flash=gun ? .065f : cannon ? .19f : auto ? .115f : rocket ? .091f : .076f;
                 if (age<flash)
                 {
                     float fade=1-age/flash;

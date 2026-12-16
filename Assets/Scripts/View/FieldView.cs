@@ -150,7 +150,7 @@ namespace Siltline
             public readonly List<(Renderer part, Material paint)> Storey = new List<(Renderer,Material)>();
             public Material Paint;
             public float Open, Cut;
-            public bool Inspecting, Lowered;
+            public bool Inspecting, Lowered, LitWindows;
             public int ViewLevel, FloorLock=-1;
             public readonly List<(MeshFilter filter,Mesh original,Mesh low,bool upper)> Sections=new();
             public readonly List<Renderer> Trim=new();
@@ -1114,7 +1114,11 @@ namespace Siltline
                 bool changed=state!=b.Shown || near!=b.Near;
                 if (state != b.Shown)
                 {
-                    if (b.Glass) fixturesChanged=true;
+                    // Only a change in intact, unfortified glass changes the light
+                    // map. The other fracture stages and camera cuts do not.
+                    bool lit=b.Glass && !s.Damaged && s.Fortification==0;
+                    if (lit!=b.LitWindows) fixturesChanged=true;
+                    b.LitWindows=lit;
                     b.Shown = state;
                     bool broken = s.Damaged && !s.Collapsed;
                     foreach (var shell in b.Shells) Toggle(shell,!s.Collapsed && !(broken && b.ShellDamaged));
@@ -1123,7 +1127,7 @@ namespace Siltline
                     Toggle(b.Sandbags,!s.Collapsed && s.Fortification >= 1);
                     Toggle(b.Bunker,!s.Collapsed && s.Fortification >= 2);
                     // Sandbagging a window takes its glass out.
-                    Toggle(b.Glass,!s.Collapsed && !broken && s.Fortification == 0);
+                    Toggle(b.Glass,b.LitWindows);
                     if (s.Collapsed && !b.Ruin)
                     {
                         effects.Collapse(s,game.Ticks);
@@ -1184,7 +1188,7 @@ namespace Siltline
             if (s.CanAdapt)
             {
                 foreach (var trim in b.Trim) Toggle(trim,!b.Lowered && !s.Collapsed && !(broken && b.ShellDamaged));
-                Toggle(b.Glass,!b.Lowered && !s.Collapsed && !broken && s.Fortification==0);
+                Toggle(b.Glass,!b.Lowered && b.LitWindows);
                 Toggle(b.Sandbags,!b.Lowered && !s.Collapsed && s.Fortification>=1);
                 Toggle(b.Bunker,!b.Lowered && !s.Collapsed && s.Fortification>=2);
             }
@@ -2117,7 +2121,7 @@ namespace Siltline
             foreach (var b in buildings)
             {
                 var house=b.Data;
-                if (!b.Glass || house.Collapsed || house.Damaged || house.Fortification!=0) continue;
+                if (!b.LitWindows) continue;
                 for (int i=0;i<house.Capacity;i++)
                 {
                     if (house.Level(i)!=0) continue;
@@ -2152,20 +2156,24 @@ namespace Siltline
                 // never mixes the ground with an uninitialised height.
                 float pad=reach+1;
                 int x0=Mathf.Max(0,Mathf.FloorToInt(at.x-pad)),y0=Mathf.Max(0,Mathf.FloorToInt(at.y-pad));
-                for (int y=y0;y<Battlefield.Height && y<at.y+pad;y++)
-                for (int x=x0;x<Battlefield.Width && x<at.x+pad;x++)
+                int x1=Mathf.Min(Battlefield.Width,Mathf.CeilToInt(at.x+pad));
+                int y1=Mathf.Min(Battlefield.Height,Mathf.CeilToInt(at.y+pad));
+                for (int y=y0;y<y1;y++)
                 {
-                    var d=new Vector2(x+.5f,y+.5f)-at;
-                    float depth=Vector2.Dot(d,forward);
-                    float width=Vector2.Dot(d,Vector2.Perpendicular(forward));
-                    int index=2*(y*Battlefield.Width+x);
-                    if (spill[index]==0) spill[index+1]=height;
-                    float r2=(depth*depth+width*width*1.75f)/(reach*reach);
-                    if (r2>=1 || depth< -1.5f) continue;
-                    byte value=(byte)(255*strength*(1-r2)*(1-r2)/(1+2*r2));
-                    if (spill[index]>=value) continue;
-                    spill[index]=value;
-                    spill[index+1]=height;
+                    float dy=y+.5f-at.y,along=dy*forward.y,across=dy*forward.x;
+                    int index=2*(y*Battlefield.Width+x0);
+                    for (int x=x0;x<x1;x++,index+=2)
+                    {
+                        if (spill[index]==0) spill[index+1]=height;
+                        float dx=x+.5f-at.x;
+                        float depth=dx*forward.x+along, width=across-dx*forward.y;
+                        float r2=(depth*depth+width*width*1.75f)/(reach*reach);
+                        if (r2>=1 || depth< -1.5f) continue;
+                        byte value=(byte)(255*strength*(1-r2)*(1-r2)/(1+2*r2));
+                        if (spill[index]>=value) continue;
+                        spill[index]=value;
+                        spill[index+1]=height;
+                    }
                 }
             }
         }

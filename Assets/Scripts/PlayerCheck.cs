@@ -2805,6 +2805,21 @@ namespace Siltline
                 if (r.enabled && r.name.Contains("_Rooms")) ++interiors;
             Debug.Log($"HOUSES district view draws {interiors} interiors");
             Require(interiors==0 ? null : $"{interiors} interiors drawn at district zoom");
+
+            // At district zoom the panes themselves are too small to see.
+            // Check the light actually sampled by the ground through a repair.
+            var farm=game.Structures.First(b=>b.Model=="Farm" && b.Integrity==1 && b.Fortification==0 && b.Inside==0);
+            var spill=(Texture2D)Shader.GetGlobalTexture("_LampSpill");
+            var intact=spill.GetRawTextureData();
+            foreach (float health in new[]{.65f,.4f,.15f,1f})
+            {
+                farm.Integrity=health;
+                yield return null;
+                yield return posed;
+                bool unchanged=intact.SequenceEqual(spill.GetRawTextureData());
+                Require(unchanged==!farm.Damaged ? null : $"Incorrect window light at integrity {health}");
+            }
+            Debug.Log("HOUSES window light survived minor damage, went out with the glass and returned on repair");
         }
 
         // Build a base by hand the way a player does: the menu, the ghost under
