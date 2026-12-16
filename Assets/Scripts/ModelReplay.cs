@@ -84,7 +84,7 @@ namespace Siltline
 
         // Stage through the normal roster and presentation path. Only the clock
         // and actor inputs are scripted; no substitute meshes or animation calls.
-        static IEnumerator ModelChecks(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool fleet)
+        static IEnumerator ModelChecks(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool fleet,bool rival)
         {
             var center=field.Game.OpenField(field.Rig.Right);
             field.Rig.Inspect(center,true);
@@ -94,9 +94,11 @@ namespace Siltline
             field.Rig.Inset=0;
             field.Rig.Center(center);
             var cameraHome=lens.transform.position;
-            bool rival=fleet && Flag("-rival-fleet");
+            bool packless=false;
             var models=Profile.Orders.Where(unit=>unit.Human!=fleet).ToArray();
             Require(models.Length==(fleet ? 8 : 10) ? null : "Update the model replay for the changed roster");
+            Require(fleet || models.Any(m=>m.Family==Role.Medic && !Profile.Retired(m.Family))
+                ? null : "Missing active medic for the carry replay");
             var axis=field.Rig.Right;
             var facing=(axis-field.Rig.North*.48f).normalized;
             int batch=fleet ? 1 : 3;
@@ -138,9 +140,9 @@ namespace Siltline
                     if (role==Role.Hauler) team.Reserve=team.Stats.Cargo;
                     p.Duty=Duty.Waiting;
                 }
-                // Use the opposing artwork with the same poses, motion and
-                // sight lines so both fleets face identical animation checks.
-                if (rival) field.View.SyncGroups(-1);
+                // Bind even the off-camera members before checking their kit.
+                // The same poses and sight lines exercise either livery.
+                field.View.SyncGroups(rival ? -1 : 1);
                 for (int i=0;i<3;i++)
                 {
                     Display(i,null);
@@ -167,9 +169,20 @@ namespace Siltline
                     Debug.Log($"MODEL {role}: {mesh.name}, {mesh.vertexCount} vertices");
                 }
                 if (fleet) yield return VehicleCheck(field,lens,target,actors[0],bodies[0],rival,Display);
-                else yield return UnitCheck(field,lens,target,actors,bodies,i=>Display(i,null));
+                else
+                {
+                    foreach (var actor in actors)
+                    foreach (var member in actor.Team.People)
+                    {
+                        field.View.Wardrobe(member,rival);
+                        packless|=member.Slot!=0 && member.Kit.Load==FieldLoad.NoPack &&
+                            new FieldView.Individual(member.Key).Pack!=0;
+                    }
+                    yield return UnitCheck(field,lens,target,actors,bodies,rival,i=>Display(i,null));
+                }
                 foreach (var p in actors) p.Previous=p.Position=center+axis*24;
             }
+            Require(fleet || packless ? null : "No packless squadmate with a non-default bag exercised");
             Debug.Log($"MODELS verified {meshes.Count} distinct {(fleet ? "vehicles" : "human roles")}");
         }
 

@@ -5,68 +5,110 @@ using UnityEngine;
 
 namespace Siltline
 {
+    public sealed partial class FieldView
+    {
+        // Exercise each member through the same differential fitting path as
+        // replacements. The view's cached occupant must agree with both skins.
+        internal void Wardrobe(Person actor,bool rival)
+        {
+            var f=groups[actor.Team.Id][actor.Slot];
+            var body=f.Body;
+            var material=rival ? "Uniform_Rival" : "Uniform";
+            if (f.ModelRole!=actor.MemberRole)
+                throw new System.InvalidOperationException($"{body.name}: expected {actor.MemberRole} in slot {actor.Slot}");
+            var skins=body.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            var uniform=Resources.Load<Material>("Field/Materials/"+material);
+            if (actor.MemberRole==Role.Drone)
+            {
+                var held=skins.SingleOrDefault(PlayerCheck.HandProp);
+                if (!held || !held.sharedMesh || held.sharedMaterials.Length!=1 || held.sharedMaterial!=uniform ||
+                    !held.bones.Any(b=>b && b.name=="Prop") || !held.bones.Any(b=>b && b.name=="Controller"))
+                    throw new System.InvalidOperationException($"{body.name}: missing bound operator kit");
+                skins=skins.Where(s=>s!=held).ToArray();
+            }
+            var meshes=skins.Select(s=>s.sharedMesh).ToArray();
+            if (!uniform || skins.Length!=2 || meshes[0]==meshes[1] || skins.Any(s=>s.sharedMaterials.Length!=1))
+                throw new System.InvalidOperationException($"{body.name}: expected two LODs sharing {material}");
+
+            if (rival)
+            {
+                var pair=RivalUniform(actor.Team.Stats.Member(actor.Slot));
+                foreach (var skin in skins)
+                    if (skin.sharedMesh!=(skin.gameObject.layer==FarLayer ? pair.far : pair.near))
+                        throw new System.InvalidOperationException($"{body.name}: opposing skin was not bound");
+            }
+
+            void Verify(int key,PersonalKit kit)
+            {
+                var person=f.Person;
+                if (person.Key!=key || person.Load!=kit.Load || person.Item!=kit.Carried ||
+                    kit.Load==FieldLoad.NoPack && person.Pack!=0)
+                    throw new System.InvalidOperationException($"{body.name}: wrong kit at key {key}");
+                for (int i=0;i<skins.Length;i++)
+                {
+                    var skin=skins[i];
+                    var mesh=meshes[i];
+                    if (skin.sharedMesh!=mesh || skin.sharedMaterial!=uniform || skin.HasPropertyBlock())
+                        throw new System.InvalidOperationException($"{skin.name}: unshared {material} at key {key}");
+                    // The basis has no weight. Every other shape, including
+                    // anything left behind by the previous kit, must be zero.
+                    int Selected(string channel,int value)
+                    {
+                        if (value==0) return -1;
+                        int index=Individual.Shape(mesh,channel+value);
+                        if (index<0) throw new System.InvalidOperationException($"{mesh.name}: missing {channel}{value}");
+                        return index;
+                    }
+                    int face=Selected("Face",person.Face), dress=Selected("Dress",person.Dress),
+                        pack=Selected("Pack",person.Pack), load=Selected("Load",(int)person.Load),
+                        item=Selected("Special",(int)person.Item);
+                    for (int j=0;j<mesh.blendShapeCount;j++)
+                    {
+                        bool active=j==face || j==dress || j==pack || j==load || j==item;
+                        if (skin.GetBlendShapeWeight(j)!=(active ? 100 : 0))
+                            throw new System.InvalidOperationException($"{mesh.name}: incorrect {mesh.GetBlendShapeName(j)} at key {key}");
+                    }
+                }
+            }
+
+            Verify(actor.Key,actor.Kit);
+            var seen=new bool[12,6,6];
+            var bags=new int[seen.GetLength(2)];
+            int count=0;
+            try
+            {
+                for (int key=0;key<2048 && count<seen.Length;key++)
+                {
+                    var next=new Individual(key);
+                    if (seen[next.Face,next.Dress,next.Pack]) continue;
+                    seen[next.Face,next.Dress,next.Pack]=true;
+                    bags[next.Pack]=key;
+                    count++;
+                    Dress(f,key,default);
+                    Verify(key,default);
+                }
+                if (count!=seen.Length) throw new System.InvalidOperationException($"{body.name}: only {count} outfits exercised");
+                foreach (int key in bags)
+                for (var load=FieldLoad.Full;load<=FieldLoad.NoVest;load++)
+                for (var item=Special.None;item<=Special.Rope;item++)
+                {
+                    var kit=new PersonalKit(load,item);
+                    Dress(f,key,kit);
+                    Verify(key,kit);
+                }
+            }
+            finally { Dress(f,actor.Key,actor.Kit); }
+            Verify(actor.Key,actor.Kit);
+            Debug.Log($"WARDROBE {body.name} key {actor.Key} {actor.Kit.Load}/{actor.Kit.Carried}: {count} combinations, meshes {meshes[0].GetEntityId()}/{meshes[1].GetEntityId()}, uniform {uniform.GetEntityId()}");
+        }
+    }
+
     public sealed partial class PlayerCheck
     {
         // A hand prop is bound beneath its wearer's skin. It is not a
         // third level of the uniform, even when both share a material.
-        static bool HandProp(SkinnedMeshRenderer part) =>
+        internal static bool HandProp(SkinnedMeshRenderer part) =>
             part.transform.parent && part.transform.parent.GetComponent<SkinnedMeshRenderer>();
-
-        // Exercise replacements on both live LODs, restoring the original
-        // recruit before the first replay frame. Never ask for renderer.material
-        // in a sharing check: that accessor would create the very copy we test for.
-        static void Wardrobe(Person actor,Transform body)
-        {
-            var skins=body.GetComponentsInChildren<SkinnedMeshRenderer>(true);
-            var uniform=Resources.Load<Material>("Field/Materials/Uniform");
-            if (actor.Team.Role==Role.Drone)
-            {
-                var held=skins.SingleOrDefault(HandProp);
-                Require(held && held.sharedMesh && held.sharedMaterials.Length==1 && held.sharedMaterial==uniform &&
-                    held.bones.Any(b=>b && b.name=="Prop") && held.bones.Any(b=>b && b.name=="Controller")
-                    ? null : $"{body.name}: missing bound operator kit");
-                skins=skins.Where(s=>s!=held).ToArray();
-            }
-            var meshes=skins.Select(s=>s.sharedMesh).ToArray();
-            Require(uniform && skins.Length==2 && meshes[0]!=meshes[1] &&
-                skins.All(s=>s.sharedMaterials.Length==1 && s.sharedMaterial==uniform)
-                ? null : $"{body.name}: expected two LODs sharing the uniform");
-            int[] Channels(Mesh mesh,string name,int variants) => Enumerable.Range(1,variants-1)
-                .Select(n=>FieldView.Individual.Shape(mesh,name+n)).ToArray();
-            var channels=meshes.Select(m=>(face:Channels(m,"Face",12), dress:Channels(m,"Dress",6),
-                pack:Channels(m,"Pack",6))).ToArray();
-            bool Matches(SkinnedMeshRenderer skin,int[] indices,int selected)
-            {
-                for (int i=0;i<indices.Length;i++)
-                    if (indices[i]<0 || skin.GetBlendShapeWeight(indices[i])!=(selected==i+1 ? 100 : 0)) return false;
-                return true;
-            }
-            var recruit=new FieldView.Individual(actor.Key);
-            var last=recruit;
-            var seen=new bool[12,6,6];
-            int count=0;
-            for (int key=0;key<2048 && count<seen.Length;key++)
-            {
-                var next=new FieldView.Individual(key);
-                if (seen[next.Face,next.Dress,next.Pack]) continue;
-                seen[next.Face,next.Dress,next.Pack]=true;
-                count++;
-                for (int i=0;i<skins.Length;i++)
-                {
-                    var skin=skins[i];
-                    next.Wear(skin,last);
-                    Require(skin.sharedMesh==meshes[i] && skin.sharedMaterial==uniform && !skin.HasPropertyBlock()
-                        ? null : $"{body.name}: unshared outfit at key {key}");
-                    var c=channels[i];
-                    Require(Matches(skin,c.face,next.Face) && Matches(skin,c.dress,next.Dress) && Matches(skin,c.pack,next.Pack)
-                        ? null : $"{skin.name}: incorrect outfit weights at key {key}");
-                }
-                last=next;
-            }
-            foreach (var skin in skins) recruit.Wear(skin,last);
-            Require(count==seen.Length ? null : $"{body.name}: only {count} outfits exercised");
-            Debug.Log($"WARDROBE {actor.Team.Role}: {count} combinations, meshes {meshes[0].GetEntityId()}/{meshes[1].GetEntityId()}, uniform {uniform.GetEntityId()}");
-        }
 
         sealed class JointTravel
         {
@@ -108,11 +150,12 @@ namespace Siltline
         }
 
         static IEnumerator UnitCheck(FieldGame field,Camera lens,RenderTexture target,Person[] actors,
-            Transform[] bodies,System.Action<int> display)
+            Transform[] bodies,bool rival,System.Action<int> display)
         {
-            for (int i=0;i<actors.Length;i++) Wardrobe(actors[i],bodies[i]);
-            var label="Units"+string.Join("",actors.Select(p=>p.Team.Role.ToString()));
-            var starts=actors.Select(p=>p.Position).ToArray();
+            string variant=rival ? "Rival" : "";
+            string prefix="Units"+variant;
+            var label=prefix+string.Join("",actors.Select(p=>p.Team.Role.ToString()));
+            var starts=actors.Select(p=>(p.Position,p.Facing,p.PreviousFacing,p.Injuries,p.ImpactDirection,p.Fatigue,p.Turn)).ToArray();
             using var film=DetailFilm.Open(lens,target,label);
             var joints=bodies.Select(body=>{
                 var bones=body.GetComponentsInChildren<Transform>();
@@ -186,60 +229,72 @@ namespace Siltline
             Debug.Log($"{label}: peak joint step {peak:F3} m");
             for (int i=0;i<actors.Length;i++) arcs[i].Report(actors[i].Team.Role.ToString());
             Require(peak<.38f ? null : $"{label}: abrupt pose change {peak:F3} m");
-            if (actors.Length>2 && actors[2].Team.Role==Role.Medic)
+            int helper=System.Array.FindIndex(actors,p=>p.Team.Role==Role.Medic);
+            if (helper>=0)
             {
-                // A paired pose: return the medic to a kneel beside a downed
-                // scout rather than relying solely on the isolated Help take.
-                var medic=actors[2];
-                var patient=actors[1];
-                actors[0].Previous=actors[0].Position=patient.Position-field.Rig.Right*20;
+                int casualty=System.Array.FindIndex(actors,p=>p.Team.Role!=Role.Medic && !Profile.Retired(p.Team.Role));
+                Require(casualty>=0 ? null : "No active patient in the medic's replay group");
+                var medic=actors[helper];
+                var patient=actors[casualty];
+                var helperBody=bodies[helper];
+                var patientBody=bodies[casualty];
+                var axis=field.Rig.Right;
+                foreach (var p in actors)
+                    if (p!=medic && p!=patient) p.Previous=p.Position=field.Rig.Focus-axis*20;
+                patient.Previous=patient.Position=field.Rig.Focus-axis*1.15f;
+                medic.Previous=medic.Position=patient.Position+axis*2.35f;
                 patient.Wound(true);
                 patient.InjuryTick=field.Game.Ticks+1;
                 medic.Health=Condition.Fit;
+                medic.Injuries=0;
                 medic.InjuryTick=-1;
                 medic.ImpactDirection=Vector2.zero;
                 medic.Stance=Stance.Stand;
-                medic.Facing=(patient.Position-medic.Position).normalized;
-                using var assistance=DetailFilm.Open(lens,target,"UnitsAssistance");
+                medic.PreviousFacing=medic.Facing=-axis;
+                using var assistance=DetailFilm.Open(lens,target,prefix+"Assistance");
                 for (int frame=0;frame<120;frame++)
                 {
                     if (frame%3==0) MoveSample(medic,frame>=36 && frame<84 ? 1.55f : 0,Duty.Assisting);
-                    if (frame==84) medic.Assist(field.Game.Map,patient);
+                    if (frame==84) medic.Assist(field.Game.Map,patient,medic.Position+axis*5,field.Game.Ticks+1);
                     display(frame);
                     yield return null;
-                    assistance?.Frame((bodies[1].position+bodies[2].position)*.5f+Vector3.up*.66f,1.66f);
+                    assistance?.Frame((patientBody.position+helperBody.position)*.5f+Vector3.up*.66f,1.66f);
                 }
-                var help=bodies[2].GetComponentInChildren<Animation>()["Help"];
+                var help=helperBody.GetComponentInChildren<Animation>()["Help"];
                 Require(help.enabled && help.weight>.5f && patient.Health==Condition.Unable && patient.Helper==medic &&
-                    Vector2.Distance(patient.Position,medic.Position)<1.3f && Drawn(bodies[1],lens) && Drawn(bodies[2],lens)
+                    Vector2.Distance(patient.Position,medic.Position)<1.3f && Drawn(patientBody,lens) && Drawn(helperBody,lens)
                     ? null : "Missing close assistance pose");
-                Photo(lens,target,"UnitsAssistance",bodies[1],bodies[2]);
+                Photo(lens,target,prefix+"Assistance",patientBody,helperBody);
 
-                // Keep both real rigs and the same helper link. Only script
-                // the travel samples, as above. Cancel while moving, then
-                // verify that the loaded body returns to the actual ground.
-                var hips=bodies[1].GetComponentsInChildren<Transform>().Single(t=>t.name=="Hips");
-                var anchor=bodies[2].GetComponentsInChildren<Transform>().Single(t=>t.name=="Passenger");
-                var forward=-medic.Facing;
+                // The replay supplies a destination and a halt. The real aid
+                // step owns the lift, the trailing position and the release.
+                var hips=patientBody.GetComponentsInChildren<Transform>().Single(t=>t.name=="Hips");
+                var anchor=helperBody.GetComponentsInChildren<Transform>().Single(t=>t.name=="Passenger");
+                var group=field.Game.Groups[patient.Team.Id];
                 int raised=0,lowered=0;
                 for (int frame=0;frame<114;frame++)
                 {
-                    if (frame==72) medic.Accept(field.Game.Map,medic.Position,medic.LastOrder+1);
                     if (frame%3==0)
                     {
-                        medic.Facing=forward;
-                        MoveSample(medic,frame<72 ? .94f : 0,frame<72 ? Duty.Carrying : Duty.Waiting);
+                        medic.Previous=medic.Position;
+                        medic.PreviousFacing=medic.Facing;
                         patient.Previous=patient.Position;
+                        patient.PreviousFacing=patient.Facing;
+                        if (frame==72)
+                            Require(medic.Accept(field.Game.Map,medic.Position,medic.LastOrder+1) &&
+                                !medic.InCare && !patient.InCare && patient.Duty==Duty.Recovering
+                                ? null : "Halt did not release the carry pair");
                         if (frame<72)
                         {
-                            patient.Duty=Duty.Evacuated;
-                            patient.Facing=forward;
-                            patient.Position=medic.Position-forward*.89f;
+                            medic.Step(field.Game.Map,field.Game.Ticks+1);
+                            patient.Step(field.Game.Map,field.Game.Ticks+1);
+                            Require(field.Game.FriendlyMotion(group,patient.Slot,1).Shouldered &&
+                                patient.Helper==medic ? null : $"Lost the carried patient at frame {frame}");
                         }
                     }
                     display(frame);
                     yield return null;
-                    assistance?.Frame((bodies[1].position+bodies[2].position)*.5f+Vector3.up,1.83f);
+                    assistance?.Frame((patientBody.position+helperBody.position)*.5f+Vector3.up,1.83f);
                     float height=hips.position.y-field.Game.Map.Elevation(hips.position.Ground());
                     if (height>.53f && height<1.05f)
                     {
@@ -248,11 +303,11 @@ namespace Siltline
                     }
                     if (frame==65)
                     {
-                        Require(height>1 && (hips.position-anchor.position).sqrMagnitude<.10f &&
-                            anchor.localScale.sqrMagnitude<.001f && Drawn(bodies[1],lens) && Drawn(bodies[2],lens)
+                        Require(patient.Position!=patient.Previous && height>1 && (hips.position-anchor.position).sqrMagnitude<.10f &&
+                            anchor.localScale.sqrMagnitude<.001f && Drawn(patientBody,lens) && Drawn(helperBody,lens)
                             ? null : "Carry lost the actual patient, missed support or showed a duplicate");
-                        Photo(lens,target,"UnitsCarry",bodies[1],bodies[2]);
-                        var paused=new StillPose(joints[1].Concat(joints[2]).Append(hips).ToArray());
+                        Photo(lens,target,prefix+"Carry",patientBody,helperBody);
+                        var paused=new StillPose(joints[casualty].Concat(joints[helper]).Append(hips).ToArray());
                         for (int i=0;i<5;i++)
                         {
                             display(-1);
@@ -262,7 +317,7 @@ namespace Siltline
                         paused.Check("carry paused",.002f,.18f);
                     }
                 }
-                Require(patient.Helper==null && raised>=3 && lowered>=3 && Drawn(bodies[1],lens) &&
+                Require(!patient.InCare && !medic.InCare && raised>=3 && lowered>=3 && Drawn(patientBody,lens) &&
                     hips.position.y-field.Game.Map.Elevation(hips.position.Ground())<.5f
                     ? null : $"Interruption lost the landing or support transition: lift {raised}, set-down {lowered}");
             }
@@ -272,7 +327,7 @@ namespace Siltline
             for (int i=0;i<actors.Length;i++)
             {
                 var p=actors[i];
-                p.Previous=p.Position=starts[i];
+                (p.Position,p.Facing,p.PreviousFacing,p.Injuries,p.ImpactDirection,p.Fatigue,p.Turn)=starts[i];
                 p.Health=Condition.Fit;
                 p.InjuryTick=-1;
                 p.Stance=i==1 ? Stance.Crouch : Stance.Stand;
@@ -291,7 +346,7 @@ namespace Siltline
                 yield return null;
             }
             for (int i=0;i<actors.Length;i++)
-                CheckContact(field.Game.Map,lens,target,bodies[i],actors[i].Team.Role.ToString());
+                CheckContact(field.Game.Map,lens,target,bodies[i],variant+actors[i].Team.Role);
         }
 
         // A straight approach to Alder and the climb above the lake road.

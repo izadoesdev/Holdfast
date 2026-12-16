@@ -768,7 +768,9 @@ namespace Siltline
             CheckOpening(field);
             if (game.Count!=game.Groups.Count || game.Personnel!=0 || game.Groups.Any(g=>g.Issued!=0))
                 throw new Exception("Incorrect starting force or an unsolicited order");
-            Save(lens,target,"LowWater");
+            bool units=Flag("-check-units"), fleet=Flag("-check-fleet");
+            bool rivalArt=units && Flag("-rival-units") || fleet && Flag("-rival-fleet");
+            Save(lens,target,units && rivalArt ? "LowWaterRival" : "LowWater");
             if (Flag("-check-poses"))
                 yield return Poses(field,hud,lens,target);
             else if (Flag("-check-terrain"))
@@ -781,8 +783,8 @@ namespace Siltline
             }
             else if (Flag("-check-casualties"))
                 yield return Casualties(field,hud,lens,target);
-            else if (Flag("-check-units") || Flag("-check-fleet"))
-                yield return ModelChecks(field,hud,lens,target,Flag("-check-fleet"));
+            else if (units || fleet)
+                yield return ModelChecks(field,hud,lens,target,fleet,rivalArt);
             else if (Flag("-check-session"))
                 yield return PlaySession(field,hud,lens,target);
             else if (Flag("-check-engineers"))
