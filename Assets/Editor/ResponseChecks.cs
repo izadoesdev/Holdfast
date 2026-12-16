@@ -98,15 +98,21 @@ namespace Siltline.Editor
             for (int z=76;z<=156;z++)
             for (int x=98;x<=118;x++)
                 layout.levels[z*(Battlefield.Width+1)+x]=10*(40-Math.Abs(z-116));
+            // Only the eastern end of the trench has a rise between it and the flag.
+            layout.levels[136*(Battlefield.Width+1)+111]+=120;
+            // The diagonal between the two low corners crests at two metres.
+            layout.levels[220*(Battlefield.Width+1)+61]=400;
+            layout.levels[221*(Battlefield.Width+1)+60]=400;
             var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl,versus:true));
             var map=game.Map;
             var town=game.Towns[1].Center;
             var crest=town-Vector2.up*40;
             map.Excavate(crest-Vector2.right*8,crest+Vector2.right*8);
             float eye=Profile.Roster[(int)Role.Line].Eye;
-            if (!map.ClearView(crest,eye,town,eye) || !map.ClearView(town,eye,crest,eye) ||
-                map.ClearView(town,eye,crest-Vector2.up*40,eye))
-                throw new InvalidOperationException("Lost the open slope or saw through the crest");
+            CheckSight(map,crest,town,eye,true);
+            CheckSight(map,crest-Vector2.right*6,town,eye,true);
+            CheckSight(map,crest+Vector2.right*6,town,eye,false);
+            CheckSight(map,crest-Vector2.up*40,town,eye,false);
 
             // Start with nobody on the ridge. A new observation must recheck
             // the missed camera sample without giving the others rear vision.
@@ -172,27 +178,57 @@ namespace Siltline.Editor
             SimultaneousReports(map,town);
         }
 
+        static void CheckSight(Battlefield map,Vector2 a,Vector2 b,float height,bool clear)
+        {
+            if (map.ClearSight(a,height,b,height)!=clear || map.ClearSight(b,height,a,height)!=clear)
+                throw new InvalidOperationException($"Wrong visibility between {a} and {b}, expected clear={clear}");
+        }
+
         static void SightCells(Battlefield map)
         {
-            void Both(Vector2 a,Vector2 b,float height,bool clear)
-            {
-                if (map.ClearView(a,height,b,height)!=clear || map.ClearView(b,height,a,height)!=clear)
-                    throw new InvalidOperationException($"Wrong visibility between {a} and {b}, expected clear={clear}");
-            }
             var start=new Vector2(80,120);
             var end=new Vector2(92,120);
             map.Excavate(start,end);
-            Both(start,end,.8f,true);
+            CheckSight(map,start,end,.8f,true);
             map.BlockSite(new Vector2(86.5f,120.5f),.2f);
-            Both(start,end,.8f,false);
+            CheckSight(map,start,end,.8f,false);
+
+            // The narrow top of the spoil sits between regular samples.
+            map.Excavate(new Vector2(172,200),new Vector2(188,200));
+            var floor=new Vector2(180,200);
+            CheckSight(map,floor,floor+Vector2.up*40,1.4f,false);
+            CheckSight(map,floor,floor+Vector2.up*40,1.45f,true);
 
             // The segment crosses the corner (108,156), never the cell to its northwest.
             var a=new Vector2(28,142);
             var b=new Vector2(228,177);
             map.BlockSite(new Vector2(107.5f,156.5f),.2f);
-            Both(a,b,1.5f,true);
+            CheckSight(map,a,b,1.5f,true);
             map.BlockSite(new Vector2(108.5f,156.5f),.2f);
-            Both(a,b,1.5f,false);
+            CheckSight(map,a,b,1.5f,false);
+
+            // A falling diagonal only touches the corner. Moving it uphill
+            // crosses a short piece of the cell between the old samples.
+            a=new Vector2(40,210);
+            b=new Vector2(50,200);
+            map.BlockSite(new Vector2(45.5f,205.5f),.2f);
+            CheckSight(map,a,b,1.5f,true);
+            map.BlockSite(new Vector2(47.5f,203.5f),.2f);
+            CheckSight(map,new Vector2(46,204.25f),new Vector2(56,194.25f),1.5f,false);
+            a=new Vector2(60,220);
+            CheckSight(map,a,a+Vector2.one,1.9f,false);
+            CheckSight(map,a,a+Vector2.one,2.1f,true);
+
+            // On the lower slope the floor stays level above the downhill window.
+            var farm=new Structure(0,"Farm",null,new Vector2(108,80),0,3.6f,map.Routes);
+            var window=farm.Window(0);
+            var outside=window+farm.Facing(0)*20;
+            float eye=Profile.Roster[(int)Role.Line].Eye;
+            float windowEye=eye+farm.Floor;
+            map.BlockSite(window+farm.Facing(0)*6,.2f,windowEye);
+            if (!map.ClearSight(window,windowEye,outside,eye,farm) || !map.ClearSight(outside,eye,window,windowEye,null,farm) ||
+                map.ClearSight(window,windowEye,outside,eye))
+                throw new InvalidOperationException("The downhill window and the ground below used the same height");
         }
 
         static void ContactAge(Battlefield map)
