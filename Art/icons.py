@@ -1,7 +1,7 @@
 """Monochrome 24-unit insignia drawn on an oversampled sheet for the field HUD."""
 from PIL import Image, ImageDraw
 
-from hud import ICONS
+import hud
 
 N = 288
 sheet = Image.new("RGBA", (8*N, 4*N))
@@ -139,4 +139,4 @@ d = ImageDraw.Draw(sheet)
 for i in (7,8,11,25):
     x,y = i%8*128,i//8*128
     d.rectangle((x,y,x+127,y+127), outline=(0,0,0,0), width=round(2*128/24))
-sheet.save(ICONS)
+hud.save(sheet,hud.ICONS)

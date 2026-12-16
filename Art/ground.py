@@ -14,7 +14,7 @@ from scipy.ndimage import binary_opening, distance_transform_edt, find_objects, 
 if sys.flags.isolated:
     sys.path.append(str(Path(__file__).resolve().parent))
 
-from hud import CHART
+import hud
 from paint import image, noise, rgb
 
 OUT = Path(__file__).resolve().parents[1]/"Assets"/"Resources"/"Field"
@@ -1256,7 +1256,7 @@ def bake():
     for cross in BRIDGES:
         a,b=plan(mid[cross],cross)
         d.rectangle((a-42,b-9,a+42,b+9),"#ffedc0",outline="#171e1c",width=4)
-    chart.resize((640,512),Image.Resampling.LANCZOS).save(CHART)
+    hud.save(chart.resize((640,512),Image.Resampling.LANCZOS),hud.CHART)
     far_cover(props)
 
     # Current samples R and B at different speeds and headings. Bake periodic

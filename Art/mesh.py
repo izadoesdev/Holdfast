@@ -9,6 +9,7 @@ import paint
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = ROOT / "Assets" / "Resources" / "Field"
 MODELS = RESOURCES / "Models"
+EDITOR_MODELS = ROOT / "Assets" / "Editor" / "Models"
 
 IDENTITY = Matrix.Identity(3)
 
@@ -287,6 +288,11 @@ class Model(Part):
         return self._detail
 
     def export(self, material):
+        # These sites supply portraits and editor references. Only the transport arrives in play.
+        folder = MODELS
+        if self.name.removeprefix("Free") in ("Barracks", "MotorPool", "Watchtower"):
+            folder = EDITOR_MODELS
+            folder.mkdir(parents=True, exist_ok=True)
         group = bpy.data.collections.new(self.name)
         bpy.context.scene.collection.children.link(group)
         bpy.ops.object.select_all(action="DESELECT")
@@ -303,7 +309,7 @@ class Model(Part):
             obj.select_set(True)
         bpy.context.view_layer.update()
         bpy.ops.export_scene.fbx(
-            filepath=str(MODELS / f"{self.name}.fbx"), use_selection=True,
+            filepath=str(folder / f"{self.name}.fbx"), use_selection=True,
             apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y",
             object_types=types, use_triangles=True, bake_anim=False,
             bake_space_transform=True, path_mode="RELATIVE", add_leaf_bones=False)

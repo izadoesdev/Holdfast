@@ -7,7 +7,7 @@ from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import distance_transform_edt
 
 from ground import W, H, NORTH, SPAN, OUT, export, farmyards, frontages, landform, path, roadmask, saturate, town_streets
-from hud import SNOW_CHART
+import hud
 from paint import noise, image
 
 HOME = (200,74)
@@ -203,7 +203,7 @@ def bake():
     for b in BRIDGES:
         u,v=bank(b)*3,(H-b)*3
         d.rectangle((u-32,v-7,u+32,v+7),"#ffedc0",outline="#182632",width=3)
-    chart.resize((560,448),Image.Resampling.LANCZOS).save(SNOW_CHART)
+    hud.save(chart.resize((560,448),Image.Resampling.LANCZOS),hud.SNOW_CHART)
 
 
 if __name__=="__main__":

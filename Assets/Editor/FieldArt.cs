@@ -8,29 +8,44 @@ namespace Siltline.Editor
     public static class FieldArt
     {
         const string Folder = "Assets/Resources/Field/";
+        internal const string EditorModels = "Assets/Editor/Models";
         [Serializable] sealed class Take { public string name; public int start, end; public bool once; }
         [Serializable] sealed class Timeline { public Take[] clips; }
 
         [MenuItem("Siltline/Refresh field materials")]
         public static void Prepare()
         {
-            foreach (string image in new[] { "Models/kit", "Rival", "Neutral", "Ground", "Canopy",
-                                             "HollowGround", "HollowCanopy", "Grit", "Wear", "Print", "Print_Free" })
+            // Builds can run without CheckArt. Reject old bakes before shipping both copies.
+            foreach (var name in new[] { "Icons", "Chart", "SnowChart", "Portraits" })
+                if (Resources.LoadAll<Texture2D>("Field/" + name).Length != 0)
+                    throw new InvalidOperationException($"Loose HUD source in player resources: {name}");
+            foreach (string image in new[] { "HollowGround", "HollowCanopy", "Print", "Print_Free" })
                 PrepareTexture(image);
-            var main = SetMaterial("Company", "Models/kit");
-            SetMaterial("Opposition", "Rival");
-            SetMaterial("Unclaimed", "Neutral");
-            SetMaterial("Meadow", "Ground", "Siltline/Amber ground");
+            PrepareGround();
+            var wear = PrepareTexture("Wear");
+            var glazing = Load<Shader>(Folder + "Glazing.shader");
+            Material Kit(string name, string image)
+            {
+                var atlas = PrepareTexture(image);
+                var mat = MaterialAt(name, glazing);
+                SetAtlas(mat, glazing, atlas, wear, .164f, .34f, bumpScale:.6f);
+                return mat;
+            }
+            var main = Kit("Company", "Models/kit");
+            Kit("Opposition", "Rival");
+            Kit("Unclaimed", "Neutral");
 
-            var motion = JsonUtility.FromJson<Timeline>(
-                AssetDatabase.LoadAssetAtPath<TextAsset>("Assets/Editor/Motions.json").text);
+            var motion = JsonUtility.FromJson<Timeline>(Load<TextAsset>("Assets/Editor/Motions.json").text);
             // Remapped materials aren't embedded subassets. A clean import can have
             // the old remap but no generated material, leaving a magenta model.
             // Several models share each atlas. Import its team variants once per refresh.
             var materials = new Dictionary<string,Material> { ["Field colors"] = main };
-            foreach (var id in AssetDatabase.FindAssets("t:Model", new[] { Folder + "Models" }))
+            foreach (var id in AssetDatabase.FindAssets("t:Model", new[] { Folder + "Models", EditorModels }))
             {
                 string path = AssetDatabase.GUIDToAssetPath(id);
+                if (path.StartsWith(EditorModels + "/", StringComparison.Ordinal) &&
+                    System.IO.File.Exists(Folder + "Models/" + System.IO.Path.GetFileName(path)))
+                    throw new InvalidOperationException($"Editor model also present in player resources: {path}");
                 var importer = (ModelImporter)AssetImporter.GetAtPath(path);
                 string model = System.IO.Path.GetFileNameWithoutExtension(path);
                 bool readable = Structure.Enterable(model) && !importer.isReadable;
@@ -61,7 +76,7 @@ namespace Siltline.Editor
                 void Bind(string name)
                 {
                     if (!materials.TryGetValue(name, out var paint))
-                        materials.Add(name, paint = PreparePaint(name));
+                        materials.Add(name, paint = PreparePaint(name, glazing));
                     var key = new AssetImporter.SourceAssetIdentifier(typeof(Material), name);
                     if (remaps.TryGetValue(key, out var current) && current == paint) return;
                     importer.AddRemap(key, paint);
@@ -69,8 +84,11 @@ namespace Siltline.Editor
                 }
                 foreach (var slot in remaps.Keys)
                     if (slot.type == typeof(Material)) Bind(slot.name);
-                foreach (var embedded in AssetDatabase.LoadAllAssetRepresentationsAtPath(path))
-                    if (embedded is Material slot) Bind(slot.name);
+                // A rebake can add a slot alongside valid remaps. Only enumerate
+                // the meshes and clips if there's still an embedded material.
+                if (AssetDatabase.LoadAssetAtPath<Material>(path))
+                    foreach (var embedded in AssetDatabase.LoadAllAssetRepresentationsAtPath(path))
+                        if (embedded is Material slot) Bind(slot.name);
                 if (changed) importer.SaveAndReimport();
             }
             AssetDatabase.SaveAssets();
@@ -92,10 +110,28 @@ namespace Siltline.Editor
             return true;
         }
 
-        static Texture2D PrepareTexture(string image, bool atlas = false)
+        // A bake can finish before the editor refreshes. Never create a
+        // replacement material over a saved one that hasn't imported yet.
+        static T Load<T>(string path) where T : UnityEngine.Object
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<T>(path);
+            if (!asset && System.IO.File.Exists(path))
+            {
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                asset = AssetDatabase.LoadAssetAtPath<T>(path);
+            }
+            if (!asset) throw new InvalidOperationException($"Could not load {path}");
+            return asset;
+        }
+
+        static Texture2D PrepareTexture(string image, bool atlas = false, bool optional = false)
         {
             string path = Folder + image + ".png";
-            if (!System.IO.File.Exists(path)) return null;
+            if (!System.IO.File.Exists(path))
+            {
+                if (optional) return null;
+                throw new InvalidOperationException($"Missing texture: {path}");
+            }
             var importer = AssetImporter.GetAtPath(path) as TextureImporter;
             if (!importer)
             {
@@ -142,71 +178,77 @@ namespace Siltline.Editor
                 }
                 importer.SaveAndReimport();
             }
-            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            return Load<Texture2D>(path);
         }
 
         // Model art contract: an FBX material slot named N uses Models/N.png (albedo, alpha
-        // as cutout) and Models/N_Normal.png when present. Optional _Rival, _Neutral and _Free
-        // textures get their own materials. Other models keep the shared paint.
-        static Material PreparePaint(string name)
+        // as cutout). Missing parts of a faction bake mustn't erase normals
+        // or leave FieldView.Team silently falling back to Union colours.
+        static Material PreparePaint(string name, Shader glazing)
         {
-            const string materials = Folder + "Materials/";
-            if (!AssetDatabase.IsValidFolder(Folder + "Materials")) AssetDatabase.CreateFolder("Assets/Resources/Field","Materials");
             string source = "Models/" + name;
-            var normal = PrepareTexture(source + "_Normal", atlas: true);
-            Material first = null;
-            foreach (var side in new[] { "", "_Rival", "_Neutral", "_Free" })
+            string variant = name switch
             {
-                var image = PrepareTexture(source + side, atlas: true);
-                if (!image)
-                {
-                    if (side == "") throw new InvalidOperationException($"Missing paint: {source}.png");
-                    continue;
-                }
-                string path = materials + name + side + ".mat";
-                var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
-                if (!mat)
-                {
-                    mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name + side };
-                    AssetDatabase.CreateAsset(mat, path);
-                }
-                string variant = name switch
-                {
-                    "Village" => "_VILLAGE", "VehicleWorks" => "_VEHICLES", "Uniform" => "_UNIFORM", _ => null
-                };
-                var shader = name == "Grove" ? Resources.Load<Shader>("Field/Grove") :
-                    variant == null ? mat.shader : Resources.Load<Shader>("Field/Glazing");
-                SetAtlas(mat, shader, image, normal, .2f, .5f, variant);
+                "Village" => "_VILLAGE", "VehicleWorks" => "_VEHICLES", "Uniform" => "_UNIFORM", _ => null
+            };
+            var normal = PrepareTexture(source + "_Normal", atlas: true, optional: variant == null);
+            var paints = Array.ConvertAll(new[] { "", "_Rival", "_Neutral", "_Free" }, side =>
+            {
+                bool required = side == "" || name == "VehicleWorks" || (name == "Uniform" && side != "_Neutral");
+                return (side, PrepareTexture(source + side, atlas: true, optional: !required));
+            });
+
+            if (!AssetDatabase.IsValidFolder(Folder + "Materials")) AssetDatabase.CreateFolder("Assets/Resources/Field","Materials");
+            bool custom = variant == null && name != "Grove";
+            var shader = custom ? Shader.Find("Universal Render Pipeline/Lit") :
+                name == "Grove" ? Load<Shader>(Folder + "Grove.shader") : glazing;
+            Material first = null;
+            foreach (var (side, image) in paints)
+            {
+                if (!image) continue;
+                var mat = MaterialAt("Materials/" + name + side, shader);
+                SetAtlas(mat, custom ? mat.shader : shader, image, normal, .2f, .5f, variant);
                 if (side == "") first = mat;
             }
             return first;
         }
 
-        static Material SetMaterial(string name, string paint, string shader = "Siltline/Glazed atlas")
+        static Material MaterialAt(string name, Shader shader)
         {
             var path = Folder + name + ".mat";
-            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
-            var source = Shader.Find(shader);
-            if (!source || ShaderUtil.ShaderHasError(source)) throw new Exception($"Check {shader}");
-            if (!mat)
-            {
-                mat = new Material(source) { name = name };
-                AssetDatabase.CreateAsset(mat, path);
-            }
-            var atlas = Resources.Load<Texture2D>("Field/" + paint);
-            if (name == "Meadow")
-            {
-                var grit = Resources.Load<Texture2D>("Field/Grit");
-                if (mat.shader == source && mat.enableInstancing && mat.GetTexture("_BaseMap") == atlas &&
-                    mat.GetTexture("_Grit") == grit) return mat;
-                mat.shader = source;
-                mat.enableInstancing = true;
-                mat.SetTexture("_BaseMap", atlas);
-                mat.SetTexture("_Grit", grit);
-                EditorUtility.SetDirty(mat);
-            }
-            else SetAtlas(mat, source, atlas, Resources.Load<Texture2D>("Field/Wear"), .164f, .34f, bumpScale:.6f);
+            if (!shader || ShaderUtil.ShaderHasError(shader)) throw new InvalidOperationException($"Check shader for {name}");
+            if (System.IO.File.Exists(path)) return Load<Material>(path);
+            var mat = new Material(shader) { name = System.IO.Path.GetFileName(name) };
+            AssetDatabase.CreateAsset(mat, path);
             return mat;
+        }
+
+        static void PrepareGround()
+        {
+            // Resolve all authored maps before changing Meadow. Cover and the
+            // detail tiles keep their own colour space and compression settings.
+            var maps = new[]
+            {
+                ("_BaseMap", PrepareTexture("Ground")), ("_Grit", PrepareTexture("Grit")),
+                ("_Canopy", PrepareTexture("Canopy")), ("_Cover", Load<Texture2D>(Folder + "Cover.png")),
+                ("_Pasture", Load<Texture2D>(Folder + "Pasture.png")), ("_Straw", Load<Texture2D>(Folder + "Straw.png")),
+                ("_Loam", Load<Texture2D>(Folder + "Loam.png")), ("_Shingle", Load<Texture2D>(Folder + "Shingle.png"))
+            };
+            var shader = Load<Shader>(Folder + "AmberGround.shader");
+            var mat = MaterialAt("Meadow", shader);
+            bool changed = mat.shader != shader || !mat.enableInstancing;
+            if (changed)
+            {
+                mat.shader = shader;
+                mat.enableInstancing = true;
+            }
+            foreach (var (slot, image) in maps)
+            {
+                if (mat.GetTexture(slot) == image) continue;
+                mat.SetTexture(slot, image);
+                changed = true;
+            }
+            if (changed) EditorUtility.SetDirty(mat);
         }
 
         // Saving an unchanged material rewrites its YAML and starts an import

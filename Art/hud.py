@@ -3,6 +3,7 @@ import argparse
 import io
 import json
 import re
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -55,11 +56,30 @@ def load(path, size=None):
         return image.convert("RGBA")
 
 
-def save(image, path):
+@contextmanager
+def output(path):
+    path.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(dir=path.parent, prefix=".") as tmp:
-        ready = Path(tmp)/path.name
-        image.save(ready)
+        # Staging ignores hidden filenames, even after an interrupted bake.
+        ready = Path(tmp)/("."+path.name)
+        yield ready
         ready.replace(path)
+
+
+def save(image, path):
+    try:
+        with Image.open(path) as current:
+            if (current.mode == image.mode and current.size == image.size and
+                    not ImageChops.difference(image,current).getbbox(alpha_only=False)):
+                return
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        # Pillow reports corrupt image data without a filesystem error number.
+        if error.errno is not None:
+            raise
+    with output(path) as ready:
+        image.save(ready)
 
 
 def maps():
@@ -301,8 +321,9 @@ def main(argv=None):
     if overrides:
         save(free,FREE_PRINT)
     for path,data in files.items():
-        path.parent.mkdir(parents=True,exist_ok=True)
-        path.write_bytes(data)
+        if not path.is_file() or path.read_bytes()!=data:
+            with output(path) as ready:
+                ready.write_bytes(data)
 
 
 if __name__ == "__main__":

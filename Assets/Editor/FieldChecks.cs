@@ -654,12 +654,7 @@ namespace Siltline.Editor
             static void HudSource(string name) =>
                 Require(AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Editor/"+name+".png"),"missing HUD source: "+name);
 
-            // Catch old bakes of any portrait, including buildings outside the roster.
-            foreach (string name in new[]{"Icons","Chart","SnowChart","Portraits"})
-            {
-                Require(Resources.LoadAll<Texture2D>("Field/"+name).Length==0,"loose HUD source in player: "+name);
-                if (name!="Portraits") HudSource(name);
-            }
+            foreach (string name in new[]{"Icons","Chart","SnowChart"}) HudSource(name);
             // At map zoom the symbol can be the only way to tell two sites apart.
             var symbols=new Dictionary<int,string>();
             foreach (var plan in Blueprint.Catalog)
@@ -669,6 +664,18 @@ namespace Siltline.Editor
                 Require(!symbols.TryGetValue(icon,out var other),$"{plan.Name} and {other} share the same map symbol");
                 symbols.Add(icon,plan.Name);
             }
+            // Team swaps the colour sheet, keeping one normal map per family.
+            foreach (var name in new[]{"Uniform","Uniform_Rival","Uniform_Free","Village",
+                "VehicleWorks","VehicleWorks_Rival","VehicleWorks_Free","VehicleWorks_Neutral"})
+            {
+                var paint=Resources.Load<Material>("Field/Materials/"+name);
+                var colour=Resources.Load<Texture2D>("Field/Models/"+name);
+                var normal=Resources.Load<Texture2D>("Field/Models/"+name.Split('_')[0]+"_Normal");
+                Require(paint && colour && normal && paint.mainTexture==colour &&
+                    paint.GetTexture("_BumpMap")==normal && paint.IsKeywordEnabled("_NORMALMAP"),
+                    "missing or stale paint: "+name);
+            }
+            var uniform=Resources.Load<Material>("Field/Materials/Uniform");
             foreach (var unit in Profile.SharedOrders)
             foreach (var free in new[]{false,true})
             {
@@ -724,6 +731,11 @@ namespace Siltline.Editor
                 var skins=model.GetComponentsInChildren<SkinnedMeshRenderer>();
                 var uniforms=FieldView.LoadUniform(variant);
                 var opposing=rival.GetComponentsInChildren<SkinnedMeshRenderer>();
+                Require(Resources.LoadAll<AnimationClip>("Field/Models/"+variant).Length==0,
+                    variant+" imported duplicate clips");
+                foreach (var skin in skins.Concat(opposing))
+                    Require(skin.sharedMaterials.Length==1 && skin.sharedMaterial==uniform,
+                        skin.name+" lost the shared uniform material");
                 Require(Array.Exists(skins,s=>s.name.EndsWith("_LOD1") && s.bones.Length>=13) &&
                     Array.Exists(skins,s=>!s.name.EndsWith("_LOD1") && s.bones.Length>=13),role+" near/far skins");
                 foreach (var skin in skins)
@@ -762,10 +774,26 @@ namespace Siltline.Editor
                 Require(bus.transform.Find(Profile.FieldBus.FreeModel+"_"+part),"Branik bus missing "+part);
             foreach (var model in new[]{"FreeCommand","FreeBunkhouse","FreeClinic","FreeRelay","FreeDepot","Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
                 Require(Resources.Load<GameObject>("Field/Models/"+model),"missing "+model);
+            // District bookings use portraits of these sites. Only their transports spawn.
+            static GameObject EditorSite(string model) =>
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{FieldArt.EditorModels}/{model}.fbx");
+            var works=Resources.Load<Material>("Field/Materials/VehicleWorks");
+            foreach (var name in new[]{"Barracks","MotorPool","Watchtower"})
+            {
+                Require(!Array.Exists(Blueprint.Catalog,p=>p.Model==name),name+" needs a player model");
+                foreach (var model in new[]{name,"Free"+name})
+                {
+                    var site=EditorSite(model);
+                    Require(site && works && site.GetComponentInChildren<MeshRenderer>()?.sharedMaterial==works,
+                        model+" missing editor model or works paint");
+                }
+            }
             // Each imported smoke anchor must sit in its own octagonal pipe rim.
             foreach (var (model,count) in new[]{("Command",1),("Clinic",1),("Barracks",2)})
             {
-                var body=Resources.Load<GameObject>("Field/Models/"+model).transform;
+                var asset=model=="Barracks" ? EditorSite(model) : Resources.Load<GameObject>("Field/Models/"+model);
+                Require(asset,model+" missing flue model");
+                var body=asset.transform;
                 var shell=body.Find(model);
                 var mesh=shell.GetComponent<MeshFilter>().sharedMesh;
                 using var data=MeshUtility.AcquireReadOnlyMeshData(mesh);
@@ -788,7 +816,15 @@ namespace Siltline.Editor
                 "overview must be able to omit the rucksack");
             foreach(var shader in new[]{"Current","AmberGround","Ink","Weather","Glazing"})
                 Require(!ShaderUtil.ShaderHasError(Resources.Load<Shader>("Field/"+shader)),shader+" errors");
-            Require(Resources.Load<Texture2D>("Field/Print").width==2048 && Resources.Load<Texture2D>("Field/Canopy"),"missing map or UI");
+            var meadow=Resources.Load<Material>("Field/Meadow");
+            foreach (string name in new[]{"Ground","Grit","Pasture","Straw","Loam","Shingle","Cover","Canopy"})
+            {
+                var image=Resources.Load<Texture2D>("Field/"+name);
+                Require(meadow && image && meadow.GetTexture(name=="Ground" ? "_BaseMap" : "_"+name)==image,
+                    "missing or stale terrain layer: "+name);
+            }
+            Require(Resources.Load<Texture2D>("Field/Print").width==2048 &&
+                Resources.Load<Texture2D>("Field/Print_Free").width==2768,"missing HUD sheets");
             var names=Resources.Load<TextAsset>("Field/AidPortraits").text.TrimEnd().Split('\n');
             var expected=new SortedSet<string>(StringComparer.Ordinal);
             foreach (var aid in DistrictAid.All)
@@ -802,9 +838,6 @@ namespace Siltline.Editor
             Require(expected.Count==names.Length && expected.SetEquals(names),"district portraits and bookings differ");
             for (int i=1;i<names.Length;i++)
                 Require(string.CompareOrdinal(names[i-1],names[i])<0,"district portraits out of order");
-            Require(Resources.Load<Texture2D>("Field/Print_Free").width==2768 &&
-                Resources.Load<Material>("Field/Materials/Uniform_Free") &&
-                Resources.Load<Material>("Field/Materials/VehicleWorks_Free"),"missing Free Towns paint or portraits");
             return "Skin, clips, chart and river assets present.";
         }
 
