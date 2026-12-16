@@ -271,6 +271,10 @@ namespace Siltline
                 yield return PressKey(Key.Enter);
                 Verify(field.Menu==Panel.Lan && lan.Stage==LanStage.Browse && lan.Address.Length==0,
                     "clearing the address redirected Enter to host setup");
+                hud.NavigateMenu(1);
+                yield return PressKey(Key.Backspace);
+                yield return PressKey(Key.NumpadEnter);
+                Verify(field.Menu==Panel.Lan && lan.Stage==LanStage.Browse,"Backspace on an empty address opened host setup");
             }
 
             for (int round=0;round<2;round++)

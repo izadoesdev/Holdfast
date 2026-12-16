@@ -56,10 +56,10 @@ namespace Siltline
         readonly List<Peer> peers=new(MaxPlayers+1);
         readonly Guid[] tickets=new Guid[MaxPlayers];
         readonly List<(int tick,byte[] data)> history=new();
-        // Retain only this guest's last ticket across a return to the browser.
-        Guid ticket;
-        string ticketAddress;
-        int ticketPort, port, goal, aiSide;
+        // A partial handshake must not replace the last confirmed seat.
+        (Guid token,string address,int port,int seat,int seed,int side) ticket;
+        Guid pendingTicket;
+        int port, goal, aiSide;
         bool rejoining, playReceived;
         readonly Queue<(int tick,byte[] data)> pending=new();
         readonly Queue<Submission> awaitingReply=new(), awaitingTick=new();
@@ -69,7 +69,7 @@ namespace Siltline
         LanLink link;
         Peer server;
         Skirmish game;
-        int lastSent, confirmed, nextCheck, queuedBytes, ping;
+        int lastSent, confirmed, nextCheck, queuedBytes, ping, departures;
         float credit;
         uint firstHash;
         bool greeted;
@@ -120,7 +120,7 @@ namespace Siltline
         internal bool CanRetry { get; private set; }
         internal string[] Found => link?.Found ?? Array.Empty<string>();
         internal LanOffer Offer(int index) => link?.Offer(index) ?? default;
-        string status="", blockedHost;
+        string status="", blockedHost, addressError;
         internal string Status
         {
             get => status==BrowsePrompt && Found.Length>0 && Scanning ? "Refreshing nearby games..." : status;
@@ -136,6 +136,8 @@ namespace Siltline
         // Capture immediately after Order returns Pending, before the next submission.
         internal ILanOrder LastSubmission { get; private set; }
         internal int Revision { get; private set; }
+        // The controls can change without a settings revision, including a seat being reused.
+        internal int MenuRevision { get; private set; }
         internal bool Versus => Rules.Versus;
         internal IReadOnlyList<LanSeat> Seats => seats;
         internal int LocalSeat { get; private set; }=-1;
@@ -167,12 +169,14 @@ namespace Siltline
 
         void Set(LanStage stage,string status)
         {
+            ++MenuRevision;
             Stage=stage;
             Status=status;
         }
 
         public void Dispose()
         {
+            if (Guest && Finished && confirmed==game.Ticks) ticket=default;
             link?.Dispose();
             foreach (var p in peers) p.Link.Dispose();
             peers.Clear();
@@ -180,6 +184,8 @@ namespace Siltline
             ClearOrders();
             history.Clear();
             Array.Clear(tickets,0,tickets.Length);
+            pendingTicket=default;
+            addressError=null;
             goal=aiSide=0;
             rejoining=playReceived=false;
             Array.Clear(seats,0,seats.Length);
@@ -207,6 +213,7 @@ namespace Siltline
 
         void Fail(Reason reason)
         {
+            if (reason==Reason.Removed && Revision>0 && CanRejoin(Address)) ticket=default;
             // The host may still see the old connection while a seat is being reclaimed.
             if ((reason is Reason.Full or Reason.Started) && CanRejoin(Address))
                 Fail("Your seat is unavailable. Check with the host, then try reconnecting.");
@@ -233,7 +240,7 @@ namespace Siltline
         {
             if (Stage!=LanStage.Browse) return;
             link.Rescan();
-            Status=BrowsePrompt;
+            Status=addressError ?? BrowsePrompt;
         }
 
         internal void ConfigureHost()
@@ -255,9 +262,20 @@ namespace Siltline
             Configure(map,rules);
         }
 
-        void EditAddress(string text)
+        void EditAddress(string text,bool paste=false)
         {
             if (Stage!=LanStage.Browse) return;
+            if (paste && !LanLink.TryAddress(text,out _))
+            {
+                Status=addressError="Paste the host's IPv4 address or type it again.";
+                return;
+            }
+            if (text.Length>LanLink.MaxAddressLength)
+            {
+                Status=addressError="The address is too long. Use Backspace or Clear to correct it.";
+                return;
+            }
+            addressError=null;
             Address=text;
             Status=BrowsePrompt;
         }
@@ -268,21 +286,18 @@ namespace Siltline
         internal void PasteAddress()
         {
             if (Stage!=LanStage.Browse) return;
-            var text=GUIUtility.systemCopyBuffer?.Trim();
-            if (LanLink.TryAddress(text,out _)) EditAddress(text);
-            else Status="Paste an IPv4 address";
+            EditAddress(GUIUtility.systemCopyBuffer?.Trim(),paste:true);
         }
 
         internal bool Edit(Keyboard keyboard)
         {
             if (Stage!=LanStage.Browse) return false;
             if (keyboard.deleteKey.wasPressedThisFrame) ClearAddress();
-            else if (keyboard.backspaceKey.wasPressedThisFrame && Address.Length>0) EditAddress(Address.Substring(0,Address.Length-1));
+            else if (keyboard.backspaceKey.wasPressedThisFrame) EditAddress(Address.Length==0 ? "" : Address.Substring(0,Address.Length-1));
             else if (keyboard.vKey.wasPressedThisFrame && (keyboard.ctrlKey.isPressed || keyboard.leftMetaKey.isPressed))
                 PasteAddress();
             else
             {
-                if (Address.Length>=15) return false;
                 for (int i=0;i<10;i++)
                     if (keyboard[i==0 ? Key.Digit0 : Key.Digit1+i-1].wasPressedThisFrame ||
                         keyboard[Key.Numpad0+i].wasPressedThisFrame)
@@ -294,7 +309,7 @@ namespace Siltline
         }
 
 #endif
-        internal bool CanRejoin(string address) => address==ticketAddress && port==ticketPort && ticket!=Guid.Empty;
+        internal bool CanRejoin(string address) => address==ticket.address && port==ticket.port && ticket.token!=Guid.Empty;
 
         string OfferBlocker(int index)
         {
@@ -309,20 +324,27 @@ namespace Siltline
             if (Stage!=LanStage.Browse) return;
             if ((uint)index>=Found.Length) { Status="That host is no longer listed. Scan again."; return; }
             string blocker=OfferBlocker(index);
-            if (blocker==null) { Join(Found[index],port); return; }
+            if (blocker==null) { Connect(Found[index],port); return; }
             Status=blocker;
             blockedHost=Found[index];
         }
 
         internal void Join(string address,int port=LanLink.Port)
         {
+            if (addressError!=null && address==Address) { Status=addressError; return; }
             if (!LanLink.TryAddress(address,out _)) { Status="Type the host's IPv4 address"; return; }
+            Connect(address,port);
+        }
+
+        void Connect(string address,int port)
+        {
             var connection=new LanLink();
             connection.Join(address,port);
-            if (Stage==LanStage.Browse && connection.Error!=null)
+            if (connection.Error!=null)
             {
-                Status=connection.Error;
                 connection.Dispose();
+                if (Stage==LanStage.Browse) Status=connection.Error;
+                else Fail(connection.Error,retry:false);
                 return;
             }
             Dispose();
@@ -376,6 +398,16 @@ namespace Siltline
         }
 
         bool SameBuild(BinaryReader r) => r.ReadUInt32()==LanLink.Protocol && r.ReadString()==Version;
+
+        void WriteSeat(int seat,Guid token,bool returning)
+        {
+            Begin(Packet.Setup);
+            Identify();
+            writer.Write((byte)seat);
+            writer.Write(Seed);
+            writer.Write(token.ToByteArray());
+            writer.Write(returning);
+        }
 
         void Broadcast(bool remember=false,bool roster=false)
         {
@@ -511,13 +543,24 @@ namespace Siltline
                 if (Active || Stage==LanStage.Loading)
                 {
                     Check(seat.Name==name && seat.Side==side);
-                    if (seat.Connected && !connected) notice=name+" left";
+                    if (seat.Connected && seat.Ready && !connected) notice=Left(name);
                     else if (Active && i!=LocalSeat && !seat.Ready && ready && connected) notice=name+" rejoined";
                 }
                 seat=new LanSeat { Name=name, Side=side, Ready=ready, Connected=connected, Host=i==0, PingMs=seat.PingMs };
             }
             End();
             Check(seats[LocalSeat].Connected && (rejoining || Active || Stage==LanStage.Loading || rules.Versus==(Count(-1)>0)));
+            if (Stage==LanStage.Connecting)
+            {
+                if (rejoining && LocalSide!=ticket.side)
+                {
+                    Fail("The host could not restore your original team.",retry:false);
+                    return;
+                }
+                ticket=(pendingTicket,Address,port,LocalSeat,Seed,LocalSide);
+                pendingTicket=default;
+            }
+            else if (Lobby) ticket.side=LocalSide;
             Revision=revision;
             Setup(map,rules);
             if (rejoining && Stage==LanStage.Connecting) Set(LanStage.Loading,"Rebuilding the field");
@@ -719,6 +762,9 @@ namespace Siltline
             _ => throw new InvalidDataException()
         };
 
+        // The field shows only the last notice in a frame.
+        string Left(string name) => ++departures==1 ? name+" left" : $"{departures} players left";
+
         void Drop(Peer p,Reason? reason=null)
         {
             if (reason.HasValue && p.Link.Connected)
@@ -737,9 +783,9 @@ namespace Siltline
             if (Finished) return;
             if (Lobby && Versus!=(Count(-1)>0)) Configure(Map,Rules);
             else Roster();
-            string notice=seat.Name+" left";
-            if (reason==Reason.Removed) notice=seat.Name+" was removed";
-            else if (reason.HasValue) notice+=" / "+Message(reason.Value);
+            string notice=reason==Reason.Removed ? seat.Name+" was removed" :
+                p.Rejoining ? seat.Name+" could not rejoin" : Left(seat.Name);
+            if (reason.HasValue && reason!=Reason.Removed && departures<=1) notice+=" / "+Message(reason.Value);
             Status=notice;
             Feedback?.Invoke(notice);
             if (Active && Versus && !p.Rejoining && Count(seat.Side,true)==0) Handover(seat.Side);
@@ -749,17 +795,29 @@ namespace Siltline
         // Only admitted rejoiners still owe us Loaded or Caught after victory.
         bool CanReceive(Peer p) => !Finished || p.Rejoining;
 
-        internal void Poll()
+        void PollPeers(bool seated)
         {
             for (int i=peers.Count-1;i>=0;i--)
             {
                 if (i>=peers.Count) continue;
                 var p=peers[i];
+                if ((p.Seat>=0)!=seated) continue;
                 if (Finished && p.Seat<0) { Drop(p,Reason.Started); continue; }
                 // Keep flushing a queued winning Frame or Play on every stream.
                 bool receive=CanReceive(p);
                 p.Link.Poll(receive);
                 if (receive) Poll(p);
+            }
+        }
+
+        internal void Poll()
+        {
+            departures=0;
+            // A returning guest's Hello can arrive alongside the previous connection's final Ack.
+            if (Hosting)
+            {
+                PollPeers(seated:true);
+                PollPeers(seated:false);
             }
             if (link==null || Finished) return;
             link.Poll();
@@ -771,7 +829,7 @@ namespace Siltline
                     Begin(Packet.Hello);
                     Identify();
                     writer.Write(LanLink.CleanName(Environment.MachineName));
-                    writer.Write((CanRejoin(Address) ? ticket : Guid.Empty).ToByteArray());
+                    writer.Write((CanRejoin(Address) ? ticket.token : Guid.Empty).ToByteArray());
                     link.Send(Payload);
                 }
                 Poll(server);
@@ -782,7 +840,7 @@ namespace Siltline
             {
                 if (blockedHost==null) return;
                 int index=Array.IndexOf(Found,blockedHost);
-                if (index<0 || OfferBlocker(index)!=status) Status=BrowsePrompt;
+                if (index<0 || OfferBlocker(index)!=status) Status=addressError ?? BrowsePrompt;
                 return;
             }
             for (int i=1;i<MaxPlayers;i++)
@@ -811,7 +869,9 @@ namespace Siltline
                     if (type is not (Packet.Ask or Packet.Commit)) Check(packet.Length<=LanLink.MaxControlPacket);
                     if (Hosting) FromGuest(p,type,r);
                     else FromHost(type,r,packet);
-                    if (!p.Link.Connected || !CanReceive(p)) return;
+                    if (!CanReceive(p)) return;
+                    // A failed reply closes the socket, but complete inbound packets still belong to this seat.
+                    if (!p.Link.Connected && (Hosting ? !peers.Contains(p) : p!=server)) return;
                 }
             }
             catch (Exception e) when (Malformed(e))
@@ -860,6 +920,7 @@ namespace Siltline
                 string name=Name(r);
                 var token=new Guid(r.ReadBytes(16));
                 End();
+                if (p.Link.Error!=null) { Drop(p); return; }
                 if (Lobby)
                 {
                     for (i=1;i<MaxPlayers && seats[i].Connected;i++) { }
@@ -875,12 +936,7 @@ namespace Siltline
                     seats[i].Connected=true;
                 }
                 p.Seat=i;
-                Begin(Packet.Setup);
-                Identify();
-                writer.Write((byte)i);
-                writer.Write(Seed);
-                writer.Write(tickets[i].ToByteArray());
-                writer.Write(p.Rejoining);
+                WriteSeat(i,tickets[i],p.Rejoining);
                 p.Link.Send(Payload);
                 Roster();
                 return;
@@ -964,9 +1020,9 @@ namespace Siltline
                     Check(token!=Guid.Empty);
                     rejoining=Bit(r);
                     End();
-                    ticket=token;
-                    ticketAddress=Address;
-                    ticketPort=port;
+                    pendingTicket=token;
+                    if (rejoining && (!CanRejoin(Address) || token!=ticket.token || LocalSeat!=ticket.seat || Seed!=ticket.seed))
+                        Fail("The host could not restore your original seat. Check which battle is running.",retry:false);
                     return;
                 case Packet.Roster when LocalSeat>0:
                     ReadRoster(r);
