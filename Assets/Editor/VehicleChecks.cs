@@ -240,8 +240,16 @@ namespace Siltline.Editor
         // The rig reparents moving parts, so never bind the resource itself.
         static void RunningGear(Battlefield map)
         {
+            static IEnumerable<string> Models(Profile model)
+            {
+                if (model==Profile.FieldBus) { yield return model.FreeModel; yield break; }
+                yield return model.Model;
+                yield return model.RivalModel;
+                if (model.Family is Role.Ambulance or Role.Workshop or Role.Hauler) yield return model.FreeModel;
+            }
+
             foreach (var model in Profile.Orders)
-            foreach (var asset in model==Profile.FieldBus ? new[]{model.FreeModel} : new[]{model.Model,model.RivalModel})
+            foreach (var asset in Models(model))
             {
                 if (model.Travel!=Travel.Wheel) continue;
                 var role=model.Family;
@@ -364,6 +372,7 @@ namespace Siltline.Editor
                 Role.Hauler=>body.Find(asset+(model==Profile.FieldBus?"_Mast":"_Bow_Detail")),
                 _=>body.Find(asset+"_Step_Detail")
             };
+            Require(moving,asset+" missing deployment joint");
             unit.Team.Reserve=1;
             unit.Duty=Duty.Moving;
             rig.Deploy(role,new Motion(unit,1,0),0,0,false,map);

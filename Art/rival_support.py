@@ -115,7 +115,7 @@ def open_bed(m):
 def ambulance():
     """Bonneted field truck with a tall, detached insulated module."""
     m=FieldModel("Ambulance")
-    wheels(m,(-1.505,1.468),.924,.511,.343,dished=True)
+    wheels(m,*machines.AMBULANCE_AXLES,.511,.343,dished=True)
     d=m.detail
     m.block((0,.754,-.013),(1.429,.369,5.193),"coal",.058)
     m.rounded((0,.844,-2.783),(2.214,.197,.227),"steel",.042)
@@ -164,11 +164,12 @@ def workshop():
     from mathutils import Vector
 
     m=FieldModel("Workshop")
-    wheels(m,(-1.99,1.85),.987,.547,.397,dished=True)
+    stations,track=machines.WORKSHOP_AXLES
+    wheels(m,stations,track,.547,.397,dished=True)
     d=m.detail
     m.block((0,.779,-1.776),(.856,.39,1.766),"coal")
     m.block((0,.779,.869),(1.36,.39,3.579),"coal")
-    machines.fender(m,1.113,-2.821,-.748,-1.99,.585,1.462,.739,"armor")
+    machines.fender(m,1.113,-2.821,-.748,stations[0],.585,1.462,.739,"armor")
     m.hull([(1.379,2.231,2.044,.163,0,-1.791),(1.743,2.219,2.057,.137,0,-1.798),
             (2.346,2.14,1.852,.16,0,-1.696)],"hull","hull",
            {(1,i):"glass" for i in (0,2,6)})
@@ -239,7 +240,7 @@ def workshop():
         d.bar((s*.11,1.809,-2.819),(s*.783,1.99,-2.76),.026,.039,"trim")
         rail(d,(s*1.119,2.386,-2.426),(s*1.119,2.036,-2.426),(s*.227,0,-.073))
         d.rounded((s*1.347,2.195,-2.513),(.159,.329,.107),"trim",.025,side={(1,4):"glass"})
-        arch(m,s*.973,1.85,.755,.449,.58)
+        arch(m,s*.973,stations[1],.755,.449,.58)
         m.block((s*.841,1.741,1.874),(.352,.742,1.63),"dust")
         m.block((s*.909,1.159,2.631),(.488,.508,.237),"armor")
         m.block((s*.91,.98,2.778),(.318,.145,.078),"red")

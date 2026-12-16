@@ -88,7 +88,8 @@ namespace Siltline
         static IEnumerator FreeTownsChecks(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
         {
             field.Act(Action.District,(int)District.Frostmill);
-            field.Restart(new MatchRules(BattleMode.TownControl,alderFaction:Faction.FreeTowns));
+            // Leave the other seat idle so the route and payout checks can span several minutes.
+            field.Restart(new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Faction.FreeTowns));
             field.Act(Action.Pause);
             var game=field.Game;
             var town=game.Towns[0];
@@ -116,11 +117,27 @@ namespace Siltline
             });
             field.Act(Action.Back);
             var canvas=hud.canvas;
-            int delivery=0;
-            foreach (string key in new[]{"DistrictBus","Passenger","Tug","Lifeline"})
+            string[] services={"DistrictBus","Passenger","Tug","Lifeline","Logger","Kitchen","CraneTruck",
+                "Sleeper","Freight","Ferry","FloatingClinic"};
+            DistrictAid Book(int ticket)
             {
-                var aid=Array.Find(DistrictAid.All,a=>a.Model==key);
-                Require(field.Order(new BattleOrder(Request.BookAid,value:aid.Id){Ticket=++delivery}).Error);
+                string model=services[ticket-1];
+                var service=Array.Find(DistrictAid.All,a=>a.Model==model);
+                Require(service!=null ? null : "Missing district service "+model);
+                Require(field.Order(new BattleOrder(Request.BookAid,value:service.Id){Ticket=ticket}).Error);
+                return service;
+            }
+            static Transform Vehicle(string model)
+            {
+                var vehicle=GameObject.Find("Free"+model);
+                Require(vehicle ? null : "No rendered "+model);
+                var body=vehicle.transform;
+                return body.parent && body.parent.name==body.name ? body.parent : body;
+            }
+            var aid=Book(1);
+            for (int delivery=1;delivery<=services.Length;delivery++)
+            {
+                string key=aid.Model;
                 int limit=game.Ticks+Production.TicksPerSecond*60;
                 void AdvanceTo(int tick)
                 {
@@ -130,10 +147,7 @@ namespace Siltline
                 while (game.Inbound.UnloadLeft>1 && game.Ticks<limit) AdvanceTo(game.Ticks+1);
                 Require(game.Company.AidInTransit==aid && game.Inbound.UnloadLeft==1 ? null : "Missing arrival "+key);
                 yield return null;
-                var vehicle=GameObject.Find("Free"+key);
-                Require(vehicle ? null : "No rendered "+key);
-                var body=vehicle.transform;
-                if (body.parent && body.parent.name==body.name) body=body.parent;
+                var body=Vehicle(key);
                 field.Act(Action.Aid);
                 yield return null;
                 Canvas.ForceUpdateCanvases();
@@ -147,14 +161,25 @@ namespace Siltline
                 canvas.enabled=false;
                 yield return null;
                 Photo(lens,target,"Free"+key,body);
+                if (aid.Route==AidRoute.Rail) Photo(lens,target,"Free"+key+"Pair",body,Vehicle("Shunter"));
                 canvas.enabled=true;
                 int people=game.Personnel, expected=game.Company.NextRecruits;
+                float supplies=game.Supplies+game.Company.DeliveryStores+aid.Stores;
                 AdvanceTo(game.Ticks+1);
-                Require(game.Inbound.Deliveries==delivery && game.Personnel==people+expected ? null : key+" failed to unload");
-                AdvanceTo(game.Ticks+DeliverySchedule.TravelTicks+1);
+                Require(game.Inbound.Deliveries==delivery && game.Personnel==people+expected &&
+                    game.Supplies==supplies ? null : key+" paid the wrong load");
+                var next=delivery<services.Length ? Book(delivery+1) : null;
+                int departed=game.Ticks+DeliverySchedule.TravelTicks+1;
+                AdvanceTo(game.Ticks+DeliverySchedule.TravelTicks/2);
+                yield return null;
+                Require(body && game.Company.AidInTransit==aid && game.Company.BookedAid==next ?
+                    null : key+" replaced during return");
+                AdvanceTo(departed);
                 yield return null;
                 yield return null;
-                Require(!vehicle && game.Company.AidInTransit==null ? null : key+" stayed after departure");
+                Require(!body && game.Company.AidInTransit==null && game.Company.BookedAid==next ?
+                    null : key+" left the wrong vehicle or booking after departure");
+                aid=next;
                 if (delivery==1)
                 {
                     field.Rig.Frame(bus.Position,13);

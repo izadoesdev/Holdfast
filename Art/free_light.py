@@ -1,5 +1,6 @@
 """Free Towns motor pool. Dorna farm trucks and Velin municipal vans."""
-from machines import FieldModel, SIDES, aid_roof, breach, debris, fender, slide, treatment_bay, wheels
+from machines import (AMBULANCE_AXLES, WORKSHOP_AXLES, FieldModel, SIDES, aid_roof,
+                      breach, debris, fender, slide, treatment_bay, wheels)
 from mesh import rotation
 from mathutils import Vector
 
@@ -244,11 +245,13 @@ def velin(name):
         cab(m,1.182,-2.669,-.331,1.371,2.423,.493,"hull",1.413)
         broadcast_van(m)
     else:
-        finish = "white" if name=="FreeAmbulance" else "hull"
-        chassis(m,(-1.73,1.53),.93,.49,.354,1.107,-2.7,2.645,1.193,finish,(.91,.98,2.79))
+        ambulance = name=="FreeAmbulance"
+        finish = "white" if ambulance else "hull"
+        axles = AMBULANCE_AXLES if ambulance else WORKSHOP_AXLES
+        chassis(m,*axles,.49,.343 if ambulance else .397,1.107,-2.7,2.645,1.193,finish,(.91,.98,2.79))
         m.block((0,1.311,-1.565),(2.213,.244,2.27),finish,.048)
         cab(m,1.107,-2.7,-.43,1.433,2.402,.497,finish,1.286)
-        if name=="FreeAmbulance":
+        if ambulance:
             rescue(m)
         else:
             workshop(m)

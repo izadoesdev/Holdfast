@@ -10,6 +10,9 @@ from PIL import Image, ImageDraw
 from mesh import Atlas, Model, MODELS, UV_INSET, UV_SPAN, circle, paint, rotation
 
 SIDES = (-1, 1)
+# Keep every livery on the axle centres and half-track in WheelSteer.cs.
+AMBULANCE_AXLES = ((-1.505,1.468),.924)
+WORKSHOP_AXLES = ((-1.99,1.85),.987)
 # Enamel in sun, shade and road dust, then identification paint and canvas.
 LIVERIES = {
     "": ("bca481", "8e7c60", "78644c", "286eb1", "938364"),
@@ -1341,10 +1344,11 @@ def ambulance():
     # roof are one continuous shell with the sides of the treatment bay.
     m=FieldModel("Ambulance")
     d=m.detail
-    wheels(m,(-1.505,1.468),.924,.462,.343)
+    stations,track=AMBULANCE_AXLES
+    wheels(m,stations,track,.462,.343)
     m.block((0,.652,.172),(1.221,.412,4.902),"coal",.084)
-    fender(m,1.124,-2.334,-.43,-1.505,.493,1.381,.622,"cream")
-    fender(m,1.124,-.43,2.576,1.468,.493,1.2,.622,"cream")
+    fender(m,1.124,-2.334,-.43,stations[0],.493,1.381,.622,"cream")
+    fender(m,1.124,-.43,2.576,stations[1],.493,1.2,.622,"cream")
     m.hull([(1.312,2.246,1.958,.097,0,-1.361),(1.489,2.246,1.956,.111,0,-1.36),
             (2.398,2.183,1.719,.162,0,-1.242),(2.686,2.261,1.596,.183,0,-1.18),
             (2.886,2.271,1.271,.168,0,-1.018)],"cream","cream",
@@ -1381,7 +1385,7 @@ def ambulance():
             d.block((s*1.141,2.73,z),(.052,.086,.19),"amber" if z<0 else "red")
         for z in (.17,2.031):
             d.block((s*.873,2.889,z),(.131,.078,.571),"steel",.032,top="vent")
-        for z in (-1.505,1.468):
+        for z in stations:
             d.block((s*.927,.362,z+.639),(.361,.391,.039),"rubber")
             d.block((s*1.135,1.097,z-.594),(.043,.043,.14),"amber" if z<0 else "red")
     treatment_bay(m)
@@ -1454,7 +1458,7 @@ def recovery_cab(m):
     # A separate cab behind a narrow bonnet, on two full-length frame rails.
     # The rear axle is exposed under the deck, clear of the folding bench.
     d=m.detail
-    wheels(m,(-1.99,1.85),.987,.547,.397)
+    wheels(m,*WORKSHOP_AXLES,.547,.397)
     m.rounded((0,.854,-2.764),(2.286,.235,.241),"steel",.046)
     # Drop the rear crossmember below the chest, between the lamp clusters.
     m.block((0,.809,2.612),(2.163,.214,.145),"alloy",.029)

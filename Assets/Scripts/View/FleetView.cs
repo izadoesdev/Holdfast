@@ -235,6 +235,7 @@ namespace Siltline
                     "Warden" when free=>new Vector3(1,1.48f,4.01f),
                     "AFV" when free=>new Vector3(.805f,1.32f,2.57f),
                     "IFV" when free=>new Vector3(1.115f,1.94f,3.31f),
+                    "Ambulance" when free=>new Vector3(.91f,.98f,2.84f),
                     "Workshop"=>new Vector3(.91f,.98f,rival ? 2.82f : 2.84f),
                     "IFV" when rival=>new Vector3(1.191f,1.327f,2.903f),
                     "IFV"=>new Vector3(1.115f,1.94f,2.79f),
