@@ -151,6 +151,10 @@ namespace Siltline
         const float ReturnApproach=60;
         internal bool NeedsNewPad(Routes roads)
         {
+            // A disconnected pickup can still be free. Try another immediately,
+            // then at the usual interval if all alternatives were occupied.
+            if (State==Freight.Blocked)
+                return !outbound && blockingWreck==null && revision==roads.RevisionOf(Travel.Wheel) && delayed%retryAfter==0;
             if (State!=Freight.Homebound || OnPad || Driver.Waiting || Driver.YieldingTo!=null ||
                 Driver.Still<2*retryAfter || Driver.Still%retryAfter!=0 ||
                 (Position-home).sqrMagnitude>=ReturnApproach*ReturnApproach) return false;
@@ -162,6 +166,7 @@ namespace Siltline
 
         internal void ReplacePad(Vector2 next)
         {
+            if (State==Freight.Blocked && next==home) return;
             if (home==Base) Base=next;
             Retarget(next,baseCenter);
             if (!outbound) revision=-1;
@@ -467,6 +472,8 @@ namespace Siltline
             // the same leg when it expires or its replacement takes over.
             if (State == Freight.Blocked && revision == roadRevision)
             {
+                // The driver has no route, so Begin resets Still each tick.
+                if (!outbound) ++delayed;
                 if (blockingWreck==null || blockingWreck.Wreck && map.Routes.Traffic.Contains(blockingWreck)) return 0;
                 revision=-1;
             }
@@ -477,9 +484,13 @@ namespace Siltline
                 if (wait > 0) return 0;
                 if (State == Freight.Unloading)
                 {
-                    ++Deliveries;
+                    // An empty trip can open a road, but a lost site cannot receive it.
+                    if (Destination?.Lost!=true)
+                    {
+                        ++Deliveries;
+                        deliveredSinceLoss=true;
+                    }
                     State=Freight.Homebound;
-                    deliveredSinceLoss=true;
                     outbound = false;
                     Release(map.Routes);
                     revision = -1;
@@ -501,15 +512,14 @@ namespace Siltline
                     return 0;
                 }
                 Planned = true;
-                blockingWreck=null;
                 revision = roadRevision;
                 cursor = 0;
                 if (!Plan(map.Routes))
                 {
-                    speed=0;
-                    State = Freight.Blocked;
+                    Block(map.Routes);
                     return 0;
                 }
+                blockingWreck=null;
                 State = outbound ? Freight.Outbound : Freight.Homebound;
                 UpdateRoad();
                 if (speed==0) return 0;
@@ -557,12 +567,7 @@ namespace Siltline
                 {
                     // Follow handles the lane ahead. A turning corner can
                     // also catch a wreck outside that lane.
-                    if (Driver.Still>=4*retryAfter)
-                    {
-                        blockingWreck=wreck;
-                        State=Freight.Blocked;
-                        speed=0;
-                    }
+                    if (Driver.Still>=4*retryAfter) Block(nav,wreck);
                     else if (following!=wreck && Driver.Still%40==0 && nav.Spare)
                         PassVehicle(nav,wreck.At,wreck.Facing);
                 }
@@ -575,6 +580,14 @@ namespace Siltline
             if (!nav.OpenSegment(Position,to,Travel.Wheel)) { revision=-1; return 0; }
             if (++cursor < route.Count) return 0;
             return Arrive();
+        }
+
+        void Block(Routes roads,RoadUser wreck=null)
+        {
+            speed=0;
+            State=Freight.Blocked;
+            blockingWreck=wreck;
+            Release(roads);
         }
 
         void Release(Routes roads)
@@ -1276,8 +1289,8 @@ namespace Siltline
         void SendToBay(Section s,SupplyLine line,Vector2 bay,SupplyStage leg)
         {
             line.Set(leg,group:leg==SupplyStage.Delivering && line.Target?.EnRoute==true ? line.Target : null);
+            if (line.Bay!=bay) line.BayAt=Ticks;
             line.Bay=bay;
-            line.BayAt=Ticks;
             Map.Routes.HoldBay(line,bay);
             Transmit(s,Intent.Supply,bay,"Supply");
         }
