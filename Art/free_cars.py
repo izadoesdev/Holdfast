@@ -1,8 +1,9 @@
 """Free Towns road fleet. Front is -Z, dimensions in metres."""
 from math import cos, sin, pi
 
-from free_light import chassis as support_chassis, stripes
-from machines import FieldModel, SIDES, breach, debris, lights, wheels
+from free_freight import log_stack
+from free_light import cab as support_cab, chassis as support_chassis, stripes
+from machines import FieldModel, SIDES, breach, debris, fender, lights, wheels
 
 
 def chassis(name, w, end, r, stations, paint, belt, back):
@@ -160,6 +161,43 @@ def cars():
         yield m
 
 
+def lorry(name, w, end, r, axles, paint, belt, back, roof, stripe):
+    # A cab over the front axle, with open space between the rear guards and tanks.
+    m = FieldModel("Free"+name)
+    width = .72*r
+    track = w-width*.43
+    wheels(m,axles,track,r,width)
+    fender(m,w,-end,back,axles[0],r,belt,r*1.12,paint)
+    support_cab(m,w,-end,back,belt,roof,.26,paint,w+.16)
+    m.bar((0,belt,.26-end),(0,roof-.132,.68-end),.067,.084,paint)
+    m.rounded((0,roof-.114,.55-end),(2*w-.134,.109,.46),stripe,.042,cut=.12)
+    stripes(m,(0,roof+.012,.5*(back-end)+.23),.98,.65)
+    m.rounded((0,r*1.22,-end),(2*w+.04,.27,.18),"alloy",.05)
+    m.block((0,r*1.88,-end),(1.28,r*.51,.068),"louver",.03)
+    m.rounded((0,r*1.31,end),(2*w,.22,.2),"alloy",.05)
+    m.block((0,r*1.84,end-.073),(2*w,.55*r,.16),"trim",.031)
+    m.block((0,r*1.32,end+.102),(.46,.13,.022),"serial")
+    for s in SIDES:
+        x = s*track
+        m.block((s*.56,r*1.53,0),(.19,r*1.34,2*end-.12),"coal")
+        m.block((s*w,belt-.224,back-.91),(.043,.106,1.65),stripe)
+        stripes(m,(s*(w+.027),belt-.224,back-.56),.56,.29,-90*s)
+        m.block((s*w,r+.077,back-.19),(.31,.103,.38),"steel",top="vent")
+        m.block((x,r*1.79,end+.024),(.32,.13,.057),"red")
+        m.block((x,r*1.99,end+.024),(.32,.058,.057),"amber")
+        m.rounded((s*(w-.295),r*1.48,back+.86),(.57,r*1.17,1.43),"steel",.087)
+        for z in (back+.4,back+1.32):
+            m.block((s*(w-.295),r*1.48,z),(.584,r*1.21,.094),"alloy",.043)
+            m.block((s*(w-.295),r*2.11,z),(.584,.094,.094),"steel")
+        for z in axles[1:]:
+            arc=[(x,r+1.11*r*sin(i*pi/8),z+1.11*r*cos(i*pi/8)) for i in range(9)]
+            for a,b in zip(arc,arc[1:]):
+                m.bar(a,b,width+.102,.055,"rim")
+            m.detail.tube([(s*(w+.067),y,t) for _,y,t in arc],.024,"steel")
+        m.block((x,.79*r,axles[-1]+1.11*r),(width+.1,.87*r,.054),"rubber")
+    return m
+
+
 def trucks():
     for name,w,end,r,axles,back,roof,paint,stripe in (
         ("Timber",.96,2.64,.395,(-1.64,1.53),.25,1.87,"tarp","amber"),
@@ -169,17 +207,22 @@ def trucks():
         ("Recovery",1.16,3.77,.48,(-2.54,2.19),-1.39,2.62,"team","red")):
         pickup = back>0
         belt = r*3.12
-        front = -end+(1.36 if pickup else .26)
-        m = chassis(name,w,end,r,axles,paint,belt,back)
-        cabin(m,w,front,back-.08,belt,roof,.47 if pickup else .21,.06,paint,2 if pickup else 1,stripe)
+        if pickup:
+            m = chassis(name,w,end,r,axles,paint,belt,back)
+            cabin(m,w,1.36-end,back-.08,belt,roof,.47,.06,paint,2,stripe)
+        else:
+            m = lorry(name,w,end,r,axles,paint,belt,back,roof,stripe)
         floor = r*2.17+.105
         mid = (end+back)/2
         length = end-back
         m.block((0,floor-.06,mid),(2*w,.12,length),"plank" if pickup else "alloy",.04)
         for s in SIDES:
-            m.block((s*(w-.13),floor-.132,mid),(.23,.035,length),"rim")
+            if pickup:
+                m.block((s*(w-.13),floor-.132,mid),(.23,.035,length),"rim")
+            else:
+                m.block((s*w,floor-.091,mid),(.059,.066,length),"rim")
             for i in range(5):
-                m.detail.block((s*w,floor-.061,back+length*(i+.5)/5),(.019,.065,.22),"cream")
+                m.detail.block((s*w,floor-(.061 if pickup else .032),back+length*(i+.5)/5),(.019,.065,.22),"cream")
         if pickup:
             for s in SIDES:
                 m.rounded((s*(w-.079),floor+.195,mid),(.158,.42,length),paint,.039,top="rim")
@@ -203,29 +246,46 @@ def trucks():
                 m.rounded((0,1.373,1.28),(1.77,.57,.68),"steel",.053,top="silver")
                 m.lathe((0,1.05,2.29),(0,1.39,2.29),[(0,.36),(.1,.44),(.9,.44),(1,.35)],"tire",20,top="rim")
         elif name=="Milk":
-            y = floor+.96
+            y = floor+1.09
             m.lathe((0,y,back+.055),(0,y,end),[(0,.59),(.04,.87),(.1,.976),(.9,.976),
                     (.96,.87),(1,.59)],"silver",24,top="white")
             for z in (-.43,1.26,2.85):
+                m.block((0,floor+.167,z),(1.67,.34,.24),"alloy",.055)
                 m.pipe((0,y,z-.056),(0,y,z+.056),.995,"olive",n=24)
-                m.pipe((0,y+.96,z),(0,y+1.105,z),.24,"steel",cap="white",n=12)
+                m.lathe((0,y+.96,z),(0,y+1.16,z),[(0,.22),(.57,.22),(.6,.28),(1,.28)],
+                        "steel",12,top="white")
+                m.detail.block((0,y+1.165,z),(.087,.05,.39),"alloy")
             for s in SIDES:
                 m.block((s*.976,y,mid),(.041,.225,3.51),"white")
                 m.block((s*.985,y+.044,mid),(.04,.063,3.52),"olive")
+                m.pipe((s*.94,floor+.23,back+.25),(s*.94,floor+.23,end-.15),.099,"trim",cap="silver")
+                for z in (-.43,1.26,2.85):
+                    m.block((s*.94,floor+.18,z),(.24,.38,.104),"steel",.036)
+            m.block((.504,y+.93,1.37),(.37,.077,3.9),"alloy",top="vent")
+            ladder=end+.16
+            m.tube([(.67,y+.66,-.43),(.67,y+1.39,-.43),(.67,y+1.39,ladder),
+                    (.67,floor,ladder),(.67,floor,end-.04)],.031,"steel")
+            m.pipe((.67,y+.66,1.26),(.67,y+1.39,1.26),.031,"steel")
+            m.tube([(.34,y+.88,3.01),(.34,y+1.18,ladder),
+                    (.34,floor,ladder),(.34,floor,end-.04)],.031,"steel")
+            for i in range(6):
+                h=.29+i*.312
+                m.pipe((.34,floor+h,ladder),(.67,floor+h,ladder),.03,"silver",n=6)
+            m.tube([(0,y-.38,end-.15),(0,y-.38,end+.16),(0,floor+.19,end+.16)],.103,"steel")
+            m.pipe((-.23,floor+.44,end+.16),(.23,floor+.44,end+.16),.039,"red")
         elif name=="Logger":
+            for i in range(5):
+                m.block((0,floor+.23+i*.328,back+.09),(2.24,.23,.1),"wood",top="plank")
+            for s in SIDES:
+                m.block((s*.89,floor+.84,back+.09),(.105,1.76,.15),"alloy")
             for z in (-1.81,1.14,4.09):
                 m.block((0,floor+.066,z),(2.47,.15,.185),"steel")
                 for s in SIDES:
-                    m.block((s*1.138,floor+.875,z),(.118,1.75,.16),"hazard")
-            for row in range(3):
-                for i in range(4-row):
-                    x = (i-(3-row)/2)*.525
-                    y = floor+.4+row*.45
-                    m.pipe((x,y,-2.08+.06*i),(x,y,4.69-.09*((i+row)%4)),.26,
-                           ("log","wood","web")[i%3],.238,"plank",12)
-            for z in (-.94,3.35):
-                m.tube([(-1.13,floor,z),(-1.04,1.97,z),(-.49,2.78,z),
-                        (.49,2.78,z),(1.04,1.97,z),(1.13,floor,z)],.04,"amber")
+                    m.block((s*1.138,floor+.875,z),(.118,1.75,.16),"rust")
+                    m.block((s*1.138,floor+1.6,z),(.128,.21,.17),"hazard")
+                    m.bar((s*1.251,floor,z),(s*1.182,floor+.68,z),.079,.14,"alloy")
+                    m.detail.block((s*1.235,floor+.24,z),(.127,.22,.22),"steel",.025)
+            log_stack(m,floor+.141,back+.2,end+.08,(-.94,3.35),"amber")
         else:
             for s in SIDES:
                 m.rounded((s*.891,1.44,.58),(.52,.63,3.63),"team",.055,top="steel")
@@ -234,8 +294,16 @@ def trucks():
                     m.block((s*1.17,1.57,z),(.025,.067,.19),"rim")
                 m.bar((s*.54,1.16,-.8),(s*.135,2.42,2.95),.22,.26,"red")
                 m.bar((s*.52,1.16,1.97),(s*.21,2.18,2.15),.12,.13,"steel")
+                for z in (-.8,1.97):
+                    m.block((s*.51,floor+.09,z),(.32,.22,.36),"alloy",.048)
+                m.pipe((s*.38,2.15,2.15),(s*.12,2.15,2.15),.107,"alloy",cap="steel")
+                m.block((s*.41,floor+.245,-.57),(.11,.51,.67),"rust",.07)
+            m.pipe((-.42,floor+.35,-.57),(.42,floor+.35,-.57),.244,"web",cap="alloy",n=16)
+            m.pipe((0,floor+.584,-.57),(0,2.59,2.95),.034,"silver",n=8)
             m.pipe((-.32,2.42,2.95),(.32,2.42,2.95),.178,"alloy",cap="silver")
-            m.tube([(0,2.42,3.08),(0,1.59,3.08),(0,1.48,3.22),(0,1.62,3.35)],.043,"steel")
+            m.tube([(0,2.59,2.95),(0,2.53,3.084),(0,2.42,3.126),(0,floor+.18,3.44)],.034,"silver")
+            m.block((0,floor+.12,3.44),(.28,.26,.24),"hazard",.055)
+            m.block((0,2.66,-1.83),(1.45,.087,.23),"trim")
             m.rounded((0,2.751,-1.83),(1.59,.175,.29),"amber",.045)
         yield m
 
