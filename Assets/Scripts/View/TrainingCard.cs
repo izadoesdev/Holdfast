@@ -4,27 +4,61 @@ namespace Siltline
 {
     public sealed partial class FieldHud
     {
+        internal string OpeningTip => Game.Rules.Towns ? Game.Map.Layout.OpenCountry ?
+            "Select infantry, then right-click a flag." : "Select infantry, then right-click a town." :
+            "Select a squad and right-click to move.";
+
+        internal bool ShowsTraining => !play.Minimal && !play.Modal && !play.Away && play.House==null &&
+            !ResearchOpen && (!ExpandedMap || play.Training.ShowOnMap && !SupplyOpen);
+
+        internal string RecruitProgress()
+        {
+            var squadCheck=RecruitQuote(Profile.Orders[(int)Role.Line]).result;
+            if (squadCheck.Shortage)
+            {
+                if (Game.Sites[0].Lost) return "Retake your main base for deliveries.";
+                if (play.Paused) return "Press Space to resume deliveries.";
+                return Join(squadCheck.Error,Phrase(". Delivery in {0}s.",Game.Inbound.Remaining));
+            }
+            if (!squadCheck.Success) return squadCheck.Error;
+            if (play.Mode==Tool.Build) return "Press Esc to cancel placement.";
+            if (OpenPanel!=Action.Recruit) return "Press R to open Recruit.";
+            if (Cards[0].Id!=(int)Role.Line) return "Click the Infantry tab.";
+            return Keys ? "Press 1 to queue Infantry." : "Click the Infantry card.";
+        }
+
         // The lane below the resource counters stays clear of the score,
         // radio traffic, orders drawer and selection even on the compact HUD.
         void TrainingCard()
         {
             var training=play.Training;
-            if (!training.Available || play.Minimal || play.Modal || ExpandedMap || ResearchOpen || play.House!=null) return;
+            if (!ShowsTraining) return;
             if (training.Finished)
             {
-                var line=new Rect(12,BarHeight+12,354,40);
+                var line=ExpandedMap ? new Rect(12,0,354,32) : new Rect(12,BarHeight+12,354,40);
                 PanelPlate(line,ink);
-                Text("Training complete. Keep playing.",line.x+14,line.center.y,18,calm,Type.Heavy);
+                Text(training.Confirmation,line.x+14,line.center.y,18,calm,Type.Heavy);
                 return;
             }
             if (!training.Active) return;
-            var box=new Rect(12,BarHeight+12,354,132);
             int step=training.Current;
+            string label=Join("TRAINING  ",Pair(step+1,training.Count));
+            if (ExpandedMap)
+            {
+                // MeasureChart leaves at least 39 px above the layer controls.
+                var strip=new Rect(12,0,w-Side-24,32);
+                PanelPlate(strip,ink);
+                Code(label,strip.x+14,strip.center.y,amber);
+                Text(training.Detail(step),strip.x+132,strip.center.y,16,paper);
+                Text(training.Progress(step),strip.xMax-14,strip.center.y,15,ice,align:Align.Right);
+                return;
+            }
+            var box=new Rect(12,BarHeight+12,354,132);
             PanelPlate(box,ink);
             Block(box.x,box.y,3,box.height,amber);
             float x=box.x+14,y=box.y;
             Text(training.Title(step),x,y+21,20,white,Type.Heavy,max:209);
-            Code(Join("TRAINING  ",Pair(step+1,training.Count)),box.xMax-13,y+22,amber,12,Align.Right);
+            Code(label,box.xMax-13,y+22,amber,12,Align.Right);
             Text(training.Detail(step),x,y+49,16,paper,max:box.width-26);
             Text(training.Progress(step),x,y+73,15,ice,max:box.width-26);
             StationButton(new Rect(x,y+91,132,30),"Skip step",Action.Training,2,paper);
@@ -41,6 +75,7 @@ namespace Siltline
             Text(summary,x,y+15,20,paper,Type.Heavy,max:box.width-190);
             Code(Join(Pair(training.Completed,training.Count),"   STEPS"),box.xMax,y+15,amber,15,Align.Right);
 
+            const float statusWidth=328;
             float pitch=(box.height-111)/training.Count;
             for (int i=0;i<training.Count;i++)
             {
@@ -54,10 +89,10 @@ namespace Siltline
                 if (current) Block(x,row.y,3,row.height,amber);
                 Code(Number(i+1),x+17,cy,color,15);
                 Text(training.Title(i),x+48,cy,19,current?white:paper,Type.Heavy,max:188);
-                Text(training.Detail(i),x+246,cy,17,current?white:quiet,max:box.width-580);
+                Text(training.Detail(i),x+246,cy,17,current?white:quiet,max:box.width-278-statusWidth);
                 string status=skipped ? "Skipped" : training.Complete(i) ? "Done" :
                     current ? training.Progress(i) ?? "Next" : null;
-                Text(status,box.xMax-15,cy,16,color,Type.Heavy,Align.Right,max:302);
+                Text(status,box.xMax-15,cy,16,color,Type.Heavy,Align.Right,max:statusWidth);
             }
             if (!training.Available) return;
             float bottom=box.yMax-50;

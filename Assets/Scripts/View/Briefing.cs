@@ -914,6 +914,7 @@ namespace Siltline
             Block(r.x,r.y-105,r.width,4,win?calm:accent);
             Shade(new Rect(r.x+620,r.y+4,286,90),slate,ink,true);
             Code($"{Upper(MatchRules.Title(Game.Rules.Mode))}   /   {Game.Ticks/1200:00}:{Game.Ticks/20%60:00} ELAPSED",r.x+35,r.y-78,amber,16);
+            Text(play.Training.BattleResult,r.xMax-30,r.y-78,20,calm,Type.Heavy,Align.Right);
             Text(win?"VICTORY":"DEFEAT",r.x+32,r.y-5,96,win?paper:accent,Type.Heavy,spacing:2);
             Text(Game.Viewer<0 ? ThornEnding : Game.Result switch
             {

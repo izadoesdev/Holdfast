@@ -3563,53 +3563,122 @@ namespace Siltline
             var training=field.Training;
             var setup=field.Setup;
             var layout=field.Game.Map.Layout;
+            void Choose(MatchRules rules)
+            {
+                field.Act(Action.Setup);
+                field.Act(Action.ChooseFaction,(int)rules.AlderFaction);
+                field.Act(Action.ChangeMode,(int)rules.Mode);
+                field.Act(Action.Stock,rules.Supplies);
+                field.Act(Action.Back);
+            }
+
             Require(training.Available && !training.Active && hud.HasPanelControl(Action.Training,0) ?
                 null : "Missing optional solo training");
+            var selected=setup.With(alderFaction:Faction.Frontier,mode:BattleMode.Conquest,supplies:200);
+            Choose(selected);
             field.Act(Action.Training,0);
             while (field.Menu==Panel.Loading) yield return null;
             var game=field.Game;
             Require(field.Menu==Panel.Field && training.Active && training.Current==0 && game.Rules.Towns &&
-                game.Rules.Rival==Difficulty.Easy && game.Map.Layout==layout && field.Setup.Equals(setup) &&
-                game.Groups.All(g=>g.Issued==0) ? null : "Incorrect training deployment");
+                game.Rules.Rival==Difficulty.Easy && game.Map.Layout==layout && field.Setup.Equals(selected) &&
+                game.Own.Faction==selected.AlderFaction && game.Supplies==selected.Supplies && !game.Rules.Versus &&
+                game.OwnGroups.All(g=>g.Issued==0) ? null : "Incorrect training deployment");
             yield return CompactStation(lens,"TrainingStart",Action.Training,2,1420,828);
+            // A tooltip under the pointer would take priority over the opening tip.
+            var hints=field.Prefs.Hints;
+            int savedHints=hints.Selected;
+            hints.Choose(0);
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            Require(!hud.ShowsReach(hud.OpeningTip,ReachSurface.Field) ? null : "Opening tip competed with training");
+            field.Act(Action.Training,3);
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            Require(hud.ShowsReach(hud.OpeningTip,ReachSurface.Field) ? null : "Ending training suppressed the opening tip");
+            hints.Choose(savedHints);
+            field.Act(Action.Training,0);
             yield return PressKey(UnityEngine.InputSystem.Key.W);
             Require(training.Current==0 ? null : "Pan counted as zoom");
+            float span=field.Rig.Span;
+            field.Rig.Inspect(game.Depot,false);
+            yield return null;
+            Require(field.Rig.Span!=span && training.Current==0 ? null : "Camera command counted as manual zoom");
             yield return PressKey(UnityEngine.InputSystem.Key.Minus);
             Require(training.Current==1 ? null : "Missed camera movement");
             field.Act(Action.All);
             yield return null;
             Require(training.Current==2 && field.First!=null ? null : "Missed selection");
-            var squad=game.Groups.First(g=>g.Role==Role.Line);
+            var squad=game.OwnGroups.First(g=>g.Role==Role.Line);
             var flag=game.Towns[0];
             field.Act(Action.Group,squad.Id);
             field.Issue(flag.Center);
             Require(training.Current==3 && squad.Issued>0 ? null : "Missed move order");
             yield return PressKey(UnityEngine.InputSystem.Key.R);
             yield return PressKey(UnityEngine.InputSystem.Key.Digit1);
-            Require(training.Current==3 && game.Company.Queue.Count==0 ? null : "Refused recruit advanced training");
+            var refusal=game.RecruitError(Role.Line);
+            Require(training.Current==3 && game.Own.Queue.Count==0 && refusal!=null && training.Progress(3).Contains(refusal) ?
+                null : "Refused recruit advanced training or lost the reason");
             while (game.Inbound.Deliveries==0 && game.Ticks<400) game.Tick();
+            // Read the guide before the drawer has drawn the new delivery.
+            field.Act(Action.Guide);
+            var numbered=training.Progress(3);
+            Require(!hud.ShowsTraining && game.RecruitError(Role.Line)==null && !numbered.Contains(refusal) ?
+                null : "Guide kept a stale recruit refusal");
+            field.Act(Action.Back);
+            yield return PressKey(UnityEngine.InputSystem.Key.R);
+            var otherTab=training.Progress(3);
+            Require(hud.OpenPanel==Action.Recruit && hud.Tab!=2 && otherTab!=numbered ?
+                null : "Training still offered the first card on another recruit tab");
+            field.Act(Action.Tab,2);
+            var unnumbered=training.Progress(3);
+            Require(!hud.Keys && unnumbered!=otherTab && unnumbered!=numbered ?
+                null : "Training offered a shortcut on an unnumbered card");
+            yield return PressKey(UnityEngine.InputSystem.Key.R);
+            Require(hud.Keys && training.Progress(3)==numbered ? null : "Infantry shortcut did not recover");
             yield return PressKey(UnityEngine.InputSystem.Key.Digit1);
-            Require(training.Current==4 && game.Company.Queue.Count==1 ? null : "Missed recruit order");
+            Require(training.Current==4 && game.Own.Queue.Count==1 && game.Own.Queue[0].Stats.Family==Role.Line ?
+                null : "Missed recruit order");
             // The HUD's compact limit scales this to a 1170 by 676 canvas.
             yield return CompactStation(lens,"TrainingRecruit",Action.Training,3,585,338);
             yield return PressKey(UnityEngine.InputSystem.Key.T);
             Require(training.Current==4 && field.Mode==Tool.Build ? null : "An unplaced plan advanced training");
             var line=BaseTrench(game);
             Require(field.Order(new(Request.Commission,value:(int)Works.Trench)
-                {Point=line[0],Path=line,Teams=new(){game.Groups.First(g=>g.Role==Role.Mole)}}).Error);
+                {Point=line[0],Path=line,Teams=new(){game.OwnGroups.First(g=>g.Role==Role.Mole)}}).Error);
             Require(training.Current==5 && game.WorksInProgress.Count>0 ? null : "Missed construction order");
             yield return PressKey(UnityEngine.InputSystem.Key.U);
+            Require(hud.ResearchOpen && !hud.ShowsTraining ? null : "Training covered research");
             field.Act(Action.Study,(int)Tech.Snipers);
-            Require(training.Current==6 && game.Company.PlannedStudies.Count>0 ? null : "Missed study without a lab");
+            Require(training.Current==6 && game.Own.PlannedStudies.Count>0 ? null : "Missed study without a lab");
             yield return PressKey(UnityEngine.InputSystem.Key.L);
             Require(hud.Dispatches && training.Current==7 ? null : "Missed radio log");
             Save(lens,target,"TrainingRadio");
-            while (flag.Owner!=1 && game.Ticks<2400) game.Tick();
+            yield return PressKey(UnityEngine.InputSystem.Key.M);
+            Require(hud.ExpandedMap && hud.ShowsTraining ? null : "Capture lesson missing on the map");
+            field.Act(Action.MapLayer,(int)MapLayer.Supply);
+            Require(!hud.ShowsTraining ? null : "Training covered supply controls");
+            field.Act(Action.Traffic);
+            while (flag.Owner!=game.Viewer && game.Ticks<2400) game.Tick();
             yield return null;
-            Require(flag.Owner==1 && training.Completed==training.Count && !training.Active && training.Finished ?
-                null : "Capturing the flag did not complete training");
+            Canvas.ForceUpdateCanvases();
+            var completed=training.Confirmation;
+            Require(flag.Owner==game.Viewer && training.Completed==training.Count && !training.Active && training.Finished &&
+                hud.ShowsReach(completed,ReachSurface.Field) ? null : "Capturing the flag did not show training completion");
             Save(lens,target,"TrainingComplete");
 
+            game.DeclareWinner(game.Viewer);
+            yield return null;
+            var result=training.BattleResult;
+            Require(field.Menu==Panel.Report && !training.Finished && result!=null && result!=completed ?
+                null : "Victory lost training completion or asked the player to keep playing");
+            Save(lens,target,"TrainingVictory");
+            field.Act(Action.Confirm);
+            while (field.Menu==Panel.Loading) yield return null;
+            Require(field.Game!=game && !training.Active && training.Completed==training.Count && training.BattleResult==null ?
+                null : "Rematch lost saved progress or repeated the training result");
+            game=field.Game;
+            flag=game.Towns[0];
+            field.Act(Action.All);
             field.Act(Action.Guide);
             Require(field.GuidePage==2 ? null : "Forgot training page");
             field.Act(Action.Training,1);
@@ -3618,7 +3687,7 @@ namespace Siltline
             field.Act(Action.Training,2);
             yield return null;
             Canvas.ForceUpdateCanvases();
-            Require(training.Current==1 && training.Skipped(0) && hud.HasPanelControl(Action.Training,3) ?
+            Require(field.First!=null && training.Current==1 && training.Skipped(0) && hud.HasPanelControl(Action.Training,3) ?
                 null : "Skip credited a pre-existing selection");
             yield return PressKey(UnityEngine.InputSystem.Key.F2);
             Require(!hud.HasPanelControl(Action.Training,3) ? null : "Training stayed on the hidden HUD");
@@ -3633,6 +3702,51 @@ namespace Siltline
             yield return null;
             Require(training.Active && training.Current==1 && field.Menu==Panel.Field && field.Game==game ?
                 null : "Resume lost the battle or the current step");
+            int last=training.Count-1;
+            for (int i=0;i<Town.Seconds;i++) flag.Advance(true,false);
+            for (int i=training.Current;i<last;i++) field.Act(Action.Training,2);
+            Require(training.Current==last && flag.Owner==game.Viewer ? null : "Expected a flag held before the final lesson");
+            game.DeclareWinner(-game.Viewer);
+            training.Update();
+            Require(!training.Complete(last) && !training.Finished && training.BattleResult==null ?
+                null : "Losing tick credited a held flag");
+            game.DeclareWinner(0);
+            field.Act(Action.Chart);
+            yield return null;
+            Require(training.Finished && hud.ShowsTraining && training.Skipped(0) && !training.Skipped(last) &&
+                training.Confirmation!=completed ? null : "Held flag or skipped lessons lost on completion");
+            var skipped=training.Confirmation;
+            field.Act(Action.Training,1);
+            for (int i=0;i<last;i++) field.Act(Action.Training,2);
+            game.DeclareWinner(game.Viewer);
+            yield return null;
+            Require(field.Menu==Panel.Report && training.Complete(last) && !training.Skipped(last) &&
+                training.BattleResult==skipped && training.BattleResult!=result ?
+                null : "Winning capture lost or misreported skipped steps");
+            field.Act(Action.Main);
+            while (field.Menu==Panel.Loading) yield return null;
+            Canvas.ForceUpdateCanvases();
+            Require(training.BattleResult==null && field.Game.Rules.Equals(selected) && hud.HasPanelControl(Action.Training,1) ?
+                null : "Returning to the title kept a result or lost the setup or replay link");
+
+            Choose(setup);
+            field.Act(Action.Training,1);
+            while (field.Menu==Panel.Loading) yield return null;
+            game=field.Game;
+            Require(game.Own.Faction==setup.AlderFaction && training.Active && training.Completed==0 &&
+                !Enumerable.Range(0,training.Count).Any(training.Skipped) ?
+                null : "Title replay kept the previous faction or skipped steps");
+            field.Act(Action.Training,2);
+            field.Act(Action.Menu);
+            field.Act(Action.Restart);
+            field.Act(Action.Confirm);
+            while (field.Menu==Panel.Loading) yield return null;
+            Require(field.Game!=game && field.Game.Rules.Equals(game.Rules) && training.Active &&
+                training.Current==1 && training.Skipped(0) ? null : "Restart lost the training battle or lesson");
+            field.Game.DeclareWinner(field.Game.Viewer);
+            yield return null;
+            Require(field.Menu==Panel.Report && !training.Active && training.BattleResult==null ?
+                null : "Victory credited unfinished training");
             field.Act(Action.Main);
             while (field.Menu==Panel.Loading) yield return null;
             Require(!training.Active && training.Current==1 && field.Game.Rules.Equals(setup) ?

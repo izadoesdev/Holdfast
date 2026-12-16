@@ -571,9 +571,8 @@ namespace Siltline
             else if (play.Message != null) Toast(play.Message);
             else if (play.Paused) Toast(play.Lan.Active?"Paused for everyone   /   Space to resume":"Paused   /   Space to resume");
             else if (play.Lan.Behind) Toast("Waiting for the other player");
-            else if (companyHidden && play.Prefs.Tips.Enabled && play.First==null && Game.Seconds<12 && !Dispatches)
-                Toast(Game.Rules.Towns ? Game.Map.Layout.OpenCountry ? "Select infantry, then right-click a flag." :
-                    "Select infantry, then right-click a town." : "Select a squad and right-click to move.");
+            else if (companyHidden && play.Prefs.Tips.Enabled && !play.Training.Active &&
+                play.First==null && Game.Seconds<12 && !Dispatches) Toast(OpeningTip);
             Performance();
         }
 

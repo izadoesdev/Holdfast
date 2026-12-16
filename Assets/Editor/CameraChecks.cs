@@ -517,19 +517,40 @@ namespace Siltline.Editor
             Require(rig.Steered && rig.Span == span && rig.Bearing == bearing,"overview fought steering");
             Still(rig);
             rig.Inspect(Middle,true);
-            RunFrames(rig,180);
+            rig.Steer(Dt,default);
+            Require(rig.Gliding && rig.Span < span && !rig.ManuallyZoomed,"inspect counted as manual zoom");
+            RunFrames(rig,179);
             Require(rig.Focus == Middle && rig.Span == 6.7f,"inspect did not settle");
             rig.ZoomOnFocus = true;
             rig.Follow(Middle);
             rig.Steer(Dt,new CameraInput { Wheel = -1, Pointer = new Vector2(960,700) });
+            Require(rig.Gliding && rig.ManuallyZoomed && !rig.Steered,"missed wheel zoom while following");
             RunFrames(rig,120);
             Require(rig.Focus == Middle && Mathf.Abs(rig.Span-6.7f*Mathf.Exp(.18f)) < .001f,
                 "follow zoom pulled off target");
+            span = rig.Span;
+            rig.Follow(Middle);
+            rig.Steer(Dt,new CameraInput { KeyZoom = 1 });
+            Require(rig.Gliding && rig.ManuallyZoomed && !rig.Steered && rig.AppliedWheel == 0 && rig.Span < span,
+                "missed keyboard zoom while following");
+            rig.Steer(Dt,default);
+            Require(!rig.ManuallyZoomed,"manual zoom carried into an idle frame");
+            span = rig.Span;
+            rig.Steer(Dt,new CameraInput { Wheel = .02f, Tail = true });
+            Require(rig.Span < span && !rig.ManuallyZoomed,"momentum counted as manual zoom");
             rig.ZoomOnFocus = false;
             RunFrames(rig,30,new CameraInput { KeyZoom = -1 });
             RunFrames(rig,120);
             Require(rig.Focus == Middle,"keyboard zoom drifted toward the sidebar");
             Still(rig);
+            rig.Frame(Middle,0);
+            span = rig.Span;
+            rig.Steer(Dt,new CameraInput { KeyZoom = 1 });
+            Require(rig.Span == span && !rig.ManuallyZoomed,"zoom counted at the near limit");
+            rig.Steer(Dt,new CameraInput { KeyZoom = -1 });
+            Require(rig.Span > span && rig.ManuallyZoomed,"zoom did not resume off the limit");
+            rig.Halt();
+            Require(!rig.ManuallyZoomed,"manual zoom survived a halt");
         }
 
         static void Relief(FieldCamera rig,Battlefield map,Vector3 point)

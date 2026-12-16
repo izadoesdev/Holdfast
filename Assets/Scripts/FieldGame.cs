@@ -961,12 +961,13 @@ namespace Siltline
             Training.Update();
             if (Game.Winner!=0 && Root==Panel.Field)
             {
-                Training.End();
-                Diagnostics.EndMatch(Game.Winner==Game.Viewer?"won":"lost");
+                bool won=Game.Winner==Game.Viewer;
+                Training.End(victory:won);
+                Diagnostics.EndMatch(won?"won":"lost");
                 Cancel();
                 SetRoot(Panel.Report);
                 remainder = 0;
-                tones.PlayOneShot(Game.Winner==Game.Viewer ? confirm : fail,Prefs.Results.Factor);
+                tones.PlayOneShot(won ? confirm : fail,Prefs.Results.Factor);
             }
             SimulationMs = Elapsed(ref started);
             Timings.Add(Timings.Part.Simulation,SimulationMs);
@@ -1691,7 +1692,7 @@ namespace Siltline
             if (AtTitle)
             {
                 ReadDistrict();
-                Load(new MatchRules(BattleMode.TownControl,rival:Difficulty.Easy),Panel.Field,train:true);
+                Load(Setup.With(mode:BattleMode.TownControl,rival:Difficulty.Easy,versus:false),Panel.Field,train:true);
                 return;
             }
             SetRoot(Panel.Field);
@@ -2272,7 +2273,7 @@ namespace Siltline
                 case Action.Confirm:
                     if (Lan.Active) { EndLan(); break; }
                     district=Game.Map.Layout.Id;
-                    Load(Game.Rules,Panel.Field);
+                    Load(Game.Rules,Panel.Field,train:Training.Active);
                     break;
                 case Action.Back: Back(); break;
             }

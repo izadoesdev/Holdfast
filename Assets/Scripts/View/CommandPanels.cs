@@ -713,29 +713,40 @@ namespace Siltline
             return at>=0 ? Phrase("Queued {0}",at+1) : step.Name;
         }
 
-        void RecruitCard(Rect c,Profile unit,int index,bool full,bool fleet,bool over)
+        // Training can ask before the drawer is drawn, or from the guide with it closed.
+        (OrderCheck result,Site source,int price,ResearchNode next,string unlock) RecruitQuote(
+            Profile unit,bool? full=null,bool fleet=false,bool ordered=false)
         {
             var role=unit.Family;
             var f=Game.Own;
             var source=f.ProductionSite(out int depth,fleet);
             string unlock=UnlockNote(role,out var next);
-            queued.TryGetValue((unit,fleet),out var entry);
-            var (first,n)=entry;
             int price=fleet?Game.FleetPrice:f.UnitCost(role);
-            var key=((int)Game.Supplies,Game.Personnel,full,source,depth,f.QueueLimit,Game.Inbound.Fleet,price,fleet && n>0,next);
+            var key=((int)Game.Supplies,Game.Personnel,full ?? f.Count+f.Reserved>=f.Slots,
+                source,depth,f.QueueLimit,Game.Inbound.Fleet,price,fleet && ordered,next);
             ref var check=ref recruitChecks[fleet?Profile.Orders.Length:unit.OrderId];
             if (check.key!=key) check=(key,Game.CheckRecruit(f,role,fleet,null,out _));
+            return (check.result,source,price,next,unlock);
+        }
+
+        void RecruitCard(Rect c,Profile unit,int index,bool full,bool fleet,bool over)
+        {
+            var role=unit.Family;
+            var f=Game.Own;
+            queued.TryGetValue((unit,fleet),out var entry);
+            var (first,n)=entry;
+            var (check,source,price,next,unlock)=RecruitQuote(unit,full,fleet,n>0);
             int seconds=fleet?f.ConvoySeconds:f.DispatchSeconds(role);
             bool complete=fleet && Game.Inbound.Fleet>=4;
             if (over)
             {
                 if (complete) hint=Phrase("Fleet complete / {0}s deliveries",Game.Inbound.Interval);
-                else if (next!=null) hint=Join(check.result.Error,"  /  Click to view research");
+                else if (next!=null) hint=Join(check.Error,"  /  Click to view research");
                 else
                 {
                     hint=first?.Left<=0 ? Join(first.Name," / ",BlockReason(first)) :
                         fleet?"Convoy truck / Shortens the next delivery cycle":UnitDescription(unit);
-                    hint=Join(hint,"  /  ",check.result.Error??Join(Number(seconds),"s at ",source?.Name));
+                    hint=Join(hint,"  /  ",check.Error??Join(Number(seconds),"s at ",source?.Name));
                     if (first!=null) hint=Join(hint,"  /  Right-click cancels last");
                 }
             }
@@ -743,7 +754,7 @@ namespace Siltline
                 first==null?full && !fleet?"No unit slots":Phrase("{0}s",seconds):
                 first.Waiting?Phrase("{0} waiting",n):first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds));
             Card(c,Picture(unit),fleet?"More deliveries":unit.NameFor(f.Faction),complete?"MAX":Number(price),
-                complete?0:fleet?3:unit.Personnel,check.result.Missing,over,n>0,index,note,next!=null,bust:unit.Human);
+                complete?0:fleet?3:unit.Personnel,check.Missing,over,n>0,index,note,next!=null,bust:unit.Human);
         }
 
         void Card(Rect c,int picture,string name,string cost,int staff,MissingResource missing,bool over,bool active,int index,string note,

@@ -61,6 +61,8 @@ namespace Siltline
         public float Drift => drift;
         // True on a frame in which the player panned, dragged or rotated the view.
         public bool Steered { get; private set; }
+        // A key or deliberate scroll changed the span this frame.
+        public bool ManuallyZoomed { get; private set; }
         public Vector2 Right => new Vector2(Mathf.Cos(Bearing*Mathf.Deg2Rad),-Mathf.Sin(Bearing*Mathf.Deg2Rad));
         public Vector2 North => new Vector2(Mathf.Sin(Bearing*Mathf.Deg2Rad),Mathf.Cos(Bearing*Mathf.Deg2Rad));
 
@@ -484,7 +486,7 @@ namespace Siltline
         public void CancelNavigation()
         {
             StopMotion();
-            Steered=false;
+            Steered = ManuallyZoomed = false;
         }
 
         void StopMotion()
@@ -597,8 +599,7 @@ namespace Siltline
             if (survey)
             {
                 // The overhead map owns navigation until it closes.
-                StopMotion();
-                Steered=false;
+                CancelNavigation();
             }
             else Steer(dt,input);
             return input;
@@ -651,7 +652,7 @@ namespace Siltline
 
         public void Steer(float dt, CameraInput input)
         {
-            Steered = false;
+            Steered = ManuallyZoomed = false;
             AppliedWheel = 0;
             if (!(dt > 0)) return;
             // No picture (a minimised window, a full-screen transition): every
@@ -685,7 +686,8 @@ namespace Siltline
             AppliedWheel = input.Wheel;
             bool zoom = input.Wheel != 0 || input.KeyZoom != 0;
             // A momentum tail is the end of a gesture already made, not new input.
-            sawInput |= (input.Wheel != 0 && !input.Tail) || input.KeyZoom != 0 || Steered;
+            bool manualZoom = (input.Wheel != 0 && !input.Tail) || input.KeyZoom != 0;
+            sawInput |= manualZoom || Steered;
             if ((Steered || (zoom && !ZoomOnFocus)) && (gliding || turning))
                 StopMotion();
             if (Steered || zoom) overview = false;
@@ -717,6 +719,7 @@ namespace Siltline
             float limit = Farthest(bearingGoal);
             spanGoal = overview ? limit : Mathf.Clamp(spanGoal,Closest,limit);
             bool resizing = Span != spanGoal;
+            ManuallyZoomed = manualZoom && resizing;
             // Manual input is applied entirely this frame. Only deliberate
             // camera commands interpolate across frames.
             Span = zoom || !gliding ? spanGoal : Mathf.Lerp(Span,spanGoal,1-Mathf.Exp(-25*dt));
