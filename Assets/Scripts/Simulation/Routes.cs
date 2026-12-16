@@ -377,13 +377,13 @@ namespace Siltline
             return nearest;
         }
 
+        // Wall ends can leave a clear stride between two disconnected
+        // sets of cell centres. Only the exact foot segment can bridge them.
         public bool Reachable(Vector2 a, Vector2 b, Travel mode)
         {
             if (!Free(a,mode) || !Free(b,mode)) return false;
             int first=Anchor(a,mode), last=Anchor(b,mode);
-            if (first<0 || last<0) return OpenSegment(a,b,mode);
-            var layer = Layer(mode);
-            return layer.Area(first) == layer.Area(last);
+            return Layer(mode).Connected(first,last) || mode==Travel.Foot && OpenSegment(a,b,mode);
         }
 
         internal void Prepare()
@@ -431,17 +431,11 @@ namespace Siltline
         {
             result = Battlefield.Clamp(to);
             if (!Nearest(from, mode, out var start, 8)) return false;
+            if (Reachable(start,result,mode)) return true;
             var layer = Layer(mode);
             int first=Anchor(start,mode);
             if (first<0) return false;
-            int home = layer.Area(first);
-            int cell = Cell(result);
-            if (Free(result,mode))
-            {
-                int last=Anchor(result,mode);
-                if (last>=0 && layer.Area(last)==home) return true;
-            }
-            return NearestCenter(to,mode,cell,radius,ref result,layer,home);
+            return NearestCenter(to,mode,Cell(result),radius,ref result,layer,layer.Area(first));
         }
 
         // Nearest used a row-major scan. Keep its first cell on a tie, even
@@ -839,7 +833,6 @@ namespace Siltline
             }
             if (!work.Paused && Cruise(start,end,mode,avoidTrench:true)) return Direct();
             int target=Anchor(end,mode), first=Anchor(start,mode);
-            if (first<0 || target<0) return OpenSegment(start,end,mode) && Direct();
             var layer=layers[mode==Travel.Foot ? 0 : 1];
             if (!work.Paused)
             {
@@ -847,8 +840,9 @@ namespace Siltline
                 // its pieces, but don't relabel every island in the district.
                 bool detour=temporary.Count!=0;
                 layer.Refresh(relabel:!detour);
-                if (detour ? !layer.Connected(first,target) : layer.Area(first)!=layer.Area(target))
+                if (!layer.Connected(first,target,detour))
                 {
+                    if (mode==Travel.Foot && OpenSegment(start,end,mode)) return Direct();
                     ++Failures;
                     return false;
                 }
@@ -1070,8 +1064,18 @@ namespace Siltline
             while (first < path.Count)
             {
                 int next = first;
-                // A shortcut must not put back the crossing the search paid to avoid.
-                while (next+1 < path.Count && Cruise(p,path[next+1],mode,avoidTrench:true)) ++next;
+                while (next+1 < path.Count)
+                {
+                    var bend=path[next];
+                    var to=path[next+1];
+                    // In a narrow lane the start or stop cell centre can force
+                    // a reversal. Keep real bends until both shoulders clear.
+                    bool endpoint=next==0 || next+2==path.Count && Cell(bend)==Cell(to);
+                    bool backtrack=endpoint && Vector2.Dot(bend-p,to-bend)<=0;
+                    bool clear=backtrack ? OpenSegment(p,to,mode,avoidTrench:true) : Cruise(p,to,mode,avoidTrench:true);
+                    if (!clear) break;
+                    ++next;
+                }
                 p = path[next];
                 path[written++] = p;
                 first = next+1;
@@ -1313,8 +1317,10 @@ namespace Siltline
                 }
             }
 
-            internal bool Connected(int first,int last)
+            internal bool Connected(int first,int last,bool detour=false)
             {
+                if (first<0 || last<0) return false;
+                if (!detour) return Area(first)==Area(last);
                 int a=Node(first),b=Node(last);
                 if (a==b) return true;
                 System.Array.Clear(visited,0,visited.Length);

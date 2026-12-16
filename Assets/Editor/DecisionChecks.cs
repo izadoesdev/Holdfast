@@ -82,6 +82,9 @@ namespace Siltline.Editor
             MixedRoster(vale,field);
             EscortCoverage(vale,field);
             ResponseCooldown(vale,field);
+            BlockedPost(vale,field);
+            CheckpointReports(vale,field);
+            TownReports(vale,field);
             ObjectiveArrival(vale,field,false);
             ObjectiveArrival(vale,field,true);
             ObjectiveCosts(vale,field);
@@ -157,6 +160,124 @@ namespace Siltline.Editor
             Require(ai.Orders.Exists(d=>d.Group==1 && d.Reason=="Defend the base" && d.Point==at),
                 "A suppressed order consumed the only response slot");
             Require(!ai.Orders.Exists(d=>d.Group==0),"Response bypassed cooldown");
+        }
+
+        static void BlockedPost(Vale vale,Battlefield field)
+        {
+            var home=vale.home;
+            var post=new Structure(0,"Outpost","Test",home+Vector2.right*30,0,3,field.Routes,home){BuiltBy=-1};
+            var ai=new Commander(new Force(-1,home,"Test",0),vale.relays,new[]{post});
+            var desk=new CommandPost();
+            var team=Register(desk,field,Role.Line,home,1);
+            var guard=desk.Units[team.Id];
+            bool Assigned() => ai.Orders.Exists(d=>d.Group==guard.Id && d.Building==post.Id);
+            ai.Think(desk,1,false);
+            Require(Assigned(),"No guard assigned to the outpost");
+
+            guard.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=1,Building=post.Id },post.Door);
+            ++guard.Issued;
+            Register(desk,field,Role.Line,home,10);
+            ai.Think(desk,10,false);
+            Require(!ai.Orders.Exists(d=>d.Building==post.Id),"Another section took a post pending on the radio");
+            // EndApproach returns the section's position and clears the building.
+            team.LastOrder=team.LastReceived=guard.Issued;
+            team.Accepted=new OrderDetails { Kind=Intent.Garrison,OrderedAt=1 };
+            team.Respond("Cannot reach outpost",OrderReply.Unreachable);
+            desk.Receive(new RollCall(team,21),21);
+            ai.Think(desk,21,false);
+            ai.Think(desk,601,false);
+            Require(guard.Target<0 && !Assigned() && ai.Orders.Exists(d=>d.Group==guard.Id && d.Kind==Directive.Move),
+                "Guard sent straight back to the door it could not reach");
+            desk.Receive(new RollCall(team,1201),1201);
+            ai.Think(desk,1201,false);
+            Require(Assigned(),"A failed entry closed the outpost permanently");
+        }
+
+        static void CheckpointReports(Vale vale,Battlefield field)
+        {
+            var home=vale.home;
+            var far=Battlefield.Mirror(home);
+            var desk=new CommandPost();
+            for (int i=0;i<5;i++) Register(desk,field,Role.Line,home,1);
+            var ai=new Commander(new Force(-1,home,"Test",0,openCountry:true),vale.relays,map:field,holdoutMinutes:15);
+            desk.BaseReport(0,far,true,1);
+            void Review(int tick)
+            {
+                foreach (var g in desk.Units) g.ReportedAt=tick;
+                ai.Think(desk,tick,false);
+            }
+            Review(1);
+            var stop=ai.Operations[0].Objective;
+            var pair=desk.Units.FindAll(g=>ai.Committed(g.Id));
+            Require(pair.Count==2 && ai.Chosen==Approach.Stop,"Missing checkpoint pair");
+            foreach (var g in pair) g.Position=stop;
+            Review(201);
+            Review(401);
+            var report=stop+Vector2.up*25;
+            desk.Receive(new Sighting(501,601,"Test",report,Vector2.left,Role.Line),601);
+            Review(601);
+            var moves=ai.Orders.FindAll(d=>ai.Committed(d.Group));
+            Require(moves.Count==1 && Vector2.Distance(moves[0].Point,report)<Vector2.Distance(stop,report) &&
+                ai.Secured==0,"Late contact ignored or both sections left the checkpoint");
+            var responder=desk.Units[moves[0].Group];
+            responder.Position=moves[0].Point;
+            Review(801);
+            Require(ai.Secured==0 && !ai.Orders.Exists(d=>ai.Committed(d.Group)),
+                "Repeated a response or advanced through an active report");
+
+            // Once the local contact fades the stop is complete. A deliberate
+            // wait at the next objective must not turn that success into a stall.
+            for (int i=0;i<5;i++) desk.Receive(new Sighting(510+i,901,"Test",far,Vector2.left,Role.IFV),901);
+            Review(901);
+            Review(1001);
+            var completed=ai.Operations[0];
+            Require(ai.Secured==1 && completed.End==901 && !completed.Failed && ai.Operations[^1].Kind==Approach.Wait,
+                "An expired contact or a planned wait left the old checkpoint active");
+            int before=ai.Operations.Count;
+            Review(1501);
+            Require(ai.Operations.Count>before,"Planned wait put the next objective on failure cooldown");
+        }
+
+        static void TownReports(Vale vale,Battlefield field)
+        {
+            var near=new Town(field,2);
+            var far=new Town(field,4);
+            for (int i=0;i<=Town.Seconds;i++) near.Advance(false,true);
+            var desk=new CommandPost();
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,towns:new[]{near,far});
+            Register(desk,field,Role.Line,near.Center+Vector2.right*8,1);
+            desk.Units[0].Garrison=0;
+            var report=near.Center+Vector2.up*(Town.Radius+5);
+            desk.Receive(new Sighting(501,1,"Test",report,Vector2.left,Role.Line),1);
+            ai.Think(desk,1,false);
+            Require(ai.Orders.Count==0,"A lone guard chased a contact off the flag");
+            Register(desk,field,Role.Line,near.Center,21);
+            ai.Think(desk,21,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Group==1 && near.Contains(ai.Orders[0].Point) &&
+                ai.Orders[0].Point.y>near.Center.y,"Spare section failed to check the reported approach");
+            var spare=desk.Units[1];
+            spare.ApplyOrder(new OrderDetails { Kind=Intent.Move,OrderedAt=21 },ai.Orders[0].Point);
+            spare.EnRoute=true;
+            ai.Think(desk,221,false);
+            Require(ai.Orders.Count==0,"Interrupted the section already checking the approach");
+            ai.Think(desk,321,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Group==1 && ai.Orders[0].Point==far.Center,
+                "An old contact kept the spare from an open flag");
+
+            // A reported short route can still enter the flag. An unreachable
+            // order instead ends back at the section's own position.
+            spare.Position=Vector2.MoveTowards(far.Center,near.Center,Town.Radius+10);
+            spare.ApplyOrder(new OrderDetails { Kind=Intent.Move,OrderedAt=321 },far.Center);
+            spare.Reply=OrderReply.Short;
+            ai.Think(desk,521,false);
+            Require(ai.Orders.Count==0,"A route ending short was abandoned while still moving");
+            spare.EnRoute=false;
+            spare.ApplyOrder(spare.Details,spare.Position);
+            spare.Reply=OrderReply.Unreachable;
+            Register(desk,field,Role.Line,spare.Position,541);
+            ai.Think(desk,541,false);
+            Require(!ai.Orders.Exists(d=>d.Group==1 && d.Point==far.Center) &&
+                ai.Orders.Exists(d=>d.Group==2 && d.Point==far.Center),"Failed trip kept the open flag reserved");
         }
 
         static void InterruptedExpansion(Vale vale,int warmup)

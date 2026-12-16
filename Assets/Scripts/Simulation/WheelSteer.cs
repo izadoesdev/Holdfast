@@ -159,10 +159,14 @@ namespace Siltline
 
         // A short reverse straight onto a bay, or back out along a narrow
         // approach. In open ground take the wide turn on a long return leg.
-        static bool BackIn(Routes nav,Vector2 at,Vector2 facing,float bend,float distance,float radius,bool yielding)
+        bool BackIn(Routes nav,Vector2 at,Vector2 facing,float bend,float distance,float radius,bool yielding)
         {
-            if (Mathf.Abs(bend)<(distance>radius ? 135 : 160)) return false;
-            if (yielding || distance<radius*2.2f) return true;
+            float angle=Mathf.Abs(bend);
+            bool preferReverse=yielding || distance<radius*2.2f;
+            if (backingToGoal && preferReverse) return angle>110;
+            if (angle<(distance>radius ? 135 : 160)) return false;
+            if (preferReverse || backingToGoal && angle>160) return true;
+            // Keep backing out while the turn that forced reverse is still blocked.
             var across=Vector2.Perpendicular(facing)*(bend>0 ? 2*radius : -2*radius);
             return !nav.OpenSegment(at,at+across,Travel.Wheel);
         }
@@ -211,7 +215,7 @@ namespace Siltline
                     tail=(room>=0 || abs>=160 || yielding) && BackIn(nav,at,facing,bend,distance,radius,yielding);
                     reverse=tail || room<-.08f*radius*radius && abs>25;
                 }
-                else if (tail) reverse=abs>110 && (distance<radius*2.2f || yielding || abs>160);
+                else if (tail) reverse=BackIn(nav,at,facing,bend,distance,radius,yielding);
                 else reverse=abs>20 && (abs>75 || room<.2f*radius*radius) && rolled<radius*1.5f;
             }
             // Give a tight turn enough travel to take out half the

@@ -353,11 +353,17 @@ namespace Siltline
         struct SightCell
         {
             internal float Top;
-            float silhouette, canopy, ceiling;
+            internal readonly float Ceiling;
+            float silhouette, canopy;
+            internal SightCell(float ceiling)
+            {
+                Top=Ceiling=ceiling;
+                // Zero is a real height above some trench floors.
+                silhouette=canopy=float.NegativeInfinity;
+            }
             internal float Silhouette { get=>silhouette; set { silhouette=value; Update(); } }
             internal float Canopy { get=>canopy; set { canopy=value; Update(); } }
-            internal float Ceiling { get=>ceiling; set { ceiling=value; Update(); } }
-            void Update() => Top=Mathf.Max(ceiling,Mathf.Max(canopy,silhouette));
+            void Update() => Top=Mathf.Max(Ceiling,Mathf.Max(canopy,silhouette));
         }
         readonly SightCell[] sight=new SightCell[Width*Height];
         int sightRevision=1;
@@ -434,7 +440,7 @@ namespace Siltline
                 foreach (int crossing in layout.bridges)
                     if (Mathf.Abs(z+.5f-crossing) < 3.75f && Mathf.Abs(x+.5f-layout.middle[crossing]) <= 12.3f)
                         high = Mathf.Max(high,DeckHeight);
-                sight[z*Width+x].Ceiling = high+Spoil;
+                sight[z*Width+x] = new SightCell(high+Spoil);
             }
             BlockSite(layout.home, 6);
             BlockSite(Mirror(layout.home), 6);
@@ -584,7 +590,7 @@ namespace Siltline
             foreach (var tree in felled)
             {
                 int x=(int)tree.x, z=(int)tree.z;
-                EditSight(z*Width+x).Canopy=0;
+                EditSight(z*Width+x).Canopy=float.NegativeInfinity;
                 foreach (var prop in growth[z/GrowthCell*GrowthColumns+x/GrowthCell])
                     if ((int)prop.x==x && (int)prop.z==z && Tree(prop.model)) MarkCanopy(prop);
             }
@@ -929,10 +935,8 @@ namespace Siltline
         // Absolute endpoint heights can be reused across the motion snapshot.
         internal bool ClearViewAt(Vector2 a,float start,Vector2 b,float end,float density=SightDensity,Structure from=null,Structure into=null)
         {
-            var delta=b-a;
-            int steps=Mathf.CeilToInt(delta.magnitude*density);
+            int steps=Mathf.CeilToInt((b-a).magnitude*density);
             if (steps<=1) return true;
-            float rise=end-start;
             // A segment between interior points cannot cross a map edge.
             bool edge=!Inside(a) || !Inside(b);
             // Cover near the subject often blocks a long view. Start there
@@ -942,15 +946,17 @@ namespace Siltline
             for (int pass=1;pass<=stride;++pass)
             for (int i=steps-pass;i>0;i-=stride)
             {
-                float t=i/(float)steps;
-                float x=a.x+delta.x*t, y=a.y+delta.y*t;
+                // Weight both endpoints before rounding so reversing the line
+                // picks the same cell and height, even at a grid corner.
+                double Sample(double first,double last) => (first*(steps-i)+last*i)/steps;
+                double x=Sample(a.x,b.x), y=Sample(a.y,b.y);
                 if (edge && !(x>=0 && x<Width && y>=0 && y<Height)) return false;
-                float h=start+rise*t;
+                float h=(float)Sample(start,end);
                 // Most samples clear the entire cell. Only construct a point for
                 // the slower building and terrain tests, at the same sample.
                 ref readonly var cell=ref sight[(int)y*Width+(int)x];
                 if (cell.Top<=h) continue;
-                var p=new Vector2(x,y);
+                var p=new Vector2((float)x,(float)y);
                 if ((cell.Silhouette > h || cell.Canopy > h) &&
                     !((from != null && from.Contains(p,.8f)) || (into != null && into.Contains(p,.8f)))) return false;
                 if (cell.Ceiling > h && Elevation(p) > h) return false;

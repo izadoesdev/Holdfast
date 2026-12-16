@@ -79,6 +79,17 @@ namespace Siltline
             return false;
         }
 
+        // The last roll call stays on file even when its contact goes quiet.
+        internal void RefreshContacts(int now)
+        {
+            foreach (var g in Units)
+                if (g.Contact && !HasContact(g.Reports,now))
+                {
+                    g.Contact=false;
+                    ReviewPending=true;
+                }
+        }
+
         internal void ConfirmSurrender(List<int> keys,Vector2 point,int now,int observedAt)
         {
             if (Surrendered(keys[0])) return;
@@ -87,9 +98,7 @@ namespace Siltline
                 surrendered.Add(key);
                 Contacts.Remove(key);
             }
-            // Withdraw those keys without ageing unrelated reports or changing their snapshots.
-            foreach (var g in Units)
-                if (g.Contact) g.Contact=HasContact(g.Reports,g.ReceivedAt);
+            RefreshContacts(now);
             WhiteFlags.Add((keys[0],point,now+8*Production.TicksPerSecond));
             ReviewPending=true;
             LogAt(now,"Enemy surrendered / "+Skirmish.Grid(point),true,point,observedAt);
@@ -488,6 +497,7 @@ namespace Siltline
                 entry.Deliver(this);
                 spare.Push(entry);
             }
+            desk.RefreshContacts(now);
             if (tick % 10 == 0) desk.Expire(now);
         }
 

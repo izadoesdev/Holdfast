@@ -124,7 +124,7 @@ namespace Siltline
         readonly Battlefield map;
         readonly Vector2 home, ahead, side;
         readonly float facing;
-        readonly Dictionary<int,int> lastTask = new Dictionary<int,int>();
+        readonly Dictionary<int,(int tick,int building,Vector2 point)> lastTask=new();
         readonly HashSet<int> claimed = new HashSet<int>();
         readonly HashSet<int> assault = new HashSet<int>();
         readonly Dictionary<int,int> recovering=new();
@@ -211,6 +211,7 @@ namespace Siltline
             !Committed(g.Id) && !AwaitRelief(g,reports,tick,destination);
         Works PostType => secured==1 ? Works.Bunker : Works.Outpost;
         const float PairDiversionReach=60;
+        const float CheckpointRadius=17;
         Vector2? diversion;
         int resumeAt, nextDiversion;
         readonly HashSet<int> visitedStructures=new();
@@ -547,6 +548,14 @@ namespace Siltline
             foreach (var g in reports.Units)
             {
                 if (g.Garrison>=0) claimed.Add(g.Garrison);
+                if (g.Ready && g.Target>=0 && (g.Pending || g.EnRoute) && tick-g.ReportedAt<CommandPost.Expiry)
+                    claimed.Add(g.Target);
+                // A failed entry clears the accepted building. Match the reply
+                // to our dispatch before another group is offered the same door.
+                if (!g.Pending && g.Reply==OrderReply.Unreachable && g.Order==Intent.Garrison &&
+                    lastTask.TryGetValue(g.Id,out var sentOrder) && sentOrder.building>=0 &&
+                    sentOrder.tick==g.OrderedAt && tick-g.OrderedAt<900)
+                    avoidBuildings[sentOrder.building]=g.OrderedAt+1200;
                 if (g.ReportedAt>=0)
                 {
                     int losses=g.Wounded+g.Dead;
@@ -761,7 +770,7 @@ namespace Siltline
                     };
                     if (!fits || g.Id==request.Team || run.Retry>now && (run.FailedAt-request.At).sqrMagnitude<16*16) continue;
                     bool same=run.Matches(request);
-                    if (!same && lastTask.TryGetValue(g.Id,out int last) && now-last<200) continue;
+                    if (!same && lastTask.TryGetValue(g.Id,out var last) && now-last.tick<200) continue;
                     float score=Vector2.Distance(g.Position,request.At)-(same?40:0)-(g.Role==Role.Ambulance?15:0)
                         +(g.Role==Role.IFV?30:0);
                     if (score>=best) continue;
@@ -1585,12 +1594,42 @@ namespace Siltline
             }
         }
 
+        static bool Nearby(Sighting contact,Vector2 center,int tick) =>
+            tick-contact.At is >=0 and <Skirmish.ContactWindow && (contact.Position-center).sqrMagnitude<30*30;
+
         static int Recent(CommandPost reports,Vector2 center,int tick)
         {
             int n=0;
             foreach (var contact in reports.Contacts.Values)
-                if (tick-contact.At<300 && (contact.Position-center).sqrMagnitude<30*30) ++n;
+                if (Nearby(contact,center,tick)) ++n;
             return n;
+        }
+
+        Sighting? NearbyContact(Vector2 center)
+        {
+            Sighting? nearest=null;
+            float best=float.PositiveInfinity;
+            foreach (var contact in desk.Contacts.Values)
+            {
+                if (!Nearby(contact,center,now) || !contact.Stats.Human || ArmourCovers(contact.Position)) continue;
+                float d=(contact.Position-center).sqrMagnitude;
+                if (d>best || d==best && nearest is Sighting other && contact.Key>=other.Key) continue;
+                nearest=contact;
+                best=d;
+            }
+            return nearest;
+        }
+
+        bool CanCheckApproach(Group g) =>
+            !g.EnRoute && !g.Posted && !lightDuty.Contains(g.Id) && (g.Role is Role.Line or Role.Guard) &&
+            !Engaged(g,now) && !OnDuty(g);
+
+        void CheckApproach(Group g,Vector2 center,Sighting contact)
+        {
+            if (!CanCheckApproach(g)) return;
+            // Keep the responder on the objective even for a report beyond it.
+            var point=Vector2.MoveTowards(center,contact.Position,CheckpointRadius);
+            Task(g,new Direction(g.Id,point,"Contest nearby ground"),now,200);
         }
 
         // Pin a nearby report for a short visit. Do not chase every position
@@ -1709,7 +1748,7 @@ namespace Siltline
                 // and look again in half a minute.
                 int index=Open(Approach.Wait,objective,home);
                 Close(ref index,false);
-                assault.Clear();
+                Finish(false);
                 regroupUntil=now+600;
                 return;
             }
@@ -1843,7 +1882,7 @@ namespace Siltline
                 {
                     // The lead can move as soon as everyone has assembled.
                     // Only a repeat of the probe needs the retry delay.
-                    int patience=lastTask.TryGetValue(g.Id,out int last) && last>=released ? 600 : 0;
+                    int patience=lastTask.TryGetValue(g.Id,out var last) && last.tick>=released ? 600 : 0;
                     Task(g,new Direction(g.Id,Around(g,axis[g.Id]),"Probe"),tick,patience);
                 }
                 else Task(g,new Direction(g.Id,RallySpot(g),"Wait for the probe"),tick,600);
@@ -2311,8 +2350,9 @@ namespace Siltline
                 Maneuver(reports,tick);
                 return;
             }
-            if (arrived<0 && VisitLocal(reports)) return;
-            if (objectiveKey==0 && attacking>=0 && (distance<17 || arrived>=0))
+            bool atStop=objectiveKey==0 && attacking>=0 && (distance<CheckpointRadius || arrived>=0);
+            if (arrived<0 && (!checkpoint || !atStop || diversion.HasValue) && VisitLocal(reports)) return;
+            if (atStop)
             {
                 if (!checkpoint) { Finish(false); return; }
                 if (arrived<0) arrived=tick;
@@ -2331,12 +2371,29 @@ namespace Siltline
                     return;
                 }
                 if (tick-arrived>=3000) { Finish(true); return; }
+                // Once a section holds the stop, its partner can check a fresh
+                // report without taking the whole pair away or restarting the hold.
+                Group guard=null;
+                bool HoldingStop(Group g) => !g.EnRoute && (g.Position-objective).sqrMagnitude<=CheckpointRadius*CheckpointRadius;
                 foreach (var g in available)
                 {
+                    if (!assault.Contains(g.Id) || !HoldingStop(g)) continue;
+                    guard??=g;
+                    if (!CanCheckApproach(g)) { guard=g; break; }
+                }
+                var contact=guard!=null && assault.Count>1 ? NearbyContact(objective) : null;
+                foreach (var g in available)
+                {
+                    if (!assault.Contains(g.Id)) continue;
+                    if (g!=guard && contact is Sighting seen)
+                    {
+                        CheckApproach(g,objective,seen);
+                        continue;
+                    }
                     // The exact centre can be obstructed. A group holding its
                     // reachable stop has arrived; repeating the move consumes
                     // its radio and delays the next leg.
-                    if (!assault.Contains(g.Id) || !g.EnRoute && (g.Position-objective).sqrMagnitude<17*17) continue;
+                    if (HoldingStop(g)) continue;
                     Task(g,new Direction(g.Id,objective,"Consolidate"),tick,400);
                 }
                 Escort(reports,tick);
@@ -2374,14 +2431,16 @@ namespace Siltline
                         // Keep the normal radio interval on release from a rally
                         // or halt. The longer retry delay belongs to this waypoint
                         // only, not the order that brought the group here.
-                        int patience=lastTask.TryGetValue(g.Id,out int last) && last>=waypointFrom ? 600 : 0;
+                        int patience=lastTask.TryGetValue(g.Id,out var last) && last.tick>=waypointFrom ? 600 : 0;
                         Task(g,new Direction(g.Id,Around(g,goal),"Advance"),tick,patience);
                     }
                 }
                 Escort(reports,tick);
                 return;
             }
-            if (attacking < 0 || tick-attacking > 600)
+            // Reconsider the approach before the same order is eligible for retry.
+            const int attackRetry=600;
+            if (attacking<0 || tick-attacking>=attackRetry)
             {
                 if (attacking<0)
                 {
@@ -2409,7 +2468,8 @@ namespace Siltline
                     var from=axis[g.Id];
                     var point=g.Id==cover ? from : Breach(g,from,objective);
                     // Held up by wire or tank traps: try the other approach.
-                    if ((g.Reply is OrderReply.Short or OrderReply.HeldUp) && approaches.Count > 1)
+                    if (approaches.Count>1 && g.OrderedAt>=launched && FailedMove(g) is Vector2 failed &&
+                        (g.Purpose==MovePurpose.Attack || failed==from))
                     {
                         axis[g.Id] = approaches[(approaches.IndexOf(from)+1)%approaches.Count];
                         point = axis[g.Id];
@@ -2421,7 +2481,7 @@ namespace Siltline
             }
             foreach (var g in available)
                 if (assault.Contains(g.Id) && sent.TryGetValue(g.Id,out var goal))
-                    Task(g,Direction.Attack(g.Id,goal),tick,g.Purpose==MovePurpose.Attack?600:200);
+                    Task(g,Direction.Attack(g.Id,goal),tick,g.Purpose==MovePurpose.Attack?attackRetry:200);
             Escort(reports,tick);
         }
 
@@ -2515,14 +2575,14 @@ namespace Siltline
             }
         }
 
-        static bool Engaged(Group group,int tick)
+        bool Engaged(Group group,int tick)
         {
             if (group.RecentFire(tick)) return true;
             foreach (ref readonly var member in group.Reports)
             {
                 if (member.Condition is Condition.Unable or Condition.Dead) continue;
                 if (member.UnderFire && Sighting.Recent(member.At,-1,tick) ||
-                    member.Direct is Sighting seen && Sighting.Recent(seen.At,-1,tick) &&
+                    member.Direct is Sighting seen && desk.IsContact(seen,tick) &&
                     seen.CloseTo(member.Position)) return true;
             }
             return false;
@@ -2537,10 +2597,9 @@ namespace Siltline
             Structure best=null;
             foreach (var b in buildings)
             {
-                if (b.BuiltBy!=own.Side || b.Collapsed || (claimed.Contains(b.Id) && g.Garrison != b.Id) || Hostile(b,reports,tick)) continue;
+                if (b.BuiltBy!=own.Side || b.Collapsed || Blocked(g,b) || Hostile(b,reports,tick)) continue;
                 if (!b.CrewWork || b.Service?.Lost==true) continue;
                 if (!AtHome(b.Center)) continue;
-                if (Blocked(g,b,tick)) continue;
                 if (best==null || Mathf.Min(b.Capacity,g.Present)>Mathf.Min(best.Capacity,g.Present)) best=b;
             }
             if (best!=null)
@@ -2551,15 +2610,18 @@ namespace Siltline
             Task(g,new Direction(g.Id,home+ahead*33,"Hold the line"),tick,600);
         }
 
-        bool Blocked(Group g,Structure b,int tick)
-        {
-            if (g.Target==b.Id && g.Reply==OrderReply.Unreachable && tick-g.OrderedAt<900)
-                avoidBuildings[b.Id]=g.OrderedAt+1200;
-            return avoidBuildings.TryGetValue(b.Id,out int until) && tick<until;
-        }
+        bool Blocked(Group g,Structure b) =>
+            claimed.Contains(b.Id) && g.Garrison!=b.Id && !(g.EnRoute && g.Target==b.Id) ||
+            avoidBuildings.TryGetValue(b.Id,out int until) && now<until;
+
+        // Unreachable moves report the section's position as the destination.
+        // Only reconsider our own order, never a replacement still on the radio.
+        Vector2? FailedMove(Group g) =>
+            !g.Pending && g.Order==Intent.Move && (g.Reply is OrderReply.Short or OrderReply.HeldUp or OrderReply.Unreachable) &&
+            lastTask.TryGetValue(g.Id,out var last) && last.tick==g.OrderedAt ? last.point : null;
 
         bool CanTask(Group g,int tick,int patience,bool urgent) =>
-            g.AllowsDispatch && (!lastTask.TryGetValue(g.Id,out int last) || tick-last>=Mathf.Max(urgent?100:200,patience));
+            g.AllowsDispatch && (!lastTask.TryGetValue(g.Id,out var last) || tick-last.tick>=Mathf.Max(urgent?100:200,patience));
 
         static bool AtOrHeadingTo(Group g,Vector2 point) => g.EnRoute
             ? (g.Destination-point).sqrMagnitude<40 : (g.Position-point).sqrMagnitude<12;
@@ -2574,7 +2636,7 @@ namespace Siltline
             }
             else if (AtOrHeadingTo(g,d.Point)) return;
             Orders.Add(d);
-            lastTask[g.Id] = tick;
+            lastTask[g.Id]=(tick,d.Building,d.Point);
         }
 
         // The nearest standing building to a post that no other section has taken
@@ -2585,9 +2647,9 @@ namespace Siltline
             float nearest = 46*46;
             foreach (var b in buildings)
             {
-                if (b.BuiltBy==-own.Side || b.Collapsed || !Structure.Enterable(b.Model) || (claimed.Contains(b.Id) && g.Garrison != b.Id)) continue;
+                if (b.BuiltBy==-own.Side || b.Collapsed || !Structure.Enterable(b.Model) || Blocked(g,b)) continue;
                 float d = (b.Center-post).sqrMagnitude;
-                if (d >= nearest || Hostile(b,reports,tick) || Blocked(g,b,tick) || ArmourCovers(b.Door)) continue;
+                if (d >= nearest || Hostile(b,reports,tick) || ArmourCovers(b.Door)) continue;
                 nearest = d;
                 best = b;
             }
