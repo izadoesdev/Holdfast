@@ -6,12 +6,12 @@ from mesh import Model, rotation
 SIDES = (-1, 1)
 
 
-def running_gear(m, stations, radius=.53, coach=False):
+def running_gear(m, stations, radius=.53, pressed=False):
     for i,z in enumerate(stations):
         m.block((0,radius,z),(2,.22,.24),"coal")
         for s in SIDES:
             tyre=m.joint(f"Wheel{int(s>0)}{i}",(s*.98,radius,z))
-            if coach:
+            if pressed:
                 pressed_wheel(tyre,.42)
                 continue
             tyre.lathe((s*.77,radius,z),(s*1.19,radius,z),
@@ -41,9 +41,12 @@ def cab(m, z, paint, light):
             m.pipe((s*.84,2.95,z-.61),(s*.84,3.15,z-.61),.112,light,.09,n=8)
 
 
+def mirror_and_wiper(m, s):
+    m.detail.bar((s*.17,1.969,-3.798),(s*.878,2.26,-3.741),.032,.035,"coal")
+    m.detail.block((s*1.38,2.41,-3.506),(.12,.301,.022),"silver")
+
+
 def coachwork(m, paint):
-    # Deep skirts run right up to the step between the two wheel wells.
-    fender(m,1.19,-3.78,-1.69,-2.55,.55,1.225,.61,paint)
     fender(m,1.19,-.86,3.74,2.32,.55,1.215,.61,paint)
     m.rounded((0,2.819,-3.703),(2.312,.094,.438),"cream",.04,cut=.12)
     m.block((0,1.823,-3.822),(2.044,.074,.07),"cream")
@@ -54,8 +57,7 @@ def coachwork(m, paint):
     for s in SIDES:
         m.block((s*.925,1.407,-3.814),(.403,.323,.066),"alloy",.03)
         m.block((s*.93,1.548,-3.849),(.272,.065,.041),"yellow")
-        m.detail.bar((s*.17,1.969,-3.798),(s*.878,2.26,-3.741),.032,.035,"coal")
-        m.detail.block((s*1.38,2.41,-3.506),(.12,.301,.022),"silver")
+        mirror_and_wiper(m,s)
         m.block((s*1.212,.801,-1.301),(.157,.083,.853),"steel",top="vent")
         m.block((s*.989,.509,2.978),(.452,.468,.063),"tire")
         m.detail.block((s*.989,.682,3.016),(.433,.065,.03),"rust")
@@ -64,12 +66,24 @@ def coachwork(m, paint):
 def truck(name, paint, tandem=False, light="yellow"):
     m = Model("Free"+name)
     coach = name in ("DistrictBus","FireEngine")
-    running_gear(m,(-2.55,1.55,2.79) if tandem else (-2.55,2.32),coach=coach)
+    pressed = coach or name in ("WaterTender","TowTruck","CraneTruck","Kitchen","MobileHospital")
+    stations = (-2.55,1.55,2.79) if tandem else (-2.55,2.32)
+    running_gear(m,stations,pressed=pressed)
     m.block((0,.84,0),(1.49,.56,7.5),"alloy",.1)
     m.block((0,1.15,1.1),(2.4,.14,5.4),"steel",.06)
     cab(m,-2.74,paint,light)
+    if pressed:
+        fender(m,1.19,-3.78,-1.69,stations[0],.55,1.225,.61,paint)
     if coach:
         coachwork(m,paint)
+    elif pressed:
+        m.rounded((0,2.824,-3.707),(2.293,.112,.39),paint,.039,cut=.13)
+        for i in range(4):
+            m.detail.block((0,1.32+i*.108,-3.854),(1.3,.034,.026),"steel")
+        for s in SIDES:
+            mirror_and_wiper(m,s)
+            m.block((s*.98,.69,stations[-1]+.61),(.45,.82,.052),"tire")
+            m.detail.block((s*.98,1.01,stations[-1]+.64),(.43,.083,.032),"rust")
     for s in SIDES:
         m.block((s*.99,.79,-1.29),(.53,.52,.96),"steel",.06)
         m.block((s*1.1,.56,-1.32),(.31,.09,.91),"coal")
@@ -119,15 +133,27 @@ def fire_engine():
 
 def tender():
     m = truck("WaterTender","band",True)
-    m.lathe((0,2.28,-1.5),(0,2.28,3.6),
-            [(0,.77),(.04,1.065),(.96,1.065),(1,.77)],"band",16)
+    m.lathe((0,2.36,-1.5),(0,2.36,3.6),
+            [(0,.74),(.014,.93),(.042,1.04),(.065,1.065),(.935,1.065),
+             (.958,1.04),(.986,.93),(1,.74)],"band",24)
+    # Each saddle carries the tank strap and both hose clips down to the deck.
     for z in (-.98,1.02,3.02):
-        m.pipe((0,2.28,z-.065),(0,2.28,z+.065),1.092,"steel",n=16)
+        m.pipe((0,2.36,z-.065),(0,2.36,z+.065),1.092,"steel",n=24)
+        m.block((0,1.275,z),(2.34,.15,.19),"alloy",.04)
+        for s in SIDES:
+            m.bar((s*.33,1.28,z),(s*.83,1.62,z),.19,.18,"alloy")
+            m.pipe((s*1.06,1.45,z-.05),(s*1.06,1.45,z+.05),.135,"rust",n=10)
     for z in (0,2.08):
-        m.pipe((0,3.25,z),(0,3.46,z),.37,"alloy",cap="silver",n=12)
+        m.pipe((0,3.32,z),(0,3.52,z),.37,"alloy",n=12)
+        m.pipe((0,3.49,z),(0,3.57,z),.405,"steel",cap="silver",n=12)
     for s in SIDES:
-        m.tube([(s*1.06,1.4,-1.23),(s*1.06,1.4,3.47),(s*.84,1.4,3.69),
-                (s*.36,1.4,3.69),(s*.36,1.84,3.54)],.108,"coal",8)
+        m.pipe((s*1.06,1.45,-1.18),(s*1.06,1.45,-1.39),.14,"steel",cap="coal")
+        m.tube([(s*1.06,1.45,-1.23),(s*1.06,1.45,3.47),(s*.84,1.45,3.69),
+                (s*.36,1.45,3.69),(s*.36,1.84,3.54)],.108,"coal",8)
+        m.tube([(s*.27,2.06,3.56),(s*.27,2.06,3.76),(s*.27,3.45,3.76),
+                (s*.27,3.45,3.23),(s*.27,3.31,3.23)],.038,"steel")
+    for y in (2.13,2.51,2.89,3.27):
+        m.bar((-.27,y,3.76),(.27,y,3.76),.054,.076,"silver")
     m.pipe((0,1.86,3.53),(0,1.86,3.89),.17,"steel",cap="yellow")
     return m
 
@@ -200,23 +226,36 @@ def recovery(crane):
         m.pipe((0,1.21,2.56),(0,1.82,2.56),.81,"steel",n=12)
         m.rounded((0,2.12,2.79),(1.85,.68,1.78),"yellow",.09)
         m.rounded((-.67,2.83,2.41),(.87,1.27,1.42),"glass",.08,top="yellow")
+        m.rounded((-.67,3.46,2.41),(.95,.13,1.51),"yellow",.048)
+        m.block((-1.104,2.83,2.74),(.065,1.18,.09),"ochre")
+        m.pipe((-.04,2.5,3.13),(.86,2.5,3.13),.24,"alloy",cap="rust")
+        # Carry the folded boom on a rest behind the cab for the whole road trip.
+        m.block((.41,2.25,-1.05),(.26,2.08,.28),"alloy")
+        m.block((.41,3.29,-1.05),(.98,.22,.38),"ochre",.04)
         m.bar((.41,2.41,3.13),(.41,3.67,-.97),.77,.74,"yellow")
         m.bar((.41,3.59,-.84),(.41,4.36,-3.35),.51,.48,"alloy")
         m.pipe((.41,2.27,1.97),(.41,3.17,-.46),.14,"silver")
-        m.pipe((.41,4.32,-3.32),(.41,3.51,-3.32),.034,"coal",n=6)
-        m.block((.41,3.53,-3.32),(.39,.34,.25),"hazard")
-        for z in (-1.16,3.44):
+        m.pipe((.11,4.31,-3.32),(.71,4.31,-3.32),.25,"yellow",cap="alloy",n=12)
+        m.block((.41,3.94,-3.32),(.39,.34,.25),"hazard")
+        for z in (-.19,3.65):
+            m.block((0,1.13,z),(2.72,.16,.21),"alloy",.035)
             for s in SIDES:
-                m.pipe((s*1.28,.62,z),(s*1.28,1.68,z),.146,"yellow")
-                m.pipe((s*1.28,.54,z),(s*1.28,.67,z),.23,"steel")
+                m.pipe((s*1.31,1.01,z),(s*1.31,1.68,z),.146,"yellow")
+                m.pipe((s*1.31,.955,z),(s*1.31,1.04,z),.2,"steel")
     else:
         m.block((0,1.69,-.87),(1.38,.98,1.02),"red",.08)
         m.pipe((-.55,2.18,-.84),(.55,2.18,-.84),.31,"steel")
+        m.pipe((-.71,1.37,.16),(.71,1.37,.16),.19,"alloy")
+        m.pipe((-.32,2.92,3.19),(.32,2.92,3.19),.18,"steel",cap="rust",n=12)
         for s in SIDES:
+            m.pipe((s*.46,2.18,-.84),(s*.58,2.18,-.84),.365,"alloy",cap="rust")
             m.bar((s*.53,1.37,.16),(s*.14,2.92,3.19),.26,.28,"red")
-            m.pipe((s*.42,1.28,1.85),(s*.21,2.67,2.69),.086,"silver")
+            m.pipe((s*.42,1.18,1.85),(s*.21,2.67,2.69),.086,"silver")
+            m.pipe((s*.42,1.18,1.85),(s*.294,2.074,2.354),.135,"alloy",cap="steel")
             m.block((s*.8,.57,4.34),(.22,.19,.83),"yellow")
-        m.tube([(0,2.43,-.86),(0,3.09,3.21),(0,1.58,3.68)],.047,"coal")
+        m.tube([(0,2.48,-.88),(0,3.11,3.16),(0,3.07,3.32),
+                (0,2.98,3.38),(0,1.58,3.68)],.047,"coal")
+        m.block((0,1.39,3.62),(.52,.36,.22),"alloy",.035)
         m.block((0,1.52,3.68),(.29,.29,.22),"yellow")
         m.block((0,.59,3.87),(.39,.24,1.09),"steel")
         m.block((0,.56,4.29),(2.1,.23,.25),"alloy")
@@ -276,26 +315,47 @@ def service(name):
     m.rounded((0,2.34,1.08),(2.43,2.24,5.26),"cream",.11)
     for s in SIDES:
         m.block((s*1.215,1.58,1.08),(.04,.21,5.02),"badge")
+        m.block((s*1.2,3.321,1.08),(.102,.093,5.21),"alloy")
         m.block((s*.53,2.26,3.718),(1.02,1.94,.048),"zinc")
         m.block((s*.53,2.72,3.75),(.77,.53,.04),"glass")
-    m.block((0,1.16,3.88),(2,.115,.35),"steel")
+        m.block((s*1.104,2.26,3.715),(.106,1.89,.091),"badge")
+        for y in (1.61,2.97):
+            m.detail.block((s*1.015,y,3.778),(.23,.095,.066),"alloy")
+        m.detail.tube([(s*.17,1.82,3.73),(s*.17,1.89,3.86),
+                       (s*.17,2.16,3.86),(s*.17,2.23,3.73)],.029,"steel")
+        m.block((s*.94,3.339,3.674),(.22,.09,.094),"red")
+    m.block((0,1.16,3.88),(2,.115,.35),"steel",top="vent")
     if hospital:
         m.block((0,3.46,.26),(1.95,.04,1.95),"cream",top="aid")
         m.rounded((0,3.56,2.62),(1.57,.26,1.14),"zinc",.06,top="vent")
         for s in SIDES:
             m.block((s*1.22,2.46,.31),(.055,1.36,1.36),"aid")
-            m.block((s*1.22,2.79,2.45),(.05,.52,1.52),"glass")
+            for z in (-1.01,1.95,2.86):
+                m.block((s*1.22,2.79,z),(.059,.64,.83),"alloy")
+                m.block((s*1.25,2.79,z),(.033,.52,.73),"glass")
+                m.detail.block((s*1.27,2.691,z),(.022,.304,.72),"frost")
+            m.pipe((s*.54,3.45,2.62),(s*.54,3.775,2.62),.256,"cream",cap="vent",n=12)
+            m.block((s*.53,1.83,3.747),(.62,.62,.046),"aid")
     else:
+        # This kitchen stays on the road. Latch the counters against the van
+        # and wind the awnings onto their rollers above the serving hatches.
+        m.rounded((0,3.54,.78),(1.53,.26,3.31),"alloy",.076,top="vent")
+        for z in (-.45,.36,1.17,1.98):
+            m.block((0,3.671,z),(1.38,.072,.085),"steel")
         for s in SIDES:
             m.block((s*1.22,2.46,.77),(.04,1.11,3.68),"night")
-            m.block((s*1.49,1.91,.77),(.61,.09,3.83),"steel")
-            m.block((s*1.61,2.95,.77),(.92,.092,3.91),"olive",rot=rotation(z=-s*12))
-            for z in (-.91,2.45):
-                m.bar((s*1.23,2.26,z),(s*1.92,2.88,z),.045,.045,"silver")
-            m.pipe((s*.68,3.42,2.97),(s*.68,4.01,2.97),.14,"alloy")
-            m.pipe((s*.68,3.97,2.97),(s*.68,4.13,2.97),.25,"steel",.075)
-            for z in (-.46,.35,1.16):
-                m.pipe((s*1.48,1.95,z),(s*1.48,2.24,z),.21,"zinc",cap="silver")
+            for z in (-.14,1.68):
+                m.block((s*1.24,2.714,z),(.045,.49,1.72),"glass")
+                m.block((s*1.25,2.176,z),(.094,.56,1.74),"olive",.025)
+                m.detail.block((s*1.303,2.324,z),(.044,.054,.32),"silver")
+            x = s*1.286
+            m.pipe((x,1.894,-1.12),(x,1.894,2.66),.063,"steel",n=8)
+            m.pipe((x,3.075,-1.16),(x,3.075,2.7),.131,"canvas",cap="alloy",n=12)
+            for z in (-.91,.77,2.45):
+                m.pipe((x,3.075,z-.055),(x,3.075,z+.055),.151,"web",n=12)
+                m.detail.block((x,2.147,z),(.089,.57,.08),"steel")
+            m.lathe((s*.68,3.42,2.97),(s*.68,4.13,2.97),
+                    [(0,.24),(.21,.24),(.24,.14),(.77,.14),(.8,.25),(1,.075)],"alloy",12,top="steel")
     return m
 
 
