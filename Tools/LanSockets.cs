@@ -653,7 +653,8 @@ namespace Siltline
             stranger.Join(Address,port);
             Until(()=>stranger.Stage==LanStage.Failed,"stranger",()=>{ stranger.Poll(); Pump(); });
             Require(stranger.Status.Contains("already started"),"no ticket");
-            using var probe=new TcpClient(Address,port);
+            using var probe=new TcpClient(AddressFamily.InterNetwork);
+            probe.Connect(IPAddress.Loopback,port);
             Rejoin(1);
             Require(games.All(g=>g.Computer==0) && replayMax<=256,"reclaim");
             Console.WriteLine($"PASS continuation, AI handover, token-only rejoin, replay and reclaim (max {replayMax} replay ticks/call)");
