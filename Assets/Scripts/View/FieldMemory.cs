@@ -12,20 +12,39 @@ namespace Siltline
         const int WrapperStart=Count*4+PatchSize*Patches;
         const int TrackVertices=WrapperStart+WrapperSize*Wrappers;
         readonly Patch[] paths=new Patch[Patches];
+        // Four-metre bins link directly into the pressure table. A tuft only
+        // needs the bins within a metre of its root, including across seams.
+        const int Bin=4, Columns=Battlefield.Width/Bin, Rows=Battlefield.Height/Bin;
+        readonly int[] firstPath=new int[Columns*Rows];
         readonly Vector2[] wraps=new Vector2[Wrappers];
         int wrapNext,trackCuts,trackRevision;
-        float trackTime,nextWeather;
+        float trackTime,nextWeather,trackLight;
         bool wrappersChanged,hasPaths;
 
         internal struct Patch
         {
-            public int Cell;
-            public Vector2 Point,Axis;
-            public bool Rut;
+            public int Cell,Next;
+            public Vector2 Point,Axis,Travel;
+            public bool Rut,Pasture;
             public byte Printed;
             float pressure,since,sampled;
 
-            float Remaining(float now) => Mathf.Max(0,pressure-(now-since)*(Rut ? .017f : .026f));
+            public readonly float HalfLength => Pasture ? (Rut ? .98f : .91f) : (Rut ? .89f : .78f);
+            public readonly float HalfWidth => Pasture ? (Rut ? .48f : .57f) : (Rut ? .284f : .445f);
+
+            readonly float Remaining(float now) => Mathf.Max(0,pressure-(now-since)*(Rut ? .017f : .026f));
+
+            public readonly float Flattening(Vector2 root,float now)
+            {
+                var delta=root-Point;
+                if (delta.sqrMagnitude>=1) return 0;
+                float along=Vector2.Dot(delta,Axis)/HalfLength;
+                float across=Vector2.Dot(delta,Vector2.Perpendicular(Axis))/HalfWidth;
+                float weight=1-along*along-across*across;
+                if (weight<=0) return 0;
+                // Looking at a plant must never advance the weathering sample.
+                return Mathf.SmoothStep(0,1,weight)*Mathf.Min(1,Remaining(Mathf.Max(now,sampled))*.49f);
+            }
 
             public float Pressure(float now)
             {
@@ -43,6 +62,9 @@ namespace Siltline
             public void Press(int cell,Vector2 point,Vector2 axis,bool wheel,float now)
             {
                 float previous=Cell==cell ? Pressure(now) : 0;
+                // Returning traffic can comb the grass back the other way
+                // without turning or shifting the lane already on the ground.
+                Travel=axis;
                 if (previous==0)
                 {
                     Cell=cell;
@@ -66,7 +88,7 @@ namespace Siltline
 
         // Called only by actual visible wheel and boot contacts. A road
         // remembered outside the camera never learns about unseen traffic.
-        void Traffic(Vector2 p,Vector2 along,bool wheel)
+        void Traffic(Vector2 p,Vector2 along,bool wheel,Vector2 travel=default)
         {
             if (!Battlefield.Inside(p,1) || along.sqrMagnitude<.0001f) return;
             int cell=2*(1+(int)p.x+(int)p.y*Battlefield.Width)+(wheel ? 1 : 0);
@@ -83,13 +105,78 @@ namespace Siltline
                 if (other.Printed==0 && strength<least) { least=strength; slot=i; }
             }
             ref var patch=ref paths[slot];
-            if (patch.Cell!=cell && patch.Printed>0) return;
-            patch.Press(cell,p,along.normalized,wheel,trackTime);
+            if (patch.Cell!=cell)
+            {
+                if (patch.Printed>0) return;
+                if (patch.Cell!=0) RetirePath(slot);
+                patch.Pasture=snow==null && !map.OnRoad(p) && map.Shore(p)>=3 && Intact(p);
+                if (patch.Pasture)
+                {
+                    ref int head=ref firstPath[PathBin(cell)];
+                    patch.Next=head;
+                    head=slot+1;
+                    landscape.Traffic=this;
+                }
+            }
+            var direction=patch.Pasture && travel.sqrMagnitude>1e-8f ? travel : along;
+            patch.Press(cell,p,direction.normalized,wheel,trackTime);
             hasPaths=true;
         }
 
+        static int PathBin(int cell)
+        {
+            int metre=cell/2-1;
+            return metre%Battlefield.Width/Bin+Columns*(metre/Battlefield.Width/Bin);
+        }
+
+        void RetirePath(int slot)
+        {
+            ref var patch=ref paths[slot];
+            if (patch.Pasture)
+            {
+                ref int link=ref firstPath[PathBin(patch.Cell)];
+                while (link!=slot+1) link=ref paths[link-1].Next;
+                link=patch.Next;
+            }
+            patch=default;
+        }
+
+        internal float GrassPressure(Vector2 root,float now,out Vector2 travel)
+        {
+            float strongest=0;
+            travel=default;
+            int x0=Mathf.Max(0,(int)root.x-1)/Bin, z0=Mathf.Max(0,(int)root.y-1)/Bin;
+            int x1=Mathf.Min(Columns-1,(int)(root.x+1)/Bin);
+            int z1=Mathf.Min(Rows-1,(int)(root.y+1)/Bin);
+            for (int z=z0;z<=z1;z++)
+            for (int x=x0;x<=x1;x++)
+            for (int link=firstPath[z*Columns+x];link!=0;)
+            {
+                ref readonly var patch=ref paths[link-1];
+                link=patch.Next;
+                float weight=patch.Flattening(root,now);
+                if (weight<=strongest) continue;
+                strongest=weight;
+                travel=patch.Travel;
+            }
+            return strongest;
+        }
+
+        bool Uncut(Vector2 p) => map.CutWeight(p)<.08f;
         bool Intact(Vector2 p) => map.Routes.Free(p,Travel.Foot) && !map.Sheltered(p) &&
-            map.CutWeight(p)<.08f && !map.Bridge(p) && map.Shore(p)>.08f;
+            Uncut(p) && !map.Bridge(p) && map.Shore(p)>.08f;
+
+        // An excavation running parallel to a lane can take just one shoulder.
+        const float Taper=.68f;
+        bool SupportsLane(Vector2 p,Vector2 along,Vector2 side)
+        {
+            if (!Intact(p) || !Intact(p+along) || !Intact(p-along)) return false;
+            if (map.Cuts.Count==0) return true;
+            if (!Uncut(p+side) || !Uncut(p-side)) return false;
+            side*=Taper;
+            return Uncut(p+along+side) && Uncut(p+along-side) &&
+                Uncut(p-along+side) && Uncut(p-along-side);
+        }
 
         // A new trench can pass under just the outer edge of an old impact.
         // Retire only the pieces whose backing actually moved.
@@ -117,12 +204,13 @@ namespace Siltline
 
         void WeatherTracks(float time)
         {
-            bool due=time>=nextWeather || time<trackTime;
+            bool due=time>=nextWeather || time<trackTime || time==trackTime && trackLight!=Landscape.DaylightFactor;
             trackTime=time;
             bool rebuilt=trackCuts!=map.Cuts.Count || trackRevision!=map.Routes.Revision;
             if (due || rebuilt)
             {
                 nextWeather=time+.24f;
+                trackLight=Landscape.DaylightFactor;
                 if (hasPaths) WeatherPaths(time,rebuilt);
             }
             if (rebuilt)
@@ -148,42 +236,54 @@ namespace Siltline
             hasPaths=false;
             int first=Patches,end=0;
             bool geometry=false;
+            // Orders blends unlit colours. Let the exposed earth and the
+            // dry shoulders darken with the field, even on a paused relight.
+            var earth=Color32.Lerp(new Color32(6,6,7,0),new Color32(35,23,12,0),trackLight);
+            var straw=Color32.Lerp(new Color32(10,12,11,0),new Color32(68,55,26,0),trackLight);
             for (int i=0;i<paths.Length;i++)
             {
                 ref var patch=ref paths[i];
                 if (patch.Cell==0) continue;
                 float strength=patch.Pressure(time);
+                Vector2 p=patch.Point, along=patch.Axis*patch.HalfLength;
+                var side=Vector2.Perpendicular(patch.Axis)*patch.HalfWidth;
+                if ((rebuilt || patch.Printed==0 && strength>2) && !SupportsLane(p,along,side)) strength=0;
                 if (patch.Printed==0 && strength<=2)
                 {
-                    if (strength==0) patch=default;
+                    if (strength==0) RetirePath(i);
                     else hasPaths=true;
                     continue;
                 }
                 int offset=Count*4+PatchSize*i;
-                Vector2 p=patch.Point, along=patch.Axis*(patch.Rut ? .89f : .78f);
-                if ((patch.Printed==0 || rebuilt) && (!Intact(p) || !Intact(p+along) || !Intact(p-along)))
-                    strength=0;
                 hasPaths|=strength>0;
                 bool road=map.OnRoad(p);
-                float peak=patch.Rut ? (road ? 55 : 84) : road ? 25 : 64;
+                float peak=patch.Pasture ? (patch.Rut ? 113 : 92) :
+                    patch.Rut ? (road ? 55 : 84) : road ? 25 : 64;
                 byte alpha=(byte)Mathf.RoundToInt(peak*Mathf.Clamp01((strength-1.9f)*.186f));
-                if (alpha==0 && strength==0 && patch.Printed==0) { patch=default; continue; }
-                if (alpha==patch.Printed) continue;
+                if (alpha==patch.Printed && (!patch.Pasture || trackTint[offset].r==earth.r)) continue;
                 first=Mathf.Min(first,i);
                 end=i+1;
                 if (patch.Printed==0)
                 {
-                    Vector2 side=Vector2.Perpendicular(patch.Axis)*(patch.Rut ? .284f : .445f);
                     Crease(offset,p,along,side);
                     geometry=true;
                 }
                 bool wet=map.Shore(p)<3;
-                var tint=wet ? new Color32(21,21,17,alpha) :
-                    road ? new Color32(41,34,26,alpha) : new Color32(62,44,24,alpha);
-                for (int k=0;k<PatchSize;k+=4) trackTint[offset+k]=tint;
+                var tint=patch.Pasture ? earth : wet ? new Color32(21,21,17,0) :
+                    road ? new Color32(41,34,26,0) : new Color32(62,44,24,0);
+                tint.a=alpha;
+                // Keep the grass texture through the transparent shoulders.
+                // Neighbouring ends overlap in soil colour along the lane.
+                for (int k=offset;k<offset+PatchSize;k+=4)
+                {
+                    trackTint[k]=tint;
+                    trackTint[k+1]=patch.Pasture ? earth : default;
+                    trackTint[k+2]=trackTint[k+3]=patch.Pasture ? straw : default;
+                }
                 patch.Printed=alpha;
-                if (strength==0) patch=default;
+                if (strength==0) RetirePath(i);
             }
+            if (!hasPaths) landscape.Traffic=null;
             if (end>first) Publish(Count*4+first*PatchSize,(end-first)*PatchSize,geometry);
         }
 
@@ -205,7 +305,7 @@ namespace Siltline
                 var edge=(i&1)==0 ? side : -side;
                 imprints[offset++]=middle;
                 imprints[offset++]=Grass(p+forward,.007f);
-                imprints[offset++]=Grass(p+forward+edge*.68f,.007f);
+                imprints[offset++]=Grass(p+forward+edge*Taper,.007f);
                 imprints[offset++]=Grass(p+edge,.007f);
             }
         }

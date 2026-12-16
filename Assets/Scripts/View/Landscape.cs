@@ -80,6 +80,7 @@ namespace Siltline
         internal static readonly Vector3 Breeze=Battlefield.Breeze;
         internal const int Size = 32;
         internal readonly SnowSurface Snow;
+        internal FieldEffects Traffic;
         internal float Foliage=1, DrawDistance=1;
         const int Edges = Size * 2;
         const int ApronColumns = 3;
@@ -947,6 +948,19 @@ namespace Siltline
             return delta*(wave*(1-distance/radius)/distance);
         }
 
+        // Comb the vertical axis about the root without stretching the stem.
+        // Only the height left upright catches wind and passing gusts.
+        void BendGrass(ref Matrix4x4 pose,float phase)
+        {
+            float pressure=Traffic.GrassPressure(new Vector2(pose.m03,pose.m23),phase,out var travel);
+            if (pressure<=0) return;
+            float up=1-.86f*pressure;
+            float reach=pose.m11*Mathf.Sqrt(1-up*up);
+            pose.m01+=reach*travel.x;
+            pose.m21+=reach*travel.y;
+            pose.m11*=up;
+        }
+
         // The scans already contain fine shading. Fade their extra surface
         // tilt as a pixel grows from a grain of gravel to several centimetres.
         internal static float PowderRelief(float size,float pixelHeight)
@@ -1071,7 +1085,11 @@ namespace Siltline
                         if (Mathf.Abs(at.x)>right || Mathf.Abs(at.y)>top) continue;
                     }
                     var pose=rootPose;
-                    if (kind.Grass) pose.m11*=grassHeight;
+                    if (kind.Grass)
+                    {
+                        pose.m11*=grassHeight;
+                        if (i<kind.Count && Traffic!=null) BendGrass(ref pose,phase);
+                    }
                     else if (kind.Brush && brushScale<1)
                     {
                         pose.m00*=brushScale; pose.m01*=brushScale; pose.m02*=brushScale;
