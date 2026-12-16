@@ -13,7 +13,7 @@ namespace Siltline.Editor
 
         static void Individuals()
         {
-            var looks=new bool[12,6,6];
+            var looks=new bool[12,6,6,2];
             int count=0;
             foreach (int start in new[]{0,1_000_000})
                 for (int key=start;key<start+2048;key++)
@@ -21,13 +21,20 @@ namespace Siltline.Editor
                     var p=new FieldView.Individual(key);
                     Check(p.Face==FieldView.Individual.Head(key),"portrait mismatch");
                     Check(p.Height>.93f && p.Height<1.07f,"scale outside rig range");
+                    int lead=p.PushOff("Walk",0)>.5f ? 1 : 0;
+                    int right=lead;
                     for (int i=1;i<6;i++)
-                        Check(p.Face!=FieldView.Individual.Head(key+i),"duplicate face in a fresh squad");
-                    if (looks[p.Face,p.Dress,p.Pack]) continue;
-                    looks[p.Face,p.Dress,p.Pack]=true;
+                    {
+                        var other=new FieldView.Individual(key+i);
+                        Check(p.Face!=other.Face,"duplicate face in a fresh squad");
+                        if (other.PushOff("Walk",0)>.5f) right++;
+                    }
+                    Check(right is >=2 and <=4,"fresh squad stepped off in lockstep");
+                    if (looks[p.Face,p.Dress,p.Pack,lead]) continue;
+                    looks[p.Face,p.Dress,p.Pack,lead]=true;
                     ++count;
                 }
-            Check(count==looks.Length,"wardrobe combinations unreachable");
+            Check(count==looks.Length,"not every wardrobe combination can lead with either foot");
         }
 
         // Measure the imported, posed end face. Include the rival mesh swap

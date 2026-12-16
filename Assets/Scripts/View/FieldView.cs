@@ -2836,7 +2836,7 @@ namespace Siltline
                     reach=Mathf.Lerp(.116f,.21f,Mathf.Max(turn,f.Feet.Drive.Curve))*f.Stature;
                 }
                 bool consecutive=plantedAt==Time.frameCount-1 || f.Feet.Frozen && plantedAt>=0;
-                if (!consecutive || !f.Feet.Continuous || pin<=0 || f.Feet.Swinging(right,f.ClipName) || gather)
+                if (!consecutive || !f.Feet.Continuous || pin<=0 || f.Feet.Swinging(right) || gather)
                 {
                     plant=at;
                     plantTurn=rotation;
