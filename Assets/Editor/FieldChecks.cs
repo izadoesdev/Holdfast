@@ -2247,6 +2247,7 @@ namespace Siltline.Editor
 
         static string TrenchOrders(Vale vale)
         {
+            TrenchApproach(vale);
             var game=new Skirmish(vale);
             var map=game.Map;
             var center=OpenGround(game,vale.home+new Vector2(25,-27),13);
@@ -2408,6 +2409,36 @@ namespace Siltline.Editor
                 unit.OrderedAt==orderedAt && unit.Task==task && unit.Place==place && !unit.AvailableForWork(game.Ticks),
                 "cancelled replacement lost the original station or changed its dispatch clock");
             return "12 distinct positions, short and linked cuts, watch, recovery, departure and rotated Dig in";
+        }
+
+        static void TrenchApproach(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var center=OpenGround(game,vale.home+new Vector2(25,-27),13);
+            game.Map.Excavate(center-Vector2.right*6,center+Vector2.right*6);
+            var team=game.StageCheck(1,Role.Line,center-Vector2.up*6);
+            var selected=new List<Group>{game.Groups[team.Id]};
+            var posts=new List<Vector2>();
+            int count=game.PlanOccupation(selected,center,posts);
+            Require(count==team.People.Length && posts.Count==count,"no room for the approach");
+
+            // The same preview, approached in the opposite order. Everyone
+            // starts directly opposite an open post. No one needs to cross.
+            foreach (var p in team.People)
+            {
+                var post=posts[p==team.Leader ? 0 : count-p.Slot];
+                p.Position=p.Previous=p.Goal=post-Vector2.up*6;
+            }
+            Require(game.OccupyTrench(selected,posts,false),"approach was refused");
+            for (int i=0;i<120 && team.TrenchOrder<0;i++) game.Tick();
+            Require(team.TrenchOrder>=0,"approach was never received");
+            foreach (var p in team.People)
+            {
+                var post=posts[p==team.Leader ? 0 : count-p.Slot];
+                Require(p.MarchGoal==post,$"trench approach crossed at slot {p.Slot}: {p.MarchGoal} instead of {post}");
+            }
+            for (int i=0;i<400 && !team.People.All(p=>p.AtTrench);i++) game.Tick();
+            Require(team.People.All(p=>p.AtTrench),"approach failed to settle in the trench");
         }
 
         // Read back the same cuts as Landscape, including connections dug by a finished post.
