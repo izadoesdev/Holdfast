@@ -113,32 +113,87 @@ namespace Siltline
 
         static Vector3 ElbowCentre(Transform[] bones) => (bones[6].position+bones[10].position)*.5f;
 
-        // Pivot the held frame about the planted sleeves instead of the waist.
-        // Use the shorter available reach for both hands, including mid-blend.
+        // Match UpperBody.Hold's release band, in squared metres at bind scale.
+        static float GripContact(float gapSquared) => 1-Mathf.SmoothStep(0,1,(gapSquared-.0025f)/.0039f);
+
+        // Intersect the translation ray with full extension. Stay on this
+        // side of the folded reach's tangent plane throughout the swivel.
+        internal static float GripTravel(Vector3 reach,Vector3 direction,float near,float far)
+        {
+            float span=reach.magnitude;
+            float along=Vector3.Dot(reach,direction);
+            float room=Mathf.Sqrt(Mathf.Max(0,along*along+(far-span)*(far+span)))-along;
+            return along<0 ? Mathf.Min(room,span*(span-near)/-along) : room;
+        }
+
+        // Only a closed pair can pivot the prop around the two sleeves. Keep
+        // the actual glove offsets through the blend, including a partial release.
         static void SupportArms(Figure f,Transform[] bones,Vector3 pivot,float weight)
         {
+            var prop=bones[^1];
             var left=Reach.Glove(bones[6],bones[7]);
             var right=Reach.Glove(bones[10],bones[11]);
-            var shift=(pivot-ElbowCentre(bones))*weight;
-            shift=Vector3.ClampMagnitude(shift,Mathf.Min(Slack(5,left),Slack(9,right)));
-            bones[^1].position+=shift;
-            Rest(5,left);
-            Rest(9,right);
+            float scale2=f.Stature*f.Stature;
+            float leftLoad=f.Upper.Tall==null ? 0 :
+                weight*GripContact((left-prop.TransformPoint(f.Upper.Tall.LeftGrip)).sqrMagnitude/scale2);
+            float rightLoad=weight*GripContact((right-prop.position).sqrMagnitude/scale2);
+            var offset=pivot-ElbowCentre(bones);
+            var direction=offset.normalized;
+            float distance=offset.magnitude;
+            float travel=Mathf.Min(Travel(5,left,ref leftLoad),Travel(9,right,ref rightLoad));
+            var shift=direction*travel;
 
-            float Slack(int i,Vector3 grip)
+            var shoulder=bones[5].localRotation;
+            var forearm=bones[6].localRotation;
+            if (!Rest(5,left,leftLoad)) return;
+            if (!Rest(9,right,rightLoad))
             {
+                // A singular bend on the second side must not leave the first hand behind.
+                bones[5].localRotation=shoulder;
+                bones[6].localRotation=forearm;
+                return;
+            }
+            if (travel>0) prop.position+=shift;
+
+            float Travel(int i,Vector3 grip,ref float load)
+            {
+                if (load<=0) return 0;
                 var arm=bones[i].position;
                 var elbow=bones[i+1].position;
                 float upper=(elbow-arm).magnitude,lower=(grip-elbow).magnitude;
-                float span=(grip-arm).magnitude;
-                return Mathf.Max(0,Mathf.Min(span-JointReach(upper,lower,0,false),upper+lower-span));
+                float near=JointReach(upper,lower,0,false);
+                float far=JointReach(upper,lower,float.PositiveInfinity,false);
+                var reach=grip-arm;
+                // Even a zero-distance solve would move an out-of-range glove.
+                if (reach.sqrMagnitude<near*near || reach.sqrMagnitude>far*far) { load=0; return 0; }
+                return Mathf.Min(distance*load,GripTravel(reach,direction,near,far));
             }
 
-            void Rest(int i,Vector3 grip)
+            bool Rest(int i,Vector3 grip,float load)
             {
+                if (load<=0) return true;
+                var arm=bones[i];
                 var elbow=bones[i+1];
-                float pad=f.Fall.Surface.Support(elbow.position,.083f*f.Stature,out _);
-                FitChain(bones[i],elbow,grip,grip+shift,Vector3.up,pad,weight,rest:weight);
+                var goal=grip+shift;
+                var ground=f.Fall.Surface;
+                float radius=.083f*f.Stature;
+                var at=elbow.position;
+                var normal=ground.Normal(at,radius);
+                at.y=ground.Floor(at);
+                float pad=Vector3.Dot(at,normal)+radius;
+                if (!FitChain(arm,elbow,grip,goal,normal,pad,load,rest:load)) return false;
+
+                // A swivel can cross a triangle edge. Correct only the change
+                // of surface under the fitted sleeve, so a fade isn't applied twice.
+                var fitted=elbow.position;
+                var up=ground.Normal(fitted,radius);
+                float planned=Vector3.Dot(fitted-at,normal);
+                float actual=(fitted.y-ground.Floor(fitted))*up.y;
+                if (!Mathf.Approximately(planned,actual))
+                    FitChain(arm,elbow,Reach.Glove(elbow,bones[i+2]),goal,up,
+                        Vector3.Dot(fitted,up)+(planned-actual),load,rest:load);
+                Debug.Assert((Reach.Glove(elbow,bones[i+2])-goal).sqrMagnitude<1e-6f*scale2);
+                return true;
             }
         }
     }

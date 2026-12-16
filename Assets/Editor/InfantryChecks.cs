@@ -520,6 +520,16 @@ namespace Siltline.Editor
             Fold(.315f,.342f,false,FieldView.ElbowFlexion);
             Fold(.43f,.425f,true,FieldView.KneeFlexion);
 
+            var grip=Vector3.forward*.65f;
+            float near=FieldView.JointReach(.315f,.342f,0,false);
+            float far=FieldView.JointReach(.315f,.342f,float.PositiveInfinity,false);
+            float sideways=FieldView.GripTravel(grip,Vector3.right,near,far);
+            float forward=FieldView.GripTravel(grip,Vector3.forward,near,far);
+            float tuck=FieldView.GripTravel(grip,Vector3.back,near,far);
+            Check(sideways>forward && Mathf.Abs((grip+Vector3.right*sideways).magnitude-far)<.0001f &&
+                Mathf.Abs(grip.z+forward-far)<.0001f && Mathf.Abs(grip.z-tuck-near)<.0001f,
+                "a supported turn lost lateral reach or folded the arm through its limit");
+
             var timing=new FieldView.MuscleTiming(.01f);
             var pair=new FieldView.MusclePair();
             float pull=pair.Drive(1,timing);
@@ -1002,31 +1012,37 @@ namespace Siltline.Editor
                 Check(Yaw(head,face)>Yaw(prop,held) && Yaw(prop,held)>1 && (hip.position-rest).sqrMagnitude<1e-6f,
                     "small prone turn lost the head lead or swivelled the pelvis");
                 Check(Gripping() && Supported(),"glove or elbow slipped as the shoulders turned");
-                var gaze=head.rotation;
-                var hand=left.position;
-                foreach (float size in new[]{25,50,8})
+                void PauseZoom(string stage)
                 {
-                    lens.orthographicSize=size;
-                    Frame(prone.Position,0);
+                    var gaze=head.rotation;
+                    var hand=left.position;
+                    var hips=hip.position;
+                    foreach (float size in new[]{17,25,50,25,8})
+                    {
+                        lens.orthographicSize=size;
+                        Frame(prone.Position,0);
+                    }
+                    Check(Quaternion.Angle(gaze,head.rotation)<.1f && (hand-left.position).sqrMagnitude<1e-6f &&
+                        (hips-hip.position).sqrMagnitude<1e-6f,"paused zoom moved the "+stage);
                 }
-                Check(Quaternion.Angle(gaze,head.rotation)<.1f && (hand-left.position).sqrMagnitude<1e-6f,
-                    "paused zoom restarted the prone gesture");
+                PauseZoom("prone glance");
 
                 var animation=figure.GetComponentInChildren<Animation>();
                 prone.Acquire(people.Find(p=>p.Team.Side<0),game.Ticks);
                 prone.LookFacing=prone.Facing;
                 Frame(prone.Position,.09f);
+                PauseZoom("partly raised grip");
                 Frame(prone.Position,.18f);
                 Check(animation["ProneAim"].weight>.99f && (hip.position-rest).sqrMagnitude<1e-6f && Gripping() && Supported(),
                     "taking up a held pose shifted a prone contact");
                 prone.Acquire(null,game.Ticks);
                 prone.Duty=Duty.Moving;
                 var crawl=animation["Crawl"];
-                void Pull(float size)
+                void Pull(float size,float distance=.03f)
                 {
                     lens.orthographicSize=size;
                     prone.Previous=prone.Position;
-                    prone.Position+=prone.Facing*.03f;
+                    prone.Position+=prone.Facing*distance;
                     Frame(prone.Position,Skirmish.Step);
                 }
                 Pull(8);
@@ -1038,6 +1054,92 @@ namespace Siltline.Editor
                 Frame(prone.Position,0);
                 Check(crawl.enabled && step>0 && Mathf.Abs(Mathf.Repeat(crawl.normalizedTime-start,1)-2*step)<.001f,
                     "overview broke the distance between consecutive crawl contacts");
+                crawl.normalizedTime=.53f;
+                Pull(8);
+                Pull(8);
+                PauseZoom("loaded palm");
+
+                void StopCrawl()
+                {
+                    prone.Duty=Duty.Resting;
+                    prone.Previous=prone.Position;
+                    Frame(prone.Position,Skirmish.Step);
+                    Frame(prone.Position,.1f);
+                    Frame(prone.Position,.2f);
+                    Check(!crawl.enabled && animation["Prone"].weight>.99f,"stopped crawl kept pulling");
+                }
+                StopCrawl();
+                const float slow=.004f;
+                prone.Duty=Duty.Moving;
+                Pull(8,slow);
+                start=crawl.normalizedTime;
+                Pull(8,slow);
+                float increment=Mathf.Repeat(crawl.normalizedTime-start,1);
+                Check(crawl.enabled && Mathf.Abs(increment-step*slow/.03f)<.0001f,
+                    "a slow crawl slid in a resting pose or accelerated the hands");
+                StopCrawl();
+                prone.Duty=Duty.SeekingShelter;
+                Pull(50,slow);
+                Pull(50,slow);
+                lens.orthographicSize=8;
+                Frame(prone.Position,0);
+                Check(crawl.enabled && Mathf.Abs(crawl.normalizedTime-start-increment)<.0001f,
+                    "a slow crawl starting in overview lost its first pull");
+                StopCrawl();
+
+                prone.Duty=Duty.Waiting;
+                prone.Stance=Stance.Stand;
+                Frame(prone.Position,.23f);
+                float depth=1-animation["Rise"].normalizedTime;
+                lens.orthographicSize=50;
+                Frame(prone.Position,Skirmish.Step);
+                prone.Stance=Stance.Prone;
+                lens.orthographicSize=8;
+                Frame(prone.Position,0);
+                var lower=animation["Lower"];
+                Check(lower.enabled && lower.normalizedTime>.5f && lower.normalizedTime<depth,
+                    "reversing an overview rise skipped to an endpoint");
+                PauseZoom("reversed descent");
+                Frame(prone.Position,.5f);
+                Frame(prone.Position,.2f);
+
+                prone.Health=Condition.Unable;
+                Frame(prone.Position,.42f);
+                prone.ReceiveAid(1);
+                prone.Facing=(-figure.forward).Ground();
+                Frame(prone.Position,.48f);
+                rest=hip.position;
+                Frame(prone.Position,.3f);
+                Check((hip.position-rest).sqrMagnitude<1e-6f && Supported(),"recovery shifted the prone hips on release");
+                face=head.rotation;
+                held=prop.rotation;
+                prone.Facing=(Quaternion.AngleAxis(16,Vector3.up)*-figure.forward).Ground();
+                Frame(prone.Position,.15f);
+                Check(Yaw(head,face)>Yaw(prop,held) && Yaw(prop,held)>1 && Gripping(),
+                    "a lingering injury guard froze the supported turn");
+                PauseZoom("recovered pose");
+
+                // Halfway between deck and bank, the rendered triangle differs
+                // from applying the cut function to the interpolated brush.
+                var channel=new Vector2(Mathf.Floor(prone.Position.x),prone.Position.y);
+                game.Map.Excavate(channel-Vector2.up*5,channel+Vector2.up*5);
+                prone.Position=prone.Previous=channel+Vector2.right*.75f;
+                prone.Facing=Vector2.up;
+                Frame(farm.Center);
+                Frame(prone.Position);
+                var bank=figure.position;
+                Check(figure.up.y<.99f,"the prone turn missed the bank");
+                prone.Facing=new Vector2(.8f,.6f);
+                Frame(prone.Position,.15f);
+                Check(Gripping(),"turning across the boards separated a glove");
+                PauseZoom("turn across the boards");
+                lens.orthographicSize=50;
+                Frame(prone.Position,.25f);
+                var marker=view.Member(game.Groups[prone.Team.Id],prone.Slot);
+                lens.orthographicSize=8;
+                Frame(prone.Position,0);
+                Check((bank-marker).sqrMagnitude<1e-6f && (figure.position-bank).sqrMagnitude<1e-6f,
+                    "a stationary figure changed floors at the edge of the boards");
             }
             finally
             {

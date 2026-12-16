@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -97,12 +98,12 @@ namespace Siltline
         readonly Dictionary<string, Kind> kinds = new Dictionary<string, Kind>();
         readonly Plane[] planes = new Plane[6];
         static readonly int[] naturalTriangles = Triangles(Size,Size), fineTriangles = Triangles(Edges,Edges);
-        static readonly int[] endTriangles = Triangles(Size,1), sideTriangles = Triangles(1,Size), cornerTriangles = Triangles(1,1);
+        static readonly int[] endTriangles = Triangles(Size,2), sideTriangles = Triangles(2,Size), cornerTriangles = Triangles(2,2);
         // The mesh owns the finished tile. Share one staging buffer across all
         // patches, copying only complete vertex records from the edited rows.
         internal static GroundVertex[] GroundBuffer() => new GroundVertex[(Edges+1)*(Edges+1)];
         readonly GroundVertex[] vertices = GroundBuffer();
-        // Heights of a patch's half-metre lattice and one point beyond each edge, for normals.
+        // Reuse the halo for the metre survey, then the half-metre excavation depths.
         readonly float[] heights = new float[(Edges+3)*(Edges+3)];
         readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
         // What one frame may spend giving natural patches near digging their fine vertices.
@@ -122,6 +123,7 @@ namespace Siltline
         static readonly int FieldTime = Shader.PropertyToID("_FieldTime");
         static readonly int PowderWeight = Shader.PropertyToID("_PowderWeight");
         static readonly int ContactWeight = Shader.PropertyToID("_ContactWeight");
+        static readonly Vector4 cutBlend=new(.045f,.46f,0,0);
         static readonly int NorthWake = Shader.PropertyToID("_NorthWake");
         static readonly int SouthWake = Shader.PropertyToID("_SouthWake");
         static readonly int OuterRipple = Shader.PropertyToID("_OuterRipple");
@@ -145,7 +147,7 @@ namespace Siltline
         {
             public Vector2Int Key;
             public Mesh Mesh;
-            // Lattice points (inclusive) to recompute, when Pending.
+            // Whole metres (inclusive) to recompute, when Pending.
             public int X0, Z0, X1, Z1;
             public bool Pending, Ahead, Fine;
         }
@@ -234,6 +236,7 @@ namespace Siltline
             Shader.SetGlobalFloat("_Frostmill",map.Layout.Winter?1:0);
             paint = company;
             turf = new Material(Resources.Load<Material>("Field/Meadow"));
+            turf.SetVector("_CutBlend",cutBlend);
             if (map.Layout.OpenCountry) turf.SetFloat("_Uplands",1);
             if (map.Layout.Winter)
                 turf.SetTexture("_Canopy",Resources.Load<Texture2D>(map.Layout.Id==District.WhiteBasin
@@ -288,12 +291,18 @@ namespace Siltline
             for (int x = -ApronColumns; x < Battlefield.Width/Size+ApronColumns; ++x)
             {
                 var key = new Vector2Int(x,z);
-                var mesh = new Mesh { name = $"Land {x}/{z}" };
-                var patch = new Tile { Key = key, Mesh = mesh };
-                tiles.Add(key, patch);
-                if (Battlefield.Inside((Vector2)key*Size)) Fill(patch,field.Cuts.Count>0);
+                tiles.Add(key,new Tile { Key=key });
+            }
+            // A restored field needs the same cut footprint (including the apron) as live digging.
+            FitCuts();
+            foreach (var patch in tiles.Values)
+            {
+                var key=patch.Key;
+                var mesh=patch.Mesh=new Mesh { name = $"Land {key.x}/{key.y}" };
+                if (patch.Pending || Battlefield.Inside((Vector2)key*Size)) Fill(patch,patch.Pending);
                 else Border(field,key,mesh,vertices);
-                var tile = MeshObject(mesh, turf, $"Land {x}/{z}", parent);
+                patch.Pending=false;
+                var tile = MeshObject(mesh, turf, mesh.name, parent);
                 var renderer=tile.GetComponent<MeshRenderer>();
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
                 Snow?.Register(key,renderer);
@@ -304,6 +313,7 @@ namespace Siltline
                 }
             }
 
+            changed.Clear();
             var line = new List<Vector3>();
             Vector3 previous = Vector3.zero;
             foreach (var p in field.Layout.props)
@@ -326,18 +336,18 @@ namespace Siltline
                     if (group.Kind == kind) { batch = group; break; }
                 if (batch == null)
                 {
-                    batch = new Batch
-                    {
-                        Kind = kind,
-                        Bounds = new Bounds(new Vector3((key.x+.5f)*Size, 8, (key.y+.5f)*Size), new Vector3(Size+24, 32, Size+19))
-                    };
+                    // The highest bare shelves can be above the entire valley's prop bounds.
+                    var bounds=tiles[key].Mesh.bounds;
+                    bounds.Expand(new Vector3(24,32,19));
+                    batch = new Batch { Kind = kind, Bounds = bounds };
                     batches.Add(batch);
                 }
                 if (kind.Grass && field.CutWeight(p.Point) > 0) continue;
-                Vector3 at = p.Point.World(p.model=="Landing" ? 0 : field.Natural(p.Point));
-                if (kind.Tree)
+                bool planted=kind.Grass || kind.Tree || kind.Brush || p.model is "SplitRail" or "Stone";
+                Vector3 at = p.Point.World(planted ? RootHeight(field,p.Point) : p.model=="Landing" ? 0 : field.Natural(p.Point));
+                if (!kind.Grass && !kind.Brush)
                 {
-                    // Hilltop crowns can stand above the nominal patch. The
+                    // Crowns and tall props can stand above the patch. The
                     // first batch also bounds the entire patch for culling.
                     var top=at+Vector3.up*(kind.Mesh.bounds.max.y*p.size+1);
                     batch.Bounds.Encapsulate(top);
@@ -392,7 +402,6 @@ namespace Siltline
                 kind.Visible=new Matrix4x4[kind.Count];
                 kind.Count=0;
             }
-            while (renderedCuts < field.Cuts.Count) FitCut(renderedCuts++);
             Trenches.Update();
         }
 
@@ -582,21 +591,52 @@ namespace Siltline
             }
         }
 
+        // Scenery sits on one of the two survey triangles, even when a nearby
+        // cut subdivides it. The bilinear bed can leave roots hanging on ridges.
+        internal static float RootHeight(Battlefield field,Vector2 p,float offset=0) =>
+            field.Bridge(p) ? Battlefield.DeckHeight+offset : SurveyHeight(field,p)+ProfileOffset(field,p,offset);
+
+        // Barycentric coordinates on the same descending diagonal as Triangles.
+        static (Vector2 a,Vector2 b,Vector2 c,Vector3 weights) Face(Vector2 p,int scale)
+        {
+            p*=scale;
+            Vector2 corner=Vector2Int.FloorToInt(p);
+            var f=p-corner;
+            float step=1f/scale;
+            if (f.x+f.y>1)
+            {
+                corner+=Vector2.one;
+                f=Vector2.one-f;
+                step=-step;
+            }
+            corner/=scale;
+            return (corner,corner+Vector2.right*step,corner+Vector2.up*step,new Vector3(1-f.x-f.y,f.x,f.y));
+        }
+
+        static float SurveyHeight(Battlefield field,Vector2 p)
+        {
+            if (p.x==(int)p.x || p.y==(int)p.y) return field.Bed(p);
+            var (a,b,c,w)=Face(p,1);
+            return w.x*field.Bed(a)+w.y*field.Bed(b)+w.z*field.Bed(c);
+        }
+
         // Keep Y at one so a bank's own profile can be added before normalization.
         internal static Vector3 BedNormal(Battlefield field,Vector2 p) =>
             new Vector3(field.Bed(p-Vector2.right)-field.Bed(p+Vector2.right),2,
                 field.Bed(p-Vector2.up)-field.Bed(p+Vector2.up))*.5f;
 
+        // Beyond the clamped survey, only the first metre still carries the rim's slope.
+        static readonly int[] lowEdge={0,Size-1,Size}, highEdge={0,1,Size}, profile=Enumerable.Range(0,Size+1).ToArray();
+        static int[] BorderAxis(float start,int limit) => start<0 ? lowEdge : start>=limit ? highEdge : profile;
+
         internal static void Border(Battlefield field,Vector2Int key,Mesh mesh,GroundVertex[] vertices)
         {
             Vector2 start = (Vector2)key*Size;
-            // Bed clamps each axis separately. Keep the metre profile along
-            // the bank and span the whole tile wherever the height is constant.
-            int dx=start.x>=0 && start.x<Battlefield.Width ? 1 : Size;
-            int dz=start.y>=0 && start.y<Battlefield.Height ? 1 : Size;
+            var xs=BorderAxis(start.x,Battlefield.Width);
+            var zs=BorderAxis(start.y,Battlefield.Height);
             int count=0;
-            for (int z=0;z<=Size;z+=dz)
-            for (int x=0;x<=Size;x+=dx)
+            foreach (int z in zs)
+            foreach (int x in xs)
             {
                 var p=start+new Vector2(x,z);
                 ref var vertex=ref vertices[count++];
@@ -605,14 +645,13 @@ namespace Siltline
                 // Match Recompute's slope across the join, even on the long axis.
                 vertex.Normal=BedNormal(field,p).normalized;
             }
-            UploadGround(mesh,vertices,count,dx==1 ? endTriangles : dz==1 ? sideTriangles : cornerTriangles);
+            UploadGround(mesh,vertices,count,xs==profile ? endTriangles : zs==profile ? sideTriangles : cornerTriangles);
         }
 
-        void Fill(Tile patch,bool fine,bool undug=false)
+        void Fill(Tile patch,bool fine)
         {
             patch.Fine=fine;
-            int edges=fine ? Edges : Size;
-            Recompute(patch,0,0,edges,edges,fine && !undug);
+            Recompute(patch,0,0,Size,Size,patch.Pending);
             UploadGround(patch.Mesh,vertices,fine);
         }
 
@@ -638,7 +677,9 @@ namespace Siltline
             int count=0;
             foreach (var patch in tiles.Values)
             {
-                if (!Battlefield.Inside((Vector2)patch.Key*Size)) continue;
+                var start=(Vector2)patch.Key*Size;
+                if (Battlefield.Inside(start)) ++count;
+                else if (!patch.Fine) continue;
                 var mesh=patch.Mesh;
                 int edges=patch.Fine ? Edges : Size;
                 var bounds=mesh.bounds;
@@ -646,8 +687,9 @@ namespace Siltline
                     mesh.GetIndexCount(0)!=6*edges*edges ||
                     Mathf.Abs(bounds.size.x-Size)>.01f || Mathf.Abs(bounds.size.z-Size)>.01f)
                     throw new System.InvalidOperationException($"Missing ground at {patch.Key}: {mesh.vertexCount} vertices, {mesh.subMeshCount} submeshes, bounds {bounds}");
-                ++count;
                 if (!patch.Fine) continue;
+                // Compare partial uploads with a fresh mesh, including the edge shared with the apron.
+                Recompute(patch,0,0,Size,Size,true);
                 var points=mesh.vertices;
                 var normals=mesh.normals;
                 var mask=mesh.colors32;
@@ -655,80 +697,131 @@ namespace Siltline
                 for (int x=0;x<=edges;x++)
                 {
                     int i=z*(edges+1)+x;
-                    if (mask[i].r!=0)
+                    var p=start+new Vector2(x,z)*.5f;
+                    var edge=new Vector2(x%2,-(z%2))*.5f;
+                    float depth=Battlefield.Deformation(field.CutWeight(p));
+                    float y=SurveyHeight(field,p)+depth;
+                    if (depth<0) y=Mathf.Lerp(y,field.Bed(p)+depth,depth/FloorDrop);
+                    if (points[i]!=p.World(y) || normals[i]!=vertices[i].Normal || !mask[i].Equals(vertices[i].Mask))
+                        throw new System.InvalidOperationException($"Ground disagrees with survey or fresh cut at {p}");
+                    if (x<edges && z<edges && mask[i].r!=0)
                     {
-                        var p=points[i].Ground();
-                        if (!field.Bridge(p) && !Mathf.Approximately(points[i].y,field.Elevation(p)))
-                            throw new System.InvalidOperationException($"Ground missed excavation at {p}");
-                        continue;
+                        var mid=(points[i+1]+points[i+edges+1])*.5f;
+                        var contact=mid.Ground();
+                        float soil=(mask[i+1].r+mask[i+edges+1].r)*.5f/255;
+                        if (mid!=contact.World(DugHeight(field,contact)) || BareSoil(field,contact)!=(soil>=cutBlend.y))
+                            throw new System.InvalidOperationException($"Contact missed the rendered cut at {mid}");
                     }
-                    // A half step lies on a horizontal, vertical or descending diagonal edge.
-                    int offset=(z%2)*(edges+1)-x%2;
-                    if (offset==0) continue;
-                    int a=i-offset, b=i+offset;
-                    if (mask[a].r!=0 || mask[b].r!=0) continue;
-                    if (points[i]!=(points[a]+points[b])*.5f || normals[i]!=(normals[a]+normals[b])*.5f)
-                        throw new System.InvalidOperationException($"Refinement changed uncut ground at {points[i]}");
+                    if (mask[i].r!=0 && (x==0 && !tiles[patch.Key+Vector2Int.left].Fine ||
+                        z==0 && !tiles[patch.Key+Vector2Int.down].Fine ||
+                        x==edges && !tiles[patch.Key+Vector2Int.right].Fine ||
+                        z==edges && !tiles[patch.Key+Vector2Int.up].Fine))
+                        throw new System.InvalidOperationException($"Only one side of the ground was dug at {p}");
+                    if (field.CutWeight(p-Vector2.right*.5f)==0 && field.CutWeight(p+Vector2.right*.5f)==0 &&
+                        field.CutWeight(p-Vector2.up*.5f)==0 && field.CutWeight(p+Vector2.up*.5f)==0 &&
+                        normals[i]!=(BedNormal(field,p-edge).normalized+BedNormal(field,p+edge).normalized)*.5f)
+                        throw new System.InvalidOperationException($"Refinement changed the survey normal at {p}");
                 }
             }
             if (count!=Battlefield.Width/Size*(Battlefield.Height/Size))
                 throw new System.InvalidOperationException($"Incomplete landscape: {count} ground tiles");
         }
 
-        // Heights, colours and normals for lattice points x0..x1, z0..z1.
-        // Sample one point beyond the rim so both sides see the same slope.
+        // Subdivide the survey before digging. A cut at one corner must not move
+        // an untouched midpoint or give it the slope of that corner's new bank.
         void Recompute(Tile patch, int x0, int z0, int x1, int z1, bool excavated)
         {
             Vector2 start = (Vector2)patch.Key*Size;
-            float step = patch.Fine ? .5f : 1;
-            int side = (patch.Fine ? Edges : Size)+1;
+            int scale = patch.Fine ? 2 : 1;
+            int side = Size*scale+1;
             int span = x1-x0+3;
             for (int z = z0-1; z <= z1+1; ++z)
             for (int x = x0-1; x <= x1+1; ++x)
-            {
-                var p = start+new Vector2(x*step,z*step);
-                float mask = 0, h = field.Bed(p);
-                if (excavated)
-                {
-                    mask = field.CutWeight(p);
-                    h += Battlefield.Deformation(mask);
-                }
-                heights[(z-z0+1)*span+(x-x0+1)] = h;
-                if (x < x0 || x > x1 || z < z0 || z > z1) continue;
-                ref var vertex = ref vertices[z*side+x];
-                vertex.Position = p.World(h);
-                vertex.Mask = winterWear==null ? default : winterWear[(int)p.y*WearStride+(int)p.x];
-                vertex.Mask.r = (byte)(Mathf.Clamp01(mask*.88f)*255+.5f);
-            }
+                heights[(z-z0+1)*span+x-x0+1] = field.Bed(start+new Vector2(x,z));
             for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x)
             {
                 int c = (z-z0+1)*span+(x-x0+1);
-                int i = z*side+x;
-                vertices[i].Normal = new Vector3(heights[c-1]-heights[c+1],2*step,heights[c-span]-heights[c+span]).normalized;
-                if (!patch.Fine || (x&1)!=0 || (z&1)!=0) continue;
-                // At each metre corner the preceding edges and diagonal now have both endpoints.
+                int i = (z*side+x)*scale;
+                var p = start+new Vector2(x,z);
+                ref var vertex=ref vertices[i];
+                vertex.Position = p.World(heights[c]);
+                vertex.Normal = new Vector3(heights[c-1]-heights[c+1],2,heights[c-span]-heights[c+span]).normalized;
+                vertex.Mask = winterWear!=null && p.x>=0 && p.x<=Battlefield.Width && p.y>=0 && p.y<=Battlefield.Height
+                    ? winterWear[(int)p.y*WearStride+(int)p.x] : default;
+                if (!patch.Fine) continue;
                 if (x>x0) Midpoint(i-1,1);
                 if (z>z0) Midpoint(i-side,side);
                 if (x>x0 && z>z0) Midpoint(i-side-1,side-1);
             }
+            if (excavated) Excavate(start,2*x0,2*z0,2*x1,2*z1);
 
-            // Subdivide the original triangles wherever the brush hasn't reached.
-            // Bilinear heights would move an untouched ridge relative to boot contact.
             void Midpoint(int i,int offset)
             {
                 ref var point=ref vertices[i];
                 ref readonly var a=ref vertices[i-offset];
                 ref readonly var b=ref vertices[i+offset];
-                byte cut=point.Mask.r;
-                if (winterWear!=null)
-                {
-                    point.Mask=Color32.Lerp(a.Mask,b.Mask,.5f);
-                    point.Mask.r=cut;
-                }
-                if (cut!=0 || a.Mask.r!=0 || b.Mask.r!=0) return;
-                point.Position.y=(a.Position.y+b.Position.y)*.5f;
+                point.Position=(a.Position+b.Position)*.5f;
                 point.Normal=(a.Normal+b.Normal)*.5f;
+                point.Mask=winterWear==null ? default : Color32.Lerp(a.Mask,b.Mask,.5f);
+            }
+        }
+
+        static readonly float FloorDrop=Battlefield.Deformation(Battlefield.TrenchFloor);
+        static byte SoilMask(float weight) => (byte)(Mathf.Clamp01(weight*.88f)*255+.5f);
+
+        // Use the same encoded corner colours that the snow shader interpolates.
+        internal static bool BareSoil(Battlefield field,Vector2 p)
+        {
+            var (a,b,c,w)=Face(p,2);
+            return w.x*SoilMask(field.CutWeight(a))+w.y*SoilMask(field.CutWeight(b))+
+                w.z*SoilMask(field.CutWeight(c))>=cutBlend.y*255;
+        }
+
+        // The ground mesh interpolates displaced heights. Applying the nonlinear
+        // brush to an interpolated weight can bury a whole tread on the slope.
+        internal static float DugHeight(Battlefield field,Vector2 p)
+        {
+            var (a,b,c,w)=Face(p,2);
+            return w.x*Height(a)+w.y*Height(b)+w.z*Height(c);
+
+            float Height(Vector2 at) => SurveyHeight(field,at)+ProfileOffset(field,at,Battlefield.Deformation(field.CutWeight(at)));
+        }
+
+        static float ProfileOffset(Battlefield field,Vector2 p,float depth)
+        {
+            // Start on the survey face and meet the boards at full depth.
+            // The survey and the bilinear bed already agree on metre edges.
+            if (depth<0 && p.x!=(int)p.x && p.y!=(int)p.y)
+                depth+=(field.Bed(p)-SurveyHeight(field,p))*Mathf.Min(1,depth/FloorDrop);
+            return depth;
+        }
+
+        void Excavate(Vector2 start,int x0,int z0,int x1,int z1)
+        {
+            const int side=Edges+1;
+            int span=x1-x0+3;
+            for (int z=z0-1;z<=z1+1;z++)
+            for (int x=x0-1;x<=x1+1;x++)
+            {
+                var p=start+new Vector2(x,z)*.5f;
+                float weight=field.CutWeight(p);
+                float depth=ProfileOffset(field,p,Battlefield.Deformation(weight));
+                heights[(z-z0+1)*span+x-x0+1]=depth;
+                if (weight==0 || x<x0 || x>x1 || z<z0 || z>z1) continue;
+                ref var vertex=ref vertices[z*side+x];
+                vertex.Mask.r=SoilMask(weight);
+                vertex.Position.y+=depth;
+            }
+            // Add the half-metre change in grade to the original triangle's slope.
+            for (int z=z0;z<=z1;z++)
+            for (int x=x0;x<=x1;x++)
+            {
+                int c=(z-z0+1)*span+x-x0+1;
+                float dx=heights[c-1]-heights[c+1], dz=heights[c-span]-heights[c+span];
+                if (dx==0 && dz==0) continue;
+                ref var n=ref vertices[z*side+x].Normal;
+                n=(n+new Vector3(dx,0,dz)*n.y).normalized*n.magnitude;
             }
         }
 
@@ -737,17 +830,18 @@ namespace Siltline
             Recompute(patch,patch.X0,patch.Z0,patch.X1,patch.Z1,true);
             const int side=Edges+1;
             const MeshUpdateFlags keep=MeshUpdateFlags.DontRecalculateBounds;
-            int width=patch.X1-patch.X0+1;
+            int width=2*(patch.X1-patch.X0)+1;
+            int z0=2*patch.Z0, z1=2*patch.Z1;
             // Between two partial rows the scratch buffer belongs to another
             // patch. Only full-width rows may be uploaded together.
             if (width==side)
             {
-                int start=patch.Z0*side;
-                patch.Mesh.SetVertexBufferData(vertices,start,start,(patch.Z1-patch.Z0+1)*side,0,keep);
+                int start=z0*side;
+                patch.Mesh.SetVertexBufferData(vertices,start,start,(z1-z0+1)*side,0,keep);
             }
-            else for (int z=patch.Z0;z<=patch.Z1;z++)
+            else for (int z=z0;z<=z1;z++)
             {
-                int start=z*side+patch.X0;
+                int start=z*side+2*patch.X0;
                 patch.Mesh.SetVertexBufferData(vertices,start,start,width,0,keep);
             }
             patch.Mesh.RecalculateBounds();
@@ -755,7 +849,7 @@ namespace Siltline
 
         // A cut changes the ground up to 2.2 m from its line (the brush), the
         // lattice interpolates another half metre, and normals one more point.
-        const float Reach = 3.25f;
+        internal const float CutReach = 3.25f;
 
         // Queue the lattice points between low and high for this frame's rebuild.
         void Mark(Vector2 low, Vector2 high)
@@ -765,11 +859,12 @@ namespace Siltline
             for (int z = first.y; z <= last.y; ++z)
             for (int x = first.x; x <= last.x; ++x)
             {
-                if (!tiles.TryGetValue(new Vector2Int(x,z),out var patch) || !Battlefield.Inside((Vector2)patch.Key*Size)) continue;
+                // A legal cut can reach the shared edge of a clamped apron tile.
+                if (!tiles.TryGetValue(new Vector2Int(x,z),out var patch)) continue;
                 Vector2 start = (Vector2)patch.Key*Size;
                 // Include both metre endpoints of every subdivided edge in the scratch buffer.
-                int x0 = Mathf.Clamp(Mathf.FloorToInt(low.x-start.x)*2,0,Edges), x1 = Mathf.Clamp(Mathf.CeilToInt(high.x-start.x)*2,0,Edges);
-                int z0 = Mathf.Clamp(Mathf.FloorToInt(low.y-start.y)*2,0,Edges), z1 = Mathf.Clamp(Mathf.CeilToInt(high.y-start.y)*2,0,Edges);
+                int x0 = Mathf.Clamp(Mathf.FloorToInt(low.x-start.x),0,Size), x1 = Mathf.Clamp(Mathf.CeilToInt(high.x-start.x),0,Size);
+                int z0 = Mathf.Clamp(Mathf.FloorToInt(low.y-start.y),0,Size), z1 = Mathf.Clamp(Mathf.CeilToInt(high.y-start.y),0,Size);
                 if (!patch.Pending)
                 {
                     patch.Pending = true;
@@ -797,9 +892,9 @@ namespace Siltline
             clock.Restart();
             foreach (var patch in changed)
             {
-                patch.Pending = false;
                 if (patch.Fine) UpdateGround(patch);
                 else Fill(patch,true);
+                patch.Pending = false;
                 RemoveGrass(patch);
                 for (int dz = -1; dz <= 1; ++dz)
                 for (int dx = -1; dx <= 1; ++dx)
@@ -826,7 +921,7 @@ namespace Siltline
                 ahead.RemoveAt(nearest);
                 // Mark includes the halo used by normals. Any cut reaching
                 // that halo would already have refined this patch above.
-                if (!patch.Fine) Fill(patch,true,undug:true);
+                if (!patch.Fine) Fill(patch,true);
             }
         }
 
@@ -835,7 +930,7 @@ namespace Siltline
         {
             if (!plants.TryGetValue(patch.Key, out var list)) return;
             Vector2 start = (Vector2)patch.Key*Size;
-            Vector2 low = start+new Vector2(patch.X0,patch.Z0)*.5f, high = start+new Vector2(patch.X1,patch.Z1)*.5f;
+            Vector2 low = start+new Vector2(patch.X0,patch.Z0), high = start+new Vector2(patch.X1,patch.Z1);
             foreach (var b in list)
             {
                 if (!b.Kind.Grass) continue;
@@ -854,10 +949,14 @@ namespace Siltline
             }
         }
 
-        void FitCut(int i)
+        void FitCuts()
         {
-            (Vector2 a, Vector2 b) = field.Cuts[i];
-            Trenches.Add(a,b);
+            while (renderedCuts < field.Cuts.Count)
+            {
+                var (a,b) = field.Cuts[renderedCuts++];
+                Mark(Vector2.Min(a,b)-Vector2.one*CutReach,Vector2.Max(a,b)+Vector2.one*CutReach);
+                Trenches.Add(a,b);
+            }
         }
 
         // Short-lived poses only: clearing, canopy and pathing all belong to
@@ -882,7 +981,7 @@ namespace Siltline
                         (kind.Tree || kind.Brush || kind.Grass || prop.model=="SplitRail"))
                     {
                         float reach=Mathf.Max(.5f,kind.Mesh.bounds.size.y*pose.m11);
-                        float slope=field.Natural(at+item.direction*reach)-pose.m13;
+                        float slope=RootHeight(field,at+item.direction*reach)-pose.m13;
                         float duration=kind.Tree ? Mathf.Clamp(.38f*Mathf.Sqrt(reach),.8f,1.6f) :
                             prop.model=="SplitRail" ? .32f : .2f;
                         falls.Add((kind,pose,item.direction.World(0),item.tick,duration,
@@ -1077,12 +1176,7 @@ namespace Siltline
             while (renderedClearings<field.Cleared.Count)
                 RemoveScenery(renderedClearings++,tick,viewer);
             ApplyCrownChanges();
-            while (renderedCuts < field.Cuts.Count)
-            {
-                var (a,b) = field.Cuts[renderedCuts];
-                Mark(Vector2.Min(a,b)-Vector2.one*Reach,Vector2.Max(a,b)+Vector2.one*Reach);
-                FitCut(renderedCuts++);
-            }
+            FitCuts();
             Rebuild(camera);
             rebuilt=Timings.Lap(Timings.Part.Earthworks,rebuilt);
             Trenches.Update(camera);

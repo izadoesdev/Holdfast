@@ -12,7 +12,7 @@ namespace Siltline
         internal struct ContactShape
         {
             public Vector2 At, Along;
-            public float Half, Radius, Top;
+            public float Half, Radius, Top, Grade;
 
             public Vector2 Closest(Vector2 p,float inset=0)
             {
@@ -67,7 +67,7 @@ namespace Siltline
                     {
                         ref var p=ref props[i];
                         if (p.model is "Brush" or "SplitRail")
-                            Add(p.Point,i,ContactShape.Scenery(p,map.Natural(p.Point)));
+                            Add(p.Point,i,ContactShape.Scenery(p,Landscape.RootHeight(map,p.Point)));
                     }
                     ready=true;
                 }
