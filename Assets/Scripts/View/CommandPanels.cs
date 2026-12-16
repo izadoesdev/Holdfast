@@ -323,7 +323,8 @@ namespace Siltline
         void TopButton(Rect cell,string label,Action action,string help)
         {
             bool active=OpenPanel==action;
-            bool hot=Hitbox(cell,action,active?"Close   Esc":help);
+            if (active) help=action==Action.Research?null:"Close   Esc";
+            bool hot=Hitbox(cell,action,help);
             var face=new Rect(cell.x+4,cell.center.y-16,cell.width-8,32);
             TopPlate(face,hot);
             Text(label,face.center.x,face.center.y,15,hot?white:paper,
