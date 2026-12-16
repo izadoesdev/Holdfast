@@ -93,14 +93,28 @@ namespace Siltline
         // inside its range, so zoomed out the field costs what the base meshes cost.
         const int DetailLayer = 8, NearLayer = 9, FarLayer = 10;
         const float DetailSize = 32, PersonSize = 24;
+        (Camera lens,bool air,bool survey) levelView;
+        int levelTick;
 
-        static void Levels(Camera camera)
+        bool Levels(Camera camera,bool survey)
         {
-            float size = camera.orthographicSize;
-            int mask = camera.cullingMask & ~(1<<DetailLayer | 1<<NearLayer | 1<<FarLayer);
-            if (size < DetailSize) mask |= 1<<DetailLayer;
-            mask |= 1<<(size < PersonSize ? NearLayer : FarLayer);
-            if (camera.cullingMask != mask) camera.cullingMask = mask;
+            var view=(camera,AirFeed,survey);
+            bool continuous=levelView==view && game.Ticks>=levelTick;
+            levelView=view;
+            levelTick=game.Ticks;
+
+            // Keep the outward cutoffs. On the way back in, let the lens
+            // travel another half metre before restoring a hidden layer.
+            float size=camera.orthographicSize;
+            int previous=camera.cullingMask;
+            bool ShowLayer(int layer,float limit) => size<limit &&
+                (!continuous || (previous & (1<<layer))!=0 || size<limit-.5f);
+            bool detail=ShowLayer(DetailLayer,DetailSize);
+            int mask=previous & ~(1<<DetailLayer | 1<<NearLayer | 1<<FarLayer);
+            if (detail) mask |= 1<<DetailLayer;
+            mask |= 1<<(ShowLayer(NearLayer,PersonSize) ? NearLayer : FarLayer);
+            if (previous!=mask) camera.cullingMask=mask;
+            return detail;
         }
 
         // Each job owns its temporary geometry. Compound sites have two builds
@@ -1097,9 +1111,8 @@ namespace Siltline
 
         // Physical state is public: anyone can see sandbags or a broken roof.
         // Roofs fade for the buildings the player is looking into.
-        void Buildings(Camera camera,float dt,HashSet<int> open,bool survey)
+        void Buildings(Camera camera,float dt,HashSet<int> open,bool survey,bool near)
         {
-            bool near = camera.orthographicSize < DetailSize;
             RoomDaylight(camera);
             long t = Timings.Now;
             while (buildings.Count < game.Structures.Count) buildings.Add(Raise(game.Structures[buildings.Count]));
@@ -1323,10 +1336,11 @@ namespace Siltline
             gestureBlend=Mathf.SmoothStep(0,1,(PersonSize-camera.orthographicSize)/4);
             contactBlend=1-Mathf.SmoothStep(0,1,(camera.orthographicSize-9)/7);
             long t=Timings.Now;
-            Levels(camera);
+            bool survey=AirFeed || owner?.Display?.SupplyOpen==true;
+            bool detail=Levels(camera,survey);
             land.Render(camera,inset,phase,game.Ticks+fraction,game.Viewer);
             t=Timings.Lap(Timings.Part.Ground,t);
-            Buildings(camera,AirFeed ? 1 : Time.deltaTime,open,AirFeed || owner?.Display?.SupplyOpen==true);
+            Buildings(camera,AirFeed ? 1 : Time.deltaTime,open,survey,detail);
             SyncGroups(displaying:true);
             Sites(camera,fraction,dt,phase);
             if (fixturesChanged) RefreshFixtures();
