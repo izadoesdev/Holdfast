@@ -141,7 +141,10 @@ namespace Siltline
         {
             Vector3 start,markerStart,centre,grip;
             Quaternion frame;
-            float swing,startWeight;
+            LoadPoint shoulder,hip;
+            Vector3 wristLag,bootLag;
+            int carrier;
+            float elapsed,startWeight;
             bool supported;
             public float Weight { get; private set; }
             float Bend => 4*Weight*(1-Weight);
@@ -177,6 +180,7 @@ namespace Siltline
                         landing-Arc : f.DisplayPoint+Vector3.up*(.165f*f.Stature);
                 }
                 float goal=lift ? 1 : 0;
+                elapsed=phase<f.PosedPhase ? -1 : dt;
                 f.Transfer=continuous && (lift || supported) ?
                     Mathf.MoveTowards(f.Transfer,goal,dt/(lift ? .58f : .48f)) : goal;
                 Weight=Mathf.SmoothStep(0,1,f.Transfer);
@@ -203,10 +207,16 @@ namespace Siltline
                         var rest=shoulders+(helper.Body.forward*.19f+up*.12f)*helper.Stature;
                         centre=anchor && helper.Carry!=null ? Vector3.Lerp(rest,anchor.position,helper.Carry.weight) : rest;
                         grip=Palm(arms,5);
-                        // Lag the free limbs behind the planted step, including
-                        // the half stride held during a pause or interruption.
-                        swing=helper.Carry==null ? 0 : Mathf.Sin(helper.Carry.normalizedTime*2*Mathf.PI-.86f)*
-                            Mathf.Clamp01(helper.Speed)*.071f;
+                        // The two ends of a passenger sweep opposite arcs in a
+                        // turn. Follow the actual support, even between strides.
+                        if (!supported || carrier!=helper.Person.Key || elapsed>0 && !helper.Feet.Continuous)
+                            shoulder=hip=default;
+                        carrier=helper.Person.Key;
+                        var span=frame*Vector3.up*scale;
+                        var travel=helper.Feet.Course*helper.Speed;
+                        wristLag=shoulder.Follow(centre+span*.34f,travel,1.18f,elapsed);
+                        bootLag=hip.Follow(centre-span*.16f,travel,.89f,elapsed);
+                        elapsed=0;
                         supported=true;
                     }
                 }
@@ -214,24 +224,28 @@ namespace Siltline
                 var hips=bones[0].parent;
                 var across=frame*Vector3.up;
                 var rear=frame*Vector3.right;
+                // Gravity keeps the limbs hanging. Limit the horizontal swing
+                // independently of the two grips and the supported pelvis.
+                var hand=Vector3.ClampMagnitude(Vector3.ProjectOnPlane(wristLag,up)/scale,.11f);
+                var trail=Vector3.ClampMagnitude(Vector3.ProjectOnPlane(bootLag,up)/scale,.13f);
                 var seat=centre+(up*.026f-across*.163f)*scale;
                 hips.SetPositionAndRotation(Travel(f,start,seat,hips.position)+Arc,
                     Quaternion.Slerp(hips.rotation,frame*Quaternion.Euler(18,0,0),w));
                 Drape(bones[0],frame,5,0,w);
                 Drape(bones[1],frame,-19,0,w);
                 Drape(bones[2],frame,-34,9,w);
-                Drape(bones[3],frame,-48+24*swing,28+11*f.Person.Bias,w);
+                Drape(bones[3],frame,-48+24*Vector3.Dot(hand,rear),28+11*f.Person.Bias,w);
                 // A wrist and a bent thigh are supported. The opposite arm
                 // and trailing shoes hang under their own weight.
-                var loose=bones[5].position+(rear*(.098f+swing)-up*.606f+across*.087f)*scale;
+                var loose=bones[5].position+(rear*.098f+hand-up*.606f+across*.087f)*scale;
                 Grip(bones,5,loose,w);
                 Grip(bones,9,grip+across*(.059f*scale),w);
                 // A get-up can begin before set-down finishes, after the
                 // fall solver has already handed the legs back to animation.
                 f.Left.Save();
                 f.Right.Save();
-                Hang(f.Right,across,rear,swing-.12f,w);
-                Hang(f.Left,across,rear,swing+.14f,w);
+                Hang(f.Right,across,trail-rear*.12f,w);
+                Hang(f.Left,across,trail+rear*.14f,w);
                 if (w<1)
                 {
                     // Midway through the handoff, the arc of a bent limb
@@ -272,13 +286,13 @@ namespace Siltline
                 if (FitChain(root,joint,tip,goal,Vector3.up,low,1,leg:leg!=null) && leg!=null) leg.boot.rotation=turn;
             }
 
-            static void Hang(Leg leg,Vector3 across,Vector3 rear,float trail,float w)
+            static void Hang(Leg leg,Vector3 across,Vector3 trail,float w)
             {
                 var thigh=leg.knee.position-leg.hip.position;
-                var direction=Vector3.down*.84f-across*.52f+rear*trail;
+                var direction=Vector3.down*.84f-across*.52f+trail;
                 leg.hip.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(thigh,direction),w)*leg.hip.rotation;
                 var shin=leg.boot.position-leg.knee.position;
-                var down=Vector3.down+across*.16f+rear*(trail*1.54f);
+                var down=Vector3.down+across*.16f+trail*1.54f;
                 leg.knee.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(shin,down),w)*leg.knee.rotation;
             }
         }
