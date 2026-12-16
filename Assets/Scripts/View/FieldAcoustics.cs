@@ -193,12 +193,14 @@ namespace Siltline
 
             // Damp grit settles with the dust. Water in the ruts keeps
             // hissing under a tyre after the rain itself has moved on.
-            internal void Ground(FoleyTone tone,Color surface,float weight,float pan)
+            internal void Ground(FoleyTone tone,Color surface,float water,float weight,float pan)
             {
                 bool gravel=tone==FoleyTone.Grit;
                 float damp=1-FieldEffects.LooseDust(surface);
                 Soft+=weight*(gravel ? damp : 1);
-                float spray=weight*(gravel ? 1 : .35f)*(.24f*damp+.76f*surface.b);
+                // A wet film hisses gently even between hollows. The louder
+                // bursts follow the same pool depths as the visible spray.
+                float spray=weight*(gravel ? 1 : .35f)*(.24f*damp+.76f*water);
                 if (spray<=0) return;
                 Spray+=spray;
                 SprayPan=Mathf.Lerp(SprayPan,pan,spray/Spray);
@@ -233,7 +235,8 @@ namespace Siltline
                     case FoleyTone.Grit:
                     case FoleyTone.Turf:
                         var surface=weather.source?.ContactWeather(at,weather.phase) ?? Color.clear;
-                        contact.Ground(tone,surface,weight,Pan(at));
+                        float water=weather.source?.RoadWater(at,surface) ?? 0;
+                        contact.Ground(tone,surface,water,weight,Pan(at));
                         break;
                     case FoleyTone.Boards when map.Bridge(at): contact.Deck+=weight; break;
                     case FoleyTone.Snow: contact.Snow+=weight; break;

@@ -351,14 +351,18 @@ namespace Siltline.Editor
 
             // The shower has passed. Only the right wheel is in a rut.
             var wheels=new FieldAcoustics.WheelContact();
-            wheels.Ground(FoleyTone.Grit,Color.clear,.5f,-.7f);
+            wheels.Ground(FoleyTone.Grit,Color.clear,0,.5f,-.7f);
             Check(wheels.Soft==0 && wheels.Spray==0,"dry gravel sounded wet");
-            wheels.Ground(FoleyTone.Grit,puddles,.5f,.7f);
+            var raised=wheels;
+            raised.Ground(FoleyTone.Grit,puddles,0,.5f,.7f);
+            wheels.Ground(FoleyTone.Grit,puddles,1,.5f,.7f);
+            Check(raised.Soft==wheels.Soft && raised.Spray>0 && raised.Spray<wheels.Spray,
+                "damp gravel sounded like a deep rut under the same shower");
             Check(wheels.Soft>0 && wheels.Soft<1 && wheels.Spray>0 && wheels.SprayPan>0,
                 "water on one side softened the whole axle or lost direction");
             var drying=new FieldAcoustics.WheelContact();
-            drying.Ground(FoleyTone.Grit,new Color(0,.15f,0),1,0);
-            Check(drying.Soft>0 && drying.Soft<wheels.Soft && drying.Spray<wheels.Spray,
+            drying.Ground(FoleyTone.Grit,new Color(0,.15f,0),0,.5f,0);
+            Check(drying.Soft>0 && drying.Soft<raised.Soft && drying.Spray<raised.Spray,
                 "gravel did not return as the road dried");
         }
 

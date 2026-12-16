@@ -709,11 +709,10 @@ namespace Siltline
 
         // Sample the broad hollow under the tread. AmberGround adds individual
         // grains and furrows inside this footprint. Cuts have their own floor.
-        float RoadWater(Vector2 at,float seconds)
+        internal float RoadWater(Vector2 at,Color local)
         {
-            if (!map.OnRoad(at) || map.Bridge(at) || map.CutWeight(at)>.13f || map.Bed(at)<0) return 0;
-            var local=ContactWeather(at,seconds);
-            if (local.b<=0) return 0;
+            if (local.b<=0 || !weather || !map.OnRoad(at) || map.Bridge(at) ||
+                map.CutWeight(at)>.13f || map.Bed(at)<0) return 0;
             var uv=at*RainRetention.w;
             float bed=weather.GetPixelBilinear(uv.x-HalfTexel,uv.y-HalfTexel).a;
             float depth=local.b*RainRetention.z-bed;

@@ -263,7 +263,7 @@ namespace Siltline
                     float x=sign*(rig.Track+rig.PrintWidth*.7f)-axle*rig.YawRate*age;
                     var at=(v.Point+v.Frame*new Vector3(x,0,axle+speed*age)).Ground();
                     jet.SprayBorn=rig.LastPhase-age;
-                    jet.Spray=RoadWater(at,jet.SprayBorn)*pace;
+                    jet.Spray=RoadWater(at,ContactWeather(at,jet.SprayBorn))*pace;
                     if (jet.Spray>0)
                     {
                         float flight=interval*(.63f+.37f*jet.Spray);
