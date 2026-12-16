@@ -231,8 +231,7 @@ namespace Siltline
                         rival ? new Vector3(0,2.714f,-1.437f) : new Vector3(0,2.87f,-1.251f);
                 TailLight=model switch
                 {
-                    "Hauler"=>new Vector3(.95f,1,4.29f),
-                    "FieldBus"=>new Vector3(.95f,1,4.242f),
+                    "Hauler" or "FieldBus"=>new Vector3(.95f,1,4.29f),
                     "Warden" when free=>new Vector3(1,1.48f,4.01f),
                     "AFV" when free=>new Vector3(.805f,1.32f,2.57f),
                     "IFV" when free=>new Vector3(1.115f,1.94f,3.31f),
