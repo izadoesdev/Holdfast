@@ -279,7 +279,7 @@ cards. **Num** means the numeric keypad.
 | Wheel / = / - | Camera | Zoom with the wheel, trackpad or keyboard. |
 | Num+ / Num- | Camera | Zoom in or out. |
 | Q / E | Camera | Rotate the view. |
-| Home / O | Camera | Look at FOB Alder or FOB Thorn. |
+| Home / O | Camera | Home shows your starting base. O shows your opponent's starting base. |
 | Backtick | Camera | Show the whole district, north up. |
 | Click / Drag | Map | Center the view or move it across the map. |
 | Click / Drag | Field | Select one unit or draw a selection box. |
@@ -307,8 +307,8 @@ cards. **Num** means the numeric keypad.
 | T | Build | Start a trench. Click two points or drag. |
 | Q / E / Drag | Placing a building | Hold a key to rotate or drag to set the direction. |
 | R | Placing a building | Turn 90 degrees. |
-| C | Placing a building | Hold to use the suggested green site. |
-| V | Placing a building | Hold to place without trench connections. |
+| C | Placement preview | Hold to use the suggested green site. |
+| V | Placement preview | Hold to place without trench connections. |
 | Shift | Placing work | Queue the job and keep placing. |
 | Delete / Backspace | Field | Cancel unfinished work under the pointer. |
 | U | Field | Open or close Research. |
@@ -322,10 +322,14 @@ cards. **Num** means the numeric keypad.
 | F1 | Title or pause menu | Open the Field guide. Press again in the guide to go back. |
 | Arrows / Tab | Field guide | Left or Right changes page. Tab advances. |
 | Arrows | Menus | Up or Down selects an item or settings category. Left or Right switches solo and LAN on the desktop title screen. Any arrow changes the topic in What's new. |
-| Enter | Menus | Open the selected item, deploy, or start a solo rematch from the result screen. |
+| Enter / Num Enter | Menus | Open the selected item, deploy, or start a solo rematch from the result screen. |
 | Enter / Num Enter | LAN or Updates | Confirm the current lobby choice or use the main update action. |
+| 0-9 / . / Num 0-9 / Num . | LAN address | Type the host's IPv4 address. |
+| Ctrl+V / Cmd+V | LAN address | Paste an IPv4 address. On Mac, use the left Command key. |
+| Backspace / Delete | LAN address | Remove the last character or clear the whole address. |
 | N | Updates | Open What's new. |
 | Esc / Right-click | Menus | Go back. |
+| F8 | Diagnostics | Mark a problem in the local log when logging is on. |
 
 ## Troubleshooting
 
