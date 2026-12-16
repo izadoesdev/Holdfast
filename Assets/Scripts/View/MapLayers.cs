@@ -62,6 +62,7 @@ namespace Siltline
         const int ReportLife=600, InspectReach=60, BorderLevel=128;
         readonly Color32[] influence=new Color32[Across*Down];
         readonly int[] totals=new int[4];
+        bool totalsCurrent;
         static readonly string[] zones={"Unclaimed","Friendly","Enemy","Contested"};
         internal static readonly Color32 territoryFriendly=new(129,229,172,255), territoryEnemy=new(255,144,120,255);
         static readonly Color32[] zoneInk={new(182,174,159,255),territoryFriendly,territoryEnemy,new(244,210,144,255)};
@@ -189,6 +190,7 @@ namespace Siltline
             if (control.flags==flags && control.viewer==Game.Viewer && control.revealed==revealed && control.observer==observer &&
                 (uint)(Game.Ticks-control.tick)<5) return;
             control=(Game.Ticks,Game.Viewer,observer,revealed,flags);
+            totalsCurrent=false;
             for (int i=0;i<influence.Length;i++) influence[i].r=influence[i].g=0;
             foreach (var site in Game.Sites)
                 if (site.Node && !site.Lost) Presence(site.Position,Skirmish.BaseReach(site),true);
@@ -210,8 +212,6 @@ namespace Siltline
             Spread(-1);
             if (Game.Rules.Towns)
                 foreach (var town in Game.Towns) Flag(town);
-            System.Array.Clear(totals,0,totals.Length);
-            foreach (var s in influence) totals[Zone(s.r,s.g)]++;
 
             if (!territory)
             {
@@ -274,6 +274,13 @@ namespace Siltline
         {
             if (layer==MapLayer.Supply) { RoutePanel(r); return; }
             RefreshFieldControl();
+            // Only this panel needs area shares. It can open on a cached field while paused.
+            if (!totalsCurrent)
+            {
+                System.Array.Clear(totals,0,totals.Length);
+                foreach (var s in influence) totals[Zone(s.r,s.g)]++;
+                totalsCurrent=true;
+            }
             bool controlRevealed=control.revealed;
             Text("Map control",r.x+4,r.y+21,24,white,Type.Heavy);
             Text(controlRevealed?"Live enemy positions and friendly reports":"Estimated from the latest reports",r.x+4,r.y+47,16,quiet);
