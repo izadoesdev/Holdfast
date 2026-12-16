@@ -9,7 +9,7 @@ counts toward a win. Press **F1** for the Field guide or jump to the
 
 **Install** — Download the [latest release](https://github.com/izadoesdev/Siltline/releases/latest) for your computer. Choose the ZIP or, when offered, the smaller `.tar.xz` archive. Both contain the full game. Extract one archive into an empty folder and open Siltline. Keep the Windows game files together. The in-game updater handles `.update` files. For browser play, follow the [web instructions](Tools/Web-README.md).
 
-**Updates** — On Mac and Windows, open **Updates**, choose **Download**, then **Install and restart** when ready.
+**Updates** — On Mac and Windows the title screen offers **View update** or **Later**. Choose **Download**, then **Install and restart** when ready. The game shows each step before closing and opens the release notes the first time you run a new version.
 You can leave the menu while the download continues, or pause and resume it
 later. The game retries short interruptions automatically. If it pauses,
 choose **Resume download** when you're back online. The updater counts what
@@ -19,8 +19,8 @@ problem, fix it and choose **Install and restart** again. If the installed
 data has changed, choose **Download** for the full game.
 
 On the title screen, choose **Learn to play** for a guided solo battle.
-Choose **New battle** to pick your faction, district, mode, supplies and difficulty
-yourself. **Deploy** starts the match. **LAN** offers co-op and versus for
+Choose **Single player** to pick your faction, district, mode, supplies and difficulty
+yourself. **Deploy** starts the match. **Local multiplayer** offers co-op and versus for
 up to 4 desktop players. **What's new** opens the release notes.
 
 ## Factions
@@ -37,13 +37,13 @@ Frontier and three horizontal bars mark Free Towns.
   with supplies and no delivery assignment. Detach a truck from its route to set up.
   Moving it or running out of supplies ends both services. An ambulance treats
   patients faster.
-- **Free Towns** start with a Dorna pickup and convert buildings 25% faster.
+- **Free Towns** start with a Dorna utility pickup and convert buildings 25% faster.
   Press **K** to book [mutual aid](README.md#mutual-aid) for the next available
   delivery. Change or cancel it until dispatch. If a wreck blocks the convoy,
   the booking countdown pauses until the road clears. In Town Control, hold a flag
   uncontested and choose **Ring the bell** on the map to call six volunteers
   on the next delivery. The flag goes neutral. To keep scoring, park a
-  **Branik Command** bus from **Support** inside the circle with your infantry
+  **Command bus** from **Support** inside the circle with your infantry
   and choose **Ring & keep**. Each town answers once.
 
 ## Your first battle
@@ -196,13 +196,12 @@ the main FOB provides the lab. [All research branches](README.md#research).
 **Units** and **Map** show the latest reports. A gold order is waiting
 for a reply.
 
-Zoom out to see estimated control appear automatically on the terrain
-and minimap. **Map → Control** shows the same estimate. Mint
+Zoom out to see estimated control appear on the terrain and minimap. At the widest views, the colors fade off the terrain and stay on the minimap. Reported ground stays claimed when a unit leaves. If both sides leave a contested area, the last uncontested owner keeps it. **Map → Control** shows the same estimate. Mint
 marks friendly ground, coral marks enemy ground and amber marks contested
 ground. Neutral ground stays clear. Inside each capture circle, the flag
 decides control.
 
-Field overlays appear only in select mode. Use **Keep control at close zoom**
+Field overlays appear only in select mode. Use **Keep control visible**
 to pin the colors. Pinning **Supply** replaces them with supply routes.
 Choose **Unpin control** to let the colors fade in and out with zoom.
 [How the map estimates control](README.md#map-views).
@@ -362,8 +361,8 @@ against the AI. Players on opposing sides play versus. Each side sees
 only what its own troops report. Training is solo only.
 
 1. Use the same desktop version on every computer on the local network.
-2. The host opens **LAN → Set up game**, chooses the faction for Alder, the district and the rules, then selects **Host game**. Thorn fields Frontier against Union and Union against the other two factions.
-3. Guests open **LAN** and select the game, or type the host's IPv4 address and choose **Join**.
+2. The host opens **Local multiplayer → Set up game**, chooses the faction for Alder, the district and the rules, then selects **Host game**. Thorn fields Frontier against Union and Union against the other two factions.
+3. Guests open **Local multiplayer**. Select a nearby game or use **Scan again** (F5). For a direct connection the host can choose **Copy address**. Paste or type that address on the guest computer and choose **Join**.
 4. The host assigns each player to **FOB Alder** or **FOB Thorn**. For co-op, put everyone on Alder.
 5. Guests press **Ready**. If the host changes teams or settings, press **Ready** again. Once everyone is ready, the host selects **Start battle**.
 
@@ -372,7 +371,7 @@ camera, selection and panels. Opening the guide or menu leaves the clock
 alone. Back on the field, press **Space** to pause or resume for all players.
 Everyone shares the same speed. When you leave a local menu, field sounds resume at the current point in the battle.
 
-A disconnected guest can rejoin with the same host address. If the host
+A disconnected guest can choose **Reconnect** to try the same host again or **Find other games** to return to the list. If the host
 leaves, the battle ends. See [network details](README.md#lan-co-op-and-versus).
 
 ## Controls
@@ -444,6 +443,7 @@ cards. **Num** means the numeric keypad.
 | Enter / Num Enter | Menus | Open the selected item, deploy, or start a solo rematch from the result screen. |
 | Enter / Num Enter | LAN or Updates | Confirm the current lobby choice or use the main update action. |
 | 0-9 / . / Num 0-9 / Num . | LAN address | Type the host's IPv4 address. |
+| F5 | Local multiplayer | Scan again for nearby games. |
 | Ctrl+V / Cmd+V | LAN address | Paste an IPv4 address. On Mac, use the left Command key. |
 | Backspace / Delete | LAN address | Remove the last character or clear the whole address. |
 | N | Updates | Open What's new. |

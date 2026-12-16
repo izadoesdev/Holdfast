@@ -30,7 +30,7 @@ namespace Siltline
 
         string ChartTitle => play.SelectedPerson>=0?"LOCAL VIEW":Upper(Game.Map.Layout.Name);
 
-        static Rect SurveyArt(Vale layout) => layout.Id switch
+        static Rect SurveyArt(District district) => district switch
         {
             District.Frostmill => new Rect(1040,2732,560,448),
             District.DryHollow => new Rect(1612,2732,430,216),
@@ -40,7 +40,7 @@ namespace Siltline
 
         void Survey(Rect box,Vale layout,Color32? paperTint=null)
         {
-            Paint(box,paperTint??white,SurveyArt(layout));
+            Paint(box,paperTint??white,SurveyArt(layout.Id));
             if (layout.Id!=District.Frostmill) return;
             float sx=box.width/Battlefield.Width,sy=box.height/Battlefield.Height;
             foreach (var street in Vale.Streets)
@@ -1459,7 +1459,7 @@ namespace Siltline
                     Works.Clinic=>Phrase("Treats nearby wounded within {0} m",Game.Own.MedbayReach),
                     Works.Depot=>Game.Own.Faction==Faction.Union ? "Restocks, boosts building, adds 1 slot" : "Receives trucks and restocks nearby units",
                     Works.Relay=>Phrase("Speeds up orders and reports within {0} m",Game.Own.RelayReach),
-                    _=>Phrase("Adds {0} unit slots",Game.Own.SiteSlots(type))
+                    _=>Join(Phrase("Unit capacity   {0}",Game.Own.Slots),Phrase(" → {0}",Game.Own.Slots+Game.Own.SiteSlots(type)))
                 };
                 Text(hot && problem!=null?problem:use,x+9,r.y+31,13,hot && problem!=null?accent:quiet,max:248);
             }

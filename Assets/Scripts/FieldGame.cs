@@ -23,7 +23,8 @@ namespace Siltline
         AutoResearch, PrioritizeStudy, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
-        TrenchShape, Support, Aid, AidRoute, AidNext, AidSelect, BookAid, LocateAid, RefundOnly
+        TrenchShape, Support, Aid, AidRoute, AidNext, AidSelect, BookAid, LocateAid, RefundOnly,
+        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -173,10 +174,12 @@ namespace Siltline
         internal static readonly int DistrictCount=System.Enum.GetValues(typeof(District)).Length;
         readonly Vale[] layouts=new Vale[DistrictCount];
         District district;
+        internal District SelectedDistrict => district;
         internal Vale SelectedLayout => layouts[(int)district] ??= Vale.Load(district);
         void SelectDistrict(int id) => district=(uint)id<DistrictCount ? (District)id : District.Alder;
         static bool ValidDifficulty(int id) => (uint)id<=(uint)Difficulty.Veteran;
         IEnumerator<string> loading;
+        internal int LoadStage { get; private set; }
         string Preparing => "Preparing "+Vale.Title(district);
         internal string LoadingStep => loading?.Current ?? Preparing;
         internal string Performance { get; private set; }
@@ -310,6 +313,7 @@ namespace Siltline
         {
             Diagnostics.EndMatch("left");
             SetRoot(Panel.Loading);
+            LoadStage=0;
             AudioListener.pause=true;
             loading=BuildBattle(rules,destination,train).GetEnumerator();
             hud.SetVerticesDirty();
@@ -348,8 +352,9 @@ namespace Siltline
             if (Game==null)
             {
                 foreach (var step in FieldWarmup.Run()) yield return step;
-                yield return "Mapping the roads";
             }
+            LoadStage=1;
+            yield return "Mapping the roads";
             var selected=SelectedLayout;
             // A new chance for the rival's choices each battle; checks play a fixed one.
             Game = new Skirmish(selected,rules,Lan.NeedsBuild ? Lan.Seed : Application.isBatchMode ? 0 : System.Environment.TickCount);
@@ -360,8 +365,10 @@ namespace Siltline
             Rig = new FieldCamera(lens, Game.Map, Game.Viewer);
             EndVisits();
             Rig.Halt();
+            LoadStage=2;
             yield return "Preparing the landscape";
             View = new FieldView(Game, world) { Foley=ambience.Foley };
+            LoadStage=3;
             yield return "Surveying the valley";
             foreach (var step in View.Build()) yield return step;
             sounds = new FieldAudio(Game, world) { Ear=ambience.Ear };
@@ -519,8 +526,9 @@ namespace Siltline
         {
             district=soloMap;
             Setup=soloRules;
-            Load(Setup,Panel.Main);
             Lan.Dispose();
+            if (AtTitle) SetRoot(Panel.Main);
+            else Load(Setup,Panel.Main);
         }
 
         void UpdateLan()
@@ -819,6 +827,9 @@ namespace Siltline
 
         void Update()
         {
+            // A Mac starting behind another window initially runs at 15 fps.
+            // Restore the chosen rate as soon as focused, including during load.
+            Pace();
             if (!InAir) Rig?.EndSurveyShot();
             bool arriving=loading!=null;
             if (arriving)
@@ -842,7 +853,6 @@ namespace Siltline
                 // presses aimed at the old controls on this frame.
                 if (InAir || airRequest!=null || Mode==Tool.AirStation) SyncAir();
             }
-            Pace();
             video.UpdateScale();
             if (recording && (Time.frameCount==120 || Time.frameCount==600))
                 Debug.Log($"Siltline rendering: frame {Time.frameCount}, focused={Application.isFocused}");
@@ -952,6 +962,10 @@ namespace Siltline
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
             // Let Back cancel before claiming a helper that became ready this frame.
             Installer.Tick(Updates,Menu==Panel.Main || Menu==Panel.Updates);
+            if (Menu==Panel.Updates) Updates.MarkOfferSeen();
+            if (focused && Menu==Panel.Main && Updates.NewsPending)
+                Act(Action.WhatsNew);
+            if (focused && Menu==Panel.WhatsNew) Updates.MarkNewsSeen();
             // Space and a click on the same displayed button mean one toggle.
             if (pauseRequested) Act(Action.Pause);
             // Recorded before the loading screen returns early, so a long frame
@@ -1211,13 +1225,15 @@ namespace Siltline
                 else if (Menu==Panel.Lan)
                 {
                     Lan.Edit(k);
-                    if (k.upArrowKey.wasPressedThisFrame) hud.NavigateMenu(-1);
+                    if (k.f5Key.wasPressedThisFrame && Lan.Stage==LanStage.Browse) Act(Action.LanScan);
+                    else if (k.upArrowKey.wasPressedThisFrame) hud.NavigateMenu(-1);
                     else if (k.downArrowKey.wasPressedThisFrame) hud.NavigateMenu(1);
                     else if (enter) hud.NavigateMenu(0);
                 }
                 else if (Menu==Panel.WhatsNew)
                 {
-                    if (k.upArrowKey.wasPressedThisFrame || k.leftArrowKey.wasPressedThisFrame) hud.MoveNews(-1);
+                    if (enter) Back();
+                    else if (k.upArrowKey.wasPressedThisFrame || k.leftArrowKey.wasPressedThisFrame) hud.MoveNews(-1);
                     else if (k.downArrowKey.wasPressedThisFrame || k.rightArrowKey.wasPressedThisFrame) hud.MoveNews(1);
                 }
                 else if (Menu==Panel.Updates)
@@ -2276,6 +2292,9 @@ namespace Siltline
                 case Action.Updates:
                     if (Menu==Panel.Main) Push(Panel.Updates);
                     break;
+                case Action.Later:
+                    if (Menu==Panel.Main) Updates.MarkOfferSeen();
+                    break;
                 case Action.AutoDownload:
                     if (Menu==Panel.Updates && !Installer.Busy) Installer.Toggle();
                     break;
@@ -2304,10 +2323,29 @@ namespace Siltline
                     Push(Panel.Lan);
                     break;
                 case Action.LanRetry:
-                    Lan.Browse();
-                    hud.MenuFocus=0;
+                    if (Menu!=Panel.Lan || Lan.Stage!=LanStage.Failed) break;
+                    if (Lan.CanRetry) Lan.Retry();
+                    else Lan.Browse();
+                    break;
+                case Action.LanScan:
+                    if (Menu!=Panel.Lan) break;
+                    if (Lan.Stage==LanStage.Failed) Lan.Browse();
+                    else if (Lan.Stage==LanStage.Browse) Lan.Rescan();
+                    break;
+                case Action.LanCopy:
+                    if (Menu==Panel.Lan) hud.CopyLanAddress();
+                    break;
+                case Action.LanPaste:
+                    if (Menu==Panel.Lan && Lan.Stage==LanStage.Browse) Lan.PasteAddress();
+                    break;
+                case Action.LanClear:
+                    if (Menu==Panel.Lan && Lan.Stage==LanStage.Browse) Lan.ClearAddress();
+                    break;
+                case Action.LanPage:
+                    if (Menu==Panel.Lan && Lan.Stage==LanStage.Browse) hud.LanPage(id);
                     break;
                 case Action.LanHost:
+                    if (Menu!=Panel.Lan || Lan.Stage!=LanStage.Browse) break;
                     Lan.ConfigureHost();
                     Push(Panel.Setup);
                     break;
@@ -2315,8 +2353,7 @@ namespace Siltline
                     if (Menu==Panel.Lan && Lan.Stage==LanStage.Browse) Lan.Join(Lan.Address);
                     break;
                 case Action.LanChoose:
-                    if (Menu==Panel.Lan && Lan.Stage==LanStage.Browse && hud.DisplayedLanHost(id) is string host)
-                        Lan.Join(host);
+                    if (Menu==Panel.Lan) Lan.JoinOffer(hud.DisplayedLanHost(id));
                     break;
                 case Action.LanStart: Lan.Start(Prefs.StartPaused.Enabled); break;
                 case Action.LanSide:
@@ -2431,7 +2468,7 @@ namespace Siltline
                     var buy=BattleOrder.Recruit(model,hud.Station);
                     var post=buy.Site;
                     string route=post!=null ? $"{post.Parent?.Name} to {post.Name}" : Game.DepotName;
-                    Result(Order(buy).Error,$"{model.NameFor(Game.Own.Faction)} / {route} / {Game.Own.DispatchSeconds(role)}s");
+                    Result(Order(buy).Error,$"{Game.Own.UnitName(model)} / {route} / {Game.Own.DispatchSeconds(role)}s");
                     break;
                 case Action.TrenchShape:
                     if (Mode==Tool.Build && Construction==Works.Trench && !DiggingIn && !Dragging &&

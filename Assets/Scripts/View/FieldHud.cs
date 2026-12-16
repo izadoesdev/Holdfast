@@ -472,16 +472,7 @@ namespace Siltline
             hint = null;
             if (play.Menu==Panel.Loading)
             {
-                Shade(new Rect(0,0,w,h),ground,slate);
-                float x=w*.085f,y=h*.5f;
-                RiverMark(x,y-155);
-                Wordmark(x,y-96);
-                Code(Upper(play.LoadingStep),x,y+75,amber,16);
-                float sweep=Mathf.Repeat(Time.unscaledTime*.8f,1);
-                float span=LogoScale*523;
-                Block(x,y+114,span,5,steel);
-                Block(x+(span-78)*(1-Mathf.Cos(sweep*Mathf.PI*2))*.5f,y+114,78,5,amber);
-                Hitbox(new Rect(0,0,w,h),Action.Block);
+                LoadingPage();
                 return;
             }
             if (play.Away && !play.Modal)

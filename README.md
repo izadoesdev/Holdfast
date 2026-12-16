@@ -16,7 +16,7 @@ at runtime. The imported art is included; you don't need Blender to play.
 
 ### Free Towns
 
-Choose **New battle → Free Towns** in any mode. Solo play remembers your
+Choose **Single player → Free Towns** in any mode. Solo play remembers your
 choice. In LAN play the host picks the faction for FOB Alder. If Alder is
 Free Towns, FOB Thorn fields Union.
 
@@ -25,7 +25,7 @@ join the Infantry tab. Building conversions get a 25% work rate bonus.
 The district can issue one Vardan Titan per battle. Cancelling the order
 before it arrives releases the reservation.
 
-Order a **Branik Command** bus from **Support**. It carries 90 stores and
+Order a **Command bus** (Branik Command) from **Support**. It carries 90 stores and
 speeds up messages within 50 m when parked. The mast folds while driving
 or assigned to a supply route. You can assign the bus to a route yourself.
 Automatic dispatch leaves it in place.
@@ -60,7 +60,7 @@ You control the shipment through Aid. Field units still come from Recruit.
 
 ### LAN co-op and versus
 
-Use the same desktop version on every computer on a trusted local network.
+Open **Local multiplayer** on the same desktop version on each computer. Games appear automatically on the local network. Press **F5** to rescan, or use **Copy address** in the host lobby and **Paste** on a guest computer.
 The host assigns up to four players to FOB Alder or FOB Thorn. Play on one
 side against the AI or split into opposing sides for versus.
 See the [player manual](MANUAL.md#lan-co-op-and-versus) for hosting, joining,
@@ -71,13 +71,13 @@ uses UDP on the same port. Browser play is solo only.
 
 ### What's new
 
-Choose **What's new** on the title screen or press **N** in **Updates**. Select a topic or use
+On desktop, the release notes open once per installed version. Choose **What's new** on the title screen or press **N** in **Updates**. Select a topic or use
 the arrow keys to read the changes. **Esc** returns to the screen you came
 from. The notes ship with the game and are available offline.
 
 ### Desktop updates
 
-Mac and Windows builds check for newer public versions at launch. Open **Updates**
+Mac and Windows builds check for newer public versions at launch and offer **View update** on the title screen. Open **Updates**
 on the title screen to see the download size, pause or resume a download, or
 turn on automatic downloads. The menu shows transfer speed, estimated time
 remaining and automatic retries. If the connection stays down, resume later.
@@ -94,7 +94,7 @@ the Updates menu need one manual upgrade from the
 
 ### Solo play
 
-Choose **New battle** to pick a 640 × 512 metre district. Both starting bases
+Choose **Single player** to pick a 640 × 512 metre district. Both starting bases
 have a 60 metre building radius. Leave the short supply road to the nearest
 map edge open for deliveries. Every battle and rematch opens over FOB Alder
 with the camera facing FOB Thorn.
@@ -259,7 +259,7 @@ The Badger carries 120 stores and the Swift speeds messages within 35 m.
 Open **Support** beside **Recruit** for supply trucks, ambulances, workshops
 and convoy trucks. The truck icon under **Recruit** opens
 the same panel. A supply truck carries 360 stores. Use the separate convoy
-card for scheduled deliveries. Free Towns can also order a Branik Command bus.
+card for scheduled deliveries. Free Towns can also order a Command bus.
 Union and Frontier have a Reaper Drone card that opens Recon research until
 they unlock flights.
 
@@ -329,10 +329,10 @@ a dedicated squad.
 Zoom out to see control fade in automatically on the terrain and minimap.
 The **Control** tab shows the same estimate. Mint marks friendly ground,
 coral marks enemy ground and amber marks contested ground. Neutral ground
-stays clear.
+stays clear. The terrain overlay fades out again at wide zoom. Pin it with **Keep control visible** or use the minimap.
 
 The estimate uses known bases, towns held by either side and the last
-30 seconds of unit reports. It extends farther along roads. Steep slopes
+30 seconds of unit reports. Claims remain when a unit moves away. Live opposing reports contest the ground, and the last uncontested owner keeps it if both sides withdraw. Control extends farther along roads. Steep slopes
 and trees limit its reach, and rivers block it except at bridges. Inside a
 capture circle, the flag takes precedence, even when neutral. The overlay
 has no effect on building placement, visibility or scoring.
@@ -341,7 +341,7 @@ Select **Control** or **Supply** below the minimap or press **M** and use
 the tabs. In **Control**, hover to inspect reports within 60 m or click
 a town to focus on it.
 
-Field overlays appear only in select mode. **Keep control at close zoom**
+Field overlays appear only in select mode. **Keep control visible**
 pins the colors as you zoom in. **Show supply on the field** replaces
 control with supply routes. Choose **Unpin control** to restore automatic
 zoom behavior. Use **Remove field overlay** to unpin supply routes.

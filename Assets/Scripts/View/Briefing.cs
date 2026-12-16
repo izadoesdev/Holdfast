@@ -188,7 +188,7 @@ namespace Siltline
             }
         }
 
-        static readonly Action[] titleLinks={Action.Setup,Action.Training,Action.Options,Action.Guide,Action.WhatsNew,Action.Updates,Action.Quit,Action.Lan};
+        static readonly Action[] titleLinks={Action.Setup,Action.Lan,Action.Training,Action.Guide,Action.Options,Action.WhatsNew,Action.Updates,Action.Quit};
         static readonly Action[] browserLinks={Action.Setup,Action.Training,Action.Options,Action.Guide,Action.WhatsNew};
         static readonly Action[] pauseLinks={Action.Back,Action.Options,Action.Guide,Action.Restart,Action.Leave};
         static readonly Action[] lanLinks={Action.Back,Action.Options,Action.Guide,Action.Leave};
@@ -198,7 +198,7 @@ namespace Siltline
         int MenuCount => MenuLinks.Length;
         internal void NavigatePlayMode()
         {
-            if (MenuLinks==titleLinks) MenuFocus=MenuFocus==0 ? titleLinks.Length-1 : 0;
+            if (MenuLinks==titleLinks) MenuFocus=MenuFocus==0 ? 1 : 0;
         }
         internal int MenuFocus;
 
@@ -214,12 +214,7 @@ namespace Siltline
                 play.Act(action,MenuLinkId(action));
                 MenuFocus=0;
             }
-            else if (links==titleLinks && MenuFocus==links.Length-1) MenuFocus=step>0 ? 1 : links.Length-2;
-            else
-            {
-                int count=links==titleLinks ? links.Length-1 : links.Length;
-                MenuFocus=(MenuFocus+step+count)%count;
-            }
+            else MenuFocus=(MenuFocus+step+links.Length)%links.Length;
         }
 
         void MenuLink(float x,float y,int index)
@@ -229,19 +224,30 @@ namespace Siltline
             var training=play.Training;
             string label=action switch
             {
-                Action.Setup=>"New battle", Action.Lan=>"LAN", Action.Updates=>"Updates", Action.Back=>play.Paused || play.Lan.Active?"Back to field":"Resume",
+                Action.Setup=>"Single player", Action.Lan=>"Local multiplayer", Action.Updates=>"Updates", Action.Back=>play.Paused || play.Lan.Active?"Back to field":"Resume",
                 Action.Training=>id==1?"Replay training":training.Completed>0?"Resume training":"Learn to play",
                 Action.Options=>"Settings", Action.Guide=>"Field guide", Action.WhatsNew=>"What's new", Action.Quit=>"Quit game",
                 Action.Restart=>"Restart battle", _=>"Leave battle"
             };
             bool focused=MenuFocus==index;
-            bool playMode=MenuLinks==titleLinks && (index==0 || action==Action.Lan);
-            var box=new Rect(x,y,playMode ? 226 : 392,playMode || index==0?62:50);
+            bool main=play.Menu==Panel.Main;
+            bool mode=action is Action.Setup or Action.Lan;
+            var box=new Rect(x,y,main ? 462 : 392,mode ? 80 : index==0 ? 62 : 46);
             bool hot=Hitbox(box,action,id:id);
             if (focused) ActionBand(box,hot);
-            else if (playMode || hot) ControlFace(box,hot);
+            else if (mode || hot) ControlFace(box,hot);
             var color=focused?ground:hot?white:paper;
-            Text(label,x+16,box.center.y,playMode?24:index==0?27:22,color,Type.Heavy);
+            if (mode)
+            {
+                bool solo=action==Action.Setup;
+                Icon(solo?10:27,x+16,y+22,36,focused?ground:amber);
+                Text(label,x+69,y+27,26,color,Type.Heavy);
+                Text(solo?"Choose a district and face the AI":"Host or join a LAN game for 2–4 players",
+                    x+69,y+55,17,focused?ink:ice,max:box.width-112);
+                if (focused) Code("ENTER",box.xMax-57,y+27,ground,13,Align.Right);
+                return;
+            }
+            Text(label,x+16,box.center.y,index==0?27:21,color,Type.Heavy);
             string key=focused?"ENTER":action==Action.Back?"ESC":action==Action.Guide?"F1":"";
             if (action==Action.Training)
             {
@@ -266,7 +272,7 @@ namespace Siltline
                 var tint=state is DesktopUpdate.Phase.Available or DesktopUpdate.Phase.Ready ? amber : quiet;
                 Text(key,box.xMax-52,box.center.y,15,focused?ground:tint,Type.Mono,Align.Right,.22f,max:210);
             }
-            else Code(key,box.xMax-(playMode?40:50),box.center.y,focused?ground:quiet,13,Align.Right);
+            else Code(key,box.xMax-50,box.center.y,focused?ground:quiet,13,Align.Right);
         }
 
         void RiverMark(float x,float y)
@@ -310,49 +316,119 @@ namespace Siltline
 
         string OpenCountryHelp => Phrase("Main FOB provides research and {0} extra unit slots.",Force.OpenSlots);
 
-        void MenuPage()
+        // Use the printed survey while the real terrain is still being built.
+        // The four sections follow the builder, regardless of frame rate.
+        void LoadingPage()
         {
-            bool main=play.Menu==Panel.Main;
-            var layout=Game.Map.Layout;
-            // LAN shares the first row with New battle.
-            const float firstRow=174,firstPitch=82,pitch=54,divider=14;
-            int rowsBelow=MenuCount-(MenuLinks==titleLinks?2:1);
-            float pageHeight=main ? firstRow+firstPitch+rowsBelow*pitch+(MenuLinks==titleLinks?divider:0) : 526;
-            float x=w*.072f,y=(h-pageHeight)*.5f;
-            RiverMark(x,y);
-            Text(main?Season(layout):Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
-            if (main) Wordmark(x,y+55);
-            else
+            Hitbox(new Rect(0,0,w,h),Action.Block);
+            Paint(new Rect(0,0,w,h),ground);
+            float x=w*.065f,mid=h*.5f;
+            float size=Mathf.Min(w*.46f,h*.91f);
+            var map=new Rect(w-x-size,mid-size*.4f,size,size*.8f);
+            Paint(map,new Color32(217,209,176,255),SurveyArt(play.SelectedDistrict));
+            for (int i=1;i<8;i++)
+                Block(map.x+map.width*i/8,map.y,1,map.height,Fade(ink,.27f));
+            for (int i=1;i<6;i++)
+                Block(map.x,map.y+map.height*i/6,map.width,1,Fade(ink,.27f));
+            Border(map,Fade(paper,.4f));
+            if (play.MenuMotion)
             {
-                Text(play.Lan.Active?(play.Lan.Versus?"LAN VERSUS":"LAN CO-OP"):"PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
-                string notice=play.Paused?"Paused for every player.":"The battle continues while this menu is open.";
-                Text(play.Lan.Active?notice:Objective(Game.Rules,layout),x,y+180,22,paper,max:w*.51f);
+                float sweep=Mathf.PingPong(Time.unscaledTime*.29f,1);
+                float edge=map.x+sweep*map.width;
+                float trail=Mathf.Min(edge-map.x,52);
+                Shade(new Rect(edge-trail,map.y,trail,map.height),Fade(amber,0),Fade(amber,.19f));
+                Block(edge,map.y,1,map.height,amber);
             }
-            float top=y+(main?firstRow:222);
+            float width=map.x-x-52;
+            RiverMark(x,mid-164);
+            Code("SILTLINE",x+64,mid-148,amber,18);
+            Text(Vale.Title(play.SelectedDistrict),x-3,mid-66,62,white,Type.Heavy,max:width);
+            Text(play.LoadingStep,x,mid+6,24,paper,max:width);
+            float pitch=width/4;
+            for (int i=0;i<4;i++)
+            {
+                bool current=i==play.LoadStage;
+                float pulse=play.MenuMotion && current ? .74f+.25f*Mathf.Sin(Time.unscaledTime*4) : 1;
+                Block(x+i*pitch,mid+54,pitch-7,5,i>play.LoadStage?steel:Fade(amber,pulse));
+            }
+            Code(Phrase("STAGE {0} / 4",play.LoadStage+1),x,mid+92,quiet,14);
+            Text(play.Lan.NeedsBuild?"Joining the shared field":MatchRules.Title(play.Setup.Mode),
+                x,mid+148,20,ice,Type.Heavy,max:width);
+        }
+
+        void UpdateNotice(float right,float top)
+        {
+            var check=play.Updates;
+            var box=new Rect(right-388,top,388,158);
+            PanelPlate(box,ink);
+            float x=box.x+20;
+            Block(box.x,top,4,158,amber);
+            bool ready=check.State==DesktopUpdate.Phase.Ready;
+            bool getting=check.State==DesktopUpdate.Phase.Downloading;
+            Text(Join("Siltline ",check.Version),x,top+32,26,white,Type.Heavy,max:344);
+            string status=check.Verifying?"Verifying download":ready?"Ready to install and restart":
+                getting?Phrase("Downloading  ·  {0}%",(int)(check.Progress*100)):
+                Join("Update available  ·  ",UpdateSize(check.Size));
+            Text(status,x,top+68,19,paper,max:344);
+            Button(new Rect(x,top+98,212,42),"View update",Action.Updates,true);
+            Button(new Rect(x+224,top+98,124,42),"Later",Action.Later);
+        }
+
+        void TitlePage()
+        {
+            var layout=Game.Map.Layout;
+            float x=w*.065f,top=(h-594)*.5f,right=w-x;
+            Wordmark(x,top);
+            float y=top+120;
             for (int i=0;i<MenuCount;i++)
             {
-                if (MenuLinks[i]==Action.Lan) { MenuLink(x+236,y+firstRow,i); continue; }
-                if (MenuLinks[i]==Action.Quit || MenuLinks[i]==Action.Leave)
+                var item=MenuLinks[i];
+                if (item==Action.Training || item==Action.Quit)
+                {
+                    Block(x,y+2,462,1,steel);
+                    y+=12;
+                }
+                MenuLink(x,y,i);
+                y+=item is Action.Setup or Action.Lan ? 88 : 46;
+            }
+            // The landscape, position and weather belong to the live title camera.
+            float floor=h-90;
+            Shade(new Rect(w*.50f,floor-114,w*.5f,h-floor+114),Fade(ground,0),Fade(ground,.86f),true);
+            RiverMark(right-284,floor-26);
+            Text(layout.Name,right,floor-18,32,white,Type.Heavy,Align.Right,max:220);
+            Code(Season(layout),right,floor+15,amber,16,Align.Right);
+            var prefs=play.Prefs;
+            if (prefs.ShareMatches && play.Recording)
+            {
+                var link=new Rect(right-392,h-54,392,40);
+                bool hot=Hitbox(link,Action.SettingsPage,id:prefs.DiagnosticsPage);
+                if (hot) ControlFace(link,true);
+                Text("Databuddy match summaries on",link.x+10,link.center.y,16,hot?white:paper,max:278);
+                Text("Change",right-8,link.center.y,17,amber,Type.Heavy,Align.Right);
+            }
+            if (play.Updates.OfferPending) UpdateNotice(right,Mathf.Max(36,top));
+        }
+
+        void MenuPage()
+        {
+            if (play.Menu==Panel.Main) { TitlePage(); return; }
+            var layout=Game.Map.Layout;
+            float x=w*.072f,y=(h-526)*.5f;
+            RiverMark(x,y);
+            Text(Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
+            Text(play.Lan.Active?(play.Lan.Versus?"LAN VERSUS":"LAN CO-OP"):"PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
+            string notice=play.Paused?"Paused for every player.":"The battle continues while this menu is open.";
+            Text(play.Lan.Active?notice:Objective(Game.Rules,layout),x,y+180,22,paper,max:w*.51f);
+            float top=y+222;
+            for (int i=0;i<MenuCount;i++)
+            {
+                if (MenuLinks[i]==Action.Leave)
                 {
                     Block(x,top+2,392,1,steel);
-                    top+=divider;
+                    top+=14;
                 }
                 MenuLink(x,top,i);
-                top+=i==0?firstPitch:pitch;
-            }
-
-            if (main)
-            {
-                var prefs=play.Prefs;
-                if (prefs.ShareMatches && play.Recording)
-                {
-                    var link=new Rect(w-x-390,h-60,390,42);
-                    bool hot=Hitbox(link,Action.SettingsPage,id:prefs.DiagnosticsPage);
-                    ControlFace(link,hot);
-                    Text("Databuddy match summaries on",link.x+12,link.center.y,17,hot?white:paper,max:286);
-                    Text("Change",link.xMax-14,link.center.y,18,amber,Type.Heavy,Align.Right);
-                }
-                return;
+                top+=i==0?82:54;
             }
             // The inset is a reference while paused and never takes over map input.
             var plate=new Rect(w-x-414,h-192,414,148);
@@ -370,18 +446,18 @@ namespace Siltline
 
         static readonly (string topic,int icon,int picture,string title,string first,string second,string third)[] news =
         {
-            ("Free Towns",30,Art(Works.Bunkhouse).picture,"Lead the Free Towns",
-                "Choose Free Towns in New battle to play as the rebels.",
-                "Press K to open Aid and choose extra people or supplies.",
-                "On the map, ring a town's bell to trade its flag for volunteers."),
+            ("Highlights",30,Art(Works.Bunkhouse).picture,"Changes in this version",
+                "Control stays on the map when your units move away.",
+                "Base orders show each vehicle's job and crew cost.",
+                "Local multiplayer can rescan for games and reconnect."),
             ("Supply",Insignia(Role.Hauler),Picture(Role.Hauler),"Send a truck",
                 "Open Map, then Supply. Select Send beside a shortage.",
                 "Trucks choose where to load and wait clear of fighting.",
                 "Select a truck to see its route or why it stopped."),
-            ("Squads",Insignia(Role.AntiArmor),Picture(Role.AntiArmor),"Earlier AT research",
-                "Auto research now puts AT teams earlier in the queue.",
-                "Gunner bursts are less decisive at close range.",
-                "Drone patrols pause when every operator is pinned."),
+            ("Free Towns",30,Picture(Profile.FieldBus),"Lead the Free Towns",
+                "Choose Free Towns in Single player to play as the rebels.",
+                "Press K to choose extra people or supplies.",
+                "Park the command bus at a town to call volunteers and keep it."),
             ("Bases",Glyph(Works.ForwardBase),Art(Works.ForwardBase).picture,"Contested bases",
                 "Unopposed infantry take a base in 20 seconds.",
                 "Outnumber defenders two to one to take it in a minute.",
@@ -389,7 +465,7 @@ namespace Siltline
             ("LAN",27,Art(Works.Relay).picture,"Co-op or versus",
                 "Up to four players can join on the same desktop build.",
                 "The host picks the district, rules and teams.",
-                "Lost the connection? Join again using the host's address."),
+                "Use F5 to scan again or paste the host's address."),
             ("Training",29,Picture(Role.Engineer),"Learn in a battle",
                 "Choose Learn to play for eight steps in a solo match.",
                 "Press F1 to look up controls or return to training.",
@@ -403,7 +479,7 @@ namespace Siltline
                 "Do first moves a study and its prerequisites to the front.",
                 "The lab finishes its current study before switching."),
             ("Updates",46,Picture(Role.Workshop),"Smaller downloads",
-                "The updater picks the smallest remaining download.",
+                "The main menu now shows available updates.",
                 "Pause and resume without losing your progress.",
                 "Choose Install and restart when you're ready.")
         };
@@ -418,7 +494,7 @@ namespace Siltline
             PanelPlate(new Rect(x-32,y-28,width+64,530),ink);
             RiverMark(x,y+4);
             Text("What's new",x+66,y+23,44,white,Type.Heavy);
-            Code("SILTLINE",x+width,y+24,quiet,16,Align.Right);
+            Code(Join("INSTALLED   v",play.Updates.Installed),x+width,y+24,quiet,16,Align.Right);
             Block(x,y+70,width,1,steel);
             float pitch=310f/news.Length;
             for (int i=0;i<news.Length;i++)
@@ -466,9 +542,9 @@ namespace Siltline
             bool available=state==DesktopUpdate.Phase.Available;
             bool download=state==DesktopUpdate.Phase.Downloading;
             bool ready=state==DesktopUpdate.Phase.Ready;
-            float progress=check.Progress;
+            float progress=installer.Busy ? installer.Progress : check.Progress;
             bool paused=available && progress>0;
-            bool transfer=download || paused;
+            bool transfer=download || paused || installer.Busy;
             bool verifying=check.Verifying;
             int retry=check.RetrySeconds;
             var page=new Rect(w/2-380,h/2-198,760,396);
@@ -477,7 +553,7 @@ namespace Siltline
             Text("Updates",x,y+23,43,white,Type.Heavy);
             Code(Join("INSTALLED   v",check.Installed),page.xMax,y+24,quiet,16,Align.Right);
             Block(x,y+69,page.width,1,steel);
-            string status=installer.Busy ? "Preparing the new game" : verifying ? "Verifying update" :
+            string status=installer.Busy ? installer.Status : verifying ? "Verifying update" :
                 retry>0 ? Phrase("Retrying automatically in {0}s",retry) : paused ? "Download paused" : state switch
             {
                 DesktopUpdate.Phase.Checking => "Checking for updates",
@@ -491,7 +567,8 @@ namespace Siltline
             Text(status,x,y+112,30,white,Type.Heavy,max:transfer?650:page.width);
             if (transfer) Code(Phrase("{0}%",(int)(100*progress)),page.xMax,y+112,amber,24,Align.Right);
             string error=installer.Error ?? check.Error;
-            string note=error ?? (installer.Busy ? "Verifying the game before restart. Back cancels installation." :
+            string note=error ?? (installer.Restarting ? "Siltline will reopen automatically." :
+                installer.Busy ? "Your game stays open while the update is prepared." :
                 ready ? "The game will close and reopen. Your previous version is kept as a backup." :
                 transfer ? Join(UpdateSize(progress*check.Size)," / ",UpdateSize(check.Size)) :
                 verifying ? "Checking the saved download against this release." :
@@ -517,9 +594,9 @@ namespace Siltline
             else updateSpeed=null;
             Block(x,y+190,page.width,3,steel);
             if (available || download || ready) Block(x,y+190,page.width*progress,3,amber);
-            Text("Download updates automatically",x,y+232,22,white,Type.Heavy);
-            string detail=download ? "The download continues when you leave this page." : "Installation always waits for you.";
-            if (transfer && check.SavedBytes>0) detail=Join(detail,"   ",UpdateSize(check.SavedBytes)," saved.");
+            Text(installer.Busy?"Install and restart":"Download updates automatically",x,y+232,22,white,Type.Heavy);
+            string detail=installer.Busy ? "Your previous version is kept as a backup." : download ? "The download continues when you leave this page." : "Installation always waits for you.";
+            if (!installer.Busy && transfer && check.SavedBytes>0) detail=Join(detail,"   ",UpdateSize(check.SavedBytes)," saved.");
             Text(detail,x,y+263,19,quiet,max:600);
             if (!installer.Busy)
             {
@@ -555,12 +632,10 @@ namespace Siltline
             return offer.Name==shown.offer.Name && offer.Protocol==shown.offer.Protocol ? index : -1;
         }
 
-        internal string DisplayedLanHost(int id)
+        internal int DisplayedLanHost(int id)
         {
             int row=id-lanFirstRow;
-            if ((uint)row>=lanRows.Length) return null;
-            var shown=lanRows[row];
-            return FindLanHost(shown)>=0 ? shown.address : null;
+            return (uint)row<lanRows.Length ? FindLanHost(lanRows[row]) : -1;
         }
 
         void SyncLanChoice(bool refresh)
@@ -608,94 +683,101 @@ namespace Siltline
             return Join(lan.Summary,ai,goal,Phrase(" / {0} supplies per side",rules.Supplies));
         }
 
+        float addressCopiedUntil;
+        internal void CopyLanAddress()
+        {
+            var lan=play.Lan;
+            if (lan.Stage is not (LanStage.Waiting or LanStage.Ready)) return;
+            GUIUtility.systemCopyBuffer=lan.Hosting ? lan.LocalAddress : lan.Address;
+            addressCopiedUntil=Time.unscaledTime+2;
+        }
+
         void LanLobby()
         {
             var lan=play.Lan;
             bool browse=lan.Stage==LanStage.Browse,failed=lan.Stage==LanStage.Failed;
             bool lobby=lan.Stage is LanStage.Waiting or LanStage.Ready;
-            float height=browse || lobby?470:failed?290:376;
-            var r=new Rect(w/2-450,(h-height)/2,900,height);
+            float height=browse || lobby ? 528 : 318;
+            var r=new Rect(w/2-500,(h-height)/2,1000,height);
             float x=r.x,y=r.y;
             PanelPlate(new Rect(x-30,y-28,r.width+60,height+56),ink);
-            Text("LAN battle",x,y+23,46,white,Type.Heavy);
-            Code(lan.Hosting?"HOST":lan.LocalSeat>=0?Join("GUEST   /   SEAT ",Number(lan.LocalSeat+1)):
-                Join("UP TO ",Number(LanSession.MaxPlayers)," PLAYERS"),r.xMax,y+24,amber,16,Align.Right);
-            Text(LanSummary(lan),x,y+69,21,paper,max:r.width);
-            Block(x,y+97,r.width,1,steel);
-            Block(x,r.yMax-66,r.width,1,steel);
+            string title=browse ? "Local multiplayer" : failed ? "Could not connect" :
+                lobby ? lan.Hosting ? "Your lobby" : "Game lobby" :
+                lan.Stage==LanStage.Connecting ? "Connecting to host" : "Joining battle";
+            Text(title,x,y+24,42,white,Type.Heavy);
+            if (lobby)
+            {
+                string address=lan.Hosting?lan.LocalAddress:lan.Address;
+                bool localOnly=address=="127.0.0.1";
+                Text(localOnly?"This computer only":Join("Host   ",address),r.xMax-(localOnly?0:174),y+24,20,amber,Type.Mono,Align.Right,max:335);
+                if (!localOnly) Button(new Rect(r.xMax-156,y+2,156,44),Time.unscaledTime<addressCopiedUntil?"Copied":"Copy address",Action.LanCopy);
+            }
+            else Code(Join("DESKTOP   /   v",play.Updates.Installed),r.xMax,y+24,quiet,16,Align.Right);
+            Block(x,y+66,r.width,1,steel);
+            Block(x,r.yMax-65,r.width,1,steel);
             Button(new Rect(x,r.yMax-48,154,48),"Back   [Esc]",Action.Back);
             if (browse) { LanBrowse(r); return; }
-
+            if (lobby) { LanSeats(r); return; }
             if (failed)
             {
-                Text("Connection failed",x,y+130,28,accent,Type.Heavy);
-                LanFailure(lan.Status,x,y+181,r.width);
-                Button(new Rect(r.xMax-246,r.yMax-48,246,48),"Retry    [Enter]",Action.LanRetry,true);
+                LanFailure(lan.Status,x,y+124,r.width);
+                Text("Use the same game version on the same local network. Check that the host is still in the game.",
+                    x,y+200,20,quiet,max:r.width);
+                if (lan.CanRetry) Button(new Rect(x+178,r.yMax-48,206,48),"Find other games",Action.LanScan);
+                Button(new Rect(r.xMax-288,r.yMax-48,288,48),lan.CanRetry?"Reconnect   [Enter]":"Find games   [Enter]",Action.LanRetry,true);
                 return;
             }
-            if (lobby) { LanSeats(r); return; }
-
-            string heading=lan.Stage switch
-            {
-                LanStage.Connecting => lan.Hosting?"Checking guest connection":"Connecting to host",
-                _ => "Loading battle"
-            };
-            Text(heading,x,y+142,32,white,Type.Heavy);
-            Shade(new Rect(x,y+180,r.width,64),slate,ink);
-            Text(lan.Hosting?"Your address":"Host address",x+18,y+212,20,paper,Type.Heavy);
-            Text(lan.Hosting?lan.LocalAddress:lan.Address,x+191,y+212,26,amber,Type.Mono,max:410);
-            Dot(new Vector2(r.xMax-155,y+212),12,amber);
-            Code(lan.Stage==LanStage.Connecting?"CONNECTING":"LOADING",r.xMax-16,y+212,paper,15,Align.Right);
-            Text(lan.Status,x,y+275,20,quiet,max:r.width);
+            Text(lan.Status,x,y+118,26,paper,Type.Heavy,max:r.width);
+            Text(Join("Host   ",lan.Hosting?lan.LocalAddress:lan.Address),x,y+175,20,amber,Type.Mono);
+            Block(x,y+222,r.width,3,steel);
+            Block(x+(play.MenuMotion?Mathf.PingPong(play.MenuTime*.55f,1):0)*(r.width-180),y+222,180,3,amber);
         }
 
-        // One row per seat. The host moves anyone between FOBs; a guest asks
-        // for its own seat to move. Readiness resets whenever settings change.
         void LanSeats(Rect r)
         {
             var lan=play.Lan;
             float x=r.x,y=r.y;
-            var seats=lan.Seats;
-            for (int i=0;i<seats.Count;i++)
+            Text(LanSummary(lan),x,y+96,20,paper,max:r.width);
+            var map=new Rect(x,y+134,288,230);
+            Paint(map,paper,SurveyArt(lan.Map));
+            Border(map,steel);
+            Text(Vale.Title(lan.Map),x,y+391,25,white,Type.Heavy,max:map.width);
+            Text(lan.Versus?"Opposing teams":"Together against the AI",x,y+425,19,quiet,max:map.width);
+            x+=316;
+            Code("PLAYER",x+12,y+146,quiet,14);
+            Code("TEAM   /   CLICK TO SWITCH",x+216,y+146,quiet,14);
+            for (int i=0;i<lan.Seats.Count;i++)
             {
-                var seat=seats[i];
-                var row=new Rect(x,y+112+i*52,r.width,46);
+                var seat=lan.Seats[i];
+                var row=new Rect(x,y+166+i*62,r.xMax-x,56);
                 bool mine=i==lan.LocalSeat;
-                if (mine) Shade(row,slate,ink);
-                Dot(new Vector2(x+18,row.center.y),10,seat.Connected?calm:steel);
-                Text(seat.Connected?seat.Name:"Open seat",x+36,row.center.y,21,seat.Connected?(mine?white:paper):quiet,
-                    seat.Connected?Type.Heavy:Type.Book,max:300);
+                Paint(row,Fade(slate,mine?.95f:.38f));
+                if (mine) Block(x,row.y,3,row.height,amber);
+                Text(seat.Connected?seat.Name:"Open seat",x+14,row.center.y-(seat.Connected?9:0),20,
+                    seat.Connected?white:quiet,Type.Heavy,max:184);
                 if (!seat.Connected) continue;
-                var side=new Rect(x+360,row.y+3,196,40);
-                bool alder=seat.Side>0;
+                string role=seat.Host?"HOST":Join(Number(seat.PingMs)," MS");
+                Code(mine?Join("YOU   /   ",role):role,x+14,row.center.y+13,quiet,13);
+                var side=new Rect(x+205,row.y+6,225,44);
                 bool editable=lan.Hosting || mine;
                 bool hot=editable && Hitbox(side,Action.LanSide,id:i);
                 if (editable) ControlFace(side,hot);
                 var faction=lan.Rules.FactionFor(seat.Side);
                 Crest(faction,side.x+10,side.center.y-9,18,BriefingTint(seat.Side));
-                Text(Join(alder?"Alder  /  ":"Thorn  /  ",FactionName(faction)),side.x+36,side.center.y,18,
+                Text(Join(seat.Side>0?"Alder  /  ":"Thorn  /  ",FactionName(faction)),side.x+36,side.center.y,18,
                     hot?white:paper,Type.Heavy,max:side.width-44);
-                string state=seat.Host?"HOST":seat.Ready?"READY":"NOT READY";
-                Code(state,x+590,row.center.y,seat.Host || seat.Ready?calm:amber,14);
-                if (!seat.Host) Code(Join(Number(seat.PingMs)," MS"),x+730,row.center.y,quiet,14,Align.Right);
+                bool ready=seat.Host || seat.Ready;
+                Dot(new Vector2(x+453,row.center.y),9,ready?calm:amber);
+                Text(ready?"Ready":"Waiting",x+467,row.center.y,18,ready?calm:paper,Type.Heavy);
                 if (lan.Hosting && !seat.Host)
-                {
-                    var kick=new Rect(r.xMax-112,row.y+3,112,40);
-                    bool over=Hitbox(kick,Action.LanKick,id:i);
-                    ControlFace(kick,over);
-                    Text("Remove",kick.center.x,kick.center.y,18,over?white:quiet,Type.Heavy,Align.Center);
-                }
+                    Button(new Rect(r.xMax-110,row.y+7,102,42),"Remove",Action.LanKick,id:i);
             }
-            float below=y+112+seats.Count*52+8;
-            Text(lan.Hosting?"Your address":"Host address",x,below+14,19,quiet,Type.Heavy);
-            Text(lan.Hosting?lan.LocalAddress:lan.Address,x+170,below+14,22,amber,Type.Mono,max:300);
             string note=lan.Hosting ? lan.StartBlocker ?? "Everyone is ready." : lan.Status;
-            Text(note,r.xMax,below+14,19,lan.Hosting && lan.StartBlocker==null?calm:paper,align:Align.Right,max:r.width-480);
+            Text(note,x,y+433,19,paper,max:r.xMax-x);
             if (lan.Hosting)
             {
-                Button(new Rect(x+170,r.yMax-48,180,48),"Settings",Action.LanSettings);
-                if (lan.StartBlocker==null)
-                    Button(new Rect(r.xMax-280,r.yMax-48,280,48),"Start battle    [Enter]",Action.LanStart,true);
+                Button(new Rect(r.x+170,r.yMax-48,180,48),"Settings",Action.LanSettings);
+                if (LanCanStart) Button(new Rect(r.xMax-280,r.yMax-48,280,48),"Start battle    [Enter]",Action.LanStart,true);
             }
             else if (lan.Stage==LanStage.Ready)
             {
@@ -725,65 +807,75 @@ namespace Siltline
             Text(lanSecond,x,y+14,21,paper,max:width);
         }
 
+        internal void LanPage(int step)
+        {
+            int next=lanFirstRow+step*lanRows.Length;
+            var lan=play.Lan;
+            if ((uint)next>=lan.Found.Length) return;
+            lanChoice=next+1;
+            lanHost=(lan.Found[next],lan.Offer(next));
+        }
+
         void LanBrowse(Rect r)
         {
             SyncLanChoice(true);
             System.Array.Clear(lanRows,0,lanRows.Length);
             var lan=play.Lan;
-            float x=r.x,y=r.y,join=x+396,span=r.xMax-join;
-            Block(x+366,y+118,1,265,steel);
-            Text("Host a game",x,y+134,27,white,Type.Heavy);
-            Text("Choose the district and rules.",x,y+174,20,paper);
-            Text("Share this address with the other players.",x,y+201,20,paper);
-            Code("YOUR ADDRESS",x,y+255,quiet,14);
-            Text(lan.LocalAddress,x,y+286,25,amber,Type.Mono,max:336);
-            Button(new Rect(x,y+329,336,54),lanChoice==0?"Set up game    [Enter]":"Set up game",Action.LanHost,lanChoice==0);
-
-            Text("Join a game",join,y+134,27,white,Type.Heavy);
-            int count=lan.Found.Length;
+            float x=r.x,y=r.y,split=x+626,right=split+26;
+            const float span=600;
+            int count=lan.Found.Length,rows=lanRows.Length;
+            lanFirstRow=Mathf.Max(0,lanChoice-1)/rows*rows;
+            Text("Nearby games",x,y+109,27,white,Type.Heavy);
+            Button(new Rect(x+span-190,y+86,190,46),"Scan again   [F5]",Action.LanScan);
             if (count==0)
             {
-                Shade(new Rect(join,y+160,span,144),slate,ink);
-                Text("No games found yet",join+18,y+212,22,paper,Type.Heavy);
-                Text("Check the network or type the host's IP below.",join+18,y+248,19,quiet,max:span-36);
+                Shade(new Rect(x,y+148,span,200),slate,ink,true);
+                string message=!lan.Discovering ? "Discovery is unavailable" : lan.Scanning ? "Looking for games" : "No games found yet";
+                Dot(new Vector2(x+30,y+209),12,lan.Scanning?amber:quiet);
+                Text(message,x+50,y+208,23,white,Type.Heavy);
+                Text("Ask one player to host on the same Wi-Fi or Ethernet network.",x+24,y+255,19,paper,max:span-48);
+                Text("You can also join directly with the host's address.",x+24,y+284,19,paper,max:span-48);
             }
-            else
+            for (int i=lanFirstRow;i<Mathf.Min(count,lanFirstRow+rows);i++)
             {
-                int rows=lanRows.Length;
-                int first=Mathf.Max(0,lanChoice-rows);
-                lanFirstRow=first;
-                Code(count>rows?Join("UP / DOWN   ",Number(first+1),"-",Pair(first+rows,count)):"ON THIS NETWORK",
-                    r.xMax,y+134,quiet,14,Align.Right);
-                for (int i=first;i<Mathf.Min(count,first+rows);i++)
-                {
-                    var row=new Rect(join,y+160+(i-first)*50,span,44);
-                    bool selected=lanChoice==i+1;
-                    bool hot=Hitbox(row,Action.LanChoose,id:i);
-                    ControlFace(row,hot,selected);
-                    Dot(new Vector2(join+19,row.center.y),10,selected?ground:calm);
-                    var offer=lan.Offer(i);
-                    lanRows[i-first]=(lan.Found[i],offer);
-                    Text(string.IsNullOrEmpty(offer.Name)?lan.Found[i]:Join(offer.Name,"   ",lan.Found[i]),join+36,row.center.y,20,
-                        selected?ground:paper,Type.Heavy,max:span-176);
-                    Code(selected?"ENTER":!offer.Compatible?"OTHER VERSION":offer.Battle?"IN BATTLE":
-                        offer.Open==0?"FULL":Join(Number(offer.Open)," OPEN"),r.xMax-16,row.center.y,
-                        selected?ground:offer.Compatible && (offer.Open>0 || offer.Battle)?amber:quiet,14,Align.Right);
-                }
+                var row=new Rect(x,y+148+(i-lanFirstRow)*70,span,62);
+                var offer=lan.Offer(i);
+                lanRows[i-lanFirstRow]=(lan.Found[i],offer);
+                bool selected=lanChoice==i+1;
+                bool hot=Hitbox(row,Action.LanChoose,id:i);
+                ControlFace(row,hot,selected);
+                var tint=selected?ground:paper;
+                Text(string.IsNullOrEmpty(offer.Name)?"Local game":offer.Name,x+18,row.y+19,21,tint,Type.Heavy,max:330);
+                Code(lan.Found[i],x+18,row.y+44,selected?ink:quiet,15);
+                string status=!offer.Compatible?"Other version":offer.Battle?(lan.CanRejoin(lan.Found[i])?"Rejoin":"In battle"):offer.Open==0?"Full":
+                    Join(Number(offer.Open),offer.Open==1?" seat   /   Join":" seats   /   Join");
+                Text(status,row.xMax-20,row.center.y,19,selected?ground:offer.Compatible?amber:quiet,Type.Heavy,Align.Right,max:220);
             }
-            var field=new Rect(join,y+329,span-178,54);
+            if (count>rows)
+            {
+                Code(Join(Number(lanFirstRow+1),"-",Pair(Mathf.Min(count,lanFirstRow+rows),count)),x,y+388,quiet,15);
+                if (lanFirstRow>0) Button(new Rect(x+342,y+367,124,42),"Previous",Action.LanPage,id:-1);
+                if (lanFirstRow+rows<count) Button(new Rect(x+476,y+367,124,42),"Next",Action.LanPage,id:1);
+            }
+            Text(lan.Discovering?"Games appear automatically. Use the arrows and Enter or click a game.":
+                "Try Scan again or join by address.",x,y+431,18,quiet,max:span);
+            Block(split,y+88,1,350,steel);
+            Text("Host a game",right,y+109,27,white,Type.Heavy);
+            Text("Choose a map, rules and teams for up to four.",right,y+149,18,paper,max:r.xMax-right);
+            Button(new Rect(right,y+175,r.xMax-right,52),lanChoice==0?"Set up game   [Enter]":"Set up game",Action.LanHost,lanChoice==0);
+            Block(right,y+252,r.xMax-right,1,steel);
+            Text("Join by address",right,y+287,24,white,Type.Heavy);
+            var field=new Rect(right,y+316,r.xMax-right,50);
             bool empty=string.IsNullOrEmpty(lan.Address);
             Paint(field,ground);
             Border(field,lanChoice<0 || field.Contains(mouse)?amber:steel);
-            Text(empty?"Type host IPv4":lan.Address,join+16,field.center.y,21,empty?quiet:white,Type.Mono);
+            Text(empty?"Type host IPv4":lan.Address,right+14,field.center.y,20,empty?quiet:white,Type.Mono);
+            float caret=right+9+(empty?0:Length(lan.Address,20,Type.Mono)+8);
             if ((empty || lanChoice<0) && (!play.MenuMotion || Mathf.Repeat(play.MenuTime,1)<.65f))
-                Block(join+13+Length(lan.Address,21,Type.Mono)+(empty?0:6),field.y+14,2,26,amber);
-            var direct=new Rect(field.xMax+10,field.y,168,field.height);
-            if (empty)
-            {
-                Paint(direct,Fade(slate,.6f));
-                Text("Join",direct.center.x,direct.center.y,20,quiet,Type.Heavy,Align.Center);
-            }
-            else Button(direct,lanChoice<0?"Join  [Enter]":"Join",Action.LanJoin,lanChoice<0);
+                Block(caret,field.y+13,2,24,amber);
+            Button(new Rect(field.xMax-88,field.y+4,84,42),empty?"Paste":"Clear",empty?Action.LanPaste:Action.LanClear);
+            if (!empty) Button(new Rect(right,y+382,field.width,50),lanChoice<0?"Join   [Enter]":"Join",Action.LanJoin,lanChoice<0);
+            else Text("The host can copy it from the lobby.",right,y+407,18,quiet,max:field.width);
             Text(lan.Status,r.xMax,r.yMax-24,19,quiet,align:Align.Right,max:r.width-176);
         }
 
@@ -837,7 +929,7 @@ namespace Siltline
                 Faction.Union => ("Stocked posts speed up","building. Each depot","adds a unit slot."),
                 Faction.Frontier => ("Park a loaded truck","off road for first aid","and radio coverage."),
                 _ when play.Setup.Towns => ("Rebels start with extra","volunteers and a pickup.","Ring bells to recruit."),
-                _ => ("Rebels get a pickup,","faster conversions and","one Titan per battle.")
+                _ => ("Rebels get a pickup,","faster conversions and","one tank per battle.")
             };
             Text(first,box.x+10,box.y+44,16,copy,max:box.width-20);
             Text(second,box.x+10,box.y+63,16,copy,max:box.width-20);
