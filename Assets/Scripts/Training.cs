@@ -107,9 +107,10 @@ namespace Siltline
         internal string Detail(int step) => (Step)step switch
         {
             Step.Look => "Pan with WASD. Zoom with the wheel or +/-.",
-            Step.Select => "Click a blue unit or press Tab to select all.",
+            Step.Select => "Click a friendly unit or press Tab for all.",
             Step.Move => "Right-click open ground to move there.",
-            Step.Recruit => "Queue a squad from Recruit's Infantry tab.",
+            Step.Recruit => (step==Current && Active ? play.Display.RecruitDetail() : null) ??
+                "Queue a squad from Recruit's Infantry tab.",
             Step.Build => play.Mode==Tool.Build && play.Construction==Works.Trench ?
                 "Drag a short trench near your base." : "Press T and drag a short trench near your base.",
             Step.Research => "Press U. Pick a study or Auto. U to close.",
@@ -144,7 +145,7 @@ namespace Siltline
             if (play.Paused) return "Press Space to resume capture.";
             if (play.VehiclesOnly) return "Vehicles alone can't capture. Add infantry.";
             if (!play.Display.ExpandedMap) return "Press M to open the map.";
-            return Towns ? "Keep infantry there until the flag turns blue." : "Keep infantry there until the base is taken.";
+            return Towns ? "Keep infantry there until you hold the flag." : "Keep infantry there until the base is taken.";
         }
 
         bool panned,zoomed,logOpen;

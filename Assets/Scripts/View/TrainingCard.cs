@@ -11,6 +11,18 @@ namespace Siltline
         internal bool ShowsTraining => !play.Minimal && !play.Modal && !play.Away && play.House==null &&
             !ResearchOpen && (!ExpandedMap || play.Training.ShowOnMap && !SupplyOpen);
 
+        internal string RecruitDetail()
+        {
+            if (Game.Sites[0].Lost) return null;
+            var quote=RecruitQuote(Profile.Orders[(int)Role.Line]);
+            if (quote.result.Shortage)
+                return Join(Phrase("Next truck brings {0} people",Game.Own.NextRecruits),
+                    Phrase(" and {0} supplies.",Game.Own.DeliveryStores));
+            if (!quote.result.Success || Game.Personnel!=quote.staff) return null;
+            return Join(Phrase("Infantry uses all {0} people.",quote.staff),
+                Phrase(" Next truck brings {0}.",Game.Own.NextRecruits));
+        }
+
         internal string RecruitProgress()
         {
             var squadCheck=RecruitQuote(Profile.Orders[(int)Role.Line]).result;
