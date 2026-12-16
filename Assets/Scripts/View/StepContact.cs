@@ -127,6 +127,19 @@ namespace Siltline
 
         partial struct LiveContact
         {
+            // Sample clears the live solver beyond the contact zoom band.
+            // Only the pin belongs to the paused pose, never the old floor.
+            public Vector3? PalmAnchor
+            {
+                get => pinned ? anchor : null;
+                set
+                {
+                    if (Palm<=0 || !value.HasValue) return;
+                    anchor=value.Value;
+                    pinned=true;
+                }
+            }
+
             void Approach(Figure f,Battlefield map,Structure room)
             {
                 bool following=stepWeight>.5f;
