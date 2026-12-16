@@ -47,6 +47,9 @@ namespace Siltline
             }
         }
 
+        static bool OnWatch(in Motion pose) => pose.Pose==Duty.Holding || pose.Exposed ||
+            pose.Stance==Stance.Prone && pose.Vigil>=Vigil.Watching;
+
         // An interruption is local to the person who experienced it. No
         // orders, neighbours or unobserved events are consulted by the view.
         internal struct Manner
@@ -55,7 +58,7 @@ namespace Siltline
             Habit previous;
             uint sequence;
             bool holding, prone;
-            float wait, age, duration, side, emphasis, moving, stopped;
+            float wait, age, duration, side, emphasis, focus, moving, stopped;
 
             static Habit Signature(Disposition temper) => temper switch
             {
@@ -70,7 +73,7 @@ namespace Siltline
             static Habit Choose(in Motion pose,Role role,float effort,float pick,bool halted)
             {
                 if (pose.Stance==Stance.Prone) return pick<.25f ? Habit.Recheck : Habit.Survey;
-                bool watch=pose.Pose==Duty.Holding || pose.Exposed;
+                bool watch=OnWatch(pose);
                 if (pose.Speed>.45f || watch)
                 {
                     if (!watch && (pose.Pose==Duty.Returning || pose.Temper==Disposition.Kind)) return Habit.CheckBack;
@@ -133,7 +136,8 @@ namespace Siltline
                     if (!halted && !leaving && age<duration) return;
                     Current=Habit.None;
                 }
-                wait-=dt;
+                bool relaxed=prone && !pose.Alert && !OnWatch(pose);
+                wait-=relaxed ? .6f*dt : dt;
                 if (!halted && wait>0) return;
 
                 // Draw only at a decision, never once per frame or per loop
@@ -152,6 +156,12 @@ namespace Siltline
                 duration=Current==Habit.Signal ? 1.32f : seconds*(.87f+((bits>>16)&255)*(.29f/255)-.1f*style.Drive);
                 age=0;
                 wait=style.Interval*(.54f+(bits>>24)*(.88f/255))*(prone ? .47f : holding ? .68f : 1);
+                if (prone)
+                {
+                    // Sample focus once so a new alert can't redirect a look mid-turn.
+                    focus=(relaxed ? 0 : .45f)+(bits&63)*(.55f/63);
+                    duration+=Current==Habit.Recheck ? .42f : .3f*focus;
+                }
             }
 
             // Eyes precede the shoulders. Chest is the parent of both arm
@@ -159,6 +169,18 @@ namespace Siltline
             public Vector3 Express(BearingStyle style,float speed,float effort,ref Vector3 torso,ref Vector3 head)
             {
                 if (Current is Habit.None or Habit.Signal) return Vector3.zero;
+                if (prone)
+                {
+                    // Let a longer look hold still at the top. On a second
+                    // look only the head turns back, keeping the elbow loaded.
+                    float strength=emphasis*(1-speed);
+                    float peek=strength*Stroke(age,0,.31f-.16f*focus,duration-.6f,duration-.16f);
+                    if (Current==Habit.Recheck) peek*=1-.52f*Envelope(age-.39f,.17f,.39f);
+                    float lean=strength*Stroke(age,.14f,.54f-.18f*focus,duration-.42f,duration);
+                    head+=new Vector3(-4+11*focus,side*(14+11*focus+style.Sweep*.5f),side*(5-3*focus))*peek;
+                    torso+=new Vector3(6+6*focus,side*(4+11*focus),-side*(3+6*focus))*lean;
+                    return Vector3.zero;
+                }
                 float t=age/duration;
                 float weight=emphasis*(1-.74f*speed);
                 float glance=weight*Stroke(t,0,.17f,.57f,1);
@@ -199,19 +221,9 @@ namespace Siltline
                             glance+=weight*(.49f*Envelope(t-.51f,.16f,.42f)-.52f*Envelope(t-.21f,.19f,.35f));
                             head.x-=9*follow;
                         }
-                        if (prone)
-                        {
-                            // Look first, push up on one elbow, then let the
-                            // chest settle a little after the gaze returns.
-                            head+=new Vector3(7,side*(25+style.Sweep*.5f),side*5)*glance;
-                            torso+=new Vector3(12,side*15,-side*9)*follow;
-                        }
-                        else
-                        {
-                            head.x+=style.Lift*glance;
-                            head.y+=side*style.Sweep*glance;
-                            torso.y+=side*style.Sweep*.38f*follow;
-                        }
+                        head.x+=style.Lift*glance;
+                        head.y+=side*style.Sweep*glance;
+                        torso.y+=side*style.Sweep*.38f*follow;
                         break;
                 }
                 return Vector3.zero;

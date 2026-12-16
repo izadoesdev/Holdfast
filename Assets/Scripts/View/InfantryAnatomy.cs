@@ -110,5 +110,36 @@ namespace Siltline
             float folded=upper*upper+lower*lower+2*upper*lower*(leg ? KneeCos : ElbowCos);
             return Mathf.Min(upper+lower-.0001f,Mathf.Sqrt(Mathf.Max(folded,distanceSquared)));
         }
+
+        static Vector3 ElbowCentre(Transform[] bones) => (bones[6].position+bones[10].position)*.5f;
+
+        // Pivot the held frame about the planted sleeves instead of the waist.
+        // Use the shorter available reach for both hands, including mid-blend.
+        static void SupportArms(Figure f,Transform[] bones,Vector3 pivot,float weight)
+        {
+            var left=Reach.Glove(bones[6],bones[7]);
+            var right=Reach.Glove(bones[10],bones[11]);
+            var shift=(pivot-ElbowCentre(bones))*weight;
+            shift=Vector3.ClampMagnitude(shift,Mathf.Min(Slack(5,left),Slack(9,right)));
+            bones[^1].position+=shift;
+            Rest(5,left);
+            Rest(9,right);
+
+            float Slack(int i,Vector3 grip)
+            {
+                var arm=bones[i].position;
+                var elbow=bones[i+1].position;
+                float upper=(elbow-arm).magnitude,lower=(grip-elbow).magnitude;
+                float span=(grip-arm).magnitude;
+                return Mathf.Max(0,Mathf.Min(span-JointReach(upper,lower,0,false),upper+lower-span));
+            }
+
+            void Rest(int i,Vector3 grip)
+            {
+                var elbow=bones[i+1];
+                float pad=f.Fall.Surface.Support(elbow.position,.083f*f.Stature,out _);
+                FitChain(bones[i],elbow,grip,grip+shift,Vector3.up,pad,weight,rest:weight);
+            }
+        }
     }
 }
