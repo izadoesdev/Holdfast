@@ -746,33 +746,94 @@ namespace Siltline.Editor
 
         static void RetryWithReserves()
         {
-            var game=new Skirmish(Vale.Load(District.DryHollow),
-                new MatchRules(BattleMode.Conquest,rival:Difficulty.Easy),89);
-            game.EnableDuel();
-            var ai=game.Resident;
-            var ops=ai.Operations;
-            while (game.Ticks<60*60*Production.TicksPerSecond && game.Winner==0)
+            var vale=Vale.Load(District.DryHollow);
+            var rules=new MatchRules(BattleMode.Conquest,rival:Difficulty.Easy);
+            void Check(int spares,bool away=false)
             {
-                game.Tick();
-                if (ops.Count==0) continue;
-                var op=ops[^1];
-                if (op.Start!=game.Ticks || op.Groups<=2) continue;
-                bool previous=false;
-                for (int i=0;i<ops.Count-1;i++)
-                    if (ops[i].Key==op.Key && ops[i].Failed) previous=true;
-                int members=0,home=0;
-                foreach (var g in game.ResidentDesk.Units)
+                var game=new Skirmish(vale,rules,89);
+                var own=game.Rival;
+                var desk=game.ResidentDesk;
+                var ai=game.Resident;
+                var ops=ai.Operations;
+                // The first two Line groups guard home and hold the latest stop.
+                int guardId=desk.Units.Count;
+                for (int i=0;i<4+spares;i++)
                 {
-                    if (ai.Committed(g.Id)) members+=g.Present;
-                    else if (g.Ready && (g.Role is Role.Line or Role.Guard) &&
-                        Vector2.Distance(g.Position,game.Rival.Yard)<60) ++home;
+                    own.Personnel+=Profile.Roster[(int)Role.Line].Personnel;
+                    own.Supplies+=own.UnitCost(Role.Line);
+                    string error=game.Deploy(own,Role.Line,out _);
+                    Require(error==null,"Could not muster retry groups: "+error);
                 }
-                Require(op.Key>0 && previous && ai.Secured==3 && op.Groups<=4 && members<=24 && home>0,
-                    $"Unsafe retry at {op.Start} with {members} members, {home} guards, previous failure {previous}");
-                Debug.Log($"Conquest retry at {op.Start} with {op.Groups} groups, {members} members and {home} guards");
-                return;
+
+                int tick=1;
+                void Review(int elapsed,bool followOrders=false)
+                {
+                    if (followOrders)
+                        foreach (var d in ai.Orders)
+                            if (d.Group>=0) desk.Units[d.Group].Position=d.Point;
+                    tick+=elapsed;
+                    foreach (var g in desk.Units) g.ReportedAt=tick;
+                    ai.Think(desk,tick,planEconomy:false);
+                }
+
+                Review(0);
+                for (int i=0;i<3;i++)
+                {
+                    Require(ops.Count>0 && ops[^1].Start==tick && ops[^1].Kind==Approach.Stop,
+                        $"Expected checkpoint {i+1} before the base retry");
+                    Review(rules.ReviewInterval,followOrders:true); // Form up.
+                    Review(rules.ReviewInterval,followOrders:true); // Arrive.
+                    Review(400,followOrders:true); // Hold the uncontested stop.
+                }
+                int first=ops.Count-1;
+                Require(ai.Secured==3 && ops[first].Key>0 && ops[first].Groups==2 && ops[first].End<0,
+                    "Expected the opening pair to target a known base after three stops");
+                var guard=desk.Units[guardId];
+                void Retry(bool guardAway)
+                {
+                    // Leave the pair in place until the commander calls them back.
+                    int attempt=ops.Count-1;
+                    Review(rules.ReviewInterval);
+                    Review(1400);
+                    var failed=ops[attempt];
+                    Require(failed.Failed && failed.End==tick,"Stalled base attempt did not fail");
+                    if (guardAway) guard.Position=desk.Units[guardId+1].Position;
+                    Review(1800);
+                    var op=ops[^1];
+                    Require(ops.Count==attempt+2 && op.Start==tick && op.End<0 && op.Key>0 &&
+                        op.Key==failed.Key && desk.KnownBases.ContainsKey(op.Key-1),
+                        $"No new retry at the failed base with {spares} spare groups");
+                    int groups=0,members=0,home=0;
+                    foreach (var g in desk.Units)
+                    {
+                        if (ai.Committed(g.Id)) { ++groups; members+=g.Present; }
+                        else if (g.Ready && (g.Role is Role.Line or Role.Guard) &&
+                            Vector2.Distance(g.Position,own.Yard)<60) ++home;
+                    }
+                    int reserves=guardAway ? 0 : spares;
+                    float distance=Vector2.Distance(guard.Position,own.Yard);
+                    Require(groups==2+reserves && op.Groups==groups,
+                        $"Expected a pair plus {reserves} reserves on retry at {tick}, got {groups} groups, recorded {op.Groups}, guard {distance:F2} m from home");
+                    Require(guard.Ready && guard.ReportedAt==tick && !ai.Committed(guardId),"Retry lost the reported guard");
+                    Require(ai.Secured==3 && op.Groups<=4 && members<=24 && (guardAway ? home==0 : home>0),
+                        $"Unsafe retry at {op.Start} with {op.Groups} groups, {members} members, home guards {home}, {ai.Secured} stops");
+                    Require(op.Kind==ai.Chosen && op.Kind is Approach.Advance or Approach.Probe && !ai.Flanking,
+                        $"A retry with {op.Groups} groups selected {ai.Chosen} but executed {op.Kind}");
+                    Debug.Log($"Conquest base {op.Key} failed at {failed.End}, {op.Kind} retry at {op.Start} with "+
+                        $"{op.Groups} groups including {reserves} reserves, {members} members, home guards {home}, "+
+                        $"guard {distance:F2} m from home, {ai.Secured} stops");
+                }
+                Retry(away);
+                if (!away) return;
+                // Only the guard follows its order. The stalled pair must retry again.
+                var orders=ai.Orders.FindAll(d=>d.Group==guardId);
+                Require(orders.Count==1,"Expected the distant guard to be ordered home");
+                guard.Position=orders[0].Point;
+                Retry(false);
             }
-            throw new InvalidOperationException("Reserves never joined a retry at a known base");
+            Check(2);
+            Check(0);
+            Check(2,away:true);
         }
 
         static void NormalProgression(Vale vale)
