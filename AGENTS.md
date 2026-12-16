@@ -18,14 +18,14 @@ Use OpenAI Codex exclusively for Astra, including council seats. In T3 use `prov
 
 Find the root cause before patching a symptom. Trace consumers back to the owning rule, asset generator or shared state. Keep one implementation of the rule, simplify its callers and check both the failure and the recovery.
 
-Handle incoming reports promptly. Check for duplicate work, then send each open issue to its existing owner with the action, checks and evidence to return. The integrator verifies the result and sends viable combinations to the sole QA team. Keep replies brief and move to the next report without waiting or repeating the team’s investigation.
+Dispatch independent work in parallel as soon as it is clear. When reports pile up, send each issue to its existing owner with the action, checks and evidence to return. Use additional threads or subagents for uncovered work, with one writer per surface. Keep the lead free for decisions, integration and verification. Only shared builds and expensive checks need the serial slot. Send one final handoff per assignment and interrupt the lead sooner only for a blocker or a decision that changes the work.
 
 ## Handing work over
 
 1. Commit finished work on your branch with a message that says what changed for the player. Never leave it uncommitted.
 2. Rebase onto the latest `main` and keep both sides' intent when resolving conflicts.
 3. Ship small changes promptly. Workers do a quick diff review and only the cheapest focused check needed for their change. Send the handoff now; don't independently run full checks, player builds, captures or benchmarks unless assigned. State what was and wasn't tested.
-4. Send the lead thread your branch and commit hash with `t3_thread_send`. The lead hands the combined commit to the verification team, which shares one player across scenarios. Rerun only failures and affected checks after fixes. The lead reports the verified build and its scope.
+4. Return your branch, commit and evidence once. Use the delegated result when it reaches the lead automatically, otherwise use `t3_thread_send`. The lead hands the combined commit to the verification team, which shares one player across scenarios. Rerun only failures and affected checks after fixes. The lead reports the verified build and its scope.
 
 ## Batch verification
 
