@@ -103,6 +103,7 @@ namespace Siltline.Editor
             Vector2 Open(Vector2 near) => OpenGround(game,near);
             var start=Start(game);
             Dispatches(game.Map,start);
+            DelayedContacts(game.Map,start);
             var squad=game.StageCheck(1,Role.Line,start,"Squad 01");
             var second=game.StageCheck(1,Role.Line,Open(start+new Vector2(-30,-8)),"Squad 20");
             var medic=game.StageCheck(1,Role.Medic,Open(start+new Vector2(-40,10)),"Medic 01");
@@ -461,6 +462,47 @@ namespace Siltline.Editor
                 last=item.Serial;
             }
             Check(!reports.Log.Exists(item=>item.Serial==serial),"the first dispatch survived log eviction");
+        }
+
+        static void DelayedContacts(Battlefield map,Vector2 start)
+        {
+            var desk=new CommandPost { Net=new RadioNet() };
+            var calls=new List<RadioCall>();
+            desk.Net.Sent+=calls.Add;
+            var team=new Section(0,1,Role.Hauler,"Truck 01",start,-1,map,1);
+            desk.Register(team);
+            var group=desk.Units[0];
+            desk.Receive(new RollCall(team,1),1);
+            Sighting Seen(int key,int at,Vector2 offset) => new(key,at,team.Call,team.Position+offset,Vector2.up,Role.Line);
+
+            var old=Seen(41,100,Vector2.right*12);
+            desk.Receive(old,100);
+            team.Leader.Seen=old;
+            var pending=new RollCall(team,180);
+            team.Leader.Seen=null;
+            desk.ConfirmSurrender(new(){old.Key},old.Position,185,181);
+            desk.Receive(pending,190);
+            Check(group.ReportedAt==180 && !desk.Contacts.ContainsKey(old.Key) && !group.Contact && calls.Count==0,
+                "a delayed roll call announced a confirmed surrender as contact");
+
+            // One sighting aged out in transit. The other is recent but already surrendered.
+            team.Leader.Seen=Seen(old.Key,179,Vector2.right*12);
+            team.Leader.Heard=Seen(42,107,Vector2.up*24);
+            var earlier=new RollCall(team,191);
+            desk.Receive(earlier,192);
+            Check(group.ReportedAt==191 && !group.Contact && calls.Count==0,"stale or surrendered sighting reported as contact");
+
+            // At 84 ticks the replacement is still fresh, even without a map marker.
+            var fresh=Seen(42,110,Vector2.up*24);
+            team.Leader.Heard=fresh;
+            desk.Receive(new RollCall(team,193),194);
+            desk.Receive(earlier,194);
+            Check(group.Contact && group.ReportedAt==193 && calls.Count==1 && calls[0].Say==Say.Contact &&
+                calls[0].Count==1 && calls[0].Toward==fresh.Position-team.Position,"lost or mislocated the new contact");
+            var held=group.People;
+            desk.ConfirmSurrender(new(){fresh.Key},fresh.Position,194,193);
+            Check(!group.Contact && held[0].Shared?.Key==fresh.Key && calls.Count==1,
+                "late confirmation left contact active or rewrote the report");
         }
 
         static void FightTiming()

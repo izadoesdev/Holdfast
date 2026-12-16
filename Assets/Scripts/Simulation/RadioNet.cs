@@ -146,12 +146,12 @@ namespace Siltline
                 fatigue+=p.Fatigue;
                 if (p.Pinned) ++pinned;
                 if (p.Duty==Duty.SeekingShelter) ++shelter;
-                Threat(p.Direct,report.At);
-                Threat(p.Shared,report.At);
+                Threat(p.Direct);
+                Threat(p.Shared);
             }
-            void Threat(Sighting? seen,int at)
+            void Threat(Sighting? seen)
             {
-                if (seen is not { } s || at-s.At>=85 || !keys.Add(s.Key)) return;
+                if (seen is not { } s || !desk.IsContact(s,now) || !keys.Add(s.Key)) return;
                 var offset=s.Position-report.AtPoint;
                 if (offset.sqrMagnitude>260*260) return;
                 threats.Add(offset);

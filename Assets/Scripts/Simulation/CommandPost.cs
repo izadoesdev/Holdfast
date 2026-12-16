@@ -55,6 +55,19 @@ namespace Siltline
         readonly HashSet<int> surrendered=new();
         internal readonly List<(int key,Vector2 point,int until)> WhiteFlags=new();
         internal bool Surrendered(int key) => surrendered.Contains(key);
+
+        // A roll call can arrive before the map marker, or after a surrender.
+        internal bool IsContact(in Sighting seen,int now) =>
+            Sighting.Recent(seen.At,-1,now) && !Surrendered(seen.Key);
+
+        bool HasContact(ReadOnlySpan<PersonReport> people,int now)
+        {
+            foreach (ref readonly var p in people)
+                if (p.Direct is { } direct && IsContact(direct,now) ||
+                    p.Shared is { } shared && IsContact(shared,now)) return true;
+            return false;
+        }
+
         internal void ConfirmSurrender(List<int> keys,Vector2 point,int now,int observedAt)
         {
             if (Surrendered(keys[0])) return;
@@ -63,6 +76,9 @@ namespace Siltline
                 surrendered.Add(key);
                 Contacts.Remove(key);
             }
+            // Withdraw those keys without ageing unrelated reports or changing their snapshots.
+            foreach (var g in Units)
+                if (g.Contact) g.Contact=HasContact(g.Reports,g.ReceivedAt);
             WhiteFlags.Add((keys[0],point,now+8*Production.TicksPerSecond));
             ReviewPending=true;
             LogAt(now,"Enemy surrendered / "+Skirmish.Grid(point),true,point,observedAt);
@@ -186,9 +202,10 @@ namespace Siltline
                 return;
             }
             bool first = g.ReportedAt < 0;
+            bool contact = HasContact(report.People,now);
             // Strength and movement follow from member conditions and duties below.
             ReviewPending = ReviewPending || first || report.Safe || report.At-g.ReportedAt>=240 ||
-                report.Number!=g.Acknowledged || report.AtPoint!=g.Position || report.Contact!=g.Contact ||
+                report.Number!=g.Acknowledged || report.AtPoint!=g.Position || contact!=g.Contact ||
                 report.Working!=g.Busy || report.Paused!=g.WorkPaused || report.Reply!=g.Reply ||
                 report.Garrison!=g.Garrison || report.Held!=g.Held || report.Entry.Active!=g.Entry.Active ||
                 report.Number>=g.Issued && report.Destination!=g.Destination;
@@ -272,7 +289,7 @@ namespace Siltline
             g.Wounded = report.Wounded;
             g.Dead=report.Dead;
             if (g.LostAt<0 && g.Dead==report.People.Length) g.LostAt=now;
-            g.Contact = report.Contact;
+            g.Contact = contact;
             g.EnRoute = report.Moving;
             g.OnMission=report.OnMission;
             g.Acknowledged = report.Number;
@@ -298,7 +315,7 @@ namespace Siltline
         internal readonly EntryReport Entry;
         public readonly OrderReply Reply;
         public bool Unable => Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short or OrderReply.HeldUp;
-        public readonly bool Safe, Surrendered, Contact, Moving, Working, Paused, OnMission, FieldStation;
+        public readonly bool Safe, Surrendered, Moving, Working, Paused, OnMission, FieldStation;
         public readonly Vector2 AtPoint, Destination;
         public readonly string Response, GarrisonName;
         public readonly PersonReport[] People;
@@ -326,7 +343,7 @@ namespace Siltline
             People = buffer ?? new PersonReport[s.People.Length];
             GarrisonName = null;
             Wounded = Present = Held = Dead = 0;
-            Contact = Moving = false;
+            Moving = false;
             Garrison = -1;
             Entry=default;
             for (int i = 0; i < People.Length; ++i)
@@ -342,7 +359,6 @@ namespace Siltline
                 if (p.Condition == Condition.Injured || p.Condition == Condition.Unable) ++Wounded;
                 if (s.Party >= 0 && (p.Position-Destination).sqrMagnitude > (AtPoint-Destination).sqrMagnitude)
                     AtPoint = p.Position;
-                if (Sighting.Recent(p.SawAt,p.HeardAt,tick)) Contact = true;
                 if (p.EnRoute) Moving=true;
                 if (p.Building >= 0 && (Garrison < 0 || Garrison == p.Building))
                 {
