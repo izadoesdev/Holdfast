@@ -185,7 +185,9 @@ namespace Siltline.Editor
 
         static void CheckSight(Battlefield map,Vector2 a,Vector2 b,float height,bool clear)
         {
-            if (map.ClearSight(a,height,b,height)!=clear || map.ClearSight(b,height,a,height)!=clear)
+            // Also walk the reverse line without the shared terrain cache.
+            if (map.ClearSight(a,height,b,height)!=clear || map.ClearSight(b,height,a,height)!=clear ||
+                map.ClearViewAt(b,map.Elevation(b)+height,a,map.Elevation(a)+height)!=clear)
                 throw new InvalidOperationException($"Wrong visibility between {a} and {b}, expected clear={clear}");
         }
 
@@ -223,6 +225,22 @@ namespace Siltline.Editor
             a=new Vector2(60,220);
             CheckSight(map,a,a+Vector2.one,1.9f,false);
             CheckSight(map,a,a+Vector2.one,2.1f,true);
+
+            // Travel west from a tile boundary. The line just clears the next
+            // tile at its edge and never enters either cell beyond the endpoints.
+            var west=new Vector2(80,224.5f);
+            var east=new Vector2(96,224.5f);
+            var lip=new Vector2(87.5f,224.5f);
+            map.BlockSite(west-Vector2.right*.5f,.2f,4);
+            map.BlockSite(east+Vector2.right*.5f,.2f,4);
+            map.BlockSite(lip,.2f,2);
+            if (map.ClearView(west,2.99f,east,1) || !map.ClearView(west,3,east,1))
+                throw new InvalidOperationException("Wrong clearance at a tile edge or endpoint");
+            int traces=map.SightTraces;
+            if (!map.ClearView(east,1,west,3) || map.SightTraces!=traces)
+                throw new InvalidOperationException("Failed to share the reverse line");
+            map.BlockSite(lip,.2f,2.01f);
+            if (map.ClearView(east,1,west,3)) throw new InvalidOperationException("Stale height at the tile edge");
 
             // On the lower slope the floor stays level above the downhill window.
             var farm=new Structure(0,"Farm",null,new Vector2(108,80),0,3.6f,map.Routes);

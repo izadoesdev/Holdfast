@@ -365,7 +365,7 @@ namespace Siltline
             }
             internal float Silhouette { get=>silhouette; set { silhouette=value; Update(); } }
             internal float Canopy { get=>canopy; set { canopy=value; Update(); } }
-            internal float Obstacle => Mathf.Max(canopy,silhouette);
+            internal readonly float Obstacle => Mathf.Max(canopy,silhouette);
             internal void Update()
             {
                 Top=Mathf.Max(Ceiling,Obstacle);
@@ -381,6 +381,7 @@ namespace Siltline
         ref SightCell EditSight(int cell)
         {
             ++sightRevision;
+            tileTops[Tile(cell%Width,cell/Width)]=float.PositiveInfinity;
             return ref sight[cell];
         }
         readonly ushort[,] fences = new ushort[Width*2,Height*2];
@@ -399,9 +400,24 @@ namespace Siltline
         // highest corner or a bridge deck, plus the most a trench's spoil
         // raises it. A sight line above it needs no exact height there.
         const float Spoil = .23f;
-        readonly bool[] dugTiles = new bool[(Width/4)*(Height/4)];
+        const int TileShift=2, TileSize=1<<TileShift, TileCount=(Width/TileSize)*(Height/TileSize);
+        readonly bool[] dugTiles = new bool[TileCount];
+        readonly float[] tileTops = new float[TileCount];
         readonly bool[] crossingRows = new bool[Height];
-        static int Tile(int x,int z) => (z>>2)*(Width/4)+(x>>2);
+        static int Tile(int x,int z) => (z>>TileShift)*(Width/TileSize)+(x>>TileShift);
+
+        // Cell ceilings already include the full spoil allowance. Only edits
+        // to scenery and walls can change a tile's bound, in either direction.
+        float RefreshTop(int x,int z)
+        {
+            float high=float.NegativeInfinity;
+            for (int j=z;j<z+TileSize;++j)
+            for (int i=x;i<x+TileSize;++i)
+                high=Mathf.Max(high,sight[j*Width+i].Top);
+            tileTops[Tile(x,z)]=high;
+            return high;
+        }
+
         // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
         readonly float[,] brush = new float[Width * 2 + 1, Height * 2 + 1];
         bool hasExcavation;
@@ -515,6 +531,9 @@ namespace Siltline
                 building.SetDoor(Routes,Yard);
                 Silhouette(building);
             }
+            for (int z=0;z<Height;z+=TileSize)
+            for (int x=0;x<Width;x+=TileSize)
+                RefreshTop(x,z);
             // Split the ground into pieces now, not in the first tick that asks.
             Routes.Prepare();
         }
@@ -941,6 +960,13 @@ namespace Siltline
 
         public bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
         {
+            // Opposite views share the solid trace, including the room at each end.
+            if (ReverseSight(a,aHeight,b,bHeight))
+            {
+                (a,b)=(b,a);
+                (aHeight,bHeight)=(bHeight,aHeight);
+                (from,into)=(into,from);
+            }
             int first=(int)a.y*Width+(int)a.x, second=(int)b.y*Width+(int)b.x;
             // The map width is a multiple of 128. Fold the high bits back in
             // so parallel streets do not all alias the same few cache entries.
@@ -1006,18 +1032,51 @@ namespace Siltline
             double CrossZ(double edge) => dz==0 ? double.PositiveInfinity : (edge-a.y)/dz;
             Vector2 Point(double t) => new((float)(a.x+dx*t),(float)(a.y+dz*t));
             double HeightAt(double t) => start+rise*t;
-            int x=(int)a.x,z=(int)a.y;
-            double enter=0;
-            while (enter<1)
+            int firstX=(int)a.x, firstZ=(int)a.y;
+            return Walk(firstX&~(TileSize-1),firstZ&~(TileSize-1),TileSize,0,1);
+
+            bool Walk(int x,int z,int size,double enter,double stop)
             {
-                // Recompute crossings from the original endpoints. At a corner advance
-                // both axes, since neither of the other two cells has any length here.
-                double tx=CrossX(dx>0 ? x+1 : x), tz=CrossZ(dz>0 ? z+1 : z);
-                double leave=Math.Min(1,Math.Min(tx,tz));
-                ref readonly var cell=ref sight[z*Width+x];
-                double low=HeightAt(enter);
-                if (leave>enter && cell.Top>low)
+                int stepX=dx>0 ? size : -size, stepZ=dz>0 ? size : -size;
+                int edgeX=dx>0 ? size : 0, edgeZ=dz>0 ? size : 0;
+                double tx=CrossX(x+edgeX), tz=CrossZ(z+edgeZ);
+                while (true)
                 {
+                    double leave=tx<tz ? tx : tz;
+                    if (leave>stop) leave=stop;
+                    if (leave>enter)
+                    {
+                        double low=start+rise*enter;
+                        if (size==1)
+                        {
+                            ref readonly var cell=ref sight[z*Width+x];
+                            if (cell.Top>low && !ClearCell(in cell,x,z,low,enter,leave)) return false;
+                        }
+                        else
+                        {
+                            float top=tileTops[Tile(x,z)];
+                            if (top==float.PositiveInfinity) top=RefreshTop(x,z);
+                            // Entry is the lowest point. Start from the clamped origin
+                            // to avoid rounding a corner into the wrong cell. Earlier
+                            // crossings advance without testing cells before entry.
+                            if (top>low && !Walk(Mathf.Clamp(firstX,x,x+size-1),Mathf.Clamp(firstZ,z,z+size-1),
+                                1,enter,leave)) return false;
+                        }
+                        enter=leave;
+                    }
+                    if (enter>=stop) return true;
+                    // Only the crossed axis needs a new parameter. Recompute from
+                    // the original endpoint so exact corners still advance both.
+                    if (tx==leave) { x+=stepX; tx=(x+edgeX-(double)a.x)/dx; }
+                    if (tz==leave) { z+=stepZ; tz=(z+edgeZ-(double)a.y)/dz; }
+                }
+            }
+
+            bool ClearCell(in SightCell cell,int x,int z,double low,double enter,double stop)
+            {
+                do
+                {
+                    double leave=stop;
                     Vector2 Below(float height) => Point(HeightAt(leave)<=height ? leave : (height-(double)start)/rise);
                     // A facade can share a cell with the pavement outside it.
                     if (cell.Walls!=null)
@@ -1057,12 +1116,12 @@ namespace Siltline
                         bool deck=crossingRows[z] && Bridge(Point((enter+leave)*.5));
                         if (!ClearGround(enter,leave,cut,deck)) return false;
                     }
-                }
-                if (leave==tx) x+=Math.Sign(dx);
-                if (leave==tz) z+=Math.Sign(dz);
-                enter=leave;
+                    if (leave==stop) return true;
+                    enter=leave;
+                    low=HeightAt(enter);
+                } while (cell.Top>low);
+                return true;
             }
-            return true;
 
             bool ClearGround(double lo,double hi,bool cut,bool deck)
             {
