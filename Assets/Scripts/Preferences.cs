@@ -99,7 +99,8 @@ namespace Siltline
             var ids=new List<int>{0};
             var labels=new List<string>{"Auto"};
             Rates.Clear();
-            Rates.Add(default);
+            // Unity's SetResolution overload without a preferred rate passes 0/1.
+            Rates.Add(new RefreshRate { denominator=1 });
             foreach (var mode in Screen.resolutions)
             {
                 if (mode.width!=width || mode.height!=height) continue;
@@ -109,8 +110,10 @@ namespace Siltline
                 Rates.Add(mode.refreshRateRatio);
                 labels.Add($"{mode.refreshRateRatio.value:0.##} Hz");
             }
-            Refresh=new Preference("RefreshMilliHz","Refresh rate","Only exclusive fullscreen can change the monitor's refresh rate.",0,ids.ToArray(),labels.ToArray());
-            if (Pages!=null && Application.platform!=RuntimePlatform.WebGLPlayer) Pages[0].rows[2]=Refresh;
+            var next=new Preference("RefreshMilliHz","Refresh rate","Only exclusive fullscreen can change the monitor's refresh rate.",0,ids.ToArray(),labels.ToArray());
+            int row=Video==null ? -1 : System.Array.IndexOf(Video,Refresh);
+            if (row>=0) Video[row]=next;
+            Refresh=next;
         }
 
         internal readonly Preference
@@ -182,7 +185,7 @@ namespace Siltline
             Modifier=Toggle("ModifierOrders","Ctrl / Cmd click","Treat Ctrl or Command plus left click as a right-click order.");
 
         internal readonly (string name,Preference[] rows)[] Pages;
-        internal readonly Preference[] Graphics;
+        internal readonly Preference[] Video,Graphics;
         internal static readonly string[] PresetNames={"Low","Medium","High","Ultra"};
         // Choice indices in Graphics order. Presets leave screen mode, UI and
         // color calibration alone. Derive the highlight from the actual values.
@@ -220,11 +223,12 @@ namespace Siltline
         internal Preferences()
         {
             UpdateRates();
+            Video=Application.platform==RuntimePlatform.WebGLPlayer ?
+                new[]{Frames,Scale,Stats} : new[]{Window,Size,Refresh,Frames,Scale,Stats};
             Graphics=new[]{Textures,ShadowMap,Distance,Scenery,Foliage,Particles};
             Pages=new[]
             {
-                ("Video",Application.platform==RuntimePlatform.WebGLPlayer ?
-                    new[]{Frames,Scale,Stats} : new[]{Window,Size,Refresh,Frames,Scale,Stats}),
+                ("Video",Video),
                 ("Graphics",Graphics),
                 ("Effects",new[]{Lighting,Post,Bloom,Exposure,Contrast}),
                 ("Audio",new[]{Mute,Volume,Combat,Effects,Voices,Chatter,Selection,Orders,Errors,Results}),

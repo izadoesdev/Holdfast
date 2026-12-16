@@ -196,11 +196,16 @@ namespace Siltline
                 1 => FullScreenMode.FullScreenWindow,
                 _ => FullScreenMode.Windowed
             };
-            var desktop=Screen.currentResolution;
             int size=prefs.Size.Value;
-            bool window=mode==FullScreenMode.Windowed;
-            int width=size!=0?size/10000:window?Screen.width:desktop.width;
-            int height=size!=0?size%10000:window?Screen.height:desktop.height;
+            if (size==0 && mode==FullScreenMode.Windowed)
+            {
+                // While fullscreen, Screen.width and height are not the window size.
+                if (Screen.fullScreenMode!=mode) Screen.fullScreenMode=mode;
+                return;
+            }
+            var desktop=Screen.currentResolution;
+            int width=size!=0?size/10000:desktop.width;
+            int height=size!=0?size%10000:desktop.height;
             if (mode==FullScreenMode.ExclusiveFullScreen)
                 Screen.SetResolution(width,height,mode,prefs.Rates[prefs.Refresh.Selected]);
             else if (mode!=Screen.fullScreenMode || width!=Screen.width || height!=Screen.height)
