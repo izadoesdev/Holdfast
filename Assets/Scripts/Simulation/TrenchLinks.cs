@@ -808,9 +808,11 @@ namespace Siltline
                 if (g.Safe) continue;
                 bool moving=selection.Contains(g);
                 if (!moving && g.TrenchPosts!=null && g.Ready && KeepClaims(g)) reservedLine.AddRange(g.TrenchPosts);
+                // ResolveBodies still sees a casualty until a carrier takes them away.
                 foreach (ref readonly var person in g.Reports)
-                    if ((!moving || person.Condition==Condition.Unable) && person.Building<0 && person.OnField &&
-                        Map.CutWeight(person.Position)>1.09f) reservedLine.Add(person.Position);
+                    if ((!moving || person.Condition is Condition.Unable or Condition.Dead) && person.Building<0 &&
+                        !person.Recovered && person.Duty!=Duty.Evacuated && Map.CutWeight(person.Position)>1.09f)
+                        reservedLine.Add(person.Position);
             }
         }
 

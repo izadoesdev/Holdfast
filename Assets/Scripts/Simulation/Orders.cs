@@ -201,6 +201,15 @@ namespace Siltline
             var payload=new LanHash(RadioEvent.Order);
             payload.Add(serial); payload.Order(record.Details); payload.Add(job?.Ticket ?? -1);
             payload.Add(at); payload.Add(arrival); payload.Add(run); payload.Add(finishCare);
+            int reported=0;
+            if (posts!=null)
+            {
+                // The next roll call can overtake this order. Keep the slots
+                // counted in the preview, without retaining a radio buffer.
+                for (int i=0;i<record.Reports.Length;i++)
+                    if (record.Reports[i].Condition is not (Condition.Dead or Condition.Unable)) reported|=1<<i;
+                payload.Add(reported);
+            }
             network.Send(s,Supported(s),payload,() =>
             {
                 if (!ReceiveOrder(s,record,serial,network,building:building)) return;
@@ -259,25 +268,13 @@ namespace Siltline
                         s.MarchOrder=serial;
                         s.RunOrder=run ? serial : -1;
                         var forward=s.Heading==Vector2.zero ? guide.Facing : s.Heading;
-                        int end=s.People.Length;
                         if (posts==null) AssignMarch(s,forward,at);
                         else
                         {
                             s.TrenchOrder=serial;
-                            // A recruit can precede the acting leader on the roll.
-                            int index=1;
-                            foreach (var p in s.People)
-                            {
-                                p.MarchOffset=Vector2.zero;
-                                p.MarchGoal=p.Position;
-                                if (!p.Mobile) continue;
-                                if (p==guide) p.MarchGoal=at;
-                                else if (index<posts.Length) p.MarchGoal=posts[index++];
-                                // A recovered member's waiting spot is not a post.
-                                else end=Mathf.Min(end,p.Slot);
-                            }
+                            AssignPosts(s,guide,posts,reported);
                         }
-                        UncrossMarch(s,end);
+                        if (posts==null || posts.Length>1) UncrossMarch(s,guide,posts!=null);
                     }
                     for (int i = 0; i < s.People.Length; ++i)
                     {
@@ -285,17 +282,18 @@ namespace Siltline
                         Vector2 point = s.MarchOrder==serial ? person.MarchGoal :
                             person==guide ? s.Destination : halt ? person.Position : at+s.Slot(i,heading,serial);
                         if (job != null) point = WorkSpot(job,s,i);
-                        // A halt follows the walker until the order arrives.
-                        Vector2? target=halt && s.Stats.Human ? null : point;
+                        // A halt or an unassigned walker stops wherever the message arrives.
+                        bool unassigned=posts!=null && point==default;
+                        Vector2? target=(halt && s.Stats.Human || unassigned) ? null : point;
                         if (person == guide)
                         {
-                            if (!person.Accept(Map,point,serial))
+                            if (!person.Accept(Map,target ?? person.Position,serial))
                             {
                                 s.Respond("Cannot reach destination",OrderReply.Unreachable);
                                 EndApproach(s,stuck:true);
                                 break;
                             }
-                            if (person.Short)
+                            if (person.Short && !unassigned)
                             {
                                 float gap = (person.Destination-(posts==null ? at : point)).magnitude;
                                 s.Respond($"Stopping {gap:F0} m short: no way through",OrderReply.Short);
@@ -308,6 +306,27 @@ namespace Siltline
                 }
                 network.Report(s,Supported(s));
             });
+        }
+
+        static void AssignPosts(Section s,Person guide,Vector2[] posts,int reported)
+        {
+            int next=0;
+            bool Expected(Person p) => (reported & (1<<p.Slot))!=0;
+            void Assign(Person p)
+            {
+                if (next<posts.Length) p.MarchGoal=posts[next++];
+            }
+            foreach (var p in s.People) p.MarchOffset=p.MarchGoal=default;
+            if (Expected(guide)) Assign(guide);
+            foreach (var p in s.People)
+                if (p!=guide && p.Mobile && Expected(p)) Assign(p);
+            // A returning member can fill a vacancy. Keep any remaining
+            // place for a walker who went down while the order travelled.
+            if (!Expected(guide)) Assign(guide);
+            foreach (var p in s.People)
+                if (p!=guide && p.Mobile && !Expected(p)) Assign(p);
+            foreach (var p in s.People)
+                if (p.Health==Condition.Unable && Expected(p)) Assign(p);
         }
 
         // Reserve distinct, mutually accessible endpoints before the local
@@ -351,43 +370,93 @@ namespace Siltline
 
         readonly List<Vector2> guidePath=new();
 
-        void UncrossMarch(Section s,int end)
+        // Measure both sets of stations on the same walk, including anyone
+        // already around a corner. The file can extend past either end.
+        float AlongTrench(Vector2 from,Vector2 point)
         {
-            // Inside one run, pinning the guide to the click can force two
-            // neighbours to pass even when both already stand on ordered posts.
-            var fixedGuide=s.Leader;
-            bool trench=s.TrenchOrder==s.LastOrder;
-            int first=trench ? 0 : fixedGuide.Slot+1;
-            var enter=Vector2.zero;
-            var leave=Vector2.zero;
-            if (trench && trenchPaths.Plan(Map,fixedGuide.Position,fixedGuide.MarchGoal,guidePath))
+            float length=0, at=0, best=float.PositiveInfinity;
+            for (int i=0;i<guidePath.Count;i++)
             {
-                // Around a hairpin, the front of the file has to take the
-                // far end of the return leg, even if it looks further away.
-                if (guidePath.Count>1)
+                var leg=guidePath[i]-from;
+                float span=leg.magnitude;
+                if (span==0) continue;
+                var axis=leg/span;
+                float along=Vector2.Dot(point-from,axis);
+                if (i>0) along=Mathf.Max(0,along);
+                if (i+1<guidePath.Count) along=Mathf.Min(span,along);
+                float gap=(point-from-axis*along).sqrMagnitude;
+                if (gap<best)
                 {
-                    enter=(guidePath[0]-fixedGuide.Position).normalized;
-                    leave=(fixedGuide.MarchGoal-guidePath[guidePath.Count-2]).normalized;
+                    best=gap;
+                    // A reversal can leave the next walker just past a turn
+                    // outside this path. Measure back from the bend there.
+                    at=i==0 ? span-(point-guidePath[i]).magnitude :
+                        i==guidePath.Count-1 ? length+(point-from).magnitude : length+along;
                 }
-                fixedGuide=null;
+                length+=span;
+                from=guidePath[i];
             }
+            return at;
+        }
+
+        void UncrossMarch(Section s,Person guide,bool trench)
+        {
+            int first=trench ? 0 : guide.Slot+1;
+            bool Eligible(Person p) => trench ? p.MarchGoal!=default : p.Mobile;
+            // The leader may be off the floor, or already standing on the
+            // click. Span the file with one walk before assigning any routes.
+            bool linked=false;
+            float longest=-1;
+            Vector2 from=default,to=default;
+            if (trench)
+                foreach (var p in s.People)
+                {
+                    if (!Eligible(p) || !p.Mobile || Map.CutWeight(p.Position)<Battlefield.TrenchFloor) continue;
+                    float distance=longest;
+                    var far=p.Position;
+                    foreach (var q in s.People)
+                    {
+                        if (!Eligible(q)) continue;
+                        float gap=(q.MarchGoal-p.Position).sqrMagnitude;
+                        // A station closed during delivery still belongs to
+                        // its walker, but cannot describe the file's turns.
+                        if (gap<=distance || !Map.Routes.Free(q.MarchGoal,Travel.Foot)) continue;
+                        distance=gap;
+                        far=q.MarchGoal;
+                    }
+                    if (distance<=longest) continue;
+                    if (TrenchWalk.Open(Map,p.Position,far)) { linked=true; continue; }
+                    longest=distance;
+                    from=p.Position;
+                    to=far;
+                }
+            bool bent=longest>=0 && trenchPaths.Plan(Map,from,to,guidePath);
+            linked|=bent;
+            int count=bent ? s.People.Length : 0;
+            System.Span<float> start=stackalloc float[count], finish=stackalloc float[count];
+            if (bent)
+                foreach (var p in s.People)
+                    if (Eligible(p))
+                    {
+                        start[p.Slot]=AlongTrench(from,p.Position);
+                        finish[p.Slot]=AlongTrench(from,p.MarchGoal);
+                    }
             bool swapped;
             do
             {
                 swapped=false;
-                for (int i=first;i<end;i++)
+                for (int i=first;i<s.People.Length;i++)
                 {
                     var a=s.People[i];
-                    if (a==fixedGuide || !a.Mobile) continue;
-                    for (int j=i+1;j<end;j++)
+                    if (!Eligible(a) || a==guide && !linked) continue;
+                    for (int j=i+1;j<s.People.Length;j++)
                     {
                         var b=s.People[j];
-                        if (b==fixedGuide || !b.Mobile) continue;
-                        var start=a.Position-b.Position;
-                        var finish=a.MarchGoal-b.MarchGoal;
-                        float order=enter==Vector2.zero ? Vector2.Dot(start,finish) :
-                            Vector2.Dot(start,enter)*Vector2.Dot(finish,leave);
+                        if (!Eligible(b) || b==guide && !linked) continue;
+                        float order=bent ? (start[i]-start[j])*(finish[i]-finish[j]) :
+                            Vector2.Dot(a.Position-b.Position,a.MarchGoal-b.MarchGoal);
                         if (order>=-.01f) continue;
+                        if (bent) (finish[i],finish[j])=(finish[j],finish[i]);
                         (a.MarchGoal,b.MarchGoal)=(b.MarchGoal,a.MarchGoal);
                         (a.MarchOffset,b.MarchOffset)=(b.MarchOffset,a.MarchOffset);
                         swapped=true;
@@ -396,15 +465,39 @@ namespace Siltline
             } while (swapped);
         }
 
+        readonly Dictionary<Group,(int cuts,int foot,int leader,Vector2 from,bool covered)> trenchCourses=new();
+
         // Project a plan using only the company's own report and public terrain.
-        // Recompute on an order or terrain edit, not for every rendered label.
         public void UpdateCourse(Group record)
         {
             if (!record.ActiveOrder || record.Party>=0 || record.Order is Intent.Hold or Intent.SupplyWait)
             {
+                if (trenchCourses.Count>0) trenchCourses.Remove(record);
                 record.ClearCourse();
                 return;
             }
+            bool covered=false;
+            if (record.TrenchPosts!=null && Map.CutWeight(record.Position)>=Battlefield.TrenchFloor)
+            {
+                // A roll call can put a new guide on the floor. A fresh cut
+                // can join two runs without changing the foot navigation grid.
+                int foot=Map.Routes.RevisionOf(Travel.Foot);
+                bool cached=trenchCourses.TryGetValue(record,out var prior);
+                covered=prior.covered;
+                bool moved=prior.from!=record.Position;
+                if (!cached || record.CourseRevision<0 || prior.leader!=record.LeaderSlot || prior.foot!=foot ||
+                    (!covered && (prior.cuts!=Map.Cuts.Count ||
+                        moved && !TrenchWalk.Open(Map,prior.from,record.Position))) ||
+                    (covered && (record.Course.Count==0 || moved && !TrenchWalk.Open(Map,record.Position,record.Course[0]))))
+                {
+                    if (covered || cached && prior.leader!=record.LeaderSlot) record.ClearCourse();
+                    covered=trenchPaths.Plan(Map,record.Position,record.Destination,record.Course);
+                    trenchCourses[record]=(Map.Cuts.Count,foot,record.LeaderSlot,record.Position,covered);
+                }
+                else if (moved) trenchCourses[record]=(prior.cuts,foot,prior.leader,record.Position,covered);
+                if (covered) record.CourseRevision=Map.Routes.Revision;
+            }
+            else if (trenchCourses.Count>0 && trenchCourses.Remove(record)) record.ClearCourse();
             if (record.CourseRevision!=Map.Routes.Revision)
             {
                 bool open=record.CourseRevision>=0 && record.Course.Count>0;
@@ -414,13 +507,11 @@ namespace Siltline
                     open=Map.Routes.OpenSegment(from,record.Course[i],record.Stats.Travel);
                     from=record.Course[i];
                 }
-                if (!open && (record.TrenchPosts==null || !trenchPaths.Plan(Map,record.Position,record.Destination,record.Course)))
-                    Map.Routes.Plan(record.Position,record.Destination,record.Stats.Travel,record.Course);
+                if (!open) Map.Routes.Plan(record.Position,record.Destination,record.Stats.Travel,record.Course);
                 record.CourseRevision=Map.Routes.Revision;
             }
             while (record.Course.Count>1 && (record.Position-record.Course[0]).sqrMagnitude<12 &&
-                (record.TrenchPosts==null || Map.CutWeight(record.Position)<Battlefield.TrenchFloor ||
-                    TrenchWalk.Open(Map,record.Position,record.Course[1])))
+                (!covered || TrenchWalk.Open(Map,record.Position,record.Course[1])))
                 record.Course.RemoveAt(0);
         }
 
