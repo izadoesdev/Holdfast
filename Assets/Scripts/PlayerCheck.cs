@@ -2638,7 +2638,7 @@ namespace Siltline
                 void CheckRow(int i,(Action,int) expected)
                 {
                     var center=(vertices[i]+vertices[i+2])*.5f;
-                    Vector2 point=lens.WorldToScreenPoint(hud.rectTransform.TransformPoint(center));
+                    Vector2 point=hud.canvas.worldCamera.WorldToScreenPoint(hud.rectTransform.TransformPoint(center));
                     var hit=hud.Hit(point,out bool label);
                     string row=$"{lens.pixelWidth} {title} {(i==first?"title":"report")} at {point}";
                     Require(label && hit==expected ? null : $"{row} expected field {expected}, got {hit} (field={label})");
