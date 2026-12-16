@@ -15,7 +15,7 @@ namespace Siltline.Editor
         public static void Prepare()
         {
             foreach (string image in new[] { "Models/kit", "Rival", "Neutral", "Ground", "Canopy",
-                                             "HollowGround", "HollowCanopy", "Grit", "Wear", "Icons", "Print", "Print_Free" })
+                                             "HollowGround", "HollowCanopy", "Grit", "Wear", "Print", "Print_Free" })
                 PrepareTexture(image);
             var main = SetMaterial("Company", "Models/kit");
             SetMaterial("Opposition", "Rival");
@@ -116,7 +116,7 @@ namespace Siltline.Editor
             bool cutout = atlas && !normal;
             var scale = atlas || ground ? TextureImporterNPOTScale.ToLarger : TextureImporterNPOTScale.None;
             bool hud = image is "Print" or "Print_Free";
-            var compression = image == "Icons" || hud
+            var compression = hud
                 ? TextureImporterCompression.Uncompressed : TextureImporterCompression.CompressedHQ;
             if ((npot && importer.npotScale != scale) || importer.maxTextureSize < size ||
                 importer.anisoLevel != 4 || importer.alphaIsTransparency != alpha || importer.textureCompression != compression ||

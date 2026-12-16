@@ -12,6 +12,12 @@ import marks
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELD = ROOT/"Assets"/"Resources"/"Field"
+# Only the packed sheets belong in the player.
+EDITOR = ROOT/"Assets"/"Editor"
+PORTRAIT_DIR = EDITOR/"Portraits"
+CHART = EDITOR/"Chart.png"
+SNOW_CHART = EDITOR/"SnowChart.png"
+ICONS = EDITOR/"Icons.png"
 FONTS = ROOT/".art-tools"/"node_modules"/"@fontsource"
 PRINT = FIELD/"Print.png"
 FREE_PRINT = FIELD/"Print_Free.png"
@@ -57,8 +63,8 @@ def save(image, path):
 
 
 def maps():
-    yield "Alder Reach", (1040,640), load(FIELD/"Chart.png",(640,512))
-    yield "Frostmill", (1040,2732), load(FIELD/"SnowChart.png",(560,448))
+    yield "Alder Reach", (1040,640), load(CHART,(640,512))
+    yield "Frostmill", (1040,2732), load(SNOW_CHART,(560,448))
     # FieldChart.Survey restores the 5:4 aspect at every zoom.
     for name,y in [("DryHollow",2732),("WhiteBasin",2960)]:
         image = load(ROOT/"Art"/(name+".png"))
@@ -69,7 +75,7 @@ def portraits(names, cards=PORTRAITS):
     for i,name in enumerate(cards):
         if names and name not in names:
             continue
-        image = load(FIELD/"Portraits"/(name+".png"),PORTRAIT_SIZE)
+        image = load(PORTRAIT_DIR/(name+".png"),PORTRAIT_SIZE)
         yield name, (8+i%8*254,1196+i//8*254), image.resize((236,236),Image.Resampling.LANCZOS)
 
 
@@ -111,7 +117,7 @@ STROKES = {
 
 def icons():
     # FieldHud.Icon splits the grid below the portraits at slot 32.
-    source = load(FIELD/"Icons.png",(1024,512))
+    source = load(ICONS,(1024,512))
     for i in (*range(26), *STROKES):
         top,slot = (640,i) if i < 32 else (2732,i-32)
         x,y = slot%8*128,slot//8*128
