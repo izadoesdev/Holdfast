@@ -5,8 +5,8 @@ namespace Siltline
     // Reusable field mix, independent of the UI radio and simulation RNG.
     internal sealed class FieldAmbience
     {
-        enum Sound { Wind, River, Clearing, Song, Feed, Iris }
-        readonly FieldVoice wind, river, clearing, song, feed;
+        internal enum Sound { Wind, River, Clearing, Song, Feed, Iris, Rain }
+        readonly FieldVoice wind, river, clearing, song, feed, rain;
         internal readonly AudioClip Iris;
         public readonly FieldAcoustics Ear=new();
         public readonly FieldFoley Foley;
@@ -29,6 +29,7 @@ namespace Siltline
             }
             wind=Source(Sound.Wind,9);
             river=Source(Sound.River,7);
+            rain=Source(Sound.Rain,6);
             clearing=Source(Sound.Clearing,1);
             song=Source(Sound.Song,1);
             feed=Source(Sound.Feed,4);
@@ -36,15 +37,15 @@ namespace Siltline
             Foley=new FieldFoley(owner,Ear);
         }
 
-        static bool Loop(Sound kind) => kind is Sound.Wind or Sound.River or Sound.Feed;
+        static bool Loop(Sound kind) => kind is Sound.Wind or Sound.River or Sound.Feed or Sound.Rain;
 
-        static AudioClip Synthesize(Sound kind,float seconds)
+        internal static AudioClip Synthesize(Sound kind,float seconds)
         {
             bool loop=Loop(kind);
             const int rate=22050, blend=rate/4;
             var samples=new float[(int)(seconds*rate)];
             var random=new System.Random(217+(int)seconds);
-            float bass=0,mid=0,high=0,flutter=0,angle=0;
+            float bass=0,mid=0,high=0,flutter=0,angle=0,drop=0;
             for (int i=0;i<samples.Length+(loop ? blend : 0);i++)
             {
                 float t=(float)i/rate;
@@ -54,7 +55,14 @@ namespace Siltline
                 high+=(noise-high)*.5f;
                 flutter+=(noise-flutter)*.0009f;
                 float sound;
-                if (kind==Sound.Feed)
+                if (kind==Sound.Rain)
+                {
+                    // Brief bright drops over the softer wash of many distant ones.
+                    drop*=.99f;
+                    if (random.NextDouble()<.002) drop=.15f+.62f*Mathf.Abs(noise);
+                    sound=(mid-bass)*.24f+(high-mid)*(.11f+.46f*drop)+(noise-high)*.08f*drop;
+                }
+                else if (kind==Sound.Feed)
                 {
                     // Two soft beating harmonics under the wind. The same
                     // loop continues across zoom and palette changes.
@@ -129,6 +137,7 @@ namespace Siltline
         {
             wind.Source.Stop();
             river.Source.Stop();
+            rain.Source.Stop();
             clearing.Source.Stop();
             song.Source.Stop();
             feed.Source.Stop();
@@ -172,7 +181,14 @@ namespace Siltline
             if (start) voice.Source.Play();
         }
 
-        public void Update(Skirmish game,FieldCamera rig,float phase,bool stopped,bool muted,bool fast)
+        // The roof still carries a muted patter even when the ground is dry.
+        // Soil moisture and standing water outlast a shower and make no sound.
+        internal static (float gain,float cutoff) RainMix(Color sky,Color ground,float near,float volume) =>
+            ((.055f*sky.r+.11f*ground.r)*near*volume,ground.r>0 ? Mathf.Lerp(3000,9600,near) : 1450);
+
+        internal static float BirdSong(float falling) => Mathf.SmoothStep(1,0,Mathf.InverseLerp(.06f,.68f,falling));
+
+        public void Update(Skirmish game,FieldCamera rig,float phase,bool stopped,bool muted,bool fast,FieldEffects effects=null)
         {
             var map=game.Map;
             var at=rig.SoundFocus;
@@ -188,6 +204,7 @@ namespace Siltline
             {
                 wind.Release();
                 river.Release();
+                rain.Release();
                 clearing.Release();
                 song.Release();
                 feed.Release();
@@ -216,6 +233,16 @@ namespace Siltline
             float breeze=(.12f+.19f*near)*(.7f+.46f*gust)*Mathf.InverseLerp(150,92,span);
             wind.Set(breeze*air.Gain,air.Pan*.24f,air.Cutoff);
             if (!wind.Source.isPlaying) wind.Source.Play();
+            var sky=effects?.WeatherAt(at,phase) ?? Color.clear;
+            var ground=sky.r>0 ? effects.ContactWeather(at,phase) : Color.clear;
+            var shower=RainMix(sky,ground,near,FieldAudio.EffectsVolume);
+            if (shower.gain>0)
+            {
+                rain.Set(shower.gain,air.Pan*.12f,shower.cutoff);
+                if (!rain.Source.isPlaying) rain.Source.Play();
+            }
+            else if (FieldAudio.EffectsVolume<=0 && rain.Source.isPlaying) rain.Source.Stop();
+            else rain.Release();
             if (airborne && FieldAudio.EffectsVolume>0)
             {
                 float level=(.19f-.29f*near)*FieldAudio.EffectsVolume;
@@ -249,7 +276,12 @@ namespace Siltline
                     song.Source.timeSamples=phrase%3==0 ? song.Source.clip.samples/2 : 0;
                 }
             }
-            Local(song,songAt,songAt==default ? 0 : .058f*near*Landscape.DaylightFactor,36,sing);
+            // A listener stepping indoors doesn't dry the tree outside.
+            if (sing || song.Source.isPlaying)
+            {
+                float birds=songAt==default ? 0 : BirdSong(effects?.WeatherAt(songAt.Ground(),phase).r ?? 0);
+                Local(song,songAt,.058f*near*Landscape.DaylightFactor*birds,36,sing);
+            }
             Local(clearing,clearingAt,.72f*near,38,closest<38);
             paused=false;
         }
@@ -259,6 +291,7 @@ namespace Siltline
             Foley.Dispose();
             Object.Destroy(wind.Source.clip);
             Object.Destroy(river.Source.clip);
+            Object.Destroy(rain.Source.clip);
             Object.Destroy(clearing.Source.clip);
             Object.Destroy(song.Source.clip);
             Object.Destroy(feed.Source.clip);

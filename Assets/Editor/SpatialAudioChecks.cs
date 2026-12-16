@@ -307,8 +307,47 @@ namespace Siltline.Editor
             finally { UnityEngine.Object.DestroyImmediate(clip); }
         }
 
+        static void Rain()
+        {
+            var clip=FieldAmbience.Synthesize(FieldAmbience.Sound.Rain,6);
+            try
+            {
+                var samples=new float[clip.samples];
+                Check(clip.GetData(samples,0),"unreadable rain loop");
+                // Short impacts stand above a continuous, unclipped wash.
+                int window=clip.frequency/100;
+                float low=float.MaxValue,high=0;
+                for (int i=0;i+window<=samples.Length;i+=window)
+                {
+                    float energy=0;
+                    for (int j=i;j<i+window;j++)
+                    {
+                        Check(Mathf.Abs(samples[j])<1,"clipped or invalid raindrop");
+                        energy+=samples[j]*samples[j];
+                    }
+                    low=Mathf.Min(low,energy);
+                    high=Mathf.Max(high,energy);
+                }
+                Check(low>0 && high>2*low,"rain lost its background or distinct drops");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(clip); }
+
+            var storm=new Color(1,1,1);
+            var puddles=new Color(0,1,1);
+            var outside=FieldAmbience.RainMix(storm,storm,1,1);
+            var inside=FieldAmbience.RainMix(storm,Color.clear,1,1);
+            Check(inside.gain>0 && inside.gain<outside.gain && inside.cutoff<outside.cutoff,
+                "roof did not soften rain");
+            Check(FieldAmbience.RainMix(puddles,puddles,1,1).gain==0,"puddles kept the shower playing");
+            Check(FieldAmbience.RainMix(storm,storm,1,0).gain==0 &&
+                FieldAmbience.RainMix(storm,storm,0,1).gain==0,"muted or distant rain still audible");
+            Check(FieldAmbience.BirdSong(1)==0 && FieldAmbience.BirdSong(.3f)>0 &&
+                FieldAmbience.BirdSong(.3f)<FieldAmbience.BirdSong(0),"birds ignored the passing shower");
+        }
+
         public static void Run()
         {
+            Rain();
             MonoPan();
             Reports();
             HullContact();
