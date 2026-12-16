@@ -133,6 +133,7 @@ namespace Siltline
             nextError=0;
             pushed=Panel.Field;
             sampled=-1;
+            nextHeap=0; // the previous match's heap sample is not this match's peak
             nextFlush=Time.realtimeSinceStartupAsDouble+5;
             Progress();
             Sample();
@@ -269,18 +270,23 @@ namespace Siltline
                 if (flag.Owner!=town.Owner || flag.Claim!=town.Claim) Progress();
                 flag.Owner=town.Owner;
                 flag.Claim=town.Claim;
-                // On the next score tick an abandoned flag resets its counter
-                // and turns neutral. It stays empty until someone holds it again.
-                if (!flag.EmptyAt.HasValue && (town.VacantSeconds>=Town.Grace || town.Abandoned))
+                // Count from the start of grace until either side holds the flag again.
+                DiagKind kind;
+                if (flag.EmptyAt is int start)
                 {
-                    flag.EmptyAt=second;
-                    Record(DiagKind.ObjectiveEmpty,i,Town.Grace);
-                }
-                else if (flag.EmptyAt is int start && town.Owner!=0 && town.VacantSeconds==0)
-                {
-                    Record(DiagKind.ObjectiveRegained,i,Town.Grace+second-start);
+                    if (town.Owner==0 || town.VacantSeconds!=0) continue;
                     flag.EmptyAt=null;
+                    kind=DiagKind.ObjectiveRegained;
                 }
+                else
+                {
+                    if (town.VacantSeconds<Town.Grace && !town.Abandoned) continue;
+                    start=second-Town.Grace;
+                    flag.EmptyAt=start;
+                    kind=DiagKind.ObjectiveEmpty;
+                }
+                // The change belongs to the scoring second, even if observed several ticks later.
+                core.Record(new DiagEvent { Kind=kind, A=i, X=second-start, Seconds=second, Frame=Time.frameCount });
             }
 
             int injuries=0;

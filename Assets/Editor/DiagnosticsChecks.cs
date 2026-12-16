@@ -7,14 +7,14 @@ namespace Siltline.Editor
 {
     internal static class DiagnosticsChecks
     {
-        const int Hz=Production.TicksPerSecond;
+        const int Hz=Production.TicksPerSecond, VacancySeconds=90;
 
         [Serializable]
         sealed class Detail
         {
             public string k;
             public int a,b;
-            public float x;
+            public float t,x;
         }
 
         static void Require(bool ok,string detail)
@@ -76,8 +76,11 @@ namespace Siltline.Editor
                     var events=Events(folder);
                     Require(sent>voices.Spoken && events.Exists(e=>e.k=="radio_traffic" && e.a==sent && e.b==sent),
                         "sent calls missing or counted twice");
-                    Require(events.FindAll(e=>e.k=="objective_empty" && e.a==0 && e.x>=Town.Grace).Count==1 &&
-                        events.FindAll(e=>e.k=="objective_regained" && e.a==0 && e.x>Town.Grace).Count==1,"vacancy or recovery");
+                    var empty=events.FindAll(e=>e.k=="objective_empty" && e.a==0);
+                    var regained=events.FindAll(e=>e.k=="objective_regained" && e.a==0);
+                    Require(empty.Count==1 && regained.Count==1,"missing or duplicate vacancy or recovery");
+                    Require(empty[0].x==Town.Grace && regained[0].x==VacancySeconds &&
+                        regained[0].t-empty[0].t==VacancySeconds-Town.Grace,"vacancy or recovery timing");
                     Require(events.FindAll(e=>e.k=="unit_stuck" && e.a==unit.Id && e.x>=30).Count==1,"new group's stalled order");
                     Require(events.Exists(e=>e.k=="truck_order_failed" && e.a==(int)Request.Assign),"failed assignment");
                     Require(events.FindAll(e=>e.k=="truck_retry").Count==1,"blocked route missed or counted repeatedly");
@@ -153,20 +156,25 @@ namespace Siltline.Editor
             // The replay clock holds the actual move in place. Advance the real
             // flag through capture, abandonment and recapture, then leave it alone.
             var town=game.Towns[0];
-            int vacantThrough=Town.Seconds+Town.Grace+1;
-            int capturedAgain=vacantThrough+Town.Seconds;
+            // Both captures take the same time. Start the second one 90 s after the first.
+            int capturedAgain=Town.Seconds+VacancySeconds;
             var position=unit.Position;
             long allocated=0;
+            int ticks=0;
             for (int i=1;i<=(capturedAgain+182)*Hz;++i)
             {
                 game.AdvancePoseClock();
                 if (i%Hz==0 && i/Hz<=capturedAgain)
-                    town.Advance(i/Hz<=Town.Seconds || i/Hz>vacantThrough,false);
+                    town.Advance(i/Hz<=Town.Seconds || i/Hz>VacancySeconds,false);
+                // At 4x the first frame to see grace expire can be three ticks late.
+                ++ticks;
+                if (town.VacantSeconds==Town.Grace && ticks<FieldGame.MaxSpeed) continue;
                 // Keep the real-time interval below one disk flush, including
                 // several heap samples. Growth and first calls ran in the opening.
                 long before=GC.GetAllocatedBytesForCurrentThread();
-                watch.Frame(i*.0005,16,false,.5,1,1,0,voices);
+                watch.Frame(i*.0005,16,false,.5,1,ticks,0,voices);
                 allocated+=GC.GetAllocatedBytesForCurrentThread()-before;
+                ticks=0;
             }
             Require(unit.Position==position && town.Owner==1,"stationary fixture did not recover the flag");
             Require(allocated==0,$"frame and progress samples allocated {allocated} bytes");
@@ -184,7 +192,8 @@ namespace Siltline.Editor
         static void VerifyReport(MatchReport report,int spoken,string matches,string summary)
         {
             Require(report.radio_peak_per_minute==spoken && spoken>0,"queued traffic counted as spoken lines");
-            Require(report.stalls==1 && report.objective_empty_minutes==1,"stall or vacant time double counted");
+            Require(report.stalls==1,"stall count");
+            Require(report.objective_empty_minutes==2,"90 s vacant did not round to two minutes");
             Require(report.truck_order_failures==3 && report.ui_repeat_failures==1,"failed order or repeat count");
             Require(report.frame_p95_ms==16 && report.sim_frame_p99_ms==.5f,"frame timing");
             var json=JsonUtility.ToJson(report);
