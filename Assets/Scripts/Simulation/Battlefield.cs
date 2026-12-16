@@ -153,16 +153,28 @@ namespace Siltline
             return map;
         }
 
+        // SnowCover still contains the crowns of trees removed by the survey.
+        internal IReadOnlyList<Prop> SurveyClearedTrees { get; private set; }
+
         void BuildStation()
         {
             var lanes=Convert.FromBase64String(roads);
             const int stride=Battlefield.Width+1;
-            var lots=new List<Prop>(props);
-            // Clip only the vegetation at the edges of the rail and lift surveys.
-            lots.RemoveAll(p => (Battlefield.Tree(p.model) || p.model=="Stone") &&
-                ((p.x>289 && p.x<376 && Mathf.Abs(p.z-LowerLift.y)<7) ||
-                 (p.x>73 && p.x<199 && p.z>126 && p.z<182) ||
-                 Mathf.Abs(p.z-Railway(p.x).z)<4));
+            var lots=new List<Prop>(props.Length);
+            var trees=new List<Prop>();
+            foreach (var p in props)
+            {
+                bool tree=Battlefield.Tree(p.model);
+                if ((tree || p.model=="Stone") &&
+                    ((p.x>289 && p.x<376 && Mathf.Abs(p.z-LowerLift.y)<7) ||
+                     (p.x>73 && p.x<199 && p.z>126 && p.z<182) ||
+                     Mathf.Abs(p.z-Railway(p.x).z)<4))
+                {
+                    if (tree) trees.Add(p);
+                }
+                else lots.Add(p);
+            }
+            SurveyClearedTrees=trees;
             foreach (var street in Streets)
             for (int z=street.yMin;z<street.yMax;z++)
             for (int x=street.xMin;x<street.xMax;x++)

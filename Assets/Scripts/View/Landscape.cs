@@ -238,6 +238,11 @@ namespace Siltline
             if (map.Layout.Winter)
                 turf.SetTexture("_Canopy",Resources.Load<Texture2D>(map.Layout.Id==District.WhiteBasin
                     ? "Field/BasinCover" : "Field/SnowCover"));
+            if (map.Layout.SurveyClearedTrees!=null)
+            {
+                foreach (var tree in map.Layout.SurveyClearedTrees) ClearCrown(tree);
+                ApplyCrownChanges();
+            }
             if (map.Layout.Id==District.DryHollow)
             {
                 turf.SetTexture("_BaseMap",Resources.Load<Texture2D>("Field/HollowGround"));
@@ -845,9 +850,13 @@ namespace Siltline
                     break;
                 }
             }
-            if (!kind.Tree) return;
-            // Erase at the root so both the overhead and projected shade
-            // disappear. Clearing a tree alone no longer refines a land tile.
+            if (kind.Tree) ClearCrown(prop);
+        }
+
+        // Erase at the root so both overhead and projected shade disappear.
+        void ClearCrown(Vale.Prop prop)
+        {
+            var at=prop.Point;
             if (!clearedCrowns)
             {
                 clearedCrowns=new Texture2D(Battlefield.Width,Battlefield.Height,TextureFormat.R8,false,true)
@@ -855,11 +864,22 @@ namespace Siltline
                 turf.SetTexture("_ClearedCrowns",clearedCrowns);
             }
             var cleared=clearedCrowns.GetPixelData<byte>(0);
-            int r=Mathf.CeilToInt(prop.size*(prop.variety=="Willow" ? 3.4f : 2.8f));
+            // snow_cover stamps a two-metre radius at unit scale. Rounding
+            // that radius out to whole cells erases neighbouring firs too.
+            float radius=field.Layout.Winter ? 2*prop.size :
+                Mathf.CeilToInt(prop.size*(prop.variety=="Willow" ? 3.4f : 2.8f));
+            int r=Mathf.CeilToInt(radius);
             for (int z=Mathf.Max(0,(int)at.y-r);z<=Mathf.Min(Battlefield.Height-1,(int)at.y+r);z++)
             for (int x=Mathf.Max(0,(int)at.x-r);x<=Mathf.Min(Battlefield.Width-1,(int)at.x+r);x++)
-                if ((new Vector2(x+.5f,z+.5f)-at).sqrMagnitude<=r*r) cleared[z*Battlefield.Width+x]=255;
+                if ((new Vector2(x+.5f,z+.5f)-at).sqrMagnitude<=radius*radius) cleared[z*Battlefield.Width+x]=255;
             crownsChanged=true;
+        }
+
+        void ApplyCrownChanges()
+        {
+            if (!crownsChanged) return;
+            clearedCrowns.Apply(false,false);
+            crownsChanged=false;
         }
 
         // Each launch stays in one reach. Smooth the turns at the ends of the
@@ -1012,11 +1032,7 @@ namespace Siltline
             long rebuilt=Timings.Now;
             while (renderedClearings<field.Cleared.Count)
                 RemoveScenery(renderedClearings++,tick,viewer);
-            if (crownsChanged)
-            {
-                clearedCrowns.Apply(false,false);
-                crownsChanged=false;
-            }
+            ApplyCrownChanges();
             while (renderedCuts < field.Cuts.Count)
             {
                 var (a,b) = field.Cuts[renderedCuts];
