@@ -71,8 +71,6 @@ namespace Siltline
             echo.Source.Stop();
             gain=breath=0;
             accepting=active=false;
-            System.Array.Clear(next,0,next.Length);
-            System.Array.Clear(picks,0,picks.Length);
             ForgetContacts();
         }
 
@@ -80,6 +78,8 @@ namespace Siltline
         {
             reflecting=-1;
             speaker=null;
+            System.Array.Clear(next,0,next.Length);
+            System.Array.Clear(picks,0,picks.Length);
             System.Array.Clear(playing,0,playing.Length);
         }
 
