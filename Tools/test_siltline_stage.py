@@ -286,6 +286,43 @@ class StageTests(unittest.TestCase):
                     bake()
                     self.assertEqual(recovered, tool.release_inputs("mac", tool.ReleaseDigests(), staged=True))
 
+    def test_undo_staged_addition_recovers_checked_player_but_generated_changes_rebuild(self):
+        added = self.root/"Assets"/"added.cs"
+        added.parent.mkdir()
+        generated = self.default/"Assets"/"generated.mat"
+        staged = self.default/"Assets"/added.name
+        player = tool.CHECK_APP/"Contents"/"MacOS"/"Siltline"
+
+        def editor(method, args, *_):
+            if staged.exists():
+                raise tool.Failure("script failed to compile")
+            if method.endswith(".Run"):
+                return "Art passed in 0 s: ok", ""
+            dest = Path(args[args.index("-buildOutput")+1])
+            binary = dest/player.relative_to(tool.CHECK_APP)
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(generated.read_bytes())
+            return f"Siltline build target StandaloneOSX -> {dest}\nSiltline build Succeeded Mono 1 MB", ""
+
+        (added.parent/"scene").write_text("scene")
+        tool.stage()
+        generated.write_bytes(b"original")
+        with patch.object(tool, "unity", side_effect=editor) as run, patch.object(tool, "verify_mac_player") as verify:
+            self.assertEqual(tool.main(["build"]), 0)
+            added.write_text("broken")
+            self.assertEqual(tool.main(["build"]), 1)
+            self.assertTrue(staged.exists())
+            added.unlink()
+            self.assertEqual(tool.main(["build", "--check", "Art"]), 0)
+            self.assertFalse(staged.exists())
+            verify.assert_called_with(tool.CHECK_APP)
+            self.assertEqual(player.read_bytes(), b"original")
+            generated.write_bytes(b"modified")
+            self.assertEqual(tool.main(["build"]), 0)
+            self.assertEqual(player.read_bytes(), b"modified")
+            self.assertEqual([call.args[0].split(".")[-1] for call in run.call_args_list],
+                             ["Build", "Build", "Run", "Build"])
+
     def test_checked_reuse_accepts_reimports_but_refuses_new_generated_inputs(self):
         source = self.root/"Assets/scene"
         source.parent.mkdir()

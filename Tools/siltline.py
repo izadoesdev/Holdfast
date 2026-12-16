@@ -820,7 +820,7 @@ class ReleaseDigests:
             save_key(self.path, hashlib.sha256(data.encode()).hexdigest()+"\n"+data)
 
 
-def release_inputs(platform, hash_file, staged=False, args=None):
+def input_snapshot(platform, hash_file, *, staged=False, before_stage=False):
     """Hash saved inputs (including ProjectVersion), not Git state or timestamps."""
     def paths(root):
         for directory, names in input_directories(root):
@@ -834,16 +834,27 @@ def release_inputs(platform, hash_file, staged=False, args=None):
         entries[rel] = hash_file(ROOT/rel)
         if staged and hash_file(STAGE/rel) != entries[rel]:
             raise Failure(f"{rel} changed while staging")
-    if staged and set(entries) != set((STAGE/"staged.txt").read_text().splitlines()):
+    record = STAGE/"staged.txt"
+    mirrored = set(record.read_text().splitlines()) if staged or (before_stage and record.is_file()) else set()
+    if staged and entries.keys() != mirrored:
         raise Failure("inputs changed while staging; retry the build")
-    # Unity rewrites staged import settings. Only stage-only files (e.g.
-    # generated materials and GUIDs) have no authoritative saved counterpart.
-    generated = {rel: hash_file(STAGE/rel) for rel in paths(STAGE) if rel not in entries}
+    # Before staging, a deleted checkout file can still be in the mirror.
+    # stage() will remove it. Unity's own materials and GUIDs stay inputs.
+    generated = {rel: hash_file(STAGE/rel) for rel in paths(STAGE) if rel not in entries and rel not in mirrored}
     if platform == "web":
         for name in ("serve_web.py", "Web-README.md"):
             entries[name] = hash_file(ROOT/"Tools"/name)
+    return entries, hash_file(Path(__file__)), generated
+
+
+def input_key(snapshot, args):
+    entries, runner, generated = snapshot
+    return fingerprint([entries, args, runner]), generated
+
+
+def release_inputs(platform, hash_file, staged=False, args=None, *, before_stage=False):
     args = args or build_args(platform, PLATFORMS/TARGETS[platform][1], True, True, False)
-    return fingerprint([entries, args, hash_file(Path(__file__))]), generated
+    return input_key(input_snapshot(platform, hash_file, staged=staged, before_stage=before_stage), args)
 
 
 def release_folder(platform, app=None):
@@ -1083,7 +1094,7 @@ def clone_check_player(last, app, record, settings, hashes, options):
             return None
         previous = source.with_name(record.name)
         source_args = build_args("mac", source, False, False, False)
-        before = release_inputs("mac", hashes, args=source_args)
+        before = release_inputs("mac", hashes, args=source_args, before_stage=True)
         output = output_key(release_files("mac", source, hashes), hashes)
         if not matches(previous, fingerprint([before, output])):
             return None
@@ -1099,11 +1110,12 @@ def clone_check_player(last, app, record, settings, hashes, options):
         if output != output_key(release_files("mac", pending, hashes), hashes):
             raise Failure("copied player differs from the verified bundle")
         verify_mac_player(pending)
-        after = release_inputs("mac", hashes, args=settings)
-        if before != release_inputs("mac", hashes, args=source_args):
+        # Check the source and certify the new path from the same saved files.
+        after = input_snapshot("mac", hashes, before_stage=not options.check)
+        if before != input_key(after, source_args):
             raise Failure("inputs changed while copying the player")
         publish_player(app, pending, Path(tmp), hashes, record)
-        save_key(record, fingerprint([after, output]))
+        save_key(record, fingerprint([input_key(after, settings), output]))
         hashes.save()
     return f"cloned verified Mono player to {app}{checks}"
 
@@ -1127,7 +1139,7 @@ def build_output(options, platform, app):
             return cloned
     if reuse and not options.force and record.is_file():
         wait_until_not_playing()
-        inputs = release_inputs(platform, hashes, args=settings)
+        inputs = release_inputs(platform, hashes, args=settings, before_stage=local_check)
         try:
             files = release_files(platform, app, hashes)
         except (Failure, FileNotFoundError):
