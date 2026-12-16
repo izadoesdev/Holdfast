@@ -198,7 +198,7 @@ namespace Siltline
                 covers[i] = i < rooms.Count ? FromModel(rooms[i].cover) : posts[i];
             }
             if (model=="Outpost") routes.Block(Center,half.x,Travel.Wheel);
-            else BlockFootprint(routes);
+            else foreach (var cell in FootprintCells()) routes.Block(cell,0,Travel.Foot|Travel.Wheel);
             Floor=FloorFor(model);
             Fortification = model is "Bunker" or "Outpost" ? Fortified : model == "MGNest" ? 1 : 0;
         }
@@ -215,9 +215,8 @@ namespace Siltline
             _ => Model
         };
 
-        // Routes classifies a whole metre cell by its centre. Test overlap on
-        // both world and model axes so even a sliver of a rotated corner is solid.
-        void BlockFootprint(Routes routes)
+        // Routes and sight need every cell touched by a wall, even a rotated corner.
+        internal IEnumerable<Vector2> FootprintCells()
         {
             float c=Mathf.Abs(cos), s=Mathf.Abs(sin);
             float dx=c*half.x+s*half.y, dy=s*half.x+c*half.y;
@@ -225,7 +224,7 @@ namespace Siltline
             for (int x=Mathf.CeilToInt(Center.x-dx)-1;x<=Mathf.FloorToInt(Center.x+dx);++x)
             {
                 var cell=new Vector2(x+.5f,y+.5f);
-                if (Contains(cell,.5f*(c+s))) routes.Block(cell,0,Travel.Foot|Travel.Wheel);
+                if (Contains(cell,.5f*(c+s))) yield return cell;
             }
         }
 
@@ -271,6 +270,17 @@ namespace Siltline
         {
             var p = ToLocal(world);
             return Mathf.Abs(p.x) <= half.x+margin && Mathf.Abs(p.y) <= half.y+margin;
+        }
+
+        // The two wall normals and the segment normal are the only separating axes.
+        internal bool Crosses(Vector2 start,Vector2 end)
+        {
+            var a=ToLocal(start);
+            var b=ToLocal(end);
+            if (Mathf.Min(a.x,b.x)>half.x || Mathf.Max(a.x,b.x)<-half.x ||
+                Mathf.Min(a.y,b.y)>half.y || Mathf.Max(a.y,b.y)<-half.y) return false;
+            var normal=Vector2.Perpendicular(b-a);
+            return Mathf.Abs(Vector2.Dot(a,normal))<=half.x*Mathf.Abs(normal.x)+half.y*Mathf.Abs(normal.y);
         }
 
         // Firing posts sit half a metre inside each window, facing out. The

@@ -2073,6 +2073,10 @@ namespace Siltline.Editor
                 crossed|=open>.95f;
                 door.Step(tick*Skirmish.Step,0);
                 Require(door.Open==open,"door moved while paused");
+                if (p.CrossingDoor && !house.Contains(p.Position))
+                    Require(new Look(visitor,tick,true).Sees(map,p),"lost a visitor still outside the door");
+                else if (p.Inside && !p.AtPost)
+                    Require(!new Look(visitor,tick,true).Sees(map,p),"spotted a walker at an unoccupied window");
             }
             while (++tick<350 && !p.AtPost)
             {
@@ -2086,10 +2090,6 @@ namespace Siltline.Editor
                 climbed|=p.Lift>Structure.Upstairs && p.Lift<Structure.RoofLevel;
                 if (p.Lift>Structure.Upstairs && p.Lift<Structure.RoofLevel)
                     Require(FieldHud.Status(new PersonReport(p,tick))=="Stairs","reported the roof before reaching it");
-                if (p.CrossingDoor && !house.Contains(p.Position))
-                    Require(new Look(visitor,tick,true).Sees(map,p),"lost a visitor still outside the door");
-                else if (p.Inside && !p.AtPost)
-                    Require(!new Look(visitor,tick,true).Sees(map,p),"spotted a walker at an unoccupied window");
             }
             Require(crossed && door.Open==0 && climbed && p.AtPost && !p.CrossingDoor && p.Lift==Structure.RoofLevel,
                 "lookout failed to use door and both flights");
@@ -2173,6 +2173,22 @@ namespace Siltline.Editor
             Require(house.RoofAccess && house.Available(old),"repair failed to restore the terrace");
             WalkWhile(m=>!m.Inside);
             Require(waiting.TrueForAll(m=>m.Inside && house.Holders[m.Post]==m),"repair left relief outside");
+
+            // Both sides of the facade fall in one sight cell. Check each ray both ways.
+            var face=house.ToWorld(new Vector2(0,-house.Half.y));
+            var step=face+outward*.05f;
+            bool SightBothWays(Vector2 a,Vector2 b,bool clear) =>
+                map.ClearSight(a,1.6f,b,1.6f)==clear && map.ClearSight(b,1.6f,a,1.6f)==clear;
+            Require(SightBothWays(house.Door,step,true) && SightBothWays(house.Door,face-outward*.05f,false) &&
+                SightBothWays(behind,step,false),"incorrect sight across the door threshold");
+            var corner=house.Corner(0);
+            var across=new Vector2(.075f,.075f);
+            var beside=corner+new Vector2(.025f,-.025f);
+            var through=corner-new Vector2(.025f,-.025f);
+            Require(SightBothWays(beside-across,beside+across,true) && SightBothWays(through-across,through+across,false),
+                "the corner blocked a passing glance or exposed the room");
+            map.BlockSite(step,.2f,2);
+            Require(SightBothWays(house.Door,step,false),"the doorway hid a solid obstruction in its cell");
         }
 
         static void WindowWatch(Vale vale)
