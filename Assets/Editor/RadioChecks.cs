@@ -143,9 +143,11 @@ namespace Siltline.Editor
             {
                 Run(20);
                 var group=game.Groups[squad.Id];
-                // Pause after Prepare, before the first line can play.
+                // Withdraw the order while its audio is partially filtered.
                 game.Stop(group);
                 voices.Update(false,0);
+                voices.Update(false,0);
+                Check(heard.Count==0 && voices.Caption==null,"order aired before it could be replaced");
                 Check(game.Move(group,Open(start+new Vector2(0,24))),"move refused");
                 int move=net.Serial;
                 voices.Update(true,0);
@@ -248,7 +250,12 @@ namespace Siltline.Editor
                     voices.Update(false,Skirmish.Step);
                     voices.Update(true,30);
                     Check(heard.Count==before && voices.Caption==null,"prepared call played or showed a caption during pause");
-                    voices.Update(false,Skirmish.Step);
+                    // Give even a long recording half a second at 60 fps.
+                    for (int f=0;f<30 && heard.Count==before;f++)
+                    {
+                        Check(voices.Caption==null,"caption preceded playback");
+                        voices.Update(false,Skirmish.Step/3);
+                    }
                     Check(heard.Count==before+1 && voices.Caption==heard[before].caption,"prepared call did not resume with its caption");
                     Listen();
                     Check(heard.Count==before+2 && heard[before].speaker==third.Call && heard[before+1].speaker!=third.Call,

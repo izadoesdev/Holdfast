@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.IO;
 using UnityEngine;
@@ -47,7 +46,7 @@ namespace Siltline
         int mixUsed;
         float appliedVolume = -1;
         Exchange current;
-        (Line line,int start,int end,bool recorded) prepared;
+        Handset prepared;
         int next;
         float resumeAt, clock, lineEnd;
         // What each unit has actually said on this channel. A queued call
@@ -223,14 +222,15 @@ namespace Siltline
             // The answer's pause replaces the channel gap. Recheck priority
             // every frame, including during a long wait for a missing unit.
             if (next > 0 && now < lineEnd + line.Before) return;
-            // Fetch clips and filter the line on adjacent frames. Only this
-            // line owns mix. Recheck pause, priority and losses before airing it.
+            // Only this line owns mix. Recheck pause, priority and losses
+            // before each block and keep the caption off air until playback.
             if (line.Parts.Count == 0) { ++next; return; }
-            if (prepared.line != line)
+            if (prepared.Line != line)
             {
                 Prepare(line);
                 return;
             }
+            if (!FilterBlock()) return;
             ++next;
             Play();
         }
@@ -265,7 +265,7 @@ namespace Siltline
 
         bool WithdrawOrder(int unit)
         {
-            // Pick removes the order from the queue a frame before Play.
+            // Pick removes the order from the queue before filtering begins.
             if (next==0 && current?.Say==Say.Order && current.Unit==unit)
             {
                 current=null;
@@ -738,15 +738,17 @@ namespace Siltline
             }
             bool recorded = end > 0;
             if (!recorded) end = Stitch(line,Introduce(line,recipient),start);
-            prepared = (line,start,end,recorded);
+            prepared = new Handset { Line = line, Start = start, End = end, Recorded = recorded };
             Timings.Lap(Timings.Part.VoiceClips,started);
         }
 
         void Play()
         {
-            var (line,start,end,recorded) = prepared;
+            var line = prepared.Line;
+            int length = prepared.Length;
+            bool recorded = prepared.Recorded;
+            float jitter = prepared.Jitter;
             prepared = default;
-            int length = end > start && output != null ? Handset(line,start,end) : 0;
             Speaker = line.Speaker;
             Caption = line.Caption;
             Urgent = line.Urgency > 0;
@@ -793,7 +795,7 @@ namespace Siltline
                 // The bank averages 16 characters/s. Give short calls two seconds.
                 lineEnd = clock + System.Math.Max(2,Caption.Length/16f);
             }
-            resumeAt = lineEnd + (Urgent ? .055f : .12f) + (float)dice.NextDouble()*.11f;
+            resumeAt = lineEnd + (Urgent ? .055f : .12f) + jitter;
         }
 
         int Stitch(Line line,int slot,int at)
@@ -850,64 +852,96 @@ namespace Siltline
         }
 
         // Both sources use the same radio, background sounds and peak control.
-        int Handset(Line line,int start,int end)
+        bool FilterBlock()
         {
             long started = Timings.Now;
-            bool command = line.Unit < 0;
-            if (line.Fight && fight.Length > 0)
-                for (float t = (float)dice.NextDouble()*.4f; t*Rate < end; t += .25f+(float)dice.NextDouble()*.7f)
-                {
-                    ref var take = ref fight[dice.Next(fight.Length)];
-                    take.samples ??= RadioSamples(take.sound);
-                    float gain = .06f+(float)dice.NextDouble()*.1f;
-                    int offset = (int)(t*Rate);
-                    MixFight(take.samples,new System.Span<float>(mix,offset,end-offset),gain);
-                }
-            started = Timings.Lap(Timings.Part.VoiceEffects,started);
-            var g = line.Unit >= 0 ? game.OwnDesk.Units[line.Unit] : null;
-            float drive = command ? (line.Urgency > 0 ? 2f : 1.65f)
-                                  : line.Urgency >= 2 ? 2.6f : line.Urgency == 1 ? 2.2f : 1.9f;
-            // A weak link hisses: voice radios more than data links, and far,
-            // slow links more than near ones.
-            float hiss = command ? .002f : .004f + (2-g.Radio)*.003f + Mathf.Min(.009f,g.LinkSeconds*.002f);
-            // The command post has a cleaner link, but still keys the radio.
-            float click = command ? .08f : .25f, release = command ? .05f : .11f;
-            int tail = (int)(Rate*(command ? .025f : .048f));
-            int total = Mathf.Min(mix.Length,end+tail+(int)(Rate*.03f));
-            var high = new Biquad(command ? 235 : 290,Rate,true);
-            var high2 = high;
-            var low = new Biquad(command ? 3950 : 3550,Rate,false);
-            var low2 = low;
-            float norm = Tanh(drive), peak = 0;
-            uint noise = (uint)(line.Caption.Length*2654435761u) | 1;
-            for (int i=0;i<total;i++)
+            if (prepared.Length == 0)
             {
-                noise ^= noise<<13; noise ^= noise>>17; noise ^= noise<<5;
-                float white = (noise&0xffff)/32768f-1;
-                float x = mix[i];
-                float keyed = i < start ? Mathf.Clamp01(i/(Rate*.015f)) : 1;
-                // Squelch: the carrier opens with a click and closes with a burst.
-                if (i < (int)(Rate*.012f)) x += white*click*(1-i/(Rate*.012f));
-                // Then silence: nothing after the squelch.
-                if (i >= end) x = i < end+tail ? white*release*(1-(i-end)/(float)tail) : 0;
-                else x += white*hiss*keyed;
-                x = Tanh(x*drive)/norm;
-                x = low2.Run(low.Run(high2.Run(high.Run(x))));
-                mix[i] = x*.85f;
-                peak = Mathf.Max(peak,Mathf.Abs(mix[i]));
+                int end = prepared.End;
+                bool audio = end > prepared.Start && output != null;
+                if (audio && prepared.Line.Fight && fight.Length > 0)
+                    for (float t = (float)dice.NextDouble()*.4f; t*Rate < end; t += .25f+(float)dice.NextDouble()*.7f)
+                    {
+                        ref var take = ref fight[dice.Next(fight.Length)];
+                        take.samples ??= RadioSamples(take.sound);
+                        float gain = .06f+(float)dice.NextDouble()*.1f;
+                        int offset = (int)(t*Rate);
+                        MixFight(take.samples,new System.Span<float>(mix,offset,end-offset),gain);
+                    }
+                // Draw the gap after the effects, before new calls can draw variants.
+                prepared.Jitter = (float)dice.NextDouble()*.11f;
+                if (!audio) return true;
+                started = Timings.Lap(Timings.Part.VoiceEffects,started);
+                prepared.Begin(game,mix.Length);
             }
-            // The handset filters can overshoot even after saturation. Leave
-            // headroom for resampling and preserve dynamics within the line.
-            if (peak > .9f)
-            {
-                float gain = .9f/peak;
-                for (int i=0;i<total;i++) mix[i] *= gain;
-            }
+            bool ready = prepared.Filter(mix);
             Timings.Lap(Timings.Part.VoiceFilter,started);
-            return total;
+            return ready;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        // One continuous signal across frames, including the noise sequence,
+        // filter history and the peak used to set gain for the entire line.
+        struct Handset
+        {
+            const int Block = 16384;
+            public Line Line;
+            public bool Recorded;
+            public float Jitter;
+            public int Start, End, Length;
+            int at, scaled, tail;
+            float drive, norm, hiss, click, release, peak;
+            uint noise;
+            Biquad high, high2, low, low2;
+
+            public void Begin(Skirmish game,int capacity)
+            {
+                bool command = Line.Unit < 0;
+                var g = command ? null : game.OwnDesk.Units[Line.Unit];
+                drive = command ? (Line.Urgency > 0 ? 2f : 1.65f)
+                                : Line.Urgency >= 2 ? 2.6f : Line.Urgency == 1 ? 2.2f : 1.9f;
+                // A weak link hisses more. Command still keys the radio.
+                hiss = command ? .002f : .004f + (2-g.Radio)*.003f + Mathf.Min(.009f,g.LinkSeconds*.002f);
+                click = command ? .08f : .25f;
+                release = command ? .05f : .11f;
+                tail = (int)(Rate*(command ? .025f : .048f));
+                Length = Mathf.Min(capacity,End+tail+(int)(Rate*.03f));
+                high2 = high = new Biquad(command ? 235 : 290,Rate,true);
+                low2 = low = new Biquad(command ? 3950 : 3550,Rate,false);
+                norm = Tanh(drive);
+                noise = (uint)(Line.Caption.Length*2654435761u) | 1;
+            }
+
+            public bool Filter(float[] mix)
+            {
+                int stop = Mathf.Min(Length,at+Block);
+                for (int i=at;i<stop;i++)
+                {
+                    noise ^= noise<<13; noise ^= noise>>17; noise ^= noise<<5;
+                    float white = (noise&0xffff)/32768f-1;
+                    float x = mix[i];
+                    float keyed = i < Start ? Mathf.Clamp01(i/(Rate*.015f)) : 1;
+                    // Squelch: the carrier opens with a click and closes with a burst.
+                    if (i < (int)(Rate*.012f)) x += white*click*(1-i/(Rate*.012f));
+                    if (i >= End) x = i < End+tail ? white*release*(1-(i-End)/(float)tail) : 0;
+                    else x += white*hiss*keyed;
+                    x = Tanh(x*drive)/norm;
+                    x = low2.Run(low.Run(high2.Run(high.Run(x))));
+                    mix[i] = x*.85f;
+                    peak = Mathf.Max(peak,Mathf.Abs(mix[i]));
+                }
+                at = stop;
+                if (at < Length) return false;
+                if (peak <= .9f) return true;
+
+                // The gain pass only multiplies, so it can cover a larger block.
+                float gain = .9f/peak;
+                stop = Mathf.Min(Length,scaled+4*Block);
+                for (int i=scaled;i<stop;i++) mix[i] *= gain;
+                scaled = stop;
+                return scaled == Length;
+            }
+        }
+
         static float Tanh(float x)
         {
             if (x > 4) return 1;
@@ -933,7 +967,6 @@ namespace Siltline
                 x1 = x2 = y1 = y2 = 0;
             }
 
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public float Run(float x)
             {
                 float y = b0*x+b1*x1+b2*x2-a1*y1-a2*y2;
