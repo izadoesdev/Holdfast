@@ -67,7 +67,7 @@ namespace Siltline
                     {
                         ref var p=ref props[i];
                         if (p.model is "Brush" or "SplitRail")
-                            Add(p.Point,i,ContactShape.Scenery(p,map.Natural(p.Point)));
+                            Add(p.Point,i,ContactShape.Scenery(p,Landscape.RootHeight(map,p.Point)));
                     }
                     ready=true;
                 }

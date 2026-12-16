@@ -11,6 +11,9 @@ namespace Siltline
     internal sealed class SnowSurface : System.IDisposable
     {
         const int Size=Landscape.Size, Across=Battlefield.Width/Size, Down=Battlefield.Height/Size;
+        // A contact centred inside the field can extend onto the surrounding ground.
+        const int Columns=Across+2, Count=Columns*(Down+2);
+        static int Index(int x,int z) => (z+1)*Columns+x+1;
         const int Scale=16, Pad=4, Side=Size*Scale+2*Pad;
         const int Strips=8, Lines=Side/Strips, Cells=Lines*Side;
         const float Margin=(float)Pad/Scale;
@@ -29,9 +32,9 @@ namespace Siltline
         }
 
         readonly Battlefield field;
-        readonly Patch[] patches=new Patch[Across*Down];
-        readonly List<Patch> marked=new(Across*Down);
-        readonly List<Patch> visible=new(Across*Down);
+        readonly Patch[] patches=new Patch[Count];
+        readonly List<Patch> marked=new(Count);
+        readonly List<Patch> visible=new(Count);
         readonly Stack<Texture2D> spare=new();
         readonly MaterialPropertyBlock block=new();
         readonly NativeArray<byte> empty=new(Cells,Allocator.Persistent);
@@ -42,17 +45,17 @@ namespace Siltline
         internal SnowSurface(Battlefield field)
         {
             this.field=field;
-            for (int z=0;z<Down;z++)
-            for (int x=0;x<Across;x++)
-                patches[z*Across+x]=new Patch { Origin=new Vector2(x*Size-Margin,z*Size-Margin) };
+            for (int z=-1;z<=Down;z++)
+            for (int x=-1;x<=Across;x++)
+                patches[Index(x,z)]=new Patch { Origin=new Vector2(x*Size-Margin,z*Size-Margin) };
         }
 
         internal void Register(Vector2Int key,MeshRenderer ground)
         {
-            if ((uint)key.x>=Across || (uint)key.y>=Down) return;
+            if (key.x< -1 || key.x>Across || key.y< -1 || key.y>Down) return;
             var bounds=ground.bounds;
             bounds.Expand(new Vector3(0,3,0)); // Also cover later cuts.
-            var patch=patches[key.y*Across+key.x];
+            var patch=patches[Index(key.x,key.y)];
             patch.Ground=ground;
             patch.Bounds=bounds;
         }
@@ -128,17 +131,17 @@ namespace Siltline
                 rx=Mathf.Abs(side.x)*w+Mathf.Abs(forward.x)*l+.16f;
                 ry=Mathf.Abs(side.y)*w+Mathf.Abs(forward.y)*l+.16f;
             }
-            int x0=Mathf.Max(0,Mathf.FloorToInt((at.x-rx-Margin)/Size));
-            int z0=Mathf.Max(0,Mathf.FloorToInt((at.y-ry-Margin)/Size));
-            int x1=Mathf.Min(Across-1,(int)((at.x+rx+Margin)/Size));
-            int z1=Mathf.Min(Down-1,(int)((at.y+ry+Margin)/Size));
+            int x0=Mathf.Max(-1,Mathf.FloorToInt((at.x-rx-Margin)/Size));
+            int z0=Mathf.Max(-1,Mathf.FloorToInt((at.y-ry-Margin)/Size));
+            int x1=Mathf.Min(Across,(int)((at.x+rx+Margin)/Size));
+            int z1=Mathf.Min(Down,(int)((at.y+ry+Margin)/Size));
             // Record pressure. The ground shader knows how much snow is
             // available to displace at each point across a verge.
             strength=Mathf.Clamp01(strength);
             for (int z=z0;z<=z1;z++)
             for (int x=x0;x<=x1;x++)
             {
-                var patch=patches[z*Across+x];
+                var patch=patches[Index(x,z)];
                 var rel=at-patch.Origin;
                 int left=Mathf.Max(0,(int)((rel.x-rx)*Scale));
                 int right=Mathf.Min(Side-1,(int)((rel.x+rx)*Scale));
@@ -246,7 +249,7 @@ namespace Siltline
         internal Vector3 Sample(Vector2 at)
         {
             if (!Battlefield.Inside(at)) return default;
-            var patch=patches[(int)at.y/Size*Across+(int)at.x/Size];
+            var patch=patches[Index((int)at.x/Size,(int)at.y/Size)];
             var local=(at-patch.Origin)*Scale;
             int j=(int)local.y;
             var row=patch.Rows[j/Lines];

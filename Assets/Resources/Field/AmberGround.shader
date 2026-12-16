@@ -63,7 +63,6 @@ Shader "Siltline/Amber ground"
                 float3 world : TEXCOORD0;
                 half3 normal : TEXCOORD1;
                 half4 dirtFog : TEXCOORD2;
-                half breeze : TEXCOORD3;
             };
 
             // Smooth value noise, about one feature per `p` unit.
@@ -147,11 +146,6 @@ Shader "Siltline/Amber ground"
             {
                 Varyings o;
                 o.world = TransformObjectToWorld(position);
-                // Same two waves as Landscape.Gust. Highlights travel across
-                // the standing crop even beyond the mesh draw distance.
-                float2 p=o.world.xz;
-                o.breeze=.38*sin(_FieldTime*1.36-dot(p,float2(.23,.09)))
-                        +.2*sin(_FieldTime*3.1-dot(p,float2(.47,-.38)));
                 o.clip = TransformWorldToHClip(o.world);
                 // Refined edges carry the original triangle's interpolated normal.
                 o.normal = TransformObjectToWorldNormal(normal,false);
@@ -172,11 +166,17 @@ Shader "Siltline/Amber ground"
                 half wet = 0, pool = 0;
                 half dug = smoothstep(.045,.46,i.dirtFog.x);
                 half4 ground = 0;
+                half3 weather = 0;
+                half earth = 0;
                 half4 coverShade=0;
                 if (_Frostmill>0 || canopyWeight>0)
                     coverShade=SAMPLE_TEXTURE2D(_Canopy,sampler_Canopy,uv);
                 if (_Frostmill==0)
+                {
                     ground = SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,uv);
+                    weather = SurfaceWeather(xy);
+                    earth = max(dug,ground.a);
+                }
                 if (_Frostmill==0 && distant < 1)
                 {
                     // Cover is linear data. Keep row phase in float even on mobile GPUs.
@@ -224,12 +224,15 @@ Shader "Siltline/Amber ground"
                     detail = lerp(detail,loam,soil);
                     detail = lerp(detail,gravel,stones);
                     albedo = ground.rgb * (4.12h + .73h*furrow)*detail;
-                    albedo *= 1+i.breeze*(1-soil)*(1-stones)*(.045h+.23h*cover.b);
+                    // Evaluate Landscape.Gust in world space so refining a tile cannot change its wave.
+                    half breeze=.38*sin(_FieldTime*1.36-dot(xy,float2(.23,.09)))
+                               +.2*sin(_FieldTime*3.1-dot(xy,float2(.47,-.38)));
+                    albedo *= 1+breeze*(1-soil)*(1-stones)*(.045h+.23h*cover.b);
                     // The grain breaks up only the close edge. The distant blend
                     // must reach the same brush mask when the scans drop out.
                     half cut = smoothstep(.045,.46,i.dirtFog.x*(.84h+.64h*loam.g));
                     albedo = lerp(albedo,half3(.36,.235,.157)*loam,cut);
-                    half earth=max(cut,lerp(soil,1,stones));
+                    earth=lerp(max(cut,lerp(soil,1,stones)),earth,distant);
                     if (reliefWeight>0)
                     {
                         // Digging removes the old furrows, paving and ruts with the turf.
@@ -241,14 +244,7 @@ Shader "Siltline/Amber ground"
                         float height=i.world.y+.19*(loam.g-.25)+(1-cut)*stones*.24*(gravel.r-.19);
                         wet=reliefWeight*earth*(1-smoothstep(.035,.48,height));
                         albedo*=lerp(half3(1,1,1),half3(.56,.63,.71),wet);
-                    }
-                    half3 weather=SurfaceWeather(xy);
-                    if (any(weather.gb>0))
-                    {
-                        half damp=weather.g*lerp(.34h,1,earth);
-                        albedo*=1-half3(.38,.32,.26)*damp*(1-wet);
-                        wet=max(wet,damp*reliefWeight);
-                        if (weather.b>0 && reliefWeight>0)
+                        if (weather.b>0)
                         {
                             // Water retreats into the same ruts and hollows as
                             // it dries. Use the terrain grade before fine relief.
@@ -269,11 +265,16 @@ Shader "Siltline/Amber ground"
                         }
                     }
                 }
-                if (_Frostmill==0 && distant>0)
+                if (_Frostmill==0)
                 {
-                    albedo = lerp(albedo,lerp(ground.rgb,half3(.09,.059,.039),dug),distant);
+                    if (distant>0)
+                        albedo = lerp(albedo,lerp(ground.rgb,half3(.09,.059,.039),dug),distant);
+                    // Surface water loses its reflections at distance, but the soil stays damp.
+                    half damp=weather.g*lerp(.34h,1,earth);
+                    albedo*=1-half3(.38,.32,.26)*damp*(1-wet);
+                    wet=max(wet,damp*reliefWeight);
                 }
-                if (_Frostmill>0)
+                else
                 {
                     // Packed snow on streets, deeper drifts on unbroken land.
                     // Keep contact shade and fresh cuts readable on snow.
@@ -287,7 +288,7 @@ Shader "Siltline/Amber ground"
                     half rut=smoothstep(.68,.97,width)*nearStreet;
                     const float lip=.21;
                     half berm=(1-smoothstep(.04,lip,abs(width-lip)))*nearStreet;
-                    half shelf=smoothstep(.015,.44,i.world.y+(drift-.24)*.45);
+                    half shelf=_Uplands>0 ? 1 : smoothstep(.015,.44,i.world.y+(drift-.24)*.45);
                     half depth=coverShade.g;
                     half3 snow=lerp(half3(.405,.516,.668),half3(.81,.858,.91),depth)
                               *(.76+.48*drift+.29*grain);
