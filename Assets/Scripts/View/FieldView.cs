@@ -68,7 +68,6 @@ namespace Siltline
         readonly List<Building> buildings = new List<Building>();
         // All instances of one house model share the same inspection meshes.
         readonly Dictionary<Mesh,Mesh> lowWalls = new();
-        readonly MaterialPropertyBlock roomLight = new();
         readonly MaterialPropertyBlock exposedRoom = new();
         readonly List<Transform> lines = new List<Transform>();
         readonly Material faded;
@@ -147,6 +146,9 @@ namespace Siltline
             public readonly List<Renderer> Shells = new List<Renderer>();
             public Renderer Shell, ShellDamaged, Roof, RoofDamaged, Sandbags, Bunker, Rubble, Glass, Rooms;
             public Renderer Whole, Ground, UpperShell, UpperDamaged, UpperSandbags, UpperBunker, UpperGlass, UpperDetail, Loft;
+            public Bounds RoomBounds;
+            public int LightVersion=-1;
+            public CutFloor LowerFloor, UpperFloor;
             public readonly List<(Renderer part, Material paint)> Storey = new List<(Renderer,Material)>();
             public Material Paint;
             public float Open, Cut;
@@ -158,12 +160,23 @@ namespace Siltline
             public int Shown = -1, Upstairs, Downstairs, OnRoof;
             public Renderer StandingRoof => Data.Collapsed || Data.Stage>=3 && !Data.HasTerrace ? null :
                 Data.Damaged && RoofDamaged ? RoofDamaged : Roof;
+            public Renderer StandingLower => Data.Damaged && ShellDamaged ? ShellDamaged : Data.TwoStorey ? Ground : Whole;
+            public Renderer StandingUpper => Data.Damaged && UpperDamaged ? UpperDamaged : UpperShell;
             const int FractureSteps=32;
             public int Fracture;
             int damageStage;
             public int Opened;
             public Mesh LowerPanes, UpperPanes;
             public readonly Dictionary<MeshFilter,(Mesh original,Mesh copy,Vector3[] source,Vector3[] buffer)> Broken=new();
+
+            // An inspection changes the displayed mesh, not the standing wall.
+            public Mesh StandingMesh(MeshFilter filter)
+            {
+                if (Broken.TryGetValue(filter,out var part)) return part.copy;
+                foreach (var section in Sections)
+                    if (section.filter==filter) return section.original;
+                return filter.sharedMesh;
+            }
 
             public void Inspect(bool active)
             {
@@ -262,11 +275,7 @@ namespace Siltline
                 var filter=renderer.GetComponent<MeshFilter>();
                 if (!Broken.TryGetValue(filter,out var part))
                 {
-                    // The first fracture can arrive with the floor already open.
-                    // Take the full mesh from the section without closing the cut.
-                    var mesh=filter.sharedMesh;
-                    foreach (var section in Sections)
-                        if (section.filter==filter) { mesh=section.original; break; }
+                    var mesh=StandingMesh(filter);
                     if (!mesh || !mesh.isReadable) return;
                     part=(mesh,Object.Instantiate(mesh),mesh.vertices,new Vector3[mesh.vertexCount]);
                     Broken.Add(filter,part);
@@ -391,7 +400,6 @@ namespace Siltline
             effects = new FieldEffects(game.Map,root,land);
             footing = new Footing(root);
             faded = Resources.Load<Material>("Field/Faded");
-            roomLight.SetColor("_BaseColor",new Color(1.45f,1.42f,1.34f,1));
             exposedRoom.SetColor("_BaseColor",new Color(.48f,.43f,.39f,1));
         }
 
@@ -953,8 +961,8 @@ namespace Siltline
             if (s.Collapsed) return 0;
             // Check both shells at the seam. The deck height and the mesh
             // split need not coincide, particularly after deformation.
-            var ground=s.Damaged && b.ShellDamaged ? b.ShellDamaged : s.TwoStorey ? b.Ground : b.Whole;
-            var upper=s.Damaged && b.UpperDamaged ? b.UpperDamaged : b.UpperShell;
+            var ground=b.StandingLower;
+            var upper=b.StandingUpper;
             foreach (var (filter,original,_,_) in b.Sections)
             {
                 if ((!ground || filter.transform!=ground.transform) && (!upper || filter.transform!=upper.transform)) continue;
@@ -1092,6 +1100,7 @@ namespace Siltline
         void Buildings(Camera camera,float dt,HashSet<int> open,bool survey)
         {
             bool near = camera.orthographicSize < DetailSize;
+            RoomDaylight(camera);
             long t = Timings.Now;
             while (buildings.Count < game.Structures.Count) buildings.Add(Raise(game.Structures[buildings.Count]));
             Timings.Lap(Timings.Part.Raising,t);
@@ -1142,16 +1151,19 @@ namespace Siltline
                 float goal=b.ViewLevel==0 ? 1 : 0;
                 bool inspecting=lifted && near && s.CanAdapt;
                 b.Upstairs=b.Downstairs=b.OnRoof=0;
-                if (!changed && b.Inspecting==inspecting && b.Open==(lifted ? 1 : 0) && b.Cut==goal) continue;
-                b.Near=near;
-                var roof=b.StandingRoof;
-                b.Open = Mathf.MoveTowards(b.Open,lifted ? 1 : 0,dt*5.5f);
-                b.Cut = Mathf.MoveTowards(b.Cut,goal,dt*5.5f);
-                b.Inspect(inspecting);
-                Storeys(b,near);
-                Toggle(b.Roof,b.Roof == roof && b.Open < .98f);
-                Toggle(b.RoofDamaged,b.RoofDamaged == roof && b.Open < .98f);
-                if (roof) FadePart(roof,b.Paint,b.Open);
+                if (changed || b.Inspecting!=inspecting || b.Open!=(lifted ? 1 : 0) || b.Cut!=goal)
+                {
+                    b.Near=near;
+                    var roof=b.StandingRoof;
+                    b.Open = Mathf.MoveTowards(b.Open,lifted ? 1 : 0,dt*5.5f);
+                    b.Cut = Mathf.MoveTowards(b.Cut,goal,dt*5.5f);
+                    b.Inspect(inspecting);
+                    Storeys(b,near);
+                    Toggle(b.Roof,b.Roof == roof && b.Open < .98f);
+                    Toggle(b.RoofDamaged,b.RoofDamaged == roof && b.Open < .98f);
+                    if (roof) FadePart(roof,b.Paint,b.Open);
+                }
+                if (s.CanAdapt && !s.Collapsed && (near || b.Open>.01f)) LightRooms(b,camera);
             }
         }
 
@@ -1181,9 +1193,11 @@ namespace Siltline
             bool broken = s.Damaged && !s.Collapsed;
             bool upper = !s.Collapsed && b.Cut < .98f, inside = !s.Collapsed && (b.Open > .01f || near);
             Toggle(b.Rooms,inside);
-            // An exposed room keeps its stained timber through an inspection.
-            // Only undamaged furnishings need the normal inspection fill.
-            if (b.Rooms) b.Rooms.SetPropertyBlock(broken ? exposedRoom : b.Lowered ? roomLight : null);
+            // Refresh the probes after the damage tint and any floor fade.
+            b.LightVersion=-1;
+            b.LowerFloor.Restore();
+            b.UpperFloor.Restore();
+            if (b.Rooms) b.Rooms.SetPropertyBlock(broken ? exposedRoom : null);
             if (b.ShellDamaged && broken) b.ShellDamaged.SetPropertyBlock(exposedRoom);
             if (s.CanAdapt)
             {
@@ -1207,9 +1221,8 @@ namespace Siltline
             Toggle(b.RoofStairs,upper && inside);
             foreach (var (part,paint) in b.Storey)
             {
-                if (!part.enabled || !split && !b.Faded && part!=b.Loft && part!=b.UpperDamaged) continue;
-                var tint=part==b.UpperDamaged || part==b.Loft && broken ? exposedRoom :
-                    part==b.Loft && b.Inspecting ? roomLight : null;
+                if (!part.enabled || !split && !b.Faded && part!=b.Loft && part!=b.RoofStairs && part!=b.UpperDamaged) continue;
+                var tint=part==b.UpperDamaged || part==b.Loft && broken ? exposedRoom : null;
                 FadePart(part,paint,b.Cut,tint);
             }
             b.Faded = split;

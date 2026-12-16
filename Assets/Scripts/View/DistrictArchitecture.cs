@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Siltline
 {
@@ -30,6 +31,8 @@ namespace Siltline
         void DressDistrict(Building b)
         {
             var s=b.Data;
+            float span=2*s.Half.magnitude;
+            b.RoomBounds=new Bounds(b.Body.position+Vector3.up*(s.Height*.5f),new Vector3(span,s.Height,span));
             if (s.Model=="Hangar")
             {
                 if (!gallery) gallery=kit.Gallery(s.Floor);
@@ -100,6 +103,145 @@ namespace Siltline
             }
         }
 
+        // The floorboards and exterior walls share a renderer. Only the low
+        // inspection mesh can take the room probe without dimming the facade.
+        struct CutFloor
+        {
+            Renderer shell;
+            LightProbeUsage original;
+            MaterialPropertyBlock paint;
+
+            public Renderer Bind(Renderer part)
+            {
+                if (shell || !part) return shell;
+                shell=part;
+                original=part.lightProbeUsage;
+                if (part.HasPropertyBlock())
+                {
+                    paint??=new MaterialPropertyBlock();
+                    part.GetPropertyBlock(paint);
+                }
+                else paint?.Clear();
+                return shell;
+            }
+
+            public void Restore()
+            {
+                if (!shell) return;
+                shell.lightProbeUsage=original;
+                shell.SetPropertyBlock(paint!=null && !paint.isEmpty ? paint : null);
+                shell=null;
+            }
+        }
+
+        readonly Plane[] roomPlanes=new Plane[6];
+        readonly MaterialPropertyBlock roomLight=new();
+        readonly SphericalHarmonicsL2[] roomProbe=new SphericalHarmonicsL2[1];
+        (Color sky,Color horizon,Color ground,Vector3 ray,Color sun,float night) daylight;
+        int lightVersion;
+
+        void RoomDaylight(Camera camera)
+        {
+            GeometryUtility.CalculateFrustumPlanes(camera,roomPlanes);
+            var sun=RenderSettings.sun;
+            var current=(RenderSettings.ambientSkyColor.linear,RenderSettings.ambientEquatorColor.linear,
+                RenderSettings.ambientGroundColor.linear,Landscape.LightRay,
+                sun ? sun.color.linear*sun.intensity : Color.black,1-Landscape.DaylightFactor);
+            if (current==daylight) return;
+            daylight=current;
+            ++lightVersion;
+        }
+
+        void LightRooms(Building b,Camera camera)
+        {
+            // Faded has no shadow pass. Keep the actual roof, walls and deck
+            // between the sun and the people below throughout the crossfade.
+            if (b.Open>.02f) Cast(b.StandingRoof);
+            if (b.Lowered) Cast(b.StandingLower);
+            if (b.Inspecting || b.Cut>.02f) Cast(b.StandingUpper);
+
+            if (b.LightVersion==lightVersion || !GeometryUtility.TestPlanesAABB(roomPlanes,b.RoomBounds)) return;
+            b.LightVersion=lightVersion;
+            roomProbe[0]=RoomProbe(b,false);
+            Fill(b.Rooms);
+            if (b.Lowered) Fill(b.LowerFloor.Bind(b.StandingLower));
+            if (!b.Data.TwoStorey || b.Cut>=.98f) return;
+            roomProbe[0]=RoomProbe(b,true);
+            Fill(b.Loft);
+            Fill(b.RoofStairs);
+            if (b.Inspecting) Fill(b.UpperFloor.Bind(b.StandingUpper));
+
+            void Fill(Renderer part)
+            {
+                if (!part || !part.enabled) return;
+                part.GetPropertyBlock(roomLight);
+                roomLight.CopySHCoefficientArraysFrom(roomProbe);
+                part.lightProbeUsage=LightProbeUsage.CustomProvided;
+                part.SetPropertyBlock(roomLight);
+            }
+
+            void Cast(Renderer part)
+            {
+                if (!part || !part.TryGetComponent<MeshFilter>(out var filter)) return;
+                var draw=new RenderParams(b.Paint) { camera=camera,shadowCastingMode=ShadowCastingMode.ShadowsOnly };
+                Graphics.RenderMesh(draw,b.StandingMesh(filter),0,filter.transform.localToWorldMatrix);
+            }
+        }
+
+        SphericalHarmonicsL2 RoomProbe(Building b,bool upper)
+        {
+            var s=b.Data;
+            var (sky,horizon,ground,ray,sun,night)=daylight;
+            bool top=upper || !s.TwoStorey;
+            float overhead=!top ? 0 : !b.StandingRoof ? 1 : s.HasTerrace ? .05f : s.Damaged ? .34f : 0;
+            float transmission=1-.32f*s.Fortification;
+            float deck=game.Map.Natural(s.Center)+s.Floor+(upper ? Structure.Upstairs : 0);
+            var light=new SphericalHarmonicsL2();
+            float windows=0;
+            // The fixed floor plan supplies the apertures, never occupancy.
+            // Weight the patch of sky by its solid angle and the rising ground
+            // outside the sill. High galleries admit light above head height.
+            for (int i=0;i<s.Holders.Length;i++)
+            {
+                if (s.Level(i)!=(upper ? 1 : 0)) continue;
+                var window=s.Window(i);
+                var facing=s.Facing(i);
+                float rise=game.Map.Natural(window+facing*4)-deck;
+                float area=transmission*Mathf.InverseLerp(3,-1,rise);
+                if (!upper && s.Plan is { display: > 0 } plan && s.ToLocal(window).y < -s.Half.y)
+                    area*=plan.display;
+                float weight=area/(window-s.Center).sqrMagnitude;
+                float incidence=Mathf.Max(0,-Vector2.Dot(ray.Ground(),facing));
+                var direction=facing.World(.48f+(upper ? 0 : s.Storey(i))).normalized;
+                light.AddDirectionalLight(direction,sky*.62f+sun*(.16f*incidence),weight);
+                windows+=weight;
+            }
+            if (s.Damaged)
+            {
+                var hit=BreakAtWall(s,out _);
+                var gap=b.Body.TransformDirection(hit.normalized.World(.56f)).normalized;
+                light.AddDirectionalLight(gap,sky,.26f);
+            }
+            float access=Mathf.Clamp01(windows+overhead+(s.Damaged ? .24f : 0));
+            // Filter the return from the street through the wall finish.
+            // As masonry falls away, more of the light comes from outside.
+            var wall=WallFinish(s) switch
+            {
+                Finish.Timber or Finish.Log => new Color(.86f,.62f,.39f),
+                Finish.Brick => new Color(.94f,.56f,.43f),
+                Finish.Cargo => new Color(.61f,.72f,.76f),
+                _ => new Color(1,.94f,.82f)
+            };
+            var bounce=Color.Lerp(ground,sky,game.Map.Layout.Winter ? .5f : .08f);
+            bounce*=Color.Lerp(wall,Color.white,access*.45f+.15f*s.Stage);
+            light.AddAmbientLight(horizon*(.22f+.33f*access)+bounce*(.24f+.32f*access));
+            light.AddDirectionalLight(Vector3.down,bounce,.36f*access);
+            light.AddDirectionalLight(Vector3.up,sky,.1f+.23f*windows+.64f*overhead);
+            if (b.LitWindows)
+                light.AddAmbientLight(new Color(.23f,.098f,.03f)*(night*night));
+            return light;
+        }
+
         // The added flight stacks over the first. Art/interior.py closes the
         // short end of the landing with a rail. Take just that rail out of each
         // furnishing once, before the cutaway and damage copies are prepared.
@@ -142,6 +284,13 @@ namespace Siltline
                 new Vector2(Mathf.Clamp(hit.x,-half.x,half.x),outward.y*half.y);
         }
 
+        static Finish WallFinish(Structure house) => (house.Plan?.wall ?? house.Model) switch
+        {
+            "brick" or "Barn" => Finish.Brick, "timber" or "Mill" => Finish.Timber,
+            "log" => Finish.Log, "cargo" or "Hangar" => Finish.Cargo,
+            "cream" => Finish.Cream, _ => Finish.Plaster
+        };
+
         internal sealed partial class ConstructionKit
         {
             internal void StartDistrict() => ResetParts();
@@ -175,16 +324,7 @@ namespace Siltline
                 }
                 int first=points.Count;
                 var along=Vector2.Perpendicular(outward);
-                var facing=house.Plan?.wall switch
-                {
-                    "brick" => Finish.Brick, "timber" => Finish.Timber, "log" => Finish.Log,
-                    "cargo" => Finish.Cargo, "cream" => Finish.Cream, "plaster" => Finish.Plaster,
-                    _ => house.Model switch
-                    {
-                        "Mill" => Finish.Timber, "Barn" => Finish.Brick, "Hangar" => Finish.Cargo,
-                        _ => Finish.Plaster
-                    }
-                };
+                var facing=WallFinish(house);
                 // Short, thick fragments settle against the footing. Chips
                 // carry farther and broken lengths of timber lie across them.
                 const int pieces=16;
