@@ -49,6 +49,14 @@ namespace Siltline
             Flag=flag;
         }
 
+        internal static BattleOrder Recruit(Profile unit,Site station)
+        {
+            var order=new BattleOrder(Request.Recruit,value:unit.OrderId);
+            if (station?.Type==Works.ForwardBase) order.Source=station;
+            else order.Site=station;
+            return order;
+        }
+
         // Only the host sequences these. A queue slot, unlike a company group
         // or site, can refer to a different item by the time an order arrives.
         internal Receipt Apply(Skirmish game)
@@ -107,7 +115,11 @@ namespace Siltline
                 case Request.NextBase: game.CycleBase(side); break;
                 case Request.Rally: accepted=game.SetRally(Point,side); break;
                 case Request.ClearRally: game.ClearRally(side); break;
-                case Request.Recruit: result.Error=game.OrderUnit(force,(Role)Value,false,Site); break;
+                case Request.Recruit:
+                    // A teammate can change muster while the station purchase is in flight.
+                    if (Source!=null && (Site!=null || Source.Lost || Source!=force.Depot)) result.Error=Stale;
+                    else result.Error=game.OrderUnit(force,(Role)Value,false,Site);
+                    break;
                 case Request.Fleet: result.Error=game.OrderUnit(force,Role.Hauler,true); break;
                 case Request.Refund:
                     var queue=force.Queue;

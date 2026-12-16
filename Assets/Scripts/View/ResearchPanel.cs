@@ -154,7 +154,7 @@ namespace Siltline
         internal string StudyWait(Force f)
         {
             if (f.ActiveStudy!=null)
-                return !f.HasLab ? f.OpenCountry ? "Retake FOB" : "Lab offline" : play.Paused ? "Game paused" : null;
+                return !f.HasLab ? f.OpenCountry ? "Retake FOB" : "Lab offline" : play.Paused ? "Paused" : null;
             if (f.StudyQueuePaused) return "Queue paused";
             if (!f.HasLab) return f.OpenCountry ? "Retake FOB" : "Lab needed";
             if (f.NextProject is ResearchNode next && next.Cost>f.ResearchPoints)
@@ -392,7 +392,10 @@ namespace Siltline
             var strip=new Rect(r.x,r.yMax-stripHeight,r.width,stripHeight);
             var art=new Rect(r.x,r.y,r.width,r.height-stripHeight);
             Shade(art,hot?raised:slate,locked?slate:raised);
-            float size=Mathf.Min(art.height,art.width*.57f);
+            float titleY=art.yMax-(shortCard?31:compact?34:40);
+            // A reduced HUD can fit a full-size card in a narrow window.
+            float pictureHeight=compact || Scale<1 ? titleY-art.y-12 : art.height;
+            float size=Mathf.Min(pictureHeight,art.width*.57f);
             var subject=study.Subject;
             bool person=Profile.Roster[(int)subject].Human;
             int picture=study.Id switch
@@ -415,8 +418,8 @@ namespace Siltline
             float x=art.xMax-size;
             for (int i=1;i<6;++i)
             {
-                Block(x+size*i/6,art.y,1,art.height,Fade(steel,.23f));
-                Block(x,art.y+art.height*i/6,size,1,Fade(steel,.23f));
+                Block(x+size*i/6,art.y,1,pictureHeight,Fade(steel,.23f));
+                Block(x,art.y+pictureHeight*i/6,size,1,Fade(steel,.23f));
             }
             Portrait(picture,x,art.y,size,locked && !hot?.72f:1);
             float inset=compact?9:12;
@@ -432,7 +435,7 @@ namespace Siltline
                 var duration=Minutes(running?f.StudySecondsLeft:study.Seconds);
                 Code(duration,left+icon+5,iconY+icon/2,running?tone:paper,compact?13:15);
             }
-            Text(study.Name,left,art.yMax-(shortCard?31:compact?34:40),compact?18:21,white,Type.Heavy,max:room);
+            Text(study.Name,left,titleY,compact?18:21,white,Type.Heavy,max:room);
             Text(study.BenefitFor(Game.Own.Faction),left,art.yMax-(shortCard?11:compact?13:15),compact?15:17,paper,max:room);
             var bar=ready ? hot?white:amber : learned ? new Color32(29,64,54,255) : queued ? slate : ink;
             Paint(strip,bar);

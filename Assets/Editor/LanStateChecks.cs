@@ -162,6 +162,59 @@ namespace Siltline.Editor
             Require(timed.Winner!=0 && !timed.Own.Air.Active && !nearby.Apply(timed).Ok,"flight survived the result");
         }
 
+        static void DelayedMuster(Vale vale)
+        {
+            var rules=new MatchRules(BattleMode.Conquest,supplies:300);
+            var host=new Skirmish(vale,rules,17);
+            var guest=new Skirmish(vale,rules,17);
+            var truck=Profile.Roster[(int)Role.Hauler];
+            var f=host.Company;
+            var forward=host.Prebuild(Works.ForwardBase);
+            Require(forward!=null && guest.Prebuild(Works.ForwardBase)!=null,"missing second muster base");
+            int id=f.Sites.IndexOf(forward);
+            int staff=2*truck.Personnel, cost=f.UnitCost(truck.Family);
+            f.Personnel=guest.Company.Personnel=staff;
+            float stock=f.Supplies;
+            void Commit(BattleOrder order,string error=null)
+            {
+                var replay=Transfer(host,guest,order);
+                var sent=order.Apply(host);
+                var received=replay.Apply(guest);
+                Require(sent.Error==error && received.Error==error && host.LanFingerprint()==guest.LanFingerprint(),
+                    $"muster {order.Kind} differed / {sent.Error} / {received.Error}");
+            }
+            void Balance(int count)
+            {
+                bool Exact(Force side) => side.Queue.Count==count && side.Reserved==count &&
+                    side.Supplies==stock-count*cost && side.Personnel==staff-count*truck.Personnel;
+                Require(Exact(f) && Exact(guest.Company),$"wrong charges for {count} field trucks");
+            }
+
+            // Both clicks precede the host's switch. Only the station click promises a specific FOB.
+            Commit(new(Request.Base,value:id));
+            Require(guest.Company.Depot==guest.Sites[id] && f.Depot==forward,"forward muster not selected");
+            var delayed=Transfer(guest,host,BattleOrder.Recruit(truck,guest.Company.Depot));
+            var general=Transfer(guest,host,BattleOrder.Recruit(truck,null));
+            Commit(new(Request.Base,value:0));
+            uint before=host.LanFingerprint();
+            Commit(delayed,BattleOrder.Stale);
+            Require(host.LanFingerprint()==before,"stale purchase changed the queue, ticket or resources");
+            Balance(0);
+
+            Commit(general);
+            Balance(1);
+            int first=f.Queue[0].Ticket;
+            Commit(new(Request.Base,value:id));
+            Commit(Transfer(guest,host,BattleOrder.Recruit(truck,guest.Sites[id])));
+            Balance(2);
+            Commit(new(Request.Base,value:0));
+            Require(f.Queue[0].Source==f.Sites[0] && f.Queue[1].Source==forward && !f.Queue[1].Waiting,
+                "retry used the other base's queue");
+            Commit(new(Request.Refund,value:1){Ticket=f.Queue[1].Ticket});
+            Balance(1);
+            Require(f.Queue[0].Ticket==first,"refund took the other base's truck");
+        }
+
         static void DelayedRefund(Skirmish game)
         {
             game.Company.Personnel=Profile.Roster[(int)Role.Line].Personnel;
@@ -459,6 +512,7 @@ namespace Siltline.Editor
             long allocations=counter.Stop();
             Require(allocations==0,$"{allocations} GC.Alloc events across 32 samples");
             AirSupport();
+            DelayedMuster(vale);
             DelayedRefund(new Skirmish(vale,new MatchRules(BattleMode.Conquest,supplies:300)));
             DelayedStudyCancel(vale);
             Require(!rules.Versus && a.Viewer==1 && a.LastCommandTick>0,"solo commander stood down");

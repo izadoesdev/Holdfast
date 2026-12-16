@@ -2340,9 +2340,10 @@ namespace Siltline
                         hud.SelectResearch(ResearchNode.RequiredFor(role),true);
                         break;
                     }
-                    var post=hud.Outpost;
+                    var buy=BattleOrder.Recruit(model,hud.Station);
+                    var post=buy.Site;
                     string route=post!=null ? $"{post.Parent?.Name} to {post.Name}" : Game.DepotName;
-                    Result(Order(new(Request.Recruit,value:model.OrderId){Site=post}).Error,$"{model.Name} / {route} / {Game.Own.DispatchSeconds(role)}s");
+                    Result(Order(buy).Error,$"{model.Name} / {route} / {Game.Own.DispatchSeconds(role)}s");
                     break;
                 case Action.Trench: BeginBuild(Works.Trench); break;
                 case Action.ForwardBase: BeginBuild(Works.ForwardBase); break;
