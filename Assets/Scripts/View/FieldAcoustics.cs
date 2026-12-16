@@ -32,24 +32,28 @@ namespace Siltline
         public float Span { get; private set; }
         public bool Silent { get; private set; }=true;
         public bool Cut { get; private set; }
+        public bool WallsChanged { get; private set; }
         public bool Holding(Battlefield field,float phase) => map==field && !Silent && weather.phase==phase;
 
         public void Listen(Battlefield field,Vector2 focus,Vector2 across,float span,bool quiet,List<Site> sites=null,
             int viewer=1,(FieldEffects source,float phase) weather=default)
         {
-            Cut=map!=field || Silent || weather.phase<this.weather.phase ||
+            bool silent=quiet || span>=150;
+            Cut=map!=field || Silent && !silent || weather.phase<this.weather.phase ||
                 (Focus-focus).sqrMagnitude>64 || span>Span*2 || Span>span*2;
+            int previous=count;
+            WallsChanged=Cut || !Focus.Equals(focus);
             map=field;
             this.weather=weather;
             Focus=focus;
             right=across;
             Span=span;
             widthSq=Mathf.Max(2.25f,span*span*.13f);
-            Silent=quiet || span>=150;
+            Silent=silent;
             detail=Mathf.InverseLerp(92,32,span);
             count=0;
             house=null;
-            if (Silent || detail<=0) return;
+            if (Silent || detail<=0) { WallsChanged|=previous>0; return; }
             height=map.Elevation(focus)+1.38f;
 
             // Public scenery and our finished work only. Never consult an
@@ -102,6 +106,7 @@ namespace Siltline
                 float ground=field.Natural(near);
                 Panel((line.a+line.b)*.5f,Vector2.Perpendicular(axis.normalized),axis.magnitude*.5f,ground-.1f,ground+1.15f,.34f,0);
             }
+            WallsChanged|=count!=previous;
         }
 
         // Art/works.py local metres. Import mirrors X, then FieldView.Make
@@ -174,11 +179,18 @@ namespace Siltline
         {
             if (count==walls.Length || half<=0) return;
             var d=centre-Focus;
-            walls[count++]=new Wall
+            var wall=new Wall
             {
                 Normal=normal, Plane=Vector2.Dot(d,normal), Middle=Vector2.Dot(d,Vector2.Perpendicular(normal)),
                 Half=half, Bottom=low, Top=top, Door=door, Lintel=lintel, Loss=loss, Return=bounce
             };
+            // Damage or construction can change a direct path under a stationary ear.
+            ref var old=ref walls[count++];
+            if (!WallsChanged)
+                WallsChanged=old.Loss!=loss || old.Plane!=wall.Plane || old.Middle!=wall.Middle ||
+                    old.Normal!=normal || old.Half!=half || old.Top!=top || old.Bottom!=low ||
+                    old.Door!=door || old.Lintel!=lintel;
+            old=wall;
         }
 
         public float Pan(Vector2 source)
@@ -286,7 +298,7 @@ namespace Siltline
                 // Ease across a jamb or over a low wall instead of switching
                 // the entire engine or river loop at a razor-thin boundary.
                 float edge=Mathf.Min(w.Half-along,w.Top-y);
-                if (w.Door>0 && y<w.Lintel) edge=Mathf.Min(edge,along-w.Door);
+                if (w.Door>0) edge=Mathf.Min(edge,Mathf.Max(along-w.Door,y-w.Lintel));
                 float coverage=Mathf.Clamp01(edge*7);
                 if (crossing) { through*=1-w.Loss*coverage; continue; }
                 float extra=Mathf.Sqrt(distance*distance+4*a*b)-distance;

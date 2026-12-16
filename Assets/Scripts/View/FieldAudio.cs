@@ -242,8 +242,8 @@ namespace Siltline
         // stereo sweep, and an incoming warning must not reveal its source.
         static bool Reflects(int lane) => lane is 0 or Heavy or Grenade or Blast or WreckBoom;
 
-        FieldAcoustics.Path Trace(Vector2 at,int lane,float? elevation=null,bool reflect=true) =>
-            Ear is { Silent:false } ? Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+1),reflect && Reflects(lane))
+        FieldAcoustics.Path Trace(Vector2 at,float? elevation=null,bool reflect=false) =>
+            Ear is { Silent:false } ? Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+1),reflect)
                 : new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
 
         Heard Locate(FieldCamera rig,Vector2 at,int lane,float? elevation)
@@ -252,7 +252,7 @@ namespace Siltline
             return new Heard
             {
                 Distance = distance, Ground = ground, At = at,
-                ListenerGain=gain, CenterPan=pan, Elevation=elevation, Path=Trace(at,lane,elevation),
+                ListenerGain=gain, CenterPan=pan, Elevation=elevation, Path=Trace(at,elevation,Reflects(lane)),
                 Lane=lane, Delay=TravelDelay(ground), Pan=pan, EndPan=pan
             };
         }
@@ -380,7 +380,7 @@ namespace Siltline
             int now=game.Ticks;
             float tick=now+fraction;
             bool paused=AudioListener.pause;
-            mixer.Suspended=paused;
+            if (paused) mixer.Suspended=true;
             mixer.MuteReturns=CombatVolume<=0 || AudioListener.volume<=0;
             if (lastEffects!=EffectsVolume)
             {
@@ -397,6 +397,7 @@ namespace Siltline
             panWidth=Mathf.Max(18,rig.SoundSpan*.75f);
             float time = (float)(AudioSettings.dspTime-epoch);
             bool rewound=skipped || time<lastTime;
+            bool cut=mixer.Suspended || rewound || Ear is { Cut:true };
             float dt = Mathf.Clamp(time-lastTime,0,.1f);
             lastTime = time;
             duckPass = Mathf.MoveTowards(duckPass,0,dt*3);
@@ -475,22 +476,24 @@ namespace Siltline
             }
             PeakOverlap=Mathf.Max(PeakOverlap,playing.Count);
             Gather(rig,fraction,seen,inSight);
-            Fire(rig,burning,dt);
+            Fire(rig,burning,dt,cut);
             Radio();
-            bool moved=!lastListener.focus.Equals(rig.SoundFocus) || lastListener.span!=rig.SoundSpan ||
-                Ear is { Cut:true, Silent:false };
+            bool retrace=cut || Ear is { WallsChanged:true } ||
+                !lastListener.focus.Equals(rig.SoundFocus) || lastListener.span!=rig.SoundSpan;
             bool turned=!lastListener.right.Equals(listenerRight);
-            bool changed=moved || turned || CombatVolume!=lastVolume || rewound;
+            bool changed=retrace || turned || CombatVolume!=lastVolume;
             lastListener=(rig.SoundFocus,rig.SoundSpan,listenerRight);
             lastVolume=CombatVolume;
             for (int i=0;i<playing.Count;i++)
             {
                 var p=playing[i];
                 if (!changed && p.Settled) continue;
-                FollowListener(rig,p,time,dt,moved && i<continuing,turned && i<continuing);
+                FollowListener(rig,p,time,dt,retrace && i<continuing,turned && i<continuing,cut);
             }
-            UpdateMachines(time,dt,rewound || Ear is { Cut:true });
+            UpdateMachines(time,dt,cut);
             skipped=false;
+            // Publish the new listener and queued stops before the first resumed block.
+            mixer.Suspended=false;
         }
 
         void Skip(FieldCamera rig,int now,float tick)
@@ -676,7 +679,7 @@ namespace Siltline
             {
                 Sound=incoming ? "MortarIncoming" : "MortarBlast",
                 Lane=incoming ? Incoming : Blast,
-                Path=hit && !hidden ? Trace(at,Blast) : default,
+                Path=hit && !hidden ? Trace(at,reflect:true) : default,
                 At=at, Distant=hidden, Explosion=round.Explosion, Gain=gain, Ground=ground, Distance=distance,
                 Pan=pan, EndPan=pan, CenterPan=pan, ListenerGain=listenerGain, Delay=delay,
                 Offset=incoming ? Mathf.Min(IncomingSeconds-.01f,(now-warn+fraction)*Skirmish.Step/speed) : 0
@@ -721,7 +724,7 @@ namespace Siltline
         {
             var (gain,pan,distance,ground)=Place(rig,at);
             // Two layers, one propagation delay, then a short mechanical tail.
-            var cue=new Heard { Sound="MortarBlast", Lane=WreckBoom, At=at, Gain=gain*1.85f, Path=Trace(at,WreckBoom),
+            var cue=new Heard { Sound="MortarBlast", Lane=WreckBoom, At=at, Gain=gain*1.85f, Path=Trace(at,reflect:true),
                 ListenerGain=gain, CenterPan=pan, Pan=pan, EndPan=pan, Distance=distance, Ground=ground,
                 Delay=TravelDelay(ground) };
             heard.Add(cue);
@@ -796,8 +799,7 @@ namespace Siltline
             if (machine.engine==null) return;
             var (gain,pan,distance,ground)=Place(rig,pose.Position);
             float air=Muffle(distance), level=gain*machine.level*duck;
-            var body=Ear is { Silent:false } ? Ear.Trace(pose.Position.World(game.Map.Natural(pose.Position)+1.1f))
-                : new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
+            var body=Trace(pose.Position,game.Map.Natural(pose.Position)+1.1f);
             if (!machines.TryGetValue(key,out var bed))
             {
                 if (parked.Count>0) bed=parked.Pop();
@@ -849,7 +851,7 @@ namespace Siltline
         }
 
         // One loop per visible fire, including simultaneous wrecks.
-        void Fire(FieldCamera rig,IReadOnlyList<Vector3> burning,float dt)
+        void Fire(FieldCamera rig,IReadOnlyList<Vector3> burning,float dt,bool cut)
         {
             int count=burning?.Count??0;
             while (fires.Count<count) fires.Add(mixer.Create());
@@ -860,12 +862,14 @@ namespace Siltline
                 if (i<count)
                 {
                     if (!voice.Playing) Start(voice,Clip("Fire"));
-                    var (gain,pan,distance,_) = Place(rig,burning[i].Ground());
-                    target=gain*.08f*quiet*EffectsVolume;
+                    var point=burning[i];
+                    var (gain,pan,distance,_) = Place(rig,point.Ground());
+                    var path=Trace(point.Ground(),point.y);
+                    target=gain*path.Gain*.08f*quiet*EffectsVolume;
                     voice.Pan=pan;
-                    voice.Cutoff=Muffle(distance);
+                    voice.Cutoff=Mathf.Min(Muffle(distance),path.Cutoff);
                 }
-                voice.Gain=Mathf.MoveTowards(voice.Gain,target,dt*.8f);
+                voice.Gain=cut || EffectsVolume<=0 ? target : Mathf.MoveTowards(voice.Gain,target,dt*.8f);
                 if (i>=count && voice.Playing && voice.Gain==0) mixer.StopVoice(voice);
             }
         }
@@ -894,7 +898,7 @@ namespace Siltline
         internal static float ListenerScale(float gain,float original,bool protectedCue) =>
             Mathf.Clamp(gain/Mathf.Max(.001f,original),protectedCue ? .8f : 0,1);
 
-        void FollowListener(FieldCamera rig,Playing p,float time,float dt,bool moved,bool turned)
+        void FollowListener(FieldCamera rig,Playing p,float time,float dt,bool retrace,bool turned,bool cut)
         {
             ref var sound=ref p.Cue;
             var voice=p.Voice;
@@ -903,32 +907,31 @@ namespace Siltline
                 voice.Gain=p.Level*CombatVolume;
                 return;
             }
-            // Only a camera move changes the targets set in Play.
-            // Fades and stereo sweeps run every frame.
-            if (moved)
+            if (retrace)
             {
                 var (gain,center,distance,ground)=Place(rig,sound.At);
                 // Keep the original impulse and return. Only the direct
                 // sound still travelling to the listener takes the new path.
-                var path=sound.Lane==Incoming ? default : Trace(sound.At,sound.Lane,sound.Elevation,reflect:false);
+                var path=sound.Lane==Incoming ? default : Trace(sound.At,sound.Elevation);
                 voice.Cutoff=Tone(distance,Perspective(ground,rig.SoundSpan),path.Cutoff);
                 p.Aim(gain,center,path);
             }
             else if (turned) p.Pan=Pan(sound.At-rig.SoundFocus);
-            if ((moved || turned) && sound.Lane==Pass) sound.Sweep(listenerRight,rig.SoundSpan,p.Pan);
-            p.Level=Mathf.MoveTowards(p.Level,p.Target,p.Initial*dt*10);
+            if ((retrace || turned) && sound.Lane==Pass) sound.Sweep(listenerRight,rig.SoundSpan,p.Pan);
+            bool started=voice.Started;
+            p.Level=cut || !started ? p.Target : Mathf.MoveTowards(p.Level,p.Target,p.Initial*dt*10);
             voice.Gain=p.Level*CombatVolume;
             float pan=p.Pan;
             bool swept=true;
             if (p.Duration>0)
             {
-                float progress=(time-p.Start)*voice.Pitch/p.Duration;
+                float progress=started ? (time-p.Start)*voice.Pitch/p.Duration : 0;
                 swept=progress>=1;
                 pan+=Mathf.SmoothStep(sound.Pan,sound.EndPan,progress)-sound.CenterPan;
             }
             pan=Mathf.Clamp(pan,-.92f,.92f);
             float old=voice.Pan;
-            if (old!=pan) voice.Pan=old=Mathf.MoveTowards(old,pan,dt*20);
+            if (old!=pan) voice.Pan=old=cut || !started ? pan : Mathf.MoveTowards(old,pan,dt*20);
             p.Settled=swept && old==pan && p.Level==p.Target;
         }
 
@@ -1028,7 +1031,7 @@ namespace Siltline
                     Park(bed);
                     continue;
                 }
-                bed.Level = Mathf.MoveTowards(bed.Level,bed.Target,dt*(bed.Target > bed.Level ? 1.2f : 2.5f));
+                bed.Level = cut ? bed.Target : Mathf.MoveTowards(bed.Level,bed.Target,dt*(bed.Target > bed.Level ? 1.2f : 2.5f));
                 // Engines spool up and down over about a second.
                 bed.Throttle = Mathf.MoveTowards(bed.Throttle,bed.Now.Load,dt*.9f);
                 // A turret tracking a target traverses for a moment every few seconds.
@@ -1044,7 +1047,7 @@ namespace Siltline
                 bed.Engine.Gain = lift*(.3f+.7f*bed.Throttle);
                 bed.Engine.Pitch = bed.Now.Role == Role.Tank ? Mathf.Lerp(.84f,1.14f,bed.Throttle) : Mathf.Lerp(.72f,1.32f,bed.Throttle);
                 bed.Work.Gain = lift*bed.WorkLevel;
-                bed.Engine.Pan = bed.Work.Pan = Mathf.MoveTowards(bed.Engine.Pan,bed.Now.Pan,dt*8);
+                bed.Engine.Pan = bed.Work.Pan = cut ? bed.Now.Pan : Mathf.MoveTowards(bed.Engine.Pan,bed.Now.Pan,dt*8);
                 bed.Engine.Cutoff=bed.Work.Cutoff=bed.Now.Cutoff;
                 if (bed.Now.Wheeled) RollWheels(bed,blend);
                 else
