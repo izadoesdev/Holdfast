@@ -45,8 +45,14 @@ half BorderVisibility(float2 at)
     return _Vale.w>0 ? 1-smoothstep(0,max(1,_Vale.w),max(side.x,side.y)) : 1;
 }
 
-// A single world-space bank crosses the land, river, railway and passing
-// vehicles. Let the outer haze disappear into the camera's clear colour.
+// The low layer and the outer bank travel together on the field clock.
+float MistSwell(float2 at)
+{
+    float2 p=(at-_SiltlineGlassDrift.xy*.32)/_Vale.w;
+    return sin(1.7*p.x-1.26*p.y)+.65*sin(3.8*p.y+2.1*p.x)+.3*cos(6.7*p.x-4.1*p.y);
+}
+
+// Let the outer haze disappear into the camera's clear colour.
 half3 ValleyMist(half3 colour, float2 at)
 {
     float2 side=abs(at-.5*_Vale.xy)-.5*_Vale.xy;
@@ -59,12 +65,36 @@ half3 ValleyMist(half3 colour, float2 at)
     float wide=smoothstep(30,360,unity_OrthoParams.y);
     float roundness=border*lerp(.32,.8,wide);
     float distanceToEdge=min(rim,-roundness)+length(max(side+roundness,0));
-    float2 p=(at-_SiltlineGlassDrift.xy*.32)/border;
-    float swell=sin(1.7*p.x-1.26*p.y)+.65*sin(3.8*p.y+2.1*p.x)+.3*cos(6.7*p.x-4.1*p.y);
+    float swell=MistSwell(at);
     float reach=lerp(.27,.65,wide)+.16*swell;
     half mist=smoothstep(-reach*border,border,distanceToEdge);
     half light=mist*(1-smoothstep(.35*border,2*border,distanceToEdge));
     return lerp(colour,sky,mist)+light*(.65+.17*swell)*SkyFill()*half3(.055,.066,.075);
+}
+
+half3 ValleyMist(half3 colour, float3 world)
+{
+    if (_Vale.w<=0) return colour;
+
+    // The sun rises in +X. Only overcast has a positive red sky offset.
+    // The moon uses the same light, so fade the layer out with daylight.
+    half highSun=smoothstep(.27,.7,_MainLightPosition.y);
+    half morning=(1-highSun)*smoothstep(0,.6,_MainLightPosition.x);
+    half overcast=saturate(_FieldSky.r*3.5);
+    half density=lerp(.04,.018,highSun)+.075*morning+.04*overcast;
+
+    // The river is at zero metres. Mist spreads upward as it thins.
+    // Use the surface height even on bridges, roofs and passing vehicles.
+    float swell=MistSwell(world.xz);
+    half layer=1-smoothstep(-.8,5.5+1.5*highSun+swell,world.y);
+    half mist=density*layer*(.76+.12*swell)*(1-_FieldSky.w);
+
+    // Distance fog is already applied. Oblique rays cross more of the
+    // shallow layer than a top-down view. Keep the command map clear.
+    mist*=.55/max(.55,-GetViewForwardDir().y);
+    mist*=1-.7*smoothstep(22,92,unity_OrthoParams.y);
+    half3 air=lerp(SkyFill()*half3(.31,.38,.46),unity_FogColor.rgb,.48h);
+    return ValleyMist(lerp(colour,air,mist),world.xz);
 }
 
 // Shared reflected cloud bank. Only clouds drift; the horizon and seals stay put.

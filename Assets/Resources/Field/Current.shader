@@ -186,7 +186,7 @@ Shader "Siltline/Alder River"
                     ice*=.71+.47*grit.y+.25*grit.x;
                     water=lerp(water,ice*fill,shelf);
                 }
-                return half4(ValleyMist(MixFog(water,v.fog),xy),1);
+                return half4(ValleyMist(MixFog(water,v.fog),v.world),1);
             }
             ENDHLSL
         }
