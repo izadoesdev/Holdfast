@@ -11,13 +11,13 @@ namespace Siltline
         Action page;
         Group detailGroup;
         internal Action OpenPanel => ResearchOpen ? Action.Research :
-            Clinic!=null ? Action.Care : Outpost!=null || WatchJob!=null ? Action.Outpost :
+            Clinic!=null ? Action.Care : Outpost!=null || WatchJob!=null ? Action.Outpost : Station!=null ? Action.Base :
             play.Mode==Tool.Build && !play.DiggingIn ? Action.Build : page;
         public bool ExpandedMap => page==Action.Chart;
         public bool Dispatches => page==Action.Traffic;
         bool CanFold => !play.Modal && !ExpandedMap && !DetailsOpen &&
             (play.Mode!=Tool.Build || play.DiggingIn);
-        bool companyHidden => OpenPanel is Action.Ground or Action.Traffic or Action.ToggleScore;
+        bool companyHidden => Station!=null || OpenPanel is Action.Ground or Action.Traffic or Action.ToggleScore;
         float Side => companyHidden ? 0 : DockWidth;
         public int Tab;
         bool numberedOrders;
@@ -94,13 +94,14 @@ namespace Siltline
         static readonly string[] teamNames = { "ALPHA", "BRAVO" };
         int lastEarned, award;
         float awardUntil;
-        internal Site Outpost,Clinic;
+        internal Site Station,Clinic;
+        internal Site Outpost => Station?.Type==Works.Outpost ? Station : null;
         internal Assignment WatchJob;
-        internal bool DetailsOpen => ResearchOpen || Outpost!=null || WatchJob!=null || Clinic!=null;
+        internal bool DetailsOpen => ResearchOpen || Station!=null || WatchJob!=null || Clinic!=null;
         bool PlanningWatch => play.Mode==Tool.Build && play.Construction==Works.Outpost;
         readonly Dictionary<Site,int> busy = new();
         readonly List<List<int>> orders = new();
-        readonly Dictionary<(Profile,bool),(Production first,int count)> queued = new();
+        readonly Dictionary<(Profile,bool),(Production first,int count,int lastTicket)> queued = new();
         Rect roster, card, ticker, objectiveBounds;
         const int RosterPitch=40, PageBar=30;
         int rosterStart, rosterRows;
@@ -160,7 +161,10 @@ namespace Siltline
 
         // Bind refunds to tickets and draw in site order so
         // promoting a waiting order doesn't swap the positions of two FOBs.
-        void ProductionRows(Rect area)
+        internal int RefundFor(int id,bool fleet) =>
+            queued.TryGetValue((Profile.Orders[id],fleet),out var entry) ? entry.lastTicket : 0;
+
+        void ReadProduction()
         {
             var jobs=Game.Own.Queue;
             busy.Clear();
@@ -168,6 +172,7 @@ namespace Siltline
             for (int i=0;i<jobs.Count;i++)
             {
                 var job=jobs[i];
+                if (Station!=null && job.Source!=Station) continue;
                 if (!busy.TryGetValue(job.Source,out int lane))
                 {
                     lane=busy.Count;
@@ -181,8 +186,15 @@ namespace Siltline
                 queued.TryGetValue(key,out var entry);
                 if (entry.first==null || !job.Waiting && entry.first.Waiting) entry.first=job;
                 ++entry.count;
+                entry.lastTicket=job.Ticket;
                 queued[key]=entry;
             }
+        }
+
+        void ProductionRows(Rect area)
+        {
+            ReadProduction();
+            var jobs=Game.Own.Queue;
             if (busy.Count==0) return;
             bool paired=busy.Count*24>area.height;
             int columns=paired?2:1;
@@ -279,10 +291,10 @@ namespace Siltline
             {
                 // Follow an open plan into service as construction completes.
                 foreach (var site in Game.Sites)
-                    if (!site.Lost && site.Type==Works.Outpost && site.Position==WatchJob.Start) Outpost=site;
+                    if (!site.Lost && site.Type==Works.Outpost && site.Position==WatchJob.Start) Station=site;
                 WatchJob=null;
             }
-            if (Outpost!=null && (Outpost.Lost || Outpost.Host.Collapsed)) Outpost=null;
+            if (Station!=null && !StationAvailable) Station=null;
             if (Clinic!=null && (Clinic.Lost || Clinic.Host?.Collapsed==true)) Clinic=null;
         }
 
@@ -440,7 +452,7 @@ namespace Siltline
                 Roster();
                 return;
             }
-            bool service=Clinic!=null || Outpost!=null || WatchJob!=null || PlanningWatch;
+            bool service=Clinic!=null || WatchJob!=null || PlanningWatch;
             if (!service)
             {
                 string name=ExpandedMap?"District map":ResearchOpen?"Research":
@@ -715,7 +727,7 @@ namespace Siltline
         }
 
         // Training can ask before the drawer is drawn, or from the guide with it closed.
-        (OrderCheck result,Site source,int price,ResearchNode next,string unlock) RecruitQuote(
+        (OrderCheck result,Site source,int price,int staff,bool complete,ResearchNode next,string unlock) RecruitQuote(
             Profile unit,bool? full=null,bool fleet=false,bool ordered=false)
         {
             var role=unit.Family;
@@ -727,7 +739,8 @@ namespace Siltline
                 source,depth,f.QueueLimit,Game.Inbound.Fleet,price,fleet && ordered,next);
             ref var check=ref recruitChecks[fleet?Profile.Orders.Length:unit.OrderId];
             if (check.key!=key) check=(key,Game.CheckRecruit(f,role,fleet,null,out _));
-            return (check.result,source,price,next,unlock);
+            bool complete=fleet && Game.Inbound.Fleet>=4;
+            return (check.result,source,price,complete?0:fleet?3:unit.Personnel,complete,next,unlock);
         }
 
         void RecruitCard(Rect c,Profile unit,int index,bool full,bool fleet,bool over)
@@ -735,10 +748,9 @@ namespace Siltline
             var role=unit.Family;
             var f=Game.Own;
             queued.TryGetValue((unit,fleet),out var entry);
-            var (first,n)=entry;
-            var (check,source,price,next,unlock)=RecruitQuote(unit,full,fleet,n>0);
+            var (first,n,_)=entry;
+            var (check,source,price,staff,complete,next,unlock)=RecruitQuote(unit,full,fleet,n>0);
             int seconds=fleet?f.ConvoySeconds:f.DispatchSeconds(role);
-            bool complete=fleet && Game.Inbound.Fleet>=4;
             if (over)
             {
                 if (complete) hint=Phrase("Fleet complete / {0}s deliveries",Game.Inbound.Interval);
@@ -755,7 +767,7 @@ namespace Siltline
                 first==null?full && !fleet?"No unit slots":Phrase("{0}s",seconds):
                 first.Waiting?Phrase("{0} waiting",n):first.Left<=0?BlockClock(first):Phrase("{0}s left",first.Seconds));
             Card(c,Picture(unit),fleet?"More deliveries":unit.NameFor(f.Faction),complete?"MAX":Number(price),
-                complete?0:fleet?3:unit.Personnel,check.Missing,over,n>0,index,note,next!=null,bust:unit.Human);
+                staff,check.Missing,over,n>0,index,note,next!=null,bust:unit.Human);
         }
 
         void Card(Rect c,int picture,string name,string cost,int staff,MissingResource missing,bool over,bool active,int index,string note,
@@ -862,7 +874,8 @@ namespace Siltline
             fieldControls=new Rect(w-DockWidth,BarHeight,DockWidth,
                 companyHidden?2*NavRow+(Dispatches ? 0 : AirRow+(FieldLayer!=MapLayer.Field?36:0)):h-BarHeight);
             card = default;
-            if (first!=null && ShortCard)
+            if (Station!=null) MeasureStation();
+            else if (first!=null && ShortCard)
             {
                 bool specialist=ShowSupport(first);
                 float height=68+(specialist?SupportHeight:0);

@@ -750,7 +750,8 @@ namespace Siltline
                 if (over) hint=StructureHint(Game.Structures[line.Id]);
             }
             over|=LabelHit(target,action,id);
-            if (over && action==Action.Base) hint=Join(StockReport(Game.Sites[id]),"  /  Muster at ",title," and clear the rally point");
+            if (over && action==Action.Base) hint=Join(StockReport(Game.Sites[id]),"  /  Open orders and muster here",
+                Game.HasRally?"  /  Clears rally point":null);
             else if (over && action==Action.Outpost)
             {
                 var post=Game.Sites[id];
@@ -907,6 +908,7 @@ namespace Siltline
             reserved.Clear();
             reserved.Add(roster);
             reserved.Add(fieldControls);
+            if (Station!=null) reserved.Add(stationPanel);
             if (card.width>0) reserved.Add(card);
             reserved.Add(ticker);
             if (Dispatches) reserved.Add(objectiveBounds);
@@ -1396,6 +1398,11 @@ namespace Siltline
 
         void Tooltip(string text)
         {
+            if (Station!=null && stationPanel.Contains(mouse))
+            {
+                Tag(text,new Vector2(BesideStation.center.x,h-40),paper,15,bounds:BesideStation);
+                return;
+            }
             if (!ExpandedMap && play.Mode==Tool.Select && play.Rig.Span<64 &&
                 play.HoveredStructure is { CanAdapt:true, Collapsed:false })
             {
@@ -1415,7 +1422,8 @@ namespace Siltline
         }
 
         // Messages sit centred over the field, above the unit card.
-        void Toast(string text) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,16);
+        void Toast(string text) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,16,
+            bounds:Station==null ? null : BesideStation);
 
         (Tool mode,Works type,bool over,bool dragging,int length,string invalid,string conversion,int builder,int eta) placementKey;
         (bool linking,bool fitted,string from,bool pendingFrom,string to,bool pendingTo,int access) linkKey;

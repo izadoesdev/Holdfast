@@ -112,7 +112,7 @@ namespace Siltline
             numberedOrders=ResearchOpen=false;
             radioAnchor=0;
             ResearchFocus=null;
-            Outpost=Clinic=null;
+            Station=Clinic=null;
             WatchJob=null;
             ShowLayer(MapLayer.Field);
             SetVerticesDirty();
@@ -523,6 +523,7 @@ namespace Siltline
             {
                 if (Dispatches || play.Prefs.Radio.Enabled) Traffic();
                 Selection();
+                if (Station!=null) StationPanel();
                 if (play.Following)
                     Tag(play.FollowLabel,new Vector2(ObjectiveCenter,TrafficTop-17),amber,15);
             }
@@ -573,7 +574,7 @@ namespace Siltline
             else if (play.Message != null) Toast(play.Message);
             else if (play.Paused) Toast(play.Lan.Active?"Paused for everyone   /   Space to resume":"Paused   /   Space to resume");
             else if (play.Lan.Behind) Toast("Waiting for the other player");
-            else if (companyHidden && play.Prefs.Tips.Enabled && !play.Training.Active &&
+            else if (companyHidden && Station==null && play.Prefs.Tips.Enabled && !play.Training.Active &&
                 play.First==null && Game.Seconds<12 && !Dispatches) Toast(OpeningTip);
             Performance();
         }

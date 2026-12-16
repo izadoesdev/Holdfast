@@ -131,7 +131,7 @@ namespace Siltline
             if (source==null) return ("Trucks",Join("A friendly FOB or depot is needed for pickup.",total));
             var driver=Game.SupplyTruck(source,to,group);
             if (driver==null) return ("Trucks",Join("No free truck. Open Supply to choose another route.",total));
-            string task=site==null?" to follow this group.":" to keep this outpost stocked.";
+            string task=site==null?" to follow this group.":Join(" to keep ",site.Name," stocked.");
             return ("Send truck",Join("Send ",driver.Call,task,Join(" Refills at ",source.Name,".",total)));
         }
 
@@ -200,9 +200,9 @@ namespace Siltline
             return stop.Valid && stop.Stock>=0 && stop.Missing==0 ? TruckFix.Reassign : TruckFix.None;
         }
 
-        void ReadNetwork()
+        void ReadNetwork(Site only=null)
         {
-            RefreshSupplyOrders();
+            if (only==null) RefreshSupplyOrders();
             stops.Clear();
             fleet.Clear();
             shuttles.Clear();
@@ -243,7 +243,7 @@ namespace Siltline
             for (int i=0;i<Game.Sites.Count;i++)
             {
                 var site=Game.Sites[i];
-                if (!Game.CanSupplyTo(site)) continue;
+                if (only!=null && site!=only || !Game.CanSupplyTo(site)) continue;
                 var service=Serving(site,null,out int count,out int coming);
                 SupplyRun assigned=null;
                 // Automatic trucks can be reassigned away from their home site.
@@ -264,6 +264,7 @@ namespace Siltline
                 var point=new SupplyPoint(site,null,i,stock,site.Goal,coming,service,assigned,count);
                 stops.Add(point);
             }
+            if (only!=null) return;
             foreach (var g in Units)
                 if (Game.CanSupplyGroup(g) && !g.Reports.IsEmpty && g.ReportedAt>=0 && g.LostAt<0)
                 {

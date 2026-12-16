@@ -1150,7 +1150,13 @@ namespace Siltline
         {
             var result=Lan.Active ? Lan.Submit(order) : order.Apply(Game);
             Diagnostics.Order(order.Kind,result.Error);
-            if (result.Pending) sentRequest=true;
+            if (result.Pending)
+            {
+                sentRequest=true;
+                if (hud.Station!=null && order.Kind is Request.Base or Request.Recruit or Request.Fleet or
+                    Request.Refund or Request.PostTeam or Request.Priority or Request.Deliver)
+                    hud.StationRequest=Lan.LastSubmission;
+            }
             else if (result.Ok && Training.Active) Training.Accepted(in order);
             return result;
         }
@@ -1408,13 +1414,8 @@ namespace Siltline
                 if (Modal || Mode != Tool.Select || Dragging || draggingMap) { Cancel(); return; }
                 if (hit.action==Action.Buy || hit.action==Action.Fleet)
                 {
-                    for (int i=Game.Own.Queue.Count-1;i>=0;i--)
-                    {
-                        var item=Game.Own.Queue[i];
-                        if (item.Outpost!=hud.Outpost || item.Fleet!=(hit.action==Action.Fleet) || !item.Fleet && item.Stats.OrderId!=hit.value) continue;
-                        Act(Action.CancelProduction,item.Ticket);
-                        break;
-                    }
+                    int ticket=hud.RefundFor(hit.value,hit.action==Action.Fleet);
+                    if (ticket!=0) Act(Action.CancelProduction,ticket);
                     return;
                 }
                 if (hit.action is Action.Tab or Action.Blueprint) return;
@@ -1529,6 +1530,7 @@ namespace Siltline
             if (Mode == Tool.Select)
             {
                 bool shift = k != null && k.shiftKey.isPressed;
+                if (hud.Station!=null) hud.Fold();
                 if (box) SelectBox(shift);
                 else if (pressedUnit >= 0) Click(Game.OwnGroups[pressedUnit], shift);
                 else if (!shift && HoveredWork?.Type==Works.Outpost)
@@ -1543,6 +1545,8 @@ namespace Siltline
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id)) OpenHouse(HoveredStructure);
                 else if (Hovered != null) Click(Hovered, shift);
                 else if (HoveredStructure != null && SelectGarrison(HoveredStructure,shift)) { }
+                else if (!shift && !Minimal && HoveredStructure==null && BaseUnder(WorldMouse) is int siteId)
+                    Act(Action.Base,siteId);
                 else if (!shift) Selection.Clear();
             }
             else if (Mode==Tool.Occupy) TakeTrench(k!=null && k.shiftKey.isPressed);
@@ -1772,6 +1776,14 @@ namespace Siltline
         internal void Act(Action action, int id = 0)
         {
             if (action==Action.Training) { Train(id); return; }
+            if (hud.Station!=null && action is Action.Buy or Action.Fleet or Action.CancelProduction or
+                Action.PostTeam or Action.Route or Action.SupplyPost)
+            {
+                if (hud.StationPending) { Notify("Waiting for host"); return; }
+                if (!hud.StationAvailable || action==Action.Buy && Game.Own.Depot!=hud.Station ||
+                    action==Action.Fleet && hud.Station!=Game.Sites[0])
+                { Notify(BattleOrder.Stale); return; }
+            }
             if (action is Action.VisitReport or Action.NextAlert or Action.ReturnView && !CanVisit) return;
             if (Aiming && action!=Action.Speed && action!=Action.Pause) ReleasePointer();
             switch (action)
@@ -1877,10 +1889,27 @@ namespace Siltline
                         "Points refunded / auto off");
                     break;
                 case Action.Outpost:
-                    if (id<0 || id>=Game.Sites.Count || Game.Sites[id].Type!=Works.Outpost || Game.Sites[id].Lost) break;
-                    Cancel();
-                    hud.Outpost=Game.Sites[id];
+                case Action.Base:
+                {
+                    if ((uint)id>=Game.Sites.Count) break;
+                    var site=Game.Sites[id];
+                    bool muster=action==Action.Base;
+                    if (site.Type!=(muster?Works.ForwardBase:Works.Outpost) || !Game.CanSupplyTo(site)) break;
+                    // Map badges still navigate. Field selections stay under the cursor.
+                    bool locate=muster && (hud.ExpandedMap || hud.OverChart(Pointer));
+                    if (!locate)
+                    {
+                        Cancel();
+                        BeginNavigation();
+                        hud.Station=site;
+                    }
+                    else if (hud.DetailsOpen) hud.Fold();
+                    if (!muster) break;
+                    var receipt=Order(new(Request.Base,value:id));
+                    Notify(receipt.Error ?? "Muster at "+site.Name);
+                    if (locate) goto case Action.LocateBase;
                     break;
+                }
                 case Action.Tab:
                     Cancel();
                     Minimal=false;
@@ -1950,8 +1979,11 @@ namespace Siltline
                     else Result("No clear ground nearby. Move a unit or try another base.",null);
                     break;
                 case Action.MapLayer:
+                    var selectedSite=hud.Station;
                     if (!hud.ExpandedMap) Act(Action.Chart);
                     hud.ShowLayer((MapLayer)id);
+                    if (hud.SupplyOpen && Game.CanSupplyTo(selectedSite))
+                        hud.RouteAction(Action.SupplySite,Game.Sites.IndexOf(selectedSite));
                     break;
                 case Action.EditSupply:
                 case Action.SendSupply:
@@ -2016,11 +2048,6 @@ namespace Siltline
                         Rig.Inspect(person.Position,First.Stats.Human);
                     }
                     break;
-                case Action.Base:
-                    if (hud.DetailsOpen) hud.Fold();
-                    Order(new(Request.Base,value:id));
-                    Notify("Muster at "+Game.DepotName);
-                    goto case Action.LocateBase;
                 case Action.LocateBase:
                     BeginNavigation();
                     Rig.Frame(Game.BasePosition(id));
@@ -2530,6 +2557,19 @@ namespace Siltline
             Pulse = .84f;
         }
 
+        // FOBs have foundations but no enterable Structure. Give units and
+        // garrisons first pick, then accept the same footprint used for building.
+        int? BaseUnder(Vector2 point)
+        {
+            for (int i=0;i<Game.Sites.Count;i++)
+            {
+                var site=Game.Sites[i];
+                if (site.Type!=Works.ForwardBase || site.Lost) continue;
+                if (new TrenchHub(site.Plan,site.Position,site.Yaw,site.Side).Contains(point,0)) return i;
+            }
+            return null;
+        }
+
         // The building whose walls are under the cursor: the ray is tested at
         // several heights, so pointing at a roof picks the building, not the
         // ground behind it.
@@ -2586,6 +2626,7 @@ namespace Siltline
 
         void OpenHouse(Structure house)
         {
+            if (hud.Station!=null) hud.Fold();
             House=house;
             HousePointer=Pointer;
             ReleasePointer();

@@ -157,6 +157,19 @@ for a reply. **Map → Control** shows estimated control of the district.
 
 ## Supply
 
+Click a friendly **FOB** or **outpost** name in the field to see its
+reported stores and deliveries. Each row shows how many people and
+supplies the order needs. Press **Esc** to close the panel.
+
+At a **FOB**, opening the panel sets the muster point there and clears
+your rally point. Click a vehicle to order it. Right-click its row to
+cancel the last matching order at that base. At your main FOB, a
+**Convoy truck** shortens the interval between supply deliveries.
+
+At an **outpost**, click a team to request it. The post will order
+replacements at full cost until you cancel the request. **Find** shows
+you where the team is. Choose **Supply** to see the site on the map.
+
 Open **Map → Supply**. The first row shows the most urgent request
 without a truck. Choose **Send** to dispatch an available truck. Select
 **Trucks** to see what each vehicle carries, where it is going and why

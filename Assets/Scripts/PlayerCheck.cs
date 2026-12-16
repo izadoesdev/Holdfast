@@ -1268,8 +1268,11 @@ namespace Siltline
                 field.Rig.Inspect(post.Position,false);
                 for (int i=0;i<45;i++) yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post)));
-                Require(hud.Outpost==post ? null : "Outpost label did not open orders");
+                Require(hud.Outpost==post && hud.Inset==0 ? null : "Outpost label did not open orders in the field");
                 Require(!game.PostRequested(post,Role.Line) && f.Queue.Count==0 ? null : "Unrequested infantry order");
+                Point(mouse,hud.ControlCenter(Action.PostTeam,(int)Role.Line));
+                yield return null;
+                Save(lens,target,"SiteOutpost");
                 yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)Role.Line));
                 Require(game.PostRequested(post,Role.Line) && hud.HasPanelControl(Action.PostTeam,(int)Role.Mortar) &&
                     hud.HasPanelControl(Action.PostTeam,(int)Role.Guard) ? null : "Missing standing crew controls");
@@ -1594,6 +1597,7 @@ namespace Siltline
                 field.Act(Action.Tab,2);
                 yield return null;
                 Save(lens,target,"Specialists");
+                yield return SiteOrders(field,hud,lens,target,input);
             }
             else if (Flag("-check-buildings"))
                 yield return Buildings(field,lens,target);
@@ -6625,6 +6629,74 @@ namespace Siltline
             if (left) state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left);
             if (middle) state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Middle);
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state);
+        }
+
+        static IEnumerator SiteOrders(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,
+            UnityEngine.InputSystem.Mouse mouse)
+        {
+            var game=field.Game;
+            var f=game.Own;
+            if (!field.Paused) field.Act(Action.Pause);
+            hud.Fold();
+            var home=f.Sites[0];
+            var forward=game.Prebuild(Works.ForwardBase);
+            Require(forward?.Run!=null ? null : "Missing second supply base");
+            const int truck=(int)Role.Hauler;
+            IEnumerator Open(Site site)
+            {
+                field.Rig.Frame(site.Position,28);
+                Point(mouse,new Vector2(8,24));
+                for (int i=0;i<8;i++) yield return null;
+                var focus=field.Rig.Focus;
+                float span=field.Rig.Span;
+                yield return Click(mouse,hud.ControlCenter(Action.Base,f.Sites.IndexOf(site)));
+                Require(hud.OpenPanel==Action.Base && hud.Station==site && f.Depot==site && hud.Inset==0 ?
+                    null : $"Opening {site.Name} gave {hud.OpenPanel}, muster {f.Depot.Name}, inset {hud.Inset}");
+                Require(field.Rig.Focus==focus && field.Rig.Span==span ?
+                    null : $"Opening {site.Name} moved {focus}/{span} to {field.Rig.Focus}/{field.Rig.Span}");
+                Require(hud.HasPanelControl(Action.Fleet,truck)==(site==home) ? null : "Convoy offered at the wrong base");
+            }
+            // Two simultaneous orders of the same type. Refunding from home
+            // must leave the newer order at the other base intact.
+            yield return Open(home);
+            var supplies=f.Supplies;
+            int staff=f.Personnel, queued=f.Queue.Count;
+            Point(mouse,hud.ControlCenter(Action.Buy,truck));
+            yield return null;
+            Save(lens,target,"SiteMain");
+            yield return CompactStation(lens,"SiteMainNarrow",Action.Buy,truck);
+            yield return Click(mouse,hud.ControlCenter(Action.Buy,truck));
+            Require(f.Queue.Count==queued+1 && f.Queue[^1].Source==home && !f.Queue[^1].Fleet &&
+                f.Queue[^1].Role==Role.Hauler ? null : "Field truck was not queued at home");
+            yield return Escape();
+            Require(hud.OpenPanel!=Action.Base && field.Menu==Panel.Field ? null : "Escape did not dismiss the base");
+            yield return Open(forward);
+            int siteId=f.Sites.IndexOf(forward);
+            yield return Click(mouse,hud.ControlCenter(Action.Route,siteId));
+            Require(forward.Priority==Urgency.Paused ? null : "Road still active at the forward base");
+            Point(mouse,new Vector2(8,24));
+            yield return null;
+            Save(lens,target,"SitePaused");
+            yield return Click(mouse,hud.ControlCenter(Action.Route,siteId));
+            Require(forward.Priority==Urgency.Normal ? null : "Road failed to resume");
+            yield return Click(mouse,hud.ControlCenter(Action.Buy,truck));
+            var other=f.Queue[^1];
+            Require(f.Queue.Count==queued+2 && other.Source==forward && other.Role==Role.Hauler && !other.Fleet ?
+                null : "Field truck went to the wrong base");
+            Point(mouse,new Vector2(8,24));
+            yield return null;
+            Save(lens,target,"SiteForward");
+            yield return CompactStation(lens,"SiteForwardNarrow",Action.SupplyPost,siteId,585,338);
+            yield return Escape();
+            yield return Open(home);
+            var at=hud.ControlCenter(Action.Buy,truck);
+            var state=new UnityEngine.InputSystem.LowLevel.MouseState { position=at };
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+            yield return null;
+            Point(mouse,at);
+            yield return null;
+            Require(f.Queue.Count==queued+1 && f.Queue.Contains(other) && f.Supplies==supplies-other.Cost &&
+                f.Personnel==staff-other.Staff ? null : "Refund crossed bases or changed the wrong balance");
         }
 
         static IEnumerator CompactStation(Camera lens,string name,Action action,int id,int width=844,int height=390)
