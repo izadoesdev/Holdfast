@@ -1385,7 +1385,7 @@ namespace Siltline
             groundBlend=levels.FineBlend(7);
             gestureBlend=Mathf.SmoothStep(0,1,levels.FineBlend(4));
             contactBlend=1-Mathf.SmoothStep(0,1,(camera.orthographicSize-9)/7);
-            land.Render(camera,inset,phase,game.Ticks+fraction,game.Viewer);
+            land.Render(camera,inset,phase,game.Ticks+fraction,game);
             t=Timings.Lap(Timings.Part.Ground,t);
             Buildings(camera,AirFeed ? 1 : Time.deltaTime,open,survey,levels.Detail);
             SyncGroups(displaying:true);

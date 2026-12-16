@@ -90,8 +90,7 @@ namespace Siltline
         readonly Transform parent;
         readonly Material turf, paint;
         readonly Dictionary<Vector2Int, Tile> tiles = new Dictionary<Vector2Int, Tile>();
-        // Patches with ground to recompute this frame, and natural patches next
-        // to digging, to be given half-metre vertices before a cut reaches them.
+        // Actual cuts and the untouched survey tiles under the next metre of work.
         readonly List<Tile> changed = new List<Tile>();
         readonly List<Tile> ahead = new List<Tile>();
         readonly Dictionary<Vector2Int, List<Batch>> plants = new Dictionary<Vector2Int, List<Batch>>();
@@ -149,7 +148,7 @@ namespace Siltline
             public Mesh Mesh;
             // Whole metres (inclusive) to recompute, when Pending.
             public int X0, Z0, X1, Z1;
-            public bool Pending, Ahead, Fine;
+            public bool Pending, Fine;
         }
 
         sealed class Batch
@@ -699,10 +698,12 @@ namespace Siltline
                     int i=z*(edges+1)+x;
                     var p=start+new Vector2(x,z)*.5f;
                     var edge=new Vector2(x%2,-(z%2))*.5f;
-                    float depth=Battlefield.Deformation(field.CutWeight(p));
+                    float weight=field.CutWeight(p);
+                    float depth=Battlefield.Deformation(weight);
                     float y=SurveyHeight(field,p)+depth;
                     if (depth<0) y=Mathf.Lerp(y,field.Bed(p)+depth,depth/FloorDrop);
-                    if (points[i]!=p.World(y) || normals[i]!=vertices[i].Normal || !mask[i].Equals(vertices[i].Mask))
+                    if (points[i]!=p.World(y) || normals[i]!=vertices[i].Normal || mask[i].r!=SoilMask(weight) ||
+                        !mask[i].Equals(vertices[i].Mask))
                         throw new System.InvalidOperationException($"Ground disagrees with survey or fresh cut at {p}");
                     if (x<edges && z<edges && mask[i].r!=0)
                     {
@@ -853,9 +854,11 @@ namespace Siltline
         // lattice interpolates another half metre, and normals one more point.
         internal const float CutReach = 3.25f;
 
-        // Queue the lattice points between low and high for this frame's rebuild.
-        void Mark(Vector2 low, Vector2 high)
+        // Use the same footprint for the survey and the actual cut, including its normal halo.
+        void Mark(Vector2 a,Vector2 b,bool survey=false)
         {
+            var low=Vector2.Min(a,b)-Vector2.one*CutReach;
+            var high=Vector2.Max(a,b)+Vector2.one*CutReach;
             var first = Chunk(low);
             var last = Chunk(high);
             for (int z = first.y; z <= last.y; ++z)
@@ -863,6 +866,11 @@ namespace Siltline
             {
                 // A legal cut can reach the shared edge of a clamped apron tile.
                 if (!tiles.TryGetValue(new Vector2Int(x,z),out var patch)) continue;
+                if (survey)
+                {
+                    if (!patch.Fine && !ahead.Contains(patch)) ahead.Add(patch);
+                    continue;
+                }
                 Vector2 start = (Vector2)patch.Key*Size;
                 // Include both metre endpoints of every subdivided edge in the scratch buffer.
                 int x0 = Mathf.Clamp(Mathf.FloorToInt(low.x-start.x),0,Size), x1 = Mathf.Clamp(Mathf.CeilToInt(high.x-start.x),0,Size);
@@ -881,14 +889,11 @@ namespace Siltline
             }
         }
 
-        // Every changed patch takes this frame's cuts in the same frame, so no
-        // seam opens between them: a fine patch recomputes the changed ground
-        // only, and a natural one (a cut where nobody dug nearby) is refined
-        // whole. Natural patches round any digging are refined ahead of the
-        // trench, nearest the camera first, a little each frame.
-        void Rebuild(Camera camera)
+        // The first metre used to refine every touched mesh at once, then all
+        // eight neighbours. Subdivide one untouched tile while the crew digs.
+        void Rebuild(Camera camera,Skirmish game)
         {
-            if (changed.Count==0 && ahead.Count==0) return;
+            if (changed.Count==0 && game.Company.Works.Count==0 && game.Rival.Works.Count==0) return;
             // Count mandatory updates against the time for speculative work.
             // Every touched tile still finishes this frame, even over budget.
             clock.Restart();
@@ -898,32 +903,28 @@ namespace Siltline
                 else Fill(patch,true);
                 patch.Pending = false;
                 RemoveGrass(patch);
-                for (int dz = -1; dz <= 1; ++dz)
-                for (int dx = -1; dx <= 1; ++dx)
-                    if (tiles.TryGetValue(patch.Key+new Vector2Int(dx,dz),out var near) && !near.Fine && !near.Ahead &&
-                        Battlefield.Inside((Vector2)near.Key*Size))
-                    {
-                        near.Ahead = true;
-                        ahead.Add(near);
-                    }
             }
             changed.Clear();
+            if (clock.Elapsed.TotalMilliseconds>=AheadMs) return;
+            ahead.Clear();
+            Prepare(game.Company);
+            Prepare(game.Rival);
             if (ahead.Count == 0) return;
             var eye = camera.transform.position.Ground();
-            while (ahead.Count > 0 && clock.Elapsed.TotalMilliseconds < AheadMs)
+            Tile nearest=null;
+            float best=float.MaxValue;
+            foreach (var tile in ahead)
             {
-                int nearest = 0;
-                float best = float.MaxValue;
-                for (int i = 0; i < ahead.Count; ++i)
-                {
-                    float d = ((Vector2)ahead[i].Key*Size+Vector2.one*(Size*.5f)-eye).sqrMagnitude;
-                    if (d < best) { best = d; nearest = i; }
-                }
-                var patch = ahead[nearest];
-                ahead.RemoveAt(nearest);
-                // Mark includes the halo used by normals. Any cut reaching
-                // that halo would already have refined this patch above.
-                if (!patch.Fine) Fill(patch,true);
+                float d=((Vector2)tile.Key*Size+Vector2.one*(Size*.5f)-eye).sqrMagnitude;
+                if (d<best) { best=d; nearest=tile; }
+            }
+            if (clock.Elapsed.TotalMilliseconds<AheadMs) Fill(nearest,true);
+
+            void Prepare(Force owner)
+            {
+                foreach (var work in owner.Works)
+                    if (work.Type==Works.Trench && work.WorkingAt(game.Ticks)>0)
+                        Mark(work.Along(work.Dug),work.Along(work.Dug+1),survey:true);
             }
         }
 
@@ -956,7 +957,7 @@ namespace Siltline
             while (renderedCuts < field.Cuts.Count)
             {
                 var (a,b) = field.Cuts[renderedCuts++];
-                Mark(Vector2.Min(a,b)-Vector2.one*CutReach,Vector2.Max(a,b)+Vector2.one*CutReach);
+                Mark(a,b);
                 Trenches.Add(a,b);
             }
         }
@@ -1135,7 +1136,7 @@ namespace Siltline
             return Mathf.SmoothStep(.55f,0,Mathf.InverseLerp(.008f,.075f,pixel));
         }
 
-        public void Render(Camera camera,float inset,float phase,float tick,int viewer=1)
+        public void Render(Camera camera,float inset,float phase,float tick,Skirmish game)
         {
             for (int i=gusts.Count-1;i>=0;--i)
             {
@@ -1176,10 +1177,10 @@ namespace Siltline
             }
             long rebuilt=Timings.Now;
             while (renderedClearings<field.Cleared.Count)
-                RemoveScenery(renderedClearings++,tick,viewer);
+                RemoveScenery(renderedClearings++,tick,game.Viewer);
             ApplyCrownChanges();
             FitCuts();
-            Rebuild(camera);
+            Rebuild(camera,game);
             rebuilt=Timings.Lap(Timings.Part.Earthworks,rebuilt);
             Trenches.Update(camera);
             Timings.Lap(Timings.Part.Trenches,rebuilt);
