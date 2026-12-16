@@ -284,25 +284,7 @@ namespace Siltline
             if (armor!=null) observer.NoteArmor(armor.Position,Ticks);
             if (local && target==null) return;
             observer.Acquire(target,Ticks);
-            if (casualty!=null)
-            {
-                var person=casualty;
-                Vector2? returnTo=null;
-                if (s.Role==Role.Medic && !observer.HoldingStation && (person.Health is Condition.Unable or Condition.Dead))
-                {
-                    var f=Of(s.Side);
-                    var care=f.Depot;
-                    float best=float.MaxValue;
-                    foreach (var clinic in f.Sites)
-                    {
-                        if (clinic.Type!=Works.Clinic || clinic.Lost || clinic.Capture>0 || clinic.Host?.Collapsed==true) continue;
-                        float distance=DistanceSquared(person.Position,clinic.Position);
-                        if (distance<best) { best=distance; care=clinic; }
-                    }
-                    if (!care.Lost && Map.Routes.Nearest(CarePoint(care,person.Position),Travel.Foot,out var entry,6)) returnTo=entry;
-                }
-                observer.Assist(Map,person,returnTo,Ticks);
-            }
+            if (casualty!=null) observer.Assist(Map,casualty,tick:Ticks);
             other = target ?? other;
             if (other==null || other.Ducked) return;
             string source = observer.ReportName;
@@ -889,6 +871,11 @@ namespace Siltline
                 Mix((int)p.Health); Mix((int)p.Duty); Real(p.Strain); Mix(p.Grenades); Mix(p.LastOrder);
                 Mix((int)p.Kit.Load); Mix((int)p.Kit.Issued); Mix(p.Kit.Spent ? 1 : 0);
                 Mix(p.Ammo); Mix(p.BlastAmmo); Mix(p.Injuries); Mix(p.Bleeding); Mix(p.Helper?.Key??-1); Mix(p.Recovered?1:0);
+                if (p.ReturnTo is { } care)
+                {
+                    Mix(care.Site==null ? -1 : p.Team.Company.Sites.IndexOf(care.Site));
+                    Real(care.Point.x); Real(care.Point.y);
+                }
             }
             foreach (var cloud in Map.Smoke)
             {

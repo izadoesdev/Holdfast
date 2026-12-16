@@ -83,8 +83,31 @@ namespace Siltline
             return report;
         }
 
-        static Vector2 CarePoint(Site site,Vector2 from) =>
-            site.Position+(from-site.Position).normalized*(site.Plan.Radius+2);
+        static bool CareEntry(Battlefield map,Force force,Site site,Vector2 from,out Vector2 at)
+        {
+            var door=site.Position+(from-site.Position).normalized*(site.Plan.Radius+2);
+            int reach=force.CareReach(site);
+            return map.Routes.NearestReachable(from,door,Travel.Foot,out at,6) &&
+                DistanceSquared(at,site.Position)<reach*reach;
+        }
+
+        // A clear patch on the far side of a wall is not a handoff point.
+        // Pick by the reachable entrance, independently of the recruit muster.
+        internal static (Site Site,Vector2 Point)? CareDestination(Battlefield map,Force force,Vector2 from)
+        {
+            (Site,Vector2)? best=null;
+            float nearest=float.PositiveInfinity;
+            foreach (var site in force.Sites)
+            {
+                if (site.Side!=force.Side || site.Type is not (Works.Clinic or Works.ForwardBase) ||
+                    !ServiceOpen(site) || !CareEntry(map,force,site,from,out var at)) continue;
+                float distance=DistanceSquared(from,at);
+                if (distance>=nearest) continue;
+                nearest=distance;
+                best=(site,at);
+            }
+            return best;
+        }
 
         // Only the fastest available service supplies base aid. In overlapping
         // medbays credit the nearer one, keeping the treatment rate unchanged.
@@ -130,9 +153,7 @@ namespace Siltline
         {
             if (!AvailableMedbay(site) || site.Capture>0) return "Medbay unavailable";
             if (!Orderable(group) || group.Side!=site.Side || !group.Stats.Human) return "Group unavailable";
-            int reach=Of(site.Side).CareReach(site);
-            if (!Map.Routes.NearestReachable(group.Position,CarePoint(site,group.Position),Travel.Foot,out var at,6) ||
-                DistanceSquared(at,site.Position)>=reach*reach || !Move(group,at,false,default,staffing))
+            if (!CareEntry(Map,Of(site.Side),site,group.Position,out var at) || !Move(group,at,false,default,staffing))
                 return "No clear route to the medbay";
             return null;
         }

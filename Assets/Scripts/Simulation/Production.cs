@@ -423,7 +423,7 @@ namespace Siltline
         static bool StockInReach(Site site,Vector2 at,int reach) =>
             site.Node && site.Ammo>0 && DistanceSquared(site.Position,at)<=reach*reach;
 
-        static bool ServiceOpen(Site site) => !site.Lost && site.Capture<=0 && site.Host?.Collapsed!=true;
+        internal static bool ServiceOpen(Site site) => !site.Lost && site.Capture<=0 && site.Host?.Collapsed!=true;
 
         internal bool WorkshopAt(int side,Vector2 at)
         {

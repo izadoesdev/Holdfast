@@ -38,6 +38,7 @@ namespace Siltline.Editor
             Volunteers(flat,start);
             Rendezvous(flat,start);
             MobilityDuringRescue(flat,start);
+            ClosedCare(flat);
             QueuedCarry(flat);
             Escort(flat,start);
             Recovery(flat,start);
@@ -1029,6 +1030,40 @@ namespace Siltline.Editor
                 Check(patient.Health==Condition.Fit && patient.Helper==null && !medic.InCare &&
                     patient.Walking && patient.Destination==goal,"patient did not resume the original order");
                 Check(ward.Treating==0 && ward.Recovered==0,"closed clinic claimed the helper's recovery");
+            }
+        }
+
+        static void ClosedCare(Vale flat)
+        {
+            foreach (int side in new[]{1,-1})
+            foreach (var condition in new[]{Condition.Unable,Condition.Dead})
+            {
+                var game=new Skirmish(flat);
+                game.StageEncounter(0);
+                var force=game.Of(side);
+                var at=force.Yard+Vector2.right*(56*side);
+                game.Complete(new Assignment { Type=Works.Clinic, Side=side, Start=at, End=at });
+                var clinic=force.Sites[1];
+                var start=at-Vector2.right*(20*side);
+                var medic=game.StageCheck(side,Role.Medic,start).Leader;
+                var patient=game.StageCheck(side,Role.Line,start).Leader;
+                patient.Health=condition;
+                medic.Assist(game.Map,patient);
+                medic.Step(game.Map,1);
+                Check(medic.Duty==Duty.Carrying && medic.ReturnTo?.Site==clinic,"missing clinic trip");
+                clinic.Capture=.5f;
+                medic.Step(game.Map,2);
+                Check(patient.Helper==medic && medic.Duty==Duty.Carrying && medic.ReturnTo is { } diverted &&
+                    diverted.Site==force.Sites[0] && diverted.Point==medic.Destination,"closed clinic kept the carry");
+                force.Sites[0].Lost=true;
+                medic.Step(game.Map,3);
+                medic.Step(game.Map,4);
+                Check(!medic.ReturningPatient && !patient.Recovered && patient.Duty==Duty.Recovering,
+                    "closed base received the carry");
+                if (condition==Condition.Unable)
+                    Check(patient.Helper==medic && patient.Aid>0 && !medic.Walking,"lost on-site treatment");
+                else
+                    Check(patient.Helper==null && !medic.InCare,"unavailable return retained the pair");
             }
         }
 

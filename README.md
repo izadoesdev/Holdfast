@@ -630,9 +630,11 @@ is shaken. A sharp whistle dives in pitch and grows louder as the round
 arrives. The burst throws up earth and smoke, with a low ring of powder
 and scattered clumps of snow on winter ground.
 
-Each person has a route, condition and local observations. Medics can move
-casualties to care and recover the fallen without orders, so the field puts
-no label over the wounded: a unit's hurt count is on its counter and card, and
+Each person has a route, condition and local observations. Medics carry
+casualties to the nearest reachable clinic or FOB entrance. If it closes,
+they divert to another open service. With no destination they treat the
+wounded in place and leave recovery of the fallen for a later attempt.
+The field puts no label over the wounded. A unit's hurt count is on its counter and card, and
 the radio log reports each unit's first casualties and its losses once per
 report rather than each soldier. Death is permanent. After recovery
 and reporting, a depleted foot unit can take a replacement after 10 quiet
