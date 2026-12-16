@@ -121,6 +121,7 @@ namespace Siltline
         static readonly int GlassDrift = Shader.PropertyToID("_SiltlineGlassDrift");
         static readonly int FieldTime = Shader.PropertyToID("_FieldTime");
         static readonly int PowderWeight = Shader.PropertyToID("_PowderWeight");
+        static readonly int ContactWeight = Shader.PropertyToID("_ContactWeight");
         static readonly int NorthWake = Shader.PropertyToID("_NorthWake");
         static readonly int SouthWake = Shader.PropertyToID("_SouthWake");
         static readonly int OuterRipple = Shader.PropertyToID("_OuterRipple");
@@ -1035,7 +1036,12 @@ namespace Siltline
                 var pipeline=UniversalRenderPipeline.asset;
                 float scale=pipeline?pipeline.renderScale:1;
                 turf.SetFloat(PowderWeight,PowderRelief(size,camera.pixelHeight*scale));
-                Snow.View(planes,size);
+                // Keep prints clear through four default wheel steps out
+                // from opening. Groove tilt softens sooner than colour.
+                float contact=Mathf.SmoothStep(0,1,Mathf.InverseLerp(52,44,size));
+                float groove=Mathf.SmoothStep(1,0,Mathf.InverseLerp(18,68,size));
+                turf.SetVector(ContactWeight,new Vector4(contact,groove,0,0));
+                Snow.View(planes,contact>0);
             }
             if (falls.Count!=0) CollectFalls(detail,tick);
             var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };

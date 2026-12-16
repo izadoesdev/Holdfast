@@ -101,6 +101,8 @@ namespace Siltline
             }
         }
 
+        static float Press(float edge) => Mathf.Clamp01(.5f-edge*11);
+
         // 6.25 cm texels, with identical samples on both sides of the seam
         // so filtering and the oblique view into a rut cross patches cleanly.
         internal bool Stamp(SnowMark kind,Vector2 at,Vector2 forward,float width,float length,
@@ -112,16 +114,27 @@ namespace Siltline
             forward=forward.sqrMagnitude>.0001f ? forward.normalized : Vector2.up;
             var side=Vector2.Perpendicular(forward);
             float w=Mathf.Max(.045f,width*.5f), l=Mathf.Max(.045f,length*.5f);
-            float rx=Mathf.Abs(side.x)*w+Mathf.Abs(forward.x)*l+.16f;
-            float ry=Mathf.Abs(side.y)*w+Mathf.Abs(forward.y)*l+.16f;
-            var blast=kind==SnowMark.Blast ? new BlastCut(w) : default;
-            if (kind==SnowMark.Blast) rx=ry=blast.Extent;
+            const float WickRadiusSquared=1.78f;
+            BlastCut blast=default;
+            float rx,ry;
+            if (kind==SnowMark.Blast)
+            {
+                blast=new BlastCut(w);
+                rx=ry=blast.Extent;
+            }
+            else if (kind==SnowMark.Blood) rx=ry=Mathf.Sqrt(WickRadiusSquared)*Mathf.Max(w,l);
+            else
+            {
+                rx=Mathf.Abs(side.x)*w+Mathf.Abs(forward.x)*l+.16f;
+                ry=Mathf.Abs(side.y)*w+Mathf.Abs(forward.y)*l+.16f;
+            }
             int x0=Mathf.Max(0,Mathf.FloorToInt((at.x-rx-Margin)/Size));
             int z0=Mathf.Max(0,Mathf.FloorToInt((at.y-ry-Margin)/Size));
             int x1=Mathf.Min(Across-1,(int)((at.x+rx+Margin)/Size));
             int z1=Mathf.Min(Down-1,(int)((at.y+ry+Margin)/Size));
+            // Record pressure. The ground shader knows how much snow is
+            // available to displace at each point across a verge.
             strength=Mathf.Clamp01(strength);
-            float load=strength*(field.OnRoad(at) ? .42f : 1);
             for (int z=z0;z<=z1;z++)
             for (int x=x0;x<=x1;x++)
             {
@@ -140,11 +153,11 @@ namespace Siltline
                         var d=new Vector2((i+.5f)/Scale,(j+.5f)/Scale)-rel;
                         float across=Mathf.Abs(Vector2.Dot(d,side)), along=Vector2.Dot(d,forward);
                         float u=across/w, v=along/l;
-                        int depth, stain=0;
+                        int depth=0, stain=0;
                         if (kind==SnowMark.Blast)
                         {
                             if (d.sqrMagnitude>rx*rx) continue;
-                            depth=blast.Depth(at,forward,d,load);
+                            depth=blast.Depth(at,forward,d,strength);
                         }
                         else if (kind==SnowMark.Blood)
                         {
@@ -152,7 +165,7 @@ namespace Siltline
                             // as a stain grows. World coordinates prevent a seam
                             // between neighbouring patches or a swimming edge.
                             float r2=u*u+v*v;
-                            if (r2>1.78f) continue;
+                            if (r2>WickRadiusSquared) continue;
                             float wick=0;
                             if (width>.23f)
                             {
@@ -161,20 +174,18 @@ namespace Siltline
                                     (Mathf.PerlinNoise(world.x*15,world.y*15)-.5f)*.63f;
                             }
                             float dose=Mathf.Clamp01(1.17f-r2+wick*Mathf.Min(r2,1))*strength;
-                            stain=Mathf.RoundToInt(15*dose);
-                            depth=Mathf.RoundToInt(dose*load); // Wet snow settles slightly.
+                            stain=Mathf.RoundToInt(15*dose); // Dye follows the existing relief.
                         }
                         else
                         {
-                            // The two ends of a rolling contact meet the next
-                            // segment. They mustn't throw a ridge across the rut.
-                            float edge, rim;
-                            float force=load;
+                            float edge;
+                            float force=strength;
                             if (kind is SnowMark.Track or SnowMark.Wheel)
                             {
-                                float end=Mathf.Abs(along)-l;
-                                edge=Mathf.Max(across-w,end);
-                                rim=end<=0 ? across-w : -1;
+                                // Fade the whole cross-section at either end.
+                                // Overlapping segments then keep the same lip.
+                                edge=across-w;
+                                force*=Press(Mathf.Abs(along)-l);
                                 bool tyre=kind==SnowMark.Wheel;
                                 float pitch=tyre ? .18f : .26f;
                                 float t=(travel+along+(tyre ? across*.56f : 0))/pitch;
@@ -187,25 +198,26 @@ namespace Siltline
                             }
                             else
                             {
-                                // Narrow waist and a separate heel under a boot.
-                                // A shoulder or hip instead makes a soft hollow.
+                                // A boot's narrow waist leaves a distinct heel.
+                                // The sole presses deeper than a shoulder or
+                                // hip, less than a rolling tyre.
                                 if (kind==SnowMark.Boot)
                                 {
                                     float waist=Mathf.Clamp01(1-Mathf.Abs(v+.26f)*3.7f);
                                     u*=1+.31f*waist-.11f*v;
-                                    force*=.73f-.35f*waist;
+                                    force*=.55f*(1-.5f*waist);
                                 }
+                                else force*=.4f;
                                 // Approximate signed distance along the ellipse
                                 // normal, so the lip has the same width at a
                                 // long heel as along the side of the sole.
                                 float radius=Mathf.Sqrt(u*u+v*v);
                                 float gx=u/w, gy=v/l;
-                                edge=rim=radius<.01f ? -Mathf.Min(w,l) :
+                                edge=radius<.01f ? -Mathf.Min(w,l) :
                                     radius*(radius-1)/Mathf.Sqrt(gx*gx+gy*gy);
                             }
-                            float press=Mathf.Clamp01(.5f-edge*11);
-                            float bank=Mathf.Clamp01(1-Mathf.Abs(rim-.076f)*13);
-                            depth=Mathf.RoundToInt(force*(11*press-4*bank));
+                            float bank=Mathf.Clamp01(1-Mathf.Abs(edge-.076f)*13);
+                            depth=Mathf.RoundToInt(force*(11*Press(edge)-4*bank));
                         }
                         if ((depth|stain)==0) continue;
                         if (!row.IsCreated)
@@ -245,9 +257,8 @@ namespace Siltline
 
         // The existing terrain frustum decides which textures are resident.
         // At chart zoom the shader has already faded all contact detail.
-        internal void View(Plane[] frustum,float size)
+        internal void View(Plane[] frustum,bool show)
         {
-            bool show=size<52;
             if (close==show && (!show || SameView(frustum))) return;
             close=show;
             if (close) frustum.CopyTo(planes,0);
