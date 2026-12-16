@@ -1271,7 +1271,29 @@ def resource_update(old, new, item, out):
     return True
 
 
-def compact_update(platform, previous, archive, hashes=digest):
+def package_companion(platform, dest, inputs, write, hashes, reuse):
+    stamp = dest.parent/f".{platform}{dest.suffix}.sha256"
+
+    def verified_key(path):
+        output = hashes(path) if reuse else None
+        if any(hashes(source) != expected for source, expected in inputs.items()):
+            raise Failure("a release ZIP changed during packaging")
+        return fingerprint([*inputs.values(), output])
+
+    if reuse and dest.is_file() and matches(stamp, verified_key(dest)):
+        return dest
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        pending = Path(tmp)/dest.name
+        if not write(pending):
+            return None
+        verified = verified_key(pending)
+        pending.replace(dest)
+        if reuse:
+            save_key(stamp, verified)
+    return dest
+
+
+def compact_update(platform, previous, archive, hashes=digest, reuse=False):
     """The desktop helpers can restore these large Unity files from an older install."""
     mac = platform == "mac"
     data = "Siltline.app/Contents/Resources/Data/" if mac else "Siltline_Data/"
@@ -1281,6 +1303,10 @@ def compact_update(platform, previous, archive, hashes=digest):
             return plistlib.loads(z.read("Siltline.app/Contents/Info.plist"))["CFBundleShortVersionString"]
         return z.read(data+"StreamingAssets/version.txt").decode("utf-8-sig").strip()
 
+    inputs = {archive: hashes(archive)}
+    if reuse:
+        # Two builds of the same version can have different resource blocks.
+        inputs[previous] = hashes(previous)
     with zipfile.ZipFile(previous) as old, zipfile.ZipFile(archive) as new:
         base, target = version(old), version(new)
         if not all(re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", v) for v in (base, target)) or \
@@ -1290,9 +1316,9 @@ def compact_update(platform, previous, archive, hashes=digest):
         if not resources:
             return None
         # A rebuilt full ZIP must never pick up a stale companion from an earlier build.
-        dest = archive.with_name(f"{archive.stem}-from-{base}-{hashes(archive)[:16]}.update")
-        with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
-            pending = Path(tmp)/dest.name
+        dest = archive.with_name(f"{archive.stem}-from-{base}-{inputs[archive][:16]}.update")
+
+        def write(pending):
             smaller = False
             with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as out:
                 for item in new.infolist():
@@ -1303,38 +1329,31 @@ def compact_update(platform, previous, archive, hashes=digest):
                     with new.open(item) as source, out.open(copy(item), "w") as dest_file:
                         shutil.copyfileobj(source, dest_file, 1024*1024)
             if not smaller or pending.stat().st_size >= archive.stat().st_size:
-                return None
+                return False
             with zipfile.ZipFile(pending) as rebuilt:
                 if rebuilt.testzip():
                     raise Failure("invalid compact update")
-            pending.replace(dest)
-        return dest
+            return True
+
+        return package_companion(platform, dest, inputs, write, hashes, reuse)
 
 
 def small_download(platform, archive, hashes=digest, reuse=False):
     """Bind both manual and automatic installs to the same verified ZIP."""
     source = hashes(archive)
     dest = archive.with_name(f"{archive.stem}-{source[:16]}.tar.xz")
-    stamp = archive.parent/f".{platform}.xz.sha256"
-    if reuse and dest.is_file() and matches(stamp, fingerprint([source, hashes(dest)])):
-        return dest
-    prefix = ["-s", ",^,Siltline/,"] if platform == "windows" else []
-    with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
-        pending = Path(tmp)/dest.name
-        try:
-            # A 32 MiB dictionary can reuse geometry across the wardrobe's distant shape frames.
-            subprocess.run(["/usr/bin/tar", "-cJf", pending, "--options", "xz:compression-level=8",
-                            "--no-mac-metadata", "--exclude", "__MACOSX", *prefix, "@"+str(archive)], check=True)
-            if hashes(archive) != source:
-                raise Failure("the release ZIP changed during compression")
-            if reuse:
-                verified = fingerprint([source, hashes(pending)])
-            pending.replace(dest)
-            if reuse:
-                save_key(stamp, verified)
-        except (OSError, subprocess.CalledProcessError) as error:
-            raise Failure(f"cannot prepare smaller download: {error}") from error
-    return dest
+
+    def write(pending):
+        prefix = ["-s", ",^,Siltline/,"] if platform == "windows" else []
+        # A 32 MiB dictionary can reuse geometry across the wardrobe's distant shape frames.
+        subprocess.run(["/usr/bin/tar", "-cJf", pending, "--options", "xz:compression-level=8",
+                        "--no-mac-metadata", "--exclude", "__MACOSX", *prefix, "@"+str(archive)], check=True)
+        return True
+
+    try:
+        return package_companion(platform, dest, {archive: source}, write, hashes, reuse)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise Failure(f"cannot prepare smaller download: {error}") from error
 
 
 def cmd_package(options):
@@ -1344,16 +1363,18 @@ def cmd_package(options):
     stamp = PLATFORMS/f".{platform}.zip.sha256"
 
     def report(message):
+        if options.previous:
+            try:
+                update = compact_update(platform, options.previous, archive, hashes or digest, options.reuse)
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile, plistlib.InvalidFileException) as error:
+                raise Failure(f"cannot prepare desktop update: {error}") from error
+            message += f", {update} ({update.stat().st_size/1e6:.1f} MB)" if update else ", no smaller patch"
         if options.small:
             small = small_download(platform, archive, hashes or digest, options.reuse)
             message += f", {small} ({small.stat().st_size/1e6:.1f} MB)"
-        if not options.previous:
-            return message
-        try:
-            update = compact_update(platform, options.previous, archive, hashes or digest)
-        except (OSError, ValueError, KeyError, zipfile.BadZipFile, plistlib.InvalidFileException) as error:
-            raise Failure(f"cannot prepare desktop update: {error}") from error
-        return message+(f", {update} ({update.stat().st_size/1e6:.1f} MB)" if update else ", no smaller patch")
+        if options.reuse:
+            hashes.save()
+        return message
 
     if (options.previous or options.small) and platform == "web":
         raise Failure("--previous and --small are for desktop releases only")
@@ -1374,7 +1395,6 @@ def cmd_package(options):
                 raise Failure(f"stale or untracked release; run build --release --platform {platform} --reuse")
             if options.reuse and archive.is_file() and matches(stamp, fingerprint([key, hashes(archive)])):
                 hashes.verify()
-                hashes.save()
                 return report(f"reused verified {archive}")
         with tempfile.TemporaryDirectory(dir=PLATFORMS) as tmp:
             pending = Path(tmp)/archive.name
@@ -1388,7 +1408,6 @@ def cmd_package(options):
             pending.replace(archive)
         if options.reuse:
             save_key(stamp, verified)
-            hashes.save()
         return report(f"verified {archive} ({archive.stat().st_size/1e6:.1f} MB)")
 
 
@@ -2004,7 +2023,7 @@ def main(argv=None):
     mode = build.add_mutually_exclusive_group()
     mode.add_argument("--reuse", action="store_true", help="reuse a verified player (default for local Mono checks under Builds)")
     mode.add_argument("--force", action="store_true", help="always run the build even if a verified player exists")
-    package.add_argument("--reuse", action="store_true", help="require a current --reuse build and skip unchanged verified ZIPs")
+    package.add_argument("--reuse", action="store_true", help="require a current --reuse build and reuse verified archives and patches")
     build.add_argument("--timeout", type=float, default=2400)
     scenario = sub.add_parser("scenario", help="run player scenarios: "+", ".join(sorted({**SCENARIOS, **WINDOWED})))
     scenario.add_argument("names", nargs="*")

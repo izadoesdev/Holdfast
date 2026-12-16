@@ -531,6 +531,10 @@ python3 Tools/siltline.py package mac --reuse --small --previous Builds/Release1
 python3 Tools/siltline.py package windows --reuse --small --previous Builds/Release111Final/Siltline-windows.zip
 ```
 
+With `--reuse`, the packager can skip building the patch when both ZIPs
+and the patch still match their recorded SHA-256 hashes. Replacing the
+previous ZIP with a different build of the same version invalidates the patch.
+
 Upload the ZIP, the matching `.tar.xz` and any `.update` reported by that
 command to the same GitHub release. The updater checks the installed
 version and the ZIP's digest, then verifies the selected file independently.

@@ -295,8 +295,13 @@ class Release(unittest.TestCase):
                 z.writestr(data+".resS", version)
         target = tool.digest(self.archive)
         self.assertEqual(tool.main(["package", "windows", "--previous", str(self.archive)]), 1)
-        update = tool.compact_update("windows", old, self.archive)
+        package = partial(tool.compact_update, "windows", old, self.archive, reuse=True)
+        update = package()
         self.assertEqual(update.name, f"Siltline-windows-from-2.3.3-{target[:16]}.update")
+        first = update.stat()
+        self.assertTrue(os.path.samestat(first, package().stat()))
+        update.write_bytes(b"damaged")
+        self.assertEqual(package(), update)
         with zipfile.ZipFile(update) as z:
             self.assertNotIn(data, z.namelist())
             self.assertEqual(z.read(data+".reuse").decode(), hashlib.sha256(shared).hexdigest())
@@ -307,7 +312,7 @@ class Release(unittest.TestCase):
         with zipfile.ZipFile(old, "w") as z:
             z.writestr("Siltline_Data/StreamingAssets/version.txt", "2.3.3")
             z.writestr(data, b"different")
-        self.assertIsNone(tool.compact_update("windows", old, self.archive))
+        self.assertIsNone(package(), "a different base with the same version reused a stale patch")
 
     def test_windows_package_requires_complete_installable_payload(self):
         self.build()
