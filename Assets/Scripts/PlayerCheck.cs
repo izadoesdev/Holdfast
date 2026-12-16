@@ -7751,30 +7751,32 @@ namespace Siltline
                 overlay.targetTexture=target;
         }
 
-        // A batch frame has no display pass to finish the HUD. Request the
-        // whole URP stack and verify the overlay ran before reading its target.
+        // A manual batch render has no display pass to submit the game canvas.
+        // Emit it for the HUD camera just before URP culls that camera.
         internal static void Capture(Camera lens,RenderTexture target,Texture2D pixels=null)
         {
             Canvas.ForceUpdateCanvases();
             var stack=lens.GetUniversalAdditionalCameraData().cameraStack;
-            bool rendered=false;
-            void Completed(ScriptableRenderContext _,Camera camera)
+            bool submitted=false;
+            void SubmitHud(ScriptableRenderContext _,Camera camera)
             {
-                if (camera.targetTexture==target && stack.Contains(camera)) rendered=true;
+                if (camera.targetTexture!=target || !stack.Contains(camera)) return;
+                ScriptableRenderContext.EmitGeometryForCamera(camera);
+                submitted=true;
             }
             var previous=RenderTexture.active;
-            RenderPipelineManager.endCameraRendering+=Completed;
+            RenderPipelineManager.beginCameraRendering+=SubmitHud;
             try
             {
                 RenderPipeline.SubmitRenderRequest(lens,new RenderPipeline.StandardRequest { destination=target });
-                Require(rendered ? null : "HUD camera did not render to the capture target");
+                Require(submitted ? null : "HUD camera missed the capture target");
                 if (!pixels) return;
                 RenderTexture.active=target;
                 pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0,false);
             }
             finally
             {
-                RenderPipelineManager.endCameraRendering-=Completed;
+                RenderPipelineManager.beginCameraRendering-=SubmitHud;
                 RenderTexture.active=previous;
             }
         }
@@ -7791,12 +7793,13 @@ namespace Siltline
             Debug.Log(message);
         }
 
-        internal static void Save(Camera camera,RenderTexture buffer,string name,bool jpg=false)
+        internal static void Save(Camera camera,RenderTexture buffer,string name,bool jpg=false,System.Action<Texture2D> inspect=null)
         {
             var pixels=new Texture2D(buffer.width,buffer.height,TextureFormat.RGB24,false);
             try
             {
                 Capture(camera,buffer,pixels);
+                inspect?.Invoke(pixels);
                 string dest=Path.GetFullPath(Path.Combine(Application.dataPath,"../../"+name+(jpg ? ".jpg" : ".png")));
                 if (jpg) { File.WriteAllBytes(dest,pixels.EncodeToJPG(92)); return; }
 

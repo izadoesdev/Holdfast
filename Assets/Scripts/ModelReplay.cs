@@ -100,7 +100,20 @@ namespace Siltline
             yield return null;
             Canvas.ForceUpdateCanvases();
             Require(hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId) ? null : "No district bus in Support");
-            Save(lens,target,"FreeSupport");
+            Save(lens,target,"FreeSupport",inspect:pixels=>
+            {
+                // The active Support button has a bright underline on a dark plate.
+                // A valid hitbox and a completed camera can still produce only scenery.
+                var center=hud.ControlCenter(Action.Support);
+                int y=Mathf.FloorToInt(center.y-15*hud.Scale);
+                for (int dx=-10;dx<=10;dx+=10)
+                {
+                    int x=Mathf.FloorToInt(center.x+dx*hud.Scale);
+                    var line=pixels.GetPixel(x,y);
+                    var plate=pixels.GetPixel(x,y+4);
+                    Require(line.r>line.b && line.r>plate.r+.4f ? null : "Support underline missing from the captured HUD");
+                }
+            });
             field.Act(Action.Back);
             var canvas=hud.canvas;
             int delivery=0;
