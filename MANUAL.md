@@ -108,10 +108,17 @@ If the preview is red, read the reason. **Find open ground** moves the
 camera to a possible site. Click to commit.
 
 Press **T** and click both ends of a trench, or draw it by dragging.
+For a bend, click the start, then press at the bend and drag to the end.
+The two edges show the width of the cut. A short dotted line to a
+highlighted opening shows where the trench will join it. Hold **Shift**
+as you place the second point to keep drawing from that end.
+
 **Dig in** on the unit card also lets you click once for a short trench.
 Selected builders take the job. With none selected, an available crew
 can pick up a plan. Right-click a job with a crew selected to help.
-Hold **Shift** to queue work behind the current job.
+Hold **Shift** to queue work behind the current job. The dashed plan
+recedes as the crew digs. With infantry selected, point at the finished
+cut to see where each soldier can stand. Right-click to take those places.
 
 To cancel a plan, leave placement with **Esc**, point at the unfinished
 job and press **Delete** or **Backspace**. [How crews take work](README.md#automatic-construction).
