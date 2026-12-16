@@ -1237,6 +1237,10 @@ namespace Siltline
                 }
                 Save(lens,small,"InfantryCompact");
                 yield return CheckBuildOrders(small,"Compact");
+                Point(mouse,hud.ControlCenter(Action.Buy,(int)Role.Drone));
+                yield return null;
+                yield return null;
+                Save(lens,small,"RecruitRequirement");
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Drone));
                 Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Drones && f.Queue.Count==0
                     ? null : "Locked recruit missed its study");
@@ -1244,11 +1248,16 @@ namespace Siltline
                 CaptureTarget(lens,narrow);
                 for (int i=0;i<5;i++) yield return null;
                 yield return CheckBranches();
+                var narrowMap=hud.ControlCenter(Action.Map);
+                var narrowTabs=Enumerable.Range(0,5).Select(i=>hud.ControlCenter(Action.Tab,i)).ToArray();
                 foreach (var (tab,vehicles) in new[] {
                     (4,new[]{Role.Hauler,Role.Ambulance,Role.Workshop}),
                     (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden,Role.Mole}) })
                 {
-                    yield return Click(mouse,hud.ControlCenter(Action.Tab,tab));
+                    yield return Click(mouse,narrowTabs[tab]);
+                    Require(hud.ControlCenter(Action.Map)==narrowMap ? null : "Map moved on a vehicle tab");
+                    for (int i=0;i<narrowTabs.Length;i++)
+                        Require(hud.ControlCenter(Action.Tab,i)==narrowTabs[i] ? null : "Vehicle tabs moved");
                     foreach (var vehicle in vehicles)
                     {
                         var hit=hud.Hit(hud.ControlCenter(Action.Buy,(int)vehicle),out bool label);
@@ -1403,7 +1412,8 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post)));
                 Require(hud.Outpost==post && hud.Inset==0 ? null : "Outpost label did not open orders in the field");
                 Require(!game.PostRequested(post,Role.Line) && f.Queue.Count==0 ? null : "Unrequested infantry order");
-                Point(mouse,hud.ControlCenter(Action.PostTeam,(int)Role.Line));
+                var infantryOrder=hud.ControlCenter(Action.PostTeam,(int)Role.Line);
+                Point(mouse,infantryOrder);
                 yield return null;
                 Save(lens,target,"SiteOutpost");
                 yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)Role.Line));
@@ -1422,6 +1432,8 @@ namespace Siltline
                 for (int i=0;i<300 && game.PostStatus(post,Role.Line)!="On duty";i++) game.Tick();
                 Require(game.PostStatus(post,Role.Line)=="On duty"?null:"Infantry arrival never reported");
                 for (int i=0;i<8;i++) yield return null;
+                Require(hud.ControlCenter(Action.PostTeam,(int)Role.Line)==infantryOrder ?
+                    null : "Adding the team locator shifted its order button");
                 Save(lens,target,"OutpostStaffed");
                 // A manned outpost below its goal sends a runner by itself.
                 for (int i=0;i<60*Production.TicksPerSecond && post.Runners.fetching==0;i++) game.Tick();
@@ -2964,7 +2976,7 @@ namespace Siltline
             field.Rig.Center(far);
             for (int i=0;i<6;i++) { Point(mouse,Screen(far)); yield return null; }
             var buildHud=FindAnyObjectByType<FieldHud>();
-            Require(field.Invalid==Skirmish.OutsideArea && buildHud.PlacementLabel(0).Contains("closer") ?
+            Require(field.Invalid==Skirmish.OutsideArea && buildHud.PlacementGuide(0).action.Contains("closer") ?
                 null : "No distance to available ground / "+field.Invalid);
             Save(lens,target,"OutsideArea");
             yield return Click(mouse,buildHud.ControlCenter(Action.FindGround));
@@ -3103,7 +3115,7 @@ namespace Siltline
             Require(field.AccessLength>0 ? null : $"No outpost access preview: {field.Mode} at {field.BuildPoint}, {field.Invalid}, HUD {field.OverHud}");
             int total=Skirmish.Price(Works.Outpost)+Skirmish.Price(Works.Trench,field.AccessLength);
             Save(lens,target,"PlaceAccess");
-            Require(FindAnyObjectByType<FieldHud>().PlacementLabel(field.PreviewLength).Contains($"{total} supplies total")
+            Require(buildHud.PlacementPrice(field.PreviewLength).Contains($"{total} supplies total")
                 ? null : "Connected outpost price missing");
             var keyboard=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
             keyboard.MakeCurrent();
@@ -7357,6 +7369,12 @@ namespace Siltline
                 yield return null;
             }
             yield return Open(home);
+            var truckButton=hud.ControlCenter(Action.Buy,truck);
+            field.Rig.Frame(home.Position+Vector2.right*9,19);
+            yield return null;
+            Require(hud.ControlCenter(Action.Buy,truck)==truckButton ? null : "Panning moved base purchases");
+            field.Rig.Frame(home.Position,28);
+            yield return null;
             var supplies=f.Supplies;
             int staff=f.Personnel, fleet=game.Inbound.Fleet, interval=game.Inbound.Interval;
             var convoy=f.Queue.Single();
@@ -7473,6 +7491,8 @@ namespace Siltline
                 yield return posed;
                 Require(hud.Scale==.5f ? null : $"Unexpected 585x338 HUD scale {hud.Scale}");
                 yield return Click(mouse,Button(Action.Buy,(int)Role.Mole));
+                int ticket=f.Queue[0].Ticket;
+                var cancel=Button(Action.CancelProduction,ticket);
                 yield return Click(mouse,Button(Action.Tab,4));
                 yield return Click(mouse,Button(Action.Buy,truck));
                 yield return Click(mouse,Button(Action.Fleet,truck));
@@ -7481,6 +7501,7 @@ namespace Siltline
                     f.Queue[^1].Source==home ? null : $"Compact vehicle or convoy order failed: {field.Message}");
                 Button(Action.Buy,truck);
                 Button(Action.Fleet,truck);
+                Require(Button(Action.CancelProduction,ticket)==cancel ? null : "Switching to Support moved the queue");
                 yield return CaptureQueue("SupportQueueShort");
                 yield return Click(mouse,Button(Action.Tab,3));
                 Button(Action.Buy,(int)Role.Mole);
@@ -7497,6 +7518,7 @@ namespace Siltline
                     f.Supplies==before.Supplies+remove.Cost && f.Personnel==before.Personnel+remove.Staff &&
                     f.Reserved==before.Reserved-remove.Slots ?
                     null : $"Compact refund changed another order at {last.Name}");
+                Require(Button(Action.CancelProduction,ticket)==cancel ? null : "Refund moved another base's queue");
                 yield return CaptureQueue("GroundQueueRefund");
                 Debug.Log($"PRODUCTION 585x338 / {f.Bases} FOBs x {f.QueueLimit} orders / refunded ticket {remove.Ticket} at {last.Name}");
             }

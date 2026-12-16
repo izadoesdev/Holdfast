@@ -1530,9 +1530,6 @@ namespace Siltline
         void Toast(string text) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,16,
             bounds:Station==null ? null : BesideStation);
 
-        (Tool mode,Works type,bool over,bool dragging,int length,string invalid,string conversion,int builder,int eta) placementKey;
-        (bool linking,bool fitted,string from,bool pendingFrom,string to,bool pendingTo,int access) linkKey;
-        string placementText;
         internal string PlacementReason(string error)
         {
             if (error==Skirmish.NearEnemy)
@@ -1545,68 +1542,84 @@ namespace Siltline
                 Phrase("Move {0} m closer to ",near.gap),near.name,Phrase("  ({0} m reach)",(int)near.radius));
         }
 
-        internal string PlacementLabel(int length)
+        internal string PlacementPrice(int length)
         {
             var plan=play.Plan;
-            var crew=play.Conversion==null ? play.Builder : null;
-            int eta=crew!=null ? Game.BuildSeconds(play.Construction,length,crew,play.PreviewRoute?[0] ?? play.BuildPoint) : -1;
-            // Coarse steps, so the label doesn't flicker as the crew walks.
-            eta=eta<0 ? -1 : eta<60 ? (eta+4)/5*5 : (eta+29)/30*30;
-            string reason=PlacementReason(play.Invalid);
-            var key=(play.Mode,play.Construction,play.OverHud,play.Dragging || play.DiggingIn,length,reason,play.Conversion?.Name,crew?.Id ?? -1,eta);
-            var link=(play.Linking,play.Fitted,play.From.Name,play.From.Planned,play.To.Name,play.To.Planned,play.AccessLength);
-            if (placementText!=null && placementKey==key && linkKey==link) return placementText;
-            placementKey=key;
-            linkKey=link;
-            bool trench=play.Mode==Tool.Build && play.Construction==Works.Trench;
-            string Label(TrenchEnd end) => end.Planned ? "Planned "+end.Name : end.Name ?? "Ground";
-            string Duration() => eta<60 ? eta+" s" : eta/60f+" min";
-            string text=play.Mode==Tool.Rally?"Place rally marker":
-                play.DiggingIn?"Click to dig in or drag a trench":trench?"Click two points or drag   /   Join a trench, outpost or FOB":
-                plan.Line?"Drag to lay "+plan.Name.ToLowerInvariant():"Place "+plan.Name.ToLowerInvariant();
-            if (play.OverHud && play.Mode==Tool.Build)
-                text+=trench ? "   /   No supplies needed" : plan.Line ? $"   /   {Skirmish.Price(play.Construction,1)} supplies/m" :
-                    $"   /   {plan.Cost} supplies"+(plan.Staff>0?$"   {plan.Staff} people":"");
-            else if (reason!=null && !play.OverHud && !(play.Linking && length==0)) return placementText=reason+"    [Esc]";
-            else if (!play.OverHud && (play.Mode!=Tool.Build || !plan.Line || play.PreviewRoute!=null))
+            if (play.Conversion!=null) return Phrase("{0} supplies  ·  1 person",plan.ConversionCost);
+            if (plan.Type==Works.Trench) return "No supplies needed";
+            if (plan.Line) return length>0 ? Phrase("{0} supplies",Skirmish.Price(plan.Type,length)) :
+                Phrase("{0} supplies/m",Skirmish.Price(plan.Type,1));
+            string price=play.AccessLength>0 ?
+                Phrase("{0} supplies total",plan.Cost+Skirmish.Price(Works.Trench,play.AccessLength)) :
+                Phrase("{0} supplies",plan.Cost);
+            return plan.Staff==0 ? price : Join(price,plan.Staff==1 ? "  ·  1 person" : Phrase("  ·  {0} people",plan.Staff));
+        }
+
+        string PlacementCrew(int length)
+        {
+            bool trench=play.Construction==Works.Trench;
+            var crew=play.Builder;
+            if (crew==null) return trench ? "Waiting for crew" : "Next free crew builds";
+            // Estimate one crew's travel and work, excluding its queue. Round as it walks.
+            int eta=Game.BuildSeconds(play.Construction,length,crew,play.PreviewRoute?[0] ?? play.BuildPoint);
+            if (eta<0 || play.Plan.Line && length==0) return trench ? null : Join(crew.Call," builds");
+            eta=eta<60 ? (eta+4)/5*5 : (eta+29)/30*30;
+            string time=eta<60 ? Phrase("{0} s",eta) : Phrase(eta%60==0 ? "{0} min" : "{0}.5 min",eta/60);
+            return trench ? Join("~",time," with 1 crew") : Join(crew.Call," builds in ~",time);
+        }
+
+        bool PlacementBlocked => !play.OverHud && play.Invalid!=null && !(play.Linking && play.PreviewLength==0);
+
+        internal (string action,string help) PlacementGuide(int length)
+        {
+            var plan=play.Plan;
+            if (play.OverHud && play.Dragging)
+                return ("Return to the field to finish","Releasing over a panel cancels this drag");
+            if (PlacementBlocked)
             {
-                if (play.Linking && length==0) text="Click the next point";
-                else if(play.Mode==Tool.Build && plan.Line)
-                {
-                    string ends=trench && (play.From.Attached || play.To.Attached) ? $"{Label(play.From)}  →  {Label(play.To)}   /   " : "";
-                    text=(play.DiggingIn?"Click or drag   /   ":"")+ends+$"{length} m"+(trench?" · ":"   /   ")+
-                        $"{Skirmish.Price(play.Construction,length)} supplies";
-                    // BuildSeconds models one crew's travel and work, excluding any queue.
-                    if (trench && length>0 && eta>=0) text+=$" · ~{Duration()} with 1 crew";
-                }
-                else if (play.AccessLength>0)
-                {
-                    int total=plan.Cost+Skirmish.Price(Works.Trench,play.AccessLength);
-                    text=$"{plan.Name} + {play.AccessLength} m trench to {Label(play.To)}   /   {total} supplies total"+
-                        (plan.Staff>0?$"   {plan.Staff} people":"");
-                }
-                else if (play.Mode==Tool.Build)
-                    text+=(play.From.Attached ? " + "+Label(play.From) : play.Fitted ? " (fit)" : "")+
-                        $"   /   {plan.Cost} supplies"+(plan.Staff>0?$"   {plan.Staff} people":"");
-                if (play.Linking)
-                {
-                    text+="   /   Shift chains";
-                    if (length==0 || !play.From.Attached && !play.To.Attached) text+=" · Backspace clears start";
-                }
+                string reason=PlacementReason(play.Invalid);
+                if (play.NearbyPlot is Vector2 plot)
+                    return (reason,Phrase("Hold C to snap to open ground {0} m away, then click to build",
+                        Mathf.CeilToInt(Vector2.Distance(plot,play.BuildPoint))));
+                if (play.Conversion!=null) return (reason,"Choose another house or build on open ground");
+                if (play.Linking) return (reason,"Pick another endpoint  ·  Backspace clears the start");
+                if (plan.Adaptable) return (reason,"Find open ground inside a base ring or convert a house");
+                return (reason,plan.NeedsBase ? "Build inside a base ring  ·  Find open ground in the sidebar" :
+                    Phrase("Build near a base or within {0} m of a unit",(int)Skirmish.PresenceReach));
             }
-            if (play.Conversion!=null && !play.OverHud)
+
+            string Label(TrenchEnd end) => end.Planned ? Join("Planned ",end.Name) : end.Name ?? "Ground";
+            if (plan.Line)
             {
-                if (play.Invalid==null) text=$"Convert {play.Conversion.Name} to {plan.Service}   /   {plan.ConversionCost} supplies   1 person";
+                if (plan.Type!=Works.Trench)
+                    return (play.Dragging ? "Release to build" : "Drag to draw a line","Hold Shift to queue the order");
+                string action=play.DiggingIn ? "Click to dig in or drag a trench" : play.Linking ? "Click the next point" :
+                    "Click two points or drag";
+                if (length>0 && play.Dragging) action="Release to dig";
+                if (!play.OverHud && (play.From.Attached || play.To.Attached))
+                    action=Join(action,"  ·  ",length>0 ? Join(Label(play.From)," → ",Label(play.To)) : Label(play.From));
+                return (action,play.Linking ? "Shift chains trenches  ·  Backspace clears the start" :
+                    "Join a trench, outpost or FOB");
             }
-            else if (play.Mode==Tool.Build && !plan.Line && !play.OverHud)
-                text+=play.AccessLength>0?"   /   Hold V for building only":play.Fitted?"   /   Hold V for free placement":
-                    plan.Adaptable?"   /   Or click a house to convert":"   /   Drag to face   Hold Q/E   R 90°";
-            if (play.Mode==Tool.Build && play.Invalid==null && !play.OverHud && play.Conversion==null && play.AccessLength==0)
+
+            if (play.Conversion!=null)
+                return (Join(play.Dragging ? "Release to convert " : "Click to convert ",play.Conversion.Name," to ",plan.Service),
+                    "Hold Shift to queue the conversion");
+            string build=play.OverHud ? "Choose a site on the field" : play.Dragging ? "Release to build" : "Click to build";
+            if (play.UsingPlot) build=Join(build,"  ·  Fits here");
+            if (play.AccessLength>0)
+                return (Join(build,Phrase("  ·  {0} m trench to ",play.AccessLength),Label(play.To)),"Hold V for the building only");
+            if (play.UsingPlot) return (build,"Release C to return  ·  Hold V for free placement");
+            if (play.From.Attached) return (Join(build,"  ·  Connects to ",Label(play.From)),"Hold V for free placement");
+            string help=play.Fitted ? "Hold V for free placement" : plan.Adaptable ? "Or click a house to convert it" :
+                "Drag to face  ·  Hold Q/E to turn  ·  R turns 90°";
+            if (!play.OverHud && plan.Type is (Works.ForwardBase or Works.Outpost))
             {
-                if (crew==null) text+=trench ? "   /   Waiting for crew" : "   /   Next free crew builds";
-                else if (!trench) text+=eta<0 ? $"   /   {crew.Call} builds" : $"   /   {crew.Call} builds, about {Duration()}";
+                if (play.FreePlacement) return (Join(build," without a trench"),help);
+                return (Join(build,Phrase("  ·  No clear link within {0} m",Skirmish.AccessLimit)),Join("T to dig manually  ·  ",help));
             }
-            return placementText=text+"    [Esc]";
+            if (play.Fitted) build=Join(build,"  ·  Fitted to ground");
+            return (build,help);
         }
 
         void DirectionArrow(Vector2 origin,Vector2 direction,Color32 tint,float length)
@@ -1649,21 +1662,26 @@ namespace Siltline
 
         float PlacementY(out Rect palette)
         {
-            float y=card.width>0 ? card.y-26 : h-40;
             palette=default;
-            if (play.Mode!=Tool.Build || play.Construction!=Works.Trench || play.DiggingIn) return y;
-            // Share the bottom edge with the selection. Wrap before shrinking the targets.
-            float right=w-Side-12, bottom=h-(play.Prefs.Stats.Enabled ? 36 : 12);
-            int rows=right-card.xMax>=trenchShapes.Length*ShapeWidth ? 1 : 2;
-            float width=trenchShapes.Length*ShapeWidth/rows;
-            palette=new Rect(right-width,bottom-rows*ShapeHeight,width,rows*ShapeHeight);
-            return Mathf.Min(y,palette.y-26);
+            if (play.Mode!=Tool.Build) return card.width>0 ? card.y-26 : h-40;
+            float bottom=h-(play.Prefs.Stats.Enabled ? 36 : 12);
+            if (play.Construction==Works.Trench && !play.DiggingIn)
+            {
+                // Share the bottom edge with the selection. Wrap before shrinking the targets.
+                float right=w-Side-12;
+                int rows=right-card.xMax>=trenchShapes.Length*ShapeWidth ? 1 : 2;
+                float width=trenchShapes.Length*ShapeWidth/rows;
+                palette=new Rect(right-width,bottom-rows*ShapeHeight,width,rows*ShapeHeight);
+                bottom=palette.y-8;
+            }
+            if (card.width>0) bottom=Mathf.Min(bottom,card.y-4);
+            return bottom-38;
         }
 
         void TrenchPalette(Rect box)
         {
             // A stroke begun on the ground keeps the pointer all the way to release.
-            if (play.Dragging && Grow(box,8).Contains(mouse)) return;
+            if (play.Dragging && Grow(box,8).Contains(mouse)) opacity=.3f;
             TopPlate(box);
             int columns=(int)box.width/ShapeWidth;
             for (int i=0;i<trenchShapes.Length;i++)
@@ -1683,6 +1701,7 @@ namespace Siltline
                 Text(name,cell.center.x,cell.y+39,16,tint,Type.Heavy,Align.Center,.4f,cell.width-8);
                 if (active) Block(cell.center.x-32,cell.yMax-3,64,3,amber);
             }
+            opacity=1;
         }
 
         void Placement()
@@ -1699,24 +1718,19 @@ namespace Siltline
                     new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),tint,16);
                 return;
             }
-            var plan=play.Plan;
-            float priceY=PlacementY(out var palette);
-            if (palette.width>0) TrenchPalette(palette);
-            int length=play.PreviewLength;
-            bool invalid=!play.OverHud && play.Invalid!=null && !(play.Linking && length==0);
-            var color=invalid?new Color32(255,85,76,255):new Color32(93,247,150,255);
-            // The live line and its length already confirm a valid stroke.
-            if (play.Mode==Tool.Build && !play.OverHud && (invalid || !plan.Line || play.PreviewRoute==null))
+            float row=PlacementY(out var palette);
+            if (play.Mode==Tool.Rally)
             {
-                bool separate=plan.Type is Works.ForwardBase or Works.Outpost && play.AccessLength==0 && !play.From.Attached;
-                string verdict=invalid?PlacementReason(play.Invalid):play.UsingPlot?"Fits here  /  Click to build":separate ? play.FreePlacement?"Place without a trench":
-                    Phrase("No clear link within {0} m  /  T to dig manually",Skirmish.AccessLimit):plan.Line?"Start here":
-                    play.Conversion!=null?"Ready to convert":"Ready to build";
-                float verdictY=mouse.y>76?mouse.y-43:mouse.y+47;
-                if (palette.width>0) verdictY=Mathf.Min(verdictY,priceY-34);
-                Tag(verdict,new Vector2(mouse.x,verdictY),color,15);
+                string problem=play.OverHud ? null : play.Invalid;
+                Tag(Join(problem ?? "Place rally marker","    [Esc]"),new Vector2((w-Side)*.5f,row),problem==null ? amber : paper,16);
+                return;
             }
-            if (play.Mode==Tool.Build && !plan.Line && !play.OverHud && play.Conversion==null)
+            if (palette.width>0) TrenchPalette(palette);
+            var plan=play.Plan;
+            int length=play.OverHud ? 0 : play.PreviewLength;
+            bool invalid=PlacementBlocked;
+            var color=invalid?new Color32(255,85,76,255):new Color32(93,247,150,255);
+            if (!plan.Line && !play.OverHud && play.Conversion==null)
             {
                 var center=play.BuildPoint;
                 var front=Footprint.ToWorld(new Vector2(0,play.Front*plan.Depth*.5f),center,play.BuildYaw);
@@ -1753,13 +1767,24 @@ namespace Siltline
                     }
                 }
             }
-            bool suggest=invalid && play.NearbyPlot.HasValue;
-            string help=suggest?Phrase("Open ground {0} m away   /   Hold C to snap there   /   Click to build",
-                Mathf.CeilToInt(Vector2.Distance(play.NearbyPlot.Value,play.BuildPoint))):
-                invalid && play.Mode==Tool.Build ? plan.NeedsBase ?
-                "Inside a base ring   /   Find open ground in the sidebar   /   Esc cancels" :
-                Phrase("Build near a base or within {0} m of a unit   /   Esc cancels",(int)Skirmish.PresenceReach) : PlacementLabel(length);
-            Tag(help,new Vector2((w-Side)*.5f,priceY),invalid?paper:amber,16);
+            // Keep the quote and both instructions anchored as the preview changes.
+            float width=Mathf.Min(840,w-Side-24);
+            var box=new Rect((w-Side-width)*.5f,row-16,width,54);
+            float left=box.x+14, middle=box.x+236, right=box.xMax-14;
+            var (action,help)=PlacementGuide(length);
+            string crew=invalid || play.OverHud || play.Conversion!=null || play.AccessLength>0 ? null : PlacementCrew(length);
+            float crewWidth=crew==null ? 0 : Mathf.Min(200,Length(crew,15,Type.Heavy))+12;
+            // The strip passes clicks through to the field. Keep the ground visible under the pointer.
+            if (box.Contains(mouse)) opacity=.55f;
+            TopPlate(box);
+            opacity=1;
+            Block(middle-13,box.y+8,1,box.height-16,steel);
+            Text(length>0 ? Join(plan.Name,Phrase("  ·  {0} m",length)) : plan.Name,left,row,17,white,Type.Heavy,max:196);
+            Text(PlacementPrice(length),left,row+22,15,amber,Type.Heavy,max:196);
+            Text(action,middle,row,16,invalid ? accent : play.OverHud ? paper : color,Type.Heavy,max:right-middle-crewWidth);
+            Text(help,middle,row+22,15,paper,max:right-middle-100);
+            Text(crew,right,row,15,ice,Type.Heavy,Align.Right,max:200);
+            Text("Esc cancels",right,row+22,15,quiet,align:Align.Right);
         }
     }
 }

@@ -122,8 +122,9 @@ the unit. [More about units](README.md#watching-the-units).
 ## Building and digging
 
 Press **Z** for **Build → Base**. Press it again for **Defence**.
-Under the small map, the tent opens **Base** and the shield opens **Defence**.
-Choose a card and point at the field. Green means you can place the order.
+The tabs under the small map show buildings and defences. Hover over a
+card for its requirements. Choose a card and point at the field. The
+bottom strip shows the total cost. Green means you can place the order.
 If the preview is red, read the reason. **Find open ground** moves the
 camera to a possible site. Click to commit.
 
@@ -153,9 +154,10 @@ job and press **Delete** or **Backspace**. [How crews take work](README.md#autom
 
 ## Recruiting
 
-Open **Recruit**. Under the small map, choose the people icon for **Infantry**
-or the tracked vehicle for **Ground**. For trucks, ambulances and workshops,
-open **Support** beside **Recruit** or click the truck icon. Click a card.
+Open **Recruit** and choose **Infantry**, **Vehicles** or **Support** under
+the small map. **Support** includes trucks, ambulances and workshops.
+Hover over a card for its role and requirements. Click to order a unit
+or open its required research. Each base has a row below the cards.
 Field units reserve supplies, people and a unit slot immediately. Convoy
 trucks use supplies and people but leave unit slots free.
 
@@ -409,7 +411,7 @@ cards. **Num** means the numeric keypad.
 | V | House | Switch floors in a two-storey building under the pointer or occupied by the selection. |
 | G | Field | Set a rally point with a click, or clear the current point. |
 | Z | Build | Open Base, advance to Defence, then close. |
-| R | Recruit | Open Infantry, advance to Ground, then Support, then close. |
+| R | Recruit | Open Infantry, advance to Vehicles, then Support, then close. |
 | 1-9 / 0 | Build, Recruit or Support | Choose a card by its displayed number. Use 0 only if a card shows 0. |
 | Right-click | Recruit card | Cancel the last matching order. |
 | B / H | Build | Place a forward base or medbay. |

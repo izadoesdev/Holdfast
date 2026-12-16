@@ -340,11 +340,6 @@ namespace Siltline
         {
             var force=Game.Own;
             var air=force.Air;
-            Text("Support",r.x+6,r.y+16,21,white,Type.Heavy);
-            var (hold,clock)=DeliveryTiming;
-            Text(hold??Join("Next delivery   ",clock),
-                r.xMax-6,r.y+16,15,hold!=null ? accent : quiet,align:Align.Right);
-            r.yMin+=34;
             bool locked=!force.Learned(Tech.Reaper);
             bool ready=air.OnStation(Game.Ticks);
             int wait=air.UntilReady(Game.Ticks);
@@ -375,19 +370,21 @@ namespace Siltline
             if (recall) link.xMax-=88;
             bool hot=Hitbox(link,Action.AirView,help);
             Shade(r,hot ? raised : slate,new Color32(20,23,23,255),true);
-            float artHeight=r.height-40;
+            float artHeight=r.height-35;
             SupportArt(new Vector2(r.xMax-68,r.y+artHeight*.52f),Mathf.Min(1,artHeight/66),locked);
             float left=r.x+12;
-            Text(Sortie.Name,left,r.y+18,20,white,Type.Heavy);
+            bool compact=r.height<88;
+            float titleY=r.y+(compact?15:18);
+            Text(Sortie.Name,left,titleY,19,white,Type.Heavy);
             if (!transit && wait==0 && !play.AirPending)
-                Code("[Y]",left+133,r.y+18,quiet,14);
-            Text(detail,left,r.y+41,15,paper,max:171);
-            float y=r.yMax-21;
-            Block(r.x+10,y-19,r.width-20,1,steel);
+                Code("[Y]",left+133,titleY,quiet,14);
+            if (!compact) Text(detail,left,r.y+40,15,paper,max:171);
+            float y=r.yMax-17;
+            Block(r.x+10,y-17,r.width-20,1,steel);
             if (locked) Padlock(left,y,amber);
             Text(label,left+(locked?20:0),y,17,shortfall ? accent : amber,Type.Heavy,max:locked ? 152 : 172);
             if (recall)
-                StationButton(new Rect(link.xMax,y-19,84,38),"Recall",Action.RecallAir,air.Ticket,paper,"End this flight without refund");
+                StationButton(new Rect(link.xMax,r.yMax-34,84,34),"Recall",Action.RecallAir,air.Ticket,paper,"End this flight without refund");
             else if (!air.Active && !play.AirPending)
                 Text(airPrice,r.xMax-10,y,15,shortfall ? accent : paper,Type.Heavy,Align.Right);
             if (hot) Border(r,amber);

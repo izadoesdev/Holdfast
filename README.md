@@ -147,7 +147,7 @@ Use the buttons at top right to open **Units**, **Build**, **Recruit**,
 **Home** replaces **Units**. To return to the field, select the highlighted
 button again, use **Close** or press Esc.
 Press **Z** to cycle building tabs. **R** cycles through **Infantry**,
-**Ground** and **Support**, then closes the panel.
+**Vehicles** and **Support**, then closes the panel.
 Use the numbers shown on the cards. While placing a building, **R** turns it
 90 degrees. Press **Esc** to cancel placement before opening Recruit.
 Open **Details** on a unit card to find **Focus** and **Follow**.
@@ -254,10 +254,11 @@ a rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
 Each vehicle card orders one model. Click the card or press its number key.
-**Ground** lists the tank, Badger IFV, Swift relay, carrier and excavator.
-The Badger carries 120 stores and the Swift speeds messages within 35 m.
+**Vehicles** lists the tank, infantry support vehicle, radio relay,
+carrier (utility pickup for Free Towns) and excavator. **Infantry support**
+carries 120 stores and **Radio relay** speeds messages within 35 m.
 Open **Support** beside **Recruit** for supply trucks, ambulances, workshops
-and convoy trucks. The truck icon under **Recruit** opens
+and convoy trucks. The **Support** tab under **Recruit** opens
 the same panel. A supply truck carries 360 stores. Use the separate convoy
 card for scheduled deliveries. Free Towns can also order a Command bus.
 Union and Frontier have a Reaper Drone card that opens Recon research until

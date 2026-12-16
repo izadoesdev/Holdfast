@@ -766,22 +766,23 @@ namespace Siltline.Editor
 
         static void OrderTargets()
         {
-            // Exercise the space left by a full queue, placing a plan,
-            // open country without a lab, and a tall empty sidebar.
-            foreach (var (count,vehicles,room) in new[] { (3,false,90), (4,false,90),
-                (8,false,0), (5,true,0), (4,true,0) })
-            foreach (float height in new[]{208f,266f,423f,662f})
+            // The shortest drawer leaves 228 units between tabs and production.
+            foreach (var (count,infantry,plans,flight) in new[] { (3,false,true,false), (4,false,true,false),
+                (8,true,false,false), (10,true,false,false), (5,false,false,false), (4,false,false,true) })
+            foreach (float height in new[]{228f,266f,423f,662f})
             foreach (float scale in new[]{.5f,.58f,.75f,1f,1.4f})
             {
-                var area=new Rect(12,346,312,height-room);
-                var grid=new FieldHud.OrderGrid(area,count,vehicles,scale);
-                Require(grid.Bottom<=area.yMax+.01f,"Orders cover the queue or placement help");
+                var area=new Rect(12,358,312,height);
+                var grid=new FieldHud.OrderGrid(area,count,infantry,plans,flight);
+                Require(grid.Bottom+(plans?40:0)<=area.yMax+.01f,"Orders cover the queue or placement help");
+                if (flight) Require(grid.Bottom<=grid.Flight.y && grid.Flight.yMax<=area.yMax+.01f &&
+                    grid.Flight.height>=64,"Flight control overlaps production or a vehicle");
                 for (int i=0;i<count;i++)
                 {
                     var slot=grid.Slot(i);
                     Require(area.Contains(slot.center) && slot.xMin>=area.x && slot.xMax<=area.xMax &&
                         slot.yMin>=area.y && slot.yMax<=grid.Bottom+.01f && slot.height>=40 &&
-                        slot.width*scale>=75 && (scale>=.75f || slot.width>=(vehicles?250:150)),
+                        slot.width*scale>=75 && slot.width>=(infantry?150:250),
                         "Order target out of bounds or too small");
                     for (int j=0;j<i;j++)
                         Require(!grid.Slot(j).Overlaps(slot),"One order covers another");
