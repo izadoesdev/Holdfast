@@ -426,6 +426,8 @@ namespace Siltline
             cursor=0;
             revision=-1;
             speed=wait=0;
+            // A blocked departure can turn back without ever leaving its pickup.
+            if (OnPad && roads.OpenSegment(Position,home,Travel.Wheel)) Arrive();
         }
 
         public int Tick(Battlefield map)

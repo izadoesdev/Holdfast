@@ -932,9 +932,11 @@ namespace Siltline.Editor
             Require(run.State==Freight.Outbound && run.Source==pickup && run.Destination==depot && load>0,
                 "No loaded depot trip from the forward pickup");
             game.SetPriority(depot,Urgency.Paused);
+            var departure=run.Position;
             run.TurnBack(game.Map.Routes,fighting:true);
-            for (int i=0;i<2400 && !run.AtHome;i++) game.Tick();
-            Require(run.AtHome && run.Home!=run.Base && run.Cargo==load,"No loaded return to the forward pad");
+            Require(run.AtHome && run.Home!=run.Base && run.Position==departure && run.Cargo==load &&
+                run.TurnedBack && run.Bay==null && run.Road.Count==0,
+                "Aborted departure planned a trip back to the occupied pickup or lost its load");
 
             // The pickup falls between parking and handing the load back.
             pickup.Capture=1;
