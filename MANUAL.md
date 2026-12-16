@@ -113,6 +113,8 @@ For a bend, click the start, then press at the bend and drag to the end.
 The two edges show the width of the cut. A short dotted line to a
 highlighted opening shows where the trench will join it. Hold **Shift**
 as you place the second point to keep drawing from that end.
+Press **Backspace** to pick a new start without leaving the trench tool.
+Your selection and any queued work stay in place.
 
 **Dig in** on the unit card also lets you click once for a short trench.
 Selected builders take the job. With none selected, an available crew
@@ -364,12 +366,13 @@ cards. **Num** means the numeric keypad.
 | Right-click | Recruit card | Cancel the last matching order. |
 | B / H | Build | Place a forward base or medbay. |
 | T | Build | Start a trench. Click two points or drag. |
+| Backspace | Choosing the next trench point | Clear the start and keep drawing. |
 | Q / E / Drag | Placing a building | Hold a key to rotate or drag to set the direction. |
 | R | Placing a building | Turn 90 degrees. |
 | C | Placement preview | Hold to use the suggested green site. |
 | V | Placement preview | Hold to place without trench connections. |
 | Shift | Placing work | Queue the job and keep placing. |
-| Delete / Backspace | Field | Cancel unfinished work under the pointer. |
+| Delete / Backspace | Outside placement | Cancel unfinished work under the pointer. |
 | U | Field | Open or close Research. |
 | Y | Field | Choose a drone station or return to Air View. |
 | WASD / Arrows / Wheel / = / - | Air View | Pan with keys and zoom with the wheel or zoom keys. |

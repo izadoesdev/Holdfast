@@ -1569,7 +1569,7 @@ namespace Siltline
             else if (reason!=null && !play.OverHud && !(play.Linking && length==0)) return placementText=reason+"    [Esc]";
             else if (!play.OverHud && (play.Mode!=Tool.Build || !plan.Line || play.PreviewRoute!=null))
             {
-                if (play.Linking && length==0) text="Choose the next point   /   Shift-click to keep linking";
+                if (play.Linking && length==0) text="Click the next point";
                 else if(play.Mode==Tool.Build && plan.Line)
                 {
                     string ends=trench && (play.From.Attached || play.To.Attached) ? $"{Label(play.From)}  →  {Label(play.To)}   /   " : "";
@@ -1577,7 +1577,6 @@ namespace Siltline
                         $"{Skirmish.Price(play.Construction,length)} supplies";
                     // BuildSeconds models one crew's travel and work, excluding any queue.
                     if (trench && length>0 && eta>=0) text+=$" · ~{Duration()} with 1 crew";
-                    if (play.Linking) text+="   /   Shift chains";
                 }
                 else if (play.AccessLength>0)
                 {
@@ -1588,6 +1587,11 @@ namespace Siltline
                 else if (play.Mode==Tool.Build)
                     text+=(play.From.Attached ? " + "+Label(play.From) : play.Fitted ? " (fit)" : "")+
                         $"   /   {plan.Cost} supplies"+(plan.Staff>0?$"   {plan.Staff} people":"");
+                if (play.Linking)
+                {
+                    text+="   /   Shift chains";
+                    if (length==0 || !play.From.Attached && !play.To.Attached) text+=" · Backspace clears start";
+                }
             }
             if (play.Conversion!=null && !play.OverHud)
             {

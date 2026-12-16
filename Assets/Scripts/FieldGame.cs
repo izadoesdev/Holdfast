@@ -929,7 +929,7 @@ namespace Siltline
                 foreach (var job in Game.WorksInProgress)
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
-            var panels=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode==Tool.AirStation);
+            var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode==Tool.AirStation,Linking);
             bool pauseRequested=false;
             if (acceptInput && keyboard!=null && (wasModal || !CommandHeld)) KeyboardOrders(keyboard,ref pauseRequested);
             Settle();
@@ -941,9 +941,9 @@ namespace Siltline
                 (Mode==Tool.Occupy || aimTrench || Mode==Tool.Select && !Dragging && !Aiming &&
                  HoveredStructure==null && HoveredWork==null))
                 TrenchNeeded=Game.PlanOccupation(Selection,aimTrench ? AimPoint : WorldMouse,TrenchPlaces);
-            // A keyboard transition invalidates the hit from the previous panel.
+            // Ignore clicks meant for the previous panel or a discarded trench start.
             if (acceptInput && mouse!=null && Menu==before && Modal==wasModal &&
-                panels==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode==Tool.AirStation))
+                controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode==Tool.AirStation,Linking))
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
             // Space and a click on the same displayed button mean one toggle.
             if (pauseRequested) Act(Action.Pause);
@@ -1266,6 +1266,12 @@ namespace Siltline
                 if (Rig.Grabbing) { HaltInput(); return; }
                 if (Minimal) { Minimal = false; return; }
                 Act(Action.Menu);
+                return;
+            }
+            if (Linking && k.backspaceKey.wasPressedThisFrame)
+            {
+                // Drop the anchor and any held bend without leaving the tool.
+                ReleasePointer();
                 return;
             }
             if (k.f1Key.wasPressedThisFrame) { Act(Action.Guide); return; }
