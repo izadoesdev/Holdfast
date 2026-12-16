@@ -45,6 +45,15 @@ def lamps(m, front, rear):
 
 def heavy():
     """Short wedge with exposed belts and a cast, forward-set oval crown."""
+    def strapped_bag(part, center, size, bevel, tile, turn=0, top=None):
+        # The long axis is local Z. Keep both bands on the bevel as the bag turns.
+        width,height,length=size
+        frame=rotation(0,turn)
+        part.rounded(center,size,tile,bevel,frame,top)
+        for end in SIDES:
+            strap=Vector(center)+frame @ Vector((0,0,end*length*.27))
+            part.block(strap,(width+.018,.084,height+.018),"web",bevel+.005,frame @ rotation(90))
+
     m=FieldModel("Tank")
     tracks(m,rival=True)
     m.hull([(.334,2.166,4.76,.342,0,.019),(.938,2.179,6.046,.324,0,-.257),
@@ -52,29 +61,32 @@ def heavy():
            "armor","fleck",{(1,0):"hull",(2,0):"hull"})
     m.pipe((0,1.416,-.584),(0,1.561,-.584),1.232,"alloy",cap="armor",n=24)
     m.rounded((0,1.489,1.899),(2.411,.087,1.354),"alloy",.029,top="louver")
-    bars(m,(0,1.379,-2.529),1.714,.659,-12.12)
-    lamps(m,(1.205,1.296,-2.829),(1.376,1.145,2.952))
+    nose,tilt=Vector((0,1.379,-2.529)),-12.12
+    bars(m,nose,1.714,.659,tilt)
+    bars(m,(0,1.467,.947),.947,.343)
+    lamps(m,(1.205,1.487,-2.775),(1.376,1.145,2.952))
+    slope=rotation(tilt)
+    span=slope @ Vector((0,0,.327))
     for s in SIDES:
-        m.block((s*1.081,1.178,2.676),(.834,.446,.401),"armor",.059)
-        roll(m,(s*.053,1.375,3.013),(s*1.216,1.375,3.013),.345,"hull")
-        for x in (.273,.931):
-            m.block((s*x,.999,2.918),(.119,.134,.621),"alloy")
-            m.detail.block((s*x,1.693,3.016),(.093,.109,.149),"steel",.02)
+        # Nest the canvas against the larger roll below the deck, straps aligned.
+        for y,z,r,tile in ((1.055,3.158,.345,"hull"),(1.385,2.836,.122,"canvasroll")):
+            roll(m,(s*.053,y,z),(s*1.003,y,z),r,tile)
+        for x in (.242,.82):
+            m.block((s*x,.641,2.841),(.119,.134,1.016),"alloy")
         for j in range(5):
             m.block((s*.585,1.561,1.401+j*.243),(1.043,.064,.061),"armor")
-        # Short saddlebags stop before the exposed outer edges of the belts.
-        for z in (-1.761,1.698):
-            m.rounded((s*1.472,1.427,z),(.619,.272,1.042),"armor",.063,top="panel")
-            for dz in (-.287,.287):
-                m.block((s*1.482,1.463,z+dz),(.623,.222,.079),"web",.028)
-        m.detail.tube([(s*1.293,1.42,-2.314),(s*1.523,1.381,-2.553),
-                       (s*1.601,1.302,-2.892),(s*1.36,1.23,-3.031)],.033,"steel")
-        studs(m.detail,(s*.984,1.419,-2.108),(s*.984,1.297,-2.829),6,.041,"steel",(0,1,0))
+        # Keep the inner corners clear of the turning crown and the outer belt edges open.
+        for z in (-1.83,1.767):
+            strapped_bag(m,(s*1.472,1.439,z),(.619,.242,.904),.063,"armor",top="panel")
+            rail(m.detail,(s*1.609,1.55,z-.162),(s*1.609,1.55,z+.162),(0,.062,0))
+        # Rolled edges turn down onto the separate rubber flaps.
+        for end in SIDES:
+            m.detail.rounded((s*1.49,1.36,end*2.992),(.942,.116,.151),"dust",.044,top="armor")
+        m.detail.tube([(s*1.442,1.519,-2.219),(s*1.576,1.58,-2.315),
+                       (s*1.698,1.52,-2.654),(s*1.698,1.368,-2.899)],.033,"steel")
+        center=nose+Vector((s*.947,-.014,0))
+        studs(m.detail,center-span,center+span,3,.041,"steel",slope @ Vector((0,1,0)))
         rail(m.detail,(s*1.147,1.503,1.361),(s*1.147,1.503,2.449),(s*.079,.118,0))
-        # Recessed grille bays with a tied-down roll and lashing eyes.
-        roll(m,(s*.382,1.616,2.561),(s*1.037,1.616,2.561),.122,"tarp")
-        for z in (-1.94,1.61):
-            rail(m.detail,(s*1.609,1.55,z-.162),(s*1.609,1.55,z+.162),(0,.082,0))
     # Elliptical rings close down to a flat cap. Keep the faint mould seam
     # and the roof fittings on the rotating part at every zoom level.
     t=m.joint("Turret",(0,1.53,-.584))
@@ -82,23 +94,24 @@ def heavy():
     rings=[(1.513,1.247,1.116,-.593),(1.593,1.486,1.253,-.594),
            (1.71,1.556,1.302,-.581),(1.838,1.515,1.269,-.546),
            (2.034,1.344,1.145,-.471),(2.192,1.034,.867,-.424),(2.244,.866,.743,-.406)]
-    t.sweep([[Vector((x*w,y,z+u*length)) for x,u in circle(28)] for y,w,length,z in rings],
-            "hull","fleck",wrap=True)
-    t.smooth.extend(range(1,1+28*(len(rings)-1)))
-    d.tube([(1.559*x,1.718,-.581+1.304*z) for x,z in circle(28)+[(1,0)]],.02,"armor",6)
+    rim=circle(28)
+    layers=[[Vector((x*w,y,z+u*length)) for x,u in rim] for y,w,length,z in rings]
+    t.sweep(layers,"hull","fleck",wrap=True)
+    t.smooth.extend(range(1,len(t.faces)-1))
+    seam=layers[2]
+    d.tube(seam+seam[:1],.024,"dust")
     roof_hatch(t,-.368,2.239,-.436,.419)
     t.pipe((.421,2.218,-.421),(.421,2.307,-.421),.289,"armor",cap="panel",n=16)
     t.block((.436,2.343,-.518),(.308,.089,.111),"trim",.019,front="glass")
     for s in SIDES:
-        rail(d,(s*1.299,1.914,-1.064),(s*1.203,1.866,.152),(s*.282,.129,0))
-        for i in range(3):
-            y,z=1.907,.149-i*.402
-            d.block((s*1.424,y,z),(.064,.101,.119),"alloy",.018)
-        t.rounded((s*.682,1.769,.611),(1.023,.382,.476),"tarp",.136,rotation(0,s*18))
-        for x in (.441,.927):
-            t.block((s*x,1.784,.607-(x-.68)*.331),(.092,.379,.482),"web",.037,rotation(0,s*18))
+        front,back=(s*1.299,1.914,-1.064),(s*1.203,1.866,.152)
+        rail(d,front,back,(s*.282,.129,0))
+        for foot in (front,back):
+            d.block(foot,(.115,.101,.119),"alloy",.018)
+        strapped_bag(t,(s*.682,1.803,.611),(.476,.382,1.023),.136,"tarp",90+s*18)
     t.pipe((.825,2.064,-.073),(.896,2.814,.088),.025,"trim",.011,n=6)
-    t.lathe((0,1.855,-1.554),(0,1.855,-2.145),[(0,.436),(.45,.402),(.77,.32),(1,.244)],"armor",16)
+    # The cast nose ends on the same lower edge as the oval crown.
+    t.lathe((0,1.855,-1.554),(0,1.855,-2.145),[(0,.342),(.45,.338),(.77,.312),(1,.244)],"armor",16)
     slide(m,(0,1.855,-1.99),(0,1.855,-5.172),.135,"hull",collar=True)
     return m
 

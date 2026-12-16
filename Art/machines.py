@@ -1559,8 +1559,9 @@ def tank():
     m.hull([(.32,2.06,6.13,.3,0,0),(1.13,2.3,7.28,.29,0,0),
             (1.32,3.73,7.32,.39,0,0),(1.69,3.29,5.95,.38,0,.41)],
            "armor","hull",{(2,0):"hull",(0,0):"dust"})
-    lights(m,1.34,1.28,-3.548)
-    m.block((0,1.515,-3.113),(1.47,.042,.664),"team",rot=rotation(-18.7))
+    lamp_x,lamp_y,lamp_z = 1.34,1.443,-3.548
+    lights(m,lamp_x,lamp_y,lamp_z)
+    m.block((0,1.511,-3.113),(1.47,.033,.664),"team",.048,rotation(-18.7))
     m.pipe((0,1.67,-.18),(0,1.86,-.18),1.39,"trim",n=20)
     t = m.joint("Turret",(0,1.82,-.18))
     t.hull([(1.82,3.026,3.43,.61,0,-.18),(2.14,3.618,3.941,.812,0,-.21),
@@ -1569,29 +1570,50 @@ def tank():
     cradle = slide(m,(0,2.246,-1.98),(0,2.246,-6.18),.146,"armor")
     cradle.block((0,2.246,-2.04),(.71,.618,.72),"hull",.125,front="panel")
     d = m.joint("Turret_Detail", t.pivot)
-    d.rounded((0,2.699,.401),(.411,.068,.649),"panel",.021)
+    d.rounded((0,2.692,-1.19),(1.864,.054,.398),"armor",.019,top="panel",cut=.116)
+    d.rounded((0,2.699,.312),(.41,.068,.495),"alloy",.021,top="vent")
+    d.rounded((0,2.362,1.673),(.52,.211,.035),"alloy",.011,rotation(-23.2),side={(1,4):"serial"})
     for s in SIDES:
-        roof_hatch(t,s*.62,2.68,-.37,.438)
-        m.block((s*.79,1.728,2.555),(1.39,.095,1.32),"alloy",.06,top="vent")
+        # Fold the long skirt cap down into the existing end plates.
+        lip = s*1.841
+        m.detail.hull([(1.311,.333,7.116,.062,lip,0),(1.356,.333,7.095,.055,lip,0),
+                       (1.498,.333,6.618,.048,lip,0),(1.53,.269,6.512,.032,lip,0)],
+                      "armor","hull")
+        grille = s*.73
+        m.block((grille,1.728,2.555),(1.27,.095,1.32),"alloy",.06,top="vent")
         for z in (2.16,2.55,2.94):
-            m.block((s*.79,1.79,z),(1.34,.064,.059),"armor")
-        t.rounded((s*.694,2.72,.834),(1.15,.103,.465),"team",.032)
+            m.block((grille,1.79,z),(1.214,.064,.059),"armor")
+        # Hang the cans broadside below the rear lip, between the tail lamps.
+        x,seat,z = grille,.84,3.766
+        m.detail.rounded((x,seat-.04,z-.15),(.47,.08,.602),"alloy",.024)
+        jerrycan(m.detail,(x,seat+.23,z),s*90)
+        hoop = [(.2,seat-.018,z),(.2,seat+.195,z),(.155,seat+.244,z+.109)]
+        m.detail.tube([(x-dx,y,w) for dx,y,w in hoop]+
+                      [(x+dx,y,w) for dx,y,w in reversed(hoop)],.019,"steel")
+        cage(m.detail,s*lamp_x,lamp_y,lamp_z-.046,.418,.202)
+        x,y = s*1.27,1.355
+        m.detail.block((x,y,3.609),(.424,.078,.172),"trim",.032,rotation(90))
+        m.block((x,y,3.63),(.36,.111,.086),"red")
+        grab(m,s*.79,.97,-3.519,.24,.19)
+
+        roof_hatch(t,s*.62,2.68,-.37,.438)
+        studs(d,(s*.22,2.714,-1.302),(s*.851,2.714,-1.302),3,.03,"steel",(0,1,0))
+        d.pipe((s*.412,2.701,-.996),(s*.658,2.701,-.996),.033,"alloy",n=6)
+        t.rounded((s*.694,2.689,.831),(1.15,.04,.465),"team",.014,cut=.063)
         # A wide, bevelled shoulder carries the turret outline at field zoom.
         t.hull([(1.934,.364,1.378,.088,s*1.522,-.459),
                 (2.14,.515,1.849,.171,s*1.592,-.573),
                 (2.538,.433,1.361,.158,s*1.431,-.47)],"armor","panel")
         t.block((s*1.588,2.524,-.602),(.193,.069,.761),"team",.024,rotation(0,0,-s*19))
-        t.rounded((s*1.603,2.362,.63),(.42,.482,1.235),"tarp",.092)
-        for z in (.26,.97):
-            t.block((s*1.603,2.37,z),(.433,.483,.077),"web",.04)
+        # Turn the chamfer into the bag's cross-section so the webbing hugs it.
+        x,y,z = s*1.603,2.362,.798
+        t.rounded((x,y,z),(.42,.482,1.01),"tarp",.092)
+        for end in SIDES:
+            strap = z+end*.286
+            t.block((x,y,strap),(.438,.077,.5),"web",.097,rotation(90))
+            d.block((x+s*.22,y,strap),(.024,.058,.102),"alloy",.009)
         t.pipe((s*.95,2.66,.34),(s*1.02,3.56+s*.156,.54),.023,"coal",.009,n=6)
         d.tube([(s*1.33,2.552,.05),(s*1.53,2.72,.12),(s*1.53,2.72,1.116),(s*1.26,2.532,1.147)],.029,"alloy")
-        studs(d,(s*.22,2.675,-1.344),(s*.851,2.675,-1.344),5,.03,"steel",(0,1,0))
-        studs(m.detail,(s*1.829,1.325,-2.711),(s*1.829,1.325,2.711),14,.031,"steel",(s,0,0))
-        jerrycan(m.detail,(s*1.439,1.918,2.69),0,"olive")
-        cage(m.detail,s*1.34,1.28,-3.594,.418,.202)
-        m.block((s*1.27,1.355,3.63),(.36,.111,.086),"red")
-        grab(m,s*.79,.97,-3.519,.24,.19)
     return m
 
 
