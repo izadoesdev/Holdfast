@@ -5859,7 +5859,7 @@ namespace Siltline
                 {
                     yield return null;
                     if (every>0 || film!=null) yield return posed;
-                    film?.Write();
+                    film?.Write(rendered:true);
                     each?.Invoke();
                     if (hearing)
                     {
@@ -7700,6 +7700,11 @@ namespace Siltline
         {
             Canvas.ForceUpdateCanvases();
             camera.Render();
+            ReadFrame(buffer,pixels);
+        }
+
+        static void ReadFrame(RenderTexture buffer,Texture2D pixels)
+        {
             var previous=RenderTexture.active;
             RenderTexture.active=buffer;
             try { pixels.ReadPixels(new Rect(0,0,buffer.width,buffer.height),0,0,false); }

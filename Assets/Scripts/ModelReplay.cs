@@ -32,9 +32,12 @@ namespace Siltline
                 pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
             }
 
-            public void Write()
+            public void Write(bool rendered=false)
             {
-                Capture(camera,buffer,pixels);
+                // After WaitForEndOfFrame the one-frame instance draws have
+                // expired. Read the completed view before another render.
+                if (rendered) ReadFrame(buffer,pixels);
+                else Capture(camera,buffer,pixels);
                 var jpg=pixels.EncodeToJPG(92);
                 output.Write(jpg,0,jpg.Length);
             }
@@ -60,7 +63,7 @@ namespace Siltline
 
             public void Frame()
             {
-                if (samples++%2==0) Write();
+                if (samples++%2==0) Write(rendered:true);
             }
 
             public static IEnumerator Observe(FieldGame field,RenderTexture target,string name,Person follow=null)
@@ -71,6 +74,7 @@ namespace Siltline
                 {
                     if (follow!=null) field.Rig.Center(follow.Position);
                     yield return null;
+                    yield return posed;
                     film.Frame();
                 }
             }
