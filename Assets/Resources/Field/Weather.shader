@@ -68,7 +68,16 @@ Shader "Siltline/Wind"
                 float z=reach-.5*stepLength;
                 float3 p=mul((float3x3)UNITY_MATRIX_I_V,float3(q,z));
                 float3 advance=mul((float3x3)UNITY_MATRIX_I_V,float3(0,0,-1))*stepLength;
-                float3 phase=float3(.081,-.27,.12)*i.uv.w;
+                // DrawColumn packs impact phase as -1-phase. Stretch those
+                // eddies vertically in world space as they roll up the column.
+                bool impact=i.uv.w<0;
+                float3 phase=float3(.081,-.27,.12)*(impact ? -1-i.uv.w : i.uv.w);
+                float3 frequency=impact ? float3(.58,.4,.58) : float3(.52,.52,.52);
+                // Stronger turbulence opens gaps through the core. A steeper
+                // radial falloff keeps the surviving folds inside the soft rim.
+                float radial=impact ? 2.05 : 1.36;
+                float breakup=impact ? 5.4 : 1.82;
+                float threshold=impact ? .64 : .22;
                 // The view rotation preserves radius. The projection onto
                 // the sun advances by a constant amount along this ray.
                 float sun=dot(p,_MainLightPosition.xyz);
@@ -84,10 +93,10 @@ Shader "Siltline/Wind"
                 float through=1,light=0;
                 [loop] for (int j=0;j<(int)_VolumeSteps;j++)
                 {
-                    float n=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,p*.52+phase,0).r;
+                    float n=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,p*frequency+phase,0).r;
                     float core=max(0,chord-z*z);
                     float eddy=n-.52;
-                    float density=saturate(core*1.36+eddy*1.82-.22)*saturate(core*6);
+                    float density=saturate(core*radial+eddy*breakup-threshold)*saturate(core*6);
                     UNITY_BRANCH if (density>0)
                     {
                         float path=sqrt(core+sun*sun)-sun;

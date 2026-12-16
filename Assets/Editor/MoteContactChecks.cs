@@ -112,6 +112,11 @@ namespace Siltline.Editor
             var high=Head(509,out float dense);
             var drift=Head(545,out float thinning);
             var tail=Head(590,out float faint);
+            float Heat(int tick) => FieldEffects.ImpactHeat((tick-earth.Born)*Skirmish.Step);
+            float ember=Heat(504);
+            Check(Heat(499)==0 && Heat(500)>Heat(502) && Heat(502)>ember && ember>0 &&
+                Heat(506)==0 && Heat(504)==ember && early.y>at.y,
+                "the flash must start at contact, cool as the spray rises and leave the column unlit on replay");
             Check(high.y>early.y && dense>thinning && thinning>faint && faint>0 &&
                 Vector3.Dot(tail-drift,Battlefield.Breeze)>0 && !earth.Sample(545,out _,out _),
                 "smoke must rise, separate from the ground and thin downwind");
