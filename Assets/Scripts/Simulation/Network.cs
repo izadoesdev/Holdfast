@@ -595,8 +595,7 @@ namespace Siltline
         }
 
         // Countdown to dispatch at this FOB, then an approximate walk from
-        // the last radio fix. Other FOBs work in parallel. A blocked gate
-        // makes the times of every following purchase unknowable.
+        // the last radio fix. Other FOBs work in parallel.
         public int PostEta(Site post,Role role)
         {
             if (!AvailablePost(post)) return -1;
@@ -607,21 +606,7 @@ namespace Siltline
                 if (g.ReportedAt<0 || !g.Ready) return -1;
                 return Mathf.Max(1,Mathf.CeilToInt(Vector2.Distance(g.Position,post.Host.Door)/g.Stats.Speed));
             }
-            return DispatchEta(PostPurchase(post,role));
-        }
-
-        int DispatchEta(Production order)
-        {
-            if (order==null || order.Source.Lost) return -1;
-            int ticks=0;
-            foreach (var item in Of(order.Source.Side).Queue)
-            {
-                if (item.Source!=order.Source) continue;
-                if (item.BlockedSince>=0) return -1;
-                ticks+=item.Left;
-                if (item==order) return Mathf.Max(1,(ticks+Production.TicksPerSecond-1)/Production.TicksPerSecond);
-            }
-            return -1;
+            return Of(post.Side).DispatchEstimate(PostPurchase(post,role)).seconds;
         }
 
         string PostAssignment(Site post,Role role,StaffRequest skip=null)
@@ -635,8 +620,7 @@ namespace Siltline
             }
             var item=PostPurchase(post,role,skip);
             if (item==null) return null;
-            if (item.Source.Lost) return "FOB unavailable";
-            if (DispatchEta(item)<0) return "FOB exit blocked";
+            if (Of(post.Side).DispatchEstimate(item).blocked is string reason) return reason;
             if (item.Request?.Team?.Wiped==true) return item.Waiting ? "Replacement queued" : "Replacing";
             return item.Waiting ? "Queued" : "Preparing";
         }

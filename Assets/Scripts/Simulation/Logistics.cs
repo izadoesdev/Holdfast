@@ -232,6 +232,24 @@ namespace Siltline
             return depth;
         }
 
+        // A delay affects later orders at the same FOB only. Keep the
+        // explanation and the time together for every destination.
+        internal (int seconds,string blocked) DispatchEstimate(Production order)
+        {
+            if (order==null) return (-1,null);
+            if (order.Source.Lost) return (-1,"FOB unavailable");
+            int ticks=0;
+            foreach (var item in Queue)
+            {
+                if (item.Source!=order.Source) continue;
+                if (item.BlockReason is string reason) return (-1,reason);
+                ticks+=item.Left;
+                if (item==order)
+                    return (Mathf.Max(1,(ticks+Production.TicksPerSecond-1)/Production.TicksPerSecond),null);
+            }
+            return (-1,null);
+        }
+
         // Only new requests follow the current selection. A convoy always
         // belongs to the main yard and an outpost calls its own supply FOB.
         internal Site ProductionSite(out int depth,bool fleet=false,Site post=null)

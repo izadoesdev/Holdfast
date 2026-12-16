@@ -5,17 +5,18 @@ namespace Siltline
 {
     public sealed class MedbayReport
     {
+        readonly Force force;
         internal readonly Site Site;
         internal StaffRequest Request;
         readonly List<Person> patients=new();
 
-        internal MedbayReport(Site site) { Site=site; }
+        internal MedbayReport(Site site,Force force) { Site=site; this.force=force; }
 
         public bool Requested => Request is { Cancelled:false };
         public Production Order => Requested ? Request.Training : null;
         public Group Team => Requested ? Request.Assigned : null;
         public string Status => Site?.Capture>0 ? "Care paused" : !Requested ? "No team ordered" :
-            Order!=null ? Order.BlockedSince>=0 ? "FOB exit blocked" : Order.Waiting ? "Queued" : "Training" :
+            Order is Production order ? force.DispatchEstimate(order).blocked ?? (order.Waiting ? "Queued" : "Training") :
             Request.Waiting ?? "Requested";
         public int Treating => patients.Count;
         public int Recovered { get; private set; }
@@ -69,7 +70,7 @@ namespace Siltline
     public sealed partial class Skirmish
     {
         readonly List<MedbayReport> medbays=new();
-        static readonly MedbayReport unstaffed=new(null);
+        static readonly MedbayReport unstaffed=new(null,null);
 
         public MedbayReport Medbay(Site site) => Ward(site,false) ?? unstaffed;
 
@@ -77,7 +78,7 @@ namespace Siltline
         {
             foreach (var ward in medbays) if (ward.Site==site) return ward;
             if (!create) return null;
-            var report=new MedbayReport(site);
+            var report=new MedbayReport(site,Of(site.Side));
             medbays.Add(report);
             return report;
         }

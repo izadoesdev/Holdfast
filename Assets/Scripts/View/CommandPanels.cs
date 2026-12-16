@@ -266,12 +266,12 @@ namespace Siltline
         {
             int left=job.RefundIn(Game.Ticks);
             if (left<0) return "BLOCKED";
-            return Phrase(Game.Count>=Game.Slots ? "FULL {0}s" : "EXIT {0}s",left);
+            return Phrase(job.NeedsSlot ? "FULL {0}s" : "EXIT {0}s",left);
         }
 
         string BlockReason(Production job)
         {
-            string reason=Game.Count>=Game.Slots ? "Need another unit slot" : "Clear space at exit";
+            string reason=job.NeedsSlot ? "Need another unit slot" : "Clear space at exit";
             int left=job.RefundIn(Game.Ticks);
             return left<0 ? reason : Join(reason,Phrase(" / Refund in {0}s if still blocked",left));
         }

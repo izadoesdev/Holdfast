@@ -394,8 +394,12 @@ namespace Siltline.Editor
             var f=game.Company;
             Require(game.Prebuild(Works.Research)!=null,"Missing skill lab");
             int slots=f.Slots, price=game.FleetPrice;
-            f.Personnel=50;
             f.Supplies=500;
+            f.Personnel=1;
+            var convoy=game.CheckRecruit(f,Role.Hauler,true,null,out var bill);
+            Require(convoy.Missing==MissingResource.Personnel && convoy.Error==OrderCheck.Cost(f,bill.cost,bill.staff).Error,
+                "Convoy did not account for available personnel");
+            f.Personnel=50;
             foreach (var node in ResearchNode.Tree)
             {
                 Require(node.Cost>0 && node==ResearchNode.For(node.Id) && !f.Learned(node.Id) &&
@@ -436,6 +440,9 @@ namespace Siltline.Editor
             for (int i=0;i<f.QueueLimit;++i)
                 Require(game.Enqueue(Role.Line)==null && f.Supplies==500-(i+1)*cost,"Discounted order failed");
             Require(game.Enqueue(Role.Line)!=null && f.Queue.Count==f.QueueLimit,"FOB exceeded its queue");
+            Require(game.FieldTruckQuote(out var full)!=null && full.source==f.Depot && full.waiting &&
+                full.cost==f.UnitCost(Role.Hauler) && full.staff==Profile.Roster[(int)Role.Hauler].Personnel,
+                "Full queue hid the discounted supply truck quote");
             while (f.Queue.Count>0) game.CancelProduction(0);
             Require(f.Supplies==500 && f.Personnel==50 && f.Reserved==0,"Discounted refund leaked resources");
             var team=game.Sections(1)[0];
@@ -610,6 +617,52 @@ namespace Siltline.Editor
             site.Capture=1;
             game.Tick();
             Require(!bay.Requested && f.Queue.Count==0 && f.Reserved==0,"Lost medbay retained its training reservation");
+            MedbayCapacity(map);
+        }
+
+        static void MedbayCapacity(Vale map)
+        {
+            // Start with every original slot occupied and one extra bunkhouse.
+            var game=new Skirmish(map,new MatchRules(BattleMode.Conquest,supplies:500,versus:true));
+            void Advance(int n) { for (int i=0;i<n;i++) game.Tick(); }
+            var f=game.Company;
+            var site=game.Prebuild(Works.Clinic);
+            int free=f.Slots-f.Count;
+            for (int i=0;i<free;++i) game.StageCheck(1,Role.Engineer,f.Yard+new Vector2(30,8*i));
+            var housing=new Site { Type=Works.Bunkhouse, Side=f.Side, Position=f.Yard+Vector2.up*45 };
+            f.Sites.Add(housing);
+            f.Personnel=30;
+            Require(game.FieldTruckQuote(out var available)==null && game.SetMedbayRequest(site,true)==null,
+                "Could not request the last unit slot");
+            var bay=game.Medbay(site);
+            var order=bay.Order;
+            Require(order!=null && f.Count+f.Reserved==f.Slots && game.FieldTruckQuote(out var quote)!=null &&
+                quote.source==order.Source && quote.cost==available.cost && quote.staff==available.staff,
+                "Last reservation failed or hid the supply truck price");
+            housing.Lost=true;
+            housing.Capture=1;
+            Advance(order.Left);
+            Require(order.BlockedSince==game.Ticks && order.NeedsSlot && order.BlockReason!=null && bay.Status==order.BlockReason,
+                "Lost housing was mistaken for a blocked exit");
+            int delay=Production.RefundSeconds*Production.TicksPerSecond;
+            Advance(delay-1);
+            Require(bay.Order==order && f.Reserved==1 && order.RefundIn(game.Ticks)==1,"Early capacity refund");
+            float supplies=f.Supplies;
+            int staff=f.Personnel;
+            game.Tick();
+            Require(bay.Requested && bay.Order==null && bay.Status==order.BlockReason+" · retrying" &&
+                f.Queue.Count==0 && f.Reserved==0 && f.Supplies==supplies+order.Cost && f.Personnel==staff+order.Staff,
+                "Capacity refund lost the reason, request or resources");
+            housing.Lost=false;
+            housing.Capture=0;
+            Advance(delay-1);
+            Require(bay.Order==null && f.Reserved==0,"Medbay retried before the refund delay elapsed");
+            game.Tick();
+            Require(bay.Order!=null && bay.Order.BlockReason==null && f.Queue.Count==1 && f.Count+f.Reserved==f.Slots,
+                "Medbay did not reserve the restored slot once");
+            Advance(bay.Order.Left);
+            Require(bay.Team!=null && f.Count==f.Slots && f.Reserved==0 && f.Queue.Count==0,
+                "The medbay's own reservation blocked dispatch");
         }
 
         static void PostOrders(Vale vale)

@@ -51,6 +51,9 @@ namespace Siltline
         internal StaffRequest Request;
         public int Left, Cost, Staff;
         internal int BlockedSince=-1;
+        // Report the last failed dispatch until the FOB tries again.
+        internal bool NeedsSlot;
+        internal string BlockReason => BlockedSince<0 ? null : NeedsSlot ? "No unit slots" : "FOB exit blocked";
         public bool Fleet, Waiting;
         public int Seconds => (Left+TicksPerSecond-1)/TicksPerSecond;
         internal int DispatchSeconds=ConvoySeconds;
@@ -180,16 +183,15 @@ namespace Siltline
 
             var source=f.ProductionSite(out int depth,fleet,post);
             if (source==null) return new OrderCheck("FOB unavailable");
+            var profile=Profile.Roster[(int)role];
+            order=(source,depth>0,fleet?TruckPrice(f):f.UnitCost(role),fleet?3:profile.Personnel);
             if (depth>=f.QueueLimit) return new OrderCheck(post!=null ? "FOB queue full" : source.Name+" queue full");
             if (!fleet && f.Count+f.Reserved>=f.Slots)
                 return new OrderCheck(post!=null ? "Needs a unit slot" : "Build a forward base or bunkhouse for more units");
-            var profile=Profile.Roster[(int)role];
-            order=(source,depth>0,fleet?TruckPrice(f):f.UnitCost(role),fleet?3:profile.Personnel);
+            // Only convoy orders report a supply shortage before a personnel shortage.
             if (fleet && f.Supplies<order.cost) return new OrderCheck("Insufficient supplies",MissingResource.Supplies);
-            if (f.Personnel<order.staff)
-                return new OrderCheck(fleet ? $"Need {order.staff} personnel" : $"Need {order.staff-f.Personnel} more personnel",
-                    MissingResource.Personnel);
-            return OrderCheck.Cost(f,order.cost);
+            var staffing=OrderCheck.Cost(f,0,order.staff);
+            return staffing.Success ? OrderCheck.Cost(f,order.cost) : staffing;
         }
 
         public string Enqueue(Role role,bool fleet=false,Site post=null) => OrderUnit(Company,role,fleet,post);
@@ -282,12 +284,15 @@ namespace Siltline
                 }
                 else
                 {
-                    if (f.Count>=f.Slots || !TryExit(f,item,out var leg))
+                    bool needsSlot=f.Count>=f.Slots;
+                    if (needsSlot || !TryExit(f,item,out var leg))
                     {
+                        item.NeedsSlot=needsSlot;
                         if (item.BlockedSince<0)
                         {
                             item.BlockedSince=Ticks;
-                            Desk(f.Side).LogAt(Ticks,$"{item.Source.Name} blocked / refund in {Production.RefundSeconds}s",true,item.Source.Position);
+                            Desk(f.Side).LogAt(Ticks,$"{item.Source.Name} / {item.BlockReason} / refund in {Production.RefundSeconds}s",
+                                true,item.Source.Position);
                         }
                         else if (Ticks-item.BlockedSince>=Production.RefundSeconds*Production.TicksPerSecond)
                         {
@@ -295,7 +300,7 @@ namespace Siltline
                             if (item.Request!=null)
                             {
                                 item.Request.Due=Ticks+Production.RefundSeconds*Production.TicksPerSecond;
-                                item.Request.Waiting="FOB exit blocked · retrying";
+                                item.Request.Waiting=item.BlockReason+" · retrying";
                             }
                             Planner(f)?.PurchaseResult(item.Role,"Blocked",Ticks);
                         }
