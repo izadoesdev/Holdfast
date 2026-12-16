@@ -10,6 +10,32 @@ namespace Siltline.Editor
             if (!ok) throw new InvalidOperationException("Field wear: "+reason);
         }
 
+        static void RainPlayback(Battlefield map)
+        {
+            // A slot reused across a pan, pause and rewind must give the same
+            // fall as arriving at that point for the first time.
+            var cell=new FieldEffects.RainCell();
+            foreach (var (x,z) in new[]{(0,0),(64,0),(64,-64),(0,0)})
+            for (int i=0;i<48;i++)
+            {
+                float time=7+Mathf.Min(i,47-i)/16f;
+                int quality=i%3==0 ? 4 : 16;
+                var fresh=new FieldEffects.RainCell();
+                bool active=cell.Sample(x,z,time,quality,out float age);
+                Check(active==fresh.Sample(x,z,time,quality,out float first),"particle quality reused a stale drop");
+                if (!active) continue;
+                var landing=cell.Trace(map,time,age);
+                Check(age==first && cell.Rate==fresh.Rate && landing.Equals(fresh.Trace(map,time,first)) &&
+                    cell.StartWind.Equals(fresh.StartWind) && cell.EndWind.Equals(fresh.EndWind),
+                    "revisiting a shower changed a drop's path");
+            }
+            Check(cell.Sample(12,91,7,16,out float held),"missing drop over the cut");
+            var before=cell.Trace(map,7,held);
+            map.Excavate(cell.At-Vector2.up,cell.At+Vector2.up);
+            var after=cell.Trace(map,7,held);
+            Check(after.y<before.y && after.y==map.Elevation(cell.At),"a new trench left a drop on the old ground");
+        }
+
         public static void Run()
         {
             var layout=Vale.Load();
@@ -125,6 +151,7 @@ namespace Siltline.Editor
             Check(FieldEffects.Displaced(map,points,0),"old impact floated over a fresh trench");
             points[2]=FieldEffects.GroundPoint(map,edgeOfCut);
             Check(!FieldEffects.Displaced(map,points,0),"new mark on the trench floor lost its backing");
+            RainPlayback(map);
         }
     }
 }
