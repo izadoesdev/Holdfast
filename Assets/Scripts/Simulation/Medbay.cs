@@ -45,8 +45,7 @@ namespace Siltline
             p.TreatedAt=tick;
         }
 
-        // Settle after every helper has acted, even if a medic applied the
-        // final dressing before the patient's own turn this tick.
+        // Only credit recoveries still assigned to this ward at the end of the tick.
         internal void Review(int tick)
         {
             for (int i=patients.Count-1;i>=0;i--)
@@ -86,9 +85,8 @@ namespace Siltline
         static bool CareEntry(Battlefield map,Force force,Site site,Vector2 from,out Vector2 at)
         {
             var door=site.Position+(from-site.Position).normalized*(site.Plan.Radius+2);
-            int reach=force.CareReach(site);
             return map.Routes.NearestReachable(from,door,Travel.Foot,out at,6) &&
-                DistanceSquared(at,site.Position)<reach*reach;
+                InCareRange(force,site,at,out _);
         }
 
         // A clear patch on the far side of a wall is not a handoff point.
@@ -109,6 +107,25 @@ namespace Siltline
             return best;
         }
 
+        static bool InCareRange(Force f,Site site,Vector2 at,out float distance)
+        {
+            distance=DistanceSquared(at,site.Position);
+            int reach=f.CareReach(site);
+            return distance<reach*reach;
+        }
+
+        internal static bool BeginFieldAid(Person patient,int tick)
+        {
+            if (patient.TreatedAt==tick) return false;
+            // A medic can step first. Leave the clinic its treatment and patient record.
+            if (patient.Team.Company is Force f && !patient.Team.Isolated && !patient.UnderFire(tick))
+                foreach (var site in f.Sites)
+                    if (site.Type==Works.Clinic && ServiceOpen(site) && InCareRange(f,site,patient.Position,out _))
+                        return false;
+            MedbayReport.Treat(patient,null,tick);
+            return true;
+        }
+
         // Only the fastest available service supplies base aid. In overlapping
         // medbays credit the nearer one, keeping the treatment rate unchanged.
         void BaseCare(Force f,Person p)
@@ -121,10 +138,8 @@ namespace Siltline
             Site provider=null;
             foreach (var site in f.Sites)
             {
-                if (!site.Plan.ProvidesCare || !ServiceOpen(site)) continue;
-                int reach=f.CareReach(site);
-                float distance=DistanceSquared(p.Position,site.Position);
-                if (distance>=reach*reach) continue;
+                if (!site.Plan.ProvidesCare || !ServiceOpen(site) ||
+                    !InCareRange(f,site,p.Position,out float distance)) continue;
                 float duration=site.Type==Works.Clinic ? (site.Host==null ? 4 : 5) : site==f.Sites[0] ? 5 : 12;
                 if (site.Type==Works.Outpost) duration/=1+f.Bonus(Tech.Dispensary)/100f;
                 if (duration>seconds || duration==seconds && distance>=nearest) continue;
@@ -235,8 +250,7 @@ namespace Siltline
                 request.Waiting=team.Leader.HeldUp ? "Route blocked" : group.Issued==0 ? "Leaving FOB" : "En route";
                 return;
             }
-            int reach=Of(site.Side).CareReach(site);
-            if (group.Issued>0 && DistanceSquared(team.Position,site.Position)<reach*reach)
+            if (group.Issued>0 && InCareRange(Of(site.Side),site,team.Position,out _))
             { request.Waiting="On duty"; return; }
             if (Ticks<request.Due || !team.Leader.Mobile) return;
             request.Due=Ticks+5*Production.TicksPerSecond;
