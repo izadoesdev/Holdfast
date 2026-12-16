@@ -643,11 +643,41 @@ namespace Siltline
         // arrives can't leave the controls switched off while the game is in front.
         void OnApplicationFocus(bool focused)
         {
-            focusTransition = true;
+            BeginFocusTransition();
             // Back to full-rate drawing as early in the frame as Unity tells us.
             if (focused) UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = 1;
         }
-        void OnApplicationPause(bool paused) => focusTransition = true;
+        void OnApplicationPause(bool paused) => BeginFocusTransition();
+
+        void BeginFocusTransition()
+        {
+            focusTransition = true;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // The browser can suspend drawing on blur, so invalidate immediately.
+            ReportWebPanel(null);
+#endif
+        }
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        // Report changes only after Unity has drawn the interactive panel and HUD.
+        Panel? webInputPanel, reportedWebPanel;
+        void ReportWebPanel(Panel? panel)
+        {
+            if (panel==reportedWebPanel) return;
+            reportedWebPanel=panel;
+            Debug.Log(panel.HasValue ? $"Siltline Web: {panel.Value}" : "Siltline Web: Inactive");
+        }
+
+        System.Collections.IEnumerator Start()
+        {
+            var drawn=new WaitForEndOfFrame();
+            while (true)
+            {
+                yield return drawn;
+                ReportWebPanel(!focusTransition && loading==null && Menu==webInputPanel ? webInputPanel : null);
+            }
+        }
+#endif
 
         // The window changed hands. A release that happened in another app
         // never reaches this one, so a key, modifier or button would read as
@@ -809,7 +839,7 @@ namespace Siltline
             {
                 hadFocus = focused;
                 if (!focused && !Modal && !Lan.Active && Prefs.FocusPause.Enabled) Paused=true;
-                focusTransition = true;
+                BeginFocusTransition();
                 if (recording) Debug.Log($"Siltline focus: {(focused ? "back" : "lost")} at {Time.realtimeSinceStartup:F1} s");
             }
             if (focusTransition) ResetSessionInput();
@@ -1036,6 +1066,10 @@ namespace Siltline
             MarksMs=Elapsed(ref started);
             Timings.Add(Timings.Part.Marks,MarksMs);
             hud.SetVerticesDirty();
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // Input on a frame that changed screens belonged to the old panel.
+            webInputPanel=acceptInput ? before : null;
+#endif
         }
 
         double earlyFieldMs;

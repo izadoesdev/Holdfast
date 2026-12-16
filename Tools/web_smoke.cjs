@@ -3,6 +3,7 @@
 const { chromium } = require('playwright-core');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
+const { writeFileSync } = require('node:fs');
 const { createInterface } = require('node:readline');
 
 async function smoke() {
@@ -40,10 +41,14 @@ async function smoke() {
       };
     });
     const errors = new Set();
+    const panels = [];
     page.on('pageerror', error => errors.add(String(error)));
     page.on('console', msg => {
       const text = msg.text();
       if (msg.type() === 'error' || /(?:Exception:|RuntimeError|abort\()/i.test(text)) errors.add(text);
+      const panel = msg.type() === 'log' && /^Siltline Web: (\w+)$/.exec(text.trim())?.[1];
+      // Inactive between panels is normal. Once ready, any change invalidates the capture.
+      if (panel && (panel !== 'Inactive' || panels.length)) panels.push(panel);
       console.log(msg.type(), text.slice(0, 600));
     });
     page.on('dialog', async dialog => { errors.add(dialog.message()); await dialog.dismiss(); });
@@ -52,19 +57,39 @@ async function smoke() {
     await page.waitForFunction(() => document.querySelector('#unity-loading-container')?.style.display === 'none',
       null, { timeout: 240000 });
     if (!await canvas.evaluate(c => !!c.getContext('webgl2'))) throw Error('WebGL 2 unavailable');
-    // The Web loader finishes before the Unity splash and scene initialization.
-    const ready = page.waitForEvent('console', { timeout: 120000,
-      predicate: msg => /Siltline focus back|Siltline rendering: frame/.test(msg.text()) });
     await canvas.click({ position: { x: 12, y: 12 } });
-    await ready;
-    for (const phase of ['Menu', 'Setup', 'Match']) {
-      if (phase !== 'Menu') await page.keyboard.press('Enter', { delay: 900 });
-      await page.evaluate(n => new Promise(resolve => {
-        function frame() { if (--n <= 0) resolve(); else requestAnimationFrame(frame); }
-        requestAnimationFrame(frame);
-      }), phase === 'Match' ? 60 : 20);
-      await canvas.screenshot({ path: `${root}/Web${phase}.png`, timeout: 60000 });
+    // Share the startup budget across all readiness waits. Zero disables Playwright's timeout.
+    const deadline = Date.now() + 120000;
+    function remaining() {
+      const timeout = deadline - Date.now();
+      if (timeout <= 0) throw Error('Web readiness timed out');
+      return timeout;
     }
+    for (const [phase, expected] of [['Menu', 'Main'], ['Setup', 'Setup'], ['Match', 'Field']]) {
+      const checkPanel = () => {
+        if (panels.length !== 1 || panels[0] !== expected)
+          throw Error(`Web${phase} expected ${expected}, observed ${panels.join(' -> ')}`);
+      };
+      const enter = phase !== 'Menu';
+      if (enter) await page.keyboard.down('Enter');
+      try {
+        if (!panels.length) await page.waitForEvent('console', {
+          timeout: remaining(), predicate: () => panels.length > 0,
+        });
+      } catch (error) {
+        throw Error(`Web${phase} never received an interactive ${expected} panel`, { cause: error });
+      } finally {
+        if (enter) await page.keyboard.up('Enter');
+      }
+      checkPanel();
+      const image = await canvas.screenshot({ timeout: 60000 });
+      checkPanel();
+      writeFileSync(`${root}/Web${phase}.png`, image);
+      panels.length = 0;
+    }
+    // The first stereo blocks can be silent even after the field is interactive.
+    await page.waitForFunction(() => window.fieldPeak !== 0, null, { timeout: remaining() })
+      .catch(error => errors.add(String(error)));
     const clips = await page.evaluate(() => window.playedClips);
     console.log('Browser audio buffer starts:', clips);
     const [blocks, peak] = await page.evaluate(() => [window.fieldBlocks, window.fieldPeak]);
