@@ -101,6 +101,7 @@ namespace Siltline
         internal bool DetailsOpen => ResearchOpen || Station!=null || WatchJob!=null || Clinic!=null;
         bool PlanningWatch => play.Mode==Tool.Build && play.Construction==Works.Outpost;
         readonly Dictionary<Site,int> busy = new();
+        readonly Dictionary<string,string> compactBaseNames = new();
         readonly List<List<int>> orders = new();
         readonly Dictionary<(Profile,bool),(Production first,int count,int lastTicket)> queued = new();
         Rect roster, card, ticker, objectiveBounds;
@@ -222,15 +223,24 @@ namespace Siltline
                 if (hot)
                 {
                     string status=blocked ? BlockReason(job) : "Click to locate";
+                    if (paired && !blocked) status=Join(clock," left / ",status);
                     string route=job.Outpost==null ? source.Name : Join(source.Name," to ",job.Outpost.Name);
                     hint=Join(route," / ",job.Name,Join(Phrase(" / {0} ordered / ",depth),status));
                 }
                 float progress=blocked ? Mathf.Clamp01(job.RefundIn(Game.Ticks)/(float)Production.RefundSeconds) : job.Progress;
-                Block(row.x+2,row.yMax-2,(row.width-4)*progress,2,blocked?accent:calm);
+                float bar=paired?4:2;
+                float center=paired ? row.center.y-bar*.5f : row.center.y;
+                if (paired) Block(row.x+2,row.yMax-bar,row.width-4,bar,steel);
+                Block(row.x+2,row.yMax-bar,(row.width-4)*progress,bar,blocked?accent:calm);
                 if (paired)
                 {
-                    Text(Join(source.Name,"  ",clock),row.x+3,row.center.y-5,10,blocked?accent:amber,Type.Heavy,max:label.width-6);
-                    Text(job.Name,row.x+3,row.center.y+4,10,white,max:label.width-6);
+                    // At five orders only the base name fits beside the refund targets.
+                    const string prefix="FOB ";
+                    string name=source.Name;
+                    if (name.StartsWith(prefix,System.StringComparison.Ordinal) &&
+                        !compactBaseNames.TryGetValue(source.Name,out name))
+                        Store(compactBaseNames,source.Name,name=source.Name.Substring(prefix.Length));
+                    Text(name,row.x+3,center,16,blocked?accent:paper,Type.Heavy,max:label.width-6);
                 }
                 else
                 {
@@ -244,11 +254,11 @@ namespace Siltline
                     var waiting=new Rect(label.xMax+button*(slot-1),row.y,button,row.height);
                     bool hover=Hitbox(waiting,Action.CancelProduction,null,next.Ticket);
                     if (hover) hint=RefundHint(next,true);
-                    Icon(hover?15:next.Fleet?11:Insignia(next.Role),waiting.center.x-8,waiting.center.y-8,16,hover?accent:quiet);
+                    Icon(hover?15:next.Fleet?11:Insignia(next.Role),waiting.center.x-8,center-8,16,hover?accent:quiet);
                 }
                 bool over=Hitbox(cancel,Action.CancelProduction,null,job.Ticket);
                 if (over) hint=RefundHint(job,false);
-                Icon(15,cancel.center.x-8,cancel.center.y-8,16,over?accent:paper);
+                Icon(15,cancel.center.x-8,center-8,16,over?accent:paper);
             }
         }
 
