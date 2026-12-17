@@ -444,13 +444,18 @@ namespace Siltline
             var f=Game.Own;
             int used=Game.Count+f.Reserved;
             float unit=width/StockWidth;
-            void Stock(float start,float size,string label,string value,int icon,Color32 tint,string help)
+            void Stock(float start,float size,string label,string value,int icon,Color32 tint,string help,
+                Action action,string link,int id=0)
             {
                 var r=new Rect(x+start*unit,y,size*unit,BarHeight-1);
                 float left=r.x+(start==0?18:9)*unit;
                 float right=r.xMax-6;
-                if (Hitbox(r,Action.Block,help))
+                if (play.Mode!=Tool.Select) action=Action.Block;
+                if (Hitbox(r,action,help,id))
+                {
+                    if (action!=Action.Block) hint=Join(link,"  /  ",help);
                     Block(left-5,y+11,right-left+10,BarHeight-14,Fade(paper,.10f));
+                }
                 Text(label,left,y+40,13,ice,Type.Heavy,spacing:.45f,max:right-left);
                 if (icon>=0)
                 {
@@ -462,16 +467,20 @@ namespace Siltline
             string incoming=PeopleCount(f.NextRecruits);
             string load=Join(Phrase("Next delivery brings {0} supplies and ",DeliverySchedule.Stores),
                 incoming,Phrase(" / Then every {0}s",Game.Inbound.Interval));
-            Stock(0,105,"SUPPLIES",Number((int)Game.Supplies),11,white,load);
+            Stock(0,105,"SUPPLIES",Number((int)Game.Supplies),11,white,load,
+                Action.MapLayer,"Supply map",(int)MapLayer.Supply);
             Stock(105,94,"PEOPLE",Number(Game.Personnel),12,white,
                 Join("Next delivery brings ",incoming,
-                    Phrase(" / Standard load {0}",DeliverySchedule.Recruits)," / Shared by buildings, units and replacements"));
+                    Phrase(" / Standard load {0}",DeliverySchedule.Recruits)," / Shared by buildings, units and replacements"),
+                Action.Recruit,"Recruit");
             Stock(199,74,"SLOTS",Pair(used,Game.Slots),-1,used>=Game.Slots?accent:white,
                 Join(Phrase("{0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
-                    Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)));
+                    Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)),
+                play.Prefs.Roster.Enabled?Action.ToggleRoster:Action.Block,"Units");
             var (hold,clock)=DeliveryTiming;
             Stock(273,101,"DELIVERY",clock,-1,hold==null?white:accent,
-                Game.Sites[0].Lost ? "Retake the main FOB to resume deliveries" : hold ?? load);
+                Game.Sites[0].Lost ? "Retake the main FOB to resume deliveries" : hold ?? load,
+                Action.LocateBase,"Find main base");
         }
 
         string PauseHint => !play.Lan.Active ? (play.Paused ? "Resume   Space" : "Pause   Space") :
@@ -2207,6 +2216,7 @@ namespace Siltline
         {
             var rules=Game.Rules;
             var bar=new Rect(cx-215,0,430,BarHeight-1);
+            if (rules.Towns) Hitbox(new Rect(bar.x,33,bar.width,bar.height-33),Action.ToggleScore);
             bool hot=Hitbox(bar,Action.ToggleScore,"Show objective details");
             bool timed=rules.Deadline>0;
             bool elapsed=play.Prefs.Clock.Enabled;
@@ -2223,14 +2233,13 @@ namespace Siltline
                 for (int i=0;i<Game.Towns.Count;i++)
                 {
                     var p=new Vector2(mid+(i-(Game.Towns.Count-1)*.5f)*24,21);
-                    TownDiamond(i,p,10);
-                    if (hot && (mouse-p).sqrMagnitude<144)
+                    var cell=new Rect(p.x-12,p.y-12,24,24);
+                    if (play.Mode==Tool.Select && Hitbox(cell,Action.Town,id:i))
                     {
-                        var town=Game.Towns[i];
-                        string owner=town.Owner==0 ? "Neutral" : ArmyLabel(rules,town.Owner);
-                        hint=Join(town.Name,"  /  ",owner,town.Contested ?
-                            "  /  Contested  /  Show objective details":"  /  Show objective details");
+                        hint=TownHint(Game.Towns[i]);
+                        Paint(cell,Fade(amber,.12f));
                     }
+                    TownDiamond(i,p,10);
                 }
             }
             else

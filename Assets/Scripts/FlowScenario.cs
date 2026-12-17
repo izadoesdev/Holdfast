@@ -664,6 +664,15 @@ namespace Siltline
                     field.Prefs.Fast.Value==shortcut,"paused speed selection "+rate);
             }
             PlayerCheck.Save(lens,lens.targetTexture,"SpeedPaused");
+            var beforeVisit=game.StateHash();
+            yield return FieldClick(Action.MapLayer,(int)MapLayer.Supply);
+            Check(hud.SupplyOpen && field.Paused,"supplies did not open the supply map");
+            Input(Key.M);
+            yield return null;
+            yield return FieldClick(Action.Town,3);
+            for (int i=0;i<24;i++) yield return null;
+            Check(hud.OpenPanel!=Action.ToggleScore && Vector2.Distance(field.Rig.Focus,game.Towns[3].Center)<1 &&
+                game.StateHash()==beforeVisit,"flag inspection failed to frame the town or changed the battle");
             Input(Key.M);
             yield return null;
             Frame(Panel.Field);
@@ -802,11 +811,13 @@ namespace Siltline
             Check(field.House==null && game.Supplies==supplies && !squad.Pending,"right-click confirmed house order");
             Input();
             yield return null;
-            Input(click:Action.ToggleScore);
+            Input(click:Action.Town,right:true);
             yield return null;
+            Frame(Panel.Field);
+            Check(hud.OpenPanel!=Action.ToggleScore && squad.Destination==town.Center && squad.Pending,"direct flag order missing");
             Input();
             yield return null;
-            Input(click:Action.Town,right:true);
+            Input(click:Action.ToggleScore);
             yield return null;
             Frame(Panel.Field);
             Check(game.Groups[infantryId].Destination==town.Center && game.Groups[infantryId].Pending,"town order missing");
