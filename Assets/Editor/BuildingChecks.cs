@@ -71,8 +71,13 @@ namespace Siltline.Editor
             Require(barn.PortHeight(0) is >1.48f and <1.64f && barn.PortHeight(barn.Capacity-1)<1.48f,
                 "barn aim missed the boarded cut or the unboarded door sash");
             var approach=house.Port(roof)+house.Facing(roof)*20;
+            house.Integrity=.6f;
+            house.BreakOrigin=house.Doorway;
+            Require(!house.DoorRemains,"struck door still shields its entry");
+            house.BreakOrigin=house.Corner(2);
+            Require(house.DoorRemains,"distant break removed an intact door");
             house.Integrity=.2f;
-            Require(!house.Faces(roof,approach) && house.Overhead==Structure.RoofLevel,
+            Require(!house.DoorRemains && !house.Faces(roof,approach) && house.Overhead==Structure.RoofLevel,
                 "unsafe terrace admitted a lookout or exposed the upper floor");
             house.Integrity=1;
             Require(house.Faces(roof,approach),"repaired roof stayed blind");

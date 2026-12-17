@@ -21,6 +21,7 @@ namespace Siltline
         internal bool HasPorch => CanAdapt && Floor>.3f;
         public bool HasTerrace => TwoStorey && (Plan?.terrace ?? Variant>=3);
         public bool RoofAccess => HasTerrace && Stage<3;
+        internal bool DoorRemains => !Damaged && (Stage==0 || (BreakOrigin-Doorway).sqrMagnitude>=4);
         // A damaged terrace may still shelter the floor below after access closes.
         internal bool RoofRemains => !Collapsed && (Stage<3 || HasTerrace);
         internal float Overhead => Collapsed || Model is "Ruin" or "Outpost" or "MGNest" ? 0 :
