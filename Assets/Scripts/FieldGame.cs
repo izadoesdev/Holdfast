@@ -165,6 +165,7 @@ namespace Siltline
         AudioClip select, confirm, fail;
         float remainder, toastTime;
         bool draggingMap, frameMap, following, focusTransition, steering;
+        Preference draggedMixer;
         bool plainTab, hadFocus = true;
         // The field takes camera and order input this frame: the window has
         // focus and no menu or end-of-battle screen is up.
@@ -938,7 +939,7 @@ namespace Siltline
                 (!mouse.leftButton.isPressed && !mouse.leftButton.wasReleasedThisFrame)))
                 ReleasePointer();
             var hit = hud.Hit(Pointer,out bool fieldLabel);
-            bool currentLayout=hud.BeginPointerFrame(Aiming || Dragging || draggingMap || Rig.Grabbing || airDragging);
+            bool currentLayout=hud.BeginPointerFrame(Aiming || Dragging || draggingMap || Rig.Grabbing || airDragging || draggedMixer!=null);
             if (!currentLayout)
             {
                 ReleasePointer();
@@ -1018,6 +1019,7 @@ namespace Siltline
             if (acceptInput && !interrupt && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
                 controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First))
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
+            else draggedMixer=null;
             // Let Back cancel before claiming a helper that became ready this frame.
             Installer.Tick(Updates,Menu==Panel.Main || Menu==Panel.Updates);
             if (focused && Menu==Panel.Main)
@@ -1497,10 +1499,16 @@ namespace Siltline
             if (Aiming) { AimMove(mouse); return; }
             if (Modal)
             {
-                if (mouse.rightButton.wasPressedThisFrame) Back();
-                else if (mouse.leftButton.wasPressedThisFrame) Act(hit.action,hit.value);
-                else if (Menu==Panel.Options && mouse.leftButton.isPressed && hit.action==Action.SetPreference &&
-                    Prefs.Rows[hit.value/10] is var dragged && Prefs.MixerSlider(dragged) && dragged.Selected!=hit.value%10)
+                if (mouse.rightButton.wasPressedThisFrame) { draggedMixer=null; Back(); }
+                else if (mouse.leftButton.wasPressedThisFrame)
+                {
+                    var row=Menu==Panel.Options && hit.action==Action.SetPreference ? Prefs.Rows[hit.value/10] : null;
+                    draggedMixer=mouse.leftButton.isPressed && Prefs.MixerSlider(row) ? row : null;
+                    Act(hit.action,hit.value);
+                }
+                else if (!mouse.leftButton.isPressed) draggedMixer=null;
+                else if (draggedMixer!=null && hit.action==Action.SetPreference &&
+                    Prefs.Rows[hit.value/10]==draggedMixer && draggedMixer.Selected!=hit.value%10)
                     Act(hit.action,hit.value);
                 return;
             }

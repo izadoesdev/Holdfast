@@ -783,6 +783,23 @@ namespace Siltline
                     Require(prefs.Page==page && field.Menu==Panel.Options?null:"Cannot reach "+prefs.Pages[page].name);
                     Save(lens,target,"Settings"+prefs.Pages[page].name);
                     int[] defaults=Array.ConvertAll(prefs.Rows,row=>row.Value);
+                    if (prefs.Rows.Contains(prefs.Combat))
+                    {
+                        Vector2 Level(Preference slider,int choice) =>
+                            hud.ControlCenter(Action.SetPreference,Array.IndexOf(prefs.Rows,slider)*10+choice);
+                        int effectsChoice=prefs.Effects.Selected;
+                        Point(mouse,Level(prefs.Combat,0),left:true);
+                        yield return null;
+                        Point(mouse,Level(prefs.Effects,effectsChoice==0?1:0),left:true);
+                        yield return null;
+                        Require(prefs.Combat.Selected==0 && prefs.Effects.Selected==effectsChoice ?
+                            null : "Mixer drag changed a different channel");
+                        Point(mouse,Level(prefs.Combat,1),left:true);
+                        yield return null;
+                        Require(prefs.Combat.Selected==1 ? null : "Drag lost its original mixer channel");
+                        Point(mouse,field.Pointer);
+                        yield return null;
+                    }
                     if (prefs.Rows==prefs.Graphics)
                     {
                         var pipeline=(UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset)
