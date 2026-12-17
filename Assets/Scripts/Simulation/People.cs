@@ -41,8 +41,7 @@ namespace Siltline
         internal static PersonalKit Issue(Role role,int key,int slot,int count)
         {
             if (!Profile.Roster[(int)role].Human) return default;
-            // Only one omission per person. Keep role equipment such as the
-            // engineer's tool roll and the medic's bag with its wearer.
+            // Keep role equipment such as the medic's bag with its wearer.
             uint choice=MixKey(unchecked((uint)key^0xc2b2ae35u))%100;
             var load=choice switch
             {
@@ -1326,12 +1325,6 @@ namespace Siltline
         internal MarchGround PreferredGround;
         internal int NextGroundCheck, CautiousUntil;
         public Assignment Work;
-        // Explicit work to take up after the current assignment.
-        public readonly List<Assignment> Queue = new List<Assignment>();
-        // A second blocked job must not send the crew back to the first.
-        internal Dictionary<Assignment,int> RetryAt;
-        internal bool Deferred(Assignment job,int tick) =>
-            RetryAt!=null && RetryAt.TryGetValue(job,out int due) && tick<due;
         // The order that has actually reached the team. Each member still
         // learns about it through the local message for LastOrder.
         internal OrderDetails Accepted;

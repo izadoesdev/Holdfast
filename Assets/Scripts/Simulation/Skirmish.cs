@@ -78,20 +78,11 @@ namespace Siltline
         readonly Radio[] radios;
         readonly Commander[] extraPlanners;
 
-        // Keep the additional aprons clear of settlements, stations and river crossings.
+        // The four clear aprons reserved by the Red Salt survey.
         internal static Vector2 Home(Vale layout,int side) => side switch
         {
             1=>layout.home, -1=>layout.Size.Mirror(layout.home),
-            2=>layout.Id switch
-            {
-                District.Alder=>new(56,64), District.Frostmill=>new(218,436),
-                District.DryHollow=>new(122,424), District.WhiteBasin=>new(218,84), _=>new(158,936)
-            },
-            -2=>layout.Id switch
-            {
-                District.Alder=>new(478,456), District.Frostmill=>new(522,56),
-                District.DryHollow=>new(534,84), District.WhiteBasin=>new(422,428), _=>new(1134,80)
-            },
+            2=>new(158,936), -2=>new(1134,80),
             _=>throw new System.ArgumentOutOfRangeException(nameof(side))
         };
 
@@ -169,17 +160,16 @@ namespace Siltline
             {
                 var home=f.Sites[0];
                 Map.AddHub(new TrenchHub(home.Plan,home.Position,home.Yaw,f.Side,home,main:true));
-                var sign=System.Math.Sign(f.Side);
-                var toward = new Vector2(sign,0);
-                Add(f.Side,Role.Engineer,NextCall(f,Role.Engineer),f.Yard+toward*12+Vector2.up*sign);
-                Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*9+Vector2.up*9*sign);
-                if (rules.Towns)
-                    Add(f.Side,Role.Line,NextCall(f,Role.Line),f.Yard+toward*19+Vector2.up*6*sign);
-                // Append the field truck so infantry keep their starting hotkey.
-                // Scheduled freight has its own drivers and reserved approach.
-                if (!FindBay(f,Role.Hauler,out var at))
-                    throw new System.InvalidOperationException($"No clear starting space for the truck at {home.Name}");
-                Add(f.Side,Role.Hauler,NextCall(f,Role.Hauler),at);
+                // The two squads can split up or ride together in the loaded truck.
+                void DeployOpening(Role role)
+                {
+                    if (!FindBay(f,role,out var at))
+                        throw new System.InvalidOperationException($"No clear starting space for {role} at {home.Name}");
+                    Add(f.Side,role,NextCall(f,role),at);
+                }
+                DeployOpening(Role.Line);
+                DeployOpening(Role.Line);
+                DeployOpening(Role.Hauler);
             }
             OpeningCount=Company.Count;
             var goal=layout.OpenCountry ? "flag" : "town";
@@ -190,8 +180,7 @@ namespace Siltline
                 else if (rules.Versus) desk.LogAt(0,$"{f.Sites[0].Name} ready. {rules.Objective}");
                 else if (f==Company)
                 {
-                    var direction=!layout.HasRiver ? (other.y>camp.y ? "northeast" : "southeast") : "east";
-                    desk.LogAt(0,$"FOB Alder ready. The resident force holds FOB Thorn in the {direction}.");
+                    desk.LogAt(0,"FOB Alder ready. The resident force holds FOB Thorn in the northeast.");
                 }
             }
         }
@@ -413,53 +402,11 @@ namespace Siltline
                 return;
             }
             var f = Of(s.Side);
-            bool digging = s.Role == Role.Mole && s.Work?.Type == Works.Trench && !s.Leader.TravelPending && s.Work.Done > 0;
-            if (s.Work?.Building!=null)
-            {
-                var job=s.Work;
-                var house=job.Building;
-                if (house.Side!=0 && house.Side!=s.Side)
-                {
-                    // The first builder to arrive can report back even when
-                    // the leader is still sheltering away from the site.
-                    foreach (var member in s.People)
-                    {
-                        if (!member.Mobile || !member.HasTeamOrder ||
-                            job.Away(member.Position)>job.Reach+3) continue;
-                        CancelJob(job,false);
-                        s.Respond("Enemy inside "+house.Name);
-                        radio.Report(s,Supported(s));
-                        break;
-                    }
-                }
-            }
-            if (s.Work?.Building!=null)
-            {
-                var job=s.Work;
-                bool wasPaused=job.ResumeAt>Ticks;
-                foreach (var member in s.People)
-                    if (member.Mobile && (member.UnderFire(Ticks) || member.Strain>.12f))
-                    {
-                        job.ResumeAt=Ticks+80;
-                        break;
-                    }
-                if (job.ResumeAt>Ticks)
-                {
-                    job.Workers=0;
-                    foreach (var member in s.People)
-                        if (member.Duty==Duty.Working) member.Duty=member.Inside?Duty.Holding:Duty.Waiting;
-                    if (!wasPaused)
-                    {
-                        s.Respond("Work paused / taking shelter");
-                        radio.Report(s,Supported(s));
-                    }
-                }
-            }
             bool wasHeldUp=s.Leader.HeldUp;
             March(s);
             if (s.Stats.Human) s.PaceEscort(Map.Routes,Ticks);
-            bool quiet=s.Stats.Human && s.Party<0 && !s.Overwatch && s.Work==null &&
-                s.Garrison==null && s.Queue.Count==0 && !Desk(s.Side).Units[s.Id].Pending;
+            bool quiet=s.Stats.Human && s.Party<0 && !s.Overwatch &&
+                s.Garrison==null && !Desk(s.Side).Units[s.Id].Pending;
             foreach (var person in s.People)
             {
                 if (person.Health==Condition.Dead) continue;
@@ -469,29 +416,26 @@ namespace Siltline
                 if (due || s.Stats.Human && ((Ticks+person.Key)&1)==0 && person.Mobile &&
                     (indexed!=Ticks || (nearbySides[SectorAt(person.Position)]&Opponents(s.Side))!=0))
                 {
-                    long t0 = Timings.Now;
+                    long sight = Timings.Now;
                     Observe(person,!due);
-                    Timings.Lap(Timings.Part.Sight,t0);
+                    Timings.Lap(Timings.Part.Sight,sight);
                     if (due) person.NextCheck = Ticks+(person.Target!=null ? Person.ContactInterval : 6);
                 }
                 if (person.Health is Condition.Injured or Condition.Unable && !person.UnderFire(Ticks))
                     BaseCare(f,person);
-                if (!digging)
-                {
-                    var passenger=person.Passenger;
-                    long t0 = Timings.Now;
-                    person.Step(Map,Ticks);
-                    long end = Timings.Lap(Timings.Part.Walking,t0);
-                    // A retired section cannot send another roll call. The
-                    // returning medic reports just this person's recovery.
-                    if (passenger is { Recovered:true } && passenger.Team.Wiped)
-                        radio.ReportRecovery(s,passenger,Supported(s));
+                var passenger=person.Passenger;
+                long t0 = Timings.Now;
+                person.Step(Map,Ticks);
+                long end = Timings.Lap(Timings.Part.Walking,t0);
+                // A retired section cannot send another roll call. The
+                // returning medic reports just this person's recovery.
+                if (passenger is { Recovered:true } && passenger.Team.Wiped)
+                    radio.ReportRecovery(s,passenger,Supported(s));
 #if UNITY_EDITOR
-                    // Reuse the measured interval. Another clock call per member
-                    // would itself affect the load check.
-                    if (t0!=0) WalkingSample.Record(person,end-t0);
+                // Reuse the measured interval. Another clock call per member
+                // would itself affect the load check.
+                if (t0!=0) WalkingSample.Record(person,end-t0);
 #endif
-                }
                 if (quiet && !person.QuietAt(Ticks)) quiet=false;
             }
             if (s.Stats.Human)
@@ -500,10 +444,6 @@ namespace Siltline
                 s.BreakStep(Ticks,quiet);
                 s.WatchStep(Ticks);
             }
-            // A crowded doorway can delay the leader after the rest of the
-            // crew arrives. AdvanceWork checks each builder's own arrival.
-            if (s.Work != null && s.Leader.Mobile && (!s.Leader.TravelPending || s.Work.Building!=null))
-                AdvanceWork(s);
             if (s.NextReport<=Ticks || wasHeldUp!=s.Leader.HeldUp) radio.Report(s,Supported(s));
         }
 
@@ -650,7 +590,6 @@ namespace Siltline
             s.Accepted=default;
             s.Destination=point;
             var record=Desk(s.Side).Units[s.Id];
-            record.PendingWork=null;
             s.LastReceived=record.Issued;
             Retire(s,RadioFor(s.Side));
             foreach (var roster in rosters)
@@ -681,8 +620,6 @@ namespace Siltline
         {
             s.Wiped=!s.Surrendered;
             --Of(s.Side).Count;
-            Leave(s);
-            s.Queue.Clear();
             s.Respond(s.Surrendered ? "Surrendered" : s.Stats.Human ? "No survivors" : "Destroyed");
             radio.Report(s,Supported(s));
         }
@@ -791,7 +728,7 @@ namespace Siltline
         internal OrderCheck LayLine(Force force,Direction line)
         {
             var path=line.Path;
-            var result=Commission(force,line.Type,line.Point,path,0,nobody,false);
+            var result=Commission(force,line.Type,line.Point,path,0,shape:TrenchShape.Zigzag);
             if (result.Success || result.Shortage) return result;
             var across=Vector2.Perpendicular(path[path.Count-1]-path[0]).normalized;
             for (int k=1;k<=8;++k)
@@ -799,7 +736,7 @@ namespace Siltline
                 var shift=across*((k+1)/2*3.5f*(k%2==0 ? -1 : 1));
                 lineEnds.Clear();
                 foreach (var p in path) lineEnds.Add(p+shift);
-                result=Commission(force,line.Type,lineEnds[0],lineEnds,0,nobody,false);
+                result=Commission(force,line.Type,lineEnds[0],lineEnds,0,shape:TrenchShape.Zigzag);
                 if (result.Success || result.Shortage) break;
             }
             return result;
@@ -809,12 +746,6 @@ namespace Siltline
         {
             if (review) desk.ReviewPending=false;
             long t = Timings.Now;
-            if (planner.FailedPlot(desk,Ticks) is Assignment failed && !Claimed(failed,true) &&
-                (failed.Access==null || !Claimed(failed.Access,true)))
-            {
-                planner.AvoidPlot(failed,Ticks);
-                CancelJob(failed);
-            }
             planner.Think(desk,Ticks,planEconomy:periodic,reviewField:review);
             t = Timings.Lap(Timings.Part.Planning,t);
             foreach (var d in planner.Orders)
@@ -824,11 +755,14 @@ namespace Siltline
                     case Directive.Build:
                         t = Timings.Now;
                         var spot = FindSite(force,d.Type,d.Point,d.Yaw,4,planner.Fortifying,planner.FailedSite(d.Type));
-                        int first=force.Works.Count;
                         var result=spot.HasValue ? BuildLinked(force,d.Type,spot.Value,d.Yaw) : new OrderCheck("No room");
-                        if (result.Success) planner.BookedPlot(force.Works[first]);
                         planner.Placed(result.Success,result.Shortage);
                         t = Timings.Lap(Timings.Part.Siting,t);
+                        break;
+                    case Directive.Refit:
+                        var house=Map.Structures[d.Building];
+                        string error=d.Type==Works.Fortify ? Fortify(house,side:force.Side) : Adapt(house,d.Type,side:force.Side);
+                        planner.Placed(error==null);
                         break;
                     case Directive.Line:
                         t = Timings.Now;
@@ -973,7 +907,12 @@ namespace Siltline
                     Mix(job.Stats.OrderId); Mix(job.Left); Mix(job.Cost); Mix(f.Sites.IndexOf(job.Source));
                     Mix(f.Sites.IndexOf(job.Outpost));
                 }
-                foreach (var w in f.Works) Real(w.Done);
+                foreach (var w in f.Works)
+                {
+                    Mix(w.Ticket); Mix((int)w.Type); Real(w.Done); Mix(w.Dug);
+                    Mix(w.StalledSince); Mix(w.ResumeAt); Mix(w.Contested ? 1 : 0);
+                    foreach (var p in w.Path) { Real(p.x); Real(p.y); }
+                }
                 foreach (var site in f.Sites)
                 {
                     Real(site.Capture); Mix(site.Lost ? 1 : 0); Mix(site.Ammo);
@@ -1125,7 +1064,7 @@ namespace Siltline
             t = Timings.Lap(Timings.Part.Combat,t);
             Siege();
             t = Timings.Lap(Timings.Part.Siege,t);
-            foreach (var force in sides) Dispatch(force);
+            foreach (var force in sides) AdvanceWork(force);
             t = Timings.Lap(Timings.Part.Dispatch,t);
             foreach (var force in sides) ClearSites(force);
             t = Timings.Lap(Timings.Part.Sites,t);

@@ -20,7 +20,7 @@ namespace Siltline.Editor
             var goal=start+Vector2.right*18;
             Person Walker(int id,Vector2 at)
             {
-                var p=new Section(id,1,Role.Scout,"Check",goal,-1,map,id*20).Leader;
+                var p=new Section(id,1,Role.Sniper,"Check",goal,-1,map,id*20).Leader;
                 p.Previous=p.Position=p.Goal=at;
                 return p;
             }
@@ -223,7 +223,7 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
             var map=game.Map;
-            var scout=game.StageCheck(1,Role.Scout,new Vector2(150.5f,165.5f)).Leader;
+            var scout=game.StageCheck(1,Role.Sniper,new Vector2(150.5f,165.5f)).Leader;
             for (int i=0;i<8;i++) game.Tick();
             Require(map.Cuts.Count==0 && scout.Vigil==Vigil.None,"Watch on undug ground");
             var at=scout.Position;

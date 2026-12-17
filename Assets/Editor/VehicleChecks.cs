@@ -37,7 +37,7 @@ namespace Siltline.Editor
         {
             foreach (var model in Profile.Orders)
             {
-                if (model.Human) continue;
+                if (Profile.Retired(model.Family) || model.Human) continue;
                 var faction=model==Profile.FieldBus ? Faction.FreeTowns : Faction.Union;
                 var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,alderFaction:faction));
                 var f=game.Company;
@@ -247,7 +247,7 @@ namespace Siltline.Editor
             foreach (var model in Profile.Orders)
             foreach (var asset in Models(model))
             {
-                if (model.Travel!=Travel.Wheel) continue;
+                if (Profile.Retired(model.Family) || model.Travel!=Travel.Wheel) continue;
                 var role=model.Family;
                 var copy=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+asset));
                 try
@@ -260,13 +260,13 @@ namespace Siltline.Editor
                     Require(Mathf.Abs(hull.center.x)+hull.extents.x<=half.y+.001f &&
                         Mathf.Abs(hull.center.z)+hull.extents.z<=half.x+.001f,
                         $"{asset}: chassis {hull} extends beyond wreck clearance {half}");
-                    if (asset==model.RivalModel && role is (Role.IFV or Role.Workshop))
+                    if (asset==model.RivalModel && role==Role.IFV)
                         Require(v.LeftDoor && v.RightDoor,asset+" missing paired hinges");
-                    if (role is Role.Mole or Role.Hauler or Role.Ambulance or Role.Workshop or Role.IFV)
+                    if (role is Role.Hauler or Role.Ambulance or Role.IFV)
                         Deployment(map,model,v,copy.transform,asset);
                     Departures(v,role,asset);
                     if (role==Role.Tank && asset==model.RivalModel) PlateMarks(v,asset);
-                    int zones=role==Role.Mole ? 8 : v.Turret || v.Cargo ? 5 : 4;
+                    int zones=v.Turret || v.Cargo ? 5 : 4;
                     Require(v.Plates.Length==zones && v.Plates.All(p=>p.Box.size.sqrMagnitude>0 && p.Part),
                         asset+" missing impact volumes");
                     Require(v.Spec.Tracked==(v.LeftRun!=null) && Mathf.Abs(v.Spec.HalfTrack-v.Track)<.002f,
@@ -459,7 +459,7 @@ namespace Siltline.Editor
             var unit=new Section(0,1,model,"Rig",map.Yard,-1,map,0).Leader;
             body.position=map.Yard.World(map.Natural(map.Yard));
             var moving=role switch {
-                Role.Mole=>rig.Stick, Role.IFV or Role.Workshop=>rig.Gate,
+                Role.IFV=>rig.Gate,
                 Role.Hauler=>body.Find(asset+(model==Profile.FieldBus?"_Mast":"_Bow_Detail")),
                 _=>body.Find(asset+"_Step_Detail")
             };
@@ -469,46 +469,22 @@ namespace Siltline.Editor
             rig.Deploy(role,new Motion(unit,1,0),0,0,false,map);
             var home=moving.localRotation;
             var position=moving.localPosition;
-            var boomScale=rig.Boom ? rig.Boom.localScale : Vector3.one;
             unit.Duty=Duty.Working;
             unit.Team.Reserve=0;
             var work=new Motion(unit,1,1);
             float swing=0;
-            var cycle=role==Role.Mole ? new DigCycleCheck(rig) : null;
-            for (int i=0;cycle!=null ? !cycle.Complete : i<144;++i)
+            for (int i=0;i<144;++i)
             {
                 rig.Deploy(role,work,1f/30,0,true,map);
-                cycle?.Sample();
                 swing=Mathf.Max(swing,Quaternion.Angle(home,moving.localRotation));
-                if (rig.Boom) Require(rig.Boom.localScale==boomScale,"excavator boom changed length");
             }
             Require(swing>5,$"{moving.name} never moved");
-            if (cycle!=null)
-            {
-                // A trench beside the tracks cannot be reached by a pad rake.
-                var cut=unit.Position+Vector2.right*6;
-                unit.Team.Work=new Assignment { Type=Works.Trench, Start=cut };
-                work=new Motion(unit,1,1);
-                Require(work.BucketOffset.HasValue,asset+" missing trench target");
-                cycle=new DigCycleCheck(rig);
-                while (!cycle.Complete)
-                {
-                    rig.Deploy(role,work,1f/30,0,true,map);
-                    cycle.Sample();
-                }
-                Require((rig.Bucket.position.Ground()-cut).magnitude<.1f,asset+" bucket missed the trench");
-            }
             if (rig.LeftDoor)
             {
-                // Workshop panels must open out to either side. Rear doors
-                // rotate around upright hinges and clear the centre instead.
-                var axis=role==Role.Workshop ? Vector3.up : Vector3.right;
-                var left=rig.LeftDoor.localRotation*axis;
-                var right=rig.RightDoor.localRotation*axis;
-                Require(Vector3.Dot(left,right)<-.65f && (role==Role.Workshop
-                    ? left.x*rig.LeftDoor.localPosition.x>0 && right.x*rig.RightDoor.localPosition.x>0
-                    : left.z*rig.LeftDoor.localPosition.x<0 && right.z*rig.RightDoor.localPosition.x<0),
-                    asset+" panels failed to open away from one another");
+                var left=rig.LeftDoor.localRotation*Vector3.right;
+                var right=rig.RightDoor.localRotation*Vector3.right;
+                Require(Vector3.Dot(left,right)<-.65f && left.z*rig.LeftDoor.localPosition.x<0 &&
+                    right.z*rig.RightDoor.localPosition.x<0,asset+" panels failed to open away from one another");
             }
             if (rig.Canopy)
             {
@@ -530,7 +506,6 @@ namespace Siltline.Editor
             unit.Duty=Duty.Moving;
             unit.Team.Reserve=1;
             for (int i=0;i<60;++i) rig.Deploy(role,new Motion(unit,1,2),1f/30,0,true,map);
-            cycle?.CheckStowed();
             if (rig.LeftDoor)
                 Require(Quaternion.Angle(Quaternion.identity,rig.LeftDoor.localRotation)<.1f &&
                     Quaternion.Angle(Quaternion.identity,rig.RightDoor.localRotation)<.1f,asset+" doors failed to latch");
@@ -610,7 +585,7 @@ namespace Siltline.Editor
             var hull=game.StageCheck(-1,Role.IFV,at+Vector2.right*32).Leader;
             foreach (var model in Profile.Orders)
             {
-                if (!Profile.Armored(model.Family)) continue;
+                if (Profile.Retired(model.Family) || !Profile.Armored(model.Family)) continue;
                 var unit=game.StageCheck(1,model,at);
                 var card=game.Groups[unit.Id];
                 var p=unit.Leader;
@@ -792,7 +767,7 @@ namespace Siltline.Editor
 
         static void Traffic(Skirmish game)
         {
-            var team=game.Teams(1)[1];
+            var team=game.Teams(1)[2];
             var vehicle=team.Leader;
             game.Tick();
             var traffic=game.Map.Routes.Traffic;
@@ -802,7 +777,7 @@ namespace Siltline.Editor
             Require(game.FindBay(game.Company,Role.Hauler,out var at),"no open bay");
             vehicle.Position=vehicle.Previous=at;
             Require(!game.FindBay(game.Company,Role.Hauler,out var occupied) || occupied!=at,"spawned through driver");
-            vehicle.Wound(false,game.Ticks);
+            vehicle.Wound(false,game.Ticks,Profile.Durability(team.Role));
             Require(!game.FindBay(game.Company,Role.Hauler,out var alternate) || alternate!=at,"spawned through a fresh wreck");
             game.Tick();
             Require(team.Wiped && game.Company.Count==count-1 && traffic.Contains(vehicle.Driver) &&

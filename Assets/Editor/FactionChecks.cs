@@ -22,7 +22,7 @@ namespace Siltline
 
                 string Crew(Force force)
                 {
-                    var crew=game.Teams(force.Side).Find(s=>s.Role==Role.Engineer);
+                    var crew=game.Teams(force.Side).Find(s=>s.Role==Role.Line);
                     return game.Desk(force.Side).Units[crew.Id].Call;
                 }
                 var calls=(union:Crew(union),frontier:Crew(frontier));
@@ -30,12 +30,12 @@ namespace Siltline
                     throw new System.InvalidOperationException($"Factions: crew calls changed with map end or collided: {opening} / {calls}");
                 opening=calls;
 
-                string error=Slots(union,frontier) ?? Workshops(game,union) ?? Workshops(game,frontier)
+                string error=Slots(union,frontier) ?? DirectWork(game,union) ?? DirectWork(game,frontier)
                     ?? Stations(game,union,frontier);
                 if (error!=null)
                     throw new System.InvalidOperationException($"Factions: Union {side}, Frontier {-side}, tick {game.Ticks}: {error}");
             }
-            return "Union site workshops, depot slots and Frontier field trucks hold for both map ends";
+            return "Union stocked sites, depot slots and Frontier field trucks hold for both map ends";
         }
 
         static string Slots(Force union,Force frontier)
@@ -53,117 +53,28 @@ namespace Siltline
             return a==b+1 ? null : $"Depot slots gained: Union {a}, Frontier {b}, expected difference 1";
         }
 
-        // Use one crew already on the job. Only change the source of support
-        // between ticks, keeping travel time and the blueprint the same.
-        static string Workshops(Skirmish game,Force f)
+        static string DirectWork(Skirmish game,Force f)
         {
-            var crew=game.Teams(f.Side).Find(s=>s.Role==Role.Engineer);
-            var group=game.Desk(f.Side).Units[crew.Id];
             var home=f.Sites[0];
-            var at=crew.Position+Vector2.right*(1.5f*f.Side);
+            var at=f.Yard+Vector2.right*(15*f.Side);
             var job=new Assignment { Side=f.Side, Type=Works.Bunker, Start=at, End=at };
-            f.AddWork(crew.Work=job);
-            int Preview() => game.BuildSeconds(job.Type,0,group,at);
-            int plain=Preview();
-            var truck=game.StageCheck(f.Side,Role.Workshop,at+Vector2.right*(9*f.Side)).Leader;
-            int powered=Preview();
-            const float workshopRate=1.35f;
-            float perHand=job.Plan.Rate(crew.Role);
-            float work=job.Total/(perHand*crew.People.Length);
-            float travel=Vector2.Distance(group.Position,at)/crew.Stats.Speed;
-            if (powered>=plain || plain!=Mathf.CeilToInt(work+travel) ||
-                powered!=Mathf.CeilToInt(work/workshopRate+travel))
-                return $"{f.Faction} preview truck/alone {powered}/{plain}s, expected "+
-                    $"{Mathf.CeilToInt(work/workshopRate+travel)}/{Mathf.CeilToInt(work+travel)}s";
-
-            string Step(string source,bool boosted)
+            f.AddWork(job);
+            game.Viewer=f.Side;
+            int stock=home.Ammo;
+            foreach (int ammo in new[]{0,1})
             {
-                int seconds=Preview(), expected=boosted ? powered : plain;
-                bool workshop=game.WorkshopAt(f.Side,at);
+                home.Ammo=ammo;
+                float rate=f.Faction==Faction.Union && ammo>0 ? 5.4f : 4;
                 float before=job.Done;
+                int seconds=game.BuildSeconds(job.Type,0,null,at);
                 game.Tick();
-                float gain=job.Done-before;
-                float normal=job.Workers*Skirmish.Step*perHand;
-                float target=boosted ? normal*workshopRate : normal;
-                if (workshop!=boosted || seconds!=expected || job.Workers==0 || Mathf.Abs(gain-target)>.00001f)
-                    return $"{f.Faction} {source}: workshop {workshop}/{boosted}, preview {seconds}/{expected}s, "+
-                        $"work {gain}/{target} for {job.Workers} builders";
-                return null;
+                if (seconds!=Mathf.CeilToInt(job.Total/rate) ||
+                    Mathf.Abs(job.Done-before-rate*Skirmish.Step)>.00001f ||
+                    game.BuildSeconds(Works.Trench,20,null,at)!=10)
+                    return $"{f.Faction} stock {ammo}, estimate {seconds}s, progress {job.Done-before}";
             }
-
-            if (Step("truck alone",true) is string truckError) return truckError;
-            bool union=f.Faction==Faction.Union;
-            home.Ammo=1;
-            if (Step("main FOB + truck",true) is string stacked) return stacked;
-            truck.Position=at+Vector2.right*(36*f.Side);
-            if (Step("main FOB",union) is string main) return main;
-            if (union)
-            {
-                home.Lost=true;
-                if (Step("lost main FOB",false) is string lostHome) return lostHome;
-                home.Lost=false;
-                home.Capture=.1f;
-                if (Step("contested main FOB",false) is string contestedHome) return contestedHome;
-                home.Capture=0;
-            }
-            home.Ammo=0;
-            if (Step("empty main FOB",false) is string empty) return empty;
-
-            foreach (var type in new[]{Works.ForwardBase,Works.Depot,Works.Outpost})
-            {
-                var site=new Site { Side=f.Side, Type=type, Ammo=1,
-                    Position=at+Vector2.up*((f.ResupplyReach-1)*f.Side) };
-                if (!site.Node || site.Goal<=0) return type+": missing default stock target";
-                site.Target=0;
-                if (!site.Node || site.Goal!=0) return type+": delivery target changed site service";
-                f.Sites.Add(site);
-                if (Step(type.ToString(),union) is string active) return active;
-                if (union)
-                {
-                    site.Lost=true;
-                    if (Step($"lost {type}",false) is string lost) return lost;
-                    site.Lost=false;
-                    site.Capture=.1f;
-                    if (Step($"contested {type}",false) is string contested) return contested;
-                    site.Capture=0;
-                    site.Ammo=0;
-                    if (Step($"empty {type}",false) is string dry) return dry;
-                    site.Ammo=1;
-                    site.Position+=Vector2.up*(2*f.Side);
-                    if (Step($"beyond {type} reach",false) is string far) return far;
-                }
-                f.Sites.Remove(site);
-            }
-            crew.Work=null;
+            home.Ammo=stock;
             f.Works.Remove(job);
-            return union ? Trench(game,f,truck) : null;
-        }
-
-        static string Trench(Skirmish game,Force f,Person workshop)
-        {
-            var mole=game.Teams(f.Side).Find(s=>s.Role==Role.Mole);
-            var group=game.Desk(f.Side).Units[mole.Id];
-            var job=new Assignment { Side=f.Side, Type=Works.Trench };
-            job.Path.Add(mole.Position+Vector2.right*(2*f.Side));
-            job.Path.Add(job.Path[0]+Vector2.right*(12*f.Side));
-            job.Measure();
-            f.AddWork(mole.Work=job);
-            int Preview() => game.BuildSeconds(job.Type,job.Length,group,job.Start);
-            int plain=Preview();
-            bool before=game.WorkshopAt(f.Side,job.Start);
-            game.Tick();
-            float first=job.Done;
-            f.Sites[0].Ammo=1;
-            workshop.Position=job.Start+Vector2.right*(9*f.Side);
-            int supported=Preview();
-            bool after=game.WorkshopAt(f.Side,job.Start);
-            game.Tick();
-            float second=job.Done-first;
-            mole.Work=null;
-            f.Works.Remove(job);
-            if (before || !after || plain<=0 || supported!=plain || first<=0 || !Mathf.Approximately(first,second))
-                return $"Excavator trench with FOB + truck vs alone: workshop {after}/{before}, "+
-                    $"preview {supported}/{plain}s, work {second}/{first}";
             return null;
         }
 
@@ -283,9 +194,9 @@ namespace Siltline
             patient.Position+=Vector2.right*2;
             if (Inactive("Beyond truck reach") is string range) return range;
             patient.Position-=Vector2.right*2;
-            // Same west road as MarchSurface. Move the receiver with the
+            // Same southern road as MarchSurface. Move the receiver with the
             // truck so that distance cannot explain a loss of service.
-            var road=new Vector2(14,94);
+            var road=new Vector2(150,40);
             if (!map.OnRoad(road)) return $"Missing road at {road}, parking at {park}";
             var inside=patient.Position;
             driver.Position=road;

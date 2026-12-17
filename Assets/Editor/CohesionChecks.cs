@@ -551,7 +551,7 @@ namespace Siltline.Editor
             }
 
             var helper=new Section(3,1,Role.Medic,"Helper",mid-Vector2.up*.7f,-1,map,120).Leader;
-            var injured=new Section(4,1,Role.Scout,"Patient",mid+Vector2.up*.7f,-1,map,130).Leader;
+            var injured=new Section(4,1,Role.Line,"Patient",mid+Vector2.up*.7f,-1,map,130).Leader;
             injured.Wound(true);
             nav.NewTick(1);
             helper.Assist(map,injured);
@@ -578,10 +578,10 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(flat);
             var map=game.Map;
-            var start=new Vector2(3.5f,98.5f);
-            var goal=new Vector2(29.5f,98.5f);
-            map.Fence(Works.Sandbags,new Vector2(3,102),new Vector2(28,102));
-            Check(map.OnRoad(new Vector2(14,94)) && !map.OnRoad(start),"west road mask misaligned");
+            var start=new Vector2(155.5f,15.5f);
+            var goal=new Vector2(155.5f,41.5f);
+            map.Fence(Works.Sandbags,new Vector2(159,15),new Vector2(159,40));
+            Check(map.OnRoad(new Vector2(150,26)) && !map.OnRoad(start),"southern road mask misaligned");
             var squad=game.StageCheck(1,Role.Line,start);
             Check(game.GroundFor(squad)==MarchGround.Road,"no friendly march preference");
             var report=new Sighting(991,0,"Scout",start+Vector2.right*34,Vector2.left,Role.Line);
@@ -811,7 +811,7 @@ namespace Siltline.Editor
             Check(!cancelled.Walking && cancelled.LastOrder==2,"old route replaced a new order");
             Check(!tired.Walking && tired.Position==stop,"queue completion restarted a cancelled walk");
 
-            // The click is in the river. A post must use the exact walkable
+            // A post must use the exact walkable
             // endpoint from the preview, even when it closes during the search.
             var post=path[^1];
             Check(nav.Free(post,Travel.Foot) && !nav.OpenSegment(start,post,Travel.Foot),

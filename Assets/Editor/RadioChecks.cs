@@ -501,7 +501,7 @@ namespace Siltline.Editor
                 }
                 Distress(game.Ticks+1,Say.Surrounded);
                 Distress(game.Ticks+401,Say.Swarmed);
-                var scout=game.StageCheck(1,Role.Scout,Open(start+Vector2.up*30),"Scout 01");
+                var scout=game.StageCheck(1,Role.Sniper,Open(start+Vector2.up*30),"Sniper 01");
                 var observer=game.Groups[scout.Id];
                 var caller=game.Groups[third.Id];
                 var witness=scout.People[0];
@@ -859,8 +859,8 @@ namespace Siltline.Editor
             foreach (var say in new[]{ Say.Pinned,Say.Flanked,Say.Surrounded,Say.Swarmed,Say.Losses,Say.ManDown,Say.Wounded,
                 Say.AmmoLow,Say.AmmoOut,Say.Spent }) needed.Add(say.ToString());
             foreach (var b in new[]{ "North","NorthEast","East","SouthEast","South","SouthWest","West","NorthWest" }) needed.Add(b);
-            foreach (var call in new[]{ "Squad","Scout","Crew","Excavator","Medic","Carrier","Gunners","AT","Tank","IFV","AFV",
-                "Sniper","Specialists","Mortar","Drone","Freight","Ambulance","Workshop" })
+            foreach (var call in new[]{ "Squad","Medic","Carrier","Gunners","AT","Tank","IFV","AFV",
+                "Sniper","Mortar","Drone","Freight","Ambulance" })
             {
                 Check(signs.Contains(call),"missing unnumbered call sign for "+call);
                 for (int n=1;n<=16;n++)

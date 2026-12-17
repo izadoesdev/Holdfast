@@ -79,12 +79,14 @@ namespace Siltline
         public readonly string Name;
         public readonly bool Planned;
         public bool Attached => Name!=null;
-        public TrenchEnd(Vector2 point,string name=null,bool planned=false,Vector2? sill=null)
+        public readonly int Trimmed;
+        public TrenchEnd(Vector2 point,string name=null,bool planned=false,Vector2? sill=null,int trimmed=0)
         {
             Point=point;
             Name=name;
             Planned=planned;
             Sill=sill ?? point;
+            Trimmed=trimmed;
         }
     }
 
@@ -327,8 +329,7 @@ namespace Siltline
             return true;
         }
 
-        // An approach may enter the right cut before its last turn, or the
-        // excavator may join two runs while a normal foot route is queued.
+        // A new cut may join two runs while a normal foot route is queued.
         void RejoinTrench(Battlefield map)
         {
             if (map.CutWeight(Position)<Battlefield.TrenchFloor)
@@ -594,7 +595,7 @@ namespace Siltline
             return end;
         }
 
-        // Index the actual line as the excavator advances. Adjacent cells join
+        // Index the line as excavation advances. Adjacent cells join
         // bends and branches, but never jump across a bank to a parallel trench.
         const int SamplesPerMetre=TrenchWalk.SamplesPerMetre;
         readonly Dictionary<Vector2Int,Vector2> trenchLine=new();
@@ -974,7 +975,10 @@ namespace Siltline
                     if (inside) score=-10-Vector2.Dot(toward,hub.Normal(face))+.002f*score;
                     if (score>=best || !PortOpen(hub,face)) continue;
                     best=score;
-                    result=new TrenchEnd(q,hub.Name,planned,hub.Sill(face));
+                    int trim=index;
+                    while ((uint)(trim+step)<drawn.Count &&
+                        hub.Contains(drawn[trim+step],Blueprint.Of(Works.Trench).Width*.5f)) trim+=step;
+                    result=new TrenchEnd(q,hub.Name,planned,hub.Sill(face),System.Math.Abs(trim-index));
                 }
             }
             foreach (var hub in Map.TrenchHubs)
@@ -995,7 +999,7 @@ namespace Siltline
             return lineEnds;
         }
 
-        // Prefer the nearest cut or base. Access still takes a crew and time.
+        // Prefer the nearest cut or base. Access shares the excavation rate.
         internal const int AccessLimit=60;
         readonly List<Vector2> staffAccess=new(12);
         internal int PreviewAccess(Works type,Vector2 at,float yaw,List<Vector2> route,
@@ -1034,7 +1038,7 @@ namespace Siltline
                 bool trench=(i==0)==cutFirst;
                 if (trench ? !cut.Attached : !site.HasValue) continue;
                 var ends=Endpoints(at,trench ? cut.Point : site.Value);
-                if (PlanLine(owner,Works.Trench,ends,out _,out var a,out var b,route,draft)!=null ||
+                if (PlanLine(owner,Works.Trench,ends,out _,out var a,out var b,route,draft,TrenchShape.Zigzag)!=null ||
                     !a.Planned || a.Sill==a.Point || !b.Attached) continue;
                 int metres=Mathf.CeilToInt(Assignment.PathLength(route));
                 if (metres>AccessLimit) continue;
@@ -1049,7 +1053,7 @@ namespace Siltline
         internal OrderCheck BuildLinked(Force owner,Works type,Vector2 at,float yaw)
         {
             int length=PreviewAccess(owner,type,at,yaw,staffAccess,out _,out _);
-            var result=Commission(owner,type,at,null,yaw,nobody,false);
+            var result=Commission(owner,type,at,null,yaw);
             if (result.Success && length>0) AddAccess(owner,staffAccess);
             return result;
         }
@@ -1063,8 +1067,7 @@ namespace Siltline
             return error;
         }
 
-        // The idle dispatcher can take the spur in parallel. Recheck its
-        // previewed route against the new foundation before committing it.
+        // Recheck the previewed spur against the new foundation.
         bool AddAccess(Force owner,List<Vector2> preview)
         {
             var site=owner.Works[owner.Works.Count-1];
@@ -1079,7 +1082,7 @@ namespace Siltline
             if (!matches) return false;
             var ends=Endpoints(preview[0],preview[preview.Count-1]);
             var job=new Assignment { Type=Works.Trench, Side=owner.Side };
-            if (PlanLine(owner,Works.Trench,ends,out _,out var from,out var to,job.Path)!=null ||
+            if (PlanLine(owner,Works.Trench,ends,out _,out var from,out var to,job.Path,shape:TrenchShape.Zigzag)!=null ||
                 !from.Planned || !to.Attached || job.Path.Count!=preview.Count) return false;
             for (int i=0;i<preview.Count;i++) if (job.Path[i]!=preview[i]) return false;
             job.Measure();
@@ -1087,24 +1090,7 @@ namespace Siltline
             site.Access=job;
             job.AccessFor=site;
             Book(owner,job);
-            Dispatch(owner,true);
             return true;
-        }
-
-        // Remove the cursor samples between a roof and its landing. Preserve
-        // bends elsewhere, including a hand-drawn detour around an obstacle.
-        static int Trim(List<Vector2> raw,TrenchEnd end,int start,int step)
-        {
-            if (!end.Attached) return start;
-            var shift=end.Point-raw[start];
-            int i=start;
-            while (i+step>=0 && i+step<raw.Count)
-            {
-                var d=raw[i+step]-end.Point;
-                if (d.sqrMagnitude>1 && (d.sqrMagnitude>shift.sqrMagnitude || Vector2.Dot(d,shift)>0)) break;
-                i+=step;
-            }
-            return i;
         }
 
         // A second click on the same connection shouldn't buy the same work
@@ -1165,16 +1151,18 @@ namespace Siltline
         // change the physical path between preview and commission.
         internal string PlanLine(Force owner,Works type,List<Vector2> raw,out List<Vector2> route,
             out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null,TrenchHub? draft=null,
-            TrenchShape shape=TrenchShape.Zigzag) =>
+            TrenchShape shape=TrenchShape.Drawn) =>
             CheckLine(owner,type,raw,out route,out from,out to,buffer,draft,shape).Error;
 
         OrderCheck CheckLine(Force owner,Works type,List<Vector2> raw,out List<Vector2> route,
             out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null,TrenchHub? draft=null,
-            TrenchShape shape=TrenchShape.Zigzag)
+            TrenchShape shape=TrenchShape.Drawn)
         {
             from=to=default;
             route=raw;
             if (raw==null || raw.Count<2) return new OrderCheck("Drag a line");
+            if (!Blueprint.Of(type).Line) return new OrderCheck("Choose a line");
+            if (!float.IsFinite(Assignment.PathLength(raw))) return new OrderCheck("Invalid line");
             string error;
             if (type==Works.Trench)
             {
@@ -1182,7 +1170,10 @@ namespace Siltline
                 if (shape==TrenchShape.Straight && raw.Count>2) raw=Endpoints(raw[0],raw[raw.Count-1]);
                 from=Join(owner,raw,false,draft);
                 to=Join(owner,raw,true);
-                int first=Trim(raw,from,0,1), last=Trim(raw,to,raw.Count-1,-1);
+                // Only a stroke through a foundation needs trimming. Nearby cuts
+                // may snap an endpoint but must never erase a freehand corner.
+                int first=from.Trimmed;
+                int last=raw.Count-1-to.Trimmed;
                 centerline.Clear();
                 centerline.Add(from.Point);
                 for (int i=first+1;i<last;i++) centerline.Add(raw[i]);
@@ -1191,7 +1182,7 @@ namespace Siltline
                 bool link=from.Attached && to.Attached;
                 // Two clicks describe one connection in either direction.
                 // Seed bends and choose the detour from a canonical end, then
-                // put the crew back at the end the player actually picked first.
+                // restore the direction the player actually picked.
                 bool reverse=link && raw.Count==2 && (from.Point.x>to.Point.x ||
                     from.Point.x==to.Point.x && from.Point.y>to.Point.y);
                 if (reverse) centerline.Reverse();
@@ -1221,9 +1212,20 @@ namespace Siltline
                     else if (link && raw.Count==2 && Bypass(owner,centerline[0],centerline[1],route,draft)) error=null;
                 }
                 if (reverse) route.Reverse();
+                if (error!=null && (reverse || adjustable))
+                    error=PathError(owner,type,route,link,draft);
                 if (link && error==null && Covered(owner,route)) return new OrderCheck("Already connected");
             }
-            else error=PathError(owner,type,raw);
+            else
+            {
+                if (buffer!=null && buffer!=raw)
+                {
+                    buffer.Clear();
+                    buffer.AddRange(raw);
+                    route=buffer;
+                }
+                error=PathError(owner,type,route);
+            }
             if (error!=null) return new OrderCheck(error);
             int price=Price(type,Assignment.PathLength(route));
             return OrderCheck.Cost(owner,price);

@@ -6,6 +6,19 @@ namespace Siltline
     {
         // Read the decision stream without drawing the next number.
         internal uint DecisionState => luck;
+
+        internal void ConstructionState(ref Skirmish.LanHash h)
+        {
+            h.Add(step); h.Add(attempts); h.Add(buildRetry); h.Add(nextExpansion);
+            h.Add(retryConstruction); h.Add(failedBuilds);
+            foreach (int due in fortifyAfter) h.Add(due);
+            h.Add(failedPlots.Count);
+            foreach (var plan in Blueprint.Catalog)
+                if (failedPlots.TryGetValue(plan.Type,out var failed))
+                {
+                    h.Add((int)plan.Type); h.Exact(failed.at); h.Add(failed.until);
+                }
+        }
     }
 
     internal enum RadioEvent { Surrender, Site, Order, Mission, Local }
@@ -128,6 +141,7 @@ namespace Siltline
             foreach (var f in sides)
             {
                 h.Economy(f);
+                Planner(f)?.ConstructionState(ref h);
                 var desk=Desk(f.Side);
                 h.Reports(desk);
                 foreach (var s in Teams(f.Side)) h.Unit(f,s,desk.Units[s.Id]);
@@ -180,7 +194,7 @@ namespace Siltline
                     foreach (var request in crew.Watch) h.Staff(request);
             }
             h.Add(Map.Cuts.Count);
-            foreach (var cut in Map.Cuts) { h.Add(cut.a); h.Add(cut.b); }
+            foreach (var cut in Map.Cuts) { h.Exact(cut.a); h.Exact(cut.b); }
             h.Add(Map.Defences.Count);
             foreach (var line in Map.Defences)
             {
@@ -236,6 +250,11 @@ namespace Siltline
             public void Add(float v) => Add(Mathf.RoundToInt(v*1024));
             public void Add(Vector2 v) { Add(Mathf.RoundToInt(v.x*32)); Add(Mathf.RoundToInt(v.y*32)); }
             public void Add(Vector3 v) { Add(v.Ground()); Add(Mathf.RoundToInt(v.y*32)); }
+            internal void Exact(Vector2 point)
+            {
+                Add(System.BitConverter.SingleToInt32Bits(point.x));
+                Add(System.BitConverter.SingleToInt32Bits(point.y));
+            }
             internal void Point(Vector2? v) { Add(v.HasValue); if (v.HasValue) Add(v.Value); }
             void SiteRef(Force f,Site site) => Add(site==null ? -1 : f.Sites.IndexOf(site));
             void JobRef(Force f,Assignment job) => Add(job==null ? -1 : f.Works.IndexOf(job));
@@ -268,10 +287,13 @@ namespace Siltline
                 Add(f.Works.Count);
                 foreach (var w in f.Works)
                 {
-                    Add(w.Ticket); Add((int)w.Type); Add(w.Start); Add(w.End); Add(w.Yaw); Add(w.Building?.Id ?? -1);
-                    Add(w.Paid); Add(w.Staff); Add(w.Workers); Add(w.Done); Add(w.Dug); Add(w.Laid); Add(w.ResumeAt);
+                    Add(w.Ticket); Add((int)w.Type); Exact(w.Start); Exact(w.End); Add(System.BitConverter.SingleToInt32Bits(w.Yaw)); Add(w.Building?.Id ?? -1);
+                    Add(w.Paid); Add(w.Staff); Add(w.Dug); Add(w.Laid); Add(w.Length);
+                    long work=System.BitConverter.DoubleToInt64Bits(w.Completed);
+                    Add((uint)work); Add((uint)(work>>32));
+                    Add(w.Contested); Add(w.StalledSince); Add(w.ResumeAt); JobRef(f,w.AccessFor);
                     Add(w.Path.Count);
-                    foreach (var point in w.Path) Add(point);
+                    foreach (var point in w.Path) Exact(point);
                     if (w.Type==Works.Outpost)
                         foreach (var role in WatchRoles) Add(w.Watch.Has(role));
                     JobRef(f,w.Access);
@@ -409,8 +431,6 @@ namespace Siltline
                 {
                     Add(s.Replacement.Key); Add(s.Replacement.Order); Add(s.ReplacementDue);
                 }
-                JobRef(f,g.PendingWork); JobRef(f,s.Work); Add(s.Queue.Count);
-                foreach (var job in s.Queue) JobRef(f,job);
                 if (s.Role==Role.Drone) { Add((int)g.FlightState); Add(s.Flight); Add(s.DronePoint); }
                 if (s.Role==Role.Hauler)
                 {

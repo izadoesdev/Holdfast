@@ -26,9 +26,9 @@ namespace Siltline
         internal string FreeModel { get; private set; }
         internal string NameFor(bool freeTowns) => !freeTowns ? Name : Family switch
         {
-            Role.Line => "Volunteers", Role.Scout => "Rangers", Role.Medic => "Rescue crew",
-            Role.Engineer => "Road workers", Role.Guard => "Town guard", Role.Drone => "Survey crew",
-            Role.Warden => "Dorna Utility", Role.Mole => "Dorel Excavator",
+            Role.Line => "Volunteers", Role.Medic => "Rescue crew",
+            Role.Guard => "Town guard", Role.Drone => "Survey crew",
+            Role.Warden => "Dorna Utility",
             Role.Hauler when this!=FieldBus => "Branik Flatbed",
             _ => Name
         };
@@ -42,8 +42,6 @@ namespace Siltline
             Role.Tank => "Grom heavy tank",
             Role.Hauler => "Kedr supply truck",
             Role.Ambulance => "Lipa ambulance",
-            Role.Workshop => "Kuznya workshop",
-            Role.Mole => "Krot excavator",
             _ => Name
         };
         // Infantry share a rig and swap uniforms. Vehicles use a complete faction model.
@@ -111,32 +109,32 @@ namespace Siltline
         }
 
         // Retain model, portrait, radio and order IDs across roster changes.
-        internal static bool Retired(Role role) => role is Role.Scout or Role.Specialist;
+        internal static bool Retired(Role role) => role is Role.Scout or Role.Specialist or Role.Engineer or Role.Mole or Role.Workshop;
         // The rest of the roster uses the standard rig with Free Towns paint.
-        internal static bool HasDistrictModel(Role role) => role is Role.Line or Role.Scout or Role.Medic or
-            Role.Engineer or Role.Guard or Role.AntiArmor or Role.Drone or Role.Warden or Role.Mole or Role.Hauler;
+        internal static bool HasDistrictModel(Role role) => role is Role.Line or Role.Medic or Role.Guard or
+            Role.AntiArmor or Role.Drone or Role.Warden or Role.Hauler;
 
         public static readonly Profile[] Roster =
         {
             new Profile("Infantry", "Six people under a single order.", Travel.Foot, 6, 100, 2.65f),
             new Profile("Scouts", "Small, mobile team.", Travel.Foot, 3, 75, 3.37f),
             new Profile("Medics", "Leave formation to assist people in distress.", Travel.Foot, 3, 80, 2.72f),
-            new Profile("Engineers", "Build, convert and fortify buildings.", Travel.Foot, 4, 70, 2.46f),
+            new Profile("Engineers", "", Travel.Foot, 4, 70, 2.46f),
             new Profile("Gunners", "Two gunners and three riflemen.", Travel.Foot, 5, 135, 2.28f),
             new Profile("Carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 175,crew:2,seats:6),
-            new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 125),
+            new Profile("Excavator", "", Travel.Wheel, 1, 125),
             new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,105,crew:2,cargo:360,seats:12),
             new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,135,crew:3,seats:4),
-            new Profile("Workshop", "Park beside builders. Does not stack.", Travel.Wheel,1,145,crew:2,seats:4),
+            new Profile("Workshop", "", Travel.Wheel,1,145,crew:2,seats:4),
             new Profile("AT team", "One launcher, one gunner and one rifleman.", Travel.Foot,3,140,2.48f),
             new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,330,crew:4),
             new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,250,crew:3,cargo:120,seats:8),
             new Profile("Swift relay", "Fast mobile relay.", Travel.Wheel,1,210,crew:2,relay:35,seats:6),
             new Profile("Marksmen", $"Pins exposed infantry out to {Person.SniperRange:0} m.", Travel.Foot,2,185,1.95f),
-            new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
+            new Profile("Specialists", "", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
             new Profile("Mortars", $"Halts to fire on enemies reported {Skirmish.MortarMinimum:0} to {Skirmish.MortarMaximum:0} m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,160,2.3f),
-            new Profile("Drones", $"Scouts a {VehicleLibrary.DroneRadius:0} m radius while idle. Recalls the drone to move or work.", Travel.Foot,2,135,2.8f)
+            new Profile("Drones", $"Scouts a {VehicleLibrary.DroneRadius:0} m radius while idle. Recalls the drone to move.", Travel.Foot,2,135,2.8f)
         };
 
         // The command bus shares the truck's cost and crew, but has its own order ID after the stable role IDs.
@@ -165,8 +163,6 @@ namespace Siltline
         }
     }
 
-    // Everything either side can build by hand. Any foot unit can build anything;
-    // engineers work fastest, excavators dig trenches and level building sites.
     // Lines follow a dragged path. Earthworks take time even when supplies are free.
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public sealed class Blueprint
@@ -176,7 +172,7 @@ namespace Siltline
         public readonly bool Defence, Line;
         // Supplies (per metre for lines), personnel taken from the pool.
         public readonly int Cost, Staff;
-        // Engineer-seconds: how long one engineer alone would take (per metre for lines).
+        // Work units per site, or per metre for a line.
         public readonly float Work;
         // Footprint across and deep before the yaw; for lines, the strip they occupy.
         public readonly float Width, Depth;
@@ -231,23 +227,16 @@ namespace Siltline
         // forward bases, outposts and field defences wherever our people are.
         public bool NeedsBase => !Line && !Defence && Type != Works.ForwardBase;
 
-        // How much one person or machine of a role adds, in engineers. Excavators
-        // dig trenches quickly and level the ground for the first part of a building.
-        public float Rate(Role role,float progress = 0) => role switch
-        {
-            Role.Engineer => 1,
-            Role.Specialist => Defence ? 1.35f : .75f,
-            // An excavator digs a trench two and a half times as fast as a whole
-            // crew, and levels a building's ground faster than one.
-            Role.Mole => Type == Works.Trench ? 10 : Line || Garrison || Type == Works.Fortify ? 0 : progress < .4f ? 5 : 0,
-            _ => Profile.Roster[(int)role].Human ? .45f : 0
-        };
+        internal float RequiredWork(float length) => Line ? Work*Mathf.Max(1,length) : Work;
+        internal int DirectRate => Type==Works.Trench ? 10 : 4;
 
-        public bool CanBuild(Role role) => Rate(role) > 0;
+        // Unit orders never assign construction.
+        public float Rate(Role role,float progress=0) => 0;
+        public bool CanBuild(Role role) => false;
 
         public static readonly Blueprint[] Catalog =
         {
-            new Blueprint(Works.Trench, "Trench", "Cut", "A zigzag fighting trench. Excavators dig it fast; anyone can dig by hand.",
+            new Blueprint(Works.Trench, "Trench", "Cut", "Dig fighting cover along the marked line. Costs time only.",
                 true, 0, 0, 5, 3.3f, 0, line: true),
             new Blueprint(Works.ForwardBase, "Forward base", "Command",
                 "Dispatch units here. Adds a supply road and better comms.",
@@ -657,7 +646,7 @@ namespace Siltline
         OrderDetails details;
         internal OrderDetails Details => details;
         internal Intent? Order => details.Kind;
-        internal Assignment PendingWork;
+        internal Assignment PendingWork => null;
         internal (bool run,Vector2 heading)? PendingMove;
         internal StaffRequest Staffing;
         internal SupplyLine Supply;
@@ -668,10 +657,7 @@ namespace Siltline
         internal bool Reserved => Holding || Staffing!=null || Supply!=null || Boarding!=null || Riding!=null;
         internal bool AllowsDispatch => !Pending && !Reserved;
 
-        // The same rule drives both the placement preview and automatic assignment.
-        // The dispatcher knows a job finished before the crew's next roll call.
-        internal bool AvailableForWork(int now) => AllowsDispatch && !Posted &&
-            (Order==Intent.Work || !ActiveOrder && (Order==null || now-OrderedAt>45*Production.TicksPerSecond));
+        internal bool AvailableForWork(int now) => false;
         public string Task => details.Task;
         internal MovePurpose Purpose => details.Purpose;
         internal OrderReply Reply { get; set; }
@@ -808,8 +794,7 @@ namespace Siltline
         }
     }
 
-    // A planned or running job. Lines carry the dragged path; trenches have
-    // already been turned into a zigzag joined to any trench they touch.
+    // The resolved preview is the ordered path, including each corner.
     public sealed class Assignment
     {
         internal int Ticket;
@@ -818,27 +803,30 @@ namespace Siltline
         public int Side = 1;
         public Vector2 Start, End;
         public readonly List<Vector2> Path = new List<Vector2>();
-        public int Paid, Staff, Workers, Dug;
-        internal int ResumeAt;
-        // Work done in engineer-seconds; Length in metres along the path.
-        public float Done, Length, Reach, Yaw;
+        public int Paid, Staff, Dug;
+        public bool Contested { get; internal set; }
+        public bool Stalled => StalledSince>=0;
+        internal int ResumeAt, StalledSince=-1;
+        // Keep fractional ticks when several trench fronts share the excavation rate.
+        internal double Completed;
+        public float Done { get => (float)Completed; set => Completed=value; }
+        public float Length, Yaw;
         public Structure Building;
         public bool Conversion => Building!=null && Plan.Adaptable;
         public string Label => Conversion ? Plan.ConversionLabel : Plan.Name;
-        // The side of a trench line its excavator works from: +1 left, -1 right, 0 not chosen yet.
-        internal int Flank;
-        internal int CountedAt = -1;
-        internal int WorkingAt(int tick) => CountedAt==tick && ResumeAt<=tick ? Workers : 0;
+        public int Workers => 0;
+        internal int CountedAt=-1;
+        internal int WorkingAt(int tick) => CountedAt==tick && !Stalled ? 1 : 0;
         public Blueprint Plan => Blueprint.Of(Type);
         public bool Line => Plan.Line;
-        public float Total => Line ? Plan.Work*Mathf.Max(1,Length) : Conversion ? Plan.Work*.55f : Plan.Work;
+        public float Total => Conversion ? Plan.Work*.55f : Plan.RequiredWork(Length);
         public float Progress => Mathf.Min(1, Done / Total);
         // Cancelling the site includes unfinished automatic access. Cancelling
         // just the access leaves the independently buildable site in place.
         internal Assignment Access, AccessFor;
         public int CancellationRefund => Mathf.FloorToInt(Paid*(1-Progress))+(Access?.CancellationRefund ?? 0);
-        // How far along the line the work has got, and where the crew works now.
-        public float Metres => Line ? Progress*Length : 0;
+        // How far along the line the work has got, and its advancing face.
+        public float Metres => Length>=1 && Line ? Mathf.Min(Length,Done/Plan.Work) : Line ? Progress*Length : 0;
         // Visible sandbags and their collision advance in the same half-metre increments.
         internal float Laid;
         public float VisibleMetres => Type==Works.Sandbags ? Laid : Metres;
@@ -856,12 +844,23 @@ namespace Siltline
         }
 
         // Distance from a point to the work: the line, or the building's footprint.
-        public float Away(Vector2 p)
+        public float Away(Vector2 p,float skip=0)
         {
             if (Line)
             {
                 float best = float.MaxValue;
-                for (int i = 1; i < Path.Count; ++i) best = Mathf.Min(best,Battlefield.DistanceToLine(p,Path[i-1],Path[i]));
+                for (int i=1;i<Path.Count;i++)
+                {
+                    var a=Path[i-1];
+                    if (skip>0)
+                    {
+                        float leg=Vector2.Distance(a,Path[i]);
+                        if (skip>=leg) { skip-=leg; continue; }
+                        a=Vector2.Lerp(a,Path[i],skip/leg);
+                        skip=0;
+                    }
+                    best=Mathf.Min(best,Battlefield.DistanceToLine(p,a,Path[i]));
+                }
                 return best;
             }
             if (Building!=null || Plan.Width <= 0) return (p-Start).magnitude;

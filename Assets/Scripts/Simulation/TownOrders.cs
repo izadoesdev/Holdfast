@@ -27,57 +27,16 @@ namespace Siltline
         readonly (Group unit,int shelter,Vector2 from)[] townEntries;
         readonly bool[] awaitingRelief;
         readonly Dictionary<int,int> reliefSince=new();
-        readonly List<(Assignment job,float done,int failures)> townPlots=new();
-        readonly Dictionary<int,(int ticket,int serial)> builderTrips=new();
         readonly Dictionary<Works,(Vector2 at,int until)> failedPlots=new();
         readonly (Vector2? approach,Structure house,int window,bool live)[] townReports;
         // Use the first secure town as the next base, with an outpost at its edge.
         static readonly Step[] townProgram =
         {
+            OpeningTrench,
             new Step(Works.ForwardBase,0,0,5),
             new Step(Works.Outpost,17,6,6),
             new Step(Works.Clinic,-4,13,7,90)
         };
-
-        internal void BookedPlot(Assignment job)
-        {
-            if (towns.Count==0) return;
-            townPlots.Add((job,job.Done,0));
-            if (job.Access!=null) townPlots.Add((job.Access,job.Access.Done,0));
-        }
-
-        internal void SentBuilder(Group g,Assignment job)
-        {
-            if (towns.Count>0 && g.Role!=Role.Mole) builderTrips[g.Id]=(job.Ticket,g.Issued);
-        }
-
-        // An automatic crew retries after a minute. Count distinct delivered
-        // failures against our own booking, never a player job at the same site.
-        internal Assignment FailedPlot(CommandPost reports,int tick)
-        {
-            for (int i=townPlots.Count-1;i>=0;--i)
-            {
-                var (job,done,failures)=townPlots[i];
-                if (!own.Works.Contains(job))
-                {
-                    townPlots.RemoveAt(i);
-                    continue;
-                }
-                if (job.Done!=done) failures=0;
-                foreach (var g in reports.Units)
-                {
-                    if (g.Pending || g.Busy || g.Order!=Intent.Work || g.ReportedAt<g.OrderedAt ||
-                        tick-g.ReportedAt>=CommandPost.Expiry ||
-                        g.Reply is not (OrderReply.Unreachable or OrderReply.Short) ||
-                        !builderTrips.TryGetValue(g.Id,out var trip) || trip!=(job.Ticket,g.Acknowledged)) continue;
-                    builderTrips.Remove(g.Id);
-                    ++failures;
-                }
-                townPlots[i]=(job,job.Done,failures);
-                if (failures>=2) return job;
-            }
-            return null;
-        }
 
         internal void AvoidPlot(Assignment job,int tick) =>
             failedPlots[job.Type]=(job.Start,tick+120*Production.TicksPerSecond);
@@ -138,7 +97,7 @@ namespace Siltline
             return index;
         }
 
-        static bool TownSection(Role role) => role is Role.Line or Role.Scout or Role.Guard or Role.AntiArmor or Role.Sniper;
+        static bool TownSection(Role role) => role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper;
 
         static bool TownTrip(Group g) => g.Order==Intent.Move || g.Order==Intent.Garrison && g.Target>=0;
 
@@ -510,7 +469,6 @@ namespace Siltline
                 return false;
             if (!crew.Stats.Human) return Profile.Armored(crew.Role);
             float reach=Person.RangeAgainstInfantry(crew.Stats.Member(slot).Family,gunner);
-            if (crew.Role==Role.Scout && p.Strain<.1f) reach=Mathf.Min(reach,Person.ScoutRestraint);
             return reach>0 && distanceSquared<=reach*reach;
         }
 

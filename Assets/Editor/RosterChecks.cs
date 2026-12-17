@@ -19,7 +19,7 @@ namespace Siltline.Editor
             f.Supplies=500;
             foreach (var model in Profile.Orders)
             {
-                bool excluded=model.Family==Role.Specialist;
+                bool excluded=Profile.Retired(model.Family);
                 if (excluded)
                 {
                     uint before=game.LanFingerprint();
@@ -55,8 +55,8 @@ namespace Siltline.Editor
             Require(f.Reserved==0 && f.Queue.Count==0 && units.Count==start+1 &&
                 units[start].Role==role && units[start].People.Length==members,"Failed muster: "+role);
             foreach (var p in units[start].People)
-                Require(p.Position==order.Start(p.Slot) && p.Position.x<8 && p.Facing==order.Front && p.Walking &&
-                    p.Goal.x>p.Position.x,"Wrong entry: "+role);
+                Require(p.Position==order.Start(p.Slot) && p.Position.y<8 && p.Facing==order.Front && p.Walking &&
+                    p.Goal.y>p.Position.y,"Wrong entry: "+role);
         }
 
         // Both forces use their own edge. Confirm that the order moves the
@@ -75,19 +75,19 @@ namespace Siltline.Editor
             }
             game.Tick();
             Require(game.Company.Count==ours+1 && game.Rival.Count==theirs+1,"Blocked map entry: "+role);
-            var west=game.Sections(1)[ours];
-            var east=game.Sections(-1)[theirs];
-            Require(west.Role==role && west.Position.x<8 && east.Role==role && east.Position.x>FieldSize.Standard.Width-8,
+            var south=game.Sections(1)[ours];
+            var north=game.Sections(-1)[theirs];
+            Require(south.Role==role && south.Position.y<8 && north.Role==role && north.Position.y>FieldSize.Standard.Height-8,
                 "Reinforcement missed its map edge: "+role);
-            float fromWest=west.Position.x, fromEast=east.Position.x;
+            float fromSouth=south.Position.y, fromNorth=north.Position.y;
             for (int i=0;i<4*Production.TicksPerSecond;i++)
             {
-                var a=west.Position;
-                var b=east.Position;
+                var a=south.Position;
+                var b=north.Position;
                 game.Tick();
-                Require((west.Position-a).magnitude<1 && (east.Position-b).magnitude<1,"Reinforcement jumped: "+role);
+                Require((south.Position-a).magnitude<1 && (north.Position-b).magnitude<1,"Reinforcement jumped: "+role);
             }
-            Require(west.Position.x>fromWest+4 && east.Position.x<fromEast-4,$"Reinforcement did not move into the map: {role} west {fromWest} to {west.Position} facing {west.Leader.Facing} -> {west.Leader.RoadTarget}, east {fromEast} to {east.Position} facing {east.Leader.Facing} -> {east.Leader.RoadTarget}");
+            Require(south.Position.y>fromSouth+4 && north.Position.y<fromNorth-4,$"Reinforcement did not move into the map: {role} south {fromSouth} to {south.Position} facing {south.Leader.Facing} -> {south.Leader.RoadTarget}, north {fromNorth} to {north.Position} facing {north.Leader.Facing} -> {north.Leader.RoadTarget}");
         }
 
         static Skirmish FlatFixture(bool versus=false)
@@ -208,7 +208,7 @@ namespace Siltline.Editor
             f.Supplies=1000;
             f.Personnel=60;
             int initial=f.Count;
-            Require(game.Enqueue(Role.Ambulance)==null && game.Enqueue(Role.Workshop)==null &&
+            Require(game.Enqueue(Role.Ambulance)==null && game.Enqueue(Role.Ambulance)==null &&
                 game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Hauler,true)==null,"Service queue rejected");
             var order=f.Queue[0];
             for (int i=0;i<20*56;i++) game.Tick();
@@ -232,7 +232,7 @@ namespace Siltline.Editor
             game.SetBase(1);
             Require(game.Enqueue(Role.Line)==null,"No forward order");
             game.SetBase(0);
-            Require(game.Enqueue(Role.Workshop)==null,"No main follower");
+            Require(game.Enqueue(Role.Ambulance)==null,"No main follower");
             game.SetBase(1);
             Require(game.Enqueue(Role.Hauler,true)==null,"Convoy rejected from forward selection");
             game.SetBase(0);
@@ -266,7 +266,7 @@ namespace Siltline.Editor
                 "Main FOB loss did not refund both field and convoy orders or interrupted the other FOB");
             f.Sites[0].Lost=false;
             game.SetBase(0);
-            Require(game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Workshop)==null && q[2].Waiting,
+            Require(game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Ambulance)==null && q[2].Waiting,
                 "Missing follower after retake");
             last=q[1];
             var next=q[2];
@@ -430,17 +430,11 @@ namespace Siltline.Editor
 
         static void CheckActivity()
         {
-            var crew=new Group(0,"Crew",Role.Engineer,-1,1) {
-                People=new PersonReport[1], Present=1, ReportedAt=20, Busy=true
+            var crew=new Group(0,"Crew",Role.Line,-1,1) {
+                People=new PersonReport[1], Present=1, ReportedAt=20
             };
-            crew.ApplyOrder(new OrderDetails { Kind=Intent.Work, Task="Build bunkhouse" },Vector2.zero);
-            Require(crew.Activity=="Build bunkhouse","Missing work activity");
-            crew.ApplyOrder(new OrderDetails { Kind=Intent.Work, Task="Idle" },Vector2.zero);
-            Require(crew.DescribeActivity(out var detail)=="Idle" && detail==Group.ActivityDetail.Other,
-                "A job name changed whether the team was idle");
-            crew.Busy=false;
-            Require(crew.ReportedAt==20 && crew.DescribeActivity(out detail)=="Idle" && detail==Group.ActivityDetail.Idle,
-                "Cancelled work stayed visible until the next report");
+            Require(crew.DescribeActivity(out var detail)=="Idle" && detail==Group.ActivityDetail.Idle,
+                "Ready team has no idle activity");
             crew.Issued++;
             crew.ApplyOrder(new OrderDetails {
                 Kind=Intent.Move, Purpose=MovePurpose.Direct, Task="Relocate", Place="A1"
@@ -493,17 +487,14 @@ namespace Siltline.Editor
                 Require(group.Reply==OrderReply.Acknowledged && group.ActiveOrder && ReadLine(false)==group.Activity,
                     "Acknowledged move did not return to the reported activity");
 
-                // Cancel a replacement before delivery. The crew refuses it and keeps moving.
+                int issued=group.Issued;
                 game.Company.Personnel=Blueprint.Of(Works.Bunkhouse).Staff;
                 var plot=game.FindSite(game.Company,Works.Bunkhouse,game.Company.Yard,0,18);
                 Require(plot.HasValue && game.Commission(Works.Bunkhouse,plot.Value,plot.Value,group)==null &&
-                    group.PendingWork!=null,"Could not send a replacement job");
-                game.Cancel(group.PendingWork);
-                AwaitReply();
-                Require(group.Reply==OrderReply.Refused && !string.IsNullOrEmpty(group.Feedback) &&
-                    ReadLine(true)==group.Feedback,"Refusal hidden by the previous activity");
-                Require(game.Move(group,goal) && group.Pending && ReadLine(true)==pending,
-                    "New order still showed the previous refusal");
+                    !group.Pending && group.ActiveOrder && group.Issued==issued,"Construction replaced a move");
+                game.Cancel(game.WorksInProgress[0]);
+                Require(group.ActiveOrder && group.Issued==issued && ReadLine(false)==group.Activity,
+                    "Cancellation interrupted the previous order");
                 CheckOrderDrawer(game,hud);
                 CheckTrenchReports(game,hud);
 
@@ -628,6 +619,7 @@ namespace Siltline.Editor
             var f=game.Company;
             var plan=Blueprint.Of(Works.Clinic);
             var house=game.Map.Structures.Find(b=>b.CanAdapt && b.AcceptsWork(plan.Type));
+            game.StageCheck(1,Role.Line,house.Door);
             f.Supplies=plan.ConversionCost;
             f.Personnel=0;
             Require(hud.BuildQuote(plan).conversion is { Missing:MissingResource.Personnel } && game.AdaptError(house,plan.Type)!=null,
@@ -705,6 +697,8 @@ namespace Siltline.Editor
             var game=FlatFixture(versus:true);
             var f=game.Rival;
             var desk=game.Desk(f.Side);
+            foreach (var g in desk.Units)
+                if (g.Stats.Human) game.Stop(g);
             var spot=game.FindSite(f,Works.Bunker,f.Yard,0);
             Require(spot.HasValue,"No space for a crew assignment");
             var drone=game.StageCheck(f.Side,Role.Drone,spot.Value+Vector2.left*12);
@@ -989,10 +983,6 @@ namespace Siltline.Editor
 
         static void CheckClocks(Vector2 home)
         {
-            var job=new Assignment { CountedAt=50, Workers=3 };
-            Require(job.WorkingAt(50)==3 && job.WorkingAt(51)==0,"Old crew count survived a work interruption");
-            job.ResumeAt=90;
-            Require(job.WorkingAt(50)==0 && job.WorkingAt(90)==0,"Shelter delay manufactured work");
             var order=new Production { Fleet=true };
             const int hz=Production.TicksPerSecond;
             Require(order.DurationTicks==30*hz && order.RefundIn(0)==-1,"Unblocked convoy refund clock");
@@ -1099,7 +1089,8 @@ namespace Siltline.Editor
                 request.Write(writer,game);
                 data.Position=0;
                 using var reader=new BinaryReader(data);
-                bool retired=role is Role.Scout or Role.Specialist;
+                bool retired=role is Role.Scout or Role.Specialist or Role.Engineer or Role.Mole or Role.Workshop;
+                Require(Profile.Retired(role)==retired && f.Offers(profile)!=retired,"Wrong recruitment status: "+role);
                 try
                 {
                     var order=BattleOrder.Read(reader,game);
@@ -1136,14 +1127,12 @@ namespace Siltline.Editor
             CheckInfantry(Role.Guard,5);
             CheckInfantry(Role.AntiArmor,3);
             CheckInfantry(Role.Sniper,2);
-            CheckInfantry(Role.Engineer,4);
+            CheckInfantry(Role.Line,6);
             CheckInfantry(Role.Mortar,3);
             CheckInfantry(Role.Drone,2);
-            foreach (var map in new[]{Vale.Load(),Vale.Load(winter:true)})
-            {
-                CheckArrival(map,Role.Line);
-                CheckArrival(map,Role.Warden);
-            }
+            var survey=Vale.Load();
+            CheckArrival(survey,Role.Line);
+            CheckArrival(survey,Role.Warden);
             CheckDrone();
             CheckQueue();
             CheckDispatch();

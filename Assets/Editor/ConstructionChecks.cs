@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using Object=UnityEngine.Object;
 
@@ -13,6 +14,7 @@ namespace Siltline.Editor
 
         public static void Run()
         {
+            DirectWork();
             var kit=new FieldView.ConstructionKit();
             foreach (var plan in Blueprint.Catalog)
             {
@@ -23,6 +25,107 @@ namespace Siltline.Editor
             Galleries(kit);
             Require(!FieldView.ShowWork(new Assignment { Type=Works.Bunkhouse, Side=-1 }),"opposing plan drawn");
             Require(!FieldView.ShowWork(new Assignment { Type=Works.Trench }),"duplicate trench");
+        }
+
+        static void DirectWork()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            Array.Clear(layout.levels,0,layout.levels.Length);
+            var game=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true,supplies:300));
+            var force=game.Company;
+            var start=force.Yard+new Vector2(18,20);
+            var bend=start+Vector2.right*3.25f;
+            var end=bend+Vector2.up*8.5f;
+            var stroke=new List<Vector2> { start,bend,end };
+            var flags=new List<bool>();
+            var invalid=new List<Vector2> { start,bend,force.Yard-Vector2.one*20,force.Yard-Vector2.one*23 };
+            var error=game.PlanLine(force,Works.Trench,invalid,out var trace,out _,out _);
+            Require(error!=null && trace.Count==4 && game.InspectLine(Works.Trench,trace,flags)==error &&
+                flags.Count==3 && flags[0] && !flags[1] && flags[2] &&
+                game.Commission(Works.Trench,start,invalid,0)==error && force.Works.Count==0,
+                "a blocked middle segment hid the rest of the preview or left work behind");
+            foreach (var shape in new[]{TrenchShape.Straight,TrenchShape.Zigzag,TrenchShape.Drawn})
+            {
+                Require(game.PlanLine(force,Works.Trench,stroke,out trace,out _,out _,shape:shape)==null &&
+                    game.InspectLine(Works.Trench,trace,flags)==null && flags.Count==trace.Count-1 && !flags.Contains(false),
+                    "clear trace rejected for "+shape);
+                Require(game.Commission(Works.Trench,start,stroke,0,shape:shape)==null,"order rejected for "+shape);
+                var job=force.Works[0];
+                Require(job.Path.Count==trace.Count && (shape!=TrenchShape.Straight || trace.Count==2),
+                    "trace length changed for "+shape);
+                for (int i=0;i<trace.Count;i++) Require(job.Path[i]==trace[i],"preview moved for "+shape);
+                if (shape!=TrenchShape.Drawn) game.Cancel(job);
+            }
+            var cut=force.Works[0];
+            Require(cut.Path.Count==3 && cut.Path[1]==bend && game.DirectBuildSeconds(Works.Trench,20)==10,
+                "freehand corner or digging rate changed");
+            for (int i=0;i<2*Production.TicksPerSecond;i++) game.Tick();
+            var cuts=game.Map.Cuts;
+            Require(cut.Dug==4 && cuts.Exists(c=>c.b==bend) && cuts.Exists(c=>c.a==bend) &&
+                game.WorkAt(start)==null && game.WorkAt(end)==cut,"excavation cut a corner or left the dug prefix selectable");
+            int count=cuts.Count;
+            game.Cancel(cut);
+            game.Tick();
+            Require(cuts.Count==count && force.Works.Count==0,"cancellation changed dug ground");
+
+            var run=force.Yard+new Vector2(18,36);
+            var second=run+Vector2.up*7;
+            Require(game.Commission(Works.Trench,run,run+Vector2.right*6)==null &&
+                game.BuildSeconds(Works.Trench,6,null,second)==6 &&
+                game.Commission(Works.Trench,second,second+Vector2.right*6)==null,"missing parallel cut estimate");
+            for (int i=0;i<Production.TicksPerSecond;i++) game.Tick();
+            Require(force.Works[0].Dug==1 && force.Works[1].Dug==1,"splitting a trench multiplied excavation speed");
+            game.Cancel(force.Works[0]);
+            for (int i=0;i<Production.TicksPerSecond;i++) game.Tick();
+            Require(force.Works[0].Dug==3,"remaining trench did not regain the full digging rate");
+            game.Cancel(force.Works[0]);
+
+            force.Personnel=5;
+            var plot=game.FindSite(force,Works.Bunkhouse,force.Yard,0,24);
+            Require(plot.HasValue && game.Commission(Works.Bunkhouse,plot.Value,plot.Value)==null,"missing direct site");
+            var site=force.Works[0];
+            game.Tick();
+            float before=site.Done;
+            foreach (var p in game.People) p.NextRound=int.MaxValue;
+            var enemy=game.StageCheck(-1,Role.Hauler,site.Start+Vector2.up*10);
+            game.Tick();
+            Require(before>0 && site.Done==before && site.Stalled && site.Contested,"nearby enemy did not pause work");
+            enemy.Safe=true;
+            game.Tick();
+            Require(!site.Stalled && !site.Contested && site.Done>before,"cleared site failed to resume");
+            int refund=site.CancellationRefund;
+            float balance=force.Supplies;
+            game.Cancel(site);
+            game.Cancel(site);
+            Require(refund<site.Paid && force.Supplies==balance+refund && force.Personnel==5 && force.Works.Count==0,
+                "cancel did not return unspent stores and reserved staff exactly once");
+
+            var at=force.Yard+Vector2.up*100;
+            var house=new Structure(game.Map.Structures.Count,"Farm","Station",at,0,3.7f,game.Map.Routes,force.Yard)
+                { Integrity=.6f };
+            game.Map.Structures.Add(house);
+            Require(game.FortifyError(house)!=null,"fortified a distant house without local control");
+            var support=game.StageCheck(1,Role.Hauler,at+Vector2.right*15);
+            Require(game.Fortify(house)==null,"could not repair without selecting a unit");
+            house.PendingDamage=.001f;
+            game.Tick();
+            Require(force.Works[0].Contested && force.Works[0].Done==0,"repair ignored an incoming hit");
+            for (int i=0;i<17*Production.TicksPerSecond && force.Works.Count>0;i++) game.Tick();
+            Require(house.Integrity==1 && house.Fortification==1,"repair never resumed");
+            Require(game.Adapt(house,Works.Clinic)==null,"could not commission a local conversion");
+            game.Tick();
+            var conversion=force.Works[0];
+            before=conversion.Done;
+            support.Safe=true;
+            game.Tick();
+            Require(before>0 && conversion.Stalled && !conversion.Contested && conversion.Done==before,
+                "losing ground did not pause the conversion");
+            balance=force.Supplies;
+            int staff=force.Personnel;
+            for (int i=0;i<30*Production.TicksPerSecond;i++) game.Tick();
+            Require(force.Works.Count==0 && house.Service==null && force.Personnel==staff+1 &&
+                force.Supplies==balance+conversion.CancellationRefund,"abandoned conversion kept its staff or supplies");
         }
 
         static void Galleries(FieldView.ConstructionKit kit)

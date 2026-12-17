@@ -965,7 +965,6 @@ namespace Siltline
                 return "Choose a friendly group that carries stores";
 
             var s=Team(truck);
-            s.Queue.Clear();
             SetSupply(s,new SupplyLine(truck,source,destination,target,
                 PickupFirst(s.Reserve,s.Capacity,s.Position,source,target)));
             // The board is also usable while paused. Show a known wait

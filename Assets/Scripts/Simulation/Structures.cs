@@ -928,6 +928,10 @@ namespace Siltline
             {
                 if (b.Rubble) continue;
                 float change=Mathf.Min(.004f,b.PendingDamage);
+                if (change>0)
+                    foreach (var force in sides)
+                        foreach (var job in force.Works)
+                            if (job.Building==b) job.ResumeAt=Ticks+4*Production.TicksPerSecond;
                 b.PendingDamage-=change;
                 b.Integrity=Mathf.Max(0,b.Integrity-change);
                 if (b.Integrity<.00001f) b.Integrity=0;
@@ -950,8 +954,7 @@ namespace Siltline
             }
         }
 
-        // A queued job may have no crew to notice damage or a new service.
-        // Reconcile both sides when the building itself changes.
+        // Reconcile competing plans before another side can finish on the same shell.
         void CancelInvalidWork(Structure b)
         {
             foreach (var force in sides)
@@ -1014,37 +1017,35 @@ namespace Siltline
             return true;
         }
 
-        public string FortifyError(Structure b, Group selected = null) => FortifyError(Own,b,selected);
+        static bool CanWorkOn(Force f,Structure b) =>
+            !b.Collapsed && (b.Side==0 || b.Side==f.Side) && (b.BuiltBy==0 || b.BuiltBy==f.Side) &&
+            (b.Service==null || b.Service.Side==f.Side && !b.Service.Lost);
 
-        string FortifyError(Force f,Structure b,Group selected)
+        string StructureError(Force f,Structure b)
         {
-            if (Winner!=0) return "Battle over";
-            if (b==null || !b.AcceptsWork(Works.Fortify)) return "Nothing left to fortify";
-            if (selected!=null && (selected.Side!=f.Side || !Blueprint.Of(Works.Fortify).CanBuild(selected.Role) || !Orderable(selected))) return "Select available infantry";
-            if (b.Fortification >= Structure.Fortified && b.Integrity>=1) return b.Name+" is fully fortified";
-            foreach (var w in f.Works) if (w.Building == b) return "Work already in progress";
-            if (Worker(f,Works.Fortify,b.Door,selected) == null) return "Need available infantry";
-            if (f.Supplies < Structure.Price) return $"Need {Structure.Price} supplies";
+            if (!Present(f,b.Center)) return OutsideArea;
+            if (!CanWorkOn(f,b)) return "Building unavailable";
+            if (NearestThreat(f,b.Center,DefenceStandoff,out _,nearest:false)) return NearEnemy;
+            foreach (var job in f.Works)
+                if (job.Building==b) return "Work already in progress";
             return null;
         }
 
-        // Infantry sandbag the windows, then shore and board them. Each visit
-        // also patches the walls back to full strength.
-        public string Fortify(Structure b, Group selected = null, IList<Group> helpers = null, int side=1)
+        public string FortifyError(Structure b,Group selected=null) => FortifyError(Own,b);
+
+        string FortifyError(Force f,Structure b)
+        {
+            if (Winner!=0) return "Battle over";
+            if (b==null || !b.AcceptsWork(Works.Fortify) || !Map.Structures.Contains(b)) return "Nothing left to fortify";
+            if (b.Fortification>=Structure.Fortified && b.Integrity>=1) return b.Name+" is fully fortified";
+            return StructureError(f,b) ?? OrderCheck.Cost(f,Structure.Price).Error;
+        }
+
+        public string Fortify(Structure b,Group selected=null,IList<Group> helpers=null,int side=1)
         {
             var f=Of(side);
-            string error = FortifyError(f,b,selected);
-            if (error != null) return error;
-            var job = new Assignment { Type = Works.Fortify, Side = side, Start = b.Center, End = b.Center, Paid = Structure.Price,
-                Reach = b.Radius+1.3f, Building = b };
-            f.Supplies -= job.Paid;
-            f.AddWork(job);
-            var crew=Team(Worker(f,Works.Fortify,b.Door,selected));
-            Assign(crew,job,false);
-            if (helpers!=null)
-                foreach (var g in helpers)
-                    if (g.Side==side && Orderable(g) && g.Id!=crew.Id && job.Plan.CanBuild(g.Role))
-                        Assign(Team(g),job,false);
+            if (FortifyError(f,b) is string error) return error;
+            Book(f,new Assignment { Type=Works.Fortify, Side=side, Start=b.Center, End=b.Center, Building=b });
             return null;
         }
 
@@ -1061,24 +1062,15 @@ namespace Siltline
                 if (house.Service==null) return "Repair this building first";
                 return KnownSiteName(house.Service,f.Side) is string name ? "Already fitted as "+name : "Building unavailable";
             }
-            foreach (var job in f.Works)
-                if (job.Building==house) return "Work already in progress";
-            if (f.Supplies<plan.ConversionCost) return $"Need {plan.ConversionCost-(int)f.Supplies} more supplies";
-            if (f.Personnel<1) return "Need one staff member";
-            return null;
+            return StructureError(f,house) ?? OrderCheck.Cost(f,plan.ConversionCost,1).Error;
         }
 
         public string Adapt(Structure house,Works type,IList<Group> selection=null,bool queue=false,int side=1)
         {
             var f=Of(side);
-            var error=AdaptError(f,house,type);
-            if (error!=null) return error;
-            var job=new Assignment { Type=type, Side=side, Building=house, Start=house.Center, End=house.Center,
-                Yaw=house.Yaw, Reach=house.Radius+1.3f, Paid=Blueprint.Of(type).ConversionCost, Staff=1 };
-            f.Supplies-=job.Paid;
-            f.Personnel-=job.Staff;
-            f.AddWork(job);
-            if (selection==null || !Help(job,selection,queue)) Dispatch(f,true);
+            if (AdaptError(f,house,type) is string error) return error;
+            var job=new Assignment { Type=type, Side=side, Building=house, Start=house.Center, End=house.Center, Yaw=house.Yaw };
+            Book(f,job);
             Desk(side).LogAt(Ticks,job.Label+" / "+house.Name);
             return null;
         }

@@ -30,7 +30,7 @@ namespace Siltline.Editor
                 throw new InvalidOperationException($"Truck acceleration, braking distance and peak speed: empty {empty}, half {half}, full {full}");
             Drive(map,Role.Hauler,center,center-Vector2.right*6,false);
             foreach (var model in Profile.Orders)
-                if (model.Travel==Travel.Wheel && AxleLayout.For(model).Wheelbase>0)
+                if (!Profile.Retired(model.Family) && model.Travel==Travel.Wheel && AxleLayout.For(model).Wheelbase>0)
                     CheckAxles(map,model,center);
             // A blocked lane can force the first leg of a bypass to be
             // behind us. Select the gear while stopped, then use clearance
@@ -68,10 +68,11 @@ namespace Siltline.Editor
                 prior=courier.Speed;
             }
             if (fastest<4 || courier.Deliveries!=1) throw new InvalidOperationException("Convoy schedule failed");
-            foreach (var home in new[]{Vale.Load().home,Vale.Load(true).home})
+            var survey=Vale.Load();
+            for (int i=0;i<4;i++)
             {
-                CheckSpur(home,1);
-                CheckSpur(FieldSize.Standard.Mirror(home),-1);
+                int side=MatchRules.SideAt(i);
+                CheckSpur(Skirmish.Home(survey,side),side);
             }
             var game=new Skirmish(layout);
             var unit=game.StageCheck(1,Role.AFV,start);
