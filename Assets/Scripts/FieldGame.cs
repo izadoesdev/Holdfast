@@ -487,6 +487,7 @@ namespace Siltline
 
         void SetRoot(Panel panel)
         {
+            if (panel==Panel.Field && Menu!=Panel.Field) Rig.Halt();
             dialogs.Clear();
             Root=panel;
             hud.MenuFocus=0;

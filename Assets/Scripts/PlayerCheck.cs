@@ -4166,8 +4166,22 @@ namespace Siltline
             Canvas.ForceUpdateCanvases();
             Require(hud.ShowsReach(hud.OpeningTip,ReachSurface.Field) ? null : "Ending training suppressed the opening tip");
             hints.Choose(savedHints);
+            field.Act(Action.Guide);
+            field.Act(Action.GuidePage,2);
+            var keys=UnityEngine.InputSystem.Keyboard.current ??
+                UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,
+                new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.D));
+            yield return null;
+            var focus=field.Rig.Focus;
             field.Act(Action.Training,0);
-            yield return PressKey(UnityEngine.InputSystem.Key.W);
+            yield return null;
+            Require(field.Menu==Panel.Field && training.Active && field.Rig.Focus==focus && !field.Rig.Steered ?
+                null : "Held guide direction moved the field on resuming training");
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            yield return null;
+            yield return PressKey(UnityEngine.InputSystem.Key.D);
+            Require(field.Rig.Focus!=focus ? null : "Fresh pan stayed blocked after resuming training");
             Require(training.Current==0 ? null : "Pan counted as zoom");
             float span=field.Rig.Span;
             field.Rig.Inspect(game.Depot,false);
