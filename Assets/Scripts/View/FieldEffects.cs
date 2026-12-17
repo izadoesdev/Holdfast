@@ -2003,7 +2003,7 @@ namespace Siltline
             float floor=map.Elevation(spot);
             if (point.y>floor+.15f)
             {
-                if (shown) Cloud(point,Vector3.up-along,born,.46f,.29f,1.3f,new Color(.63f,.57f,.44f,.56f));
+                if (shown) Cloud(point,Vector3.up-along,born,.46f,.29f,1.3f,2.6f,new Color(.63f,.57f,.44f,.56f));
                 return;
             }
             bool hard=map.Bridge(spot);
