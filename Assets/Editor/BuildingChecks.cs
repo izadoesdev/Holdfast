@@ -544,6 +544,31 @@ namespace Siltline.Editor
             }
             Require(p.Hold(map,house,1) && house.IsRoof(p.Post),"missing terrace route");
             int roof=p.Post;
+            var visitor=new Section(2,1,Role.Line,"Door",house.Door,-1,map,60).Leader;
+            visitor.Team.Garrison=house;
+            visitor.Team.Accepted=new OrderDetails { Kind=Intent.Garrison,Building=house.Id };
+            visitor.Team.LastOrder=visitor.Team.LastReceived=1;
+            void Challenge()
+            {
+                visitor.Position=visitor.Previous=house.Door;
+                Require(visitor.Hold(map,house,1),"door approach refused");
+                for (int i=0;i<20 && !house.Contested;i++) visitor.Step(map,++tick);
+                house.ResolveEntry(map,tick);
+                Require(house.Contested && !visitor.Inside,"visitor bypassed the occupied doorway");
+            }
+            WalkUntil(()=>p.Lift>.6f);
+            float turn=p.Lift;
+            Challenge();
+            Require(p.Meeting && !p.AtDoorway && house.Holders[roof]==p,"climber ignored the door or lost the roof");
+            int foot=0;
+            while (house.Rise(roof,foot+1)==0) ++foot;
+            WalkUntil(()=>p.Lift==0 || p.Lift>turn);
+            Require(p.Position==house.Step(roof,foot) && p.Lift==0,"climber skipped the foot of the stairs");
+            WalkUntil(()=>p.AtDoorway);
+            Require(p.Position==house.Doorway,"climber missed the challenged door");
+            visitor.LeaveRoom(map);
+            house.ResolveEntry(map,tick);
+            Require(!p.Meeting && !house.Contested && p.Post==roof,"withdrawn challenge lost the climb");
             WalkUntil(()=>p.Lift>Structure.RoofLevel-.6f);
             var point=house.Port(roof)+house.Facing(roof)*18+Vector2.right*8;
             p.Wound(false,tick);
@@ -598,6 +623,8 @@ namespace Siltline.Editor
             WalkUntil(()=>p.Lift>Structure.RoofLevel-.6f);
             house.Integrity=.2f;
             p.LosePost(map,tick);
+            Challenge();
+            Require(!p.Meeting,"a door challenge interrupted the forced exit");
             WalkUntil(()=>!p.Inside);
             Require(house.Holders[roof]==null && p.Lift==0 && p.Post<0 && map.Routes.Free(p.Position,Travel.Foot),
                 "loss of roof access stranded the climber");

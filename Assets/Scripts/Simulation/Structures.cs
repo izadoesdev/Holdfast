@@ -647,10 +647,11 @@ namespace Siltline
                 {
                     if (holder is not { Mobile:true, Inside:true }) continue;
                     mobile=true;
-                    if (!holder.AtPost) continue;
-                    float length=0;
+                    int next=holder.StepToDoor;
+                    if (next<0) continue;
                     var way=ways[holder.Post];
-                    for (int k=1;k<way.Length;k++) length+=Vector3.Distance(way[k-1],way[k]);
+                    float length=Vector3.Distance(holder.Position.World(holder.Lift),way[next]);
+                    for (int k=1;k<=next;k++) length+=Vector3.Distance(way[k-1],way[k]);
                     if (length>=best) continue;
                     best=length;
                     guard=holder;
@@ -1062,8 +1063,16 @@ namespace Siltline
             retry=0;
         }
 
+        // Reverse a climb through the last reached point. A descending
+        // relief already passed it. Leave exits and threshold crossings alone.
+        internal int StepToDoor => exiting || Meeting ? -1 : AtPost || relief>=0 ? reached-1 : reached;
+
         internal void MeetAtDoor()
         {
+            int next=StepToDoor;
+            if (next<0) return;
+            reached=next+1;
+            relief=-1;
             Meeting=true;
             Duty=Duty.Moving;
             Retrace(0);
@@ -1176,8 +1185,6 @@ namespace Siltline
             Meeting=false;
             relief=-1;
             exiting = true;
-            hall.Clear();
-            rise.Clear();
             Retrace(0,includeCurrent:!retracing);
             hall.Add(Building.Door);
             rise.Add(0);
@@ -1315,8 +1322,6 @@ namespace Siltline
             while (junction<reached && junction+1<last &&
                 Building.Step(Post,junction+1)==Building.Step(other,junction+1) &&
                 Building.Rise(Post,junction+1)==Building.Rise(other,junction+1)) ++junction;
-            hall.Clear();
-            rise.Clear();
             Retrace(junction);
             // Remain on holding duty: a round isn't a new march order.
             relief=other;
@@ -1324,6 +1329,8 @@ namespace Siltline
 
         void Retrace(int junction,bool includeCurrent=false)
         {
+            hall.Clear();
+            rise.Clear();
             // The door guard can leave after this tick's combat pass.
             Acquire(null,0);
             Ducked=Exposed=false;
