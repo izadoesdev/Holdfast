@@ -209,8 +209,11 @@ namespace Siltline
         internal bool Committed(int id) => assault.Contains(id);
         // Crew reviews also run between field decisions. An earlier dispatch
         // can already have taken the other section off the flag.
-        internal bool CanSpare(Group g,CommandPost reports,int tick,Vector2 destination) =>
-            !Committed(g.Id) && !AwaitRelief(g,reports,tick,destination);
+        internal bool CanSpare(Group g,CommandPost reports,int tick,Structure post) =>
+            !Committed(g.Id) && (towns.Count==0 ||
+                CanRelieve(g,tick) && !g.Contact && !g.RecentFire(tick) &&
+                (!avoidBuildings.TryGetValue(post.Id,out int until) || tick>=until) &&
+                !AwaitRelief(g,reports,tick,post));
         Works PostType => secured==1 ? Works.Bunker : Works.Outpost;
         const float PairDiversionReach=60;
         const float CheckpointRadius=17;
@@ -2114,7 +2117,7 @@ namespace Siltline
                 if (g.Role==Role.Medic && OnDuty(g)) continue;
                 bool casualties=NeedsRest(g);
                 bool low=g.LowAmmo;
-                if (casualties && !low && !recovering.ContainsKey(g.Id) && AwaitRelief(g,reports,tick)) continue;
+                if ((casualties || low) && !recovering.ContainsKey(g.Id) && AwaitRelief(g,reports,tick)) continue;
                 // Give each replacement a muster and a roll call. Only a change
                 // in strength buys more time at the yard.
                 if (casualties && !low && recovering.TryGetValue(g.Id,out int due) && Covered(g.Position,false))

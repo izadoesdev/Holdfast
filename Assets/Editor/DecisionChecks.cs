@@ -87,6 +87,7 @@ namespace Siltline.Editor
             CheckpointReports(vale,field,true);
             TownReports(vale,field);
             TownPosts(vale,field);
+            TownRelief(vale,field);
             OccupiedHouse(vale,field);
             TownEngineering(vale,field);
             ObjectiveArrival(vale,field,false);
@@ -363,6 +364,38 @@ namespace Siltline.Editor
             left.Integrity=right.Integrity=0;
             ai.Think(desk,621,false);
             Require(ai.Orders.Count==0,"A doorway alone cannot hold the flag");
+        }
+
+        static void TownRelief(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
+            var desk=new CommandPost();
+            var team=Register(desk,field,Role.Line,town.Center,1);
+            var guard=desk.Units[0];
+            var edge=new Structure(0,"Bunker","Edge",town.Center+Vector2.up*19.5f,0,3,new Routes(),town.Center)
+                { BuiltBy=-1 };
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{edge},towns:new[]{town});
+            Require(town.Contains(edge.Door) && !ai.CanSpare(guard,desk,1,edge),
+                "Automatic staffing drew the only guard to a seat outside the flag");
+            team.Reserve=0;
+            foreach (var member in team.People)
+            {
+                member.Ammo=0;
+                team.LocalReports[member.Slot]=new PersonReport(member,2);
+            }
+            desk.Receive(new RollCall(team,2),2);
+            Register(desk,field,Role.Line,vale.home,2);
+            ai.Think(desk,2,false);
+            Require(guard.EmptyAmmo && ai.Orders.Count==1 && ai.Orders[0].Group==1 && ai.Orders[0].Point==town.Center,
+                "An empty magazine surrendered the flag before relief arrived");
+            var relief=desk.Units[1];
+            ReportMove(relief,2,town.Center);
+            relief.Position=town.Center;
+            relief.EnRoute=false;
+            ai.Think(desk,202,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Group==guard.Id && !town.Contains(ai.Orders[0].Point),
+                "Arrival of relief did not release a guard for resupply");
         }
 
         static void OccupiedHouse(Vale vale,Battlefield field)

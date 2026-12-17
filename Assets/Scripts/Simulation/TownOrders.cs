@@ -65,9 +65,9 @@ namespace Siltline
         static bool OnPost(Group g,Town town) => town.Contains(g.Position) &&
             (!g.EnRoute || TownTrip(g) && town.Contains(g.Destination));
 
-        bool CanRelieve(Group g,int tick) => g.Party<0 && g.Ready && !g.Reserved && !g.Busy &&
+        bool CanRelieve(Group g,int tick,bool allowLow=false) => g.Party<0 && g.Ready && !g.Reserved && !g.Busy &&
             g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry && !recovering.ContainsKey(g.Id) &&
-            !g.LowAmmo && !OnDuty(g);
+            (allowLow || !g.LowAmmo) && !OnDuty(g);
 
         bool Challenged(Town town) => town.Contested || town.Claimant==-own.Side;
 
@@ -158,18 +158,19 @@ namespace Siltline
 
         // A section waiting for relief still holds the flag. Leave its post
         // open in the plan until another section actually reports in there.
-        bool AwaitRelief(Group guard,CommandPost reports,int tick,Vector2? destination=null)
+        bool AwaitRelief(Group guard,CommandPost reports,int tick,Structure destination=null)
         {
             if (towns.Count==0 || !TownSection(guard.Role)) return false;
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
                 if (town.Owner!=own.Side || !OnPost(guard,town)) continue;
-                if (destination is Vector2 at && town.Contains(at)) return false;
+                if (destination!=null && TownPost(town,destination)) return false;
                 foreach (var g in reports.Units)
                 {
-                    if (g==guard || !TownSection(g.Role) || g.Pending || !CanRelieve(g,tick)) continue;
-                    // Break a tie only when both sections need rest.
+                    // If both sections are short, send one back at a time.
+                    if (g==guard || !TownSection(g.Role) || g.Pending || g.Entry.Active || StalledEntry(g) ||
+                        !CanRelieve(g,tick,guard.LowAmmo && g.Id<guard.Id)) continue;
                     if (OnPost(g,town) && (!NeedsRest(g) || g.Id<guard.Id && NeedsRest(guard))) return false;
                 }
                 return true;

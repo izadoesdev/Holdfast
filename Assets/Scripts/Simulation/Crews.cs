@@ -210,7 +210,7 @@ namespace Siltline
                 if (d>=top) continue;
                 if (automatic && (d>CrewReach || s.PendingAssignment.HasValue ||
                     g.OrderedAt>0 && Ticks-g.OrderedAt<1200 ||
-                    Planner(Of(side))?.CanSpare(g,desk,Ticks,b.Door)==false)) continue;
+                    Planner(Of(side))?.CanSpare(g,desk,Ticks,b)==false)) continue;
                 top = d;
                 best = s;
             }
