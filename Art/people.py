@@ -703,9 +703,9 @@ def headgear(m,role,kit):
         dome=[(1.662,.146,.158),(1.681,.135,.15),(1.727,.124,.144),
               (1.765,.104,.124),(1.79,.072,.098),(1.803,.041,.054),(1.808,.018,.026)]
     helmet = "Frontier" if kit.rival else "Union"
-    if kit.rival and role=="Engineer":
+    if kit.rival and role in ("Engineer","Specialist"):
         helmet = "Comms"  # Leave the raised glove room to reach the earpiece.
-    fitted = m.name in ("Line","Guard","Scout","Sniper","Medic","Engineer","AntiArmor")
+    fitted = m.name in ("Line","Guard","Scout","Sniper","Medic","Engineer","AntiArmor","Specialist")
     for styles,color in (((0,2,5,8,9,11),cover),
                          ((1,3,4,6,7,10),"dust" if role=="Medic" else "leaf" if cover!="smock" else "lid")):
         with option(h,"Face",styles):
