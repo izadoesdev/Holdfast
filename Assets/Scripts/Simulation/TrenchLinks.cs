@@ -589,6 +589,8 @@ namespace Siltline
         readonly TrenchWalk trenchPaths=new();
         readonly TrenchWalk.PostSearch postSearch=new();
         readonly List<Vector2> reservedLine=new();
+        readonly TrenchWalk postWalk=new();
+        (Vector2Int start,(int,int,int) terrain) postOptionsAt;
         readonly List<Vector2> postOptions=new();
         int indexedCuts;
 
@@ -801,22 +803,36 @@ namespace Siltline
             ReservePosts(selection);
 
             int occupied=reservedLine.Count;
-            postOptions.Clear();
-            trenchPaths.Begin(trenchLine[start]);
-            while (places.Count<needed && trenchPaths.Next(Map,out var key,out var floor))
+            // Keep only the terrain walk. Reservations can change even within one tick.
+            var survey=(start,Map.RefugeTerrain);
+            if (!postOptionsAt.Equals(survey))
             {
-                if (!trenchLine.TryGetValue(key,out var point) || !TrenchWalk.Open(Map,floor,point)) continue;
-                postOptions.Add(point);
-                if (ClaimPost(point,Battlefield.SlotGapSquared)) places.Add(point);
+                postOptionsAt=survey;
+                postOptions.Clear();
+                postWalk.Begin(trenchLine[start]);
+            }
+            int next=0;
+            while (places.Count<needed)
+            {
+                if (next==postOptions.Count)
+                {
+                    if (!postWalk.Next(Map,out var key,out var floor)) break;
+                    if (!trenchLine.TryGetValue(key,out var point) || !TrenchWalk.Open(Map,floor,point)) continue;
+                    postOptions.Add(point);
+                }
+                var candidate=postOptions[next++];
+                if (ClaimPost(candidate,Battlefield.SlotGapSquared)) places.Add(candidate);
             }
             // On a short stub a centre post can leave half a place unused
             // at each end. Pack inwards as well before refusing the order.
             for (int pass=0;pass<2 && places.Count<needed;pass++)
             {
                 reservedLine.RemoveRange(occupied,reservedLine.Count-occupied);
-                if (pass==1) postOptions.Reverse();
-                foreach (var point in postOptions)
+                for (int i=0;i<postOptions.Count;i++)
+                {
+                    var point=postOptions[pass==0 ? i : postOptions.Count-1-i];
                     if (ClaimPost(point,CloseGapSquared) && reservedLine.Count-occupied==needed) break;
+                }
                 if (reservedLine.Count-occupied<=places.Count) continue;
                 places.Clear();
                 for (int i=occupied;i<reservedLine.Count;i++) places.Add(reservedLine[i]);

@@ -163,6 +163,18 @@ namespace Siltline.Editor
             }
 
             Preview(start);
+            var initialPosts=posts.ToArray();
+            Preview(start+Vector2.right*.04f);
+            for (int i=0;i<posts.Count;i++) Check(posts[i]==initialPosts[i],"cursor drift reordered trench posts");
+            map.Routes.Scenery(initialPosts[1],.75f,Travel.Foot,false);
+            Check(game.PlanOccupation(selected,start,posts)==initialPosts.Length && posts.Count>0 &&
+                posts[0]==start && !posts.Contains(initialPosts[1]),"preview reused a newly blocked secondary post");
+            map.Routes.Scenery(initialPosts[1],.75f,Travel.Foot,true);
+            Preview(start);
+            Check(posts[1]==initialPosts[1],"reopened secondary post stayed excluded");
+            Preview(start+Vector2.right*.24f);
+            Check(posts[0]==start+Vector2.right*.25f,"the next trench sample retained the previous approach");
+            Preview(start);
             foreach (var p in squad.People) p.Position=p.Previous=p.Goal=posts[p.Slot];
             // Put a returning first slot under the command of the next
             // survivor. Keep the original walkers in the motion grid.
@@ -194,6 +206,9 @@ namespace Siltline.Editor
             // Six fit only if the middle click leaves enough space at both ends.
             // Two are lost before delivery, leaving their new posts truly vacant.
             Preview(stub);
+            var packedPosts=posts.ToArray();
+            Preview(stub+Vector2.up*.04f);
+            for (int i=0;i<posts.Count;i++) Check(posts[i]==packedPosts[i],"packing reversed the next preview");
             Check(game.OccupyTrench(selected,posts,false),"could not occupy the short stub");
             squad.People[4].ResolveInjury(map,true,0,game.Ticks);
             squad.People[5].ResolveInjury(map,true,0,game.Ticks);
