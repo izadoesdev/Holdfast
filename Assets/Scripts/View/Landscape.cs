@@ -949,7 +949,8 @@ namespace Siltline
                 var mesh = kind.Far && detail >= FarPlants ? kind.Far : kind.Mesh;
                 if (!kind.Grass && !kind.Brush)
                 {
-                    Graphics.RenderMeshInstanced(settings, mesh, 0, kind.Visible, total);
+                    for (int start=0;start<total;start+=BatchSize)
+                        Graphics.RenderMeshInstanced(settings,mesh,0,kind.Visible,Mathf.Min(BatchSize,total-start),start);
                     continue;
                 }
                 // Shear the vertical axis only. Roots stay planted and cached

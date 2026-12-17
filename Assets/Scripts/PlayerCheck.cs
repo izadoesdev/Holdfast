@@ -127,18 +127,13 @@ namespace Siltline
         internal Camera StillOverlay => isActiveAndEnabled && canvas && canvas.isActiveAndEnabled &&
             !canvasRenderer.cull && sheetMesh && sheetMesh.vertexCount>0 ? canvas.worldCamera : null;
 
-        internal void DrawStill(RenderTexture scene,RenderTexture still)
+        internal void DrawStill(RenderTexture still)
         {
             var texture=printMaterial.mainTexture;
-            bool srgb=GL.sRGBWrite;
             bool linear=QualitySettings.activeColorSpace==ColorSpace.Linear && !canvas.vertexColorAlwaysGammaSpace;
             GL.PushMatrix();
             try
             {
-                // Start with the resolved scene, without its depth or multisample attachments.
-                GL.sRGBWrite=still.sRGB;
-                Graphics.Blit(scene,still);
-                RenderTexture.active=still;
                 GL.LoadPixelMatrix(0,still.width,-still.height,0);
                 // CanvasRenderer normally supplies both the atlas and linear vertex tints.
                 if (linear)
@@ -154,7 +149,6 @@ namespace Siltline
             finally
             {
                 GL.PopMatrix();
-                GL.sRGBWrite=srgb;
                 printMaterial.mainTexture=texture;
                 if (linear) sheetMesh.SetColors(tints,0,vertexCount);
             }
@@ -330,7 +324,7 @@ namespace Siltline
                 field.Act(Action.ChangeMode,(int)BattleMode.TownControl);
                 yield return null;
                 Save(lens,target,"RedSaltSetup");
-                var small=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+                var small=CaptureBuffer(844,390);
                 CaptureTarget(lens,small);
                 for (int i=0;i<4;i++) yield return null;
                 var deploy=hud.ControlCenter(Action.Deploy);
@@ -445,9 +439,7 @@ namespace Siltline
             }
             var hud=FindAnyObjectByType<FieldHud>();
             var lens=field.Rig.Lens;
-            var target=Flag("-cinematic") ? new RenderTexture(1920,1080,24,RenderTextureFormat.ARGB32) :
-                new RenderTexture(1440,900,24,RenderTextureFormat.ARGB32);
-            target.antiAliasing=2;
+            var target=Flag("-cinematic") ? CaptureBuffer(1920,1080) : CaptureBuffer(1440,900);
             SetupCapture(lens,hud,target);
             // A reload can resume on either side of Update. Start at the same
             // simulation instant as a fresh process, including sub-tick motion.
@@ -1248,7 +1240,7 @@ namespace Siltline
                 bool resume=!field.Paused;
                 if (resume) field.Act(Action.Pause);
                 Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "Missing room for dispatch");
-                var small=new RenderTexture(1024,590,24,RenderTextureFormat.ARGB32);
+                var small=CaptureBuffer(1024,590);
                 CaptureTarget(lens,small);
                 for (int i=0;i<5;i++) yield return null;
                 IEnumerator CheckBuildOrders(RenderTexture buffer,string suffix)
@@ -1316,7 +1308,7 @@ namespace Siltline
                 Require(f.Queue.Count==0 && f.Supplies==price && f.Personnel==60 ?
                     null : "Cancelling the drone failed to return the crew and supplies");
                 f.Supplies=1000;
-                var narrow=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+                var narrow=CaptureBuffer(844,390);
                 CaptureTarget(lens,narrow);
                 for (int i=0;i<5;i++) yield return null;
                 var narrowMap=hud.ControlCenter(Action.Map);
@@ -1662,7 +1654,7 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.QuickSupply));
                 Require(game.SupplyFor(hauler)?.Target==sniper ? null : "Failed to resupply moving group");
                 yield return ResizeSurvey(field,hud,mouse);
-                var compactMap=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+                var compactMap=CaptureBuffer(844,390);
                 CaptureTarget(lens,compactMap);
                 for (int i=0;i<5;i++) yield return null;
                 Save(lens,compactMap,"SupplyNarrow");
@@ -2256,7 +2248,7 @@ namespace Siltline
             RenderTexture target=null;
             if (Application.isBatchMode)
             {
-                target=new RenderTexture(1440,900,24,RenderTextureFormat.ARGB32){ antiAliasing=2 };
+                target=CaptureBuffer(1440,900);
                 rig.Lens.targetTexture=target;
             }
             StartMarkers();
@@ -2789,7 +2781,7 @@ namespace Siltline
             }
 
             // At this scale a 14-unit report is about 8.9 screen pixels high.
-            var compact=new RenderTexture(844,430,24,RenderTextureFormat.ARGB32);
+            var compact=CaptureBuffer(844,430);
             try
             {
                 foreach (var buffer in new[]{target,compact})
@@ -5217,7 +5209,7 @@ namespace Siltline
             field.Rig.Inspect(center,false);
             for (int i=0;i<90;++i) yield return null;
             Require(net.Ready ? null : "Missing squad voices");
-            var small=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+            var small=CaptureBuffer(844,390);
             int frame=0,spoken=net.Spoken,compact=0;
             bool order=false,ack=false,urgent=false,reply=false;
             void Observe()
@@ -6011,7 +6003,7 @@ namespace Siltline
         // view, as a player hears them: Convoy.wav and three stills.
         static IEnumerator CompactSupport(FieldHud hud,Camera lens,RenderTexture target,Action action,string name,string reach=null)
         {
-            var small=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+            var small=CaptureBuffer(844,390);
             CaptureTarget(lens,small);
             for (int i=0;i<5;i++) yield return null;
             var hit=hud.Hit(hud.ControlCenter(action),out bool label);
@@ -7991,7 +7983,7 @@ namespace Siltline
             yield return Calm("restart question mid box drag");
 
             // 14. Window size changes and a full-screen switch while scrolling and dragging.
-            var shapes=new[]{ new RenderTexture(1000,900,24),new RenderTexture(1920,1080,24) };
+            var shapes=new[]{ CaptureBuffer(1000,900),CaptureBuffer(1920,1080) };
             foreach (var shape in shapes)
             {
                 hud.SetCollapsed(false);
@@ -8248,7 +8240,7 @@ namespace Siltline
                 for (int j=f.QueueDepth(f.Depot);j<depth;j++) Require(game.Enqueue(orders[(i+j)%orders.Length]));
             }
 
-            var compact=new RenderTexture(585,338,24,RenderTextureFormat.ARGB32);
+            var compact=CaptureBuffer(585,338);
             try
             {
                 CaptureTarget(lens,compact);
@@ -8410,7 +8402,7 @@ namespace Siltline
             }
             var scale=field.Prefs.HudScale;
             int previous=scale.Selected;
-            var resized=new RenderTexture(844,390,24);
+            var resized=CaptureBuffer(844,390);
             var oldFocus=FieldGame.FocusOverride;
             int oldPage=field.Prefs.Page;
             try
@@ -8516,7 +8508,7 @@ namespace Siltline
         {
             var lens=field.Rig.Lens;
             var original=lens.targetTexture;
-            var compact=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+            var compact=CaptureBuffer(844,390);
             var scale=field.Prefs.HudScale;
             int previous=scale.Selected;
             var keys=UnityEngine.InputSystem.Keyboard.current;
@@ -8569,7 +8561,7 @@ namespace Siltline
         static IEnumerator CompactStation(Camera lens,string name,Action action,int id,int width=844,int height=390)
         {
             var original=lens.targetTexture;
-            var compact=new RenderTexture(width,height,24,RenderTextureFormat.ARGB32);
+            var compact=CaptureBuffer(width,height);
             CaptureTarget(lens,compact);
             for (int i=0;i<5;i++) yield return null;
             var panel=FindAnyObjectByType<FieldHud>();
@@ -8707,7 +8699,7 @@ namespace Siltline
         static IEnumerator CompactRoster(FieldGame field,FieldHud hud,Camera lens,RenderTexture original)
         {
             var game=field.Game;
-            var small=new RenderTexture(1024,590,24,RenderTextureFormat.ARGB32);
+            var small=CaptureBuffer(1024,590);
             try
             {
                 CaptureTarget(lens,small);
@@ -8846,6 +8838,10 @@ namespace Siltline
 
         static FieldHud captureHud;
 
+        // URP inherits the capture target format for scene lighting. Keep the PC pipeline's HDR range until grading.
+        internal static RenderTexture CaptureBuffer(int width,int height) =>
+            new(width,height,24,RenderTextureFormat.RGB111110Float) { antiAliasing=UniversalRenderPipeline.asset.msaaSampleCount };
+
         // A render texture misses ScreenSpaceOverlay. Keep the HUD after the
         // field grade, otherwise infrared also recolors the timer and controls.
         internal static void SetupCapture(Camera lens,FieldHud hud,RenderTexture target)
@@ -8892,6 +8888,7 @@ namespace Siltline
                 submitted=true;
             }
             var previous=RenderTexture.active;
+            bool srgb=GL.sRGBWrite;
             RenderTexture still=null;
             RenderPipelineManager.beginCameraRendering+=SubmitHud;
             try
@@ -8902,18 +8899,18 @@ namespace Siltline
                 RenderPipeline.SubmitRenderRequest(lens,new RenderPipeline.StandardRequest { destination=target });
                 Require(submitted ? null : "HUD camera missed the capture target");
                 if (!pixels) return;
-                if (overlay)
-                {
-                    still=RenderTexture.GetTemporary(target.width,target.height,0,target.format);
-                    stillHud.DrawStill(target,still);
-                }
-                RenderTexture.active=still ? still : target;
+                still=RenderTexture.GetTemporary(target.width,target.height,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+                GL.sRGBWrite=still.sRGB;
+                Graphics.Blit(target,still);
+                RenderTexture.active=still;
+                if (overlay) stillHud.DrawStill(still);
                 pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0,false);
             }
             finally
             {
                 RenderPipelineManager.beginCameraRendering-=SubmitHud;
                 if (overlay) overlay.cullingMask=mask;
+                GL.sRGBWrite=srgb;
                 RenderTexture.active=previous;
                 if (still) RenderTexture.ReleaseTemporary(still);
             }

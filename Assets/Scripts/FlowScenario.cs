@@ -88,7 +88,7 @@ namespace Siltline
             keyboard.MakeCurrent();
             mouse.MakeCurrent();
             var lens=Camera.main;
-            PlayerCheck.SetupCapture(lens,hud,new RenderTexture(1440,900,24));
+            PlayerCheck.SetupCapture(lens,hud,PlayerCheck.CaptureBuffer(1440,900));
             var args=Environment.GetCommandLineArgs();
             int stamp=Array.IndexOf(args,"-flow-start-ms"), read=Array.IndexOf(args,"-flow-read")>=0?1:0;
             yield return null;
@@ -941,8 +941,8 @@ namespace Siltline
             Frame(Panel.Field);
             var wide=lens.targetTexture;
             PlayerCheck.Save(lens,wide,"TownPace");
-            var narrow=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
-            var small=new RenderTexture(585,338,24,RenderTextureFormat.ARGB32);
+            var narrow=PlayerCheck.CaptureBuffer(844,390);
+            var small=PlayerCheck.CaptureBuffer(585,338);
             try
             {
                 PlayerCheck.CaptureTarget(lens,narrow);
