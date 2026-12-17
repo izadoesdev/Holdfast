@@ -1,6 +1,6 @@
 # Infantry state, position and threat matrix
 
-[InfantryReplay.cs](../Assets/Scripts/InfantryReplay.cs) stages 70 scenes each for Union and Frontier and 68 for Free Towns at both close and overview zoom. Free Towns has no sniper or mortar crew. The combined player still needs visual review.
+[InfantryReplay.cs](../Assets/Scripts/InfantryReplay.cs) stages 70 scenes per faction at both close and overview zoom. The combined player still needs visual review.
 
 ## Reading the evidence
 
@@ -48,11 +48,11 @@ Scene labels name the stimulus or observation point. Captions report the selecte
 | care · patient and helper | Buddy treats injured soldier, medic treats unable soldier | Check approach, working hands, return through Injured to Fit, and release | Distinguish the pair at rest and after treatment |
 | care · field and trench | Shoulder pickup, carry, bank handoff, interruption and set-down | Check pack and knee contact, no dropped or duplicated body | Both participants can retain rigs through transfer |
 | care · stair landing | Incapacitated inside, attempted rescue, forced ejection and outside approach | Pickup is blocked inside. Check where the helper and patient reconnect outside | Verify no passenger appears through the wall |
-| roles · line, Guard and sniper | Ready, aim, burst, suppression, shot delay, hold fire, flinch and pin. Sniper is available to Union and Frontier only | Compare rifle, gunner and marksman cadence, recoil and return | Check bearing, muzzle cue and change to pinned posture |
+| roles · line, Guard and sniper | Ready, aim, burst, suppression, shot delay, hold fire, flinch and pin | Compare rifle, gunner and marksman cadence, recoil and return | Check bearing, muzzle cue and change to pinned posture |
 | roles · anti-armor | Kneel, brace on vehicle, launch and recover | Check stock, knee, launcher direction and recoil | Check the bearing and crouched profile against the shot |
 | roles · grenade thrower | Throw at a clustered pair using normal throw selection | Compare launch tick, windup, hand release and follow-through | Check facing and airborne round |
 | roles · engineer and patrol | An Engineer builds for every faction. A Scout patrols for Free Towns and a Line soldier patrols for Union and Frontier | Compare digging, sandbag placement, tool grip and stopping | Check orientation and spacing while working |
-| roles · mortar baseplate | Union and Frontier only. Lay, launch at +37 ticks, recoil at +38, settle at +44 and pack | Compare gunner, tube, carried equipment and personal weapon on launch | Check crew positions relative to emplacement |
+| roles · mortar baseplate | Lay, launch at +37 ticks, recoil at +38, settle at +44 and pack | Compare gunner, tube, carried equipment and personal weapon on launch | Check crew positions relative to emplacement |
 | roles · drone operator | Aircraft starts lifting, assistant moves, recall and rifle defence | Follow controller, switch, grip and return under pressure | Verify firing cue and heading even if the prop is fixed |
 | roles · leader | Order pending, signal, acknowledgment and return | Check arm, shoulder and rifle blend. Signal is a gesture across roles | Check whether the gesture survives the mesh change |
 | surrender · witnessed field position | Hesitation, retirement, radio delay, white flag and expiry | Watch the last enemy pose and the later flag. No raised-hands state exists | Verify the same sequence and flag removal. Columns name the witnessing army |
@@ -76,6 +76,6 @@ python3 Tools/reel.py "$(dirname "$APP")" --watch all
 
 The replay queues selected frames after pose fitting and writes the raw streams and indices under `Footage` beside the app. [reel.py](reel.py) checks frame boundaries, completion and matching scene sequences before publishing the sheets and `Watch-all.tsv` beside the app. A complete set has 140 sheets. Compare the original flag still if the HUD is unclear.
 
-The [company roster](../Assets/Scripts/Simulation/Logistics.cs) determines availability before staging. The Free Towns column and TSV mark all nine sniper moments and seven mortar moments per view as `Unavailable`. These cells have no tick, pose data or image. A missing frame for an available role still fails the sheet check.
+Each faction must supply all nine marksman moments and seven mortar moments per view. A missing frame fails the sheet check.
 
 These are controlled observations. Incoming trajectories are placed deliberately, then normal combat ticks resolve them. The outgoing throw, weapon engagements, mortar and surrender use simulation ticks. Post, gait, work, injury, aid and gesture scenes isolate inputs or advance selected people. Some timers are shortened. A labelled keyframe does not establish a hit, an autonomous decision, successful pathfinding or a visually correct pose.

@@ -186,7 +186,6 @@ namespace Siltline
                 if (IdleTruck(g))
                 {
                     if (g.Holding) return new("Held","Sending ends hold",cargo,capacity,true,TruckFix.Send);
-                    if (g.Stats==Profile.FieldBus) return new("Parked","Manual dispatch only",cargo,capacity,true,TruckFix.Send);
                     return new("Free","Ready for a delivery",cargo,capacity,true,TruckFix.Send);
                 }
                 if (g.Order==Intent.Hold)
@@ -886,7 +885,7 @@ namespace Siltline
                 else if (!roster && destination.Site==Game.Sites[0] && line==null)
                 {
                     var inbound=Game.Inbound;
-                    Text(OrderCost(Game.Own.NextStores,Game.Own.NextRecruits),
+                    Text(OrderCost(DeliverySchedule.Stores,Game.Own.NextRecruits),
                         x+5,y+14,16,paper,Type.Heavy,max:width-90);
                     Code(DeliveryTiming.clock,r.xMax-5,y+14,amber,16,Align.Right);
                     Block(x+5,y+29,width-10,3,steel);
@@ -989,7 +988,7 @@ namespace Siltline
             else if (DraftReady)
             {
                 var draft=Draft;
-                note=draft.wait ?? (truck.Holding || truck.Stats==Profile.FieldBus ? report.Why : ShipmentEstimate(draft.load));
+                note=draft.wait ?? (truck.Holding ? report.Why : ShipmentEstimate(draft.load));
             }
             if (note==null && stop.Group!=null) note=AmmoReadout(stop.Group);
             Text(detail,left,y+step,15,paper,Type.Heavy,max:space);

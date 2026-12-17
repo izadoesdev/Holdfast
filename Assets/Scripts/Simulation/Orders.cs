@@ -680,10 +680,9 @@ namespace Siltline
         static bool WorkInterrupted(Duty duty) =>
             duty is Duty.Resting or Duty.SeekingShelter or Duty.Assisting or Duty.Carrying or Duty.Evacuated;
 
-        float BuilderRate(Force f,Blueprint plan,Role role,Vector2 at,float progress=0,bool conversion=false)
+        float BuilderRate(Force f,Blueprint plan,Role role,Vector2 at,float progress=0)
         {
             float rate=plan.Rate(role,progress);
-            if (conversion) rate*=f.ConversionRate;
             if (!(role==Role.Mole && plan.Type==Works.Trench) && WorkshopAt(f.Side,at)) rate*=f.WorkshopRate;
             return rate;
         }
@@ -1562,7 +1561,7 @@ namespace Siltline
             }
             else
             {
-                float rate = BuilderRate(f,w.Plan,s.Role,w.Start,w.Progress,w.Conversion);
+                float rate = BuilderRate(f,w.Plan,s.Role,w.Start,w.Progress);
                 foreach (var p in s.People)
                 {
                     if (rate<=0 || !p.Mobile || p.TravelPending || !p.HasTeamOrder || WorkInterrupted(p.Duty) ||

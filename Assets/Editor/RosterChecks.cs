@@ -19,8 +19,7 @@ namespace Siltline.Editor
             f.Supplies=500;
             foreach (var model in Profile.Orders)
             {
-                bool excluded=model.Family is Role.Mortar or Role.Specialist or Role.Sniper or Role.Tank or
-                    Role.IFV or Role.AFV or Role.Ambulance or Role.Workshop;
+                bool excluded=model.Family==Role.Specialist;
                 if (excluded)
                 {
                     uint before=game.LanFingerprint();
@@ -29,8 +28,11 @@ namespace Siltline.Editor
                 }
                 else
                 {
-                    Require(game.Enqueue(model)==null && f.Queue[0].Stats==model,"Missing district order "+model.Name);
+                    Require(game.Enqueue(model)==null && f.Queue[0].Stats==model &&
+                        f.Supplies==500-model.Cost && f.Personnel==30-model.Personnel,
+                        "Missing or incorrectly priced district order "+model.Name);
                     game.CancelProduction(0);
+                    Require(f.Supplies==500 && f.Personnel==30 && f.Reserved==0,"Incomplete refund "+model.Name);
                 }
             }
         }

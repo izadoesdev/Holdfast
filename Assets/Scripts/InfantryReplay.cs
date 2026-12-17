@@ -1606,20 +1606,11 @@ namespace Siltline
                     live:true);
                 pair.Team.Safe=true;
 
-                bool Available(Role role,(int tick,string label)[] frames)
-                {
-                    if (game.Company.Offers(role)) return true;
-                    // Preserve the comparison slots without staging a substitute or recording pixels.
-                    foreach (var frame in frames)
-                        index.WriteLine($"{role}\t\t{frame.label}\tUnavailable\t{role}\t\t\t\t\t\t");
-                    return false;
-                }
-
                 var weaponFrames=new[]{(9,"Ready"),(21,"Aim"),(33,"Brace"),(36,"Shot"),(46,"Burst"),
                     (55,"Recovery"),(61,"Hold fire"),(71,"Flinch"),(91,"Pinned")};
                 foreach (var role in new[]{Role.Line,Role.Guard,Role.Sniper,Role.AntiArmor,Role.Drone})
                 {
-                    if (!Available(role,weaponFrames)) continue;
+                    Require(game.Company.Offers(role) ? null : role+" missing from the roster");
                     var p=Actor(Plot(),role);
                     bool launcher=p.Launcher;
                     var enemy=Actor(p.Position+axis*10,launcher ? Role.Warden : Role.Line,-1);
@@ -1662,7 +1653,7 @@ namespace Siltline
                 const int launch=37;
                 var mortarFrames=new[]{(3,"Set up"),(19,"Baseplate"),(25,"Laid"),(launch,"Launch"),(launch+1,"Recoil"),
                     (44,"Settled"),(76,"Pack")};
-                if (!Available(Role.Mortar,mortarFrames)) yield break;
+                Require(game.Company.Offers(Role.Mortar) ? null : "Mortar missing from the roster");
                 var s=game.StageCheck(1,Role.Mortar,Plot());
                 s.HoldFire=true;
                 var crew=s.Leader;

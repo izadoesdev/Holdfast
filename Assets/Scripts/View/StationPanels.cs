@@ -44,7 +44,7 @@ namespace Siltline
         const int StationTop=144, StationFoot=48;
         static readonly Role[] baseVehicles={ Role.Hauler, Role.Mole, Role.Workshop };
         Role[] stationVehicles;
-        int StationRows => Outpost!=null ? Game.Own.WatchRoles.Length :
+        int StationRows => Outpost!=null ? Skirmish.WatchRoles.Length :
             stationVehicles.Length+(Station==Game.Sites[0]?1:0);
 
         void MeasureStation()
@@ -90,7 +90,7 @@ namespace Siltline
             var row=new Rect(x-9,r.y+StationTop,right-x+18,pitch);
             if (Outpost!=null)
             {
-                foreach (var role in Game.Own.WatchRoles)
+                foreach (var role in Skirmish.WatchRoles)
                 {
                     StationTeam(row,role);
                     row.y+=pitch;
@@ -166,7 +166,7 @@ namespace Siltline
             if (home)
             {
                 var (hold,clock)=DeliveryTiming;
-                Line("NEXT LOAD",Join("+",OrderCost(Game.Own.NextStores,Game.Own.NextRecruits),
+                Line("NEXT LOAD",Join("+",OrderCost(DeliverySchedule.Stores,Game.Own.NextRecruits),
                     hold==null?Join("    ",clock):null),83);
                 Paint(bar,steel);
                 Block(x,bar.y,bar.width*inbound.CycleProgress,bar.height,paper);
@@ -349,7 +349,7 @@ namespace Siltline
                 Block(r.x+110,r.y+68,(r.width-110)*WatchJob.Progress,3,calm);
             }
 
-            var roles=Game.Own.WatchRoles;
+            var roles=Skirmish.WatchRoles;
             float pitch=Mathf.Min(60,(r.height-80-54)/roles.Length);
             for (int i=0;i<roles.Length;i++)
             {

@@ -17,7 +17,7 @@ namespace Siltline
         public bool Tracked => PivotRate>0;
         public float TargetSize => Gun?.TargetSize ?? .9f;
         public float Sight => Gun==null ? Person.NormalSight : VehicleLibrary.Optics;
-        public string RunningGear => Model==VehicleLibrary.Shunter ? "Rail" : Tracked ? "Tracks" : "Tyres";
+        public string RunningGear => Tracked ? "Tracks" : "Tyres";
 
         internal VehicleSpec(string model,float speed,AxleLayout axles,VehicleGun gun=null,
             float idle=.72f,float full=1.32f,float gauge=0,float pivot=0,float moving=0,
@@ -119,31 +119,13 @@ namespace Siltline
             "FreeWarden"=>new("Tatra T 813 Kolos",80,2000),
             "FreeHauler"=>new("KAMAZ-43118 AMC",90,2300),
             "FreeFieldBus"=>new("Vicinity 30 ft B30A",null),
-            "FreeDistrictBus"=>new("PAZ-4234-04",95,2300),
-            "FreeLogger"=>new("KAMAZ-65117 V8",100,1900),
-            Shunter=>new("TGM4B",65,1200),
-            "FreePassenger"=>new("Saxon BCC 716",null),
-            "FreeFreight"=>new("Roos-t 645",100),
             "ScoutDrone"=>new("DJI Mavic 3 Enterprise, normal mode",DroneNormalSpeed*3.6f),
             "Reaper"=>new("MQ-9A Block 5",240*1.852f),
             _=>throw new ArgumentException("Unknown vehicle model",nameof(model))
         };
 
-        // Scheduled transports use the dispatch clock. Vehicles in the same train
-        // have one traction source, with independent axles under each body.
         public const int DeliveryTravelTicks=220, DeliveryUnloadTicks=60;
-        public const float RailStart=-44, RailEnd=108, CoupledCentres=8.68f, RailHeight=.133f;
-        public const string Shunter="FreeShunter";
-        public const float ShunterHalfBase=2.3f, CoachHalfBase=2.88f;
-        // Speed here is the reference for engine load. The delivery clock
-        // governs the trip. Both rail loads use the same shunter.
-        public static readonly VehicleSpec DistrictBus=new("FreeDistrictBus",ConvoySpeed,
-            new AxleLayout(2.55f,2.32f,.98f),idle:.65f,full:1.1f,engine:"EngineCrawler");
-        public static readonly VehicleSpec Logger=new("FreeLogger",ConvoySpeed,
-            new AxleLayout(3.29f,(1.87f+3.12f)*.5f,1.079f),idle:.8f,full:1.4f);
-        public static readonly VehicleSpec Locomotive=new(Shunter,Reference(Shunter).SpeedKmh.Value/3.6f,
-            default,idle:.55f,full:60f/70);
-        public static IReadOnlyList<DistrictAid> Deliveries { get; }=Array.AsReadOnly(DistrictAid.All);
+        public const float RailHeight=.133f;
 
         public const float DroneRadius=144, DroneHeight=14, DroneOrbit=42, DroneOrbitRate=.28f;
         public const float DroneTransferSeconds=3, DroneReleaseHeight=2, DroneSpoolSeconds=.36f;

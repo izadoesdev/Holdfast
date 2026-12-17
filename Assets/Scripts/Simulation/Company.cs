@@ -51,10 +51,10 @@ namespace Siltline
         internal string SkinFor(Faction faction) => faction switch
         {
             Faction.Frontier => RivalModel,
-            Faction.FreeTowns => FreeModel,
+            Faction.FreeTowns when HasDistrictModel(Family) => FreeModel,
             _ => Model
         };
-        internal bool RivalUniformFor(Faction faction) => faction==Faction.Frontier && Human;
+        internal bool SwapsUniform(Faction faction) => Human && SkinFor(faction)!=Model;
         internal string NameFor(Faction faction) => faction==Faction.Frontier ? RivalName : NameFor(faction==Faction.FreeTowns);
         // Orders and calls use the job. The unit details retain the district model.
         internal string OrderName(Faction faction) => Human ? NameFor(faction) : Family switch
@@ -112,7 +112,8 @@ namespace Siltline
 
         // Retain model, portrait, radio and order IDs across roster changes.
         internal static bool Retired(Role role) => role is Role.Scout or Role.Specialist;
-        internal static bool DistrictRole(Role role) => role is Role.Line or Role.Scout or Role.Medic or
+        // The rest of the roster uses the standard rig with Free Towns paint.
+        internal static bool HasDistrictModel(Role role) => role is Role.Line or Role.Scout or Role.Medic or
             Role.Engineer or Role.Guard or Role.AntiArmor or Role.Drone or Role.Warden or Role.Mole or Role.Hauler;
 
         public static readonly Profile[] Roster =

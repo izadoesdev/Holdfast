@@ -28,50 +28,22 @@ at runtime. The imported art is included; you don't need Blender to play.
 Choose **Single player → Free Towns** in any mode. Solo play remembers your
 choice. In LAN the host can give any army the Free Towns rebels, including AI armies.
 
-The Free Towns start with an extra Dorna pickup and convert buildings 25% faster.
-**Infantry** offers Volunteers, Rescue crew, Road workers, Town guard,
-AT team, Survey crew and Rangers. AT teams can counter enemy tanks.
+Start with Road workers, a Dorel excavator and a Branik flatbed. In Town
+Control you also start with Volunteers. Hold a flag with infantry to score.
+Supplies and personnel arrive on the regular convoy schedule. The first
+delivery brings enough people for a second squad in Town Control.
 
-Look for the single amber tie on the right arm. The Free Towns wear
-knitted masks under a mix of hoods, caps and cloth wraps. The Rescue
-crew keeps a white medical patch and the Survey crew carries a controller.
+Use **Recruit** for the usual infantry and vehicles, including mortars,
+marksmen, tanks and IFVs. The Dorna utility pickup fills the carrier slot.
+The Free Towns also offer two units of their own.
 
-**Vehicles** offers the utility pickup and excavator. **Support** offers
-the supply truck, convoy upgrade and command bus.
+- **Rangers** are a fast three-person patrol. Find them under **Infantry**.
+- **Branik Command** is a bus with 18 passenger seats and 90 stores. Order
+  it under **Support**. Park it to relay messages within 50 m. Use **Hold**
+  to keep it available for passengers when other trucks are making deliveries.
 
-Order a **Command bus** (Branik Command) from **Support**. It carries 90 stores and
-speeds up messages within 50 m when parked. The mast folds while driving
-or assigned to a supply route. You can assign the bus to a route yourself.
-Automatic dispatch leaves it in place.
-
-In Town Control the Free Towns start with a second squad of volunteers.
-Open the map with **M** and choose **Ring the bell** beside a flag your
-infantry hold uncontested. Six volunteers arrive on the next delivery.
-The flag turns neutral and stops scoring unless you park a Branik Command
-inside the circle first. With the bus there, choose **Ring & keep** to
-continue scoring. Only infantry can hold the flag. Each town answers once
-per battle.
-
-### Mutual aid
-
-As the Free Towns, press **K** to change one scheduled delivery. Choose
-**More people** for 4 extra people and 80 fewer supplies, or **More supplies**
-for 60 extra supplies and 3 fewer people. Compare the totals with **Standard**
-before you book. Without a booking the regular truck brings the standard load.
-
-On every map a district bus carries the extra people by road and a logging
-truck carries the extra supplies. In Frostmill, select **Rail** for a passenger
-coach or freight wagon. A shunter pulls the car and a truck covers the last
-leg to the yard. Switching routes keeps the load and arrival time.
-
-Change or cancel a booking until dispatch. Once a delivery is on the way,
-**Aid** shows the next delivery you can book. Select **Locate** to see the
-incoming vehicle on the map. Hover over a vehicle preview to see its
-building, crew and kit. Field units still come from **Recruit**.
-
-In LAN co-op, your partner can change the same booking. If they change it
-first, review the new load before trying again. **Show** returns to the
-booked vehicle without changing the order.
+Look for a single amber tie on the right arm. Rescue crews wear a white
+medical patch and Survey crews carry a controller.
 
 ### LAN co-op and versus
 
@@ -285,13 +257,13 @@ a rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
 Each vehicle card orders one model. Click the card or press its number key.
-For Union and Frontier, **Vehicles** lists the tank, infantry support vehicle,
-radio relay, carrier and excavator. **Infantry support**
+**Vehicles** lists the tank, infantry support vehicle, radio relay,
+carrier or utility pickup, and excavator. **Infantry support**
 carries 120 stores and **Radio relay** speeds messages within 35 m.
 Open **Support** beside **Recruit** for supply trucks, ambulances, workshops
 and convoy trucks. A supply truck carries 360 stores. Use the separate convoy
-card for scheduled deliveries. [Free Towns](#free-towns) have a smaller roster.
-Union and Frontier can dispatch a Reaper Drone for 450 supplies.
+card for scheduled deliveries. All three factions can dispatch a Reaper
+Drone for 450 supplies.
 
 **Move infantry by vehicle.** Select your squads and right-click a parked
 transport. The starting supply truck fits two full infantry squads.
@@ -311,7 +283,7 @@ again for 30 seconds before refunding the order.
 you can draw on the ground. Trenches take only work time. Sandbags, wire
 and tank traps cost supplies per metre. Click a house to fit a medbay, depot, radio station or
 bunkhouse for one person and half the usual supplies, rounded up.
-A bunkhouse adds two unit slots. Free Towns crews convert buildings 25% faster.
+A bunkhouse adds two unit slots.
 
 Green marks a valid order. Red shows what is blocking it. For a building,
 look for a second, green outline nearby. Hold **C** to preview that site and
@@ -704,7 +676,7 @@ softens the bounce, and pieces disappear at the water surface.
 
 ### Mortars
 
-Union and Frontier can recruit mortars. Select the team to see its range,
+All three factions can recruit mortars. Select the team to see its range,
 activity and remaining rounds. **Show range** opens the district map.
 The red dashes mark the 70 m area that's
 too close. The gold arc marks the 750 m outer limit. When that limit
@@ -846,7 +818,8 @@ Those approaching the road wait for passing traffic or take an open shoulder.
 Walkers slide along vehicle sides when a diagonal step would cut through a
 corner. Both groups keep their move orders.
 
-Free Towns have four field vehicles. Union and Frontier each have eight.
+All three factions share eight vehicle roles. The Free Towns can also
+use a command bus for transport, supplies and radio coverage.
 When you play as Union, your four-wheel carrier has an open ring.
 The rival carrier has a long bonnet and a spare wheel
 on its side. Your six-wheel relay carries a high aerial array that flexes
@@ -949,9 +922,9 @@ adds both macOS Game Mode keys to `Info.plist`, then ad-hoc signs the bundle
 and runs `codesign --verify --strict`. This is a local build, not a notarized
 release. Keep logs and provenance files outside the signed bundle.
 
-For Free Towns, the `free` and `flow` scenarios cover road and rail deliveries,
-the volunteer call and faction selection. Run `scenario --app "$app" lan -- -lan-loopback`
-for local co-op and a guest booking on this Mac.
+For Free Towns, the `free` and `flow` scenarios cover the opening delivery,
+flag income, faction selection and recruitment. Use `scenario --app "$app" lan -- -lan-loopback`
+for local co-op and a guest recruiting a squad on this Mac.
 
 To check a Mac update offline, set `SILTLINE_RELEASE_FOLDER` to the folder under
 `Builds` holding the published `Siltline-mac.zip`. Run
@@ -1051,9 +1024,8 @@ coefficient that varies with motion, range, target, pressure and crew experience
 Rangefinder precision and stabilization error cannot establish a hit probability.
 Unarmed vehicles have no gun settings. Engine loops are synthesized. Pitch and load
 follow the machine, track noise follows the belts, and the turret motor follows movement
-relative to the hull. The district bus and logging truck use their own wheel positions.
-At Frostmill the shunter supplies traction for either rail load. The sound follows the
-cab and the wheel noise stops during unloading. Published sound levels below use
+relative to the hull. Each army uses its own supply truck for deliveries. The sound
+follows the cab and the wheel noise stops during unloading. Published sound levels below use
 different measurement conditions.
 
 ### Vehicle references
@@ -1198,7 +1170,8 @@ A full `Art/hud.py` run rebuilds the sheet, including lettering. Add
 `--sheet-only` to leave widths and licenses alone. After updating the sheet, use
 **Holdfast → Refresh field materials** in Unity.
 
-Rebuild the four aid vehicles and the shunter with
+The four former aid vehicles and shunter remain in the art library.
+Rebuild those models with
 `Art/bake.py --only free_aid --skip-portraits`.
 `Art/bake.py --free-towns` packs the separate `Art/FreeTowns.blend` collection
 and renders previews under `Builds/FreeTowns/`. Run

@@ -148,20 +148,6 @@ namespace Siltline
             }
         }
 
-        // A parked district office can cover for the volunteers who leave.
-        internal bool Called { get; private set; }
-        internal bool CanRing => !Called && SecureFor(Owner);
-        internal bool CanRingFor(int side) => Owner==side && CanRing;
-
-        internal void CallVolunteers(bool keep)
-        {
-            Called=true;
-            if (keep) return;
-            previousHolder=Owner;
-            Owner=Scoring=0;
-            contestAt=-1;
-        }
-
         internal bool Abandoned { get; private set; }
 
         internal Town(Battlefield map,int index)
@@ -251,8 +237,7 @@ namespace Siltline
                 Claimant=claimSeconds=VacantSeconds=0;
                 return; // first point comes after a full second of control
             }
-            // A replacement attacker must erase the old claim. The owner
-            // still cannot score or ring the bell while that attacker is here.
+            // A replacement attacker must erase the old claim before advancing.
             if (claimSeconds>0) --claimSeconds;
             Receding=claimSeconds>0;
             if (claimSeconds==0) Claimant=challenging && Owner!=0 ? side : 0;
@@ -291,33 +276,6 @@ namespace Siltline
         public int TownWinner() => Town.Winner(TownScores,Rules.TownTarget,out _);
         internal (int winner,int seconds) TownForecast(Span<int> rates) =>
             Town.Forecast(towns,Rules.TownTarget,TownScores,rates);
-
-        internal bool BusAt(Town town)
-        {
-            foreach (var vehicle in vehicles)
-                if (vehicle.Team.Side==town.Owner && vehicle.BusDeployed && town.Contains(vehicle.Position)) return true;
-            return false;
-        }
-
-        internal string RingBell(int index,bool requireBus=false,int side=1)
-        {
-            var force=Of(side);
-            if (Winner!=0 || !force.FreeTowns || (uint)index>=towns.Length || !towns[index].CanRingFor(side))
-                return "No volunteers available";
-            var town=towns[index];
-            bool keep=BusAt(town);
-            // A delayed co-op order must never surrender a flag the player chose to keep.
-            if (requireBus && !keep) return "Command bus has left the flag";
-            town.CallVolunteers(keep);
-            int count=DeliverySchedule.FirstRecruits;
-            force.VolunteersDue+=count;
-            string result=keep ? "held by the district office" : "released";
-            Desk(side).LogAt(Ticks,$"{town.Name} {result} / {count} volunteers on the next delivery",position:town.Center);
-            if (!keep)
-                foreach (var other in sides)
-                    if (other!=force) Desk(other.Side).LogAt(Ticks,town.Name+" neutralized",position:town.Center);
-            return null;
-        }
 
         void ScoreTowns()
         {

@@ -2241,7 +2241,7 @@ namespace Siltline.Editor
             Require(Wants(relief),faction+" missed the relief section for the flags");
             Register(desk,field,relief,vale.home,5);
             ++own.Count;
-            var next=own.FreeTowns ? Role.Drone : Role.AFV;
+            const Role next=Role.AFV;
             own.Supplies=own.UnitCost(next);
             ai.Think(desk,5,reviewField:false);
             Require(Wants(next) && !ai.Orders.Exists(d=>d.Kind==Directive.Recruit && !own.Offers(d.Role)),

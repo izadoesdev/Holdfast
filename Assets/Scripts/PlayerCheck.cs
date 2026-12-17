@@ -315,16 +315,13 @@ namespace Siltline
 
         internal static void CheckOpeningRoster(Skirmish game)
         {
-            foreach (int side in new[]{1,-1})
+            foreach (var army in game.Armies)
             {
+                int side=army.Side;
                 var units=game.Sections(side);
-                bool free=game.Of(side).FreeTowns;
                 int truck=game.Rules.Towns ? 3 : 2;
-                int count=truck+1;
-                if (free) count+=game.Rules.Towns ? 2 : 1;
-                Require(units.Count==count && units[truck].Role==Role.Hauler && units[0].Role==Role.Engineer &&
-                    units[1].Role==Role.Mole && (!game.Rules.Towns || units[2].Role==Role.Line) &&
-                    (!free || units[^1].Role==Role.Warden && (!game.Rules.Towns || units[^2].Role==Role.Line))
+                Require(units.Count==truck+1 && units[truck].Role==Role.Hauler && units[0].Role==Role.Engineer &&
+                    units[1].Role==Role.Mole && (!game.Rules.Towns || units[2].Role==Role.Line)
                     ? null : $"Incorrect starting roster on {game.Map.Layout.Name} for side {side}");
             }
         }
@@ -688,7 +685,7 @@ namespace Siltline
             if (Flag("-check-free"))
             {
                 yield return FreeTownsChecks(field,hud,lens,target);
-                Passed("Headless check passed: district support, volunteer call, road and rail deliveries");
+                Passed("Headless check passed: Free Towns support, convoy, town income and replacements");
                 Application.Quit();
                 yield break;
             }
@@ -6565,7 +6562,7 @@ namespace Siltline
                 ? null : "Ground queue or vehicle cost incorrect: "+field.Message);
             Save(lens,target,"SessionOrders");
             yield return Tap(UnityEngine.InputSystem.Key.R);
-            Require(hud.OpenPanel==Action.Support && hud.Keys && hud.HasPanelControl(Action.AirView,0)!=game.Own.FreeTowns
+            Require(hud.OpenPanel==Action.Support && hud.Keys && hud.HasPanelControl(Action.AirView,0)
                 ? null : "Recruit shortcut missed Support");
             yield return Tap(UnityEngine.InputSystem.Key.R);
             Require(hud.OpenPanel==Action.Ground && !hud.Keys ? null : "Recruit cycle did not close Support");

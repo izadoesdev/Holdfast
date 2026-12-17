@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline
@@ -138,145 +137,17 @@ namespace Siltline
             }
         }
 
-        // Only the booked vehicle is present. A road carrier takes the reserved
-        // spur itself. Trains hand over to the ordinary yard truck.
-        readonly AidTrip[] aidTrips=new AidTrip[4];
-        AidTrip aidTrip => aidTrips[MatchRules.IndexOf(game.Viewer)];
-        internal Vector3? AidPosition => aidTrip!=null && game.Map.Size.Inside(aidTrip.Position.Ground())
-            ? aidTrip.Position : null;
-        // The cab and its sound follow the same outbound, dwell and return clock.
-        internal static Vector3 RailAt(float tick)
-        {
-            const int tripTicks=2*DeliverySchedule.TravelTicks+DeliverySchedule.UnloadTicks;
-            float leg=Mathf.SmoothStep(0,1,Mathf.Min(tick,tripTicks-tick)/DeliverySchedule.TravelTicks);
-            return Vale.Railway(Mathf.Lerp(VehicleLibrary.RailStart,VehicleLibrary.RailEnd,leg));
-        }
-
-        sealed class AidTrip
-        {
-            public readonly DistrictAid Order;
-            readonly Transform body, engine;
-            public Vector3 Position => body.position;
-            readonly Vector2 half;
-            readonly WheelBed support;
-            readonly List<(Transform pivot,Vector3 bind,float rate)> wheels=new(12);
-            Vector3 lastRail;
-            float railMetres;
-
-            public AidTrip(FieldView view,DistrictAid order,int side)
-            {
-                Order=order;
-                body=view.Model("Free"+order.Model,side,out var pieces);
-                BindWheels(pieces);
-                if (order.Route==AidRoute.Rail)
-                {
-                    engine=view.Model(VehicleLibrary.Shunter,side,out var locomotive);
-                    BindWheels(locomotive);
-                    return;
-                }
-                var bounds=new Bounds(body.position,Vector3.zero);
-                foreach (var piece in pieces) bounds.Encapsulate(piece.bounds);
-                half=bounds.extents.Ground();
-                var axles=new Vector3[wheels.Count];
-                for (int i=0;i<axles.Length;i++) axles[i]=wheels[i].pivot.localPosition;
-                support=new WheelBed(axles);
-            }
-
-            void BindWheels(Renderer[] pieces)
-            {
-                foreach (var piece in pieces)
-                {
-                    var pivot=piece.transform;
-                    if (piece.name.Contains("_Wheel") && pivot.localPosition.y>0)
-                        wheels.Add((pivot,pivot.localPosition,-Mathf.Rad2Deg/pivot.localPosition.y));
-                }
-            }
-
-            public void Clear()
-            {
-                Object.Destroy(body.gameObject);
-                if (engine) Object.Destroy(engine.gameObject);
-            }
-
-            public void Display(FieldView view,DeliverySchedule arrival,float fraction)
-            {
-                float travel;
-                if (Order.Route==AidRoute.Road)
-                {
-                    var map=view.game.Map;
-                    var at=Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
-                    var facing=arrival.Direction;
-                    travel=Vector2.Dot(at-map.Layout.home,facing);
-                    var frame=view.VehicleTilt(at)*Quaternion.LookRotation(-facing.World(0));
-                    float ground=map.Natural(at);
-                    var bed=support.Fit(map,at,frame,ground);
-                    body.SetPositionAndRotation(at.World(ground+bed.z),frame*Quaternion.Euler(bed.x,0,bed.y));
-                    view.footing.Add(map,body,half);
-                }
-                else
-                {
-                    // Between the viaduct and the freight sheds, before the
-                    // first crossing. Follow the coupling length around bends.
-                    var cab=RailAt(arrival.TripTick(fraction));
-                    float x=cab.x;
-                    if (lastRail!=Vector3.zero)
-                        railMetres+=(cab-lastRail).magnitude*Mathf.Sign(x-lastRail.x);
-                    lastRail=cab;
-                    travel=railMetres;
-                    Rail(engine,x,VehicleLibrary.ShunterHalfBase);
-                    x-=VehicleLibrary.CoupledCentres;
-                    for (int i=0;i<2;i++) x+=(cab-Vale.Railway(x)).magnitude-VehicleLibrary.CoupledCentres;
-                    Rail(body,x,VehicleLibrary.CoachHalfBase);
-                }
-                foreach (var (pivot,bind,rate) in wheels)
-                {
-                    pivot.localRotation=Quaternion.AngleAxis(travel*rate,Vector3.right);
-                    if (!engine) continue;
-                    // The rigid body spans both bogies. Follow the rail under
-                    // each wheelset independently at the ends of the grade.
-                    var car=pivot.parent;
-                    var patch=car.TransformPoint(0,0,bind.z);
-                    var rail=Vale.Railway(patch.x)+Vector3.up*VehicleLibrary.RailHeight;
-                    pivot.localPosition=bind+car.InverseTransformVector(rail-patch);
-                }
-            }
-
-            static void Rail(Transform car,float x,float wheelbase)
-            {
-                var rear=Vale.Railway(x-wheelbase);
-                var front=Vale.Railway(x+wheelbase);
-                car.SetPositionAndRotation((rear+front)*.5f+Vector3.up*VehicleLibrary.RailHeight,Quaternion.LookRotation(rear-front));
-            }
-        }
-
         void Deliveries(Force owner,ref Figure incoming,Camera camera,float phase,float dt,float fraction)
         {
-            ref var aidTrip=ref aidTrips[MatchRules.IndexOf(owner.Side)];
             bool show=owner==game.Own || RevealEnemies;
             var stats=Profile.Roster[(int)Role.Hauler];
             if (show)
             {
-                int side=PaintSide(owner.Side);
-                incoming??=Create(stats,side,0);
-                var aid=owner.AidInTransit;
-                bool useTruck=owner.RoadCarrier==null;
-                if (owner.FreeTowns && aidTrip?.Order!=aid)
-                {
-                    aidTrip?.Clear();
-                    aidTrip=aid==null ? null : new AidTrip(this,aid,side);
-                    incoming.Body.gameObject.SetActive(useTruck);
-                    incoming.Placed=false;
-                }
-                if (aid!=null) aidTrip.Display(this,owner.Inbound,fraction);
-                if (useTruck) Hauler(owner,incoming,camera,phase,dt,fraction);
+                incoming??=Create(stats,PaintSide(owner.Side),0);
+                Hauler(owner,incoming,camera,phase,dt,fraction);
             }
             else if (incoming!=null)
             {
-                if (owner.FreeTowns)
-                {
-                    aidTrip?.Clear();
-                    aidTrip=null;
-                }
                 Object.Destroy(incoming.Body.gameObject);
                 incoming=null;
             }

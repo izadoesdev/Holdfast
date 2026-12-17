@@ -177,28 +177,15 @@ namespace Siltline
                     Add(f.Side,Role.Line,NextCall(f,Role.Line),f.Yard+toward*19+Vector2.up*6*sign);
                 // Append the field truck so infantry keep their starting hotkey.
                 // Scheduled freight has its own drivers and reserved approach.
-                Park(Role.Hauler);
-                if (f.FreeTowns)
-                {
-                    if (rules.Towns) Park(Role.Line);
-                    Park(Role.Warden);
-                }
-
-                void Park(Role role)
-                {
-                    if (!FindBay(f,role,out var at))
-                        throw new System.InvalidOperationException($"No clear starting space for {role} at {home.Name}");
-                    Add(f.Side,role,NextCall(f,role),at);
-                }
+                if (!FindBay(f,Role.Hauler,out var at))
+                    throw new System.InvalidOperationException($"No clear starting space for the truck at {home.Name}");
+                Add(f.Side,Role.Hauler,NextCall(f,Role.Hauler),at);
             }
             OpeningCount=Company.Count;
             var goal=layout.OpenCountry ? "flag" : "town";
             foreach (var f in sides)
             {
                 var desk=Desk(f.Side);
-                if (f.FreeTowns)
-                    desk.LogAt(0,rules.Towns ? "Free Towns / Ring the bell for volunteers. Park a command bus at the flag to keep it."
-                        : "Free Towns / Utility pickup ready. Crews convert buildings 25% faster.");
                 if (rules.Towns) desk.LogAt(0,$"Infantry ready. Right-click a {goal} to send them.");
                 else if (rules.Versus) desk.LogAt(0,$"{f.Sites[0].Name} ready. {rules.Objective}");
                 else if (f==Company)
@@ -963,20 +950,12 @@ namespace Siltline
             void Mix(int v) { h = (h ^ (uint)v) * 1099511628211; }
             void Real(float v) => Mix(System.BitConverter.SingleToInt32Bits(v));
             Mix(Ticks); Mix(Winner); Mix((int)seed);
-            foreach (var f in sides)
-            {
-                if (!f.FreeTowns) continue;
-                Mix(f.VolunteersDue);
-                Mix(f.BookedAid?.Id ?? -1);
-                Mix(f.AidInTransit?.Id ?? -1);
-            }
             if (Rules.Towns)
             {
                 foreach (var f in sides) Mix(Score(f.Side));
                 foreach (var town in towns)
                 {
                     Mix(town.Owner); Mix(town.Claimant); Mix(town.Claim); Mix(town.Contested?1:0); Mix(town.Scoring); Mix(town.VacantSeconds);
-                    Mix(town.Called ? 1 : 0);
                 }
             }
             foreach (var f in sides)

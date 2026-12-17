@@ -241,7 +241,7 @@ namespace Siltline.Editor
                 if (model==Profile.FieldBus) { yield return model.FreeModel; yield break; }
                 yield return model.Model;
                 yield return model.RivalModel;
-                if (Profile.DistrictRole(model.Family)) yield return model.FreeModel;
+                if (Profile.HasDistrictModel(model.Family)) yield return model.FreeModel;
             }
 
             foreach (var model in Profile.Orders)
@@ -838,7 +838,7 @@ namespace Siltline.Editor
             float frozen=incoming.TripTick(0);
             Require(!incoming.Advance(game) && incoming.Blocked && incoming.UnloadLeft==held,
                 "blocked convoy advanced its delivery clock");
-            Require(incoming.TripTick(.75f)==frozen,"district service moved between blocked ticks");
+            Require(incoming.TripTick(.75f)==frozen,"delivery moved between blocked ticks");
             while (game.Ticks<Person.WreckTicks-1) game.AdvancePoseClock();
             Require(!game.FindBay(f,Role.Hauler,out var other) || other!=bay,"wreck released the bay early");
             Require(!game.TryExit(f,recruit,out _) || recruit.Start(0)!=gate,"recruits spawned through a wreck");
@@ -848,7 +848,7 @@ namespace Siltline.Editor
             incoming.Advance(game);
             Require(!incoming.Blocked && incoming.UnloadLeft==held-1,"convoy clock did not resume with the road");
             Require(incoming.TripTick(0)==frozen && incoming.TripTick(1)==frozen+1,
-                "district service jumped when the road reopened");
+                "delivery jumped when the road reopened");
             for (int i=0;i<due && incoming.Deliveries==0;i++) incoming.Advance(game);
             Require(incoming.Deliveries==1 && incoming.Position==spur.Position,"freight failed to resume after expiry");
         }

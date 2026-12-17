@@ -414,10 +414,10 @@ namespace Siltline.Editor
                     Require(union==Faction.Union && frontier==Faction.Frontier,$"factions reversed for Alder {alder}, viewer {viewer}");
                     foreach (var unit in Profile.SharedOrders)
                     {
-                        Require(unit.ModelFor(union)==unit.Model && !unit.RivalUniformFor(union) && unit.NameFor(union)==unit.Name,
+                        Require(unit.ModelFor(union)==unit.Model && !unit.SwapsUniform(union) && unit.NameFor(union)==unit.Name,
                             $"wrong Union livery for {unit.Family}, viewer {viewer}");
                         Require(unit.ModelFor(frontier)==(unit.Human ? unit.Model : unit.RivalModel) &&
-                            unit.RivalUniformFor(frontier)==unit.Human && unit.NameFor(frontier)==unit.RivalName,
+                            unit.SwapsUniform(frontier)==unit.Human && unit.NameFor(frontier)==unit.RivalName,
                             $"wrong Frontier livery for {unit.Family}, viewer {viewer}");
                     }
                 }
@@ -681,7 +681,14 @@ namespace Siltline.Editor
             foreach (var free in new[]{false,true})
             {
                 var role=unit.Family;
-                if (free && !Profile.DistrictRole(role)) continue;
+                if (free && !Profile.HasDistrictModel(role))
+                {
+                    Require(unit.ModelFor(Faction.FreeTowns)==unit.Model && !unit.SwapsUniform(Faction.FreeTowns),
+                        "Free Towns requested missing art for "+role);
+                    if (!unit.Human)
+                        Require(VehicleLibrary.For(unit,Faction.FreeTowns).Model==unit.Model,"wrong rebel chassis for "+role);
+                    continue;
+                }
                 var variant=free ? unit.FreeModel : unit.RivalModel;
                 var model=Resources.Load<GameObject>("Field/Models/"+unit.Model);
                 var rival=Resources.Load<GameObject>("Field/Models/"+variant);
@@ -833,16 +840,8 @@ namespace Siltline.Editor
             }
             var sheet=Resources.Load<Texture2D>("Field/Print_Free");
             Require(Resources.Load<Texture2D>("Field/Print").width==2048 && sheet.width==2768,"missing HUD sheets");
-            var portraits=FieldHud.AidPortraits();
-            var expected=new HashSet<string>(StringComparer.Ordinal);
-            foreach (var aid in DistrictAid.All)
-            {
-                expected.Add(aid.Model); expected.Add(aid.Building); expected.Add(aid.Crew); expected.Add(aid.Kit);
-            }
-            Require(expected.SetEquals(portraits.Keys) && portraits.Values.Distinct().Count()==portraits.Count &&
-                portraits.Values.All(r=>r.xMin>=2048 && r.xMax<=sheet.width && r.yMin>=0 && r.yMax<=sheet.height),
-                "district portraits missing, overlapping or outside the sheet");
-            foreach (var model in DistrictAid.All.Select(a=>a.Model).Append("Shunter"))
+            // The unused district transport meshes remain part of the art library.
+            foreach (var model in new[]{"DistrictBus","Logger","Passenger","Freight","Shunter"})
             {
                 var vehicle=Resources.Load<GameObject>("Field/Models/Free"+model);
                 Require(vehicle && vehicle.GetComponentInChildren<MeshFilter>(),"missing district transport "+model);

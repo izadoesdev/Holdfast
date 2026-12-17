@@ -11,7 +11,7 @@ namespace Siltline
         Move, Hold, Posture, Suppress, Mission, Garrison, Occupy, Man,
         Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam,
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
-        Priority, Deliver, Assign, Detach, CallAir, RecallAir, Strike, RingBell, BookAid,
+        Priority, Deliver, Assign, Detach, CallAir, RecallAir, Strike,
         ForceTarget, HoldFire, FireAtWill, Board, Unload
     }
 
@@ -36,7 +36,6 @@ namespace Siltline
         internal Site Site, Source;
         internal Structure House;
         internal int Value, Ticket;
-        internal DistrictAid ExpectedAid;
         internal Vector2 Point, Heading;
         internal float Yaw;
         internal bool Flag, Connect;
@@ -105,8 +104,6 @@ namespace Siltline
             bool accepted=true;
             switch (Kind)
             {
-                case Request.RingBell: result.Error=game.RingBell(Value,Flag,side); break;
-                case Request.BookAid: result.Error=game.BookAid(Value,Ticket,ExpectedAid,side); break;
                 case Request.CallAir: result.Error=game.CallAir(force,Ticket,Point); break;
                 case Request.RecallAir: result.Error=game.RecallAir(force,Ticket); break;
                 case Request.Strike: result.Error=game.OrderStrike(force,Ticket,Value); break;
@@ -132,7 +129,7 @@ namespace Siltline
                 case Request.Man: result.Error=game.Man(House,side); break;
                 case Request.Commission:
                     var type=(Works)Value;
-                    if (type==Works.Outpost && game.WatchError(force,Watch) is string reason)
+                    if (type==Works.Outpost && game.WatchError(Watch) is string reason)
                         return new Receipt { Error=reason };
                     int first=force.Works.Count;
                     result.Error=Connect
@@ -208,7 +205,6 @@ namespace Siltline
             w.Write(Heading.x); w.Write(Heading.y);
             w.Write(Yaw);
             w.Write(Flag); w.Write(Connect);
-            if (Kind==Request.BookAid) w.Write(ExpectedAid?.Id ?? -1);
             int watch=0;
             foreach (var role in Skirmish.WatchRoles)
                 if (Watch.Has(role)) watch|=1<<(int)role;
@@ -263,11 +259,8 @@ namespace Siltline
                 House=At(game.Structures,r.ReadInt32()), Value=r.ReadInt32(), Ticket=r.ReadInt32(),
                 Point=ReadPoint(r), Heading=ReadPoint(r), Yaw=r.ReadSingle(), Flag=ReadFlag(r), Connect=ReadFlag(r)
             };
-            // The other player may have changed the same delivery. Resolve that
-            // conflict when applying the order, including during a rejoin.
-            if (order.Kind==Request.BookAid) order.ExpectedAid=At(DistrictAid.All,r.ReadInt32());
             int watch=r.ReadInt32();
-            foreach (var role in game.Of(side).WatchRoles)
+            foreach (var role in Skirmish.WatchRoles)
             {
                 int bit=1<<(int)role;
                 if ((watch & bit)!=0) order.Watch=order.Watch.With(role,true);
@@ -317,20 +310,16 @@ namespace Siltline
                     if ((uint)Shape>(plan.Type==Works.Trench ? (uint)TrenchShape.Straight : 0u)) return false;
                     return plan.Placeable && (Connect ? !plan.Line && Path?.Count>=2 :
                         plan.Line ? Path?.Count>=2 : Path==null);
-                case Request.PostTeam: return Site!=null && game.Of(Side).IsWatchRole((Role)Value);
+                case Request.PostTeam: return Site!=null && Skirmish.IsWatchRole((Role)Value);
                 case Request.Medic: return Site!=null;
                 case Request.Care: return Unit!=null && Site!=null;
                 case Request.Base: case Request.Priority: return (uint)Value<game.Of(Side).Sites.Count;
                 case Request.Recruit: return (uint)Value<Profile.Orders.Length && game.Of(Side).Offers(Profile.Orders[Value]);
-                case Request.RingBell: return game.Of(Side).FreeTowns && (uint)Value<game.Towns.Count;
-                case Request.BookAid: return game.Of(Side).FreeTowns && Ticket>0 &&
-                    (ExpectedAid==null || ExpectedAid.Available(game.Map.Layout)) &&
-                    (Value==-1 || (uint)Value<DistrictAid.All.Length && DistrictAid.All[Value].Available(game.Map.Layout));
                 case Request.Assign: return Unit!=null && Source!=null && (Target!=null ^ Site!=null);
                 case Request.Deliver: return Target!=null ^ Site!=null;
-                case Request.CallAir: return Ticket>=0 && game.Of(Side).OffersReaper;
-                case Request.RecallAir: return Ticket>0 && game.Of(Side).OffersReaper;
-                case Request.Strike: return Ticket>0 && Value>=0 && game.Of(Side).OffersReaper;
+                case Request.CallAir: return Ticket>=0;
+                case Request.RecallAir: return Ticket>0;
+                case Request.Strike: return Ticket>0 && Value>=0;
                 default: return Kind<=Request.Detach;
             }
         }

@@ -202,11 +202,8 @@ namespace Siltline.Editor
             var call=new BattleOrder(Request.CallAir) { Side=-1, Point=station };
             var district=new Skirmish(flat,rules.With(supplies:Sortie.Price,alderFaction:Faction.FreeTowns),17) { Viewer=-1 };
             foreach (var order in new[]{new BattleOrder(Request.Recruit,value:(int)Role.Specialist),
-                new BattleOrder(Request.Recruit,value:(int)Role.IFV),
                 new BattleOrder(Request.Mission,district.Groups[0]),
-                new BattleOrder(Request.Watch,flag:true){Watch=PostRoster.Empty.With(Role.Mortar,true)},
-                new BattleOrder(Request.PostTeam,value:(int)Role.Sniper,flag:true){Site=district.Company.Sites[0]},
-                new BattleOrder(Request.CallAir){Point=station}})
+                new BattleOrder(Request.PostTeam,value:(int)Role.Tank,flag:true){Site=district.Company.Sites[0]}})
             {
                 Require(!order.Apply(district).Ok,"District accepted a restricted order");
                 try { Transfer(district,district,order); Require(false,"District packet accepted for "+order.Kind); }
@@ -214,6 +211,14 @@ namespace Siltline.Editor
             }
             Require(Transfer(district,district,call).Apply(district).Ok && district.Rival.Air.Active &&
                 !district.Company.Air.Active,"Union opponent lost its flight");
+            var watch=PostRoster.Empty.With(Role.Mortar,true).With(Role.Sniper,true);
+            var request=Transfer(district,district,new BattleOrder(Request.Watch,flag:true){Watch=watch});
+            Require(request.Watch.Has(Role.Mortar) && request.Watch.Has(Role.Sniper) &&
+                district.WatchError(request.Watch)==null,"Rebel outpost lost its watch roles");
+            var flight=Transfer(district,district,new BattleOrder(Request.CallAir){Point=station});
+            Require(flight.Apply(district).Ok && district.Company.Air.Active && district.Company.Supplies==0 &&
+                !flight.Apply(district).Ok && district.Rival.Air.Active,"Rebel air dispatch or ticket mismatch");
+            district.Company.Supplies=district.Company.UnitCost(Role.Drone);
             district.Company.Personnel=Profile.Roster[(int)Role.Drone].Personnel;
             var drone=new BattleOrder(Request.Recruit,value:(int)Role.Drone);
             Require(Transfer(district,district,drone).Apply(district).Ok && district.Company.Queue[0].Role==Role.Drone,

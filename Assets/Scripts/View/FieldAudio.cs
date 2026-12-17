@@ -894,25 +894,12 @@ namespace Siltline
             // Use the same interpolated movement and offline hold as FieldView.
             bool offline = game.Sites[0].Lost;
             var arrival = game.Inbound;
+            var truck=Profile.Roster[(int)Role.Hauler];
             if (arrival.Visible)
             {
                 var at = offline ? arrival.Position : Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
-                var truck=Profile.Roster[(int)Role.Hauler];
                 var delivery=new Motion(at,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded,idle:offline);
-                var aid=game.Own.AidInTransit;
-                // A road booking replaces the truck. A rail booking accompanies it.
-                if (game.Own.RoadCarrier==null) Add(rig,int.MaxValue,truck,delivery,duck);
-                if (aid!=null)
-                {
-                    if (aid.Route==AidRoute.Rail)
-                    {
-                        var cab=FieldView.RailAt(arrival.TripTick(fraction));
-                        var step=FieldView.RailAt(arrival.TripTick(1))-FieldView.RailAt(arrival.TripTick(0));
-                        delivery=new Motion(cab.Ground(),Vector2.right,step.magnitude/Skirmish.Step,
-                            arrival.State,arrival.Loaded,idle:offline);
-                    }
-                    Add(rig,int.MaxValue/2-aid.Id,truck,delivery,duck,aid.Traction);
-                }
+                Add(rig,int.MaxValue,truck,delivery,duck);
             }
             for (int i = 0; i < game.Sites.Count; ++i)
             {
@@ -922,15 +909,14 @@ namespace Siltline
                 bool idle=offline || run.Idle;
                 var at = idle ? run.Position : Vector2.Lerp(run.Previous,run.Position,fraction);
                 var facing=idle ? run.Facing : Vector2.Lerp(run.PreviousFacing,run.Facing,fraction).normalized;
-                Add(rig,int.MaxValue-1-i,Profile.Roster[(int)Role.Hauler],new Motion(at,facing,run.Speed,run.State,run.Loaded,idle:idle),duck);
+                Add(rig,int.MaxValue-1-i,truck,new Motion(at,facing,run.Speed,run.State,run.Loaded,idle:idle),duck);
             }
-
         }
 
-        void Add(FieldCamera rig,int key,Profile profile,in Motion pose,float duck,VehicleSpec machine=null)
+        void Add(FieldCamera rig,int key,Profile profile,in Motion pose,float duck)
         {
             var role=profile.Family;
-            machine??=VehicleLibrary.For(profile,key<0 ? game.Of(game.ContactSide(-key-1)).Faction : game.Own.Faction);
+            var machine=VehicleLibrary.For(profile,key<0 ? game.Of(game.ContactSide(-key-1)).Faction : game.Own.Faction);
             var (gain,pan,distance,ground)=Place(rig,pose.Position);
             float air=Muffle(distance), level=gain*machine.Volume*duck;
             var body=Trace(pose.Position,height:1.1f);

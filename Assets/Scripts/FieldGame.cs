@@ -14,7 +14,7 @@ namespace Siltline
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
-        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel, RingBell, RingAndKeep,
+        SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
         Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, SendSupply, FindGround, Care, Posture,
@@ -22,7 +22,7 @@ namespace Siltline
         FindReport, VisitReport, NextAlert, ReturnView, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanPreset, LanTeams, LanFaction, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
-        TrenchShape, Support, Aid, AidSelect, BookAid, LocateAid, RefundOnly,
+        TrenchShape, Support, RefundOnly,
         Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo
     }
 
@@ -741,8 +741,7 @@ namespace Siltline
         static bool CommandHeld => Keyboard.current is Keyboard k &&
             (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
 
-        bool AirShortcut(Keyboard k) => k.yKey.wasPressedThisFrame &&
-            (InAir || !k.altKey.isPressed && Game.Own.OffersReaper);
+        bool AirShortcut(Keyboard k) => k.yKey.wasPressedThisFrame && (InAir || !k.altKey.isPressed);
 
         // Measure the previous Update interval, independent of captureFramerate
         // and the gameplay time caps. Background time never enters percentiles.
@@ -975,7 +974,7 @@ namespace Siltline
             Rig.SpinLocked = Mode == Tool.Build && !Plan.Line;
             bool readKeys=acceptInput && keyboard!=null && (wasModal || !CommandHeld);
             var drawers=readKeys && !wasModal && !InAir ?
-                new DrawerKeys(keyboard,Rig.SpinLocked,Game.Own.FreeTowns) : default;
+                new DrawerKeys(keyboard,Rig.SpinLocked) : default;
             // While riding along with someone, the wheel zooms on them, not on the cursor.
             Rig.ZoomOnFocus = Following || Prefs.Anchor.Enabled;
             // Give the menu its opening frame, including a drag or wheel sample
@@ -990,7 +989,7 @@ namespace Siltline
                 // Hits still describe the previous draw. Let the camera classify a
                 // covered scroll as panel input without moving the field underneath.
                 bool covered=drawers.Chart ||
-                    (drawers.Recruit || drawers.Build || drawers.Aid) && hud.OverDrawer(Pointer) ||
+                    (drawers.Recruit || drawers.Build) && hud.OverDrawer(Pointer) ||
                     drawers.Traffic && hud.OverRadio(Pointer);
                 if (covered && Rig.Grabbing) Rig.CancelNavigation();
                 bool blockPointer=hud.SupplyOpen ?
@@ -1366,16 +1365,15 @@ namespace Siltline
         // Read once before steering, dispatch in the usual order around number keys.
         readonly struct DrawerKeys
         {
-            public readonly bool Rotate,Recruit,Chart,Unload,Aid,Build,Traffic;
+            public readonly bool Rotate,Recruit,Chart,Unload,Build,Traffic;
 
-            public DrawerKeys(Keyboard k,bool placing,bool freeTowns)
+            public DrawerKeys(Keyboard k,bool placing)
             {
                 bool r=k.rKey.wasPressedThisFrame;
                 Rotate=r && placing;
                 Recruit=r && !placing;
                 Chart=k.mKey.wasPressedThisFrame;
                 Unload=k.uKey.wasPressedThisFrame && k.shiftKey.isPressed;
-                Aid=freeTowns && k.kKey.wasPressedThisFrame;
                 Build=k.zKey.wasPressedThisFrame;
                 Traffic=k.lKey.wasPressedThisFrame;
             }
@@ -1547,7 +1545,6 @@ namespace Siltline
             if (k.homeKey.wasPressedThisFrame) Act(Action.LocateBase);
             if (k.backquoteKey.wasPressedThisFrame) Act(Action.Overview);
             if (drawers.Chart) Act(Action.Chart);
-            if (drawers.Aid) Act(Action.Aid);
             if (drawers.Build) Act(Action.Build);
             if (drawers.Traffic) Act(Action.Traffic);
             if (k.iKey.wasPressedThisFrame && First != null && InspectionCurrent)
@@ -1625,7 +1622,7 @@ namespace Siltline
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
             // A sidebar destination replaces the popup on the first click.
             if (House!=null && click && !order && hit.action is Action.Menu or Action.Back or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
-                Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab or Action.Aid)
+                Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab)
                 House=null;
             if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
             {
@@ -2150,7 +2147,6 @@ namespace Siltline
                     break;
                 case Action.ToggleUnit: hud.ToggleUnit(); break;
                 case Action.ToggleRoster:
-                case Action.Aid when Game.Own.FreeTowns:
                 case Action.ToggleScore:
                 case Action.Traffic:
                 case Action.Chart:
@@ -2175,24 +2171,6 @@ namespace Siltline
                     Cancel();
                     Minimal=false;
                     if (next<=last) hud.ShowOrders(next);
-                    break;
-                }
-                case Action.AidSelect:
-                    if (hud.OpenPanel==Action.Aid) hud.BrowseAid(id);
-                    break;
-                case Action.LocateAid:
-                    if (View.AidPosition is Vector3 arrival)
-                    {
-                        BeginNavigation();
-                        Rig.Frame(arrival.Ground(),24);
-                    }
-                    break;
-                case Action.BookAid:
-                {
-                    var (delivery,aid,booked)=hud.DisplayedAid;
-                    if (hud.OpenPanel!=Action.Aid || aid==null) break;
-                    Result(Order(new(Request.BookAid,value:id<0 ? -1 : aid.Id){Ticket=delivery,ExpectedAid=booked}).Error,
-                        id<0 ? "Standard delivery restored" : aid.Name+" requested");
                     break;
                 }
                 case Action.Outpost:
@@ -2362,10 +2340,6 @@ namespace Siltline
                 case Action.LocateBase:
                     BeginNavigation();
                     Rig.Frame(Game.BasePosition(id));
-                    break;
-                case Action.RingBell: case Action.RingAndKeep:
-                    Result(Order(new(Request.RingBell,value:id,flag:action==Action.RingAndKeep)).Error,
-                        "Volunteers requested from "+Game.Towns[id].Name);
                     break;
                 case Action.Town:
                 case Action.TownLabel:

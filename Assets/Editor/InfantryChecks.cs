@@ -44,7 +44,7 @@ namespace Siltline.Editor
             foreach (var model in Profile.Roster)
             foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
             {
-                if (!model.Human || faction==Faction.FreeTowns && !Profile.DistrictRole(model.Family)) continue;
+                if (!model.Human) continue;
                 var body=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+model.Model));
                 var baked=new Mesh();
                 try

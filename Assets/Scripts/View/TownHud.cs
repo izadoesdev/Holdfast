@@ -42,19 +42,6 @@ namespace Siltline
             play.VehiclesOnly ? "  /  Right-click to move. Only infantry can hold flags." :
             "  /  Click to look, right-click to move");
 
-        bool BellButton(ref Rect row,int index)
-        {
-            if (!Game.Own.FreeTowns || !Game.Towns[index].CanRingFor(Game.Viewer)) return false;
-            row.width-=116;
-            bool keep=Game.BusAt(Game.Towns[index]);
-            StationButton(new Rect(row.xMax+4,row.y+2,112,row.height-4),keep?"Ring & keep":"Ring the bell",
-                keep?Action.RingAndKeep:Action.RingBell,index,keep?calm:amber,Phrase(keep
-                    ? "Command bus parked. Keep the flag and call {0} volunteers on the next delivery. Once per town."
-                    : "Release the flag for {0} volunteers. Park a command bus here to keep it. Once per town.",
-                DeliverySchedule.FirstRecruits));
-            return true;
-        }
-
         string TownTime(int seconds) => seconds<3600 ? Minutes(seconds) :
             Join(Number(seconds/60),seconds%60<10 ? ":0" : ":",Number(seconds%60));
 

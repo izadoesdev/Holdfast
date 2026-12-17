@@ -504,15 +504,15 @@ namespace Siltline
         public static readonly Role[] WatchRoles =
             { Role.Line, Role.Guard, Role.Mortar, Role.Medic, Role.Sniper, Role.AntiArmor, Role.Engineer };
 
+        internal static bool IsWatchRole(Role role) => System.Array.IndexOf(WatchRoles,role)>=0;
+
         // The entire roster must fit the physical seats. Temporary
         // shortages (including unit slots) are handled when the FOB dispatches.
-        public string WatchError(PostRoster watch) => WatchError(Own,watch);
-
-        internal string WatchError(Force f,PostRoster watch)
+        public string WatchError(PostRoster watch)
         {
             if (Winner!=0) return "Battle over";
             int supported=0;
-            foreach (var role in f.WatchRoles)
+            foreach (var role in WatchRoles)
                 if (watch.Has(role)) ++supported;
             if (supported!=watch.Slots) return "Choose an outpost team";
             return watch.Seats>PostRoster.Capacity ? $"Needs {watch.Seats} seats / {PostRoster.Capacity} available" : null;
@@ -522,7 +522,7 @@ namespace Siltline
         {
             if (job==null || job.Type!=Works.Outpost || !PlayerSide(job.Side) || !Of(job.Side).Works.Contains(job))
                 return "Outpost plan unavailable";
-            if (WatchError(Of(job.Side),watch) is string reason) return reason;
+            if (WatchError(watch) is string reason) return reason;
             job.Watch=watch;
             return null;
         }
@@ -565,7 +565,7 @@ namespace Siltline
         {
             if (Winner!=0) return "Battle over";
             if (!AvailablePost(post)) return "Outpost unavailable";
-            if (!Of(post.Side).IsWatchRole(role)) return "Choose an outpost team";
+            if (!IsWatchRole(role)) return "Choose an outpost team";
             var crew=CrewOf(post.Host);
             var request=RequestFor(crew,role);
             if (on)

@@ -29,8 +29,6 @@ namespace Siltline
         {
             ResetControl();
             detailGroup=null;
-            AidSelection=DistrictAid.Bus;
-            DisplayedAid=default;
             for (int tab=2;tab<tabs.Length;tab++)
                 recruitCards[tab]=System.Array.FindAll(tabs[tab].cards,c=>Game.Own.Offers(Profile.Orders[c.Id]));
             stationVehicles=System.Array.FindAll(baseVehicles,Game.Own.Offers);
@@ -39,8 +37,6 @@ namespace Siltline
 
         internal void ShowPanel(Action action)
         {
-            if (action==Action.Aid && (Game.Own.BookedAid ?? Game.Own.NextAid) is DistrictAid service)
-                AidSelection=service;
             page=action;
             SetVerticesDirty();
         }
@@ -433,10 +429,8 @@ namespace Siltline
             SupportButton(new Rect(left,nav.y,nav.xMax-left,NavRow));
             left=x;
             nav.y+=NavRow;
-            float linkWidth=DockWidth/(Game.Own.FreeTowns?3:2);
-            Link(linkWidth,"Map",Action.Chart,"District, control and supply maps   M");
-            Link(linkWidth,"Radio",Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
-            if (Game.Own.FreeTowns) Link(linkWidth,"Aid",Action.Aid,"Choose people or supplies for a delivery   K");
+            Link(DockWidth/2,"Map",Action.Chart,"District, control and supply maps   M");
+            Link(DockWidth/2,"Radio",Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
             if (companyHidden && !Dispatches && FieldLayer!=MapLayer.Field)
             {
                 var pin=new Rect(x+1,DrawerTop,DockWidth-1,36);
@@ -466,7 +460,7 @@ namespace Siltline
                 Text(value,left,y+21,20,tint,Type.Heavy,max:right-left);
             }
             string incoming=PeopleCount(f.NextRecruits);
-            string load=Join(Phrase("Next delivery brings {0} supplies and ",f.NextStores),
+            string load=Join(Phrase("Next delivery brings {0} supplies and ",DeliverySchedule.Stores),
                 incoming,Phrase(" / Then every {0}s",Game.Inbound.Interval));
             Stock(0,105,"SUPPLIES",Number((int)Game.Supplies),11,white,load);
             Stock(105,94,"PEOPLE",Number(Game.Personnel),12,white,
@@ -543,11 +537,6 @@ namespace Siltline
             Shade(new Rect(x-10,panel.y,10,panel.height),Fade(ink,0),shadow);
             PanelPlate(panel,ground);
             var body=new Rect(x+12,panel.y+6,DockWidth-24,panel.height-16);
-            if (page==Action.Aid)
-            {
-                AidPanel(body);
-                return;
-            }
             if (ExpandedMap && layer!=MapLayer.Field)
             {
                 LayerPanel(body);
@@ -695,12 +684,11 @@ namespace Siltline
             {
                 var town=Game.Towns[i];
                 var row=new Rect(area.x,y+i*pitch,area.width,pitch-2);
-                bool bell=BellButton(ref row,i);
                 bool hot=Hitbox(row,Action.Town,TownHint(town),i);
                 Paint(row,hot?raised:slate);
                 Block(row.x,row.y,3,row.height,OwnerTint(town.Owner));
-                Text(town.Name,row.x+12,row.center.y,16,white,Type.Heavy,max:bell ? row.width-65 : 140);
-                Text(TownStatus(town),row.xMax-8,row.center.y,15,town.Contested?amber:quiet,align:Align.Right,max:bell ? 50 : 144);
+                Text(town.Name,row.x+12,row.center.y,16,white,Type.Heavy,max:140);
+                Text(TownStatus(town),row.xMax-8,row.center.y,15,town.Contested?amber:quiet,align:Align.Right,max:144);
             }
         }
 
@@ -742,7 +730,7 @@ namespace Siltline
         {
             bool plans=Cards[0].Command==Action.Blueprint;
             bool placing=plans && play.Mode==Tool.Build;
-            var grid=new OrderGrid(area,Cards.Length,Tab==2,plans,Tab==SupportTab && Game.Own.OffersReaper);
+            var grid=new OrderGrid(area,Cards.Length,Tab==2,plans,Tab==SupportTab);
             if (grid.Flight.height>0) SupportOrders(grid.Flight);
             // Share scans across cards, never across HUD updates (even when paused).
             if (plans)
@@ -840,8 +828,6 @@ namespace Siltline
             if (unit.Family==Role.Sniper) return Join(PairRoles(unit),". ",description);
             if (Game.Own.FreeTowns && unit.Family==Role.Guard) return "Two town guards and three volunteers.";
             if (Game.Own.FreeTowns && unit.Family==Role.AntiArmor) return "One launcher, one town guard and one volunteer.";
-            if (unit==Profile.FieldBus && Game.Rules.Towns)
-                return Join(description," Park at a town to ring its bell without losing the flag.");
             if (unit.Family==Role.Hauler && Game.Own.Faction==Faction.Frontier)
                 return Phrase("Park off road with stores and no delivery job for aid and radio within {0} m.",Game.Own.TruckReach);
             return unit.Family==Role.Workshop ? Join(Phrase("+{0}% construction speed. ",Game.Own.WorkshopPercent),description) : description;
@@ -854,8 +840,7 @@ namespace Siltline
                 Phrase("{0}s  /  Next arrival unchanged",inbound.UpgradedInterval));
         }
 
-        string VehiclePurpose(Profile unit) => unit==Profile.FieldBus ? Game.Rules.Towns ?
-            "Keep the flag when calling volunteers" : "Park to extend radio coverage" :
+        string VehiclePurpose(Profile unit) => unit==Profile.FieldBus ? "Park to extend radio coverage" :
             unit.Family switch
             {
                 Role.Hauler => "Resupply units and bases",
@@ -1906,7 +1891,11 @@ namespace Siltline
             // Art/bake.py packs the heads in people.LIVERY order. Use the
             // reported identity, just like the name and rank on this card.
             var member=g.Stats.Member(index);
-            int slot=InfantryIndex(member.Family)*12+FieldView.Individual.Head(p.Key);
+            // The Free Towns face sheet has no separate marksman or mortar row.
+            var role=member.Family;
+            if (Game.Own.FreeTowns && !Profile.HasDistrictModel(role))
+                role=role==Role.Sniper ? Role.Scout : Role.Guard;
+            int slot=InfantryIndex(role)*12+FieldView.Individual.Head(p.Key);
             Paint(frame,Color.white,new Rect(4+slot%16*128,3204+slot/16*128,120,120));
         }
 

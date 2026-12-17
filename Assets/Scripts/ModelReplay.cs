@@ -88,7 +88,6 @@ namespace Siltline
         static IEnumerator FreeTownsChecks(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
         {
             field.Act(Action.District,(int)District.Frostmill);
-            // Leave the other seat idle so the route and payout checks can span several minutes.
             field.Restart(new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Faction.FreeTowns));
             field.Act(Action.Pause);
             var game=field.Game;
@@ -116,91 +115,23 @@ namespace Siltline
                 }
             });
             field.Act(Action.Back);
-            var canvas=hud.canvas;
-            var services=new[]{DistrictAid.Bus,DistrictAid.Passenger,DistrictAid.Logger,DistrictAid.Freight};
-            DistrictAid Book(int ticket)
-            {
-                var service=services[ticket-1];
-                Require(field.Order(new BattleOrder(Request.BookAid,value:service.Id){Ticket=ticket}).Error);
-                return service;
-            }
-            static Transform Vehicle(string model)
-            {
-                var vehicle=GameObject.Find("Free"+model);
-                Require(vehicle ? null : "No rendered "+model);
-                var body=vehicle.transform;
-                return body.parent && body.parent.name==body.name ? body.parent : body;
-            }
-            var aid=Book(1);
-            for (int delivery=1;delivery<=services.Length;delivery++)
-            {
-                string key=aid.Model;
-                int limit=game.Ticks+Production.TicksPerSecond*60;
-                void AdvanceTo(int tick)
-                {
-                    while (game.Ticks<tick && game.Winner==0) game.Tick();
-                    Require(game.Ticks==tick ? null : "Battle ended before "+key);
-                }
-                while (game.Inbound.UnloadLeft>1 && game.Ticks<limit) AdvanceTo(game.Ticks+1);
-                Require(game.Company.AidInTransit==aid && game.Inbound.UnloadLeft==1 ? null : "Missing arrival "+key);
-                yield return null;
-                var body=Vehicle(key);
-                field.Act(Action.Aid);
-                yield return null;
-                Canvas.ForceUpdateCanvases();
-                Require(hud.AidSelection==aid && hud.HasPanelControl(Action.LocateAid,0) ? null : "Cannot locate "+key);
-                if (aid.Route==AidRoute.Road)
-                {
-                    var train=aid==DistrictAid.Bus ? DistrictAid.Passenger : DistrictAid.Freight;
-                    Require(hud.HasPanelControl(Action.AidSelect,train.Id) ? null : "No rail option for "+key);
-                    field.Act(Action.AidSelect,train.Id);
-                    Require(hud.AidSelection==train && game.Company.BookedAid==null &&
-                        game.Company.AidInTransit==aid ? null : "Rail preview changed the delivery");
-                }
-                field.Act(Action.LocateAid);
-                yield return null;
-                var screen=lens.WorldToViewportPoint(body.position);
-                Require(screen.x>0 && screen.x<.8f && screen.y>0 && screen.y<1 ? null : key+" outside view "+screen);
-                if (delivery==2) Save(lens,target,"FreeArrival");
-                field.Act(Action.Back);
-                canvas.enabled=false;
-                yield return null;
-                Photo(lens,target,"Free"+key,body);
-                var engine=aid.Route==AidRoute.Rail ? Vehicle("Shunter") : null;
-                if (engine) Photo(lens,target,"Free"+key+"Pair",body,engine);
-                canvas.enabled=true;
-                int people=game.Personnel, expected=game.Company.NextRecruits;
-                float supplies=game.Supplies+DeliverySchedule.Stores+aid.Stores;
-                AdvanceTo(game.Ticks+1);
-                Require(game.Inbound.Deliveries==delivery && game.Personnel==people+expected &&
-                    game.Supplies==supplies ? null : key+" paid the wrong load");
-                var next=delivery<services.Length ? Book(delivery+1) : null;
-                int departed=game.Ticks+DeliverySchedule.TravelTicks+1;
-                AdvanceTo(game.Ticks+DeliverySchedule.TravelTicks/2);
-                yield return null;
-                Require(body && game.Company.AidInTransit==aid && game.Company.BookedAid==next ?
-                    null : key+" replaced during return");
-                AdvanceTo(departed);
-                yield return null;
-                yield return null;
-                Require(!body && !engine && game.Company.AidInTransit==null && game.Company.BookedAid==next ?
-                    null : key+" left the wrong vehicle or booking after departure");
-                aid=next;
-                if (delivery==1)
-                {
-                    field.Rig.Frame(bus.Position,13);
-                    yield return null;
-                    Save(lens,target,"FreeVolunteers");
-                    field.Act(Action.Chart);
-                    yield return null;
-                    Canvas.ForceUpdateCanvases();
-                    Save(lens,target,"FreeBell");
-                    Require(hud.HasPanelControl(Action.RingAndKeep,0) ? null : "Branik failed to cover the flag");
-                    field.Act(Action.RingAndKeep,0);
-                    Require(town.Called && town.Income==1 ? null : "Volunteers surrendered a staffed flag");
-                    field.Act(Action.Back);
-                }
-            }
+            int before=game.Company.Personnel;
+            float supplies=game.Company.Supplies;
+            int first=DeliverySchedule.First*Production.TicksPerSecond;
+            while (game.Ticks<first-1 && game.Winner==0) game.Tick();
+            Require(game.Inbound.UnloadLeft==1 && game.Company.Personnel==before ? null : "Early or missing convoy");
+            field.Rig.Frame(game.Inbound.Position,17);
+            yield return null;
+            Save(lens,target,"FreeArrival");
+            game.Tick();
+            Require(game.Inbound.Deliveries==1 && game.Company.Personnel==before+DeliverySchedule.FirstRecruits &&
+                game.Company.Supplies==supplies+DeliverySchedule.Stores ? null : "Incorrect opening load");
+            while (game.Ticks<(Town.Seconds+1)*Production.TicksPerSecond && game.Winner==0) game.Tick();
+            Require(town.Scoring==1 && game.Company.NextRecruits==DeliverySchedule.Recruits ?
+                null : "Volunteers did not secure normal town income");
+            field.Rig.Frame(bus.Position,13);
+            yield return null;
+            Save(lens,target,"FreeVolunteers");
 
             // A volunteer fills the second slot in a Town guard section. The
             // replacement arrives at the base before the desk learns their name.

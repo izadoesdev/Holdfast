@@ -253,7 +253,7 @@ namespace Siltline
                 Input();
                 yield return null;
                 Frame(Panel.Field);
-                if (battle==0) yield return DistrictOrders(lens);
+                if (battle==0) yield return DistrictOrders();
                 Input(Key.Space);
                 yield return null;
                 Frame(Panel.Field);
@@ -262,8 +262,7 @@ namespace Siltline
                 {
                     phase="local menu";
                     var game=field.Game;
-                    bool mortar=game.Company.Offers(Role.Mortar);
-                    var crew=game.StageCheck(1,mortar ? Role.Mortar : Role.Scout,game.Company.Yard);
+                    var crew=game.StageCheck(1,Role.Mortar,game.Company.Yard);
                     Input(click:Action.ToggleRoster);
                     yield return null;
                     Input();
@@ -274,7 +273,7 @@ namespace Siltline
                     Input();
                     yield return null;
                     Frame(Panel.Field);
-                    Input(click:mortar ? Action.AimMission : Action.OccupyTrench);
+                    Input(click:Action.AimMission);
                     yield return null;
                     Input();
                     yield return null;
@@ -282,7 +281,7 @@ namespace Siltline
                     Input(click:Action.Menu);
                     yield return null;
                     Frame(Panel.Pause);
-                    Check(field.Mode==(mortar ? Tool.AimMission : Tool.Occupy),"opening the menu cancelled the tool");
+                    Check(field.Mode==Tool.AimMission,"opening the menu cancelled the tool");
                     game.Groups[crew.Id].Safe=true;
                     Input();
                     yield return null;
@@ -362,7 +361,7 @@ namespace Siltline
             Frame(Panel.Field);
         }
 
-        IEnumerator DistrictOrders(Camera lens)
+        IEnumerator DistrictOrders()
         {
             phase="district";
             var game=field.Game;
@@ -372,72 +371,28 @@ namespace Siltline
             yield return FieldClick(Action.Support);
             steady("Support");
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Hauler) &&
-                hud.HasPanelControl(Action.Buy,(int)Role.Workshop)!=free &&
-                hud.HasPanelControl(Action.Buy,(int)Role.Ambulance)!=free &&
+                hud.HasPanelControl(Action.Buy,(int)Role.Workshop) &&
+                hud.HasPanelControl(Action.Buy,(int)Role.Ambulance) &&
                 hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId)==free &&
-                hud.HasPanelControl(Action.AirView,0)!=free,"wrong faction choices in Support");
-            if (free)
-            {
-                Input(Key.Y);
-                yield return null;
-                Input();
-                yield return null;
-                Check(hud.OpenPanel==Action.Support,"Y opened a district flight");
-            }
+                hud.HasPanelControl(Action.AirView,0),"wrong faction choices in Support");
+            var truck=hud.ControlCenter(Action.Buy,(int)Role.Hauler);
+            int queued=game.Company.Queue.Count;
+            yield return PlayerCheck.RefocusRight(field,mouse,truck);
+            Check(hud.OpenPanel==Action.Support && hud.Hit(truck,out _)==(Action.Buy,(int)Role.Hauler) &&
+                game.Company.Queue.Count==queued,"refocus activated or covered the truck order");
+            steady("Support refocus");
             yield return FieldClick(Action.Recruit);
             yield return FieldClick(Action.Tab,3);
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Warden) && hud.HasPanelControl(Action.Buy,(int)Role.Mole) &&
-                hud.HasPanelControl(Action.Buy,(int)Role.Tank)!=free && hud.HasPanelControl(Action.Buy,(int)Role.IFV)!=free &&
-                hud.HasPanelControl(Action.Buy,(int)Role.AFV)!=free,"wrong faction choices in Vehicles");
+                hud.HasPanelControl(Action.Buy,(int)Role.Tank) && hud.HasPanelControl(Action.Buy,(int)Role.IFV) &&
+                hud.HasPanelControl(Action.Buy,(int)Role.AFV),"wrong faction choices in Vehicles");
             yield return FieldClick(Action.Tab,2);
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Scout)==free && !hud.HasPanelControl(Action.Buy,(int)Role.Specialist) &&
-                hud.HasPanelControl(Action.Buy,(int)Role.Mortar)!=free && hud.HasPanelControl(Action.Buy,(int)Role.Sniper)!=free &&
+                hud.HasPanelControl(Action.Buy,(int)Role.Mortar) && hud.HasPanelControl(Action.Buy,(int)Role.Sniper) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.AntiArmor),"wrong faction choices in Infantry");
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Drone) && hud.Keys,"missing survey or drone crew");
             steady("Infantry orders");
             yield return FieldClick(Action.Recruit);
-            Check(hud.HasPanelControl(Action.Aid,0)==free && game.Company.BookedAid==null,
-                "wrong aid access or stale booking");
-            if (free)
-            {
-                yield return FieldClick(Action.Aid);
-                steady("Aid");
-                var booking=hud.ControlCenter(Action.BookAid);
-                yield return PlayerCheck.RefocusRight(field,mouse,booking);
-                Check(hud.OpenPanel==Action.Aid && hud.Hit(booking,out _)==(Action.BookAid,0) && game.Company.BookedAid==null,
-                    "refocus activated or covered the aid booking");
-                steady("Aid refocus");
-                yield return FieldClick(Action.BookAid);
-                Check(game.Company.BookedAid==DistrictAid.Bus,"district bus booking ignored");
-                yield return FieldClick(Action.AidSelect,DistrictAid.Logger.Id);
-                Check(hud.AidSelection==DistrictAid.Logger && game.Company.BookedAid==DistrictAid.Bus,
-                    "preview replaced a booked delivery");
-                bool rail=game.Map.Layout.Id==District.Frostmill;
-                Check(hud.HasPanelControl(Action.AidSelect,DistrictAid.Freight.Id)==rail,"wrong district rail access");
-                if (rail)
-                {
-                    yield return FieldClick(Action.AidSelect,DistrictAid.Freight.Id);
-                    Check(hud.AidSelection==DistrictAid.Freight && game.Company.BookedAid==DistrictAid.Bus,
-                        "changing route changed the load or booking");
-                }
-                yield return FieldClick(Action.BookAid);
-                Check(game.Company.BookedAid==(rail ? DistrictAid.Freight : DistrictAid.Logger),
-                    "confirmed vehicle did not match the preview");
-                PlayerCheck.Save(lens,lens.targetTexture,"DistrictAid");
-                yield return FieldClick(Action.Back);
-                Check(hud.OpenPanel==Action.Ground && game.Company.BookedAid!=null,"closing lost the booked load");
-            }
-            Input(Key.K);
-            yield return null;
-            Frame(Panel.Field);
-            if (free)
-            {
-                yield return FieldClick(Action.BookAid,-1);
-                steady("Reopen Aid with K");
-                Check(game.Company.BookedAid==null,"aid cancellation ignored");
-                yield return FieldClick(Action.Back);
-            }
-            else Check(!hud.HasPanelControl(Action.BookAid,0),"Union could book district aid");
             steady("Close district orders");
             Check(hud.OpenPanel==Action.Ground && field.Paused && game.Ticks==paused,
                 "district orders left a drawer open or advanced paused time");

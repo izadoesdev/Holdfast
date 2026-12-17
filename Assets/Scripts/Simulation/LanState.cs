@@ -122,7 +122,7 @@ namespace Siltline
             foreach (var town in towns)
             {
                 h.Add(town.Owner); h.Add(town.Claimant); h.Add(town.Claim); h.Add(town.Contested);
-                h.Add(town.Scoring); h.Add(town.VacantSeconds); h.Add(town.Abandoned); h.Add(town.Called);
+                h.Add(town.Scoring); h.Add(town.VacantSeconds); h.Add(town.Abandoned);
             }
 
             foreach (var f in sides)
@@ -251,7 +251,6 @@ namespace Siltline
             public void Economy(Force f)
             {
                 Add(f.Side); Add(f.LastTicket); Add(f.Supplies); Add(f.Personnel); Add(f.Reserved); Add(f.Count); Add(f.Built);
-                if (f.FreeTowns) { Add(f.VolunteersDue); Add(f.BookedAid?.Id ?? -1); Add(f.AidInTransit?.Id ?? -1); }
                 Add(f.Air.Ticket); Add(f.Air.End); Add(f.Air.ReadyAt); Add(f.Air.Station);
                 Add((int)f.Air.Strike); Add(f.Air.Contact); Add(f.Air.Impact);
                 foreach (int serial in f.Serials) Add(serial);

@@ -46,15 +46,10 @@ Frontier and three horizontal bars mark Free Towns.
   with supplies and no delivery assignment. Detach a truck from its route to set up.
   Moving it or running out of supplies ends both services. An ambulance treats
   patients faster.
-- **Free Towns** start with a Dorna utility pickup and convert buildings 25% faster.
-  An AT team costs 140 supplies and three people. Recruit it from **Infantry** to counter tanks.
-  Press **K** to book [mutual aid](README.md#mutual-aid) for the next available
-  delivery. Change or cancel it until dispatch. If a wreck blocks the convoy,
-  the booking countdown pauses until the road clears. In Town Control, hold a flag
-  uncontested and choose **Ring the bell** on the map to call six volunteers
-  on the next delivery. The flag goes neutral. To keep scoring, park a
-  **Command bus** from **Support** inside the circle with your infantry
-  and choose **Ring & keep**. Each town answers once.
+- **Free Towns (Rebels)** use the same opening, deliveries and town capture rules.
+  Their infantry are called Volunteers. Recruit Rangers for a small patrol or
+  a command bus to carry up to three full squads. Tanks, mortars and air
+  support are available through the usual orders.
 
 ## Your first battle
 
@@ -236,21 +231,21 @@ job and press **Delete** or **Backspace**. [How crews take work](README.md#autom
 Open **Recruit** for **Infantry** or **Vehicles**. Open **Support** beside
 it for supply and convoy trucks. The number on each card works whether
 you navigated with the mouse or keyboard.
-Free Towns can also order a command bus. Union and Frontier can order
-ambulances and workshops.
+All three factions can order ambulances and workshops. Free Towns also
+have a command bus.
 Every unit your faction can field is available from the start. Hover over a card for its price and crew, then click to order. Each base has a row below the cards.
 Field units reserve supplies, people and a unit slot immediately. Convoy
 trucks use supplies and people but leave unit slots free.
 
 The first card on the **Infantry** tab is **Volunteers** for Free Towns
 and **Infantry** for Union and Frontier. The first standard delivery brings
-the six people this squad needs. Booking **Aid** can change that number.
+the six people this squad needs.
 The squad costs 100 supplies and takes 16 seconds to
 dispatch, plus travel time.
 
-Free Towns can also recruit Rangers, Rescue crews, Road workers, Town guards,
-AT teams and Survey crews. Their **Vehicles** tab offers utility pickups and
-excavators. See the [Free Towns roster](README.md#free-towns).
+For the Free Towns, look for Rescue crews, Road workers, Town guards and
+Survey crews in the usual infantry slots. The Dorna utility pickup fills
+the carrier slot. See the [Free Towns roster](README.md#free-towns).
 
 Right-click a recruit card to cancel the last matching manual order.
 Cancel automatic staffing at the outpost or medbay that requested it. Press **G**
@@ -375,9 +370,9 @@ controls lets people choose a stance again.
 
 Select a team and open the district map with **M** to see its reach.
 
-- **Mortars** (Union and Frontier) cover 70–750 m. Inside the red ring is too close. If the
+- **Mortars** cover 70–750 m. Inside the red ring is too close. If the
   outer limit falls beyond the map, everything outside the ring is in range.
-- **Marksmen** (Union and Frontier) have a dashed ring at 190 m.
+- **Marksmen** have a dashed ring at 190 m.
   A report can appear beyond the ring or behind cover.
 - **Drones** (**Survey crew** for Free Towns) survey a 144 m radius around
   the aircraft. White dashes show the patrol route. **Find drone** centers
@@ -388,7 +383,7 @@ or **Drones** for Union and Frontier. The two-person team costs 135 supplies.
 
 ## Reaper Drone
 
-Union and Frontier can choose **Reaper Drone** in **Support** or press **Y**.
+All three factions can choose **Reaper Drone** in **Support** or press **Y**.
 The dashed circle previews the observation area. The red boundary protects the enemy’s
 starting FOB. You cannot place a station or order a strike inside it.
 **Esc** cancels placement for free. Clicking valid ground spends
@@ -556,8 +551,7 @@ cards. **Num** means the numeric keypad.
 | V | Placement preview | Hold to place without trench connections. |
 | Shift | Placing work | Queue the job and keep placing. |
 | Delete / Backspace | Outside placement | Cancel unfinished work under the pointer. |
-| K | Free Towns | Open or close Aid to book a delivery or locate an incoming service. |
-| Y | Union or Frontier | Choose a station for the Reaper Drone or reopen its view. |
+| Y | Field | Choose a station for the Reaper Drone or reopen its view. |
 | WASD / Arrows / Wheel / = / - | Reaper Drone | Pan with keys and zoom with the wheel or zoom keys. |
 | Middle-drag / Home | Reaper Drone | Drag the picture or return to the station and its starting zoom. |
 | I | Reaper Drone | Toggle infrared. |

@@ -456,9 +456,9 @@ namespace Siltline
                 "Trucks choose where to load and wait clear of fighting.",
                 "Select a truck to see its route or why it stopped."),
             ("Free Towns",30,Picture(Profile.FieldBus),"Lead the Free Towns",
-                "Choose Free Towns in Single player to play as the rebels.",
-                "Press K to choose extra people or supplies.",
-                "Park the command bus at a town to call volunteers and keep it."),
+                "Play as the rebels in solo or LAN battles.",
+                "Find the command bus and Reaper Drone under Support.",
+                "The bus carries squads. Park it to relay orders."),
             ("Bases",Glyph(Works.ForwardBase),Art(Works.ForwardBase).picture,"Contested bases",
                 "Unopposed infantry take a base in 20 seconds.",
                 "Outnumber defenders two to one to take it in a minute.",
@@ -1043,8 +1043,7 @@ namespace Siltline
             {
                 Faction.Union => ("Stocked posts speed up","building. Each depot","adds a unit slot."),
                 Faction.Frontier => ("Park a loaded truck","off road for first aid","and radio coverage."),
-                _ when play.Setup.Towns => ("Rebels start with extra","volunteers and a pickup.","Ring bells to recruit."),
-                _ => ("Rebels get a pickup","and faster conversions.","AT teams fight tanks.")
+                _ => ("Rebels recruit","Volunteers, Rangers","and Survey crews.")
             };
             Text(first,box.x+10,box.y+44,16,copy,max:box.width-20);
             Text(second,box.x+10,box.y+63,16,copy,max:box.width-20);
@@ -1362,10 +1361,9 @@ namespace Siltline
                 ("Backtick","Show the whole district"),
             }),
             ("Map, radio and Reaper Drone",new[] {
-                ("Y","Reaper for Union and Frontier"),
+                ("Y","Call or view the Reaper Drone"),
                 ("I / Enter","Reaper Drone, infrared / strike"),
                 ("M","Map / choose Supply for stores"),
-                ("K","Open or close Aid as Free Towns"),
                 ("L","Open or close Radio"),
                 ("N","Visit the next urgent report"),
                 ("Shift+N","Return to your previous view"),

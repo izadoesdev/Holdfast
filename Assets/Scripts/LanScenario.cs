@@ -349,12 +349,10 @@ namespace Siltline
                 if (host) field.Act(Action.Speed,4);
                 if (direct)
                 {
-                    // The guest books a train after the opening truck has set out.
-                    var train=DistrictAid.Passenger;
-                    yield return Until(()=>game.Inbound.BookingDelivery==2,"first dispatch");
-                    if (!host) Require(field.Order(new BattleOrder(Request.BookAid,value:train.Id){Ticket=2}).Error);
-                    yield return Until(()=>game.Company.BookedAid==train,"shared aid booking");
-                    yield return Until(()=>game.Company.AidInTransit==train,"shared rail service",90);
+                    // Both seats see the same normal delivery and the guest's squad purchase.
+                    yield return Until(()=>game.Inbound.Deliveries>0,"opening delivery");
+                    if (!host) Require(field.Order(new BattleOrder(Request.Recruit,value:(int)Role.Line)).Error);
+                    yield return Until(()=>game.Company.Serials[(int)Role.Line]>0,"shared volunteer squad",90);
                     yield return Until(()=>field.Menu==Panel.Report,"final report",180);
                     Verify(game.Winner!=0 && lan.Active,"lost LAN before the report");
                     Debug.Log($"LAN {role} full battle {game.Ticks} ticks, winner {game.Winner}, hash {game.LanFingerprint():X8}");

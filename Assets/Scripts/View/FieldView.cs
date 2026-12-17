@@ -505,7 +505,7 @@ namespace Siltline
             }
             contactScenery.Sync(game.Map);
             yield return "Mustering the company";
-            // Warm both factions for the active roster. Replays bind retired
+            // Warm the active factions for the current roster. Replays bind retired
             // roles on demand through the same prefab and uniform caches.
             clock.Restart();
             foreach (var profile in Profile.Orders)
@@ -518,7 +518,7 @@ namespace Siltline
                     {
                         foreach (var skin in Prefab(profile.ModelFor(force.Faction)).GetComponentsInChildren<SkinnedMeshRenderer>(true))
                             Individual.Prepare(skin.sharedMesh);
-                        if (!force.FreeTowns && !profile.RivalUniformFor(force.Faction)) continue;
+                        if (!profile.SwapsUniform(force.Faction)) continue;
                         var outfit=Uniform(profile.SkinFor(force.Faction));
                         Individual.Prepare(outfit.near);
                         Individual.Prepare(outfit.far);
@@ -839,7 +839,7 @@ namespace Siltline
             if (unit.Human) f.Animation=body.GetComponentInChildren<Animation>();
             if (f.Animation)
             {
-                if (faction==Faction.FreeTowns || unit.RivalUniformFor(faction))
+                if (unit.SwapsUniform(faction))
                 {
                     var outfit=Uniform(unit.SkinFor(faction));
                     foreach (var part in parts)

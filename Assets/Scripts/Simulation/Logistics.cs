@@ -30,10 +30,6 @@ namespace Siltline
         internal bool Blocked { get; private set; }
         public int Remaining => Mathf.CeilToInt((Due-tick)*Skirmish.Step);
         internal int UnloadLeft => Due-tick;
-        // Once the trip is under way the next available manifest belongs to the following truck.
-        internal int BookingDelivery => Deliveries+(Visible && State!=Freight.Homebound ? 2 : 1);
-        internal int BookingSeconds => Mathf.CeilToInt((UnloadLeft+(BookingDelivery-Deliveries-1)*Interval*Production.TicksPerSecond-
-            TravelTicks-UnloadTicks)*Skirmish.Step);
         // Match the cab's previous-to-current tick interpolation. A stopped
         // schedule has no fractional travel, even while the battle continues.
         internal float TripTick(float fraction) => TravelTicks+UnloadTicks+
@@ -143,11 +139,8 @@ namespace Siltline
         public readonly bool OpenCountry;
         internal readonly FieldSize Size;
         public bool FreeTowns => Faction==Faction.FreeTowns;
-        internal int VolunteersDue;
-        internal bool Offers(Role role) => FreeTowns ? Profile.DistrictRole(role) : !Profile.Retired(role);
+        internal bool Offers(Role role) => role==Role.Scout ? FreeTowns : !Profile.Retired(role);
         internal bool Offers(Profile model) => model==Profile.FieldBus ? FreeTowns : Offers(model.Family);
-        internal readonly Role[] WatchRoles;
-        internal bool IsWatchRole(Role role) => System.Array.IndexOf(WatchRoles,role)>=0;
         internal string UnitName(Profile unit) => unit.OrderName(Faction);
         public readonly DeliverySchedule Inbound;
         public readonly List<Site> Sites = new List<Site>();
@@ -180,7 +173,6 @@ namespace Siltline
         {
             Side = side;
             Faction = faction ?? (side>0 ? Faction.Union : Faction.Frontier);
-            WatchRoles = FreeTowns ? System.Array.FindAll(Skirmish.WatchRoles,Offers) : Skirmish.WatchRoles;
             Yard = yard;
             OpenCountry = openCountry;
             Size=size;
@@ -206,15 +198,13 @@ namespace Siltline
             (type==Siltline.Works.Depot && Faction==Faction.Union ? 1 : 0);
 
         public int UnitCost(Role role) => Profile.Roster[(int)role].Cost;
-        public int NextRecruits => VolunteersDue+(NextAid?.Recruits ?? 0)+
-            (Inbound.Deliveries==0 ? DeliverySchedule.FirstRecruits : DeliverySchedule.Recruits);
+        public int NextRecruits => Inbound.Deliveries==0 ? DeliverySchedule.FirstRecruits : DeliverySchedule.Recruits;
 
         internal int ResupplyReach => 20;
         internal int TruckReach => 15;
         internal int IfvReach => 15;
         internal int WorkshopPercent => 35;
         internal float WorkshopRate => 1+WorkshopPercent/100f;
-        internal float ConversionRate => FreeTowns ? 1.25f : 1;
         internal int MedbayReach => 16;
         internal int CareReach(Site site) => site==Sites[0] ? 19 : MedbayReach;
         internal int RelayReach => 65;
@@ -674,17 +664,13 @@ namespace Siltline
         void ReceiveDeliveries(Force f)
         {
             var desk = Desk(f.Side);
-            int recruits=f.NextRecruits, stores=f.NextStores;
-            bool visible=f.Inbound.Visible;
-            bool received=f.Inbound.Advance(this,offline:f.Sites[0].Lost);
-            if (f.FreeTowns && f.Inbound.Visible!=visible) f.AdvanceAid();
-            if (received)
+            int recruits=f.NextRecruits;
+            if (f.Inbound.Advance(this,offline:f.Sites[0].Lost))
             {
-                f.Supplies+=stores;
+                f.Supplies+=DeliverySchedule.Stores;
                 f.Personnel+=recruits;
-                f.VolunteersDue=0;
                 f.Sites[0].Ammo=Mathf.Min(2400,f.Sites[0].Ammo+360);
-                desk.LogAt(Ticks,$"{f.AidInTransit?.Name ?? f.Sites[0].Name}  +{stores} supplies  +{recruits} personnel  /  ammo stocked",
+                desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{DeliverySchedule.Stores} supplies  +{recruits} personnel  /  ammo stocked",
                     position:f.Sites[0].Position);
             }
             SupplyTrucks(f);

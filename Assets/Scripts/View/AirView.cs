@@ -35,7 +35,7 @@ namespace Siltline
             if (Modal) return;
             if (InAir) { LeaveAir(); return; }
             var f=Game.Own;
-            if (AirPending || !f.OffersReaper) return;
+            if (AirPending) return;
             Minimal=false;
             if (f.Air.OnStation(Game.Ticks)) { EnterAir(); return; }
             if (f.Air.Active) { Notify("Reaper Drone en route",true); return; }
@@ -323,13 +323,12 @@ namespace Siltline
 
         void SupportButton(Rect cell)
         {
-            var air=Game.Own.OffersReaper ? Game.Own.Air : default;
+            var air=Game.Own.Air;
             bool ready=air.OnStation(Game.Ticks);
             string label=air.Active ? Join("Support  ",FlightTime(ready ? air.Remaining(Game.Ticks) :
                 air.UntilReady(Game.Ticks))) : "Support";
             TopButton(cell,label,Action.Support,ready ? "Reaper Drone on station   /   Y opens the view" :
-                air.Active ? "Reaper Drone en route" : Game.Own.OffersReaper ? tabs[SupportTab].help :
-                "Support vehicles, convoys and command bus");
+                air.Active ? "Reaper Drone en route" : tabs[SupportTab].help);
             if (air.Active)
                 Block(cell.x+6,cell.yMax-3,cell.width-12,2,ready ? amber : quiet);
         }

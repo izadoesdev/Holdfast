@@ -453,7 +453,7 @@ namespace Siltline
             return (status,supply ? (low?accent:calm) : (low?amber:ice));
         }
 
-        string InboundName => Game.Own.RoadCarrier?.Name ?? Phrase("Truck {0}",Game.Inbound.Truck);
+        string InboundName => Phrase("Truck {0}",Game.Inbound.Truck);
         Color32 InboundTint => Game.Sites[0].Lost ? quiet : Game.Inbound.Blocked ? accent : amber;
         string InboundLabel() => DeliveryTiming.hold ?? (Game.Inbound.State==Freight.Homebound ?
             Game.Inbound.Activity : Join(Game.Inbound.Activity,Phrase(" / {0}s",Game.Inbound.Remaining)));
@@ -519,7 +519,7 @@ namespace Siltline
                 new Vector2(face.x,-face.y);
             bool waiting=owner.Sites[0].Lost || run?.Idle==true;
             // The main convoy follows the delivery clock and has no site run.
-            var tint=rival!=null ? accent : run==null ? InboundTint :
+            var tint=rival!=null ? OpponentTint(rival.Side,Game.Viewer,accent) : run==null ? InboundTint :
                 waiting ? quiet : run.State==Freight.Blocked ? accent : amber;
             if (rival==null && !field && run==null && (p-mouse).sqrMagnitude<81)
                 hint=Join(InboundName," / ",InboundLabel());

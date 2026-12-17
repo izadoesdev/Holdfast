@@ -1228,7 +1228,7 @@ namespace Siltline
                         Need(Role.Scout);
                         Need(Role.Line,line+1);
                     }
-                    Need(own.FreeTowns ? Role.Warden : Role.AFV);
+                    Need(Role.AFV);
                     if (fieldPatients>0) Need(Role.Medic);
                     if (sawArmor>0) Need(Role.Tank);
                     Need(Role.IFV);
