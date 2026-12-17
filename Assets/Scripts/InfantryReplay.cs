@@ -7,10 +7,13 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
-        internal float LinePackClearance(Person patient,Person helper)
+        internal (float pack,float knee) HandoffGaps(Person patient,Person helper)
         {
             var body=groups[patient.Team.Id][patient.Slot];
             var carrier=groups[helper.Team.Id][helper.Slot];
+            // Narrow knee and palm radii from trousers and glove in Art/people.py.
+            float knee=Vector3.Distance(Palm(carrier.Upper.Bones,9),body.Right.knee.position)
+                -.082f*body.Stature-.032f*carrier.Stature;
             if (body.Person.Load==FieldLoad.NoPack)
                 throw new System.InvalidOperationException("Trench handoff needs a loaded pack");
             // The central panel of the Line pack, inside the rounded corners on every cut.
@@ -18,7 +21,7 @@ namespace Siltline
             var chest=body.Upper.Bones[1];
             var head=SkullCenter(carrier.Upper.Bones[3],carrier.Stature);
             var local=Quaternion.Inverse(chest.rotation)*(head-chest.position)/body.Stature;
-            return Mathf.Sqrt(panel.SqrDistance(local))*body.Stature-SkullRadius*carrier.Stature;
+            return (Mathf.Sqrt(panel.SqrDistance(local))*body.Stature-SkullRadius*carrier.Stature,knee);
         }
 
         // Exercise each member through the same differential fitting path as
@@ -1045,7 +1048,7 @@ namespace Siltline
                 void Halt(Person helper) => Require(helper.Accept(game.Map,helper.Position,helper.LastOrder+1) &&
                     actor.Helper==null ? null : "Trench helper did not release the patient");
                 float clearance=float.PositiveInfinity;
-                int closest=-1;
+                int closest=-1,lastReach=-1;
                 for (int frame=0;frame<156;frame++)
                 {
                     if (frame%samples==0) game.AdvancePoseClock();
@@ -1059,8 +1062,10 @@ namespace Siltline
                     {
                         Require(field.View.ShowsRescue(actor,frame<78 ? first : relief) && hips.position.y>floor.y+1
                             ? null : $"Trench handoff lost shoulder support at frame {frame}");
-                        float gap=field.View.LinePackClearance(actor,relief);
+                        var (gap,knee)=field.View.HandoffGaps(actor,relief);
                         if (gap<clearance) { clearance=gap; closest=frame; }
+                        if (frame>=78 && knee>0) lastReach=frame;
+                        if (frame>=94) Require(knee<=0 ? null : $"Trench handoff left a {knee:F3} m glove gap at frame {frame}");
                         foreach (var limb in joints)
                             Require(limb.position.y>=bank.Floor(limb.position) ? null :
                                 $"Trench handoff buried {limb.name} at frame {frame}");
@@ -1084,6 +1089,7 @@ namespace Siltline
                 Require(hips.position.y<floor.y+.5f && field.View.Member(group,actor.Slot).Ground()==actor.Position
                     ? null : "Trench handoff missed the landing");
                 Debug.Log($"TERRAIN receiving helmet to pack {clearance:F3} m at frame {closest}");
+                Debug.Log($"TERRAIN receiver supports knee from frame {Mathf.Max(78,lastReach+1)} through 119");
                 Require(closest>=0 && clearance>=0 ? null : $"Trench handoff hit the pack at frame {closest}");
                 yield break;
             }

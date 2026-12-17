@@ -530,6 +530,15 @@ namespace Siltline.Editor
                 Mathf.Abs(grip.z+forward-far)<.0001f && Mathf.Abs(grip.z-tuck-near)<.0001f,
                 "a supported turn lost lateral reach or folded the arm through its limit");
 
+            var thigh=Vector3.down*.43f;
+            var receiver=Vector3.right*.9f;
+            var supported=FieldView.SupportThigh(thigh,receiver,far,1);
+            Check(Mathf.Abs(supported.magnitude-thigh.magnitude)<.0001f &&
+                Mathf.Abs((receiver-supported).magnitude-far)<.0001f && supported.y<0 &&
+                FieldView.SupportThigh(thigh,receiver,far,0)==thigh &&
+                FieldView.SupportThigh(thigh,receiver*.4f,far,1)==thigh,
+                "handoff missed a reachable knee, stretched the thigh or moved an unloaded leg");
+
             var timing=new FieldView.MuscleTiming(.01f);
             var pair=new FieldView.MusclePair();
             float pull=pair.Drive(1,timing);

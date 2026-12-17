@@ -135,6 +135,19 @@ namespace Siltline
             }
         }
 
+        // The receiver can guide the bent knee as well as straighten an elbow.
+        // Swing only as far as needed to put the grip inside the arm's reach.
+        internal static Vector3 SupportThigh(Vector3 thigh,Vector3 shoulder,float reach,float dip)
+        {
+            if (dip<=0 || (thigh-shoulder).sqrMagnitude<=reach*reach) return thigh;
+            float lengths=thigh.magnitude*shoulder.magnitude;
+            if (lengths<.000001f) return thigh;
+            float cosine=(thigh.sqrMagnitude+shoulder.sqrMagnitude-reach*reach)/(2*lengths);
+            float limit=Mathf.Acos(Mathf.Clamp(cosine,-1,1));
+            float angle=Vector3.Angle(thigh,shoulder)*Mathf.Deg2Rad;
+            return Vector3.RotateTowards(thigh,shoulder,Mathf.Clamp(angle-limit,0,dip*Mathf.PI*.5f),0);
+        }
+
         // A reversal starts a new leg at the last displayed pose. Only the
         // destination moves, even if a different helper resumes the lift.
         struct Evacuation
@@ -199,6 +212,7 @@ namespace Siltline
                 float w=Weight;
                 float scale=f.Stature;
                 var up=Vector3.up;
+                float dip=0;
                 if (helper!=null)
                 {
                     var arms=helper.Upper.Bones;
@@ -210,7 +224,7 @@ namespace Siltline
                     }
                     float remaining=handoff>0 ? Mathf.Max(0,handoff-elapsed) : 0;
                     float progress=1-remaining/LiftSeconds;
-                    float dip=4*progress*(1-progress);
+                    dip=4*progress*(1-progress);
                     arms[0].rotation=Quaternion.AngleAxis(-13*Mathf.Max(Bend,dip),helper.Body.right)*arms[0].rotation;
                     if (f.Shouldered)
                     {
@@ -281,8 +295,9 @@ namespace Siltline
                 // fall solver has already handed the legs back to animation.
                 f.Left.Save();
                 f.Right.Save();
-                Hang(f.Right,across,trail-rear*.12f,w);
-                Hang(f.Left,across,trail+rear*.14f,w);
+                var pad=up*(.072f*scale);
+                Hang(f.Right,trail-rear*.12f);
+                Hang(f.Left,trail+rear*.14f);
                 // A handoff can cross a bank at full lift. Check the hanging
                 // limbs against the same surface through the whole exchange.
                 var surface=f.Fall.Surface;
@@ -295,13 +310,32 @@ namespace Siltline
                     var arms=helper.Upper.Bones;
                     var arm=bones[f.Hit.Loss==LostLimb.RightArm ? 10 : 11];
                     Grip(arms,5,arm.position-up*(.045f*scale),hold);
-                    Grip(arms,9,f.Right.knee.position-up*(.072f*scale),hold);
+                    Grip(arms,9,f.Right.knee.position-pad,hold);
                 }
                 // Stow the loose kit against the pack instead of towing it
                 // along the ground or leaving a second copy at the pickup.
                 var item=bones[12];
                 item.SetPositionAndRotation(Vector3.Lerp(item.position,centre+(up*.26f+rear*.22f)*scale,w),
                     Quaternion.Slerp(item.rotation,frame*Quaternion.Euler(90,0,0),w));
+
+                void Hang(Leg leg,Vector3 swing)
+                {
+                    var thigh=leg.knee.position-leg.hip.position;
+                    var direction=Vector3.down*.84f-across*.52f+swing;
+                    if (leg==f.Right && dip>0)
+                    {
+                        var arms=helper.Upper.Bones;
+                        var shoulder=arms[9].position;
+                        var elbow=arms[10].position;
+                        float reach=JointReach((elbow-shoulder).magnitude,(Palm(arms,9)-elbow).magnitude,
+                            float.PositiveInfinity,false);
+                        direction=SupportThigh(direction.normalized*thigh.magnitude,shoulder+pad-leg.hip.position,reach,dip);
+                    }
+                    leg.hip.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(thigh,direction),w)*leg.hip.rotation;
+                    var shin=leg.boot.position-leg.knee.position;
+                    var down=Vector3.down+across*.16f+swing*1.54f;
+                    leg.knee.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(shin,down),w)*leg.knee.rotation;
+                }
             }
 
             static void Drape(Transform bone,Quaternion basis,float pitch,float twist,float w) =>
@@ -318,16 +352,6 @@ namespace Siltline
                 goal.y=Mathf.Max(goal.y,floor);
                 if (goal==tip && joint.position.y>=low) return;
                 if (FitChain(root,joint,tip,goal,Vector3.up,low,1,leg:leg!=null) && leg!=null) leg.boot.rotation=turn;
-            }
-
-            static void Hang(Leg leg,Vector3 across,Vector3 trail,float w)
-            {
-                var thigh=leg.knee.position-leg.hip.position;
-                var direction=Vector3.down*.84f-across*.52f+trail;
-                leg.hip.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(thigh,direction),w)*leg.hip.rotation;
-                var shin=leg.boot.position-leg.knee.position;
-                var down=Vector3.down+across*.16f+trail*1.54f;
-                leg.knee.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(shin,down),w)*leg.knee.rotation;
             }
         }
     }
