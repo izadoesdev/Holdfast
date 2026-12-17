@@ -558,11 +558,14 @@ namespace Siltline
             else Load(Setup,Panel.Main);
         }
 
-        void UpdateLan()
+        void UpdateLan(out int steps,out double advanceMs)
         {
             var stage=Lan.Stage;
             Lan.Poll();
-            Lan.Advance(Time.unscaledDeltaTime);
+            // Advance also accrues credit on idle frames. Time only queued work, after polling.
+            long started=Lan.HasUpdates ? Timings.Cpu : 0;
+            steps=Lan.Advance(Time.unscaledDeltaTime);
+            advanceMs=started!=0 ? Elapsed(ref started) : 0;
             if (Lan.NeedsBuild)
             {
                 district=Lan.Map;
@@ -880,11 +883,13 @@ namespace Siltline
             bool wasPaused=Paused;
             int beforeNetwork=Game.Ticks;
             int beforeSelection=selectionRevision;
+            int guestSteps=0;
+            double guestMs=0;
             if (Lan.Stage!=LanStage.Idle)
             {
-                UpdateLan();
+                UpdateLan(out guestSteps,out guestMs);
                 if (loading!=null) return;
-                if (Game.Ticks!=beforeNetwork) RefreshSelection();
+                if (guestSteps!=0) RefreshSelection();
                 // A reply can replace the entire view before input. Discard
                 // presses aimed at the old controls on this frame.
                 if (InAir || airRequest!=null || Mode==Tool.AirStation) SyncAir();
@@ -1097,10 +1102,9 @@ namespace Siltline
             float clockDt=Lan.Active && !arriving && (!focused || resumed) ? Mathf.Min(Time.deltaTime,.1f) : dt;
             float elapsed=stopped ? 0 : clockDt*MatchSpeed;
             long started=Timings.Cpu;
-            StepsThisFrame=0;
+            StepsThisFrame=guestSteps;
             if (receiving)
             {
-                StepsThisFrame=Game.Ticks-beforeNetwork;
                 remainder=Mathf.Clamp(remainder+elapsed-StepsThisFrame*Skirmish.Step,0,Skirmish.Step);
                 SetPhase(Game.Seconds+remainder);
             }
@@ -1130,7 +1134,7 @@ namespace Siltline
                 remainder = 0;
                 tones.PlayOneShot(won ? confirm : fail,Prefs.Results.Factor);
             }
-            SimulationMs = Elapsed(ref started);
+            SimulationMs = guestMs+Elapsed(ref started);
             Timings.Add(Timings.Part.Simulation,SimulationMs);
             RefreshSelection();
             if (Hovered?.Riding!=null) Hovered=null;

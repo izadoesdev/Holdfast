@@ -613,6 +613,19 @@ class StageTests(unittest.TestCase):
                 self.assertEqual(tool.main(command+extra), 1)
             self.assertFalse(paths)
 
+    def test_lan_recovery_requires_matching_state_at_the_same_tick(self):
+        def launch(path, args, **kwargs):
+            role = "Host" if "-lan-host" in args else "Guest"+args[-1]
+            stamp = guest if role == "Guest2" else "310, hash ABCDEF07"
+            path.write_text(f"LAN {role} confirmed recovery tick {stamp}\nHeadless check passed: LAN")
+            return True
+
+        for guest in ("", "309, hash ABCDEF07", "310, hash ABCDEF08"):
+            with self.assertRaises(tool.Failure):
+                tool.run_lan(self.root/"host.log", ["-lan-players", "4"], launch)
+        guest = "310, hash ABCDEF07"
+        self.assertTrue(tool.run_lan(self.root/"host.log", ["-lan-players", "4"], launch))
+
     def test_failed_lan_host_stops_its_waiting_guest_and_releases_the_pool(self):
         running, stopped = Event(), Event()
 

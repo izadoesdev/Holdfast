@@ -1706,6 +1706,18 @@ def run_lan(log, extra, launch):
                 if not guest.result():
                     say(f"  guest failed: {path.relative_to(ROOT)}")
                     ok = False
+            if ok and players == 4:
+                # The recovery vote stops all seats at one tick before anyone reconnects.
+                checkpoints = {}
+                for seat, path in enumerate([log, *guests]):
+                    role = f"Guest{seat}" if seat else "Host"
+                    matches = re.findall(rf"LAN {role} confirmed recovery tick (\d+), hash ([0-9A-F]{{8}})\b",
+                                         path.read_text(errors="replace"))
+                    if len(matches) != 1:
+                        raise Failure(f"expected one recovery checkpoint in {path.name}")
+                    checkpoints[role] = matches[0]
+                if len(set(checkpoints.values())) != 1:
+                    raise Failure(f"LAN recovery mismatch: {checkpoints}")
             return ok
         finally:
             cancelled.set()  # before the executor joins any remaining guests
