@@ -361,8 +361,7 @@ namespace Siltline
             }
         }
 
-        // A host waiting for an acknowledgement stops ticking. Inspect these
-        // edges even when the game clock is stopped or still in the lobby.
+        // Inspect network changes even in the lobby or during a voted pause.
         void ObserveLan()
         {
             if (stage!=lan.Stage)
@@ -372,10 +371,10 @@ namespace Siltline
                 if (stage==LanStage.Failed)
                     Record(DiagKind.LanFailed,(int)Failure(lan.Status),warn:true);
             }
-            bool waiting=lan.Behind;
-            if (waiting && !behind && game!=null)
+            bool lagging=lan.GuestBehind;
+            if (lagging && !behind && game!=null)
                 Record(DiagKind.LanBehind,x:(game.Ticks-lan.Confirmed)*Skirmish.Step);
-            behind=waiting;
+            behind=lagging;
         }
 
         // Only Failed has a safe reason to classify. Connecting status contains

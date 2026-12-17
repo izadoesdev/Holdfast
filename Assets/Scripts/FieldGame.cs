@@ -217,8 +217,8 @@ namespace Siltline
         // synced to the display (the player runs on CAMetalDisplayLink: see
         // metalUseMetalDisplayLink in ProjectSettings). Start unsynced until the
         // window has had focus once, so a launch behind other windows can't strand
-        // the main thread on a present; then stay synced. Switching back and forth
-        // on every window switch cost a hitch each time (110 ms in one session).
+        // the main thread on a present. Solo keeps the same pacing on focus
+        // changes to avoid a hitch when switching back and forth.
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void MacFramePacing()
@@ -229,10 +229,13 @@ namespace Siltline
 
 #endif
         int appliedLimit=int.MinValue;
-        void Pace()
+        void Pace(bool focused)
         {
-            int limit=Prefs.Frames.Value;
-            if (Application.isBatchMode || !Application.isFocused || limit==appliedLimit) return;
+            if (Application.isBatchMode || !focused && !Lan.Active) return;
+            // A minimized LAN window may stop receiving display callbacks.
+            // Keep polling and ticking on a timer until the window returns.
+            int limit=focused ? Prefs.Frames.Value : 30;
+            if (limit==appliedLimit) return;
             appliedLimit=limit;
             QualitySettings.vSyncCount=limit==0?1:0;
             Application.targetFrameRate=limit==0?-1:limit;
@@ -678,6 +681,7 @@ namespace Siltline
             BeginFocusTransition();
             // Back to full-rate drawing as early in the frame as Unity tells us.
             if (focused) UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = 1;
+            else if (Lan.Active) Pace(false);
         }
         void OnApplicationPause(bool paused) => BeginFocusTransition();
 
@@ -856,7 +860,7 @@ namespace Siltline
         {
             // A Mac starting behind another window initially runs at 15 fps.
             // Restore the chosen rate as soon as focused, including during load.
-            Pace();
+            Pace(Application.isFocused);
             bool arriving=loading!=null;
             if (arriving)
             {
@@ -904,10 +908,7 @@ namespace Siltline
                 if (recording) Debug.Log($"Siltline focus: {(focused ? "back" : "lost")} at {Time.realtimeSinceStartup:F1} s");
             }
             if (focusTransition) ResetSessionInput(focused);
-            // Behind another app the window keeps drawing (runInBackground), so
-            // it never looks hung. Only rendering is throttled: vsync
-            // and the frame cap stay as MacFramePacing set them, since switching
-            // those costs a hitch. The first focused frame draws at full rate.
+            // Throttle drawing separately from updates while the window is away.
             Away = !focused;
             int interval = focused ? 1 : BackgroundInterval();
             if (UnityEngine.Rendering.OnDemandRendering.renderFrameInterval != interval)
@@ -941,7 +942,7 @@ namespace Siltline
             NoteFrame(!acceptInput);
             if (keyboard!=null && keyboard.f8Key.wasPressedThisFrame) Diagnostics.Mark();
             steering = false;
-            // Discard the window switch interval; bound catch-up even at 4x.
+            // Local controls and solo play discard the window switch interval.
             float dt = arriving || focusTransition ? 0 : Mathf.Min(Time.deltaTime, .05f);
             bool resumed = focusTransition;
             focusTransition = false;
@@ -1088,11 +1089,12 @@ namespace Siltline
             Builder = Mode==Tool.Build && !OverHud ?
                 BestBuilder(Plan) ?? Game.Worker(Construction,PreviewRoute?[0] ?? BuildPoint) : null;
 
-            // A local menu never freezes the other commander. The guest
-            // consumes only clock frames committed by the host.
-            bool stopped=Paused || (Lan.Active ? Lan.Behind || Game.Winner!=0 : !focused || Modal);
+            // Focus, menus and guest acknowledgements never stop the LAN clock.
+            // Bound a host catch-up frame to eight ticks at 4x, like a guest.
+            bool stopped=Paused || (Lan.Active ? Game.Winner!=0 : !focused || Modal);
             bool receiving=Lan.Active && Lan.Guest;
-            float elapsed=stopped ? 0 : dt*MatchSpeed;
+            float clockDt=Lan.Active && !arriving && (!focused || resumed) ? Mathf.Min(Time.deltaTime,.1f) : dt;
+            float elapsed=stopped ? 0 : clockDt*MatchSpeed;
             long started=Timings.Cpu;
             StepsThisFrame=0;
             if (receiving)

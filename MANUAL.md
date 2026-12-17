@@ -479,8 +479,10 @@ as the guests. The lobby checks for an address every five seconds. If it
 changes, give guests joining directly the new address.
 
 Teammates share orders, supplies and personnel. Each player has a separate
-camera, selection and panels. Opening the guide or menu leaves the clock
-alone. When you leave a local menu, field sounds resume at the current point
+camera, selection and panels. The battle keeps running when anyone opens a
+menu, switches apps or minimizes the game, including the host. Guests can
+leave or reconnect without stopping play. An agreed pause stays in effect.
+When you leave a local menu, field sounds resume at the current point
 in the battle. LAN battles start running even if you use **Start paused** in solo play.
 
 Press **Space** or **Pause** to propose a pause. Guests can also propose

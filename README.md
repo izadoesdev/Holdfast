@@ -82,6 +82,8 @@ The host assigns up to four players to FOB Alder or FOB Thorn. Play on one
 side against the AI or split into opposing sides for versus.
 A majority must agree to pause. Guests also need a majority to resume or
 change speed. The host can resume or set the speed directly.
+Minimizing the game or reconnecting a guest leaves the clock running.
+Leaving as host ends the match.
 See the [player manual](MANUAL.md#lan-co-op-and-versus) for hosting, joining,
 choosing sides and reconnecting.
 

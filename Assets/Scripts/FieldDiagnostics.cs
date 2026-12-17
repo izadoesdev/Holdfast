@@ -443,7 +443,7 @@ namespace Siltline
             if (heard.Total > 0 || traffic.Total > 0)
                 text.AppendLine($"Radio: heard peak {heard.Peak}/min, network peak {traffic.Peak}/game-min, {traffic.Total} sent");
             if (failure != 0) text.AppendLine($"LAN failures: {Count(DiagKind.LanFailed)}, last {report.lan_failure}");
-            if (Count(DiagKind.LanBehind) > 0) text.AppendLine($"LAN waits: {Count(DiagKind.LanBehind)}");
+            if (Count(DiagKind.LanBehind) > 0) text.AppendLine($"Guest lag events: {Count(DiagKind.LanBehind)}");
             if (report.ui_repeat_failures > 0) text.AppendLine($"Repeated failures: {report.ui_repeat_failures}");
             if (Count(DiagKind.UiBacktrack) > 0) text.AppendLine($"Quick menu returns: {Count(DiagKind.UiBacktrack)}");
             if (frames > 0) text.AppendLine($"Frame p50/p95/p99: {Percentile(wall,50)}/{report.frame_p95_ms}/{report.frame_p99_ms} ms, {report.slow_frame_pct}% over 25 ms, GC {collections}");

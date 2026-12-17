@@ -146,9 +146,9 @@ namespace Siltline
                 if (reject) throw new InvalidOperationException($"Accepted {type} in {Stage} at revision {revision}");
             }
 
-            // The previous local player could set the clock directly.
+            // The previous local player expects the host to wait for it.
             peers.Add(peer);
-            Begin(Packet.Hello).Write(0x534C0027u);
+            Begin(Packet.Hello).Write(0x534C0028u);
             writer.Write(Version);
             writer.Write("Guest");
             writer.Write(Guid.Empty.ToByteArray());
@@ -492,6 +492,32 @@ namespace Siltline
             throw new InvalidOperationException($"Victory stalled at {peer.Cursor}/{history.Count} entries, guest {guest.Stage} tick {guest.game?.Ticks}/{game.Ticks}");
         }
 
+        internal void CheckMovingRejoin()
+        {
+            using var guest=new LanSession("test");
+            StartLocal(guest);
+            guest.Dispose();
+            Poll();
+            Check(!Paused && game.Computer==-1);
+            var peer=ConnectLocal(guest);
+            Poll();
+            guest.Poll();
+            guest.Loaded(new Skirmish(guest));
+            Poll();
+            guest.Poll();
+            guest.Advance(0); // Caught is in flight while the host issues another order.
+            Check(peer.Rejoining && peer.Checksum.HasValue && peer.Boundary==game.Ticks);
+            for (int i=0;i<Hz+1;i++) { game.Tick(); Publish(); }
+            Submit(new BattleOrder { Value=37 });
+            TogglePause(); // Only the host is playing until the guest finishes reconnecting.
+            Poll();
+            guest.Poll();
+            guest.Advance(0);
+            Poll();
+            Check(Paused && guest.Active && guest.Paused && !GuestBehind && peer.Ack==game.Ticks &&
+                game.Computer==0 && game.LanFingerprint()==guest.game.LanFingerprint());
+        }
+
         internal void CheckReplayVictory(bool loaded)
         {
             using var guest=new LanSession("test");
@@ -543,7 +569,7 @@ namespace Siltline
             int entries=history.Count;
             uint final=game.LanFingerprint();
             ReceiveVictory(guest,peer,LanStage.Loading);
-            Check(guest.rejoining && peer.Boundary==game.Ticks && peer.Cursor==entries && !Behind);
+            Check(guest.rejoining && peer.Boundary==game.Ticks && peer.Cursor==entries && !GuestBehind);
             var last=history[entries-1];
             Check(last.tick==game.Ticks && (Packet)last.data[0]==Packet.Frame);
             // A second packet in the very same read as Caught must not revive gameplay.
@@ -554,7 +580,7 @@ namespace Siltline
             ReceiveVictory(guest,peer);
             Check(guest.Confirmed==game.Ticks &&
                 guest.game.LanFingerprint()==final && game.LanFingerprint()==final && history.Count==entries);
-            Check(!Paused && Speed==1 && !peer.Rejoining && !peer.FinalSync && seats[peer.Seat].Ready &&
+            Check(!Paused && Speed==1 && !peer.Rejoining && seats[peer.Seat].Ready &&
                 guest.LastSubmission==null && tickets[peer.Seat]==token && game.Computer==-1);
             Console.WriteLine($"PASS victory with {(loaded?"Sync":"Loaded")} in flight, replayed {entries} entries through tick {guest.Confirmed}, matching hash {final:X8}, AI and ticket retained");
         }
@@ -814,7 +840,7 @@ namespace Siltline
             int end=Game.Ticks+ticks;
             Until(()=>Game.Ticks==end,"host progression",()=>{
                 Pump();
-                if (Host.Behind) return;
+                Require(!Host.Paused,"unexpected shared pause");
                 Game.Tick();
                 Host.Publish();
             });
@@ -839,17 +865,20 @@ namespace Siltline
             int start=Game.Ticks;
             Until(()=>Game.Ticks>=start+45,"no stall while rebuilding",()=>{
                 for (int j=0;j<4;j++) if (j!=i) Update(j);
-                Require(!Host.Behind,"rejoiner stalled host");
+                Require(!Host.Paused,"rejoiner paused host");
                 Game.Tick();
                 if (Game.Ticks%7==0) Host.Submit(new BattleOrder { Value=Game.Ticks });
                 Host.Publish();
             });
-            // At 4x, 150 ms between guest polls lets the host advance 12 ticks
-            // on each round trip, beyond the half-second Play window.
+            // Keep issuing orders during the last round trip. The guest must
+            // join a moving stream even when every reply has a stale cursor.
             int frames=0;
             Until(()=>p.Active,"delayed replay",()=>{
                 for (int j=0;j<4;j++) if (j!=i) Update(j);
-                if (!Host.Behind) { Game.Tick(); Host.Publish(); }
+                Require(!Host.Paused,"delayed replay paused host");
+                Game.Tick();
+                if (Game.Ticks%7==0) Host.Submit(new BattleOrder { Value=Game.Ticks });
+                Host.Publish();
                 if (++frames%12==0) Update(i);
             });
             Require(p.LocalSeat==i && Host.Seats[i].Ready,"token reclaim");
@@ -885,41 +914,46 @@ namespace Siltline
             {
                 Update(0); Update(1); Update(3);
                 players[2].Poll(); // Still answering pings but not consuming simulation ticks.
-                if (!Host.Behind && Host.Seats[2].Connected) { Game.Tick(); Host.Publish(); }
+                Require(!Host.Paused && players[1].Active && players[3].Active,"isolated guest delayed other seats");
+                Game.Tick();
+                Host.Publish();
             }
-            Until(()=>Host.Behind,"slowest guest",SlowGuest);
-            Require(Game.Ticks-start==20,"host passed one second of unconfirmed ticks");
+            // Longer than the packet queue. Keep orders and checksums in order,
+            // then recover the same seat without leaving or stopping the host.
+            Until(()=>Game.Ticks>=start+150,"background guest",SlowGuest);
+            Host.Submit(new BattleOrder { Value=Game.Ticks });
+            Until(()=>Game.Ticks>=start+300,"guest lag",SlowGuest);
+            Require(Host.GuestBehind && players[2].Active && games[2].Ticks==start &&
+                games[1].Ticks>=Game.Ticks-8 && games[3].Ticks>=Game.Ticks-8,"other seats fell behind");
+            Continue(120);
+            Require(!Host.GuestBehind && players[2].Active && Host.Seats[2].Ready,"temporary lag lost seat");
+            start=Game.Ticks;
             Until(()=>!Host.Seats[2].Connected,"stalled guest timeout",SlowGuest,20000);
             Until(()=>players[2].Stage==LanStage.Failed,"timeout notice");
-            Require(players[2].Status.Contains("timed out") && !Host.Behind,"timeout recovery");
+            Require(players[2].Status.Contains("timed out") && !Host.GuestBehind &&
+                Game.Ticks>start+20,"timeout recovery");
             Continue(30);
             Rejoin(2);
-            Console.WriteLine("PASS slowest guest blocks at 20 ticks, times out despite pongs, and rejoins");
+            Console.WriteLine("PASS guest catches up, times out on a longer stall and rejoins a running battle");
         }
 
         static void Measure()
         {
             const int ticks=2400;
-            int target=Game.Ticks+ticks, lead=0, frame=0, behind=0;
+            int target=Game.Ticks+ticks, lead=0, frame=0, lagging=0;
             var steps=new List<int>(ticks*(players.Length-1));
             var start=players.Select(p=>p.Traffic).ToArray();
             var clock=Stopwatch.StartNew();
             int carry=0;
-            double stopped=0;
             long allocated=GC.GetAllocatedBytesForCurrentThread();
             while (Game.Ticks<target)
             {
                 Update(0);
-                bool blocked=Host.Behind;
-                double began=clock.Elapsed.TotalMilliseconds;
-                if (blocked) behind++;
-                else
-                {
-                    carry+=80;
-                    while (carry>=60 && Game.Ticks<target) { Game.Tick(); carry-=60; }
-                    if (frame%120==0) Host.Submit(new BattleOrder { Value=frame });
-                    Host.Publish();
-                }
+                if (Host.GuestBehind) lagging++;
+                carry+=80;
+                while (carry>=60 && Game.Ticks<target) { Game.Tick(); carry-=60; }
+                if (frame%120==0) Host.Submit(new BattleOrder { Value=frame });
+                Host.Publish();
                 lead=Math.Max(lead,Game.Ticks-Host.Confirmed);
                 for (int i=1;i<4;i++)
                 {
@@ -930,7 +964,6 @@ namespace Siltline
                 frame++;
                 int delay=(int)(1000.0*frame/60-clock.Elapsed.TotalMilliseconds);
                 if (delay>0) Thread.Sleep(delay);
-                if (blocked) stopped+=clock.Elapsed.TotalMilliseconds-began;
                 Require(clock.Elapsed.TotalSeconds<45,"test duration");
             }
             Aligned();
@@ -939,7 +972,7 @@ namespace Siltline
             steps.Sort();
             Console.WriteLine($"{ticks} ticks at 4x over {seconds:F2}s, 60 Hz, guest 3 stalls six frames every 8s");
             Console.WriteLine($"host and guests together allocated {(double)allocated/frame:F1} B/frame on the test thread");
-            Console.WriteLine($"max lead {lead} ticks, Behind {behind} frames ({stopped:F1} ms), Advance max {steps.Last()} p99 {steps[(int)(.99*steps.Count)]}");
+            Console.WriteLine($"max lead {lead} ticks, guest lag {lagging} frames, Advance max {steps.Last()} p99 {steps[(int)(.99*steps.Count)]}");
             for (int i=1;i<4;i++)
                 Console.WriteLine($"guest {i}: RTT {Host.Seats[i].PingMs} ms, {(players[i].Traffic-start[i])/seconds:F0} B/s (TCP payload + framing, both directions)");
             Require(lead<=21 && steps.Last()<=8,"pacing");
@@ -953,6 +986,7 @@ namespace Siltline
             Console.WriteLine("PASS local order matching, application errors, early refusal, disconnect, replay, victory and reentrant leave");
 #if !UNITY_WEBGL
             using (var link=new LanLink()) link.CheckInterfaceChange();
+            using (var session=new LanSession("test")) session.CheckMovingRejoin();
             using (var session=new LanSession("test")) session.CheckReplayVictory(loaded:true);
             using (var session=new LanSession("test")) session.CheckReplayVictory(loaded:false);
             using (var session=new LanSession("test")) session.CheckBufferedVictory();

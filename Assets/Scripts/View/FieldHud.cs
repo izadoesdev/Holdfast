@@ -681,7 +681,7 @@ namespace Siltline
             else if (play.Message != null) Toast(play.Message);
             else if (play.Paused) Toast(play.Lan.Guest ? Join("Paused for everyone   /   ",PauseHint) :
                 play.Lan.Active ? "Paused for everyone   /   Space to resume" : "Paused   /   Space to resume");
-            else if (play.Lan.Behind) Toast("Waiting for the other player");
+            else if (play.Lan.GuestBehind) Toast("A player is catching up");
             else if (companyHidden && Station==null && play.Prefs.Tips.Enabled && !play.Training.Active &&
                 play.First==null && Game.Seconds<12 && !Dispatches) Toast(OpeningTip);
             VoteStrip(ObjectiveCenter,objectiveBounds.yMax);

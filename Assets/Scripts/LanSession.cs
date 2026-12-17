@@ -53,13 +53,15 @@ namespace Siltline
             internal double Received=Now, PingAt, Stalled;
             internal uint? Hash, Checksum;
             internal int Cursor, Boundary=-1;
-            internal bool Rejoining, FinalSync;
+            internal bool Rejoining;
             internal Peer(LanLink link) => Link=link;
         }
 
         internal const int MaxPlayers=LanLink.MaxPlayers;
         const string BrowsePrompt="Choose a game or type its address";
-        const int Hz=(int)(1f/Skirmish.Step), MaxPlayLag=Hz/2;
+        const int Hz=(int)(1f/Skirmish.Step), MaxPlayLag=2*Hz;
+        // Even at 4x a guest can catch up through the normal connection timeout.
+        const int LiveTimeout=15, MaxLiveLag=LiveTimeout*4*Hz;
         static readonly int DistrictCount=Enum.GetValues(typeof(District)).Length;
         static double Now => (double)Stopwatch.GetTimestamp()/Stopwatch.Frequency;
         readonly LanSeat[] seats=new LanSeat[MaxPlayers];
@@ -104,15 +106,8 @@ namespace Siltline
         bool Finished => Active && game.Winner!=0;
         internal bool Lobby => Stage is LanStage.Waiting or LanStage.Ready;
         internal bool NeedsBuild => Stage==LanStage.Loading && game==null;
-        internal bool Behind
-        {
-            get
-            {
-                if (!Active || !Hosting || Finished) return false;
-                foreach (var p in peers) if (p.FinalSync) return true;
-                return game.Ticks-Confirmed>=Hz;
-            }
-        }
+        // Acknowledgements measure guest lag. They never gate the host clock.
+        internal bool GuestBehind => Hosting && Active && !Finished && game.Ticks-Confirmed>=Hz;
         internal int Confirmed
         {
             get
@@ -893,9 +888,13 @@ namespace Siltline
                 bytes+=entry.data.Length;
             }
             bool tail=p.Cursor==history.Count;
-            // Only a verified tail can leave a checksum here. If it went stale
-            // in transit, hold this retry at its tick. Bulk replay never waits.
-            p.FinalSync=tail && p.Checksum.HasValue;
+            // Send the intervening orders before Play, whose hash verifies the
+            // new boundary. A moving battle need never stop for a round trip.
+            if (tail && p.Checksum.HasValue && !Finished && game.Ticks-p.Ack<=MaxPlayLag)
+            {
+                Admit(p);
+                return;
+            }
             p.Boundary=tail ? game.Ticks : history[p.Cursor-1].tick;
             p.Checksum=tail ? game.LanFingerprint() : null;
             Begin(Packet.Sync).Write(p.Boundary);
@@ -913,7 +912,12 @@ namespace Siltline
             End();
             p.Ack=p.Boundary;
             p.Boundary=-1;
-            if (!p.Checksum.HasValue || game.Ticks-p.Ack>MaxPlayLag || p.Cursor!=history.Count) return;
+            p.Stalled=0;
+            if (p.Checksum.HasValue && p.Cursor==history.Count && game.Ticks-p.Ack<=MaxPlayLag) Admit(p);
+        }
+
+        void Admit(Peer p)
+        {
             // Anchor any last fraction of a second before joining live traffic.
             Publish();
             if (VoteId!=0) SendClock(Ballot.Cancelled);
@@ -921,7 +925,7 @@ namespace Siltline
             writer.Write(game.LanFingerprint());
             WriteClock(Ballot.None);
             if (!p.Link.Send(Payload)) { Drop(p); return; }
-            p.Rejoining=p.FinalSync=false;
+            p.Rejoining=false;
             seats[p.Seat].Ready=true;
             // The winning fingerprint includes AI ownership. Play completes the report.
             if (Finished) return;
@@ -1065,19 +1069,21 @@ namespace Siltline
             if (p.Link.Error!=null)
             {
                 if (Hosting) Drop(p);
-                else if (pending.Count==0) Fail(p.Link.RemoteClosed && (Active || Stage==LanStage.Loading)
-                    ? "The host left the battle" : p.Link.Error);
+                else if (pending.Count==0 && (game==null || game.Ticks>=lastSent))
+                    Fail(p.Link.RemoteClosed && (Active || Stage==LanStage.Loading) ? "The host left the battle" : p.Link.Error);
                 return;
             }
             double now=Now;
-            // Answering pings without advancing must not freeze the other seats.
-            if (p.FinalSync || Hosting && p.Seat>=0 && !p.Rejoining && Active && game.Ticks-p.Ack>=Hz)
+            // Pongs alone cannot keep a stalled seat occupied.
+            int lag=Hosting && Active && p.Seat>=0 && !p.Rejoining ? game.Ticks-p.Ack : 0;
+            if (lag>=Hz || p.Rejoining && p.Checksum.HasValue)
             {
                 if (p.Stalled==0) p.Stalled=now;
             }
             else p.Stalled=0;
-            double timeout=Stage==LanStage.Loading || p.Rejoining && !p.FinalSync ? 120 : Hosting && p.Seat<0 ? 5 : 15;
-            if (now-p.Received>timeout || p.Stalled!=0 && now-p.Stalled>timeout)
+            double timeout=Stage==LanStage.Loading || p.Rejoining && !p.Checksum.HasValue ? 120 :
+                Hosting && p.Seat<0 ? 5 : LiveTimeout;
+            if (lag>=MaxLiveLag || now-p.Received>timeout || p.Stalled!=0 && now-p.Stalled>timeout)
             {
                 if (Hosting) Drop(p,Reason.Timeout);
                 else Fail(Reason.Timeout);
@@ -1250,13 +1256,22 @@ namespace Siltline
                 case Packet.Clock when Active || playReceived:
                     int tick=r.ReadInt32();
                     bool replay=rejoining && !playReceived;
-                    Check(tick>=lastSent && (replay || tick-game.Ticks<=2*Hz));
+                    // Allow the final frame that crossed the host's lag limit before Poll.
+                    Check(tick>=lastSent && (replay || tick-game.Ticks<=MaxLiveLag+Hz));
                     if (type==Packet.Frame)
                     {
                         Check(tick>lastSent);
                         bool hashed=Bit(r);
                         Check(hashed || !replay);
-                        if (hashed) r.ReadUInt32();
+                        if (!hashed)
+                        {
+                            // Only the latest plain tick matters. Never let a minimized
+                            // window fill the bounded queue with empty frames.
+                            End();
+                            lastSent=tick;
+                            return;
+                        }
+                        r.ReadUInt32();
                         End();
                     }
                     else Check(replay || tick==lastSent);
@@ -1322,7 +1337,8 @@ namespace Siltline
                     uint hash=tail ? game.LanFingerprint() : 0;
                     if (tail && r.ReadUInt32()!=hash) { Fail("Battle replay fell out of sync"); return; }
                     End();
-                    Begin(Packet.Caught).Write(game.Ticks);
+                    confirmed=game.Ticks;
+                    Begin(Packet.Caught).Write(confirmed);
                     writer.Write(cursor);
                     if (tail) writer.Write(hash);
                     link.Send(Payload);
@@ -1330,8 +1346,9 @@ namespace Siltline
                 case Packet.Play:
                     if (r.ReadUInt32()!=game.LanFingerprint()) { Fail("Battle replay fell out of sync"); return; }
                     ReadClock(r);
+                    // A pause can land between Sync and Play. Acknowledge those
+                    // intervening ticks even if there is no next running frame.
                     rejoining=false;
-                    confirmed=game.Ticks;
                     Set(LanStage.Playing,"Reconnected");
                     return;
                 default: throw new InvalidDataException();
@@ -1348,11 +1365,11 @@ namespace Siltline
             int limit=rejoining ? 256 : lag>Hz/2 ? 8 : (int)credit;
             try
             {
-                while (pending.Count!=0)
+                while (pending.Count!=0 || game.Ticks<lastSent)
                 {
                     if (rejoining && Now>=deadline) break;
-                    var next=pending.Peek();
-                    if (game.Ticks<next.tick)
+                    int through=pending.Count==0 ? lastSent : pending.Peek().tick;
+                    if (game.Ticks<through)
                     {
                         if (steps>=limit || replay && Active) break;
                         Check(game.Winner==0);
@@ -1360,8 +1377,9 @@ namespace Siltline
                         steps++;
                         continue;
                     }
-                    queuedBytes-=pending.Dequeue().data.Length;
-                    Apply(next.data);
+                    var packet=pending.Dequeue().data;
+                    queuedBytes-=packet.Length;
+                    Apply(packet);
                     if (!Guest || game==null) return steps;
                 }
             }
@@ -1374,7 +1392,7 @@ namespace Siltline
             // Poll stops reading replies once the winning frame has landed.
             if (game.Winner!=0) ClearOrders();
             credit=Math.Max(0,credit-steps);
-            if (pending.Count==0) credit=Math.Min(1,credit);
+            if (game.Ticks==lastSent) credit=Math.Min(1,credit);
             if (game.Ticks>confirmed)
             {
                 confirmed=game.Ticks;

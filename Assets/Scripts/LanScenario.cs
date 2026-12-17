@@ -379,6 +379,18 @@ namespace Siltline
                 if (!host) Require(field.Order(new(Request.ClearRally)).Error);
                 yield return Until(()=>!game.Company.HasRally,"guest cleared the shared rally");
                 Verify(field.Selection.Count==(host?0:1),"selection leaked between players");
+                var focus=FieldGame.FocusOverride;
+                int awayAt=game.Ticks;
+                try
+                {
+                    FieldGame.FocusOverride=false;
+                    yield return null;
+                    Verify(field.Away && !field.Live && (!host || game.Ticks>awayAt),"focus loss stopped host or left controls active");
+                    yield return Until(()=>game.Ticks>=awayAt+40,"background clock");
+                    Verify(!field.Paused && field.MatchSpeed==4,"focus loss changed the shared clock");
+                }
+                finally { FieldGame.FocusOverride=focus; }
+                yield return null;
                 if (!host) field.Act(Action.Pause);
                 else
                 {
@@ -422,7 +434,9 @@ namespace Siltline
                 if (host)
                 {
                     yield return Until(()=>!lan.Seats[1].Connected,"guest disconnect");
-                    Verify(lan.Active,"guest departure ended the battle");
+                    int departed=game.Ticks;
+                    yield return Until(()=>game.Ticks>=departed+24,"clock after guest departure");
+                    Verify(lan.Active && !lan.Paused && field.MatchSpeed==4,"guest departure changed the clock");
                     Capture("Disconnected");
                 }
                 yield return Leave();
