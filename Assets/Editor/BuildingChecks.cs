@@ -201,6 +201,28 @@ namespace Siltline.Editor
             Require(Look.Through(planning,house,lower,far,1.59f,planning:1.5f) &&
                 !Look.Through(planning,house,lower,near,.37f,planning:1.5f),
                 "public map hid a matching opening or ignored the boards");
+
+            var nest=new Structure(map.Structures.Count,"MGNest","Pit",new Vector2(210,240),0,2,map.Routes,map.Yard);
+            map.Structures.Add(nest);
+            var crew=new Section(2,1,Role.Line,"Gunners",nest.Door,-1,map,50).People;
+            crew[0].Position=crew[0].Previous=nest.Door;
+            var flank=crew[1];
+            flank.Position=flank.Previous=nest.Door;
+            Require(crew[0].Hold(map,nest,1) && flank.Hold(map,nest,1),"pit entry refused");
+            for (int i=0;i<160 && !flank.AtPost;i++) flank.Step(map,++tick);
+            Require(flank.AtPost && flank.Post==1,"missing flank gunner");
+            visitor.Stance=Stance.Prone;
+            visitor.Position=flank.Aperture+Vector2.up*4;
+            Require(new Look(flank,tick).Sees(map,visitor),"pit blocked a clear approach");
+            flank.Acquire(visitor,tick);
+            visitor.Position=flank.Aperture+Vector2.up*1.2f;
+            flank.Track(map,++tick);
+            Require(flank.Target==null && !new Look(visitor,tick,true).Sees(map,flank) &&
+                !Look.Through(map,nest,flank.Post,visitor.Position,.37f,planning:.5f),
+                "gunner tracked a low approach through the bags");
+            visitor.Stance=Stance.Stand;
+            Require(new Look(flank,tick).Sees(map,visitor) && new Look(visitor,tick,true).Sees(map,flank),
+                "standing above the bags did not restore sight");
         }
 
         static void DirectedWatch()

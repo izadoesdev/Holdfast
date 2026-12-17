@@ -314,14 +314,14 @@ namespace Siltline
             bool clear=planning>0 ? map.ClearView(start,eye,point,height,planning,OnMap(room),OnMap(into)) :
                 map.ClearSight(start,eye,point,height,room,into);
             if (!clear) return false;
-            if (!room.CanAdapt && !(opening && into.CanAdapt)) return true;
+            if (!room.FixedDeck && !(opening && into.FixedDeck)) return true;
             var a=start.World(map.SightBase(start,room)+eye);
             var b=point.World(map.SightBase(point,into)+height);
             // Sight is to the center. A hit lands on the near hull and can
             // need a much steeper launch over the same parapet.
-            if (room.CanAdapt && ShotPath.Crosses(map,room,a,b)) return false;
-            if (opening && into.CanAdapt && ShotPath.Crosses(map,into,a,b)) return false;
-            blocked=room.CanAdapt && launch is { } tank &&
+            if (room.FixedDeck && ShotPath.Crosses(map,room,a,b)) return false;
+            if (opening && into.FixedDeck && ShotPath.Crosses(map,into,a,b)) return false;
+            blocked=room.FixedDeck && launch is { } tank &&
                 ShotPath.Crosses(map,room,a,Skirmish.HullPoint(tank.role,tank.facing,a,b),true);
             return true;
 
