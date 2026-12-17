@@ -823,6 +823,7 @@ namespace Siltline.Editor
 
         static void GuardHandover(Vale vale,Battlefield field)
         {
+            var nearby=new Town(field,1);
             var town=new Town(field,2);
             for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
             var desk=new CommandPost();
@@ -843,10 +844,10 @@ namespace Siltline.Editor
             }
             Report(team);
             int expiry=tick+CommandPost.Expiry;
-            var away=new Structure(0,"Bunker","Away",edge+Vector2.right*30,0,3,new Routes(),town.Center);
+            var away=new Structure(0,"Bunker","Away",nearby.Center,0,3,new Routes(),town.Center);
             var force=new Force(-1,vale.home,"Test",0);
             force.Sites[0].Ammo=100;
-            var ai=new Commander(force,vale.relays,new[]{away},towns:new[]{town});
+            var ai=new Commander(force,vale.relays,new[]{away},towns:new[]{nearby,town});
             tick+=Skirmish.ReplacementTicks;
             var late=new RollCall(team,tick);
             var recruit=new Person("Recruit",team,edge+Vector2.right,1_000_000,lost.Slot);
@@ -864,6 +865,18 @@ namespace Siltline.Editor
             Report(team);
             Require(ai.CanSpare(guard,desk,tick,away),"A fresh leader packet renewed an expired guard report");
 
+            // A casualty at the previous flag can stand again while a squadmate still holds this one.
+            for (int i=0;i<Town.Seconds;i++) nearby.Advance(false,true);
+            town.Advance(true,true);
+            var injured=team.People[2];
+            injured.Position=Vector2.MoveTowards(nearby.Center,town.Center,Town.Radius-1);
+            injured.Health=Condition.Unable;
+            injured.ReceiveAid(1);
+            ++tick;
+            foreach (var p in team.People) team.LocalReports[p.Slot]=new PersonReport(p,tick);
+            Report(team);
+            Require(!ai.CanSpare(guard,desk,tick,away),"Staffing the previous flag would abandon the contested one");
+            Register(desk,field,Role.Line,nearby.Center+Vector2.up*10,tick);
             team.Reserve=0;
             foreach (var p in team.People)
             {
@@ -881,20 +894,29 @@ namespace Siltline.Editor
             Require(guard.EmptyAmmo && incoming.Ready && ai.Orders.Count==0,
                 "Old member reports made a downed relief section count as an arrival");
 
-            // The section reaches the flag, but its arrival is still in the radio queue.
             foreach (var p in relief.People) p.Health=Condition.Fit;
+            relief.Leader.Position=Vector2.MoveTowards(town.Center,nearby.Center,Town.Radius+5);
+            ++tick;
+            Report(relief);
+            ai.Think(desk,tick,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Group==incoming.Id && ai.Orders[0].Point==town.Center,
+                "Relief at the previous flag released the guard or took the contested flag's reinforcement");
+
+            // The section reaches the flag, but its arrival is still in the radio queue.
             relief.Leader.Position=town.Center;
             relief.LastOrder=relief.LastReceived=++incoming.Issued;
-            incoming.ApplyOrder(new OrderDetails { Kind=Intent.Move,OrderedAt=++tick },town.Center);
+            incoming.ApplyOrder(new OrderDetails { Kind=Intent.Move,OrderedAt=tick },town.Center);
             relief.Accepted=incoming.Details;
             relief.Destination=town.Center;
             relief.Respond("Arrived",OrderReply.Acknowledged);
             var arrived=new RollCall(relief,++tick);
             ++incoming.Issued;
             incoming.ApplyOrder(new OrderDetails { Kind=Intent.Move,Purpose=MovePurpose.Direct,OrderedAt=++tick },vale.home);
-            desk.Receive(arrived,++tick);
+            tick+=200; // Let the AI's dispatch cooldown lapse before receiving the old arrival.
+            desk.Receive(arrived,tick);
             ai.Think(desk,tick,false);
-            Require(incoming.Pending && incoming.Destination==vale.home && ai.Orders.Count==0,
+            Require(incoming.Acknowledged==arrived.Number && incoming.Pending && incoming.Destination==vale.home &&
+                ai.Orders.Count==0,
                 "A delayed arrival released the guard or displaced a pending player move");
             relief.LastOrder=relief.LastReceived=incoming.Issued;
             relief.Accepted=incoming.Details;
@@ -907,8 +929,8 @@ namespace Siltline.Editor
                 "A departing player squad counted as relief or lost its move");
             Register(desk,field,Role.Line,town.Center,++tick);
             ai.Think(desk,tick,false);
-            Require(ai.Orders.Exists(d=>d.Group==guard.Id && !town.Contains(d.Point)) &&
-                !ai.Orders.Exists(d=>d.Group==incoming.Id),"An independent relief section failed to free only the guard");
+            Require(ai.Orders.Count==1 && ai.Orders[0].Group==guard.Id && !town.Contains(ai.Orders[0].Point),
+                "An independent relief section failed to free only the guard");
         }
 
         static void CarryAcrossFlag(Vale vale,Battlefield field)

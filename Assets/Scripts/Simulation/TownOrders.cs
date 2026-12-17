@@ -439,16 +439,22 @@ namespace Siltline
             {
                 var town=towns[i];
                 if (town.Owner!=own.Side || !OnPost(guard,town,protectAt:tick)) continue;
-                if (destination!=null && TownPost(town,destination)) return -1;
+                // A separated member can still hold another flag. Relief covers only this one.
+                if (destination!=null && TownPost(town,destination)) continue;
                 var entering=ApproachingHouse(i);
+                bool relieved=false;
                 foreach (var g in reports.Units)
                 {
                     // If both sections are short, send one back at a time.
                     if (g==guard || g==entering || !TownSection(g.Role) || g.Pending || g.Entry.Active || StalledEntry(g) ||
                         !CanRelieve(g,tick,guard.LowAmmo && g.Id<guard.Id)) continue;
-                    if (OnPost(g,town) && (!NeedsRest(g) || g.Id<guard.Id && NeedsRest(guard))) return -1;
+                    if (OnPost(g,town) && (!NeedsRest(g) || g.Id<guard.Id && NeedsRest(guard)))
+                    {
+                        relieved=true;
+                        break;
+                    }
                 }
-                return i;
+                if (!relieved) return i;
             }
             return -1;
         }
