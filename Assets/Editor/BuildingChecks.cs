@@ -18,6 +18,7 @@ namespace Siltline.Editor
             var report=new List<string>();
             report.Add(Footprints());
             Openings();
+            SteepAngles();
             ContactWatch(1);
             ContactWatch(-1);
             StairOrders();
@@ -93,6 +94,48 @@ namespace Siltline.Editor
             flat.props=new[]{ new Vale.Prop { model="PostOffice",x=210,z=211,size=1,radius=4 } };
             var map=new Battlefield(flat);
             return (map,map.Structures.Find(b=>b.Model=="PostOffice"));
+        }
+
+        static void SteepAngles()
+        {
+            var (map,house)=WatchHouse();
+            var guard=new Section(0,1,Role.Scout,"Roof",house.Door,-1,map,10).Leader;
+            guard.Position=guard.Previous=house.Door;
+            Require(guard.Hold(map,house,1),"roof order refused");
+            int tick=0;
+            while (++tick<350 && !guard.AtPost) guard.Step(map,tick);
+            Require(guard.AtPost && house.IsRoof(guard.Post),"missing parapet lookout");
+            var normal=house.Facing(guard.Post);
+            int lower=0;
+            while (lower<house.Capacity && (house.Facing(lower)!=normal || house.Storey(lower)>0)) ++lower;
+            Require(lower<house.Capacity,"missing lower window");
+            var near=house.Port(lower)+normal*2;
+            var far=house.Port(lower)+normal*30;
+            var visitor=new Section(1,-1,Role.Line,"Visitor",far,-1,map,30).Leader;
+            visitor.Position=far;
+            Require(new Look(guard,tick).Sees(map,visitor),"roof missed a clear lane");
+            guard.Acquire(visitor,tick);
+            visitor.Position=near;
+            guard.Track(map,++tick);
+            Require(guard.Target==null && !new Look(visitor,tick,true).Sees(map,guard) &&
+                !Look.Through(map,house,guard.Post,near,1.59f,planning:.5f),"looked through the parapet");
+            int better=house.Response(guard,map,(near,1.59f,false));
+            Require(better>=0 && house.Storey(better)==0 && Look.Through(map,house,better,near,1.59f),
+                "missed a lower angle below the parapet");
+
+            for (int level=1;level<=Structure.Fortified;level++)
+            {
+                house.Fortification=level;
+                Require(Look.Through(map,house,lower,far,1.59f) &&
+                    !Look.Through(map,house,lower,house.Port(lower)+normal*.15f,.37f),
+                    "fortification blocked a clear view or exposed a prone passer under the sill");
+            }
+            map.AddSmoke(Vector2.Lerp(house.Port(lower),far,.5f).World(0),tick);
+            map.AdvanceSmoke(tick+70);
+            Require(!Look.Through(map,house,lower,far,1.59f) &&
+                Look.Through(map,house,lower,far,1.59f,planning:.5f),"smoke confused personal and planning sight");
+            map.AdvanceSmoke(tick+SmokeCloud.Lifetime);
+            Require(Look.Through(map,house,lower,far,1.59f),"cleared smoke left the slot blind");
         }
 
         static void ContactWatch(int side)

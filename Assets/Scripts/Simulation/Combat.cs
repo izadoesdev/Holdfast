@@ -187,8 +187,10 @@ namespace Siltline
                 (last.Position-p.Position).sqrMagnitude<64;
             float share=engaged ? 1 : exposure ?? Conspicuous(p);
             if (following) share=Mathf.Lerp(share,1,.75f)+ReleaseMargin;
-            return Sees(map,point,p.Team.Stats.Eye+p.Lift,p.Inside ? p.Building : null,
-                share,tracking,p.Post);
+            bool rocket=!overall && window!=null && observer.Launcher && Profile.Armored(p.Team.Role);
+            float height=!overall && window!=null && !p.Inside ?
+                Skirmish.BodyHeight(map,p) : p.Team.Stats.Eye+p.Lift;
+            return Sees(map,point,height,p.Inside ? p.Building : null,share,tracking,p.Post,rocket);
         }
 
         // How far off someone can be picked out, as a share of the sight radius.
@@ -203,7 +205,8 @@ namespace Siltline
             return overall ? Mathf.Lerp(share,1,.6f) : share;
         }
 
-        public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1,bool tracking=false,int post=-1)
+        public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1,bool tracking=false,
+            int post=-1,bool rocket=false)
         {
             if (window!=null && !observer.WatchingPost) return false;
             if (observer.Ducked && (overall || !tracking || observer.Pinned)) return false;
@@ -215,23 +218,39 @@ namespace Siltline
             if (!overall && window==null && !Profile.Armored(observer.Team.Role) && d>CloseSquared &&
                 Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d) &&
                 (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
-            var start=window!=null ? window.Port(observer.Post) : Eye;
-            if (into!=null)
+            if (into!=null && post<0 && Vector2.Dot(point-into.Center,delta)>=0) return false;
+            if (window!=null) return Through(map,window,observer.Post,point,height,into,post,rocket);
+            if (into!=null && post>=0)
+                return Through(map,into,post,Eye,overall ? observer.Team.Stats.Eye : Skirmish.BodyHeight(map,observer));
+            return map.ClearSight(Eye,observer.Team.Stats.Eye,point,height+(into?.Floor ?? 0),null,into);
+        }
+
+        // Terrain exempts endpoint buildings. Trace their shells from the
+        // inset position. Public planning uses static terrain without smoke.
+        internal static bool Through(Battlefield map,Structure room,int post,Vector2 point,float height,
+            Structure into=null,int other=-1,bool rocket=false,float planning=0)
+        {
+            if (!room.HasPort(post)) return false;
+            var start=room.PortOrigin(post);
+            bool opening=into!=null && other>=0;
+            if (opening)
             {
-                // A corner window faces along its wall normal, not the diagonal
-                // from the building centre. Check the opening at both ends.
-                if (post>=0)
-                {
-                    if (!into.Faces(post,start)) return false;
-                    point=into.Port(post);
-                    height=into.PortHeight(post)+into.Storey(post);
-                }
-                else if (Vector2.Dot(point-into.Center,delta)>=0) return false;
+                if (!into.Faces(other,start)) return false;
+                point=into.PortOrigin(other);
+                height=into.PortHeight(other)+into.Storey(other);
             }
-            if (window!=null && !window.Faces(observer.Post,point)) return false;
-            float eye=window!=null ? window.PortHeight(observer.Post) : observer.Team.Stats.Eye;
-            return map.ClearSight(start,eye+observer.FloorHeight,
-                point,height+(into?.Floor ?? 0),window,into);
+            if (!room.Faces(post,point)) return false;
+            if (map==null) return planning>0;
+            float eye=room.Floor+room.Storey(post)+room.PortHeight(post);
+            height+=into?.Floor ?? 0;
+            bool clear=planning>0 ? map.ClearView(start,eye,point,height,planning,room,into) :
+                map.ClearSight(start,eye,point,height,room,into);
+            if (!clear) return false;
+            if (!room.CanAdapt && !(opening && into.CanAdapt)) return true;
+            var a=start.World(map.SightBase(start,room)+eye);
+            var b=point.World(map.SightBase(point,into)+height);
+            return (!room.CanAdapt || !ShotPath.Crosses(map,room,a,b,rocket)) &&
+                (!opening || !into.CanAdapt || !ShotPath.Crosses(map,into,a,b));
         }
     }
 

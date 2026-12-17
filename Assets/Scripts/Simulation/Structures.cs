@@ -519,19 +519,17 @@ namespace Siltline
 
         // One short survey per layout change, shared by every arrival. A wall
         // facing a shed can still guard the gap, but prefer an unobstructed view.
-        int surveyed, surveyedFortification, clearPosts;
+        int surveyed, surveyedFortification, surveyedStage=-1, clearPosts;
         void Survey(Battlefield map)
         {
-            if (surveyed==map.SightRevision && surveyedFortification==Fortification) return;
+            if (surveyed==map.SightRevision && surveyedFortification==Fortification && surveyedStage==Stage) return;
             surveyed=map.SightRevision;
             surveyedFortification=Fortification;
+            surveyedStage=Stage;
             clearPosts=0;
             for (int i=0;i<posts.Length;i++)
-            {
-                var eye=Port(i);
-                if (map.ClearView(eye,PortHeight(i)+Floor+Storey(i),eye+facings[i]*24,1.6f,.5f,this))
+                if (Look.Through(map,this,i,Port(i)+facings[i]*24,1.6f,planning:.5f))
                     clearPosts|=1<<i;
-            }
         }
 
         // Fill different sides first, then distribute observers across levels.
@@ -699,24 +697,21 @@ namespace Siltline
 
         // A report names a place, never a live occupant. If that place was a
         // window, test the matching openings on the public plan, not its holders.
-        internal int Response(Person p,Battlefield map,(Vector2 point,float eye) report)
+        internal int Response(Person p,Battlefield map,(Vector2 point,float eye,bool rocket) report)
         {
             if (Contested || Service!=null || Collapsed) return -1;
-            var (point,eye)=report;
+            var (point,eye,rocket)=report;
             var into=map.StructureAt(point,0);
             bool Covers(int i)
             {
-                var start=Port(i);
-                float height=PortHeight(i)+Floor+Storey(i);
                 float reach=Look.Reach(p,this,Storey(i));
                 var at=Window(i);
                 if (into==null || into.Collapsed)
-                    return Faces(i,point) && Look.InReach((point-at).sqrMagnitude,reach) &&
-                        map.ClearSight(start,height,point,eye,this);
+                    return Look.InReach((point-at).sqrMagnitude,reach) &&
+                        Look.Through(map,this,i,point,eye,rocket:rocket);
                 for (int j=0;j<into.posts.Length;j++)
-                    if (into.Post(j)==point && Faces(i,into.Port(j)) && into.Faces(j,start) &&
-                        Look.InReach((into.Window(j)-at).sqrMagnitude,reach,into,j) &&
-                        map.ClearSight(start,height,into.Port(j),into.PortHeight(j)+into.Floor+into.Storey(j),this,into)) return true;
+                    if (into.Post(j)==point && Look.InReach((into.Window(j)-at).sqrMagnitude,reach,into,j) &&
+                        Look.Through(map,this,i,point,eye,into,j)) return true;
                 return false;
             }
 
@@ -786,7 +781,7 @@ namespace Siltline
             return best;
         }
 
-        internal int Round(Person p,Battlefield map,int tick,(Vector2 point,float eye)? report)
+        internal int Round(Person p,Battlefield map,int tick,(Vector2 point,float eye,bool rocket)? report)
         {
             if (Contested || tick<nextRelief || Service!=null || Collapsed) return -1;
             int best=report.HasValue ? Response(p,map,report.Value) : Patrol(p,map,tick);
@@ -1320,12 +1315,13 @@ namespace Siltline
             }
         }
 
-        (Vector2 point,float eye)? WatchReport(int tick)
+        (Vector2 point,float eye,bool rocket)? WatchReport(int tick)
         {
+            (Vector2,float,bool) Bearing(Sighting s) => (s.Position,s.Stats.Eye,Launcher && Profile.Armored(s.Shape));
             if (Seen is Sighting direct && tick-direct.At<ContactMemory)
-                return (direct.Position,direct.Stats.Eye);
-            if (tick<pressureUntil && !Building.Contains(danger)) return (danger,1.6f);
-            if (RecentReport(tick) is Sighting report) return (report.Position,report.Stats.Eye);
+                return Bearing(direct);
+            if (tick<pressureUntil && !Building.Contains(danger)) return (danger,1.6f,false);
+            if (RecentReport(tick) is Sighting report) return Bearing(report);
             return null;
         }
 
