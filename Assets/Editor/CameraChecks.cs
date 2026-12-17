@@ -36,28 +36,9 @@ namespace Siltline.Editor
             finally { UnityEngine.Object.DestroyImmediate(mesh); }
         }
 
-        static void PowderRelief()
-        {
-            float previous=Landscape.PowderRelief(3,900);
-            float field=Landscape.PowderRelief(21,900);
-            Require(previous>field && field>0 && field<Landscape.PowderRelief(21,1800) &&
-                Mathf.Approximately(field,Landscape.PowderRelief(42,1800)) &&
-                Landscape.PowderRelief(21,900*.6f)<field,
-                "Snow grain should soften as each pixel covers more ground");
-            for (float size=3.25f;size<=52;size+=.25f)
-            {
-                float weight=Landscape.PowderRelief(size,900);
-                Require(weight>=0 && weight<=previous && previous-weight<.01f,
-                    "Snow grain jumped or sharpened while zooming out");
-                previous=weight;
-            }
-            Require(previous==0,"Unresolved snow grain survived at wide zoom");
-        }
-
         public static void Run()
         {
             GroundMesh();
-            PowderRelief();
             var map = new Battlefield(Vale.Load());
             var fog = RenderSettings.fog;
             var color = RenderSettings.fogColor;
@@ -71,46 +52,42 @@ namespace Siltline.Editor
                 lens.targetTexture = target;
                 lens.aspect = 1.6f;
                 FieldCamera Rig() => new FieldCamera(lens,map);
-                foreach (District district in Enum.GetValues(typeof(District)))
+                foreach (var building in map.Structures)
                 {
-                    var field=district==District.Alder ? map : new Battlefield(Vale.Load(district));
-                    foreach (var building in field.Structures)
-                    {
-                        var corner=building.ToWorld(building.Half+Vector2.one*.49f);
-                        Require(building.Contains(corner,.5f) && field.ShotCandidates(corner,corner).Contains(building),
-                            $"{district} lost a garrison report by the corner of {building.Name}");
-                    }
-                    var rig=new FieldCamera(lens,field);
-                    var home=field.Layout.home;
-                    var enemy=field.Size.Mirror(home);
-                    void CheckOpening()
-                    {
-                        var own=lens.WorldToViewportPoint(home.World(field.Elevation(home)));
-                        var rival=lens.WorldToViewportPoint(enemy.World(field.Elevation(enemy)));
-                        Require(own.x>0 && own.x<1 && own.y>0 && own.y<1 &&
-                            Mathf.Abs(own.x-rival.x)<.001f && rival.y>own.y,
-                            district+" should open over the home base looking toward its opponent");
-                    }
-                    CheckOpening();
-                    rig.TitleShot(1);
-                    rig.EndTitleShot();
-                    RunFrames(rig,60);
-                    CheckOpening();
-                    Approach(rig);
-                    Canopy(rig,field.Layout);
-                    River(field);
-                    // No nearer ground can hide the highest point of the survey.
-                    var crest=Vector3.negativeInfinity;
-                    for (int z=0;z<=field.Size.Height;z++)
-                    for (int x=0;x<=field.Size.Width;x++)
-                    {
-                        var at=new Vector2(x,z);
-                        float height=field.Elevation(at);
-                        if (height>crest.y) crest=at.World(height);
-                    }
-                    foreach (int side in new[]{1,-1})
-                        Relief(new FieldCamera(lens,field,side),field,crest);
+                    var corner=building.ToWorld(building.Half+Vector2.one*.49f);
+                    Require(building.Contains(corner,.5f) && map.ShotCandidates(corner,corner).Contains(building),
+                        $"{map.Layout.Name} lost a garrison report by the corner of {building.Name}");
                 }
+                var rig=new FieldCamera(lens,map);
+                var home=map.Layout.home;
+                var enemy=map.Size.Mirror(home);
+                void CheckOpening()
+                {
+                    var own=lens.WorldToViewportPoint(home.World(map.Elevation(home)));
+                    var rival=lens.WorldToViewportPoint(enemy.World(map.Elevation(enemy)));
+                    Require(own.x>0 && own.x<1 && own.y>0 && own.y<1 &&
+                        Mathf.Abs(own.x-rival.x)<.001f && rival.y>own.y,
+                        map.Layout.Name+" should open over the home base looking toward its opponent");
+                }
+                CheckOpening();
+                rig.TitleShot(1);
+                rig.EndTitleShot();
+                RunFrames(rig,60);
+                CheckOpening();
+                Approach(rig);
+                Canopy(rig,map.Layout);
+                Apron(map);
+                // No nearer ground can hide the highest point of the survey.
+                var crest=Vector3.negativeInfinity;
+                for (int z=0;z<=map.Size.Height;z++)
+                for (int x=0;x<=map.Size.Width;x++)
+                {
+                    var at=new Vector2(x,z);
+                    float height=map.Elevation(at);
+                    if (height>crest.y) crest=at.World(height);
+                }
+                foreach (int side in new[]{1,-1})
+                    Relief(new FieldCamera(lens,map,side),map,crest);
                 ZoomTransitions(Rig());
                 ReaperOrbit(Rig());
                 Impact(Rig());
@@ -276,47 +253,10 @@ namespace Siltline.Editor
             }
         }
 
-        static void River(Battlefield field)
-        {
-            if (!field.Layout.HasRiver)
-            {
-                RiverExits(field,Array.Empty<Vector3>(),Array.Empty<int>());
-                return;
-            }
-            var mesh=Landscape.RiverMesh(field);
-            try
-            {
-                var flow=new List<Vector4>();
-                mesh.GetUVs(0,flow);
-                var points=mesh.vertices;
-                Require(flow.Count==points.Length,"missing river data");
-                var wakes=new HashSet<int>();
-                for (int i=0;i<points.Length;i++)
-                {
-                    var p=points[i].Ground();
-                    int row=Mathf.RoundToInt(p.y);
-                    if (row<0 || row>field.Height) continue;
-                    Require(Mathf.Abs(flow[i].y-Mathf.Max(0,-field.Bed(p)))<.001f,"river depth left the bed");
-                    Require(Mathf.Abs(p.x-flow[i].w-field.Layout.middle[row])<.001f,"piers left the channel");
-                    if (flow[i].z>0) wakes.Add(row);
-                }
-                foreach (int bridge in field.Layout.bridges)
-                {
-                    Require(wakes.Contains(bridge) && wakes.Contains(bridge-6) && !wakes.Contains(bridge+6),
-                        "bridge turbulence missing or flowing upstream");
-                    wakes.RemoveWhere(row=>Mathf.Abs(row-bridge)<12);
-                }
-                Require(wakes.Count==0,"river turbulence without a crossing");
-                RiverExits(field,points,mesh.triangles);
-            }
-            finally { UnityEngine.Object.DestroyImmediate(mesh); }
-        }
-
-        // Sample inside the metre strips, clear of waterlines at whole or half metres.
         const float AcrossOffset=.25f;
         static void ApronProfile(Vector3[] points,int[] indices,float z,float[] heights)
         {
-            // A gap or a back face must not count as water at height zero.
+            // A gap or a back face must fail the height check.
             Array.Fill(heights,float.NaN);
             for (int i=0;i<indices.Length;i+=3)
             {
@@ -339,13 +279,12 @@ namespace Siltline.Editor
             }
         }
 
-        static void RiverExits(Battlefield field,Vector3[] points,int[] indices)
+        static void Apron(Battlefield field)
         {
             const int size=Landscape.Size;
             var layout=field.Layout;
             var data=Landscape.GroundBuffer();
             var ground=new float[field.Width];
-            var water=new float[field.Width];
             var tile=new Mesh();
             try
             {
@@ -356,40 +295,26 @@ namespace Siltline.Editor
                     {
                         int tileZ=edge==0 ? -1-row : edge/size+row;
                         int rim=edge+direction*(row+1)*size;
-                        // Cut inside a water cell near the tile centre (where
-                        // a fan can bury the river), then right at the far rim.
-                        Section(edge,tileZ,rim-direction*(size-1)*.5f);
-                        Section(edge,tileZ,rim);
+                        // Check both the middle of the apron tile and its outer edge.
+                        Section(tileZ,rim-direction*(size-1)*.5f);
+                        Section(tileZ,rim);
                     }
                 }
             }
             finally { UnityEngine.Object.DestroyImmediate(tile); }
 
-            void Section(int edge,int tileZ,float z)
+            void Section(int tileZ,float z)
             {
-                float centre=layout.HasRiver ? layout.middle[edge] : field.Size.Center.x;
-                float width=layout.HasRiver ? layout.halfWidth[edge] : 0;
-                ApronProfile(points,indices,z,water);
-                bool left=false,right=false;
-                for (int col=(int)(centre-width)/size;col<=(int)(centre+width)/size;col++)
+                foreach (int col in new[]{0,field.Width/(2*size),field.Width/size-1})
                 {
                     Landscape.Border(field,new Vector2Int(col,tileZ),tile,data);
                     ApronProfile(tile.vertices,tile.triangles,z,ground);
                     for (int x=col*size;x<(col+1)*size;x++)
                     {
                         var p=new Vector2(x+AcrossOffset,z);
-                        if (field.Bed(p)>=0)
-                        {
-                            Require(ground[x]>=0,$"{layout.Name} apron lost dry ground at {p}");
-                            continue;
-                        }
-                        Require(water[x]==0,$"{layout.Name} missing river water at {p}");
-                        Require(ground[x]<0,$"{layout.Name} apron hides the river at {p}, ground {ground[x]}");
-                        left|=p.x<centre;
-                        right|=p.x>centre;
+                        Require(Mathf.Abs(ground[x]-field.Bed(p))<.001f,$"{layout.Name} apron gap at {p}");
                     }
                 }
-                Require(!layout.HasRiver || left && right,$"{layout.Name} expected a channel on both sides at z={z}");
             }
         }
 

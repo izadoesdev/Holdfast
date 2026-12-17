@@ -24,15 +24,15 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _BaseMap:
-        m_Texture: {fileID: 2800000, guid: 7f2c67c74b62447a587f81d0e091c1a3, type: 3}
+        m_Texture: {fileID: 2800000, guid: 9c460de473c848a3ba98d6ff273ffa19, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _Canopy:
-        m_Texture: {fileID: 2800000, guid: e3e75dce369b541ec94943b9d542308e, type: 3}
+        m_Texture: {fileID: 2800000, guid: 35a7ac206d5c44efa6b14e51f626671e, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _Cover:
-        m_Texture: {fileID: 2800000, guid: 6711041f7f6d49b3ae743e699eb88bdc, type: 3}
+        m_Texture: {fileID: 2800000, guid: ee83843db4ad4133b824d277165e05d7, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _Grit:

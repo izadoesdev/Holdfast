@@ -10,49 +10,13 @@ namespace Siltline
         public const int Radius=20, Seconds=20, Grace=45;
         public const int Short=2400, Medium=3600, Standard=4500, Long=5400;
 
-        // Home, flank, shared ridge, flank, home. TownChecks measures the
-        // paired walking routes on each map, including detours around obstacles.
-        static readonly (string name,Vector2 point)[] Alder =
-        {
-            ("Ferry",new Vector2(114,266)),
-            ("Bellmarket",new Vector2(158,102)),
-            ("Crossroads",new Vector2(322,252)),
-            ("Granary",new Vector2(482,394)),
-            ("East Mill",new Vector2(514,230))
-        };
-        static readonly (string name,Vector2 point)[] Frostmill =
-        {
-            ("Station",new Vector2(156,162)),
-            ("Quarry",new Vector2(448,88)),
-            ("Ridge Pass",new Vector2(312,246)),
-            ("Narrows",new Vector2(193.5f,381.5f)),
-            ("Ironworks",new Vector2(479,339))
-        };
-        static readonly (string name,Vector2 point)[] DryHollow =
-        {
-            ("Hayfield",new(162,172)), ("South Bluff",new(362,89)), ("The Saddle",new(318,256)),
-            ("North Bluff",new(280,419)), ("Windbreak",new(478,340))
-        };
-        static readonly (string name,Vector2 point)[] WhiteBasin =
-        {
-            ("High Shelf",new(225,330)), ("West Spur",new(108,156)), ("Ice Pan",new(320,256)),
-            ("East Spur",new(530,356)), ("Low Shelf",new(415,182))
-        };
-
         static readonly (string name,Vector2 point)[] RedSalt =
         {
             ("West Wells",new(284,266)), ("Quarry",new(395,794)), ("Salt Market",new(640,512)),
             ("Kilns",new(885,230)), ("East Gate",new(996,758))
         };
 
-        internal static (string name,Vector2 point)[] District(Vale layout) => layout.Id switch
-        {
-            Siltline.District.DryHollow=>DryHollow,
-            Siltline.District.WhiteBasin=>WhiteBasin,
-            Siltline.District.RedSalt=>RedSalt,
-            Siltline.District.Frostmill=>Frostmill,
-            _=>Alder
-        };
+        internal static (string name,Vector2 point)[] District(Vale layout) => RedSalt;
 
         public readonly string Name;
         public readonly Vector2 Center;
