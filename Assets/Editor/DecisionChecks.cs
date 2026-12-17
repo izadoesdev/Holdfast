@@ -94,6 +94,7 @@ namespace Siltline.Editor
             IncomingFire(field);
             OccupiedHouse(vale,field);
             BlindPost(vale,field);
+            ReportedFloor(field);
             HouseCover(vale,field);
             TownRegroup(vale,field);
             VacatedHouse(vale,field);
@@ -632,6 +633,21 @@ namespace Siltline.Editor
             ai.Think(desk,321,false);
             Require(ai.Orders.Count==1 && ai.Orders[0].Building==cover.Id,
                 "A guard with no angle ignored a live window or charged the enemy door");
+        }
+
+        static void ReportedFloor(Battlefield field)
+        {
+            var center=new Town(field,2).Center;
+            var house=new Structure(0,"PostOffice","Street",center,0,4,new Routes(),center+Vector2.down*12);
+            int upper=1;
+            while (upper<house.Holders.Length && house.Post(upper)!=house.Post(0)) ++upper;
+            Require(upper<house.Holders.Length && house.Storey(upper)>house.Storey(0),"No stacked windows in the fixture");
+            Sighting Report(int post) => new(501,1,"Window",house.Post(0),Vector2.down,Profile.Roster[(int)Role.Line],post);
+            var witnessed=Report(upper);
+            Require(Commander.ReportedWindow(house,witnessed)==upper && Commander.ReportedWindow(house,Report(-1))==0 &&
+                Commander.ReportedWindow(house,Report(1))<0,"Town cover substituted the wrong floor for the reported opening");
+            house.Integrity=.25f;
+            Require(Commander.ReportedWindow(house,witnessed)==upper,"Damage relocated a remembered contact downstairs");
         }
 
         static void HouseCover(Vale vale,Battlefield field)

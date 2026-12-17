@@ -188,22 +188,33 @@ namespace Siltline
                     }
                 }
                 if (house==null) continue;
-                int window=-1;
-                float nearest=float.PositiveInfinity;
-                for (int j=0;j<house.Holders.Length;j++)
+                int window=ReportedWindow(house,latest.Value);
+                if (window<0)
                 {
-                    float d=(house.Post(j)-latest.Value.Position).sqrMagnitude;
-                    if (d>=nearest) continue;
-                    nearest=d;
-                    window=j;
+                    townReports[i]=(null,null,-1,false);
+                    continue;
                 }
-                // Keep the reported opening even after damage. Through will
-                // reject it instead of crediting a different window as cover.
-                if (window<0) continue;
                 var outside=house.Port(window)+house.Facing(window)*9;
                 townReports[i]=(Vector2.MoveTowards(center,outside,CheckpointRadius),house,window,
                     desk.IsContact(latest.Value,now));
             }
+        }
+
+        internal static int ReportedWindow(Structure house,in Sighting seen)
+        {
+            // Preserve the witnessed floor even after damage. Through will
+            // reject a lost opening instead of crediting the room below it.
+            if (seen.Post>=0) return house.HasPort(seen.Post) && house.Post(seen.Post)==seen.Position ? seen.Post : -1;
+            int window=-1;
+            float nearest=float.PositiveInfinity;
+            for (int j=0;j<house.Holders.Length;j++)
+            {
+                float d=(house.Post(j)-seen.Position).sqrMagnitude;
+                if (d>=nearest) continue;
+                nearest=d;
+                window=j;
+            }
+            return window;
         }
 
         bool OpenPost(int index) => townPosts[index]==0 || NeedsSecondSection(index);
