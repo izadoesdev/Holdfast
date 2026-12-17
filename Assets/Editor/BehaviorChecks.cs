@@ -42,6 +42,7 @@ namespace Siltline.Editor
             ShellWindow(flat,"PostOffice",boarded:true);
             ShellWindow(flat,"Bunker");
             ShellWindow(flat,"MGNest");
+            GrenadeCover(flat);
             CommittedShell(flat);
             HullBlast(flat,start);
             HullScreen(flat,start);
@@ -1465,6 +1466,50 @@ namespace Siltline.Editor
             var exposed=new Shot(muzzle,outside,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
             game.Impact(exposed,guard,null,false);
             Check(guard.Injuries==1,model+" opening shielded its exposed guard");
+        }
+
+        static void GrenadeCover(Vale flat)
+        {
+            foreach (bool bunker in new[]{true,false})
+            {
+                var game=new Skirmish(flat);
+                var map=game.Map;
+                var house=bunker ? new Structure(game.Structures.Count,"Bunker",null,new Vector2(210,211),31,4,
+                    map.Routes,map.Yard) : game.Structures[0];
+                if (bunker) map.Structures.Add(house);
+                var squad=game.StageCheck(-1,Role.Line,house.Door).People;
+                var guard=squad[bunker ? 1 : 0];
+                if (bunker) Check(house.Reserve(squad[0],map)==0,"missing side slit");
+                guard.Position=guard.Previous=house.Door;
+                Check(guard.Hold(map,house,1),"could not reserve grenade target");
+                for (int i=1;i<=400 && !guard.AtPost;i++) guard.Step(map,i);
+                Check(guard.AtPost && (!bunker || guard.Post==1),"guard missed the opening");
+                var face=house.Facing(guard.Post);
+                var from=guard.Aperture+face*16;
+                var thrower=game.StageCheck(1,Role.Line,from).Leader;
+                thrower.Position=thrower.Previous=from;
+                var low=guard.Aperture-face*(bunker ? 2 : .9f);
+                var stop=game.GrenadeFlight(thrower,guard,low,out var room);
+                Check(room==null && Vector2.Dot(stop.Landing.Ground()-house.Port(guard.Post),face)>0 &&
+                    (stop.At(Grenade.Flight/2).Ground()-Vector2.Lerp(from,low,.5f)).sqrMagnitude<.00001f &&
+                    stop.At(Grenade.Flight)==stop.Landing && stop.At(stop.Explosion)==stop.Landing,
+                    house.Model+" moved the arc or passed a grenade through solid cover");
+                game.Blast(stop,room);
+                Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"a low burst reached through the sill");
+
+                var high=guard.Aperture-face*(bunker ? 2.8f : 2.1f);
+                var open=game.GrenadeFlight(thrower,guard,high,out room);
+                if (bunker)
+                {
+                    float z=house.ToLocal(open.Landing.Ground()).y/Blueprint.ModelScale(house.Model);
+                    Check(room==null && z>ShotPath.BunkerBack && z<ShotPath.BunkerFace,
+                        "grenade passed through the back of a recessed gun slit");
+                }
+                else Check(room==house && (open.Landing.Ground()-high).sqrMagnitude<.00001f,
+                    "a clear window rejected the grenade");
+                game.Blast(open,room);
+                Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"an exposed guard ignored a burst at the opening");
+            }
         }
 
         static void CommittedShell(Vale flat)

@@ -129,19 +129,28 @@ namespace Siltline
     public readonly struct Grenade
     {
         public const int Flight=20, Fuse=30;
+        internal static readonly Vector3 Arc=Vector3.up*14;
         public readonly Vector3 From, Landing;
         public readonly int Side, Tick;
+        readonly Vector3 aim;
+        readonly float contact;
         public int Explosion => Tick+Fuse;
 
-        internal Grenade(Vector3 from,Vector3 landing,int side,int tick)
+        internal Grenade(Vector3 from,Vector3 landing,int side,int tick,Vector3? aim=null,float contact=1)
         {
             From=from; Landing=landing; Side=side; Tick=tick;
+            this.aim=aim ?? landing;
+            this.contact=contact;
         }
 
         public Vector3 At(float tick)
         {
             float t=Mathf.Clamp01((tick-Tick)/Flight);
-            return Vector3.Lerp(From,Landing,t)+Vector3.up*(14*t*(1-t));
+            if (t>=1 || Side==0) return Landing;
+            if (t<contact) return ShotPath.At(From,aim,Arc,t);
+            // A wall stops forward travel. Show the drop onto the nearest ledge or ground.
+            float fall=(t-contact)/(1-contact);
+            return Vector3.Lerp(ShotPath.At(From,aim,Arc,contact),Landing,fall*fall);
         }
     }
 
@@ -1676,10 +1685,8 @@ namespace Siltline
                     DistanceSquared(mate.Position,at)<25) return false;
             float angle=Roll()*Mathf.PI*2;
             at=Map.Size.Clamp(at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(.8f+Roll()*3.8f));
-            var building=enemy.Inside && enemy.Building.Contains(at) ? enemy.Building : null;
             p.Team.NextAreaEvent=Ticks+400+KeyDelay(p);
-            var landing=at.World(Map.SightBase(at,building)+(building!=null ? enemy.FloorHeight : 0)+.12f);
-            var round=new Grenade(Point(p),landing,p.Team.Side,Ticks);
+            var round=GrenadeFlight(p,enemy,at,out var building);
             var other=Picture(-round.Side);
             bool spotted=other!=null && Visible(p);
             live.Add((round,building,spotted));
@@ -1693,6 +1700,31 @@ namespace Siltline
             p.NextRound=Ticks+26;
             p.Burst=0;
             return true;
+        }
+
+        internal Grenade GrenadeFlight(Person thrower,Person enemy,Vector2 at,out Structure building)
+        {
+            var from=DirectPoint(thrower);
+            var room=enemy.Inside && enemy.Building.Contains(at) ? enemy.Building : null;
+            var aim=at.World(Map.SightBase(at,room)+(room!=null ? enemy.FloorHeight : 0)+.12f);
+            var path=ShotPath.Toss(Map,from,aim,Grenade.Arc);
+            const float radius=.06f;
+            var landing=path.Point+path.Normal*radius;
+            if (path.Normal!=default && path.Normal.y<=0)
+            {
+                var below=landing.Ground();
+                var ground=below.World(Map.Elevation(below)+radius);
+                if (ground.y<landing.y)
+                {
+                    var drop=ShotPath.Toss(Map,landing,ground,default);
+                    landing=drop.Point+drop.Normal*radius;
+                }
+            }
+            // A blind gun recess is inside the footprint, but outside the crew compartment.
+            building=path.Wall ?? room;
+            if (building!=null && (building.Collapsed || !building.Contains(landing.Ground()) ||
+                !building.CanAdapt && building.Overhead>0)) building=null;
+            return new Grenade(from,landing,thrower.Team.Side,Ticks,aim,path.Time);
         }
 
         static int KeyDelay(Person p) => p.Key*17%91;
@@ -1796,9 +1828,17 @@ namespace Siltline
                     bool raised=p.AtPost && !p.Ducked && p.Stance!=Stance.Prone && room.HasPort(p.Post);
                     // A guard in the hall can be exposed through a breached door without occupying a firing port.
                     bool inHall=room.CanAdapt && !p.AtPost;
-                    if (room!=building && !inHall && room.Model!="Outpost" && (!raised || !room.Faces(p.Post,at))) return false;
+                    if (room!=building && !inHall && room.Model!="Outpost" &&
+                        (!raised || room.Model!="Bunker" && !room.Faces(p.Post,at))) return false;
                     // A lookout can be exposed through a narrow slot even when the torso is below it.
-                    if (raised && (room.CanAdapt || room.Model is "Bunker" or "MGNest")) end=DirectPoint(p);
+                    if (raised && room.Model=="Bunker")
+                    {
+                        // The muzzle protrudes beyond the lip. Trace to the lookout just inside the recess.
+                        var slit=room.ToLocal(room.Port(p.Post));
+                        slit.y=ShotPath.BunkerBack*Blueprint.ModelScale(room.Model)+.01f;
+                        end=room.ToWorld(slit).World(Map.Natural(room.Center)+p.FloorHeight+room.PortHeight(p.Post));
+                    }
+                    else if (raised && (room.CanAdapt || room.Model=="MGNest")) end=DirectPoint(p);
                     if (ShotPath.Crosses(Map,room,origin,end)) return false;
                 }
                 if (CrossesHull(end)) return false;
