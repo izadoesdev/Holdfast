@@ -7080,6 +7080,7 @@ namespace Siltline
 
             // Picking: a click on a counter, Shift-click, a double-click for
             // every unit of that kind, a box around counters, empty ground.
+            static UnityEngine.InputSystem.Key NumberKey(Group g) => UnityEngine.InputSystem.Key.Digit1+(int.Parse(g.Number)-1);
             Vector2 At(Group g)
             {
                 Require(hud.CounterScreen(g.Id,out var c) ? null :
@@ -7098,6 +7099,17 @@ namespace Siltline
             Require(!field.Dragging && field.Selection.Count==2 && field.Selection.Contains(second) ? null : "Fast Shift-click did not add a unit");
             yield return Click(mouse,At(first),sameFrame:true);
             Require(!field.Dragging && field.Selection.Count==1 && field.First==first ? null : "Fast counter tap did not pick one unit");
+            // Switching squads cancels the held press and breaks the previous click pair.
+            var heldCounter=At(first);
+            Point(mouse,heldCounter,left:true);
+            yield return null;
+            Require(field.Dragging ? null : "Counter press did not start a capture");
+            yield return PressKey(NumberKey(second));
+            Point(mouse,heldCounter);
+            yield return null;
+            Require(!field.Dragging && field.Selection.Count==1 && field.First==second ? null : "Cancelled counter release overrode the shortcut");
+            yield return Click(mouse,At(first),sameFrame:true);
+            Require(field.Selection.Count==1 && field.First==first ? null : "First tap after a shortcut selected the whole role");
             yield return Click(mouse,At(first),sameFrame:true);
             Require(field.Selection.Count>1 && field.Selection.All(g=>g.Role==first.Role) ? null : "Two fast taps missed the double-click");
             for (int i=0;i<30;i++) yield return null;
@@ -7255,7 +7267,6 @@ namespace Siltline
             yield return null;
             Require(field.SelectedPerson<0 && !hud.UnitDetails && field.First==first ? null : "Hover changed the squad view");
             // A shortcut and a tap can arrive together, before the selection card redraws.
-            static UnityEngine.InputSystem.Key NumberKey(Group g) => UnityEngine.InputSystem.Key.Digit1+(int.Parse(g.Number)-1);
             IEnumerator TapWithKeys(Vector2 at,params UnityEngine.InputSystem.Key[] chord)
             {
                 Point(mouse,at,left:true);

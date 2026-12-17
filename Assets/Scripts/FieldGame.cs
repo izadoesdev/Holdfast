@@ -606,6 +606,7 @@ namespace Siltline
             hud?.CancelTruckDrag();
             trenchStart=null;
             pressedUnit = -1;
+            lastClicked = null;
         }
 
         void SetLive(bool live)
@@ -619,7 +620,6 @@ namespace Siltline
             ReleasePointer();
             if (InAir) StopAirMotion();
             plainTab=false;
-            lastClicked = null;
             Rig?.Halt();
         }
 
@@ -629,7 +629,6 @@ namespace Siltline
             if (hud.ResearchOpen) hud.Fold();
             if (!keepMap) hud.LeaveMap();
             ReleasePointer();
-            lastClicked=null;
             Rig.CancelNavigation();
             following = false;
             SelectedPerson = person;
@@ -1399,7 +1398,6 @@ namespace Siltline
                     following=false; SelectedPerson=-1;
                     Cancel();
                     Selection.Clear();
-                    lastClicked = null;
                     Minimal = false;
                     return;
                 }
