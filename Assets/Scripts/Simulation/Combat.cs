@@ -152,14 +152,15 @@ namespace Siltline
         internal static readonly Vector3 Arc=Vector3.up*14;
         public readonly Vector3 From, Landing;
         public readonly int Side, Tick;
-        internal readonly int Release;
+        internal readonly int Release, ThrowerKey;
         readonly Vector3 aim;
         readonly float contact,descent;
         public int Explosion => Tick+Fuse;
 
-        internal Grenade(Vector3 from,Vector3 landing,int side,int tick,Vector3? aim=null,float contact=1)
+        internal Grenade(Vector3 from,Vector3 landing,int side,int tick,Vector3? aim=null,float contact=1,int throwerKey=-1)
         {
             From=from; Landing=landing; Side=side; Tick=tick;
+            ThrowerKey=throwerKey;
             // Art/rig.py raises the throwing hand over the first 40% of the clip.
             Release=tick+Flight*2/5;
             this.aim=aim ?? landing;
@@ -1546,9 +1547,10 @@ namespace Siltline
                 for (int j=records.Count-1;j>=0;j--)
                 {
                     var seen=records[j];
-                    if (seen.Tick!=round.Tick || seen.Side!=round.Side || seen.From!=round.From || seen.Landing!=round.Landing) continue;
+                    // Two arcs can stop at the same face on the same tick.
+                    if (seen.Tick!=round.Tick || seen.Side!=round.Side || seen.ThrowerKey!=round.ThrowerKey) continue;
                     // Leave the last visible hand on the original arc, before a casualty can move to the door.
-                    records[j]=new Grenade(round,Mathf.Max(round.Tick,Ticks-1));
+                    records[j]=new Grenade(seen,Mathf.Max(seen.Tick,Ticks-1));
                     return;
                 }
             }
@@ -1966,7 +1968,7 @@ namespace Siltline
             // A blind gun recess is inside the footprint, but outside the crew compartment.
             if (building!=null && (building.Collapsed || !building.Contains(landing.Ground()) ||
                 !building.CanAdapt && building.Overhead>0)) building=null;
-            return new Grenade(from,landing,thrower.Team.Side,Ticks,aim,path.Time);
+            return new Grenade(from,landing,thrower.Team.Side,Ticks,aim,path.Time,thrower.Key);
 
             Vector3 Rest(in ShotPath hit)
             {

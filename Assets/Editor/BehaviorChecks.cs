@@ -55,6 +55,7 @@ namespace Siltline.Editor
             GrenadeHull(flat,start);
             GrenadeWarnings(flat,start);
             GrenadeWitness(flat,start);
+            CoincidentThrows(flat,start);
             InterruptedThrow(flat);
             CommittedShell(flat);
             HullBlast(flat,start);
@@ -2503,10 +2504,41 @@ namespace Siltline.Editor
                         "losing sight exposed a later casualty or replayed the release on reacquisition");
                 Check(viewed.Explosion==round.Explosion && viewed.Landing==round.Landing &&
                     (seen==0 ? viewed.Side==side && viewed.From==round.From :
-                        viewed.Side==0 && viewed.From==round.Landing &&
+                        viewed.Side==0 && viewed.ThrowerKey==-1 && viewed.From==round.Landing &&
                         FieldEffects.GrenadePoint(viewed,round.Tick,out var still) && still==round.Landing),
                     "seeing the landing exposed the thrower or restarted the fuse");
             }
+        }
+
+        static void CoincidentThrows(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var first=game.StageCheck(1,Role.Line,at).Leader;
+            var second=game.StageCheck(1,Role.Line,at).Leader;
+            var guard=game.StageCheck(-1,Role.Line,at+Vector2.right*18).Leader;
+            foreach (var p in game.People) p.NextRound=int.MaxValue;
+            first.Previous=first.Position=second.Previous=second.Position=at;
+            first.Stance=second.Stance=Stance.Crouch;
+            guard.Sheltered=true;
+            // Both throws hit the end of the wall at release, well short of the intended target.
+            game.Map.Fence(Works.Sandbags,at,at+Vector2.right*4);
+            game.Viewer=-1;
+            Check(game.TryThrow(first,guard) && game.TryThrow(second,guard) && game.Grenades.Count==2 &&
+                game.Grenades[0].From==game.Grenades[1].From && game.Grenades[0].Landing==game.Grenades[1].Landing,
+                "missing simultaneous throws against the same face");
+            var seen=game.Grenades;
+            int tick=seen[0].Tick, release=seen[0].Release;
+            first.Team.Isolated=true;
+            game.Tick();
+            Check(seen[0].Release==tick && seen[1].Release==release && game.AllGrenades[0].Release==release,
+                "losing one thrower released the other grenade or changed the shared replay");
+            first.ResolveInjury(game.Map,true,0,game.Ticks);
+            game.Tick();
+            game.Viewer=1;
+            Check(seen[0].Release==tick && seen[1].Release==release &&
+                game.Grenades[0].Release==tick+1 && game.Grenades[1].Release==release &&
+                game.AllGrenades[0].Release==tick+1 && game.AllGrenades[1].Release==release,
+                "a hidden casualty retimed the observer's record or interrupted the other throw");
         }
 
         static void InterruptedThrow(Vale flat)
