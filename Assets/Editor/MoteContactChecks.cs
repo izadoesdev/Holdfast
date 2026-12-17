@@ -229,7 +229,8 @@ namespace Siltline.Editor
             float age=9*Skirmish.Step;
             earth.Column(age,out float lift,out _);
             float radius=earth.FlashRadius(lift);
-            Check(bomb.FlashRadius(lift)>radius && bomb.FlashRadius(lift)<radius*bomb.Scale &&
+            Check(earth.FlashRadius(0)>earth.FlashRadius(push) &&
+                bomb.FlashRadius(lift)>radius && bomb.FlashRadius(lift)<radius*bomb.Scale &&
                 earth.GroundDust(age)>earth.GroundDust(2) && earth.GroundDust(2)>0 &&
                 earth.GroundDust(3)==0 && earth.ColumnLife>3,
                 "oversized flash or low dust persisted with the rising column");
@@ -389,6 +390,16 @@ namespace Siltline.Editor
             const float g=9.8f,r=.05f;
             FieldEffects.Debris Drop(Vector3 at,Vector3 velocity,float life=5) =>
                 new(map,surface,at,velocity,g,r,life);
+
+            var impact=new Vector3(23,1.73f,144);
+            var burst=new FieldEffects.Wave(impact,500,1,FieldEffects.BurstMedium.Soil);
+            var shallow=new Vector3(.85f,.55f,0);
+            var launch=FieldEffects.Wave.FragmentVelocity(shallow,6);
+            var clod=Drop(impact,launch);
+            const float clear=.45f;
+            burst.Column(clear,out float rise,out _);
+            Check(clod.Hit>clear && clod.Where(impact,launch,g,clear).x>burst.Jet(shallow,rise,true).x,
+                "low debris landed or stayed inside the spray as the smoke rose");
 
             var start=new Vector3(23,3.55f,144);
             var speed=Vector3.right*3;

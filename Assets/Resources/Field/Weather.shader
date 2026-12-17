@@ -147,13 +147,13 @@ Shader "Siltline/Wind"
                 // texture space so the lit edge follows individual clumps.
                 UNITY_BRANCH if (i.uv.w>0)
                 {
-                    float3 uvw=float3(i.uv.xy*float2(.5,1.3),i.uv.w);
-                    half2 grain=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,uvw,0).rb-.5h;
-                    half side=2*i.uv.x-1+.76h*grain.y;
-                    half depth=.7h-.38h*i.uv.y-abs(side)+.82h*grain.x;
-                    half coverage=smoothstep(-.13h,.24h,depth)*saturate(1.6h*cloud);
-                    half lip=smoothstep(.04h,.33h,side)*saturate(.95h-2.6h*depth);
-                    half3 rim=half3(.53,.39,.28)*saturate(_MainLightColor.r*.36h)+half3(3,1.33,.48)*i.flash.r;
+                    float3 uvw=float3(i.uv.xy*float2(.82,1.3),i.uv.w);
+                    half3 grain=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,uvw,0).rgb-.5h;
+                    half side=2*i.uv.x-1+1.3h*grain.b;
+                    half depth=.68h-.24h*i.uv.y-abs(side)+1.42h*grain.r;
+                    half coverage=smoothstep(-.17h,.22h,depth)*saturate(2.4h*cloud);
+                    half lip=saturate(side+4*grain.g)*saturate(1-2.8h*depth);
+                    half3 rim=half3(.39,.27,.16)*saturate(_MainLightColor.r*.36h)+half3(1.9,.92,.36)*i.flash.r;
                     return half4(i.tint.rgb*(SkyFill()+i.flash)+lip*rim,coverage*i.tint.a);
                 }
                 half alpha=i.tint.a*cloud;
