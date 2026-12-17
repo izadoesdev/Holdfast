@@ -7883,6 +7883,47 @@ namespace Siltline
                 compact.Release();
                 Destroy(compact);
             }
+
+            // Both ends of the box are exposed, but the truck in between is
+            // behind the station. Releasing folds it before selection resolves.
+            hud.Fold();
+            var axis=field.Rig.Right;
+            var patch=game.OpenField(axis,p=>p.x>95 && p.y>95,district:true);
+            var hidden=game.Groups[game.StageCheck(1,Role.Hauler,patch).Id];
+            foreach (int side in new[]{-1,1})
+            {
+                field.Rig.Frame(home.Position-axis*(side<0 ? 28*lens.aspect*.31f : 0),28);
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                yield return posed;
+                field.Act(Action.Base,0);
+                yield return null;
+                yield return posed;
+                field.Rig.Frame(field.View.Anchor(hidden).Ground()-axis*(side*80*lens.aspect*.35f),80);
+                yield return null;
+                yield return posed;
+                var at=lens.WorldToScreenPoint(field.View.Anchor(hidden));
+                Require(hud.Station==home && !hud.Exposed(at) ? null : "Truck missed station edge "+side);
+                var edge=new Vector2(side<0 ? 4 : lens.pixelWidth-4,at.y-48);
+                var inside=new Vector2(lens.pixelWidth*.5f,at.y+48);
+                yield return Drag(mouse,edge,inside);
+                Require(hud.Station==null && !field.Selection.Contains(hidden) ? null : "Box selected through station "+side);
+                yield return Drag(mouse,edge,inside);
+                Require(field.Selection.Contains(hidden) ? null : "Box missed uncovered truck "+side);
+            }
+
+            var visible=game.StageCheck(1,Role.Hauler,field.Rig.Focus);
+            foreach (bool open in new[]{true,false})
+            {
+                hud.SetCollapsed(!open);
+                yield return null;
+                yield return posed;
+                Require(hud.CounterScreen(visible.Id,out var plate) ? null : "Missing exposed truck");
+                yield return Click(mouse,plate);
+                yield return Click(mouse,plate);
+                Require(field.Selection.Contains(game.Groups[visible.Id]) && field.Selection.Contains(hidden)!=open ?
+                    null : "Double-click ignored drawer occlusion or recovery");
+            }
         }
 
         static IEnumerator CompactStation(Camera lens,string name,Action action,int id,int width=844,int height=390)
