@@ -1259,13 +1259,14 @@ namespace Siltline
                 var at=w.Line ? w.Along(w.Metres) : w.Start;
                 bool lost=w.Building!=null && !CanWorkOn(f,w.Building);
                 w.Contested=UnderAttack(w,at);
-                bool supported=w.Plan.NeedsBase && !w.Conversion ? InBaseArea(f,at) : Present(f,at);
+                // A field order survives its squad moving on, including automatic gun crewing.
+                bool supported=w.Building!=null ? Present(f,at) : !w.Plan.NeedsBase || InBaseArea(f,at);
                 if (!supported || w.Contested)
                 {
                     if (!w.Stalled) w.StalledSince=Ticks;
                 }
                 else w.StalledSince=-1;
-                if (lost || w.Stalled && Ticks-w.StalledSince>=30*Production.TicksPerSecond)
+                if (lost || w.Stalled && Ticks>=w.CancelAt)
                 {
                     Planner(f)?.AvoidPlot(w,Ticks);
                     CancelJob(w);
@@ -1286,7 +1287,7 @@ namespace Siltline
 
         void AdvanceWork(Force f,Assignment w,int fronts)
         {
-            w.CountedAt=Ticks;
+            w.LastWorkTick=Ticks;
             bool trench=w.Type==Works.Trench;
             if (w.Done==0 && !trench) Map.ClearGrowth(w,Ticks);
             w.Completed+=(double)WorkRate(f,w.Plan,w.Start)/Production.TicksPerSecond/(trench ? fronts : 1);

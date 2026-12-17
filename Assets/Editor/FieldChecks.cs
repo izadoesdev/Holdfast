@@ -3008,7 +3008,7 @@ namespace Siltline.Editor
             Require(game.Personnel==staff-Blueprint.Of(Works.ForwardBase).Staff && game.Supplies==stock-Skirmish.Price(Works.ForwardBase),"FOB cost");
             for (int t=0;t<20*80 && game.Bases<2;t++) game.Tick();
             string jobs="";
-            foreach (var w in game.WorksInProgress) jobs+=$"{w.Type} {w.Progress:P0} workers {w.Workers}; ";
+            foreach (var w in game.WorksInProgress) jobs+=$"{w.Type} {w.Progress:P0} stalled {w.Stalled}; ";
             Require(game.Bases==2 && game.NetworkTier==1 && game.Slots==slots+game.Company.SiteSlots(Works.ForwardBase),
                 $"base progression: {game.Bases} bases, tier {game.NetworkTier}, {game.Slots} slots, crew '{game.Groups[0].Task}' {game.Groups[0].Activity}, jobs {jobs}");
             foreach(var g in game.Groups) Require(g.Radio==1,"company service");
@@ -3042,7 +3042,7 @@ namespace Siltline.Editor
             var job=game.WorksInProgress[0];
             Require(job.Path.SequenceEqual(path),"default trench moved a drawn corner");
             for (int t=0;t<200 && job.Dug<3;t++) game.Tick();
-            Require(job.Dug>=3 && job.Progress<1 && job.Workers==0,"direct excavation made no partial cut");
+            Require(job.Dug>=3 && job.Progress<1 && job.LastWorkTick==game.Ticks,"direct excavation made no partial cut");
             int cuts=game.Map.Cuts.Count;
             game.Cancel(job);
             Advance(game,3);
@@ -3082,7 +3082,7 @@ namespace Siltline.Editor
             var bunker=ClearSite(game,Works.Bunker,nest+new Vector2(8,4));
             Require(game.Commission(Works.Bunker,bunker,bunker)==null,"second job");
             Advance(game,2);
-            Require(game.Company.Works.Count==2 && game.Company.Works.All(w=>w.Done>0 && w.Workers==0),
+            Require(game.Company.Works.Count==2 && game.Company.Works.All(w=>w.Done>0 && w.LastWorkTick==game.Ticks),
                 "two sites did not advance together without crews");
             Structure Built(Vector2 at,string model)
             {
@@ -3172,7 +3172,7 @@ namespace Siltline.Editor
             string state=$"winner {game.Winner} at {game.Ticks*Skirmish.Step:F0} s, supplies {game.Rival.Supplies:F0}, sites";
             foreach (var site in game.Rival.Sites) state+=" "+site.Type;
             state+=", works";
-            foreach (var w in game.Rival.Works) state+=$" {w.Type} {w.Progress:P0} x{w.Workers}";
+            foreach (var w in game.Rival.Works) state+=$" {w.Type} {w.Progress:P0} stalled {w.Stalled}";
             foreach (var t in game.Teams(-1)) state+=$" {t.Role} '{t.Response}';";
             state+=" log:";
             for (int i=Mathf.Max(0,game.ResidentDesk.Log.Count-12);i<game.ResidentDesk.Log.Count;i++) state+=" | "+game.ResidentDesk.Log[i].Text;
@@ -3525,7 +3525,7 @@ namespace Siltline.Editor
             Require(game.Commission(Works.Bunkhouse,site,site)==null,"bunkhouse order");
             var job=game.WorksInProgress[0];
             Advance(game,2);
-            Require(job.Progress>0 && job.Workers==0,"bunkhouse never started");
+            Require(job.Progress>0 && job.LastWorkTick==game.Ticks,"bunkhouse never started");
             foreach (var p in Crew(game,game.Groups[0]).People) p.Health=Condition.Dead;
             for (int t=0;t<20*60 && game.WorksInProgress.Contains(job);t++) game.Tick();
             Require(game.Sites.Exists(s=>s.Type==Works.Bunkhouse),"losing a squad stopped work at base");
@@ -4218,7 +4218,7 @@ namespace Siltline.Editor
                 game.Supplies==stock-Structure.Price,"duplicate fortification charged twice");
             var job=game.WorksInProgress[0];
             Advance(game,2);
-            Require(job.Done>0 && job.Workers==0 && house.Inside==inside,"fortification displaced the garrison");
+            Require(job.Done>0 && group.Issued==issued && house.Inside==inside,"fortification displaced the garrison");
             Advance(game,60);
             Require(group.Issued==issued && house.Inside==inside && house.Fortification==1 && game.WorksInProgress.Count==0,
                 "direct fortification interrupted a hold");

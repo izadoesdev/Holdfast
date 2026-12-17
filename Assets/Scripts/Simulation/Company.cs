@@ -230,10 +230,6 @@ namespace Siltline
         internal float RequiredWork(float length) => Line ? Work*Mathf.Max(1,length) : Work;
         internal int DirectRate => Type==Works.Trench ? 10 : 4;
 
-        // Unit orders never assign construction.
-        public float Rate(Role role,float progress=0) => 0;
-        public bool CanBuild(Role role) => false;
-
         public static readonly Blueprint[] Catalog =
         {
             new Blueprint(Works.Trench, "Trench", "Cut", "Dig fighting cover along the marked line. Costs time only.",
@@ -657,7 +653,6 @@ namespace Siltline
         internal bool Reserved => Holding || Staffing!=null || Supply!=null || Boarding!=null || Riding!=null;
         internal bool AllowsDispatch => !Pending && !Reserved;
 
-        internal bool AvailableForWork(int now) => false;
         public string Task => details.Task;
         internal MovePurpose Purpose => details.Purpose;
         internal OrderReply Reply { get; set; }
@@ -806,6 +801,7 @@ namespace Siltline
         public int Paid, Staff, Dug;
         public bool Contested { get; internal set; }
         public bool Stalled => StalledSince>=0;
+        internal int CancelAt => StalledSince+Production.RefundSeconds*Production.TicksPerSecond;
         internal int ResumeAt, StalledSince=-1;
         // Keep fractional ticks when several trench fronts share the excavation rate.
         internal double Completed;
@@ -814,9 +810,7 @@ namespace Siltline
         public Structure Building;
         public bool Conversion => Building!=null && Plan.Adaptable;
         public string Label => Conversion ? Plan.ConversionLabel : Plan.Name;
-        public int Workers => 0;
-        internal int CountedAt=-1;
-        internal int WorkingAt(int tick) => CountedAt==tick && !Stalled ? 1 : 0;
+        internal int LastWorkTick=-1;
         public Blueprint Plan => Blueprint.Of(Type);
         public bool Line => Plan.Line;
         public float Total => Conversion ? Plan.Work*.55f : Plan.RequiredWork(Length);

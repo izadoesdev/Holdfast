@@ -148,7 +148,7 @@ namespace Siltline
             }
             else if (incoming!=null)
             {
-                Object.Destroy(incoming.Body.gameObject);
+                DestroyFigure(incoming);
                 incoming=null;
             }
             for (int i=0;i<owner.Sites.Count;++i)
@@ -161,7 +161,7 @@ namespace Siltline
                     site.Run.Position.World(game.Map.Elevation(site.Run.Position)+stats.Eye));
                 if (site.Lost || !show && !wreck)
                 {
-                    if (freight.Remove(site.Run,out var old)) Object.Destroy(old.Body.gameObject);
+                    if (freight.Remove(site.Run,out var old)) DestroyFigure(old);
                     continue;
                 }
                 if (!freight.TryGetValue(site.Run,out var truck))

@@ -723,7 +723,7 @@ namespace Siltline
             void Prepare(Force owner)
             {
                 foreach (var work in owner.Works)
-                    if (work.Type==Works.Trench && work.WorkingAt(game.Ticks)>0)
+                    if (work.Type==Works.Trench && work.LastWorkTick==game.Ticks)
                         Mark(work.Along(work.Dug),work.Along(work.Dug+1),survey:true);
             }
         }

@@ -290,6 +290,11 @@ outpost 28 m. Other work also fits within 30 m of a friendly unit. Nearby
 FOBs and outposts connect to trenches where the ground allows. Hold **V**
 to place the building alone.
 
+Once you place a trench, defence or forward base, the unit can move on.
+Keep control of existing buildings during repairs and conversions. Enemy
+fire or nearby opponents can interrupt work. A job paused for 30 seconds
+cancels automatically and returns unused supplies. Finished trench sections stay.
+
 An **outpost** has twelve seats in a trench ring. It starts empty.
 Right-click the finished outpost with a team selected to send it there.
 To order new teams, choose **Add** before or during construction, or

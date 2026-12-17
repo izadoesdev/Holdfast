@@ -863,7 +863,7 @@ namespace Siltline
             {
                 var p=lens.WorldToScreenPoint(b.Center.World(game.Map.Natural(b.Center)+.3f));
                 if (b.Collapsed || p.z<=0 || !lens.pixelRect.Contains(p) || hud.Hit(p,out _).action!=Action.Ground) continue;
-                if (b.Service!=null || field.StructureUnder(p)!=b || game.FortifyError(b)!=null) continue;
+                if (b.Service!=null || field.StructureUnder(p)!=b) continue;
                 // Release the Auto button before starting a new click on the roof.
                 InputSystem.QueueStateEvent(mouse,new MouseState{position=p});
                 yield return null;
@@ -877,8 +877,11 @@ namespace Siltline
             }
             yield return null;
             Frame(Panel.Field);
-            Check(roof!=null && field.House==roof && hud.HasPanelControl(Action.Reinforce,0) && !squad.Pending,
+            Check(roof!=null,$"no uncovered roof near {field.Rig.Focus}");
+            Check(field.House==roof && hud.HasPanelControl(Action.Reinforce,0) && !squad.Pending,
                 "left-click missed house options or issued an order");
+            Check(hud.HasPanelControl(Action.Fortify,0)==(game.FortifyError(roof)==null),
+                "Fortify ignored local control");
             Input();
             yield return null;
             var house=field.House;
@@ -892,7 +895,7 @@ namespace Siltline
             Check(field.MatchSpeed==3 && field.House==house,"slowing down interrupted house orders");
             Input();
             yield return null;
-            Input(click:Action.Fortify,right:true);
+            Input(click:Action.Reinforce,right:true);
             yield return null;
             Frame(Panel.Field);
             Check(field.House==null && game.Supplies==supplies && !squad.Pending,"right-click confirmed house order");

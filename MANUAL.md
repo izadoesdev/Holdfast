@@ -233,8 +233,10 @@ half the supply cost, rounded up. **Send inside** or right-click with infantry
 to occupy it. For an empty gun, request a team from its panel.
 
 Costs come from your reserves. Work takes time. Place a bunkhouse or medbay
-inside a base area. You can dig near friendly units too. A nearby enemy
-report can block placement. Move the plan back or secure the area first.
+inside a base area. Place trenches, defences and forward bases within 30 m
+of a friendly unit or inside a base area. The unit can then move on.
+Keep control of a building while repairing or adapting it. If work stops,
+the marker shows why and counts down to cancellation after 30 seconds.
 [Where you can build](README.md#building-and-recruiting).
 
 ## Recruiting

@@ -380,9 +380,7 @@ namespace Siltline
                     // The freight road passes the hall. Infantry approach through the south gate.
                     var truck=battle.StageCheck(1,Role.Hauler,crossing+new Vector2(-22,-1));
                     var foot=battle.StageCheck(1,Role.Line,crossing+new Vector2(2,-11));
-                    // Let the local sight picture settle before the camera starts moving.
-                    for (int i=0;i<90;i++) yield return null;
-                    Save(lens,target,"SaltMarketHall");
+                    yield return SettleSurvey(field);
                     Require(battle.Move(battle.Groups[truck.Id],crossing+new Vector2(24,1)) &&
                         battle.Move(battle.Groups[foot.Id],crossing+new Vector2(-3,17),true) ?
                         null : "Salt Market approaches blocked");
@@ -393,6 +391,7 @@ namespace Siltline
                         field.Rig.Frame(Vector2.Lerp(bazaar,crossing+Vector2.right*5,t),16+6*t);
                         yield return null;
                         yield return market.Record(true);
+                        if (i==0) market.Still("SaltMarketHall");
                         if (i==120) market.Still("SaltMarketCrossing");
                     }
                     Time.captureFramerate=60;
@@ -2568,8 +2567,14 @@ namespace Siltline
             return n==0 ? "-" : $"p50 {sorted[n/2]:F2} p95 {sorted[n*95/100]:F2} p99 {sorted[n*99/100]:F2} max {sorted[n-1]:F2}";
         }
 
-        // Two squads hold the nearest farmhouse: roof lifted while selected,
-        // hover outline and hint, two fortification orders, damage, then the chart.
+        static IEnumerator SettleSurvey(FieldGame field)
+        {
+            // Newly placed units have to report before the first visibility blend.
+            yield return null;
+            yield return null;
+            for (int i=0;i<360 && !field.View.SurveySettled;i++) yield return null;
+        }
+
         static IEnumerator FogOfWar(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
         {
             var game=field.Game;
@@ -2610,9 +2615,7 @@ namespace Siltline
             {
                 bool reveal=pass==1;
                 if (pass!=0) SetFog(!reveal);
-                yield return null;
-                yield return null;
-                for (int i=0;i<360 && !field.View.SurveySettled;i++) yield return null;
+                yield return SettleSurvey(field);
                 var survey=(Texture2D)Shader.GetGlobalTexture("_SightMap");
                 var settings=Shader.GetGlobalVector("_SightState");
                 var near=game.Teams(game.Viewer)[0].Leader.Position;
@@ -5464,7 +5467,7 @@ namespace Siltline
             if (film!=null)
             {
                 Time.captureFramerate=30;
-                for (int i=0;i<45;i++) yield return null;
+                yield return SettleSurvey(field);
             }
             for (int i=0;i<(film==null ? 12 : 15);i++)
             {

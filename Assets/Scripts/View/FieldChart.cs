@@ -455,9 +455,9 @@ namespace Siltline
 
         string WorkLabel(Assignment job)
         {
-            var progress=Percent(Mathf.Min(.99f,job.Progress));
-            if (job.Contested) return Join("Contested  /  ",progress);
-            return job.Stalled ? Join("Work paused  /  ",progress) : progress;
+            if (!job.Stalled) return Percent(Mathf.Min(.99f,job.Progress));
+            string reason=job.Contested ? "Contested" : job.Building!=null ? "Move closer" : "Base offline";
+            return Join(reason,Phrase(" · Cancels in {0}s",Mathf.CeilToInt((job.CancelAt-Game.Ticks)*Skirmish.Step)));
         }
 
         // A bright cab gives the heading; a hollow bed marks an empty return.

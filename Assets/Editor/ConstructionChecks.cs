@@ -107,6 +107,15 @@ namespace Siltline.Editor
             game.Map.Structures.Add(house);
             Require(game.FortifyError(house)!=null,"fortified a distant house without local control");
             var support=game.StageCheck(1,Role.Hauler,at+Vector2.right*15);
+            var remote=at+new Vector2(18,4);
+            Require(game.Commission(Works.Trench,remote,remote+Vector2.up*6)==null,"could not start a field trench");
+            support.Safe=true;
+            game.Tick();
+            Require(!game.Present(force,remote) && force.Works[0].Done>0 && !force.Works[0].Stalled,
+                "leaving a field order stopped its progress");
+            game.Cancel(force.Works[0]);
+            Require(game.Commission(Works.Trench,remote,remote+Vector2.up*6)!=null,"started a new trench without local control");
+            support.Safe=false;
             Require(game.Fortify(house)==null,"could not repair without selecting a unit");
             house.PendingDamage=.001f;
             game.Tick();

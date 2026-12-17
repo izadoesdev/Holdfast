@@ -1146,7 +1146,6 @@ namespace Siltline.Editor
                 var role=roles[i];
                 Require((int)role==11+i && Profile.Roster[(int)role].Travel==Travel.Wheel,"Invalid roster entry: "+role);
                 Require(f.Offers(role) && game.RecruitError(role)==null,"Vehicle unavailable at the opening: "+role);
-                foreach (var plan in Blueprint.Catalog) Require(!plan.CanBuild(role),"Unexpected builder: "+role);
             }
 
             var units=game.Sections(f.Side);

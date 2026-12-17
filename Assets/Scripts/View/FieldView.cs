@@ -2172,7 +2172,14 @@ namespace Siltline
         {
             if (!sightings.Remove(key,out var f)) return;
             HideContact(f);
-            if (f.Body) Object.Destroy(f.Body.gameObject);
+            DestroyFigure(f);
+        }
+
+        static void DestroyFigure(Figure f)
+        {
+            if (!f.Body) return;
+            if (Application.isPlaying) Object.Destroy(f.Body.gameObject);
+            else Object.DestroyImmediate(f.Body.gameObject);
         }
 
         // Enemy bodies stay where they fell for 100 s, or until 50 newer ones
