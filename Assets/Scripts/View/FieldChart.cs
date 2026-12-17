@@ -1068,8 +1068,8 @@ namespace Siltline
             if (Station!=null) fieldPanels.Add(stationPanel);
             if (card.width>0) fieldPanels.Add(card);
             if (ShowsTraining && (play.Training.Active || play.Training.Finished)) fieldPanels.Add(TrainingBounds);
-            fieldPanels.Add(ticker);
-            if (Dispatches) fieldPanels.Add(objectiveBounds);
+            fieldPanels.Add(new Rect(objectiveBounds.x,0,objectiveBounds.width,TrafficTop));
+            if (ticker.width>0) fieldPanels.Add(ticker);
             if (play.House!=null)
             {
                 houseBox=MeasureHouse(convert);

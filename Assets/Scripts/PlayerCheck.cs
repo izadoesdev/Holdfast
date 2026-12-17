@@ -79,6 +79,7 @@ namespace Siltline
     public sealed partial class FieldHud
     {
         internal bool HasContactMark(int key) => hits.Any(hit=>hit.action==Action.AirContact && hit.id==key);
+        internal bool CounterGround(Vector2 screen) => OnField(ToHud(screen));
 
         internal bool ShowsPauseHighlights(Action pointed)
         {
@@ -7442,6 +7443,22 @@ namespace Siltline
                     "counter stayed covered after close");
             }
             scale.Choose(originalScale);
+            // A collapsed drawer filters routine traffic. The urgent row underneath
+            // should block only its visible plate, through the last tick of the fade.
+            game.Tick();
+            game.OwnDesk.LogAt(game.Ticks-111,"Contact",true,covered.Position);
+            int radioSerial=game.OwnDesk.Log[0].Serial;
+            game.OwnDesk.LogAt(game.Ticks,"Routine");
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            var radioPoint=hud.ControlCenter(Action.VisitReport,radioSerial);
+            Need(!hud.CounterGround(radioPoint) && hud.CounterGround(radioPoint+Vector2.down*(32*hud.Scale)),
+                "radio popup covered ground beyond its plate");
+            game.Tick();
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            Need(hud.CounterGround(radioPoint) && !hud.HasPanelControl(Action.VisitReport,radioSerial),
+                "silent radio left an invisible hit or hid counters");
             if (resumeBattle) field.Act(Action.Pause);
             field.Rig.Center(game.Map.Layout.home,true);
             yield return Frames(2);

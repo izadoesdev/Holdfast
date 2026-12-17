@@ -1160,10 +1160,12 @@ namespace Siltline
             rosterStart=Mathf.Clamp(rosterStart,0,Mathf.Max(0,count-1))/rows*rows;
             float objectiveHeight=page==Action.ToggleScore ? Game.Rules.Towns?148:112 : BarHeight+6;
             objectiveBounds=new Rect(ObjectiveCenter-220,0,440,objectiveHeight);
-            if (Dispatches) MeasureRadio();
-            ticker=Dispatches ? new Rect(radioBox.x-6,BarHeight,radioBox.width+18,radioBox.yMax-BarHeight) :
-                new Rect(ObjectiveCenter-220,BarHeight,440,TrafficTop-BarHeight+
-                    (play.Prefs.Radio.Enabled?70:0));
+            if (Dispatches)
+            {
+                MeasureRadio();
+                ticker=new Rect(radioBox.x-6,BarHeight,radioBox.width+18,radioBox.yMax-BarHeight);
+            }
+            else ticker=MeasureTicker();
         }
 
         void ToolIcon(Rect rect,int icon,Action action,string help)
@@ -2306,10 +2308,38 @@ namespace Siltline
             }
         }
 
+        // Counters and radio hit areas need the same footprint, including the first silent frame.
+        const int TickerDuration=112;
+        Dispatch tickerReport;
+        Rect MeasureTicker()
+        {
+            float y=TrafficTop,center=objectiveBounds.center.x,width=objectiveBounds.width;
+            var empty=new Rect(center,y,0,0);
+            if (!play.Prefs.Radio.Enabled || ExpandedMap || ResearchOpen) return empty;
+            var net=play.Voices;
+            if (net?.Caption!=null)
+            {
+                var (first,second)=spoken.Fit(this,net.Caption,width-38);
+                float wide=Mathf.Max(Length(first,15),second==null?0:Length(second,15));
+                float size=Mathf.Min(width,Mathf.Max(wide,Length(net.Speaker,10,Type.Mono)+40)+48);
+                return new Rect(center-size*.5f,y,size,second==null?48:66);
+            }
+            var log=Game.OwnDesk.Log;
+            for (int i=0;i<Mathf.Min(2,log.Count);i++)
+            {
+                var item=log[i];
+                if (item.At==0 || Game.Ticks-item.At>=TickerDuration || companyHidden && !item.Urgent) continue;
+                tickerReport=item;
+                float size=Mathf.Min(width,Length(item.Text,15)+48);
+                return new Rect(center-size*.5f,y,size,28);
+            }
+            return empty;
+        }
+
         // Fresh radio traffic under the objective; the whole log on L.
         void Traffic()
         {
-            var log = Game.OwnDesk.Log;
+            if (ticker.width==0) return;
             if (Dispatches)
             {
                 var box=radioBox;
@@ -2318,7 +2348,7 @@ namespace Siltline
                 Text("Radio log",box.x+43,box.y+20,21,white,Type.Heavy);
                 StationButton(new Rect(box.xMax-203,box.y+5,98,30),play.Muted?"Unmute all":"Mute all",Action.Sound,0,play.Muted?amber:quiet);
                 StationButton(new Rect(box.xMax-100,box.y+5,90,30),"Close   Esc",Action.Back,0,paper);
-                RadioRows(log,box.x+16,box.y+54,box.width-32,RadioPitch,radioRows,true);
+                RadioRows(Game.OwnDesk.Log,box.x+16,box.y+54,box.width-32,RadioPitch,radioRows,true);
                 float bottom=box.yMax-36;
                 bool alert=false;
                 foreach (var row in reports)
@@ -2335,39 +2365,28 @@ namespace Siltline
                     StationButton(new Rect(box.xMax-84,bottom,74,29),"Older",Action.RadioPage,1,paper);
                 return;
             }
-            float y = TrafficTop;
+            var r=ticker;
             // Whoever is talking on the net, word for word, while they talk.
             var net = play.Voices;
             if (net?.Caption!=null)
             {
-                var (spokenFirst,spokenSecond)=spoken.Fit(this,net.Caption,ticker.width-38);
-                bool two = spokenSecond!=null;
-                float wide = Mathf.Max(Length(spokenFirst,15),two?Length(spokenSecond,15):0);
-                float size = Mathf.Min(ticker.width,Mathf.Max(wide,Length(net.Speaker,10,Type.Mono)+40)+48);
-                var r = new Rect(ticker.center.x-size*.5f,y,size,two?66:48);
+                var (spokenFirst,spokenSecond)=spoken.Lines;
                 Hitbox(r,Action.Traffic,"Open radio log   L   /   Next alert   N");
                 Paint(r,Fade(ink,.92f));
                 Icon(27,r.x+8,r.y+6,16,net.Urgent?amber:ice);
                 Code(Upper(net.Speaker),r.x+30,r.y+14,net.Urgent?amber:ice,10);
-                Text(spokenFirst,r.x+30,r.y+32,15,paper,max:size-38);
-                if (two) Text(spokenSecond,r.x+30,r.y+50,15,paper,max:size-38);
+                Text(spokenFirst,r.x+30,r.y+32,15,paper,max:r.width-38);
+                if (spokenSecond!=null) Text(spokenSecond,r.x+30,r.y+50,15,paper,max:r.width-38);
                 return;
             }
-            for (int i=0;i<Mathf.Min(2,log.Count);i++)
-            {
-                var item = log[i];
-                if (item.At==0 || Game.Ticks-item.At>112 || companyHidden && !item.Urgent) continue;
-                float k = Mathf.Clamp01((112-Game.Ticks+item.At)/20f);
-                float size = Mathf.Min(ticker.width,Length(item.Text,15)+48);
-                var r = new Rect(ticker.center.x-size*.5f,y,size,28);
-                if (item.Position.HasValue && play.CanVisit)
-                    Hitbox(r,Action.VisitReport,Join("Show reported location   /   ",ReportAge(item),"   /   Radio log   L"),item.Serial);
-                else Hitbox(r,Action.Traffic,"Open radio log   L");
-                Paint(r,Fade(ink,k*.92f));
-                Icon(27,r.x+8,r.y+6,16,Fade(item.Urgent?amber:ice,k));
-                Text(item.Text,r.x+30,r.y+14,15,Fade(paper,k),max:size-38);
-                break;
-            }
+            var item=tickerReport;
+            float k=Mathf.Clamp01((TickerDuration-Game.Ticks+item.At)/20f);
+            if (item.Position.HasValue && play.CanVisit)
+                Hitbox(r,Action.VisitReport,Join("Show reported location   /   ",ReportAge(item),"   /   Radio log   L"),item.Serial);
+            else Hitbox(r,Action.Traffic,"Open radio log   L");
+            Paint(r,Fade(ink,k*.92f));
+            Icon(27,r.x+8,r.y+6,16,Fade(item.Urgent?amber:ice,k));
+            Text(item.Text,r.x+30,r.y+14,15,Fade(paper,k),max:r.width-38);
         }
 
         WrappedLine spoken;
@@ -2377,6 +2396,7 @@ namespace Siltline
             string source;
             float width;
             (string first,string second) lines;
+            internal (string first,string second) Lines => lines;
 
             internal (string first,string second) Fit(FieldHud hud,string text,float available)
             {
