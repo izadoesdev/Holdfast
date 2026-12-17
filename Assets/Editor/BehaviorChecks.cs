@@ -41,6 +41,7 @@ namespace Siltline.Editor
             ShellImpacts(flat,start);
             ShellSurfaces(flat);
             ShellCover(flat,start);
+            ShellSeam(flat,start);
             TrenchBlast(flat,start);
             ShellWindow(flat,"Farm");
             ShellWindow(flat,"Barn");
@@ -2088,6 +2089,41 @@ namespace Siltline.Editor
             var strike=new Shot(muzzle,face.Point,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
             game.Impact(strike,near,null,false);
             Check(behind.Injuries==1,"the struck face screened the soldier on the incoming side");
+        }
+
+        static void ShellSeam(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var line=game.StageCheck(-1,Role.Line,at).People;
+            var near=line[0];
+            var behind=line[1];
+            var joint=at+Vector2.up-Vector2.right;
+            game.Map.Fence(Works.Sandbags,joint-Vector2.right*4,joint+Vector2.right*4);
+            var corner=joint+Vector2.right*Battlefield.BagHalfWidth;
+            game.Map.Fence(Works.Sandbags,corner,corner+Vector2.up*2);
+            near.Previous=near.Position=joint+new Vector2(-1,1);
+            behind.Previous=behind.Position=joint+Vector2.one;
+            near.Sheltered=behind.Sheltered=true;
+            near.Stance=behind.Stance=Stance.Crouch;
+
+            // The last centimetre of the top course still lies between the burst and both torsos.
+            var lip=joint+Vector2.up*Battlefield.BagHalfWidth;
+            var top=game.Detonate(lip-Vector2.up*.01f,1);
+            Check(Mathf.Abs(top.y-game.Map.Natural(joint)-Battlefield.BagHeight)<.001f &&
+                near.Strain>0 && behind.Strain>0 && near.Injuries==0 && behind.Injuries==0 &&
+                near.DiveUntil==0 && behind.DiveUntil==0,"a descending burst cleared the lip at a bag joint");
+
+            // Skim the face into the corner. Only the soldier behind the return is screened.
+            var center=lip.World(game.Map.Natural(joint)+1);
+            var tangent=new Vector3(3,0,-.001f);
+            var muzzle=center-tangent;
+            var face=ShotPath.First(game.Map,muzzle,center+tangent);
+            Check(face.Ground && face.Normal.z>.99f,"the grazing round missed the front of the joint");
+            float pressure=behind.Strain;
+            var shot=new Shot(muzzle,face.Point,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true,path:face);
+            game.Impact(shot,near,null,false);
+            Check(near.Injuries==1 && behind.Strain>pressure && behind.Injuries==0 && behind.DiveUntil==0,
+                "a grazing burst screened the open side or passed through the adjoining bags");
         }
 
         static void TrenchBlast(Vale flat,Vector2 at)

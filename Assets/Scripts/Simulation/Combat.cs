@@ -2021,13 +2021,12 @@ namespace Siltline
             Vector3? muzzle=null,Person screen=null,int? warningUntil=null)
         {
             var at=impact.Ground();
-            // A sandbag face is a ground hit. Start just outside it even if sight reverses the ray.
-            var origin=impact;
-            if (muzzle.HasValue && (building!=null || struck==null && Map.WallTop(at)>=impact.y))
-                origin=Vector3.MoveTowards(impact,muzzle.Value,building!=null ? .1f : .01f);
-            // Clear the struck roof or ground before tracing the first fragment.
+            var origin=building!=null && muzzle.HasValue ? Vector3.MoveTowards(impact,muzzle.Value,.1f) : impact;
             bool overhead=charge==BlastCharge.Mortar;
             if (overhead) origin.y+=.01f;
+            // At a bag seam, backing up along a grazing shot can stay inside one face or clear the next.
+            bool onCover=building==null && struck==null && (overhead || muzzle.HasValue) && Map.WallTop(at)>=impact.y;
+            Vector3 FragmentStart(Vector3 end) => onCover ? Vector3.MoveTowards(impact,end,.001f) : origin;
             var sourceRoom=building is { CanAdapt:true, Collapsed:false } &&
                 (overhead || building.Contains(origin.Ground())) ? building : null;
             // A built gun position can share a sight cell with a burst just outside its face.
@@ -2081,7 +2080,8 @@ namespace Siltline
                 var away=d2>.000001f ? delta.normalized : -p.Facing;
                 if (!human)
                 {
-                    if (!CrossesHull(p.Position.World(body),p)) BlastVehicle(charge,origin,side,p,d,body,sourceRoom);
+                    var end=p.Position.World(body);
+                    if (!CrossesHull(end,p)) BlastVehicle(charge,FragmentStart(end),side,p,d,end,sourceRoom);
                     continue;
                 }
                 BlastPerson(charge,at,side,p,d,away,OpenToBlast(p,room,body));
@@ -2131,11 +2131,12 @@ namespace Siltline
                         end=room.ToWorld(slit).World(Map.Natural(room.Center)+p.FloorHeight+room.PortHeight(p.Post));
                     }
                     else if (raised && (room.CanAdapt || room.Model=="MGNest" && room.Faces(p.Post,at))) end=DirectPoint(p);
-                    if (ShotPath.Crosses(Map,room,origin,end)) return false;
                 }
+                var start=FragmentStart(end);
+                if (room!=null && ShotPath.Crosses(Map,room,start,end)) return false;
                 if (CrossesHull(end)) return false;
                 if (room!=null && room==building && room.FixedDeck) return true;
-                return BlastLine(origin,end,sourceRoom,room);
+                return BlastLine(start,end,sourceRoom,room);
             }
         }
 
@@ -2187,13 +2188,13 @@ namespace Siltline
                 p.KnockDown(Map,away,impulse*charge.Scale*.62f*Mathf.Sqrt(exposure),Ticks,this);
         }
 
-        void BlastVehicle(BlastCharge charge,Vector3 origin,int side,Person p,float distance,float body,Structure source)
+        void BlastVehicle(BlastCharge charge,Vector3 origin,int side,Person p,float distance,Vector3 end,Structure source)
         {
             bool armored=Profile.Armored(p.Team.Role);
             if (charge==BlastCharge.Autocannon && armored) return;
             float range=charge==BlastCharge.Grenade || charge==BlastCharge.Autocannon ? charge.FragmentRadius :
                 armored ? 2.5f : 8;
-            if (distance>=range || !BlastLine(origin,p.Position.World(body),source)) return;
+            if (distance>=range || !BlastLine(origin,end,source)) return;
             if (charge==BlastCharge.Grenade)
             {
                 if (armored || Roll()<(distance<2 ? .96f : .68f)) p.Wound(false,Ticks,Of(side));
