@@ -1060,12 +1060,15 @@ namespace Siltline.Editor
                 var guard=game.StageCheck(1,Role.Line,at-Vector2.up*8).Leader;
                 guard.Previous=guard.Position=at-Vector2.up*3.2f;
                 var point=(at+Vector2.up*1.8f).World(game.Map.Elevation(at));
+                var muzzle=point-Vector3.forward*18+Vector3.up*2;
                 if (scrap) hull.Wound(false,game.Ticks,damage:Profile.Durability(Role.AFV));
-                game.Explode(BlastCharge.Tank,point,1,null,screen:hull);
-                Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"low fragments passed through a hull");
+                // The descending path just clips the roof before clearing it on the next shot.
+                var first=rise>0 ? point+Vector3.up*4.45f : point;
+                game.Explode(BlastCharge.Tank,first,1,null,muzzle:muzzle,screen:hull);
+                Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"fragments passed through a hull");
                 hull.Scrapped=scrap;
                 hull.Position+=Vector2.right*shift;
-                game.Explode(BlastCharge.Tank,point+Vector3.up*rise,1,null,screen:hull);
+                game.Explode(BlastCharge.Tank,point+Vector3.up*rise,1,null,muzzle:muzzle,screen:hull);
                 Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"a clear path over or past a hull still blocked the blast");
             }
         }

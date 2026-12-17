@@ -1544,11 +1544,11 @@ namespace Siltline
             // A missed vehicle may still intercept fragments, but only a direct hit skips splash.
             screen??=struck;
             bool hull=screen?.HullPresent(Ticks)==true;
-            var half=hull ? Routes.WreckSize(screen.Team.Role) : default;
-            float top=hull ? Point(screen).y : 0;
-            // A moving hull can overlap the frozen impact. Let fragments escape back out of that face.
-            float entry=hull && impact.y<=top ?
-                Mathf.Min(0,Routes.Gap(half,screen.Facing,Vector2.zero,screen.Facing,screen.Position-at)) : 0;
+            var hullOrigin=impact;
+            // A hull can slide over the impact. Only an embedded burst starts at the incoming face.
+            if (hull && muzzle is Vector3 from && (screen==struck || ShotPath.Crosses(Map,screen,impact,impact,out _)) &&
+                ShotPath.Crosses(Map,screen,from,impact,out float time))
+                hullOrigin=Vector3.MoveTowards(Vector3.Lerp(from,impact,time),from,.01f);
             float reach2=charge.PressureRadius*charge.PressureRadius;
             var area=Nearby(at,charge.PressureRadius);
             for (int y=area.yMin;y<area.yMax;y++)
@@ -1567,25 +1567,15 @@ namespace Siltline
                 if (d2+dy*dy>=reach2) continue;
                 float d=Mathf.Sqrt(d2+dy*dy);
                 var away=d2>.000001f ? delta.normalized : -p.Facing;
-                bool shielded=hull && p!=screen && CrossesHull(delta,away,body);
                 if (!human)
                 {
-                    if (!shielded) BlastVehicle(charge,origin,side,p,d,body);
+                    if (p==screen || !CrossesHull(p.Position.World(body))) BlastVehicle(charge,origin,side,p,d,body);
                     continue;
                 }
-                BlastPerson(charge,at,side,p,d,away,!shielded && OpenToBlast(p,room,body));
+                BlastPerson(charge,at,side,p,d,away,OpenToBlast(p,room,body));
             }
 
-            bool CrossesHull(Vector2 delta,Vector2 away,float body)
-            {
-                // Project only the part of the fragment path below the hull top.
-                if (impact.y>top && body>top) return false;
-                float start=impact.y>top ? Mathf.InverseLerp(impact.y,body,top) : 0;
-                float end=body>top ? Mathf.InverseLerp(impact.y,body,top) : 1;
-                var span=new Vector2(delta.magnitude*(end-start)*.5f,0);
-                var center=at+delta*((start+end)*.5f);
-                return Routes.Gap(half,screen.Facing,span,away,screen.Position-center)<entry-.001f;
-            }
+            bool CrossesHull(Vector3 end) => hull && ShotPath.Crosses(Map,screen,hullOrigin,end,out _);
 
             bool OpenToBlast(Person p,Structure room,float body)
             {
@@ -1605,8 +1595,9 @@ namespace Siltline
                     // A lookout can be exposed through a narrow slot even when the torso is below it.
                     if (raised && (room.CanAdapt || room.Model is "Bunker" or "MGNest")) end=DirectPoint(p);
                     if (ShotPath.Crosses(Map,room,origin,end)) return false;
-                    if (room==building) return true;
                 }
+                if (CrossesHull(end)) return false;
+                if (room!=null && room==building) return true;
                 // Only exempt a footprint from the terrain trace after testing the actual walls.
                 if (sourceRoom!=null && ShotPath.Crosses(Map,sourceRoom,origin,end)) return false;
                 return Map.ClearViewAt(origin.Ground(),origin.y,end.Ground(),end.y,from:sourceRoom,into:room);
