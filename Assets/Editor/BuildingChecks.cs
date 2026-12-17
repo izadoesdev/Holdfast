@@ -33,6 +33,7 @@ namespace Siltline.Editor
             report.Add(PostRing());
             report.Add(Placeable());
             report.Add(Reasons());
+            TornRoof();
             Conversions();
             foreach (var type in new[]{ Works.MGNest, Works.Bunker, Works.Outpost })
                 report.Add(Manned(type));
@@ -928,6 +929,45 @@ namespace Siltline.Editor
                 sizes.Add($"{plan.Name} {plan.Width:0.#}x{plan.Depth:0.#} (model {x:0.#}x{z:0.#})");
             }
             return "footprints "+string.Join(", ",sizes);
+        }
+
+        static void TornRoof()
+        {
+            var map=new Battlefield(Vale.Load(District.RedSalt));
+            var house=map.Structures.Find(b=>b.Center==new Vector2(1155,602));
+            Require(house is { Model:"Farm", HasTerrace:false },"missing rotated Red Salt farmhouse");
+            // The neighbour's lower eave extends under the torn end of the pitch.
+            var barn=new Structure(map.Structures.Count,"Barn","Barn",house.ToWorld(new Vector2(0,-6.5f)),house.Yaw,5,map.Routes);
+            var pair=new List<Structure>{house,barn};
+            float ground=map.Natural(house.Center);
+            ShotPath Drop(float x,float z)
+            {
+                var at=house.ToWorld(new Vector2(x,z));
+                var a=at.World(ground+9);
+                var b=at.World(ground+1);
+                var hit=ShotPath.Toss(map,a,b,default,pair);
+                pair.Reverse();
+                var other=ShotPath.Toss(map,a,b,default,pair);
+                Require(hit.Wall==other.Wall && hit.Point.Equals(other.Point) && hit.Normal.Equals(other.Normal),
+                    "roof drop depended on candidate order");
+                return hit;
+            }
+
+            house.Integrity=.49f;
+            var inside=Drop(.949f,-2);
+            var edge=Drop(.95f,-2);
+            var gap=Drop(.951f,-2);
+            Require(inside.Wall==house && edge.Wall==house && Mathf.Abs(edge.Point.y-ground-6.244f)<.001f &&
+                Mathf.Abs(edge.Point.y-inside.Point.y)<.001f && edge.Normal.y is >.91f and <.92f &&
+                Vector3.Dot(edge.Normal,house.Facing(0).World(0))>.4f,"drop fell through the surviving roof edge");
+            Require(gap.Wall==house && Mathf.Abs(gap.Point.y-ground-house.Floor-Structure.Upstairs)<.001f &&
+                gap.Normal==Vector3.up && Drop(.951f,-3).Wall==barn,"the torn pitch covered the room or adjacent eave");
+            house.Fortification=1;
+            house.Integrity=1;
+            var repaired=Drop(.951f,-2);
+            Require(repaired.Wall==house && Mathf.Abs(repaired.Point.y-edge.Point.y)<.001f &&
+                Vector3.Dot(repaired.Normal,edge.Normal)>.999f && Drop(.951f,-3).Wall==house,
+                "repair failed to restore the upper slope");
         }
 
         static void Station(Site post,Faction faction)

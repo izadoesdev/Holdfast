@@ -600,7 +600,15 @@ namespace Siltline
                 if (t<after) continue;
                 if (t>Time || t==Time && Wall!=null && Wall.Id<=b.Id) return false;
                 var p=start+(delta+bend*(1-t))*t;
-                bool Outside(Vector3 u,Vector3 v) => Vector3.Dot(Vector3.Cross(v-u,p-u),n)<-.0001f;
+                bool Outside(Vector3 u,Vector3 v)
+                {
+                    // Signed area grows with edge length. Allow 0.1 mm for the world-to-local
+                    // round trip at distant roofs, retaining the old margin on short edges.
+                    const float margin=.0001f;
+                    var edge=v-u;
+                    float area=Vector3.Dot(Vector3.Cross(edge,p-u),n);
+                    return area < -margin && area*area > margin*margin*edge.sqrMagnitude;
+                }
                 if (Outside(a,c) || Outside(c,d) || Outside(d,e) || Outside(e,a)) continue;
                 Time=t;
                 Contact=null;
