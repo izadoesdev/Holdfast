@@ -1274,7 +1274,7 @@ namespace Siltline
         // observers in the same cells needn't evict each other on every pass.
         struct SightLine
         {
-            public int Revision;
+            public int Revision,Blocker;
             public Vector2 A, B;
             public float HeightA, HeightB;
             public Structure From, Into;
@@ -1302,15 +1302,24 @@ namespace Siltline
 
         // Ground observers share the same exact trace as tracking, with elevations
         // already sampled for their current positions. Smoke is always live.
-        internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase) =>
-            CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase) &&
+        internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase)
+        {
+            int blocker=0;
+            return ClearGroundSight(a,aHeight,aBase,b,bHeight,bBase,ref blocker);
+        }
+
+        internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase,ref int blocker) =>
+            CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker) &&
             (Smoke.Count==0 || ClearSmoke(a.World(aBase+aHeight),b.World(bBase+bHeight)));
 
-        public bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null) =>
-            CachedView(a,aHeight,b,bHeight,from,into,false,0,0);
+        public bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
+        {
+            int blocker=0;
+            return CachedView(a,aHeight,b,bHeight,from,into,false,0,0,ref blocker);
+        }
 
         bool CachedView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from,Structure into,
-            bool sampled,float aBase,float bBase)
+            bool sampled,float aBase,float bBase,ref int blocker)
         {
             // Opposite views share the solid trace, including the room at each end.
             if (ReverseSight(a,aHeight,b,bHeight))
@@ -1336,7 +1345,11 @@ namespace Siltline
                 match=Matches(in sightLines[recent]);
             }
             ref var line=ref sightLines[recent];
-            if (match && SightCurrent(ref line)) return line.Clear;
+            if (match && SightCurrent(ref line))
+            {
+                blocker=line.Blocker;
+                return line.Clear;
+            }
             ++SightTraces;
             if (!sampled)
             {
@@ -1344,7 +1357,9 @@ namespace Siltline
                 bBase=SightBase(b,into);
             }
             line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
-                From=from, Into=into, Clear=ClearViewAt(a,aBase+aHeight,b,bBase+bHeight,SightDensity,from,into) };
+                From=from, Into=into, Blocker=blocker };
+            line.Clear=ClearViewAt(a,aBase+aHeight,b,bBase+bHeight,SightDensity,from,into,recent);
+            blocker=line.Blocker;
             return line.Clear;
         }
 
@@ -1353,11 +1368,12 @@ namespace Siltline
             ClearViewAt(a,SightBase(a,from)+aHeight,b,SightBase(b,into)+bHeight,density,from,into);
 
         // Absolute endpoint heights can be reused across the motion snapshot.
-        internal bool ClearViewAt(Vector2 a,float start,Vector2 b,float end,float density=SightDensity,Structure from=null,Structure into=null)
+        internal bool ClearViewAt(Vector2 a,float start,Vector2 b,float end,float density=SightDensity,Structure from=null,Structure into=null,
+            int slot=-1)
         {
             bool edge=!Size.Inside(a) || !Size.Inside(b);
             if (density==SightDensity && !edge)
-                return a.Equals(b) && start==end || ClearCells(a,start,b,end,from,into);
+                return a.Equals(b) && start==end || ClearCells(a,start,b,end,from,into,slot:slot);
             int steps=Mathf.CeilToInt((b-a).magnitude*density);
             if (steps<=1) return true;
             // Cover near the subject often blocks a long view. Start there
@@ -1403,7 +1419,7 @@ namespace Siltline
         }
 
         bool ClearCells(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into,SightLayer layer=SightLayer.All,
-            SurveyMask survey=null)
+            int slot=-1, SurveyMask survey=null)
         {
             if (ReverseSight(a,start,b,end))
             {
@@ -1419,7 +1435,44 @@ namespace Siltline
             int cellX=(int)a.x, cellZ=(int)a.y;
             double nextX=0, nextZ=0;
             Structure tested=null;
+            if (slot>=0)
+            {
+                int hint=sightLines[slot].Blocker;
+                if (hint>0 && hint<=sight.Length && StillBlocked(hint-1)) return false;
+                sightLines[slot].Blocker=0;
+            }
             return Walk(cellX&~(TileSize-1),cellZ&~(TileSize-1),TileSize,0,1);
+
+            // A previous obstruction is only a place to look. Clip the new ray
+            // with the same double crossings and half-open cells as Walk.
+            bool StillBlocked(int index)
+            {
+                ref readonly var cell=ref sight[index];
+                if (cell.Top<=start) return false;
+                int z=index/width, x=index-z*width;
+                double enter=0,leave=1;
+                if (dx==0)
+                {
+                    if (x!=cellX) return false;
+                }
+                else
+                {
+                    enter=Math.Max(enter,CrossX(dx>0 ? x : x+1));
+                    leave=Math.Min(leave,CrossX(dx>0 ? x+1 : x));
+                }
+                if (dz==0)
+                {
+                    if (z!=cellZ) return false;
+                }
+                else
+                {
+                    enter=Math.Max(enter,CrossZ(dz>0 ? z : z+1));
+                    leave=Math.Min(leave,CrossZ(dz>0 ? z+1 : z));
+                }
+                if (leave<=enter) return false;
+                double low=HeightAt(enter);
+                return cell.Top>low && !ClearCell(in cell,x,z,low,enter,leave);
+            }
 
             bool Walk(int x,int z,int size,double enter,double stop)
             {
@@ -1444,7 +1497,11 @@ namespace Siltline
                                 bool skip=cell.Ceiling<=low && cell.Obstacle<=low &&
                                     (layer==SightLayer.Terrain || tested!=null &&
                                      cell.Walls is { Length:1 } && cell.Walls[0].building==tested);
-                                if (!skip && !ClearCell(in cell,x,z,low,enter,leave)) return false;
+                                if (!skip && !ClearCell(in cell,x,z,low,enter,leave))
+                                {
+                                    if (slot>=0) sightLines[slot].Blocker=z*width+x+1;
+                                    return false;
+                                }
                             }
                         }
                         else

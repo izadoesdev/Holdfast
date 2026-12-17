@@ -302,13 +302,13 @@ namespace Siltline
             if (!exposure.HasValue)
             {
                 exposure=Conspicuous(enemy);
-                Debug.Assert(overall && exposure.Value<=1); // Observer bounds exclude the prior witness's margin.
+                Debug.Assert(overall && !observer.Ducked && exposure.Value<=1);
             }
             // FindWitness already tested hiding and the only witness with a release margin.
             if (window==null && !enemy.Inside)
             {
                 float reach=observer.Target==enemy ? Radius : Radius*exposure.Value;
-                if (observer.Ducked || !InReach((point-Eye).sqrMagnitude,reach) ||
+                if (!InReach((point-Eye).sqrMagnitude,reach) ||
                     !GroundSight(map,enemy,point)) return false;
             }
             else if (!Spot(map,enemy,point,exposure,false,out _)) return false;
@@ -318,7 +318,8 @@ namespace Siltline
 
         bool GroundSight(Battlefield map,Person subject,Vector2 point) =>
             map.ClearGroundSight(Eye,observer.Team.Stats.Eye,observer.SightGround(map,Eye),
-                point,subject.Team.Stats.Eye+subject.Lift,subject.SightGround(map,point));
+                point,subject.Team.Stats.Eye+subject.Lift,subject.SightGround(map,point),
+                ref Person.SightBlocker(observer,subject));
 
         public bool Sees(Battlefield map,Person p,bool retainWitness=true) =>
             Spot(map,p,p.Aperture,null,retainWitness,out bool blocked) && !blocked;
@@ -536,6 +537,14 @@ namespace Siltline
         Vector2 sightPoint;
         int sightCuts;
         float sightGround;
+
+        // Both directions try the last blocking cell first. Aliases only change which cell is retested.
+        readonly int[] sightBlockers=new int[128];
+        internal static ref int SightBlocker(Person a,Person b)
+        {
+            if (a.Key<b.Key) (a,b)=(b,a);
+            return ref a.sightBlockers[b.Key & (a.sightBlockers.Length-1)];
+        }
 
         // Ground elevations change only with excavation. Smoke and obstructions stay live per ray.
         internal float SightGround(Battlefield map,Vector2 point)
@@ -1432,7 +1441,8 @@ namespace Siltline
                     var max=Vector2.negativeInfinity;
                     foreach (var p in team.People)
                     {
-                        if (!p.Mobile) continue;
+                        // Overall sight never tracks through a duck or an unwatched opening.
+                        if (!p.Mobile || p.Ducked || p.Inside && !p.WatchingPost) continue;
                         var look=new Look(p,Ticks,true);
                         if (batch)
                         {
