@@ -97,6 +97,7 @@ namespace Siltline
         readonly Dictionary<Vector2Int,Vector2Int> parent=new();
         Vector2Int root;
         Vector2 origin;
+        PostSearch activePosts;
 
         internal static bool OnFloor(Battlefield map,Vector2 from,Vector2 to)
         {
@@ -142,6 +143,8 @@ namespace Siltline
 
         internal void Begin(Vector2 at)
         {
+            // Movement and route drawing can borrow this same walk between previews.
+            activePosts=null;
             origin=at;
             root=Vector2Int.RoundToInt(at*SamplesPerMetre);
             frontier.Clear();
@@ -172,13 +175,20 @@ namespace Siltline
 
         internal enum Passage { Separate, Clear, Blocked }
 
-        // A preview has one fixed destination. Keep the two reverse searches independent
-        // and start each only if a member needs more than a direct join.
+        // Only the reverse graph is shared. Each member still tests its own join.
         internal sealed class PostSearch
         {
             internal readonly TrenchWalk Floor=new();
             internal bool Started,FloorStarted;
-            internal void Reset() => Started=FloorStarted=false;
+            (Vector2 post,(int,int,int) terrain) target;
+
+            internal void Prepare(Battlefield map,Vector2 post)
+            {
+                var next=(post,map.RefugeTerrain);
+                if (target.Equals(next)) return;
+                target=next;
+                Started=FloorStarted=false;
+            }
         }
 
         bool Joined(Battlefield map,Vector2 from,bool floorOnly)
@@ -233,9 +243,10 @@ namespace Siltline
                 path?.Add(to);
                 return true;
             }
-            if (posts==null || !posts.Started)
+            if (posts==null || !posts.Started || activePosts!=posts)
             {
                 Begin(to);
+                activePosts=posts;
                 if (posts!=null) posts.Started=true;
             }
             else if (Joined(map,from,false)) return true;
@@ -845,7 +856,7 @@ namespace Siltline
 
         bool CanReachPosts(List<Group> selection,Vector2 post)
         {
-            postSearch.Reset();
+            postSearch.Prepare(Map,post);
             foreach (var g in selection)
             {
                 if (!CanTakePosts(g)) continue;

@@ -268,7 +268,7 @@ namespace Siltline.Editor
                 // Visit the isolated stub between two joins to an off-grid destination.
                 var post=bend+rise*2+Vector2.right*2.11f;
                 var first=bend+rise*3+Vector2.right*2;
-                batch.Reset();
+                batch.Prepare(map,post);
                 foreach (var origin in new[]{first,stub,closed-Vector2.right*4,first})
                 {
                     var fresh=single.PassageTo(map,origin,post,null);
@@ -276,6 +276,9 @@ namespace Siltline.Editor
                         shared.PassageTo(map,origin,post,null,batch)==fresh,"shared trench search changed a join");
                 }
             }
+            CheckJoins(TrenchWalk.Passage.Clear);
+            CheckJoins(TrenchWalk.Passage.Clear);
+            Check(!shared.Plan(map,bend+rise*3,bend+rise*2,null,body:link),"crossed a body closing the link");
             CheckJoins(TrenchWalk.Passage.Clear);
             map.Routes.Scenery(link,1,Travel.Foot,false);
             CheckJoins(TrenchWalk.Passage.Blocked);
