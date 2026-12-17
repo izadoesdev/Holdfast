@@ -2115,9 +2115,9 @@ namespace Siltline
             // building or marching to the next flag cancels their work.
             if (g.Role is not (Role.Drone or Role.Mortar) &&
                 (towns.Count>0 || g.Role!=Role.Sniper && !LauncherReady(g))) return false;
-            // A mission acknowledgement also refreshes the roll call.
-            // Do not mistake that update for a request to move the team.
-            if (g.OnMission) return true;
+            // Do not pull a deployed mortar off a fire mission or away from
+            // the truck already sent to replenish its reserve.
+            if (g.OnMission || g.Role==Role.Mortar && !g.EnRoute && supplied.ContainsKey(g.Id)) return true;
             bool first=posted.Add(g.Role);
             if (coverage.TryGetValue(g.Id,out var post) && now<post.until) return true;
             var anchor=first && secured>0 ? Frontier : own.Depot.Position;

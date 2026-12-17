@@ -2448,9 +2448,10 @@ namespace Siltline.Editor
             game.ResidentDesk.Receive(new RollCall(truck,1),1);
             for (int i=0;i<280 && crew.Reserve==0;++i) game.Tick();
             var record=game.ResidentDesk.Units[truck.Id];
-            Require(record.Issued==1 && truck.Reserve<truck.Capacity && crew.Reserve>0,
+            var post=game.ResidentDesk.Units[crew.Id];
+            Require(record.Issued==1 && truck.Reserve<truck.Capacity && crew.Reserve>0 && !crew.Leader.TravelPending,
                 $"No single-order delivery: {record.Issued} orders, {truck.Reserve} aboard, {crew.Reserve} delivered, "+
-                $"{truck.Position} to {record.Destination} for {crew.Position}, {record.Activity}");
+                $"{truck.Position} to {record.Destination} for {crew.Position}, {record.Activity}, crew {post.Activity}");
         }
 
         static void AmbulanceArrival()
