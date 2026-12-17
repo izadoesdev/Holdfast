@@ -1003,6 +1003,12 @@ namespace Siltline
         }
 
         static readonly string[] difficulties=System.Enum.GetNames(typeof(Difficulty));
+        static readonly string[] rivalHelp=new string[difficulties.Length];
+        static readonly BattleMode[] setupModes={BattleMode.TownControl,BattleMode.Conquest,BattleMode.Holdout,BattleMode.Breakthrough};
+        static readonly string[] setupTitles=System.Array.ConvertAll(setupModes,MatchRules.Title);
+        static readonly int[] durationOptions={5,10,15,20,30};
+        static readonly int[] goalOptions={Town.Short,Town.Medium,Town.Standard,Town.Long};
+        static readonly int[] stockOptions={100,200,300};
 
         void BattleSetup()
         {
@@ -1027,7 +1033,7 @@ namespace Siltline
             DistrictChart(map,layout,rules);
             Border(map,steel);
             Text(layout.Name,map.x,map.y-27,27,white,Type.Heavy);
-            Code($"{layout.Size.Width} x {layout.Size.Height} m",map.xMax,map.y-27,quiet,14,Align.Right);
+            Code(Join(Number(layout.Size.Width)," x ",Number(layout.Size.Height)," m"),map.xMax,map.y-27,quiet,14,Align.Right);
             for (int i=0;i<FieldGame.DistrictCount;i++)
             {
                 var id=(District)i;
@@ -1037,31 +1043,29 @@ namespace Siltline
             }
             Text(DistrictDetail(layout.Id),map.x,y+553,18,paper,max:map.width);
             Text(layout.OpenCountry ? OpenCountryHelp : "Build a lab to start research.",map.x,y+576,18,quiet,max:map.width);
-            for (int i=0;i<4;i++)
+            for (int i=0;i<setupModes.Length;i++)
             {
-                var mode=i==0 ? BattleMode.TownControl : (BattleMode)(i-1);
-                Option(new Rect(x+137*i,y+235,133,44),MatchRules.Title(mode),Action.ChangeMode,rules.Mode==mode,(int)mode);
+                var mode=setupModes[i];
+                Option(new Rect(x+137*i,y+235,133,44),setupTitles[i],Action.ChangeMode,rules.Mode==mode,(int)mode);
             }
             Text(Objective(rules,layout),x,y+302,21,white,Type.Heavy,max:546);
             Text(ObjectiveDetail(rules,layout),x,y+328,18,quiet,max:546);
             Block(x,y+350,546,1,steel);
             if (rules.Deadline>0)
-                Choices(x,y+361,"Minutes",Action.Duration,rules.Minutes,"",546,5,10,15,20,30);
+                Choices(x,y+361,"Minutes",Action.Duration,rules.Minutes,durationOptions);
             else if (rules.Towns)
-            {
-                Choices(x,y+361,"Point goal",Action.TownGoal,rules.TownTarget,"",546,Town.Short,Town.Medium,Town.Standard,Town.Long);
-            }
+                Choices(x,y+361,"Point goal",Action.TownGoal,rules.TownTarget,goalOptions);
             else
             {
                 Text("Time limit",x,y+382,20,paper,Type.Heavy);
                 Text("Unlimited",x+546,y+382,20,quiet,align:Align.Right);
             }
-            Choices(x,y+412,"Supplies per side",Action.Stock,rules.Supplies,"",546,100,200,300);
+            Choices(x,y+412,"Supplies per side",Action.Stock,rules.Supplies,stockOptions);
             Text("Difficulty",x,y+484,20,paper,Type.Heavy);
             for (int i=0;i<difficulties.Length;i++)
                 Option(new Rect(x+186+i*121,y+463,116,42),difficulties[i],Action.Rival,(int)rules.Rival==i,i);
             Text(play.Lan.Versus ? "Difficulty applies if the AI takes over for a disconnected side." :
-                $"Rival reviews plans every {rules.ReviewInterval/20f:0.#}s and responds after {rules.StaffDelay/20}s.",
+                (rivalHelp[(int)rules.Rival]??=$"Rival reviews plans every {rules.ReviewInterval/20f:0.#}s and responds after {rules.StaffDelay/20}s."),
                 x,y+524,17,quiet,max:546);
             Button(new Rect(x,y+544,144,54),"Back   [Esc]",Action.Back);
             Button(new Rect(x+165,y+544,381,54),play.Lan.Hosting?"Host game    [Enter]":"Deploy    [Enter]",Action.Deploy,true);
@@ -1074,12 +1078,13 @@ namespace Siltline
             Text(text,box.center.x,box.center.y,20,selected?ground:hot?white:paper,Type.Heavy,Align.Center,max:box.width-10);
         }
 
-        void Choices(float x,float y,string label,Action action,int value,string suffix,float span,params int[] options)
+        void Choices(float x,float y,string label,Action action,int value,int[] options)
         {
+            const float span=546;
             Text(label,x,y+21,20,paper,Type.Heavy);
             float indent=span*.34f,width=(span-indent+5)/options.Length;
             for (int i=0;i<options.Length;i++)
-                Option(new Rect(x+indent+i*width,y,width-5,44),options[i]+suffix,action,value==options[i],options[i]);
+                Option(new Rect(x+indent+i*width,y,width-5,44),Number(options[i]),action,value==options[i],options[i]);
         }
 
         void Settings(Rect r)
