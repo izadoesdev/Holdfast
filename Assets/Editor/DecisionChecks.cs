@@ -87,6 +87,7 @@ namespace Siltline.Editor
             CheckpointReports(vale,field,true);
             TownReports(vale,field);
             TownPosts(vale,field);
+            OccupiedHouse(vale,field);
             ObjectiveArrival(vale,field,false);
             ObjectiveArrival(vale,field,true);
             ObjectiveCosts(vale,field);
@@ -345,6 +346,7 @@ namespace Siltline.Editor
             guard.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=1,Building=house.Id },house.Door);
             guard.Acknowledged=++guard.Issued;
             guard.Garrison=house.Id;
+            guard.Held=1;
             guard.Position=house.Post(0);
             desk.Units[1].Busy=true;
             for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
@@ -360,6 +362,59 @@ namespace Siltline.Editor
             left.Integrity=right.Integrity=0;
             ai.Think(desk,621,false);
             Require(ai.Orders.Count==0,"A doorway alone cannot hold the flag");
+        }
+
+        static void OccupiedHouse(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            var far=new Town(field,4);
+            for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
+            var roads=new Routes();
+            var target=new Structure(0,"Farm","North",town.Center+Vector2.up*11,0,3.7f,roads,town.Center);
+            var cover=new Structure(1,"Farm","South",town.Center-Vector2.up*11,180,3.7f,roads,town.Center);
+            foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+            {
+                var force=new Force(-1,vale.home,"Test",0,faction:faction);
+                var ai=new Commander(force,vale.relays,new[]{target,cover},towns:new[]{town,far});
+                var desk=new CommandPost();
+                var team=Register(desk,field,Role.Line,town.Center,1);
+                var guard=desk.Units[0];
+                Sighting Seen(int tick,Vector2 at) => new(501,tick,"Window",at,Vector2.down,Role.Line);
+                team.Leader.See(Seen(10,target.Post(0)));
+                desk.Receive(new RollCall(team,11),15);
+                desk.Receive(Seen(5,far.Center),16);
+                ai.Think(desk,16,false);
+                Require(ai.Orders.Count==1 && ai.Orders[0].Building==cover.Id,
+                    faction+" ignored a roll call or sent the only guard into an occupied door");
+                guard.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=16,Building=cover.Id },cover.Door);
+                guard.Acknowledged=++guard.Issued;
+                guard.Garrison=cover.Id;
+                guard.Held=1;
+                guard.Position=cover.Post(0);
+                Register(desk,field,Role.Line,town.Center+Vector2.right*10,110);
+                ai.Think(desk,110,false);
+                Require(ai.Orders.Count==1 && ai.Orders[0].Group==1 && ai.Orders[0].Kind==Directive.Move &&
+                    town.Contains(ai.Orders[0].Point) && !target.Contains(ai.Orders[0].Point),
+                    faction+" treated a delayed sighting as a live doorway contact");
+                ReportMove(desk.Units[1],110,ai.Orders[0].Point);
+                desk.Units[1].Position=desk.Units[1].Destination;
+                desk.Units[1].EnRoute=false;
+                desk.Receive(Seen(309,target.Post(0)),310);
+                ai.Think(desk,310,false);
+                Require(ai.Orders.Count==1 && ai.Orders[0].Group==1 && ai.Orders[0].Building==target.Id &&
+                    ai.Orders[0].Point==target.Door,faction+" failed to contest a covered doorway");
+                var spare=desk.Units[1];
+                spare.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=310 },spare.Position);
+                spare.Acknowledged=++spare.Issued;
+                spare.Reply=OrderReply.Refused;
+                desk.Receive(Seen(510,target.Post(0)),510);
+                ai.Think(desk,510,false);
+                Require(!ai.Orders.Exists(d=>d.Building==target.Id),faction+" immediately retried a lost doorway");
+                guard.ReportedAt=spare.ReportedAt=810;
+                ai.Think(desk,810,false);
+                Require(ai.Orders.Count==1 && ai.Orders[0].Group==1 && ai.Orders[0].Point==far.Center,
+                    faction+" held relief at an expired contact");
+            }
         }
 
         static void TownReports(Vale vale,Battlefield field)

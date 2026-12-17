@@ -459,6 +459,7 @@ namespace Siltline
             townPosts=new int[this.towns.Count];
             townSupport=new int[this.towns.Count];
             townGuards=new Group[this.towns.Count];
+            townReports=new (Vector2?,Structure,int,bool)[this.towns.Count];
             luck=((uint)seed*2654435761u)^0x9e3779b9u;
             if (luck==0) luck=1;
             compareGroups=CompareGroups;
@@ -554,9 +555,13 @@ namespace Siltline
                 }
                 // A failed entry clears the accepted building. Match the reply
                 // to our dispatch before another group is offered the same door.
-                if (g.Reply==OrderReply.Unreachable && g.Order==Intent.Garrison && tick-g.OrderedAt<900 &&
-                    ReportedTask(g,out var sentOrder) && sentOrder.building>=0)
-                    avoidBuildings[sentOrder.building]=g.OrderedAt+1200;
+                if (!g.Pending && g.Order==Intent.Garrison && tick-g.ReportedAt<CommandPost.Expiry &&
+                    (g.Reply==OrderReply.Unreachable || towns.Count>0 &&
+                        (g.Reply==OrderReply.Refused && g.Target<0 || StalledEntry(g))) &&
+                    lastTask.TryGetValue(g.Id,out var sentOrder) && sentOrder.building>=0 &&
+                    sentOrder.serial==g.Acknowledged && sentOrder.tick==g.OrderedAt &&
+                    (!avoidBuildings.TryGetValue(sentOrder.building,out int until) || until<=sentOrder.tick))
+                    avoidBuildings[sentOrder.building]=Mathf.Max(g.OrderedAt+1200,tick+300);
                 if (g.ReportedAt>=0)
                 {
                     int losses=g.Wounded+g.Dead;
@@ -589,6 +594,7 @@ namespace Siltline
             if (drop>0) scars.RemoveRange(0,drop);
 
             Remember(reports);
+            if (towns.Count>0) ReadTownReports();
             Sighting? threat=null;
             int sawArmor=0;
             foreach (var c in reports.Contacts.Values)
@@ -1603,17 +1609,20 @@ namespace Siltline
             return n;
         }
 
+        bool OnApproach(Sighting contact,Vector2 center) =>
+            contact.Stats.Human && contact.At<=now &&
+            (Nearby(contact,center,now) || contact.CloseTo(center) && desk.IsContact(contact,now)) &&
+            !ArmourCovers(contact.Position);
+
         Vector2? ReportedApproach(Vector2 center)
         {
             Sighting? nearest=null;
             float best=float.PositiveInfinity;
-            foreach (var contact in desk.Contacts.Values)
+            foreach (var contact in (towns.Count==0 ? desk.Contacts : townContacts).Values)
             {
                 // A fresh observation on the approach can be farther out than
                 // the reports that keep the flag contested after contact fades.
-                if (!contact.Stats.Human || contact.At>now ||
-                    !(Nearby(contact,center,now) || contact.CloseTo(center) && desk.IsContact(contact,now)) ||
-                    ArmourCovers(contact.Position)) continue;
+                if (!OnApproach(contact,center)) continue;
                 float d=(contact.Position-center).sqrMagnitude;
                 if (d>best || d==best && nearest is Sighting other && contact.Key>=other.Key) continue;
                 nearest=contact;
@@ -2763,8 +2772,8 @@ namespace Siltline
             }
             if (hostileAt[b.Id] == decision) return hostile[b.Id];
             bool inside = false;
-            foreach (var report in reports.Contacts.Values)
-                if (tick-report.At < 450 && b.Contains(report.Position,.5f)) { inside = true; break; }
+            foreach (var report in (towns.Count==0 ? reports.Contacts : townContacts).Values)
+                if (tick-report.At is >=0 and <450 && b.Contains(report.Position,.5f)) { inside = true; break; }
             hostileAt[b.Id] = decision;
             hostile[b.Id] = inside;
             return inside;

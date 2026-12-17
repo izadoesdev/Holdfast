@@ -8,6 +8,8 @@ namespace Siltline
         readonly IReadOnlyList<Town> towns;
         readonly int[] townPosts, townSupport;
         readonly Group[] townGuards;
+        readonly Dictionary<int,Sighting> townContacts=new();
+        readonly (Vector2? approach,Structure house,int window,bool live)[] townReports;
         // Use the first secure town as the next base, with an outpost at its edge.
         static readonly Step[] townProgram =
         {
@@ -70,7 +72,65 @@ namespace Siltline
         bool Challenged(Town town) => town.Contested || town.Claimant==-own.Side;
 
         bool NeedsSecondSection(int index) => townGuards[index]!=null && townPosts[index]==1 &&
-            (Challenged(towns[index]) || ReportedApproach(towns[index].Center).HasValue);
+            (Challenged(towns[index]) || townReports[index].approach.HasValue);
+
+        // A roll call may overtake a map marker. Fuse by observation time so
+        // late packets can't put someone back in a house they already left.
+        void ReadTownReports()
+        {
+            townContacts.Clear();
+            void Note(Sighting seen)
+            {
+                if (!seen.Stats.Human || seen.At<0 || now-seen.At is <0 or >=450 || desk.Surrendered(seen.Key)) return;
+                if (!townContacts.TryGetValue(seen.Key,out var old) || old.At<seen.At)
+                    townContacts[seen.Key]=seen;
+            }
+            foreach (var seen in desk.Contacts.Values) Note(seen);
+            foreach (var g in desk.Units)
+            {
+                if (g.ReportedAt<0 || now-g.ReportedAt>=CommandPost.Expiry) continue;
+                foreach (ref readonly var p in g.Reports)
+                {
+                    if (!p.CanReport) continue;
+                    if (p.Direct is Sighting direct) Note(direct);
+                    if (p.Shared is Sighting shared) Note(shared);
+                }
+            }
+            for (int i=0;i<towns.Count;i++)
+            {
+                var center=towns[i].Center;
+                var approach=ReportedApproach(center);
+                townReports[i]=(approach,null,-1,false);
+                if (!approach.HasValue) continue;
+                Sighting? latest=null;
+                Structure house=null;
+                foreach (var b in buildings)
+                {
+                    if (b.BuiltBy!=0 || b.Collapsed || (b.Center-center).sqrMagnitude>70*70) continue;
+                    foreach (var seen in townContacts.Values)
+                    {
+                        if (!b.Contains(seen.Position) || !OnApproach(seen,center) ||
+                            latest is Sighting old && (seen.At<old.At || seen.At==old.At && seen.Key>=old.Key)) continue;
+                        latest=seen;
+                        house=b;
+                    }
+                }
+                if (house==null) continue;
+                int window=-1;
+                float nearest=float.PositiveInfinity;
+                for (int j=0;j<house.Holders.Length;j++)
+                {
+                    float d=(house.Post(j)-latest.Value.Position).sqrMagnitude;
+                    if (!house.Available(j) || d>=nearest) continue;
+                    nearest=d;
+                    window=j;
+                }
+                if (window<0) continue;
+                var outside=house.Window(window)+house.Facing(window)*9;
+                townReports[i]=(Vector2.MoveTowards(center,outside,CheckpointRadius),house,window,
+                    desk.IsContact(latest.Value,now));
+            }
+        }
 
         bool OpenPost(int index) => townPosts[index]==0 || NeedsSecondSection(index);
 
@@ -122,28 +182,105 @@ namespace Siltline
         bool TownPost(Town town,Structure b)
         {
             if (!town.Contains(b.Center) || !town.Contains(b.Door) || b.Capacity==0 ||
-                b.Service?.Lost==true || ArmourCovers(b.Door)) return false;
+                b.Service is { } site && (site.Side==own.Side ? site.Lost : site.Seen)) return false;
             for (int i=0;i<b.Holders.Length;++i)
                 if (b.Available(i) && !town.Contains(b.Post(i))) return false;
-            return map==null || map.Routes.Reachable(town.Center,b.Door,Travel.Foot);
+            return true;
         }
+
+        bool CanEnter(Group g,Structure b,Town town)
+        {
+            if (!TownPost(town,b) || Blocked(g,b) || ArmourCovers(b.Door)) return false;
+            if (map==null) return true;
+            var from=g.Garrison>=0 && g.Garrison<buildings.Count ? buildings[g.Garrison].Door : g.Position;
+            return map.Routes.Nearest(from,Travel.Foot,out var start,4) && map.Routes.Reachable(start,b.Door,Travel.Foot);
+        }
+
+        bool Watches(int index,Vector2 from,float height,Structure post=null)
+        {
+            var (point,house,window,_)=townReports[index];
+            if (!point.HasValue) return true;
+            if (house!=null && !house.Faces(window,from)) return false;
+            return map==null || map.ClearView(from,height,house?.Window(window) ?? point.Value,
+                1.6f+(house==null ? 0 : house.Floor+house.Storey(window)),Planning,post,house);
+        }
+
+        bool Watches(int index,Structure b,Group crew=null)
+        {
+            var (point,house,window,_)=townReports[index];
+            if (!point.HasValue) return true;
+            var target=house?.Window(window) ?? point.Value;
+            for (int i=0;i<b.Holders.Length;++i)
+            {
+                if (!b.Available(i) || !b.Faces(i,target)) continue;
+                if (crew!=null && (crew.Position-b.Post(i)).sqrMagnitude>1)
+                {
+                    bool held=false;
+                    foreach (ref readonly var p in crew.Reports)
+                        if (p.Building==b.Id && p.CanReport && !p.EnRoute && now-p.At<CommandPost.Expiry &&
+                            (p.Position-b.Post(i)).sqrMagnitude<=1) { held=true; break; }
+                    if (!held) continue;
+                }
+                if (Watches(index,b.Window(i),1.6f+b.Floor+b.Storey(i),b)) return true;
+            }
+            return false;
+        }
+
+        bool CoveringHouse(Group g,int index)
+        {
+            if (g.EnRoute || g.PinnedDown || g.LowAmmo || OnDuty(g) || g.Entry.Active ||
+                lastTask.TryGetValue(g.Id,out var sent) && sent.tick==now) return false;
+            if (g.Garrison>=0 && g.Garrison<buildings.Count) return Watches(index,buildings[g.Garrison],g);
+            return (g.Position-townReports[index].house.Center).sqrMagnitude<45*45 &&
+                Watches(index,g.Position,g.Stats.Eye);
+        }
+
+        // Only dispute an entrance with current evidence and a second unit
+        // covering it. A delayed report is reason to watch, not rush a door.
+        bool CheckHouse(Group g,int index)
+        {
+            if (g.EnRoute || g.Role is not (Role.Line or Role.Guard) || g.LowAmmo ||
+                lightDuty.Contains(g.Id) || g.RecentFire(now) || OnDuty(g) || g.Entry.Active ||
+                g.Posted && !ReportedTask(g,out _)) return false;
+            var town=towns[index];
+            var (approach,house,_,live)=townReports[index];
+            if (live && house.CanAdapt && CanEnter(g,house,town))
+            {
+                bool covered=CoveringHouse(townGuards[index],index);
+                foreach (var vehicle in armour)
+                    if (!vehicle.Pending && CoveringHouse(vehicle,index)) { covered=true; break; }
+                if (covered) return Task(g,new Direction(g.Id,house.Door,"Contest "+house.Name,house.Id),now,200);
+            }
+            var point=approach.Value;
+            if (map!=null && !map.Routes.NearestReachable(g.Position,point,Travel.Foot,out point,4)) return false;
+            return town.Contains(point) && !house.Contains(point) && !ArmourCovers(point) &&
+                Watches(index,point,g.Stats.Eye) && CheckApproach(g,point);
+        }
+
+        bool StalledEntry(Group g) => g.Order==Intent.Garrison && g.Target>=0 && g.Held==0 &&
+            !g.Entry.Active && g.ReportedAt-g.OrderedAt>=300 && (!g.EnRoute || g.Reply==OrderReply.HeldUp) &&
+            ReportedTask(g,out _);
 
         void HoldTown(Group g,int index)
         {
-            if (g.EnRoute || Engaged(g,now) || OnDuty(g) || !CanTask(g,now,300,false)) return;
+            bool stalled=StalledEntry(g);
+            if (g.EnRoute && !stalled || OnDuty(g) || !CanTask(g,now,300,false) ||
+                (townReports[index].house==null ? Engaged(g,now) : g.RecentFire(now))) return;
             var town=towns[index];
             bool reserve=g!=townGuards[index];
+            bool contact=townReports[index].approach.HasValue;
             // A completed pit can replace our own house order. Leave inherited
             // garrisons and crews in place, and keep the reserve free to move.
-            if (g.Posted && (reserve || !town.SecureFor(own.Side) || !ReportedTask(g,out _) || g.Garrison<0 ||
+            bool posted=g.Posted && !stalled;
+            if (posted && (contact || reserve || !town.SecureFor(own.Side) || !ReportedTask(g,out _) || g.Garrison<0 ||
                 g.Garrison>=buildings.Count || buildings[g.Garrison].CrewWork)) return;
             Structure best=null;
             var rank=(int.MaxValue,int.MaxValue,float.PositiveInfinity);
             foreach (var b in buildings)
             {
                 bool pit=b.CrewWork && b.BuiltBy==own.Side;
-                if (!pit && (g.Posted || b.BuiltBy!=0 || !Structure.Enterable(b.Model))) continue;
-                if (!TownPost(town,b) || Blocked(g,b) || Hostile(b,desk,now)) continue;
+                if (!pit && (posted || b.BuiltBy!=0 || !Structure.Enterable(b.Model))) continue;
+                if (!CanEnter(g,b,town) || Hostile(b,desk,now) || !Watches(index,b)) continue;
                 var score=(pit ? 0 : 1,-Mathf.Min(g.Present,b.Capacity),(b.Door-town.Center).sqrMagnitude);
                 if (score.CompareTo(rank)>=0) continue;
                 best=b;
@@ -154,10 +291,10 @@ namespace Siltline
                 Task(g,new Direction(g.Id,best.Door,best.CrewWork ? "Man "+best.Name : "Hold town",best.Id),now,300);
                 return;
             }
-            if (g.Posted || map==null || !town.SecureFor(own.Side) ||
+            if (posted || map==null || !stalled && !contact && !town.SecureFor(own.Side) ||
                 g.Order==Intent.Move && !ReportedTask(g,out _)) return;
 
-            var front=(own.Size.Mirror(home)-town.Center).normalized;
+            var front=((townReports[index].approach ?? own.Size.Mirror(home))-town.Center).normalized;
             var toward=reserve ? -front : front;
             var guard=townGuards[index];
             var anchor=guard.Posted || guard.EnRoute ? guard.Destination : guard.Position;
@@ -169,7 +306,7 @@ namespace Siltline
                 var offset=Turn(toward,i*45)*11;
                 if (!map.Routes.NearestReachable(g.Position,town.Center+offset,Travel.Foot,out var at,4) ||
                     !town.Contains(at) || reserve && (at-anchor).sqrMagnitude<9*9 || ArmourCovers(at) ||
-                    blocked is Vector2 failed && SameGoal(at,failed)) continue;
+                    blocked is Vector2 failed && SameGoal(at,failed) || !Watches(index,at,g.Stats.Eye)) continue;
                 float score=Vector2.Dot(offset,toward)+(map.AtEdge(at)?12:0)-
                     (map.OnRoad(at)?8:0)-Danger(at)*4;
                 if (score<=top) continue;
@@ -205,7 +342,7 @@ namespace Siltline
             {
                 var town=towns[i];
                 bool quiet=town.SecureFor(own.Side);
-                var approach=ReportedApproach(town.Center);
+                var (approach,house,_,_)=townReports[i];
                 Group guard=null,checking=null;
                 var best=(int.MaxValue,int.MaxValue);
                 foreach (var g in available)
@@ -213,12 +350,14 @@ namespace Siltline
                     // A house door can be more than ten metres from the flag.
                     // Finish entering it instead of marching back to the centre.
                     if (!OnPost(g,town)) continue;
-                    if (approach is Vector2 at && SentTo(g,at) && !FailedMove(g).HasValue) checking??=g;
+                    bool respondingHere=house!=null && g.Target==house.Id && !StalledEntry(g) ||
+                        (house==null || g.EnRoute) && approach is Vector2 at && SentTo(g,at) && !FailedMove(g).HasValue;
+                    if (respondingHere) checking??=g;
                     bool keep=g.Posted || quiet && lightDuty.Contains(g.Id) ||
                         approach.HasValue && !g.EnRoute && !CanCheckApproach(g);
                     bool spare=approach.HasValue && g.EnRoute || g.Role==Role.AntiArmor && reported>=0 && reported!=i;
                     // Don't swap the guard and reserve as they spread out.
-                    var rank=(keep ? 0 : spare ? 2 : 1,g.Id);
+                    var rank=(respondingHere ? 3 : keep ? 0 : spare ? 2 : 1,g.Id);
                     if (rank.CompareTo(best)>=0) continue;
                     guard=g;
                     best=rank;
@@ -227,6 +366,7 @@ namespace Siltline
                 if (guard==null) continue;
                 available.Remove(guard);
                 Post(guard,i);
+                HoldTown(guard,i);
                 if (approach is Vector2 point)
                 {
                     // Keep an accepted response ahead of a newly arrived spare.
@@ -238,14 +378,17 @@ namespace Siltline
                     for (int j=0;j<available.Count;j++)
                     {
                         var spare=available[j];
-                        if (!OnPost(spare,town) || !CheckApproach(spare,point)) continue;
+                        if (!OnPost(spare,town)) continue;
+                        if (house!=null)
+                        {
+                            if (!CheckHouse(spare,i)) continue;
+                        }
+                        else if (!CheckApproach(spare,point)) continue;
                         Post(spare,i);
                         available.RemoveAt(j);
                         break;
                     }
-                    continue;
                 }
-                HoldTown(guard,i);
             }
 
             // Account for accepted trips before assigning anyone who is free.
@@ -277,7 +420,7 @@ namespace Siltline
             for (int pass=0;pass<2;++pass)
             foreach (var g in available)
             {
-                if (!CanTask(g,now,200,false) || g.Posted && (g.EnRoute || !ReportedTask(g,out _))) continue;
+                if (!CanTask(g,now,200,false) || g.Posted && !StalledEntry(g) && (g.EnRoute || !ReportedTask(g,out _))) continue;
                 var (failed,goal)=FailedTown(g);
                 bool retry=failed>=0;
                 if (retry!=(pass==1)) continue;
@@ -296,7 +439,7 @@ namespace Siltline
                 var town=towns[index];
                 if (OnPost(g,town))
                 {
-                    if (townGuards[index]!=null && !ReportedApproach(town.Center).HasValue) HoldTown(g,index);
+                    if (townGuards[index]!=null && !townReports[index].approach.HasValue) HoldTown(g,index);
                     Post(g,index);
                     continue;
                 }
@@ -305,12 +448,25 @@ namespace Siltline
             }
             foreach (var g in armour)
             {
-                if (g.Pending) continue;
+                if (g.Pending || Engaged(g,now) || !CanTask(g,now,500,false)) continue;
                 int index=TownChoice(g,reports,true,reported);
                 ++townSupport[index];
                 var town=towns[index];
                 var point=town.Center+(home-town.Center).normalized*13;
-                if (map!=null && map.Routes.NearestReachable(home,point,Travel.Wheel,out var road,12)) point=road;
+                var (_,house,window,_)=townReports[index];
+                if (house!=null)
+                {
+                    if (CoveringHouse(g,index)) continue;
+                    for (int turn=0;turn<3;turn++)
+                    {
+                        var at=house.Window(window)+Turn(house.Facing(window),turn==0 ? 0 : turn==1 ? 45 : -45)*32;
+                        if (map!=null && !map.Routes.NearestReachable(g.Position,at,Travel.Wheel,out at,6) ||
+                            !Watches(index,at,g.Stats.Eye)) continue;
+                        point=at;
+                        break;
+                    }
+                }
+                if (map!=null && !map.Routes.NearestReachable(g.Position,point,Travel.Wheel,out point,12)) continue;
                 Task(g,new Direction(g.Id,point,"Support town"),now,500);
             }
         }
@@ -339,7 +495,7 @@ namespace Siltline
                 var town=towns[i];
                 if (failed>=0 && (i==failed || !OpenPost(i))) continue;
                 bool ours=town.Owner==own.Side;
-                bool danger=Challenged(town) || !support && NeedsSecondSection(i);
+                bool danger=Challenged(town) || (support ? townReports[i].house!=null : NeedsSecondSection(i));
                 float cost=Vector2.Distance(g.Position,town.Center);
                 if (g.EnRoute && (g.Destination-town.Center).sqrMagnitude<24*24) cost-=100;
                 if (danger) cost-=ours ? 210 : 100;
