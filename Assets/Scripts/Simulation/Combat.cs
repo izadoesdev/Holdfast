@@ -1827,7 +1827,8 @@ namespace Siltline
             var reach=Vector2.one*radius;
             var hulls=ShotHulls(at-reach,at+reach);
             screen??=struck;
-            var hullOrigin=impact;
+            var burst=overhead ? origin : impact;
+            var hullOrigin=burst;
             // A hull can slide over the impact. Only an embedded burst starts at the incoming face.
             if (muzzle is Vector3 from && screen?.HullPresent(Ticks)==true &&
                 (screen==struck || ShotPath.Crosses(Map,screen,impact,impact,out _)) &&
@@ -1871,7 +1872,7 @@ namespace Siltline
             bool CrossesHull(Vector3 end,Person receiver=null)
             {
                 foreach (var hull in hulls)
-                    if (hull!=receiver && ShotPath.Crosses(Map,hull,hull==screen ? hullOrigin : impact,end,out _)) return true;
+                    if (hull!=receiver && ShotPath.Crosses(Map,hull,hull==screen ? hullOrigin : burst,end,out _)) return true;
                 return false;
             }
 

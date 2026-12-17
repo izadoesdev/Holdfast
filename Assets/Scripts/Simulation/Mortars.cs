@@ -384,7 +384,7 @@ namespace Siltline
             tubeUntil=gunner.MortarFireUntil=Ticks+Person.FireGestureTicks;
             RefreshPose();
             var muzzle=AllEmplacements[^1].Muzzle(Map);
-            var round=new Shell(muzzle,ShellLanding(landing,out _),s.Side,Ticks,flight,
+            var round=new Shell(muzzle,ShellLanding(landing,out _,launch:true),s.Side,Ticks,flight,
                 shown,false,!mission.Effect,++nextAudioId);
             shells.Add(round);
             thornView?.Shells.Add(new Shell(muzzle,round.Landing,s.Side,Ticks,flight,
@@ -504,7 +504,7 @@ namespace Siltline
             return false;
         }
 
-        internal Vector3 ShellLanding(Vector2 at,out Structure building)
+        internal Vector3 ShellLanding(Vector2 at,out Structure building,bool launch=false)
         {
             // Keep the chosen ground point. A surviving pitch can project beyond
             // the wall, or leave a hole over the room before the whole roof goes.
@@ -517,9 +517,18 @@ namespace Siltline
                 if ((building==null || b.Id<building.Id) && b.Contains(at)) building=b;
                 if (b.CanAdapt && b.RoofRemains) top=Mathf.Max(top,Map.Natural(b.Center)+b.Height+1);
             }
+            // A passing vehicle can catch the descending round. Never aim the
+            // visible launch at a chassis that may be hidden or long gone.
+            var hulls=launch ? null : ShotHulls(at,at);
+            if (hulls is { Count:>0 }) top=Mathf.Max(top,ground+10);
             if (top>ground)
             {
-                var hit=ShotPath.First(Map,at.World(top),at.World(ground),candidates:nearby);
+                var hit=ShotPath.Toss(Map,at.World(top),at.World(ground),default,nearby,hulls);
+                if (hit.Hull)
+                {
+                    building=null;
+                    return hit.Point;
+                }
                 if (hit.Wall is { CanAdapt:true, RoofRemains:true } surface)
                 {
                     building=surface;

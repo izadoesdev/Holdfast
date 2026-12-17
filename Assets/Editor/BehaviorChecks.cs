@@ -50,6 +50,7 @@ namespace Siltline.Editor
             GrenadeWarnings(flat,start);
             CommittedShell(flat);
             HullBlast(flat,start);
+            MortarHull(flat,start);
             HullScreen(flat,start);
             HullCorner(flat,start);
             BlastWitness(flat,start);
@@ -1978,6 +1979,34 @@ namespace Siltline.Editor
                     behind.Injuries==0 && behind.DiveUntil<=game.Ticks &&
                     behind.Strain>0 && behind.Strain<near.Strain,role+" exposed the wrong side of an arriving hit");
             }
+        }
+
+        static void MortarHull(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var hull=game.StageCheck(-1,Role.AFV,at).Leader;
+            hull.Position=hull.Previous=at;
+            hull.Facing=Vector2.right;
+            var half=Routes.WreckSize(hull.Team.Role);
+            var edge=at+Vector2.up*(half.y-.001f);
+            var forecast=game.ShellLanding(edge,out _,launch:true);
+            var squad=game.StageCheck(1,Role.Line,at+Vector2.right*12).People;
+            var exposed=squad[0];
+            var shielded=squad[1];
+            exposed.Position=exposed.Previous=at+Vector2.up*(half.y+1.8f);
+            shielded.Position=shielded.Previous=at-Vector2.up*(half.y+1.8f);
+            var burst=game.Detonate(edge,1);
+            Check(forecast.y==game.Map.Elevation(edge) && burst.y>forecast.y+1 && burst.Ground()==edge &&
+                (!exposed.Mobile || exposed.DiveUntil>game.Ticks) && shielded.DiveUntil==0 &&
+                shielded.Injuries==0 && shielded.Strain>0 && hull.Injuries<=1,
+                "mortar forecast tracked a hull, burst under it or exposed the wrong side");
+            hull.Position+=Vector2.right*(half.x+1);
+            Check(game.ShellLanding(edge,out _)==forecast,"departed hull kept catching a descending shell");
+            hull.Position=at;
+            hull.Wound(false,game.Ticks,damage:Profile.Durability(hull.Team.Role));
+            Check(game.ShellLanding(edge,out _)==burst,"standing wreck lost its roof");
+            hull.Scrapped=true;
+            Check(game.ShellLanding(edge,out _)==forecast,"salvaged wreck caught a new shell");
         }
 
         static void HullScreen(Vale flat,Vector2 at)
