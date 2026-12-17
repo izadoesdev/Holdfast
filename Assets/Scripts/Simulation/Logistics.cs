@@ -547,10 +547,11 @@ namespace Siltline
             }
             if (plan.Garrison)
             {
-                if (w.Type!=Works.Outpost) Map.BlockRect(w.Start,w.Yaw,plan.Width-.5f,plan.Depth-.5f,1.3f);
+                if (w.Type!=Works.Outpost) Map.BlockRect(w.Start,w.Yaw,plan.Width-.5f,plan.Depth-.5f,footprint:true);
                 var held=new Structure(Map.Structures.Count,plan.Model,plan.Name+" "+Map.Size.Grid(w.Start),
                     w.Start,w.Yaw,plan.Radius,Map.Routes,w.Side > 0 ? Map.Yard : Map.Opposite) { BuiltBy=f.Side };
                 Map.Structures.Add(held);
+                Map.Silhouette(held);
                 StepOff(w);
                 if (w.Type!=Works.Outpost)
                 {

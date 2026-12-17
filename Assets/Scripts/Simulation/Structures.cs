@@ -52,7 +52,18 @@ namespace Siltline
         readonly int[] lastWatch=new int[4];
         int nextRound, nextRelief;
         internal int DoorFreeAt;
-        public int Fortification { get; internal set; }
+        internal Battlefield SightMap;
+        int fortification;
+        public int Fortification
+        {
+            get => fortification;
+            internal set
+            {
+                if (fortification==value) return;
+                fortification=value;
+                SightMap?.ShellChanged();
+            }
+        }
         // Floor height relative to ground level.
         public readonly float Floor;
         internal static float FloorFor(string model) => model switch
@@ -69,7 +80,17 @@ namespace Siltline
             "Hangar" => 6.4f, "Bunker" => 1.9f, "MGNest" => 1.6f, "Outpost" => 4,
             "Farm" or "Mill" => HasTerrace ? RoofLevel+1.46f : 7.9f, _ => 5.3f
         };
-        public float Integrity { get; internal set; } = 1;
+        float integrity=1;
+        public float Integrity
+        {
+            get => integrity;
+            internal set
+            {
+                int before=Stage;
+                integrity=value;
+                if (before!=Stage) SightMap?.ShellChanged();
+            }
+        }
         internal float PendingDamage;
         internal int LastStage;
         internal int[] PostLostAt;
@@ -83,7 +104,17 @@ namespace Siltline
         public int Side { get; internal set; }
         public int Inside { get; internal set; }
         public int Capacity => Collapsed ? 0 : (posts.Length*(4-Stage)+3)/4;
-        public Vector2 BreakOrigin { get; internal set; }
+        Vector2 breakOrigin;
+        public Vector2 BreakOrigin
+        {
+            get => breakOrigin;
+            internal set
+            {
+                if (breakOrigin.Equals(value)) return;
+                breakOrigin=value;
+                if (Stage!=0 && !Collapsed) SightMap?.ShellChanged();
+            }
+        }
         // Damage only changes the floor plan at a stage boundary. Derive all
         // surviving posts together so the UI, reservations and eviction agree.
         int openPosts, mappedStage=-1;
@@ -284,15 +315,15 @@ namespace Siltline
         };
 
         // Routes and sight need every cell touched by a wall, even a rotated corner.
-        internal IEnumerable<Vector2> FootprintCells()
+        internal IEnumerable<Vector2> FootprintCells(float margin=0)
         {
             float c=Mathf.Abs(cos), s=Mathf.Abs(sin);
-            float dx=c*half.x+s*half.y, dy=s*half.x+c*half.y;
+            float dx=c*(half.x+margin)+s*(half.y+margin), dy=s*(half.x+margin)+c*(half.y+margin);
             for (int y=Mathf.CeilToInt(Center.y-dy)-1;y<=Mathf.FloorToInt(Center.y+dy);++y)
             for (int x=Mathf.CeilToInt(Center.x-dx)-1;x<=Mathf.FloorToInt(Center.x+dx);++x)
             {
                 var cell=new Vector2(x+.5f,y+.5f);
-                if (Contains(cell,.5f*(c+s))) yield return cell;
+                if (Contains(cell,.5f*(c+s)+margin)) yield return cell;
             }
         }
 

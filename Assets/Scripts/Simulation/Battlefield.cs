@@ -397,19 +397,34 @@ namespace Siltline
             internal float Silhouette { get=>silhouette; set { silhouette=value; Update(); } }
             internal float Canopy { get=>canopy; set { canopy=value; Update(); } }
             internal readonly float Obstacle => Mathf.Max(canopy,silhouette);
+            internal readonly bool Blocks(Battlefield map,double low,Vector3 a,Vector3 b,Structure from,Structure into,ref Structure tested)
+            {
+                foreach (var wall in Walls)
+                {
+                    if (wall.top<=low) continue;
+                    var room=wall.building;
+                    if (room==null)
+                    {
+                        if (ShotPath.CrossesBag(map,wall.bag,a,b)) return true;
+                        continue;
+                    }
+                    if (room==from || room==into || room==tested) continue;
+                    // Test the entire ray once, even when a breach spans several grid cells.
+                    tested=room;
+                    if (ShotPath.Crosses(map,room,a,b)) return true;
+                }
+                return false;
+            }
             internal void AddWall((Structure building,float top,int bag)[] wall)
             {
                 // One shared entry for every cell touched by this object, except overlaps.
                 if (Walls==null) Walls=wall;
                 else
                 {
-                    var building=wall[0].building;
-                    int i=building==null ? Walls.Length : 0;
-                    while (i<Walls.Length && Walls[i].building!=building) ++i;
-                    if (i==Walls.Length) Array.Resize(ref Walls,i+1);
-                    Walls[i]=wall[0];
+                    Array.Resize(ref Walls,Walls.Length+1);
+                    Walls[^1]=wall[0];
                 }
-                Update();
+                Top=Mathf.Max(Top,wall[0].top);
             }
             internal void Update()
             {
@@ -421,6 +436,7 @@ namespace Siltline
         readonly SightCell[] sight;
         int sightRevision=1;
         internal int SightRevision => sightRevision;
+        internal void ShellChanged() => ++sightRevision;
         // All changes to the sight grid invalidate previously traced lines,
         // including changes too small to affect either routing grid.
         ref SightCell EditSight(int cell)
@@ -725,13 +741,13 @@ namespace Siltline
             return shotCandidates;
         }
 
-        // Circular navigation clearance can extend past a side window or miss
-        // a corner. Use the actual walls for vision, including after collapse.
-        void Silhouette(Structure b)
+        // The grid stores the maximum envelope. Damage changes the solids inside it.
+        internal void Silhouette(Structure b)
         {
-            float top=Natural(b.Center)+(b.Collapsed ? 1.1f : b.Model=="Ruin" ? 2 : b.WallHeight);
-            var wall=new[]{(building:b,top,bag:-1)};
-            foreach (var point in b.FootprintCells())
+            if (b.Model=="Outpost" || b.SightMap==this) return;
+            b.SightMap=this;
+            var wall=new[]{(building:b,top:Natural(b.Center)+b.Height+.01f,bag:-1)};
+            foreach (var point in b.FootprintCells(ShotPath.ShellMargin(b)))
             {
                 if (!Size.Inside(point)) continue;
                 EditSight((int)point.y*Width+(int)point.x).AddWall(wall);
@@ -751,19 +767,7 @@ namespace Siltline
                 EditSight(z*Width+x).AddWall(wall);
         }
 
-        public void Rubble(Structure b)
-        {
-            if (b.Model=="Outpost") return;
-            if (Structure.Enterable(b.Model)) { Silhouette(b); return; }
-            int r = Mathf.CeilToInt(b.Radius);
-            for (int j = -r; j <= r; ++j)
-            for (int i = -r; i <= r; ++i)
-            {
-                int x = (int)b.Center.x+i, z = (int)b.Center.y+j;
-                if (x < 0 || x >= Width || z < 0 || z >= Height || i*i+j*j > b.Radius*b.Radius) continue;
-                EditSight(z*Width+x).Silhouette = Natural(b.Center)+1.1f;
-            }
-        }
+        public void Rubble(Structure b) => Silhouette(b);
 
         public void BlockSite(Vector2 center, float radius, float high = 3.3f, bool footprint=false)
         {
@@ -784,7 +788,7 @@ namespace Siltline
 
         // A building's rectangle: people can't walk through it, vehicles keep further
         // off, and it hides what is behind it up to its height.
-        public void BlockRect(Vector2 center, float yaw, float width, float depth, float high = 3.3f)
+        public void BlockRect(Vector2 center, float yaw, float width, float depth, float high = 3.3f,bool footprint=false)
         {
             float top = Natural(center)+high;
             for (float z = -depth*.5f; z <= depth*.5f+.01f; z += .7f)
@@ -794,6 +798,7 @@ namespace Siltline
                 if (!Size.Inside(p)) continue;
                 Routes.Block(p,.75f,Travel.Foot);
                 Routes.Block(p,1.9f,Travel.Wheel);
+                if (footprint) continue;
                 ref var cell=ref EditSight((int)p.y*Width+(int)p.x);
                 cell.Silhouette=Mathf.Max(cell.Silhouette,top);
             }
@@ -1116,13 +1121,14 @@ namespace Siltline
         {
             bool edge=!Size.Inside(a) || !Size.Inside(b);
             if (density==SightDensity && !edge)
-                return a.Equals(b) || ClearCells(a,start,b,end,from,into);
+                return a.Equals(b) && start==end || ClearCells(a,start,b,end,from,into);
             int steps=Mathf.CeilToInt((b-a).magnitude*density);
             if (steps<=1) return true;
             // Cover near the subject often blocks a long view. Start there
             // and probe every fourth sample first, then fill in the gaps.
             // A clear line still visits every original sample exactly once.
             int stride=steps>=48 ? 4 : 1;
+            Structure tested=null;
             for (int pass=1;pass<=stride;++pass)
             for (int i=steps-pass;i>0;i-=stride)
             {
@@ -1137,10 +1143,7 @@ namespace Siltline
                 ref readonly var cell=ref sight[(int)y*Width+(int)x];
                 if (cell.Top<=h) continue;
                 var p=new Vector2((float)x,(float)y);
-                if (cell.Walls!=null)
-                    foreach (var wall in cell.Walls)
-                        if (wall.top>h && (wall.building==null ? ShotPath.CrossesBag(this,wall.bag,a.World(start),b.World(end)) :
-                            wall.building!=from && wall.building!=into && wall.building.Contains(p))) return false;
+                if (cell.Walls!=null && cell.Blocks(this,h,a.World(start),b.World(end),from,into,ref tested)) return false;
                 if (cell.Obstacle>h && !AtWindow(from,p) && !AtWindow(into,p)) return false;
                 if (cell.Ceiling > h && Elevation(p) > h) return false;
             }
@@ -1164,6 +1167,7 @@ namespace Siltline
             double HeightAt(double t) => start+rise*t;
             int cellX=(int)a.x, cellZ=(int)a.y;
             double nextX=0, nextZ=0;
+            Structure tested=null;
             return Walk(cellX&~(TileSize-1),cellZ&~(TileSize-1),TileSize,0,1);
 
             bool Walk(int x,int z,int size,double enter,double stop)
@@ -1214,17 +1218,13 @@ namespace Siltline
             {
                 float top=terrainOnly ? float.NegativeInfinity : cell.Obstacle;
                 if (top>low && from==null && into==null) return false;
+                if (!terrainOnly && cell.Walls!=null && cell.Blocks(this,low,a.World(start),b.World(end),from,into,ref tested)) return false;
                 // Check walls and openings up to the cell exit even when the ground is split.
                 Vector2 Below(float height) => Point(HeightAt(stop)<=height ? stop : (height-(double)start)/rise);
                 bool cut=hasExcavation && cell.Ceiling>low && dugTiles[Tile(x,z)];
                 double halfX=cut ? CrossX(x+.5) : 0, halfZ=cut ? CrossZ(z+.5) : 0;
                 do
                 {
-                    // A facade can share a cell with the pavement outside it.
-                    if (!terrainOnly && cell.Walls!=null)
-                        foreach (var wall in cell.Walls)
-                            if (wall.top>low && (wall.building==null ? ShotPath.CrossesBag(this,wall.bag,a.World(start),b.World(end)) :
-                                wall.building!=from && wall.building!=into && wall.building.Crosses(Point(enter),Below(wall.top)))) return false;
                     if (top>low)
                     {
                         var p=Point(enter);

@@ -865,7 +865,18 @@ namespace Siltline.Editor
             var map=new Battlefield(flat);
             var house=new Structure(map.Structures.Count,"Farm","House",at,37,4,map.Routes);
             map.Structures.Add(house);
+            map.Silhouette(house);
             Vector3 P(float x,float z,float y=1.8f) => house.ToWorld(new Vector2(x,z)).World(y);
+            void Sight(Vector3 a,Vector3 b,bool clear)
+            {
+                Check(map.ClearSight(a.Ground(),a.y,b.Ground(),b.y)==clear &&
+                    map.ClearSight(b.Ground(),b.y,a.Ground(),a.y)==clear &&
+                    map.ClearViewAt(b.Ground(),b.y,a.Ground(),a.y)==clear &&
+                    ShotPath.Crosses(map,house,a,b)!=clear,"sight and fire disagreed at stage "+house.Stage);
+            }
+            Sight(P(-5,0,6.45f),P(5,0,6.45f),false);
+            Sight(P(-5,-2.65f,6.45f),P(5,-2.65f,6.45f),true);
+            Sight(P(0,-8),P(0,-2.5f),false);
             Check(SameShot(map,P(-25,0),P(9,0)).Wall==house,"missing first house before construction");
             var barn=new Structure(map.Structures.Count,"Barn","Barn",house.ToWorld(new Vector2(-14,-.8f)),37,5,map.Routes);
             map.Structures.Add(barn);
@@ -912,13 +923,20 @@ namespace Siltline.Editor
             Check(Stops(P(0,-8),P(0,-2.5f)),"distant chip removed the front door");
             house.BreakOrigin=house.Doorway;
             Check(!Stops(P(0,-8),P(0,-2.5f)),"lost door still stopped a shot");
+            Sight(P(0,-8),P(0,-2.5f),true);
             house.Integrity=.49f;
+            Sight(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f),true);
+            Sight(P(1,-8),P(1,-2.5f),false);
+            Sight(P(1,0,9),P(1,0,5),false);
             Check(!Stops(P(2.3f,-2,9),P(2.3f,-2,5)) && Stops(P(2.3f,2,9),P(2.3f,2,5)),
                 "torn front roof blocked an opening or lost the rear pitch");
             Check(!Stops(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f)) && Stops(P(1,-8),P(1,-2.5f)),
                 "broken corner or surviving jamb disagreed with damaged shell");
             Check(Stops(P(1,0,9),P(1,0,5)),"damage dropped the roof early");
             house.Integrity=.24f;
+            Sight(P(-5,0,6.45f),P(5,0,6.45f),true);
+            Sight(P(1,0,9),P(1,0,5),true);
+            Sight(P(1,-8),P(1,-2.5f),false);
             Check(!Stops(P(1,0,9),P(1,0,5)) && Stops(P(1,-8),P(1,-2.5f)),
                 "roof loss kept a ceiling or removed a standing wall");
             house.Integrity=0;
@@ -927,6 +945,8 @@ namespace Siltline.Editor
             var cleared=ShotPath.Remaining(map,P(9,0,2.2f),P(-25,0,2.2f),true,.1f,0);
             Check(cleared.Wall==barn,"rocket stopped at a collapsed house");
             house.Integrity=1;
+            Sight(P(-5,0,6.45f),P(5,0,6.45f),false);
+            Sight(P(0,-8),P(0,-2.5f),false);
             var past=ShotPath.Remaining(map,P(9,0,2.2f),P(-25,0,2.2f),true,.55f,0);
             Check(past.Wall==barn && past.Point.Equals(cleared.Point) && past.Bend.Equals(cleared.Bend),
                 "repaired wall behind a rocket changed its remaining arc");

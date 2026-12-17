@@ -58,6 +58,11 @@ namespace Siltline.Editor
                 nest.Contains(nest.PortOrigin(0)) && !nest.Contains(nest.NestMuzzle),
                 "rotated nest lost the barrel tip or moved sight outside the parapet");
             var house=new Structure(0,"PostOffice","Watch",new Vector2(40,40),31,4,routes);
+            var walls=new HashSet<Vector2>(house.FootprintCells());
+            var eaves=new HashSet<Vector2>(house.FootprintCells(1));
+            var edge=house.ToWorld(house.Half+Vector2.one*.99f);
+            Require(eaves.IsProperSupersetOf(walls) && eaves.Contains(new Vector2(Mathf.Floor(edge.x)+.5f,Mathf.Floor(edge.y)+.5f)),
+                "sight missed a rotated eave or widened navigation");
             var approachPoint=Structure.RearDoor(house.Center,house.Yaw,house.Radius);
             var anchor=new Vector2(20,20);
             house.SetDoor(routes,anchor);
@@ -156,6 +161,18 @@ namespace Siltline.Editor
         static void SteepAngles()
         {
             var (map,house)=WatchHouse();
+            int revision=map.SightRevision;
+            house.Integrity=.9f;
+            Require(map.SightRevision==revision,"surface damage changed a sight line");
+            house.Integrity=.6f;
+            Require(map.SightRevision!=revision,"damage left the old shell in sight");
+            revision=map.SightRevision;
+            house.Integrity=1;
+            Require(map.SightRevision!=revision,"repair left a breach in sight");
+            revision=map.SightRevision;
+            house.Fortification=1;
+            Require(map.SightRevision!=revision,"sandbags left bare windows in sight");
+            house.Fortification=0;
             var guard=new Section(0,1,Role.Scout,"Roof",house.Door,-1,map,10).Leader;
             guard.Position=guard.Previous=house.Door;
             Require(guard.Hold(map,house,1),"roof order refused");

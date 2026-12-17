@@ -58,6 +58,9 @@ namespace Siltline
 
         internal static float PoseRadiusSquared(Structure b) => (b.Half+Vector2.one*2).sqrMagnitude;
 
+        // Reserve the intact overhang through damage and repair, including the inn's gallery.
+        internal static float ShellMargin(Structure b) => b.CanAdapt && !b.HasTerrace ? 1.12f : .1f;
+
         internal static bool CrossesBag(Battlefield map,int index,Vector3 from,Vector3 to)
         {
             var path=new ShotPath { Time=1 };
@@ -115,8 +118,7 @@ namespace Siltline
                 var near=off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse);
                 // A posed barrel or moving hull can shift a clear line into a corner.
                 if (near.sqrMagnitude<PoseRadiusSquared(b)) Anchored=true;
-                // The inn's front gable extends over the full gallery.
-                float reach=b.CanAdapt && b.RoofRemains && !b.HasTerrace ? 1.12f : .1f;
+                float reach=ShellMargin(b);
                 if (near.sqrMagnitude>(b.Half+Vector2.one*reach).sqrMagnitude) continue;
                 Trace(map,b,from,to);
             }
