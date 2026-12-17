@@ -267,6 +267,7 @@ namespace Siltline
             confirm = Tone(598, 908, .14f);
             fail = Tone(278, 165, .18f);
             Lan.Feedback+=Notify;
+            Lan.MovesResolved+=(message,all)=> { Notify(message,!all); OrderSound(all); };
             Training=new Training(this);
             ReadDistrict();
             // Direct-to-field fixtures predate the menu and exercise base conquest.
@@ -2822,7 +2823,7 @@ namespace Siltline
                 Mark(enemy.Motion.Position);
             }
             string label="Target  /  "+enemy.Stats.NameFor(Game.Foe.Faction);
-            Result(order.Error,order.Confirmation(label,Selection.Count),priority:true);
+            Result(order.Error,label+order.Detail,priority:true);
         }
 
         void FireDiscipline(bool toggle)
@@ -2831,7 +2832,7 @@ namespace Siltline
             if (Mode!=Tool.Select || Aiming || Dragging) Cancel();
             var order=Order(new(toggle ? Request.HoldFire : Request.FireAtWill,flag:toggle){Teams=Selection});
             if (order.Pending) { Notify(FieldHud.WaitingForHost); return; }
-            Result(order.Error,order.Confirmation(order.HoldingFire ? "Holding fire" : "Fire at will",Selection.Count));
+            Result(order.Error,(order.HoldingFire ? "Holding fire" : "Fire at will")+order.Detail);
         }
 
         Group Pick(Vector2 point)
@@ -3086,22 +3087,34 @@ namespace Siltline
             if (First == null) { Notify("Select a group first"); return; }
             destination = Game.Map.Size.Clamp(destination);
             int sent = 0, runners = 0;
+            LanSession.MoveBatch moves=null;
+            string failure=null;
             for (int i = 0; i < Selection.Count; ++i)
             {
-                if (!Order(new(Request.Move,Selection[i],flag:run){Point=MoveSlot(i,destination,arrival),Heading=arrival}).Ok) continue;
+                var receipt=Order(new(Request.Move,Selection[i],flag:run){Point=MoveSlot(i,destination,arrival),Heading=arrival});
+                if (!receipt.Ok) { failure??=receipt.Error; continue; }
+                if (receipt.Pending) Lan.TrackMove(ref moves,Selection.Count);
                 ++sent;
                 if (run && Selection[i].Stats.Human) ++runners;
             }
             if (sent > 0) Mark(destination);
-            if (sent < Selection.Count) Notify(sent == 0 ? "No valid ground here / choose a bank or bridge" : "Some units cannot reach this point");
+            bool needsFoot=flag && VehiclesOnly;
+            if (moves!=null)
+            {
+                moves.Error=failure;
+                Notify(needsFoot ? "Order sent to host  /  Only infantry can hold flags" : "Order sent to host",needsFoot);
+                return;
+            }
+            if (sent < Selection.Count) Notify(sent==0 ?
+                (Lan.Guest ? failure : "No valid ground here / choose a bank or bridge") :
+                $"{sent} of {Selection.Count} moves confirmed  /  Check the route");
             else
             {
-                bool needsFoot=flag && VehiclesOnly;
                 string detail=needsFoot ? "  /  Only infantry can hold flags" :
                     runners==0 ? "" : runners==sent ? "  /  Run" : "  /  Infantry run";
                 Notify((sent==1?First.Call:sent+" units")+" to "+Game.Location(destination)+detail,needsFoot);
             }
-            OrderSound(sent > 0);
+            OrderSound(sent==Selection.Count);
         }
     }
 }

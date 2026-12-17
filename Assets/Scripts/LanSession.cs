@@ -34,6 +34,15 @@ namespace Siltline
         sealed class Submission : ILanOrder
         {
             public LanOrderState State { get; set; }
+            internal MoveBatch Moves;
+        }
+
+        // One field gesture can submit several independent orders. Refusals
+        // can overtake applied orders, so count completions in either order.
+        internal sealed class MoveBatch
+        {
+            internal int Selected, Pending, Accepted;
+            internal string Error;
         }
 
         sealed class Peer
@@ -136,8 +145,10 @@ namespace Siltline
         internal bool Paused { get; private set; }
         internal float Speed { get; private set; }=1;
         internal event System.Action<string> Feedback;
+        internal event System.Action<string,bool> MovesResolved;
         // Capture immediately after Order returns Pending, before the next submission.
-        internal ILanOrder LastSubmission { get; private set; }
+        Submission lastSubmission;
+        internal ILanOrder LastSubmission => lastSubmission;
         internal int Revision { get; private set; }
         // The controls can change without a settings revision, including a seat being reused.
         internal int MenuRevision { get; private set; }
@@ -638,7 +649,7 @@ namespace Siltline
 
         internal Receipt Submit(BattleOrder order)
         {
-            LastSubmission=null;
+            lastSubmission=null;
             if (!Active) return new Receipt { Error="Waiting for players" };
             if (Finished) return new Receipt { Error="Battle over" };
             order.Side=LocalSide;
@@ -651,7 +662,7 @@ namespace Siltline
         {
             var order=new Submission();
             awaitingReply.Enqueue(order);
-            LastSubmission=order;
+            lastSubmission=order;
             return new Receipt { Pending=true };
         }
 
@@ -663,9 +674,29 @@ namespace Siltline
             return order;
         }
 
+        internal void TrackMove(ref MoveBatch moves,int selected)
+        {
+            moves??=new MoveBatch { Selected=selected };
+            lastSubmission.Moves=moves;
+            ++moves.Pending;
+        }
+
+        void Resolve(Submission order,LanOrderState state,string notice)
+        {
+            order.State=state;
+            if (order.Moves is not { } moves) { Feedback?.Invoke(notice); return; }
+            if (state==LanOrderState.Applied) ++moves.Accepted;
+            else moves.Error??=notice;
+            if (--moves.Pending!=0) return;
+            string message=moves.Selected==1 ? moves.Error ?? "Move confirmed" :
+                $"{moves.Accepted} of {moves.Selected} moves confirmed";
+            if (moves.Selected>1 && moves.Error!=null) message+="  /  "+moves.Error;
+            MovesResolved?.Invoke(message,moves.Accepted==moves.Selected);
+        }
+
         void ClearOrders()
         {
-            LastSubmission=null;
+            lastSubmission=null;
             while (awaitingReply.TryDequeue(out var sent)) sent.State=LanOrderState.Cleared;
             while (awaitingTick.TryDequeue(out var queued)) queued.State=LanOrderState.Cleared;
         }
@@ -1053,8 +1084,7 @@ namespace Siltline
                     return;
                 case Packet.Refused when Active:
                     End();
-                    Reply().State=LanOrderState.Refused;
-                    Feedback?.Invoke("Order refused / wrong side");
+                    Resolve(Reply(),LanOrderState.Refused,"Order refused / wrong side");
                     return;
                 case Packet.Sync or Packet.Play when rejoining && game!=null && !playReceived:
                 case Packet.Commit or Packet.Handover or Packet.Frame when Active || rejoining && game!=null:
@@ -1112,8 +1142,8 @@ namespace Siltline
                     var result=order.Apply(game);
                     if (seat==LocalSeat && Active)
                     {
-                        awaitingTick.Dequeue().State=result.Error==null ? LanOrderState.Applied : LanOrderState.Failed;
-                        Feedback?.Invoke(result.Error ?? result.Confirmation("Order confirmed",order.Teams.Count));
+                        Resolve(awaitingTick.Dequeue(),result.Error==null ? LanOrderState.Applied : LanOrderState.Failed,
+                            result.Error ?? "Order confirmed"+result.Detail);
                     }
                     return;
                 case Packet.Clock:

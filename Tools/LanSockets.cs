@@ -29,7 +29,7 @@ namespace Siltline
         internal int Bases => 1;
         internal (bool Lost,int Id)[] Sites => throw new NotSupportedException();
     }
-    struct Receipt { internal bool Pending; internal string Error; }
+    struct Receipt { internal bool Pending; internal string Error; internal string Detail=>null; }
 
     sealed class Skirmish
     {
@@ -319,8 +319,35 @@ namespace Siltline
             Advance(0);
             Check(queued.State==LanOrderState.Applied && refused.State==LanOrderState.Refused && notices.Count==5);
 
+            var results=new List<(string message,bool all)>();
+            MovesResolved+=(message,all)=>results.Add((message,all));
+            MoveBatch moves=null;
+            var accepted=Send();
+            TrackMove(ref moves,3);
+            Send();
+            TrackMove(ref moves,3);
+            Send();
+            TrackMove(ref moves,3);
+            Respond(3);
+            Respond(4,wrongSide:true);
+            Respond(int.MaxValue);
+            Check(results.Count==0 && accepted.State==LanOrderState.Pending);
+            Advance(0);
+            Check(results.Count==1 && !results[0].all && moves.Accepted==1 &&
+                accepted.State==LanOrderState.Applied && notices.Count==5);
+
+            moves=null;
+            Send();
+            TrackMove(ref moves,1);
+            Respond(4);
+            Advance(0);
+            Check(results.Count==2 && results[1].all && moves.Accepted==1 && notices.Count==5);
+
+            moves=null;
             var committed=Send();
+            TrackMove(ref moves,2);
             var unanswered=Send();
+            TrackMove(ref moves,2);
             Respond(5);
             host.Begin(Packet.Disconnect).Write((byte)Reason.Timeout);
             Deliver();
@@ -344,7 +371,7 @@ namespace Siltline
             Check(Stage==LanStage.Failed && !CanRetry && CanRejoin(local));
             host.seats[guest.Seat].Side=-1;
             Connect(replay:true);
-            Check(Active && notices.Count==5 && LastSubmission==null);
+            Check(Active && notices.Count==5 && results.Count==2 && LastSubmission==null);
             var fresh=Send();
             Advance(0);
             Check(fresh.State==LanOrderState.Pending && committed.State==LanOrderState.Cleared && unanswered.State==LanOrderState.Cleared);

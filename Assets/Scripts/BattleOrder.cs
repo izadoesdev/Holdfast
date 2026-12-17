@@ -22,11 +22,10 @@ namespace Siltline
         internal bool Ok => Error==null;
         internal bool Pending, Linked, HoldingFire;
         internal bool? Suppressing;
-        internal int Directed;
+        internal int Directed, Selected;
         internal SupplyLine Line;
 
-        internal string Confirmation(string message,int selected) => Directed>0 && selected>1 ?
-            $"{message}  /  {Directed} of {selected} units" : message;
+        internal string Detail => Directed>0 && Selected>1 ? $"  /  {Directed} of {Selected} units" : null;
     }
 
     internal struct BattleOrder
@@ -116,6 +115,7 @@ namespace Siltline
                 case Request.Hold: game.Stop(Unit); break;
                 case Request.ForceTarget: case Request.HoldFire: case Request.FireAtWill:
                     // Resolve a toggle in command order, including two presses before a guest gets a reply.
+                    result.Selected=Teams?.Count ?? 0;
                     result.HoldingFire=Kind==Request.HoldFire && (!Flag || game.ShouldHoldFire(Teams));
                     result.Error=game.DirectFire(Teams,Kind==Request.ForceTarget ? Value : null,
                         result.HoldingFire,out result.Directed);
