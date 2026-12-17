@@ -1310,7 +1310,7 @@ namespace Siltline
             {
                 // Skip only a confirmed hit. A miss affects the intended
                 // target just like anybody else at that distance.
-                Explode(charge,impact,shot.Side,wall,hit ? enemy : null);
+                Explode(charge,impact,shot.Side,wall,hit ? enemy : null,shot.Muzzle);
                 return;
             }
             float pressure=suppressing ? .29f : heavy ? .47f : guard ? .21f : .116f;

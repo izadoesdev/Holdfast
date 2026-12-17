@@ -27,6 +27,7 @@ namespace Siltline.Editor
             MovingFire(flat,start);
             InfantryBursts(flat,start);
             TeamRoles(flat,start);
+            ShotContacts(flat,start);
             FlightTiming(flat,start);
             ShellImpacts(flat,start);
             ShellSurfaces(flat);
@@ -603,6 +604,39 @@ namespace Siltline.Editor
                     }
             }
             Check(gun && rifle && squad.People[0].Ammo==squad.Stats.Member(0).PersonalStores,"AT escorts did not cover the launcher");
+        }
+
+        static void ShotContacts(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            var house=new Structure(0,"Farm","House",at,37,4,map.Routes);
+            var barn=new Structure(1,"Barn","Barn",house.ToWorld(new Vector2(-14,-.8f)),37,5,map.Routes);
+            map.Structures.Add(house);
+            map.Structures.Add(barn);
+            Vector3 P(float x,float z,float y=1.8f) => house.ToWorld(new Vector2(x,z)).World(y);
+            bool Stops(Vector3 a,Vector3 b) => ShotPath.Crosses(map,house,a,b);
+            Check(Stops(P(1,-10),P(1,-2)) && !Stops(P(1,-10),P(1,-3)),"wall missed or extended past the endpoint");
+            Check(!Stops(P(1.947f,-10),P(1.947f,-2.5f)) && !Stops(P(1.947f,-2.5f),P(1.947f,-10)) &&
+                Stops(P(1.947f,-10,.99f),P(1.947f,-2.5f,.99f)),"window or sill blocked the wrong ray");
+            Check(!Stops(P(1.6f,-10,4.7f),P(1.6f,-2.5f,4.7f)) && Stops(P(0,-10,4.7f),P(0,-2.5f,4.7f)) &&
+                Stops(P(1.6f,-2,4.7f),P(1.6f,-2)),"upper sash, plaster or floor missing");
+            var near=ShotPath.First(map,P(-25,0),P(9,0));
+            var through=ShotPath.First(map,P(-25,.8f),P(9,.8f));
+            Check(near.Wall==barn && through.Wall==house &&
+                (through.Point-P(-house.Half.x,.8f)).magnitude<.001f,"did not take the first solid across two houses");
+            house.Integrity=.74f;
+            Check(Stops(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f)),"chip removed a wall early");
+            house.Integrity=.49f;
+            Check(!Stops(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f)) && Stops(P(1,-8),P(1,-2.5f)),
+                "broken corner or surviving jamb disagreed with damaged shell");
+            house.Integrity=0;
+            Check(!Stops(P(1,-8),P(1,8)) && Stops(P(1,-8,1),P(1,8,1)),"collapse left a tall wall or lost rubble");
+            house.Integrity=1;
+            Check(Stops(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f)),"repair did not restore plaster");
+            var a=P(-14,-20,4);
+            var b=P(-14,20,4);
+            Check(ShotPath.First(map,a,b).Wall==barn && ShotPath.First(map,a,b,true).Wall==null,
+                "rocket hit the obstacle under its arc");
         }
 
         static void FlightTiming(Vale flat,Vector2 at)
