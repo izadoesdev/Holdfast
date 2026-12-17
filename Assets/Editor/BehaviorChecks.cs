@@ -42,6 +42,7 @@ namespace Siltline.Editor
             ShellImpacts(flat,start);
             ShellSurfaces(flat);
             ShellCover(flat,start);
+            TimberBlast(flat,start);
             ShellSeam(flat,start);
             BankCorner(flat,start);
             TrenchBlast(flat,start);
@@ -2179,6 +2180,50 @@ namespace Siltline.Editor
             var strike=new Shot(muzzle,face.Point,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
             game.Impact(strike,near,null,false);
             Check(behind.Injuries==1,"the struck face screened the soldier on the incoming side");
+        }
+
+        static void TimberBlast(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var map=game.Map;
+            var house=new Structure(map.Structures.Count,"Farm","House",at,37,4,map.Routes);
+            map.Structures.Add(house);
+            map.Silhouette(house);
+            Vector3 P(float x,float z) => house.ToWorld(new Vector2(x,z)).World(3.175f);
+            var line=game.StageCheck(-1,Role.Line,at+Vector2.up*12).People;
+            var open=line[0];
+            var flank=line[1];
+            var behind=line[2];
+            open.Previous=open.Position=P(2.82f,-4.2f).Ground();
+            flank.Previous=flank.Position=P(4,-2.45f).Ground();
+            behind.Previous=behind.Position=P(-3.9f,-1.2f).Ground();
+            open.Stance=flank.Stance=behind.Stance=Stance.Stand;
+
+            void Fire(Vector3 from,Vector3 to,Vector3 expected)
+            {
+                var path=ShotPath.First(map,from,to);
+                Check(path.Wall==house && (path.Point-expected).magnitude<.001f,"missing floor timber contact");
+                var shot=new Shot(from,path.Point,1,game.Ticks,false,true,Weapon.Cannon,Strike.Wall,
+                    wallId:house.Id,blastRound:true,path:path);
+                game.Impact(shot,flank,house,false);
+            }
+
+            // The flank ray exits the underside of the timber before reaching the plaster.
+            var muzzle=P(2.5f,-3.25f);
+            var aim=P(3.15f,-2.6f);
+            Fire(muzzle,aim,P(2.82f,-2.93f));
+            Check(open.Injuries==1 && flank.Strain>0 && flank.Strain<open.Strain && flank.Injuries==0 &&
+                flank.DiveUntil==0 && behind.Strain>0 && behind.Injuries==0 && behind.DiveUntil==0,
+                "a timber strike missed the exposed side or passed fragments around the corner");
+
+            float pressure=behind.Strain;
+            house.Integrity=.49f;
+            Check(ShotPath.First(map,muzzle,aim).Passed,"a missing timber still caught the glancing shell");
+            // A shot along the gap now strikes the exposed end of the remaining beam.
+            Fire(P(4,-2.9f),P(1,-2.9f),P(1.55f,-2.9f));
+            Check(flank.Injuries==1 && behind.Strain>pressure && behind.Strain<flank.Strain &&
+                behind.Injuries==0 && behind.DiveUntil==0,
+                "the breach still screened the flank or exposed the retained wall");
         }
 
         static void ShellSeam(Vale flat,Vector2 at)

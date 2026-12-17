@@ -2059,11 +2059,14 @@ namespace Siltline
             Vector3? muzzle=null,Person screen=null,int? warningUntil=null)
         {
             var at=impact.Ground();
-            var origin=building!=null && muzzle.HasValue ? Vector3.MoveTowards(impact,muzzle.Value,.1f) : impact;
+            var origin=impact;
+            if (building!=null && struck!=null && muzzle.HasValue)
+                origin=Vector3.MoveTowards(impact,muzzle.Value,.1f);
             bool overhead=charge==BlastCharge.Mortar;
             if (overhead) origin.y+=.01f;
-            // At a bag seam, backing up along a grazing shot can stay inside one face or clear the next.
-            bool onCover=building==null && struck==null && (overhead || muzzle.HasValue) && Map.WallTop(at)>=impact.y;
+            // Backing up along a grazing shot can clear a timber return or the next bag.
+            bool onCover=struck==null && (building!=null ? muzzle.HasValue :
+                (overhead || muzzle.HasValue) && Map.WallTop(at)>=impact.y);
             Vector3 FragmentStart(Vector3 end) => onCover ? Vector3.MoveTowards(impact,end,.001f) : origin;
             var sourceRoom=building is { CanAdapt:true, Collapsed:false } &&
                 (overhead || building.Contains(origin.Ground())) ? building : null;
