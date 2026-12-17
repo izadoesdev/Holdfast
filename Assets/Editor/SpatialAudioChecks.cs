@@ -105,6 +105,9 @@ namespace Siltline.Editor
                 bus.StopVoice(voice);
                 bus.Mix(actual,2);
                 Check(!voice.Playing && Array.TrueForAll(actual,x=>x==0),"stopped voice leaked into the next block");
+                bus.StartVoice(voice,take,0,take.Length-.01f,false);
+                bus.Mix(actual,2);
+                Check(!voice.Playing && bus.Finished==1,"the mixer did not retire just the completed tail");
             }
             finally { UnityEngine.Object.DestroyImmediate(host); }
         }
@@ -126,11 +129,11 @@ namespace Siltline.Editor
                 var bus=host.GetComponentInChildren<BattleBus>();
                 bus.Configure(48000,2400);
                 var block=new float[4800];
-                void Listen(bool stop)
+                void Listen(bool stop,bool mix=true)
                 {
                     AudioListener.pause=stop;
                     audio.Listen(rig,1,0,null);
-                    bus.Mix(block,2);
+                    if (mix) bus.Mix(block,2);
                 }
 
                 game.AudioCheckPair(rig.SoundFocus);
@@ -165,22 +168,30 @@ namespace Siltline.Editor
                 // original voice must clear again without another attack.
                 var farm=game.Map.Structures[0];
                 var inside=farm.ToWorld(new Vector2(1.5f,-1.8f));
+                var outside=farm.ToWorld(new Vector2(1.5f,-4));
                 var source=inside.World(game.Map.Natural(farm.Center)+farm.Floor+1.38f);
                 audio.Ear=new FieldAcoustics();
-                void Move(Vector2 focus)
+                void Move(Vector2 focus,bool mix=true)
                 {
                     rig.Frame(focus,7);
                     audio.Ear.Listen(game.Map,rig.SoundFocus,rig.SoundRight,rig.SoundSpan,false);
-                    Listen(false);
+                    Listen(false,mix);
                 }
+                // The listener crosses the wall before any of these voices start.
+                var upper=source+Vector3.up*Structure.Upstairs;
+                game.AudioCheckShot(upper,upper,Weapon.Machinegun);
+                game.AudioCheckShot(source,source,Weapon.Machinegun);
                 game.AudioCheckShot(source,source,Weapon.Rifle);
                 game.AdvancePoseClock();
+                Move(outside,mix:false);
                 Move(inside);
                 var report=audio.PlayingSounds.Single(v=>v.Sound.Clip.name.StartsWith("Rifle",StringComparison.Ordinal));
                 float open=report.Cutoff;
+                var pair=audio.PlayingSounds.Where(v=>v.Sound.Clip.name.StartsWith("Machinegun",StringComparison.Ordinal)).ToArray();
+                Check(pair.Length==2 && pair.Max(v=>v.Cutoff)==open && pair.Min(v=>v.Cutoff)<open,
+                    "pending layers lost a voice or shared a path across floors");
                 double cursor=report.Cursor;
                 scheduled=audio.Scheduled;
-                var outside=farm.ToWorld(new Vector2(1.5f,-4));
                 Move(outside);
                 Check(report.Cutoff<open,"a moving listener bypassed the wall");
                 Move(inside);

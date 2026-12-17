@@ -44,12 +44,12 @@ namespace Siltline
             public float Start, Initial, Level, Target, Pan, Duration;
             public bool Settled;
 
-            public void Aim(float gain,float pan,in FieldAcoustics.Path path)
+            public void Aim(float gain,float pan,float through)
             {
                 // Cap distance gain at the original range, independently of
                 // walls the listener can move behind or out from under.
                 Target=Initial*ListenerScale(gain,Cue.ListenerGain,Cue.Lane is Incoming or Blast);
-                if (Cue.Lane is not (Incoming or Blast or WreckBoom or WreckMetal)) Target*=path.Gain;
+                if (Cue.Lane is not (Incoming or Blast or WreckBoom or WreckMetal)) Target*=through;
                 Pan=pan;
             }
         }
@@ -58,6 +58,8 @@ namespace Siltline
         float heightSq, panWidth, lastVolume;
         readonly List<Playing> playing=new();
         readonly Stack<Playing> free=new();
+        readonly Dictionary<Vector2,(float? elevation,bool incoming,float gain,float pan,float through,float cutoff)>
+            direct=new(128);
         readonly Dictionary<int,Heard> warnings=new();
         readonly List<Bed> beds=new();
         internal int Requested { get; private set; }
@@ -87,7 +89,7 @@ namespace Siltline
         readonly List<VisibleEnemy> filtered = new(64);
         bool[] fallen = new bool[64];
         uint dice = 0x9e3779b9;
-        int heardTo, radioSerial, losses, bursts;
+        int heardTo, radioSerial, losses, bursts, finished;
         bool primed, radioPrimed, skipped;
         float lastTime, intensity, quiet = 1, duckPass, squelch, lastEffects;
 
@@ -246,8 +248,9 @@ namespace Siltline
         // stereo sweep, and an incoming warning must not reveal its source.
         static bool Reflects(int lane) => lane is 0 or Heavy or Grenade or Blast or WreckBoom;
 
+        // Place already supplies pan. At wide zoom the ear adds no filtering or reflections.
         FieldAcoustics.Path Trace(Vector2 at,float? elevation=null,bool reflect=false) =>
-            Ear is { Silent:false } ? Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+1),reflect)
+            Ear is { Detailed:true } ? Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+1),reflect)
                 : new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
 
         Heard Locate(FieldCamera rig,Vector2 at,int lane,float? elevation)
@@ -424,14 +427,20 @@ namespace Siltline
                 inSight=filtered.Count;
             }
             Measure(rig,dt,seen,inSight);
-            // Return a source only when its last PCM sample was consumed.
-            for (int i=playing.Count-1;i>=0;--i)
+            // Pending starts and propagation delays can outlast many view frames.
+            // Only the mixer finishing a tail or Skip stopping it frees a channel.
+            int completed=mixer.Finished;
+            if (completed!=finished || skipped)
             {
-                var p=playing[i];
-                if (p.Voice.Playing) continue;
-                free.Push(p);
-                playing[i]=playing[^1];
-                playing.RemoveAt(playing.Count-1);
+                finished=completed;
+                for (int i=playing.Count-1;i>=0;--i)
+                {
+                    var p=playing[i];
+                    if (p.Voice.Playing) continue;
+                    free.Push(p);
+                    playing[i]=playing[^1];
+                    playing.RemoveAt(playing.Count-1);
+                }
             }
             if (speed!=lastSpeed) RetimeWarnings(time,tick,speed);
             heard.Clear();
@@ -493,6 +502,7 @@ namespace Siltline
             lastListener=(rig.SoundFocus,rig.SoundSpan,listenerRight);
             lastVolume=CombatVolume;
             lastEffects=EffectsVolume;
+            if (retrace) direct.Clear();
             for (int i=0;i<playing.Count;i++)
             {
                 var p=playing[i];
@@ -620,7 +630,7 @@ namespace Siltline
             p.Settled=item.Distant;
             p.Duration=item.Segment==default && item.Pan==item.EndPan ? 0 : item.Sound=="Snap" ? .077f :
                 item.Sound is "SniperPass" or "Ricochet" ? .19f : .119f;
-            if (!item.Distant) p.Aim(item.ListenerGain,item.CenterPan,item.Path);
+            if (!item.Distant) p.Aim(item.ListenerGain,item.CenterPan,item.Path.Gain);
             p.Level=p.Target;
             voice.Pitch=warning ? 1 : item.Lane==WreckBoom ? .72f+.06f*Roll() : .94f+item.PitchShift+Roll()*.12f;
             voice.Pan=item.Pan;
@@ -925,12 +935,20 @@ namespace Siltline
             }
             if (retrace)
             {
-                var (gain,center,distance,ground)=Place(rig,sound.At);
-                // Keep the original impulse and return. Only the direct
-                // sound still travelling to the listener takes the new path.
-                var path=sound.Lane==Incoming ? default : Trace(sound.At,sound.Elevation);
-                voice.Cutoff=Tone(distance,Perspective(ground,rig.SoundSpan),path.Cutoff);
-                p.Aim(gain,center,path);
+                // Co-located layers share this listener's direct path only.
+                // Each keeps its own impulse, return, range cap and sweep.
+                bool incoming=sound.Lane==Incoming;
+                if (!direct.TryGetValue(sound.At,out var target) ||
+                    target.elevation!=sound.Elevation || target.incoming!=incoming)
+                {
+                    var (gain,center,distance,ground)=Place(rig,sound.At);
+                    var path=incoming ? default : Trace(sound.At,sound.Elevation);
+                    float cutoff=Tone(distance,Perspective(ground,rig.SoundSpan),path.Cutoff);
+                    target=(sound.Elevation,incoming,gain,center,path.Gain,cutoff);
+                    direct[sound.At]=target;
+                }
+                voice.Cutoff=target.cutoff;
+                p.Aim(target.gain,target.pan,target.through);
             }
             else if (turned) p.Pan=Pan(sound.At-rig.SoundFocus);
             if ((retrace || turned) && sound.Lane==Pass) sound.Sweep(listenerRight,rig.SoundSpan,p.Pan);
