@@ -555,7 +555,7 @@ namespace Siltline
             // Keep the chosen ground point. A surviving pitch can project beyond
             // the wall, or leave a hole over the room before the whole roof goes.
             var nearby=Map.ShotCandidates(at,at);
-            float ground=Map.Elevation(at), top=Mathf.Max(ground,Map.WallTop(at));
+            float ground=Map.ImpactFloor(at), top=Mathf.Max(ground,Map.WallTop(at));
             building=null;
             hull=null;
             foreach (var b in nearby)

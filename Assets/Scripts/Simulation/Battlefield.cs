@@ -1035,7 +1035,7 @@ namespace Siltline
         // Room floors stay level across a slope. Callers supply the floor and storey.
         internal float SightBase(Vector2 point,Structure room) =>
             room is { FixedDeck:true } ? Natural(room.Center) :
-            Elevation(point)+(room?.Model=="Outpost" ? BoardLift(point) : 0);
+            room?.Model=="Outpost" ? ImpactFloor(point) : Elevation(point);
 
         // Trace from the lower end so terrain and haze agree on the return view.
         static bool ReverseSight(Vector2 a,float start,Vector2 b,float end) =>
@@ -1295,6 +1295,8 @@ namespace Siltline
                 double right=HeightAt(hi)-(deck ? DeckHeight : Bed(r));
                 double gap=Minimum(left,middle,right);
                 if (!cut || gap>=Spoil) return gap>=0;
+                // Even at full depth the boards bound every point on this interval.
+                if (gap<BoardLevel) return false;
 
                 // Spoil rises to one crest then falls into the cut. Bound it over
                 // the entire brush interval and split only if clearance is uncertain.
@@ -1342,6 +1344,54 @@ namespace Siltline
         public bool PassableGoal(Vector2 p, Travel mode) =>
             Size.Inside(p) && (Shore(p)>.28f || Bridge(p));
 
+        // Scenery sits on one of the two survey triangles, even when a nearby
+        // cut subdivides it. The bilinear bed can leave roots hanging on ridges.
+        internal float RootHeight(Vector2 p,float offset=0) =>
+            Bridge(p) ? DeckHeight+offset : SurveyHeight(p)+ProfileOffset(p,offset);
+
+        // Barycentric coordinates on the same descending diagonal as Triangles.
+        internal static (Vector2 a,Vector2 b,Vector2 c,Vector3 weights) SurveyFace(Vector2 p,int scale)
+        {
+            p*=scale;
+            Vector2 corner=Vector2Int.FloorToInt(p);
+            var f=p-corner;
+            float step=1f/scale;
+            if (f.x+f.y>1)
+            {
+                corner+=Vector2.one;
+                f=Vector2.one-f;
+                step=-step;
+            }
+            corner/=scale;
+            return (corner,corner+Vector2.right*step,corner+Vector2.up*step,new Vector3(1-f.x-f.y,f.x,f.y));
+        }
+
+        internal float SurveyHeight(Vector2 p)
+        {
+            if (p.x==(int)p.x || p.y==(int)p.y) return Bed(p);
+            var (a,b,c,w)=SurveyFace(p,1);
+            return w.x*Bed(a)+w.y*Bed(b)+w.z*Bed(c);
+        }
+
+        // The ground mesh interpolates displaced heights. Applying the nonlinear
+        // brush to an interpolated weight can bury a whole tread on the slope.
+        internal float DugHeight(Vector2 p)
+        {
+            var (a,b,c,w)=SurveyFace(p,2);
+            return w.x*Height(a)+w.y*Height(b)+w.z*Height(c);
+
+            float Height(Vector2 at) => SurveyHeight(at)+ProfileOffset(at,Deformation(CutWeight(at)));
+        }
+
+        internal float ProfileOffset(Vector2 p,float depth)
+        {
+            // Start on the survey face and meet the boards at full depth.
+            // The survey and the bilinear bed already agree on metre edges.
+            if (depth<0 && p.x!=(int)p.x && p.y!=(int)p.y)
+                depth+=(Bed(p)-SurveyHeight(p))*Mathf.Min(1,depth/FloorDrop);
+            return depth;
+        }
+
         public float Natural(Vector2 p) => Bridge(p) ? DeckHeight : Bed(p);
 
         public float Bed(Vector2 p)
@@ -1380,8 +1430,11 @@ namespace Siltline
         }
 
         internal const float TrenchFloor=1.523f;
+        internal static readonly float FloorDrop=Deformation(TrenchFloor);
         internal const float BoardLevel=-1.134f;
         internal float BoardLift(Vector2 point) => Mathf.Max(0,BoardLevel-Deformation(CutWeight(point)));
+        internal float ImpactFloor(Vector2 at,float cut) => Natural(at)+Mathf.Max(BoardLevel,Deformation(cut));
+        internal float ImpactFloor(Vector2 at) => ImpactFloor(at,CutWeight(at));
         const float CutRadius=2.2f;
         // The brush rounds the end of a cut. The timber cap is at the
         // endpoint, one floor radius before that rounded surface runs out.

@@ -622,34 +622,7 @@ namespace Siltline
             }
         }
 
-        // Scenery sits on one of the two survey triangles, even when a nearby
-        // cut subdivides it. The bilinear bed can leave roots hanging on ridges.
-        internal static float RootHeight(Battlefield field,Vector2 p,float offset=0) =>
-            field.Bridge(p) ? Battlefield.DeckHeight+offset : SurveyHeight(field,p)+ProfileOffset(field,p,offset);
-
-        // Barycentric coordinates on the same descending diagonal as Triangles.
-        static (Vector2 a,Vector2 b,Vector2 c,Vector3 weights) Face(Vector2 p,int scale)
-        {
-            p*=scale;
-            Vector2 corner=Vector2Int.FloorToInt(p);
-            var f=p-corner;
-            float step=1f/scale;
-            if (f.x+f.y>1)
-            {
-                corner+=Vector2.one;
-                f=Vector2.one-f;
-                step=-step;
-            }
-            corner/=scale;
-            return (corner,corner+Vector2.right*step,corner+Vector2.up*step,new Vector3(1-f.x-f.y,f.x,f.y));
-        }
-
-        static float SurveyHeight(Battlefield field,Vector2 p)
-        {
-            if (p.x==(int)p.x || p.y==(int)p.y) return field.Bed(p);
-            var (a,b,c,w)=Face(p,1);
-            return w.x*field.Bed(a)+w.y*field.Bed(b)+w.z*field.Bed(c);
-        }
+        internal static float RootHeight(Battlefield field,Vector2 p,float offset=0) => field.RootHeight(p,offset);
 
         // Keep Y at one so a bank's own profile can be added before normalization.
         internal static Vector3 BedNormal(Battlefield field,Vector2 p) =>
@@ -732,8 +705,8 @@ namespace Siltline
                     var edge=new Vector2(x%2,-(z%2))*.5f;
                     float weight=field.CutWeight(p);
                     float depth=Battlefield.Deformation(weight);
-                    float y=SurveyHeight(field,p)+depth;
-                    if (depth<0) y=Mathf.Lerp(y,field.Bed(p)+depth,depth/FloorDrop);
+                    float y=field.SurveyHeight(p)+depth;
+                    if (depth<0) y=Mathf.Lerp(y,field.Bed(p)+depth,depth/Battlefield.FloorDrop);
                     if (points[i]!=p.World(y) || normals[i]!=vertices[i].Normal || mask[i].r!=SoilMask(weight) ||
                         !mask[i].Equals(vertices[i].Mask))
                         throw new System.InvalidOperationException($"Ground disagrees with survey or fresh cut at {p}");
@@ -825,35 +798,17 @@ namespace Siltline
             }
         }
 
-        static readonly float FloorDrop=Battlefield.Deformation(Battlefield.TrenchFloor);
         static byte SoilMask(float weight) => (byte)(Mathf.Clamp01(weight*.88f)*255+.5f);
 
         // Use the same encoded corner colours that the snow shader interpolates.
         internal static bool BareSoil(Battlefield field,Vector2 p)
         {
-            var (a,b,c,w)=Face(p,2);
+            var (a,b,c,w)=Battlefield.SurveyFace(p,2);
             return w.x*SoilMask(field.CutWeight(a))+w.y*SoilMask(field.CutWeight(b))+
                 w.z*SoilMask(field.CutWeight(c))>=cutBlend.y*255;
         }
 
-        // The ground mesh interpolates displaced heights. Applying the nonlinear
-        // brush to an interpolated weight can bury a whole tread on the slope.
-        internal static float DugHeight(Battlefield field,Vector2 p)
-        {
-            var (a,b,c,w)=Face(p,2);
-            return w.x*Height(a)+w.y*Height(b)+w.z*Height(c);
-
-            float Height(Vector2 at) => SurveyHeight(field,at)+ProfileOffset(field,at,Battlefield.Deformation(field.CutWeight(at)));
-        }
-
-        static float ProfileOffset(Battlefield field,Vector2 p,float depth)
-        {
-            // Start on the survey face and meet the boards at full depth.
-            // The survey and the bilinear bed already agree on metre edges.
-            if (depth<0 && p.x!=(int)p.x && p.y!=(int)p.y)
-                depth+=(field.Bed(p)-SurveyHeight(field,p))*Mathf.Min(1,depth/FloorDrop);
-            return depth;
-        }
+        internal static float DugHeight(Battlefield field,Vector2 p) => field.DugHeight(p);
 
         void Excavate(Vector2 start,int x0,int z0,int x1,int z1)
         {
@@ -864,7 +819,7 @@ namespace Siltline
             {
                 var p=start+new Vector2(x,z)*.5f;
                 float weight=field.CutWeight(p);
-                float depth=ProfileOffset(field,p,Battlefield.Deformation(weight));
+                float depth=field.ProfileOffset(p,Battlefield.Deformation(weight));
                 heights[(z-z0+1)*span+x-x0+1]=depth;
                 if (weight==0 || x<x0 || x>x1 || z<z0 || z>z1) continue;
                 ref var vertex=ref vertices[z*side+x];

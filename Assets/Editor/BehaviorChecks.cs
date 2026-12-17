@@ -40,6 +40,7 @@ namespace Siltline.Editor
             ShellImpacts(flat,start);
             ShellSurfaces(flat);
             ShellCover(flat,start);
+            TrenchBlast(flat,start);
             ShellWindow(flat,"Farm");
             ShellWindow(flat,"Barn");
             ShellWindow(flat,"Barn",boarded:true);
@@ -1334,6 +1335,11 @@ namespace Siltline.Editor
                 !ShotPath.First(map,from,low,true).Blocked && !ShotPath.Toss(map,from,low,Vector3.up*14).Blocked,
                 "sandbags failed to clear a raised sight line or an arc");
             map.Excavate(at-Vector2.up*3,at+Vector2.up*3);
+            var boards=SameShot(map,at.World(1),at.World(-1.2f));
+            Check(boards.Ground && Mathf.Abs(boards.Point.y-map.ImpactFloor(at))<.001f &&
+                SameShot(map,at.World(1),at.World(Battlefield.BoardLevel+.01f)).Passed &&
+                map.ImpactFloor(at+Vector2.right)==map.Elevation(at+Vector2.right),
+                "a descending round missed the boards or met a raised bank");
             var lip=ShotPath.First(map,at.World(map.Elevation(at)+.6f),raised);
             Check(lip.Ground && lip.Point.x>at.x && lip.Point.x<at.x+2 &&
                 Mathf.Abs(lip.Point.y-map.Elevation(lip.Point.Ground()))<.01f,"a round skipped the trench bank");
@@ -1946,24 +1952,66 @@ namespace Siltline.Editor
 
             game=new Skirmish(flat);
             var line=game.StageCheck(-1,Role.Line,at).People;
-            var bags=at+Vector2.right;
+            var bags=at+Vector2.up;
             var before=game.ShellLanding(bags,out _,launch:true);
-            game.Map.Fence(Works.Sandbags,bags-Vector2.up*5,bags+Vector2.up*5);
-            var edge=bags+Vector2.right*(Battlefield.BagHalfWidth+.05f);
+            game.Map.Fence(Works.Sandbags,bags-Vector2.right*5,bags+Vector2.right*5);
+            var edge=bags+Vector2.up*(Battlefield.BagHalfWidth+.05f);
             Check(Mathf.Abs(game.ShellLanding(bags,out var wallHit).y-before.y-Battlefield.BagHeight)<.001f &&
                 wallHit==null && game.ShellLanding(edge,out _).y==game.Map.Elevation(edge),
                 "new sandbags buried an incoming round or caught it beyond the face");
             near=line[0];
             behind=line[1];
             near.Previous=near.Position=at;
-            behind.Previous=behind.Position=at+Vector2.right*2;
+            behind.Previous=behind.Position=at+Vector2.up*2+Vector2.right*.6f;
             near.Sheltered=behind.Sheltered=true;
             near.Stance=behind.Stance=Stance.Crouch;
-            point=(at-Vector2.right*3).World(game.Map.Elevation(at)+.8f);
-            var rear=new Shot(point+Vector3.left*20,point,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
+            point=(at-Vector2.up*3).World(game.Map.Elevation(at)+.8f);
+            var rear=new Shot(point-Vector3.forward*20,point,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
             game.Impact(rear,near,null,false);
             Check(near.Injuries==1 && behind.Injuries==0 && behind.Strain>0 && behind.DiveUntil==0,
                 "sandbags protected their exposed side or failed to shield the far side");
+            // Reverse the approach. The previously screened soldier is below the new contact.
+            muzzle=(bags+Vector2.up*2).World(before.y+1);
+            var face=ShotPath.First(game.Map,muzzle,at.World(muzzle.y));
+            Check(face.Ground && face.Normal.z>.99f,"missing the incoming sandbag face");
+            var strike=new Shot(muzzle,face.Point,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
+            game.Impact(strike,near,null,false);
+            Check(behind.Injuries==1,"the struck face screened the soldier on the incoming side");
+        }
+
+        static void TrenchBlast(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var map=game.Map;
+            map.Excavate(at,at+Vector2.up*8);
+            var guard=game.StageCheck(-1,Role.Line,at).Leader;
+            guard.Previous=guard.Position=at;
+            guard.Stance=Stance.Crouch;
+            guard.FireUntil=guard.LookUntil=0;
+            var thrower=guard.Team.People[1];
+            thrower.Previous=thrower.Position=at+Vector2.up*5;
+            var grenade=game.GrenadeFlight(thrower,guard,at,out _);
+            float deck=map.Natural(at)+Battlefield.BoardLevel;
+            Check(Mathf.Abs(game.ShellLanding(at,out _).y-deck)<.001f && grenade.Landing.Ground()==at &&
+                Mathf.Abs(grenade.Landing.y-deck-.12f)<.001f && FieldEffects.GroundPoint(map,at).y>deck,
+                "the mortar, grenade or scorch mark sank beneath the duckboards");
+
+            // Across the rounded end, outside fragment reach, only the raised rifle clears the bank.
+            var point=(at-Vector2.up*3.65f).World(map.Natural(at)+.29f);
+            var shell=new Shot(point-Vector3.forward*12,point,1,game.Ticks,false,true,Weapon.Autocannon,Strike.Ground);
+            float Pressure()
+            {
+                float before=guard.Strain;
+                game.Impact(shell,guard,null,false);
+                return guard.Strain-before;
+            }
+            float low=Pressure();
+            guard.FireUntil=game.Ticks+2;
+            float high=Pressure();
+            guard.Stance=Stance.Prone;
+            float prone=Pressure();
+            Check(low>0 && high>low*2 && prone>0 && prone<low && guard.Injuries==0,
+                "the bank failed to screen a resting or prone guard, or screened a raised rifle");
         }
 
         static void ShellWindow(Vale flat,string model,bool boarded=false)

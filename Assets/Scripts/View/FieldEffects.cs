@@ -2198,7 +2198,7 @@ namespace Siltline
                 var spot=p.Ground();
                 if (!map.Size.Inside(spot) || map.Bridge(spot)) continue;
                 float cut=map.CutWeight(spot);
-                p.y=map.Bed(spot)+Battlefield.Deformation(cut);
+                p.y=map.ImpactFloor(spot,cut);
                 bool water=InRiver(p);
                 p.y=(water ? 0 : p.y)+.05f;
                 if (!wave.DustReaches(map,p)) continue;
@@ -2315,7 +2315,7 @@ namespace Siltline
         {
             bool water=InRiver(center);
             var spot=center.Ground();
-            float floor=water ? 0 : map.Elevation(spot);
+            float floor=water ? 0 : map.ImpactFloor(spot);
             bool powder=false;
             if (!water && center.y<floor+.6f)
             {
@@ -2418,7 +2418,7 @@ namespace Siltline
             }
         }
 
-        internal static Vector3 GroundPoint(Battlefield map,Vector2 at) => at.World(map.Elevation(at)+.05f);
+        internal static Vector3 GroundPoint(Battlefield map,Vector2 at) => at.World(map.ImpactFloor(at)+.05f);
 
         // Do not extrapolate past a miss. Reserve room for the entire irregular
         // rim (up to 1.25 times the nominal radius) on the same piece of wall.

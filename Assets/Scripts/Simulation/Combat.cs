@@ -1717,7 +1717,7 @@ namespace Siltline
                 // Misses spread wider the further the shot.
                 float spread=Mathf.Min(.7f*span,atWindow ? 2 : 4.7f+distance*.05f);
                 var miss=end+new Vector2(Roll()-.5f,Roll()-.5f)*spread;
-                impact=miss.World(atWindow ? impact.y+Roll()-.5f : Map.Elevation(miss)+.08f);
+                impact=miss.World(atWindow ? impact.y+Roll()-.5f : Map.ImpactFloor(miss)+.08f);
                 // A miss through an opening keeps going until the next solid.
                 if (atWindow) impact=muzzle+(impact-muzzle).normalized*p.Range;
             }
@@ -1941,7 +1941,7 @@ namespace Siltline
         {
             var from=DirectPoint(thrower);
             var room=enemy.Inside && enemy.Building.Contains(at) ? enemy.Building : null;
-            var aim=at.World(Map.SightBase(at,room)+(room!=null ? enemy.FloorHeight : 0)+.12f);
+            var aim=at.World((room==null ? Map.ImpactFloor(at) : Map.SightBase(at,room)+enemy.FloorHeight)+.12f);
             var hulls=ShotHulls(from.Ground(),at);
             var path=ShotPath.Toss(Map,from,aim,Grenade.Arc,hulls:hulls);
             building=path.Hull ? null : path.Wall ?? room;
@@ -1951,7 +1951,7 @@ namespace Siltline
             if (aboveFloor || path.Normal!=default && path.Normal.y<=0)
             {
                 var below=landing.Ground();
-                float floor=aboveFloor ? Map.Natural(room.Center)+room.Floor : Map.Elevation(below);
+                float floor=aboveFloor ? Map.Natural(room.Center)+room.Floor : Map.ImpactFloor(below);
                 var ground=below.World(floor+radius);
                 if (ground.y<landing.y)
                 {
@@ -2019,8 +2019,10 @@ namespace Siltline
             Vector3? muzzle=null,Person screen=null,int? warningUntil=null)
         {
             var at=impact.Ground();
-            // Trace from the incoming side of the surface. Keep range and push at the contact.
-            var origin=building!=null && muzzle.HasValue ? Vector3.MoveTowards(impact,muzzle.Value,.1f) : impact;
+            // A sandbag face is a ground hit. Start just outside it even if sight reverses the ray.
+            var origin=impact;
+            if (muzzle.HasValue && (building!=null || struck==null && Map.WallTop(at)>=impact.y))
+                origin=Vector3.MoveTowards(impact,muzzle.Value,building!=null ? .1f : .01f);
             // Clear the struck roof or ground before tracing the first fragment.
             bool overhead=charge==BlastCharge.Mortar;
             if (overhead) origin.y+=.01f;
@@ -2057,6 +2059,8 @@ namespace Siltline
                 float floor=Map.SightBase(p.Position,room)+p.FloorHeight;
                 bool human=p.Team.Stats.Human;
                 float body=floor+(!human ? 1.5f : p.Stance==Stance.Prone ? .37f : p.AtPost && !p.Ducked ? 1.02f : .8f);
+                // Use the same raised or resting torso as a direct shot across the trench lip.
+                if (human && room==null && Map.CutWeight(p.Position)>1.09f) body=floor+BodyHeight(Map,p,Ticks);
                 float dy=impact.y-body;
                 float distance2=d2+dy*dy;
                 if (warningUntil.HasValue ? distance2>reach2 : distance2>=reach2) continue;
