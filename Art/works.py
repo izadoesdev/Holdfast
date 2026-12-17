@@ -881,13 +881,20 @@ def nest():
     return m
 
 
+SANDBAGS = ROOT / "Art" / "Sandbags.blend"
+
+
 class SandbagWall(FieldModel):
     def export(self, material):
         # Keep the reviewed diagonal splits. Blender retriangulates the compressed bags on export.
-        source = ROOT / "Art" / f"{self.name}.blend"
+        source = SANDBAGS.read_bytes()
+        revision = sha256(source).digest()
+        for part in self.parts:
+            if part.library_digest != revision:
+                raise ValueError(f"{SANDBAGS} changed while loading {part.name}. Restart the bake.")
         target = MODELS / f"{self.name}.fbx"
         reviewed = "de5a4ff0a0883e2121ff884764bc7da345e90d2e8c6de656eb241b4e166d83d0"
-        if (not target.is_file() or sha256(source.read_bytes()+target.read_bytes()).hexdigest() != reviewed
+        if (not target.is_file() or sha256(source+target.read_bytes()).hexdigest() != reviewed
                 or not all((MODELS / f"{self.atlas.name}{s}.png").is_file() for s in (*LIVERIES, "_Normal"))):
             return super().export(material)
 
@@ -900,9 +907,11 @@ class SandbagWall(FieldModel):
 
 
 def sandbags():
-    m = SandbagWall("Sandbags",ATLAS)
+    m = SandbagWall(SANDBAGS.stem,ATLAS)
     for part in (m,m.detail):
-        part.fit(authored(m.name,part.name),(0,0,0),(1,1,1))
+        # Wall and ties can be queued across a save. Read each without the name-only cache.
+        part.library_digest = sha256(SANDBAGS.read_bytes()).digest()
+        part.fit(authored.__wrapped__(m.name,part.name),(0,0,0),(1,1,1))
         if not all(abs(x)<=.228 and 0<=y<=1.15 and abs(z)<=1 for x,y,z in part.verts):
             raise ValueError(f"{part.name} exceeds the wall segment used by ShotPath")
     return m

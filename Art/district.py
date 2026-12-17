@@ -240,12 +240,26 @@ def village_sheet():
     normals.save(MODELS/"Village_Normal.png")
 
 
+DORMERS = mesh.ROOT/"Art"/"Dormers.blend"
+
+
+def dormer_piece(part, *names):
+    # Bypass the name-only cache so a retry reads the revision recorded on this roof.
+    part.dormer_digest = sha256(DORMERS.read_bytes()).digest()
+    return mesh.authored.__wrapped__(DORMERS.stem, *names)
+
+
 def farm_fingerprint(parts, target):
     """Include the entire house so a change outside the dormers also forces a bake."""
-    digest = sha256((mesh.ROOT/"Art"/"Dormers.blend").read_bytes())
+    digest = sha256(DORMERS.read_bytes())
+    revision = digest.digest()
     for part in parts:
+        if getattr(part, "dormer_digest", revision) != revision:
+            raise ValueError(f"{DORMERS} changed while loading {part.name}. Restart the bake.")
         data = (part.name, part.atlas.name, part.pivot, part.verts, part.faces, part.uvs, part.smooth)
         digest.update(json.dumps(data, default=list, allow_nan=False).encode())
+    if not target.is_file():
+        return None
     digest.update(target.read_bytes())
     return digest.hexdigest()
 
@@ -255,7 +269,7 @@ class BuildingMesh(Model):
         # Reuse the reviewed triangles without skipping the Village sheet or masonry survey.
         target = MODELS / f"{self.name}.fbx"
         reviewed = "8af1cd06ef5b8091e7b931aee0d6a14a9a73f6169f333dd1f749a6e2a397d4ff"
-        if self.name != "Farm" or not target.is_file() or farm_fingerprint(self.parts, target) != reviewed:
+        if self.name != "Farm" or farm_fingerprint(self.parts, target) != reviewed:
             return super().export(material)
         group = bpy.data.collections.new(self.name)
         bpy.context.scene.collection.children.link(group)
@@ -1598,8 +1612,8 @@ def house(mill):
         ruin(damaged)
         if style==1 and not mill:
             # The library seats on the lifted pitch. Only the left footing survives the tear.
-            cap = mesh.authored("Dormers","Crown","Gutter","Stiles","Apron")
-            foot = mesh.authored("Dormers","Fold","Sole")
+            cap = dormer_piece(intact,"Crown","Gutter","Stiles","Apron")
+            foot = dormer_piece(damaged,"Fold","Sole")
             if any(dormers[0]+v[0]>edge for v in foot.verts):
                 raise ValueError("Dormer footing extends beyond the torn roof")
             for cx in dormers:
