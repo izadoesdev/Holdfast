@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Earlier peers only understand the four original surveys.
-        internal const uint Protocol = 0x534C0020;
+        // Earlier Holdfast builds resolve shell bursts and town defences differently.
+        internal const uint Protocol = 0x534C0021;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

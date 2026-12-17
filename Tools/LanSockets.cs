@@ -146,6 +146,15 @@ namespace Siltline
                 if (reject) throw new InvalidOperationException($"Accepted {type} in {Stage} at revision {revision}");
             }
 
+            // The previous local player has the same version but different combat rules.
+            peers.Add(peer);
+            Begin(Packet.Hello).Write(0x534C0020u);
+            writer.Write(Version);
+            writer.Write("Guest");
+            writer.Write(Guid.Empty.ToByteArray());
+            Deliver();
+            Check(peer.Seat<0 && !peers.Contains(peer));
+            peer=new Peer(new LanLink());
             Hello(Guid.Empty);
             Edit(Packet.Side,Revision,-1);
             var first=peer;
