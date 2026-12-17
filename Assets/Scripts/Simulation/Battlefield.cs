@@ -463,15 +463,26 @@ namespace Siltline
             }
         }
         readonly SightCell[] sight;
-        int sightRevision=1;
+        readonly int[] sightEdits;
+        int sightRevision=1,shellRevision=1;
         internal int SightRevision => sightRevision;
-        internal void ShellChanged() => ++sightRevision;
-        // All changes to the sight grid invalidate previously traced lines,
-        // including changes too small to affect either routing grid.
+        internal void ShellChanged() => shellRevision=NextSightRevision();
+
+        int NextSightRevision()
+        {
+            if (sightRevision<int.MaxValue) return ++sightRevision;
+            Array.Clear(sightLines,0,sightLines.Length);
+            Array.Clear(sightEdits,0,sightEdits.Length);
+            return shellRevision=sightRevision=1;
+        }
+
+        // Use the existing 16 m scenery grid for both construction and excavation.
+        int SightBlock(int x,int z) => z/GrowthCell*GrowthColumns+x/GrowthCell;
         ref SightCell EditSight(int cell)
         {
-            ++sightRevision;
-            tileTops[Tile(cell%Width,cell/Width)]=float.PositiveInfinity;
+            int x=cell%Width,z=cell/Width;
+            sightEdits[SightBlock(x,z)]=NextSightRevision();
+            tileTops[Tile(x,z)]=float.PositiveInfinity;
             return ref sight[cell];
         }
         readonly ushort[,] fences;
@@ -527,6 +538,7 @@ namespace Siltline
             sight=new SightCell[Width*Height];
             fences=new ushort[Width*2,Height*2];
             growth=new List<Vale.Prop>[GrowthColumns*(Height/GrowthCell)];
+            sightEdits=new int[growth.Length];
             shotCells=new List<Structure>[growth.Length];
             cover=new bool[Width*2,Height*2];
             surface=new float[Stride*(Height+1)];
@@ -1248,6 +1260,21 @@ namespace Siltline
         readonly byte[] recentSight=new byte[SightBuckets];
         internal int SightTraces { get; private set; }
 
+        bool SightCurrent(ref SightLine line)
+        {
+            if (line.Revision==sightRevision) return true;
+            if (line.Revision<shellRevision || !Size.Inside(line.A) || !Size.Inside(line.B)) return false;
+            // Include both endpoints since digging can change the observer's or target's elevation.
+            int x0=(int)Mathf.Min(line.A.x,line.B.x)/GrowthCell, x1=(int)Mathf.Max(line.A.x,line.B.x)/GrowthCell;
+            int z0=(int)Mathf.Min(line.A.y,line.B.y)/GrowthCell, z1=(int)Mathf.Max(line.A.y,line.B.y)/GrowthCell;
+            int columns=GrowthColumns;
+            for (int row=z0*columns;row<=z1*columns;row+=columns)
+            for (int i=row+x0;i<=row+x1;i++)
+                if (sightEdits[i]>line.Revision) return false;
+            line.Revision=sightRevision;
+            return true;
+        }
+
         public bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
         {
             // Opposite views share the solid trace, including the room at each end.
@@ -1262,14 +1289,18 @@ namespace Siltline
             // so parallel streets do not all alias the same few cache entries.
             int hash=(first*397)^second;
             int bucket=(hash^(hash>>9))&(SightBuckets-1);
-            bool Matches(in SightLine entry) => entry.Revision==sightRevision && entry.A.Equals(a) && entry.B.Equals(b) &&
+            bool Matches(in SightLine entry) => entry.A.Equals(a) && entry.B.Equals(b) &&
                 entry.HeightA==aHeight && entry.HeightB==bHeight && entry.From==from && entry.Into==into;
             int recent=bucket*2+recentSight[bucket];
-            if (Matches(in sightLines[recent])) return sightLines[recent].Clear;
-            // Promote the other entry on a hit, or replace it on a miss.
-            recentSight[bucket]^=1;
-            ref var line=ref sightLines[recent^1];
-            if (Matches(in line)) return line.Clear;
+            bool match=Matches(in sightLines[recent]);
+            if (!match)
+            {
+                recentSight[bucket]^=1;
+                recent^=1;
+                match=Matches(in sightLines[recent]);
+            }
+            ref var line=ref sightLines[recent];
+            if (match && SightCurrent(ref line)) return line.Clear;
             ++SightTraces;
             line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
                 From=from, Into=into, Clear=ClearView(a,aHeight,b,bHeight,SightDensity,from,into) };
@@ -1693,7 +1724,7 @@ namespace Siltline
 
         internal void Dig(Vector2 a,Vector2 b)
         {
-            ++sightRevision;
+            NextSightRevision();
             hasExcavation = true;
             Cuts.Add((a, b));
             Routes.Trench(a,b);
@@ -1705,7 +1736,10 @@ namespace Siltline
             // half-metre cell too. Keep both sides eligible for interpolation.
             for (int z=Mathf.Max(0,z0-1)>>3;z<=Mathf.Min(Height/4-1,z1>>3);z++)
             for (int x=Mathf.Max(0,x0-1)>>3;x<=Mathf.Min(Width/4-1,x1>>3);x++)
+            {
                 dugTiles[z*(Width/4)+x]=true;
+                sightEdits[SightBlock(x*TileSize,z*TileSize)]=sightRevision;
+            }
             for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x)
             {

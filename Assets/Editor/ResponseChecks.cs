@@ -251,10 +251,28 @@ namespace Siltline.Editor
                 throw new InvalidOperationException("Failed to share the reverse line");
             if (map.ClearView(east,1,west,2.99f) || !map.ClearView(west,3,east,1) || map.SightTraces!=traces)
                 throw new InvalidOperationException("Alternating views through the same cells lost a terrain trace");
+            // Distant construction leaves both solid traces reusable. Smoke still moves through them.
+            map.Excavate(new Vector2(38,184),new Vector2(46,184));
+            map.BlockSite(new Vector2(42,190),.2f);
+            map.AddSmoke(lip.World(0),0);
+            map.AdvanceSmoke(48);
+            if (map.ClearSight(west,3,east,1) || !map.ClearView(east,1,west,3) || map.ClearView(west,2.99f,east,1))
+                throw new InvalidOperationException("A reused terrain trace hid the smoke or changed the solid edge");
+            map.AdvanceSmoke(SmokeCloud.Lifetime);
+            if (!map.ClearSight(east,1,west,3) || map.SightTraces!=traces)
+                throw new InvalidOperationException("Distant work retraced the ridge or the smoke never cleared");
             map.BlockSite(lip,.2f,2.01f);
+            map.BlockSite(new Vector2(44,190),.2f);
             if (map.ClearView(east,1,west,3)) throw new InvalidOperationException("Stale height at the tile edge");
             if (map.ClearView(west,2.99f,east,1) || map.SightTraces!=traces+2)
                 throw new InvalidOperationException("Changing the tile left a cached view intact");
+
+            // Only the sample at x=128 raises this line on the previous block's side of the seam.
+            a=new Vector2(127.875f,188.5f);
+            b=new Vector2(127.875f,196.5f);
+            CheckSight(map,a,b,.03f,true);
+            map.Excavate(new Vector2(129.75f,192.5f),new Vector2(137.75f,192.5f));
+            CheckSight(map,a,b,.03f,false);
 
             // On the lower slope the floor stays level above the downhill window.
             var farm=new Structure(0,"Farm",null,new Vector2(108,80),0,3.6f,map.Routes);
