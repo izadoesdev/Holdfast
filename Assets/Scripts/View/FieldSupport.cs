@@ -404,7 +404,8 @@ namespace Siltline
             if (team.ForcedTarget.HasValue || play.Mode==Tool.ForceTarget) return;
             bool mission=g.Role==Role.Mortar;
             var report=SupportReport(g);
-            if ((mission ? Game.MissionPoint(g) : report?.Position) is not Vector2 location) return;
+            var fire=Game.MissionDisplay(g);
+            if ((mission ? fire.point : report?.Position) is not Vector2 location) return;
             var spot=SupportScreen(location,map);
             var color=mission ? amber : paper;
             bool mini=map && !ExpandedMap;
@@ -420,7 +421,7 @@ namespace Siltline
                 if (!live) TargetMark(spot,color,size);
                 if (!mini)
                 {
-                    string caption=mission ? Join(team.SendingMission(g) || team.Mission.Ordered ? "Your target  " : "Auto target  ",GridName(location)) :
+                    string caption=mission ? Join(fire.ordered ? "Your target  " : "Auto target  ",GridName(location)) :
                         live ? "In view" : Phrase("Report  /  {0}s ago",ReportAge(report.Value.At));
                     SupportCaption(bounds,spot,caption,live?ice:color);
                 }

@@ -638,8 +638,9 @@ too close. The gold arc marks the 750 m outer limit. When that limit
 extends beyond every corner, the map says that everything outside the red
 ring is in range. **Pick target** accepts a
 click on the field or map. Escape cancels picking. A gold line connects
-the team to its target. **Find target** centers the camera there. The card
-distinguishes your orders from automatic reports. Hold (X) cancels the
+the team to its target. **Find target** centers the camera there. After
+the last shot the card counts down to impact. You can still find the
+target until that shell lands or you give a new order. Hold (X) cancels the
 assignment and pauses automatic orders until you move or pick a new target.
 
 A three-person team costs 160 supplies at the selected FOB. A full crew

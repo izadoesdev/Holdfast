@@ -1644,6 +1644,7 @@ namespace Siltline
             if (team.HoldFire) return "Holding fire";
             if (team.ForcedTarget.HasValue) return "Rifles";
             if (team.Mission!=null) return team.Mission.Ordered ? "Fire mission" : "Auto fire";
+            if (Game.MissionDisplay(g).lastImpact>0) return "In flight";
             return team.AvailableRounds>0 ? "Ready" : "Out of rounds";
         }
 
@@ -1653,7 +1654,8 @@ namespace Siltline
             string state,detail,label,tip;
             Action action;
             var report=SupportReport(g);
-            bool locate=g.Role==Role.Mortar ? Game.MissionPoint(g).HasValue : report.HasValue;
+            var fire=Game.MissionDisplay(g);
+            bool locate=g.Role==Role.Mortar ? fire.point.HasValue : report.HasValue;
             if (g.Role==Role.Drone)
             {
                 state=g.FlightState switch
@@ -1710,6 +1712,7 @@ namespace Siltline
                     team.LaidAt<0 ? "Sets up when the team stops" :
                     team.LaidAt>Game.Ticks ? Phrase("Setting up  /  {0}s",SecondsUntil(team.LaidAt)) :
                     mission?.Spotting>=0 ? Phrase("Waiting for impact  /  {0}s",SecondsUntil(mission.Spotting)) :
+                    fire.lastImpact>0 ? Phrase("Last impact in {0}s",SecondsUntil(fire.lastImpact)) :
                     team.HoldFire ? "Holding fire" :
                     team.ForcedTarget.HasValue ? "Crew targeting with rifles" :
                     rounds==0 ? "Out of rounds" :
@@ -1719,9 +1722,9 @@ namespace Siltline
                     team.NextMortar>Game.Ticks ? Phrase("Ready  /  Next report check in {0}s",SecondsUntil(team.NextMortar)) :
                     "Ready  /  Checking reports";
                 state=Join(state,rounds==1 ? "  /  1 round" : Phrase("  /  {0} rounds",rounds),"  /  ",missionReach);
-                detail=Game.MissionPoint(g) is Vector2 at ?
-                    Join(sending || mission.Ordered ? "Your target  " : "Auto target  ",GridName(at),
-                        Phrase("  /  {0} m",Mathf.RoundToInt(Vector2.Distance(at,g.Position))),"  /  X to hold") :
+                detail=fire.point is Vector2 at ?
+                    Join(fire.ordered ? "Your target  " : "Auto target  ",GridName(at),
+                        Phrase("  /  {0} m",Mathf.RoundToInt(Vector2.Distance(at,g.Position))),fire.lastImpact>0 ? "" : "  /  X to hold") :
                     rounds==0 ? "Resupply at a depot or supply truck." :
                     g.Holding ? "Move or pick a target to resume." :
                     CoversDistrict(g.Position) ? "All ground outside the red ring is in range." :

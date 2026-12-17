@@ -47,7 +47,7 @@ namespace Siltline
     {
         public Vector2 Target, Offset;
         public bool Effect, Ordered;
-        public int Rounds, Adjusted, Lost, Spotting=-1;
+        public int Serial, Rounds, Adjusted, Lost, Spotting=-1;
     }
 
     internal sealed partial class Person
@@ -158,10 +158,23 @@ namespace Siltline
             return Mathf.Sqrt(-2*Mathf.Log(u))*Mathf.Cos(2*Mathf.PI*v);
         }
 
-        internal Vector2? MissionPoint(Group g)
+        internal Vector2? MissionPoint(Group g) => MissionDisplay(g).point;
+
+        internal (Vector2? point,bool ordered,int lastImpact) MissionDisplay(Group g)
         {
+            if (g.Side!=Viewer || g.Role!=Role.Mortar) return default;
             var s=Team(g);
-            return s.SendingMission(g) ? s.OrderedPoint : s.Mission?.Target;
+            if (s.SendingMission(g)) return (s.OrderedPoint,true,0);
+            if (s.Mission is { } active) return (active.Target,active.Ordered,0);
+            // The tube can take a new order while the last salvo is still airborne.
+            // Show only the original aim point, never the predicted landing.
+            for (int i=inbound.Count-1;i>=0;--i)
+            {
+                var (index,crew,mission)=inbound[i];
+                if (crew==s && mission.Serial==g.Issued && mission.Effect && mission.Rounds==0)
+                    return (mission.Target,mission.Ordered,shells[index].Explosion);
+            }
+            return default;
         }
 
         static readonly string tooClose=$"Too close: {MortarMinimum:F0} m minimum";
@@ -250,7 +263,7 @@ namespace Siltline
                 // A reported contact is less precise than a point picked on the map.
                 float uncertainty=3+.006f*range+(ordered ? 0 : 4);
                 float angle=Roll()*Mathf.PI*2;
-                s.Mission=new FireMission { Target=at, Ordered=ordered,
+                s.Mission=new FireMission { Target=at, Ordered=ordered, Serial=serial,
                     Offset=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*uncertainty*(.7f+Roll()*.8f) };
                 s.Respond("Copy: fire mission",OrderReply.Acknowledged);
                 network.Report(s,Supported(s));
@@ -434,7 +447,7 @@ namespace Siltline
                 return;
             }
             if (--mission.Rounds>0) { Reload(s); return; }
-            Radio(s,"Rounds complete",false);
+            Radio(s,"Last round away",false);
             s.Mission=null;
             s.NextMortar=Ticks+200;
         }
