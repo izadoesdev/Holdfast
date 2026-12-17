@@ -4449,15 +4449,34 @@ namespace Siltline
             yield return null;
             Require(field.Rig.Span!=span && training.Current==0 ? null : "Camera command counted as manual zoom");
             yield return PressKey(UnityEngine.InputSystem.Key.Minus);
-            Require(training.Current==1 ? null : "Missed camera movement");
+            Require(training.Current==1 && training.Panned && training.Zoomed ? null : "Missed camera movement");
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            yield return CompactStation(lens,"TrainingSquad",Action.Training,Training.FindSquad,1170,676);
+            yield return Click(mouse,hud.ControlCenter(Action.Training,Training.FindSquad));
+            Require(training.Current==1 && field.First==null && game.OwnGroups.All(g=>g.Issued==0) ?
+                null : "Finding a squad selected it or sent orders");
             field.Act(Action.All);
             yield return null;
             Require(training.Current==2 && field.First!=null ? null : "Missed selection");
             var squad=game.OwnGroups.First(g=>g.Role==Role.Line);
             var flag=game.Towns[0];
             field.Act(Action.Group,squad.Id);
-            field.Issue(flag.Center);
-            Require(training.Current==3 && squad.Issued>0 ? null : "Missed move order");
+            yield return PressKey(UnityEngine.InputSystem.Key.M);
+            Canvas.ForceUpdateCanvases();
+            Require(hud.ExpandedMap && hud.ShowsTraining && training.Flag().index==0 && squad.Issued==0 ?
+                null : "Opening the training map lost the first flag or sent an order");
+            Save(lens,target,"TrainingMap");
+            PressRight(mouse,hud.ControlCenter(Action.Training,Training.ViewObjective));
+            yield return null;
+            Point(mouse,hud.ControlCenter(Action.TownLabel,0));
+            yield return null;
+            Require(training.Current==2 && squad.Issued==0 ? null : "Right-click on View flag issued a move");
+            PressRight(mouse,hud.ControlCenter(Action.TownLabel,0));
+            yield return null;
+            Point(mouse,field.Pointer);
+            yield return null;
+            Require(training.Current==3 && squad.Issued>0 && flag.Contains(squad.Destination) ? null : "Missed flag move order");
+            yield return PressKey(UnityEngine.InputSystem.Key.M);
             yield return PressKey(UnityEngine.InputSystem.Key.R);
             yield return PressKey(UnityEngine.InputSystem.Key.Digit1);
             var refusal=game.RecruitError(Role.Line);
@@ -4474,7 +4493,6 @@ namespace Siltline
             var otherTab=training.Progress(3);
             Require(hud.OpenPanel==Action.Recruit && hud.Tab!=2 && otherTab!=numbered ?
                 null : "Training still offered the first card on another recruit tab");
-            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
             yield return Click(mouse,hud.ControlCenter(Action.Tab,2));
             Require(hud.Keys && training.Progress(3)==numbered ? null : "Clicking Infantry changed its shortcut");
             yield return PressKey(UnityEngine.InputSystem.Key.Digit1);
@@ -4484,6 +4502,10 @@ namespace Siltline
             yield return CompactStation(lens,"TrainingRecruit",Action.Training,3,585,338);
             yield return PressKey(UnityEngine.InputSystem.Key.T);
             Require(training.Current==4 && field.Mode==Tool.Build ? null : "An unplaced plan advanced training");
+            field.Rig.Center(game.Depot,true);
+            yield return null;
+            yield return null;
+            Save(lens,target,"TrainingTrench");
             field.Act(Action.Guide);
             field.Act(Action.GuidePage,2);
             field.Act(Action.Training,0);
@@ -4494,11 +4516,13 @@ namespace Siltline
                 {Point=line[0],Path=line,Teams=new(){game.OwnGroups.First(g=>g.Role==Role.Mole)}}).Error);
             Require(training.Current==5 && game.WorksInProgress.Count>0 ? null : "Missed construction order");
             yield return PressKey(UnityEngine.InputSystem.Key.U);
-            Require(hud.ResearchOpen && !hud.ShowsTraining ? null : "Training covered research");
+            Require(hud.ResearchOpen && training.LearningResearch && !hud.ShowsTraining ? null : "Training covered research");
+            Save(lens,target,"TrainingResearch");
             field.Act(Action.Study,(int)Tech.Snipers);
-            Require(training.Current==6 && game.Own.PlannedStudies.Count>0 ? null : "Missed study without a lab");
+            Require(training.Current==6 && training.ResearchQueued && game.Own.PlannedStudies.Count>0 ?
+                null : "Missed study without a lab");
             yield return PressKey(UnityEngine.InputSystem.Key.L);
-            Require(hud.Dispatches && training.Current==7 ? null : "Missed radio log");
+            Require(!training.ResearchQueued && hud.Dispatches && training.Current==7 ? null : "Missed radio log");
             Save(lens,target,"TrainingRadio");
             yield return PressKey(UnityEngine.InputSystem.Key.M);
             Require(hud.ExpandedMap && hud.ShowsTraining ? null : "Capture lesson missing on the map");
@@ -4578,7 +4602,16 @@ namespace Siltline
             yield return null;
             Require(training.Finished && hud.ShowsTraining && training.Skipped(0) && !training.Skipped(last) &&
                 training.Confirmation!=completed ? null : "Held flag or skipped lessons lost on completion");
-            var skipped=training.Confirmation;
+            var skipped=training.BattleResult;
+            field.Act(Action.Guide);
+            field.Act(Action.GuidePage,2);
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            Save(lens,target,"TrainingRetry");
+            yield return Click(mouse,hud.ControlCenter(Action.Training,Training.RetrySkipped));
+            Require(training.Active && training.Current==0 && training.Completed==2 && training.Complete(1) &&
+                training.Complete(last) && !training.HasSkipped && field.Game==game ?
+                null : "Retry skipped lost earned steps or restarted the battle");
             field.Act(Action.Training,1);
             for (int i=0;i<last;i++) field.Act(Action.Training,2);
             game.DeclareWinner(game.Viewer);

@@ -1,4 +1,5 @@
 using UnityEngine;
+using Lesson = Siltline.Training.Step;
 
 namespace Siltline
 {
@@ -9,7 +10,7 @@ namespace Siltline
             "Select a squad and right-click to move.";
 
         internal bool ShowsTraining => !play.Minimal && !play.Modal && !play.Away && play.House==null &&
-            !ResearchOpen && (!ExpandedMap || play.Training.ShowOnMap && !SupplyOpen);
+            !ResearchOpen && !SupplyOpen;
 
         internal string RecruitDetail()
         {
@@ -40,45 +41,213 @@ namespace Siltline
             return Game.Personnel==quote.staff ? Join(order," · Uses all people") : order;
         }
 
-        Rect TrainingBounds => new(12,BarHeight+12,354,play.Training.Finished?40:132);
+        Rect TrainingBounds => new(12,BarHeight+12,354,play.Training.Finished?48:156);
 
-        // The lane below the resource counters stays clear of the score,
-        // radio traffic, orders drawer and selection even on the compact HUD.
+        // Reuse the real, visible control. These corner marks never claim a click.
+        bool GuideMark(Action action,int id=0)
+        {
+            for (int i=hits.Count-1;i>=0;i--)
+            {
+                var hit=hits[i];
+                if (action==Action.TownLabel && !ExpandedMap && i>=fieldHits) continue;
+                if (hit.action!=action || hit.id!=id || HitIndex(hit.rect.center,true)!=i) continue;
+                var box=Grow(hit.rect,3);
+                for (int corner=0;corner<4;corner++)
+                {
+                    float x=(corner&1)==0 ? box.x : box.xMax;
+                    float y=(corner&2)==0 ? box.y : box.yMax;
+                    float dx=(corner&1)==0 ? 1 : -1,dy=(corner&2)==0 ? 1 : -1;
+                    var tip=new Vector2(x,y);
+                    var across=new Vector2(x+dx*9,y);
+                    var down=new Vector2(x,y+dy*9);
+                    Stroke(tip,across,5,ink);
+                    Stroke(tip,down,5,ink);
+                    Stroke(tip,across,3,amber);
+                    Stroke(tip,down,3,amber);
+                }
+                return true;
+            }
+            return false;
+        }
+
+        // The button can navigate, equip a tool or pause. Only the player's
+        // own selection, orders and their actual results can finish a lesson.
+        (string task,string hint,string button,Action action,int id) LessonPrompt()
+        {
+            var training=play.Training;
+            var lesson=training.Lesson;
+            string clock=play.Paused ? "Resume   Space" : "Pause   Space";
+            var status=training.Progress(training.Current);
+            if (play.Mode!=Tool.Select && lesson is Lesson.Select or Lesson.Move or Lesson.Capture)
+                return ("Return to unit orders.",status,"Cancel tool",Action.Back,0);
+            if (ExpandedMap && lesson is not (Lesson.Move or Lesson.Capture))
+                return (training.Title(training.Current),"Press M to return to the field.","Close map",Action.Chart,0);
+
+            switch (lesson)
+            {
+                case Lesson.Look:
+                    string goal=Game.Rules.Towns ? "Lead your infantry to a flag." : "Lead your infantry to a rival base.";
+                    return (training.Panned ? "Scroll over the field or press + / −." :
+                        training.Zoomed ? "Hold W, A, S or D to pan." : goal,
+                        play.Paused ? "Give orders now. Space restarts the clock." : "Pause at any time to plan your orders.",
+                        clock,Action.Pause,0);
+                case Lesson.Recruit:
+                    var quote=RecruitQuote(Profile.Orders[(int)Role.Line]);
+                    bool infantry=OpenPanel==Action.Recruit && Tab==2;
+                    if (quote.result.Shortage && play.Paused)
+                    {
+                        GuideMark(Action.Pause);
+                        return ("Resume to let the delivery arrive.",status,clock,Action.Pause,0);
+                    }
+                    if (!infantry)
+                    {
+                        bool open=OpenPanel==Action.Recruit;
+                        if (open) GuideMark(Action.Tab,2);
+                        else GuideMark(Action.Recruit);
+                        return (open ? "Choose the Infantry tab." : "Open Recruit to add more infantry.",
+                            status,"Open infantry",Action.Tab,2);
+                    }
+                    if (quote.result.Success) GuideMark(Action.Buy,(int)Role.Line);
+                    return (RecruitDetail(),status,clock,Action.Pause,0);
+                case Lesson.Build:
+                    if (play.Mode==Tool.Build && play.Construction==Works.Trench)
+                    {
+                        bool drawing=play.Dragging || play.Linking;
+                        string action=play.Linking ? "Click the far end of the trench." : play.Dragging ?
+                            "Draw a short line across open ground." : "Drag on clear ground near your base.";
+                        string cue=drawing && play.Invalid!=null ? play.Invalid : play.Linking ?
+                            "Backspace clears the first point." : drawing ? status : "Follow the example or choose your own line.";
+                        return (action,cue,"Find base",Action.LocateBase,0);
+                    }
+                    if (OpenPanel!=Action.Build) GuideMark(Action.Build);
+                    else if (Tab!=1) GuideMark(Action.Tab,1);
+                    else GuideMark(Action.Blueprint,(int)Works.Trench);
+                    return ("Press T or choose Build → Defence → Trench.",
+                        "A trench gives infantry cover for no supplies.","Plan trench   T",Action.Trench,0);
+                case Lesson.Research:
+                    if (Game.Own.ResearchComplete)
+                        return ("Choose Skip step to keep going.",status,clock,Action.Pause,0);
+                    GuideMark(Action.Research);
+                    return ("Open Research and choose a study.",status,"Research   U",Action.Research,0);
+                case Lesson.Reports:
+                    GuideMark(Action.Traffic);
+                    return ("Open Radio to check your orders.",status,"Open radio   L",Action.Traffic,0);
+            }
+
+            return OrderPrompt(status);
+        }
+
+        (string task,string hint,string button,Action action,int id) OrderPrompt(string status)
+        {
+            var training=play.Training;
+            var lesson=training.Lesson;
+            bool take=lesson==Lesson.Capture;
+            bool choose=lesson==Lesson.Select || !training.HasUnit;
+            if (!choose && !take && (!Game.Rules.Towns || play.VehiclesOnly))
+                return ("Right-click open ground to move.",play.VehiclesOnly && Game.Rules.Towns ?
+                    "Vehicles can move but cannot take flags." : status,"Find selection",Action.Frame,0);
+
+            if (Game.Rules.Towns && lesson!=Lesson.Select)
+            {
+                var (index,moving)=training.Flag();
+                if (index>=0)
+                {
+                    var town=Game.Towns[index];
+                    bool claiming=take && town.Claimant==Game.Viewer && !town.Receding;
+                    if (claiming || moving!=null || !choose)
+                    {
+                        bool marked=GuideMark(Action.TownLabel,index);
+                        string task=claiming ? Join("Hold ",town.Name," with infantry.") :
+                            moving!=null ? Join(moving.Call," → ",town.Name) :
+                            marked || ExpandedMap ? Join("Right-click ",town.Name," to move there.") : Join("Open Map to find ",town.Name,".");
+                        string tip=town.Contested ? "Contested. Reinforce or try a free flag." :
+                            claiming ? Join(TownState(town),"   ·   Keep infantry inside the circle.") :
+                            moving!=null ? moving.Pending ? "Order sent. Wait for the radio reply." : "En route. Keep infantry there on arrival." :
+                            town.Owner!=0 ? "Clear the rival flag, then hold it for 20s." : "Hold the circle for 20s to earn 1 point/s.";
+                        if (play.Paused && (claiming || moving!=null))
+                        {
+                            GuideMark(Action.Pause);
+                            return (task,"Press Space to let the battle continue.","Resume   Space",Action.Pause,0);
+                        }
+                        // Right-clicking a real town sends a move order. Help only frames it.
+                        if (claiming || moving!=null || marked || ExpandedMap)
+                            return (task,tip,claiming || moving!=null ? "Watch flag" : "View flag",Action.Training,Training.ViewObjective);
+                        GuideMark(Action.Chart);
+                        return (task,tip,"Open map   M",Action.Chart,0);
+                    }
+                }
+                else if (!choose) return ("Right-click open ground to move.",status,"Find selection",Action.Frame,0);
+            }
+            if (choose)
+            {
+                var squad=training.SuggestedSquad();
+                if (squad==null)
+                    return ("Recruit infantry to take ground.","Look for a squad with people available.","Open infantry",Action.Tab,2);
+                if (lesson==Lesson.Select && play.First==squad && play.Selection.Count==1)
+                    return ("Click empty ground, then pick a unit.",status,"Find squad",Action.Training,Training.FindSquad);
+                bool marked=GuideMark(ExpandedMap ? Action.Group : Action.Unit,squad.Id);
+                string tip=take && play.VehiclesOnly ? "Only infantry can hold the objective." :
+                    marked ? "Click the gold-marked badge to select." : "Find squad brings its badge into view.";
+                return (Join("Select ",squad.Call,"."),tip,"Find squad",Action.Training,Training.FindSquad);
+            }
+            return ("Right-click the rival base with infantry.",play.Paused ? status : "Hold it without opposition for 20 seconds.",
+                "Find rival base",Action.Training,Training.ViewObjective);
+        }
+
         void TrainingCard()
         {
             var training=play.Training;
-            if (!ShowsTraining) return;
+            if (!ShowsTraining || !(training.Active || training.Finished)) return;
+            var box=ExpandedMap ? new Rect(12,0,w-Side-24,32) : TrainingBounds;
+            PanelPlate(box,ink);
+            float x=box.x+14,y=box.y;
             if (training.Finished)
             {
-                var line=ExpandedMap ? new Rect(12,0,354,32) : TrainingBounds;
-                PanelPlate(line,ink);
-                Text(training.Confirmation,line.x+14,line.center.y,18,calm,Type.Heavy);
+                Block(box.x,y,3,box.height,calm);
+                Text(training.Confirmation,x,box.center.y,17,calm,Type.Heavy,max:box.width-28);
                 return;
             }
-            if (!training.Active) return;
             int step=training.Current;
-            string label=Join("TRAINING  ",Pair(step+1,training.Count));
+            var cue=LessonPrompt();
+            string count=Pair(step+1,training.Count);
             if (ExpandedMap)
             {
-                // MeasureChart leaves at least 39 px above the layer controls.
-                var strip=new Rect(12,0,w-Side-24,32);
-                PanelPlate(strip,ink);
-                Code(label,strip.x+14,strip.center.y,amber);
-                float column=(strip.width-160)*.5f;
-                Text(training.Detail(step),strip.x+132,strip.center.y,16,paper,max:column);
-                Text(training.Progress(step),strip.xMax-14,strip.center.y,15,ice,align:Align.Right,max:column);
+                // The header leaves 39 px above the layer controls.
+                Code(count,x,box.center.y,amber,14);
+                float width=(box.width-226)*.5f;
+                Text(cue.task,x+47,box.center.y,17,white,Type.Heavy,max:width);
+                Text(cue.hint,x+57+width,box.center.y,16,ice,max:width);
+                StationButton(new Rect(box.xMax-136,y+2,130,28),cue.button,cue.action,cue.id,amber);
                 return;
             }
-            var box=TrainingBounds;
-            PanelPlate(box,ink);
-            Block(box.x,box.y,3,box.height,amber);
-            float x=box.x+14,y=box.y;
-            Text(training.Title(step),x,y+21,20,white,Type.Heavy,max:209);
-            Code(label,box.xMax-13,y+22,amber,12,Align.Right);
-            Text(training.Detail(step),x,y+49,16,paper,max:box.width-26);
-            Text(training.Progress(step),x,y+73,15,ice,max:box.width-26);
-            StationButton(new Rect(x,y+91,132,30),"Skip step",Action.Training,2,paper);
-            StationButton(new Rect(x+139,y+91,185,30),"End training",Action.Training,3,quiet);
+
+            Block(box.x,y,3,box.height,amber);
+            Text(training.Title(step),x,y+23,22,white,Type.Heavy,max:209);
+            Code(Join("TRAINING  ",count),box.xMax-14,y+23,amber,13,Align.Right);
+            float span=box.width-28;
+            float segment=(span+4)/training.Count;
+            for (int i=0;i<training.Count;i++)
+                Block(x+i*segment,y+43,segment-4,4,i==step ? amber : training.Skipped(i) ? quiet : training.Complete(i) ? calm : steel);
+
+            Text(cue.task,x,y+67,18,white,Type.Heavy,max:span);
+            if (training.Lesson==Lesson.Look)
+            {
+                void Key(float left,string keys,string verb,bool done)
+                {
+                    Paint(new Rect(left,y+84,85,24),done?calm:slate);
+                    Text(keys,left+42,y+96,15,done?ink:amber,Type.Heavy,Align.Center);
+                    Text(done?"Done":verb,left+94,y+96,16,done?calm:paper,Type.Heavy);
+                }
+                Key(x,"W A S D","Pan",training.Panned);
+                Key(x+159,"Wheel   + / −","Zoom",training.Zoomed);
+            }
+            else Text(cue.hint,x,y+95,16,ice,max:span);
+            var help=new Rect(x,y+116,142,30);
+            bool hot=Hitbox(help,cue.action,training.Lesson==Lesson.Look ? cue.hint : null,cue.id);
+            Paint(help,hot?white:amber);
+            Text(cue.button,help.center.x,help.center.y,16,ink,Type.Heavy,Align.Center,max:help.width-10);
+            TextLink(new Rect(help.xMax+4,help.y,78,30),"Skip step",Action.Training,2,paper,"Retry skipped steps from F1 → Training");
+            TextLink(new Rect(help.xMax+82,help.y,102,30),"End training",Action.Training,3,quiet,"Keep your progress for later");
         }
 
         internal void TrainingPage(Rect box)
@@ -112,10 +281,15 @@ namespace Siltline
             }
             if (!training.Available) return;
             float bottom=box.yMax-50;
-            Text(done?"Replay starts the checklist over.":"Skip any step or end training and resume later.",
+            Text(done && training.HasSkipped ? "Retry keeps the steps you finished." : done ? "Replay starts all eight steps again." : "You can end training and resume later.",
                 x,bottom+25,18,quiet,max:box.width-470);
             var primary=new Rect(box.xMax-230,bottom,230,50);
-            if (done) Button(primary,"Replay training",Action.Training,true,1);
+            if (done)
+            {
+                Button(primary,"Replay training",Action.Training,!training.HasSkipped,1);
+                if (training.HasSkipped)
+                    Button(new Rect(primary.x-212,bottom,198,50),"Retry skipped",Action.Training,true,Training.RetrySkipped);
+            }
             else
             {
                 Button(primary,training.Active || training.Completed>0?"Resume training":"Start training",Action.Training,true);

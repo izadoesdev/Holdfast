@@ -2007,8 +2007,28 @@ namespace Siltline
             if (!Training.Available) { Notify(Training.SoloOnly); return; }
             if (id==2) { Training.Skip(); return; }
             if (id==3) { Training.End(); return; }
-            if (id is not (0 or 1) || Menu is not (Panel.Main or Panel.Guide or Panel.Field)) return;
-            if (id==1) Training.Clear();
+            if (id==Training.ViewObjective)
+            {
+                if (Menu!=Panel.Field || !Training.Active || Training.Lesson is not (Training.Step.Move or Training.Step.Capture)) return;
+                if (!Game.Rules.Towns) Act(Action.Enemy);
+                else
+                {
+                    int index=Training.Flag().index;
+                    if (index>=0) Act(Action.Town,index);
+                }
+                return;
+            }
+            if (id==Training.FindSquad)
+            {
+                if (Menu!=Panel.Field || !Training.Active || Training.SuggestedSquad() is not Group squad) return;
+                Cancel();
+                BeginNavigation();
+                Rig.Frame(squad.Position);
+                return;
+            }
+            if (id is not (0 or 1 or Training.RetrySkipped) || Menu is not (Panel.Main or Panel.Guide or Panel.Field)) return;
+            if (id==Training.RetrySkipped && !Training.HasSkipped) return;
+            if (id!=0) Training.Clear(skippedOnly:id==Training.RetrySkipped);
             if (Training.Current==Training.Count) return;
             if (AtTitle)
             {

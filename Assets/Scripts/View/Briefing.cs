@@ -230,7 +230,7 @@ namespace Siltline
             if (action==Action.Training)
             {
                 bool fresh=training.Completed==0;
-                string key=fresh?Phrase("{0} STEPS",training.Count):Join(Number(training.Completed)," / ",Number(training.Count));
+                string key=fresh?"GUIDED BATTLE":Join(Number(training.Completed)," / ",Number(training.Count));
                 Code(key,box.xMax-52,box.center.y,focused?ground:fresh?amber:quiet,15,Align.Right);
             }
             else if (action==Action.Updates)
@@ -460,9 +460,9 @@ namespace Siltline
                 "The host picks the district, rules and teams.",
                 "Use F5 to scan again or paste the host's address."),
             ("Training",29,Picture(Role.Engineer),"Learn in a battle",
-                "Choose Learn to play for eight steps in a solo match.",
-                "Press F1 to look up controls or return to training.",
-                "Use Audio settings to hear only urgent radio calls."),
+                "Learn to play guides you to your first flag.",
+                "Follow the gold marks. You give every order.",
+                "Use F1 → Training to practise steps you skipped."),
             ("Snow",28,Picture(Role.Mole),"Tracks across the snow",
                 "Look closely at the ground on Frostmill and White Basin.",
                 "Boots kick up powder. Tyres press ridges into the snow.",

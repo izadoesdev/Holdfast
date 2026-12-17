@@ -13,7 +13,8 @@ On Windows, run **Holdfast-Windows.exe** and choose a new folder.
 Open **Holdfast.exe** in that folder to play again.
 Existing players can select **Updates** from the title screen.
 
-Start with **Learn to play** on the title screen or open the [player manual](MANUAL.md).
+Choose **Learn to play** to lead your first squad to a flag in a guided solo battle.
+**F1 → Training** lets you resume or retry skipped steps. See [Your first battle](MANUAL.md#your-first-battle).
 
 On the development Mac, **Play Holdfast** opens `Builds/Local/Holdfast.app`.
 **Play Siltline** still opens the earlier game.

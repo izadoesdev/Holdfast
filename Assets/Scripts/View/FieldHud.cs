@@ -623,9 +623,10 @@ namespace Siltline
                 }
             }
             FieldBar();
-            TrainingCard();
             if (!companyHidden) Sidebar();
             if (chart.width>0) Map();
+            // Coach the actual final hit rectangles, including labels displaced on the map.
+            TrainingCard();
             if (ExpandedMap || ResearchOpen)
             {
                 if (ExpandedMap && play.Mode==Tool.AimMission) Placement();

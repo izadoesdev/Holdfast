@@ -1815,6 +1815,67 @@ namespace Siltline
             opacity=1;
         }
 
+        static readonly Vector2[] demoOffsets={ new(-6,14),new(3,14),new(-15,7),new(-16,0),new(-9,18),new(2,18) };
+        readonly List<Vector2> demoDrag=new(2),demoRoute=new(8);
+        (int frame,int tick,TrenchShape shape) demoAt=(-2,-1,default);
+        float demoStart;
+
+        bool DemoDragValid()
+        {
+            if (Game.GroundAt(Works.Trench,demoDrag[0])!=null ||
+                Game.PlanLine(Game.Own,Works.Trench,demoDrag,out _,out var from,out var to,demoRoute,shape:play.Shape)!=null ||
+                from.Attached || to.Attached) return false;
+            foreach (var p in demoRoute)
+                if (!play.View.ShowsBlast(p.World(Game.Map.Elevation(p)+1))) return false;
+            return true;
+        }
+
+        void TrenchDemo(float bottom)
+        {
+            var home=Game.Sites[0];
+            if (home.Lost || home.Capture>0 || Game.BuildError(Works.Trench)!=null ||
+                play.Rig.Gliding || play.Rig.Steered || play.Rig.ManuallyZoomed) return;
+            var area=Grow(Rect.MinMaxRect(0,Mathf.Max(TrainingBounds.yMax,ticker.yMax),w-Side,bottom),-16);
+            bool OnGround(Vector2 p,out Vector2 at) => Project(p.World(Game.Map.Elevation(p)),out at) && area.Contains(at);
+
+            // Pick once on entry. Recheck only that stroke as the battle changes.
+            bool pick=Time.frameCount>demoAt.frame+1 || demoAt.shape!=play.Shape;
+            bool check=pick || Game.Ticks!=demoAt.tick;
+            demoAt=(Time.frameCount,Game.Ticks,play.Shape);
+            if (pick)
+            {
+                demoStart=Time.unscaledTime;
+                foreach (var offset in demoOffsets)
+                {
+                    var center=home.Position+play.Rig.Right*offset.x+play.Rig.North*offset.y;
+                    FieldGame.DigPath(center,play.Rig.Right,demoDrag);
+                    if (OnGround(demoDrag[0],out _) && OnGround(demoDrag[1],out _) && DemoDragValid()) break;
+                    demoDrag.Clear();
+                }
+            }
+            else if (check && demoDrag.Count>0 && !DemoDragValid()) demoDrag.Clear();
+            if (demoDrag.Count==0 || !OnGround(demoDrag[0],out var a) || !OnGround(demoDrag[1],out var b) ||
+                (b-a).sqrMagnitude<48*48) return;
+
+            // Show the hand's straight motion. The real preview owns the bends and verdict.
+            float phase=Mathf.Repeat(Time.unscaledTime-demoStart,2.4f);
+            float t=play.MenuMotion ? Mathf.SmoothStep(0,1,(phase-.3f)/1.4f) : 1;
+            if (!OnGround(Vector2.Lerp(demoDrag[0],demoDrag[1],t),out var tip)) return;
+            if (!play.OverHud && Battlefield.DistanceToLine(mouse,a,b)<22)
+            {
+                if (PlacementBlocked) return;
+                opacity=.32f;
+            }
+            Trace(a,b,Fade(paper,.55f),1.5f);
+            Trace(a,tip,amber,2.5f);
+            ArrowHead(b,(b-a).normalized,amber,12);
+            Dot(a,17,ink);
+            Dot(a,15,amber,true);
+            Dot(tip,12,ink);
+            Dot(tip,8,white);
+            opacity=1;
+        }
+
         void Placement()
         {
             if (play.Mode==Tool.AimMission)
@@ -1882,6 +1943,8 @@ namespace Siltline
             // Keep the quote and both instructions anchored as the preview changes.
             float width=Mathf.Min(840,w-Side-24);
             var box=new Rect((w-Side-width)*.5f,row-16,width,54);
+            if (palette.width>0 && play.Training.LearningBuild && !play.Dragging && !play.Linking)
+                TrenchDemo(box.y);
             float left=box.x+14, middle=box.x+236, right=box.xMax-14;
             var (action,help)=PlacementGuide(length);
             string crew=invalid || play.OverHud || play.Conversion!=null || play.AccessLength>0 ? null : PlacementCrew(length);

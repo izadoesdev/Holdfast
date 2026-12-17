@@ -126,24 +126,37 @@ namespace Siltline
             var lab=new Rect(page.xMax-476,page.y+2,306,62);
             Icon(Insignia(StudySubject(active.Node).Family),page.x,page.y+6,30,amber);
             Text(Join(discipline," research"),page.x+40,page.y+21,30,white,Type.Heavy,max:lab.x-page.x-56);
-            Text(rewardHelp,page.x,page.y+52,16,paper,max:lab.x-page.x-12);
+            bool learning=play.Training.LearningResearch, accepted=play.Training.ResearchQueued;
+            if (learning || accepted)
+            {
+                string cue=accepted ? "Step complete   ·   U to return to the field" :
+                    force.ResearchComplete ? "Press U, then choose Skip step." : "Training   ·   You can queue without a lab.";
+                Text(cue,page.x,page.y+52,17,accepted?calm:amber,Type.Heavy,max:lab.x-page.x-12);
+            }
+            else Text(rewardHelp,page.x,page.y+52,16,paper,max:lab.x-page.x-12);
             ResearchLab(lab,force.HasLab);
             float end=page.xMax-70;
             Text(Phrase("{0} RP",force.ResearchPoints),end,page.y+24,28,amber,Type.Mono,Align.Right,.22f,max:end-lab.xMax-6);
             Text("Available",end,page.y+57,17,paper,align:Align.Right);
             var close=new Rect(page.xMax-44,page.y+5,44,44);
             ToolIcon(close,15,Action.Research,"Close research   U or Esc");
-            Border(close,steel);
-            Code("ESC",close.center.x,page.y+64,quiet,11,Align.Center);
+            Border(close,accepted?calm:steel,accepted?2:1);
+            Code(accepted?"U":"ESC",close.center.x,page.y+64,accepted?calm:quiet,accepted?14:11,Align.Center);
 
-            ResearchPlan(new Rect(page.x,page.y+74,width,98),force);
             if (ResearchFocus is Tech target && force.Learned(target)) ResearchFocus=null;
+            ResearchNode suggestion=null;
+            if (learning && force.PlannedStudies.Count==0)
+            {
+                var first=ResearchFocus is Tech focus ? ResearchNode.For(focus) : active.Node;
+                if (!force.Learned(first.Id) && first!=force.ActiveStudy) suggestion=first;
+            }
+            ResearchPlan(new Rect(page.x,page.y+74,width,98),force,suggestion);
             var tree=new Rect(page.x,page.y+186,width,height-232);
             float gap=Mathf.Clamp(tree.width/active.Columns*.115f,17,34);
             float column=(tree.width+gap)/active.Columns;
             float row=(tree.height+14)/active.Rows;
             hoveredStudy=null;
-            DrawPath(active,tree.x,tree.y,column,row,gap);
+            DrawPath(active,tree.x,tree.y,column,row,gap,ResearchFocus??suggestion?.Id);
 
             float y=page.yMax-18;
             Block(page.x,y-21,width,1,steel);
@@ -175,7 +188,7 @@ namespace Siltline
             return null;
         }
 
-        void ResearchPlan(Rect box,Force f)
+        void ResearchPlan(Rect box,Force f,ResearchNode suggestion)
         {
             PanelPlate(box,ink);
             var job=new Rect(box.x+10,box.y+5,Mathf.Min(600,box.width-292),40);
@@ -201,7 +214,8 @@ namespace Siltline
                 if (!done)
                 {
                     x+=Length(status,18,Type.Heavy)+12;
-                    Text("Select a study or use Auto.",x,job.center.y,17,paper,max:job.xMax-x);
+                    Text(play.Training.LearningResearch ? "Studies need a lab and RP. Auto can pick for you." :
+                        "Select a study or use Auto.",x,job.center.y,17,paper,max:job.xMax-x);
                 }
             }
 
@@ -221,7 +235,11 @@ namespace Siltline
             if (list.Count==0)
             {
                 Text("Empty",row.x+2,row.y+28,14,quiet);
-                Text("Pick any study. Its prerequisites will be added first.",row.x+95,row.center.y,16,paper);
+                if (suggestion!=null)
+                    Text(Join("Click ",suggestion.Name," to queue it.   On completion   →   ",suggestion.BenefitFor(f.Faction)),
+                        row.x+95,row.center.y,18,ice,Type.Heavy,max:row.width-95);
+                else if (!play.Training.ResearchQueued && (!play.Training.LearningResearch || !f.ResearchComplete))
+                    Text("Pick any study. Its prerequisites will be added first.",row.x+95,row.center.y,16,paper);
                 return;
             }
             Text(f.StudyQueuePaused || !f.HasLab ? "On resume" : "Est. finish",row.x+2,row.y+28,14,quiet,max:82);
@@ -322,7 +340,7 @@ namespace Siltline
             }
         }
 
-        void DrawPath(StudyPath path,float x,float y,float column,float row,float gap)
+        void DrawPath(StudyPath path,float x,float y,float column,float row,float gap,Tech? focus)
         {
             var box=new Rect(x,y+(path.Rows-1)*row/2,column-gap,row-14);
             float top=y;
@@ -337,10 +355,10 @@ namespace Siltline
                 var point=new Vector2(x+column-3,to);
                 Stroke(point+new Vector2(-6,5),point,2,line);
                 Stroke(point+new Vector2(-6,-5),point,2,line);
-                DrawPath(child,x+column,top,column,row,gap);
+                DrawPath(child,x+column,top,column,row,gap,focus);
                 top+=child.Rows*row;
             }
-            StudyCard(box,path.Node,ResearchFocus==path.Node.Id);
+            StudyCard(box,path.Node,focus==path.Node.Id);
         }
 
         void ResearchLab(Rect r,bool lab)

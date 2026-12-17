@@ -62,14 +62,14 @@ Training starts a Town Control battle on Easy from the title screen.
 Press **Space** to pause while you look around or give orders. Press it
 again so teams can move and deliveries can arrive.
 
-1. **Look around.** Pan with **WASD** and zoom with the wheel. Press **Home** if you lose sight of FOB Alder.
-2. **Select a unit.** Click one of your units near **FOB Alder** or choose one in **Units**. Its name appears on the unit card.
-3. **Move your selection.** Right-click open ground nearby. Watch for the order marker and the unit's reply.
-4. **Recruit a squad.** The first delivery is due about 15 seconds into play. Once you have six people and 85 supplies, press **R** for **Recruit → Infantry**, then **1**. Look for the squad in the queue.
-5. **Start construction.** Press **T** and drag a short line across clear ground near the base. Release when the preview is green. A trench costs work time alone.
-6. **Plan research.** Press **U**, pick a branch and click a study. You can queue it before you have a lab. **Auto** also counts. Press **U** again to see the next step.
-7. **Read the radio log.** Press **L**. Choose **Show** to visit a report with a location, or press **L** again to close the log.
-8. **Take a flag.** Select infantry, open **Map** with **M** and right-click a neutral flag's name. Let the clock run. The flag label reads **Yours** once your side holds it alone for 20 seconds.
+1. **Find your bearings.** Pan with **WASD** and zoom with the wheel or **+ / −**. The card checks off each control as you use it. **Home** returns to base.
+2. **Pick a squad.** Use **Find squad** to move the camera. Click the badge marked in gold, or choose a unit in **Units**.
+3. **Send infantry to a flag.** Open **Map** with **M**. Right-click the suggested flag's name to send the squad. **View flag** just moves the camera. Press **M** again to close the map.
+4. **Recruit while they march.** Press **R** for **Recruit → Infantry**, then **1**. If you're short of people or supplies, check the next delivery on the card and let the clock run. The step counts when the order enters the queue.
+5. **Dig a trench.** Press **T** near the base. Follow the gold example when it appears, or drag your own line across clear ground. Release on green. Digging takes time but costs no supplies.
+6. **Choose a study.** Press **U**. The highlighted study shows what your faction gains. Queue it, choose another or use **Auto**. Research needs a lab and RP to start. Press **U** to return.
+7. **Check the radio.** Press **L** to read the squad's reply. Choose **Show** to visit a report with a location, or press **L** again to close the log.
+8. **Hold the flag.** Follow the squad's progress on the card. Keep infantry alone in the circle for 20 seconds to take a neutral flag. Each uncontested flag earns a point per second.
 
 Finish the checklist and keep playing for the win. **F1 → Training** shows
 your progress and lets you start training in an existing solo battle.
@@ -79,7 +79,8 @@ complete the selection step.
 Use **Skip step** or **End training** on the card in the field.
 In a base mode the final step is to take an enemy base.
 **Resume training** on the title screen starts a fresh battle at your next
-step. **Replay training** starts the checklist over.
+step. Once you reach the end, **F1 → Training → Retry skipped** keeps
+your completed steps. **Replay training** starts the checklist over.
 
 ## Objectives and modes
 
