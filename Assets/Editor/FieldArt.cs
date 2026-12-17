@@ -75,9 +75,11 @@ namespace Siltline.Editor
                 var remaps = importer.GetExternalObjectMap();
                 void Bind(string name)
                 {
+                    // Blender numbered these duplicate slots. Unity still needs the literal FBX key.
+                    var key = new AssetImporter.SourceAssetIdentifier(typeof(Material), name);
+                    if (name is "VehicleWorks.001" or "Field colors.001") name = name[..^4];
                     if (!materials.TryGetValue(name, out var paint))
                         materials.Add(name, paint = PreparePaint(name, glazing));
-                    var key = new AssetImporter.SourceAssetIdentifier(typeof(Material), name);
                     if (remaps.TryGetValue(key, out var current) && current == paint) return;
                     importer.AddRemap(key, paint);
                     changed = true;

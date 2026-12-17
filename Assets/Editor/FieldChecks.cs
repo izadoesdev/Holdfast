@@ -782,6 +782,12 @@ namespace Siltline.Editor
             static GameObject EditorSite(string model) =>
                 AssetDatabase.LoadAssetAtPath<GameObject>($"{FieldArt.EditorModels}/{model}.fbx");
             var works=Resources.Load<Material>("Field/Materials/VehicleWorks");
+            foreach (var (model,paint) in new[]{("Ambulance",works),("FreeDistrictBus",Resources.Load<Material>("Field/Company"))})
+            {
+                var vehicle=Resources.Load<GameObject>("Field/Models/"+model);
+                Require(vehicle && paint && vehicle.GetComponentInChildren<MeshRenderer>()?.sharedMaterial==paint,
+                    model+" did not use its shared vehicle paint");
+            }
             foreach (var name in new[]{"Barracks","MotorPool","Watchtower"})
             {
                 Require(!Array.Exists(Blueprint.Catalog,p=>p.Model==name),name+" needs a player model");
