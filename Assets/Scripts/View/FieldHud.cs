@@ -654,8 +654,9 @@ namespace Siltline
             if (hint == null && play.HoveredWork != null && !play.OverHud && !pointerOnPanel)
             {
                 var work=play.HoveredWork;
-                hint=Join(work.Label,"  /  ",WorkLabel(work),
-                    "  /  Delete cancels");
+                // The line marker already shows progress and cancellation clear of the stroke.
+                if (!work.Line || !slots.TryGetValue(JobKey|work.Ticket,out var marker) || marker.Frame!=labelFrame)
+                    hint=Join(work.Label,"  /  ",WorkLabel(work),"  /  Delete cancels");
             }
             if (hint==null && play.Prefs.Hints.Enabled && !pointerOnPanel && !play.Dragging && !play.Aiming &&
                 play.Hovered is Group squad && (uint)play.HoveredMember<squad.Reports.Length)

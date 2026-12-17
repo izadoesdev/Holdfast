@@ -1452,10 +1452,12 @@ namespace Siltline
             const float width=400;
             Text(layout.Name,x,y+16,29,white,Type.Heavy,max:215);
             Text(MatchRules.Title(rules.Mode),x+width,y+17,22,ice,Type.Heavy,Align.Right,max:175);
-            var map=new Rect(x,y+47,width,width*.8f);
+            Text("Salt Market is at the centre of Red Salt.",x,y+43,18,ice,max:width);
+            // Keep the last legend row at the same height with two or four armies.
+            float mapWidth=rules.TeamCount>2 ? 375 : 395;
+            var map=new Rect(x+(width-mapWidth)*.5f,y+62,mapWidth,mapWidth*.8f);
             DistrictChart(map,layout,rules);
             Border(map,steel);
-            Text("Salt Market is at the centre of Red Salt.",x,y+392,18,ice,max:width);
             Text(Objective(rules,layout),x,y+427,22,white,Type.Heavy,max:width);
             Text(ObjectiveDetail(rules,layout),x,y+456,18,paper,max:width);
             Text(rules.Towns ? Phrase("Hold a neutral flag with infantry for {0}s.",Town.Seconds) :
