@@ -739,7 +739,8 @@ namespace Siltline
         }
 
         bool Marker(Vector2 point,string title,string status,int icon,Color32 tint,Action action,int id,
-                    Rect bounds,int key,bool onChart=false,float rise=16,float alpha=1,HostLine? host=null,bool buildingReport=false)
+                    Rect bounds,int key,bool onChart=false,float rise=16,float alpha=1,HostLine? host=null,bool buildingReport=false,
+                    Assignment line=null)
         {
             if (alpha<=.01f) return false;
             string number=action==Action.Unit || (action==Action.Group && onChart) ? Game.OwnGroups[id].Number : null;
@@ -762,6 +763,23 @@ namespace Siltline
             if (rows!=null) height+=(rows.Length-1)*ReportStep;
             slots.TryGetValue(key,out var slot);
             bool fresh=slot.Frame<labelFrame-1 || !slot.Placed;
+            if (line!=null)
+            {
+                // Follow the advancing face without gliding the label across a bend.
+                if (fresh) slot.Index=1;
+                if (!LineLabel(line.Path,line.Plan,point,bounds,length,height,ref slot.Index,out var box))
+                {
+                    slots.Remove(key);
+                    Dot(point,10,ink);
+                    Dot(point,6,tint);
+                    return false;
+                }
+                slot.Placed=true;
+                slot.Frame=labelFrame;
+                reserved.Add(Grow(box,3));
+                QueueLabel(box);
+                return true;
+            }
             bool again=slot.Frame==labelFrame;
             int chosen=-1;
             // Stay while the place is clear; a small overlap at the edge is tolerated.
@@ -871,17 +889,22 @@ namespace Siltline
                 opacity=1;
                 return false;
             }
-            slot.Drawn=true;
-            slot.Attach=new Vector2(Mathf.Clamp(point.x,r.x,r.xMax),Mathf.Clamp(point.y,r.y,r.yMax));
-            slots[key]=slot;
-            var end=new Vector2(Mathf.Clamp(point.x,r.x+6,r.xMax-6),Mathf.Clamp(point.y,r.y,r.yMax));
-            Stroke(point,end,2.8f,shadow);
-            Stroke(point,end,1.1f,tint);
-            Dot(point,7,ink);
-            Dot(point,4,tint);
-            opacity=1;
-            labels.Add((r,title,status,rows,number,icon,tint,action,id,alpha,host));
+            QueueLabel(r);
             return true;
+
+            void QueueLabel(Rect box)
+            {
+                slot.Drawn=true;
+                slot.Attach=new Vector2(Mathf.Clamp(point.x,box.x,box.xMax),Mathf.Clamp(point.y,box.y,box.yMax));
+                slots[key]=slot;
+                var end=new Vector2(Mathf.Clamp(point.x,box.x+6,box.xMax-6),slot.Attach.y);
+                Stroke(point,end,2.8f,shadow);
+                Stroke(point,end,1.1f,tint);
+                Dot(point,7,ink);
+                Dot(point,4,tint);
+                opacity=1;
+                labels.Add((box,title,status,rows,number,icon,tint,action,id,alpha,host));
+            }
         }
 
         void PaintLabels()
@@ -1263,12 +1286,20 @@ namespace Siltline
                 }
             foreach(var job in Game.WorksInProgress)
             {
-                if(!Project(job.Focus.World(Game.Map.Natural(job.Focus)+1.8f),out var at)) continue;
-                Marker(at,job.Label,play.HoveredWork==job ? Phrase("Del cancels / {0} supplies back",job.CancellationRefund) :
-                    WorkLabel(job),
+                var focus=job.Focus;
+                bool inspect=play.HoveredWork==job;
+                if (!Project(focus.World(Game.Map.Natural(focus)+(job.Line ? .1f : 1.8f)),out var at))
+                {
+                    if (!inspect || !job.Line) continue;
+                    at=mouse;
+                }
+                string title=inspect && job.Line ? Join(job.Label,"  /  ",WorkLabel(job)) : job.Label;
+                string status=!inspect ? WorkLabel(job) : job.Line && job.CancellationRefund==0 ? "Delete to cancel" :
+                    Phrase("Del cancels / {0} supplies back",job.CancellationRefund);
+                Marker(at,title,status,
                     Glyph(job.Type),amber,job.Type==Works.Outpost?Action.PlanWatch:job.Building!=null?Action.Structure:Action.Block,
                     job.Type==Works.Outpost?job.Ticket:job.Building?.Id??0,
-                    bounds,JobKey|job.Ticket);
+                    bounds,JobKey|job.Ticket,line:job.Line ? job : null);
             }
             foreach (var g in Units)
             {
@@ -1776,7 +1807,7 @@ namespace Siltline
             return strip.y;
         }
 
-        void BuildStrip(Rect box,int length)
+        void BuildStrip(Rect box,int length,string quote)
         {
             TopPlate(box);
             Hitbox(box,Action.Block);
@@ -1810,13 +1841,57 @@ namespace Siltline
             }
             var (action,help)=PlacementGuide(length);
             if (play.BuildPending) (action,help)=(WaitingForHost,"Your order has been sent");
+            else if (quote!=null) help=quote;
             else if (!play.Dragging && !PlacementBlocked && play.PriorityMessage && play.Message!=null)
                 help=play.Message;
             Text(action,box.x+14,box.y+18,17,PlacementBlocked?accent:white,Type.Heavy,max:right-box.x-20);
             Text(help,box.x+14,box.y+40,15,ice,max:right-box.x-20);
         }
 
-        void BuildCursor(float bottom,int length,Color32 color)
+        // The pointer can be far from a snapped end. Keep the whole projected
+        // ribbon clear, including short bends and long legs between samples.
+        readonly List<Vector2> screenLine=new(64);
+        // Default to the upper right for the price and lower left for work in progress.
+        static readonly Vector2[] labelSides={ new(1,-1),new(-1,1),Vector2.up,Vector2.down,
+            Vector2.right,Vector2.left,new(1,1),new(-1,-1) };
+        int cursorSide;
+
+        bool LineLabel(List<Vector2> path,Blueprint plan,Vector2 point,Rect bounds,float width,float height,
+            ref int preferred,out Rect box)
+        {
+            screenLine.Clear();
+            foreach (var p in path)
+            {
+                Place(p.World(Game.Map.Natural(p)+.1f),out var at);
+                screenLine.Add(at);
+            }
+            float radius=plan.Radius*h/play.Rig.Span+6;
+            float gap=Mathf.Max(28,radius+8);
+            // Keep the same side while the pointer moves or the quote gains an error row.
+            for (int attempt=-1;attempt<labelSides.Length*4;attempt++)
+            {
+                if (attempt==preferred) continue;
+                int index=attempt<0 ? preferred : attempt;
+                int direction=index%labelSides.Length, row=index/labelSides.Length;
+                var side=labelSides[direction];
+                float distance=gap+row*(height+12);
+                float x=point.x+side.x*(distance+width*.5f)-width*.5f;
+                float y=point.y+side.y*(distance+height*.5f)-height*.5f;
+                box=Snap(new Rect(Mathf.Clamp(x,bounds.x,bounds.xMax-width),
+                    Mathf.Clamp(y,bounds.y,bounds.yMax-height),width,height));
+                if (Grow(box,22).Contains(point) || !Clear(Grow(box,3))) continue;
+                var margin=Grow(box,radius);
+                int i=screenLine.Count-1;
+                while (i>0 && !SpanIn(margin,screenLine[i-1],screenLine[i],out _,out _)) i--;
+                if (i>0) continue;
+                preferred=direction;
+                return true;
+            }
+            box=default;
+            return false;
+        }
+
+        string BuildCursor(float bottom,int length,Color32 color)
         {
             var plan=play.Plan;
             string title=plan.Name;
@@ -1849,19 +1924,36 @@ namespace Siltline
             if (reason!=null) width=Mathf.Max(width,Length(reason,15,Type.Heavy));
             width=Mathf.Clamp(width+26,174,430);
             float height=reason==null ? 53 : 75;
-            float x=mouse.x+28;
-            if (x+width>w-Side-8) x=mouse.x-width-28;
-            float y=mouse.y+24;
-            if (y+height>bottom-8) y=mouse.y-height-24;
-            float top=x+width>w-DockWidth ? DrawerTop : BarHeight;
-            if (ShowsTraining && (play.Training.Active || play.Training.Finished) && x<TrainingBounds.xMax)
-                top=Mathf.Max(top,TrainingBounds.yMax);
-            var pill=new Rect(Mathf.Max(8,x),Mathf.Clamp(y,top+6,bottom-height-6),width,height);
+            Rect pill;
+            bool training=ShowsTraining && (play.Training.Active || play.Training.Finished);
+            if (length>0 && play.PreviewRoute is { Count:>1 } path)
+            {
+                reserved.Add(fieldControls);
+                if (training) reserved.Add(TrainingBounds);
+                var bounds=Rect.MinMaxRect(8,objectiveBounds.yMax+VoteSpace+6,w-Side-8,bottom-8);
+                // A tight loop at maximum zoom can fill the field. Use the strip then.
+                if (!LineLabel(path,plan,mouse,bounds,width,height,ref cursorSide,out pill))
+                    return Join(title,"  ·  ",price);
+                Debug.Assert(!pill.Contains(mouse) && pill.yMax<bottom && !pill.Overlaps(fieldControls) &&
+                    (!training || !pill.Overlaps(TrainingBounds)), "Line quote obscures the pointer or a control");
+            }
+            else
+            {
+                cursorSide=0;
+                float x=mouse.x+28;
+                if (x+width>w-Side-8) x=mouse.x-width-28;
+                float y=mouse.y+24;
+                if (y+height>bottom-8) y=mouse.y-height-24;
+                float top=x+width>w-DockWidth ? DrawerTop : BarHeight;
+                if (training && x<TrainingBounds.xMax) top=Mathf.Max(top,TrainingBounds.yMax);
+                pill=new Rect(Mathf.Max(8,x),Mathf.Clamp(y,top+6,bottom-height-6),width,height);
+            }
             TopPlate(pill);
             Block(pill.x,pill.y,3,pill.height,color);
             Text(title,pill.x+12,pill.y+16,16,white,Type.Heavy,max:width-20);
             Text(price,pill.x+12,pill.y+37,15,ice,max:width-20);
             if (reason!=null) Text(reason,pill.x+12,pill.y+58,15,accent,Type.Heavy,max:width-20);
+            return null;
         }
 
         static readonly Vector2[] demoOffsets={ new(-6,14),new(3,14),new(-15,7),new(-16,0),new(-9,18),new(2,18) };
@@ -1990,8 +2082,8 @@ namespace Siltline
             }
             if (plan.Type==Works.Trench && play.Training.LearningBuild && !play.Dragging && !play.Linking)
                 TrenchDemo(palette.y);
-            BuildStrip(palette,length);
-            if (!play.OverHud && !play.BuildPending) BuildCursor(palette.y,length,color);
+            string quote=!play.OverHud && !play.BuildPending ? BuildCursor(palette.y,length,color) : null;
+            BuildStrip(palette,length,quote);
         }
     }
 }
