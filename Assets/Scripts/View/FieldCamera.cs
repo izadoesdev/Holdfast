@@ -48,8 +48,7 @@ namespace Siltline
         public bool Turning => turning;
         public bool Anchored => zoomAt.HasValue;
         public float Pivot => pivot;
-        // This frame's wheel: what the device sent, what zoomed, and how it was read.
-        public float RawWheel { get; private set; }
+        // This frame's zoom and how the wheel was read.
         public float AppliedWheel { get; private set; }
         public WheelKind Wheel { get; private set; }
         // Seconds the view has moved with no deliberate input and no recent command.
@@ -282,6 +281,8 @@ namespace Siltline
         {
             if (!surveying) return;
             surveying=false;
+            // A held map key must not steer the field or interrupt a Locate command.
+            if (!AirCenter.HasValue) QuarantineInput();
             AirCenter=null;
             applied=default;
             Apply();
@@ -470,6 +471,11 @@ namespace Siltline
         public void Halt()
         {
             CancelNavigation();
+            QuarantineInput();
+        }
+
+        void QuarantineInput()
+        {
             heldAtHalt.Clear();
             Quarantine(Keyboard.current,true);
             gestureAnchored = false;
@@ -524,6 +530,7 @@ namespace Siltline
         // drag, so no camera drag may start; the wheel still zooms.
         public CameraInput Update(float dt, bool overPanel, bool pointerBusy, bool survey=false)
         {
+            if (!survey) EndSurveyShot();
             var key = Keyboard.current;
             var mouse = Mouse.current;
             var input = new CameraInput { Pointer = mouse?.position.ReadValue() ?? Vector2.zero };
@@ -551,13 +558,12 @@ namespace Siltline
                 input.Fast = (Held(key,Key.LeftShift) | Held(key,Key.RightShift)) != 0;
             }
             else heldAtHalt.Clear();
-            RawWheel = AppliedWheel = 0;
+            AppliedWheel = 0;
             Wheel = WheelKind.None;
             if (mouse != null)
             {
                 // The player's scroll direction setting applies before anything reads the wheel.
                 float wheel = mouse.scroll.ReadValue().y * (ReverseWheel ? -1 : 1);
-                RawWheel = wheel;
                 // A new gesture: after a pause, a reversal, a wheel notch, or fingers
                 // back on the pad while a tail still runs.
                 bool wasTail = falling >= TailAfter;

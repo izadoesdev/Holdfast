@@ -1602,6 +1602,7 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Control));
                 Require(hud.ExpandedMap ? null : "Control map did not open");
                 Save(lens,target,"ControlMap");
+                var returnFromSupply=SteadyField(field);
                 yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Supply));
                 Point(mouse,new Vector2(8,24));
                 yield return null;
@@ -1618,6 +1619,13 @@ namespace Siltline
                 var center=hud.ControlCenter(Action.Map);
                 var sample=center+new Vector2(131,0);
                 float extent=Vector2.Distance(hud.ToMap(center),hud.ToMap(sample));
+                Point(mouse,center,.1f);
+                yield return null;
+                survey("Scroll carried out of the Supply menu");
+                Point(mouse,center,field.Rig.ReverseWheel ? 1 : -1);
+                yield return null;
+                Require(Vector2.Distance(hud.ToMap(center),hud.ToMap(sample))>extent ? null : "Fresh wheel missed Supply");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,0));
                 Vector2 Overhead(Vector2 p) => lens.WorldToScreenPoint(p.World(0));
                 Require(Vector2.Distance(hud.ToMap(Overhead(post.Position)),post.Position)<.05f?
                     null:"Supply map and field positions disagree");
@@ -1708,11 +1716,16 @@ namespace Siltline
                 yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.CancelSupply,hauler.SupplyTicket));
                 Require(game.SupplyFor(hauler)==null ? null : "Failed to detach truck");
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(mapKeys,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.D));
+                yield return null;
                 CaptureTarget(lens,target);
                 compactMap.Release();
                 Destroy(compactMap);
                 field.Act(Action.Chart);
                 for (int i=0;i<5;i++) yield return null;
+                returnFromSupply("Exit Supply while resizing with a held pan key");
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(mapKeys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post)));
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyPost,f.Sites.IndexOf(post)));
                 var trip=game.SupplyFor(hauler);

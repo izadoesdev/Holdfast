@@ -57,7 +57,9 @@ namespace Siltline
 
         internal void SteerSupply(CameraInput input,float dt)
         {
-            if (dragTruck!=null || input.Pan==Vector2.zero && input.KeyZoom==0) return;
+            if (dragTruck!=null) return;
+            if (input.Wheel!=0) ZoomSupply(input.Pointer,Mathf.Clamp(input.Wheel,-1,1));
+            if (input.Pan==Vector2.zero && input.KeyZoom==0) return;
             tracking=false;
             float speed=supplyWindow.height*play.Rig.PanSpeed*(input.Fast?play.Rig.ShiftBoost:1);
             SetSupplyZoom(supplyWindow.center+input.Pan.normalized*(speed*dt),
@@ -106,7 +108,7 @@ namespace Siltline
             SetSupplyZoom((min+max)*.5f,extent.x<0?1:scale/DistrictScale);
         }
 
-        internal void ZoomSupply(Vector2 screen,float steps)
+        void ZoomSupply(Vector2 screen,float steps)
         {
             tracking=false;
             var anchor=ToMap(screen);

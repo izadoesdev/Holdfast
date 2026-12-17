@@ -948,7 +948,10 @@ namespace Siltline
                 // Field steering already caps stalls at 50 ms. A second cap
                 // at 33 ms slowed down the controls whenever frames ran long.
                 float navigationTime=hud.SupplyOpen ? Mathf.Min(dt,1f/30) : dt;
-                var navigation=Rig.Update(navigationTime,overPanel,draggingMap || Dragging || Aiming,hud.SupplyOpen || InAir);
+                bool blockPointer=hud.SupplyOpen ?
+                    draggingMap || hit.action is not (Action.Map or Action.SupplySite or Action.SupplyUnit) || !hud.OverChart(Pointer) :
+                    overPanel;
+                var navigation=Rig.Update(navigationTime,blockPointer,draggingMap || Dragging || Aiming,hud.SupplyOpen || InAir);
                 if (InAir) SteerAir(navigation,navigationTime,overPanel);
                 if (hud.SupplyOpen && !draggingMap) hud.SteerSupply(navigation,navigationTime);
                 if (Rig.Steered && draggingMap) ReleasePointer();
@@ -1454,8 +1457,6 @@ namespace Siltline
             if (Rig.Grabbing) return;
             if (hud.SupplyOpen && hud.UpdateTruckDrag(hit.action,hit.value,mouse.leftButton.isPressed,
                 mouse.leftButton.wasReleasedThisFrame,mouse.rightButton.wasPressedThisFrame)) return;
-            if (hud.SupplyOpen && hud.OverChart(Pointer) && !draggingMap && Rig.RawWheel!=0)
-                hud.ZoomSupply(Pointer,Mathf.Clamp(Rig.RawWheel,-1,1));
             var k = Keyboard.current;
             bool modifier = Prefs.Modifier.Enabled && CommandHeld;
             bool click = mouse.leftButton.wasPressedThisFrame;
