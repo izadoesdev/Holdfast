@@ -185,7 +185,6 @@ namespace Siltline.Editor
 
         static void Territory()
         {
-            MovingFront();
             Require(FieldHud.ControlFade(62,0,1)==0 && FieldHud.ControlFade(120,0,1)==0,
                 "control covered the field as soon as unit counters appeared");
             float first=FieldHud.ControlFade(300,0,1f/60);
@@ -222,10 +221,7 @@ namespace Siltline.Editor
             var switched=FieldHud.NextFront(entering,0,0,.5f,switched:true);
             Require(FieldHud.Zone(switched.b,switched.a)==0 && FieldHud.Zone(switched.r,switched.g)==0,
                 "the next viewer inherited the previous observer's frontier");
-        }
 
-        static void MovingFront()
-        {
             const int width=27, height=9;
             var history=new FieldHud.ControlHistory(width,height);
             var cost=new byte[width*height];
