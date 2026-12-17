@@ -14,11 +14,13 @@ namespace Siltline
         readonly List<int> indices = new List<int>(9000);
         readonly List<((Vector2,float,float,int,int,int) shape,int start,int end)> rings=new(64);
         readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start)> lines=new(64);
+        readonly List<((Vector2,Vector2,Vector2,Vector2,float,bool,int) shape,Vector2 edge,int start)> trenchLegs=new(64);
         (int start,int end) footprint, previousFootprint;
         (Blueprint,Vector2,float,int) sampledPlot;
         Vector3[] corners=new Vector3[128];
         int ringCount, previousRings;
         int lineCount, previousLines;
+        int legCount, previousLegs;
         int retained;
         int VertexCount => retained+points.Count;
         readonly Mesh mesh;
@@ -291,7 +293,7 @@ namespace Siltline
             float skip=dug ?? 0;
             var wash=color;
             wash.a=dug.HasValue ? .15f : .36f;
-            Vector2? previous=null;
+            Vector2? lastEdge=null;
             for (int i=1;i<path.Count;i++)
             {
                 var a=path[i-1];
@@ -301,23 +303,46 @@ namespace Siltline
                 float length=(b-a).magnitude;
                 if (length<=skip) { skip-=length; continue; }
                 if (skip>0) { a=Vector2.Lerp(a,b,skip/length); skip=0; }
-                var start=previous ?? Vector2.Perpendicular((b-a).normalized)*half;
-                var edge=Bank(b-a,i+1<path.Count ? path[i+1]-b : default,half);
-                previous=edge;
-                var left=Lift(a-start);
-                var right=Lift(a+start);
-                var endLeft=Lift(b-edge);
-                var endRight=Lift(b+edge);
-                // At a hairpin, keep the diagonal inside the concave quad.
-                var cross=Vector2.Perpendicular(b-a+start+edge);
-                if (Vector2.Dot(cross,start)<0 || Vector2.Dot(cross,edge)<0)
-                    Quad(right,endRight,endLeft,left,wash,fill:true);
-                else Quad(left,right,endRight,endLeft,wash,fill:true);
-                if (dug.HasValue) { Dashes(a,b,stroke*2,color); continue; }
-                float inner=1-stroke*2/half;
-                Quad(left,Lift(a-start*inner),Lift(b-edge*inner),endLeft,color);
-                Quad(right,Lift(a+start*inner),Lift(b+edge*inner),endRight,color);
-                if (i+1<path.Count) Line(b-edge*.32f,b+edge*.32f,stroke*2,color);
+                var start=lastEdge ?? Vector2.Perpendicular((b-a).normalized)*half;
+                var next=i+1<path.Count ? path[i+1]-b : default;
+                // Either neighbouring bend can change the banks of an otherwise identical leg.
+                var shape=(a,b,start,next,stroke,dug.HasValue,field.Cuts.Count);
+                int offset=VertexCount;
+                Vector2 edge;
+                if (legCount<previousLegs && trenchLegs[legCount].shape.Equals(shape))
+                {
+                    var saved=trenchLegs[legCount];
+                    Debug.Assert(previous[saved.start].Ground().Equals(a-start) ||
+                        previous[saved.start].Ground().Equals(a+start));
+                    edge=saved.edge;
+                    Replay(saved.start,saved.start+4,wash,fill:true);
+                    if (!dug.HasValue) Replay(saved.start+4,saved.start+12,color);
+                }
+                else
+                {
+                    edge=Bank(b-a,next,half);
+                    var left=Lift(a-start);
+                    var right=Lift(a+start);
+                    var endLeft=Lift(b-edge);
+                    var endRight=Lift(b+edge);
+                    // At a hairpin, keep the diagonal inside the concave quad.
+                    var cross=Vector2.Perpendicular(b-a+start+edge);
+                    if (Vector2.Dot(cross,start)<0 || Vector2.Dot(cross,edge)<0)
+                        Quad(right,endRight,endLeft,left,wash,fill:true);
+                    else Quad(left,right,endRight,endLeft,wash,fill:true);
+                    if (!dug.HasValue)
+                    {
+                        float inner=1-stroke*2/half;
+                        Quad(left,Lift(a-start*inner),Lift(b-edge*inner),endLeft,color);
+                        Quad(right,Lift(a+start*inner),Lift(b+edge*inner),endRight,color);
+                    }
+                }
+                Debug.Assert(VertexCount-offset==(dug.HasValue ? 4 : 12));
+                if (legCount==trenchLegs.Count) trenchLegs.Add(default);
+                trenchLegs[legCount++]=(shape,edge,offset);
+                lastEdge=edge;
+                if (dug.HasValue) Dashes(a,b,stroke*2,color);
+                else if (i+1<path.Count) Line(b-edge*.32f,b+edge*.32f,stroke*2,color);
             }
         }
 
@@ -472,7 +497,8 @@ namespace Siltline
             footprint=default;
             previousRings=ringCount;
             previousLines=lineCount;
-            ringCount=lineCount=retained=0;
+            previousLegs=legCount;
+            ringCount=lineCount=legCount=retained=0;
             points.Clear();
             play.Display.GroundControl();
             if (play.Minimal || play.InAir) { Clear(); return; }
