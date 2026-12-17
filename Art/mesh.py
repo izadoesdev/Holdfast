@@ -17,7 +17,8 @@ MODELS = RESOURCES / "Models"
 EDITOR_MODELS = ROOT / "Assets" / "Editor" / "Models"
 
 # Keep these in the editable libraries and portrait sheets without writing Unity FBXs.
-AUTHORING_ONLY = {"Engineer", "RivalEngineer", "FreeEngineer", "Mole", "RivalMole",
+AUTHORING_ONLY = {"Scout", "RivalScout", "FreeScout", "Specialist", "RivalSpecialist",
+                  "Engineer", "RivalEngineer", "FreeEngineer", "Mole", "RivalMole",
                   "FreeMole", "Workshop", "RivalWorkshop", "Bridge", "Landing"}
 
 IDENTITY = Matrix.Identity(3)
