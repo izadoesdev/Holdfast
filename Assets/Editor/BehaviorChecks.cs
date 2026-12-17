@@ -1765,6 +1765,9 @@ namespace Siltline.Editor
 
         static void InterveningHull(Vale flat,Vector2 at)
         {
+            // Flattening Alder leaves its river. Keep the entire lane on the west bank
+            // so the first movement tick cannot push the target off the firing line.
+            at-=Vector2.right*14;
             foreach (bool wreck in new[]{false,true})
             foreach (bool clear in new[]{false,true})
             {
@@ -1787,7 +1790,8 @@ namespace Siltline.Editor
                 game.StageFlight(shot,tank);
                 game.Tick();
                 var stopped=game.Shots[0];
-                Check(stopped.StruckSide==1 && stopped.StruckVehicle==truck.Team.Id && stopped.ImpactNormal==Vector3.left &&
+                Check(stopped.Strike==Strike.Armor && stopped.StruckSide==1 &&
+                    stopped.StruckVehicle==truck.Team.Id && stopped.ImpactNormal==Vector3.left &&
                     stopped.LandingTick<shot.LandingTick && tank.PendingArmorDamage==0 &&
                     truck.PendingArmorDamage==shot.ArmorDamage,"interception failed to transfer the hit to the incoming face");
                 game.Viewer=-1;
@@ -1797,9 +1801,17 @@ namespace Siltline.Editor
                     if (wreck) truck.Scrapped=true;
                     else truck.Position+=Vector2.up*8;
                     game.Tick();
+                    var reopened=game.Shots[0];
+                    float flown=stopped.Fraction(1)*Vector3.Distance(from,stopped.Impact);
+                    float resumed=reopened.Progress*Vector3.Distance(from,reopened.Impact);
                     Check(truck.PendingArmorDamage==0 && tank.PendingArmorDamage==shot.ArmorDamage &&
-                        game.Shots[0].LandingTick==shot.LandingTick && game.Shots[0].StruckVehicle==tank.Team.Id,
-                        "departing truck did not reopen the original line");
+                        reopened.LandingTick==shot.LandingTick && reopened.StruckVehicle==tank.Team.Id &&
+                        reopened.Strike==Strike.Armor && reopened.StruckSide==tank.Team.Side &&
+                        reopened.Restart==1 && Mathf.Abs(resumed-flown)<.001f,
+                        $"departing truck did not reopen the original line (wreck={wreck}, tank={tank.Position}, " +
+                        $"{reopened.Strike} side={reopened.StruckSide} vehicle={reopened.StruckVehicle}/{tank.Team.Id}, " +
+                        $"restart={reopened.Restart} flown={resumed:F4}/{flown:F4}m landing={reopened.LandingTick}/{shot.LandingTick}, " +
+                        $"pending truck={truck.PendingArmorDamage} tank={tank.PendingArmorDamage}/{shot.ArmorDamage})");
                 }
                 while (game.Ticks<game.Shots[0].LandingTick) game.Tick();
                 Check(tank.PendingArmorDamage==0 && truck.PendingArmorDamage==0 &&
