@@ -819,23 +819,39 @@ namespace Siltline
 
         // Live slots double as reservations: changing orders, arriving or replacing
         // a member never leaves an orphan claim in the map.
-        internal const float SlotGapSquared=1.4f*1.4f;
-        internal bool RoomFor(Person walker, Vector2 point,bool reserved=false)
+        const float SlotGap=1.4f;
+        internal const float SlotGapSquared=SlotGap*SlotGap;
+        internal bool RoomFor(Person walker, Vector2 point,bool reserved=false) =>
+            !FindSlots(walker,point,SlotGapSquared,reserved,null);
+
+        // A single position can stop at the first conflict. A refuge search needs all nearby slots.
+        bool FindSlots(Person walker,Vector2 point,float rangeSquared,bool reserved,List<Vector2> slots)
         {
+            slots?.Clear();
             foreach (var team in Residents)
             {
                 if (team.Safe || team.Wiped) continue;
                 foreach (var other in team.People)
                 {
                     if (other==walker || other.Inside || other.Health==Condition.Dead) continue;
-                    if ((!reserved || !other.Walking) && (other.Position-point).sqrMagnitude<SlotGapSquared ||
-                        (other.Walking && (other.Destination-point).sqrMagnitude<SlotGapSquared)) return false;
+                    bool walking=other.Walking;
+                    if ((!reserved || !walking) && (other.Position-point).sqrMagnitude<rangeSquared)
+                    {
+                        if (slots==null) return true;
+                        slots.Add(other.Position);
+                    }
+                    if (walking && (other.Destination-point).sqrMagnitude<rangeSquared)
+                    {
+                        if (slots==null) return true;
+                        slots.Add(other.Destination);
+                    }
                 }
             }
-            return true;
+            return slots is { Count:>0 };
         }
 
         readonly List<Vector2> shelterPath = new List<Vector2>();
+        readonly List<Vector2> refugeSlots=new(32);
 
         // Nearby walkers search overlapping rings. Remember only cells ruled
         // out by terrain. The full cell number (one-based) guards against
@@ -884,13 +900,22 @@ namespace Siltline
             var result=at;
             var bend=at;
             float best=float.PositiveInfinity, indirect=float.PositiveInfinity;
+            bool gathered=false;
             bool InReach(float d) => d>=.25f && d<=RefugeReach*RefugeReach && d<best;
 
             void Offer(Vector2 p,float cost,bool shelter)
             {
                 bool direct=Routes.OpenSegment(at,p,Travel.Foot);
                 if (!direct && (!shelter || cost>=indirect)) return;
-                if (!RoomFor(walker,p)) return;
+                if (!gathered)
+                {
+                    // Round outwards for the broad phase. The next walker can reserve a new slot this tick.
+                    float reach=RefugeReach+Mathf.Ceil(SlotGap);
+                    FindSlots(walker,at,reach*reach,false,refugeSlots);
+                    gathered=true;
+                }
+                foreach (var slot in refugeSlots)
+                    if ((slot-p).sqrMagnitude<SlotGapSquared) return;
                 if (direct) { best=cost; result=p; }
                 else { indirect=cost; bend=p; }
             }

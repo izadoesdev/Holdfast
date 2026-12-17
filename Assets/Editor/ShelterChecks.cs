@@ -153,6 +153,18 @@ namespace Siltline.Editor
             map.Excavate(slot-Vector2.up*3,slot+Vector2.up*3);
             ExpectRefuge(scout,slot);
 
+            // A walker outside the search can reserve a nearby slot, then change orders in the same tick.
+            var distant=Walker(13,slot+Vector2.up*16);
+            Require(distant.Accept(map,slot,1) && distant.Walking &&
+                !map.RoomFor(scout,slot,reserved:true) && !map.RoomFor(scout,distant.Position) &&
+                map.RoomFor(scout,distant.Position,reserved:true),"Moving and reserved slots disagreed");
+            var alternate=map.Refuge(scout,1,out _);
+            Require(alternate!=origin && map.RoomFor(scout,alternate) &&
+                (alternate-slot).sqrMagnitude>=Battlefield.SlotGapSquared,
+                "A distant walker's destination was missed");
+            Require(distant.Accept(map,distant.Position+Vector2.up,2),"Could not redirect the incoming walker");
+            ExpectRefuge(scout,slot);
+
             var middle=origin-Vector2.right*2;
             map.Fence(Works.Sandbags,middle-Vector2.up*4,middle+Vector2.up*4);
             var opposite=Walker(8,middle-Vector2.right*2);
