@@ -1035,6 +1035,9 @@ share mesh data. Edit one sector in Edit Mode and leave the radial arrays
 live. The axle is local X, with a 0.60 m rolling radius and a 0.46 m section.
 Keep the rim seam, object names and Paint UV map intact. The bake joins
 the selected casing and centre at each chassis pivot and leaves this source alone.
+For turret hatches use `Art/Hatch.blend`. Edit the lid and visor on `Lid`
+and the close-up grip and hinge on `Fittings`. Both origins sit on the
+turret roof, with Blender +Y pointing forward. The master radius is 0.438 m.
 
 Ground textures are CC0 from Poly Haven; see the
 [texture credits](Assets/StreamingAssets/Texture%20credits.txt).

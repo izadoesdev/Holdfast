@@ -2,14 +2,12 @@
 from functools import lru_cache
 from math import cos, sin, pi, radians
 
-import bpy
-import bmesh
 import numpy as np
 from mathutils import Vector
 from mathutils.geometry import normal
 from PIL import Image, ImageDraw
 
-from mesh import Atlas, Model, MODELS, ROOT, UV_INSET, UV_SPAN, circle, paint, rotation
+from mesh import Atlas, Model, MODELS, UV_INSET, UV_SPAN, authored, circle, paint, rotation
 
 SIDES = (-1, 1)
 # Keep every livery on the axle centres and half-track in WheelSteer.cs.
@@ -538,48 +536,16 @@ def debris(m, width, depth):
         part.bar((x,.09,z-.95),(x+side*.38,.27,z-.38),.085,.104,"steel")
 
 
-@lru_cache
-def wheel_mesh(casing, centre):
-    """Evaluate the editable radial arrays once. Join the bead to the rim before mirroring."""
-    with bpy.data.libraries.load(str(ROOT/"Art"/"RunningGear.blend"), link=True) as (_, source):
-        source.collections = ["Running gear"]
-    gear, = source.collections
-    if gear is None:
-        raise ValueError("Missing Running gear collection")
-    mesh = bmesh.new()
-    try:
-        bpy.context.scene.collection.children.link(gear)
-        graph = bpy.context.evaluated_depsgraph_get()
-        for name in (casing, centre):
-            mesh.from_mesh(gear.objects[name].evaluated_get(graph).data)
-        bmesh.ops.remove_doubles(mesh, verts=mesh.verts[:], dist=.00001)
-        mesh.verts.index_update()
-        uv = mesh.loops.layers.uv["Paint"]
-        if not mesh.faces or any(not e.is_contiguous for e in mesh.edges) or mesh.calc_volume(signed=True)<=0:
-            raise ValueError(f"{casing}/{centre}: open seam or reversed wheel")
-        # Blender +X points outboard. The master has a .60 m radius and .46 m section.
-        verts = [(v.co.x/.46, v.co.z/.60, -v.co.y/.60) for v in mesh.verts]
-        if abs(max(y*y+z*z for _,y,z in verts)-1)>.0001:
-            raise ValueError(f"{casing}: tread does not match the rolling radius")
-        faces = [(tuple(v.index for v in f.verts), tuple(tuple(l[uv].uv) for l in f.loops)) for f in mesh.faces]
-        return verts, faces, [i for i,f in enumerate(mesh.faces) if f.smooth]
-    finally:
-        mesh.free()
-        bpy.data.libraries.remove(gear.library)
-
-
 def wheels(m, stations, track, radius, width, *, casing="Field", centre="Patrol"):
-    verts, faces, smooth = wheel_mesh(casing, centre)
+    # The Blender master has a .60 m rolling radius and a .46 m section.
+    wheel = authored("RunningGear", casing, centre)
+    if abs(max(y*y+z*z for _,y,z in wheel.verts)-.60**2)>.00001:
+        raise ValueError(f"{casing}: tread does not match the rolling radius")
     for s in SIDES:
         for i, z in enumerate(stations):
             x = s*track
             p = m.joint(f"Wheel{int(s>0)}{i}", (x,radius,z))
-            p.verts = [(x+s*width*u, radius+radius*v, z+radius*w) for u,v,w in verts]
-            # Mirror the winding with the tyre so both chevrons roll forward.
-            for ids, uv in faces:
-                p.faces.append(ids[::s])
-                p.uvs.extend(uv[::s])
-            p.smooth = smooth
+            p.fit(wheel, (x,radius,z), (s*width/.46, radius/.60, radius/.60))
             m.pipe((0,radius,z),(x,radius,z),.145,"coal",n=8)
 
 
@@ -1672,11 +1638,11 @@ def tracks(m,rival=False,*,free=False):
                 m.detail.block((s*2.055,1.417,z+dz),(.039,.055,.126),"steel")
 
 
-def roof_hatch(m, x, y, z, r):
-    m.pipe((x,y-.02,z),(x,y+.052,z),r,"trim",n=14)
-    m.pipe((x,y+.051,z),(x,y+.12,z),r*.94,"armor",cap="panel",n=14)
-    m.block((x,y+.144,z),(r,.058,.082),"steel")
-    m.block((x,y+.134,z-r*.78),(r,.167,.165),"alloy",.026,front="glass")
+def roof_hatch(turret, detail, x, y, z, r):
+    # Keep the coaming and visor readable at distance. Only the fittings fade.
+    scale = (r/.438, 1, r/.438)
+    turret.fit(authored("Hatch", "Lid"), (x,y,z), scale)
+    detail.fit(authored("Hatch", "Fittings"), (x,y,z), scale)
 
 
 def tank():
@@ -1722,7 +1688,7 @@ def tank():
         m.block((x,y,3.63),(.36,.111,.086),"red")
         grab(m,s*.79,.97,-3.519,.24,.19)
 
-        roof_hatch(t,s*.62,2.68,-.37,.438)
+        roof_hatch(t,d,s*.62,2.68,-.37,.438)
         studs(d,(s*.22,2.714,-1.302),(s*.851,2.714,-1.302),3,.03,"steel",(0,1,0))
         d.pipe((s*.412,2.701,-.996),(s*.658,2.701,-.996),.033,"alloy",n=6)
         t.rounded((s*.694,2.689,.831),(1.15,.04,.465),"team",.014,cut=.063)
@@ -1874,11 +1840,11 @@ def ifv():
     t=m.joint("Turret",(x,2.935,z))
     t.hull([(2.935,1.233,1.321,.271,x,z),(3.422,.947,.996,.223,x,z+.052)],
            "hull","panel",{(0,0):"armor",(0,2):"team",(0,6):"team"})
-    roof_hatch(t,x+.057,3.422,z+.087,.303)
+    d=m.joint("Turret_Detail",t.pivot)
+    roof_hatch(t,d,x+.057,3.422,z+.087,.303)
     t.rounded((x-.537,3.289,z-.147),(.301,.388,.614),"armor",.042,top="panel")
     t.block((x-.537,3.353,z-.466),(.237,.139,.044),"visor")
     slide(m,(x,3.267,z-.568),(x,3.267,-3.074),.069,"alloy")
-    d=m.joint("Turret_Detail",t.pivot)
     for s in SIDES:
         u=x+s*.266
         d.tube([(u-.089,3.402,z-.214),(u-.089,3.497,z-.263),

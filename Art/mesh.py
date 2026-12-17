@@ -1,8 +1,11 @@
 """Small modelling vocabulary for the Siltline miniatures. Coordinates are metres, Y up."""
+from collections import namedtuple
+from functools import lru_cache
 from math import cos, sin, pi, radians
 from pathlib import Path
 
 import bpy
+import bmesh
 from mathutils import Euler, Matrix, Vector
 import paint
 
@@ -12,6 +15,7 @@ MODELS = RESOURCES / "Models"
 EDITOR_MODELS = ROOT / "Assets" / "Editor" / "Models"
 
 IDENTITY = Matrix.Identity(3)
+Piece = namedtuple("Piece", "verts faces smooth")
 
 # Leave a gutter on each edge of a swatch for texture filtering.
 UV_INSET = .068
@@ -78,6 +82,19 @@ class Part:
         self.pivot = Vector(pivot)
         self.verts, self.faces, self.uvs = [], [], []
         self.smooth = []
+
+    def fit(self, piece, origin, scale):
+        """Keep authored corners and shading when fitting a piece to a moving part."""
+        x,y,z = origin
+        sx,sy,sz = scale
+        start = len(self.verts)
+        self.verts.extend((x+sx*u,y+sy*v,z+sz*w) for u,v,w in piece.verts)
+        self.smooth.extend(len(self.faces)+i for i in piece.smooth)
+        # Reverse corners and their UVs together on the opposite side.
+        step = -1 if sx*sy*sz<0 else 1
+        for ids,uv in piece.faces:
+            self.faces.append(tuple(start+i for i in ids[::step]))
+            self.uvs.extend(uv[::step])
 
     def face(self, ids, tile, uv=None):
         if uv is None:
@@ -265,6 +282,39 @@ class Part:
         obj.location = blender(self.pivot)
         collection.objects.link(obj)
         return obj
+
+
+@lru_cache
+def authored(library, *pieces):
+    """Read editable Blender parts in local space, including their live modifiers."""
+    with bpy.data.libraries.load(str(ROOT/"Art"/f"{library}.blend"),link=True) as (available, source):
+        missing = set(pieces).difference(available.objects)
+        if missing:
+            raise ValueError(f"{library}: missing {sorted(missing)}")
+        source.objects = list(pieces)
+    mesh = bmesh.new()
+    try:
+        for obj in source.objects:
+            bpy.context.scene.collection.objects.link(obj)
+        graph = bpy.context.evaluated_depsgraph_get()
+        for obj in source.objects:
+            mesh.from_mesh(obj.evaluated_get(graph).data)
+        # Merge shared boundaries, including the seam between a tyre and rim.
+        bmesh.ops.remove_doubles(mesh, verts=mesh.verts[:], dist=.00001)
+        mesh.verts.index_update()
+        uv = mesh.loops.layers.uv["Paint"]
+        if not mesh.faces or any(not e.is_contiguous for e in mesh.edges) or mesh.calc_volume(signed=True)<=0:
+            raise ValueError(f"{library} {pieces}: open seam or reversed mesh")
+        for triangle in mesh.calc_loop_triangles():
+            a,b,c = (loop[uv].uv for loop in triangle)
+            if abs((b-a).cross(c-a))<1e-10:
+                raise ValueError(f"{library} {pieces}: collapsed Paint UVs")
+        verts = [(v.co.x, v.co.z, -v.co.y) for v in mesh.verts]
+        faces = [(tuple(v.index for v in f.verts), tuple(tuple(l[uv].uv) for l in f.loops)) for f in mesh.faces]
+        return Piece(verts, faces, [i for i,f in enumerate(mesh.faces) if f.smooth])
+    finally:
+        mesh.free()
+        bpy.data.libraries.remove(source.objects[0].library)
 
 
 class Model(Part):

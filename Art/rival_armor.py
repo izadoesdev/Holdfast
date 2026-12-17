@@ -102,7 +102,7 @@ def heavy():
     t.smooth.extend(range(1,len(t.faces)-1))
     seam=layers[2]
     d.tube(seam+seam[:1],.024,"dust")
-    roof_hatch(t,-.368,2.239,-.436,.419)
+    roof_hatch(t,d,-.368,2.239,-.436,.419)
     t.pipe((.421,2.218,-.421),(.421,2.307,-.421),.289,"armor",cap="panel",n=16)
     t.block((.436,2.343,-.518),(.308,.089,.111),"trim",.019,front="glass")
     for s in SIDES:
@@ -216,10 +216,10 @@ def ifv():
     t=m.joint("Turret",(-.193,1.843,-.791))
     t.lathe((-.193,1.825,-.791),(-.193,2.408,-.791),
             [(0,.692),(.133,.774),(.283,.775),(.927,.529),(1,.487)],"hull",20,top="fleck")
-    roof_hatch(t,-.194,2.394,-.734,.319)
+    d=m.joint("Turret_Detail",t.pivot)
+    roof_hatch(t,d,-.194,2.394,-.734,.319)
     t.block((.372,2.231,-.969),(.216,.301,.311),"armor",.028,front="visor")
     slide(m,(-.193,2.071,-1.368),(-.193,2.071,-4.392),.072,"alloy")
-    d=m.joint("Turret_Detail",t.pivot)
     rail(d,(-.579,2.216,-.321),(.182,2.216,-.321),(0,.041,.293))
     for s in SIDES:
         d.pipe((-.193+s*.544,2.192,-.67),(-.193+s*.562,2.443,-.678),.041,"trim",n=8)
@@ -346,10 +346,10 @@ def warden():
     t.hull([(2.176,1.573,1.503,.409,0,.915),(2.391,1.49,1.489,.366,0,.952),
             (2.763,1.048,1.108,.266,0,1.038)],"armor","hull",
            {(1,2):"team",(1,6):"team",(1,0):"panel"})
-    roof_hatch(t,0,2.759,1.119,.354)
+    trim=m.joint("Turret_Detail",t.pivot)
+    roof_hatch(t,trim,0,2.759,1.119,.354)
     t.rounded((0,2.481,.247),(.529,.368,.306),"hull",.045)
     slide(m,(0,2.484,.236),(0,2.484,-1.69),.071,"alloy")
-    trim=m.joint("Turret_Detail",t.pivot)
     for s in SIDES:
         rail(trim,(s*.664,2.436,.722),(s*.659,2.436,1.306),(s*.143,.052,0))
         trim.block((s*.477,2.584,.617),(.242,.099,.095),"visor",rot=rotation(0,-s*43))

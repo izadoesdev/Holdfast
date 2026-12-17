@@ -227,11 +227,11 @@ def carrier(bradley=False):
     t.hull([(2.556,1.97,2.12,.34,.166,0),(3.207,1.643,1.652,.302,.166,.157)],
            "fleck" if bradley else "hull","panel",{(0,0):"armor",(0,2):"band" if bradley else "team",
                                                      (0,6):"band" if bradley else "team"})
-    roof_hatch(t,.313,3.207,.222,.459)
+    d = m.joint("Turret_Detail", t.pivot)
+    roof_hatch(t,d,.313,3.207,.222,.459)
     t.rounded((-.785,2.976,-.368),(.536,.615,.933),"armor",.06,top="panel")
     t.block((-.785,3.042,-.843),(.431,.274,.044),"visor")
     slide(m,(.211,2.932,-.748),(.211,2.932,-2.996),.084,"alloy")
-    d = m.joint("Turret_Detail", t.pivot)
     if bradley:
         bear_locker(t,d)
     for s in SIDES:
