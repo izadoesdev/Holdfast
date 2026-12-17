@@ -1120,6 +1120,15 @@ namespace Siltline.Editor
             var map=game.Map;
             var nest=new Structure(map.Structures.Count,"MGNest","Gun",at,37,2,map.Routes,at-Vector2.up*10);
             map.Structures.Add(nest);
+            map.Silhouette(nest);
+            Vector3 Rim(float z,float y=.65f) => nest.ToWorld(new Vector2(0,z)).World(y);
+            var front=SameShot(map,Rim(4),Rim(0));
+            Check(front.Wall==nest && nest.ToLocal(front.Point.Ground()).y is >1.36f and <1.4f &&
+                !map.ClearSight(at,.65f,Rim(4).Ground(),.65f) && SameShot(map,Rim(4,1.2f),Rim(0,1.2f)).Passed,
+                "the front bags left a seam or blocked a shot above the rim");
+            Check(SameShot(map,Rim(-4),Rim(0)).Passed && SameShot(map,Rim(0),Rim(-4)).Passed &&
+                map.ClearSight(Rim(-4).Ground(),.65f,at,.65f) && map.ClearSight(at,.65f,Rim(-4).Ground(),.65f),
+                "the open rear or interior of the rotated nest stopped sight or fire");
             var gun=game.StageCheck(1,Role.Guard,nest.Door-Vector2.up*5).Leader;
             Check(gun.Hold(map,nest,1),"gunner refused the nest");
             for (int tick=1;tick<=400 && !gun.AtPost;tick++) gun.Step(map,tick);
@@ -1178,14 +1187,15 @@ namespace Siltline.Editor
             // The flank guard sees over the bags but the shared barrel points into them.
             var side=Eye(nest,1);
             var visitor=game.StageCheck(-1,Role.Line,nest.Door).Leader;
-            visitor.Position=nest.ToWorld(new Vector2(-2.5f,.6f));
+            visitor.Position=nest.ToWorld(new Vector2(-2,-.4f));
             visitor.Stance=Stance.Prone;
-            var prone=visitor.Position.World(Skirmish.BodyHeight(map,visitor));
+            Vector3 Body() => visitor.Position.World(map.SightBase(visitor.Position,null)+Skirmish.BodyHeight(map,visitor));
+            var prone=Body();
             var rim=game.StageShot(flank,visitor);
             Check(!ShotPath.Crosses(map,nest,side,prone) && rim.Muzzle==tip && rim.WallId==nest.Id &&
                 rim.Strike==Strike.Wall && !rim.Hit && visitor.Injuries==0,"flank sight bypassed the fixed gun's rim");
             visitor.Stance=Stance.Stand;
-            var raised=visitor.Position.World(Skirmish.BodyHeight(map,visitor));
+            var raised=Body();
             Check(ShotPath.First(map,rim.Muzzle,raised).Passed,"standing above the rim failed to clear the fixed gun");
 
             // Only the diagonal from seat 1 to the barrel crosses this corner.

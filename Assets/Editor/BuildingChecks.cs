@@ -238,7 +238,8 @@ namespace Siltline.Editor
             visitor.Position=flank.Aperture+Vector2.up*4;
             Require(new Look(flank,tick).Sees(map,visitor),"pit blocked a clear approach");
             flank.Acquire(visitor,tick);
-            visitor.Position=flank.Aperture+Vector2.up*1.2f;
+            // The inner return of the horseshoe screens a low visitor beside the flank.
+            visitor.Position=nest.ToWorld(new Vector2(-1.42f,-.15f));
             flank.Track(map,++tick);
             Require(flank.Target==null && !new Look(visitor,tick,true).Sees(map,flank) &&
                 !Look.Through(map,nest,flank.Post,visitor.Position,.37f,planning:.5f),
@@ -247,7 +248,7 @@ namespace Siltline.Editor
             Require(new Look(flank,tick).Sees(map,visitor) && new Look(visitor,tick,true).Sees(map,flank),
                 "standing above the bags did not restore sight");
 
-            visitor.Position=nest.ToWorld(new Vector2(-3,.76f));
+            visitor.Position=nest.ToWorld(new Vector2(-2,-.4f));
             flank.Acquire(visitor,tick);
             visitor.Stance=Stance.Prone;
             flank.Track(map,++tick);

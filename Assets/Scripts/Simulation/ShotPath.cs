@@ -191,7 +191,8 @@ namespace Siltline
                 Contact=vehicle;
         }
 
-        bool OrientedBox(Vector3 from,Vector3 aim,Vector2 center,Vector2 axis,float ground,float halfLength,float halfWidth,float top)
+        bool OrientedBox(Vector3 from,Vector3 aim,Vector2 center,Vector2 axis,float ground,float halfLength,float halfWidth,float top,
+            Structure wall=null)
         {
             var across=Vector2.Perpendicular(axis);
             Vector3 Local(Vector3 p) => new(Vector2.Dot(p.Ground()-center,axis),p.y-ground,
@@ -199,11 +200,34 @@ namespace Siltline
             start=Local(from);
             delta=Local(aim)-start;
             if (!Intersects(-halfLength,0,-halfWidth,halfLength,top,halfWidth,out float enter,out int face)) return false;
+            if (wall!=null && enter==Time && Wall!=null && Wall.Id<=wall.Id) return false;
             Time=enter;
             if (face<0) Normal=-(aim-from+Bend*(1-2*enter)).normalized;
             else if (face==1) Normal=VerticalNormal(enter);
             else Normal=(face==0 ? axis : across).World(0)*-Mathf.Sign(delta[face]);
             return true;
+        }
+
+        // Art/works.py nest: four courses along eight chords. Join only the
+        // shared ends of the bags so the two rear ends stay open.
+        static readonly (Vector2 at,Vector2 axis,float half)[] nestRim=NestRim();
+
+        static (Vector2,Vector2,float)[] NestRim()
+        {
+            var runs=new (Vector2,Vector2,float)[8];
+            float scale=Blueprint.Of(Works.MGNest).Scale;
+            float join=Battlefield.BagHalfWidth*scale*Mathf.Tan(.599f*.5f);
+            Vector2 End(int i) => new Vector2(Mathf.Sin((i-4)*.599f),Mathf.Cos((i-4)*.599f))*(1.491f*scale);
+            for (int i=0;i<runs.Length;i++)
+            {
+                var a=End(i);
+                var b=End(i+1);
+                var axis=(b-a).normalized;
+                if (i>0) a-=axis*join;
+                if (i+1<runs.Length) b+=axis*join;
+                runs[i]=((a+b)*.5f,axis,(b-a).magnitude*.5f);
+            }
+            return runs;
         }
 
         void Trace(Battlefield map,Structure b,Vector3 from,Vector3 to)
@@ -215,8 +239,21 @@ namespace Siltline
             var h=b.Half;
             if (b.Collapsed || !b.CanAdapt)
             {
-                float top=b.Collapsed ? 1.1f : b.Model=="Ruin" ? 2 : b.Model=="MGNest" ? 1.08f : 1.3f;
-                if (!b.Collapsed && b.Model=="Bunker")
+                float top=b.Collapsed ? 1.1f : b.Model=="Ruin" ? 2 : 1.3f;
+                if (!b.Collapsed && b.Model=="MGNest")
+                {
+                    const float rim=4*.271f;
+                    if (!Intersects(-h.x,0,-h.y,h.x,rim,h.y,out _,out _)) return;
+                    float width=Battlefield.BagHalfWidth*Blueprint.Of(Works.MGNest).Scale;
+                    foreach (var run in nestRim)
+                    {
+                        var axis=(b.ToWorld(run.axis)-b.Center).normalized;
+                        if (!OrientedBox(from,to,b.ToWorld(run.at),axis,ground,run.half,width,rim,b)) continue;
+                        Wall=b;
+                        Contact=null;
+                    }
+                }
+                else if (!b.Collapsed && b.Model=="Bunker")
                 {
                     // The slits recess into the earth return in Art/works.py.
                     float k=Blueprint.ModelScale(b.Model), back=BunkerBack*k, face=BunkerFace*k;
