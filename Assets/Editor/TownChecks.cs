@@ -239,7 +239,7 @@ namespace Siltline.Editor
             Require(history.Strength[end]==(10,0) && history.Strength[0]==(156,0),
                 "expired reports still extended or contested control");
 
-            history.Reset();
+            history.ResetDistrict();
             for (int i=8;i<cost.Length;i+=width) cost[i]=255;
             reports.Clear();
             reports.Add((end,-180));
@@ -285,6 +285,18 @@ namespace Siltline.Editor
             Require(history.Apply(fronts,switched:true,flags:flags) && fronts[0].b==160 &&
                 !history.Apply(fronts,switched:true,flags:flags),
                 "observer switch retained an old fade or re-uploaded identical pixels");
+
+            var local=new FieldHud.ControlHistory(width,height,history);
+            local.Apply(fronts,switched:true,flags:flags);
+            Require(fronts[width].r==0 && fronts[end-width].g==0 && fronts[0].r==148 && fronts[end].g==148,
+                "an empty local view inherited command contacts or lost public flags");
+            history.Apply(fronts,switched:true,flags:flags);
+            Require(fronts[width].r>0 && fronts[end-width].g>0 && fronts[0].r==160,
+                "a local view discarded the hidden command history");
+            history.ClearClaims();
+            history.Apply(fronts,switched:true,flags:flags);
+            Require(fronts[0].r==155 && fronts[0].b==155,
+                "a new observer with identical reports kept the previous observer's stronger claim");
         }
 
         static void Flags(Skirmish game)

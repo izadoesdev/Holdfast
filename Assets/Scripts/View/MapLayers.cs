@@ -77,28 +77,33 @@ namespace Siltline
             // Revisit short runs in that order until their outputs stop changing.
             const int Run=8;
             readonly int across, down, runs;
-            readonly bool[] dirty, refresh;
+            readonly bool[] dirty, refresh, touched;
             readonly (byte own,byte foe)[] sources, forward;
             readonly (byte own,byte foe)[] claims;
             internal readonly (byte own,byte foe)[] Strength;
             internal List<(int cell,int strength)> Seeds=new(256);
 
-            internal ControlHistory(int width,int height)
+            internal ControlHistory(int width,int height,ControlHistory sharedField=null)
             {
                 across=width;
                 down=height;
                 runs=(width+Run-1)/Run;
                 dirty=new bool[runs*height];
                 refresh=new bool[dirty.Length];
+                // Both histories can leave pixels to replace on a switch. Share only coverage.
+                touched=sharedField?.touched??new bool[dirty.Length];
                 sources=new (byte,byte)[width*height];
                 forward=new (byte,byte)[sources.Length];
                 Strength=new (byte,byte)[sources.Length];
                 claims=new (byte,byte)[sources.Length];
             }
 
-            internal void Reset()
+            internal void ClearClaims() => System.Array.Clear(claims,0,claims.Length);
+
+            internal void ResetDistrict()
             {
-                System.Array.Clear(claims,0,claims.Length);
+                ClearClaims();
+                System.Array.Clear(touched,0,touched.Length);
                 System.Array.Clear(refresh,0,refresh.Length);
                 System.Array.Clear(forward,0,forward.Length);
                 System.Array.Clear(Strength,0,Strength.Length);
@@ -175,13 +180,14 @@ namespace Siltline
             internal bool Apply(Color32[] fronts=null,float blend=1,bool switched=false,
                 List<ControlFlag> flags=null,bool flagsChanged=false)
             {
-                if (flagsChanged && flags!=null)
+                if ((flagsChanged || switched) && flags!=null)
                     foreach (var flag in flags) refresh[RunAt(flag.Cell)]=true;
                 bool changed=false;
                 int next=0, count=flags?.Count??0;
                 for (int run=0;run<refresh.Length;run++)
                 {
-                    if (!refresh[run] && !switched) continue;
+                    if (!refresh[run] && !(switched && touched[run])) continue;
+                    touched[run]=true;
                     refresh[run]=false;
                     int row=run/runs*across, first=row+run%runs*Run;
                     int end=Mathf.Min(first+Run,row+across);
@@ -237,9 +243,14 @@ namespace Siltline
                 crossingCost=new byte[Across*Down];
                 fronts=new Color32[crossingCost.Length];
                 commandControl=new ControlHistory(Across,Down);
-                localControl=new ControlHistory(Across,Down);
+                localControl=new ControlHistory(Across,Down,commandControl);
             }
-            else System.Array.Clear(fronts,0,fronts.Length);
+            else
+            {
+                System.Array.Clear(fronts,0,fronts.Length);
+                commandControl.ResetDistrict();
+                localControl.ResetDistrict();
+            }
             territoryDirty=true;
             controlTotals.Invalidate();
             Shader.SetGlobalFloat(territoryWeight,0);
@@ -416,9 +427,11 @@ namespace Siltline
 
             // Reports keep arriving at headquarters while the player follows a person or turns fog off.
             bool local=observer.HasValue || revealed;
-            if (reset) commandControl.Reset();
-            if (local && switched) localControl.Reset();
-            if (local && SurveyGround(commandControl,reset)) commandControl.Apply();
+            // Only a new district changes crossing costs. Replace old sources through
+            // Survey and forget the departing observer's claims even for identical reports.
+            if (reset) commandControl.ClearClaims();
+            if (local && switched) localControl.ClearClaims();
+            if (local && SurveyGround(commandControl,reset)) commandControl.Apply(switched:reset);
 
             var active=local ? localControl : commandControl;
             if (!SurveyGround(active,switched || flagsChanged)) return;
