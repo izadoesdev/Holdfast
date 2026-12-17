@@ -98,6 +98,7 @@ namespace Siltline.Editor
             TownRelief(vale,field,Faction.Union,Role.Line);
             TownRelief(vale,field,Faction.FreeTowns,Role.Scout);
             GuardHandover(vale,field);
+            CarryAcrossFlag(vale,field);
             IsolatedGuard(vale,field);
             IncomingFire(field);
             OccupiedHouse(vale,field);
@@ -908,6 +909,57 @@ namespace Siltline.Editor
             ai.Think(desk,tick,false);
             Require(ai.Orders.Exists(d=>d.Group==guard.Id && !town.Contains(d.Point)) &&
                 !ai.Orders.Exists(d=>d.Group==incoming.Id),"An independent relief section failed to free only the guard");
+        }
+
+        static void CarryAcrossFlag(Vale vale,Battlefield field)
+        {
+            for (int slot=0;slot<2;++slot)
+            {
+                var town=new Town(field,2);
+                var desk=new CommandPost();
+                var team=Register(desk,field,Role.Line,town.Center,1,reserve:0);
+                var guard=desk.Units[team.Id];
+                var people=new System.Collections.Generic.List<Person>(team.People);
+                var edge=town.Center+Vector2.right*Town.Radius;
+                foreach (var p in people) { p.Ammo=0; p.Position=edge+Vector2.right*(p.Slot+2); }
+                var carrier=people[slot];
+                var patient=people[2];
+                patient.Health=Condition.Unable;
+                carrier.Position=patient.Position=town.Center;
+                carrier.Assist(field,patient,field.Yard);
+                carrier.Step(field,2);
+                for (int i=0;i<Town.Seconds;i++) town.Sample(people);
+                var force=new Force(-1,vale.home,"Test",0);
+                force.Sites[0].Ammo=100;
+                var ai=new Commander(force,vale.relays,towns:new[]{town});
+                void Report(int tick)
+                {
+                    foreach (var p in people) team.LocalReports[p.Slot]=new PersonReport(p,tick);
+                    desk.Receive(new RollCall(team,tick),tick);
+                    ai.Think(desk,tick,false);
+                }
+                Report(2);
+                Require(town.Owner==-1 && guard.EnRoute && guard.EmptyAmmo && guard.Reports[slot].Duty==Duty.Carrying &&
+                    guard.Reports[2].Duty==Duty.Evacuated && ai.Orders.Count==0,
+                    "A moving rescuer lost last-guard protection inside the flag");
+                carrier.Position=edge+Vector2.right*.5f;
+                patient.Position=edge-Vector2.right*.4f;
+                town.Sample(people);
+                ai.Think(desk,3,false);
+                Require(town.VacantSeconds==1 && ai.Orders.Count==0,
+                    "The passenger kept scoring or the commander saw an undelivered departure");
+                Report(4);
+                Require(ai.Orders.Exists(d=>d.Group==guard.Id && !town.Contains(d.Point)),
+                    "A reported departure left an empty section guarding the passenger");
+
+                // Review after the depot retry delay so the player move is the only veto.
+                team.LastOrder=team.LastReceived=++guard.Issued;
+                team.Accepted=new OrderDetails { Kind=Intent.Move,Purpose=MovePurpose.Direct,OrderedAt=5 };
+                team.Destination=field.Opposite;
+                Report(305);
+                Require(guard.EnRoute && guard.Destination==field.Opposite && ai.Orders.Count==0,
+                    "A recovery retry displaced a player move during the carry");
+            }
         }
 
         static void IsolatedGuard(Vale vale,Battlefield field)

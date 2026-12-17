@@ -146,15 +146,17 @@ namespace Siltline
         static bool OnPost(Group g,Town town,int protectAt=-1)
         {
             bool inside=town.Contains(g.Position);
-            if (!inside && (protectAt<0 || g.EnRoute)) return false;
+            if (!inside && protectAt<0) return false;
             // When everyone is down, slot zero reports directly while older
             // member reports can still show survivors.
             if (!CanHoldFlag(g.Reports[g.LeaderSlot])) return false;
-            if (inside) return !g.EnRoute || TownTrip(g) && town.Contains(g.Destination);
-            // After a handover across the boundary, protect the remaining
-            // defender without counting a straggler as arriving relief.
+            if (inside && (!g.EnRoute || TownTrip(g) && town.Contains(g.Destination))) return true;
+            if (protectAt<0) return false;
+            // A carry marks the whole section moving. Protect the carrier only
+            // while reported inside, without treating a rescue as arriving relief.
             foreach (ref readonly var p in g.Reports)
-                if (p.At>=g.OrderedAt && protectAt-p.At is >=0 and <CommandPost.Expiry &&
+                if ((!g.EnRoute || p.Duty==Duty.Carrying) && p.At>=g.OrderedAt &&
+                    protectAt-p.At is >=0 and <CommandPost.Expiry &&
                     CanHoldFlag(p) && town.Contains(p.Position)) return true;
             return false;
         }
