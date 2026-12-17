@@ -458,7 +458,7 @@ namespace Siltline
             program=own.OpenCountry ? openProgram : this.towns.Count==0 ? baseProgram : townProgram;
             townPosts=new int[this.towns.Count];
             townSupport=new int[this.towns.Count];
-            townGuarded=new bool[this.towns.Count];
+            townGuards=new Group[this.towns.Count];
             luck=((uint)seed*2654435761u)^0x9e3779b9u;
             if (luck==0) luck=1;
             compareGroups=CompareGroups;

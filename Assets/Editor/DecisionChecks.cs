@@ -86,6 +86,7 @@ namespace Siltline.Editor
             CheckpointReports(vale,field,false);
             CheckpointReports(vale,field,true);
             TownReports(vale,field);
+            TownPosts(vale,field);
             ObjectiveArrival(vale,field,false);
             ObjectiveArrival(vale,field,true);
             ObjectiveCosts(vale,field);
@@ -320,6 +321,45 @@ namespace Siltline.Editor
             int before=ai.Operations.Count;
             Review(1501);
             Require(ai.Operations.Count>before,"Planned wait put the next objective on failure cooldown");
+        }
+
+        static void TownPosts(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            var desk=new CommandPost();
+            Register(desk,field,Role.Line,town.Center,1);
+            Register(desk,field,Role.Line,town.Center,1);
+            var roads=new Routes();
+            Structure House(int id,Vector2 offset) =>
+                new(id,"Farm","House",town.Center+offset,0,3.7f,roads,town.Center);
+            var left=House(0,new Vector2(-9,10));
+            var right=House(1,new Vector2(9,10));
+            var edge=House(2,Vector2.up*19);
+            var houses=new[]{left,right,edge};
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,houses,towns:new[]{town});
+            ai.Think(desk,1,false);
+            Require(ai.Orders.Count==2 && ai.Orders.Exists(d=>d.Building==left.Id) &&
+                ai.Orders.Exists(d=>d.Building==right.Id),"Sections waited in the square or shared a house");
+            var guard=desk.Units[0];
+            var house=houses[ai.Orders.Find(d=>d.Group==guard.Id).Building];
+            guard.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=1,Building=house.Id },house.Door);
+            guard.Acknowledged=++guard.Issued;
+            guard.Garrison=house.Id;
+            guard.Position=house.Post(0);
+            desk.Units[1].Busy=true;
+            for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
+            ai.Think(desk,301,false);
+            Require(ai.Orders.Count==0,"Interrupted a guard already inside");
+            house.Integrity=0;
+            guard.Garrison=-1;
+            guard.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=1 },guard.Position);
+            guard.Reply=OrderReply.Refused;
+            ai.Think(desk,321,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Building==(house==left ? right.Id : left.Id),
+                "Guard did not replace a collapsed post");
+            left.Integrity=right.Integrity=0;
+            ai.Think(desk,621,false);
+            Require(ai.Orders.Count==0,"A doorway alone cannot hold the flag");
         }
 
         static void TownReports(Vale vale,Battlefield field)
