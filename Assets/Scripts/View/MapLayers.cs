@@ -215,7 +215,7 @@ namespace Siltline
         readonly ControlTotals controlTotals=new();
         bool territoryDirty;
         int lastControlTick,frontStart;
-        float zoomControl;
+        float zoomControl, publishedWeight, publishedBlend;
         float FrontBlend(float tick) => Mathf.SmoothStep(0,1,(tick-frontStart)/SurveyTicks);
         static readonly string[] zones={"Unclaimed","Friendly","Enemy","Contested"};
         internal static readonly Color32 territoryFriendly=new(129,229,172,255), territoryEnemy=new(255,144,120,255);
@@ -254,7 +254,9 @@ namespace Siltline
             }
             territoryDirty=true;
             controlTotals.Invalidate();
-            Shader.SetGlobalFloat(territoryWeight,0);
+            publishedWeight=0;
+            publishedBlend=-1;
+            Shader.SetGlobalFloat(territoryWeight,publishedWeight);
             if (!territory)
             {
                 territory=new Texture2D(Across,Down,TextureFormat.RGBA32,false,true)
@@ -487,7 +489,11 @@ namespace Siltline
             if (play.Paused) frontStart=Game.Ticks-SurveyTicks;
             zoomControl=ControlFade(play.Rig.Span,zoomControl,Time.unscaledDeltaTime,Pinned==MapLayer.Control);
             float weight=TerritoryOpacity;
-            Shader.SetGlobalFloat(territoryWeight,weight);
+            if (weight!=publishedWeight)
+            {
+                Shader.SetGlobalFloat(territoryWeight,weight);
+                publishedWeight=weight;
+            }
             if (weight==0 && !(ExpandedMap && layer==MapLayer.Control)) return;
             if (territoryDirty)
             {
@@ -495,7 +501,12 @@ namespace Siltline
                 territory.Apply(false);
                 territoryDirty=false;
             }
-            Shader.SetGlobalFloat(territoryBlend,FrontBlend(play.AirTick));
+            float blend=FrontBlend(play.AirTick);
+            if (blend!=publishedBlend)
+            {
+                Shader.SetGlobalFloat(territoryBlend,blend);
+                publishedBlend=blend;
+            }
         }
 
         void ControlOverlay()
