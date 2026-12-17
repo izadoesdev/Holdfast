@@ -1223,6 +1223,15 @@ namespace Siltline
                     Need(Role.AFV);
                     if (fieldPatients>0) Need(Role.Medic);
                     if (sawArmor>0) Need(Role.Tank);
+                    // A town requires a pair on different streets. Give each
+                    // rifle squad a partner before buying more support units.
+                    if (posts<towns.Count*Town.RequiredBlocks)
+                    {
+                        Need(Role.Line,towns.Count);
+                        Need(Role.AntiArmor,2);
+                        Need(Role.Guard,2);
+                        Need(Role.Sniper);
+                    }
                     Need(Role.IFV);
                     FieldSupport();
                     Need(Role.Mortar);
@@ -2395,7 +2404,7 @@ namespace Siltline
                 // Open districts can send the first pair from a quiet base
                 // without waiting for a clinic.
                 bool supported=own.OpenCountry || Ready(Works.Clinic);
-                if ((supported || minutes>commitAt) && available.Count==0 && defender!=null && reports.KnownBases.Count>0)
+                if (stopRetries==0 && (supported || minutes>commitAt) && available.Count==0 && defender!=null && reports.KnownBases.Count>0)
                 {
                     available.Add(defender);
                     defender=null;
@@ -2418,15 +2427,19 @@ namespace Siltline
             }
             // A failed checkpoint can leave the first section far from home.
             // Keep a squad that is actually at the yard before sending the next pair.
-            if (canStart && stopRetries>0 && !danger.HasValue && defender!=null && !AtHome(defender.Position))
-                for (int i=0;i<available.Count;i++)
+            if (canStart && stopRetries>0 && (defender==null || !AtHome(defender.Position)))
+            {
+                if (holder!=null && AtHome(holder.Position)) (holder,defender)=(defender,holder);
+                else for (int i=0;i<available.Count;i++)
                 {
                     var g=available[i];
-                    if (!AtHome(g.Position) || g.EnRoute && !AtHome(g.Destination)) continue;
-                    available[i]=defender;
+                    if (!AtHome(g.Position)) continue;
+                    if (defender!=null) available[i]=defender;
+                    else available.RemoveAt(i);
                     defender=g;
                     break;
                 }
+            }
             // Routine staffing can wait for a quiet report. A section briefly
             // stationary in a fight is not idle. Urgent recalls and recovery
             // are handled above and player orders never pass through here.

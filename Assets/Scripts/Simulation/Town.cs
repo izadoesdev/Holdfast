@@ -10,7 +10,7 @@ namespace Siltline
         // Broad-phase search bound only. BlockAt defines the playable territory.
         public const int SearchRadius=75;
         public const int Seconds=20, Grace=45;
-        const int RequiredBlocks=2;
+        internal const int RequiredBlocks=2;
         public const int Short=2400, Medium=3600, Standard=4500, Long=5400;
 
         static readonly (string name,Vector2 point)[] RedSalt =

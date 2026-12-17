@@ -1075,6 +1075,7 @@ namespace Siltline.Editor
             bool defended=false;
             var deployed=new HashSet<Role>();
             int peakLines=0,earlyPosts=0,dugIn=-1;
+            string atDeadline=null;
             while (game.Winner==0 && game.Ticks<20*(Town.Standard+120))
             {
                 game.Tick();
@@ -1098,6 +1099,14 @@ namespace Siltline.Editor
                             if (g.Ready && g.Stats.Human && !g.EnRoute && town.Contains(g.Position))
                             { ++staffed; break; }
                 defended|=staffed==game.Towns.Count && game.Seconds<=900;
+                if (!defended && game.Ticks==900*Production.TicksPerSecond)
+                {
+                    atDeadline=$"at 900 s, {posts} squads, {game.Rival.Count}/{game.Rival.Slots} units, "+
+                        $"{game.Rival.Personnel} people, {game.Rival.Supplies} stores, pit {dugIn}";
+                    foreach (var town in game.Towns) atDeadline+=$"; {town.Name} {town.Held(-1)}";
+                    foreach (var g in game.ResidentDesk.Units)
+                        if (g.Ready && g.Stats.Human) atDeadline+=$" [{g.Id} {g.Role} {g.Position} to {g.Destination} {g.Activity}]";
+                }
                 // The rival digs a gun pit at a flag it holds and its guard mans it.
                 if (dugIn<0)
                     foreach (var s in game.Sections(-1))
@@ -1109,7 +1118,7 @@ namespace Siltline.Editor
                 Require(game.Resident.Attacks==0 && !game.Company.Sites[0].Lost,"scripted base attack");
             }
             Require(defended && game.Result==Ending.TownsLost && game.RivalScore>=Town.Standard,
-                $"passive battle: defended={defended}, score {game.RivalScore} at {game.Seconds}s");
+                $"passive battle: defended={defended}, score {game.RivalScore} at {game.Seconds}s, {atDeadline}");
             Require(game.Seconds>=Town.Standard/5+Town.Seconds,"faster than a five-town sweep");
             Require(dugIn>=0,"no manned gun pit at a town the rival holds");
             Require(earlyPosts>=game.Towns.Count && peakLines<=game.Towns.Count,
