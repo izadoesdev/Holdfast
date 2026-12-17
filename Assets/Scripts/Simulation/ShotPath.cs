@@ -47,15 +47,15 @@ namespace Siltline
 
         internal static float PoseRadiusSquared(Structure b) => (b.Half+Vector2.one*2).sqrMagnitude;
 
-        internal static ShotPath First(Battlefield map,Vector3 from,Vector3 to,bool rocket=false) =>
-            First(map,from,to,rocket,map.ShotCandidates(from.Ground(),to.Ground()));
-
-        internal static ShotPath First(Battlefield map,Vector3 from,Vector3 to,bool rocket,List<Structure> candidates)
+        internal static ShotPath Toss(Battlefield map,Vector3 from,Vector3 to,Vector3 bend,List<Structure> candidates=null)
         {
-            var path=new ShotPath { Time=1, Point=to, Bend=rocket ? Arc(to-from) : default };
-            path.Find(map,from,to,candidates,from,to);
+            var path=new ShotPath { Time=1, Point=to, Bend=bend };
+            path.Find(map,from,to,candidates ?? map.ShotCandidates(from.Ground(),to.Ground()),from,to);
             return path;
         }
+
+        internal static ShotPath First(Battlefield map,Vector3 from,Vector3 to,bool rocket=false,List<Structure> candidates=null) =>
+            Toss(map,from,to,rocket ? Arc(to-from) : default,candidates);
 
         // Keep the launch curve. Only the part ahead of the round can hit a
         // rebuilt wall. A vacated aim point can be passed on that same curve.
@@ -152,9 +152,23 @@ namespace Siltline
             if (b.Collapsed || !b.CanAdapt)
             {
                 float top=b.Collapsed ? 1.1f : b.Model=="Ruin" ? 2 : b.Model=="MGNest" ? 1.08f : 1.3f;
-                // The bunker gun sockets protrude beyond the 1.795 m front wall.
-                float front=!b.Collapsed && b.Model=="Bunker" ? 1.795f*Blueprint.ModelScale(b.Model) : h.y;
-                Box(b,-h.x,-1,-h.y,h.x,top,front);
+                if (!b.Collapsed && b.Model=="Bunker")
+                {
+                    // The slits recess into the earth return in Art/works.py.
+                    float k=Blueprint.ModelScale(b.Model), back=1.68f*k, face=1.795f*k;
+                    Box(b,-h.x,-1,-h.y,h.x,top,back);
+                    Box(b,-h.x,-1,back,h.x,.68f,face);
+                    Box(b,-h.x,.88f,back,h.x,top,face);
+                    float left=-h.x;
+                    for (int i=0;i<3;i++)
+                    {
+                        float x=(i-1)*1.05f*k, w=b.PortHalfWidth(i);
+                        Box(b,left,.68f,back,x-w,.88f,face);
+                        left=x+w;
+                    }
+                    Box(b,left,.68f,back,h.x,.88f,face);
+                }
+                else Box(b,-h.x,-1,-h.y,h.x,top,h.y);
                 return;
             }
 
@@ -219,7 +233,8 @@ namespace Siltline
         {
             enter=after;
             float leave=Mathf.Max(1,Time);
-            if (Bend!=default)
+            bool rocket=Bend.x!=0 || Bend.z!=0;
+            if (rocket)
             {
                 enter*=.64f+.36f*enter;
                 leave*=.64f+.36f*leave;
@@ -233,10 +248,12 @@ namespace Siltline
             }
             else
             {
-                // Horizontal progress is t*(.64+.36*t). Solve for the time
-                // inside this footprint, then check both sides of the apex.
-                enter=Clock(enter);
-                leave=Clock(leave);
+                // Only rockets accelerate horizontally. A toss has vertical lift only.
+                if (rocket)
+                {
+                    enter=Clock(enter);
+                    leave=Clock(leave);
+                }
                 float rise=delta.y+Bend.y;
                 float height=start.y+enter*(rise-enter*Bend.y);
                 if (height<y0 || height>y1)

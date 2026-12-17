@@ -29,6 +29,7 @@ namespace Siltline.Editor
             InfantryBursts(flat,start);
             TeamRoles(flat,start);
             ShotContacts(flat,start);
+            BunkerContact(flat,start);
             ObstructedFire(flat,start);
             FlightTiming(flat,start);
             ShellImpacts(flat,start);
@@ -875,6 +876,29 @@ namespace Siltline.Editor
             foreach (var plan in Architecture.Plans.buildings) Apertures(plan.name);
             foreach (var model in new[]{"Farm","Mill","Barn","Hangar","Bunker","MGNest","Ruin","Outpost"})
                 Apertures(model);
+        }
+
+        static void BunkerContact(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            var bunker=new Structure(map.Structures.Count,"Bunker","Post",at,37,4,map.Routes);
+            map.Structures.Add(bunker);
+            float scale=Blueprint.ModelScale(bunker.Model);
+            Vector3 P(float x,float z) => bunker.ToWorld(new Vector2(x*scale,z)).World(.78f);
+            foreach (float x in new[]{-1.05f,0,1.05f,.52f})
+            {
+                var hit=ShotPath.First(map,P(x,8),P(x,0));
+                float depth=x==.52f ? 1.795f : 1.68f;
+                Check(hit.Wall==bunker && (hit.Point-P(x,depth*scale)).sqrMagnitude<.000001f,
+                    "bunker slit lost its recess or opened through the wall");
+            }
+            var a=P(0,10);
+            var b=P(0,0);
+            var bend=Vector3.up*14;
+            var toss=ShotPath.Toss(map,a,b,bend);
+            Check(toss.Wall==bunker && toss.Normal==Vector3.up && Mathf.Abs(toss.Point.y-1.3f)<.001f &&
+                (ShotPath.At(a,toss.Point,toss.Bend,.5f)-ShotPath.At(a,b,bend,toss.Time*.5f)).sqrMagnitude<.000001f,
+                "descending grenade used the rocket clock or gained a second lift");
         }
 
         static void ObstructedFire(Vale flat,Vector2 at)
