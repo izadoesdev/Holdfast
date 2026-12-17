@@ -638,7 +638,7 @@ namespace Siltline
         // and moves only when truly blocked, easing there; it returns home
         // (above its point) once home has been clear for a moment. Labels are
         // keyed by kind and id so the place survives from frame to frame.
-        struct Slot { public int Index, Frame, Hops, Preferred; public Vector2 Offset, Velocity, Target, Attach; public float Home, Obstructed; public Rect Drawn; }
+        struct Slot { public int Index, Frame, Hops, Preferred; public Vector2 Offset, Velocity, Target, Attach; public float Home, Obstructed; public bool Placed, Drawn; }
         readonly Dictionary<int,Slot> slots=new Dictionary<int,Slot>(256);
         readonly List<int> expiredSlots=new(256);
         void TrimSlots()
@@ -710,18 +710,26 @@ namespace Siltline
             if ((buildingReport || host!=null) && report>MarkerWidth) (rows,report)=ReportRows(status,size);
             float length=Mathf.Clamp(Mathf.Max(Length(title,size,Type.Heavy)+33,report+16)+offset,minimum,MarkerWidth);
             // Keep quiet units and sites identifiable without a repeated nameplate.
-            if ((CanFold || Station!=null) && !onChart && !tall && FieldLayer==MapLayer.Field &&
+            if (!onChart && !tall && FieldLayer==MapLayer.Field &&
                 (action==Action.Unit && !play.Selection.Contains(Game.OwnGroups[id]) ||
                  action is Action.Base or Action.Research or Action.Care or Action.Outpost))
                 length=BadgeWidth;
             float height=tall?ReportHeight:24;
             if (rows!=null) height+=(rows.Length-1)*ReportStep;
             slots.TryGetValue(key,out var slot);
-            bool fresh=slot.Frame<labelFrame-1 || slot.Drawn.width==0;
+            bool fresh=slot.Frame<labelFrame-1 || !slot.Placed;
             bool again=slot.Frame==labelFrame;
             int chosen=-1;
             // Stay while the place is clear; a small overlap at the edge is tolerated.
             var current=Candidate(slot.Index,point,length,height,rise,bounds);
+            // A window can cover an existing slot without displacing it.
+            if (!fresh && !onChart && !Clear(current,panelsOnly:true))
+            {
+                slot.Frame=labelFrame;
+                slot.Drawn=false;
+                slots[key]=slot;
+                return false;
+            }
             bool clear=!fresh && Clear(Grow(current,-6));
             if (clear || fresh) slot.Obstructed=0;
             else if (!again) slot.Obstructed+=frameDt;
@@ -762,7 +770,7 @@ namespace Siltline
                 Dot(point,6,tint);
                 opacity=1;
                 slot.Frame=labelFrame;
-                slot.Drawn=default;
+                slot.Placed=slot.Drawn=false;
                 slots[key]=slot;
                 return false;
             }
@@ -802,6 +810,7 @@ namespace Siltline
             }
             if ((slot.Offset-target).sqrMagnitude<.0025f && slot.Velocity.sqrMagnitude<.01f) { slot.Offset=target; slot.Velocity=Vector2.zero; }
             slot.Index=chosen;
+            slot.Placed=true;
             slot.Target=target;
             slot.Frame=labelFrame;
             var c=point+slot.Offset;
@@ -811,12 +820,12 @@ namespace Siltline
             // still behind a newly opened panel. Don't draw or register it.
             if (!onChart && !Clear(r,panelsOnly:true))
             {
-                slot.Drawn=default;
+                slot.Drawn=false;
                 slots[key]=slot;
                 opacity=1;
                 return false;
             }
-            slot.Drawn=r;
+            slot.Drawn=true;
             slot.Attach=new Vector2(Mathf.Clamp(point.x,r.x,r.xMax),Mathf.Clamp(point.y,r.y,r.yMax));
             slots[key]=slot;
             var end=new Vector2(Mathf.Clamp(point.x,r.x+6,r.xMax-6),Mathf.Clamp(point.y,r.y,r.yMax));
@@ -919,12 +928,12 @@ namespace Siltline
         readonly Vector2[] bearings=new Vector2[12];
         int bearingCount;
 
-        // Intersect a ray from the usable field centre with the HUD edge.
+        // Intersect a ray from the camera centre with the HUD edge.
         // Shrink it to the near face of any panel in the way.
         void Bearing(Vector2 target,Group group,int index)
         {
             if (bearingCount>=bearings.Length) return;
-            var centre=FieldArea.center;
+            var centre=new Vector2(w*.5f,h*.5f);
             var dir=(target-centre).normalized;
             if (dir==Vector2.zero) return;
             float distance=Mathf.Min((centre.x-18)/Mathf.Max(.001f,Mathf.Abs(dir.x)),
@@ -1008,7 +1017,7 @@ namespace Siltline
             return true;
         }
 
-        void ReserveFieldPanels()
+        void ReserveFieldPanels(bool convert)
         {
             reserved.Clear();
             reserved.Add(roster);
@@ -1016,15 +1025,21 @@ namespace Siltline
             MeasureFieldInset();
             if (Station!=null) reserved.Add(stationPanel);
             if (card.width>0) reserved.Add(card);
+            if (ShowsTraining && (play.Training.Active || play.Training.Finished)) reserved.Add(TrainingBounds);
             reserved.Add(ticker);
             if (Dispatches) reserved.Add(objectiveBounds);
+            if (play.House!=null)
+            {
+                houseBox=MeasureHouse(convert);
+                reserved.Add(houseBox);
+            }
             panelCount=reserved.Count;
         }
 
         void FieldLabels()
         {
             float wide=wideness, near=1-wide;
-            var bounds=new Rect(6,6,FieldArea.width-14,h-12);
+            var bounds=new Rect(6,6,w-14,h-12);
             if (Game.Rules.Towns) TownBounds();
             SupportOverlay(false);
             foreach (var team in play.Selection)
@@ -1320,7 +1335,7 @@ namespace Siltline
         // The point where the label meets its leader line, in screen pixels.
         internal bool UnitLabel(int id,out Vector2 attach,out int hops,out bool gliding)
         {
-            bool found=slots.TryGetValue(GroupKey|id,out var slot) && slot.Frame==labelFrame && slot.Drawn.width>0;
+            bool found=slots.TryGetValue(GroupKey|id,out var slot) && slot.Frame==labelFrame && slot.Drawn;
             attach=slot.Attach*Scale;
             gliding=slot.Offset!=slot.Target;
             hops=slot.Hops;
@@ -1415,14 +1430,33 @@ namespace Siltline
 
         static readonly Works[] conversions={Works.Clinic,Works.Depot,Works.Relay,Works.Bunkhouse};
 
-        void HouseOrders(Structure b)
+        Rect MeasureHouse(bool convert)
         {
-            var job=play.HouseWork(b);
-            bool convert=b.CanAdapt && b.Service==null && job==null;
+            const float width=290, gap=8;
             var cursor=ToHud(play.HousePointer);
             float height=convert?176+48*conversions.Length:168;
-            var box=new Rect(Mathf.Clamp(cursor.x+10,8,w-Side-298),Mathf.Clamp(cursor.y-30,8,h-height-8),290,height);
-            houseBox=box;
+            // Use the opening click, never the moving pointer. Try either side
+            // of it, then the open lanes beside and above the selection.
+            for (int i=0;i<4;i++)
+            {
+                float x=i switch { 0=>cursor.x+10, 1=>cursor.x-width-10, 2=>card.xMax+gap, _=>gap };
+                x=Mathf.Clamp(x,gap,w-Side-width-gap);
+                float top=BarHeight+gap, bottom=h-gap;
+                foreach (var panel in reserved)
+                {
+                    if (x>=panel.xMax+gap || x+width+gap<=panel.x) continue;
+                    if (panel.yMax>=h) bottom=Mathf.Min(bottom,panel.y-gap);
+                    else top=Mathf.Max(top,panel.yMax+gap);
+                }
+                if (bottom-top>=height) return new Rect(x,Mathf.Clamp(cursor.y-30,top,bottom-height),width,height);
+            }
+            // The tallest support card leaves a shorter lane on compact HUDs.
+            return new Rect(gap,BarHeight+gap,width,card.y-BarHeight-2*gap);
+        }
+
+        void HouseOrders(Structure b,Assignment job,bool convert)
+        {
+            var box=houseBox;
             PanelPlate(box,ink);
             float x=box.x+12,y=box.y;
             Text(b.Name,x,y+19,18,white,Type.Heavy,max:226);
@@ -1447,11 +1481,12 @@ namespace Siltline
             else Row(y+107,b.Damaged?"Repair and fortify":"Fortify",
                 error ?? Phrase("{0} supplies",Structure.Price),Action.Fortify,error==null);
             if (!convert) return;
+            float pitch=(box.height-176)/conversions.Length;
             for (int i=0;i<conversions.Length;++i)
             {
                 Works type=conversions[i];
                 var plan=Blueprint.Of(type);
-                var r=new Rect(x,y+164+i*48,266,45);
+                var r=new Rect(x,y+164+i*pitch,266,pitch-3);
                 string problem=Game.AdaptError(b,type);
                 bool hot=Hitbox(r,Action.Adapt,problem??plan.Description,(int)type);
                 Paint(r,hot?raised:slate);

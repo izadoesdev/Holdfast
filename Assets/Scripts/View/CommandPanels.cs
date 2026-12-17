@@ -1161,7 +1161,7 @@ namespace Siltline
             rosterStart=Mathf.Clamp(rosterStart,0,Mathf.Max(0,count-1))/rows*rows;
             float objectiveHeight=page==Action.ToggleScore ? Game.Rules.Towns?148:112 : BarHeight+6;
             objectiveBounds=new Rect(ObjectiveCenter-220,0,440,objectiveHeight);
-            if (Dispatches) MeasureRadio((card.width>0?card.y:h)-48);
+            if (Dispatches) MeasureRadio();
             ticker=Dispatches ? new Rect(radioBox.x-6,BarHeight,radioBox.width+18,radioBox.yMax-BarHeight) :
                 new Rect(ObjectiveCenter-220,BarHeight,440,TrafficTop-BarHeight+
                     (play.Prefs.Radio.Enabled?70:0));
@@ -2176,7 +2176,7 @@ namespace Siltline
             SetVerticesDirty();
         }
 
-        void MeasureRadio(float bottom)
+        void MeasureRadio()
         {
             CollectReports(Game.OwnDesk.Log);
             radioFirst=0;
@@ -2185,8 +2185,10 @@ namespace Siltline
                 while (radioFirst<reports.Count && reports[radioFirst].item.Serial>radioAnchor) ++radioFirst;
                 if (radioFirst==reports.Count) { radioFirst=0; radioAnchor=0; }
             }
+            const float width=516;
+            float bottom=(card.xMax>w-width?card.y:h)-48;
             radioRows=Mathf.Clamp(Mathf.FloorToInt((bottom-DrawerTop-84)/RadioPitch),1,10);
-            radioBox=new Rect(w-516,DrawerTop,516,84+radioRows*RadioPitch);
+            radioBox=new Rect(w-width,DrawerTop,width,84+radioRows*RadioPitch);
         }
 
         // Live and final logs group only identical observations. Keep the

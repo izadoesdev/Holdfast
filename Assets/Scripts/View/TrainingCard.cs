@@ -39,6 +39,8 @@ namespace Siltline
             return Game.Personnel==quote.staff ? Join(order," · Uses all people") : order;
         }
 
+        Rect TrainingBounds => new(12,BarHeight+12,354,play.Training.Finished?40:132);
+
         // The lane below the resource counters stays clear of the score,
         // radio traffic, orders drawer and selection even on the compact HUD.
         void TrainingCard()
@@ -47,7 +49,7 @@ namespace Siltline
             if (!ShowsTraining) return;
             if (training.Finished)
             {
-                var line=ExpandedMap ? new Rect(12,0,354,32) : new Rect(12,BarHeight+12,354,40);
+                var line=ExpandedMap ? new Rect(12,0,354,32) : TrainingBounds;
                 PanelPlate(line,ink);
                 Text(training.Confirmation,line.x+14,line.center.y,18,calm,Type.Heavy);
                 return;
@@ -66,7 +68,7 @@ namespace Siltline
                 Text(training.Progress(step),strip.xMax-14,strip.center.y,15,ice,align:Align.Right,max:column);
                 return;
             }
-            var box=new Rect(12,BarHeight+12,354,132);
+            var box=TrainingBounds;
             PanelPlate(box,ink);
             Block(box.x,box.y,3,box.height,amber);
             float x=box.x+14,y=box.y;

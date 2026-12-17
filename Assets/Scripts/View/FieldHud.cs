@@ -516,9 +516,12 @@ namespace Siltline
             // Panels claim their places first; field labels keep clear of them.
             Measure();
             ReadSupport();
+            var house=play.House;
+            var job=house==null ? null : play.HouseWork(house);
+            bool convert=house!=null && house.CanAdapt && house.Service==null && job==null;
             if (!ExpandedMap && !ResearchOpen && play.Mode is Tool.Select or Tool.AimMission)
             {
-                ReserveFieldPanels();
+                ReserveFieldPanels(convert);
                 if (play.Mode==Tool.Select) FieldLabels();
                 else SupportOverlay(false);
                 panelCount=0;
@@ -594,7 +597,7 @@ namespace Siltline
             if (play.Mode==Tool.AirStation) Toast(play.Invalid ?? airPlacement);
             else if (play.Mode==Tool.Occupy) Toast(hint);
             else if (play.Aiming) MoveArrow();
-            else if (play.House!=null) HouseOrders(play.House);
+            else if (house!=null) HouseOrders(house,job,convert);
             else if (play.Mode != Tool.Select)
             {
                 Placement();

@@ -1087,10 +1087,21 @@ namespace Siltline
                 input.MakeCurrent();
                 field.Rig.Inspect(house.Center,false);
                 for (int i=0;i<60;i++) yield return null;
-                Point(input,lens.WorldToScreenPoint(house.Center.World(game.Map.Natural(house.Center)+4)));
+                var housePoint=lens.WorldToScreenPoint(house.Center.World(game.Map.Natural(house.Center)+4));
+                Point(input,housePoint);
+                yield return null;
+                var houseView=SteadyField(field);
+                field.Act(Action.Structure,house.Id);
+                yield return null;
+                houseView("Open house orders");
+                yield return Click(input,hud.ControlCenter(Action.DismissHouse));
+                Require(field.House==null ? null : "Close left house orders open");
+                houseView("Dismiss house orders");
+                Point(input,housePoint);
                 yield return null;
                 field.Act(Action.Structure,house.Id);
                 for (int i=0;i<4;i++) yield return null;
+                houseView("Reopen house orders");
                 foreach (var option in new[]{Works.Clinic,Works.Bunkhouse,Works.Depot,Works.Relay})
                     Require(hud.HasPanelControl(Action.Adapt,(int)option)?null:"Missing conversion "+option);
                 Save(lens,target,"HouseServices");
@@ -1098,6 +1109,13 @@ namespace Siltline
                 Require(game.WorksInProgress.Count==1 && game.WorksInProgress[0].Type==Works.Depot &&
                     game.WorksInProgress[0].Building==house ? null : "Depot conversion click missed");
                 game.Cancel(game.WorksInProgress[0]);
+                field.Act(Action.Tab,0);
+                field.Act(Action.Blueprint,(int)Works.Clinic);
+                yield return null;
+                Require(field.Mode==Tool.Build ? null : "Could not start conversion");
+                yield return Escape();
+                houseView("Cancel conversion");
+                Require(field.Mode==Tool.Select && hud.OpenPanel==Action.Ground ? null : "Conversion did not close");
                 field.Act(Action.Tab,0);
                 field.Act(Action.Blueprint,(int)Works.Clinic);
                 var at=(Vector2)lens.WorldToScreenPoint(house.Center.World(game.Map.Natural(house.Center)+4));
@@ -8071,6 +8089,13 @@ namespace Siltline
                 CheckButton(Action.Posture,-1);
                 Save(lens,small,"CompactDispatches");
                 CheckButton(Action.RadioPage,1);
+                var older=hud.ControlCenter(Action.RadioPage,1);
+                field.Act(Action.ToggleUnit);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Require(hud.ControlCenter(Action.RadioPage,1)==older ? null : "Folding the unit card moved the radio log");
+                field.Act(Action.ToggleUnit);
+                yield return null;
                 field.Act(Action.RadioPage,1);
                 yield return null;
                 CheckButton(Action.RadioPage,-1);
