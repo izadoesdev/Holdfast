@@ -1577,7 +1577,7 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(flat);
             var house=game.Structures[0];
-            var at=house.Center;
+            var at=house.ToWorld(Vector2.right);
             var corner=house.ToWorld(new Vector2(2.3f,-2));
             var pitch=game.ShellLanding(corner,out _);
             var lip=house.ToWorld(new Vector2(2.3f,-house.Half.y-.15f));
@@ -1595,18 +1595,21 @@ namespace Siltline.Editor
             game.Tick();
             var upper=game.Detonate(at,1);
             float ground=game.Map.Natural(at);
+            var tread=game.ShellLanding(house.Center,out var hall);
             Check(!house.RoofRemains && roof.y>upper.y &&
-                Mathf.Approximately(upper.y,ground+house.Floor+Structure.Upstairs),
-                "mortar passed through a surviving floor or stopped on a missing roof");
+                Mathf.Approximately(upper.y,ground+house.Floor+Structure.Upstairs) &&
+                hall==house && tread.y<upper.y && tread.y>ground+house.Floor,
+                "missing roof hid the exposed stair or the surviving floor");
             var next=round.Seen(true,upper);
             Check(next.At(next.Explosion)==upper,"following shell still burst on the missing roof");
             house.Integrity=0;
+            house.PendingDamage=0;
             var rubble=game.ShellLanding(at,out var collapsed);
             var burst=round.Seen(true,rubble);
-            Check(collapsed==null && rubble.y==game.Map.Elevation(at) && burst.At(round.Explosion)==rubble &&
+            Check(collapsed==null && rubble.y>game.Map.Elevation(at) && rubble.y<tread.y &&
+                game.Detonate(at,1)==rubble && house.PendingDamage==0 && burst.At(round.Explosion)==rubble &&
                 burst.AudioId==round.AudioId && burst.Explosion==round.Explosion,
-                "collapse during flight separated mortar sound, burst and landing");
-            house.PendingDamage=0;
+                "collapse lost the rubble contact, repeated damage or separated burst and sound");
             house.Integrity=1;
             Check(game.ShellLanding(at,out _)==roof && game.ShellLanding(corner,out _)==pitch,
                 "restored roof no longer intercepted a round");

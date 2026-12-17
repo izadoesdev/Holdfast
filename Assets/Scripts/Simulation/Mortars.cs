@@ -513,9 +513,10 @@ namespace Siltline
             building=null;
             foreach (var b in nearby)
             {
-                if (b.Collapsed || (at-b.Center).sqrMagnitude>ShotPath.PoseRadiusSquared(b)) continue;
-                if ((building==null || b.Id<building.Id) && b.Contains(at)) building=b;
-                if (b.CanAdapt && b.RoofRemains) top=Mathf.Max(top,Map.Natural(b.Center)+b.Height+1);
+                if ((at-b.Center).sqrMagnitude>ShotPath.PoseRadiusSquared(b)) continue;
+                if (b.CanAdapt || b.Collapsed) top=Mathf.Max(top,Map.Natural(b.Center)+b.Height+1);
+                // Open gun positions and trench rings have no solid roof.
+                else if ((building==null || b.Id<building.Id) && b.Contains(at)) building=b;
             }
             // A passing vehicle can catch the descending round. Never aim the
             // visible launch at a chassis that may be hidden or long gone.
@@ -524,20 +525,19 @@ namespace Siltline
             if (top>ground)
             {
                 var hit=ShotPath.Toss(Map,at.World(top),at.World(ground),default,nearby,hulls);
-                if (hit.Hull)
+                if (hit.Hull || hit.Wall is { Collapsed:true })
                 {
                     building=null;
                     return hit.Point;
                 }
-                if (hit.Wall is { CanAdapt:true, RoofRemains:true } surface)
+                if (hit.Wall is { CanAdapt:true } surface)
                 {
                     building=surface;
                     return hit.Point;
                 }
             }
             if (building==null) return at.World(ground);
-            float deck=building.CanAdapt && building.RoofRemains ? 0 : building.Overhead;
-            return at.World(Map.SightBase(at,building)+building.Floor+deck);
+            return at.World(Map.SightBase(at,building)+building.Floor+building.Overhead);
         }
 
         static bool AutomaticContact(in Sighting c) =>
