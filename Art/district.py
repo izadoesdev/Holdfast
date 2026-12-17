@@ -564,7 +564,7 @@ class Shell:
                 extra = self.t if wall.along==2 else e
                 for a, b, _, _ in wall.solids(lost, bottom, self.storey[1]):
                     wall.slab(m, a-extra if a==lo else a, b+extra if b==hi else b,
-                              bottom-.02, bottom+.16, self.t/2, self.t/2+e, "timber")
+                              bottom-.02, bottom+.16, self.t/2, self.t/2+e, "timber", survey=survey)
         self.glaze(m, damage, storey, panes)
 
     def fittings(self, m, storey):

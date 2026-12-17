@@ -958,6 +958,20 @@ namespace Siltline.Editor
             Sight(P(-5,0,6.45f),P(5,0,6.45f),false);
             Sight(P(-5,-2.65f,6.45f),P(5,-2.65f,6.45f),true);
             Sight(P(0,-8),P(0,-2.5f),false);
+            ShotPath Front(float y) => SameShot(map,P(1,-4,y),P(1,-2.75f,y));
+            var timber=Front(3.175f);
+            Check(timber.Wall==house && (timber.Point-P(1,-2.93f,3.175f)).magnitude<.001f &&
+                Vector3.Dot(timber.Normal,(P(1,-4,3.175f)-timber.Point).normalized)>.999f &&
+                (Front(3.07f).Point-P(1,-2.85f,3.07f)).magnitude<.001f &&
+                (Front(3.26f).Point-P(1,-2.85f,3.26f)).magnitude<.001f,
+                "floor timber buried the impact or extended onto adjacent plaster");
+            // This diagonal clips only the timber return. It misses the masonry underneath.
+            var front=P(2.5f,-3.25f,3.175f);
+            var flank=P(3.15f,-2.6f,3.175f);
+            Sight(front,flank,false);
+            Check((SameShot(map,front,flank).Point-P(2.82f,-2.93f,3.175f)).magnitude<.001f &&
+                (SameShot(map,flank,front).Point-P(2.925f,-2.825f,3.175f)).magnitude<.001f,
+                "a glancing shot missed the front or side of the timber return");
             Check(SameShot(map,P(-25,0),P(9,0)).Wall==house,"missing first house before construction");
             // A reverse query over the same cells must leave the live traversal intact.
             foreach (var room in map.ShotCandidates(P(-25,0).Ground(),P(9,0).Ground()))
@@ -1010,6 +1024,9 @@ namespace Siltline.Editor
             Check(!Stops(P(0,-8),P(0,-2.5f)),"lost door still stopped a shot");
             Sight(P(0,-8),P(0,-2.5f),true);
             house.Integrity=.49f;
+            Sight(front,flank,true);
+            Check(SameShot(map,front,flank).Passed && Front(3.175f).Point.Equals(timber.Point),
+                "the breach retained a broken beam or removed its surviving span");
             Sight(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f),true);
             Sight(P(1,-8),P(1,-2.5f),false);
             Sight(P(1,0,9),P(1,0,5),false);
@@ -1030,6 +1047,7 @@ namespace Siltline.Editor
             var cleared=ShotPath.Remaining(map,P(9,0,2.2f),P(-25,0,2.2f),true,.1f,0);
             Check(cleared.Wall==barn,"rocket stopped at a collapsed house");
             house.Integrity=1;
+            Sight(front,flank,false);
             Sight(P(-5,0,6.45f),P(5,0,6.45f),false);
             Sight(P(0,-8),P(0,-2.5f),false);
             var past=ShotPath.Remaining(map,P(9,0,2.2f),P(-25,0,2.2f),true,.55f,0);
