@@ -603,14 +603,16 @@ namespace Siltline.Editor
             var town=new Town(field,2);
             var far=new Town(field,4);
             for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
-            foreach (var (vehicle,reassigned) in new[]{(false,false),(true,false),(false,true)})
+            foreach (var (vehicle,blocked) in new[]{(false,false),(true,false),(false,true),(true,true)})
             {
                 var desk=new CommandPost();
                 var roads=new Routes();
                 var left=new Structure(0,"Farm","Left",town.Center+new Vector2(-8,-9),180,3.7f,roads,town.Center);
                 var right=new Structure(1,"Farm","Right",town.Center+new Vector2(8,-9),180,3.7f,roads,town.Center);
                 var target=new Structure(2,"Farm","Window",town.Center+Vector2.up*11,0,3.7f,roads,town.Center);
-                var houses=new[]{left,right,target};
+                var houses=blocked && vehicle ? new[]{left,right,target,
+                    new Structure(3,"Farm","Reserve",town.Center+Vector2.left*14,0,3.7f,roads,town.Center)} :
+                    new[]{left,right,target};
                 var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,houses,towns:new[]{town,far});
                 Register(desk,field,Role.Line,town.Center,1);
                 Register(desk,field,Role.Line,town.Center,1);
@@ -657,8 +659,18 @@ namespace Siltline.Editor
                 if (vehicle) tank.Leader.Health=Condition.Dead;
                 ai.Think(desk,641,false);
                 Require(!ai.Orders.Exists(d=>d.Group==entry.Id),"An undelivered loss cancelled a covered approach");
-                if (vehicle) desk.Receive(new RollCall(tank,642),661);
-                else if (reassigned)
+                if (vehicle)
+                {
+                    desk.Receive(new RollCall(tank,642),661);
+                    if (blocked)
+                    {
+                        // The entry is still pending, so its last roll call also claims this shelter.
+                        var relief=desk.Units[2];
+                        ++relief.Issued;
+                        relief.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=651,Building=shelter.Id },shelter.Door);
+                    }
+                }
+                else if (blocked)
                 {
                     ReportMove(guard,641,far.Center);
                     shelter.Integrity=0;
@@ -670,7 +682,22 @@ namespace Siltline.Editor
                     guard.Position=houses[guard.Garrison].Post(8);
                 }
                 ai.Think(desk,661,false);
-                if (reassigned)
+                if (blocked && vehicle)
+                {
+                    var alternate=houses[3];
+                    Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==alternate.Id),
+                        "A departing squad's old report overrode another squad's claim on its shelter");
+                    entry.Acknowledged=++entry.Issued;
+                    entry.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=661,Building=alternate.Id },alternate.Door);
+                    entry.EnRoute=true;
+                    entry.Reply=OrderReply.HeldUp;
+                    entry.ReportedAt=desk.Units[2].ReportedAt=961;
+                    ai.Think(desk,961,false);
+                    Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==guard.Garrison),
+                        "Members still in the old shelter masked a blocked return after a different post opened");
+                    continue;
+                }
+                if (blocked)
                 {
                     Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Kind==Directive.Move && town.Contains(d.Point) &&
                         !target.Contains(d.Point)),"Lost both cover and shelter without falling back inside the flag");

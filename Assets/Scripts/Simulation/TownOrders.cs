@@ -112,6 +112,8 @@ namespace Siltline
                 if (g.ReportedAt<0 || now-g.ReportedAt>=CommandPost.Expiry) continue;
                 foreach (ref readonly var p in g.Reports)
                 {
+                    if (g.Ready && p.Building!=g.Garrison && ReportedInside(p))
+                        Claim(g,p.Building);
                     if (!p.CanReport) continue;
                     if (p.Direct is Sighting direct) Note(direct);
                     if (p.Shared is Sighting shared) Note(shared);
@@ -282,7 +284,7 @@ namespace Siltline
         {
             var g=townEntries[index].unit;
             if (g==null || !g.Ready || g.Reserved || g.Busy || g.Order!=Intent.Garrison ||
-                g.Target<0 || g.Garrison==g.Target || g.Entry.Active || StalledEntry(g)) return null;
+                g.Target<0 || AtTarget(g) || g.Entry.Active || StalledEntry(g)) return null;
             return lastTask.TryGetValue(g.Id,out var sent) && sent.response && sent.serial==g.Issued &&
                 sent.tick==g.OrderedAt && sent.building==g.Target ? g : null;
         }
@@ -291,9 +293,9 @@ namespace Siltline
         {
             var (_,shelter,from)=townEntries[index];
             var town=towns[index];
-            if (shelter>=0 && CanEnter(g,buildings[shelter],town) && !Hostile(buildings[shelter],desk,now))
+            if (shelter>=0 && TownShelter(g,index,returnTo:shelter) is Structure post)
             {
-                QueueTask(g,new Direction(g.Id,buildings[shelter].Door,"Return to cover",shelter),now);
+                QueueTask(g,new Direction(g.Id,post.Door,"Return to cover",post.Id),now);
                 return;
             }
             var door=buildings[g.Target].Door;
@@ -324,9 +326,42 @@ namespace Siltline
                 Watches(index,point,g) && CheckApproach(g,point);
         }
 
-        bool StalledEntry(Group g) => g.Order==Intent.Garrison && g.Target>=0 && g.Held==0 &&
+        bool ReportedInside(in PersonReport p) =>
+            p.Building>=0 && p.OnField && now-p.At is >=0 and <CommandPost.Expiry;
+
+        // A roll call names only the first house when the section is split between two.
+        bool AtTarget(Group g)
+        {
+            if (g.Garrison<0) return false;
+            if (g.Garrison==g.Target) return true;
+            foreach (ref readonly var p in g.Reports)
+                if (p.Building==g.Target && ReportedInside(p)) return true;
+            return false;
+        }
+
+        bool StalledEntry(Group g) => g.Order==Intent.Garrison && g.Target>=0 && !AtTarget(g) &&
             !g.Entry.Active && g.ReportedAt-g.OrderedAt>=300 && (!g.EnRoute || g.Reply==OrderReply.HeldUp) &&
             ReportedTask(g,out _);
+
+        Structure TownShelter(Group g,int index,bool pitOnly=false,int returnTo=-1)
+        {
+            var town=towns[index];
+            Structure best=null;
+            var rank=(int.MaxValue,int.MaxValue,float.PositiveInfinity);
+            foreach (var b in buildings)
+            {
+                bool pit=b.CrewWork && b.BuiltBy==own.Side;
+                if (!pit && (pitOnly || b.BuiltBy!=0 || !Structure.Enterable(b.Model))) continue;
+                if (returnTo>=0 && (b.Id==g.Target || b.Capacity<g.Present)) continue;
+                if (!CanEnter(g,b,town) || Hostile(b,desk,now) || returnTo<0 && !Watches(index,b)) continue;
+                if (b.Id==returnTo) return b;
+                var score=(pit ? 0 : 1,-Mathf.Min(g.Present,b.Capacity),(b.Door-town.Center).sqrMagnitude);
+                if (score.CompareTo(rank)>=0) continue;
+                best=b;
+                rank=score;
+            }
+            return best;
+        }
 
         void HoldTown(Group g,int index)
         {
@@ -347,19 +382,7 @@ namespace Siltline
                 if (contact ? !townReports[index].live || Watches(index,buildings[g.Garrison]) :
                     !town.SecureFor(own.Side)) return;
             }
-            Structure best=null;
-            var rank=(int.MaxValue,int.MaxValue,float.PositiveInfinity);
-            foreach (var b in buildings)
-            {
-                bool pit=b.CrewWork && b.BuiltBy==own.Side;
-                if (!pit && (posted && !contact || b.BuiltBy!=0 || !Structure.Enterable(b.Model))) continue;
-                if (!CanEnter(g,b,town) || Hostile(b,desk,now) || !Watches(index,b)) continue;
-                var score=(pit ? 0 : 1,-Mathf.Min(g.Present,b.Capacity),(b.Door-town.Center).sqrMagnitude);
-                if (score.CompareTo(rank)>=0) continue;
-                best=b;
-                rank=score;
-            }
-            if (best!=null)
+            if (TownShelter(g,index,pitOnly:posted && !contact) is Structure best)
             {
                 Task(g,new Direction(g.Id,best.Door,best.CrewWork ? "Man "+best.Name : "Hold town",best.Id),now,300);
                 return;
@@ -459,7 +482,7 @@ namespace Siltline
                 }
                 if (guard==null) continue;
                 HoldTown(guard,i);
-                if (house!=null && claimed.Contains(house.Id)) KeepCover(i);
+                if (house!=null && claimed.ContainsKey(house.Id)) KeepCover(i);
                 if (approach is Vector2 point)
                 {
                     // Keep an accepted response ahead of a newly arrived spare.

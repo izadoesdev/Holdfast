@@ -125,7 +125,7 @@ namespace Siltline
         readonly Vector2 home, ahead, side;
         readonly float facing;
         readonly Dictionary<int,(int tick,int serial,int building,Vector2 point,bool response)> lastTask=new();
-        readonly HashSet<int> claimed = new HashSet<int>();
+        readonly Dictionary<int,int> claimed=new();
         readonly HashSet<int> assault = new HashSet<int>();
         readonly Dictionary<int,int> recovering=new();
         readonly HashSet<int> lightDuty=new();
@@ -560,8 +560,9 @@ namespace Siltline
             {
                 if (g.Ready && g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry)
                 {
-                    if (g.Garrison>=0) claimed.Add(g.Garrison);
-                    if (g.Target>=0 && (g.Pending || g.EnRoute)) claimed.Add(g.Target);
+                    if (g.Garrison>=0) Claim(g,g.Garrison);
+                    if (g.Target>=0 && (g.Pending || g.EnRoute || towns.Count>0 && g.Order==Intent.Garrison && !StalledEntry(g)))
+                        Claim(g,g.Target);
                 }
                 // A failed entry clears the accepted building. Match the reply
                 // to our dispatch before another group is offered the same door.
@@ -2745,8 +2746,13 @@ namespace Siltline
             Task(g,new Direction(g.Id,home+ahead*33,"Hold the line"),tick,600);
         }
 
+        // A departing squad may still report its old post after another squad has claimed it.
+        void Claim(Group g,int building) =>
+            claimed[building]=claimed.TryGetValue(building,out int owner) && owner!=g.Id ? -1 : g.Id;
+
         bool Blocked(Group g,Structure b) =>
-            claimed.Contains(b.Id) && g.Garrison!=b.Id && !(g.EnRoute && g.Target==b.Id) ||
+            claimed.TryGetValue(b.Id,out int owner) && (towns.Count>0 ? owner!=g.Id :
+                g.Garrison!=b.Id && !(g.EnRoute && g.Target==b.Id)) ||
             avoidBuildings.TryGetValue(b.Id,out int until) && now<until;
 
         // Player runs share the ordinary move purpose. Preserve an inherited
@@ -2799,7 +2805,7 @@ namespace Siltline
 
         void QueueTask(Group g,Direction d,int tick,bool response=false)
         {
-            if (d.Building>=0) claimed.Add(d.Building);
+            if (d.Building>=0) Claim(g,d.Building);
             Orders.Add(d);
             lastTask[g.Id]=(tick,g.Issued+1,d.Building,d.Point,response);
         }
