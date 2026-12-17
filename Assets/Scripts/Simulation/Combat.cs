@@ -306,7 +306,7 @@ namespace Siltline
                 (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
             if (into!=null && post<0 && Vector2.Dot(point-into.Center,delta)>=0) return false;
             if (window!=null) return Trace(map,window,observer.Post,point,height,into,post,launch,0,out blocked,
-                !overall && window.Model=="MGNest" && observer.Gunner);
+                !overall && observer.MountedNest!=null);
             if (into!=null && post>=0)
                 return Through(map,into,post,Eye,Skirmish.BodyHeight(map,observer));
             return map.ClearSight(Eye,observer.Team.Stats.Eye,point,height+(into?.Floor ?? 0),null,into);
@@ -315,8 +315,8 @@ namespace Siltline
         // Terrain exempts endpoint buildings. Trace their shells from the
         // inset position. Public planning uses static terrain without smoke.
         internal static bool Through(Battlefield map,Structure room,int post,Vector2 point,float height,
-            Structure into=null,int other=-1,(Role role,Vector2 facing)? launch=null,float planning=0) =>
-            Trace(map,room,post,point,height,into,other,launch,planning,out bool blocked) && !blocked;
+            Structure into=null,int other=-1,(Role role,Vector2 facing)? launch=null,float planning=0,bool fixedGun=false) =>
+            Trace(map,room,post,point,height,into,other,launch,planning,out bool blocked,fixedGun) && !blocked;
 
         static bool Trace(Battlefield map,Structure room,int post,Vector2 point,float height,
             Structure into,int other,(Role role,Vector2 facing)? launch,float planning,out bool blocked,bool fixedGun=false)
@@ -345,7 +345,7 @@ namespace Siltline
                 opening && into.FixedDeck && ShotPath.Crosses(map,into,from,b);
             if (Obstructed(a)) return false;
             // A flank guard can see past the bags while the shared barrel points back through them.
-            if (fixedGun) blocked=Obstructed(room.NestMuzzle.World(a.y));
+            if (fixedGun && room.Model=="MGNest") blocked=Obstructed(room.NestMuzzle.World(a.y));
             // Sight is to the center. A hit lands on the near hull and can
             // need a much steeper launch over the same parapet.
             else blocked=room.FixedDeck && launch is { } tank &&
@@ -437,7 +437,7 @@ namespace Siltline
         internal float FloorHeight => Inside ? Building.Floor+Lift : 0;
         // How far a person picks out someone standing in the open by day; vehicle
         // optics see further.
-        internal const float NormalSight=130, SniperSight=220;
+        internal const float NormalSight=130, SniperSight=220, ScoutRestraint=45;
         public float Sight => MemberRole==Role.Sniper ? SniperSight : Team.Vehicle!=null ? Team.Vehicle.Sight :
             Team.Role is Role.Scout or Role.Sniper ? 170 : NormalSight;
         // The longest shot each will take. Hits fall off steeply with distance
@@ -524,7 +524,10 @@ namespace Siltline
                     (other.Position-Position).sqrMagnitude<16) other.StartleTick=tick;
         }
 
-        internal bool Ready(int tick) => tick>=readyAt && tick>=NextRound && tick>=ThrowUntil && tick>=DiveUntil;
+        internal Structure MountedNest => Building?.Model=="MGNest" && Gunner ? Building : null;
+        int RoundAt => MountedNest is { } nest ? Mathf.Max(NextRound,nest.GunReadyAt) : NextRound;
+        internal int ActiveBurst => MountedNest?.GunBurst ?? Burst;
+        internal bool Ready(int tick) => tick>=readyAt && tick>=RoundAt && tick>=ThrowUntil && tick>=DiveUntil;
         internal const float ArmorRadius=90;
         Vector2 armorAt;
         int armorUntil, pressureUntil, lowUntil, glanceUntil;
@@ -565,7 +568,7 @@ namespace Siltline
             if (Team.ForcedTarget.HasValue) return false;
             if (Team.SuppressionOrdered) return true;
             if (!Team.CanSuppress || Pinned || !contact.Team.Stats.Human) return false;
-            if (Burst>0) return Suppressing(tick);
+            if (ActiveBurst>0) return Suppressing(tick);
 
             int pressured=0;
             foreach (var member in Team.People)
@@ -580,7 +583,7 @@ namespace Siltline
             float score=Willingness(tick);
             foreach (var other in Team.People)
             {
-                if (other==this || other.Burst>0 || !other.CanShoot || other.Ducked ||
+                if (other==this || other.ActiveBurst>0 || !other.CanShoot || other.Ducked ||
                     !other.Ready(tick) || other.Ammo==0 || !other.Target.Mobile || !other.Target.Team.Stats.Human ||
                     !other.CanVolunteer(pressured)) continue;
                 float alternative=other.Willingness(tick);
@@ -617,7 +620,7 @@ namespace Siltline
             if (!AtPost || !Building.HasPort(Post)) { Ducked=Exposed=false; return; }
             bool pressed=Strain>=.3f, alert=tick<alarmUntil || pressed;
             bool firing=tick<FireUntil || tick<ThrowUntil;
-            bool aiming=Target!=null && Mathf.Max(NextRound,readyAt)-tick<=(pressed ? 3 : Launcher ? KneelTicks : 8);
+            bool aiming=Target!=null && Mathf.Max(RoundAt,readyAt)-tick<=(pressed ? 3 : Launcher ? KneelTicks : 8);
             bool look=(tick+Key*13)%(pressed ? 24 : alert ? 16 : 100)<(pressed ? 8 : alert ? 9 : 32);
             if (!alert && Seen.HasValue && tick-Seen.Value.At<ContactInterval*2) look=true;
             Exposed=!Pinned && tick>=DiveUntil && (firing || aiming || look);
@@ -668,7 +671,7 @@ namespace Siltline
             if (!DirectWeapon(enemy.Team.Stats)) return CanThrow(tick,distanceSquared);
             if (Launcher) return Ammo>0;
             // An explicit order releases a scout from its usual short-range restraint.
-            return Team.Role!=Role.Scout || Team.ForcedTarget.HasValue || distanceSquared<=45*45 ||
+            return Team.Role!=Role.Scout || Team.ForcedTarget.HasValue || distanceSquared<=ScoutRestraint*ScoutRestraint ||
                 Strain>=.1f || enemy==Target;
         }
 
@@ -1520,14 +1523,13 @@ namespace Siltline
             return at.World(Map.SightBase(at,b)+p.FloorHeight+height);
         }
 
-        static bool FixedGun(Person p) => p.Gunner && p.Building?.Model=="MGNest";
 
         Vector3 GunTip(Person p) => p.Building.NestMuzzle.World(Map.Natural(p.Building.Center)+p.Building.PortHeight(p.Post));
 
         internal bool MountBlocked(Person p,Person target)
         {
             var start=DirectPoint(p);
-            var tip=FixedGun(p) ? GunTip(p) : start;
+            var tip=p.MountedNest!=null ? GunTip(p) : start;
             if (tip!=start && FirstVisible(start,tip) is Person guard) return guard!=target;
             var end=DirectPoint(target);
             if (p.Launcher) end=HullPoint(target,tip,end);
@@ -1574,13 +1576,21 @@ namespace Siltline
             // Machine gunners fire long bursts close in and short ones at range.
             var cadence=Person.Cadence(p.MemberRole,guard,distance>45);
             var gun=p.Team.Vehicle?.Gun;
-            if (p.Burst==0) p.Burst=launcher ? 1 : heavy ? gun.Burst : cadence.burst;
+            int burst=p.ActiveBurst;
+            if (burst==0) burst=launcher ? 1 : heavy ? gun.Burst : cadence.burst;
             // Each burst at a distant target is aimed, so it comes more slowly.
             int pause=Person.BurstPause(cadence.pause,distance,Roll());
             // A refill starts a new burst, even when the old load ended partway through one.
-            p.Burst=Mathf.Min(p.Burst-1,p.Ammo);
-            p.NextRound=Ticks+(p.Burst>0 ? (heavy ? gun.IntervalTicks : Person.BurstInterval) :
+            burst=Mathf.Min(burst-1,p.Ammo);
+            p.NextRound=Ticks+(burst>0 ? (heavy ? gun.IntervalTicks : Person.BurstInterval) :
                 tank ? gun.ReloadTicks+(int)(Roll()*gun.ReloadSpread) : launcher ? 100 : pause);
+            if (p.MountedNest is { } mount)
+            {
+                // A relief crew inherits the barrel's pause and burst, and brings its own aim and ammunition.
+                mount.GunBurst=burst;
+                mount.GunReadyAt=p.NextRound;
+            }
+            else p.Burst=burst;
             if (launcher) p.Launched(Ticks,enemy.Aperture);
             else p.FireUntil=Ticks+Person.FireGestureTicks;
             p.SuppressiveBurst=suppressing;
@@ -1635,7 +1645,7 @@ namespace Siltline
             float span=(end-origin).magnitude;
             // A fixed gun has one barrel for the entire crew. The guarded
             // aperture still owns incoming shots and the clearance to the tip.
-            bool fixedGun=FixedGun(p);
+            bool fixedGun=p.MountedNest!=null;
             var muzzle=fixedGun ? GunTip(p) :
                 p.AtPost ? start : start+Vector3.ClampMagnitude((impact-start)*.35f,heavy ? 2 : .68f);
             // A truck across the gun rest still blocks the barrel when the crew aims at that truck.

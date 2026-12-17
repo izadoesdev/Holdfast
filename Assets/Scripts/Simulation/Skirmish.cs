@@ -954,6 +954,7 @@ namespace Siltline
             {
                 Real(b.Integrity); Real(b.PendingDamage); Mix(b.Inside); Mix(b.Fortification);
                 Real(b.BreakOrigin.x); Real(b.BreakOrigin.y);
+                if (b.Model=="MGNest") { Mix(b.GunReadyAt); Mix(b.GunBurst); }
                 Mix(b.PostLostAt?.Length ?? 0);
                 if (b.PostLostAt!=null)
                     foreach (int lost in b.PostLostAt) Mix(lost);

@@ -255,8 +255,11 @@ namespace Siltline.Editor
                 new Look(flank,tick).Spot(map,visitor,out bool blocked) && blocked &&
                 new Look(flank,tick,true).Sees(map,visitor) && new Look(visitor,tick).Sees(map,flank),
                 "flank gunner fired through the front bags or lost the visible approach");
+            bool Planned(bool gun) => Look.Through(map,nest,flank.Post,visitor.Position,
+                Skirmish.BodyHeight(map,visitor.Position,true,visitor.Stance),planning:.5f,fixedGun:gun);
+            Require(Planned(false) && !Planned(true),"reported nest used the guard's angle for its barrel");
             visitor.Stance=Stance.Stand;
-            Require(new Look(flank,tick).Sees(map,visitor),"fixed gun stayed blocked above the rim");
+            Require(Planned(true) && new Look(flank,tick).Sees(map,visitor),"fixed gun stayed blocked above the rim");
         }
 
         static void DirectedWatch()
@@ -1160,18 +1163,33 @@ namespace Siltline.Editor
         static string GunFires()
         {
             var (game,nest,_)=Fixture(Works.MGNest);
-            Require(Until(game,60,() => nest.Inside>0)>=0,"nest never manned");
+            Require(Until(game,60,() => Array.TrueForAll(nest.Holders,p=>p?.MountedNest==nest))>=0,"nest crew never seated");
             var at=nest.Window(0)+nest.Facing(0)*32;
             game.Map.Routes.Nearest(at,Travel.Foot,out at,8);
-            game.StageCheck(-1,Role.Line,at);
-            bool fired=false;
+            var visitors=game.StageCheck(-1,Role.Line,at);
+            foreach (var visitor in visitors.People) visitor.NextRound=int.MaxValue;
+            int rounds=0, next=0;
+            Person first=null;
             int seconds=Until(game,40,() =>
             {
-                foreach (var p in game.People)
-                    if (p.Team.Side>0 && p.OnGun && p.FireUntil>game.Ticks) fired=true;
-                return fired;
+                foreach (var shot in game.Shots)
+                {
+                    if (shot.Tick!=game.Ticks || shot.Side<0 || shot.Weapon!=Weapon.Machinegun ||
+                        shot.Muzzle.Ground()!=nest.NestMuzzle) continue;
+                    Require(shot.Tick>=next,"another crew member skipped the barrel pause");
+                    next=nest.GunReadyAt;
+                    Require(next>=shot.Tick+Person.BurstInterval,"fixed gun did not cycle");
+                    if (++rounds==1) first=Array.Find(nest.Holders,p=>p?.Team.Id==shot.Shooter && p.Slot==shot.Slot);
+                }
+                if (rounds==1 && first!=null && first.Mobile)
+                {
+                    first.Wound(true,game.Ticks);
+                    first.Eject(game.Map,game.Ticks);
+                }
+                return rounds>1 && nest.GunBurst==0;
             });
-            Require(seconds>=0,"the nest's gun never fired at an enemy 32 m out");
+            Require(seconds>=0 && first!=null && !first.Mobile && rounds==Person.Cadence(Role.Line,true,false).burst &&
+                next>game.Ticks+Person.BurstInterval,"relief lost the fixed gun burst or its reload");
             return $"MG fired after {seconds}s";
         }
 

@@ -173,6 +173,7 @@ namespace Siltline
             CanAdapt ? Port(post)-facings[post]*PortSetback : Port(post);
 
         // All three crew positions serve the one fixed barrel in Art/works.py.
+        internal int GunReadyAt, GunBurst;
         internal Vector2 NestMuzzle => ToWorld(new Vector2(0,1.85f*Blueprint.Of(Works.MGNest).Scale));
         Vector2 WatchPoint(int post) => post==0 && Model=="MGNest" ? gunRest : posts[post];
 
