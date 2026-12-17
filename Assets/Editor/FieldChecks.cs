@@ -3895,24 +3895,26 @@ namespace Siltline.Editor
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
-            (int adjusting,int effect,float worst,float mean,int first,int lost) Mission(bool observed)
+            (int adjusting,int effect,float worst,float mean,int first,float impact,float volley,int close) Mission(
+                Vale layout,Vector2 from,Vector2 to,bool observed=false,Faction faction=Faction.Union,bool deployed=false)
             {
-                var game=new Skirmish(flat);
+                var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:faction));
                 Vector2 Open(Vector2 near)
                 {
                     Require(game.Map.Routes.Nearest(near,Travel.Foot,out var open,12),"no open ground near "+near);
                     return open;
                 }
-                var at=Open(new Vector2(80.5f,50.5f));
-                // Leave the entire target area outside the expanded view of the home crew.
-                var target=Open(new Vector2(80.5f,264.5f));
+                var at=Open(from);
+                var target=Open(to);
                 var crew=game.StageCheck(1,Role.Mortar,at);
                 if (observed) game.StageCheck(1,Role.Line,Open(target+new Vector2(0,-85)));
                 var team=game.Groups[crew.Id];
-                for (int i=0;i<4;i++) game.Tick();
+                int wait=deployed ? Skirmish.LayTicks+4 : 4;
+                for (int i=0;i<wait;i++) game.Tick();
                 Require(game.FireMission(team,at+new Vector2(0,45))!=null,"a mission inside the minimum range was accepted");
                 Require(game.FireMission(team,target)==null,"fire mission refused");
-                int start=game.Ticks, firstRound=-1, adjust=0, ffe=0;
+                int start=game.Ticks, firstRound=-1, adjust=0, ffe=0, close=0;
+                float impact=0,volley=0;
                 float worst=0,total=0;
                 var counted=new HashSet<int>();
                 for (int t=0;t<20*240 && ffe<Skirmish.EffectRounds;t++)
@@ -3920,32 +3922,52 @@ namespace Siltline.Editor
                     game.Tick();
                     foreach (var round in game.Shells)
                     {
-                        if (round.Explosion!=game.Ticks || !counted.Add(round.Tick)) continue;
-                        if (firstRound<0) firstRound=round.Tick;
+                        if (round.Side!=crew.Side || round.Explosion!=game.Ticks || !counted.Add(round.Tick)) continue;
+                        float elapsed=(game.Ticks-start)*Skirmish.Step;
+                        if (firstRound<0) { firstRound=round.Tick; impact=elapsed; }
                         float flight=round.Flight*Skirmish.Step;
                         Require(flight>10 && flight<20,$"a {Vector2.Distance(at,target):F0} m round flew {flight:F1} s");
                         if (round.Adjusting) { ++adjust; continue; }
+                        if (ffe==0) volley=elapsed;
                         ++ffe;
                         float miss=Vector2.Distance(round.Landing.Ground(),target);
+                        if (miss<=12) ++close;
                         total+=miss;
                         worst=Mathf.Max(worst,miss);
                     }
                 }
-                int lost=0;
-                foreach (var line in game.Headquarters.Log) if (line.Text.Contains("Lost, repeat")) ++lost;
-                return (adjust,ffe,worst,total/Skirmish.EffectRounds,firstRound-start,lost);
+                return (adjust,ffe,worst,total/Skirmish.EffectRounds,firstRound-start,impact,volley,close);
             }
-            var seen=Mission(true);
+            var startPoint=new Vector2(80.5f,50.5f);
+            var endPoint=new Vector2(80.5f,264.5f);
+            var seen=Mission(flat,startPoint,endPoint,observed:true);
             Require(seen.first>=Skirmish.LayTicks,$"the first round left {seen.first} ticks after the order, before the tube was laid");
             Require(seen.effect==Skirmish.EffectRounds,$"{seen.effect} rounds fired for effect");
             Require(seen.adjusting>=1 && seen.adjusting<=6,$"{seen.adjusting} adjusting rounds with an observer");
             Require(seen.worst<=Skirmish.MortarAccuracy && seen.mean<8,
                 $"observed salvo missed by {seen.mean:F1} m on average, worst {seen.worst:F1} m");
-            var blind=Mission(false);
-            Require(blind.adjusting==2 && blind.lost>=1 && blind.effect==Skirmish.EffectRounds,
-                $"unobserved: {blind.adjusting} adjusting, {blind.lost} lost calls, {blind.effect} for effect");
+            var blind=Mission(flat,startPoint,endPoint);
+            Require(blind.adjusting==1 && blind.effect==Skirmish.EffectRounds,
+                $"unobserved: {blind.adjusting} adjusting, {blind.effect} for effect");
             Require(blind.worst<=Skirmish.MortarAccuracy && blind.mean<14,
                 $"blind salvo missed by {blind.mean:F1} m on average, worst {blind.worst:F1} m");
+
+            // Use the actual roads, buildings and sight lines. The two adjacent
+            // towns straddle the old flight-time jump. The FOB is farther back.
+            var towns=Town.District(vale);
+            var market=towns.Single(t=>t.name=="Salt Market").point;
+            string Across(Vector2 origin,Faction faction)
+            {
+                var run=Mission(vale,origin,market,faction:faction,deployed:true);
+                string report=$"{faction} {Vector2.Distance(origin,market):F0} m: first {run.impact:F1}s, volley {run.volley:F1}s, "+
+                    $"mean/worst {run.mean:F1}/{run.worst:F1} m, {run.close}/{run.effect} within 12 m";
+                Require(run.adjusting==1 && run.effect==Skirmish.EffectRounds && run.close>run.effect/2 &&
+                    run.worst<=Skirmish.MortarAccuracy && run.impact<=25 && run.volley-run.impact<=20,report);
+                return report;
+            }
+            string quarry=Across(towns.Single(t=>t.name=="Quarry").point,Faction.Frontier);
+            string wells=Across(towns.Single(t=>t.name=="West Wells").point,Faction.Union);
+            string baseFire=Across(vale.home+Vector2.right*16,Faction.FreeTowns);
 
             // Put the baseplate just beyond the reported team's range limit.
             // Hold setup until the order arrives, then force an outward miss.
@@ -4019,6 +4041,7 @@ namespace Siltline.Editor
             Require(proneRate*2.2f<standRate,$"lying flat: {proneRate:P0} hit against {standRate:P0} standing");
             return $"observed: {seen.adjusting} adjusting, mean/worst miss {seen.mean:F1}/{seen.worst:F1} m; "+
                 $"unobserved {blind.adjusting}+{blind.effect}, mean/worst miss {blind.mean:F1}/{blind.worst:F1} m; "+
+                $"{quarry}; {wells}; {baseFire}; "+
                 $"hit at 12 m {standRate:P0} standing, {proneRate:P0} prone";
         }
 

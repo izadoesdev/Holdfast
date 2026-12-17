@@ -3,9 +3,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // A 60 mm mortar round, from the tube to the burst. The figures follow the
-    // US M224 and its M720 HE round: a minimum range of 70 m, high-angle fire
-    // between 45 and 85 degrees, and a flight of ten to twenty seconds.
+    // The same high arc and clock drive the incoming sound, impact and warning.
     public readonly struct Shell
     {
         public const float Gravity=9.81f;
@@ -44,7 +42,7 @@ namespace Siltline
     }
 
     // Offset is the persistent error in the lay. Each round also scatters independently.
-    // Only explicit orders continue after two lost rounds.
+    // A direct order names a place even if no observer can see the first burst.
     internal sealed class FireMission
     {
         public Vector2 Target, Offset;
@@ -107,13 +105,9 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
-        // Charge 0 to 4 for the M720, in m/s. The lowest charge that reaches
-        // keeps the round high and its fall steep.
-        static readonly float[] charges={ 62, 92, 120, 145, 165 };
         internal const float MortarMinimum=70, MortarMaximum=750, MortarAccuracy=20, DangerClose=45;
         const float StationRadiusSquared=4*4;
-        // A trained crew lays a 60 mm mortar in about half a minute; a fire for
-        // effect is six rounds at the 30-a-minute burst rate, then the sustained 20.
+        // Moving costs a fresh setup. A full team carries 18 rounds.
         internal const int LayTicks=600, EffectRounds=6, EffectInterval=48, RoundCost=8;
         List<Shell> shells => alderView.Shells;
         int nextAudioId;
@@ -144,23 +138,18 @@ namespace Siltline
         public IReadOnlyList<Emplacement> Emplacements => Picture(Viewer).Emplacements;
         internal readonly List<Emplacement> AllEmplacements=new(8);
 
-        // Elevation and time of flight for a range, ignoring drag: the high-angle
-        // solution at the lowest charge that reaches. False beyond reach or inside
-        // the minimum range, where the tube would have to stand above 85 degrees.
+        // Keep the short-range arc, then increase speed smoothly at 60 degrees.
+        // Crossing a street must not add a second flight's worth of delay.
         internal static bool Ballistics(float range,out float speed,out float elevation,out float seconds)
         {
             speed=elevation=seconds=0;
-            foreach (float v in charges)
-            {
-                float s=range*Shell.Gravity/(v*v);
-                if (s>.98f) continue;
-                elevation=Mathf.PI*.5f-.5f*Mathf.Asin(s);
-                if (elevation>85.2f*Mathf.Deg2Rad) return false;
-                speed=v;
-                seconds=2*v*Mathf.Sin(elevation)/Shell.Gravity;
-                return true;
-            }
-            return false;
+            if (RangeError(range)!=null) return false;
+            const float lowest=60*Mathf.Deg2Rad;
+            float reach=range*Shell.Gravity;
+            speed=Mathf.Max(62,Mathf.Sqrt(reach/Mathf.Sin(2*lowest)));
+            elevation=Mathf.PI*.5f-.5f*Mathf.Asin(reach/(speed*speed));
+            seconds=2*speed*Mathf.Sin(elevation)/Shell.Gravity;
+            return true;
         }
 
         float Gauss()
@@ -259,7 +248,7 @@ namespace Siltline
                     return;
                 }
                 // A reported contact is less precise than a point picked on the map.
-                float uncertainty=4+.012f*range+(ordered ? 0 : 4);
+                float uncertainty=3+.006f*range+(ordered ? 0 : 4);
                 float angle=Roll()*Mathf.PI*2;
                 s.Mission=new FireMission { Target=at, Ordered=ordered,
                     Offset=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*uncertainty*(.7f+Roll()*.8f) };
@@ -389,7 +378,7 @@ namespace Siltline
             if (mission.Spotting>=0) return;
             var aim=mission.Target+mission.Offset;
             var line=aim-s.Baseplate;
-            // Set the charge and flight time before scatter. A miss can land
+            // Set the flight time before scatter. A miss can land
             // outside the range ring even when the target was in reach.
             float range=Mathf.Clamp(line.magnitude,MortarMinimum,MortarMaximum);
             if (!Ballistics(range,out _,out _,out float seconds))
@@ -430,7 +419,7 @@ namespace Siltline
             }
             bearer.Ammo-=RoundCost;
             // Twice as much dispersion along the line of fire as across it.
-            float spread=2+.006f*range;
+            float spread=2+.004f*range;
             float along=spread*Gauss(), across=.5f*spread*Gauss();
             var landing=Map.Size.Clamp(aim+bearing*along+Vector2.Perpendicular(bearing)*across);
             int flight=Mathf.RoundToInt(seconds/Step);
@@ -444,7 +433,7 @@ namespace Siltline
                 Radio(s,mission.Adjusted+mission.Lost==0 ? "Shot, over" : "Shot",false);
                 return;
             }
-            if (--mission.Rounds>0) { s.NextMortar=Ticks+EffectInterval+(int)(Roll()*12); return; }
+            if (--mission.Rounds>0) { Reload(s); return; }
             Radio(s,"Rounds complete",false);
             s.Mission=null;
             s.NextMortar=Ticks+200;
@@ -493,31 +482,34 @@ namespace Siltline
             desk.LogAt(Ticks,$"{desk.Units[s.Id].Call} / {text}",urgent);
         }
 
+        void Reload(Section s) => s.NextMortar=Ticks+EffectInterval+(int)(Roll()*12);
+
         // A spotted round inside the target area starts fire for effect.
         void Spot(Section s,FireMission mission,in Shell round)
         {
             mission.Spotting=-1;
             var at=round.Landing.Ground();
-            s.NextMortar=Ticks+60+(int)(Roll()*60);
+            Reload(s);
             if (!Observed(s,at))
             {
-                // An observer who watches the target but not the burst calls a
-                // large correction back toward it and keeps adjusting.
-                if (mission.Adjusted<5 && Observed(s,mission.Target))
+                // A second blind ranging shot gives no new information about
+                // a player-picked point. Automatic reports still need confirmation.
+                bool watching=Observed(s,mission.Target);
+                if (watching) mission.Offset*=.4f;
+                if (mission.Ordered)
+                {
+                    Effect(s,mission,watching ? "Target in sight, fire for effect" : "Fire for effect, unobserved");
+                    return;
+                }
+                if (watching && mission.Adjusted<5)
                 {
                     ++mission.Adjusted;
-                    mission.Offset*=.4f;
                     Radio(s,"Lost",false);
                     return;
                 }
                 if (++mission.Lost<2) { Radio(s,"Lost, repeat",false); return; }
-                if (!mission.Ordered)
-                {
-                    Radio(s,"Lost, mission cancelled",false);
-                    s.Mission=null;
-                    return;
-                }
-                Effect(s,mission,"Fire for effect, unobserved");
+                Radio(s,"Lost, mission cancelled",false);
+                s.Mission=null;
                 return;
             }
             ++mission.Adjusted;
