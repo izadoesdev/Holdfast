@@ -1038,10 +1038,10 @@ the selected casing and centre at each chassis pivot and leaves this source alon
 For turret hatches use `Art/Hatch.blend`. Edit the lid and visor on `Lid`
 and the close-up grip and hinge on `Fittings`. Both origins sit on the
 turret roof, with Blender +Y pointing forward. The master radius is 0.438 m.
-For the three Line uniforms edit `Art/Headwear.blend` in Edit Mode. The two
-rows show close and `_LOD1` meshes with origins at the Head joint. Keep the
-vertex order, Paint UVs and names intact. Both helmet covers share one
-shell and the Free Towns caps switch with the wearer's face.
+Edit helmets and caps in `Art/Headwear.blend` in Edit Mode. Each pair of
+rows shows close and `_LOD1` meshes with origins at the Head joint. Keep
+the vertex order, Paint UVs and names intact. Both helmet covers share
+one shell and the Free Towns field caps switch with the wearer's face.
 
 Ground textures are CC0 from Poly Haven; see the
 [texture credits](Assets/StreamingAssets/Texture%20credits.txt).

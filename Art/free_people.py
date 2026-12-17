@@ -128,6 +128,13 @@ class Workwear:
                     h.hull([(1.762,.028,.178,.01,s*.065,-.012),
                             (1.806,.022,.12,.009,s*.065,-.012),
                             (1.818,.016,.093,.007,s*.065,-.012)],"trim")
+        elif self.role=="Scout":
+            with option(h,"Face",(0,2,5,7,9,11)):
+                headwear(h,kit,"Survey peak")
+                panel(h,(0,1.781,-.009),.096,.092,role,rotation(90))
+            with option(h,"Face",(1,3,4,6,8,10)):
+                headwear(h,kit,"Survey brim")
+                panel(h,(0,1.802,0),.096,.092,role,rotation(90))
         else:
             with option(h,"Face",(0,2,5,7,9,11)):
                 # Short peak for the raised hand, with a sun flap behind the ears.
