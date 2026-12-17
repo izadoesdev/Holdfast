@@ -1610,6 +1610,8 @@ namespace Siltline
                 else if (!OverHud) Issue(WorldMouse,shift);
                 return;
             }
+            bool released=mouse.leftButton.wasReleasedThisFrame && !mouse.leftButton.isPressed;
+            bool unit=click && fieldLabel && hit.action==Action.Unit;
             if (click)
             {
                 if (Mode==Tool.ForceTarget && !OverHud)
@@ -1630,8 +1632,8 @@ namespace Siltline
                     FireMission(MissionPoint);
                     return;
                 }
-                bool unit = fieldLabel && hit.action == Action.Unit;
-                if (hud.SupplyOpen && hit.action==Action.SupplyUnit && Game.OwnGroups[hit.value].Role==Role.Hauler)
+                // An already completed tap goes straight to the normal SupplyUnit action.
+                if (!released && hud.SupplyOpen && hit.action==Action.SupplyUnit && Game.OwnGroups[hit.value].Role==Role.Hauler)
                 {
                     hud.StartTruckDrag(Game.OwnGroups[hit.value]);
                     return;
@@ -1684,12 +1686,13 @@ namespace Siltline
                 if (hud.SupplyOpen) hud.DragSupply(Pointer);
                 else Rig.Center(hud.ToMap(Pointer),frameMap);
             }
-            if (!mouse.leftButton.wasReleasedThisFrame) return;
+            if (!released) return;
             draggingMap = false;
             if (!Dragging) return;
             bool box = Boxing;
             Dragging = false;
-            if (OverHud || Modal) return;
+            // With both edges in this update the hit still names the pressed counter.
+            if (Modal || OverHud && !unit) return;
             if (Mode == Tool.Select)
             {
                 bool shift = k != null && k.shiftKey.isPressed;

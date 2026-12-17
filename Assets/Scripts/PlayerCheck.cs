@@ -1934,7 +1934,12 @@ namespace Siltline
                 Require(game.AssignSupply(secondTruck,f.Sites[0],post));
                 yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyStep,0));
-                yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,secondTruck.Id));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,hauler.Id));
+                Require(hud.HasPanelControl(Action.CancelSupply,hauler.SupplyTicket)?null:"First truck did not open");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,secondTruck.Id),sameFrame:true);
+                Require(hud.HasPanelControl(Action.CancelSupply,secondTruck.SupplyTicket) &&
+                    game.SupplyFor(hauler)?.Destination==post && game.SupplyFor(secondTruck)?.Destination==post
+                    ? null : "Fast tap missed the second truck or changed a delivery");
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"SupplyFleet");
@@ -7050,6 +7055,12 @@ namespace Siltline
             Require(field.Selection.Count==2 && field.Selection.Contains(second) ? null : "Shift-click did not add a unit");
             yield return Click(mouse,At(second),true);
             Require(field.Selection.Count==1 && !field.Selection.Contains(second) ? null : "Shift-click did not take a unit away");
+            yield return Click(mouse,At(second),shift:true,sameFrame:true);
+            Require(!field.Dragging && field.Selection.Count==2 && field.Selection.Contains(second) ? null : "Fast Shift-click did not add a unit");
+            yield return Click(mouse,At(first),sameFrame:true);
+            Require(!field.Dragging && field.Selection.Count==1 && field.First==first ? null : "Fast counter tap did not pick one unit");
+            yield return Click(mouse,At(first),sameFrame:true);
+            Require(field.Selection.Count>1 && field.Selection.All(g=>g.Role==first.Role) ? null : "Two fast taps missed the double-click");
             for (int i=0;i<30;i++) yield return null;
             yield return Click(mouse,At(first));
             yield return Click(mouse,At(first));
@@ -8556,7 +8567,7 @@ namespace Siltline
             for (int i=0;i<5;i++) yield return null;
         }
 
-        static IEnumerator Click(UnityEngine.InputSystem.Mouse mouse,Vector2 at,bool shift = false)
+        static IEnumerator Click(UnityEngine.InputSystem.Mouse mouse,Vector2 at,bool shift=false,bool sameFrame=false)
         {
             var keys=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
             var held=new UnityEngine.InputSystem.LowLevel.KeyboardState(shift ? new[]{UnityEngine.InputSystem.Key.LeftShift} : new UnityEngine.InputSystem.Key[0]);
@@ -8565,7 +8576,7 @@ namespace Siltline
             yield return null;
             yield return null;
             Point(mouse,at,0,true);
-            yield return null;
+            if (!sameFrame) yield return null;
             Point(mouse,at);
             yield return null;
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
