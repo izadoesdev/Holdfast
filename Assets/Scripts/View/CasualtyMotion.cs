@@ -638,13 +638,13 @@ namespace Siltline
                 return p;
             }
 
-            public bool Fit(Figure f,Battlefield map)
+            public bool Fit(Figure f,Battlefield map,bool held=false)
             {
                 var h=f.Hit;
                 bool stored=saved!=Support.None;
-                // A raised pose can freeze for a fading contact, but the lift
-                // blends directly into the live get-up during recovery.
-                if (!h.Fallen && (!stored || saved==Support.Lift || h.Contact<=.48f)) return false;
+                // Losing sight mid-release freezes the fitted pose until the patient is seen again.
+                bool rising=!h.Fallen && !(held && f.InTransfer && saved==Support.Lift);
+                if (rising && (!stored || saved==Support.Lift || h.Contact<=.48f)) return false;
                 f.Left.Save();
                 f.Right.Save();
                 if (!corrected)
@@ -653,7 +653,7 @@ namespace Siltline
                         if (links[Extras+i]) before[i]=links[Extras+i].localRotation;
                     corrected=true;
                 }
-                if (!h.Fallen)
+                if (rising)
                 {
                     // Begin the get-up from this person's actual landing.
                     Recall(Mathf.SmoothStep(0,1,(h.Contact-.48f)/.52f));
@@ -681,7 +681,7 @@ namespace Siltline
                 var room=f.LastRoom>=0 ? map.Structures[f.LastRoom] : null;
                 bool changed=ground.Sample(map,f.DisplayPoint,room!=null,f.SampleWeight,room:room,storey:f.LastFloor);
                 bool moved=origin!=f.DisplayPoint || heading!=f.Bearing;
-                if (stored && (f.Missing>0 || asleep && h.Dead && !changed && !moved && !h.Carried))
+                if (stored && (held || asleep && h.Dead && !changed && !moved && !h.Carried))
                 {
                     Recall(1);
                     return true;

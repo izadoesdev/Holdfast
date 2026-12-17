@@ -971,9 +971,21 @@ namespace Siltline.Editor
                     "could not release the recovering patient");
                 patient.Position=patient.Previous=landing;
                 HoldPose(raised,"recovery replayed the shoulder pose on a moving root");
-                Frame(center,.48f);
+                view.RevealEnemies=false;
+                Frame(center,.24f);
+                var loweringAt=pelvis.position;
+                Check(view.InSight.Contains(patient.Key) && loweringAt.y<raised.y && loweringAt.y>grounded.y,
+                    "the patient was not visibly partway through set-down");
+                patient.Team.Isolated=true;
+                game.AdvancePoseClock();
+                HoldPose(loweringAt,"lost sight mid-release and the patient jumped to the get-up pose");
+                Check(!view.InSight.Contains(patient.Key),"the patient remained visible during the interrupted release");
+                patient.Team.Isolated=false;
+                view.RevealEnemies=true;
+                Frame(center,.24f);
                 var recovered=pelvis.position.Ground();
-                Check(Drawn(carried) && (recovered-landing).sqrMagnitude<(recovered-replacement.Position).sqrMagnitude,
+                Check(view.InSight.Contains(patient.Key) && Drawn(carried) &&
+                    (recovered-landing).sqrMagnitude<(recovered-replacement.Position).sqrMagnitude,
                     "recovery left the patient on the helper");
 
                 // Follow one imported rig through both skin levels and the

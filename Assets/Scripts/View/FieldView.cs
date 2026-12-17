@@ -406,7 +406,7 @@ namespace Siltline
             public float Stature=1;
             public Leg Left, Right;
             public float VaultUntil, Peek;
-            public int SeenAt;
+            public int SeenAt, SeenPass;
             public bool Placed, WindowBlend;
             public float PosedPhase=float.NegativeInfinity;
             public bool Striding, Plant;
@@ -1990,6 +1990,9 @@ namespace Siltline
             }
         }
 
+        // A paused view can change its roster without advancing Unity's frame or the fade clock.
+        bool HeldContact(Figure f) => f.ActiveIndex>=0 && f.SeenPass!=wearPass;
+
         void Contacts(Camera camera,float fraction,float phase,float dt,Dictionary<int,Sighting> picture)
         {
             bool changed=RevealEnemies!=revealedLastFrame || airLastFrame!=AirFeed;
@@ -2075,12 +2078,13 @@ namespace Siltline
                 Opacity(f,changed || AirFeed || entering || wrecked || RevealEnemies ? body : Mathf.Min(body,Mathf.MoveTowards(f.Opacity,1,elapsed*7)));
                 f.Missing=0;
                 f.SeenAt=Time.frameCount;
+                f.SeenPass=wearPass;
                 Animate(f,enemy.Motion,coordinate.y,phase,dt,false);
             }
             for (int i=activeContacts.Count-1;i>=0;--i)
             {
                 var f=activeContacts[i];
-                if (f.SeenAt==Time.frameCount) continue;
+                if (!HeldContact(f)) continue;
                 // Changing the setting must also remove hidden models while paused.
                 if (changed || AirFeed || RevealEnemies || f.Vehicle is { WreckTick: >=0 } ||
                     f.Vehicle==null && game.OwnDesk.Surrendered(f.Person.Key)) { HideContact(f); continue; }
@@ -2895,9 +2899,10 @@ namespace Siltline
             foreach (var f in grounded)
             {
                 if (!f.Body || !f.Shown || f.CarryHidden || !f.Animation.isPlaying) continue;
-                if ((f.Hit.Fallen || f.Hit.Contact>0) && f.Upper.Valid && f.Fall.Fit(f,game.Map))
+                bool held=HeldContact(f);
+                if ((f.Hit.Fallen || f.Hit.Contact>0) && f.Upper.Valid && f.Fall.Fit(f,game.Map,held))
                 {
-                    if (f.Hit.Fallen && f.Missing<=0 && f.Transfer<.28f && f.LastRoom<0)
+                    if (f.Hit.Fallen && !held && f.Transfer<.28f && f.LastRoom<0)
                         BodyContact(f);
                     if (groundBlend>0 && f.Transfer<.28f)
                         f.Fall.Shade(f,effects,groundBlend*f.Opacity*(f.Hit.Fallen ? 1 : f.Hit.Contact)*(1-f.Transfer/.28f));
