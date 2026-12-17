@@ -18,6 +18,14 @@ namespace Siltline
         public float Front => x*Architecture.Plans.front;
     }
 
+    // Consecutive min/max xyz corners in the same model frame as Structure.ToLocal.
+    [Serializable]
+    internal sealed class Masonry
+    {
+        public string name = null;
+        public float[] intact = null, damaged = null, floors = null, rooms = null, boards = null;
+    }
+
     [Serializable]
     internal sealed class Architecture
     {
@@ -25,19 +33,30 @@ namespace Siltline
         public float[] shortSides = null, longSides = null;
         public BuildingPlan[] buildings = null;
 
-        internal static readonly Architecture Plans =
+        [Serializable]
+        sealed class Survey { public Masonry[] models = null; }
+
+        static T Read<T>(TextAsset asset)
+        {
 #if SILTLINE_WATCH
-            // Unity registers nested records at import. Each watched save
-            // creates a new BuildingPlan type the engine does not know.
-            Newtonsoft.Json.JsonConvert.DeserializeObject<Architecture>(Resources.Load<TextAsset>("Field/Architecture").text);
+            // Unity only registers the original record types at import.
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<T>(asset.text);
 #else
-            JsonUtility.FromJson<Architecture>(Resources.Load<TextAsset>("Field/Architecture").text);
+            return JsonUtility.FromJson<T>(asset.text);
 #endif
+        }
+
+        internal static readonly Architecture Plans=Read<Architecture>(Resources.Load<TextAsset>("Field/Architecture"));
         static readonly Dictionary<string,BuildingPlan> models=new();
+        static readonly Dictionary<string,Masonry> shells=new();
         static readonly Dictionary<Vector2Int,BuildingPlan> alder=new(), frost=new();
 
         static Architecture()
         {
+            var survey=Resources.Load<TextAsset>("Field/Masonry");
+            if (survey)
+                foreach (var shell in Read<Survey>(survey).models) shells.Add(shell.name,shell);
+            else Debug.LogWarning("Masonry survey missing. Shots will use building bounds.");
             foreach (var plan in Plans.buildings)
             {
                 models.Add(plan.name,plan);
@@ -53,6 +72,8 @@ namespace Siltline
 
         internal static BuildingPlan Find(string model) =>
             model!=null && models.TryGetValue(model,out var plan) ? plan : null;
+
+        internal static Masonry Shell(string model) => shells.TryGetValue(model,out var shell) ? shell : null;
 
         internal static void Populate(Vale map)
         {

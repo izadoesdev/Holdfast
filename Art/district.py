@@ -1,6 +1,7 @@
 """Rural infrastructure at Alder reach. Each prop has its own UV'd mesh."""
 from collections import namedtuple
 from functools import cache
+import json
 from math import atan2, cos, degrees, pi, radians, sin, tan
 from random import Random
 
@@ -9,7 +10,7 @@ from mathutils import Vector
 from PIL import Image
 
 from interior import STAIRS, TOP, UPPER, UPPER_WINDOWS, furnish_barn, furnish_house
-from mesh import Atlas, Model, MODELS, Part, UV_INSET, UV_SPAN, rotation
+from mesh import Atlas, Model, MODELS, RESOURCES, Part, UV_INSET, UV_SPAN, rotation
 from paint import SWATCHES, image, noise, rgb
 from valley import brush
 
@@ -241,7 +242,24 @@ class Building(Model):
 
     def export(self,material):
         village_sheet()
-        return super().export(material)
+        group = super().export(material)
+        if hasattr(self, "shell"):
+            self.save_masonry()
+        return group
+
+    def save_masonry(self):
+        """A partial model bake replaces only its own collision survey."""
+        path = RESOURCES/"Masonry.json"
+        models = {p["name"]: p for p in json.loads(path.read_text())["models"]} if path.exists() else {}
+        rooms = [box for part in self.parts if part.name.endswith("Rooms0")
+                 for box in getattr(part, "partitions", ())]
+        model = {"name": self.name}
+        for key, boxes in {**self.shell, "rooms": rooms}.items():
+            # Opposite corners in model metres, ordered so Unity can clip directly.
+            model[key] = [round(n, 5) for a,b in boxes for end in (min,max) for n in map(end, a, b)]
+        models[self.name] = model
+        rows = [json.dumps(models[k], separators=(",",":")) for k in sorted(models)]
+        path.write_text('{"models":[\n'+',\n'.join(rows)+'\n]}\n')
 
 
 ORIGIN = (0, 0, 0)
@@ -341,8 +359,11 @@ class Wall:
         """A rotation within the wall's own plane."""
         return rotation(z=angle) if self.along == 0 else rotation(x=angle)
 
-    def slab(self, m, s0, s1, y0, y1, n0, n1, tile, paint=None):
-        box(m, self.at(s0, y0, n0), self.at(s1, y1, n1), tile, paint)
+    def slab(self, m, s0, s1, y0, y1, n0, n1, tile, paint=None, survey=None):
+        a, b = self.at(s0, y0, n0), self.at(s1, y1, n1)
+        if survey is not None:
+            survey.append((a,b))
+        box(m, a, b, tile, paint)
 
     def solids(self, holes, bottom, top):
         """Continuous rectangles of wall left after cutting openings and broken edges."""
@@ -421,6 +442,9 @@ class Shell:
         second storey stays in the root shell, so from afar the house is one mesh as before;
         `_Ground` and `_Upper` split it for when the game cuts the upper floor away to show
         the one below, and the upper floor has its own detail, sandbags, boards and wreck."""
+        m.shell = self.survey = {"intact": [], "damaged": [], "floors": [], "boards": []}
+        self.survey["floors"].append(((-self.width/2,self.base,-self.depth/2),
+                                      (self.width/2,self.floor,self.depth/2)))
         rng = Random(seed)
         self.lay(m, trim, INTACT, rng, m.joint("Glass", ORIGIN))
         if self.storey:
@@ -470,6 +494,8 @@ class Shell:
         sx0, sx1, sz0, sz1 = STAIRS
         for lo, hi in (((-ix, -iz), (sx0, iz)), ((sx1, -iz), (ix, iz)), ((sx0, -iz), (sx1, sz0)), ((sx0, sz1), (sx1, iz))):
             box(m, (lo[0], under, lo[1]), (hi[0], floor, hi[1]), "plank")
+            if damage is INTACT and not m.name.endswith("_Upper"):
+                self.survey["floors"].append(((lo[0], under, lo[1]), (hi[0], floor, hi[1])))
         self.masonry(m, damage, 1, ((-x, under, -z), (x, top, z)), panes)
         if self.upper_trim:
             self.upper_trim(m, damage)
@@ -477,11 +503,13 @@ class Shell:
     def masonry(self, m, damage, storey, paint, panes):
         """Run the wall and its floor beam only where the wall reaches this storey."""
         bottom, top = (self.storey[0], self.storey[2]) if storey else (self.floor, self.top)
+        # Both cutaway meshes duplicate the intact shell.
+        survey = None if m.name.endswith(("_Ground","_Upper")) else self.survey["intact" if damage is INTACT else "damaged"]
         for name, wall in self.walls.items():
             blasts = [r for w, s, y, a, b in damage.blasts if w == name for r in ragged(s, y, a, b)]
             lost = [(a, b, h, top) for a, b, h in damage.broken.get(name, ())]
             for rect in wall.solids(self.holes[name]+blasts+lost, bottom, top):
-                wall.slab(m, *rect, -self.t/2, self.t/2, self.tile, paint)
+                wall.slab(m, *rect, -self.t/2, self.t/2, self.tile, paint, survey)
             if storey:
                 # Return around intact corners only. Side walls stop inside the end walls.
                 lo, hi = wall.span
@@ -623,8 +651,9 @@ class Shell:
             if self.level(low) != storey:
                 continue
             wall, slit = self.walls[name], low+.3
-            wall.slab(m, s-width/2-.07, s+width/2+.07, low-.04, slit, out+.005, out+.045, "plank")
-            wall.slab(m, s-width/2-.07, s+width/2+.07, slit+.16, high+.04, out+.005, out+.045, "plank")
+            for a,b in ((low-.04,slit), (slit+.16,high+.04)):
+                wall.slab(m, s-width/2-.07, s+width/2+.07, a,b, out+.005, out+.045, "plank",
+                          survey=self.survey["boards"])
             for k in (.33, .67):
                 wall.slab(m, s-width/2-.04, s+width/2+.04, slit+.16+k*(high-slit-.16)-.03,
                           slit+.16+k*(high-slit-.16)+.03, out+.045, out+.07, "timber")

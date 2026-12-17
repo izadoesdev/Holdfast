@@ -3,7 +3,7 @@ import json
 from types import SimpleNamespace
 
 from district import Building, Damage, INTACT, ORIGIN, Shell, box
-from interior import GROUND, STAIRS, UPPER, landing_rail, stairs
+from interior import GROUND, STAIRS, UPPER, landing_rail, solid, stairs
 from mesh import RESOURCES
 import exchange
 import highstreet
@@ -74,7 +74,7 @@ def interior(m, p, design, level):
         # Central stair hall with through passages across each end.
         for side in (-1,1):
             length=2*(p.z-1.49)
-            m.block((side*.733,base+1.21,0),(.078,2.42,length),"plaster")
+            solid(m,(side*.733,base+1.21,0),(.078,2.42,length),"plaster")
             m.block((side*.733,base+.109,0),(.117,.218,length+.06),"wood")
             for end in (-1,1):
                 m.block((side*.733,base+1.21,end*length/2),(.114,2.42,.085),"timber")

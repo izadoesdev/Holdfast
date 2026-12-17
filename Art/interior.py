@@ -353,13 +353,21 @@ class Room:
         self.box(x0+.05, .3, z0+.05, x1-.05, .44, z1-.05, "straw")
 
 
+def solid(m, center, size, tile):
+    """Keep structural blocks for the shot survey, independently of furniture."""
+    m.block(center, size, tile)
+    if not hasattr(m, "partitions"):
+        m.partitions = []
+    m.partitions.append(tuple(tuple(c+s*d for c,d in zip(center,size)) for s in (-.5,.5)))
+
+
 def partition(m, axis, at, start, end, floor, height, gaps, tile):
     """Place the wall on a fixed x or z, with jambs up to each lintel."""
     def block(s, y, length, h, depth, paint):
         if axis=="x":
-            m.block((at, floor+y, s), (depth, h, length), paint)
+            solid(m, (at, floor+y, s), (depth, h, length), paint)
         else:
-            m.block((s, floor+y, at), (length, h, depth), paint)
+            solid(m, (s, floor+y, at), (length, h, depth), paint)
 
     head = 2.05
     cuts = [start]+[c for gap in sorted(gaps) for c in gap]+[end]
@@ -379,7 +387,7 @@ def stairs(m):
     rise, run = (UPPER-GROUND)/steps, (foot-top)/steps
     for i in range(steps):
         z = foot-(i+1)*run
-        m.block(((x0+x1)/2, GROUND+(i+1)*rise/2, z+run/2), (x1-x0, (i+1)*rise, run), "plank")
+        solid(m, ((x0+x1)/2, GROUND+(i+1)*rise/2, z+run/2), (x1-x0, (i+1)*rise, run), "plank")
         m.block(((x0+x1)/2, GROUND+(i+1)*rise+.012, z+run/2+.01), (x1-x0+.02, .025, run+.03), "wood")
     # Handrail on the open side, on posts at the foot and the top.
     m.bar((x1+.02, GROUND+.95, foot), (x1+.02, UPPER+.92, top), .05, .06, "wood")
