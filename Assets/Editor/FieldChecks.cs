@@ -1314,14 +1314,14 @@ namespace Siltline.Editor
             screened.VisibleEnemies(1,samples);
             Require(samples.Count==opponents.People.Length && Array.TrueForAll(opponents.People,
                 p=>p.Witness?.Team==observers),"a blocked squad masked a scout's clear view");
+            Person FirstObserver(Person subject) => screened.Teams(1).Where(team=>!team.Safe && !team.Isolated)
+                .SelectMany(team=>team.People).FirstOrDefault(p=>p.Mobile &&
+                    new Look(p,screened.Ticks,true).Sees(screened.Map,subject,retainWitness:false));
             foreach (var subject in opponents.People)
-            {
-                var first=screened.Teams(1).Where(team=>!team.Safe && !team.Isolated)
-                    .SelectMany(team=>team.People).FirstOrDefault(p=>p.Mobile &&
-                        new Look(p,screened.Ticks,true).Sees(screened.Map,subject,retainWitness:false));
-                Require(subject.Witness==first && subject.LiveWitness==null,
+                Require(subject.Witness==FirstObserver(subject) && subject.LiveWitness==null,
                     "the preview reordered ground witnesses or retained a new contact");
-            }
+            foreach (var team in screened.Teams(1)) team.HoldFire=true;
+            opponents.HoldFire=true;
             screened.Tick();
             Require(Array.TrueForAll(opponents.People,p=>p.LiveWitness?.Team==observers),
                 "the first live sample lost the scouts' clear view");
@@ -1331,13 +1331,18 @@ namespace Siltline.Editor
             Require(samples.Count==0 && Array.TrueForAll(opponents.People,p=>p.LiveWitness==null),
                 "lost witness kept contacts visible through a new obstacle");
             // The far squad's last row cuts across the formation. It gets first look before closer scouts.
-            var flank=screened.StageCheck(1,Role.Line,new Vector2(30,151));
-            screened.StageCheck(1,Role.Scout,center+Vector2.down*35);
+            var flank=screened.StageCheck(1,Role.Line,new Vector2(55,155));
+            var nearbyScouts=screened.StageCheck(1,Role.Scout,center+Vector2.down*35);
+            flank.HoldFire=nearbyScouts.HoldFire=true;
             screened.Tick();
             screened.VisibleEnemies(1,samples);
-            Require(samples.Count==opponents.People.Length && Array.TrueForAll(opponents.People,
-                p=>p.LiveWitness?.Team==flank && p.Witness==p.LiveWitness),
-                "the new sight line failed to restore contacts in witness order");
+            Require(samples.Count==opponents.People.Length,$"Restored {samples.Count} contacts for {opponents.People.Length} opponents");
+            foreach (var subject in opponents.People)
+            {
+                var first=FirstObserver(subject);
+                Require(first?.Team==flank && subject.LiveWitness==first && subject.Witness==first,
+                    $"Sight at {subject.Position} ({subject.Stance}) expected flank {flank.Id}, direct {first?.Team.Id}, live {subject.LiveWitness?.Team.Id}, preview {subject.Witness?.Team.Id}");
+            }
             // Use fresh encounters so a remembered sighting cannot extend the next one's range.
             void CheckReach(Role role,float gap,bool visible,bool selected)
             {
@@ -4096,6 +4101,9 @@ namespace Siltline.Editor
             var tank=game.StageCheck(1,Role.Tank,at);
             // The target stands off the tank's side: the turret has to swing.
             var target=game.StageCheck(-1,Role.Line,at+new Vector2(0,40));
+            // Keep targets available for successive reloads even when the first HE round hits.
+            foreach (var member in target.People)
+                member.Position=member.Previous=member.Goal=target.Destination+Vector2.up*(member.Slot*12);
             foreach (var p in tank.People) p.Facing=Vector2.right;
             int start=game.Ticks, first=-1, last=-1, rounds=0, shortest=int.MaxValue;
             for (int i=0;i<20*60;i++)
