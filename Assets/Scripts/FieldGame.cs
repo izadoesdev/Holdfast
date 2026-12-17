@@ -1714,6 +1714,8 @@ namespace Siltline
             {
                 bool shift = k != null && k.shiftKey.isPressed;
                 if (hud.Station!=null) hud.Fold();
+                // A box or ground gesture breaks the pair even if it leaves the same squad selected.
+                if (box || (pressedUnit<0 && Hovered==null)) lastClicked=null;
                 if (box) SelectBox(shift);
                 else if (pressedUnit >= 0) Click(Game.OwnGroups[pressedUnit], shift);
                 else if (!shift && HoveredWork?.Type==Works.Outpost)

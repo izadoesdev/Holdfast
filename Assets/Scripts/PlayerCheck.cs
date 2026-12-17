@@ -7154,6 +7154,8 @@ namespace Siltline
             // Wait for the projected markers and HUD hits to catch up with
             // the new camera pose before checking for empty ground.
             for (int i=0;i<4;i++) yield return null;
+            yield return Click(mouse,At(first),sameFrame:true);
+            Require(field.Selection.Count==1 && field.First==first ? null : "Could not pick the first squad before clearing selection");
             // Pick open ground in the field, clear of terrain labels and
             // the selected units' card. Confirm the actual hover before clicking.
             var open=Vector2.zero;
@@ -7178,6 +7180,8 @@ namespace Siltline
             yield return Click(mouse,open);
             Require(field.Selection.Count==0 ? null :
                 $"Empty ground at {open} kept selection, hit {hud.Hit(open,out _)}, house {field.HoveredStructure?.Name}, unit {field.Hovered?.Call}");
+            yield return Click(mouse,At(first),sameFrame:true);
+            Require(field.Selection.Count==1 && field.First==first ? null : "A tap after clearing selection picked the whole role");
             var corner=new Vector2(float.MaxValue,float.MaxValue);
             var far=new Vector2(float.MinValue,float.MinValue);
             foreach (var g in game.Groups) { var c=At(g); corner=Vector2.Min(corner,c); far=Vector2.Max(far,c); }
