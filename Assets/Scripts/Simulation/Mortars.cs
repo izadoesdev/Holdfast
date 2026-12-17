@@ -584,7 +584,7 @@ namespace Siltline
                 float d=DistanceSquared(p.Position,at);
                 if (d>22*22) continue;
                 if (!react) Desk(p.Team.Side).Incoming(p.Team,Ticks);
-                else if (Roll()<.65f) p.Dive(Map,at,Ticks);
+                else if (Roll()<.65f) p.Dive(Map,at,Ticks,this);
             }
         }
 

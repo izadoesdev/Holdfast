@@ -51,6 +51,7 @@ namespace Siltline.Editor
             HullCorner(flat,start);
             BlastWitness(flat,start);
             BlastRecovery(flat,start);
+            DiveSpace(flat,start);
             Priorities(flat,start);
             OpenGround(flat,start);
             HoldGround(flat,start);
@@ -1888,7 +1889,7 @@ namespace Siltline.Editor
             {
                 p.Burst=2;
                 p.FireUntil=game.Ticks+5;
-                p.KnockDown(game.Map,Vector2.right,1.6f,game.Ticks);
+                p.KnockDown(game.Map,Vector2.right,1.6f,game.Ticks,game);
                 Check(!p.Ready(game.Ticks) && p.Stance==Stance.Prone && p.Burst==0 &&
                     p.FireUntil<=game.Ticks && p.NextRound>p.DiveUntil,"unfinished action during knockdown");
             }
@@ -1903,6 +1904,33 @@ namespace Siltline.Editor
             Check(active.Position.x>start.x && active.Position==active.DiveGoal,"did not move with the impact");
             for (int i=0;i<40 && !active.Ready(game.Ticks);i++) game.Tick();
             Check(active.Ready(game.Ticks) && blocked.Ready(game.Ticks),"stuck after knockdown");
+        }
+
+        static void DiveSpace(Vale flat,Vector2 at)
+        {
+            foreach (bool incoming in new[]{false,true})
+            {
+                var game=new Skirmish(flat);
+                var diver=game.StageCheck(1,Role.Line,at+Vector2.up*12).Leader;
+                var other=game.StageCheck(incoming ? -1 : 1,Role.Line,at-Vector2.up*12).Leader;
+                diver.Previous=diver.Position=at;
+                // Cross the x=24 sector edge. The second squad either stands there or dives in from the side.
+                var goal=at-Vector2.right*Person.DiveReach;
+                other.Previous=other.Position=incoming ? goal+Vector2.up*Person.DiveReach : goal;
+                if (incoming)
+                {
+                    other.Dive(game.Map,other.Position+Vector2.up,game.Ticks,game);
+                    Check(other.DiveGoal==goal,"second squad missed the shared landing");
+                }
+                diver.Dive(game.Map,at+Vector2.right,game.Ticks,game);
+                Check(diver.DiveUntil>game.Ticks && (diver.DiveGoal-goal).sqrMagnitude>1,
+                    "diver overlapped a different squad or ignored a clear alternative");
+                diver.KnockDown(game.Map,Vector2.left,Person.DiveReach,game.Ticks,game);
+                Check(diver.DiveGoal==at,"blast pushed a soldier through another squad");
+                other.Position=goal+Vector2.up*5;
+                diver.Dive(game.Map,at+Vector2.right,diver.DiveUntil,game);
+                Check(diver.DiveGoal==goal,"vacated landing remained reserved");
+            }
         }
 
         static void Priorities(Vale flat,Vector2 at)

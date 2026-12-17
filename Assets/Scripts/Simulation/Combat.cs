@@ -903,8 +903,9 @@ namespace Siltline
         }
 
         const int DiveTicks=14;
+        internal const float DiveReach=3.1f, DiveGap=.78f;
 
-        public void Dive(Battlefield map,Vector2 landing,int tick)
+        public void Dive(Battlefield map,Vector2 landing,int tick,Skirmish game=null)
         {
             if (!Mobile || !Team.Stats.Human || Inside || tick<DiveUntil || Duty==Duty.Carrying) return;
             var away=(Position-landing).normalized;
@@ -912,8 +913,8 @@ namespace Siltline
             for (int i=0;i<6;i++)
             {
                 var dir=Rotate(away,i%3==0 ? 0 : i%3==1 ? 48 : -48);
-                var end=Position+dir*(i<3 ? 3.1f : 1.65f);
-                if (!CanLand(map,end,dir,tick)) continue;
+                var end=Position+dir*(i<3 ? DiveReach : 1.65f);
+                if (!CanLand(map,end,dir,tick,game)) continue;
                 DiveGoal=end;
                 DiveUntil=tick+DiveTicks;
                 face=(end-Position).normalized;
@@ -924,7 +925,7 @@ namespace Siltline
 
         // Leave room for the leading shoulder and hands, especially against
         // the closed end of a trench. Never push through a rail or vehicle.
-        bool CanLand(Battlefield map,Vector2 end,Vector2 dir,int tick)
+        bool CanLand(Battlefield map,Vector2 end,Vector2 dir,int tick,Skirmish game)
         {
             var front=end+dir*.72f;
             // InTrench clears during a march, and a second cut can hide a bank between samples.
@@ -934,22 +935,29 @@ namespace Siltline
             if (Mathf.Abs(map.Elevation(end)-height)>.45f ||
                 Mathf.Abs(map.Elevation((Position+end)*.5f)-height)>.45f ||
                 !ClearStep(Position,front,map.Routes) || map.CrossesRail(Position,front-Position)) return false;
-            foreach (var other in Team.People)
-            {
-                if (other==this || other.Recovered || other.Inside) continue;
-                var at=tick<other.DiveUntil ? other.DiveGoal : other.Position;
-                if (Battlefield.DistanceToLine(at,Position,front)<.78f) return false;
-            }
+            if (game!=null) return game.DiveClear(this,front,tick);
+            // Standalone movement checks have a battlefield without combat sectors.
+            foreach (var team in map.Residents)
+                foreach (var other in team.People)
+                    if (BlocksDive(other,front,tick)) return false;
             return true;
+        }
+
+        internal bool BlocksDive(Person other,Vector2 front,int tick)
+        {
+            if (other==this || other.Recovered || other.Inside || !other.Team.Stats.Human ||
+                other.Team!=Team && (!other.Mobile || other.Team.Isolated)) return false;
+            return Battlefield.DistanceToLine(other.Position,Position,front)<DiveGap ||
+                tick<other.DiveUntil && Battlefield.DistanceToLine(other.DiveGoal,Position,front)<DiveGap;
         }
 
         // Unlike an evasive dive the impulse can't steer around an obstacle.
         // If the landing is blocked the person still goes down in place.
-        internal void KnockDown(Battlefield map,Vector2 away,float push,int tick)
+        internal void KnockDown(Battlefield map,Vector2 away,float push,int tick,Skirmish game=null)
         {
             ImpactDirection=away;
             var end=Position+away*push;
-            if (Inside || !CanLand(map,end,away,tick)) end=Position;
+            if (Inside || !CanLand(map,end,away,tick,game)) end=Position;
             if (!Mobile)
             {
                 // Fallen people no longer step. Their fall follows this short
@@ -1751,6 +1759,17 @@ namespace Siltline
             return false;
         }
 
+        internal bool DiveClear(Person diver,Vector2 front,int tick)
+        {
+            // A diver in the next sector can already have claimed a landing in this one.
+            var area=Nearby(diver.Position,(front-diver.Position).magnitude+Person.DiveReach+Person.DiveGap);
+            for (int y=area.yMin;y<area.yMax;y++)
+            for (int x=area.xMin;x<area.xMax;x++)
+            for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
+                if (diver.BlocksDive(p,front,tick)) return false;
+            return true;
+        }
+
         void Scatter(Grenade round,Structure building)
         {
             if (building!=null) return;
@@ -1760,7 +1779,7 @@ namespace Siltline
             for (int x=area.xMin;x<area.xMax;x++)
             for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
                 if (p.Mobile && p.Team.Stats.Human && !p.Inside && DistanceSquared(p.Position,at)<16 && new Look(p,Ticks).Sees(Map,at,.3f))
-                    p.Dive(Map,at,Ticks);
+                    p.Dive(Map,at,Ticks,this);
         }
 
         internal void Blast(Grenade round,Structure building)
@@ -1908,7 +1927,7 @@ namespace Siltline
             }
             // An indoor loss may already have been moved to the door.
             if (impulse>0 && (!inside || p.Mobile))
-                p.KnockDown(Map,away,impulse*charge.Scale*.62f*Mathf.Sqrt(exposure),Ticks);
+                p.KnockDown(Map,away,impulse*charge.Scale*.62f*Mathf.Sqrt(exposure),Ticks,this);
         }
 
         void BlastVehicle(BlastCharge charge,Vector3 origin,int side,Person p,float distance,float body,Structure source)
