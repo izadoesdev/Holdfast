@@ -901,8 +901,13 @@ namespace Siltline.Editor
                 for (int i=0;i<64 && !shot.Hit;i++) shot=game.StageShot(crew.Leader,vehicle);
                 Check(shot.Weapon==Weapon.Launcher && shot.Strike==Strike.Armor && vehicle.LethalHitPending &&
                     vehicle.PendingArmorDamage==shot.ArmorDamage,profile.Name+" missing launcher reservation");
+                int index=game.Shots.Count-1;
+                if (profile==Profile.FieldBus) vehicle.Position-=Vector2.right;
                 while (game.Ticks<shot.LandingTick-1) game.Tick();
                 Check(vehicle.Mobile && vehicle.Injuries==0,profile.Name+" lost before contact");
+                if (profile==Profile.FieldBus)
+                    Check(game.Shots[index].Impact.x<shot.Impact.x-.5f && game.Shots[index].LandingTick==shot.LandingTick,
+                        "approaching bus took the rocket inside its former front plate");
                 game.Tick();
                 Check(vehicle.Health==Condition.Dead && vehicle.PendingArmorDamage==0 &&
                     vehicle.DamageTick==shot.LandingTick && vehicle.ImpactWeapon==Weapon.Launcher,

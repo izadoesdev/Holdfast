@@ -109,7 +109,11 @@ namespace Siltline
             WallNormal=path.Normal;
             Restart=elapsed;
             Progress=path.Time>0 ? Mathf.Clamp01(after/path.Time) : 0;
-            FlightTicks=path.Time<=after ? elapsed+1 : Mathf.Max(elapsed+1,Duration(Weapon,Vector3.Distance(Muzzle,Impact)));
+            // A vehicle moving under the same incoming round adjusts the
+            // face, without continually rescheduling the hit as it drives.
+            if (path.Time<=after) FlightTicks=elapsed+1;
+            else if (strike!=Strike.Armor || source.Strike!=Strike.Armor)
+                FlightTicks=Mathf.Max(elapsed+1,Duration(Weapon,Vector3.Distance(Muzzle,Impact)));
         }
 
         // Moving the ends onto the rendered meshes must not change flight time.
@@ -1452,19 +1456,18 @@ namespace Siltline
             var target=round.target;
             int elapsed=Ticks-shot.Tick-1;
             float after=round.time*shot.Fraction(elapsed);
-            // A wreck still has a face. If the aim point is now empty, test
-            // the rest of the original line, never turn towards the vehicle.
+            // Trace to the incoming face even when the chassis now overlaps
+            // the old aim point. A wreck remains solid until it is removed.
             bool armor=round.intended==Strike.Armor;
-            bool hull=armor && target.HullPresent(Ticks);
-            bool lost=armor ? !hull || after>1 || !ShotPath.Crosses(Map,target,round.aim,round.aim,out _) :
-                round.intended==Strike.Person && round.window!=null &&
+            bool vacated=round.intended==Strike.Person && round.window!=null &&
                 (after>1 || !target.AtPost || target.Building!=round.window ||
                     (round.window.PortOrigin(target.Post)-round.aim.Ground()).sqrMagnitude>.0001f);
             var path=ShotPath.Remaining(Map,shot.Muzzle,round.aim,shot.Weapon==Weapon.Launcher,after,
-                lost ? round.range : 0,lost && hull ? target : null);
-            bool pass=(lost || round.intended==Strike.Pass) && path.Passed(Map,shot.Muzzle);
+                armor || vacated ? round.range : 0,armor && target.HullPresent(Ticks) ? target : null);
+            bool through=vacated || round.intended==Strike.Pass || armor && (!path.Hull || path.Time>1);
+            bool pass=through && path.Passed(Map,shot.Muzzle);
             var strike=path.Wall!=null ? Strike.Wall : path.Hull ? Strike.Armor : pass ? Strike.Pass :
-                lost || round.intended==Strike.Pass ? Strike.Ground : round.intended;
+                through ? Strike.Ground : round.intended;
             if (strike==shot.Strike && shot.WallId==(path.Wall?.Id ?? -1) && shot.WallNormal==path.Normal &&
                 (shot.Impact-path.Point).sqrMagnitude<.000001f) return;
 
