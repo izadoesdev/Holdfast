@@ -1078,6 +1078,7 @@ namespace Siltline
             internal readonly List<Shot> Shots=new(512);
             internal readonly List<Grenade> Grenades=new(32);
             internal readonly List<Shell> Shells=new(64);
+            internal IReadOnlyList<Shell> Reports;
             internal readonly List<Emplacement> Emplacements=new(8);
             internal readonly List<VisibleEnemy> Wrecks=new(16);
             internal int UnseenLosses, UnseenBursts;

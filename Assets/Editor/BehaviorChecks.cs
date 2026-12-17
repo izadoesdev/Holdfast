@@ -54,6 +54,7 @@ namespace Siltline.Editor
             HullBlast(flat,start);
             MortarHull(flat,start);
             MortarEave(flat,start);
+            MortarWitness(flat,start);
             HullScreen(flat,start);
             HullCorner(flat,start);
             BlastWitness(flat,start);
@@ -2265,6 +2266,7 @@ namespace Siltline.Editor
                 var outside=(house.ToWorld(Vector2.down)-house.Center).normalized;
                 var crew=game.StageCheck(side,Role.Mortar,at);
                 foreach (var team in game.Teams(side)) team.Isolated=true;
+                foreach (var team in game.Teams(-side)) team.Isolated=true;
                 var hull=game.StageCheck(-side,Role.AFV,point+outside).Leader;
                 hull.Previous=hull.Position=point+outside;
                 hull.Facing=Vector2.Perpendicular(outside);
@@ -2290,16 +2292,52 @@ namespace Siltline.Editor
                 float ground=game.Map.Elevation(point);
                 Check(fired.Burst && fired.Launch && !received.Launch && fired.Explosion==game.Ticks &&
                     received.Explosion==fired.Explosion && received.AudioId==fired.AudioId &&
-                    fired.Landing.Ground()==point && received.Landing.Ground()==point,
+                    fired.Landing.Ground()==point && (salvage ? !received.Burst && received.Landing==default :
+                        received.Landing.Ground()==point),
                     "stacked surface changed the fuse, launch witness or sound identity");
                 if (!breakRoof)
                     Check(received.Burst && fired.Landing==received.Landing && fired.Landing==round.Landing &&
                         house.PendingDamage>0 && hull.Injuries==0,"a hull stole the overhanging eave hit");
                 else
-                    Check(house.PendingDamage==0 && (salvage ? received.Landing.y==ground :
+                    Check(house.PendingDamage==0 && (salvage ? fired.Landing.y==ground :
                         received.Burst && received.Landing.y>ground+1 && hull.Injuries<=1) &&
                         (witness ? fired.Landing==received.Landing : fired.Landing.y==ground),
                         "the burst revealed a hidden vehicle or followed a removed roof or wreck");
+            }
+        }
+
+        static void MortarWitness(Vale flat,Vector2 at)
+        {
+            foreach (int side in new[]{1,-1})
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                var house=game.Structures[0];
+                var outside=(house.Doorway-house.Center).normalized;
+                var impact=house.Center+outside*(house.Half.y+2);
+                var behind=house.Center-outside*(house.Half.y+2);
+                var crew=game.StageCheck(side,Role.Mortar,at);
+                foreach (var team in game.Teams(-side)) team.Isolated=true;
+                var guards=game.StageCheck(-side,Role.Line,behind);
+                game.Viewer=-side;
+                for (int i=0;i<2;i++)
+                {
+                    foreach (var p in guards.People)
+                    {
+                        p.NextRound=int.MaxValue;
+                        p.Previous=p.Position=p.Goal=i==0 ? behind : impact+outside*8;
+                    }
+                    var round=game.QueueShell(crew,new FireMission { Effect=true },at.World(1),impact,2,false,false);
+                    game.Tick();
+                    var heard=game.Shells[i];
+                    Check(!heard.Burst && heard.Muzzle==default && heard.Landing==default && !heard.HeardClose,
+                        "an incoming warning gave away the tube or intended impact");
+                    game.Tick();
+                    var reported=game.Shells[i];
+                    Check(reported.AudioId==round.AudioId && reported.Muzzle==default &&
+                        (i==0 ? !reported.Burst && reported.Landing==default && reported.HeardClose :
+                            reported.Burst && reported.Landing==round.Landing && !reported.HeardClose),
+                        "a nearby hidden burst disclosed its position or the clear follow-up stayed hidden");
+                }
             }
         }
 

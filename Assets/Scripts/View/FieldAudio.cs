@@ -778,8 +778,9 @@ namespace Siltline
             // witnessed impact may resolve it into a positional sound.
             bool hidden=round.Side!=game.Viewer && !(hit && round.Burst);
             var at=hidden ? Vector2.zero : round.Landing.Ground();
+            float heardAt=hit && round.HeardClose ? Skirmish.MortarHearing : districtDistance;
             var (gain,pan,distance,ground)=hidden ?
-                (RangeGain(districtDistance),0f,districtDistance,districtDistance) : Place(rig,at);
+                (RangeGain(heardAt),0f,heardAt,heardAt) : Place(rig,at);
             float listenerGain=gain;
             gain*=incoming ? .9f : 1.2f;
             if (warnings.TryGetValue(round.AudioId,out var prior) && incoming) return;

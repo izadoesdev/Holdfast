@@ -12,23 +12,25 @@ namespace Siltline
         public readonly Vector3 Muzzle, Landing;
         public readonly int Side, Tick, Flight;
         internal readonly int AudioId;
+        internal readonly bool HeardClose;
         // Whether the company sees the tube fire, and the burst.
         public readonly bool Launch, Burst;
         // An adjusting round is fired alone and watched; fire for effect follows.
         public readonly bool Adjusting;
         public int Explosion => Tick+Flight;
 
-        internal Shell(Vector3 muzzle,Vector3 landing,int side,int tick,int flight,bool launch,bool burst,bool adjusting,int audioId=0)
+        internal Shell(Vector3 muzzle,Vector3 landing,int side,int tick,int flight,bool launch,bool burst,bool adjusting,int audioId=0,
+            bool heardClose=false)
         {
             Muzzle=muzzle; Landing=landing; Side=side; Tick=tick; Flight=flight;
-            Launch=launch; Burst=burst; Adjusting=adjusting;
+            Launch=launch; Burst=burst; Adjusting=adjusting; HeardClose=heardClose;
             AudioId=audioId;
         }
 
-        internal Shell Seen(bool burst,Vector3? landing=null)
+        internal Shell Seen(bool burst,Vector3? landing=null,bool heardClose=false)
         {
             var point=landing ?? Landing;
-            return new Shell(Flight==0 ? point : Muzzle,point,Side,Tick,Flight,Launch,burst,Adjusting,AudioId);
+            return new Shell(Flight==0 ? point : Muzzle,point,Side,Tick,Flight,Launch,burst,Adjusting,AudioId,heardClose);
         }
 
         // The vacuum arc through both ends, rising to its apex at the right time.
@@ -116,7 +118,29 @@ namespace Siltline
         List<Shell> shells => alderView.Shells;
         int nextAudioId;
         readonly List<(int index,Section crew,FireMission mission)> inbound=new List<(int,Section,FireMission)>(32);
-        public IReadOnlyList<Shell> Shells => Picture(Viewer).Shells;
+        // Keep the simulation and replay trajectory private, including while a warning is audible.
+        sealed class ShellReports : IReadOnlyList<Shell>
+        {
+            readonly List<Shell> records;
+            readonly int side;
+            internal ShellReports(List<Shell> records,int side) { this.records=records; this.side=side; }
+            public int Count => records.Count;
+            public Shell this[int index]
+            {
+                get
+                {
+                    var s=records[index];
+                    return s.Side==side || s.Launch && s.Burst ? s :
+                        new Shell(s.Launch ? s.Muzzle : default,s.Burst ? s.Landing : default,s.Side,s.Tick,
+                            s.Flight,s.Launch,s.Burst,s.Adjusting,s.AudioId,s.HeardClose);
+                }
+            }
+            public IEnumerator<Shell> GetEnumerator() { for (int i=0;i<Count;i++) yield return this[i]; }
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+        internal const float MortarHearing=30;
+        internal IReadOnlyList<Shell> AllShells => Picture(Viewer).Shells;
+        public IReadOnlyList<Shell> Shells => Picture(Viewer).Reports ??=new ShellReports(Picture(Viewer).Shells,Viewer);
         public IReadOnlyList<Emplacement> Emplacements => Picture(Viewer).Emplacements;
         internal readonly List<Emplacement> AllEmplacements=new(8);
 
@@ -276,8 +300,8 @@ namespace Siltline
                 if (hull!=null && hull.Team.Side!=side && !Visible(hull,record:false) &&
                     !(round.Flight==0 && round.Side==side && AirSees(Of(side),hull)))
                     point=ShellLanding(at,out _,launch:true);
-                bool spotted=round.Side==side || SeenBlast(point+Vector3.up,side) || Near(at,side,30);
-                picture.Shells[index]=picture.Shells[index].Seen(spotted,point);
+                bool spotted=round.Side==side || SeenBlast(point+Vector3.up,side);
+                picture.Shells[index]=picture.Shells[index].Seen(spotted,point,!spotted && Near(at,side,MortarHearing));
             }
         }
 

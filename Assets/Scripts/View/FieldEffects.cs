@@ -1482,7 +1482,7 @@ namespace Siltline
             for (int i=0; i<rounds.Count; ++i)
                 if (events.Published(rounds[i].Explosion))
                     Blast(camera,rounds[i].Landing,rounds[i].Explosion,BlastCharge.Grenade.Scale);
-            var shells=game.Shells;
+            var shells=view.RevealEnemies ? game.AllShells : game.Shells;
             for (int i=0; i<shells.Count; ++i)
             {
                 var round=shells[i];
@@ -1498,7 +1498,7 @@ namespace Siltline
         void Thump(Camera camera,in Shell round)
         {
             if (!InView(camera,round.Muzzle)) return;
-            var along=(round.At(round.Tick+1)-round.Muzzle).normalized;
+            var along=round.Landing==default ? Vector3.up : (round.At(round.Tick+1)-round.Muzzle).normalized;
             float born=round.Tick;
             Cloud(round.Muzzle,Vector3.zero,born,.06f,.16f,5,0,new Color(3.2f,2,.8f,.85f));
             Cloud(round.Muzzle+along*.4f,along*2.6f+Vector3.up*.2f,born,2.4f+Noise(),.16f,.8f,2.3f,new Color(.74f,.73f,.7f,.42f));
@@ -2762,9 +2762,10 @@ namespace Siltline
             for (int i=0;i<grenades.Count;i++)
                 if (GrenadePoint(grenades[i],tick,out var point) && (!view.AirFeed || game.AirSeesPoint(point)))
                     Explosion(camera,grenades[i],point,game.Ticks,tick,right*scale,up*scale);
-            for (int i=0;i<game.Shells.Count;++i)
+            var shells=view.RevealEnemies ? game.AllShells : game.Shells;
+            for (int i=0;i<shells.Count;++i)
             {
-                var shell=game.Shells[i];
+                var shell=shells[i];
                 float age=BurstAge(shell.Explosion,game.Ticks,tick);
                 if ((!shell.Burst && !view.RevealEnemies) || age<0 || age>=FlashLife) continue;
                 float fade=ImpactHeat(age);
