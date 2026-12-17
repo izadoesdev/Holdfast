@@ -439,15 +439,21 @@ namespace Siltline
         // The longest shot each will take. Hits fall off steeply with distance
         // (see Shoot), so fire beyond close range mostly keeps heads down.
         internal const float AntiArmorRange=75, SniperRange=190, ArmorRange=VehicleLibrary.ArmorRange;
-        public float Range => MemberRole switch
+        public float Range => Profile.Armored(MemberRole) ? Team.Vehicle.Gun.Range :
+            Launcher ? AntiArmorRange : RangeAgainstInfantry(MemberRole,Gunner);
+
+        // A reported infantry slot can cover a lane only with its own direct weapon.
+        internal static float RangeAgainstInfantry(Role member,bool gunner=false)
         {
-            Role.Line => 80, Role.Scout => 95, Role.Guard => 100,
-            Role.Sniper => SniperRange, Role.Specialist => 70,
-            Role.Warden or Role.Tank or Role.IFV or Role.AFV => Team.Vehicle.Gun.Range,
-            Role.AntiArmor => AntiArmorRange,
-            // Support crews carry rifles to defend themselves close in.
-            Role.Medic or Role.Engineer or Role.Mortar or Role.Drone => 40, _ => 0
-        }+(Gunner ? 14 : 0);
+            float range=member switch
+            {
+                Role.Line => 80, Role.Scout => 95, Role.Guard => 100,
+                Role.Sniper => SniperRange, Role.Specialist => 70,
+                // Support crews carry rifles to defend themselves close in.
+                Role.Medic or Role.Engineer or Role.Mortar or Role.Drone => 40, _ => 0
+            };
+            return gunner && range>0 ? range+14 : range;
+        }
         internal float RangeSquared
         {
             get { float range=Range; return range*range; }

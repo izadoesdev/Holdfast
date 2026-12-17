@@ -2470,6 +2470,16 @@ namespace Siltline.Editor
             rifle.Acquire(tank,101);
             rifle.Track(map,101);
             Check(rifle.Target==tank,"acquisition restarted a ready grenade cooldown");
+            var infantry=new Section(1,-1,Role.Line,"Contact",at,-1,map,20).Leader;
+            foreach (var member in anti.Team.People)
+            {
+                float reach=Person.RangeAgainstInfantry(anti.Team.Stats.Member(member.Slot).Family);
+                Check(member.Launcher
+                    ? reach==0 && member.TargetScore(infantry,25,100)==float.MaxValue
+                    : reach>0 && member.TargetScore(infantry,reach*reach,100)<float.MaxValue &&
+                        member.TargetScore(infantry,reach*reach+1,100)==float.MaxValue,
+                    "reported covering weapon disagreed with the launcher team at the range limit");
+            }
             rifle.Team.NextAreaEvent=120;
             rifle.Track(map,102);
             Check(rifle.Target==null && rifle.TargetScore(tank,225,103)==float.MaxValue,
