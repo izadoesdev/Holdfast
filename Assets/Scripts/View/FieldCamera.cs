@@ -533,39 +533,10 @@ namespace Siltline
             return pressed && !heldAtHalt.Contains(name) ? 1 : 0;
         }
 
-        // overPanel: the cursor is on the HUD, where the wheel never zooms.
-        // pointerBusy: the left button is drawing a box, a line or a minimap
-        // drag, so no camera drag may start; the wheel still zooms.
-        public CameraInput Update(float dt, bool overPanel, bool pointerBusy, bool survey=false)
+        // A shortcut can own the wheel even on a frame when steering is suspended.
+        internal CameraInput ReadWheel(Mouse mouse,float dt,bool overPanel)
         {
-            if (!survey) EndSurveyShot();
-            var key = Keyboard.current;
-            var mouse = Mouse.current;
             var input = new CameraInput { Pointer = mouse?.position.ReadValue() ?? Vector2.zero };
-            if (key != null)
-            {
-                // macOS may not deliver a key's release while Command is down,
-                // so a key let go during a Command chord could read as held for
-                // good and pan forever. When Command comes up, keys that still
-                // read held wait for a fresh press.
-                if (key.leftMetaKey.wasReleasedThisFrame || key.rightMetaKey.wasReleasedThisFrame)
-                    Quarantine(key,false);
-                // Every key is read every frame, so none misses its press.
-                int right = Held(key,Key.D) | Held(key,Key.RightArrow), left = Held(key,Key.A) | Held(key,Key.LeftArrow);
-                int up = Held(key,Key.W) | Held(key,Key.UpArrow), down = Held(key,Key.S) | Held(key,Key.DownArrow);
-                if (SpinLocked)
-                {
-                    if (key.eKey.isPressed) heldAtHalt.Add(Key.E); else heldAtHalt.Remove(Key.E);
-                    if (key.qKey.isPressed) heldAtHalt.Add(Key.Q); else heldAtHalt.Remove(Key.Q);
-                }
-                else input.Spin = Held(key,Key.E)-Held(key,Key.Q);
-                int closer = Held(key,Key.Equals) | Held(key,Key.NumpadPlus);
-                int farther = Held(key,Key.Minus) | Held(key,Key.NumpadMinus);
-                input.Pan = new Vector2(right-left,up-down);
-                input.KeyZoom = closer-farther;
-                input.Fast = (Held(key,Key.LeftShift) | Held(key,Key.RightShift)) != 0;
-            }
-            else heldAtHalt.Clear();
             AppliedWheel = 0;
             Wheel = WheelKind.None;
             if (mouse != null)
@@ -606,6 +577,45 @@ namespace Siltline
                 }
                 else if (wheel != 0) kind = WheelKind.Swallowed;
                 Wheel = kind;
+            }
+            return input;
+        }
+
+        // overPanel: the cursor is on the HUD, where the wheel never zooms.
+        // pointerBusy: the left button is drawing a box, a line or a minimap
+        // drag, so no camera drag may start; the wheel still zooms.
+        public CameraInput Update(float dt, bool overPanel, bool pointerBusy, bool survey=false)
+        {
+            if (!survey) EndSurveyShot();
+            var key = Keyboard.current;
+            var mouse = Mouse.current;
+            var input = ReadWheel(mouse,dt,overPanel);
+            if (key != null)
+            {
+                // macOS may not deliver a key's release while Command is down,
+                // so a key let go during a Command chord could read as held for
+                // good and pan forever. When Command comes up, keys that still
+                // read held wait for a fresh press.
+                if (key.leftMetaKey.wasReleasedThisFrame || key.rightMetaKey.wasReleasedThisFrame)
+                    Quarantine(key,false);
+                // Every key is read every frame, so none misses its press.
+                int right = Held(key,Key.D) | Held(key,Key.RightArrow), left = Held(key,Key.A) | Held(key,Key.LeftArrow);
+                int up = Held(key,Key.W) | Held(key,Key.UpArrow), down = Held(key,Key.S) | Held(key,Key.DownArrow);
+                if (SpinLocked)
+                {
+                    if (key.eKey.isPressed) heldAtHalt.Add(Key.E); else heldAtHalt.Remove(Key.E);
+                    if (key.qKey.isPressed) heldAtHalt.Add(Key.Q); else heldAtHalt.Remove(Key.Q);
+                }
+                else input.Spin = Held(key,Key.E)-Held(key,Key.Q);
+                int closer = Held(key,Key.Equals) | Held(key,Key.NumpadPlus);
+                int farther = Held(key,Key.Minus) | Held(key,Key.NumpadMinus);
+                input.Pan = new Vector2(right-left,up-down);
+                input.KeyZoom = closer-farther;
+                input.Fast = (Held(key,Key.LeftShift) | Held(key,Key.RightShift)) != 0;
+            }
+            else heldAtHalt.Clear();
+            if (mouse != null)
+            {
                 if (!Grabbing)
                     optionDrag = !mouse.middleButton.wasPressedThisFrame && key != null && key.altKey.isPressed;
                 var button = optionDrag ? mouse.leftButton : mouse.middleButton;

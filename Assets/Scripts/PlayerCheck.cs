@@ -5714,12 +5714,30 @@ namespace Siltline
                 ? null : "Support did not present flights and field vehicles together");
             Save(lens,target,"SupportLocked");
             yield return CompactStation(lens,"SupportLockedCompact",Action.AirView,0,585,338);
+            var exposed=lens.pixelRect.center;
+            while (exposed.x>lens.pixelWidth*.25f && hud.Hit(exposed,out _).action!=Action.Ground) exposed.x-=16;
+            Require(hud.Hit(exposed,out _).action==Action.Ground ? null : "No exposed field beside Support");
             yield return Click(mouse,hud.ControlCenter(Action.AirView));
             Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Reaper && game.Own.Supplies==balance &&
                 !game.Own.Air.Active ? null : "Locked support card missed research or spent supplies");
-            yield return PressKey(UnityEngine.InputSystem.Key.Escape);
-            Require(hud.OpenPanel==Action.Support && hud.HasPanelControl(Action.AirView,0) && hud.Keys
-                ? null : "Closing flight research lost the Support cards");
+            field.Rig.CancelNavigation();
+            Require(hud.Hit(exposed,out _).action!=Action.Ground ? null : "Research missed the scroll position");
+            var still=SteadyField(field);
+            var back=Escape();
+            float scroll=.24f;
+            while (back.MoveNext())
+            {
+                Point(mouse,exposed,scroll);
+                yield return back.Current;
+                still("Scroll across Research and Support");
+                Require(field.Rig.Wheel==WheelKind.Swallowed ? null : "Research released a trackpad gesture to the field");
+                scroll=.16f;
+            }
+            Require(hud.OpenPanel==Action.Support && hud.HasPanelControl(Action.AirView,0) && hud.Keys &&
+                hud.Hit(exposed,out _).action==Action.Ground ? null : "Closing flight research lost the Support cards");
+            Point(mouse,exposed,1);
+            yield return null;
+            Require(field.Rig.AppliedWheel!=0 ? null : "A fresh wheel notch stayed blocked beside Support");
             yield return Click(mouse,hud.ControlCenter(Action.Support));
             field.Rig.CancelNavigation();
             IEnumerator AirKey(Vector2 at,float wheel=0,bool middle=false)
