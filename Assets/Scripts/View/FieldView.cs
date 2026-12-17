@@ -3289,6 +3289,7 @@ namespace Siltline
             // without a new Display to restore and sample the previous pose.
             if (!posePending) return;
             posePending=false;
+            long lateStart=pendingFrame ? Timings.Cpu : 0;
             if (contactBlend>0) contactScenery.Sync(game.Map);
             foreach (var f in gesturing)
             {
@@ -3334,10 +3335,12 @@ namespace Siltline
             DrawLosses();
             var owner=pendingFrame;
             pendingFrame=null;
-            if (owner && owner.View==this) owner.FinishFrame();
+            bool current=owner && owner.View==this;
+            if (current) owner.RenderDepartures();
             effects.DrawContacts();
             land.Snow?.Flush();
             Foley?.Flush();
+            if (current) owner.FinishFrame(lateStart);
         }
 
         internal void DrawLosses()

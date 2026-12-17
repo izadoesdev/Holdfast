@@ -1201,17 +1201,20 @@ namespace Siltline
 
         double earlyFieldMs;
         // Resolve both visual and audible departures from the final pose.
-        // Count both parts of the view without charging time between callbacks.
-        internal void FinishFrame()
+        internal void RenderDepartures()
         {
-            long started=Timings.Cpu;
             float fraction=remainder/Skirmish.Step;
             View.RenderEffects(Rig.Lens,Phase,fraction,OpenRoofs);
             if (!InAir) Rig.Shake(View.Jolt);
             long audioStart=Timings.Now;
             sounds.Listen(Rig,MatchSpeed,fraction,View.Burning);
             Timings.Lap(Timings.Part.FieldAudio,audioStart);
-            FieldMs=earlyFieldMs+Elapsed(ref started);
+        }
+
+        // Charge the complete late pass once, excluding the gap after Update.
+        internal void FinishFrame(long lateStart)
+        {
+            FieldMs=earlyFieldMs+Elapsed(ref lateStart);
             Timings.Add(Timings.Part.Display,FieldMs);
             Timings.Add(Timings.Part.View,FieldMs+MarksMs);
         }
