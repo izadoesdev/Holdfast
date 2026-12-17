@@ -2446,12 +2446,20 @@ namespace Siltline.Editor
             crew.NextReport=truck.NextReport=2;
             game.ResidentDesk.Receive(new RollCall(crew,1),1);
             game.ResidentDesk.Receive(new RollCall(truck,1),1);
-            for (int i=0;i<280 && crew.Reserve==0;++i) game.Tick();
             var record=game.ResidentDesk.Units[truck.Id];
             var post=game.ResidentDesk.Units[crew.Id];
+            string dispatch="";
+            for (int i=0;i<280 && crew.Reserve==0;++i)
+            {
+                int sent=post.Issued, service=record.Issued;
+                game.Tick();
+                if (post.Issued!=sent || service!=record.Issued)
+                    dispatch+=$" [{game.Ticks}: crew {post.Activity} at {post.Position} ({post.ReportedReserve} reserve), "+
+                        $"truck {record.Activity} at {record.Position} to {record.Destination}, {record.Reply} {record.OrderedAt}]";
+            }
             Require(record.Issued==1 && truck.Reserve<truck.Capacity && crew.Reserve>0 && !crew.Leader.TravelPending,
                 $"No single-order delivery: {record.Issued} orders, {truck.Reserve} aboard, {crew.Reserve} delivered, "+
-                $"{truck.Position} to {record.Destination} for {crew.Position}, {record.Activity}, crew {post.Activity}");
+                $"{truck.Position} to {record.Destination} for {crew.Position}, {record.Activity}, crew {post.Activity}{dispatch}");
         }
 
         static void AmbulanceArrival()
