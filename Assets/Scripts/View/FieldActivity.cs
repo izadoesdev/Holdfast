@@ -79,7 +79,7 @@ namespace Siltline
             float from=beat.Depth;
             beat.Depth=LevelTake(take) ? f.Depth : Depth(take);
             bool moving=f.Speed>.1f && GaitSpeed(take)>0;
-            bool work=pose.Pose is Duty.Assisting or Duty.Working && TaskPose(take);
+            bool work=(f.Helping || pose.Pose==Duty.Working) && TaskPose(take);
             bool listen=seen && dt>0 && !f.Hit.Fallen && f.Hit.Contact<=0 &&
                 (moving || contactBlend>0 && (work || LevelTake(take) || take is "Dive" or "Vault"));
             float before=listen ? f.Clip.normalizedTime : 0;

@@ -1333,8 +1333,28 @@ namespace Siltline.Editor
                     view.LocateMember(section,friend.Slot)==pickup,
                     "release left an active rig or a marker on the helper");
 
-                // These two recruits span the authored height range (0.939 to 1.061).
                 lens.orthographicSize=8;
+                var aidAt=new Vector2(145,240);
+                var aidTeam=game.StageCheck(1,Role.Line,aidAt);
+                var aide=aidTeam.People[0];
+                var wounded=aidTeam.People[1];
+                aide.Position=aide.Previous=aidAt;
+                wounded.Health=Condition.Injured;
+                wounded.Position=wounded.Previous=aidAt+Vector2.up*4;
+                aide.Assist(game.Map,wounded);
+                Frame(aidAt);
+                var treatment=BodyAt(view.Member(game.Groups[aidTeam.Id],0)).GetComponentInChildren<Animation>()["Help"];
+                Check(new PersonReport(aide,0).Approaching && !treatment.enabled,
+                    "stationary helper started treatment before reaching the patient");
+                wounded.Position=wounded.Previous=aidAt+Vector2.up*.5f;
+                aide.Step(game.Map,1);
+                for (int i=0;i<16;i++) Frame(aidAt,.05f);
+                Check(!new PersonReport(aide,1).Approaching && wounded.Aid>0 && treatment.weight>.99f,"field aid lacked the treatment pose");
+                wounded.ReceiveAid(1);
+                for (int i=0;i<16;i++) Frame(aidAt,.05f);
+                Check(!aide.Helping && !treatment.enabled,"treatment continued after release");
+
+                // These two recruits span the authored height range (0.939 to 1.061).
                 var watch=game.StageCheck(1,Role.Line,new Vector2(210,240));
                 var target=game.StageCheck(-1,Role.Line,new Vector2(230,240)).Leader;
                 float watchZ=240;

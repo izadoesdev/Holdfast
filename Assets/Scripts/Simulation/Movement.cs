@@ -22,7 +22,7 @@ namespace Siltline
         public readonly LostLimb LimbLoss;
         internal readonly Vector2 ImpactDirection;
         internal readonly Weapon ImpactWeapon;
-        internal readonly bool Digging, BuildingWork, HandWork, Shouldered, BeingDragged;
+        internal readonly bool Digging, BuildingWork, HandWork, Helping, Shouldered, BeingDragged;
         internal readonly Vector2? BucketOffset;
         public readonly float Speed, Turn, Effort, Lift;
         public readonly Duty Pose;
@@ -130,6 +130,7 @@ namespace Siltline
                     DisplayFacing=(Facing+Vector2.Perpendicular(Facing)*side).normalized;
                 }
             }
+            Helping=actor.Helping;
             Dragging = actor.Dragging && Pose == Duty.Carrying;
             // Only the gesture, never the helper, job or its location.
             bool transported=Pose==Duty.Evacuated && actor.Helper?.Duty==Duty.Carrying;

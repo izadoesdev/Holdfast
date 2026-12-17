@@ -1702,7 +1702,7 @@ namespace Siltline
             }
             if (human)
             {
-                f.Helping=!fallen && pose.Pose is Duty.Assisting or Duty.Carrying;
+                f.Helping=!fallen && pose.Helping;
                 if (pose.Shouldered || f.InTransfer)
                     f.Load.Sample(f,pose,phase,dt,returning);
                 var style=BearingStyle.For(role,f.Person,pose.Temper);
@@ -3793,7 +3793,7 @@ namespace Siltline
                 else if (gaitSpeed > (f.ClipName == "Run" ? 1.69f : 1.94f)) take="Run";
                 else take=trench || pose.Low ? "CrouchWalk" : "Walk";
             }
-            else if (duty == Duty.Assisting) take = "Help";
+            else if (f.Helping) take="Help";
             else if (duty == Duty.Working) take=WorkTake(role,pose,f.Phase);
             else if (peeking || f.Peek>.44f && pose.Stance!=Stance.Prone) take="Aim";
             else if (pose.Aiming) take=pose.Stance==Stance.Prone ? "ProneAim" :

@@ -154,7 +154,7 @@ namespace Siltline
         internal Person Passenger => Duty==Duty.Carrying ? patient : null;
         // A roll call can name the other person once they make contact.
         // An assigned or approaching helper is not a recorded intervention.
-        bool Helping => Duty==Duty.Carrying || Duty==Duty.Assisting && tending;
+        internal bool Helping => Duty==Duty.Carrying || Duty==Duty.Assisting && tending;
         internal string CarePartner => Helping ? patient?.Name : Helper?.Helping==true ? Helper.Name : null;
         public bool Recovered { get; private set; }
         internal (Site Site,Vector2 Point)? ReturnTo { get; private set; }

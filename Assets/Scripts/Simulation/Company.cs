@@ -393,7 +393,7 @@ namespace Siltline
             Recovered=p.Recovered;
             EnRoute=p.Mobile && (p.TravelPending || Duty is Duty.Moving or Duty.Returning or Duty.SeekingShelter);
             HeldUp=p.HeldUp;
-            Approaching=p.Duty==Duty.Assisting && p.Walking;
+            Approaching=p.Duty==Duty.Assisting && !p.Helping;
             Dragging=p.Duty==Duty.Carrying && p.Dragging || p.Duty==Duty.Evacuated && p.Helper?.Dragging==true;
             CarePartner=p.CarePartner;
             Transferring=!p.Team.Stats.Human && tick<p.Team.TransferUntil && !p.TravelPending && p.Health!=Condition.Dead;
