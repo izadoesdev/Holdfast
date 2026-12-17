@@ -210,31 +210,35 @@ Shader "Siltline/Amber ground"
                     half close = 1-smoothstep(16,46,unity_OrthoParams.y);
                     half3 sward = SAMPLE_TEXTURE2D_LOD(_Pasture,sampler_Pasture,float2(.5,.5),10).rgb;
                     grass = max(0,sward+(grass-sward)*(1+.75h*close));
-                    half3 straw = SAMPLE_TEXTURE2D(_Straw,sampler_Pasture,local/float2(1.94,2.35)).rgb;
                     // Roads and yards break the loam scan's tread marks into
                     // sharp-edged patches; drilled fields keep them on the row axis.
                     half mix = smoothstep(.4,.6,clods)*(1-saturate(cover.b*6));
                     half3 loam = Untiled(TEXTURE2D_ARGS(_Loam,sampler_Pasture),local/2.17,mix);
                     half3 gravel = SAMPLE_TEXTURE2D(_Shingle,sampler_Pasture,xy/3.13).rgb;
-                    // A second, oblique octave breaks the repeat in large areas of pasture.
-                    half blades = SAMPLE_TEXTURE2D(_Pasture,sampler_Pasture,
-                        float2(.14*xy.x+.081*xy.y,.14*xy.y-.081*xy.x)).g;
                     // Break up soft map boundaries with the actual blades and
                     // stone edges, keeping fully covered texels unchanged.
                     half soil = saturate(ground.a + ground.a*(1-ground.a)*(loam.r-grass.g)*2.4h);
                     half stones = saturate(cover.g + cover.g*(1-cover.g)*(gravel.r-.24h)*3);
-                    half3 detail = lerp(grass,straw,cover.r) * (.81h+.76h*blades);
-                    // Bare sand takes the survey colour and mineral grain. Straw
-                    // and wind motion belong to fields, not dry salt crust.
+                    half3 detail;
+                    float windFactor = 1;
                     if (_Desert>0)
                         detail = (.16h + .25h*loam.g + .12h*clods)*half3(1,.97,.92);
+                    else
+                    {
+                        half3 straw = SAMPLE_TEXTURE2D(_Straw,sampler_Pasture,local/float2(1.94,2.35)).rgb;
+                        // A second, oblique octave breaks the repeat in large areas of pasture.
+                        half blades = SAMPLE_TEXTURE2D(_Pasture,sampler_Pasture,
+                            float2(.14*xy.x+.081*xy.y,.14*xy.y-.081*xy.x)).g;
+                        detail = lerp(grass,straw,cover.r) * (.81h+.76h*blades);
+                        // Evaluate Landscape.Gust in world space so refining a tile cannot change its wave.
+                        half breeze=.38*sin(_FieldTime*1.36-dot(xy,float2(.23,.09)))
+                                   +.2*sin(_FieldTime*3.1-dot(xy,float2(.47,-.38)));
+                        windFactor = 1+float(breeze)*(1-soil)*(1-stones)*(.045h+.23h*cover.b);
+                    }
                     detail = lerp(detail,loam,soil);
                     detail = lerp(detail,gravel,stones);
                     albedo = ground.rgb * (4.12h + .73h*furrow)*detail;
-                    // Evaluate Landscape.Gust in world space so refining a tile cannot change its wave.
-                    half breeze=.38*sin(_FieldTime*1.36-dot(xy,float2(.23,.09)))
-                               +.2*sin(_FieldTime*3.1-dot(xy,float2(.47,-.38)));
-                    albedo *= 1+breeze*(1-_Desert)*(1-soil)*(1-stones)*(.045h+.23h*cover.b);
+                    albedo *= windFactor;
                     // The grain breaks up only the close edge. The distant blend
                     // must reach the same brush mask when the scans drop out.
                     half cut = smoothstep(_CutBlend.x,_CutBlend.y,i.dirtFog.x*(.84h+.64h*loam.g));
