@@ -1076,12 +1076,20 @@ namespace Siltline.Editor
             var deployed=new HashSet<Role>();
             int peakLines=0,earlyPosts=0,dugIn=-1;
             string atDeadline=null;
+            int deployedCount=0;
             while (game.Winner==0 && game.Ticks<20*(Town.Standard+120))
             {
                 game.Tick();
                 if (game.Ticks%100!=0) continue;
                 int staffed=0;
                 int lines=0,posts=0;
+                if (deployedCount!=game.ResidentDesk.Units.Count)
+                {
+                    deployedCount=game.ResidentDesk.Units.Count;
+                    var arriving=game.ResidentDesk.Units[^1];
+                    Debug.Log($"Town reinforcement at {game.Seconds:F0}s, {arriving.Id} {arriving.Role} at {arriving.Position}, "+
+                        $"base {game.Rival.Depot.Position}, {game.Rival.Count}/{game.Rival.Slots} units, {game.Rival.Supplies} stores");
+                }
                 foreach (var s in game.Sections(-1))
                 {
                     if (s.Wiped || s.Safe || !s.Leader.Mobile) continue;
@@ -1103,6 +1111,7 @@ namespace Siltline.Editor
                 {
                     atDeadline=$"at 900 s, {posts} squads, {game.Rival.Count}/{game.Rival.Slots} units, "+
                         $"{game.Rival.Personnel} people, {game.Rival.Supplies} stores, pit {dugIn}";
+                    foreach (var site in game.Rival.Sites) atDeadline+=$"; {site.Type} {site.Position}";
                     foreach (var town in game.Towns) atDeadline+=$"; {town.Name} {town.Held(-1)}";
                     foreach (var g in game.ResidentDesk.Units)
                         if (g.Ready && g.Stats.Human) atDeadline+=$" [{g.Id} {g.Role} {g.Position} to {g.Destination} {g.Activity}]";

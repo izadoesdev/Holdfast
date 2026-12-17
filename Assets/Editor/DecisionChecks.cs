@@ -2904,6 +2904,8 @@ namespace Siltline.Editor
                 var desk=game.ResidentDesk;
                 var ai=game.Resident;
                 var ops=ai.Operations;
+                // The largest retry needs six additional squads alongside the starting platoon.
+                own.Sites.Add(new Site { Side=own.Side,Type=Works.Bunkhouse,Position=own.Yard });
                 // The first two Line groups guard home and hold the latest stop.
                 int guardId=desk.Units.Count;
                 for (int i=0;i<4+spares;i++)
