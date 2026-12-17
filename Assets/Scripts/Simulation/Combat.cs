@@ -164,21 +164,27 @@ namespace Siltline
         {
             if (observer==prior) return false;
             exposure??=Conspicuous(enemy);
-            if (!Sees(map,enemy,point,exposure,retainWitness:false)) return false;
+            if (!Spot(map,enemy,point,exposure,false,out _)) return false;
             enemy.Witness=observer;
             return true;
         }
 
         public bool Sees(Battlefield map,Person p,bool retainWitness=true) =>
-            Sees(map,p,p.Aperture,null,retainWitness);
+            Spot(map,p,p.Aperture,null,retainWitness,out bool blocked) && !blocked;
+
+        // A visible vehicle can warrant a report even when the launcher
+        // cannot clear the sill. Keep both results from the same look.
+        internal bool Spot(Battlefield map,Person p,out bool blocked) =>
+            Spot(map,p,p.Aperture,null,true,out blocked);
 
         // No sight into the hallway. A brief duck can preserve a lock on
         // the same opening, but cannot expose anyone new to the camera.
         internal static bool Hidden(Person p,bool tracking=false) => p.Inside && !p.AtPost
             ? !p.CrossingDoor || p.Building.Contains(p.Position) : p.Ducked && !tracking;
 
-        bool Sees(Battlefield map,Person p,Vector2 point,float? exposure,bool retainWitness)
+        bool Spot(Battlefield map,Person p,Vector2 point,float? exposure,bool retainWitness,out bool blocked)
         {
+            blocked=false;
             bool engaged=p==observer.Target, tracking=engaged && tick<observer.LookUntil;
             if (!exposure.HasValue && Hidden(p,!overall && tracking)) return false;
             if (p.Inside && !p.AtPost) return Sees(map,point,p.Team.Stats.Eye);
@@ -190,7 +196,7 @@ namespace Siltline
             var launch=!overall && window!=null ? LaunchAt(observer,p.Team.Stats,p.Facing) : null;
             float height=window!=null && !p.Inside ?
                 Skirmish.BodyHeight(map,p) : p.Team.Stats.Eye+p.Lift;
-            return Sees(map,point,height,p.Inside ? p.Building : null,share,tracking,p.Post,launch);
+            return Spot(map,point,height,p.Inside ? p.Building : null,share,tracking,p.Post,launch,out blocked);
         }
 
         internal static (Role role,Vector2 facing)? LaunchAt(Person watcher,Profile stats,Vector2 facing) =>
@@ -208,9 +214,13 @@ namespace Siltline
             return overall ? Mathf.Lerp(share,1,.6f) : share;
         }
 
-        public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1,bool tracking=false,
-            int post=-1,(Role role,Vector2 facing)? launch=null)
+        public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1,bool tracking=false,int post=-1) =>
+            Spot(map,point,height,into,share,tracking,post,null,out _);
+
+        bool Spot(Battlefield map,Vector2 point,float height,Structure into,float share,bool tracking,
+            int post,(Role role,Vector2 facing)? launch,out bool blocked)
         {
+            blocked=false;
             if (window!=null && !observer.WatchingPost) return false;
             if (observer.Ducked && (overall || !tracking || observer.Pinned)) return false;
             var delta=point-Eye;
@@ -222,7 +232,7 @@ namespace Siltline
                 Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d) &&
                 (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
             if (into!=null && post<0 && Vector2.Dot(point-into.Center,delta)>=0) return false;
-            if (window!=null) return Through(map,window,observer.Post,point,height,into,post,launch);
+            if (window!=null) return Trace(map,window,observer.Post,point,height,into,post,launch,0,out blocked);
             if (into!=null && post>=0)
                 return Through(map,into,post,Eye,Skirmish.BodyHeight(map,observer));
             return map.ClearSight(Eye,observer.Team.Stats.Eye,point,height+(into?.Floor ?? 0),null,into);
@@ -231,8 +241,13 @@ namespace Siltline
         // Terrain exempts endpoint buildings. Trace their shells from the
         // inset position. Public planning uses static terrain without smoke.
         internal static bool Through(Battlefield map,Structure room,int post,Vector2 point,float height,
-            Structure into=null,int other=-1,(Role role,Vector2 facing)? launch=null,float planning=0)
+            Structure into=null,int other=-1,(Role role,Vector2 facing)? launch=null,float planning=0) =>
+            Trace(map,room,post,point,height,into,other,launch,planning,out bool blocked) && !blocked;
+
+        static bool Trace(Battlefield map,Structure room,int post,Vector2 point,float height,
+            Structure into,int other,(Role role,Vector2 facing)? launch,float planning,out bool blocked)
         {
+            blocked=false;
             if (!room.HasPort(post)) return false;
             var start=room.PortOrigin(post);
             bool opening=into!=null && other>=0;
@@ -255,9 +270,10 @@ namespace Siltline
             // Sight is to the center. A hit lands on the near hull and can
             // need a much steeper launch over the same parapet.
             if (room.CanAdapt && ShotPath.Crosses(map,room,a,b)) return false;
-            if (room.CanAdapt && launch is { } tank &&
-                ShotPath.Crosses(map,room,a,Skirmish.HullPoint(tank.role,tank.facing,a,b),true)) return false;
-            return !opening || !into.CanAdapt || !ShotPath.Crosses(map,into,a,b);
+            if (opening && into.CanAdapt && ShotPath.Crosses(map,into,a,b)) return false;
+            blocked=room.CanAdapt && launch is { } tank &&
+                ShotPath.Crosses(map,room,a,Skirmish.HullPoint(tank.role,tank.facing,a,b),true);
+            return true;
 
             // The commander's public map has its own wall references. Only
             // the terrain exemptions use those, not the current board cuts.
@@ -627,13 +643,21 @@ namespace Siltline
             NextCheck=tick+1;
         }
 
+        internal void See(Person other,int tick) =>
+            See(new Sighting(other.Key,tick,ReportName,other.Position,other.Facing,other.Team.Stats));
+
         internal void Track(Battlefield map,int tick)
         {
             if (!Mobile || Target==null) return;
             float d=(Target.Aperture-Aperture).sqrMagnitude;
             if (!Target.Mobile || Target.Team.Safe || Target.Team.Isolated ||
-                !CanEngage(Target,d,tick,RangeSquared) || !new Look(this,tick).Sees(map,Target))
+                !CanEngage(Target,d,tick,RangeSquared) || !new Look(this,tick).Spot(map,Target,out bool blocked))
                 DropContact(tick);
+            else if (blocked)
+            {
+                if (!Ducked) See(Target,tick);
+                DropContact(tick);
+            }
             else Acquire(Target,tick);
         }
 

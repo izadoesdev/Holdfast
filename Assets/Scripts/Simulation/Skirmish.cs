@@ -218,7 +218,7 @@ namespace Siltline
             return false;
         }
 
-        void Observe(Person observer,bool local=false)
+        internal void Observe(Person observer,bool local=false)
         {
             var s = observer.Team;
             if (!observer.Mobile || s.Isolated) return;
@@ -243,10 +243,10 @@ namespace Siltline
                 float score=observer.TargetScore(current,d,Ticks,rangeSquared);
                 if (local) bestTarget=score;
                 else if (score<float.MaxValue) tested=current;
-                if (tested!=null && look.Sees(Map,current))
+                if (tested!=null && look.Spot(Map,current,out bool blocked))
                 {
-                    target=current;
-                    bestTarget=score;
+                    if (blocked) { other=current; nearestReport=d; }
+                    else { target=current; bestTarget=score; }
                     if (s.Stats.Human && d<nearestArmor && Profile.Armored(current.Team.Role))
                     {
                         armor=current;
@@ -287,33 +287,36 @@ namespace Siltline
                 bool nearerReport=!local && target==null && d<nearestReport;
                 float score=d>rangeSquared ? float.MaxValue : observer.TargetScore(p,d,Ticks,rangeSquared);
                 if (score>=bestTarget && !nearerReport && !nearerArmor) continue;
-                if (!look.Sees(Map,p)) continue;
+                if (!look.Spot(Map,p,out bool blocked)) continue;
                 if (nearerArmor)
                 {
                     armor=p;
                     nearestArmor=d;
                 }
-                if (score<bestTarget)
+                if (!blocked && score<bestTarget)
                 {
                     target=p;
                     bestTarget=score;
                 }
-                else if (nearerReport)
+                else if (nearerReport || local && blocked && d<nearestReport)
                 {
                     nearestReport=d;
                     other=p;
                 }
             }
             if (armor!=null) observer.NoteArmor(armor.Position,Ticks);
-            if (local && target==null) return;
+            if (local && target==null)
+            {
+                // Remember a blocked close approach without replacing a
+                // current target or transmitting an extra radio report.
+                if (other!=null && observer.Target==null) observer.See(other,Ticks);
+                return;
+            }
             observer.Acquire(target,Ticks);
             if (casualty!=null) observer.Assist(Map,casualty,tick:Ticks);
             other = target ?? other;
             if (other==null || other.Ducked) return;
-            string source = observer.ReportName;
-            var report = new Sighting(other.Key,Ticks,source,
-                other.Position,other.Facing,other.Team.Stats);
-            observer.See(report);
+            observer.See(other,Ticks);
             if (Ticks < observer.NextBroadcast) return;
             observer.NextBroadcast = Ticks + (observer.Spotter ? 16 : 64 + observer.Key%17);
             (s.Side > 0 ? outbound : inland).Share(observer,Supported(s));

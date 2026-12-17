@@ -88,12 +88,17 @@ namespace Siltline.Editor
             Require(!house.RoofAccess && house.Overhead==0,"rubble kept its terrace");
         }
 
-        static (Battlefield map,Structure house) WatchHouse()
+        static Vale WatchLayout()
         {
             var flat=Vale.Load();
             Array.Clear(flat.levels,0,flat.levels.Length);
             flat.props=new[]{ new Vale.Prop { model="PostOffice",x=210,z=211,size=1,radius=4 } };
-            var map=new Battlefield(flat);
+            return flat;
+        }
+
+        static (Battlefield map,Structure house) WatchHouse()
+        {
+            var map=new Battlefield(WatchLayout());
             return (map,map.Structures.Find(b=>b.Model=="PostOffice"));
         }
 
@@ -154,8 +159,10 @@ namespace Siltline.Editor
 
         static void LauncherWatch()
         {
-            var (map,house)=WatchHouse();
-            var crew=new Section(0,1,Role.AntiArmor,"Watch",house.Door,-1,map,10).People;
+            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            var map=game.Map;
+            var house=map.Structures.Find(b=>b.Model=="PostOffice");
+            var crew=game.StageCheck(1,Role.AntiArmor,house.Door).People;
             // Reserve the first two levels before assigning the launcher.
             foreach (int i in new[]{1,2,0})
             {
@@ -163,24 +170,44 @@ namespace Siltline.Editor
                 Require(crew[i].Hold(map,house,1),"launcher entry refused");
             }
             var p=crew[0];
-            int tick=0;
-            while (++tick<450 && !p.AtPost) p.Step(map,tick);
+            for (int i=0;i<450 && !p.AtPost;i++) game.Tick();
             Require(p.Launcher && p.AtPost && house.IsRoof(p.Post),"missing terrace launcher");
             var normal=house.Facing(p.Post);
             var near=house.Port(p.Post)+normal*4.5f;
-            var tank=new Section(1,-1,Role.Tank,"Tank",near,-1,map,30).Leader;
+            var tank=game.StageCheck(-1,Role.Tank,near).Leader;
+            tank.NextRound=int.MaxValue;
+            tank.Position=tank.Previous=house.Port(p.Post)+normal*2.85f;
+            tank.Facing=-normal;
+            game.Tick();
+            int tick=game.Ticks;
+            Require(p.Seen?.Key!=tank.Key && !p.ArmorAlert(tick) && p.Target==null,"hidden center gave an armor warning");
+
+            // Hold the frame between scans so the first warning, a turn
+            // during a scan and a turn between scans can be checked separately.
             tank.Position=near;
             tank.Facing=-normal;
-            var report=new Sighting(tank.Key,tick,"Tank",tank.Position,tank.Facing,tank.Team.Role);
-            var look=new Look(p,tick);
-            Require(new Look(p,tick,true).Sees(map,tank) && !look.Sees(map,tank),
-                "visible center granted a shot at a hidden hull");
+            game.Observe(p);
+            Require(new Look(p,tick,true).Sees(map,tank) && p.Seen is Sighting first && first.Key==tank.Key &&
+                first.Position==near && p.ArmorAlert(tick) && p.Target==null,"first blocked shot lost the sighting");
             tank.Facing=Vector2.Perpendicular(normal);
-            Require(look.Sees(map,tank),"turning the hull did not clear the parapet");
+            game.Observe(p);
+            Require(p.Target==tank,"turning the hull did not clear the parapet");
             tank.Facing=-normal;
+            game.Observe(p);
+            Require(p.Target==null && p.Seen?.Facing==-normal,"current target hid its turn from the scan");
+            int broadcast=p.NextBroadcast;
+            tank.Position=near+normal*.2f;
+            game.Observe(p,local:true);
+            Require(p.Target==null && p.Seen?.Position==tank.Position && p.NextBroadcast==broadcast,
+                "short scan lost the approach or transmitted a second report");
             tank.Position=near+normal*12;
-            Require(look.Sees(map,tank),"receding hull stayed blocked");
-            p.Hear(report);
+            game.Observe(p);
+            Require(p.Target==tank,"receding hull stayed blocked");
+            tank.Position=near;
+            p.Track(map,tick);
+            Require(p.Target==null && p.Seen?.Position==near && !p.ReadyToFire(tick),
+                "tracking fired at a hidden hull or forgot the visible approach");
+            tank.Position=near+normal*12;
             p.Step(map,++tick);
             Require(p.Relief>=0 && house.Storey(p.Relief)==0 && p.Target==null,
                 "launcher used a live hull instead of the reported approach");
