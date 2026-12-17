@@ -306,6 +306,28 @@ namespace Siltline.Editor
             var map=new Battlefield(flat);
             var surface=new LandingSurface();
             var point=at.World(map.Natural(at));
+            void CheckPatch(Vector2 center,bool walking)
+            {
+                var cold=new LandingSurface();
+                var weight=map.CutWeight(center);
+                surface.Sample(map,center.World(0),false,weight,walking);
+                cold.Sample(map,center.World(0),false,weight,walking);
+                for (int z=-5;z<=5;z++)
+                for (int x=-5;x<=5;x++)
+                {
+                    var spot=(center+new Vector2(x+.17f,z-.21f)*(weight>0 ? .5f : 1)).World(0);
+                    Check(surface.Support(spot,.08f,out var n)==cold.Support(spot,.08f,out var expected) && n==expected,
+                        "moving terrain patch disagreed with fresh ground");
+                }
+            }
+            foreach (bool walking in new[]{true,false})
+            {
+                CheckPatch(at,walking);
+                CheckPatch(at+Vector2.right,walking);
+                CheckPatch(at+Vector2.down,walking);
+                CheckPatch(at+Vector2.up,walking);
+                CheckPatch(at+Vector2.left*15,walking);
+            }
             surface.Sample(map,point,false,0);
             foreach (float offset in new[]{-.21f,.21f})
             {
@@ -329,7 +351,14 @@ namespace Siltline.Editor
                 Check(hips && shoulder && wrist && toe && shell,"missing fall joints");
                 foreach (bool prone in new[]{false,true})
                 {
-                    if (prone) map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
+                    if (prone)
+                    {
+                        map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
+                        CheckPatch(at,false);
+                        CheckPatch(at+Vector2.right*.625f,false);
+                        CheckPatch(at-Vector2.up*.625f,false);
+                        CheckPatch(at,false);
+                    }
                     body.transform.position=at.World(map.Elevation(at));
                     var sample=FieldView.PreviewFall(body,Role.Engineer,map,prone);
                     sample(0);

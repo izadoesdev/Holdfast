@@ -11,6 +11,7 @@ namespace Siltline
         // Two runners and the top of the slats in Trenchworks.
         public const float Boards=-1.134f;
         readonly float[] heights=new float[Side*Side];
+        Battlefield field;
         Vector2 start,centre;
         float density,deck;
         int cuts=-1, cells;
@@ -33,8 +34,9 @@ namespace Siltline
             bool fine=!inside && (weight>0 || map.NearExcavation(point,3));
             int size=walking && !fine ? 7 : Side;
             float resolution=fine ? 2 : 1;
-            if (cuts>=0 && cells==size && inside==indoors && (inside ?
-                deck==at.y && room==enclosure && entry==(doorway>0) : density==resolution &&
+            bool same=field==map && cells==size && inside==indoors && (inside || density==resolution);
+            if (same && (inside ?
+                deck==at.y && room==enclosure && entry==(doorway>0) :
                 (centre-point).sqrMagnitude<.36f && (weight>1.09f)==(Wall!=Vector3.zero)))
             {
                 // Cuts only append. Digging across the map must not wake
@@ -47,6 +49,8 @@ namespace Siltline
                 }
                 if (cuts==map.Cuts.Count) return false;
             }
+            bool reuse=same && cuts==map.Cuts.Count;
+            field=map;
             centre=point;
             cuts=map.Cuts.Count;
             cells=size;
@@ -71,7 +75,7 @@ namespace Siltline
                     Wall=Vector2.Perpendicular(cut.b-cut.a).normalized.World(0);
                 }
             }
-            Fill(map,point,resolution,cells/2);
+            Fill(map,point,resolution,cells/2,reuse);
             return true;
         }
 
@@ -82,26 +86,50 @@ namespace Siltline
         {
             const int size=4;
             float resolution=weight>0 || map.NearExcavation(point,1) ? 2 : 1;
-            if (cells==size && cuts==map.Cuts.Count && density==resolution &&
-                (point.x-start.x)*density is >=1 and <2 &&
+            bool reuse=field==map && cells==size && cuts==map.Cuts.Count && density==resolution;
+            if (reuse && (point.x-start.x)*density is >=1 and <2 &&
                 (point.y-start.y)*density is >=1 and <2) return;
+            field=map;
             cells=size;
             cuts=map.Cuts.Count;
             indoors=false;
             Wall=Vector3.zero;
-            Fill(map,point,resolution,1);
+            Fill(map,point,resolution,1,reuse);
         }
 
-        void Fill(Battlefield map,Vector2 point,float resolution,int half)
+        void Fill(Battlefield map,Vector2 point,float resolution,int half,bool reuse)
         {
+            var previous=start;
             density=resolution;
             start=new Vector2(Mathf.Floor(point.x*density)-half,Mathf.Floor(point.y*density)-half)/density;
-            for (int z=0;z<cells;z++)
-            for (int x=0;x<cells;x++)
+            int dx=0,dz=cells;
+            if (reuse)
             {
-                var p=start+new Vector2(x,z)/density;
-                float drop=resolution==1 ? 0 : Battlefield.Deformation(map.CutWeight(p));
-                heights[x+z*Side]=drop<Boards ? map.Natural(p)+Boards : Landscape.RootHeight(map,p,drop);
+                dx=(int)((start.x-previous.x)*density);
+                dz=(int)((start.y-previous.y)*density);
+                if (dx==0 && dz==0) return;
+                if (Mathf.Abs(dx)<cells && Mathf.Abs(dz)<cells)
+                {
+                    // One overlapping copy. Cross-row spill is in the strips refilled below.
+                    int shift=dz*Side+dx;
+                    System.Array.Copy(heights,Mathf.Max(0,shift),heights,Mathf.Max(0,-shift),
+                        (cells-1)*Side+cells-Mathf.Abs(shift));
+                }
+            }
+            for (int z=0;z<cells;z++)
+            {
+                int first=0,end=cells;
+                if ((uint)(z+dz)<(uint)cells)
+                {
+                    if (dx>=0) first=Mathf.Max(0,cells-dx);
+                    else end=Mathf.Min(cells,-dx);
+                }
+                for (int x=first;x<end;x++)
+                {
+                    var p=start+new Vector2(x,z)/density;
+                    float drop=resolution==1 ? 0 : Battlefield.Deformation(map.CutWeight(p));
+                    heights[x+z*Side]=drop<Boards ? map.Natural(p)+Boards : Landscape.RootHeight(map,p,drop);
+                }
             }
         }
 
