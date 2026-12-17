@@ -1587,17 +1587,21 @@ namespace Siltline
                 float tuck=brace*(1-.6f*f.Pulse);
                 // Upright figures can fold farther than a supported torso.
                 float shouldersBack=tuck*(1-f.Flat);
-                var fold=new Vector3(-19*shouldersBack-4*settle,0,8*shouldersBack*f.Person.Bias+5*settle);
-                bend+=fold;
+                var flinch=new Vector3(-19*shouldersBack,0,8*shouldersBack*f.Person.Bias);
+                var balance=new Vector3(-4*settle,0,5*settle);
+                bend+=flinch+balance;
                 if (support>0)
                 {
                     bend.x-=support*(f.Hit.Contact>0 && !f.Hit.FaceDown ? 27 : 19);
                     bend.z+=support*9;
                 }
                 bones[0].rotation=frame*Quaternion.Euler(bend)*inv*bones[0].rotation;
-                // Keep the hands together as the chest counter-rotates.
+                // At full aim the chest cancels the weight shift. A flinch still moves both hands and the rifle.
                 if (f.ReachWeight>0 && (brace>0 || settle!=0))
-                    bones[1].rotation=frame*Quaternion.Euler(fold*(-.78f*f.ReachWeight))*inv*bones[1].rotation;
+                {
+                    var counter=Quaternion.Euler((balance+flinch*.78f)*f.ReachWeight);
+                    bones[1].rotation=frame*Quaternion.Inverse(counter)*inv*bones[1].rotation;
+                }
                 var ribs=shoulders*weight+new Vector3(0,twist*.64f,bank*.6f)+shift*.28f-waist*.55f;
                 if (ribs.sqrMagnitude>.0001f)
                     bones[1].rotation=frame*Quaternion.Euler(ribs)*inv*bones[1].rotation;
