@@ -796,10 +796,17 @@ namespace Siltline
         public bool CanSupplyGroup(Group target) => Orderable(target) && target.Role!=Role.Hauler &&
             (Team(target).Capacity>0 || target.Stats.PersonalStores>0) && !Team(target).Wiped && !Team(target).Safe;
 
-        public bool CanSupplyFrom(Site site) => CanSupplyTo(site) && site.Type!=Works.Outpost;
+        public bool CanSupplyFrom(Site site) => CanSupply(site,pickup:true);
 
-        public bool CanSupplyTo(Site site) => site!=null && site.Node && PlayerSide(site.Side) &&
-            !site.Lost && site.Host?.Collapsed!=true && Of(site.Side).Sites.Contains(site);
+        public bool CanSupplyTo(Site site) => CanSupply(site,pickup:false);
+
+        internal bool CanSupplyTo(int index) => (uint)index<(uint)Sites.Count &&
+            CanSupply(Sites[index],pickup:false,listedBy:Own);
+
+        // Pickup and map passes walk the owner's list. Orders still need a membership check.
+        bool CanSupply(Site site,bool pickup,Force listedBy=null) => site!=null && site.Node &&
+            (!pickup || site.Type!=Works.Outpost) && PlayerSide(site.Side) && !site.Lost && site.Host?.Collapsed!=true &&
+            (Of(site.Side)==listedBy || Of(site.Side).Sites.Contains(site));
 
         // A partly loaded truck already in reach tops up before starting the trip.
         // A truck can transfer single stores to a shared reserve. A vehicle
@@ -811,11 +818,17 @@ namespace Siltline
             cargo<MinimumLoad(target) || cargo<capacity && DistanceSquared(at,source.Position)<=Of(source.Side).ResupplyReach*Of(source.Side).ResupplyReach;
 
         // Only a driver within reach can correct an old stock report.
-        bool CanLoad(Site site,Group target,Section driver)
+        int SpareStores(Site site,Section driver)
         {
             var owner=Of(site.Side);
-            int spare=driver!=null && DistanceSquared(driver.Position,site.Position)<=owner.ResupplyReach*owner.ResupplyReach
-                ? site.Ammo-Floor(owner,site) : ReportedSurplus(site);
+            int stock=driver!=null && DistanceSquared(driver.Position,site.Position)<=owner.ResupplyReach*owner.ResupplyReach
+                ? site.Ammo : ReportedStores(site);
+            return Mathf.Max(0,stock-Floor(owner,site));
+        }
+
+        bool CanLoad(Site site,Group target,Section driver)
+        {
+            int spare=SpareStores(site,driver);
             return spare>0 && spare+(driver?.Reserve ?? 0)>=MinimumLoad(target) && !Contested(site);
         }
 
@@ -828,9 +841,10 @@ namespace Siltline
             var to=SupplyHalt(destination,target);
             Site closest=null;
             float best=float.PositiveInfinity;
-            foreach (var site in Of(destination?.Side ?? target?.Side ?? Viewer).Sites)
+            var owner=Of(destination?.Side ?? target?.Side ?? Viewer);
+            foreach (var site in owner.Sites)
             {
-                if (site==destination || !CanSupplyFrom(site)) continue;
+                if (site==destination || !CanSupply(site,pickup:true,listedBy:owner)) continue;
                 float distance=(site.Position-to).magnitude;
                 if (distance>=best) continue;
                 if (!CanLoad(site,target,driver))
@@ -851,13 +865,19 @@ namespace Siltline
             Group closest=null;
             float best=float.PositiveInfinity;
             float leg=(source.Position-to).magnitude;
+            int minimum=MinimumLoad(target);
+            int? surplus=null;
             foreach (var g in Desk(source.Side).Units)
             {
                 if (!AvailableTruck(g)) continue;
                 var (stock,capacity)=g.ReportedSupply;
                 float distance=PickupFirst(stock,capacity,g.Position,source,target)?
                     (g.Position-source.Position).magnitude+leg:(g.Position-to).magnitude;
-                if (stock<MinimumLoad(target) && stock+ReportedSurplus(source)<MinimumLoad(target)) distance+=Map.Width+Map.Height;
+                if (stock<minimum)
+                {
+                    surplus??=ReportedSurplus(source);
+                    if (stock+surplus.Value<minimum) distance+=Map.Width+Map.Height;
+                }
                 if (distance<best) { best=distance; closest=g; }
             }
             return closest;
@@ -980,7 +1000,7 @@ namespace Siltline
         // Route previews must use the same reserve floor as a real pickup,
         // but only the stock that has reached headquarters.
         internal int ReportedSurplus(Site source) =>
-            CanSupplyFrom(source)?Mathf.Max(0,ReportedStores(source)-Floor(Of(source.Side),source)):0;
+            CanSupplyFrom(source) ? SpareStores(source,null) : 0;
 
         public void CancelSupply(Group truck)
         {

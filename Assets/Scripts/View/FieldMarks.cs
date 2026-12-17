@@ -448,13 +448,23 @@ namespace Siltline
             Ring(end,Mathf.Max(1.1f,stroke*6),stroke,tone,5);
         }
 
+        // Marks run before HUD tracking. Index the current selection only for active assignments.
+        readonly HashSet<Group> routeSelection=new();
+        bool SelectedRoute(Group g)
+        {
+            if (play.Selection.Count<=1) return play.First==g;
+            if (routeSelection.Count==0)
+                foreach (var unit in play.Selection) routeSelection.Add(unit);
+            return routeSelection.Contains(g);
+        }
+
         void AssignmentCourse(Group g,Color tint)
         {
             if (!g.ActiveOrder) return;
             if (play.Display.CanMark(g) && HasRoute(g))
             {
                 // DrawOrder handles focus. Recent dispatches also get a HUD line at wide zoom.
-                if (g==HoverOrder || play.Selection.Contains(g)) return;
+                if (g==HoverOrder || SelectedRoute(g)) return;
                 if (play.Display.ShowWideOrder(g)) fade=1-play.Rig.Wideness;
             }
             if (fade>.01f) Course(g,g.Position,stroke*2,tint);
@@ -476,9 +486,11 @@ namespace Siltline
         void SupplyGround()
         {
             var game=play.Game;
-            foreach (var site in game.Sites)
+            var sites=game.Sites;
+            for (int i=0;i<sites.Count;i++)
             {
-                if (!game.CanSupplyTo(site)) continue;
+                if (!game.CanSupplyTo(i)) continue;
+                var site=sites[i];
                 int stores=game.ReportedStores(site);
                 bool inactive=site.Priority==Urgency.Paused || stores<0;
                 var color=inactive?quiet:
@@ -497,7 +509,7 @@ namespace Siltline
                 if (g.Role!=Role.Hauler) continue;
                 if (game.SupplyFor(g) is not SupplyLine line)
                 {
-                    if (game.CanHaul(g) && !g.ActiveOrder && g.ReportedReserve>0)
+                    if (!g.ActiveOrder && game.CanHaul(g) && g.ReportedReserve>0)
                         Ring(g.Position,game.Own.TruckReach,stroke,ivory,3);
                     continue;
                 }
@@ -526,14 +538,20 @@ namespace Siltline
             foreach (var g in units) play.Game.UpdateCourse(g);
             if (play.Display.SupplyOpen) { Clear(); return; }
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
+            routeSelection.Clear();
             if (play.Display.FieldLayer==MapLayer.Supply) SupplyGround();
             // Ground routes fade out as the HUD's screen routes fade in.
             fade = 1-play.Rig.Wideness;
             if (fade>.01f)
             {
-                foreach (var g in play.Selection) DrawOrder(g);
-                if (HoverOrder is Group hovered && !play.Selection.Contains(hovered))
-                    DrawOrder(hovered,hovered:true);
+                var hovered=HoverOrder;
+                foreach (var g in play.Selection)
+                {
+                    if (g==hovered) hovered=null;
+                    DrawOrder(g);
+                }
+                Debug.Assert(routeSelection.Count==0 || HoverOrder==null || routeSelection.Contains(HoverOrder)==(hovered==null));
+                if (hovered!=null) DrawOrder(hovered,hovered:true);
             }
             fade = 1;
             // Enemies in sight of our people, ringed in coral once the view is wide

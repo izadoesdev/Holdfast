@@ -946,6 +946,38 @@ namespace Siltline.Editor
             Require(run.AtHome && run.Cargo==sent-12,"excess stores vanished before returning");
             game.Tick();
             Require(run.Cargo==0 && game.Sites[0].Ammo>=stock+sent-12,"excess cargo never returned to the yard");
+
+            // Both drivers choose on the same tick. The field truck covers the first base,
+            // so only one half load should leave the yard, even as the second road opens.
+            var pair=new Skirmish(Vale.Load());
+            var first=pair.Prebuild(Works.ForwardBase);
+            var second=pair.Prebuild(Works.ForwardBase);
+            Require(first!=null && second!=null,"No room for two freight roads");
+            var yard=pair.Sites[0];
+            yard.Ammo=2*Skirmish.Load;
+            first.Target=Skirmish.Load;
+            second.Target=Skirmish.Load/2;
+            var truck=pair.Groups[2];
+            Require(pair.AssignSupply(truck,yard,first)==null && pair.SupplyFor(truck) is { Loading:false },"No loaded field truck");
+            pair.Tick();
+            pair.Tick();
+            Require(first.Run.Destination==second && first.Run.Cargo==second.Target &&
+                second.Run.Destination==second && second.Run.Cargo==0 && yard.Ammo==2*Skirmish.Load-second.Target,
+                "Simultaneous dispatch ignored a field load or reserved the half load twice");
+            pair.CancelSupply(truck);
+            pair.SetPriority(second,Urgency.Paused);
+            pair.Tick();
+            Require(first.Run.Destination==first && first.Run.Cargo==first.Target &&
+                second.Run.Cargo==0 && yard.Ammo==2*Skirmish.Load-first.Target,
+                "Released loads still counted after the field truck detached and the other road paused");
+
+            int stopIndex=pair.Sites.IndexOf(second);
+            Require(pair.CanSupplyTo(stopIndex) && !pair.CanSupplyTo(new Site { Type=Works.ForwardBase }),
+                "A paused supply stop disappeared or an unregistered base accepted a delivery");
+            second.Lost=true;
+            Require(!pair.CanSupplyTo(stopIndex),"Captured supply stop still marked");
+            second.Lost=false;
+            Require(pair.CanSupplyTo(stopIndex),"Recaptured supply stop never returned");
         }
 
         // An empty truck changing pads has no pickup to lose.

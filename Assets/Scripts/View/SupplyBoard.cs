@@ -282,7 +282,7 @@ namespace Siltline
             for (int i=0;i<Game.Sites.Count;i++)
             {
                 var site=Game.Sites[i];
-                if (only!=null && site!=only || !Game.CanSupplyTo(site)) continue;
+                if (only!=null && site!=only || !Game.CanSupplyTo(i)) continue;
                 var service=Serving(site,null,out int count,out int coming);
                 var assigned=Game.IncomingRoad(site,out int roadStores);
                 coming+=roadStores;

@@ -131,29 +131,32 @@ namespace Siltline
             SetPriority(site,site.Priority==Urgency.Normal ? Urgency.Paused : Urgency.Normal);
         }
 
-        // Every FOB, depot and outpost hangs off the nearest of the main FOB and
-        // the FOBs closer to it than itself. Cheap: a handful of sites.
-        static void Link(Force f)
+        // Keep live FOBs in site order so equally near pickups keep the same winner.
+        readonly List<(Site site,float home)> supplyBases=new(4);
+        void Link(Force f)
         {
             var root=f.Sites[0].Lost ? null : f.Sites[0];
+            supplyBases.Clear();
             foreach (var n in f.Sites)
             {
-                n.Parent=null;
-                if (root==null || n==root || !n.Node || n.Lost) continue;
-                // Every FOB has its own road from the main yard; depots and
-                // outposts draw from the nearest FOB on the way.
-                if (n.Type==Works.ForwardBase) { n.Parent=root; continue; }
+                n.Parent=root==null || n==root || n.Lost || !n.Node ? null : root;
+                if (n.Parent!=null && n.Type==Works.ForwardBase)
+                    supplyBases.Add((n,(n.Position-root.Position).sqrMagnitude));
+            }
+            if (supplyBases.Count==0) return;
+            // Every FOB draws from the main yard. Depots and outposts can
+            // draw from a nearer FOB only if it is closer to the yard.
+            foreach (var n in f.Sites)
+            {
+                if (n.Parent==null || n.Type==Works.ForwardBase) continue;
                 float home=(n.Position-root.Position).sqrMagnitude;
-                Site best=root;
                 float distance=home;
-                foreach (var m in f.Sites)
+                foreach (var (m,fromYard) in supplyBases)
                 {
-                    if (m==n || m.Lost || m.Type!=Works.ForwardBase || m==root) continue;
-                    if ((m.Position-root.Position).sqrMagnitude>=home) continue;
+                    if (fromYard>=home) continue;
                     float d=(m.Position-n.Position).sqrMagnitude;
-                    if (d<distance) { distance=d; best=m; }
+                    if (d<distance) { distance=d; n.Parent=m; }
                 }
-                n.Parent=best;
             }
         }
 
@@ -176,24 +179,39 @@ namespace Siltline
             return pad;
         }
 
-        // Only cargo committed to an open road counts.
-        int Pending(Force f,Site site,SupplyRun except=null,bool unloading=false)
+        // A field truck or runner needs one total. A dispatcher compares every destination.
+        readonly Dictionary<Site,int> pendingLoads=new(8);
+        int Pending(Force f,Site site,bool unloading=false) => site.RunnerCarry+TruckLoads(f,site,unloading);
+
+        int TruckLoads(Force f,Site only=null,bool unloading=false,SupplyRun except=null)
         {
-            int load=site.RunnerCarry;
-            if (!unloading && PlayerSide(f.Side) && site.Priority!=Urgency.Paused)
+            int load=0;
+            if (only==null) pendingLoads.Clear();
+            if (!unloading && PlayerSide(f.Side) && only?.Priority!=Urgency.Paused)
                 foreach (var truck in Teams(f.Side))
                 {
-                    if (truck.Supply is not { Loading:false } line ||
-                        line.Destination!=site || line.Blocked || truck.Wiped || truck.Safe) continue;
-                    load+=truck.Reserve;
+                    if (truck.Supply is not { Loading:false, Destination:Site to } line ||
+                        line.Blocked || truck.Wiped || truck.Safe || to.Priority==Urgency.Paused) continue;
+                    Count(to,truck.Reserve);
                 }
             foreach (var other in f.Sites)
             {
                 var run=other.Run;
-                if (run==null || run==except || run.TurnedBack || other.Lost || run.Wrecked || run.State==Freight.Blocked || run.Idle || run.Destination!=site) continue;
-                load+=run.Cargo>0 || unloading || run.Decided ? run.Cargo : f.RoadLoad;
+                if (run?.Destination is not Site to || run==except || run.TurnedBack || other.Lost ||
+                    run.Wrecked || run.State==Freight.Blocked || run.Idle) continue;
+                Count(to,run.Cargo>0 || unloading || run.Decided ? run.Cargo : f.RoadLoad);
             }
             return load;
+
+            void Count(Site to,int cargo)
+            {
+                if (to==only) load+=cargo;
+                else if (only==null && cargo!=0)
+                {
+                    pendingLoads.TryGetValue(to,out int prior);
+                    pendingLoads[to]=prior+cargo;
+                }
+            }
         }
 
         Site FightingAt(CommandPost desk,Site target,Site from) => Contested(desk,target,Ticks) ? target :
@@ -206,6 +224,7 @@ namespace Siltline
             var desk=Desk(f.Side);
             Site best=null, opening=null;
             int want=0, openingLoad=0;
+            bool counted=false;
             float top=0;
             // Why it waits, as a kind and a site: the text is made only when it changes.
             var wait=SupplyWait.None;
@@ -218,7 +237,13 @@ namespace Siltline
                 // Only an opening trip can leave below the usual minimum.
                 int known=Known(f,n);
                 int need=n.Goal-Mathf.Max(n.Ammo,known);
-                if (need>=minimum || first && need>0) need-=Pending(f,n,run);
+                if (need>=minimum || first && need>0)
+                {
+                    // An earlier truck can reserve or return stores on this same tick.
+                    if (!counted) { TruckLoads(f,except:run); counted=true; }
+                    pendingLoads.TryGetValue(n,out int inbound);
+                    need-=n.RunnerCarry+inbound;
+                }
                 if (need<minimum && !first) continue;
                 if (n.Priority==Urgency.Paused)
                 {
@@ -763,6 +788,7 @@ namespace Siltline
 
         static readonly PostDuty[] heavy = { PostDuty.Gunner, PostDuty.Soldier, PostDuty.Runner, PostDuty.Observer };
         static readonly PostDuty[] eyes = { PostDuty.Observer, PostDuty.Runner, PostDuty.Soldier, PostDuty.Gunner };
+        readonly Dictionary<Site,List<Section>> postTeams=new();
 
         void Outposts(Force f)
         {
@@ -774,11 +800,18 @@ namespace Siltline
 
             // Headquarters reserves seats at issue. Local duties follow the
             // accepted order, so a superseded transfer never touches them.
+            foreach (var roster in postTeams.Values) roster.Clear();
             foreach (var team in Teams(f.Side))
             {
                 var post=team.Garrison?.Service;
                 if (team.Wiped || post==null || post.Type!=Works.Outpost || post.Lost ||
                     post.Side!=f.Side || team.Accepted.Building!=team.Garrison.Id) post=null;
+                if (post!=null)
+                {
+                    if (!postTeams.TryGetValue(post,out var roster)) postTeams.Add(post,roster=new());
+                    roster.Add(team);
+                }
+                string posted=null;
                 foreach (var p in team.People)
                 {
                     if (p.PostedAt==post) continue;
@@ -796,7 +829,7 @@ namespace Siltline
                     var order=team.Role is Role.Guard or Role.AntiArmor ? heavy : eyes;
                     foreach (var duty in order)
                         if ((duty!=PostDuty.Gunner || p.MemberRole!=Role.AntiArmor) && Posted(post,duty)<Capacity(duty)) { p.Posting=duty; break; }
-                    team.Respond($"Posted at {post.Name}");
+                    team.Respond(posted??=$"Posted at {post.Name}");
                 }
             }
             foreach (var post in f.Sites)
@@ -815,9 +848,12 @@ namespace Siltline
                     if (crew.Auto)
                         foreach (var request in crew.Watch) Provision(post,request);
                 }
+                if (!postTeams.TryGetValue(post,out var roster) || roster.Count==0) { post.Runners=default; continue; }
                 int manned=0, carry=0;
                 Person runner=null, trip=null, available=null;
-                foreach (var p in people)
+                // Teams and their member slots follow muster order, including replacements.
+                foreach (var team in roster)
+                foreach (var p in team.People)
                 {
                     if (p.PostedAt!=post) continue;
                     if (p.Health==Condition.Dead)
