@@ -71,6 +71,10 @@ namespace Siltline.Editor
                 }
                 CheckOpening();
                 rig.TitleShot(1);
+                var hall=map.Structures.Find(s=>s.Model=="GrandBazaar");
+                var dome=lens.WorldToViewportPoint(hall.Center.World(map.Natural(hall.Center)+hall.Height));
+                Require(dome.x>.5f && dome.x<1 && dome.y>0 && dome.y<1 && dome.z>0,
+                    "Salt Market hidden behind the title menu");
                 rig.EndTitleShot();
                 RunFrames(rig,60);
                 CheckOpening();

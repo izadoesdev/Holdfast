@@ -945,7 +945,8 @@ See [PlayerCheck.cs](Assets/Scripts/PlayerCheck.cs) for the other scenarios.
 
 [VehicleLibrary.cs](Assets/Scripts/Simulation/VehicleLibrary.cs) owns field vehicle settings, weapon
 handling, sound profiles, delivery geometry and the two drone profiles. `VehicleLibrary.Field`
-lists the 20 field models. Use `For(profile, faction)` for a field unit, `Deliveries` for the
+retains 20 model entries, including the five retired excavator and workshop variants.
+Only 15 are playable. Use `For(profile, faction)` for a field unit, `Deliveries` for the
 four load choices, each load's `Traction` for the vehicle that moves it, and
 `Reference(model)` for any of the 27 model keys below. Reference
 speeds are in km/h. The game uses metres, seconds, degrees and 20 simulation ticks per
@@ -953,7 +954,7 @@ second. A missing reference value means the source did not resolve it for that v
 
 Union and Frontier keep matched performance within each role. The Union tank, IFV and
 carrier supply the shared traverse rates. The relay station uses a game setting.
-The three excavators use their own upper swing speeds. Chassis turn rate, maximum
+Chassis turn rate, maximum
 road speed and turret slew describe different motions. Steering uses the game model’s
 wheelbase and half-track to calculate the radius at the centre of the fixed axles.
 A radius over mirrors, tyres or bumpers uses a different point on the vehicle.

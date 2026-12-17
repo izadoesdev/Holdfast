@@ -385,7 +385,7 @@ namespace Siltline
                 bool hot=Hitbox(link,Action.SettingsPage,id:prefs.DiagnosticsPage);
                 if (hot) ControlFace(link,true);
                 Text("Databuddy match summaries on",link.x+10,link.center.y,16,hot?white:paper,max:278);
-                Text("Change",right-8,link.center.y,17,amber,Type.Heavy,Align.Right);
+                Text("Sharing settings",right-8,link.center.y,17,amber,Type.Heavy,Align.Right);
             }
             if (play.Updates.OfferPending) UpdateNotice(right,Mathf.Max(36,top));
         }

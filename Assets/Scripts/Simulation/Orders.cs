@@ -620,8 +620,6 @@ namespace Siltline
 
         public static int StaffCost(Works type) => Blueprint.Of(type).Staff;
 
-        public Group Worker(Works type,Vector2 at,Group selected=null) => null;
-
         public int DirectBuildSeconds(Works type,float length=0)
         {
             var plan=Blueprint.Of(type);
@@ -1018,18 +1016,12 @@ namespace Siltline
             if (job.Building==null && job.Type!=Works.Trench) Clear(f,job);
         }
 
-        // Older orders can still reference these actions. Never redirect a squad.
-        public bool Help(Assignment job,IList<Group> builders,bool queue) => false;
-        internal bool Claimed(Assignment job,bool helpers=false,bool queued=true) => false;
-
         public Assignment WorkAt(Vector2 p)
         {
             foreach (var job in Own.Works)
                 if (job.Building!=null ? job.Building.Contains(p,.4f) : job.Away(p,job.Dug) < (job.Line ? 1.4f : .3f)) return job;
             return null;
         }
-
-        public int Queued(Group g) => 0;
 
         // The same default as a freehand commission.
         public List<Vector2> Route(Works type, List<Vector2> path)
