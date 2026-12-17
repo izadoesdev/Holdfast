@@ -113,11 +113,8 @@ class Workwear:
         elif role=="Engineer":
             with option(h,"Face",range(len(FACES))):
                 # Pressed ribs flank the patch. The hard hat peaks only at the front.
-                garment(h,[(0,1.67,-.034,.131,.166),(0,1.678,-.034,.137,.173),
-                           (0,1.689,-.012,.123,.149)],"trim",kit.n(12))
-                crown([(0,1.682,-.012,.121,.147),(0,1.695,-.012,.123,.148),
-                       (0,1.736,-.012,.119,.141),(0,1.78,-.012,.104,.12),
-                       (0,1.806,-.012,.08,.089)],"trim")
+                headwear(h,kit,"Hard hat")
+                panel(h,(0,1.803,-.012),.096,.092,role,rotation(90))
                 kit.box(h,(0,1.72,-.169),(.105,.055,.039),"metal",.011)
                 panel(h,(0,1.72,-.191),.074,.029,"lamp")
                 for s in (-1,1):
