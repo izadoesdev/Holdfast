@@ -1,14 +1,17 @@
 """Open windbreaks, orchard trees and river scrub at Alder Reach."""
 from functools import cache
+from hashlib import sha256
+import json
 from math import sin, cos, pi
 from random import Random
 
 import bmesh
+import bpy
 import numpy as np
 from PIL import Image, ImageDraw
 from mathutils import Vector
 
-from mesh import Atlas, Model, MODELS, Part, authored, rotation
+from mesh import Atlas, Model, MODELS, ROOT, Part, authored, rotation
 from paint import image, noise, rgb
 
 COLORS = {
@@ -446,6 +449,13 @@ class Plant(Cards,Model):
 
     def export(self,material):
         grove_sheet()
+        if self.name=="Brush" and reviewed_brush(self.parts):
+            group = bpy.data.collections.new(self.name)
+            bpy.context.scene.collection.children.link(group)
+            for part in self.parts:
+                part.object(material,group)
+            bpy.context.view_layer.update()
+            return group
         return super().export(material)
 
 
@@ -685,8 +695,67 @@ def aspen(k):
     return m
 
 
+BRUSH_LIBRARY = ROOT/"Art"/"Brush.blend"
+
+
+class BrushCards(Foliage):
+    """Keep the two sides separate. The closed-mesh loader welds coincident points."""
+    def __init__(self, obj):
+        super().__init__(obj.name, (0,0,0), GROVE)
+        data = obj.data
+        if not data.polygons or not data.has_custom_normals or "Paint" not in data.uv_layers:
+            raise ValueError(f"{obj.name}: missing leaf cards, split normals or Paint UVs")
+        paint = data.uv_layers["Paint"].data
+        for tri in data.loop_triangles:
+            a,b,c = (paint[i].uv for i in tri.loops)
+            if abs((b-a).cross(c-a)) <= 1e-10:
+                raise ValueError(f"{obj.name}: collapsed Paint UVs")
+        self.verts = [(v.co.x, v.co.z, -v.co.y) for v in data.vertices]
+        self.faces = [p.vertices[:] for p in data.polygons]
+        self.smooth = [p.index for p in data.polygons if p.use_smooth]
+        self.uvs = [loop.uv[:] for loop in paint]
+        self.normals = [n.vector[:] for n in data.corner_normals]
+
+    def object(self, material, collection):
+        obj = super().object(material, collection)
+        obj.data.normals_split_custom_set(self.normals)
+        return obj
+
+
+def distant_brush():
+    names = ("Brush_LOD1", "Brush_Briar_LOD1")
+    with bpy.data.libraries.load(str(BRUSH_LIBRARY), link=True) as (available, source):
+        missing = set(names).difference(available.objects)
+        if missing:
+            raise ValueError(f"{BRUSH_LIBRARY}: missing {sorted(missing)}")
+        source.objects = list(names)
+    try:
+        for obj in source.objects:
+            bpy.context.scene.collection.objects.link(obj)
+        graph = bpy.context.evaluated_depsgraph_get()
+        return [BrushCards(obj.evaluated_get(graph)) for obj in source.objects]
+    finally:
+        bpy.data.libraries.remove(source.objects[0].library)
+
+
+def reviewed_brush(parts):
+    """Preserve the approved custom normals only while the entire bake is unchanged."""
+    target = MODELS/"Brush.fbx"
+    if not target.is_file():
+        return False
+    digest = sha256(BRUSH_LIBRARY.read_bytes())
+    for p in parts:
+        if not isinstance(p, Cards):
+            return False
+        data = (p.name, p.atlas.name, p.pivot, p.verts, p.faces, p.uvs, p.smooth,
+                sorted(p.cards), sorted(p.bowed), getattr(p,"normals",()))
+        digest.update(json.dumps(data, default=list, allow_nan=False).encode())
+    digest.update(target.read_bytes())
+    return digest.hexdigest()=="faad5eb26aad27baef1e5c6daa2373a25e8b9197169e7fe3d013f2a3cb18d873"
+
+
 def brush():
-    def build(m,fine):
+    def build(m):
         rnd = Random(26)
         count = 40
         for i in range(count):
@@ -694,50 +763,36 @@ def brush():
             radius = rnd.uniform(.32,1.19)
             x,z = cos(a)*radius,sin(a)*radius
             y = rnd.uniform(.77,2.28)-.48*radius
-            if not fine and i%3:
-                continue
-            if fine and i%2==0:
+            if i%2==0:
                 m.tube([(.12*x,-.11,.12*z),(x*.45,y*.5,z*.45),(x*.78,y*.79,z*.78)],[.035,.02,.008],"bark",4)
-            elif fine and i%3==0:
+            elif i%3==0:
                 m.pipe((.12*x,-.11,.12*z),(x*.78,y*.79,z*.78),.031,"bark",.009,n=4)
             side=(-.53*sin(a),.17,.53*cos(a))
-            if fine:
-                # Short crossing sprays meet the fork instead of spanning
-                # the full height of the bush with a single flat fan.
-                fork=(x*.45,y*.5,z*.45)
-                m.frond(fork,(x,y,z),side,"leaf"+str(i%2),.13)
-                m.frond((x*.12,-.07,z*.12),(x*.89,y*.67,z*.89),(.32*cos(a),-.12,.32*sin(a)),"leaf0",.12)
-            else:
-                m.frond((0,-.07,0),(x,y,z),side,"leaf"+str(i%2))
-        if not fine:
-            crown_fan(m,.19,-.14,1.55,.51,.89,.7,"aspen",rnd,8)
-            crown_fan(m,-.24,.15,1.36,.31,.91,1.9,"aspen",rnd,8)
+            fork=(x*.45,y*.5,z*.45)
+            m.frond(fork,(x,y,z),side,"leaf"+str(i%2),.13)
+            m.frond((x*.12,-.07,z*.12),(x*.89,y*.67,z*.89),(.32*cos(a),-.12,.32*sin(a)),"leaf0",.12)
         for j in range(9):
             a=j*2.4
             x,z=cos(a),sin(a)
             m.frond((.09*x,1.02,.09*z),(.83*x,1.48+.49*sin(4.3*j),.83*z),
-                    (-z*.46,.15,x*.46),"leaf1" if j%3 else "leaf0",.12 if fine else 0)
-    def briar(m,fine):
+                    (-z*.46,.15,x*.46),"leaf1" if j%3 else "leaf0",.12)
+    def briar(m):
         for j in range(26):
-            if not fine and j%2:
-                continue
             a=j*2.4
             dx,dz=cos(a),sin(a)
             h=.87+.52*sin(4.91*j)
-            if fine:
-                m.tube([(0,-.13,0),(dx*.46,h*.56,dz*.46),(dx*.93,h*.67,dz*.93)],[.032,.02,.009],"bark",4)
-            m.frond((0,-.04,0),(dx,h,dz),(-dz*.54,.24,dx*.54),"blossom" if j%3==0 else "leaf0",.18 if fine else 0)
-            if j%4==0 or (fine and j%2==0):
+            m.tube([(0,-.13,0),(dx*.46,h*.56,dz*.46),(dx*.93,h*.67,dz*.93)],[.032,.02,.009],"bark",4)
+            m.frond((0,-.04,0),(dx,h,dz),(-dz*.54,.24,dx*.54),"blossom" if j%3==0 else "leaf0",.18)
+            if j%2==0:
                 m.frond((dx*.17,.42,dz*.17),(dx*.83,1.32+.19*sin(3.7*j),dz*.83),
-                        (-dz*.49,.12,dx*.49),"blossom" if j%4==0 else "leaf1",.23 if fine else 0)
-            if fine:
-                m.frond((dx*.51,h*.64,dz*.51),(dx*1.23,.16,dz*1.23),(-dz*.4,.05,dx*.4),"leaf1")
-        if not fine:
-            rnd=Random(27)
-            crown_fan(m,.29,0,1.08,.33,.96,1.2,"orchard",rnd,8)
-            crown_fan(m,-.21,0,.89,.14,1.04,0,"aspen",rnd,8)
-    m=Plant("Brush",build)
-    alternative(m,"Briar",briar)
+                        (-dz*.49,.12,dx*.49),"blossom" if j%4==0 else "leaf1",.23)
+            m.frond((dx*.51,h*.64,dz*.51),(dx*1.23,.16,dz*1.23),(-dz*.4,.05,dx*.4),"leaf1")
+    m=Plant("Brush")
+    build(m)
+    flowering=Foliage("Brush_Briar",(0,0,0),GROVE)
+    briar(flowering)
+    far,far_briar=distant_brush()
+    m.parts.extend((far,flowering,far_briar))
     return m
 
 
