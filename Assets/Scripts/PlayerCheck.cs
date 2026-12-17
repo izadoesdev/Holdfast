@@ -5604,7 +5604,24 @@ namespace Siltline
             truck.Previous=truck.Position=at;
             yield return null;
             Require(field.View.DisplayedAlpha(truck.Key,out _)==1 ? null : "Paused contact did not return");
-            yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+            var keys=UnityEngine.InputSystem.Keyboard.current;
+            var scale=field.Prefs.HudScale;
+            int previousScale=scale.Selected;
+            scale.Choose(previousScale==0 ? scale.Labels.Length-1 : 0);
+            Point(mouse,lens.pixelRect.center,middle:true);
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState(
+                UnityEngine.InputSystem.Key.D,UnityEngine.InputSystem.Key.Escape));
+            yield return null;
+            fieldView("First frame after Escape from Air during HUD resize");
+            Point(mouse,lens.pixelRect.center+Vector2.right*60,middle:true);
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.D));
+            yield return null;
+            fieldView("Held pan and drag after Air");
+            Require(!rig.Grabbing && !rig.Steered ? null : "Air exit handed the gesture to the field");
+            Point(mouse,lens.pixelRect.center);
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            scale.Choose(previousScale);
+            yield return null;
             fieldView("Exit Air View");
             Require(!field.InAir && hud.OpenPanel==Action.Ground && hud.Inset==0 &&
                 !field.View.AirFeed && !field.View.Thermal && game.Own.Air.Active &&
