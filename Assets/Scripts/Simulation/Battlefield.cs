@@ -373,6 +373,9 @@ namespace Siltline
         internal readonly List<Section> Residents = new List<Section>();
         // Finished sandbag walls, wire and tank traps, for the view and the chart.
         public readonly List<(Works type, Vector2 a, Vector2 b, int side)> Defences = new List<(Works, Vector2, Vector2, int)>();
+        // BlockLine also receives the laid portions of unfinished walls.
+        internal const float BagHeight=1.15f;
+        internal readonly List<(Vector2 at,Vector2 axis,float half,float ground)> Sandbags=new();
         // Open ground next to each main yard that every doorstep must connect to.
         public Vector2 Yard { get; }
         public Vector2 Opposite { get; }
@@ -1099,7 +1102,10 @@ namespace Siltline
             return true;
         }
 
-        bool ClearCells(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into)
+        internal bool AboveGround(Vector3 a,Vector3 b) =>
+            ClearCells(a.Ground(),a.y,b.Ground(),b.y,null,null,terrainOnly:true);
+
+        bool ClearCells(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into,bool terrainOnly=false)
         {
             if (ReverseSight(a,start,b,end))
             {
@@ -1161,7 +1167,7 @@ namespace Siltline
 
             bool ClearCell(in SightCell cell,int x,int z,double low,double enter,double stop)
             {
-                float top=cell.Obstacle;
+                float top=terrainOnly ? float.NegativeInfinity : cell.Obstacle;
                 if (top>low && from==null && into==null) return false;
                 // Check walls and openings up to the cell exit even when the ground is split.
                 Vector2 Below(float height) => Point(HeightAt(stop)<=height ? stop : (height-(double)start)/rise);
@@ -1170,7 +1176,7 @@ namespace Siltline
                 do
                 {
                     // A facade can share a cell with the pavement outside it.
-                    if (cell.Walls!=null)
+                    if (!terrainOnly && cell.Walls!=null)
                         foreach (var wall in cell.Walls)
                             if (wall.top>low && wall.building!=from && wall.building!=into &&
                                 wall.building.Crosses(Point(enter),Below(wall.top))) return false;
@@ -1351,9 +1357,16 @@ namespace Siltline
                 Routes.Block(p, type == Works.TankTraps ? 1.5f : 1.9f, Travel.Wheel);
                 if (type != Works.Sandbags) continue;
                 ref var cell=ref EditSight((int)p.y*Width+(int)p.x);
-                cell.Silhouette=Mathf.Max(cell.Silhouette,Natural(p)+1.15f);
+                cell.Silhouette=Mathf.Max(cell.Silhouette,Natural(p)+BagHeight);
             }
             if (type != Works.Sandbags) return;
+            var span=b-a;
+            int count=Mathf.Max(1,Mathf.RoundToInt(span.magnitude/2));
+            for (int i=0;i<count && a!=b;i++)
+            {
+                var at=a+span*((i+.5f)/count);
+                Sandbags.Add((at,span.normalized,span.magnitude/(2*count),Natural(at)));
+            }
             Routes.Wall(a,b);
             int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-4), x1 = Mathf.Min(Width*2-1, Mathf.CeilToInt(Mathf.Max(a.x, b.x)*2)+4);
             int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y)*2)-4), z1 = Mathf.Min(Height*2-1, Mathf.CeilToInt(Mathf.Max(a.y, b.y)*2)+4);

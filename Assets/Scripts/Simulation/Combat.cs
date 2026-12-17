@@ -1443,11 +1443,11 @@ namespace Siltline
             var intended=hit ? (enemy.Team.Stats.Human ? Strike.Person : Strike.Armor) :
                 atWindow ? Strike.Pass : Strike.Ground;
             var destination=impact;
-            if (path.Wall!=null) muzzle=start;
+            if (path.Blocked) muzzle=start;
             path=ShotPath.First(Map,muzzle,impact,launcher);
-            bool pass=atWindow && !hit && path.Passed(Map,muzzle);
+            bool pass=path.Outside || atWindow && !hit && path.Passed;
             impact=path.Point;
-            if (path.Wall!=null) hit=false;
+            if (path.Blocked || pass) hit=false;
             var role=p.Team.Role;
             var weapon=heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
                 launcher ? Weapon.Launcher :
@@ -1495,9 +1495,9 @@ namespace Siltline
             var path=ShotPath.Remaining(Map,shot.Muzzle,round.aim,shot.Weapon==Weapon.Launcher,after,
                 armor || vacated ? round.range : 0,armor && target.HullPresent(Ticks) ? target : null);
             bool through=vacated || round.intended==Strike.Pass || armor && (!path.Hull || path.Time>1);
-            bool pass=through && path.Passed(Map,shot.Muzzle);
+            bool pass=path.Outside || through && path.Passed;
             var strike=path.Wall!=null ? Strike.Wall : path.Hull ? Strike.Armor : pass ? Strike.Pass :
-                through ? Strike.Ground : round.intended;
+                through || path.Ground ? Strike.Ground : round.intended;
             // Ignore sub-millimetre jitter in flight, then publish the exact face.
             if (strike==shot.Strike && shot.WallId==(path.Wall?.Id ?? -1) &&
                 (Ticks<shot.LandingTick ? (shot.Impact-path.Point).sqrMagnitude<.000001f :
@@ -1560,7 +1560,7 @@ namespace Siltline
             const float reach=4;
             // A near miss still affects the contact. Count it only once, even
             // when the contact also falls inside the impact area.
-            bool reached=wall==null || hit;
+            bool reached=hit || wall==null && shot.ImpactNormal==default;
             if (!reached && enemy.AtPost && enemy.Building==wall)
             {
                 var offset=DirectPoint(enemy)-impact;

@@ -1961,6 +1961,11 @@ namespace Siltline
             }
             var spot=point.Ground();
             float floor=map.Elevation(spot);
+            if (point.y>floor+.15f)
+            {
+                if (shown) Cloud(point,Vector3.up-along,born,.46f,.29f,1.3f,new Color(.63f,.57f,.44f,.56f));
+                return;
+            }
             bool hard=map.Bridge(spot);
             bool powder=snow?.Stamp(SnowMark.Body,spot,along.Ground(),.28f,.35f,.8f)==true;
             Mark(GroundPoint(map,spot),Vector3.right,Vector3.forward,.16f+Noise()*.08f,4,

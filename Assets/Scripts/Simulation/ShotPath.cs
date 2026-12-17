@@ -9,7 +9,10 @@ namespace Siltline
     {
         internal Structure Wall;
         internal Vector3 Normal, Point, Bend;
-        internal bool Anchored, Hull;
+        internal const float BunkerBack=1.68f, BunkerFace=1.795f;
+        internal bool Anchored, Hull, Ground, Outside;
+        internal bool Blocked => Wall!=null || Ground;
+        internal bool Passed => !Blocked && !Hull;
         internal float Time;
         float after;
         Vector3 start, delta;
@@ -87,59 +90,68 @@ namespace Siltline
                 if (near.sqrMagnitude>(b.Half+Vector2.one*.1f).sqrMagnitude) continue;
                 Trace(map,b,from,to);
             }
-            if (Wall!=null || Time!=1) Trim(from,Time);
+            foreach (var bag in map.Sandbags)
+            {
+                var off=bag.at-a;
+                var near=off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse);
+                if (near.sqrMagnitude>(bag.half+2)*(bag.half+2)) continue;
+                Anchored=true;
+                if (!OrientedBox(from,to,bag.at,bag.axis,bag.ground,bag.half,.228f,Battlefield.BagHeight)) continue;
+                Ground=true;
+                Wall=null;
+                Hull=false;
+            }
+            if (Surface(map,from,to,after,Time,begin,At(from,to,Bend,Time)))
+            {
+                Ground=!Outside;
+                Wall=null;
+                Hull=false;
+                Normal=Outside ? default : Vector3.up;
+            }
+            if (Blocked || Outside || Time!=1) Trim(from,Time);
         }
 
-        // A miss at a window can emerge over open ground, or leave the map
-        // without landing. Only follow it as far as the first wall.
-        internal bool Passed(Battlefield map,Vector3 from)
+        // Arcs are above their chords. Skip every clear interval, splitting
+        // only a possible contact, in flight order, down to a millimetre.
+        bool Surface(Battlefield map,Vector3 from,Vector3 to,float lo,float hi,Vector3 a,Vector3 b)
         {
-            float begin=Time>0 ? after/Time : 0;
-            float span=((Point-from).Ground().magnitude+Bend.Ground().magnitude)*(1-begin);
-            int steps=Mathf.Max(1,Mathf.CeilToInt(span*2));
-            float lo=begin;
-            for (int i=1;i<=steps;i++)
+            bool inside=map.Size.Inside(a.Ground()), exits=!map.Size.Inside(b.Ground());
+            if (inside && !exits && map.AboveGround(a,b)) return false;
+            if (!inside && exits && (Mathf.Max(a.x,b.x)<0 || Mathf.Min(a.x,b.x)>=map.Width ||
+                Mathf.Max(a.z,b.z)<0 || Mathf.Min(a.z,b.z)>=map.Height)) return false;
+            float mid=(lo+hi)*.5f;
+            if (mid<=lo || mid>=hi || (b-a).sqrMagnitude<.000001f && Bend.sqrMagnitude*(hi-lo)*(hi-lo)<.000001f)
             {
-                float hi=Mathf.Lerp(begin,1,(float)i/steps);
-                var p=At(from,Point,Bend,hi);
-                bool outside=!map.Size.Inside(p.Ground());
-                if (!outside && p.y>map.Elevation(p.Ground())) { lo=hi; continue; }
-                for (int n=0;n<7;n++)
-                {
-                    float t=(lo+hi)*.5f;
-                    var q=At(from,Point,Bend,t);
-                    bool offMap=!map.Size.Inside(q.Ground());
-                    if (!offMap && q.y>map.Elevation(q.Ground())) lo=t;
-                    else { hi=t; outside=offMap; }
-                }
-                Trim(from,lo);
-                Time*=lo;
-                Hull=false;
-                Wall=null;
-                Normal=default;
-                return outside;
+                if (!inside) return false;
+                Time=lo;
+                Outside=exits;
+                return true;
             }
-            return Wall==null && !Hull;
+            var m=At(from,to,Bend,mid);
+            return Surface(map,from,to,lo,mid,a,m) || Surface(map,from,to,mid,hi,m,b);
         }
 
         void CheckHull(Battlefield map,Person vehicle,Vector3 from,Vector3 aim)
         {
-            var axis=vehicle.Facing;
+            var half=Routes.WreckSize(vehicle.Team.Role);
+            float top=Mathf.Max(vehicle.Team.Stats.Eye,Skirmish.BodyHeight(map,vehicle));
+            if (OrientedBox(from,aim,vehicle.Position,vehicle.Facing,map.SightBase(vehicle.Position,null),half.x,half.y,top))
+                Hull=true;
+        }
+
+        bool OrientedBox(Vector3 from,Vector3 aim,Vector2 center,Vector2 axis,float ground,float halfLength,float halfWidth,float top)
+        {
             var across=Vector2.Perpendicular(axis);
-            var center=vehicle.Position;
-            float ground=map.SightBase(center,null);
             Vector3 Local(Vector3 p) => new(Vector2.Dot(p.Ground()-center,axis),p.y-ground,
                 Vector2.Dot(p.Ground()-center,across));
-            var half=Routes.WreckSize(vehicle.Team.Role);
             start=Local(from);
             delta=Local(aim)-start;
-            float top=Mathf.Max(vehicle.Team.Stats.Eye,Skirmish.BodyHeight(map,vehicle));
-            if (!Intersects(-half.x,0,-half.y,half.x,top,half.y,out float enter,out int face)) return;
-            Hull=true;
+            if (!Intersects(-halfLength,0,-halfWidth,halfLength,top,halfWidth,out float enter,out int face)) return false;
             Time=enter;
             if (face<0) Normal=-(aim-from+Bend*(1-2*enter)).normalized;
             else if (face==1) Normal=VerticalNormal(enter);
             else Normal=(face==0 ? axis : across).World(0)*-Mathf.Sign(delta[face]);
+            return true;
         }
 
         void Trace(Battlefield map,Structure b,Vector3 from,Vector3 to)
@@ -155,7 +167,7 @@ namespace Siltline
                 if (!b.Collapsed && b.Model=="Bunker")
                 {
                     // The slits recess into the earth return in Art/works.py.
-                    float k=Blueprint.ModelScale(b.Model), back=1.68f*k, face=1.795f*k;
+                    float k=Blueprint.ModelScale(b.Model), back=BunkerBack*k, face=BunkerFace*k;
                     Box(b,-h.x,-1,-h.y,h.x,top,back);
                     Box(b,-h.x,-1,back,h.x,.68f,face);
                     Box(b,-h.x,.88f,back,h.x,top,face);

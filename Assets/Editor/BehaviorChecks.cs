@@ -30,6 +30,7 @@ namespace Siltline.Editor
             TeamRoles(flat,start);
             ShotContacts(flat,start);
             BunkerContact(flat,start);
+            LowCover(flat,start);
             ObstructedFire(flat,start);
             FlightTiming(flat,start);
             ShellImpacts(flat,start);
@@ -855,7 +856,7 @@ namespace Siltline.Editor
             var start=new Vector3(16.4f,1,at.y+35);
             var end=start-Vector3.right*40;
             var exit=ShotPath.First(map,start,end,true);
-            Check(exit.Passed(map,start) && Mathf.Abs(exit.Point.x)<.01f && Mathf.Abs(exit.Point.y-2.65f)<.01f,
+            Check(exit.Outside && exit.Passed && Mathf.Abs(exit.Point.x)<.01f && Mathf.Abs(exit.Point.y-2.65f)<.01f,
                 "rocket left the map on its chord");
             var full=new Shot(start,end,1,0,false,true,Weapon.Launcher,Strike.Pass);
             var cut=new Shot(start,exit.Point,1,0,false,true,Weapon.Launcher,Strike.Pass,path:exit);
@@ -873,7 +874,7 @@ namespace Siltline.Editor
             Check((FieldEffects.RocketPoint(full,.25f)-FieldEffects.RocketPoint(cut,.5f)).magnitude<.01f,
                 "rocket regained lift after clipping");
             var landing=ShotPath.First(map,start,start+Vector3.right*40-Vector3.up*2,true);
-            Check(!landing.Passed(map,start) && landing.Wall==null && Mathf.Abs(landing.Point.y)<.01f &&
+            Check(!landing.Passed && landing.Ground && Mathf.Abs(landing.Point.y)<.01f &&
                 landing.Point.x>start.x+30,"missed rocket landed before descending");
 
             void Apertures(string model)
@@ -919,6 +920,34 @@ namespace Siltline.Editor
             Check(toss.Wall==bunker && toss.Normal==Vector3.up && Mathf.Abs(toss.Point.y-1.3f)<.001f &&
                 (ShotPath.At(a,toss.Point,toss.Bend,.5f)-ShotPath.At(a,b,bend,toss.Time*.5f)).sqrMagnitude<.000001f,
                 "descending grenade used the rocket clock or gained a second lift");
+        }
+
+        static void LowCover(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var map=game.Map;
+            var rifle=game.StageCheck(1,Role.Line,at).Leader;
+            var target=game.StageCheck(-1,Role.Line,at+Vector2.right*18).Leader;
+            rifle.Position=at;
+            target.Position=at+Vector2.right*18;
+            target.Stance=Stance.Prone;
+            var center=at+Vector2.right*9;
+            map.Fence(Works.Sandbags,center-Vector2.up*4,center+Vector2.up*4);
+            var from=at.World(Skirmish.BodyHeight(map,rifle));
+            var low=target.Position.World(Skirmish.BodyHeight(map,target));
+            var shot=game.StageShot(rifle,target);
+            Check(map.ClearSight(at,1.59f,target.Position,1.59f) && !shot.Hit && shot.Strike==Strike.Ground &&
+                Mathf.Abs(shot.Impact.x-center.x+.228f)<.001f && shot.ImpactNormal==Vector3.left &&
+                target.Injuries==0 && target.Strain==0,"a low shot passed through sandbags or pinned a distant target");
+            target.Stance=Stance.Stand;
+            var raised=target.Position.World(Skirmish.BodyHeight(map,target));
+            Check(ShotPath.First(map,from,low).Ground && !ShotPath.First(map,from,raised).Blocked &&
+                !ShotPath.First(map,from,low,true).Blocked && !ShotPath.Toss(map,from,low,Vector3.up*14).Blocked,
+                "sandbags failed to clear a raised sight line or an arc");
+            map.Excavate(at-Vector2.up*3,at+Vector2.up*3);
+            var lip=ShotPath.First(map,at.World(map.Elevation(at)+.6f),raised);
+            Check(lip.Ground && lip.Point.x>at.x && lip.Point.x<at.x+2 &&
+                Mathf.Abs(lip.Point.y-map.Elevation(lip.Point.Ground()))<.01f,"a round skipped the trench bank");
         }
 
         static void ObstructedFire(Vale flat,Vector2 at)
