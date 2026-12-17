@@ -456,7 +456,8 @@ namespace Siltline.Editor
             Send(new(Request.RemoveStudy,value:(int)Tech.Guards) { Side=-1 });
             Send(first,false);
             Send(new(Request.Auto,flag:true) { Side=-1 });
-            Send(new(Request.Assign,truck) { Side=-1, Target=red, Source=home });
+            var dispatch=new BattleOrder(Request.Assign,truck) { Side=-1, Target=red, Source=home };
+            Send(dispatch);
             Require(red.Issued>0 && a.Posture(red)==Stance.Crouch && a.Posture(blue)==null &&
                 a.Rival.HasRally && !a.Company.HasRally && a.Rival.AutoResearch && !a.Company.AutoResearch &&
                 a.Rival.ResearchGoals.Count==1 && a.Company.ResearchGoals.Count==0 &&
@@ -470,6 +471,18 @@ namespace Siltline.Editor
             Require(a.LanFingerprint()!=waiting,"same recipient masked a different supply wait");
             line.Set(prior.Stage,prior.WaitSite,prior.WaitGroup,prior.Wait);
             Require(Synced(),"restoring the dispatch wait did not restore agreement");
+
+            // Even the same truck and destination can be a new assignment on a paused tick.
+            var detach=new BattleOrder(Request.Detach,truck) { Side=-1 };
+            var reroute=new BattleOrder(Request.Deliver,truck) { Side=-1, Target=engineer };
+            Send(detach);
+            Send(dispatch,false);
+            Send(new(Request.Assign,truck) { Side=-1, Target=red, Source=home });
+            var replacement=truck.Supply;
+            Send(detach,false);
+            Send(reroute,false);
+            Require(replacement!=line && truck.Supply==replacement && replacement?.Target==red,
+                "late route control changed the replacement delivery");
 
             foreach (var game in new[]{a,b}) game.Company.Personnel=game.Rival.Personnel=20;
             Send(new(Request.Recruit,value:(int)Role.Line));

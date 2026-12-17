@@ -579,7 +579,7 @@ namespace Siltline
                     Dot(at,26,ink);
                     Dot(at,25,tint,true);
                     Icon(9,at.x-8,at.y-8,16,tint);
-                    if (run.Destination==destination.Site && InboundCargo(run))
+                    if (run.Destination==destination.Site && run.InboundCargo)
                     {
                         var label=new Rect(at.x-36,at.y-44,72,26);
                         if (bounds.Contains(label.min) && bounds.Contains(label.max) && Clear(label))

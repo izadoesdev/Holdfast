@@ -640,6 +640,7 @@ namespace Siltline
         internal Assignment PendingWork;
         internal StaffRequest Staffing;
         internal SupplyLine Supply;
+        internal int SupplyTicket;
         public bool Pending => Issued > Acknowledged;
         internal bool Holding => !Pending && Order==Intent.Hold;
         internal bool Reserved => Holding || Staffing!=null || Supply!=null;

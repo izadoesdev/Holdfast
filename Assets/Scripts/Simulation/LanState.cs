@@ -341,7 +341,7 @@ namespace Siltline
                 if (s.Role==Role.Hauler)
                 {
                     var line=s.Supply;
-                    Add(line!=null);
+                    Add(g.SupplyTicket); Add(line!=null);
                     if (line==null) return;
                     SiteRef(f,line.Source); SiteRef(f,line.Destination); Add(line.Target?.Id ?? -1);
                     Add((int)line.Stage); Add(line.Delivered); Add(line.Loading); Add(line.RetryAt); Point(line.Bay);

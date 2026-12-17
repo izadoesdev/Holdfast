@@ -1549,6 +1549,7 @@ namespace Siltline
                 yield return null;
                 Save(lens,target,"SupplyMap");
                 var assigned=game.SupplyFor(hauler);
+                int assignedTicket=hauler.SupplyTicket;
                 yield return Click(mouse,hud.ControlCenter(Action.EditSupply));
                 Require(!hud.HasPanelControl(Action.QuickSupply,0)?null:"Replacing an unchanged route would lose delivery history");
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,sniper.Id));
@@ -1589,7 +1590,10 @@ namespace Siltline
                 Save(lens,compactMap,"SupplyNarrow");
                 Require(Vector2.Distance(hud.ToMap(Overhead(post.Position)),post.Position)<.05f?
                     null:"Supply map shifted on resize");
-                yield return Click(mouse,hud.ControlCenter(Action.CancelSupply));
+                hud.RouteAction(Action.CancelSupply,assignedTicket);
+                Require(game.SupplyFor(hauler)?.Target==sniper ? null : "Old Detach cancelled the replacement trip");
+                yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.CancelSupply,hauler.SupplyTicket));
                 Require(game.SupplyFor(hauler)==null ? null : "Failed to detach truck");
                 CaptureTarget(lens,target);
                 compactMap.Release();
@@ -1668,7 +1672,7 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"SupplyFleet");
-                yield return Click(mouse,hud.ControlCenter(Action.CancelSupply));
+                yield return Click(mouse,hud.ControlCenter(Action.CancelSupply,secondTruck.SupplyTicket));
                 Require(game.SupplyFor(secondTruck)==null && game.SupplyFor(hauler)?.Destination==post?
                     null:"Detaching one truck changed another line");
                 // A truck only drives to a team that has reported a need. Any

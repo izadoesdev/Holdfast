@@ -41,6 +41,12 @@ namespace Siltline
         internal List<Vector2> Path;
         internal PostRoster Watch;
 
+        // A route survives many driving orders. With no route, a newer Hold
+        // or Move must also invalidate an earlier truck selection.
+        readonly bool TracksTruck => Unit!=null && Kind is (Request.Assign or Request.Detach or Request.Deliver);
+        internal readonly bool CurrentTruck => Ticket==Unit.SupplyTicket &&
+            (Unit.Supply!=null || Kind!=Request.Detach && Unit.Issued==Value);
+
         // Commission creates a job, so it has no ticket yet. Its second
         // integer carries the stroke choice. Zero keeps the original path.
         internal TrenchShape Shape
@@ -56,6 +62,11 @@ namespace Siltline
             Unit=unit;
             Value=value;
             Flag=flag;
+            if (TracksTruck)
+            {
+                Ticket=unit.SupplyTicket;
+                Value=unit.Issued;
+            }
         }
 
         internal static BattleOrder Recruit(Profile unit,Site station)
@@ -78,6 +89,7 @@ namespace Siltline
             if (Teams!=null)
                 foreach (var group in Teams)
                     if (group.Side!=side) return new Receipt { Error="Team belongs to another side" };
+            if (TracksTruck && !CurrentTruck) return new Receipt { Error=Stale };
             var force=game.Of(side);
             var result=new Receipt();
             Assignment work=null;
@@ -140,7 +152,11 @@ namespace Siltline
                     break;
                 case Request.Priority: game.CyclePriority(Value,side); break;
                 case Request.Deliver: result.Error=game.SendTruck(Site,Target,Unit,out result.Line); break;
-                case Request.Assign: result.Error=game.AssignSupply(Unit,Source,Site,Target); break;
+                case Request.Assign:
+                    if (Site?.Priority==Urgency.Paused || Unit?.Supply==null && !game.AvailableTruck(Unit,selected:true) ||
+                        Flag && !game.CurrentDelivery(Source,Site,Target)) result.Error=Stale;
+                    else result.Error=game.AssignSupply(Unit,Source,Site,Target);
+                    break;
                 case Request.Detach: game.CancelSupply(Unit); break;
                 case Request.Study: result.Error=game.PlanResearch((Tech)Value,side); break;
                 case Request.PrioritizeStudy: result.Error=game.PrioritizeStudy((Tech)Value,side); break;

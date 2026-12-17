@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Older peers replace the whole outpost plan on each team edit.
-        internal const uint Protocol = 0x534C0012;
+        // Earlier peers can replace a newer delivery and omit its ticket from sync.
+        internal const uint Protocol = 0x534C0013;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

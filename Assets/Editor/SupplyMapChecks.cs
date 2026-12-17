@@ -217,13 +217,19 @@ namespace Siltline.Editor
             Check(119,true);
             int offer=hud.CheckSupplyOffer(depot);
             Require(hud.CurrentOffer(offer),"live stock hid the reported shortage");
+            var order=new BattleOrder(Request.Assign,game.Groups[2],flag:true) { Source=game.Sites[0],Site=depot };
+            var sent=LanStateChecks.Transfer(game,game,order);
             depot.Reported=depot.Goal;
-            Require(!hud.CurrentOffer(offer),"a full report left the old dispatch button valid");
+            Require(!hud.CurrentOffer(offer) && sent.Apply(game).Error==BattleOrder.Stale,
+                "a full report left the old dispatch button or pending order valid");
             depot.Reported=119;
             game.SetPriority(depot,Urgency.Paused);
             Require(!hud.CurrentOffer(offer),"a paused delivery still accepted a suggested truck");
             game.SetPriority(depot,Urgency.Normal);
             Require(hud.CurrentOffer(offer) && game.AvailableTruck(game.Groups[2]),"reviewing offers issued an order");
+            Require(sent.Apply(game).Ok && game.SupplyFor(order.Unit)?.Destination==depot,"fresh shortage could not be served");
+            game.CancelSupply(order.Unit);
+            Require(!hud.CurrentOffer(offer) && sent.Apply(game).Error==BattleOrder.Stale,"late order restarted a detached trip");
             Check(120,true);
             Check(121,false);
             Check(-1,false);

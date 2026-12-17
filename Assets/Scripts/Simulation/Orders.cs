@@ -145,7 +145,7 @@ namespace Siltline
             bool mission=intent==Intent.Mission;
             bool keepsPost=mission && s.Garrison!=null && s.Accepted.Building==s.Garrison.Id;
             if (!keepsPost && record.Staffing!=staffing) record.Staffing?.Cancel();
-            if (intent is not (Intent.Supply or Intent.SupplyWait)) DetachSupply(s);
+            if (intent is not (Intent.Supply or Intent.SupplyWait)) SetSupply(s,null);
             if (intent!=Intent.Work) s.Queue.Clear();
             s.ExitPost=null;
             s.ExitRally=null;

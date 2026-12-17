@@ -20,6 +20,9 @@ namespace Siltline
         public Vector2 Facing { get; private set; } = Vector2.right;
         public int Deliveries { get; private set; }
         public int Cargo;
+        internal bool InboundCargo => Cargo>0 && !TurnedBack &&
+            (State is Freight.Outbound or Freight.Unloading || State==Freight.Loading && Decided);
+        internal bool PendingLoad => State==Freight.Loading && !Decided;
         internal float Payload => Mathf.Clamp01((float)Cargo/Skirmish.Load);
         float speed;
         WheelSteer wheels;
@@ -861,6 +864,41 @@ namespace Siltline
             return null;
         }
 
+        // Road trucks can serve a different site from the one that owns them.
+        internal SupplyRun IncomingRoad(Site site,out int stores)
+        {
+            stores=site.RunnerCarry;
+            var sites=Of(site.Side).Sites;
+            if (sites[0].Lost) return null;
+            SupplyRun assigned=null;
+            foreach (var owner in sites)
+            {
+                var run=owner.Run;
+                if (run==null || run.Destination!=site || owner.Lost || run.Idle || run.Wrecked) continue;
+                if (assigned==null || run.PendingLoad && !assigned.InboundCargo) assigned=run;
+                if (!run.InboundCargo) continue;
+                stores+=run.Cargo;
+                assigned=run;
+            }
+            return assigned;
+        }
+
+        // A suggested delivery can become redundant while waiting for the host.
+        // Explicit Follow and Replace orders can still serve a stocked stop.
+        internal bool CurrentDelivery(Site source,Site site,Group target)
+        {
+            if (site!=null)
+            {
+                if (!CanSupplyTo(site) || site==Of(site.Side).Sites[0] || site.Priority==Urgency.Paused) return false;
+                int stock=ReportedStores(site);
+                if (stock<0 || stock>=site.Goal) return false;
+                if (IncomingRoad(site,out int coming)?.PendingLoad==true || coming>0) return false;
+            }
+            else if (!CanSupplyGroup(target) || target.Reports.IsEmpty || target.ReportedAt<0 || target.LostAt>=0 ||
+                target.ReportedSupply.stock<0 || !NeedsStores(target)) return false;
+            return Serving(site,target)==null && SupplyPickup(site,site?.Position??target.Position,target)==source;
+        }
+
         // Repeated requests inspect the original route. Only a deliberately
         // selected truck may leave another job or break Hold.
         internal string SendTruck(Site site,Group target,Group selected,out SupplyLine route)
@@ -902,9 +940,8 @@ namespace Siltline
 
             var s=Team(truck);
             s.Queue.Clear();
-            DetachSupply(s);
-            truck.Supply=s.Supply=new SupplyLine(truck,source,destination,target,
-                PickupFirst(s.Reserve,s.Capacity,s.Position,source,target));
+            SetSupply(s,new SupplyLine(truck,source,destination,target,
+                PickupFirst(s.Reserve,s.Capacity,s.Position,source,target)));
             // The board is also usable while paused. Show a known wait
             // immediately, without sending the driver or advancing the clock.
             var line=s.Supply;
@@ -924,11 +961,14 @@ namespace Siltline
                 Transmit(team,Intent.SupplyWait,team.Position,reason);
         }
 
-        void DetachSupply(Section s)
+        // A truck can be assigned and freed again on the same paused tick.
+        void SetSupply(Section s,SupplyLine line)
         {
-            if (s.Supply==null) return;
-            Map.Routes.LeaveBay(s.Supply);
-            s.Supply.Truck.Supply=s.Supply=null;
+            if (s.Supply==line) return;
+            if (s.Supply!=null) Map.Routes.LeaveBay(s.Supply);
+            var truck=(line??s.Supply).Truck;
+            truck.SupplyTicket=++Of(s.Side).LastTicket;
+            truck.Supply=s.Supply=line;
         }
 
         // Route previews must use the same reserve floor as a real pickup,
@@ -940,7 +980,7 @@ namespace Siltline
         {
             if (SupplyFor(truck)==null) return;
             var team=Team(truck);
-            DetachSupply(team);
+            SetSupply(team,null);
             StopSupplyTravel(team,"End supply");
         }
 
@@ -1026,7 +1066,7 @@ namespace Siltline
 
         void LostTruck(Section s,SupplyLine line)
         {
-            DetachSupply(s);
+            SetSupply(s,null);
             Desk(s.Side).LogAt(Ticks,$"{s.Call} lost / supply to {line.Recipient} stopped",true,line.Truck.Position);
             var site=line.Destination;
             var target=line.Target;
@@ -1046,7 +1086,7 @@ namespace Siltline
         void AdvanceSupply(Section s,SupplyLine line,int rate)
         {
             if (s.Wiped || !s.Leader.Mobile) { LostTruck(s,line); return; }
-            if (s.Safe) { DetachSupply(s); return; }
+            if (s.Safe) { SetSupply(s,null); return; }
             if (line.Bay==null && !line.Blocked && Ticks<line.RetryAt) return;
             var site=line.Destination;
             var target=line.Target;
