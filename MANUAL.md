@@ -412,6 +412,10 @@ only what its own troops report. Training is solo only.
 4. The host assigns each player to **FOB Alder** or **FOB Thorn**. For co-op, put everyone on Alder.
 5. Guests press **Ready**. If the host changes teams or settings, press **Ready** again. Once everyone is ready, the host selects **Start battle**.
 
+If the host sees **This computer only**, connect the host to the same network
+as the guests. The lobby checks for an address every five seconds. If it
+changes, give guests joining directly the new address.
+
 Teammates share orders, resources and research. Each player has a separate
 camera, selection and panels. Opening the guide or menu leaves the clock
 alone. Back on the field, press **Space** to pause or resume for all players.
