@@ -13,9 +13,9 @@ namespace Siltline
         readonly List<Color> colors = new List<Color>(6000);
         readonly List<int> indices = new List<int>(9000);
         readonly List<((Vector2,float,float,int,int,int) shape,int start,int end)> rings=new(64);
-        readonly List<((Vector2,Vector2,float,int,int) shape,int start)> dashes=new(64);
+        readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start)> lines=new(64);
         int ringCount, previousRings;
-        int dashCount, previousDashes;
+        int lineCount, previousLines;
         int retained;
         int VertexCount => retained+points.Count;
         readonly Mesh mesh;
@@ -83,7 +83,7 @@ namespace Siltline
 
         // Like FieldView.Sample, reuse terrain only at identical points
         // between excavations. Colour and contact fade are always current.
-        void Replay(int start,int end,Color color)
+        void Replay(int start,int end,Color color,bool fill=false)
         {
             var tint=color;
             tint.a*=fade;
@@ -93,26 +93,36 @@ namespace Siltline
                 return;
             }
             for (int i=start;i<end;i+=4)
-                Quad(previous[i],previous[i+1],previous[i+2],previous[i+3],color);
+                Quad(previous[i],previous[i+1],previous[i+2],previous[i+3],color,fill);
         }
 
         void Dashes(Vector2 a, Vector2 b, float width, Color color)
         {
-            Vector2 d = b-a;
-            int n = Mathf.CeilToInt(d.magnitude / Mathf.Max(.95f, play.Rig.Span*.042f));
-            if (n<=0) return;
-            var shape=(a,b,width,n,field.Cuts.Count);
+            int n=Mathf.CeilToInt((b-a).magnitude / Mathf.Max(.95f, play.Rig.Span*.042f));
+            if (n>0) Line(a,b,width,color,n);
+        }
+
+        void Line(Vector2 a,Vector2 b,float width,Color color,int dashes=0,bool fill=false)
+        {
+            // A solid edge and a single short dash have different endpoints.
+            var shape=(a,b,width,dashes,field.Cuts.Count,fill);
+            int vertices=4*Mathf.Max(1,dashes);
             int start=VertexCount;
-            if (dashCount<previousDashes && dashes[dashCount].shape.Equals(shape))
+            if (lineCount<previousLines && lines[lineCount].shape.Equals(shape))
             {
-                int first=dashes[dashCount].start;
-                Replay(first,first+4*n,color);
+                int first=lines[lineCount].start;
+                Replay(first,first+vertices,color,fill);
             }
+            else if (dashes==0) Band(a,b,width,color,fill);
             else
-                for (int i = 0; i < n; i++) Band(a + d*(i/(float)n), a + d*((i+.63f)/n), width, color);
-            Debug.Assert(VertexCount-start==4*n);
-            if (dashCount==dashes.Count) dashes.Add(default);
-            dashes[dashCount++]=(shape,start);
+            {
+                var d=b-a;
+                for (int i=0;i<dashes;i++)
+                    Band(a+d*(i/(float)dashes),a+d*((i+.63f)/dashes),width,color,fill);
+            }
+            Debug.Assert(VertexCount-start==vertices);
+            if (lineCount==lines.Count) lines.Add(default);
+            lines[lineCount++]=(shape,start);
         }
 
         static readonly Vector2[] nearRing=Circle(32), farRing=Circle(20), wideRing=Circle(72);
@@ -160,10 +170,10 @@ namespace Siltline
             var b=Corner(1,-1);
             var c=Corner(1,1);
             var d=Corner(-1,1);
-            Band(a,b,stroke*1.6f,color);
-            Band(b,c,stroke,color);
-            Band(c,d,stroke,color);
-            Band(d,a,stroke,color);
+            Line(a,b,stroke*1.6f,color);
+            Line(b,c,stroke,color);
+            Line(c,d,stroke,color);
+            Line(d,a,stroke,color);
         }
 
         // Drape the actual rotated footprint over the terrain. No sampled
@@ -219,7 +229,7 @@ namespace Siltline
         {
             for (int i = 1; i < path.Count; ++i)
             {
-                if (band) Band(path[i-1], path[i], width, new Color(color.r, color.g, color.b, .3f),fill:true);
+                if (band) Line(path[i-1], path[i], width, new Color(color.r, color.g, color.b, .3f),fill:true);
                 Dashes(path[i-1], path[i], stroke*2, color);
             }
         }
@@ -269,7 +279,7 @@ namespace Siltline
                 float inner=1-stroke*2/half;
                 Quad(left,Lift(a-start*inner),Lift(b-edge*inner),endLeft,color);
                 Quad(right,Lift(a+start*inner),Lift(b+edge*inner),endRight,color);
-                if (i+1<path.Count) Band(b-edge*.32f,b+edge*.32f,stroke*2,color);
+                if (i+1<path.Count) Line(b-edge*.32f,b+edge*.32f,stroke*2,color);
             }
         }
 
@@ -302,7 +312,7 @@ namespace Siltline
         {
             if (!end.Attached) return;
             Ring(end.Point,Mathf.Max(.72f,stroke*5),stroke*1.7f,color,end.Planned ? 4 : 0);
-            if (end.Point!=end.Sill) Band(end.Point,end.Sill,Mathf.Max(.48f,stroke*3),color);
+            if (end.Point!=end.Sill) Line(end.Point,end.Sill,Mathf.Max(.48f,stroke*3),color);
         }
 
         void Sockets(TrenchHub hub,Color color)
@@ -314,7 +324,7 @@ namespace Siltline
                 if (play.From.Attached && p==play.From.Point || play.To.Attached && p==play.To.Point ||
                     !play.Game.PortOpen(hub,i)) continue;
                 Ring(p,Mathf.Max(.44f,stroke*3),stroke,color);
-                Band(hub.Sill(i),p,stroke,color);
+                Line(hub.Sill(i),p,stroke,color);
             }
         }
 
@@ -331,7 +341,7 @@ namespace Siltline
             for (int i=1;i<=4;++i)
             {
                 var next=i==4 ? first : Corner(i);
-                Band(last,next,stroke*1.6f,color);
+                Line(last,next,stroke*1.6f,color);
                 last=next;
             }
         }
@@ -421,8 +431,8 @@ namespace Siltline
         {
             (points,previous)=(previous,points);
             previousRings=ringCount;
-            previousDashes=dashCount;
-            ringCount=dashCount=retained=0;
+            previousLines=lineCount;
+            ringCount=lineCount=retained=0;
             points.Clear();
             play.Display.GroundControl();
             if (play.Minimal || play.InAir) { Clear(); return; }
