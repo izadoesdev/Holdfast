@@ -18,6 +18,7 @@ import unittest
 from unittest.mock import DEFAULT, patch
 import zipfile
 
+import release_mac
 import siltline as tool
 from serve_web import WebFiles
 
@@ -400,6 +401,16 @@ class Release(unittest.TestCase):
         with tarfile.open(path) as small, zipfile.ZipFile(self.archive) as full:
             self.assertEqual({item.name: small.extractfile(item).read() for item in small if item.isfile()},
                              {"Siltline/"+name: full.read(name) for name in full.namelist()})
+
+    def test_draft_refuses_a_same_size_replacement(self):
+        self.outputs.mkdir(parents=True)
+        dmg = self.outputs/"Holdfast-Mac.dmg"
+        dmg.write_bytes(b"first")
+        asset = {"state": "uploaded", "size": 5, "digest": "sha256:"+tool.digest(dmg)}
+        release_mac.verify_asset(asset, dmg, tool.digest(dmg))
+        dmg.write_bytes(b"other")
+        with self.assertRaises(tool.Failure):
+            release_mac.verify_asset(asset, dmg, tool.digest(dmg))
 
     def test_compact_update_omits_only_matching_resources(self):
         self.outputs.mkdir(parents=True)

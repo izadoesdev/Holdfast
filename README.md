@@ -6,13 +6,9 @@ Choose the objective before deploying. [VISION.md](VISION.md) describes the wide
 
 ## Play
 
-Get the [latest public desktop downloads](https://github.com/izadoesdev/Siltline/releases/latest).
-For 1.2.0, extract the ZIP for your platform and open **Siltline.app** or **Siltline.exe**.
-Existing players can select **Updates** from the title screen.
+[Download Holdfast 1.2.1 for Mac](https://github.com/izadoesdev/Siltline/releases/download/v1.2.1/Holdfast-Mac.dmg) for Apple silicon or Intel. Open the disk image and drag **Holdfast** to Applications. The app is ad hoc signed and has no Apple notarization. On Mac 1.2.0, use **Updates** on the title screen.
 
-The local 1.2.1 build has branded installers. On Mac, open **Holdfast-Mac.dmg**
-and drag **Holdfast** to Applications. On Windows, run **Holdfast-Windows.exe**
-and choose a new folder. Open **Holdfast.exe** in that folder to play again.
+For Windows or a LAN group mixing Mac and Windows, use [1.2.0 on all computers](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0). Extract the ZIP and open **Siltline.app** or **Siltline.exe**. The controls below describe 1.2.1.
 
 Choose **Learn to play** to lead your first squad to a flag in a guided solo battle.
 **F1 → Training** lets you resume or retry skipped steps. See [Your first battle](MANUAL.md#your-first-battle).
@@ -481,6 +477,19 @@ Windows installer needs `makensis` and `7zz` (Homebrew packages `makensis`
 and `sevenzip`). It extracts into a new folder without administrator access.
 Keep the original ZIP names for games that already check for updates.
 
+For the Mac release, keep the same output folder on retries. Start with a clean
+checkout and a GitHub draft targeting its full commit SHA. After verifying
+all three factions, run the second command to prepare the draft.
+
+```sh
+SILTLINE_PRIORITY=1 python3 Tools/siltline.py build --platform mac --release --reuse
+python3 Tools/release_mac.py --previous Builds/Release120Final/Siltline-mac.zip
+```
+
+The ZIP uploads while the disk image and patch are built. Reruns skip
+matching uploads. A mismatched asset stops the release. The draft stays
+unpublished for the final installer and update checks.
+
 For repeat releases, use `--reuse` on both steps from the first run.
 
 ```sh
@@ -526,8 +535,7 @@ With `--reuse`, the packager can skip building the patch when both ZIPs
 and the patch still match their recorded SHA-256 hashes. Replacing the
 previous ZIP with a different build of the same version invalidates the patch.
 
-Publish both Holdfast installers alongside the ZIPs, matching `.tar.xz`
-files and any `.update` files. The updater checks the installed
+Publish the installer, ZIP and any matching update for each shipping platform. The extra compressed archive is optional. The updater checks the installed
 version and the ZIP's digest, then verifies the selected file independently.
 The packager omits unchanged resources and splits changed Unity resources
 into blocks. It sends each missing block once, even when it occurs in several

@@ -9,11 +9,9 @@ counts toward a win. Press **F1** for the Field guide or jump to the
 
 **Local Mac build** — Open **Holdfast.app**, choose **Single player**, then select **Red Salt** below the four original districts. Choose **Town Control** for the five town flags. Everyone in a LAN match needs the same build.
 
-**First installation** — Choose the [latest desktop release](https://github.com/izadoesdev/Siltline/releases/latest) for your computer. The public 1.2.0 release uses archives. The local 1.2.1 build includes installers.
+**Mac 1.2.1** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Siltline/releases/download/v1.2.1/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. On an existing Mac installation, choose **Updates** from the title screen.
 
-- **Mac** — Open **Holdfast-Mac.dmg**, drag **Holdfast** to Applications and open it there.
-- **Windows** — Run **Holdfast-Windows.exe** and choose a new folder. Keep **Holdfast.exe** and the other files together.
-- **Archives** — Extract one ZIP or `.tar.xz` archive into an empty folder. In 1.2.0, open **Siltline.app** or **Siltline.exe**. The in-game updater handles `.update` files automatically.
+**Windows and mixed-platform LAN** — Use [1.2.0](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0) on every computer. Extract the ZIP and open **Siltline.exe** on Windows or **Siltline.app** on Mac. The new gameplay and LAN options in this guide require 1.2.1.
 
 For browser play, follow the [web instructions](Tools/Web-README.md).
 
