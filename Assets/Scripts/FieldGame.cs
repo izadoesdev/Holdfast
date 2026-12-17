@@ -2743,17 +2743,25 @@ namespace Siltline
         // The building whose walls are under the cursor: the ray is tested at
         // several heights, so pointing at a roof picks the building, not the
         // ground behind it.
-        internal Structure StructureUnder(Vector2 screen)
+        internal Structure StructureUnder(Vector2 screen) => StructureUnder(Game.Map,Rig.Lens.ScreenPointToRay(screen));
+
+        internal static Structure StructureUnder(Battlefield map,Ray ray)
         {
-            var ray = Rig.Lens.ScreenPointToRay(screen);
-            foreach (var b in Game.Structures)
+            const float margin=.15f;
+            var origin=ray.origin.Ground();
+            var normal=Vector2.Perpendicular(ray.direction.Ground()).normalized;
+            float vertical=Mathf.Min(-1e-4f,ray.direction.y);
+            foreach (var b in map.Structures)
             {
                 if (b.Collapsed) continue;
-                float floor = Game.Map.Natural(b.Center);
-                for (float h = .3f; h <= b.Height; h += 1.3f)
+                // Every roof sample lies on the same ground line. Both half
+                // extents together bound the padded footprint at any yaw.
+                if (Mathf.Abs(Vector2.Dot(b.Center-origin,normal))>b.Half.x+b.Half.y+2*margin) continue;
+                float floor=map.Natural(b.Center), height=b.Height;
+                for (float h=.3f; h<=height; h+=1.3f)
                 {
-                    float t = (floor+h-ray.origin.y)/Mathf.Min(-1e-4f,ray.direction.y);
-                    if (b.Contains(ray.GetPoint(t).Ground(),.15f)) return b;
+                    float t=(floor+h-ray.origin.y)/vertical;
+                    if (b.Contains(ray.GetPoint(t).Ground(),margin)) return b;
                 }
             }
             return null;

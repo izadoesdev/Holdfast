@@ -508,6 +508,11 @@ namespace Siltline.Editor
             var houses=game.Map.Structures.FindAll(b=>b.CanAdapt);
             var first=houses[0];
             var next=houses[1];
+            // Graze the padded upper corner of the rotated farmhouse and miss its lower floors.
+            var corner=first.ToWorld(first.Half+Vector2.one*.1f);
+            var tangent=Vector2.Perpendicular(corner-first.Center).normalized.World(-1);
+            var roof=new Ray(corner.World(game.Map.Natural(first.Center)+6.8f)-tangent*40,tangent);
+            Require(FieldGame.StructureUnder(game.Map,roof)==first,"missed the upper corner of the farmhouse");
             game.Company.Personnel=1;
             Require(game.Fortify(first,crew)==null,"could not start shoring");
             float supplies=game.Supplies;
@@ -537,6 +542,7 @@ namespace Siltline.Editor
                 game.Fortify(next,crew)==null,"damage blocked repair or allowed conversion");
             first.Integrity=first.PendingDamage=.002f;
             game.Tick();
+            Require(FieldGame.StructureUnder(game.Map,roof)!=first,"collapsed roof still intercepted the pointer");
             Require(game.WorkAt(first.Center)==null && game.WorkAt(next.Center)?.Type==Works.Fortify &&
                 rival.Supplies==balance && game.Personnel==1,"collapse removed the wrong job or refunded twice");
 
