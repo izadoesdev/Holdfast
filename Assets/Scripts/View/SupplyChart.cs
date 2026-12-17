@@ -8,7 +8,8 @@ namespace Siltline
         Rect supplyWindow;
         float supplyZoom=1;
         Vector2 panStart,panCenter;
-        bool panning,tracking,allLabels,showCoverage=true;
+        Vector2? lastPan;
+        bool tracking,allLabels,showCoverage=true;
         Group dragTruck;
         Vector2 truckPress;
         bool draggingTruck;
@@ -119,19 +120,22 @@ namespace Siltline
 
         internal void StartMapDrag(Vector2 screen)
         {
-            tracking=false;
             panStart=screen;
-            panCenter=supplyWindow.center;
-            panning=false;
+            lastPan=null;
         }
 
-        internal bool DragSupply(Vector2 screen,bool released)
+        internal void DragSupply(Vector2 screen)
         {
+            if (lastPan==screen) return;
             var delta=screen-panStart;
-            if (delta.sqrMagnitude>16) panning=true;
-            if (panning)
-                SetSupplyZoom(panCenter-delta*(supplyWindow.width/(Scale*chart.width)),supplyZoom);
-            return released && !panning;
+            if (!lastPan.HasValue)
+            {
+                if (delta.sqrMagnitude<=16) return;
+                tracking=false;
+                panCenter=supplyWindow.center;
+            }
+            lastPan=screen;
+            SetSupplyZoom(panCenter-delta*(supplyWindow.width/(Scale*chart.width)),supplyZoom);
         }
 
         internal void StartTruckDrag(Group vehicle)

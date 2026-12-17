@@ -1630,10 +1630,13 @@ namespace Siltline
                 }
                 if (hit.action == Action.Map)
                 {
-                    BeginNavigation(keepMap:true);
-                    draggingMap = true;
                     if (hud.SupplyOpen) hud.StartMapDrag(Pointer);
-                    frameMap = Rig.Span > 180;
+                    else
+                    {
+                        BeginNavigation(keepMap:true);
+                        frameMap = Rig.Span > 180;
+                    }
+                    draggingMap = true;
                 }
                 // The active destination closes on click. Repeated Z and R
                 // presses remain shortcuts for cycling through order categories.
@@ -1663,10 +1666,15 @@ namespace Siltline
             if (draggingMap)
             {
                 // Keep the gesture captured across base badges and unit labels.
-                if (!hud.OverChart(Pointer)) { ReleasePointer(); Rig.CancelNavigation(); return; }
+                if (!hud.OverChart(Pointer))
+                {
+                    ReleasePointer();
+                    if (!hud.SupplyOpen) Rig.CancelNavigation();
+                    return;
+                }
                 steering = true;
-                if (!hud.SupplyOpen || hud.DragSupply(Pointer,mouse.leftButton.wasReleasedThisFrame))
-                    Rig.Center(hud.ToMap(Pointer),frameMap);
+                if (hud.SupplyOpen) hud.DragSupply(Pointer);
+                else Rig.Center(hud.ToMap(Pointer),frameMap);
             }
             if (!mouse.leftButton.wasReleasedThisFrame) return;
             draggingMap = false;

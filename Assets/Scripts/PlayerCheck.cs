@@ -8505,7 +8505,7 @@ namespace Siltline
             yield return null;
         }
 
-        static IEnumerator Drag(UnityEngine.InputSystem.Mouse mouse,Vector2 from,Vector2 to)
+        internal static IEnumerator Drag(UnityEngine.InputSystem.Mouse mouse,Vector2 from,Vector2 to)
         {
             Point(mouse,from);
             yield return null;

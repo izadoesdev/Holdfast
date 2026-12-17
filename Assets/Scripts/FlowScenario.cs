@@ -457,6 +457,8 @@ namespace Siltline
             yield return null;
             Check(field.Paused,"clock running");
             int tick=game.Ticks;
+            if (!hud.UnitDetails) yield return FieldClick(Action.ToggleUnit);
+            yield return FieldClick(Action.Person);
             rig.Frame(game.Towns[2].Center,78);
             var origin=rig.Focus;
             Input(Key.L);
@@ -479,6 +481,20 @@ namespace Siltline
             Check(!hud.Dispatches && field.CanReturn && Vector2.Distance(rig.Focus,town.Center)<1,
                 "radio row moved to the wrong location");
             PlayerCheck.Save(rig.Lens,rig.Lens.targetTexture,"RadioVisit");
+            var steady=PlayerCheck.SteadyField(field);
+            yield return FieldClick(Action.Chart);
+            yield return FieldClick(Action.MapLayer,(int)MapLayer.Supply);
+            var empty=hud.ControlCenter(Action.Map);
+            while (hud.OverChart(empty) && hud.Hit(empty,out _).action!=Action.Map) empty.x+=16;
+            Check(hud.SupplyOpen && hud.Hit(empty,out _).action==Action.Map,"no empty Supply ground");
+            var ground=hud.ToMap(empty);
+            yield return PlayerCheck.Drag(mouse,empty,empty+Vector2.right*3);
+            Check((hud.ToMap(empty)-ground).sqrMagnitude<.0001f && field.CanReturn && field.SelectedPerson==0,
+                "a short Supply click changed the survey, alert or inspection");
+            yield return PlayerCheck.Drag(mouse,empty,empty-Vector2.right*40);
+            yield return FieldClick(Action.Chart);
+            Check(field.CanReturn && field.SelectedPerson==0,"Supply pan cleared the alert or inspection");
+            steady("Return from Supply to a radio report");
             desk.LogAt(tick,"Radio test",true);
             Input(Key.N);
             yield return null;
