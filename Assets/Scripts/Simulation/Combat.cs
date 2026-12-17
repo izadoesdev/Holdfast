@@ -299,23 +299,24 @@ namespace Siltline
         internal static bool InReach(float distanceSquared,float reach,Structure into=null,int post=-1) =>
             distanceSquared<=reach*reach*(into==null ? 1 : into.IsRoof(post) ? .72f : .38f);
 
-        internal bool TryWitness(Battlefield map,Person enemy,Person prior,Vector2 point,ref float? exposure)
+        internal bool TryWitness(Battlefield map,Person enemy,ref Person.SightMemory sight,Vector2 point,ref float? exposure)
         {
-            if (observer==prior) return false;
+            if (observer==sight.LiveWitness) return false;
+            // FindWitness already tested the only observer with a release margin.
+            float distanceSquared=(point-Eye).sqrMagnitude;
+            if (!InReach(distanceSquared,Radius)) return false;
             if (!exposure.HasValue)
             {
                 exposure=Conspicuous(enemy);
                 Debug.Assert(overall && !observer.Ducked && exposure.Value<=1);
             }
-            // FindWitness already tested hiding and the only witness with a release margin.
             if (window==null && !enemy.Inside)
             {
-                float reach=observer.Target==enemy ? Radius : Radius*exposure.Value;
-                if (!InReach((point-Eye).sqrMagnitude,reach) ||
-                    !GroundSight(map,enemy,point)) return false;
+                if (!InReach(distanceSquared,Radius*exposure.Value) && observer.Target!=enemy) return false;
+                if (!GroundSight(map,enemy,point)) return false;
             }
             else if (!Spot(map,enemy,point,exposure,false,out _)) return false;
-            enemy.SightFor(observer.Team.Side).Witness=observer;
+            sight.Witness=observer;
             return true;
         }
 
@@ -1234,15 +1235,17 @@ namespace Siltline
         int SectorAt(Vector2 at) => (int)at.y/Sector*Columns+(int)at.x/Sector;
         int indexed=-1, visibleAt=-1, visibleSide;
         List<Person> visible => Picture(Viewer).Contacts;
-        Look[] observers=new Look[128];
-        (Vector2 min,Vector2 max,int first,int end)[] observerBounds;
-        int[] observerRows, observerCounts;
+        Look[] observers;
+        (Vector2 min,Vector2 max,float radiusSquared,int first,int end)[] observerBounds;
+        int[] observerRows;
+        (int count,ulong columns)[] observerBands;
         bool observersReady;
         // Remember the sight and sound of an event when it happens, even if
         // several ticks pass before the next frame. Solo only needs Alder.
         sealed class BattlePicture
         {
             internal readonly List<Person> Contacts=new(64);
+            internal int ObserverSlots;
             internal int SampledAt=-1;
             internal readonly List<Section> Drones=new();
             internal readonly List<Shot> Shots=new(512);
@@ -1418,41 +1421,62 @@ namespace Siltline
         }
 
         // Events and live contacts share one uninterrupted witness history.
-        bool Visible(Person enemy,int side,bool batch=false,bool record=true)
+        bool Visible(Person enemy,int side,bool record=true) =>
+            Visible(enemy,side,ref enemy.SightFor(side),null,record);
+
+        bool Visible(Person enemy,int side,ref Person.SightMemory sight,BattlePicture batch,bool record)
         {
-            ref var sight=ref enemy.SightFor(side);
             var preview=sight.Witness;
             bool seen=FindWitness(enemy,side,batch,ref sight);
             if (record) sight.LiveWitness=sight.Witness;
-            else if (!batch) sight.Witness=preview;
+            else if (batch==null) sight.Witness=preview;
             return seen;
         }
 
         int ObserverRow(float y) => Mathf.Clamp((int)y/Sector,0,Rows-1);
+        // Columns beyond the mask share its last bit and still get exact range checks.
+        static int ObserverColumn(float x) => Mathf.Clamp((int)x/Sector,0,63);
 
-        // A whole side can converge on one row. Grow scratch with the roster,
-        // so moving a formation or revealing new contacts never grows a row.
+        // A whole side can converge on one row, each in a separate range.
         void ReserveObservers(int side,List<Section> teams)
         {
-            if (observers.Length<people.Count) observers=new Look[people.Capacity];
             foreach (var (viewer,picture) in pictures)
                 if (viewer!=side && picture.Contacts.Capacity<people.Count) picture.Contacts.Capacity=people.Capacity;
-            if (observerBounds!=null && teams.Count<=observerBounds.Length) return;
-            int capacity=Mathf.Max(32,teams.Capacity);
-            observerBounds=new (Vector2,Vector2,int,int)[capacity];
+            var own=Picture(side);
+            if (own==null) return;
+            own.ObserverSlots+=teams[^1].People.Length;
+            if (observers!=null && own.ObserverSlots<=observers.Length) return;
+            int capacity=Mathf.NextPowerOfTwo(Mathf.Max(32,own.ObserverSlots));
+            observers=new Look[capacity];
+            observerBounds=new (Vector2,Vector2,float,int,int)[capacity];
             observerRows=new int[Rows*capacity];
-            observerCounts ??= new int[Rows];
+            observerBands ??= new (int,ulong)[Rows];
+        }
+
+        void IndexObservers(int group,int first,int end,Vector2 min,Vector2 max)
+        {
+            float reach=observers[first].Radius+.01f; // Round the search bounds outwards.
+            observerBounds[group]=(min,max,reach*reach,first,end);
+            int left=ObserverColumn(min.x-reach), right=ObserverColumn(max.x+reach);
+            ulong columns=ulong.MaxValue<<left & ulong.MaxValue>>(63-right);
+            int last=ObserverRow(max.y+reach);
+            for (int row=ObserverRow(min.y-reach);row<=last;row++)
+            {
+                ref var band=ref observerBands[row];
+                band.columns|=columns;
+                observerRows[row*observerBounds.Length+band.count++]=group;
+            }
         }
 
         // A single clear view is sufficient. Try the previous witness first.
         // Sorting by distance used to exclude a farther, unobstructed observer.
-        bool FindWitness(Person enemy,int side,bool batch,ref Person.SightMemory sight)
+        bool FindWitness(Person enemy,int side,BattlePicture sweep,ref Person.SightMemory sight)
         {
             var prior=sight.LiveWitness;
             sight.Witness=prior;
             if (prior!=null && prior.Mobile && !prior.Team.Isolated && !prior.Team.Safe && new Look(prior,Ticks,true).Sees(Map,enemy)) return true;
             sight.Witness=null;
-            foreach (var drone in Picture(side).Drones)
+            foreach (var drone in (sweep ?? Picture(side)).Drones)
                 if (DroneSees(drone,enemy)) return true;
             // All remaining ground witnesses see the same posture at this instant.
             if (Look.Hidden(enemy)) return false;
@@ -1460,21 +1484,21 @@ namespace Siltline
             var point=enemy.Aperture;
             // Only the camera's uninterrupted sweep can share observers.
             // Events between moves still need a fresh look at that instant.
+            bool batch=sweep!=null;
             if (!batch || !observersReady)
             {
                 int groups=0,count=0;
                 if (batch)
                 {
                     // Only the live row prefixes can reach this pass's observers.
-                    Debug.Assert(observerBounds.Length>=Teams(side).Count && observers.Length>=people.Count);
-                    System.Array.Clear(observerCounts,0,Rows);
+                    Debug.Assert(observers.Length>=sweep.ObserverSlots);
+                    System.Array.Clear(observerBands,0,Rows);
                 }
                 foreach (var team in Teams(side))
                 {
                     if (team.Isolated || team.Safe) continue;
                     int start=count;
-                    var min=Vector2.positiveInfinity;
-                    var max=Vector2.negativeInfinity;
+                    Vector2 min=default,max=default;
                     foreach (var p in team.People)
                     {
                         // Overall sight never tracks through a duck or an unwatched opening.
@@ -1482,36 +1506,42 @@ namespace Siltline
                         var look=new Look(p,Ticks,true);
                         if (batch)
                         {
-                            // Bound actual apertures and sight bonuses. Pad rounded edges outwards.
-                            var reach=Vector2.one*(look.Radius+.01f);
-                            min=Vector2.Min(min,look.Eye-reach);
-                            max=Vector2.Max(max,look.Eye+reach);
+                            // A straggler or a marksman mustn't enlarge the whole squad's search.
+                            if (count>start && (look.Radius!=observers[start].Radius ||
+                                DistanceSquared(look.Eye,observers[start].Eye)>Sector*Sector))
+                            {
+                                IndexObservers(groups++,start,count,min,max);
+                                start=count;
+                            }
+                            if (count==start) min=max=look.Eye;
+                            else
+                            {
+                                min=Vector2.Min(min,look.Eye);
+                                max=Vector2.Max(max,look.Eye);
+                            }
                             observers[count++]=look;
                         }
-                        else if (look.TryWitness(Map,enemy,prior,point,ref exposure)) return true;
+                        else if (look.TryWitness(Map,enemy,ref sight,point,ref exposure)) return true;
                     }
-                    if (count==start) continue;
-                    // A row can skip entire teams, so keep each range's own start and roster order.
-                    int last=ObserverRow(max.y);
-                    for (int row=ObserverRow(min.y);row<=last;row++)
-                        observerRows[row*observerBounds.Length+observerCounts[row]++]=groups;
-                    observerBounds[groups++]=(min,max,start,count);
+                    if (count>start) IndexObservers(groups++,start,count,min,max);
                 }
                 if (batch) observersReady=true;
             }
             if (batch)
             {
-                // Only the prior witness can retain sight beyond its radius.
                 int row=ObserverRow(point.y), offset=row*observerBounds.Length;
-                for (int j=0;j<observerCounts[row];j++)
+                var band=observerBands[row];
+                if (band.count==0 || (band.columns & (1UL<<ObserverColumn(point.x)))==0) return false;
+                for (int j=0;j<band.count;j++)
                 {
-                    var (min,max,first,end)=observerBounds[observerRows[offset+j]];
-                    if (point.x>=min.x && point.x<=max.x && point.y>=min.y && point.y<=max.y)
-                        for (int i=first;i<end;i++)
-                        {
-                            ref readonly var look=ref observers[i];
-                            if (look.TryWitness(Map,enemy,prior,point,ref exposure)) return true;
-                        }
+                    ref readonly var group=ref observerBounds[observerRows[offset+j]];
+                    // The nearest point in the eye bounds is at least as close as any eye.
+                    float dx=point.x-Mathf.Clamp(point.x,group.min.x,group.max.x);
+                    if (dx*dx>group.radiusSquared) continue;
+                    float dy=point.y-Mathf.Clamp(point.y,group.min.y,group.max.y);
+                    if (dx*dx+dy*dy>group.radiusSquared) continue;
+                    for (int i=group.first;i<group.end;i++)
+                        if (observers[i].TryWitness(Map,enemy,ref sight,point,ref exposure)) return true;
                 }
             }
             return false;
@@ -1534,7 +1564,7 @@ namespace Siltline
                     {
                         ref var sight=ref p.SightFor(side);
                         if (p.Recovered || p.WreckExpired(Ticks) || Ticks<sight.NextLook) continue;
-                        if (Visible(p,side,batch:true,record:record)) picture.Contacts.Add(p);
+                        if (Visible(p,side,ref sight,picture,record)) picture.Contacts.Add(p);
                         // A new view need not produce a target or even a report.
                         else if (record) sight.NextLook=Ticks+1;
                     }
