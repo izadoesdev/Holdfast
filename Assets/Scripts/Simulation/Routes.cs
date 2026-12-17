@@ -594,10 +594,12 @@ namespace Siltline
 
         // Trucks revisit the same loading pads and unloading bays. Cache only
         // complete permanent-ground legs, never detours around moving bodies.
-        readonly (Vector2 from,Vector2 to,int revision,List<Vector2> path)[] yardLegs = new (Vector2,Vector2,int,List<Vector2>)[16];
+        readonly (Vector2 from,Vector2 to,int revision,List<Vector2> path,float cost)[] yardLegs = new (Vector2,Vector2,int,List<Vector2>,float)[16];
         int nextYardLeg;
 
-        internal bool YardRoute(Vector2 from,Vector2 to,List<Vector2> path)
+        internal bool YardRoute(Vector2 from,Vector2 to,List<Vector2> path) => YardRoute(from,to,path,out _);
+
+        internal bool YardRoute(Vector2 from,Vector2 to,List<Vector2> path,out float cost,bool optional=false)
         {
             int revision=RevisionOf(Travel.Wheel);
             foreach (var leg in yardLegs)
@@ -605,13 +607,18 @@ namespace Siltline
                 {
                     path.Clear();
                     path.AddRange(leg.path);
+                    cost=leg.cost;
                     return true;
                 }
-            if (PlanExact(from,to,Travel.Wheel,path,Immediate,false)!=true) return false;
+            cost=float.PositiveInfinity;
+            lastCost=0;
+            if (PlanExact(from,to,Travel.Wheel,path,Immediate,false,limit:optional ? Budget : int.MaxValue)!=true) return false;
+            // Keep the wheel search's trench, clearance and turn penalties after smoothing.
+            cost=Mathf.Max(Vector2.Distance(from,path[0])+Assignment.PathLength(path),lastCost*.1f);
             var saved=yardLegs[nextYardLeg].path ?? new List<Vector2>(path.Count);
             saved.Clear();
             saved.AddRange(path);
-            yardLegs[nextYardLeg]=(from,to,revision,saved);
+            yardLegs[nextYardLeg]=(from,to,revision,saved,cost);
             nextYardLeg=(nextYardLeg+1)%yardLegs.Length;
             return true;
         }
@@ -965,16 +972,16 @@ namespace Siltline
             return PlanExact(from,to,Travel.Foot,path,foot,true,resume);
         }
 
-        bool? PlanExact(Vector2 from,Vector2 to,Travel mode,List<Vector2> path,Frontier work,bool limited,bool resume=false)
+        bool? PlanExact(Vector2 from,Vector2 to,Travel mode,List<Vector2> path,Frontier work,bool footLimited,bool resume=false,int limit=int.MaxValue)
         {
             long t = Timings.Now;
             long before = Expanded;
             int start=spent;
-            int limit=limited ? spent+WalkSlice-FootSpent : int.MaxValue;
+            if (footLimited) limit=spent+WalkSlice-FootSpent;
             if (!resume || work.Revision!=RevisionOf(mode)) work.Paused=false;
             bool? found = Search(from,to,mode,path,work,limit);
             if (found.HasValue) work.Paused=false;
-            if (limited) FootSpent+=spent-start;
+            if (footLimited) FootSpent+=spent-start;
             Timings.Lap(Timings.Part.Routes,t);
             int cells = (int)(Expanded-before);
             if (cells > Largest.cells) Largest = (cells,from,to,mode,found==true,temporary.Count != 0,lastCost,lastEstimate);

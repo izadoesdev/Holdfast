@@ -54,6 +54,7 @@ namespace Siltline.Editor
             HauledDelivery();
             HoldRoute(false);
             HoldRoute(true);
+            BayChoice();
             Docks();
             OccupiedPickup();
             ReturnRetry();
@@ -492,9 +493,6 @@ namespace Siltline.Editor
             return bays.Count;
         }
 
-        // Every site takes deliveries at the same bays, rear face first; a
-        // scheduled truck unloads in one, and moves to the next when the
-        // first is built over. Stores arrive only once it has unloaded.
         static void OccupiedPickup()
         {
             var game=new Skirmish(Vale.Load());
@@ -650,6 +648,56 @@ namespace Siltline.Editor
                 $"Blocked turn at {turn}, held {blocked}, first bay {first}, now {run.State} at {run.Position} for {run.Bay}");
         }
 
+        static void BayChoice()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            var map=new Battlefield(layout);
+            var roads=map.Routes;
+            var start=new Vector2(155.5f,40.5f);
+            var near=start+Vector2.right*40;
+            var side=near+Vector2.up*7;
+            var site=new Site { Type=Works.Outpost, Position=near+Vector2.right*10 };
+            var far=site.Position+Vector2.right*10;
+            SupplyRun Dispatch()
+            {
+                var run=new SupplyRun(start) { Destination=site, Cargo=Skirmish.Load };
+                run.Bays.Add(far);
+                run.Bays.Add(near);
+                run.Bays.Add(side);
+                roads.NewTick();
+                for (int i=0;i<80 && run.State==Freight.Loading;i++) run.Tick(map);
+                roads.LeaveBay(run);
+                return run;
+            }
+
+            Require(Dispatch().Bay==near,"Truck circled the post to reach its preferred face");
+            var parked=new SupplyRun(near-Vector2.right*SupplyRun.ApproachDistance);
+            parked.Driver.Begin(parked.Position,Vector2.right,false,parked.Position,0);
+            roads.Traffic.Add(parked.Driver);
+            Require(!roads.BayTaken(near,null) && Dispatch().Bay==side,"Truck tried to turn through a parked vehicle");
+            roads.Traffic.Remove(parked.Driver);
+            // Both stops stay open. Only the road to the closer one gets worse.
+            var cross=near-Vector2.right*16;
+            roads.Scenery(cross,3,Travel.Wheel,false);
+            Require(Dispatch().Bay==side,"Truck took a detour past a clear neighbouring lane");
+            roads.Scenery(cross,3,Travel.Wheel,true);
+            Require(Dispatch().Bay==near,"Truck ignored a reopened direct lane");
+            roads.Trench(cross-Vector2.up*2,cross+Vector2.up*2);
+            var clear=Dispatch();
+            Require(clear.Bay==side && clear.Road.Count==3 &&
+                roads.Cruise(start,clear.Road[1],avoidTrench:true),"Truck drove through a new cut despite a clear lane");
+
+            foreach (var bay in clear.Bays) roads.HoldBay(new object(),bay);
+            var waiting=Dispatch();
+            Require(waiting.State==Freight.Blocked && !waiting.Bay.HasValue && waiting.Cargo==Skirmish.Load,
+                "Truck claimed an occupied stop or lost its load");
+            roads.NewTick(400);
+            for (int i=0;i<120 && !waiting.Moving;i++) waiting.Tick(map);
+            Require(waiting.Bay==side && waiting.Moving && waiting.Cargo==Skirmish.Load,
+                "Truck did not resume at the open bay after the claims expired");
+        }
+
         static void Docks()
         {
             var game=new Skirmish(Vale.Load());
@@ -696,12 +744,15 @@ namespace Siltline.Editor
             // The first trip may only open the road: follow trips until one carries stores.
             var run=fob.Run;
             var used=open;
+            Vector2? promised=null;
             int cargo=0;
             // Measure actual wheel travel, independently of the gear flag.
             float backing=0;
             bool unloading=false;
             for (int t=0;t<360*20 && fob.Ammo==0;t++)
             {
+                if (run.State==Freight.Loading) promised=null;
+                else promised??=run.Bay;
                 unloading=run.State==Freight.Unloading;
                 if (unloading)
                 {
@@ -718,12 +769,12 @@ namespace Siltline.Editor
             }
             Require(unloading && cargo>0 && fob.Ammo>0 && fob.Ammo<=cargo && run.Bay==null,
                 $"{fob.Ammo} stores at the FOB from a load of {cargo}, truck {run.State} / {run.Reason}, bay {run.Bay}");
-            Require(used==open,$"truck took {used}, not the open rear bay {open}");
+            Require(used==promised,$"truck unloaded at {used} after claiming {promised}");
             for (int t=0;t<120*20 && run.State!=Freight.Loading;t++) game.Tick();
             Require(run.AtHome && Vector2.Distance(run.Position,run.Home)<=SupplyRun.DockReach,
                 $"truck never came back to load: {run.State} at {run.Position}, pad {run.Home} / {run.Reason}");
 
-            // The rear bay is built over while the truck is away.
+            // The chosen bay is built over while the truck is away.
             roads.Block(used,3,Travel.Wheel);
             Require(!roads.Free(used,Travel.Wheel) && game.DropPoint(fob,out var next) && next!=used,
                 "no fallback drop point for a blocked bay");
@@ -746,7 +797,7 @@ namespace Siltline.Editor
                 Vector2.Distance(run.Position,run.Home)<=SupplyRun.DockReach,
                 $"truck could not return after construction covered {pickup}: {run.State} at {run.Position}, new pad {run.Home}");
             Require(run.Deliveries==trips+1 && fob.Ammo>stock,
-                $"no delivery after the rear bay was blocked: {run.State} / {run.Reason} from {run.Position} via {run.Bay} load {run.Cargo} trips {trips} -> {run.Deliveries} stock {stock} -> {fob.Ammo}");
+                $"no delivery after the chosen bay was blocked: {run.State} / {run.Reason} from {run.Position} via {run.Bay} load {run.Cargo} trips {trips} -> {run.Deliveries} stock {stock} -> {fob.Ammo}");
         }
 
         static float ReverseTravel(float prior,Vector2 from,Vector2 to,Vector2 facing)
@@ -798,19 +849,23 @@ namespace Siltline.Editor
             var f=game.Company;
             var (_,post)=Network(game,f,PostRoster.Empty);
             var roads=game.Map.Routes;
-            Require(roads.Nearest(f.Yard+new Vector2(f.Side*16,10),Travel.Wheel,out var park),"nowhere to stage a truck");
+            // Approach from the opposite side of the outpost to the home yard.
+            var park=post.Position+Vector2.right*36;
+            Require(roads.Cruise(park,post.Position+Vector2.right*10,avoidTrench:true),"outpost approach is obstructed");
             var carrier=game.StageCheck(1,Role.Hauler,park);
+            carrier.Leader.Facing=Vector2.left;
             carrier.Reserve=carrier.Capacity;
             var truck=game.Groups[carrier.Id];
             var bays=new List<Vector2>();
             game.Bays(f,post,bays);
             foreach (var bay in bays)
                 Require(!roads.InTrench(bay) && (bay-post.Host.Door).sqrMagnitude>=25,"outpost bay in the trench or across the door");
-            Require(game.DropPoint(post,out var rear),"no drop point at the outpost");
             Require(game.AssignSupply(truck,f.Sites[0],post)==null,"supply order refused");
             var line=game.SupplyFor(truck);
             for (int t=0;t<400 && line.Bay==null;t++) game.Tick();
-            Require(line.Bay==rear,$"truck sent to {line.Bay}, not the rear bay {rear}: {line.Status}");
+            Require(line.Bay==post.Position+Vector2.right*10 && roads.BayTaken(line.Bay.Value,null),
+                $"truck missed the open face of the outpost from {park}: {line.Bay} / {line.Status}");
+            var chosen=line.Bay.Value;
 
             game.SetPriority(post,Urgency.Paused);
             Advance(game,6);
@@ -819,17 +874,17 @@ namespace Siltline.Editor
                 "paused truck kept driving or handed over stores");
             game.SetPriority(post,Urgency.Normal);
             for (int t=0;t<400 && line.Bay==null;t++) game.Tick();
-            Require(line.Bay==rear && line.Balked==null,"a pause by order was counted against the rear bay");
+            Require(line.Bay==chosen && line.Balked==null,"a pause by order was counted against the chosen bay");
             // A driver who actually stopped short for five seconds should retry at a different bay.
             game.SetPriority(post,Urgency.Paused);
             Advance(game,2);
             game.SetPriority(post,Urgency.Normal);
             line.BayAt=game.Ticks-100;
-            line.Bay=rear;
+            line.Bay=chosen;
             line.RetryAt=game.Ticks;
-            for (int t=0;t<400 && (line.Bay==null || line.Bay==rear);t++) game.Tick();
-            Require(line.Balked==rear && line.Bay is Vector2 second && second!=rear && bays.Contains(second),
-                $"truck stopped short of {rear} was sent to {line.Bay} ({line.Status})");
+            for (int t=0;t<400 && (line.Bay==null || line.Bay==chosen);t++) game.Tick();
+            Require(line.Balked==chosen && line.Bay is Vector2 second && second!=chosen && bays.Contains(second),
+                $"truck stopped short of {chosen} was sent to {line.Bay} ({line.Status})");
 
             float backing=0;
             for (int t=0;t<240*20 && carrier.Reserve>0 && post.Ammo<post.Goal;t++)
