@@ -765,7 +765,9 @@ namespace Siltline
         bool CanLand(Battlefield map,Vector2 end,Vector2 dir,int tick)
         {
             var front=end+dir*.72f;
-            if (InTrench && map.CutWeight(front+dir*Battlefield.TrenchFloorRadius)<Battlefield.TrenchFloor) return false;
+            // InTrench clears during a march, and a second cut can hide a bank between samples.
+            if (map.CutWeight(Position)>=Battlefield.TrenchFloor &&
+                !TrenchWalk.OnFloor(map,Position,front+dir*Battlefield.TrenchFloorRadius)) return false;
             float height=map.Elevation(Position);
             if (Mathf.Abs(map.Elevation(end)-height)>.45f ||
                 Mathf.Abs(map.Elevation((Position+end)*.5f)-height)>.45f ||
