@@ -116,7 +116,7 @@ namespace Siltline
         readonly UniversalAdditionalLightData sunlight;
         readonly Texture2D cloudCover;
         Vector2 cloudOffset;
-        float cloudTime;
+        float? sceneryTime;
         static readonly int RiverTime = Shader.PropertyToID("_RiverTime");
         static readonly int GlassDrift = Shader.PropertyToID("_SiltlineGlassDrift");
         static readonly int FieldTime = Shader.PropertyToID("_FieldTime");
@@ -136,6 +136,8 @@ namespace Siltline
         bool crownsChanged;
         internal const int BatchSize=511;
         readonly Matrix4x4[] windBatch = new Matrix4x4[BatchSize];
+        (float size,float pixels,bool showPrints) snowView;
+        float plantDetail;
         int plantMask=-1;
         (Matrix4x4 eye,Matrix4x4 projection,float size,float width) plantView;
 
@@ -168,6 +170,7 @@ namespace Siltline
             public readonly bool Grass, Tree, Brush, Floating;
             public bool InRange(float detail) => (!Grass || detail<=GrassLimit) && (!Brush || detail<=BrushLimit);
             public Matrix4x4[] Visible;
+            public bool Dirty;
             public int Count;
             public int Falling;
             public Bounds FallBounds;
@@ -729,6 +732,17 @@ namespace Siltline
             }
             if (count!=field.Width/Size*(field.Height/Size))
                 throw new System.InvalidOperationException($"Incomplete landscape: {count} ground tiles");
+
+            // Compare cached roots with a fresh pass after travel or excavation.
+            if (plantView.size==0) return;
+            var visible=plants.Values.Where(group=>GeometryUtility.TestPlanesAABB(planes,group[0].Bounds))
+                .SelectMany(group=>group).Where(batch=>batch.Kind.InRange(plantDetail)).ToLookup(batch=>batch.Kind);
+            foreach (var kind in kinds.Values)
+            {
+                if (kind.Tree && plantView.size<Cutaway) continue;
+                if (!visible[kind].SelectMany(batch=>batch.Poses).SequenceEqual(kind.Visible.Take(kind.Count)))
+                    throw new System.InvalidOperationException($"Stale scenery on the ground: {kind.Mesh.name}");
+            }
         }
 
         // Subdivide the survey before digging. A cut at one corner must not move
@@ -947,11 +961,12 @@ namespace Siltline
                     var m = poses[i];
                     var at = new Vector2(m.m03,m.m23);
                     if (at.x >= low.x && at.x <= high.x && at.y >= low.y && at.y <= high.y && field.CutWeight(at) > 0) continue;
-                    poses[kept++] = m;
+                    if (kept!=i) poses[kept]=m;
+                    ++kept;
                 }
                 if (kept == poses.Count) continue;
                 poses.RemoveRange(kept,poses.Count-kept);
-                plantMask = -1;
+                OnRemoval(list,b.Kind);
             }
         }
 
@@ -994,11 +1009,19 @@ namespace Siltline
                             90-Mathf.Atan2(slope,reach)*Mathf.Rad2Deg));
                     }
                     batch.Poses.RemoveAt(i);
-                    plantMask=-1;
+                    OnRemoval(batches,kind);
                     break;
                 }
             }
             if (kind.Tree) ClearCrown(prop);
+        }
+
+        void OnRemoval(List<Batch> groups,Kind kind)
+        {
+            // An offscreen patch contributes no poses until it enters the frame.
+            if (!groups[0].InFrame || kind.Count==0) return;
+            kind.Dirty=true;
+            plantMask=-1;
         }
 
         // Erase at the root so both overhead and projected shade disappear.
@@ -1078,11 +1101,13 @@ namespace Siltline
                     continue;
                 }
                 if (!f.kind.InRange(size)) continue;
+                Vector3 root=f.pose.GetColumn(3);
+                var bounds=new Bounds(root,Vector3.one*40);
+                if (!GeometryUtility.TestPlanesAABB(planes,bounds)) continue;
                 float t=Mathf.Clamp01(age/f.duration);
                 float bounce=Mathf.Clamp01((age-f.duration)/.3f);
                 float angle=f.angle*t*(.24f+.76f*t)-4*Mathf.Sin(bounce*Mathf.PI);
                 var pose=f.pose;
-                Vector3 root=pose.GetColumn(3);
                 pose.SetColumn(3,new Vector4(0,0,0,1));
                 pose=Matrix4x4.Rotate(Quaternion.AngleAxis(angle,Vector3.Cross(Vector3.up,f.dir)))*pose;
                 pose.m03=root.x;
@@ -1092,8 +1117,6 @@ namespace Siltline
                 pose.m10*=1-sink; pose.m11*=1-sink; pose.m12*=1-sink;
                 pose.m13-=sink*.2f;
                 var kind=f.kind;
-                var bounds=new Bounds(root,Vector3.one*40);
-                if (!GeometryUtility.TestPlanesAABB(planes,bounds)) continue;
                 if (kind.Falling==0) kind.FallBounds=bounds;
                 else kind.FallBounds.Encapsulate(bounds);
                 // Each transient replaces a removed pose, so the original capacity suffices.
@@ -1146,38 +1169,7 @@ namespace Siltline
                 var gust=gusts[i];
                 if (tick<gust.born || (tick-gust.born)*Skirmish.Step>=.56f+.046f*gust.radius) gusts.RemoveAt(i);
             }
-            if (field.Layout.Id==District.Frostmill)
-            {
-                Trenches.HarborTime(phase);
-                Trenches.LiftTime(phase);
-            }
-            if (sunlight)
-            {
-                // Turn the cloud projection about the valley centre. Integrate
-                // only this frame's wind, so a new sun angle cannot rotate
-                // several minutes of accumulated displacement across the map.
-                var center=new Vector3(field.Width*.5f,0,field.Height*.5f);
-                var light=sun.transform;
-                cloudOffset+=(Vector2)light.InverseTransformDirection(Breeze)*(phase-cloudTime);
-                cloudTime=phase;
-                sunlight.lightCookieOffset=(Vector2)light.InverseTransformPoint(center)+cloudOffset;
-            }
-            // Reflected cloud layer follows the same wind and pause clock as the sun cookie.
-            Shader.SetGlobalVector(GlassDrift,new Vector4(Breeze.x,Breeze.z,0,0)*phase);
-            if (water) water.SetFloat(RiverTime,phase);
-            turf.SetFloat(FieldTime,phase);
-            foreach (var mill in mills)
-            {
-                float offset=mill.rotor.position.x;
-                mill.rotor.rotation=mill.bearing*Quaternion.Euler(0,0,phase*25+offset+4*Mathf.Sin(phase+offset));
-            }
-            if (northBoat)
-            {
-                Swim(outerSwan,OuterRipple,phase*.097f,8.6f);
-                Swim(innerSwan,InnerRipple,phase*.097f-.14f,4.8f);
-                Sail(northBoat,NorthWake,phase,150,30,phase*.062f);
-                Sail(southBoat,SouthWake,phase,75,21,phase*.078f+2.65f);
-            }
+            AnimateScenery(phase);
             long rebuilt=Timings.Now;
             while (renderedClearings<field.Cleared.Count)
                 RemoveScenery(renderedClearings++,tick,game.Viewer);
@@ -1194,14 +1186,18 @@ namespace Siltline
                 // The ground is drawn at the pipeline's render scale, so each
                 // drawn pixel covers more ground than a screen pixel.
                 var pipeline=UniversalRenderPipeline.asset;
-                float scale=pipeline?pipeline.renderScale:1;
-                turf.SetFloat(PowderWeight,PowderRelief(size,camera.pixelHeight*scale));
-                // Keep prints clear through four default wheel steps out
-                // from opening. Groove tilt softens sooner than colour.
-                float contact=Mathf.SmoothStep(0,1,Mathf.InverseLerp(52,44,size));
-                float groove=Mathf.SmoothStep(1,0,Mathf.InverseLerp(18,68,size));
-                turf.SetVector(ContactWeight,new Vector4(contact,groove,0,0));
-                Snow.View(planes,contact>0);
+                float pixels=camera.pixelHeight*(pipeline?pipeline.renderScale:1);
+                if (size!=snowView.size || pixels!=snowView.pixels)
+                {
+                    turf.SetFloat(PowderWeight,PowderRelief(size,pixels));
+                    // Keep prints clear through four default wheel steps out
+                    // from opening. Groove tilt softens sooner than colour.
+                    float contact=Mathf.SmoothStep(0,1,Mathf.InverseLerp(52,44,size));
+                    float groove=Mathf.SmoothStep(1,0,Mathf.InverseLerp(18,68,size));
+                    turf.SetVector(ContactWeight,new Vector4(contact,groove,0,0));
+                    snowView=(size,pixels,contact>0);
+                }
+                Snow.View(planes,snowView.showPrints);
             }
             if (falls.Count!=0) CollectFalls(detail,tick);
             var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };
@@ -1296,6 +1292,46 @@ namespace Siltline
             }
         }
 
+        void AnimateScenery(float phase)
+        {
+            bool newTime=phase!=sceneryTime;
+            if (sunlight)
+            {
+                // Turn the cloud projection about the valley centre. Integrate
+                // only this frame's wind, so a new sun angle cannot rotate
+                // several minutes of accumulated displacement across the map.
+                var center=new Vector3(field.Width*.5f,0,field.Height*.5f);
+                var light=sun.transform;
+                if (newTime)
+                    cloudOffset+=(Vector2)light.InverseTransformDirection(Breeze)*(phase-(sceneryTime??0));
+                sunlight.lightCookieOffset=(Vector2)light.InverseTransformPoint(center)+cloudOffset;
+            }
+            // Reflected cloud layer follows the same wind and pause clock as the sun cookie.
+            Shader.SetGlobalVector(GlassDrift,new Vector4(Breeze.x,Breeze.z,0,0)*phase);
+            // Local scenery follows the field clock. Lighting can change during pause.
+            if (!newTime) return;
+            sceneryTime=phase;
+            if (field.Layout.Id==District.Frostmill)
+            {
+                Trenches.HarborTime(phase);
+                Trenches.LiftTime(phase);
+            }
+            if (water) water.SetFloat(RiverTime,phase);
+            turf.SetFloat(FieldTime,phase);
+            foreach (var mill in mills)
+            {
+                float offset=mill.rotor.position.x;
+                mill.rotor.rotation=mill.bearing*Quaternion.Euler(0,0,phase*25+offset+4*Mathf.Sin(phase+offset));
+            }
+            if (northBoat)
+            {
+                Swim(outerSwan,OuterRipple,phase*.097f,8.6f);
+                Swim(innerSwan,InnerRipple,phase*.097f-.14f,4.8f);
+                Sail(northBoat,NorthWake,phase,150,30,phase*.062f);
+                Sail(southBoat,SouthWake,phase,75,21,phase*.078f+2.65f);
+            }
+        }
+
         void DrawTrees(in RenderParams settings, Kind kind,int total,float level,float phase)
         {
             var middle=kind.Far ? kind.Far : kind.Mesh;
@@ -1345,10 +1381,10 @@ namespace Siltline
         {
             var view=(camera.worldToCameraMatrix,camera.projectionMatrix,size,size*camera.aspect);
             int mask=(size<Cutaway ? 1 : 0) | (detail<=GrassLimit ? 2 : 0) | (detail<=BrushLimit ? 4 : 0);
-            bool rebuild=mask!=plantMask;
             bool moved=!plantView.Equals(view);
-            if (!moved && !rebuild) return;
+            if (!moved && mask==plantMask) return;
             plantMask=mask;
+            bool cutaway=moved && (size<Cutaway || plantView.size<Cutaway);
             if (moved)
             {
                 plantView=view;
@@ -1357,29 +1393,36 @@ namespace Siltline
                 {
                     var patch=groups[0];
                     bool visible=GeometryUtility.TestPlanesAABB(planes,patch.Bounds);
-                    if (visible!=patch.InFrame) rebuild=true;
+                    if (visible==patch.InFrame) continue;
                     patch.InFrame=visible;
+                    foreach (var batch in groups) batch.Kind.Dirty=true;
                 }
             }
-            if (rebuild || size<Cutaway) Collect(camera,detail,rebuild);
+            bool collect=false;
+            foreach (var kind in kinds.Values)
+            {
+                bool inRange=kind.InRange(detail);
+                kind.Dirty=inRange && (kind.Dirty || !kind.InRange(plantDetail) || kind.Tree && cutaway);
+                if (!inRange || kind.Dirty) kind.Count=0;
+                collect|=kind.Dirty;
+            }
+            plantDetail=detail;
+            if (collect) Collect(camera);
         }
 
-        void Collect(Camera camera,float detail,bool rebuild)
+        void Collect(Camera camera)
         {
             float size=plantView.size, width=plantView.width;
             // Ease the inspection cutaway closed in world metres. Scenery
             // quality must not change which trunks hide a selected unit.
             float opening=4.1f*Mathf.SmoothStep(1,0,Mathf.InverseLerp(9,Cutaway,size));
-            foreach (var kind in kinds.Values)
-                if (rebuild || kind.Tree) kind.Count=0;
             foreach (var groups in plants.Values)
             {
                 if (!groups[0].InFrame) continue;
                 foreach (var batch in groups)
                 {
                     var kind = batch.Kind;
-                    if (!rebuild && !kind.Tree) continue;
-                    if (!kind.InRange(detail)) continue;
+                    if (!kind.Dirty) continue;
                     if (kind.Count == 0) kind.Bounds = batch.Bounds;
                     else kind.Bounds.Encapsulate(batch.Bounds);
                     if (!kind.Tree || opening<=0)
@@ -1397,6 +1440,7 @@ namespace Siltline
                     }
                 }
             }
+            foreach (var kind in kinds.Values) kind.Dirty=false;
         }
 
         public void Dispose()
