@@ -599,7 +599,7 @@ namespace Siltline
                 Role.Line => 80, Role.Scout => 95, Role.Guard => 100,
                 Role.Sniper => SniperRange, Role.Specialist => 70,
                 // Support crews carry rifles to defend themselves close in.
-                Role.Medic or Role.Engineer or Role.Mortar or Role.Drone => 40, _ => 0
+                Role.Medic or Role.Mortar or Role.Drone => 40, _ => 0
             };
             return gunner && range>0 ? range+14 : range;
         }
