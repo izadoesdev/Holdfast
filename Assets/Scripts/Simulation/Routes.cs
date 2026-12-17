@@ -125,6 +125,21 @@ namespace Siltline
         internal bool ClearStrideArea(Vector2 at) => Size.Inside(at,PassageReach) &&
             !checkPassage[(int)at.y/Side*Across+(int)at.x/Side];
 
+        bool UnmarkedPassage(int x,int y,int ex,int ey)
+        {
+            // Around reserves cells without marking the permanent passage grid.
+            int span=Math.Max(Math.Abs(ex-x),Math.Abs(ey-y));
+            if (span<Side || temporary.Count!=0) return false;
+            int left=Math.Min(x,ex)/Side, right=Math.Max(x,ex)/Side;
+            int bottom=Math.Min(y,ey)/Side, top=Math.Max(y,ey)/Side;
+            // The box includes both sides of every corner. Walk long diagonals directly.
+            if ((right-left+1)*(top-bottom+1)>=span) return false;
+            for (int j=bottom;j<=top;j++)
+            for (int i=left;i<=right;i++)
+                if (checkPassage[j*Across+i]) return false;
+            return true;
+        }
+
         internal void Wall(Vector2 a,Vector2 b)
         {
             // A cardinal edge can pass up to half a metre closer to a round
@@ -306,6 +321,7 @@ namespace Siltline
             if (((blocked[cell]|blocked[end])&mask)!=0 ||
                 (blocked[cell]&near)!=0 && !ClearWalls(cell,a,b,ref last)) return false;
             if (x == ex && y == ey) return true;
+            if (mode==Travel.Foot && UnmarkedPassage(x,y,ex,ey)) return true;
             int stepX = b.x >= a.x ? 1 : -1, stepY = b.y >= a.y ? 1 : -1;
             // Rounding each crossing to a float can split an exact corner
             // into two steps, skipping one of the two neighbouring cells.

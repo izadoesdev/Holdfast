@@ -660,6 +660,25 @@ namespace Siltline.Editor
             clear.Block(barrier,2,Travel.Foot);
             Compare(nav,clear,Travel.Foot);
 
+            // The detour exists only during Around. The whole strip starts unmarked.
+            var west=new Vector2(80.5f,128.5f);
+            var east=west+Vector2.right*32;
+            var middle=(west+east)*.5f;
+            clear.NewTick();
+            Check(clear.OpenSegment(west,east,Travel.Foot) &&
+                clear.Around(west,east,middle,Vector2.right,Travel.Foot,path,pedestrian:true) && path.Count>1 &&
+                clear.OpenSegment(east,west,Travel.Foot),"temporary pedestrian lost or left in a clear strip");
+            var diagonal=west+Vector2.one*32;
+            var corner=west+new Vector2(16,15);
+            clear.Scenery(corner,0,Travel.Foot,false);
+            Check(!clear.OpenSegment(west,diagonal,Travel.Foot) && !clear.OpenSegment(diagonal,west,Travel.Foot),
+                "foot route clipped the blocked side of a block corner");
+            clear.Scenery(corner,0,Travel.Foot,true);
+            Check(clear.OpenSegment(west,diagonal,Travel.Foot),"cleared block corner stayed closed");
+            clear.Wall(middle-Vector2.up,middle+Vector2.up);
+            Check(!clear.OpenSegment(west,east,Travel.Foot) && !clear.OpenSegment(east,west,Travel.Foot),
+                "wall across an unmarked strip did not stop walkers");
+
             // An obstacle just west of x=24 changes wheel clearance in the
             // next block. Only nav previews before the obstacle goes in.
             start=new Vector2(9.5f,23.5f);
