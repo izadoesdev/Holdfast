@@ -1327,7 +1327,7 @@ namespace Siltline
             if (k.yKey.wasPressedThisFrame && !k.altKey.isPressed && Game.Own.Offers(Tech.Reaper)) { ToggleAir(); return; }
             if (k.escapeKey.wasPressedThisFrame)
             {
-                if (Aiming) { ReleasePointer(); return; }
+                if (Aiming || draggingMap && hud.SupplyOpen) { ReleasePointer(); return; }
                 if (House!=null) { House=null; return; }
                 // Back out of the active interaction before clearing its selection.
                 if (Mode!=Tool.Select || Dragging || draggingMap) { Cancel(); return; }

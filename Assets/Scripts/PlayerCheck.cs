@@ -1681,6 +1681,19 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,sniper.Id));
                 yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Supply));
                 Require(hud.HasPanelControl(Action.QuickSupply,0)?null:"Active Supply tab reset the draft");
+                var empty=pan;
+                while (empty.x>center.x && hud.Hit(empty,out _).action!=Action.Map) empty.x-=16;
+                Point(mouse,empty,left:true);
+                yield return null;
+                Point(mouse,empty-Vector2.right*32,left:true);
+                yield return null;
+                Require(field.DraggingMap ? null : "Supply pan did not capture the draft map");
+                yield return Escape();
+                Point(mouse,empty);
+                yield return null;
+                Require(!field.DraggingMap && hud.SupplyOpen && hud.HasPanelControl(Action.QuickSupply,0) &&
+                    game.SupplyFor(hauler)==assigned && field.Rig.Focus==fieldFocus ?
+                    null : "Escaping a Supply pan discarded the reroute draft or moved the field");
                 yield return Escape();
                 Require(hud.SupplyOpen && game.SupplyFor(hauler)==assigned && hud.HasPanelControl(Action.EditSupply,0)
                     ?null:"Escape should discard only the route preview");
