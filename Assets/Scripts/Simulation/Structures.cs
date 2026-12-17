@@ -136,6 +136,9 @@ namespace Siltline
             return Window(post);
         }
 
+        internal Vector2 PortOrigin(int post) =>
+            CanAdapt ? Port(post)-facings[post]*PortSetback : Port(post);
+
         bool DoorPost(int post) => sides[post]==0 && !HasPorch && Storey(post)==0 &&
             Mathf.Abs(ToLocal(posts[post]).x)<DoorHalfWidth;
 

@@ -54,7 +54,8 @@ namespace Siltline.Editor
                 var port=house.Port(i);
                 var normal=house.Facing(i);
                 var along=Vector2.Perpendicular(normal);
-                Require(house.Contains(port-normal*.01f) && !house.Contains(port+normal*.01f) &&
+                Require(house.Contains(house.PortOrigin(i)) && !house.Faces(i,house.PortOrigin(i)) &&
+                    house.Contains(port-normal*.01f) && !house.Contains(port+normal*.01f) &&
                     house.Faces(i,port+normal*.05f) && !house.Faces(i,port-normal*.05f),
                     "blind strip or sight through the wall");
                 if (house.IsRoof(i)) roof=i;
@@ -266,7 +267,8 @@ namespace Siltline.Editor
             var gun=b.Holders[1];
             var rear=b.Holders[3];
             var point=b.Port(1)+b.Facing(1)*19+Vector2.right*7;
-            Require(gun.OnGun && Mathf.Abs(b.ToLocal(b.Port(1)).x)<.01f && new Look(gun,tick).Sees(map,point,1.59f),
+            Require(gun.OnGun && b.PortOrigin(1)==b.Port(1) && Mathf.Abs(b.ToLocal(b.Port(1)).x)<.01f &&
+                new Look(gun,tick).Sees(map,point,1.59f),
                 "gunner missed the centre slit");
             for (int i=0;i<5;i++)
                 Require(b.Holders[i].AtPost && !b.Faces(i,b.Center+Vector2.right*20) &&
