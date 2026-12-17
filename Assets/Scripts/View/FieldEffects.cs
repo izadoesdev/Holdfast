@@ -61,7 +61,7 @@ namespace Siltline
         const int PuffCount = 16;
         readonly Vector3[] puffRight = new Vector3[PuffCount], puffUp = new Vector3[PuffCount];
         readonly Vector3[] rim = new Vector3[9];
-        (int shape,bool cut)[] wallStates=new (int,bool)[64];
+        (int shape,bool cut,bool changed,bool geometry)[] wallStates=new (int,bool,bool,bool)[64];
         int cursor, pending, scarCursor, scarPending, nextMote, moteSpan;
         bool swept;
         int firedThrough=-1;
@@ -2419,32 +2419,39 @@ namespace Siltline
         void RefreshWalls(FieldView field,int count)
         {
             if (wallStates.Length<count) System.Array.Resize(ref wallStates,count+16);
+            bool any=false;
             for (int i=0;i<count;i++)
             {
-                var state=field.WallState(i);
-                var prior=wallStates[i];
-                if (state==prior) continue;
-                wallStates[i]=state;
-                int owner=i+1;
-                Vector3 lastCenter=default;
-                float available=-1;
-                for (int q=0;q<ScarCount;q++)
+                var (shape,cut)=field.WallState(i);
+                ref var state=ref wallStates[i];
+                bool geometry=shape!=state.shape;
+                state=(shape,cut,geometry || cut!=state.cut,geometry);
+                any|=state.changed;
+            }
+            if (!any) return;
+            int lastOwner=0;
+            Vector3 lastCenter=default,lastNormal=default;
+            float available=0;
+            for (int q=0;q<ScarCount;q++)
+            {
+                ref var stamp=ref wallStamps[q];
+                int id=stamp.Owner-1;
+                if ((uint)id>=(uint)count || !wallStates[id].changed) continue;
+                var state=wallStates[id];
+                if (state.geometry)
                 {
-                    ref var stamp=ref wallStamps[q];
-                    if (stamp.Owner!=owner) continue;
-                    int n=q*4;
-                    if (state.shape!=prior.shape)
+                    if (lastOwner!=stamp.Owner || !stamp.Surface.Equals(lastCenter) || !stamp.Normal.Equals(lastNormal))
                     {
-                        if (available<0 || !stamp.Surface.Equals(lastCenter))
-                        {
-                            lastCenter=stamp.Surface;
-                            available=field.WallClearance(i,stamp.Surface,stamp.Normal);
-                        }
-                        if (available<stamp.Radius) stamp.Owner=0;
+                        lastOwner=stamp.Owner;
+                        lastCenter=stamp.Surface;
+                        lastNormal=stamp.Normal;
+                        available=field.WallClearance(id,lastCenter,lastNormal);
                     }
-                    scarTint[n].a=scarTint[n+1].a=state.cut || stamp.Owner==0 ? (byte)0 : stamp.Alpha;
-                    swept=true;
+                    if (available<stamp.Radius) stamp.Owner=0;
                 }
+                int n=q*4;
+                scarTint[n].a=scarTint[n+1].a=state.cut || stamp.Owner==0 ? (byte)0 : stamp.Alpha;
+                swept=true;
             }
         }
 

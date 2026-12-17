@@ -203,6 +203,8 @@ namespace Siltline
             public Renderer StandingUpper => Data.Damaged && UpperDamaged ? UpperDamaged : UpperShell;
             const int FractureSteps=32;
             public int Fracture;
+            public WallSurface LowerWall,UpperWall;
+            public int WallRevision;
             int damageStage;
             public int Opened;
             public Mesh LowerPanes, UpperPanes;
@@ -274,6 +276,7 @@ namespace Siltline
             // door heads, stairs and floors people are still standing on.
             public void Settle(bool detailed,ConstructionKit kit,Battlefield map)
             {
+                if (Data.Collapsed) LowerWall=UpperWall=null;
                 int level=Data.Collapsed ? 0 : Mathf.FloorToInt((1-Data.Integrity)*FractureSteps);
                 if (level==Fracture && (level==0 || damageStage==Data.Stage)) return;
                 // At map scale use the authored stages. Repair and collapse
@@ -340,10 +343,12 @@ namespace Siltline
                 }
                 part.copy.vertices=part.buffer;
                 part.copy.RecalculateBounds();
+                if (renderer==StandingLower || renderer==StandingUpper) ++WallRevision;
             }
 
             public void Clear()
             {
+                LowerWall=UpperWall=null;
                 foreach (var pair in Broken)
                 {
                     if (pair.Key && pair.Key.sharedMesh==pair.Value.copy) pair.Key.sharedMesh=pair.Value.original;
@@ -351,6 +356,25 @@ namespace Siltline
                 }
                 Broken.Clear();
                 damageStage=0;
+            }
+        }
+
+        sealed class WallSurface
+        {
+            Mesh source;
+            Matrix4x4 world;
+            int revision;
+            readonly List<Vector3> vertices=new();
+
+            public List<Vector3> Points(Mesh mesh,Matrix4x4 matrix,int shape)
+            {
+                if (source==mesh && revision==shape && world.Equals(matrix)) return vertices;
+                mesh.GetVertices(vertices);
+                for (int i=0;i<vertices.Count;i++) vertices[i]=matrix.MultiplyPoint3x4(vertices[i]);
+                source=mesh;
+                world=matrix;
+                revision=shape;
+                return vertices;
             }
         }
 
@@ -1021,7 +1045,9 @@ namespace Siltline
         }
 
         readonly List<Vector3> wallVertices=new();
-        readonly List<int> wallIndices=new();
+        // Bend changes positions only. Instances and their deformed copies
+        // keep the original single-submesh triangle order from PrepareCut.
+        readonly Dictionary<Mesh,int[]> wallTopology=new();
         readonly HashSet<(Vector2,Vector2)> wallEdges=new();
 
         // Project only exterior triangles into the impact plane. Opposing edges
@@ -1035,22 +1061,24 @@ namespace Siltline
             // split need not coincide, particularly after deformation.
             var ground=b.StandingLower;
             var upper=b.StandingUpper;
-            foreach (var (filter,original,_,_) in b.Sections)
+            foreach (var (filter,original,_,upstairs) in b.Sections)
             {
                 if ((!ground || filter.transform!=ground.transform) && (!upper || filter.transform!=upper.transform)) continue;
                 var mesh=b.Broken.TryGetValue(filter,out var part) ? part.copy : original;
-                mesh.GetVertices(wallVertices);
-                mesh.GetTriangles(wallIndices,0);
-                var world=filter.transform.localToWorldMatrix;
+                if (!wallTopology.TryGetValue(original,out var wallIndices))
+                    wallTopology.Add(original,wallIndices=original.triangles);
+                var cache=upstairs ? (b.UpperWall??=new()) : (b.LowerWall??=new());
+                var points=cache.Points(mesh,filter.transform.localToWorldMatrix,b.WallRevision);
                 var right=Vector3.Cross(Vector3.up,normal);
-                for (int i=0;i<wallVertices.Count;i++)
+                wallVertices.Clear();
+                foreach (var point in points)
                 {
-                    var d=world.MultiplyPoint3x4(wallVertices[i])-at;
-                    wallVertices[i]=new Vector3(Vector3.Dot(d,right),d.y,Vector3.Dot(d,normal));
+                    var d=point-at;
+                    wallVertices.Add(new Vector3(Vector3.Dot(d,right),d.y,Vector3.Dot(d,normal)));
                 }
                 wallEdges.Clear();
                 bool supported=false;
-                for (int i=0;i<wallIndices.Count;i+=3)
+                for (int i=0;i<wallIndices.Length;i+=3)
                 {
                     var p=wallVertices[wallIndices[i]];
                     var q=wallVertices[wallIndices[i+1]];
@@ -1087,7 +1115,7 @@ namespace Siltline
         {
             var b=buildings[id];
             // Roof-only movement leaves the backing for wall marks unchanged.
-            int shape=b.Data.Collapsed ? -1 : !b.Data.Damaged ? 0 : b.Data.HasTerrace ? 1 : 1+b.Fracture;
+            int shape=b.Data.Collapsed ? -1 : !b.Data.Damaged ? 0 : 1+b.WallRevision;
             return (shape,b.Inspecting || b.Cut>.02f);
         }
 

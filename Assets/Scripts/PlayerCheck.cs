@@ -3223,6 +3223,35 @@ namespace Siltline
                 Require(unchanged==!farm.Damaged ? null : $"Incorrect window light at integrity {health}");
             }
             Debug.Log("HOUSES window light survived minor damage, went out with the glass and returned on repair");
+
+            // Both facades lose their front upper corner in the same frame.
+            // Repair makes the plaster usable again without reviving old holes.
+            var walls=game.Structures.Where(b=>(b.Model is "Farm" or "Mill") &&
+                b.Integrity==1 && b.Fortification==0 && b.Inside==0).Take(2).ToArray();
+            bool UpperMark(Structure b)
+            {
+                var p=b.ToWorld(new Vector2(2.5f,-b.Half.y)).World(game.Map.Natural(b.Center)+4.6f);
+                var axis=(b.ToWorld(Vector2.down)-b.Center).World(0);
+                return field.View.MarkForCheck(new Shot(p+axis,p-axis,1,game.Ticks,false,true,Weapon.Rifle,
+                    Strike.Wall,wallId:b.Id),0);
+            }
+            foreach (var b in walls) Require(UpperMark(b) ? null : $"Missing upper plaster on {b.Name}");
+            var counts=walls.Select(b=>field.View.VisibleWallSectors(b.Id)).ToArray();
+            foreach (var b in walls) b.Integrity=.4f;
+            yield return null;
+            yield return posed;
+            for (int i=0;i<walls.Length;i++)
+            {
+                var b=walls[i];
+                Require(!UpperMark(b) && field.View.VisibleWallSectors(b.Id)<counts[i] ? null : $"Mark over breach on {b.Name}");
+                counts[i]=field.View.VisibleWallSectors(b.Id);
+                b.Integrity=1;
+            }
+            yield return null;
+            yield return posed;
+            for (int i=0;i<walls.Length;i++)
+                Require(field.View.VisibleWallSectors(walls[i].Id)==counts[i] && UpperMark(walls[i])
+                    ? null : $"Repair retained old wall marks or lost support on {walls[i].Name}");
         }
 
         // Build a base by hand the way a player does: the menu, the ghost under
