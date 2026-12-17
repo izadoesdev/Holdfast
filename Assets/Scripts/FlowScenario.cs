@@ -526,11 +526,6 @@ namespace Siltline
             var center=game.Towns[2].Center+rig.North*Town.Radius;
             IEnumerator FieldView(RenderTexture target,string name,Action panel)
             {
-                // Leave room for the floating map on the right. With Recruit
-                // open, the camera already centres the field beside the drawer.
-                float aspect=(float)target.width/target.height*rig.FieldViewport.width;
-                bool open=panel==Action.Ground;
-                rig.Frame(open ? center+rig.Right*(2*Town.Radius) : center,Mathf.Max(300,(open?600:540)/aspect));
                 for (int i=0;i<4;i++) yield return null;
                 Check(hud.OpenPanel==panel && hud.Pinned==MapLayer.Field && hud.TerritoryOpacity>0 &&
                     hud.GroundOpacity==hud.TerritoryOpacity && !field.View.RevealEnemies,
@@ -551,9 +546,13 @@ namespace Siltline
             foreach (var (target,suffix) in new[]{(compact,"Compact"),(small,"Small"),(desktop,"")})
             {
                 PlayerCheck.CaptureTarget(lens,target);
+                // Frame the five flags once, with room for Recruit on the right.
+                rig.Frame(center+rig.Right*100,Mathf.Max(350,760f*target.height/target.width));
                 yield return FieldView(target,"TownTerritory"+suffix,Action.Ground);
+                var steady=PlayerCheck.SteadyField(field);
                 yield return Tap(click:Action.Recruit);
                 yield return FieldView(target,"TownRecruit"+suffix,Action.Recruit);
+                steady("Recruit "+suffix);
                 var recruit=hud.ControlCenter(Action.Buy,(int)Role.Line);
                 Check(hud.Hit(recruit,out _)==(Action.Buy,(int)Role.Line),"covered recruit order "+suffix);
                 if (target==desktop && hud.Tab!=tab) yield return Tap(click:Action.Tab,id:tab);
@@ -565,15 +564,14 @@ namespace Siltline
             }
 
             yield return Tap(click:Action.PinLayer,id:(int)MapLayer.Control);
-            // The press folds the chart. On release the camera adopts the new
-            // inset, but the canvas still has the previous frame's flag positions.
+            // Resolve the field labels after the press folds the chart.
             Canvas.ForceUpdateCanvases();
             var town=game.Towns[0];
             string ViewState() => $"{town.Name} at {town.Center}, focus {rig.Focus}, span {rig.Span:F2}, "+
-                $"gliding {rig.Gliding}, camera/HUD inset {rig.Inset:F3}/{hud.Inset:F3}, panel {hud.OpenPanel}, "+
+                $"gliding {rig.Gliding}, HUD inset {hud.Inset:F3}, panel {hud.OpenPanel}, "+
                 $"pin {hud.Pinned}, opacity {hud.TerritoryOpacity:F2}";
             Check(!hud.ExpandedMap && hud.Pinned==MapLayer.Control && hud.TerritoryOpacity>0 &&
-                rig.Inset==hud.Inset && hud.Inset==0,"wide pin did not restore the full field: "+ViewState());
+                hud.Inset==0,"wide pin did not restore the full field: "+ViewState());
             yield return Tap(click:Action.TownLabel);
             Check(rig.Gliding,"flag click did not start navigation: "+ViewState());
             for (int i=0;i<90 && rig.Gliding;i++) yield return null;

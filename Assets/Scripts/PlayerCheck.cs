@@ -231,6 +231,25 @@ namespace Siltline
             Application.Quit();
         }
 
+        // Check both directions at an off-centre pixel. A lens offset can move
+        // the picture and the picked ground without touching Focus or Span.
+        internal static System.Action<string> SteadyField(FieldGame field)
+        {
+            var rig=field.Rig;
+            var lens=rig.Lens;
+            Vector2 cursor=lens.ViewportToScreenPoint(new Vector3(.37f,.54f));
+            var ground=rig.Intersect(cursor);
+            var mark=ground.World(field.Game.Map.Elevation(ground));
+            var pixel=lens.WorldToScreenPoint(mark);
+            var pose=(rig.Focus,rig.Bearing,rig.Pivot,rig.Span);
+            return window => {
+                var drift=Vector2.Distance(pixel,lens.WorldToScreenPoint(mark));
+                var miss=Vector2.Distance(ground,rig.Intersect(cursor));
+                Require(pose==(rig.Focus,rig.Bearing,rig.Pivot,rig.Span) && drift<.01f && miss<.001f ?
+                    null : $"{window} moved the field {drift:F4}px and cursor target {miss:F4}m");
+            };
+        }
+
         static void CheckOpening(FieldGame field)
         {
             var game=field.Game;
@@ -807,23 +826,30 @@ namespace Siltline
                     ? null : "New battle opened with management controls");
                 field.View.CheckGround();
                 Save(lens,target,"FieldStart");
+                var steady=SteadyField(field);
                 yield return Click(mouse,hud.ControlCenter(Action.Build));
+                steady("Build");
                 Save(lens,target,"BuildPanel");
                 float fullInset=hud.Inset;
                 var mapCenter=hud.ControlCenter(Action.Map);
                 yield return Click(mouse,hud.ControlCenter(Action.Back));
+                steady("Close Build");
                 Require(fullInset>0 && hud.Inset==0 && !hud.HasPanelControl(Action.Map,0) &&
                     !hud.HasPanelControl(Action.Tab,0)?null:"Closed panel kept hidden controls");
                 yield return PressKey(UnityEngine.InputSystem.Key.R);
+                steady("Recruit key");
                 Require(hud.Keys && hud.Tab==2 && hud.HasPanelControl(Action.Buy,(int)Role.Line) &&
                     hud.Inset==fullInset?null:"Recruit did not reopen the order grid");
                 yield return Escape();
+                steady("Close Recruit");
                 Require(!hud.Keys && hud.Inset<fullInset?null:"Esc did not return to field");
                 yield return Click(mouse,hud.ControlCenter(Action.Chart));
+                steady("District map");
                 Require(hud.ExpandedMap && hud.Inset==fullInset?null:"Map was clipped");
                 yield return Escape();
                 yield return Click(mouse,hud.ControlCenter(Action.Build));
                 Canvas.ForceUpdateCanvases();
+                steady("Reopen Build");
                 Require(hud.Inset==fullInset && hud.HasPanelControl(Action.Map,0) &&
                     hud.ControlCenter(Action.Map)==mapCenter &&
                     field.Paused && field.Game.Ticks==0?null:"Drawer round trip moved the map or advanced play");
@@ -936,7 +962,7 @@ namespace Siltline
                 var ahead=Vector2.MoveTowards(from,unit.Course[0],10);
                 field.Rig.Frame((from+ahead)*.5f,24);
                 for (int i=0;i<4;i++) yield return null;
-                bool Visible(Vector2 p) => field.Rig.FieldViewport.Contains(lens.WorldToViewportPoint(p.World(game.Map.Elevation(p))));
+                bool Visible(Vector2 p) => hud.FieldViewport.Contains(lens.WorldToViewportPoint(p.World(game.Map.Elevation(p))));
                 Require(!field.Selection.Contains(unit) && field.Hovered!=unit && from!=ahead &&
                     Visible(unit.Position) && Visible(from) && Visible(ahead)
                     ? null : $"Cannot see the unfocused first leg for {unit.Call}");
@@ -3130,7 +3156,7 @@ namespace Siltline
             Point(mouse,Screen(site));
             for (int i=0;i<40;i++) { Point(mouse,Screen(site)); yield return null; }
             Require(field.Invalid==null ? null : "Research preview refused: "+field.Invalid);
-            // The sidebar offsets the orthographic lens. Follow its rays back to the viewer.
+            // Follow the orthographic rays back to the viewer.
             Vector2 Viewer() => -lens.transform.forward.Ground().normalized;
             float CheckEntrance(Works type)
             {
@@ -3936,7 +3962,7 @@ namespace Siltline
             Debug.Log($"FLANK planned at {game.Seconds/60:F1} min: mark {plan.Mark}, fire {plan.FirePost}, wide {plan.FlankWay}, close {plan.FlankPost}");
             // Keep the company's two sections and the resident pair in view, as
             // a player would, at no more than three notches out from field zoom.
-            var middle=new Vector2(lens.pixelWidth*(1-field.Rig.Inset)*.5f,lens.pixelHeight*.5f);
+            var middle=lens.pixelRect.center;
             var red=game.Sections(-1);
             void Aim()
             {
@@ -4398,10 +4424,9 @@ namespace Siltline
             if (hud.UnitDetails) yield return Escape();
             order=group.Issued;
             yield return PressKey(UnityEngine.InputSystem.Key.T);
-            // The build drawer moves the centre of the playable field. Project
-            // the whole gesture through the lens the player now sees.
+            // Keep the full gesture on exposed ground beside the build drawer.
             var north=field.Rig.North;
-            field.Rig.Frame(center-north*6,18);
+            field.Rig.Frame(center-north*6+axis*4,18);
             Vector2 ScreenPoint(Vector2 p) => lens.WorldToScreenPoint(p.World(game.Map.Elevation(p)));
             var start=ScreenPoint(center-axis*10-north*2);
             var bend=center-north*10;
@@ -4681,7 +4706,7 @@ namespace Siltline
             var right=center+axis*7;
             game.Map.Fence(Works.Sandbags,right-axis-across*5,right-axis+across*4);
             rig.Frame(center,18);
-            var framing=(rig.Focus,rig.Bearing,rig.Span,rig.Inset);
+            var framing=(rig.Focus,rig.Bearing,rig.Span,lens.transform.position);
             var first=game.StageCheck(1,Role.Line,left-axis*3);
             yield return DigAndOccupy(field,target,first,left);
             var second=game.StageCheck(-1,Role.Line,right);
@@ -4722,7 +4747,7 @@ namespace Siltline
                 bool marked=field.View.HasGroundMark(subject.Landing.Ground());
                 if (!close)
                 {
-                    Require(framing==(rig.Focus,rig.Bearing,rig.Span,rig.Inset) && point.z>0 && lens.pixelRect.Contains(point)
+                    Require(framing==(rig.Focus,rig.Bearing,rig.Span,lens.transform.position) && point.z>0 && lens.pixelRect.Contains(point)
                         ? null : $"{moment.name} lost the impact at {point}");
                     Require(marked==(age>=0) && (!moment.wave.HasValue || wave==moment.wave)
                         ? null : $"{moment.name} at {subject.Landing}: wave={wave}, ground mark={marked}");
@@ -5283,7 +5308,7 @@ namespace Siltline
             {
                 field.Rig.Center(mid,true);
                 int notches=Mathf.RoundToInt(Mathf.Log(46/field.Rig.Span)/Mathf.Log(1.16f));
-                var middle=new Vector2(lens.pixelWidth*(1-field.Rig.Inset)*.5f,lens.pixelHeight*.5f);
+                var middle=lens.pixelRect.center;
                 if (notches!=0) field.Rig.Steer(1/60f,new CameraInput{ Wheel=-notches, Pointer=middle });
             }
             int counted=game.Ticks, cannon=0, autocannon=0, launcher=0;
@@ -5406,7 +5431,7 @@ namespace Siltline
             Save(lens,target,"SupportOnStation");
             var onStationBalance=game.Own.Supplies;
             yield return Click(mouse,hud.ControlCenter(Action.AirView));
-            Require(field.InAir && rig.Inset==0 && game.Own.Supplies==onStationBalance &&
+            Require(field.InAir && hud.Inset==0 && game.Own.Supplies==onStationBalance &&
                 field.View.DisplayedAlpha(truck.Key,out _)==1 ?
                 null : "Opening Support flight changed funds, retained the drawer or missed a paused contact");
             Require(field.View.DisplayedAlpha(wreck.Key,out _)==1 && !field.View.InSight.Contains(wreck.Key) &&
@@ -5625,7 +5650,7 @@ namespace Siltline
             }
             field.Rig.Center(center,true);
             int notches=Mathf.RoundToInt(Mathf.Log(52/field.Rig.Span)/Mathf.Log(1.16f));
-            var middle=new Vector2(lens.pixelWidth*(1-field.Rig.Inset)*.5f,lens.pixelHeight*.5f);
+            var middle=lens.pixelRect.center;
             if (notches!=0) field.Rig.Steer(1/60f,new CameraInput{ Wheel=-notches, Pointer=middle });
             var start=column[0].Position;
             yield return Recording("Convoy",30*24,240,lens,target);
@@ -6009,7 +6034,7 @@ namespace Siltline
             field.Rig.Center(point);
             field.Rig.Inspect(point,false);
             for (int i=0;i<45;i++) yield return null;
-            var middle=new Vector2(lens.pixelWidth*(1-field.Rig.Inset)*.5f,lens.pixelHeight*.5f);
+            var middle=lens.pixelRect.center;
             field.Rig.Steer(1/60f,new CameraInput{ Wheel=-2, Pointer=middle });
             for (int i=0;i<30;i++) yield return null;
             Debug.Log($"MORTAR impact view span {field.Rig.Span:F0} m");
@@ -6876,7 +6901,7 @@ namespace Siltline
                 throw new Exception($"Camera check: no open ground near {near}: modal {field.Modal}, menu {field.Menu}, winner {field.Game.Winner}, " +
                     $"minimal {field.Minimal}, inset {hud.Inset}, hit {hud.Hit(near,out _).action}");
             }
-            Vector2 Centre() => Open(new Vector2(lens.pixelWidth*(1-hud.Inset)*.5f,lens.pixelHeight*.5f));
+            Vector2 Centre() => Open(lens.pixelRect.center);
             void Finite(string label)
             {
                 var rig=field.Rig;

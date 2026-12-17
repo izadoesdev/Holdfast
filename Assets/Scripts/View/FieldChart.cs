@@ -505,7 +505,7 @@ namespace Siltline
             // corners would move the visible crossings when panning off a bank.
             var input=footprint;
             var output=clipping;
-            var field=FieldCamera.OpenField(Inset);
+            var field=FieldViewport;
             input[0]=MapPoint(play.Rig.ViewCorner(field.min));
             input[1]=MapPoint(play.Rig.ViewCorner(new Vector2(field.xMax,field.yMin)));
             input[2]=MapPoint(play.Rig.ViewCorner(field.max));
@@ -548,7 +548,7 @@ namespace Siltline
 
         // The HUD has already measured this draw's drawer. Point marks need
         // an exposed anchor. Lines still need both untrimmed endpoints.
-        Rect FieldArea => new Rect(0,0,w*FieldCamera.OpenField(Inset).width,h);
+        Rect FieldArea => new Rect(0,0,w-Side,h);
         bool OnField(Vector2 p)
         {
             if (!Grow(FieldArea,-2).Contains(p)) return false;

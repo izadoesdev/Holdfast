@@ -26,8 +26,7 @@ namespace Siltline
             StationButton(new Rect(r.xMax-70,r.y+1,70,31),"Back",Action.Back,0,paper,"Back to orders   Esc");
         }
 
-        // Only plans use the drawer. Opening the completed station does not
-        // change the camera inset or the selected groups for right-click orders.
+        // Only plans use the drawer. A completed station keeps the selected groups for orders.
         internal bool StationAvailable => Game.CanSupplyTo(Station) && Station.Side==Game.Viewer &&
             (Station.Type==Works.ForwardBase || Outpost?.Host?.Service==Station);
         internal ILanOrder StationRequest;

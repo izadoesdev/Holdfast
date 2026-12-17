@@ -918,7 +918,6 @@ namespace Siltline
                 ReleasePointer();
             var hit = hud.Hit(Pointer,out bool fieldLabel);
             OverHud = hit.action != Action.Ground;
-            if (!InAir) Rig.Inset = hud.Inset;
             // While placing a building, Q and E turn it instead of the camera.
             Rig.SpinLocked = Mode == Tool.Build && !Plan.Line;
             // While riding along with someone, the wheel zooms on them, not on the cursor.
@@ -1095,7 +1094,7 @@ namespace Siltline
             AudioListener.pause=stopped;
             ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast,View.Effects);
             if (!InAir && hud.SupplyOpen) hud.PrepareSupplyShot(remainder/Skirmish.Step);
-            View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,InAir ? 0 : Rig.Inset,this);
+            View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,owner:this);
             long speechStart=Timings.Now;
             Voices.Update(stopped);
             Timings.Lap(Timings.Part.Speech,speechStart);

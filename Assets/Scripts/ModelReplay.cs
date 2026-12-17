@@ -241,7 +241,6 @@ namespace Siltline
             for (int i=0;i<90;i++) yield return null;
             field.enabled=false;
             hud.canvas.enabled=false;
-            field.Rig.Inset=0;
             field.Rig.Center(center);
             var cameraHome=lens.transform.position;
             bool packless=false;

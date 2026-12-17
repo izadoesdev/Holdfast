@@ -1370,7 +1370,7 @@ namespace Siltline
             else ++b.Downstairs;
         }
 
-        public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open,float inset=0,FieldGame owner=null)
+        public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open,FieldGame owner=null)
         {
             tickFraction=fraction;
             AirFeed=owner!=null && owner.InAir;
@@ -1397,7 +1397,7 @@ namespace Siltline
             groundBlend=levels.FineBlend(7);
             gestureBlend=Mathf.SmoothStep(0,1,levels.FineBlend(4));
             contactBlend=1-Mathf.SmoothStep(0,1,(camera.orthographicSize-9)/7);
-            land.Render(camera,inset,phase,game.Ticks+fraction,game);
+            land.Render(camera,phase,game.Ticks+fraction,game);
             t=Timings.Lap(Timings.Part.Ground,t);
             Buildings(camera,AirFeed ? 1 : Time.deltaTime,open,survey,levels.Detail);
             SyncGroups(displaying:true);

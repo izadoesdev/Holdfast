@@ -36,11 +36,6 @@ namespace Siltline
         public float Span { get; private set; }
         public float PanSpeed = 1, ZoomSpeed = 1, TurnSpeed = 1, ShiftBoost = 1.74f;
         public bool ReverseWheel;
-        // Share of the screen's width the HUD sidebar covers on the right: the
-        // view centres on the open field to its left.
-        public float Inset { get; set; }
-        public static Rect OpenField(float inset) => new Rect(0,0,1-inset,1);
-        public Rect FieldViewport => OpenField(Inset);
         // Q and E belong to the build tool while a building is being placed.
         public bool SpinLocked { get; set; }
         public float Bearing { get; private set; }
@@ -91,7 +86,7 @@ namespace Siltline
         // The last usable width-to-height ratio: a minimised window or a
         // full-screen transition reports none for a few frames.
         float lastAspect = 1.6f;
-        (Vector2 focus, float pivot, float bearing, float span, float shift) applied;
+        (Vector2 focus, float pivot, float bearing, float span) applied;
         // A blast close to the middle of a close view jolts the picture for a
         // moment. Only the rendered picture moves: the lens is offset while the
         // camera draws and put straight back after, so Focus, Span, picking,
@@ -201,13 +196,13 @@ namespace Siltline
         static float Lift(float span) =>
             span*.09f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(18,Opening,span))*(1-MapBlend(span));
 
-        // Wide enough to show the whole district at any bearing, with room for the HUD.
+        // The HUD covers the picture. Only the window can change its aspect.
         float Farthest(float bearing)
         {
             float b = bearing*Mathf.Deg2Rad, c = Mathf.Abs(Mathf.Cos(b)), s = Mathf.Abs(Mathf.Sin(b));
             float across = map.Width*c+map.Height*s;
             float depth = map.Width*s+map.Height*c;
-            return Mathf.Max(across/Mathf.Max(.6f,Aspect()*FieldViewport.width),depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
+            return Mathf.Max(across/Mathf.Max(.6f,Aspect()),depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
         }
 
         float Aspect()
@@ -249,9 +244,7 @@ namespace Siltline
                 else SetOpening();
                 StopMotion();
             }
-            float shift = (.5f-FieldViewport.center.x)*Span*Aspect();
-            if (!float.IsFinite(shift)) shift = 0;
-            var pose = (Focus,pivot,Bearing,Span,shift);
+            var pose = (Focus,pivot,Bearing,Span);
             if (applied.Equals(pose)) return;
             var rotation = Quaternion.Euler(Pitch(Span),Bearing,0);
             float distance = CameraDistance;
@@ -262,7 +255,7 @@ namespace Siltline
             }
             if (Span!=applied.span || Bearing!=applied.bearing)
                 Landscape.Haze(Lens,rotation,distance,Span);
-            Lens.transform.SetPositionAndRotation(Focus.World(pivot)+rotation*new Vector3(shift,Lift(Span),-distance),rotation);
+            Lens.transform.SetPositionAndRotation(Focus.World(pivot)+rotation*new Vector3(0,Lift(Span),-distance),rotation);
             applied = pose;
         }
 
@@ -361,7 +354,7 @@ namespace Siltline
         {
             var uv = Lens.ScreenToViewportPoint(screen);
             float pitch = Pitch(Span)*Mathf.Deg2Rad;
-            float across = (uv.x-FieldViewport.center.x)*Span*Aspect();
+            float across = (uv.x-.5f)*Span*Aspect();
             float along = ((uv.y-.5f)*Span+Lift(Span)-(held.y-pivot)*Mathf.Cos(pitch))/Mathf.Sin(pitch);
             return held.Ground()-Right*across-North*along;
         }
@@ -683,7 +676,7 @@ namespace Siltline
             input.Wheel = Mathf.Abs(input.Wheel) >= .005f ? Mathf.Clamp(input.Wheel,-3,3) : 0;
             if (!(float.IsFinite(input.Pointer.x) && float.IsFinite(input.Pointer.y)))
             {
-                input.Pointer = Lens.ViewportToScreenPoint(FieldViewport.center);
+                input.Pointer = Lens.pixelRect.center;
                 input.Grab = false;
             }
             if (SpinLocked || input.Grab) input.Spin = 0;
@@ -726,7 +719,7 @@ namespace Siltline
                 Bearing = bearingGoal = Mathf.Repeat(Bearing+input.Spin*76*TurnSpeed*dt,360);
 
             if (zoom) spanGoal = Span*Mathf.Exp((-.18f*input.Wheel-2.4f*input.KeyZoom*dt)*ZoomSpeed);
-            // The window or drawer can change even while steering is idle.
+            // The window can resize even while steering is idle.
             float limit = Farthest(bearingGoal);
             spanGoal = overview ? limit : Mathf.Clamp(spanGoal,Closest,limit);
             bool resizing = Span != spanGoal;

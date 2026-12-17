@@ -70,7 +70,7 @@ namespace Siltline.Editor
                 lens.enabled = false;
                 lens.targetTexture = target;
                 lens.aspect = 1.6f;
-                FieldCamera Rig() => new FieldCamera(lens,map) { Inset = .2f };
+                FieldCamera Rig() => new FieldCamera(lens,map);
                 foreach (District district in Enum.GetValues(typeof(District)))
                 {
                     var field=district==District.Alder ? map : new Battlefield(Vale.Load(district));
@@ -103,14 +103,7 @@ namespace Siltline.Editor
                         if (height>crest.y) crest=at.World(height);
                     }
                     foreach (int side in new[]{1,-1})
-                    {
-                        var seat=new FieldCamera(lens,field,side);
-                        foreach (float inset in new[]{0f,.2f})
-                        {
-                            seat.Inset=inset;
-                            Relief(seat,field,crest);
-                        }
-                    }
+                        Relief(new FieldCamera(lens,field,side),field,crest);
                 }
                 ZoomTransitions(Rig());
                 Impact(Rig());
@@ -198,15 +191,13 @@ namespace Siltline.Editor
             // from the changing slopes beneath the real cursor in Relief.
             var lens=rig.Lens;
             var aspect=lens.aspect;
-            var inset=rig.Inset;
             float Row(float metres) => lens.WorldToViewportPoint((rig.Focus+rig.North*metres).World(rig.Pivot)).y;
-            foreach (var layout in new[]{(aspect:1.6f,inset:.2f),(aspect:844f/390,inset:.28f)})
+            foreach (float ratio in new[]{1.6f,844f/390})
             {
-                lens.aspect=layout.aspect;
-                rig.Inset=layout.inset;
+                lens.aspect=ratio;
                 rig.Center(Middle,true);
                 var post=lens.WorldToViewportPoint(Middle.World(rig.Pivot));
-                Require(Mathf.Abs(post.x-rig.FieldViewport.center.x)<.001f && post.y>.35f && post.y<.45f &&
+                Require(Mathf.Abs(post.x-.5f)<.001f && post.y>.35f && post.y<.45f &&
                     Row(27)<.85f && Row(-20)>.08f,"field zoom cropped the approach or left no room behind the post");
                 rig.ZoomOnFocus=true;
                 for (int i=0;i<3;i++) rig.Steer(Dt,new CameraInput{Wheel=-1});
@@ -215,7 +206,6 @@ namespace Siltline.Editor
                 rig.ZoomOnFocus=false;
             }
             lens.aspect=aspect;
-            rig.Inset=inset;
             rig.Center(Middle,true);
         }
 
@@ -485,18 +475,12 @@ namespace Siltline.Editor
             Still(rig);
             rig.Overview();
             RunFrames(rig,100);
-            float aspect=rig.Lens.aspect, inset=rig.Inset, wide=rig.Span;
+            float aspect=rig.Lens.aspect, wide=rig.Span;
             rig.Lens.aspect=1.2f;
             rig.Steer(Dt,default);
             var edge=new Vector2(FieldSize.Standard.Width,Middle.y).World(rig.Pivot);
-            Require(rig.FieldViewport.Contains(rig.Lens.WorldToViewportPoint(edge)),
-                "narrowing the window cropped the district behind the drawer");
-            float narrow=rig.Span;
-            rig.Inset=0;
-            rig.Steer(Dt,default);
-            Require(rig.Span<narrow && rig.FieldViewport.Contains(rig.Lens.WorldToViewportPoint(edge)),
-                "overview did not use the space freed by closing the drawer");
-            rig.Inset=inset;
+            Require(rig.Span>wide && rig.Lens.pixelRect.Contains(rig.Lens.WorldToScreenPoint(edge)),
+                "narrowing the window failed to refit the district");
             rig.Lens.aspect=aspect;
             rig.Steer(Dt,default);
             Require(rig.Span==wide,"overview did not refit after widening the window");
@@ -618,15 +602,17 @@ namespace Siltline.Editor
             Vector2 cursor=lens.WorldToScreenPoint(point);
             var hit=rig.Intersect(cursor);
             float error=Vector2.Distance(lens.WorldToScreenPoint(hit.World(map.Elevation(hit))),cursor);
-            Require(rig.FieldViewport.Contains(lens.WorldToViewportPoint(point)) && Mathf.Abs(point.y-rig.Pivot)>.5f,
+            Require(lens.pixelRect.Contains(cursor) && Mathf.Abs(point.y-rig.Pivot)>.5f,
                 $"{map.Layout.Name} crest {point} is off screen or too close to the pivot");
             Require(Vector2.Distance(hit,point.Ground())<.001f && error<.03f,
-                $"{map.Layout.Name} crest {point} at {rig.Bearing}°, inset {rig.Inset}: picked {hit}, missed by {error:F4}px");
-            var corner=rig.ViewCorner(rig.FieldViewport.max);
-            Vector2 projected=lens.WorldToScreenPoint(corner.World(map.Elevation(corner)));
-            Require(Mathf.Abs(lens.pixelWidth-projected.x-lens.pixelWidth*rig.Inset)<.03f &&
-                Mathf.Abs(lens.pixelHeight-projected.y)<.03f,
-                $"{map.Layout.Name} upper field corner projected to {projected} with inset {rig.Inset}");
+                $"{map.Layout.Name} crest {point} at {rig.Bearing}°: picked {hit}, missed by {error:F4}px");
+            foreach (float x in new[]{1f,.8f,.72f,1f})
+            {
+                var corner=rig.ViewCorner(new Vector2(x,1));
+                Vector2 projected=lens.WorldToScreenPoint(corner.World(map.Elevation(corner)));
+                Require(Mathf.Abs(lens.pixelWidth*x-projected.x)<.03f && Mathf.Abs(lens.pixelHeight-projected.y)<.03f,
+                    $"{map.Layout.Name} exposed corner at {x} projected to {projected}");
+            }
             for (int i=0;i<180;i++)
             {
                 rig.Steer(Dt,new CameraInput { Pointer = cursor, Wheel = i<10 ? 1 : 0 });
@@ -649,7 +635,7 @@ namespace Siltline.Editor
         {
             var lens = rig.Lens;
             rig.Center(map.Layout.home);
-            var cursor = new Vector2(512,400);
+            var cursor = lens.pixelRect.center;
             var before = rig.Intersect(cursor);
             lens.transform.hasChanged = false;
             RunFrames(rig,10);
@@ -663,7 +649,7 @@ namespace Siltline.Editor
             lens.aspect = 1.2f;
             rig.Steer(Dt,default);
             Vector2 center = lens.WorldToScreenPoint(rig.Focus.World(0));
-            Require(Mathf.Abs(center.x-cursor.x) < .05f,"aspect change lost sidebar centering");
+            Require(Mathf.Abs(center.x-cursor.x) < .05f,"aspect change lost field centering");
             RunFrames(rig,12,new CameraInput { Pan = Vector2.right, Spin = 1, KeyZoom = 1 });
             var hit = rig.Intersect(cursor);
             Require(Vector2.Distance(lens.WorldToScreenPoint(hit.World(map.Elevation(hit))),cursor) < .1f,

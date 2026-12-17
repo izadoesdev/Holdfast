@@ -137,7 +137,7 @@ namespace Siltline
         internal const int BatchSize=511;
         readonly Matrix4x4[] windBatch = new Matrix4x4[BatchSize];
         int plantMask=-1;
-        (Matrix4x4 eye,Matrix4x4 projection,float size,float width,float inset) plantView;
+        (Matrix4x4 eye,Matrix4x4 projection,float size,float width) plantView;
 
         // One 32 m patch of ground. A natural patch keeps the one-metre mesh it
         // was built with. The first cut near it gives it half-metre vertices,
@@ -1139,7 +1139,7 @@ namespace Siltline
             return Mathf.SmoothStep(.55f,0,Mathf.InverseLerp(.008f,.075f,pixel));
         }
 
-        public void Render(Camera camera,float inset,float phase,float tick,Skirmish game)
+        public void Render(Camera camera,float phase,float tick,Skirmish game)
         {
             for (int i=gusts.Count-1;i>=0;--i)
             {
@@ -1188,7 +1188,7 @@ namespace Siltline
             Trenches.Update(camera);
             Timings.Lap(Timings.Part.Trenches,rebuilt);
             float size=camera.orthographicSize, detail=size/DrawDistance;
-            UpdateVisibility(camera,inset,size,detail);
+            UpdateVisibility(camera,size,detail);
             if (Snow!=null)
             {
                 // The ground is drawn at the pipeline's render scale, so each
@@ -1341,9 +1341,9 @@ namespace Siltline
 
         // A stationary lens keeps both the patch set and the close tree cutaway.
         // Clearing scenery or cutting grass invalidates plantMask even while parked.
-        void UpdateVisibility(Camera camera,float inset,float size,float detail)
+        void UpdateVisibility(Camera camera,float size,float detail)
         {
-            var view=(camera.worldToCameraMatrix,camera.projectionMatrix,size,size*camera.aspect,inset);
+            var view=(camera.worldToCameraMatrix,camera.projectionMatrix,size,size*camera.aspect);
             int mask=(size<Cutaway ? 1 : 0) | (detail<=GrassLimit ? 2 : 0) | (detail<=BrushLimit ? 4 : 0);
             bool rebuild=mask!=plantMask;
             bool moved=!plantView.Equals(view);
@@ -1366,7 +1366,7 @@ namespace Siltline
 
         void Collect(Camera camera,float detail,bool rebuild)
         {
-            float size=plantView.size, width=plantView.width, center=(1-plantView.inset)*.5f;
+            float size=plantView.size, width=plantView.width;
             // Ease the inspection cutaway closed in world metres. Scenery
             // quality must not change which trunks hide a selected unit.
             float opening=4.1f*Mathf.SmoothStep(1,0,Mathf.InverseLerp(9,Cutaway,size));
@@ -1392,7 +1392,7 @@ namespace Siltline
                     {
                         var q = camera.WorldToViewportPoint(pose.GetColumn(3));
                         float bottom = (q.y-.5f)*size*2;
-                        if (Mathf.Abs(q.x-center)*width*2 < opening && bottom < 1.4f && bottom > -12) continue;
+                        if (Mathf.Abs(q.x-.5f)*width*2 < opening && bottom < 1.4f && bottom > -12) continue;
                         kind.Visible[kind.Count++]=pose;
                     }
                 }

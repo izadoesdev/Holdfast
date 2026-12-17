@@ -46,6 +46,8 @@ namespace Siltline
         public override Texture mainTexture => sheet;
         public float Scale { get; private set; } = 1;
         public float Inset { get; private set; }
+        // Only the HUD clips the exposed field, including the footprint on the map.
+        internal Rect FieldViewport => new(0,0,1-Inset,1);
         // The Free Towns sheet extends the shared sheet on the right.
         float sheetWidth;
         const float SheetHeight = 4096;

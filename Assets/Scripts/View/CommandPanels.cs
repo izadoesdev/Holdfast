@@ -384,7 +384,7 @@ namespace Siltline
         const int StockWidth=374;
         float ObjectiveCenter => (StockWidth+w-DockWidth)*.5f;
 
-        // Reconcile site changes before computing camera inset, label reservations
+        // Reconcile site changes before computing drawer width, label reservations
         // and hit targets. All three must describe the same panel this frame.
         void RefreshPanel()
         {

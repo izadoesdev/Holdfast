@@ -58,9 +58,6 @@ namespace Siltline
         {
             Cancel();
             HaltInput();
-            // Cancel folded the drawer. The field lens must return without
-            // its inset, even on the first frame after leaving the feed.
-            Rig.Inset=0;
             Minimal=false;
             airTicket=Game.Own.Air.Ticket;
             airOffset=default;

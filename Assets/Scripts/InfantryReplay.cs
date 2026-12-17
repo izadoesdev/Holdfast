@@ -508,7 +508,6 @@ namespace Siltline
             for (int i=0;i<90;i++) yield return null;
             field.enabled=false;
             hud.canvas.enabled=false;
-            field.Rig.Inset=0;
             field.Rig.Center(center);
             var patrol=game.StageCheck(1,Role.Line,center,"Patrol");
             var driver=game.StageCheck(1,Role.Tank,center-axis*6+up*3,"Track").Leader;
@@ -664,7 +663,6 @@ namespace Siltline
                 for (int i=0;i<90;i++) yield return null;
                 field.enabled=false;
                 hud.canvas.enabled=false;
-                field.Rig.Inset=0;
             }
             Require(field.Rig.Span<8 ? null : "Casualty camera did not reach inspection zoom");
 
@@ -857,7 +855,6 @@ namespace Siltline
             for (int i=0;i<90;i++) yield return null;
             field.enabled=false;
             hud.canvas.enabled=false;
-            field.Rig.Inset=0;
             field.Rig.Center(center);
             Require(field.Rig.Span<8 ? null : "Pose camera did not reach inspection zoom");
             var team=game.StageCheck(1,Role.Line,center);
