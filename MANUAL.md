@@ -118,8 +118,12 @@ direction and release. Press **Esc** before releasing to cancel.
 **Shift** makes infantry run on that move. A normal move restores walking.
 
 Right-click a finished trench to occupy it if there's room. Drag from a
-trench to set the facing while keeping the marked positions. If a passage
-closes on the way, troops wait and retry from cover. A blocked medic
+trench to set the facing while keeping the marked positions. The squad
+card counts arrivals at those posts as radio reports come in. If it shows
+**unassigned** after someone recovers, right-click a stretch with room
+for the whole squad.
+
+If a passage closes on the way, troops wait and retry from cover. A blocked medic
 leaves the casualty available to another helper. If they're already
 together, the medic can treat them in place. If you change a recovering
 soldier's trench post under fire, they stay low until the pressure eases

@@ -178,6 +178,7 @@ namespace Siltline
                 return;
             }
             if (!g.UnderFire && g.EnRoute && !report.Moving && !report.Working && !report.Unable && report.Number == g.Issued &&
+                (report.Accepted.TrenchPosts==null || report.Present>0 && report.Trench.posted==report.Present) &&
                 (report.AtPoint - report.Destination).sqrMagnitude < 64 &&
                 Caption(g,now,"In position",false,60,report.AtPoint,report.At))
                 Net?.Arrived(g, now);
@@ -307,6 +308,7 @@ namespace Siltline
             g.LeaderSlot=report.LeaderSlot;
             g.Position = report.AtPoint;
             g.Present = report.Present;
+            g.Trench = report.Trench;
             g.ReportedAt = report.At;
             g.ReceivedAt = now;
             g.LinkSeconds = (now-report.At)*Skirmish.Step;
@@ -343,6 +345,7 @@ namespace Siltline
         public readonly Vector2 AtPoint, Destination;
         public readonly string Response, GarrisonName;
         public readonly PersonReport[] People;
+        public readonly (int posted,int watch,bool alert) Trench;
 
         public RollCall(Section s, int tick, bool fieldStation=false, PersonReport[] buffer=null)
         {
@@ -367,6 +370,8 @@ namespace Siltline
             People = buffer ?? new PersonReport[s.People.Length];
             GarrisonName = null;
             Wounded = Present = Held = Dead = 0;
+            int posted=0,watch=0;
+            bool alert=false;
             Moving = false;
             Garrison = -1;
             Entry=default;
@@ -379,7 +384,16 @@ namespace Siltline
                 if (p.Entry.Active && p.Entry.Building==s.Garrison?.Id && (!Entry.Active || p.Entry.At>Entry.At))
                     Entry=p.Entry;
                 if (p.Condition==Condition.Dead) ++Dead;
-                else if (p.Condition != Condition.Unable) ++Present;
+                else if (p.Condition != Condition.Unable)
+                {
+                    ++Present;
+                    if (Accepted.TrenchPosts!=null && p.InTrench)
+                    {
+                        if (p.PostOrder==s.LastOrder) ++posted;
+                        if (p.Vigil==Vigil.Watching) ++watch;
+                        alert|=p.Vigil==Vigil.Alert;
+                    }
+                }
                 if (p.Condition == Condition.Injured || p.Condition == Condition.Unable) ++Wounded;
                 if (s.Party >= 0 && (p.Position-Destination).sqrMagnitude > (AtPoint-Destination).sqrMagnitude)
                     AtPoint = p.Position;
@@ -390,6 +404,7 @@ namespace Siltline
                     ++Held;
                 }
             }
+            Trench=(posted,watch,alert);
         }
     }
 

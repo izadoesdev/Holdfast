@@ -458,6 +458,7 @@ namespace Siltline.Editor
                 Require(game.Move(group,goal) && group.Pending && ReadLine(true)==pending,
                     "New order still showed the previous refusal");
                 CheckOrderDrawer(game,hud);
+                CheckTrenchReports(game,hud);
 
                 var district=new Skirmish(vale,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Faction.FreeTowns));
                 match.SetValue(field,district);
@@ -475,6 +476,70 @@ namespace Siltline.Editor
                 }
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        static void CheckTrenchReports(Skirmish game,FieldHud hud)
+        {
+            var team=game.StageCheck(1,Role.Sniper,game.Map.Yard);
+            var group=game.Groups[team.Id];
+            var guide=team.Leader;
+            var mate=team.People[1];
+            team.Destination=guide.MarchGoal=guide.Position;
+            int arrivals=0;
+            game.Headquarters.Net.Sent+=call=>{ if (call.Unit==team.Id && call.Say==Say.InPosition) ++arrivals; };
+            void Assign(int order,params Vector2[] posts)
+            {
+                team.LastReceived=team.LastOrder=team.MarchOrder=team.TrenchOrder=order;
+                guide.LastOrder=group.Issued=order;
+                mate.MarchGoal=posts.Length>1 ? posts[1] : default;
+                team.Accepted=new OrderDetails { Kind=Intent.Move, TrenchPosts=posts };
+            }
+            void Report(int tick,bool refresh=true)
+            {
+                if (refresh) team.LocalReports[1]=new PersonReport(mate,tick-1);
+                game.Headquarters.Receive(new RollCall(team,tick),tick);
+            }
+            string Line() => hud.TaskLine(group,1000,out _);
+
+            // The guide's acknowledgement still includes the old post of a resting partner.
+            int start=game.Ticks+1;
+            Assign(1,guide.Position,mate.Position);
+            mate.LastOrder=1;
+            mate.InTrench=true;
+            mate.Duty=Duty.Resting;
+            team.LocalReports[1]=new PersonReport(mate,start);
+            Assign(2,guide.Position,mate.Position+Vector2.right*3);
+            guide.Duty=Duty.Moving;
+            Report(start+1,false);
+            guide.Duty=Duty.Waiting;
+            guide.InTrench=true;
+            Report(start+100,false);
+            Require(arrivals==0 && group.Reports[1].PostOrder==1 && group.Trench.posted==1 && Line().Contains("1/2"),
+                "Old post completed a new trench order");
+
+            mate.LastOrder=team.LastOrder;
+            mate.Goal=mate.MarchGoal;
+            Report(start+120);
+            Require(group.Trench.posted==1 && group.Activity=="Taking trench positions","Rest counted as arrival");
+            mate.Duty=Duty.Moving;
+            mate.InTrench=false;
+            Report(start+140);
+            mate.Position=mate.Goal;
+            mate.InTrench=true;
+            mate.Duty=Duty.Waiting;
+            mate.SetVigil(Vigil.Watching,start+150);
+            Require(group.EnRoute && group.Trench.posted==1,"Arrival bypassed the radio");
+            Report(start+160);
+            Report(start+240);
+            Require(arrivals==1 && group.Activity=="Holding trench" && group.Trench.watch==1 && Line().Contains("2/2"),
+                "Arrival, watch and radio report disagreed");
+
+            // A member absent from the dispatch roster comes back without a place.
+            Assign(3,guide.Position);
+            mate.LastOrder=3;
+            Report(start+260);
+            Require(group.NeedsTrenchPosts && Line().Contains("1 unassigned") && arrivals==1,
+                "Returning member was counted at an unassigned post");
         }
 
         static void CheckOrderDrawer(Skirmish game,FieldHud hud)

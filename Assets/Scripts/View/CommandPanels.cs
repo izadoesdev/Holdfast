@@ -1561,17 +1561,13 @@ namespace Siltline
             if (g.Entry.Active && !g.Pending && g.Ready) return EntryLine(g.Entry);
             if (detail==Group.ActivityDetail.Trench)
             {
-                int inside=0,watch=0,alert=0;
-                for (int i=0;i<g.Reports.Length;i++)
-                {
-                    ref readonly var person=ref g.Reports[i];
-                    if (!person.InTrench || person.Condition is Condition.Dead or Condition.Unable) continue;
-                    ++inside;
-                    if (person.Vigil==Vigil.Watching) ++watch;
-                    if (person.Vigil==Vigil.Alert) ++alert;
-                }
-                return Join(Pair(inside,g.Present)," in trench",alert>0?" / Alert":watch>0?Phrase(" / {0} on watch",watch):
-                    inside<g.Present?" / Entering":" / Resting");
+                var (posted,watch,alert)=g.Trench;
+                if (g.NeedsTrenchPosts && !alert)
+                    return Join(Pair(posted,g.Present)," at posts",Phrase(" / {0} unassigned",g.Present-posted));
+                bool settled=posted==g.Present;
+                return Join(Pair(posted,g.Present),settled?" in trench":" at trench posts",
+                    alert?" / Alert":watch>0?Phrase(" / {0} on watch",watch):
+                    settled?" / Resting":null);
             }
             if (g.Role!=Role.Mortar || g.Pending || !g.Ready || g.Busy || g.Safe || g.Garrison>=0) return label;
             var team=Game.Sections(Game.Viewer)[g.Id];
