@@ -1998,6 +1998,27 @@ namespace Siltline
                 Require(field.First==secondTruck && hud.FieldLayer==MapLayer.Supply ? null : "Truck selection lost the overlay");
                 Save(lens,target,"SupplyFirstLegSelected");
                 field.Act(Action.PinLayer);
+                // X belongs to the visible truck card, even with its recipient selected underneath.
+                field.Act(Action.Group,sniper.Id);
+                field.Act(Action.MapLayer,(int)MapLayer.Supply);
+                yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyStep,0));
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyUnit,secondTruck.Id));
+                int teamIssued=sniper.Issued,truckIssued=secondTruck.Issued,heldCargo=driver.Reserve;
+                var otherRoute=game.SupplyFor(hauler);
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyStep,2));
+                yield return PressKey(UnityEngine.InputSystem.Key.X);
+                Require(hud.SupplyOpen && field.First==sniper && sniper.Issued==teamIssued && game.SupplyFor(secondTruck)==delivery
+                    ? null : "Hold on a destination changed the field selection or its delivery");
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyStep,0));
+                yield return PressKey(UnityEngine.InputSystem.Key.X);
+                Require(hud.SupplyOpen && hud.HasPanelControl(Action.SupplyView,2) && field.First==sniper && sniper.Issued==teamIssued &&
+                    secondTruck.Issued==truckIssued+1 && secondTruck.Order==Intent.Hold && game.SupplyFor(secondTruck)==null &&
+                    driver.Reserve==heldCargo && game.SupplyFor(hauler)==otherRoute ? null : "Hold did not isolate the inspected truck");
+                yield return Escape();
+                yield return PressKey(UnityEngine.InputSystem.Key.X);
+                Require(!hud.ExpandedMap && sniper.Issued==teamIssued+1 && sniper.Order==Intent.Hold && secondTruck.Issued==truckIssued+1
+                    ? null : "Field Hold did not recover after closing Supply");
                 Require(game.ResidentLog==null ? null : "Enemy research exposed during play");
                 game.DeclareWinner(1);
                 for (int i=0;i<4;++i) yield return null;

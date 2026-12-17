@@ -2208,6 +2208,7 @@ namespace Siltline
                     if (hud.SupplyOpen && Game.CanSupplyTo(selectedSite))
                         hud.RouteAction(Action.SupplySite,Game.Sites.IndexOf(selectedSite));
                     break;
+                case Action.Halt when hud.SupplyOpen:
                 case Action.EditSupply:
                 case Action.SendSupply:
                 case Action.SupplyOrder:

@@ -531,6 +531,11 @@ namespace Siltline
             var line=Operating;
             switch (action)
             {
+                case Action.Halt:
+                    if (routeStep!=Trucks || truck==null) { routeNotice="Select a truck to hold"; return; }
+                    if (!Game.CanHaul(truck)) { routeNotice="Truck no longer available"; return; }
+                    routeNotice=play.Order(new(Request.Hold,truck)).Error;
+                    return;
                 case Action.SupplyZoom:
                     if (id==0) FitNetwork();
                     else if (id==2) FitNetwork(true);
@@ -595,6 +600,12 @@ namespace Siltline
             ReadNetwork();
             var line=Game.SupplyFor(truck);
             if (recent!=null && Game.SupplyFor(recent.Truck)!=recent) recent=null;
+            // Keep the inspected truck when Hold ends its route, including after a host reply.
+            if (routeStep==Trucks && line==null && truck?.Order==Intent.Hold)
+            {
+                pickedTruck=true;
+                editing=null;
+            }
             if (truck!=null && (!Game.CanHaul(truck) || editing!=null && line==null))
             {
                 routeNotice=Join(truck.Call,editing!=null && line==null?" · Delivery ended":" unavailable");
@@ -841,12 +852,13 @@ namespace Siltline
             if (roster?truck!=null:destination.Valid)
             {
                 var line=Operating;
+                var report=truck!=null?Report(truck):default;
                 string detail=null;
                 SupplyChoice next=default;
                 if (editing==null)
-                    next=roster?TruckChoice(truck,Report(truck),true):StopChoice(destination,true,out detail);
+                    next=roster?TruckChoice(truck,report,true):StopChoice(destination,true,out detail);
                 var head=new Rect(x,y,width,width*.30f);
-                SelectionCard(head,roster,detail);
+                SelectionCard(head,roster,detail,line,report);
                 y=head.yMax+4;
 
                 if (editing!=null)
@@ -924,11 +936,9 @@ namespace Siltline
             PinButton(r);
         }
 
-        void SelectionCard(Rect r,bool roster,string detail)
+        void SelectionCard(Rect r,bool roster,string detail,SupplyLine line,in TruckReport report)
         {
             var stop=destination;
-            var line=Operating;
-            var report=truck!=null?Report(truck):default;
             float art=r.width*.205f,left=r.x+art+9,space=r.xMax-left-8,step=r.height*.21f;
             Paint(r,slate);
             bool focus=Hitbox(r,Action.SupplyZoom,null,2);
@@ -939,7 +949,7 @@ namespace Siltline
             {
                 var portrait=new Rect(r.x+4,r.center.y-art*.5f,art,art);
                 Portrait(Picture(truck.Stats),portrait.x,portrait.y,art);
-                Hitbox(portrait,Action.SupplyUnit,"Drag onto a destination to preview a delivery",truck.Id);
+                Hitbox(portrait,Action.SupplyUnit,"X to hold this truck / Drag onto a destination to preview a delivery",truck.Id);
             }
             else SupplyArt(stop,new Vector2(r.x+4+art*.5f,r.center.y),art);
             float y=r.y+step;
