@@ -629,9 +629,19 @@ def weather_gear(h,role,kit):
             h.block((-.14,1.708,.02),(.01,.022,.105),"strap",rot=rotation(-6))
 
 
-def headwear(h,kit,name):
+def headwear(h,kit,name,replace=None):
     part = authored("Headwear", name if kit.fine else name+"_LOD1")
+    start = len(h.uvs)
     h.fit(part,h.pivot,(1,1,1))
+    if replace:
+        # Move only the selected cloth swatch. Leave elastic and webbing in place.
+        old,new = replace
+        x,y = UNIFORM.tiles[old]
+        tx,ty = UNIFORM.tiles[new]
+        for i in range(start,len(h.uvs)):
+            u,v = h.uvs[i]
+            if int(u*UNIFORM.columns)==x and int((1-v)*UNIFORM.rows)==y:
+                h.uvs[i] = u+(tx-x)/UNIFORM.columns,v+(y-ty)/UNIFORM.rows
 
 
 def headgear(m,role,kit):
@@ -697,25 +707,19 @@ def headgear(m,role,kit):
         dome=[(1.662,.146,.158),(1.681,.135,.15),(1.727,.124,.144),
               (1.765,.104,.124),(1.79,.072,.098),(1.803,.041,.054),(1.808,.018,.026)]
     helmet = "Frontier" if kit.rival else "Union"
+    fitted = m.name in ("Line","Guard")
     for styles,color in (((0,2,5,8,9,11),cover),
                          ((1,3,4,6,7,10),"dust" if role=="Medic" else "leaf" if cover!="smock" else "lid")):
         with option(h,"Face",styles):
             first = len(h.faces)
-            if role=="Line":
-                start = len(h.uvs)
-                headwear(h,kit,helmet)
-                # The two covers share the same shell and differ only in cloth.
-                if color!=cover:
-                    u0,v0 = UNIFORM.tiles[cover]
-                    u1,v1 = UNIFORM.tiles[color]
-                    h.uvs[start:] = [(u+(u1-u0)/UNIFORM.columns,v+(v0-v1)/UNIFORM.rows)
-                                     for u,v in h.uvs[start:]]
+            if fitted:
+                headwear(h,kit,helmet,("lid",color))
             else:
                 shell(dome,color)
             if kit.fine and 0 in styles:
                 surface = BVHTree.FromPolygons(h.verts,h.faces[first:])
-    if role=="Line":
-        headwear(h,kit,helmet+" trim")
+    if fitted:
+        headwear(h,kit,helmet+" trim",("tape","binding") if kit.workwear else None)
     elif kit.rival:
         shell([(1.65,.149,.163),(1.657,.157,.169),(1.665,.155,.166),(1.678,.139,.153)],"web")
         shell([(1.682,.14,.156),(1.721,.13,.15)],"tape")
