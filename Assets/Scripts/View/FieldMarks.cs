@@ -14,13 +14,13 @@ namespace Siltline
         readonly List<int> indices = new List<int>(9000);
         readonly List<((Vector2,float,float,int,int) shape,int start,int end)> rings=new(64);
         readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start)> lines=new(64);
-        readonly List<((Vector2,Vector2,Vector2,Vector2,float,bool,int) shape,Vector2 edge,int start)> trenchLegs=new(64);
+        readonly List<((Vector2,Vector2,Vector2,Vector2,int,int) shape,int start,int end)> strips=new(128);
         (int start,int end) footprint, previousFootprint;
         (Blueprint,Vector2,float,int) sampledPlot;
         Vector3[] corners=new Vector3[128];
         int ringCount, previousRings, ringCuts, previousCuts;
         int lineCount, previousLines;
-        int legCount, previousLegs;
+        int stripCount, previousStrips;
         int retained;
         bool recolored;
         int VertexCount => retained+points.Count;
@@ -37,9 +37,10 @@ namespace Siltline
         static readonly Color ink=GroundTint(FieldHud.ink), highlight=GroundTint(FieldHud.white);
         static readonly Color ivory=GroundTint(FieldHud.friendlyMark), amber=GroundTint(FieldHud.amber);
         static readonly Color opposing=GroundTint(FieldHud.accent), risk=GroundTint(new(226,83,54,255));
+        static readonly Color planned=GroundTint(new(62,211,245,255)), clear=GroundTint(new(91,233,184,255));
         static readonly Color sage=GroundTint(new(181,203,144,255)), quiet=GroundTint(new(159,153,140,255));
         readonly List<(Vector3 at,float alpha)> contacts = new List<(Vector3,float)>(64);
-        float stroke, fade = 1;
+        float stroke, pixel, pen, fade = 1;
 
         // Only player commands use the shared mark shader above the weather.
         internal static Material CommandMaterial() => new Material(Resources.Load<Shader>("Field/Orders"))
@@ -67,7 +68,7 @@ namespace Siltline
             retained=0;
         }
 
-        // One dark edge against snow, one light edge against soil.
+        // One dark edge against salt, one light edge against soil.
         static Color Edge(Color tint,bool fill)
         {
             var edge=fill ? tint : ink;
@@ -84,11 +85,17 @@ namespace Siltline
             colors.Add(edge); colors.Add(color); colors.Add(color); colors.Add(edge);
         }
 
-        Vector3 Lift(Vector2 point) => point.World(field.Elevation(point)+.112f);
+        // Match the triangles the camera sees, including the half-metre cut grid.
+        Vector3 Drape(Vector2 point)
+        {
+            float y=field.NearExcavation(point,1) ? field.DugHeight(point)+field.BoardLift(point) : field.RootHeight(point);
+            return point.World(y+.065f);
+        }
 
         void Band(Vector2 a, Vector2 b, float width, Color color, bool fill=false)
         {
             Vector2 edge = Vector2.Perpendicular(b-a).normalized * (width*.5f);
+            Vector3 Lift(Vector2 point) => fill ? Drape(point) : point.World(field.Elevation(point)+.112f);
             Quad(Lift(a-edge), Lift(a+edge), Lift(b+edge), Lift(b-edge), color, fill);
         }
 
@@ -200,18 +207,52 @@ namespace Siltline
             rings[ringCount++]=(shape,start,VertexCount);
         }
 
-        // A building's footprint turned to its yaw, with a tick on its front.
-        void Site(Vector2 at, Color color, float width, float depth, float yaw)
+        // A solid keyline stays readable across both the salt and dark courtyards.
+        void Trace(Vector2 a,Vector2 b,Color color,float width)
         {
-            Vector2 Corner(float x, float z) => Footprint.ToWorld(new Vector2(x*width*.5f,z*depth*.5f),at,yaw);
-            var a=Corner(-1,-1);
-            var b=Corner(1,-1);
-            var c=Corner(1,1);
-            var d=Corner(-1,1);
-            Line(a,b,stroke*1.6f,color);
-            Line(b,c,stroke,color);
-            Line(c,d,stroke,color);
-            Line(d,a,stroke,color);
+            int steps=Mathf.CeilToInt((b-a).magnitude/.7f);
+            var last=a;
+            for (int i=1;i<=steps;i++)
+            {
+                var p=Vector2.Lerp(a,b,i/(float)steps);
+                Line(last,p,width*1.85f,ink,fill:true);
+                Line(last,p,width,color,fill:true);
+                last=p;
+            }
+        }
+
+        void Site(Vector2 at,Color color,Blueprint plan,float yaw)
+        {
+            Vector2 Local(float x,float z) => Footprint.ToWorld(new Vector2(x,z),at,yaw);
+            float x=plan.Width*.5f, z=plan.Depth*.5f;
+            if (plan.Type==Works.Outpost)
+            {
+                z=Skirmish.PostRadius;
+                for (int i=0;i<Skirmish.PostRingSides;i++)
+                    Trace(Skirmish.PostRingPoint(at,yaw,i),Skirmish.PostRingPoint(at,yaw,i+1),color,pen);
+            }
+            else
+            {
+                Trace(Local(-x,-z),Local(x,-z),color,pen);
+                Trace(Local(x,-z),Local(x,z),color,pen);
+                Trace(Local(x,z),Local(-x,z),color,pen);
+                Trace(Local(-x,z),Local(-x,-z),color,pen);
+            }
+            float front=plan.Garrison ? 1 : -1;
+            float reach=Mathf.Max(.92f,pen*5);
+            var tip=Local(0,front*(z+reach));
+            for (int side=-1;side<=1;side+=2)
+                Trace(Local(side*reach*.72f,front*z),tip,color,pen*1.35f);
+        }
+
+        void Blocked(Vector2 at)
+        {
+            float r=Mathf.Max(.49f,pen*2);
+            for (int s=-1;s<=1;s+=2)
+            {
+                var d=new Vector2(r,s*r);
+                Trace(at-d,at+d,risk,pen);
+            }
         }
 
         // Drape the actual rotated footprint over the terrain. No sampled
@@ -239,12 +280,11 @@ namespace Siltline
             if (!play.UsingPlot && play.NearbyPlot is Vector2 plot)
             {
                 Dashes(play.BuildPoint,plot,stroke*2,sage);
-                if (plan.Type==Works.Outpost) Ring(plot,Skirmish.PostRadius,stroke*2.4f,sage,6);
-                else Site(plot,sage,plan.Width,plan.Depth,play.BuildYaw);
+                Site(plot,clear,plan,play.BuildYaw);
                 Ring(plot,.6f,stroke*2,sage);
             }
             if (plan.Type==Works.Clinic) Ring(play.BuildPoint,play.Game.Own.MedbayReach,stroke*2,ivory,6);
-            var wash=play.Invalid==null ? sage : risk;
+            var wash=play.Invalid==null ? clear : risk;
             wash.a=plan.Type==Works.Outpost ? .48f : .43f;
             var shape=(plan,play.BuildPoint,play.BuildYaw,field.Cuts.Count);
             int start=VertexCount;
@@ -275,8 +315,8 @@ namespace Siltline
                 {
                     var p=Skirmish.PostRingPoint(play.BuildPoint,play.BuildYaw,i);
                     var edge=(p-play.BuildPoint).normalized*half;
-                    corners[2*i]=Lift(p-edge);
-                    corners[2*i+1]=Lift(p+edge);
+                    corners[2*i]=Drape(p-edge);
+                    corners[2*i+1]=Drape(p+edge);
                 }
                 corners[count-2]=corners[0];
                 corners[count-1]=corners[1];
@@ -285,11 +325,11 @@ namespace Siltline
             {
                 for (int z=0;z<=nz;z++)
                 for (int x=0;x<=nx;x++)
-                    corners[z*stride+x]=Lift(Footprint.ToWorld(new Vector2(
+                    corners[z*stride+x]=Drape(Footprint.ToWorld(new Vector2(
                         (x/(float)nx-.5f)*plan.Width,(z/(float)nz-.5f)*plan.Depth),play.BuildPoint,play.BuildYaw));
             }
-            Debug.Assert(sample || corners[0].Equals(Lift(corners[0].Ground())) &&
-                corners[count-1].Equals(Lift(corners[count-1].Ground())));
+            Debug.Assert(sample || corners[0].Equals(Drape(corners[0].Ground())) &&
+                corners[count-1].Equals(Drape(corners[count-1].Ground())));
             for (int z=0;z<nz;z++)
             for (int x=0;x<nx;x++)
             {
@@ -298,13 +338,9 @@ namespace Siltline
             }
         }
 
-        void Path(System.Collections.Generic.List<Vector2> path, float width, Color color, bool band)
+        void CourseLines(List<Vector2> path,Color color)
         {
-            for (int i = 1; i < path.Count; ++i)
-            {
-                if (band) Line(path[i-1], path[i], width, new Color(color.r, color.g, color.b, .3f),fill:true);
-                Dashes(path[i-1], path[i], stroke*2, color);
-            }
+            for (int i=1;i<path.Count;i++) Dashes(path[i-1],path[i],stroke*2,color);
         }
 
         // Share one cross-section at each bend. Limit the mitre to half
@@ -320,62 +356,111 @@ namespace Siltline
             return reach>limit ? edge*(limit/reach) : edge;
         }
 
-        void Trench(List<Vector2> path,Color color,int? dug=null)
+        // Sample along both banks. Save the whole strip, including interior
+        // grid points, so a held cursor or a change of verdict needs no resurvey.
+        void Strip(Vector2 a,Vector2 b,Vector2 start,Vector2 end,float left,float right,Color tint,int across=1)
         {
-            float half=Blueprint.Of(Works.Trench).Radius;
-            float skip=dug ?? 0;
-            var wash=color;
-            wash.a=dug.HasValue ? .15f : .36f;
-            Vector2? lastEdge=null;
+            var p=a+start*left;
+            var q=a+start*right;
+            var r=b+end*left;
+            var s=b+end*right;
+            var shape=(p,q,r,s,across,field.Cuts.Count);
+            int offset=VertexCount;
+            if (stripCount<previousStrips && strips[stripCount].shape.Equals(shape))
+            {
+                var saved=strips[stripCount];
+                Replay(saved.start,saved.end,tint,fill:true);
+            }
+            else
+            {
+                int steps=Mathf.Max(1,Mathf.CeilToInt(Mathf.Max((r-p).magnitude,(s-q).magnitude)/.6f));
+                for (int j=0;j<across;j++)
+                {
+                    float u=j/(float)across, v=(j+1f)/across;
+                    var x=Drape(Vector2.Lerp(p,q,u));
+                    var y=Drape(Vector2.Lerp(p,q,v));
+                    for (int i=1;i<=steps;i++)
+                    {
+                        var l=Vector2.Lerp(p,r,i/(float)steps);
+                        var h=Vector2.Lerp(q,s,i/(float)steps);
+                        var nx=Drape(Vector2.Lerp(l,h,u));
+                        var ny=Drape(Vector2.Lerp(l,h,v));
+                        Quad(x,y,ny,nx,tint,fill:true);
+                        x=nx;
+                        y=ny;
+                    }
+                }
+            }
+            if (stripCount==strips.Count) strips.Add(default);
+            strips[stripCount++]=(shape,offset,VertexCount);
+        }
+
+        Color PreviewColor(int leg) => play.View.LegValid(leg,play.Invalid==null) ? clear : risk;
+
+        // Clip the original banks at the actual excavation. Recomputing a mitre
+        // from the shortening leg makes the next bend twitch as the cut arrives.
+        void Ribbon(List<Vector2> path,Blueprint plan,Color color,Assignment job=null)
+        {
+            bool preview=job==null;
+            bool trench=plan.Type==Works.Trench;
+            float finished=preview ? 0 : trench ? job.Dug : job.VisibleMetres;
+            float advancing=trench && !preview && !job.Stalled ? job.Metres-finished : 0;
+            float half=plan.Radius;
+            bool distant=half<pixel*4;
+            float rail=Mathf.Clamp(pen*1.45f,.16f,half*.42f)/half;
+            Vector2 edge=default;
             for (int i=1;i<path.Count;i++)
             {
                 var a=path[i-1];
                 var b=path[i];
-                // Start square at the last actual cut. A partial leg has
-                // less room for its next corner than the original plan.
-                float length=(b-a).magnitude;
-                if (length<=skip) { skip-=length; continue; }
-                if (skip>0) { a=Vector2.Lerp(a,b,skip/length); skip=0; }
-                var start=lastEdge ?? Vector2.Perpendicular((b-a).normalized)*half;
-                var next=i+1<path.Count ? path[i+1]-b : default;
-                // Either neighbouring bend can change the banks of an otherwise identical leg.
-                var shape=(a,b,start,next,stroke,dug.HasValue,field.Cuts.Count);
-                int offset=VertexCount;
-                Vector2 edge;
-                if (legCount<previousLegs && trenchLegs[legCount].shape.Equals(shape))
+                var run=b-a;
+                float length=run.magnitude;
+                if (length<.001f) continue;
+                var start=edge==default ? Vector2.Perpendicular(run/length)*half : edge;
+                edge=Bank(run,i+1<path.Count ? path[i+1]-b : default,half);
+                if (finished>=length) { finished-=length; continue; }
+                if (finished>0)
                 {
-                    var saved=trenchLegs[legCount];
-                    Debug.Assert(previous[saved.start].Ground().Equals(a-start) ||
-                        previous[saved.start].Ground().Equals(a+start));
-                    edge=saved.edge;
-                    Replay(saved.start,saved.start+4,wash,fill:true);
-                    if (!dug.HasValue) Replay(saved.start+4,saved.start+12,color);
+                    a=Vector2.Lerp(a,b,finished/length);
+                    start=Vector2.Lerp(start,edge,finished/length);
+                    finished=0;
                 }
-                else
+                var tint=preview && path==play.PreviewRoute ? PreviewColor(i) : color;
+                if (distant)
                 {
-                    edge=Bank(b-a,next,half);
-                    var left=Lift(a-start);
-                    var right=Lift(a+start);
-                    var endLeft=Lift(b-edge);
-                    var endRight=Lift(b+edge);
-                    // At a hairpin, keep the diagonal inside the concave quad.
-                    var cross=Vector2.Perpendicular(b-a+start+edge);
-                    if (Vector2.Dot(cross,start)<0 || Vector2.Dot(cross,edge)<0)
-                        Quad(right,endRight,endLeft,left,wash,fill:true);
-                    else Quad(left,right,endRight,endLeft,wash,fill:true);
-                    if (!dug.HasValue)
-                    {
-                        float inner=1-stroke*2/half;
-                        Quad(left,Lift(a-start*inner),Lift(b-edge*inner),endLeft,color);
-                        Quad(right,Lift(a+start*inner),Lift(b+edge*inner),endRight,color);
-                    }
+                    // A gap narrower than the keylines shimmers at map scale.
+                    Trace(a,b,tint,pen);
+                    continue;
                 }
-                Debug.Assert(VertexCount-offset==(dug.HasValue ? 4 : 12));
-                if (legCount==trenchLegs.Count) trenchLegs.Add(default);
-                trenchLegs[legCount++]=(shape,edge,offset);
-                lastEdge=edge;
-                if (dug.HasValue) Dashes(a,b,stroke*2,color);
-                else if (i+1<path.Count) Line(b-edge*.32f,b+edge*.32f,stroke*2,color);
+                if (preview)
+                {
+                    var wash=tint;
+                    wash.a=trench ? .58f : .32f;
+                    Strip(a,b,start,edge,-1,1,wash,4);
+                    if (tint==risk && (i==1 || PreviewColor(i-1)!=risk)) Blocked((a+b)*.5f);
+                }
+                // A narrow pale lead spans the fraction of a metre in progress.
+                // Only the excavated part disappears, even at a corner or pause.
+                if (advancing>0)
+                {
+                    float left=Vector2.Distance(a,b);
+                    float t=Mathf.Min(1,advancing/left);
+                    var front=Vector2.Lerp(a,b,t);
+                    var side=Vector2.Lerp(start,edge,t);
+                    Strip(a,front,start,side,-.88f,-.81f,highlight);
+                    Strip(a,front,start,side,.81f,.88f,highlight);
+                    advancing-=left;
+                    if (advancing>0) continue;
+                    Trace(front-side*.88f,front+side*.88f,highlight,pen);
+                    if (t>=1) continue;
+                    a=front;
+                    start=side;
+                }
+                for (int side=-1;side<=1;side+=2)
+                {
+                    Strip(a,b,start,edge,side*(1-rail*1.5f),side*(1+rail*.42f),ink);
+                    Strip(a,b,start,edge,side*(1-rail),side,tint);
+                }
             }
         }
 
@@ -388,9 +473,10 @@ namespace Siltline
                     Sockets(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side),amber);
             if (play.PreviewLength>0)
             {
-                Trench(play.PreviewRoute,color);
-                if (play.From.Attached) Landing(play.From,color);
+                Ribbon(play.PreviewRoute,play.Plan,color);
+                if (play.From.Attached) Landing(play.From,PreviewColor(1));
                 else Ring(play.From.Point,Mathf.Max(.6f,stroke*4),stroke*2,amber);
+                color=PreviewColor(play.PreviewRoute.Count-1);
             }
             var tip=play.PreviewRoute==null ? play.From : play.To;
             if (!tip.Attached) Ring(tip.Point,Mathf.Max(.65f,stroke*4),stroke*1.8f,color);
@@ -407,8 +493,11 @@ namespace Siltline
         void Landing(TrenchEnd end,Color color)
         {
             if (!end.Attached) return;
-            Ring(end.Point,Mathf.Max(.72f,stroke*5),stroke*1.7f,color,end.Planned ? 4 : 0);
-            if (end.Point!=end.Sill) Line(end.Point,end.Sill,Mathf.Max(.48f,stroke*3),color);
+            float radius=Mathf.Max(.72f,pen*3.5f);
+            for (int i=1;i<farRing.Length;i++)
+                if (!end.Planned || i%4!=0)
+                    Trace(end.Point+farRing[i-1]*radius,end.Point+farRing[i]*radius,color,pen);
+            if (end.Point!=end.Sill) Trace(end.Point,end.Sill,color,pen*1.45f);
         }
 
         void Sockets(TrenchHub hub,Color color)
@@ -437,7 +526,7 @@ namespace Siltline
             for (int i=1;i<=4;++i)
             {
                 var next=i==4 ? first : Corner(i);
-                Line(last,next,stroke*1.6f,color);
+                Trace(last,next,color,pen);
                 last=next;
             }
         }
@@ -515,7 +604,7 @@ namespace Siltline
                 if (site.Parent is { Lost:false }) Dashes(site.Parent.Position,site.Position,stroke*1.8f,color);
                 if (site.Run is { Idle:false } run)
                 {
-                    Path(run.Road,stroke*2,color,false);
+                    CourseLines(run.Road,color);
                     if (run.Bay is Vector2 pad) Ring(pad,2,stroke*2,color);
                 }
             }
@@ -545,8 +634,8 @@ namespace Siltline
             previousCuts=ringCuts;
             ringCuts=field.Cuts.Count;
             previousLines=lineCount;
-            previousLegs=legCount;
-            ringCount=lineCount=legCount=retained=0;
+            previousStrips=stripCount;
+            ringCount=lineCount=stripCount=retained=0;
             recolored=false;
             points.Clear();
             play.Display.GroundControl();
@@ -556,6 +645,8 @@ namespace Siltline
             foreach (var g in units) play.Game.UpdateCourse(g);
             if (play.Display.SupplyOpen) { Clear(); return; }
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
+            pixel=play.Rig.Span/Mathf.Max(1,play.Rig.Lens.pixelHeight);
+            pen=Mathf.Max(.095f,Mathf.Max(stroke*1.65f,pixel*1.8f));
             routeSelection.Clear();
             if (play.Display.FieldLayer==MapLayer.Supply) SupplyGround();
             // Ground routes fade out as the HUD's screen routes fade in.
@@ -593,15 +684,23 @@ namespace Siltline
             }
             foreach (var job in play.Game.WorksInProgress)
             {
-                var tint=play.HoveredWork==job ? highlight : amber;
+                var tint=job.Contested ? risk : job.Stalled ? amber : play.HoveredWork==job ? highlight : planned;
                 if (job.Building!=null)
                 {
                     if (job.Building!=conversion) Outline(job.Building,tint);
                 }
-                else if (job.Type==Works.Outpost) Ring(job.Start,Skirmish.PostRadius,stroke*1.8f,tint,6);
-                else if (!job.Line) Site(job.Start,tint,job.Plan.Width,job.Plan.Depth,job.Yaw);
-                else if (job.Type==Works.Trench) Trench(job.Path,tint,job.Dug);
-                else Path(job.Path,job.Plan.Width,tint,false);
+                else if (!job.Line) Site(job.Start,tint,job.Plan,job.Yaw);
+                else Ribbon(job.Path,job.Plan,tint,job);
+                if (job.Stalled)
+                {
+                    var at=job.Line ? job.Focus : (job.Building?.Center ?? job.Start)-play.Rig.North*((job.Building?.Radius ?? job.Plan.Radius)+1);
+                    float r=Mathf.Max(.6f,pen*3);
+                    for (int s=-1;s<=1;s+=2)
+                    {
+                        var x=at+play.Rig.Right*(s*r*.48f);
+                        Trace(x-play.Rig.North*r,x+play.Rig.North*r,tint,r*.45f);
+                    }
+                }
             }
             if (play.Mode==Tool.Select)
                 foreach (var site in play.Game.Sites)
@@ -639,25 +738,23 @@ namespace Siltline
             if (preview)
             {
                 Vector2 p = play.WorldMouse;
-                Color c = play.Invalid == null ? sage : risk;
+                Color c = play.Invalid == null ? clear : risk;
                 if (play.Mode == Tool.Build && conversion == null) Ground();
-                // Who will build it: a dashed line from that crew to the site.
-                if (play.Builder != null && conversion == null && play.Builder.Id < play.View.VisibleGroups)
-                    Dashes(play.View.Anchor(play.Builder).Ground(),play.PreviewRoute?[0] ?? play.BuildPoint,stroke*1.2f,amber);
                 if (conversion!=null) Outline(conversion,c);
                 else if (play.Mode==Tool.Build && play.Construction==Works.Trench) TrenchPreview(c);
                 else if (play.Mode == Tool.Build && play.Plan.Line)
                 {
-                    if (play.PreviewRoute!=null) Path(play.PreviewRoute, play.Plan.Width, c, true);
-                    Ring(p, .65f, stroke*1.8f, c);
+                    if (play.PreviewRoute!=null) Ribbon(play.PreviewRoute,play.Plan,c);
+                    Ring(p,.65f,stroke*1.8f,play.PreviewLength>0 ? PreviewColor(play.PreviewRoute.Count-1) : c);
                 }
                 else if (play.Mode == Tool.Rally) Ring(p, 1.8f, stroke, amber);
                 else
                 {
-                    if (play.Construction!=Works.Outpost) Site(play.BuildPoint,c,play.Plan.Width,play.Plan.Depth,play.BuildYaw);
+                    Site(play.BuildPoint,c,play.Plan,play.BuildYaw);
+                    if (play.Invalid!=null) Blocked(play.BuildPoint);
                     if (play.AccessLength>0)
                     {
-                        Trench(play.AccessRoute,c);
+                        Ribbon(play.AccessRoute,Blueprint.Of(Works.Trench),c);
                         Landing(play.To,c);
                     }
                     Landing(play.From,c);

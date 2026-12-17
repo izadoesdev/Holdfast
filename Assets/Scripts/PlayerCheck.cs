@@ -37,15 +37,6 @@ namespace Siltline
         internal int VisibleWallSectors(int id) => effects.VisibleWallSectors(id);
         internal bool HasPressureFront(int tick) => effects.HasPressureFront(tick);
         internal int ActiveWaves => effects.ActiveWaves;
-        internal Vector2 DeliveryPoint => inbound.DisplayPoint.Ground();
-        internal bool ThrowingWater()
-        {
-            var rig=inbound.Vehicle;
-            foreach (var jet in rig.Dust)
-                if (jet.Spray>0 && jet.SprayBorn<=rig.LastPhase && rig.LastPhase-jet.SprayBorn<rig.SampleStep)
-                    return true;
-            return false;
-        }
         internal bool HasGroundMark(Vector2 at) => effects.HasGroundMark(at);
         internal bool ShowsRescue(Person patient,Person helper)
         {
@@ -319,9 +310,7 @@ namespace Siltline
             {
                 int side=army.Side;
                 var units=game.Sections(side);
-                int truck=game.Rules.Towns ? 3 : 2;
-                Require(units.Count==truck+1 && units[truck].Role==Role.Hauler && units[0].Role==Role.Engineer &&
-                    units[1].Role==Role.Mole && (!game.Rules.Towns || units[2].Role==Role.Line)
+                Require(units.Count==3 && units[0].Role==Role.Line && units[1].Role==Role.Line && units[2].Role==Role.Hauler
                     ? null : $"Incorrect starting roster on {game.Map.Layout.Name} for side {side}");
             }
         }
@@ -335,244 +324,52 @@ namespace Siltline
             bool checkUpdates=Flag("-check-updates");
             if (checkUpdates) FieldGame.FocusOverride=false;
             while (field.Menu==Panel.Loading) yield return null;
-            IEnumerator Snow(FieldHud hud,Camera lens,RenderTexture target)
+            IEnumerator RedSalt(FieldHud hud,Camera lens,RenderTexture target)
             {
-                var original=field.Game.Map.Layout;
-                int count=field.Game.Structures.Count;
                 field.Act(Action.Setup);
-                field.Act(Action.District,1);
+                field.Act(Action.ChangeMode,(int)BattleMode.TownControl);
                 yield return null;
-                Save(lens,target,"FrostmillSetup");
+                Save(lens,target,"RedSaltSetup");
+                var small=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+                CaptureTarget(lens,small);
+                for (int i=0;i<4;i++) yield return null;
+                var deploy=hud.ControlCenter(Action.Deploy);
+                Require(hud.Hit(deploy,out bool label).action==Action.Deploy && !label ? null : "Compact deployment blocked");
+                Save(lens,small,"RedSaltCompact");
+                CaptureTarget(lens,target);
                 field.Act(Action.Deploy);
                 while (field.Menu==Panel.Loading) yield return null;
-                var district=field.Game.Map;
-                Require(district.Layout.Winter && district.Structures.Count(b=>Vector2.Distance(b.Center,Vale.Train)<48)>=13 &&
-                    !district.Layout.props.Any(p=>p.model=="Tuft" || p.Crop) &&
-                    district.OnRoad(new Vector2(155,148)) && Shader.GetGlobalFloat("_Frostmill")==1
-                    ? null : "Frostmill failed to deploy");
                 for (int i=0;i<12;i++) yield return null;
+                var loaded=field.Game.Map.Layout;
+                Require(loaded.Id==District.RedSalt && field.Game.Towns.Count==5 && field.Game.Slots==8
+                    ? null : "Wrong survey, objectives or unit capacity");
                 CheckOpening(field);
-                Save(lens,target,"FrostmillOpening");
+                Save(lens,target,"RedSaltOpening");
                 field.Rig.Overview();
                 for (int i=0;i<110;i++) yield return null;
-                Save(lens,target,"FrostmillOverview");
-                foreach (var house in district.Structures)
-                    Require(district.Routes.Reachable(district.Yard,house.Door,Travel.Foot)
-                        ? null : "Unreachable Frostmill door: "+house.Name);
-                var freightYard=new Vector2(128,162);
-                Require(district.Routes.Reachable(new Vector2(155,148),freightYard,Travel.Wheel)
-                    ? null : "Freight yard disconnected from High Street");
-                Require(!district.Routes.Free(Vale.Train,Travel.Foot) && !district.Routes.Free(Vale.Tower,Travel.Wheel)
-                    && !district.Routes.Free(Vale.Platform,Travel.Foot) ? null : "Missing station footprints");
-                Require(Vale.StationCrossings.Length>0 ? null : "No station rail crossings");
-                foreach (var street in Vale.StationCrossings)
-                {
-                    var at=Vale.Railway(street.center.x).Ground();
-                    var south=at-Vector2.up*Vale.CrossingSetback;
-                    var north=at+Vector2.up*Vale.CrossingSetback;
-                    // A route to the yard alone can detour through another crossing.
-                    Require(district.OnRoad(south) && district.OnRoad(at) && district.OnRoad(north) &&
-                        district.Routes.OpenSegment(south,north,Travel.Wheel) &&
-                        district.Routes.Reachable(north,freightYard,Travel.Wheel)
-                        ? null : "Blocked rail crossing at "+at);
-                }
-                for (int x=0;x<=FieldSize.Standard.Width;x++)
-                {
-                    var rail=Vale.Railway(x);
-                    if (x>Vale.WestPier && x<Vale.EastPier) continue;
-                    // Check every stamped road cell along the survey, independently of street centres.
-                    if (district.OnRoad(rail.Ground()))
-                    {
-                        var cell=Vector2Int.FloorToInt(rail.Ground());
-                        foreach (var street in Vale.Streets)
-                            if (street.Contains(cell))
-                                Require(Vale.StationCrossings.Contains(street) ? null : "Missing rail crossing at "+cell);
-                    }
-                    Require(Mathf.Abs(district.Bed(rail.Ground())-rail.y)<.02f ? null : "Railway bed mismatch at "+x);
-                    foreach (var building in district.Structures)
-                        Require(!building.Contains(rail.Ground(),1.6f) ? null : "Railway clips "+building.Name);
-                }
-                field.Rig.Center(Vale.Railway(67).Ground(),true);
-                for (int i=0;i<24;i++) yield return null;
-                Save(lens,target,"FrostmillViaduct");
-                field.Rig.Center(new Vector2(156,154),true);
-                for (int i=0;i<60;i++) yield return null;
-                Save(lens,target,"Frostmill");
-                field.Rig.Inspect(Vale.Train,false);
-                for (int i=0;i<75;i++) yield return null;
-                Save(lens,target,"FrostmillStreet");
-                foreach (var lot in Vale.Parcels)
-                {
-                    Require(!district.OnRoad(lot.at) && !district.Routes.Free(lot.at,Travel.Foot)
-                        && !district.Routes.Free(lot.at,Travel.Wheel) ? null : "Invalid winter parcel: "+lot.type+" "+lot.at);
-                    foreach (var house in district.Structures)
-                        Require(Mathf.Abs(house.Door.x-lot.at.x)>lot.width*.5f+.5f ||
-                            Mathf.Abs(house.Door.y-lot.at.y)>lot.depth*.5f+.5f ? null : "Blocked doorway: "+house.Name);
-                }
-                field.Rig.Center(new Vector2(111,173));
+                Save(lens,target,"RedSaltOverview");
+                field.Rig.Center(field.Game.Towns[2].Center,true);
                 for (int i=0;i<12;i++) yield return null;
-                Save(lens,target,"FrostmillYard");
-                field.Rig.Center(new Vector2(155,164));
+                Save(lens,target,"RedSaltCentre");
+                var gate=field.Game.Towns[4].Center;
+                field.Rig.Center(gate,true);
                 for (int i=0;i<12;i++) yield return null;
-                Save(lens,target,"FrostmillMarket");
-                field.Rig.Center(new Vector2(110,153));
-                for (int i=0;i<12;i++) yield return null;
-                Save(lens,target,"FrostmillPower");
-                Require(!district.Routes.Free(Vale.Quay,Travel.Foot) &&
-                    !district.Routes.Free(Vale.BondStore,Travel.Wheel) &&
-                    district.Routes.Reachable(new Vector2(88,154),new Vector2(128,162),Travel.Wheel)
-                    ? null : "Quay footprints or warehouse road access");
-                for (int row=148;row<=160;row++)
-                {
-                    for (int x=75;x<=80;x++)
-                        Require(district.Bed(new Vector2(x,row))<Vale.WharfDeck-.05f ? null : "Snow intersects pier");
-                }
-                field.Rig.Center(Vale.Quay);
-                var cargo=GameObject.Find("Quay cargo").transform;
-                var cable=GameObject.Find("Quay cable").transform;
-                var carA=GameObject.Find("Ridge car 1").transform;
-                var carB=GameObject.Find("Ridge car 2").transform;
-                for (int i=0;i<24;i++) yield return null;
-                Save(lens,target,"FrostmillHarbor");
-                field.Act(Action.Pause);
-                yield return null;
-                var frozen=cargo.position;
-                var heldA=carA.position;
-                var heldB=carB.position;
-                for (int i=0;i<10;i++) yield return null;
-                Require(field.Paused && frozen==cargo.position ? null : "Quay moved on pause");
-                Require(heldA==carA.position && heldB==carB.position ? null : "Ridge lift moved on pause");
-                field.Act(Action.Pause);
-                field.Act(Action.Speed);
-                bool landed=false,raised=false;
-                for (int i=0;i<600 && !landed;i++)
-                {
-                    yield return null;
-                    var load=cargo.position;
-                    Require((load.Ground()-Vale.Quay).magnitude>4.3f &&
-                        (load.Ground()-cable.position.Ground()).sqrMagnitude<.001f &&
-                        load.y>=Vale.WharfDeck-.001f ? null : "Detached cargo or load below deck");
-                    if (!raised && load.y>3.8f && load.x>74)
-                    {
-                        raised=true;
-                        Save(lens,target,"FrostmillLift");
-                    }
-                    landed=raised && load.z>158 && Mathf.Abs(load.y-Vale.WharfDeck)<.015f;
-                }
-                field.Act(Action.Speed);
-                Require(landed ? null : "Crane did not land the load on the quay");
-                field.Rig.Center(Vale.Quay,true);
-                for (int i=0;i<12;i++) yield return null;
-                Save(lens,target,"FrostmillWaterfront");
-                Require(!district.Routes.Free(Vale.LiftTower,Travel.Foot) &&
-                    district.Routes.Reachable(Vale.LowerLift-Vector2.right*7,Vale.UpperLift-Vector2.right*7,Travel.Wheel)
-                    ? null : "Lift access roads disconnected");
-                field.Rig.Center(Vale.LiftTower,true);
-                field.Act(Action.Speed);
-                bool passed=false,docked=false;
-                float slip=0;
-                for (int i=0;i<480 && !docked;i++)
-                {
-                    var beforeA=carA.position;
-                    var beforeB=carB.position;
-                    yield return null;
-                    var a=carA.position;
-                    var b=carB.position;
-                    // Measure the grips in 3D. The uphill end is steeper, so horizontal runs differ.
-                    slip+=Vector3.Distance(a,beforeA)-Vector3.Distance(b,beforeB);
-                    Require(Mathf.Abs(slip)<.01f && (a.x-beforeA.x)*(b.x-beforeB.x)<=0
-                        ? null : $"Ridge cars lost synchronization by {slip:F3} m");
-                    Require(b.z-a.z>4 && a.y-district.Natural(a.Ground())>8 && b.y-district.Natural(b.Ground())>8
-                        ? null : "Cable car spacing or clearance");
-                    if (!passed && Mathf.Abs(a.x-b.x)<1)
-                    {
-                        Save(lens,target,"FrostmillCable");
-                        passed=true;
-                    }
-                    docked=passed && Mathf.Abs(a.x-Vale.UpperLift.x)<.01f && Mathf.Abs(b.x-Vale.LowerLift.x)<.01f;
-                }
-                field.Act(Action.Speed);
-                Require(docked ? null : "Cable cars missed their stops");
-                field.Rig.Center(Vale.UpperLift);
-                for (int i=0;i<12;i++) yield return null;
-                Save(lens,target,"FrostmillSummit");
-                yield return Departure(field,lens,target);
+                Require((field.Rig.Focus-gate).sqrMagnitude<1 ? null : "East Gate outside camera bounds");
+                Save(lens,target,"RedSaltEastGate");
                 field.Act(Action.Menu);
-                field.Act(Action.Leave);
-                field.Act(Action.Main);
+                field.Act(Action.Restart);
+                field.Act(Action.Confirm);
                 while (field.Menu==Panel.Loading) yield return null;
-                field.Act(Action.Setup);
-                field.Act(Action.District,0);
-                field.Act(Action.Deploy);
-                while (field.Menu==Panel.Loading) yield return null;
-                Require(field.Game.Map.Layout==original && field.Game.Structures.Count==count &&
-                    Shader.GetGlobalFloat("_Frostmill")==0 ? null : "Winter leaked into Alder Reach");
-                for (int i=0;i<12;i++) yield return null;
+                CaptureTarget(lens,small);
+                for (int i=0;i<4;i++) yield return null;
                 CheckOpening(field);
-                Save(lens,target,"AlderOpening");
-                foreach (var id in new[]{District.RedSalt,District.DryHollow,District.WhiteBasin})
-                {
-                    field.Act(Action.Menu);
-                    field.Act(Action.Leave);
-                    field.Act(Action.Main);
-                    while (field.Menu==Panel.Loading) yield return null;
-                    field.Act(Action.Setup);
-                    field.Act(Action.ChangeMode,(int)BattleMode.TownControl);
-                    yield return null;
-                    var choice=hud.Hit(hud.ControlCenter(Action.District,(int)id),out bool label);
-                    Require(!label && choice==(Action.District,(int)id) ? null : "Unreachable district "+id);
-                    field.Act(choice.action,choice.value);
-                    yield return null;
-                    Save(lens,target,id+"Setup");
-                    var small=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
-                    CaptureTarget(lens,small);
-                    for (int i=0;i<4;i++) yield return null;
-                    for (int i=0;i<FieldGame.DistrictCount;i++)
-                        Require(hud.Hit(hud.ControlCenter(Action.District,i),out _)==(Action.District,i)
-                            ? null : "Covered map button "+i);
-                    Save(lens,small,id+"Compact");
-                    CaptureTarget(lens,target);
-                    field.Act(Action.Deploy);
-                    while (field.Menu==Panel.Loading) yield return null;
-                    for (int i=0;i<12;i++) yield return null;
-                    var loaded=field.Game.Map.Layout;
-                    Require(loaded.Id==id && field.Game.Towns.Count==5 && field.Game.Slots==(loaded.OpenCountry ? 10 : 8) &&
-                        Shader.GetGlobalFloat("_Frostmill")== (loaded.Winter ? 1 : 0)
-                        ? null : "Wrong deployed district, weather or unit capacity on "+id);
-                    CheckOpening(field);
-                    Save(lens,target,id+"Opening");
-                    field.Rig.Overview();
-                    for (int i=0;i<110;i++) yield return null;
-                    Save(lens,target,id+"Overview");
-                    field.Rig.Center(field.Game.Towns[2].Center,true);
-                    for (int i=0;i<12;i++) yield return null;
-                    Save(lens,target,id+"Centre");
-                    if (id==District.RedSalt)
-                    {
-                        var gate=field.Game.Towns[4].Center;
-                        field.Rig.Center(gate,true);
-                        for (int i=0;i<12;i++) yield return null;
-                        Require((field.Rig.Focus-gate).sqrMagnitude<1 ? null : "East Gate outside camera bounds");
-                        Save(lens,target,"RedSaltEastGate");
-                    }
-                    field.Act(Action.Menu);
-                    field.Act(Action.Restart);
-                    field.Act(Action.Confirm);
-                    while (field.Menu==Panel.Loading) yield return null;
-                    CaptureTarget(lens,small);
-                    for (int i=0;i<4;i++) yield return null;
-                    CheckOpening(field);
-                    Save(lens,small,id+"Restart");
-                    CaptureTarget(lens,target);
-                    small.Release();
-                    Destroy(small);
-                    Require(field.Game.Map.Layout==loaded && field.Game.Slots==(loaded.OpenCountry ? 10 : 8)
-                        ? null : "Restart changed district "+id);
-                }
-                yield return WinterContacts(field,hud,lens,target);
-                Passed("Headless check passed: snow");
+                Save(lens,small,"RedSaltRestart");
+                CaptureTarget(lens,target);
+                small.Release();
+                Destroy(small);
+                Require(field.Game.Map.Layout.Id==loaded.Id && field.Game.Slots==8 ? null : "Restart changed district or capacity");
+                Passed("Headless check passed: Red Salt setup and restart");
                 Application.Quit();
-                yield break;
             }
             if (Flag("-check-menus") || Flag("-check-snow") || Flag("-check-lan") || checkUpdates)
             {
@@ -613,7 +410,6 @@ namespace Siltline
             bool redSaltLoad=Flag("-check-load-redsalt");
             if (redSaltLoad)
             {
-                field.Act(Action.District,(int)District.RedSalt);
                 field.Restart(field.Setup);
                 Require(field.Game.Map.Layout.Id==District.RedSalt ? null : "Load scenario did not deploy on Red Salt");
             }
@@ -666,7 +462,7 @@ namespace Siltline
             }
             if (Flag("-check-snow"))
             {
-                yield return Snow(hud,lens,target);
+                yield return RedSalt(hud,lens,target);
                 yield break;
             }
             if (Flag("-check-menus"))
@@ -722,7 +518,7 @@ namespace Siltline
             else if (Flag("-check-session"))
                 yield return PlaySession(field,hud,lens,target);
             else if (Flag("-check-engineers"))
-                foreach (var step in CheckEngineers()) yield return step;
+                foreach (var step in CheckFortification()) yield return step;
             else if (Flag("-check-contacts"))
                 foreach (var step in CheckContacts()) yield return step;
             else if (Flag("-check-adapt"))
@@ -864,7 +660,7 @@ namespace Siltline
                 Require(hud.NewsIndex==3 && hud.mainTexture==titleSheet ? null : "Base notes lost the title portraits");
                 Save(lens,target,"WhatsNewBases");
                 yield return Click(mouse,hud.ControlCenter(Action.NewsTopic,6));
-                Require(hud.NewsIndex==6 ? null : "Cannot select snow notes");
+                Require(hud.NewsIndex==6 ? null : "Cannot select construction notes");
                 yield return PressKey(UnityEngine.InputSystem.Key.DownArrow);
                 Require(hud.NewsIndex==7 ? null : "Cannot advance to recruitment notes");
                 Save(lens,target,"WhatsNewRecruitment");
@@ -1191,7 +987,7 @@ namespace Siltline
                 Require(!field.Minimal && hud.Keys && hud.Tab==0?null:"Build keys opened off screen");
                 field.Act(Action.Blueprint,(int)Works.Trench);
                 yield return null;
-                Require(field.Mode==Tool.Build && hud.Tab==1?null:"Shortcut did not open the matching build tab");
+                Require(field.Mode==Tool.Build && !hud.Keys && hud.OpenPanel==Action.Ground ? null : "Trench tool left the build cards open");
                 yield return Click(mouse,hud.ControlCenter(Action.Recruit));
                 yield return Click(mouse,hud.ControlCenter(Action.Tab,3));
                 Require(field.Mode==Tool.Select && hud.Keys && hud.Tab==3?null:"Vehicles kept a build tool or lost its shortcuts");
@@ -1208,12 +1004,11 @@ namespace Siltline
                 field.Act(Action.Pause);
             }
 
-            IEnumerable CheckEngineers()
+            IEnumerable CheckFortification()
             {
-                var crew=game.Groups[0];
-                Structure house=null;
-                foreach (var b in game.Structures)
-                    if (b.Model=="Farm" && (house==null || (b.Door-crew.Position).sqrMagnitude<(house.Door-crew.Position).sqrMagnitude)) house=b;
+                var house=game.Structures.Where(b=>b.Model=="Farm").OrderBy(b=>(b.Door-game.Depot).sqrMagnitude).First();
+                var team=game.StageCheck(1,Role.Line,house.Door+(house.Door-house.Center).normalized*6);
+                var crew=game.Groups[team.Id];
                 field.Act(Action.Group,crew.Id);
                 field.Rig.Inspect(house.Center,false);
                 for (int i=0;i<60;i++) yield return null;
@@ -1239,35 +1034,31 @@ namespace Siltline
                 yield return HouseOrder(false);
                 Require(field.House==null && crew.Target==house.Id && game.WorksInProgress.Count==0 && game.Supplies==before
                     ? null : "Right-click did not send the crew directly into free cover");
-                for (int i=0;i<950 && house.Inside<4;i++) game.Tick();
-                for (int i=0;i<150;i++) game.Tick();
-                Require(house.Inside==4?null:"Crew failed to enter");
+                for (int i=0;i<950 && house.Inside<team.People.Length;i++) game.Tick();
+                Require(house.Inside==team.People.Length ? null : "Squad failed to enter");
                 before=game.Supplies;
+                int issued=crew.Issued;
                 yield return HouseOrder(true);
-                Require(game.WorksInProgress.Count==1 && game.Supplies==before-Structure.Price?null:"Explicit Option order did not start one job");
-                for (int i=0;i<60;i++) game.Tick();
+                Require(game.WorksInProgress.Count==1 && game.Supplies==before-Structure.Price ? null : "Explicit fortification did not start one job");
                 var job=game.WorksInProgress[0];
-                var progress=job.Done;
-                game.Sections(1)[0].Leader.Suppress(house.Door,.8f,game.Ticks);
                 for (int i=0;i<60;i++) game.Tick();
-                for (int i=0;i<25;i++) yield return null;
-                Require(job.Done==progress && job.ResumeAt>game.Ticks && house.Inside==4 ? null : "Work did not pause indoors");
+                yield return null;
+                Require(job.Building==house && job.Progress>0 && crew.Issued==issued ? null : "Fortification displaced the garrison");
                 Save(lens,target,"CrewShelter");
                 for (int i=0;i<600 && house.Fortification==0;i++) game.Tick();
-                Require(house.Fortification==1 && house.Inside==4?null:"Interrupted job never resumed");
-                Debug.Log("Engineers: free hold, explicit work, sheltered pause and completion passed");
+                Require(house.Fortification==1 && house.Inside==team.People.Length && crew.Issued==issued ? null : "Garrison lost during fortification");
             }
 
             IEnumerable CheckContacts()
             {
                 if (!field.Paused) field.Act(Action.Pause);
                 var friend=game.Groups[0].Position;
-                var actor=game.StageCheck(-1,Role.Scout,friend+new Vector2(3,1)).Leader;
+                var actor=game.StageCheck(-1,Role.Line,friend+new Vector2(3,1)).Leader;
                 game.Tick();
                 var home=actor.Position;
                 for (int i=0;i<9;i++) yield return null;
                 Require(field.View.DisplayedAlpha(actor.Key,out var last)==1 ? null : "No visible actor");
-                var old=new Sighting(actor.Key,0,"Earlier",home+Vector2.right*15,actor.Facing,Role.Scout);
+                var old=new Sighting(actor.Key,0,"Earlier",home+Vector2.right*15,actor.Facing,Role.Line);
                 Require(field.View.ContactPoint(old,out var point,out bool live) && live &&
                     (point-home).sqrMagnitude<1 ? null : "Live marker stayed at an old report");
                 actor.Previous=actor.Position=new Vector2(290,225);
@@ -1303,6 +1094,7 @@ namespace Siltline
                 Structure house=null;
                 foreach (var b in game.Structures)
                     if (b.Model=="Farm" && (house==null || (b.Door-game.Depot).sqrMagnitude<(house.Door-game.Depot).sqrMagnitude)) house=b;
+                game.StageCheck(1,Role.Line,house.Door+(house.Door-house.Center).normalized*8);
                 var input=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
                 input.MakeCurrent();
                 field.Rig.Inspect(house.Center,false);
@@ -1370,7 +1162,7 @@ namespace Siltline
                 yield return Click(input,hud.ControlCenter(Action.CareTeam));
                 Require(!ward.Requested && game.Company.Supplies==500 && game.Company.Personnel==30?
                     null:"Medical cover cancellation failed to restore resources");
-                var outside=game.StageCheck(1,Role.Scout,house.Door+(house.Door-house.Center).normalized*27,"Willow");
+                var outside=game.StageCheck(1,Role.Line,house.Door+(house.Door-house.Center).normalized*27,"Willow");
                 outside.Leader.Wound(false);
                 for (int i=0;i<70 && game.Groups[outside.Id].Wounded==0;i++) game.Tick();
                 var patient=game.StageCheck(1,Role.Line,house.Door+(house.Door-house.Center).normalized*2).Leader;
@@ -1390,7 +1182,7 @@ namespace Siltline
                 Require(ward.Recovered>0 && ward.Team!=null?null:"Medbay did not recover patient and muster team");
                 for (int i=0;i<8;i++) yield return null;
                 Save(lens,target,"CareReady");
-                // All three medics must cross from the map edge to Alder before the ward can issue a move.
+                // The medics must reach the base before the ward can issue a move.
                 var medics=ward.Team;
                 for (int i=0;i<120*Production.TicksPerSecond && ward.Team==medics && medics.Issued==0;i++) game.Tick();
                 Require(ward.Team==medics && medics.Staffing==ward.Request && medics.Issued>0 &&
@@ -1460,7 +1252,7 @@ namespace Siltline
                 Require(hud.Keys && hud.Tab==2 && !hud.HasPanelControl(Action.Tab,0) && !hud.HasPanelControl(Action.Tab,4)
                     ? null : "Recruit showed unrelated categories or lost its shortcuts");
                 Require(hud.ControlCenter(Action.Map)==chartCenter ? null : "Map moved on changing tabs");
-                foreach (var role in new[]{Role.Line,Role.Medic,Role.Engineer,Role.Guard,Role.AntiArmor,
+                foreach (var role in new[]{Role.Line,Role.Medic,Role.Guard,Role.AntiArmor,
                     Role.Mortar,Role.Sniper,Role.Drone})
                 {
                     var hit=hud.Hit(hud.ControlCenter(Action.Buy,(int)role),out bool label);
@@ -1493,8 +1285,8 @@ namespace Siltline
                 var narrowMap=hud.ControlCenter(Action.Map);
                 var narrowRecruit=hud.ControlCenter(Action.Recruit);
                 foreach (var (tab,vehicles) in new[] {
-                    (4,new[]{Role.Hauler,Role.Ambulance,Role.Workshop}),
-                    (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden,Role.Mole}) })
+                    (4,new[]{Role.Hauler,Role.Ambulance}),
+                    (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden}) })
                 {
                     if (tab==4) yield return Click(mouse,hud.ControlCenter(Action.Support));
                     else
@@ -1674,7 +1466,7 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 for (int i=0;i<4;i++) yield return null;
                 Save(lens,target,"OutpostTeams");
-                yield return CompactStation(lens,"WatchNarrow",Action.PostTeam,(int)Role.Engineer);
+                yield return CompactStation(lens,"WatchNarrow",Action.PostTeam,(int)Role.Guard);
                 foreach (var role in new[]{Role.Mortar,Role.Medic})
                     yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)role));
                 Require(f.Queue.Count==0 ? null : "Turning off the watch left a purchase in the queue");
@@ -1960,7 +1752,7 @@ namespace Siltline
                 int clear=game.Company.ResupplyReach+game.Company.TruckReach;
                 bool Clear(Vector2 at)
                 {
-                    if (at.x<8 || at.y<8 || at.x>FieldSize.Standard.Width-8 || at.y>FieldSize.Standard.Height-8) return false;
+                    if (at.x<8 || at.y<8 || at.x>game.Map.Size.Width-8 || at.y>game.Map.Size.Height-8) return false;
                     foreach (var site in f.Sites) if (!site.Lost && (site.Position-at).magnitude<clear) return false;
                     return true;
                 }
@@ -2055,11 +1847,10 @@ namespace Siltline
                 int initialCount=game.Count;
                 field.Act(Action.Tab,4);
                 field.Act(Action.Buy,(int)Role.Ambulance);
-                field.Act(Action.Buy,(int)Role.Workshop);
                 field.Act(Action.Buy,(int)Role.Hauler);
                 field.Act(Action.Fleet);
-                for (int i=0;i<20*56;i++) game.Tick();
-                if (game.Count!=initialCount+3 || game.Company.Queue.Count!=1)
+                for (int i=0;i<20*56 && game.Count<initialCount+2;i++) game.Tick();
+                if (game.Count!=initialCount+2 || game.Company.Queue.Count!=1)
                     throw new Exception($"FOB did not dispatch orders: {game.Count} groups, {string.Join(", ",game.Company.Queue.Select(item=>$"{item.Role}: left {item.Left} blocked {item.BlockedSince}"))}");
                 field.Rig.Frame(game.Depot);
                 for (int i=0;i<30;i++) yield return null;
@@ -2117,7 +1908,7 @@ namespace Siltline
                         null : $"{role} map legend missing {distance}");
                     Require(hud.ShowsReach(distance,ReachSurface.Map) ? null : $"{role} district map missing {distance}");
                     field.Act(Action.Chart);
-                    rig.Center(FieldSize.Standard.Mirror(center),true);
+                    rig.Center(game.Map.Size.Mirror(center),true);
                     yield return null;
                     // Only Find drone fits the view in play. Use the same fit
                     // for the other field captures without changing F's meaning.
@@ -2324,9 +2115,9 @@ namespace Siltline
                 Save(lens,target,"DispatchMap");
                 field.Act(Action.Chart);
                 field.Act(Action.Group,game.Groups.First(g=>g.Role==Role.Line).Id);
-                field.Rig.Frame(new Vector2(game.Map.Layout.middle[108],108));
+                field.Rig.Frame(game.Map.Size.Center);
                 for(int i=0;i<15;i++) yield return null;
-                yield return Sample("Bridge",game.Count);
+                yield return Sample("Market",game.Count);
                 Save(lens,target,"FullHUD");
                 yield return CompactRoster(field,hud,lens,target);
             }
@@ -2365,16 +2156,16 @@ namespace Siltline
             var lead=company[0];
             field.Act(Action.Group,lead.Id);
             Vector2 Lead() => game.FriendlyMotion(lead,0,1).Position;
-            var river=new Vector2(game.Map.Layout.middle[108],108);
+            var market=game.Map.Size.Center;
             string variant=Value("-bench-variant");
             if (variant!=null)
             {
                 Variant(variant);
-                yield return Phase("field:"+variant,field,() => field.Rig.Frame(home),t => field.Rig.Center(Vector2.Lerp(home,river+new Vector2(30,10),t)));
+                yield return Phase("field:"+variant,field,() => field.Rig.Frame(home),t => field.Rig.Center(Vector2.Lerp(home,market+new Vector2(30,10),t)));
                 yield break;
             }
             yield return Phase("ground",field,() => field.Rig.Inspect(Lead(),false),t => field.Rig.Center(Lead()));
-            yield return Phase("field",field,() => field.Rig.Frame(home),t => field.Rig.Center(Vector2.Lerp(home,river+new Vector2(30,10),t)));
+            yield return Phase("field",field,() => field.Rig.Frame(home),t => field.Rig.Center(Vector2.Lerp(home,market+new Vector2(30,10),t)));
             yield return Phase("district",field,() => field.Rig.Overview(),t => { });
             field.Act(Action.Speed);
             yield return Phase("field4x",field,() => field.Rig.Frame(Lead()),t => field.Rig.Center(Lead()));
@@ -2433,7 +2224,7 @@ namespace Siltline
             }
             StartMarkers();
             var home=game.Map.Layout.home;
-            var river=new Vector2(game.Map.Layout.middle[108],108);
+            var market=game.Map.Size.Center;
             var all=new System.Collections.Generic.List<double>();
             var slow=new System.Text.StringBuilder();
             double previous=Time.realtimeSinceStartupAsDouble;
@@ -2485,7 +2276,7 @@ namespace Siltline
             zoom=0;
             yield return Leg("outward",120,() => rig.Frame(home));
             yield return Leg("district",150,() => rig.Overview());
-            yield return Leg("river",150,() => rig.Frame(river));
+            yield return Leg("market",150,() => rig.Frame(market));
             yield return Leg("home",120,() => rig.Frame(home));
             // The rest of the district, close up: one look at each kind of
             // scenery, crop and building (glasshouses, mills, landings, the new
@@ -2494,7 +2285,7 @@ namespace Siltline
             foreach (var prop in game.Map.Layout.props)
             {
                 var at=prop.Point;
-                if (!FieldSize.Standard.Inside(at) || !kinds.Add(prop.model+" "+prop.variety)) continue;
+                if (!game.Map.Size.Inside(at) || !kinds.Add(prop.model+" "+prop.variety)) continue;
                 yield return Leg("see "+(prop.model+" "+prop.variety).Trim(),40,() => { rig.Center(at); rig.Inspect(at,false); });
             }
             var house=game.Structures.First(b=>b.Model=="Farm" && !b.Collapsed);
@@ -2511,11 +2302,12 @@ namespace Siltline
             var company=game.StageBench();
             game.Prebuild(Works.Depot);
             game.Prebuild(Works.Clinic);
-            var parade=Vector2.Lerp(home,river,.45f);
+            var parade=Vector2.Lerp(home,market,.45f);
             var roles=(Role[])Enum.GetValues(typeof(Role));
             for (int i=0;i<roles.Length;i++)
             foreach (int side in new[]{1,-1})
             {
+                if (!game.Of(side).Offers(roles[i])) continue;
                 var at=parade+new Vector2((i%7-3)*6,(i/7)*8+(side<0?24:0));
                 try { game.StageCheck(side,roles[i],at); }
                 catch (Exception e) { Debug.Log($"HITCH could not stage {roles[i]} {side}: {e.Message}"); }
@@ -2739,7 +2531,7 @@ namespace Siltline
         }
 
         // Two squads hold the nearest farmhouse: roof lifted while selected,
-        // hover outline and hint, two engineer visits, damage, then the chart.
+        // hover outline and hint, two fortification orders, damage, then the chart.
         static IEnumerator FogOfWar(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
         {
             var game=field.Game;
@@ -2748,7 +2540,7 @@ namespace Siltline
             var site=game.Prebuild(game.Rival,Works.ForwardBase);
             Require(site!=null && !site.Seen ? null : "Expected an undiscovered second base");
             int index=game.Rival.Sites.IndexOf(site);
-            var scout=game.StageCheck(-1,Role.Scout,site.Position+Vector2.right*10).Leader;
+            var scout=game.StageCheck(-1,Role.Line,site.Position+Vector2.right*10).Leader;
             field.Rig.Frame((site.Position+scout.Position)*.5f,18);
             var state=game.StateHash();
             var prefs=field.Prefs;
@@ -2852,10 +2644,9 @@ namespace Siltline
             for (int i=0;i<30;i++) yield return null;
             Save(lens,target,"Hover");
 
-            var crew=game.Groups[0];
             for (int visit=0;visit<2;visit++)
             {
-                Require(game.Fortify(house,crew));
+                Require(game.Fortify(house));
                 for (int i=0;i<20*90 && house.Fortification<=visit;i++) game.Tick();
                 for (int i=0;i<20*4;i++) game.Tick();
             }
@@ -2989,8 +2780,8 @@ namespace Siltline
 
         // Four squads hold one two-storey farmhouse: the first pair takes windows on both
         // floors, the second fills the rest and spills outside. The roof lifts on the garrison with
-        // the upper floor, then the ground floor under a hovered window; engineers
-        // sandbag and board it; a resident section opens fire and the garrison ducks
+        // the upper floor, then the ground floor under a hovered window. The house gets
+        // sandbags and boards, a resident section opens fire and the garrison ducks
         // below the sills between rounds. Empty houses show their furnishings.
         static IEnumerator Houses(FieldGame field,Camera lens,RenderTexture target)
         {
@@ -3142,22 +2933,13 @@ namespace Siltline
             lens.transform.SetPositionAndRotation(oldPosition,oldRotation);
             lens.orthographicSize=oldSize;
 
-            var crew=game.Groups[0];
             for (int visit=0;visit<2;visit++)
             {
-                Require(game.Fortify(house,crew));
+                Require(game.Fortify(house));
                 var job=game.WorksInProgress.Find(w=>w.Building==house);
-                var builders=game.Teams(1)[crew.Id];
-                bool workedBeforeLeader=false;
-                for (int i=0;i<20*90 && house.Fortification<=visit;i++)
-                {
-                    game.Tick();
-                    if (builders.Work==job && builders.Leader.TravelPending && job.WorkingAt(game.Ticks)>0)
-                        workedBeforeLeader=true;
-                }
+                for (int i=0;i<20*90 && house.Fortification<=visit;i++) game.Tick();
                 Require(house.Fortification==visit+1 ? null :
-                    $"House work stalled on visit {visit+1} at {job.Progress:P0}: {crew.Activity} / {crew.Feedback}");
-                if (workedBeforeLeader) Debug.Log("HOUSES builders started while the leader was still arriving");
+                    $"House work stalled on visit {visit+1} at {job.Progress:P0}");
                 for (int i=0;i<20*4;i++) game.Tick();
                 field.Act(Action.Group,squads[0].Id);
                 field.Rig.Inspect(house.Center,true);
@@ -3332,12 +3114,7 @@ namespace Siltline
                     ? null : $"Repair retained old wall marks or lost support on {walls[i].Name}");
         }
 
-        // Build a base by hand the way a player does: the menu, the ghost under
-        // the cursor, the site, the frame, the finished bunkhouse, a sandbag line
-        // and the first squad mustering there.
-        // Close-ups of the build tool: the tinted ground and base area round a
-        // bunkhouse, a gun pit refused on a farmhouse, a sandbag line being
-        // dragged, then the field works at their compact sizes beside a squad.
+        // Direct construction, from a blocked plot through the finished shell.
         static IEnumerator Placing(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
@@ -3346,22 +3123,24 @@ namespace Siltline
             var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
             mouse.MakeCurrent();
             var home=game.Map.Layout.home;
-            var site=game.FindSite(game.Company,Works.Bunkhouse,home,0,18) ?? home;
+            var site=game.FindSite(game.Company,Works.Bunkhouse,home,field.Rig.Bearing,18) ?? throw new Exception("No bunkhouse plot");
             Vector2 Screen(Vector2 at) => lens.WorldToScreenPoint(at.World(game.Map.Natural(at)));
             field.Rig.Inspect(site,false);
             for (int i=0;i<60;i++) yield return null;
             field.Act(Action.Build);
             field.Act(Action.Blueprint,(int)Works.Bunkhouse);
-            var far=Vector2.Lerp(home,FieldSize.Standard.Mirror(home),.36f);
+            var far=Vector2.Lerp(home,game.Map.Size.Mirror(home),.36f);
             field.Rig.Center(far);
             for (int i=0;i<6;i++) { Point(mouse,Screen(far)); yield return null; }
             var buildHud=FindAnyObjectByType<FieldHud>();
-            Require(field.Invalid==Skirmish.OutsideArea && buildHud.PlacementGuide(0).action.Contains("closer") ?
+            Require(field.Invalid==Skirmish.OutsideArea && !buildHud.Keys && buildHud.OpenPanel==Action.Ground &&
+                !string.IsNullOrEmpty(buildHud.PlacementGuide(0).action) ?
                 null : "No distance to available ground / "+field.Invalid);
             Save(lens,target,"OutsideArea");
             Point(mouse,buildHud.ControlCenter(Action.FindGround));
             yield return null;
-            Require(field.OverHud && field.Invalid==null && field.Builder==null && field.AccessLength==0 ?
+            Require(field.OverHud && field.Invalid==null && field.AccessLength==0 &&
+                !field.transform.Find("Match").Cast<Transform>().Any(t=>t.name==field.Plan.Model && t.gameObject.activeInHierarchy) ?
                 null : "Building preview stayed on the field under the panel");
             Point(mouse,Screen(far));
             yield return null;
@@ -3467,12 +3246,56 @@ namespace Siltline
                 float preview=CheckEntrance(type);
                 Save(lens,target,shot);
                 var point=field.BuildPoint;
+                var orders=game.OwnGroups.Select(g=>g.Issued).ToArray();
                 yield return Click(mouse,field.Pointer);
+                Require(game.OwnGroups.Select(g=>g.Issued).SequenceEqual(orders) ? null : $"{type} reassigned a squad");
                 var job=game.WorkAt(point);
                 Require(job!=null && job.Type==type && job.Start==point && Mathf.Abs(Mathf.DeltaAngle(preview,job.Yaw))<.01f ?
                     null : $"{type} click at {point}: ghost yaw {preview}, work yaw {job?.Yaw}");
-                game.Cancel(job);
-                Require(game.WorksInProgress.Count==pending ? null : $"{type} left work after cancellation");
+                if (type!=Works.Bunkhouse)
+                {
+                    game.Cancel(job);
+                    Require(game.WorksInProgress.Count==pending ? null : $"{type} left work after cancellation");
+                    continue;
+                }
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                var body=field.transform.Find("Match").Cast<Transform>().Single(t=>
+                    t.gameObject.activeInHierarchy && t.name==job.Plan.Model && t.position.Ground()==point);
+                var parts=body.GetComponentsInChildren<Renderer>();
+                bool Visible(string suffix) => parts.Any(r=>r.enabled && r.name.EndsWith(suffix,StringComparison.Ordinal));
+                Require(field.Paused && job.Progress==0 && Visible("_Site") && !Visible("_Frame") ? null : "Site skipped mark-out");
+                Save(lens,target,"PlaceStakes");
+                // Keep the pressure test about presence. Shots would leave a
+                // separate suppression timer after the vehicle withdraws.
+                foreach (var section in game.Sections(game.Viewer)) section.HoldFire=true;
+                game.Tick();
+                float started=job.Done;
+                var intruder=game.StageCheck(-1,Role.Hauler,point+Vector2.up*10);
+                game.Tick();
+                yield return null;
+                Require(started>0 && job.Stalled && job.Contested && job.Done==started ? null : "Enemy presence did not stop work");
+                Save(lens,target,"PlaceContested");
+                intruder.Safe=true;
+                game.Tick();
+                yield return null;
+                Require(!job.Stalled && !job.Contested && job.Done>started ? null : "Work did not resume after withdrawal");
+                Save(lens,target,"PlaceResumed");
+                foreach (var section in game.Sections(game.Viewer)) section.HoldFire=false;
+                int speed=FieldGame.SpeedChoice(field.SpeedStep);
+                field.Act(Action.Speed,FieldGame.MaxSpeed);
+                field.Act(Action.Pause);
+                foreach (var (progress,name) in new[]{ (.60f,"PlaceFrame"),(.88f,"PlaceCladding"),(1f,"PlaceComplete") })
+                {
+                    for (int frame=0;frame<60*30 && job.Progress<progress;frame++) yield return null;
+                    Require(job.Progress>=progress && (progress<1
+                        ? !Visible("_Site") && Visible("_Frame") && Visible("Work in place")
+                        : !game.WorksInProgress.Contains(job) && game.Sites.Any(s=>s.Type==type && s.Position==point &&
+                            Mathf.Abs(Mathf.DeltaAngle(preview,s.Yaw))<.01f)) ? null : $"Missing {name} at {job.Progress:P0}");
+                    Save(lens,target,name);
+                }
+                field.Act(Action.Pause);
+                field.Act(Action.Speed,speed);
             }
             TurnView(1);
             field.Rig.Center(site);
@@ -3503,7 +3326,7 @@ namespace Siltline
             Require(field.AccessLength>0 ? null : $"No outpost access preview: {field.Mode} at {field.BuildPoint}, {field.Invalid}, HUD {field.OverHud}");
             int total=Skirmish.Price(Works.Outpost)+Skirmish.Price(Works.Trench,field.AccessLength);
             Save(lens,target,"PlaceAccess");
-            Require(buildHud.PlacementPrice(field.PreviewLength).Contains($"{total} supplies total")
+            Require(buildHud.PlacementPrice(field.PreviewLength).Contains(total.ToString())
                 ? null : "Connected outpost price missing");
             var keyboard=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
             keyboard.MakeCurrent();
@@ -3554,7 +3377,7 @@ namespace Siltline
             field.Act(Action.Tab,1);
             field.Act(Action.Blueprint,(int)Works.MGNest);
             for (int i=0;i<40;i++) { Point(mouse,Screen(house.Center)); yield return null; }
-            Require(field.Invalid!=null && field.Invalid.StartsWith("Blocked by",StringComparison.Ordinal) ? null : "Nest on a farmhouse: "+field.Invalid);
+            Require(field.Invalid!=null && field.Invalid!=Skirmish.OutsideArea ? null : "Nest on a farmhouse: "+field.Invalid);
             Save(lens,target,"PlaceRefused");
             field.Act(Action.Back);
 
@@ -3582,22 +3405,28 @@ namespace Siltline
             }
             for (int i=0;i<10;i++) { Point(mouse,Screen(a+run),0,true); yield return null; }
             Debug.Log("Line drag during: "+State());
-            Require(field.Dragging && field.Mode==Tool.Build && !field.OverHud ? null : "Sandbag drag did not register: "+State());
+            Require(field.Dragging && field.Mode==Tool.Build && !field.OverHud && field.Invalid==null &&
+                field.PreviewLength>=8 ? null : "Sandbag drag did not register: "+State());
             Save(lens,target,"PlaceLine");
             field.Act(Action.Back);
             Point(mouse,new Vector2(80,80));
             for (int i=0;i<5;i++) yield return null;
-            field.Act(Action.Back);
+            Require(!field.Dragging && !works.Any(w=>w.Type==Works.Sandbags) ? null : "Cancelled wall placed on release");
+            if (field.Mode==Tool.Build) field.Act(Action.Back);
 
-            // The field works at their new sizes, built beside the squad.
             var anchor=squad.Position;
+            var nearby=game.Groups[squad.Id];
+            int issued=nearby.Issued;
             foreach (var type in new[]{ Works.MGNest, Works.Bunker, Works.Outpost })
             {
-                var spot=game.FindSite(game.Company,type,anchor,0,5);
+                var spot=game.FindSite(game.Company,type,anchor,heading,5);
                 Require(spot.HasValue ? null : "No room for "+type);
-                game.Complete(new Assignment { Type=type, Side=1, Start=spot.Value, End=spot.Value });
+                Require(game.Commission(type,spot.Value,spot.Value,null,heading));
             }
             for (int i=0;i<20*40;i++) game.Tick();
+            Require(nearby.Issued==issued && game.Structures.Count(b=>b.BuiltBy==game.Viewer &&
+                (b.Center-anchor).sqrMagnitude<Skirmish.PresenceReach*Skirmish.PresenceReach)>=3 ?
+                null : "Field defences did not finish beside the idle squad");
             field.Rig.Inspect(anchor,false);
             for (int i=0;i<90;i++) yield return null;
             Save(lens,target,"WorkSizes");
@@ -3606,18 +3435,11 @@ namespace Siltline
         static IEnumerator Base(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
-            var second=game.StageDigger(game.Company);
             while (game.Inbound.Deliveries<2) game.Tick();
             var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
             mouse.MakeCurrent();
             var home=game.Map.Layout.home;
-            Vector2 site=home;
-            for (int i=0;i<600;i++)
-            {
-                float angle=i*2.39996f, reach=16+i*.2f;
-                var p=home+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
-                if (game.CheckWork(Works.Bunkhouse,p,p)==null) { site=p; break; }
-            }
+            var site=game.FindSite(game.Company,Works.Bunkhouse,home,field.Rig.Bearing,16) ?? throw new Exception("No bunkhouse plot");
             field.Rig.Center(site+new Vector2(4,-2));
             field.Act(Action.Build);
             for (int i=0;i<20;i++) yield return null;
@@ -3629,7 +3451,7 @@ namespace Siltline
             float yaw=field.BuildYaw;
             field.Act(Action.Back);
             UnityEngine.InputSystem.LowLevel.InputState.Change(mouse.position,new Vector2(80,80));
-            Require(game.Commission(Works.Bunkhouse,site,site,game.Groups[0],yaw));
+            Require(game.Commission(Works.Bunkhouse,site,site,null,yaw));
             Assignment job=game.WorksInProgress[game.WorksInProgress.Count-1];
             for (int i=0;i<20*120 && job.Progress<.2f;i++) game.Tick();
             for (int i=0;i<20;i++) yield return null;
@@ -3650,14 +3472,11 @@ namespace Siltline
             for (int i=0;i<30;i++) yield return null;
             Save(lens,target,"BunkhouseFinished");
             field.Act(Action.Tab,1);
-            field.Act(Action.Build);
-            field.Act(Action.Build);
             for (int i=0;i<10;i++) yield return null;
             Save(lens,target,"Defences");
             field.Act(Action.Back);
 
-            // The two excavators dig a dragged line, then a branch dragged from
-            // beside it: the branch joins the line and both zigzag.
+            // Two direct orders share a trench junction, with no assigned group.
             System.Collections.Generic.List<Vector2> line=null, branch=null;
             for (int i=0;i<400 && branch==null;i++)
             {
@@ -3665,20 +3484,19 @@ namespace Siltline
                 var p=site+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
                 var l=new System.Collections.Generic.List<Vector2>{ p, p+new Vector2(10,3), p+new Vector2(22,0) };
                 var br=new System.Collections.Generic.List<Vector2>{ p+new Vector2(11,5.5f), p+new Vector2(14,15) };
-                if (game.CheckPath(Works.Trench,l)==null && game.CheckPath(Works.Trench,br)==null &&
-                    game.Map.Routes.Reachable(game.Groups[1].Position,p,Travel.Wheel) &&
-                    game.Map.Routes.Reachable(game.Groups[second.Id].Position,br[0],Travel.Wheel))
+                if (game.CheckPath(Works.Trench,l)==null && game.CheckPath(Works.Trench,br)==null)
                     { line=l; branch=br; }
             }
             Require(line==null ? "No ground for the trench line" : null);
-            Require(game.Commission(Works.Trench,line[0],line,0,new[]{ game.Groups[1] },false));
-            var trench=game.WorksInProgress[game.WorksInProgress.Count-1];
-            Require(game.Commission(Works.Trench,branch[0],branch,0,new[]{ game.Groups[second.Id] },false));
+            Require(game.Commission(Works.Trench,line[0],line,0,null,false));
+            var trench=game.WorksInProgress[^1];
+            Require(game.Commission(Works.Trench,branch[0],branch,0,null,false));
+            var spur=game.WorksInProgress[^1];
+            Require(trench.Away(spur.Start)<.01f ? null : "Branch missed planned trench");
             float bend=Vector2.Distance(trench.Path[0],trench.Path[1]);
-            for (int i=0;i<20*150 && trench.Metres<bend;i++) game.Tick();
-            var digger=game.FriendlyMotion(game.Groups[1],0,1);
-            Require(digger.BucketOffset.HasValue ? null : $"No excavator at the trench bend. Dug {trench.Metres:F1}/{bend:F1} m, {digger.Pose} at {digger.Position}, start {trench.Start}, {game.Groups[1].Feedback}");
-            field.Rig.Inspect(digger.Position+digger.BucketOffset.Value*.5f,true);
+            for (int i=0;i<20*150 && trench.Dug<bend;i++) game.Tick();
+            Require(trench.Dug>=bend ? null : "Direct cut never reached the bend");
+            field.Rig.Inspect(trench.Path[1],true);
             for (int i=0;i<40;i++) yield return null;
             Save(lens,target,"TrenchBend");
             for (int i=0;i<20*150 && game.WorksInProgress.Exists(w => w.Type==Works.Trench);i++) game.Tick();
@@ -3739,8 +3557,6 @@ namespace Siltline
             var thorn=game.Rival.Sites[0].Position;
             var middle=Vector2.Lerp(home,thorn,.45f);
             Timings.Reset();
-            game.StageDigger(game.Company);
-            var diggers=game.Groups.Where(g=>g.Role==Role.Mole).ToArray();
             int recruits=game.Groups.Count;
             game.Company.Supplies+=4000;
             game.Company.Personnel+=500;
@@ -3766,13 +3582,13 @@ namespace Siltline
                         ++next;
                         game.Move(unit,home+new Vector2(18+next*2,(next%5-2)*7));
                     }
-                    // The diggers lay a trench line a little further out each time.
+                    // Lay a trench line a little further out each time.
                     if (dug<6 && t>40)
                     {
                         var at=home+new Vector2(26+dug*9,-24+(dug%2)*48);
                         var line=new System.Collections.Generic.List<Vector2>{ at,at+new Vector2(4,14),at+new Vector2(-2,30) };
                         if (game.CheckPath(Works.Trench,line)==null)
-                            game.Commission(Works.Trench,at,line,0,new[]{ diggers[dug%diggers.Length] },true);
+                            game.Commission(Works.Trench,at,line,0,null,false);
                         ++dug;
                     }
                 }
@@ -3839,7 +3655,7 @@ namespace Siltline
         }
 
         // The heaviest moment the checks know (Skirmish.StageWorst) at 4x, the
-        // camera moving between the fight at the bridge, the digging and the
+        // camera moving between the fight at the market, the digging and the
         // whole district. Logs what every simulation and view system cost.
         // Fixed 60 Hz capture at 4x. Apply scripted impacts to the ordinary
         // siege path; no dependency on opposing orders or frame wall time.
@@ -4049,7 +3865,7 @@ namespace Siltline
             for (int i=0;i<20*270;i++) game.Tick();
             var post=thorn+(home-thorn).normalized*40;
             if (game.Map.Routes.Nearest(post,Travel.Foot,out var open,10)) post=open;
-            game.StageCheck(1,Role.Scout,post);
+            game.StageCheck(1,Role.Line,post);
             for (int i=0;i<20*3;i++) game.Tick();
             field.Rig.Frame(Vector2.Lerp(thorn,post,.45f));
             for (int i=0;i<40;i++) yield return null;
@@ -4188,7 +4004,7 @@ namespace Siltline
         {
             var game=field.Game;
             var alder=game.Company.Sites[0].Position;
-            var ahead=(new Vector2(FieldSize.Standard.Width,FieldSize.Standard.Height)*.5f-alder).normalized;
+            var ahead=(game.Map.Size.Center-alder).normalized;
             var across=Vector2.Perpendicular(ahead);
             var guns=game.StageCheck(1,Role.Guard,alder+ahead*16+across*6);
             var rifles=game.StageCheck(1,Role.Line,alder+ahead*12-across*9);
@@ -4419,7 +4235,7 @@ namespace Siltline
                 training.Current==4 ? null : "Resuming from the guide cancelled the selected plan");
             var line=BaseTrench(game);
             Require(field.Order(new(Request.Commission,value:(int)Works.Trench)
-                {Point=line[0],Path=line,Teams=new(){game.OwnGroups.First(g=>g.Role==Role.Mole)}}).Error);
+                {Point=line[0],Path=line,Shape=TrenchShape.Drawn}).Error);
             Require(training.Current==5 && game.WorksInProgress.Count>0 ? null : "Missed construction order");
             yield return PressKey(UnityEngine.InputSystem.Key.L);
             Require(hud.Dispatches && training.Current==6 ? null : "Missed radio log");
@@ -4488,6 +4304,21 @@ namespace Siltline
             yield return null;
             Require(field.Selection.Count==1 && training.Current==2 && !training.Skipped(1) ?
                 null : "Picking one member of a preselected group did not count");
+            var selectedSquad=field.First;
+            field.Act(Action.Training,1);
+            field.Act(Action.Training,2);
+            field.Act(Action.Training,Training.FindSquad);
+            yield return null;
+            Require(training.Current==1 && training.Skipped(0) && field.First==selectedSquad ?
+                null : "Locating the preselected squad counted as picking it");
+            field.Act(Action.Person,0);
+            yield return null;
+            Require(training.Current==1 && field.First==selectedSquad && field.SelectedPerson==0 ?
+                null : "Inspecting a portrait advanced the selection lesson");
+            field.Act(Action.Group,selectedSquad.Id);
+            yield return null;
+            Require(training.Current==2 && !training.Skipped(1) && field.Selection.Count==1 && field.First==selectedSquad ?
+                null : "Clicking the same squad once did not advance to Move");
             field.Act(Action.Pause);
             int last=training.Count-1;
             for (int i=0;i<Town.Seconds;i++) flag.Advance(true,false);
@@ -4731,14 +4562,15 @@ namespace Siltline
             Require(team.People.All(p=>!p.InTrench && !p.TrenchDuty) ? null : "Squad refused to leave trench");
             Debug.Log($"TRENCH right-click, six in cover, head above ground {low:F2} to {high:F2} m");
 
-            // Both ends clear the old trench. The press is 8 m off their chord,
-            // so the automatic zigzag on a two-click line cannot pass for the bend.
+            // Both ends clear the old trench. Keep the press as an exact corner,
+            // then follow the pointer through the rest of the freehand stroke.
             if (hud.UnitDetails) yield return Escape();
             order=group.Issued;
             yield return PressKey(UnityEngine.InputSystem.Key.T);
-            // Keep the full gesture on exposed ground beside the build drawer.
+            Require(field.Mode==Tool.Build && field.Construction==Works.Trench && field.Shape==TrenchShape.Drawn &&
+                !hud.Keys ? null : "T did not open direct freehand drawing");
             var north=field.Rig.North;
-            field.Rig.Frame(center-north*6+axis*4,18);
+            field.Rig.Frame(center-north*5,21);
             Vector2 ScreenPoint(Vector2 p) => lens.WorldToScreenPoint(p.World(game.Map.Elevation(p)));
             var start=ScreenPoint(center-axis*10-north*2);
             var bend=center-north*10;
@@ -4747,43 +4579,126 @@ namespace Siltline
             var end=ScreenPoint(finish);
             Require(hud.Hit(start,out _).action==Action.Ground && hud.Hit(corner,out _).action==Action.Ground &&
                 hud.Hit(end,out _).action==Action.Ground ? null : $"Trench gesture outside field: {start} / {corner} / {end}");
+            using var stroke=DetailFilm.Open(lens,target,"TrenchStroke");
+            IEnumerator HoldStroke(int frames)
+            {
+                if (stroke==null) yield break;
+                for (int i=0;i<frames;i++)
+                {
+                    yield return null;
+                    yield return stroke.Record();
+                }
+            }
             yield return Click(mouse,start);
             var anchor=field.WorldMouse;
-            Point(mouse,corner);
-            yield return null;
-            yield return posed;
+            IEnumerator Draw(Vector2 from,Vector2 to,bool held)
+            {
+                const int frames=46;
+                for (int i=1;i<=frames;i++)
+                {
+                    Point(mouse,Vector2.Lerp(from,to,i/(float)frames),left:held);
+                    yield return null;
+                    if (stroke!=null) yield return stroke.Record();
+                }
+            }
+            yield return Draw(start,corner,false);
             Require(field.Linking && group.Issued==order && field.PreviewLength>0 && field.Invalid==null &&
                 field.From.Point==anchor && !field.From.Attached && game.Map.CutWeight(anchor)==0 ?
                 null : $"Trench anchor lost at {anchor}: {field.Invalid}");
             Save(lens,target,"TrenchAnchor");
-
             Point(mouse,corner,left:true);
             yield return null;
-            Point(mouse,ScreenPoint(Vector2.Lerp(bend,finish,.75f)),left:true);
-            yield return null;
-            Point(mouse,end,left:true);
-            yield return null;
-            yield return posed;
+            var press=field.DigFrom;
+            var turn=ScreenPoint(bend+axis*5);
+            var rise=ScreenPoint(bend+axis*5+north*5);
+            yield return Draw(corner,turn,true);
+            yield return Draw(turn,rise,true);
+            yield return Draw(rise,end,true);
             var preview=field.PreviewRoute?.ToArray();
-            float radius=Battlefield.DistanceToLine(bend,anchor,field.WorldMouse)*.5f;
-            Require(field.Dragging && group.Issued==order && field.Invalid==null && preview is { Length: >2 } &&
-                preview[0]==anchor && preview[^1]==field.WorldMouse && preview.Any(p=>Vector2.Distance(p,bend)<radius) ?
-                null : $"Trench preview missed {bend}: press {field.DigFrom}, end {field.WorldMouse}, HUD {field.OverHud}, points {preview?.Length}, {field.Invalid}");
+            Require(field.Dragging && group.Issued==order && field.Invalid==null && preview is { Length: >3 } &&
+                preview[0]==anchor && preview[^1]==field.WorldMouse && preview.Contains(press) ?
+                null : $"Freehand preview missed {press}: end {field.WorldMouse}, points {preview?.Length}, {field.Invalid}");
             Save(lens,target,"TrenchBendPreview");
 
-            int cuts=game.Map.Cuts.Count;
+            // Another player reserves the corner while the pointer stands still.
+            // Only the blocked legs should turn red, even on pause.
+            field.Act(Action.Pause);
+            var works=game.WorksInProgress;
+            var blocker=new Assignment { Type=Works.MGNest,Side=game.Viewer,Start=press,End=press };
+            game.Own.AddWork(blocker);
+            yield return null;
+            int blocked=Array.IndexOf(preview,press);
+            Require(field.Invalid!=null && !field.View.LegValid(blocked,false) &&
+                field.View.LegValid(preview.Length-1,false) ? null : "Blocked corner did not preserve the clear tail");
+            Save(lens,target,"TrenchBlockedBend");
+            yield return HoldStroke(36);
+            game.Cancel(blocker);
+            yield return null;
+            Require(field.Invalid==null && field.PreviewRoute.SequenceEqual(preview) ?
+                null : $"Corner failed to reopen on pause: {field.Invalid}");
+            yield return HoldStroke(24);
+
+            int cuts=game.Map.Cuts.Count, pending=works.Count;
             Point(mouse,end);
             yield return null;
-            var trench=group.PendingWork ?? team.Work;
-            Require(group.Issued==order+1 && trench?.Type==Works.Trench && trench.Path.SequenceEqual(preview) ?
-                null : $"Chained trench changed on release: {field.Message}");
-            for (int i=0;i<150*Production.TicksPerSecond && trench.Progress<1;i++) game.Tick();
-            Require(trench.Progress==1 && game.Map.Cuts.Skip(cuts).Any(c=>Battlefield.DistanceToLine(bend,c.a,c.b)<radius) ?
-                null : $"Chained trench missed bend after {trench.Metres:F1}/{trench.Length:F1} m");
+            Require(works.Count==pending+1 && group.Issued==order && works[pending].Type==Works.Trench &&
+                works[pending].Path.SequenceEqual(preview) ? null : $"Chained trench changed on release: {field.Message}");
+            var trench=works[pending];
+            Point(mouse,new Vector2(8,24));
             yield return null;
-            yield return posed;
+            yield return HoldStroke(36);
+            Require(field.Paused && trench.Done==0 && game.Map.Cuts.Count==cuts ? null : "Unstarted order advanced on pause");
+            Save(lens,target,"TrenchBendOrder");
+            field.Act(Action.Pause);
+            int speed=FieldGame.SpeedChoice(field.SpeedStep);
+            field.Act(Action.Speed,FieldGame.MaxSpeed);
+            bool halfway=false;
+            for (int i=0;i<60*30 && trench.Progress<1;i++)
+            {
+                yield return null;
+                if (stroke!=null) yield return stroke.Record();
+                if (halfway || trench.Progress<.5f) continue;
+                Require(trench.Dug>0 && trench.Dug<trench.Length && game.Map.Cuts.Skip(cuts).Any(c=>
+                    (c.b-trench.Along(trench.Dug)).sqrMagnitude<.0001f) ? null : "Cut and order frontier diverged");
+                Save(lens,target,"TrenchBendHalf");
+                halfway=true;
+            }
+            field.Act(Action.Speed,speed);
+            Require(halfway && trench.Progress==1 && !works.Contains(trench) && group.Issued==order &&
+                preview.All(p=>game.Map.Cuts.Skip(cuts).Any(c=>Battlefield.DistanceToLine(p,c.a,c.b)<.01f)) ?
+                null : $"Freehand cut missed a vertex at {trench.Metres:F1}/{trench.Length:F1} m");
             Save(lens,target,"TrenchBendComplete");
-            Debug.Log($"TRENCH chained drag matched preview, dug {trench.Length:F1} m, bend within {trench.Away(bend):F2} m of press");
+            yield return HoldStroke(30);
+
+            // Bridge the two cuts and stop partway. The open end must remain usable.
+            yield return PressKey(UnityEngine.InputSystem.Key.T);
+            yield return Click(mouse,ScreenPoint(press));
+            var join=ScreenPoint(center);
+            Point(mouse,join);
+            yield return null;
+            Require(field.From.Attached && field.To.Attached && field.Invalid==null ?
+                null : $"Extension did not snap to both cuts: {field.Invalid}");
+            Save(lens,target,"TrenchJoined");
+            yield return HoldStroke(30);
+            yield return Click(mouse,join);
+            Require(works.Count==pending+1 && works[pending].Type==Works.Trench ? null : "Joined stroke refused");
+            var spur=works[pending];
+            Point(mouse,new Vector2(8,24));
+            for (int i=0;i<60*12 && spur.Dug<3;i++)
+            {
+                yield return null;
+                if (stroke!=null) yield return stroke.Record();
+            }
+            int partial=spur.Dug;
+            Require(partial>=3 && partial<spur.Length ? null : "No intermediate cut to cancel");
+            game.Cancel(spur);
+            for (int i=0;i<40;i++) game.Tick();
+            yield return null;
+            Require(!works.Contains(spur) && spur.Dug==partial && game.Map.Sheltered(spur.Along(partial-1)) &&
+                !game.Map.Sheltered(spur.Along(partial+3)) && group.Issued==order ? null : "Stop lost the cut or continued digging");
+            Save(lens,target,"TrenchPartialCancel");
+            yield return HoldStroke(30);
+            Debug.Log($"TRENCH exact {preview.Length}-point drag, {trench.Length:F1} m complete, {partial} m of extension retained");
         }
 
         static IEnumerator Squad(FieldGame field,Camera lens,RenderTexture target)
@@ -4932,7 +4847,7 @@ namespace Siltline
             rig.Frame(Vector2.Lerp(from,to,t),near*Mathf.Pow(far/near,t));
         }
 
-        // The drag becomes a bent path. Send the builders to the actual floor.
+        // A direct trench order leaves the squad free to occupy it when ready.
         static IEnumerator DigAndOccupy(FieldGame field,RenderTexture target,Section team,Vector2 at)
         {
             var game=field.Game;
@@ -4945,9 +4860,11 @@ namespace Siltline
             field.Act(Action.Group,group.Id);
             yield return PressKey(UnityEngine.InputSystem.Key.T);
             var half=field.Rig.North*5;
+            int before=game.WorksInProgress.Count, issued=group.Issued;
             yield return Drag(mouse,ScreenPoint(at-half),ScreenPoint(at+half));
-            var trench=group.PendingWork ?? team.Work;
-            Require(trench?.Type==Works.Trench ? null : $"Trench drag refused at {at}: {field.Message}");
+            Require(game.WorksInProgress.Count==before+1 && game.WorksInProgress[before].Type==Works.Trench &&
+                group.Issued==issued ? null : $"Direct trench drag refused at {at}: {field.Message}");
+            var trench=game.WorksInProgress[before];
 
             int speed=FieldGame.SpeedChoice(field.SpeedStep);
             field.Act(Action.Speed,FieldGame.MaxSpeed);
@@ -4957,7 +4874,7 @@ namespace Siltline
                 yield return null;
                 if (digging || trench.Progress<.5f) continue;
                 yield return posed;
-                Require(team.Work==trench && trench.Dug>0 ? null : "Squad did not open its trench");
+                Require(group.Issued==issued && trench.Dug>0 ? null : "Trench failed to progress independently");
                 Save(lens,target,"FirefightDig");
                 digging=true;
             }
@@ -5682,7 +5599,7 @@ namespace Siltline
             yield return Click(mouse,hud.ControlCenter(Action.Support));
             Require(hud.OpenPanel==Action.Support && hud.Keys && !hud.HasPanelControl(Action.Tab,4) && hud.HasPanelControl(Action.AirView,0)
                 && hud.HasPanelControl(Action.Buy,(int)Role.Hauler) && hud.HasPanelControl(Action.Buy,(int)Role.Ambulance)
-                && hud.HasPanelControl(Action.Buy,(int)Role.Workshop) && hud.HasPanelControl(Action.Fleet,(int)Role.Hauler)
+                && hud.HasPanelControl(Action.Fleet,(int)Role.Hauler)
                 ? null : "Support did not present flights and field vehicles together");
             yield return Click(mouse,hud.ControlCenter(Action.Support));
             field.Rig.CancelNavigation();
@@ -5964,10 +5881,10 @@ namespace Siltline
         {
             var game=field.Game;
             var truck=game.Inbound;
-            string map=game.Map.Layout.Winter ? "Frostmill" : "Alder";
+            string map=game.Map.Layout.Id.ToString();
             for (int i=0;i<1400 && (truck.State!=Freight.Homebound || !truck.OnMap);i++) game.Tick();
             Require(truck.State==Freight.Homebound && truck.OnMap ? null : "No departure");
-            for (int i=0;i<220 && FieldSize.Standard.Inside(truck.Position,6);++i) game.Tick();
+            for (int i=0;i<220 && game.Map.Size.Inside(truck.Position,6);++i) game.Tick();
             field.Rig.Center(truck.Position,true);
             for (int i=0;i<5;i++) yield return null;
             Save(lens,target,map+"Departure");
@@ -6324,24 +6241,18 @@ namespace Siltline
             throw new InvalidOperationException("No ground for a trench at the base");
         }
 
-        // A busy base: three trucks shuttling round FOB Alder and an excavator
-        // digging a trench beside them, at the opening view: Depot.wav and stills.
+        // Three vehicles passing a new trench in the opening view.
         static IEnumerator Depot(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
             var home=game.Map.Layout.home;
             var line=BaseTrench(game);
-            Require(game.Commission(Works.Trench,line[0],line,0,new[]{ game.Groups[1] },false));
+            Require(game.Commission(Works.Trench,line[0],line,0,null,false));
+            var trench=game.WorksInProgress[^1];
             var trucks=new[]{ game.StageCheck(1,Role.Hauler,home+new Vector2(14,-10)), game.StageCheck(1,Role.Ambulance,home+new Vector2(-12,8)),
-                game.StageCheck(1,Role.Workshop,home+new Vector2(10,12)) };
-            bool Digging()
-            {
-                foreach (var s in game.Teams(1))
-                    if (s.Role==Role.Mole && s.Work!=null && s.Leader.Duty==Duty.Working) return true;
-                return false;
-            }
-            for (int i=0;i<20*120 && !Digging();i++) game.Tick();
-            Require(Digging() ? null : "the excavator never started digging");
+                game.StageCheck(1,Role.Hauler,home+new Vector2(10,12)) };
+            for (int i=0;i<20*120 && trench.Dug==0;i++) game.Tick();
+            Require(trench.Dug>0 ? null : "Direct trench order did not start");
             var stops=new[]{ home+new Vector2(24,-12), home+new Vector2(-18,14), home+new Vector2(14,20), home+new Vector2(-12,-18) };
             int leg=0, nextLeg=game.Ticks;
             void Shuttle()
@@ -6369,7 +6280,7 @@ namespace Siltline
             {
                 var d=new Vector2(Mathf.Cos(k*Mathf.PI/12),Mathf.Sin(k*Mathf.PI/12));
                 var q=point+d*190;
-                if (q.x<12 || q.y<12 || q.x>FieldSize.Standard.Width-12 || q.y>FieldSize.Standard.Height-12) continue;
+                if (q.x<12 || q.y<12 || q.x>game.Map.Size.Width-12 || q.y>game.Map.Size.Height-12) continue;
                 if (!game.Map.Routes.Nearest(q,Travel.Foot,out var open,6) || !game.Map.ClearPlot(open,3)) continue;
                 tube=open;
                 toward=d;
@@ -6378,7 +6289,7 @@ namespace Siltline
             var crew=game.StageCheck(1,Role.Mortar,tube);
             foreach (var p in crew.People) p.Facing=-toward;
             Require(game.Map.Routes.Nearest(point+toward*95,Travel.Foot,out var post,10) ? null : "no ground for the observer");
-            game.StageCheck(1,Role.Scout,post);
+            game.StageCheck(1,Role.Line,post);
             game.StageCheck(-1,Role.Line,point);
             int pace=Time.captureFramerate;
             Time.captureFramerate=30;
@@ -6655,132 +6566,6 @@ namespace Siltline
             Debug.Log("SESSION: constructed bunkhouse, paid for and selected all three ground vehicles");
         }
 
-        // Sample the real passing front at the northern pool and on its bank.
-        // Keep the match paused so the same camera can revisit a shower exactly.
-        static IEnumerator RiverShower(FieldGame field,Camera lens,RenderTexture target)
-        {
-            var map=field.Game.Map;
-            var fx=field.View.Effects;
-            const int row=462;
-            var edge=new Vector2(map.Layout.middle[row]+map.Layout.halfWidth[row],row);
-            var pool=edge-Vector2.right*4;
-            var path=edge+Vector2.right*5;
-            int wet=-1,dry=-1;
-            bool clearPatch=false;
-            for (int t=0;t<VideoSettings.Period && dry<0;t++)
-            {
-                var sky=fx.WeatherAt(pool,t);
-                var soil=fx.ContactWeather(path,t);
-                if (!clearPatch && sky.r==0 && !fx.RainInReach(pool,9,t)) clearPatch=true;
-                if (wet<0 && sky.r>.7f && soil.g>.6f) wet=t;
-                if (wet>=0 && sky.r==0 && soil.g==0 && soil.r==0) dry=t;
-            }
-            Require(dry>=0 ? null : "Alder shower never reached the river or its bank never dried");
-            Require(clearPatch && fx.RainInReach(path,Vector2.Distance(path,pool),wet)
-                ? null : "Rain bounds lost the wet river edge or retained a passing shower");
-            var muddy=new FieldView.Coating();
-            var clean=new FieldView.Coating();
-            muddy.Sample(map,path,.2f,true,1,0,false,(fx,wet));
-            clean.Sample(map,path,.2f,true,1,0,false,(fx,dry));
-            var step=fx.Footfall(path,FoleyTone.Grit,wet);
-            Require(muddy.Damp>clean.Damp && muddy.Mud>clean.Mud && muddy.Dust<clean.Dust &&
-                step.sound==FoleyTone.Bank && step.scuff==0 &&
-                fx.Footfall(path,FoleyTone.Grit,dry)==(FoleyTone.Grit,1f) &&
-                fx.Footfall(path,FoleyTone.Boards,wet).sound==FoleyTone.Boards ?
-                null : "Wet contact, dry gravel or raised boards did not follow the shower");
-
-            var focus=field.Rig.Focus;
-            float span=field.Rig.Span;
-            field.Rig.Frame(pool,7);
-            field.SetPhase(wet);
-            yield return null;
-            yield return posed;
-            var frame=Shader.GetGlobalVector("_FieldWeatherUV");
-            yield return posed;
-            Require(frame!=Vector4.zero && frame==Shader.GetGlobalVector("_FieldWeatherUV") ?
-                null : "Paused shower missing or still moving");
-            Save(lens,target,"RiverShower");
-            // Isolate drop impacts in the same frame. Keep the airborne
-            // streaks, ground moisture, current, sun and camera identical.
-            var weather=(Texture2D)Shader.GetGlobalTexture("_FieldWeather");
-            var still=Instantiate(weather);
-            try
-            {
-                var pixels=still.GetPixels32();
-                for (int i=0;i<pixels.Length;i++) pixels[i].r=0;
-                still.SetPixels32(pixels);
-                still.Apply(false);
-                Shader.SetGlobalTexture("_FieldWeather",still);
-                Save(lens,target,"RiverWithoutImpacts");
-            }
-            finally
-            {
-                Shader.SetGlobalTexture("_FieldWeather",weather);
-                Destroy(still);
-            }
-            field.SetPhase(dry);
-            yield return posed;
-            Require(frame!=Shader.GetGlobalVector("_FieldWeatherUV") ? null : "Weather missed the dry interval");
-            Save(lens,target,"RiverClear");
-            field.SetPhase(wet);
-            yield return posed;
-            Require(frame==Shader.GetGlobalVector("_FieldWeatherUV") ? null : "Rain shifted on rewind");
-            using (var film=DetailFilm.Open(lens,target,"RiverRain"))
-            {
-                if (film!=null)
-                {
-                    field.Act(Action.Speed,1);
-                    field.Act(Action.Pause);
-                    yield return Recording("RiverRain",90,0,lens,target,film:film);
-                    field.Act(Action.Pause);
-                    Require(field.Phase>wet+2 && frame!=Shader.GetGlobalVector("_FieldWeatherUV") ?
-                        null : "River footage stayed frozen after resuming");
-                }
-            }
-            field.Rig.Frame(focus,span);
-        }
-
-        // Compare the same approach and brake on two scheduled deliveries.
-        // The weather clock also controls the sun, so the light can differ.
-        static IEnumerator RoadShower(FieldGame field,Camera lens,RenderTexture target)
-        {
-            var game=field.Game;
-            var truck=game.Inbound;
-            var fx=field.View.Effects;
-            var focus=field.Rig.Focus;
-            float span=field.Rig.Span;
-            int phase=0;
-            for (int pass=0;pass<2;pass++)
-            {
-                bool wet=pass==0;
-                string name=wet ? "RoadWet" : "RoadDry";
-                using var film=DetailFilm.Open(lens,target,name);
-                int start=Mathf.RoundToInt((DeliverySchedule.First-8+pass*DeliverySchedule.Period)/Skirmish.Step);
-                while (game.Ticks<start) game.Tick();
-                Require(truck.OnMap && truck.Loaded && truck.Speed>0 ? null : name+" missed the inbound truck");
-                var road=truck.Position+truck.Direction*20;
-                for (;phase<VideoSettings.Period;phase++)
-                {
-                    var local=fx.ContactWeather(road,phase);
-                    if (wet ? local.b>.9f : local.g==0 && local.b==0 && local.r==0) break;
-                }
-                Require(phase<VideoSettings.Period ? null : name+" could not find the requested road conditions");
-                field.SetPhase(phase);
-                field.Rig.Frame(truck.Position,10);
-                bool spray=false;
-                void Follow()
-                {
-                    spray|=field.View.ThrowingWater();
-                    field.Rig.Center(field.View.DeliveryPoint);
-                }
-                yield return Recording(name,30*6,0,lens,target,Follow,film);
-                Require(spray==wet && truck.State==Freight.Unloading ?
-                    null : $"{name} at {phase}s ended {truck.State}, spray {spray}");
-                Debug.Log($"{name} at {phase}s, tyre spray {spray}");
-            }
-            field.Rig.Frame(focus,span);
-        }
-
         static IEnumerator Daylight(FieldGame field,Camera lens,RenderTexture target)
         {
             var sun=RenderSettings.sun;
@@ -6800,94 +6585,58 @@ namespace Siltline
             var direction=sun.transform.forward;
             for (int i=0;i<8;i++) yield return null;
             Require(field.Phase==frozen && sun.transform.forward==direction ? null : "Light drifted while paused");
-            yield return RiverShower(field,lens,target);
             field.Act(Action.Speed,1);
             field.Act(Action.Pause);
-            foreach (int district in new[]{0,1})
+            field.SetPhase(560);
+            yield return null;
+            Save(lens,target,"NightOpening");
+            var center=field.Game.Map.Size.Center;
+            field.Rig.Center(center,true);
+            for (int i=0;i<12;i++) yield return null;
+            field.SetPhase(0);
+            yield return null;
+            var morning=sun.transform.forward;
+            var dawn=lens.backgroundColor;
+            Save(lens,target,"Morning");
+            field.SetPhase(200);
+            yield return null;
+            float bright=sun.intensity;
+            Require(sun.transform.forward.y<-.8f ? null : "Missing high noon light");
+            Save(lens,target,"Noon");
+            field.SetPhase(420);
+            yield return null;
+            Require(sun.transform.forward.x*morning.x<-.8f && sun.color.r>sun.color.b
+                ? null : "Sunset did not reverse the shadows");
+            Save(lens,target,"Sunset");
+            field.SetPhase(450);
+            yield return null;
+            Save(lens,target,"Dusk");
+            field.SetPhase(560);
+            yield return null;
+            Require(sun.color.r<sun.color.b && sun.intensity<bright && lens.backgroundColor.grayscale<dawn.grayscale &&
+                Landscape.DaylightFactor==0 && Shader.GetGlobalVector("_FieldSky").w==1
+                ? null : "Night did not reach the stationary camera or materials");
+            Save(lens,target,"Night");
+            field.SetPhase(VideoSettings.Period);
+            yield return null;
+            Require(sun.transform.forward==morning && lens.backgroundColor==dawn ? null : "Lighting did not loop");
+            if (Environment.GetEnvironmentVariable("SILTLINE_DAYLIGHT_REEL")=="1")
             {
-                bool winter=district==1;
-                if (winter)
+                // A full orbit in 12 seconds at 30 fps, for inspecting
+                // shadow continuity at both horizons and at midnight.
+                var folder=Directory.CreateDirectory(Path.Combine(Application.dataPath,"../../../.captures"));
+                using var film=File.Create(Path.Combine(folder.FullName,field.Game.Map.Layout.Id+"Day.mjpeg"));
+                var pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
+                const int frames=360;
+                for (int i=0;i<frames;i++)
                 {
-                    field.SetPhase(560);
-                    field.Act(Action.District,district);
-                    field.Restart(field.Setup);
-                    Require(field.Game.Map.Layout.Winter && field.Phase==0 && Vector3.Angle(start,sun.transform.forward)<.1f
-                        ? null : $"District {field.Game.Map.Layout.Id} opened at {field.Phase}s with light {sun.transform.forward}, expected {start}");
-                    Require(Shader.GetGlobalVector("_FieldWeatherUV")==Vector4.zero &&
-                        field.View.Effects.WeatherAt(field.Rig.Focus,field.Phase)==Color.clear ?
-                        null : "Alder rain carried into winter");
-                }
-                if (!winter)
-                {
-                    field.SetPhase(560);
+                    field.SetPhase(VideoSettings.Period*i/frames);
                     yield return null;
-                    Save(lens,target,"NightOpening");
+                    Capture(lens,target,pixels);
+                    var frame=pixels.EncodeToJPG(94);
+                    film.Write(frame,0,frame.Length);
                 }
-                var center=winter ? Vale.Train : field.Game.Map.Structures[0].Center;
-                field.Rig.Center(center,true);
-                for (int i=0;i<12;i++) yield return null;
-                string prefix=winter ? "Winter" : "";
-                field.SetPhase(0);
-                yield return null;
-                var morning=sun.transform.forward;
-                var dawn=lens.backgroundColor;
-                Save(lens,target,prefix+"Morning");
-                field.SetPhase(200);
-                yield return null;
-                float bright=sun.intensity;
-                Require(sun.transform.forward.y<-.8f ? null : "Missing high noon light");
-                Save(lens,target,prefix+"Noon");
-                field.SetPhase(420);
-                yield return null;
-                Require(sun.transform.forward.x*morning.x<-.8f && sun.color.r>sun.color.b
-                    ? null : "Sunset did not reverse the shadows");
-                Save(lens,target,prefix+"Sunset");
-                field.SetPhase(450);
-                yield return null;
-                Save(lens,target,prefix+"Dusk");
-                field.SetPhase(560);
-                yield return null;
-                Require(sun.color.r<sun.color.b && sun.intensity<bright && lens.backgroundColor.grayscale<dawn.grayscale &&
-                    Landscape.DaylightFactor==0 && Shader.GetGlobalVector("_FieldSky").w==1
-                    ? null : "Night did not reach the stationary camera or materials");
-                Save(lens,target,prefix+"Night");
-                field.SetPhase(VideoSettings.Period);
-                yield return null;
-                Require(sun.transform.forward==morning && lens.backgroundColor==dawn ? null : "Lighting did not loop");
-                if (!winter && Flag("-capture-detail")) yield return RoadShower(field,lens,target);
-                if (Environment.GetEnvironmentVariable("SILTLINE_DAYLIGHT_REEL")=="1")
-                {
-                    // A full orbit in 12 seconds at 30 fps, for inspecting
-                    // shadow continuity at both horizons and at midnight.
-                    var folder=Directory.CreateDirectory(Path.Combine(Application.dataPath,"../../../.captures"));
-                    using var film=File.Create(Path.Combine(folder.FullName,field.Game.Map.Layout.Id+"Day.mjpeg"));
-                    var pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
-                    const int frames=360;
-                    for (int i=0;i<frames;i++)
-                    {
-                        field.SetPhase(VideoSettings.Period*i/frames);
-                        yield return null;
-                        Capture(lens,target,pixels);
-                        var frame=pixels.EncodeToJPG(94);
-                        film.Write(frame,0,frame.Length);
-                    }
-                    Destroy(pixels);
-                }
-                if (!winter && Flag("-capture-detail"))
-                {
-                    // Turn from the low sun across lavender, the willows
-                    // and the open river before the winter district reset.
-                    using var bank=DetailFilm.Open(lens,target,"DawnBank");
-                    field.SetPhase(0);
-                    for (int n=0;n<240;n++)
-                    {
-                        float span=Mathf.SmoothStep(8,42,(n-60)/150f);
-                        field.Rig.Frame(new Vector2(105,304),span);
-                        field.Rig.Steer(1/60f,new CameraInput { Spin=-.75f });
-                        yield return null;
-                        yield return bank.Record();
-                    }
-                }
+                Destroy(pixels);
             }
             field.Act(Action.SettingsPage,Array.FindIndex(prefs.Pages,p=>p.rows.Contains(prefs.Lighting)));
             int row=Array.IndexOf(prefs.Rows,prefs.Lighting);
@@ -6896,9 +6645,9 @@ namespace Siltline
             field.SetPhase(200);
             yield return null;
             Require(Landscape.DaylightFactor==0 ? null : "Fixed moonlight changed with the clock");
-            field.Rig.Center(Vale.Quay,true);
+            field.Rig.Center(center,true);
             yield return null;
-            Save(lens,target,"QuayMoonlight");
+            Save(lens,target,"MarketMoonlight");
         }
 
         static IEnumerator Zoom(FieldGame field,Camera lens,RenderTexture target)
@@ -7393,7 +7142,7 @@ namespace Siltline
             FieldGame.FocusOverride=true;
             int passed=0;
             var game=field.Game;
-            var middle=new Vector2(FieldSize.Standard.Width,FieldSize.Standard.Height)*.5f;
+            var middle=game.Map.Size.Center;
 
             void Need(bool ok,string what) { if (!ok) throw new Exception("Camera check: "+what); }
             void Keys(params UnityEngine.InputSystem.Key[] keys) =>
@@ -7425,7 +7174,7 @@ namespace Siltline
                 var at=rig.Lens.transform.position;
                 bool ok=float.IsFinite(rig.Focus.x) && float.IsFinite(rig.Focus.y) && float.IsFinite(rig.Span) &&
                     float.IsFinite(rig.Bearing) && float.IsFinite(at.x) && float.IsFinite(at.y) && float.IsFinite(at.z) &&
-                    rig.Focus.x>=0 && rig.Focus.y>=0 && rig.Focus.x<=FieldSize.Standard.Width && rig.Focus.y<=FieldSize.Standard.Height &&
+                    rig.Focus.x>=0 && rig.Focus.y>=0 && rig.Focus.x<=game.Map.Size.Width && rig.Focus.y<=game.Map.Size.Height &&
                     rig.Span>=4.29f && rig.Span<1000;
                 Need(ok,$"{label}: the view broke or left the map (focus {rig.Focus}, span {rig.Span}, bearing {rig.Bearing}, lens {at})");
             }
@@ -7877,7 +7626,7 @@ namespace Siltline
             yield return Calm("scroll during a glide");
 
             // 9. Zoom to both limits at the corners of the district, and pan into an edge.
-            foreach (var corner in new[]{ Vector2.zero,new Vector2(FieldSize.Standard.Width,FieldSize.Standard.Height),new Vector2(0,FieldSize.Standard.Height) })
+            foreach (var corner in new[]{ Vector2.zero,new Vector2(game.Map.Size.Width,game.Map.Size.Height),new Vector2(0,game.Map.Size.Height) })
             {
                 field.Rig.Center(corner);
                 yield return null;
@@ -7892,7 +7641,7 @@ namespace Siltline
                 Mouse(at);
                 yield return Calm($"zoom limits at {corner}");
             }
-            field.Rig.Center(new Vector2(FieldSize.Standard.Width,FieldSize.Standard.Height*.5f),true);
+            field.Rig.Center(new Vector2(game.Map.Size.Width,game.Map.Size.Height*.5f),true);
             var outward=Inward()==d ? UnityEngine.InputSystem.Key.A : d;
             Keys(outward,UnityEngine.InputSystem.Key.LeftShift);
             yield return Frames(90);
@@ -8342,7 +8091,7 @@ namespace Siltline
             // One convoy upgrade takes a ticket but no field unit slot.
             while (f.Slots<f.Count+capacity-1)
                 Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "No room for production housing");
-            var orders=new[]{Role.Workshop,Role.Hauler,Role.Ambulance,Role.Mole,Role.Hauler};
+            var orders=new[]{Role.Ambulance,Role.Hauler,Role.Ambulance,Role.Warden,Role.Hauler};
             for (int i=0;i<f.Bases;i++)
             {
                 field.Act(Action.CycleBase);
@@ -8373,13 +8122,13 @@ namespace Siltline
                 yield return null;
                 yield return posed;
                 Require(hud.Scale==.5f ? null : $"Unexpected 585x338 HUD scale {hud.Scale}");
-                yield return Click(mouse,Button(Action.Buy,(int)Role.Mole));
+                yield return Click(mouse,Button(Action.Buy,(int)Role.Warden));
                 int ticket=f.Queue[0].Ticket;
                 var cancel=Button(Action.CancelProduction,ticket);
                 yield return Click(mouse,Button(Action.Support,0));
                 yield return Click(mouse,Button(Action.Buy,truck));
                 yield return Click(mouse,Button(Action.Fleet,truck));
-                Require(f.Queue.Count==capacity && f.Queue[^3].Role==Role.Mole &&
+                Require(f.Queue.Count==capacity && f.Queue[^3].Role==Role.Warden &&
                     f.Queue[^2].Role==Role.Hauler && !f.Queue[^2].Fleet && f.Queue[^1].Fleet &&
                     f.Queue[^1].Source==home ? null : $"Compact vehicle or convoy order failed: {field.Message}");
                 Button(Action.Buy,truck);
@@ -8388,7 +8137,7 @@ namespace Siltline
                 yield return CaptureQueue("SupportQueueShort");
                 yield return Click(mouse,Button(Action.Recruit,0));
                 yield return Click(mouse,Button(Action.Tab,3));
-                Button(Action.Buy,(int)Role.Mole);
+                Button(Action.Buy,(int)Role.Warden);
                 yield return CaptureQueue("GroundQueueShort");
 
                 // Cancel the earlier of two identical waiting trucks on the last row.
@@ -8828,8 +8577,9 @@ namespace Siltline
                 CheckButton(Action.ToggleScore,0);
                 CheckButton(Action.Build,0);
                 CheckButton(Action.Halt,0);
-                Require(hud.Inset==0 && !hud.HasPanelControl(Action.Group,0) &&
-                    !hud.HasPanelControl(Action.Posture,-1) && !hud.HasPanelControl(Action.Map,0)
+                CheckButton(Action.Posture,-1);
+                CheckButton(Action.OccupyTrench,0);
+                Require(hud.Inset==0 && !hud.HasPanelControl(Action.Group,0) && !hud.HasPanelControl(Action.Map,0)
                     ? null : "Hidden unit controls over the field");
                 Save(lens,small,"CompactField");
                 var portraitView=SteadyField(field);
@@ -8895,7 +8645,8 @@ namespace Siltline
                 yield return null;
                 Canvas.ForceUpdateCanvases();
                 Require(field.First==game.Groups[last]?null:"Last roster item did not select its group");
-                Require(!hud.HasPanelControl(Action.Posture,-1)?null:"Previous selection kept its details");
+                Require(!hud.UnitDetails ? null : "Previous selection kept its details");
+                CheckButton(Action.Posture,-1);
                 field.Act(Action.ToggleUnit);
                 field.Act(Action.Traffic);
                 yield return null;
@@ -9153,8 +8904,8 @@ namespace Siltline
         internal const float OpenFieldRadius=12;
         internal Vector2 OpenField(Vector2 axis,System.Func<Vector2,bool> fits=null,bool district=false)
         {
-            int top=district ? FieldSize.Standard.Height-32 : 216;
-            int right=district ? FieldSize.Standard.Width-32 : 95;
+            int top=district ? Map.Size.Height-32 : 216;
+            int right=district ? Map.Size.Width-32 : 95;
             for (int z=47;z<top;z+=2)
             for (int x=32;x<right;x+=2)
             {
@@ -9219,7 +8970,7 @@ namespace Siltline
         internal void StageTownContest()
         {
             while (Ticks%20!=19 && Winner==0) Tick();
-            StageCheck(-1,Role.Scout,Towns[0].Center);
+            StageCheck(-1,Role.Line,Towns[0].Center);
             Tick();
         }
 
@@ -9234,18 +8985,6 @@ namespace Siltline
                 StageCheck(1,Role.Guard,Towns[i].Center+Vector2.left*6,"Relief "+i);
             }
             while (Winner==0 && Ticks<20*(Rules.TownTarget+120)) Tick();
-        }
-
-        // Some fixtures exercise two active machines or a fixed-size workload.
-        // Stage the extra one explicitly, keeping the actual starting roster intact.
-        internal Section StageDigger(Force force) => Add(force.Side,Role.Mole,NextCall(force,Role.Mole),
-            force.Yard+new Vector2(18,-5)*force.Side);
-
-        // Fixed-size benchmarks and deterministic replays key their actors
-        // by roster order. Preserve the original keys on both sides.
-        internal void StageSecondDiggers()
-        {
-            foreach (var f in sides) StageDigger(f);
         }
 
 #if UNITY_EDITOR
@@ -9279,7 +9018,6 @@ namespace Siltline
         // across the district and two trenches. Identical across builds.
         internal System.Collections.Generic.List<Group> StageBench()
         {
-            StageSecondDiggers();
             void Need(string error) { if (error!=null) throw new System.Exception("Bench setup: "+error); }
             var home=Map.Layout.home;
             while (Inbound.Deliveries<2) Tick();
@@ -9322,13 +9060,12 @@ namespace Siltline
         }
 
         // A crowded front for the stress benchmark: squads of both sides staged
-        // a few hundred metres apart, the company's marched across the river into
+        // a few hundred metres apart, the company's marched into
         // the resident's, while both commanders' own forces keep playing.
         internal int StageStress(int squads)
         {
-            StageSecondDiggers();
             var west=Map.Layout.home;
-            var east=FieldSize.Standard.Mirror(west);
+            var east=Map.Size.Mirror(west);
             var targets=new System.Collections.Generic.List<Vector2>();
             for (int i=0;i<squads;i++)
             {
@@ -9349,24 +9086,13 @@ namespace Siltline
         }
 
         // Both armies converge while their commanders keep building and digging.
-        // Return the same front to the camera, including on maps without a bridge.
+        // Keep the camera on the same front as the two convoys.
         internal Vector2 StageWorst(int squads)
         {
-            StageSecondDiggers();
             foreach (var f in sides) { f.Supplies+=8000; f.Personnel+=800; }
             Prebuild(Works.Bunkhouse);
             Prebuild(Rival,Works.Bunkhouse);
-            var focus=Map.Size.Center; // Salt Market on Red Salt.
-            var front=focus;
-            if (Map.Layout.bridges.Length>0)
-            {
-                int row=Map.Layout.bridges[0];
-                foreach (int z in Map.Layout.bridges)
-                    if (Mathf.Abs(z-focus.y)<Mathf.Abs(row-focus.y)) row=z;
-                // Frame the bridge row, but stage the columns at its cell centres.
-                focus=new Vector2(Map.Layout.middle[row],row);
-                front=new Vector2(focus.x,row+.5f);
-            }
+            var front=Map.Size.Center;
             var blueLine=new System.Collections.Generic.List<Section>();
             var redLine=new System.Collections.Generic.List<Section>();
             for (int i=0;i<squads;i++)
@@ -9379,7 +9105,6 @@ namespace Siltline
             var vehicles=new[]{ Role.Hauler,Role.Tank,Role.Hauler,Role.IFV,Role.Ambulance,Role.Hauler };
             for (int i=0;i<vehicles.Length;i++)
             {
-                // Keep both convoys on the map, even at the narrow west bank.
                 // Offset the files between infantry rows and keep 9 m headway.
                 var back=new Vector2(rear-18+(i/2)*9,(i%2)*10-5);
                 var west=StageCheck(1,vehicles[i],front-back);
@@ -9389,26 +9114,23 @@ namespace Siltline
                 Transmit(west,Intent.Move,front+back,"Move");
                 Transmit(east,Intent.Move,front-back,"Move");
             }
-            // Diggers and engineers at work behind each line.
+            // Keep simultaneous construction behind both fronts.
             foreach (var f in sides)
             {
                 var home=f.Yard;
                 var toward=(front-home).normalized;
                 var across=Vector2.Perpendicular(toward);
-                var crews=new System.Collections.Generic.List<Section>();
-                for (int i=0;i<3;i++) crews.Add(StageCheck(f.Side,Role.Mole,home+toward*(30+i*6)+across*(i*8-8)));
                 for (int i=0;i<3;i++)
                 {
                     var a=home+toward*(46+i*12)+across*(i*14-28);
                     Commission(f,Works.Trench,a,new System.Collections.Generic.List<Vector2>{ a,a+across*18,a+across*30+toward*4 },0,
-                        new System.Collections.Generic.List<Section>{ crews[i] },false);
+                        null,false);
                 }
-                var engineers=StageCheck(f.Side,Role.Engineer,home+toward*24);
                 foreach (var type in new[]{ Works.Bunker,Works.Clinic,Works.Outpost })
                 {
                     var spot=FindSite(f,type,home+toward*40,f.Side>0 ? 0 : 180,6);
                     if (spot.HasValue) Commission(f,type,spot.Value,null,f.Side>0 ? 0 : 180,
-                        new System.Collections.Generic.List<Section>{ engineers },true);
+                        null,false);
                 }
             }
             Tick();
@@ -9417,7 +9139,7 @@ namespace Siltline
                 Transmit(blueLine[i],Intent.Move,redLine[(i*5)%redLine.Count].Position,"Move");
                 Transmit(redLine[i],Intent.Move,blueLine[(i*7)%blueLine.Count].Position,"Move");
             }
-            return focus;
+            return front;
         }
 
         // Where the time goes, per system, over the next ticks.

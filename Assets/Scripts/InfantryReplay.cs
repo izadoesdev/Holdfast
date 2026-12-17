@@ -435,19 +435,15 @@ namespace Siltline
                 CheckContact(field.Game.Map,lens,target,bodies[i],variant+actors[i].Team.Role);
         }
 
-        // A straight approach to Alder and the climb above the lake road.
-        // Compare identical squads after delivery, not after the click: the
-        // two courses have very different radio delays. Keep every obstacle.
-        // Start below the crest so both six-second samples traverse the
-        // rising face of the hill on the expanded Alder survey.
-        static readonly Vector2 Ascent=new Vector2(190.5f,379.5f);
+        // Straight road near the western entry and the east ridge on Red Salt.
+        static readonly Vector2 Ascent=new Vector2(1144.5f,836.5f);
 
         static void TerrainPace(Vale layout)
         {
             foreach (bool road in new[]{true,false})
             {
                 string course=road ? "road" : "climb";
-                Vector2 start=road ? new Vector2(6.5f,94.5f) : Ascent;
+                Vector2 start=road ? new Vector2(48.5f,58.5f) : Ascent;
                 float Travel(bool run)
                 {
                     var game=new Skirmish(layout);
@@ -550,168 +546,6 @@ namespace Siltline
                 view.SetPositionAndRotation(home,angle);
                 lens.orthographicSize=span;
             }
-        }
-
-        static IEnumerator WinterContacts(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
-        {
-            var game=field.Game;
-            var snow=field.View.Snow;
-            void CaptureSnow(string label)
-            {
-                // Headless captures render manually before the next late
-                // pose pass. Resubmit its single-frame meshes for this draw.
-                field.View.DrawLosses();
-                Save(lens,target,label);
-            }
-            var axis=field.Rig.Right;
-            var up=field.Rig.North;
-            var center=game.OpenField(axis,p=>game.Map.Bed(p)>1 && !game.Map.OnRoad(p));
-            field.Rig.Inspect(center,true);
-            for (int i=0;i<90;i++) yield return null;
-            field.enabled=false;
-            hud.canvas.enabled=false;
-            field.Rig.Center(center);
-            var patrol=game.StageCheck(1,Role.Line,center,"Patrol");
-            var driver=game.StageCheck(1,Role.Tank,center-axis*6+up*3,"Track").Leader;
-            var walker=patrol.People[0];
-            var patient=patrol.People[1];
-            var casualty=patrol.People[2];
-            for (int i=0;i<patrol.People.Length;i++)
-            {
-                var p=patrol.People[i];
-                p.Previous=p.Position=center+(i==0 ? -axis*6-up*.85f : i==1 ? axis*3-up*2 :
-                    i==2 ? -axis-up*2.7f : up*15+axis*i);
-                p.Duty=Duty.Waiting;
-                p.PreviousFacing=p.Facing=axis;
-            }
-            driver.Previous=driver.Position=center-axis*6+up*3;
-            driver.PreviousFacing=driver.Facing=axis;
-            const int samples=2;
-            float dt=Skirmish.Step/samples, phase=field.Phase;
-            float closeSpan=field.Rig.Span;
-            for (int frame=0;frame<260;frame++)
-            {
-                // Walk beyond the animation cutoff, then move the camera away
-                // while both actors cross the middle of the return shot.
-                if (frame==10 || frame==82) field.Rig.Frame(center,105);
-                if (frame==36) field.Rig.Frame(center+axis*48,closeSpan);
-                if (frame==98) field.Rig.Frame(center,closeSpan);
-                if (frame%samples==0)
-                {
-                    game.AdvancePoseClock();
-                    walker.Previous=walker.Position;
-                    driver.Previous=driver.Position;
-                    if (frame<186)
-                    {
-                        walker.Position+=axis*.102f;
-                        walker.Duty=Duty.Moving;
-                    }
-                    else walker.Duty=Duty.Waiting;
-                    if (frame<170) driver.Position+=axis*.201f;
-                    if (frame==136)
-                    {
-                        casualty.ResolveInjury(game.Map,true,0,game.Ticks,axis,blast:true);
-                        patient.ResolveInjury(game.Map,true,.9f,game.Ticks,-up,blast:true);
-                    }
-                }
-                phase+=dt;
-                field.View.Display(lens,dt,phase,(frame%samples+1f)/samples,field.Picture,field.OpenRoofs);
-                yield return null;
-                if (frame==104) CaptureSnow("SnowTreads");
-                if (frame==145) CaptureSnow("SnowImpact");
-            }
-            CaptureSnow("SnowAftermath");
-            float Peak(Vector2 at,float distance,bool blood)
-            {
-                float best=0;
-                for (float x=-distance;x<=distance;x+=.046f)
-                for (float z=-distance;z<=distance;z+=.046f)
-                {
-                    var here=snow.Sample(at+new Vector2(x,z));
-                    best=Mathf.Max(best,blood ? here.z : here.x);
-                }
-                return best;
-            }
-            var tread=center+up*3;
-            Require(Peak(tread-up*1.49f,.3f,false)>.15f && Peak(tread+up*1.49f,.3f,false)>.15f &&
-                snow.Sample(tread).x==0 ? null : "Tracked vehicle did not leave two separate compressed belts");
-            foreach (float x in new[]{-4.7f,-3,-1.6f})
-                Require(Peak(center+axis*x-up*.85f,.57f,false)>.11f ? null :
-                    $"Missing footprints after overview and off-screen movement at {x}");
-            for (int i=-4;i<=1;i++)
-                foreach (float offset in new[]{-1.49f,1.49f})
-                    Require(Peak(tread+axis*i+up*offset,.22f,false)>.15f ? null :
-                        $"Interrupted snow track after camera return at {i}, {offset}");
-            Require(patient.Health==Condition.Unable && patient.LimbLoss==LostLimb.None &&
-                Peak(patient.Position,1,true)>.45f && Peak(patient.Position,1,false)>.18f
-                ? null : "Recoverable injury did not settle into stained snow");
-            Require(field.View.DetachedContact(casualty.Key,out var piece) && Peak(piece.Ground(),.25f,true)>.5f
-                ? null : "Detached part did not settle or mark its contact");
-            var joint=casualty.LimbLoss switch {
-                LostLimb.LeftArm=>"ForearmL", LostLimb.RightArm=>"ForearmR",
-                LostLimb.LeftLeg=>"ShinL", _=>"ShinR"
-            };
-            var body=GameObject.Find(game.Groups[patrol.Id].Call+" 3");
-            var cut=body.GetComponentsInChildren<Transform>().Single(t=>t.name==joint);
-            Require(cut.localScale.sqrMagnitude<.00001f ? null : "Original segment still visible");
-            for (int i=0;i<6;i++)
-            {
-                field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
-                yield return null;
-            }
-            Require(field.View.DetachedContact(casualty.Key,out var still) && (piece-still).sqrMagnitude<.00001f
-                ? null : "Paused casualty drifted");
-            field.Rig.Center(game.Map.Layout.home);
-            field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
-            yield return null;
-            field.Rig.Center(center);
-            for (int i=0;i<3;i++)
-            {
-                field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
-                yield return null;
-            }
-            Require(Peak(piece.Ground(),.25f,true)>.5f && field.View.DetachedContact(casualty.Key,out var back) &&
-                (piece-back).sqrMagnitude<.001f ? null : "Lost settled pose or stain after a camera cut");
-            CaptureSnow("SnowReturn");
-
-            // Exercise the rendered impacts, including a smaller cut and two
-            // overlapping cuts across a tread. Leave the casualty checks intact.
-            void Impact(Vector2 at,Weapon type)
-            {
-                var hit=at.World(game.Map.Elevation(at));
-                game.AudioCheckShot(hit-axis.World(0)*10+Vector3.up,hit,type);
-            }
-            Impact(center,Weapon.Cannon);
-            Impact(center-axis*2.6f,Weapon.Autocannon);
-            Impact(center+axis*2.6f+up*1.4f,Weapon.Cannon);
-            Impact(center+axis*3.5f+up*.9f,Weapon.Cannon);
-            for (int i=0;i<3;i++) game.AdvancePoseClock();
-            phase+=3*Skirmish.Step;
-            field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
-            yield return null;
-            CaptureSnow("SnowBurst");
-            for (int i=0;i<120;i++) game.AdvancePoseClock();
-            phase+=120*Skirmish.Step;
-            foreach (var (span,label) in new[]{(closeSpan,"SnowScars"),(24f,"SnowScarsWide"),
-                (105f,null),(closeSpan,"SnowScarsReturn")})
-            {
-                field.Rig.Frame(center,span);
-                field.View.Display(lens,0,phase,1,field.Picture,field.OpenRoofs);
-                yield return null;
-                if (label!=null) CaptureSnow(label);
-            }
-            // A flat circular stamp compresses every point this far out equally.
-            float low=1,high=0;
-            for (int i=0;i<32;i++)
-            {
-                float a=i*Mathf.PI/16;
-                float pressure=snow.Sample(center+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*.78f).x;
-                low=Mathf.Min(low,pressure);
-                high=Mathf.Max(high,pressure);
-            }
-            Require(snow.Sample(center).x>.6f && high-low>.2f && Peak(patient.Position,1,true)>.45f
-                ? null : "Missing or uniform blast relief, or lost stain after zoom");
-            Debug.Log("Winter contacts passed: tracks, boots, fall, stain, blast relief, separated part, pause and return");
         }
 
         static IEnumerator Casualties(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool hillside=false)
@@ -936,7 +770,6 @@ namespace Siltline
                     "Use -capture-detail -infantry-watch all or "+string.Join(", ",chapters));
                 field.enabled=false;
                 canvas.enabled=false;
-                field.Act(Action.District,(int)District.Alder);
                 foreach (string chapter in chapters)
                 {
                     if (selection!="all" && selection!=chapter) continue;
@@ -1184,10 +1017,6 @@ namespace Siltline
                 {
                     if (t==15) Require(leaving.Accept(map,bags-axis*5,1) ? null : "Cannot leave sandbags");
                 },new[]{(12,"Cover"),(17,"Turn"),(25,"Break cover"),(41,"Withdraw"),(85,"Stop")},live:true);
-                var rail=map.Layout.props.First(b=>b.model=="SplitRail" && map.Size.Inside(b.Point,20) &&
-                    map.Routes.Free(b.Point,Travel.Foot));
-                var normal=(Quaternion.Euler(0,rail.yaw,0)*Vector3.forward).Ground();
-                yield return Incoming("Back to rail",Actor(rail.Point+normal),rail.Point+normal*2.5f,rail.Point+normal*12);
                 foreach (bool wreck in new[]{false,true})
                 {
                     var at=Plot();
@@ -1576,25 +1405,11 @@ namespace Siltline
                     if (t==34) group.Acknowledged=group.Issued;
                 },new[]{(8,"Idle"),(12,"Order"),(20,"Signal"),(30,"Hold"),(37,"Reply"),(53,"Idle")});
 
-                var engineer=Actor(Plot(),Role.Engineer);
-                yield return Take("Engineer",engineer,t=>
-                {
-                    if (t%25!=0) return;
-                    engineer.Duty=t>=75 ? Duty.Waiting : Duty.Working;
-                    engineer.Team.Work=t>=75 ? null : new Assignment { Type=t==0 ? Works.Trench :
-                        t==25 ? Works.Sandbags : Works.Bunker,Start=engineer.Position };
-                },new[]{(12,"Dig"),(23,"Trench"),(39,"Sandbags"),(59,"Build"),(71,"Work"),(91,"Stop")});
-
                 var patrol=Actor(Plot(),game.Company.Offers(Role.Scout) ? Role.Scout : Role.Line);
-                var builder=Actor(patrol.Position+axis*2,Role.Engineer);
                 patrol.Facing=patrol.PreviousFacing=north;
-                yield return Take("Patrol and field defences",patrol,t=>
-                {
-                    if (t==6) builder.Team.Work=new Assignment { Type=Works.Sandbags,Start=builder.Position };
-                    if (t==46) builder.Team.Work=null;
-                    builder.Duty=builder.Team.Work==null ? Duty.Waiting : Duty.Working;
-                    MoveSample(patrol,t<34 ? 1.5f : 0,t<34 ? Duty.Moving : Duty.Waiting);
-                },new[]{(4,"Approach"),(16,"Build"),(30,"Patrol"),(42,"Stop"),(56,"Finish")});
+                yield return Take("Patrol",patrol,t=>
+                    MoveSample(patrol,t<34 ? 1.5f : 0,t<34 ? Duty.Moving : Duty.Waiting),
+                    new[]{(4,"Approach"),(30,"Patrol"),(42,"Stop"),(56,"Finish")});
 
                 var thrower=Actor(Plot());
                 var pair=Actor(thrower.Position+axis*10,Role.Line,-1);
@@ -1725,7 +1540,7 @@ namespace Siltline
             var team=game.StageCheck(1,Role.Line,center);
             var group=game.Groups[team.Id];
             var actor=team.People[0];
-            var other=game.StageCheck(-1,Role.Scout,center-axis*10).Leader;
+            var other=game.StageCheck(-1,Role.Line,center-axis*10).Leader;
             other.Previous=other.Position=center-axis*10;
             for (int i=1;i<team.People.Length;i++)
                 team.People[i].Previous=team.People[i].Position=center+axis*(9+i);
@@ -1802,7 +1617,7 @@ namespace Siltline
                         actor.ShotFacing=actor.LookFacing;
                         actor.FireUntil=game.Ticks+12;
                     }
-                    actor.Seen=action ? new Sighting(other.Key,game.Ticks,"Replay",other.Position,axis,Role.Scout) : (Sighting?)null;
+                    actor.Seen=action ? new Sighting(other.Key,game.Ticks,"Replay",other.Position,axis,Role.Line) : (Sighting?)null;
                     actor.Stance=frame>=180 && frame<240 ? Stance.Prone : Stance.Stand;
                 }
                 Display((frame%samples+1f)/samples);

@@ -103,14 +103,12 @@ namespace Siltline
             field = map;
             parent = root;
             material = new Material(Resources.Load<Shader>("Field/Earthworks")) { name = "Earthworks" };
-            if (map.Layout.Id==District.Frostmill) BuildStation();
         }
 
         public void Dispose()
         {
             foreach (var run in runs)
                 foreach (var chunk in run.Chunks) Object.Destroy(chunk.Mesh);
-            foreach (var section in railway) Object.Destroy(section);
             Object.Destroy(material);
         }
 

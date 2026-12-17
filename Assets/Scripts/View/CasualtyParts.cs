@@ -99,7 +99,7 @@ namespace Siltline
             var uniform=f.ModelRole==Role.Drone ? Role.Scout : f.ModelRole;
             if (dress is 1 or 5) return uniform==Role.Scout ? 32 : 24;
             return uniform switch {
-                Role.Medic=>37, Role.Engineer=>2, Role.Scout or Role.AntiArmor=>33,
+                Role.Medic=>37, Role.Scout or Role.AntiArmor=>33,
                 Role.Sniper=>24, Role.Specialist=>30, _=>32
             };
         }
