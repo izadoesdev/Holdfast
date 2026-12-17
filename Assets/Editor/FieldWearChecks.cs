@@ -38,9 +38,9 @@ namespace Siltline.Editor
 
         public static void Run()
         {
-            var layout=Vale.Load();
+            var layout=Vale.Load(District.RedSalt);
             layout.props=Array.Empty<Vale.Prop>();
-            layout.bridges=new[]{108};
+            layout.roads=null;
             var map=new Battlefield(layout);
             var house=map.Structures[0];
             float intact=FieldEffects.RainCover(house);
@@ -52,9 +52,9 @@ namespace Siltline.Editor
             house.Integrity=1;
             Check(FieldEffects.RainCover(house)==intact,"a restored roof still leaked");
             var dry=new Vector2(25.5f,139.5f);
-            var bank=new Vector2(layout.middle[80]+layout.halfWidth[80]+.7f,80);
-            var bridge=new Vector2(layout.middle[108],108);
-            var p=new Section(0,1,Role.Engineer,"Sample",dry,-1,map,0).Leader;
+            var boards=dry+Vector2.up*12;
+            map.Excavate(boards-Vector2.right*3,boards+Vector2.right*3);
+            var p=new Section(0,1,Role.Line,"Sample",dry,-1,map,0).Leader;
 
             FieldView.FieldWear Hold(Vector2 at,Stance stance,Duty duty)
             {
@@ -72,12 +72,16 @@ namespace Siltline.Editor
             var prone=Hold(dry,Stance.Prone,Duty.Waiting);
             Check(!standing.Dirty && knee.First.Dirt>0 && prone.First.Dirt>knee.First.Dirt,
                 "pressure did not follow stance, or a clean uniform needed a property block");
-            var deck=Hold(bridge,Stance.Prone,Duty.Waiting);
-            Check(deck.First.Grade==0,"water through the bridge deck");
+            var deck=Hold(boards,Stance.Prone,Duty.Waiting);
+            Check(deck.First.Grade==0,"soil transferred through the trench boards");
+            var spoil=deck.First;
+            spoil.Deposit(map,boards,1,true,0,1,true,Color.clear);
+            Check(spoil.Dirt>0 && spoil.Mud>0 && deck.First.Grade==0,
+                "lifting spoil left the same clean coat as standing on the boards");
             p.Stance=Stance.Stand;
             var shower=new Color(1,.8f,.4f);
             for (int i=0;i<20;i++)
-                deck.First.Deposit(map,bridge,.2f,true,0,0,false,shower);
+                deck.First.Deposit(map,boards,.2f,true,0,0,false,shower);
             var soaked=deck.First;
             Check(soaked.Rain>0 && soaked.Layers(.78f)!=0 && soaked.Damp==0 && soaked.Mud==0 && soaked.Dirt==0,
                 "standing in rain on the deck stayed dry or picked up soil");
@@ -96,17 +100,15 @@ namespace Siltline.Editor
                 standing.Observe(map,p.Key,p.Team.Role,new Motion(p,1,i*4+80),i*4+80,i+21);
             }
             Check(standing.Dirty && standing.First.Dust>0 && standing.First.Dirt>0,"dry travel left no visible wear");
-            p.Team.Work=new Assignment { Type=Works.Trench, Start=dry };
-            var digging=Hold(dry,Stance.Stand,Duty.Working);
-            Check(digging.First.Dirt>prone.First.Dirt && digging.First.Mud>0,"no lifted spoil");
-            var wet=Hold(bank,Stance.Crouch,Duty.Assisting);
+            var wet=Hold(dry,Stance.Crouch,Duty.Assisting);
+            wet.First.Deposit(map,dry,1,true,0,1,false,shower);
             var stain=wet.First;
             var tint=stain.Finish(false,.78f,out float gloss);
-            wet.Observe(map,0,p.Team.Role,new Motion(p,1,80),80,21);
+            wet.Observe(map,p.Key,p.Team.Role,new Motion(p,1,80),80,21);
             Check(wet.First.Damp==stain.Damp && wet.First.Dirt==stain.Dirt,"paused contact advanced");
-            wet.Observe(map,0,p.Team.Role,new Motion(p,1,84),84,24);
+            wet.Observe(map,p.Key,p.Team.Role,new Motion(p,1,84),84,24);
             Check(wet.First.Mud==stain.Mud && wet.First.Damp<stain.Damp,"missing contact kept gathering mud");
-            wet.Observe(map,0,p.Team.Role,new Motion(p,1,1400),1400,26);
+            wet.Observe(map,p.Key,p.Team.Role,new Motion(p,1,1400),1400,26);
             var baked=wet.First.Finish(false,.78f,out float matte);
             Check(wet.First.Damp==0 && wet.First.Mud==stain.Mud && stain.Mud>0 && baked.r>tint.r && gloss>matte,
                 "drying lost the stain or kept its wet sheen");
@@ -117,11 +119,15 @@ namespace Siltline.Editor
             var run=new FieldView.FieldWear();
             void Drive(int i,Vector2 at,Freight state) => run.Observe(map,0,Role.Hauler,
                 new Motion(at,Vector2.up,4,state,false,state==Freight.Wrecked ? i*4 : -1),i*4,i,1.2f);
-            var edge=bank+Vector2.right*1.2f;
+            // Only one set of wheels runs down the cut, the other follows
+            // the untouched ground alongside it.
+            var edge=dry+Vector2.up*21;
+            var track=edge-Vector2.right*1.2f;
+            map.Excavate(track-Vector2.up*3,track+Vector2.up*3);
             Drive(0,edge-Vector2.up,Freight.Outbound);
             Drive(1,edge,Freight.Outbound);
-            Check(run.First.Dust>0 && run.First.Damp==0 && run.Second.Mud>0 && run.Second.Damp>0,
-                "dry and muddy sides of a truck picked up the same soil");
+            Check(run.First.Dust>0 && run.First.Damp==0 && run.Second.Grade==0,
+                "wheels on bare soil and trench boards picked up the same dust");
             var sheltered=run.First;
             sheltered.Deposit(map,dry,1,true,0,0,false,Color.clear);
             run.First.Deposit(map,dry,1,true,0,0,false,shower);
@@ -131,17 +137,6 @@ namespace Siltline.Editor
             Drive(2,edge,Freight.Wrecked);
             Drive(3,dry,Freight.Loading);
             Check(run.First.Grade==0 && run.Second.Grade==0,"replacement truck inherited its predecessor's trip");
-
-            var machine=new Section(1,1,Role.Mole,"Excavator",dry,-1,map,12).Leader;
-            machine.Previous=machine.Position=bank+Vector2.right*4;
-            machine.Facing=machine.PreviousFacing=Vector2.up;
-            machine.Duty=Duty.Working;
-            machine.Team.Work=new Assignment { Type=Works.Trench, Start=bank };
-            var digger=new FieldView.FieldWear();
-            for (int i=0;i<=10;i++)
-                digger.Observe(map,machine.Key,Role.Mole,new Motion(machine,1,i*4),i*4,i,1.127f);
-            Check(digger.Bucket.Mud>0 && digger.First.Grade==0 && digger.Second.Grade==0,
-                "bucket missed the wet cut or transferred mud to stationary tracks");
 
             var edgeOfCut=dry+Vector2.right*4;
             var scar=new[] { dry,dry+Vector2.up,edgeOfCut,dry+Vector2.down };

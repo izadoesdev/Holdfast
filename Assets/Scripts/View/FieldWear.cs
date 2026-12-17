@@ -48,7 +48,7 @@ namespace Siltline
                 {
                     float cut=map.CutWeight(at);
                     // Duckboards keep feet clear of the soil, but not the
-                    // person or bucket lifting spoil from the cut itself.
+                    // person lifting spoil from the cut itself.
                     if (cut<=1.09f || digging)
                     {
                         float bank=Mathf.Clamp01((2.08f-map.Shore(at))*.83f);
@@ -95,11 +95,10 @@ namespace Siltline
         // first coating covers both skins; a vehicle samples both tyre paths.
         internal struct FieldWear
         {
-            internal Coating First, Second, Bucket;
+            internal Coating First, Second;
             internal bool Bound, Dirty;
             internal int Key;
             internal Role Model;
-            internal float BoomSide;
             int sampled, seen, wreck;
             Vector2 anchor, facing;
             float pickup;
@@ -115,7 +114,7 @@ namespace Siltline
                     bool repaint=Bound || Dirty;
                     this=new FieldWear {
                         Bound=true, Dirty=repaint, Key=key, Model=role, sampled=tick, seen=pass, wreck=loss,
-                        anchor=pose.Position, facing=pose.Facing, BoomSide=this.BoomSide,
+                        anchor=pose.Position, facing=pose.Facing,
                         pickup=.78f+.44f*SampleKey(key,0x957819bdu,0x4fbf322du)
                     };
                     return;
@@ -161,24 +160,6 @@ namespace Siltline
                 facing=pose.Facing;
                 Dirty|=First.Sample(map,anchor-side,elapsed,ground,(moved-turn).magnitude*pickup,0,false,weather);
                 Dirty|=Second.Sample(map,anchor+side,elapsed,ground,(moved+turn).magnitude*pickup,0,false,weather);
-                if (role==Role.Mole)
-                {
-                    bool working=ground && pose.Pose==Duty.Working;
-                    var cut=pose.BucketOffset.GetValueOrDefault();
-                    if (working && !pose.BucketOffset.HasValue)
-                    {
-                        // Use the middle of the pad pickup stroke, independent
-                        // of whether a camera is animating the bucket.
-                        var rake=VehicleRig.PadRake(BoomSide,.5f,0);
-                        cut=Vector2.Perpendicular(facing)*rake.x-facing*rake.z;
-                    }
-                    if (working) Dirty|=Bucket.Sample(map,anchor+cut,elapsed,true,0,1,true,weather);
-                    else
-                    {
-                        var shower=ground && weather.source!=null ? weather.source.ContactWeather(anchor,weather.phase) : Color.clear;
-                        Dirty|=Bucket.Deposit(map,anchor,elapsed,false,0,0,false,shower);
-                    }
-                }
             }
         }
 
@@ -201,7 +182,6 @@ namespace Siltline
                 {
                     if (firstSight.Count==PendingCoats) unriggedWear.Remove(firstSight.Dequeue());
                     firstSight.Enqueue(enemy.Key);
-                    outside.BoomSide=layout.BoomSide;
                 }
                 outside.Observe(game.Map,enemy.Key,enemy.Stats.Family,enemy.Motion,game.Ticks,wearPass,layout.WheelTrack,wearWeather);
                 unriggedWear[enemy.Key]=outside;
@@ -230,14 +210,13 @@ namespace Siltline
             truck.Wear.Observe(game.Map,key,Role.Hauler,pose,game.Ticks,wearPass,truck.Vehicle.Track,wearWeather);
         }
 
-        enum WearPart : byte { Cloth, Hull, Left, Right, Axle, Bucket, Cargo }
+        enum WearPart : byte { Cloth, Hull, Left, Right, Axle, Cargo }
         readonly Dictionary<string,WearPart[]> panels=new();
 
         // Make() collects the renderers in prefab order before parenting the
         // moving joints. Resolve that order just once per model, for both teams.
         WearPart[] Panels(string model,Figure f)
         {
-            if (f.ModelRole==Role.Mole) f.Wear.BoomSide=Chassis(model).BoomSide;
             if (panels.TryGetValue(model,out var cached)) return cached;
             var rig=f.Vehicle;
             var parts=new WearPart[f.Renderers.Length];
@@ -250,7 +229,6 @@ namespace Siltline
                     joint.name.Contains("_Drive") || joint.name.Contains("_Idler") || joint.name.Contains("_Belt") ||
                     joint.name.Contains("_Pad"))) parts[i]=joint.localPosition.x<0 ? WearPart.Left : WearPart.Right;
                 else if (System.Array.IndexOf(rig.Hubs,joint)>=0) parts[i]=WearPart.Axle;
-                else if (joint==rig.Bucket) parts[i]=WearPart.Bucket;
                 else if (joint==rig.Cargo) parts[i]=WearPart.Cargo;
                 else parts[i]=WearPart.Hull;
             }
@@ -313,7 +291,7 @@ namespace Siltline
                     previous=part;
                     var coat=part switch {
                         WearPart.Cloth or WearPart.Left => wear.First, WearPart.Right => wear.Second,
-                        WearPart.Bucket => wear.Bucket, WearPart.Cargo => default, _ => across
+                        WearPart.Cargo => default, _ => across
                     };
                     fade.Clear();
                     var paint=damage;
@@ -342,7 +320,7 @@ namespace Siltline
                         // running gear and cargo stay distinct from the hull.
                         float heat=f.Heat*(part switch {
                             WearPart.Cloth=>2.4f, WearPart.Hull=>1.25f,
-                            WearPart.Cargo or WearPart.Bucket=>.28f, _=>.58f });
+                            WearPart.Cargo=>.28f, _=>.58f });
                         fade.SetTexture(WearMap,Texture2D.whiteTexture);
                         fade.SetVector(WearColor,new Vector4(heat,heat,heat,alpha));
                     }

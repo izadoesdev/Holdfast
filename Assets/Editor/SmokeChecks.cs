@@ -12,15 +12,16 @@ namespace Siltline.Editor
 
         internal static void Run()
         {
-            var flat=Vale.Load();
+            var flat=Vale.Load(District.RedSalt);
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
-            var map=new Battlefield(flat);
+            var game=new Skirmish(flat);
+            var map=game.Map;
             var at=new Vector2(25.5f,157.5f);
             var left=at-Vector2.right*9;
             var right=at+Vector2.right*9;
-            var a=new Section(0,1,Role.Scout,"West",left,-1,map,0).Leader;
-            var b=new Section(1,-1,Role.Scout,"East",right,-1,map,3).Leader;
+            var a=new Section(0,1,Role.Line,"West",left,-1,map,0).Leader;
+            var b=new Section(1,-1,Role.Line,"East",right,-1,map,a.Team.People.Length).Leader;
             a.Position=left;
             b.Position=right;
             a.Facing=Vector2.right;
@@ -58,15 +59,16 @@ namespace Siltline.Editor
             Check(map.Smoke.Count==1 && map.Smoke[0].Side==-1 && Seen(next+SmokeCloud.Lifetime),
                 "expiring one cloud lost its neighbour or left stale opacity");
 
-            var game=new Skirmish(flat);
-            var remote=FieldSize.Standard.Mirror(at);
+            map.AdvanceSmoke(next+2+SmokeCloud.Lifetime);
+            var remote=flat.Size.Mirror(at);
             game.Map.AddSmoke(remote.World(game.Map.Elevation(remote)),game.Ticks,-1);
             for (int i=0;i<70;i++) game.AdvancePoseClock();
             game.Map.AdvanceSmoke(game.Ticks);
             var bank=game.Map.Smoke[0];
             Check(!game.VisibleSmoke(bank),"smoke revealed an unseen event across the map");
             var front=remote-Vector2.right*20;
-            game.StageCheck(1,Role.Scout,front);
+            foreach (var observer in game.StageCheck(1,Role.Line,front).People)
+                observer.Position=observer.Previous=front;
             var core=bank.Center(game.Ticks).Ground();
             Check(game.Map.ClearView(front,1.6f,core,1.6f) && !game.Map.ClearSight(front,1.6f,core,1.6f),
                 "cloud core must be opaque on otherwise open ground");

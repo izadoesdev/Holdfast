@@ -18,8 +18,10 @@ Shader "Siltline/Wind"
             #pragma target 3.5
             #pragma vertex Vert
             #pragma fragment Frag
+            #pragma multi_compile_fragment _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
             #include "ReflectedSky.hlsl"
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
@@ -35,6 +37,7 @@ Shader "Siltline/Wind"
                 float eye:TEXCOORD1;
                 half4 tint:COLOR;
                 half3 flash:TEXCOORD2;
+                float3 planeWS:TEXCOORD3;
             };
             Varying Vert(float3 position:POSITION,float4 uv:TEXCOORD0,half4 tint:COLOR)
             {
@@ -47,7 +50,8 @@ Shader "Siltline/Wind"
                 o.clip=mul(UNITY_MATRIX_P,float4(view,1));
                 o.uv=uv;
                 o.tint=tint;
-                o.flash=FlashLight(position,half3(0,0,0));
+                o.planeWS=position;
+                o.flash=uv.z>0 ? 0 : FlashLight(position,half3(0,0,0));
                 o.tint.a*=BorderVisibility(position.xz);
                 return o;
             }
@@ -82,39 +86,52 @@ Shader "Siltline/Wind"
                 // the sun advances by a constant amount along this ray.
                 float sun=dot(p,_MainLightPosition.xyz);
                 float sunStep=dot(advance,_MainLightPosition.xyz);
-                float extinction=-2.2*stepLength*i.tint.a;
+                float extinction=(impact ? -2.85 : -2.2)*stepLength*i.tint.a;
                 // Direct sun picks out folds in dense smoke. Soot scatters
                 // little light, while pale haze is dominated by sky fill.
                 float albedo=max(i.tint.r,max(i.tint.g,i.tint.b));
-                float relief=smoothstep(.42,.65,i.tint.a)*saturate(min(8*albedo,2-4*albedo))
+                float relief=smoothstep(.32,.67,i.tint.a)*(impact ? 1 : saturate(min(8*albedo,2-4*albedo)))
                     *saturate((_MainLightColor.r-1)*.75);
-                float thickness=1+.75*relief;
-                float protrusion=2.25*relief;
-                float through=1,light=0;
+                float3 slopeLight=_MainLightPosition.xyz*frequency*(4.6*relief);
+                float through=1,light=0,lightDepth=0;
                 [loop] for (int j=0;j<(int)_VolumeSteps;j++)
                 {
-                    float n=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,p*frequency+phase,0).r;
+                    float4 field=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,p*frequency+phase,0);
                     float core=max(0,chord-z*z);
-                    float eddy=n-.52;
+                    float eddy=field.r-.52;
                     float density=saturate(core*radial+eddy*breakup-threshold)*saturate(core*6);
                     UNITY_BRANCH if (density>0)
                     {
                         float path=sqrt(core+sun*sun)-sun;
-                        // Dense folds reach the sun before the hollows between
-                        // them. Keep the eye ray and its coverage unchanged.
-                        path=max(0,path*thickness-eddy*protrusion);
+                        // The two faces of a fold can have equal density but
+                        // very different exposure to the sun.
+                        float slope=dot(field.gba*2-1,slopeLight);
+                        path=max(0,path*(1+.9*relief)-eddy*(2.1*relief)-slope);
                         float remaining=through*exp2(extinction*density);
-                        light+=(through-remaining)*exp2(-path*(.76+density));
+                        float direct=(through-remaining)*exp2(-path*(.76+density));
+                        light+=direct;
+                        lightDepth+=direct*z;
                         through=remaining;
                     }
                     p+=advance;
                     z-=stepLength;
                     sun+=sunStep;
                 }
-                // The constant fill sums to the total absorbed fraction.
                 float alpha=1-through;
-                light=lerp(.48*alpha+1.02*light,.16*alpha+2.1*light,relief);
-                return half4(i.tint.rgb*(SkyFill()*(light/max(.0001,alpha))+i.flash),alpha);
+                if (alpha<=0) return 0;
+                // Positive z is towards the eye. Sample at the light-weighted
+                // depth of the visible chord, never on the wall behind it.
+                float3 world=i.planeWS-GetViewForwardDir()*(i.uv.z*lightDepth/max(light,1e-7));
+                if (MainLightShadowsAvailable())
+                {
+                    float4 coord=TransformWorldToShadowCoord(world,true);
+                    half shadow=SampleMainLightRealtimeShadow(coord,true);
+                    light*=lerp(shadow,1,GetMainLightShadowFade(world));
+                }
+                float fill=lerp(.48,.15,relief);
+                float beam=lerp(1.02,2.65,relief)*light/max(.0001,alpha);
+                half3 flash=FlashLight(world,half3(0,0,0));
+                return half4(i.tint.rgb*(SkyFill()*(fill+beam)+flash*3),alpha);
             }
 
             half4 Frag(Varying i):SV_Target
@@ -126,6 +143,16 @@ Shader "Siltline/Wind"
                     return smoke;
                 }
                 half cloud=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv.xy).r;
+                // Flat spray ribbons face their +U edge towards the sun.
+                // The incandescent lip cools before the jet loses its shape.
+                if (i.uv.w>0)
+                {
+                    half heat=i.uv.w-1;
+                    half lip=smoothstep(.49,.81,i.uv.x+.12*cloud);
+                    half3 rim=half3(.49,.38,.27)*_MainLightColor.rgb+half3(6,3.4,1.2)*heat;
+                    half3 soil=i.tint.rgb*(SkyFill()+i.flash);
+                    return half4(soil+lip*rim,smoothstep(.035,.42,cloud)*i.tint.a);
+                }
                 half alpha=i.tint.a*cloud;
                 if (alpha==0) discard;
                 // Keep sparks and hot flashes emissive as the air darkens.
