@@ -21,7 +21,11 @@ namespace Siltline
         internal FieldEffects Effects => effects;
         readonly Footing footing;
         internal int EffectSprites => effects.Sprites;
-        internal void CheckGround() => land.CheckGround();
+        internal void CheckGround()
+        {
+            land.CheckGround();
+            CheckLampSpill();
+        }
         internal int FractureMeshes
         {
             get
@@ -466,7 +470,6 @@ namespace Siltline
             effects = new FieldEffects(game.Map,root,land);
             footing = new Footing(root,game.Map.Size);
             lamps=new Texture2D(game.Map.Width,game.Map.Height,TextureFormat.RG16,false,true);
-            spill=new byte[2*game.Map.Width*game.Map.Height];
             faded = Resources.Load<Material>("Field/Faded");
             exposedRoom.SetColor("_BaseColor",new Color(.48f,.43f,.39f,1));
         }
@@ -2377,7 +2380,15 @@ namespace Siltline
         internal static Transform Flue(Transform body,int index) => body.Find($"{body.name}_Flue{index}");
         bool lampsChanged=true, stovesChanged;
         readonly Texture2D lamps;
-        readonly byte[] spill;
+        struct Lamp
+        {
+            public (int group,int owner,int post) Order;
+            public (Vector2 at,Vector2 forward,float reach,float strength,byte height) Light;
+            public RectInt Area;
+        }
+        List<Lamp> lampSources, nextLamps=new();
+        readonly List<RectInt> lampChanges=new();
+        RectInt LampField => new(0,0,game.Map.Width,game.Map.Height);
 
         static bool HasLamp(Site site) => site.Type==Works.ForwardBase && site.Host==null;
 
@@ -2391,7 +2402,7 @@ namespace Siltline
         {
             if (lampsChanged)
             {
-                System.Array.Clear(spill,0,spill.Length);
+                nextLamps.Clear();
                 foreach (var b in buildings)
                 {
                     var house=b.Data;
@@ -2400,22 +2411,34 @@ namespace Siltline
                     {
                         if (house.Level(i)!=0) continue;
                         var normal=house.Facing(i);
-                        Stamp(house.Window(i)+normal*.5f,normal,3.35f,.53f);
+                        nextLamps.Add(LampAt((0,house.Id,i),house.Window(i)+normal*.5f,normal,3.35f,.53f));
                     }
                 }
             }
             if (stovesChanged) Stoves.Clear();
-            Tents(game.Own,companySites);
-            Tents(game.Foe,rivalSites);
+            Tents(game.Own,companySites,1);
+            Tents(game.Foe,rivalSites,2);
             if (lampsChanged)
             {
-                lamps.SetPixelData(spill,0);
-                lamps.Apply(false,false);
+                if (lampSources==null)
+                {
+                    lampSources=new List<Lamp>(nextLamps.Capacity);
+                    lampChanges.Add(LampField);
+                }
+                else MarkLampChanges(lampSources,nextLamps,lampChanges);
+                (lampSources,nextLamps)=(nextLamps,lampSources);
+                if (lampChanges.Count!=0)
+                {
+                    var spill=lamps.GetPixelData<byte>(0).AsSpan();
+                    foreach (var area in lampChanges) RebuildSpill(spill,area,lampSources);
+                    lamps.Apply(false,false);
+                    lampChanges.Clear();
+                }
                 Shader.SetGlobalTexture("_LampSpill",lamps);
             }
             lampsChanged=stovesChanged=false;
 
-            void Tents(Force force,List<Transform> bodies)
+            void Tents(Force force,List<Transform> bodies,int group)
             {
                 for (int i=0;i<force.Sites.Count;i++)
                 {
@@ -2425,19 +2448,67 @@ namespace Siltline
                     if (stovesChanged)
                         for (int j=0;Flue(body,j) is Transform mouth;j++) Stoves.Add(mouth.position);
                     if (lampsChanged && HasLamp(site))
-                        Stamp(body.TransformPoint(.6f,0,-3.4f).Ground(),-body.forward.Ground(),5,1);
+                        nextLamps.Add(LampAt((group,i,0),body.TransformPoint(.6f,0,-3.4f).Ground(),-body.forward.Ground(),5,1));
                 }
             }
+        }
 
-            void Stamp(Vector2 at,Vector2 forward,float reach,float strength)
+        Lamp LampAt((int,int,int) order,Vector2 at,Vector2 forward,float reach,float strength)
+        {
+            byte height=(byte)Mathf.Clamp(Mathf.RoundToInt((game.Map.Natural(at)+8)*4),0,255);
+            // Pad height by a texel so bilinear filtering at the dim edge
+            // never mixes the ground with an uninitialised height.
+            float pad=reach+1;
+            int x0=Mathf.Clamp(Mathf.FloorToInt(at.x-pad),0,game.Map.Width);
+            int y0=Mathf.Clamp(Mathf.FloorToInt(at.y-pad),0,game.Map.Height);
+            int x1=Mathf.Clamp(Mathf.CeilToInt(at.x+pad),0,game.Map.Width);
+            int y1=Mathf.Clamp(Mathf.CeilToInt(at.y+pad),0,game.Map.Height);
+            return new Lamp { Order=order, Light=(at,forward,reach,strength,height),
+                Area=new RectInt(x0,y0,x1-x0,y1-y0) };
+        }
+
+        // Merge in draw order so a lost window doesn't shift every following light.
+        static void MarkLampChanges(List<Lamp> before,List<Lamp> after,List<RectInt> changes)
+        {
+            int i=0;
+            foreach (var lamp in after)
             {
-                byte height=(byte)Mathf.Clamp(Mathf.RoundToInt((game.Map.Natural(at)+8)*4),0,255);
-                // Pad height by a texel so bilinear filtering at the dim edge
-                // never mixes the ground with an uninitialised height.
-                float pad=reach+1;
-                int x0=Mathf.Max(0,Mathf.FloorToInt(at.x-pad)),y0=Mathf.Max(0,Mathf.FloorToInt(at.y-pad));
-                int x1=Mathf.Min(game.Map.Width,Mathf.CeilToInt(at.x+pad));
-                int y1=Mathf.Min(game.Map.Height,Mathf.CeilToInt(at.y+pad));
+                while (i<before.Count && before[i].Order.CompareTo(lamp.Order)<0) Dirty(before[i++].Area);
+                if (i<before.Count && before[i].Order==lamp.Order)
+                {
+                    var old=before[i++];
+                    if (old.Light.Equals(lamp.Light)) continue;
+                    Dirty(old.Area);
+                }
+                Dirty(lamp.Area);
+            }
+            while (i<before.Count) Dirty(before[i++].Area);
+
+            void Dirty(RectInt area)
+            {
+                if (area.width==0 || area.height==0) return;
+                if (changes.Count==0 || !changes[^1].Overlaps(area))
+                {
+                    changes.Add(area);
+                    return;
+                }
+                var last=changes[^1];
+                area.SetMinMax(Vector2Int.Min(last.min,area.min),Vector2Int.Max(last.max,area.max));
+                changes[^1]=area;
+            }
+        }
+
+        void RebuildSpill(System.Span<byte> spill,RectInt area,List<Lamp> sources)
+        {
+            for (int y=area.yMin;y<area.yMax;y++)
+                spill.Slice(2*(y*game.Map.Width+area.xMin),2*area.width).Clear();
+            // The first equal light wins, but the last padded height wins on dark texels.
+            foreach (var lamp in sources)
+            {
+                if (!lamp.Area.Overlaps(area)) continue;
+                int x0=Mathf.Max(area.xMin,lamp.Area.xMin),y0=Mathf.Max(area.yMin,lamp.Area.yMin);
+                int x1=Mathf.Min(area.xMax,lamp.Area.xMax),y1=Mathf.Min(area.yMax,lamp.Area.yMax);
+                var (at,forward,reach,strength,height)=lamp.Light;
                 for (int y=y0;y<y1;y++)
                 {
                     float dy=y+.5f-at.y,along=dy*forward.y,across=dy*forward.x;
@@ -2455,6 +2526,35 @@ namespace Siltline
                         spill[index+1]=height;
                     }
                 }
+            }
+        }
+
+        void CheckLampSpill()
+        {
+            if (lampSources==null) throw new System.InvalidOperationException("Lamp spill was never drawn");
+            var spill=lamps.GetRawTextureData();
+            var fresh=new byte[spill.Length];
+            var changes=new List<RectInt>();
+            // Lose a window, move another lamp to the map edge, then restore both on a copy.
+            var altered=new List<Lamp>(lampSources);
+            if (altered.Count!=0) altered.RemoveAt(0);
+            if (altered.Count!=0)
+            {
+                var last=altered[^1];
+                altered[^1]=LampAt(last.Order,Vector2.zero,Vector2.right,last.Light.reach,last.Light.strength);
+            }
+            Check(lampSources,lampSources);
+            Check(lampSources,altered);
+            Check(altered,lampSources);
+
+            void Check(List<Lamp> before,List<Lamp> after)
+            {
+                changes.Clear();
+                MarkLampChanges(before,after,changes);
+                foreach (var area in changes) RebuildSpill(spill,area,after);
+                RebuildSpill(fresh,LampField,after);
+                if (!System.MemoryExtensions.SequenceEqual<byte>(new System.ReadOnlySpan<byte>(spill),fresh))
+                    throw new System.InvalidOperationException("Window spill or padded height differs from a full rebuild");
             }
         }
 
