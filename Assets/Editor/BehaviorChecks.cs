@@ -1185,6 +1185,24 @@ namespace Siltline.Editor
                 game.Tick();
                 Check(patient.Medbay==game.Medbay(clinic) && Mathf.Abs(patient.Aid-Skirmish.Step/4)<.00001f &&
                     !helper.Kit.Spent,"overlapping aid displaced the clinic or spent a dressing");
+
+                // Finish field treatment under fire with the helper at the patient's feet.
+                var spot=patient.Position;
+                game.Map.Excavate(spot-Vector2.right*3,spot+Vector2.right*3);
+                helper.Position=helper.Goal=spot+Vector2.right;
+                patient.Facing=Vector2.left;
+                patient.Suppress(spot+Vector2.left*20,.2f,game.Ticks);
+                patient.Aid=.999f;
+                game.Tick();
+                Check(patient.Health==Condition.Fit && patient.Helper==null && patient.Duty==Duty.Resting,
+                    "field treatment did not release the patient under pressure");
+                Check(patient.Stance==Stance.Prone && (patient.Position-helper.Position).sqrMagnitude>1,
+                    "crowding lifted the patient or prevented separation");
+                team.OrderedStance=Stance.Prone;
+                helper.Facing=Vector2.right;
+                game.Tick();
+                Check(helper.Stance==Stance.Prone && patient.Stance==Stance.Prone,
+                    "crowding cancelled the helper's prone order after release");
             }
         }
 

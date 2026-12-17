@@ -920,7 +920,9 @@ namespace Siltline
                     if (low) reach+=Mathf.Max(0,Vector2.Dot(dir,a.Facing))*.85f;
                     if (extended) reach+=Mathf.Max(0,-Vector2.Dot(dir,b.Facing))*.85f;
                     if (d>=reach) continue;
-                    if (low && d<reach-.12f && a.DiveUntil<=Ticks) a.Stance=Stance.Crouch;
+                    // Make space without lifting a patient, pinned soldier or ordered crawl.
+                    if (low && d<reach-.12f && a.DiveUntil<=Ticks && a.CanSetPosture &&
+                        a.Team.OrderedStance!=Stance.Prone) a.Stance=Stance.Crouch;
                     var next=a.Position+dir*Mathf.Min(d<.55f?.18f:.075f,(reach-d)*(mobile?.52f:1));
                     // Interpolation draws a straight segment across the entire
                     // tick, including every separation correction at this corner.
