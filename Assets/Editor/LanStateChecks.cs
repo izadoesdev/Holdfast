@@ -42,6 +42,7 @@ namespace Siltline.Editor
             var order=new BattleOrder(Request.ForceTarget,value:ifv.Key) { Side=-1, Teams=new(){unit} };
             int issued=unit.Issued;
             a.VisibleEnemies(1,new List<VisibleEnemy>());
+            Require(a.LanFingerprint()==b.LanFingerprint(),"preview changed retained sight");
             Require(order.Apply(a).Ok && a.LanFingerprint()!=b.LanFingerprint(),"vehicle priority absent from fingerprint");
             Require(Transfer(a,b,order).Apply(b).Ok && unit.Issued==issued && squad.Leader.Target==null,
                 "vehicle priority moved the squad or bypassed observation");
@@ -49,6 +50,14 @@ namespace Siltline.Editor
             b.Tick();
             Require(squad.Leader.Target==ifv && a.LanFingerprint()==b.LanFingerprint() && a.StateHash()==b.StateHash(),
                 "nearer tank displaced the designated IFV or peer replay disagreed");
+            var observer=ifv.LiveWitness;
+            ifv.LiveWitness=null;
+            Require(observer!=null && a.LanFingerprint()!=b.LanFingerprint(),"missing retained IFV witness");
+            ifv.LiveWitness=observer;
+            ++ifv.NextLook;
+            Require(a.LanFingerprint()!=b.LanFingerprint(),"missing IFV visibility deadline");
+            --ifv.NextLook;
+            Require(a.LanFingerprint()==b.LanFingerprint(),"restored sight diverged");
             var hold=new BattleOrder(Request.HoldFire) { Side=-1, Teams=new(){unit} };
             Require(hold.Apply(a).Ok && a.LanFingerprint()!=b.LanFingerprint() &&
                 Transfer(a,b,hold).Apply(b).Ok && squad.HoldFire && squad.ForcedTarget==null &&

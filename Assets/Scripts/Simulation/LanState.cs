@@ -423,6 +423,8 @@ namespace Siltline
                     Add(care.Point);
                 }
                 Add(p.Target?.Key ?? -1); Add(p.LookUntil); Add(p.LookFacing); Add(p.TurretFacing);
+                // Camera previews can change Witness. Only the live observer gets sight retention.
+                Add(p.LiveWitness?.Key ?? -1); Add(p.NextLook);
                 Add(p.ThreatenedKey); Add(p.ThreatUntil); Add(p.PendingArmorDamage);
                 Contact(p.Seen); Contact(p.Heard);
                 Add(p.NextCheck); Add(p.NextBroadcast); Add(p.Sheltered); Add(p.InTrench); Add(p.Ducked); Add(p.Exposed); Add(p.GrenadeCoverUntil);
