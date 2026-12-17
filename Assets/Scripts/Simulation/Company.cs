@@ -652,6 +652,7 @@ namespace Siltline
         internal OrderDetails Details => details;
         internal Intent? Order => details.Kind;
         internal Assignment PendingWork;
+        internal (bool run,Vector2 heading)? PendingMove;
         internal StaffRequest Staffing;
         internal SupplyLine Supply;
         internal int SupplyTicket;
@@ -692,6 +693,7 @@ namespace Siltline
         internal void ApplyOrder(OrderDetails order,Vector2 destination)
         {
             if (Pending || Destination!=destination || TrenchPosts!=order.TrenchPosts) ClearCourse();
+            PendingMove=null;
             details=order;
             Destination=destination;
         }

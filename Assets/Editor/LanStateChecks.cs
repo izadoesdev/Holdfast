@@ -770,6 +770,9 @@ namespace Siltline.Editor
             Require(move.Apply(a).Ok && !Synced(),"missed an order still on the radio");
             var copy=Transfer(a,b,move);
             Require(copy.Unit==b.Groups[squad.Id] && copy.Apply(b).Ok && Synced(),"wire order did not restore agreement");
+            int issued=squad.Issued;
+            Require(move.Apply(a).Ok && squad.Issued==issued && Synced(),
+                "repeating a pending move changed radio delivery or peer state");
             try
             {
                 Transfer(a,b,new BattleOrder(Request.Move,squad){Point=new Vector2(float.NaN,1)});
@@ -821,7 +824,7 @@ namespace Siltline.Editor
             Require(!Synced(),"missed a different mix with the same total");
             ++tank.BlastAmmo;
             Require(Synced() && a.StateHash()==b.StateHash(),"restoring the load did not restore agreement");
-            // Same unit, deadline and destination. Only the callback holds the arrival heading.
+            // Same unit, deadline and destination, different requested facings.
             int id=tank.Team.Id;
             Require(a.Move(a.Groups[id],goal,arrival:Vector2.left) && b.Move(b.Groups[id],goal,arrival:Vector2.right),
                 "could not queue moves with different arrival headings");

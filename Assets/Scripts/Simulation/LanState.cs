@@ -362,6 +362,11 @@ namespace Siltline
                 Add(g.OnMission); Add(g.MissionTarget); Add(g.MissionAim);
                 Add(g.Contact); Add(g.UnderFire); Add(g.PinnedDown); Add(g.LastFireReport);
                 Order(g.Details); Order(s.Accepted);
+                if (s.AwaitingOrder(g) && g.PendingMove is { } move)
+                {
+                    Add(true); Add(move.run); Add(move.heading);
+                }
+                else Add(false);
                 Add(s.LastOrder); Add(s.LastReceived); Add(s.NextReport); Add(s.FreeChannel); Add(s.Radio);
                 Add(s.Destination); Add(s.Heading); Add(s.ArrivalOrder); Add(s.MarchOrder); Add(s.RunOrder); Add(s.TrenchOrder);
                 Add(s.OrderedStance.HasValue ? (int)s.OrderedStance.Value : -1); Add(s.SuppressionOrdered);

@@ -67,8 +67,17 @@ namespace Siltline
             at = MoveGoal(at);
             if (!Map.PassableGoal(at,g.Stats.Travel)) return false;
             run &= g.Stats.Human;
-            Transmit(Team(g),Intent.Move,at,run ? "Run" : "Move",run:run,arrival:arrival.normalized,
+            arrival=arrival.normalized;
+            var team=Team(g);
+            // Replacing an identical order puts it at the back of the radio queue.
+            // Once delivered, allow a retry even if the reply is still in flight.
+            if (staffing==null && team.AwaitingOrder(g) && g.PendingMove is { } move &&
+                g.Destination.Equals(at) && move.run==run && move.heading.Equals(arrival) &&
+                !team.ForcedTarget.HasValue && team.Queue.Count==0 && g.Staffing==null && g.Supply==null)
+                return true;
+            Transmit(team,Intent.Move,at,run ? "Run" : "Move",run:run,arrival:arrival,
                 staffing:staffing,purpose:run ? MovePurpose.Other : MovePurpose.Direct);
+            if (staffing==null) g.PendingMove=(run,arrival);
             return true;
         }
 

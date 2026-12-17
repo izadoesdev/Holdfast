@@ -140,6 +140,8 @@ Right-click the ground or map to move. To choose the direction on arrival,
 hold the right button at the destination on the field, drag in the desired
 direction and release. Press **Esc** before releasing to cancel.
 **Shift** makes infantry run on that move. A normal move restores walking.
+Repeating the same move while it travels by radio keeps its place in line.
+Changing the destination, pace or facing sends a new order.
 
 Right-click a finished trench to occupy it if there's room. Drag from a
 trench to set the facing while keeping the marked positions. The squad

@@ -4372,9 +4372,19 @@ namespace Siltline.Editor
                     Array.TrueForAll(team.People,p=>!p.Mobile || p.LastOrder==team.LastOrder),"hold never reached "+role);
                 if (role==Role.Drone) Require(unit.Scouting,"holding stopped the local patrol");
                 Require(game.Move(unit,goal),"could not replace hold "+role);
+                int sent=unit.Issued;
+                game.Tick();
+                int channel=team.FreeChannel;
+                Require(game.Move(unit,goal) && unit.Issued==sent && team.FreeChannel==channel,
+                    "a repeated click postponed the move "+role);
                 Advance(game,5);
                 Require(!unit.Pending && !unit.Holding && !team.Holding && team.LastOrder==unit.Issued &&
                     (team.Leader.Walking || (team.Position-goal).sqrMagnitude<4),"move did not release "+model.Name);
+                Require(game.Move(unit,goal) && unit.Issued==sent+1,"a delivered move swallowed a retry "+role);
+                if (role!=Role.Line) continue;
+                Require(game.Move(unit,goal,true) && unit.Issued==sent+2,"a run was swallowed as a repeat");
+                Require(game.Move(unit,goal,true,Vector2.left) && unit.Issued==sent+3,"new facing was ignored");
+                Require(game.Move(unit,vale.home,true,Vector2.left) && unit.Issued==sent+4,"new ground was ignored");
             }
         }
 
