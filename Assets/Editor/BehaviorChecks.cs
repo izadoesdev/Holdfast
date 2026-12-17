@@ -30,6 +30,7 @@ namespace Siltline.Editor
             FlightTiming(flat,start);
             ShellImpacts(flat,start);
             ShellSurfaces(flat);
+            ShellCover(flat,start);
             BlastRecovery(flat,start);
             Priorities(flat,start);
             OpenGround(flat,start);
@@ -694,6 +695,37 @@ namespace Siltline.Editor
                 "collapse during flight separated mortar sound, burst and landing");
             house.Integrity=1;
             Check(game.ShellLanding(at,out _)==roof,"restored roof no longer intercepted a round");
+        }
+
+        static void ShellCover(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var house=game.Structures[0];
+            var wall=house.ToWorld(new Vector2(1,-house.Half.y));
+            var outward=(house.ToWorld(Vector2.down)-house.Center).normalized;
+            var near=game.StageCheck(1,Role.Line,wall+outward*6).Leader;
+            var behind=game.StageCheck(-1,Role.Line,wall-outward*10).Leader;
+            near.Previous=near.Position=wall+outward;
+            behind.Previous=behind.Position=wall-outward*(2*house.Half.y+1);
+            var point=wall.World(game.Map.Natural(house.Center)+1);
+            var muzzle=point+outward.World(0)*15;
+            var high=new Shot(muzzle,point+Vector3.up*5,1,game.Ticks,false,true,Weapon.Autocannon,Strike.Wall,wallId:house.Id);
+            game.Impact(high,behind,house,false);
+            Check(near.Strain==0 && near.Injuries==0,"high autocannon burst struck infantry far below");
+            var hit=new Shot(muzzle,point,1,game.Ticks,false,true,Weapon.Cannon,Strike.Wall,wallId:house.Id,blastRound:true);
+            game.Impact(hit,behind,house,false);
+            Check(near.Injuries==1 && behind.Injuries==0 && behind.DiveUntil<=game.Ticks &&
+                behind.Strain>0 && behind.Strain<near.Strain,"a facade protected its exposed face or passed fragments through");
+
+            game=new Skirmish(flat);
+            var guard=game.StageCheck(-1,Role.Line,at).Leader;
+            guard.Position=guard.Previous=at;
+            game.Map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
+            game.Detonate(at+Vector2.right*4,1);
+            Check(guard.Mobile && guard.Injuries==0 && guard.DiveUntil<=game.Ticks && guard.Strain>0,
+                "trench failed to screen fragments or erased pressure");
+            game.Detonate(at,1);
+            Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"bomb on the trench floor was screened by its own bank");
         }
 
         static void BlastRecovery(Vale flat,Vector2 at)

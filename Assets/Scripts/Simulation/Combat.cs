@@ -1406,39 +1406,46 @@ namespace Siltline
             Explode(BlastCharge.Grenade,round.Landing,round.Side,building);
         }
 
-        void Explode(BlastCharge charge,Vector3 impact,int side,Structure building,Person struck=null)
+        void Explode(BlastCharge charge,Vector3 impact,int side,Structure building,Person struck=null,Vector3? muzzle=null)
         {
             var at=impact.Ground();
-            bool shell=charge==BlastCharge.Tank || charge==BlastCharge.Autocannon;
-            float start=Mathf.Max(impact.y,Map.Elevation(at)+.6f);
+            // Trace from the incoming side of the surface. Keep range and push at the contact.
+            var origin=building!=null && muzzle.HasValue ? Vector3.MoveTowards(impact,muzzle.Value,.1f) : impact;
+            float reach2=charge.PressureRadius*charge.PressureRadius;
             var area=Nearby(at,charge.PressureRadius);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
             for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
             {
                 if (p==struck || !p.Mobile || p.Team.Isolated) continue;
-                if ((p.Inside ? p.Building : null)!=building) continue;
                 var delta=p.Position-at;
                 float d2=delta.sqrMagnitude;
-                if (d2>=charge.PressureRadius*charge.PressureRadius) continue;
-                float floor=p.Inside && building.CanAdapt ? Map.Natural(building.Center)+p.FloorHeight :
-                    Map.Elevation(p.Position)+p.FloorHeight;
-                // A window burst follows the floor it struck, even if the target has moved.
-                if (building!=null && charge!=BlastCharge.Mortar && (shell && !p.AtPost ||
-                    Mathf.Abs(impact.y-floor-(shell ? FloorTolerance : .12f))>FloorTolerance)) continue;
+                if (d2>=reach2) continue;
+                var room=p.Inside ? p.Building : null;
+                float floor=(room is { CanAdapt:true } ? Map.Natural(room.Center) : Map.Elevation(p.Position))+p.FloorHeight;
                 bool human=p.Team.Stats.Human;
-                float body=floor+(human ? .8f : 1.5f);
+                float body=floor+(!human ? 1.5f : p.Stance==Stance.Prone ? .37f : .8f);
                 float dy=impact.y-body;
+                if (d2+dy*dy>=reach2) continue;
                 float d=Mathf.Sqrt(d2+dy*dy);
-                if (d>=charge.PressureRadius) continue;
                 if (!human)
                 {
-                    BlastVehicle(charge,at,start,side,p,d,body);
+                    BlastVehicle(charge,origin,side,p,d,body);
                     continue;
                 }
-                bool clear=p.Inside || Map.ClearViewAt(at,start,p.Position,body);
+                bool clear=room==null ? Map.ClearViewAt(origin.Ground(),origin.y,p.Position,body) :
+                    room==building && OpenToBlast(charge,p,impact.y-floor);
                 BlastPerson(charge,at,side,p,d,d2>.000001f ? delta.normalized : -p.Facing,clear);
             }
+        }
+
+        static bool OpenToBlast(BlastCharge charge,Person p,float height)
+        {
+            // A plunging round can break into the top room. The deck below it still shields the next.
+            if (charge==BlastCharge.Mortar)
+                return !p.Building.TwoStorey || p.Lift>=(p.Building.HasTerrace ? Structure.RoofLevel : Structure.Upstairs);
+            if (charge==BlastCharge.Grenade) return Mathf.Abs(height-.12f)<=FloorTolerance;
+            return p.AtPost && height>=0 && height<Structure.Upstairs;
         }
 
         void BlastPerson(BlastCharge charge,Vector2 at,int side,Person p,float distance,Vector2 away,
@@ -1475,13 +1482,13 @@ namespace Siltline
                 p.KnockDown(Map,away,impulse*charge.Scale*.62f*Mathf.Sqrt(exposure),Ticks);
         }
 
-        void BlastVehicle(BlastCharge charge,Vector2 at,float start,int side,Person p,float distance,float body)
+        void BlastVehicle(BlastCharge charge,Vector3 origin,int side,Person p,float distance,float body)
         {
             bool armored=Profile.Armored(p.Team.Role);
             if (charge==BlastCharge.Autocannon && armored) return;
             float range=charge==BlastCharge.Grenade || charge==BlastCharge.Autocannon ? charge.FragmentRadius :
                 armored ? 2.5f : 8;
-            if (distance>=range || !Map.ClearViewAt(at,start,p.Position,body)) return;
+            if (distance>=range || !Map.ClearViewAt(origin.Ground(),origin.y,p.Position,body)) return;
             if (charge==BlastCharge.Grenade)
             {
                 if (armored || Roll()<(distance<2 ? .96f : .68f)) p.Wound(false,Ticks,Of(side));
