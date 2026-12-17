@@ -332,13 +332,20 @@ namespace Siltline
             }
             if ((!g.Pending && !g.EnRoute) || g.Course.Count==0) return;
             var tone = g.Pending ? amber : ivory;
-            var from=play.View.Anchor(g).Ground();
+            var end=Course(g,play.View.Anchor(g).Ground(),stroke*.95f,tone);
+            Ring(end,Mathf.Max(1.1f,stroke*6),stroke,tone,5);
+        }
+
+        // A group reports the next waypoint first. Construction paths and
+        // automatic freight roads already include their starting position.
+        Vector2 Course(Group g,Vector2 from,float width,Color color)
+        {
             foreach (var next in g.Course)
             {
-                Dashes(from,next,stroke*.95f,tone);
+                Dashes(from,next,width,color);
                 from=next;
             }
-            Ring(from,Mathf.Max(1.1f,stroke*6),stroke,tone,5);
+            return from;
         }
 
         void SupplyGround()
@@ -372,7 +379,7 @@ namespace Siltline
                 var tint=line.Destination?.Priority==Urgency.Paused?quiet:amber;
                 Dashes(line.Source.Position,line.Target?.Position??line.Destination.Position,stroke*3,tint);
                 if (line.Bay is Vector2 bay) Ring(bay,2,stroke*2,tint);
-                if (g.ActiveOrder) Path(g.Course,stroke*2,tint,false);
+                if (g.ActiveOrder) Course(g,g.Position,stroke*2,tint);
             }
         }
 
@@ -443,7 +450,7 @@ namespace Siltline
                     if (focus && play.Game.Medbay(site).Team is Group team && team.ReportedAt>=0 && team.LostAt<0)
                     {
                         Ring(team.Position,1.6f,stroke*2,sage);
-                        if (team.ActiveOrder) Path(team.Course,stroke*2,sage,false);
+                        if (team.ActiveOrder) Course(team,team.Position,stroke*2,sage);
                     }
                 }
             if (play.Pulse > 0) Ring(play.Marker, 2.95f-play.Pulse*2.81f, stroke*2, amber, 10);
