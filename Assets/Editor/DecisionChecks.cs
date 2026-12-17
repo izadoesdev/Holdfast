@@ -956,6 +956,31 @@ namespace Siltline.Editor
             Require(site.HasValue && game.BuildLinked(force,Works.ForwardBase,site.Value,0).Success &&
                 rifle.PendingWork?.Type==Works.ForwardBase && rifle.Order==Intent.Work,
                 "Losing a forward base and the last engineer at capacity left the replacement unstaffed");
+            var project=rifle.PendingWork;
+            var ai=game.Resident;
+            ai.BookedPlot(project);
+            rifle.Reply=OrderReply.Unreachable;
+            Require(ai.FailedPlot(desk,1)==null,"A pending work trip was counted as a failure");
+            rifle.Acknowledged=rifle.Issued;
+            rifle.ReportedAt=2;
+            Require(ai.FailedPlot(desk,2)==null && ai.FailedPlot(desk,3)==null,
+                "Repeated reviews counted the same blocked trip twice");
+            project.Done=1;
+            Require(ai.FailedPlot(desk,4)==null,"Progress failed to reset the blocked trip count");
+            for (int i=1;i<=2;i++)
+            {
+                ++rifle.Issued;
+                ai.SentBuilder(rifle,project);
+                rifle.Acknowledged=rifle.Issued;
+                rifle.ReportedAt=5+i;
+                rifle.Reply=OrderReply.Short;
+                Require(ai.FailedPlot(desk,5+i)==(i==2 ? project : null),"A repeated short approach did not trigger replanning");
+            }
+            ai.AvoidPlot(project,7);
+            game.Cancel(project);
+            var next=game.FindSite(force,project.Type,force.Yard,0,20,avoid:ai.FailedSite(project.Type));
+            Require(next.HasValue && Vector2.Distance(next.Value,project.Start)>project.Plan.Radius &&
+                ai.FailedPlot(desk,8)==null,"The replacement reused the blocked plot or kept the cancelled job");
         }
 
         static void TownArrival(Vale vale,Battlefield field)

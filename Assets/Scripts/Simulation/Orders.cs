@@ -1321,6 +1321,7 @@ namespace Siltline
             string task = job.Conversion ? job.Label : job.Type == Works.Trench ? "Dig trench" : job.Type == Works.Fortify ? "Fortify "+job.Building.Name :
                 "Build "+job.Plan.Name.ToLowerInvariant();
             Transmit(s,Intent.Work,job.Line ? job.Focus : job.Start,task,job);
+            Planner(Of(job.Side))?.SentBuilder(Desk(job.Side).Units[s.Id],job);
         }
 
         // Whether someone who can finish the job has it. An excavator levelling a

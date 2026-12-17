@@ -730,6 +730,12 @@ namespace Siltline
         {
             if (review) desk.ReviewPending=false;
             long t = Timings.Now;
+            if (planner.FailedPlot(desk,Ticks) is Assignment failed && !Claimed(failed,true) &&
+                (failed.Access==null || !Claimed(failed.Access,true)))
+            {
+                planner.AvoidPlot(failed,Ticks);
+                CancelJob(failed);
+            }
             planner.Think(desk,Ticks,planEconomy:periodic,reviewField:review);
             t = Timings.Lap(Timings.Part.Planning,t);
             foreach (var d in planner.Orders)
@@ -738,8 +744,10 @@ namespace Siltline
                 {
                     case Directive.Build:
                         t = Timings.Now;
-                        var spot = FindSite(force,d.Type,d.Point,d.Yaw,4,planner.Fortifying);
+                        var spot = FindSite(force,d.Type,d.Point,d.Yaw,4,planner.Fortifying,planner.FailedSite(d.Type));
+                        int first=force.Works.Count;
                         var result=spot.HasValue ? BuildLinked(force,d.Type,spot.Value,d.Yaw) : new OrderCheck("No room");
+                        if (result.Success) planner.BookedPlot(force.Works[first]);
                         planner.Placed(result.Success,result.Shortage);
                         t = Timings.Lap(Timings.Part.Siting,t);
                         break;

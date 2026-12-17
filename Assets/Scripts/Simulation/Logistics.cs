@@ -443,7 +443,7 @@ namespace Siltline
 
         // Open ground for a building near a point, the way a player would pick it:
         // the nearest spot, facing the given yaw, where it fits and nothing is planned.
-        internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10,Town defend=null)
+        internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10,Town defend=null,Vector2? avoid=null)
         {
             var blueprint=Blueprint.Of(type);
             float edge=blueprint.Radius+1;
@@ -457,6 +457,7 @@ namespace Siltline
                 float angle = i*2.39996f, reach = from+i*.2f;
                 if (reach>limit) break;
                 var p = near+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
+                if (avoid.HasValue && (p-avoid.Value).sqrMagnitude<edge*edge) continue;
                 if (defend!=null && (p-defend.Center).sqrMagnitude>radius*radius) continue;
                 // Most points of a crowded spiral fail on the ground at their
                 // middle: test that first, not a whole footprint at each.
