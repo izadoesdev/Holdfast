@@ -37,6 +37,13 @@ namespace Siltline
             return path.Wall!=null;
         }
 
+        internal static bool Crosses(Battlefield map,Person vehicle,Vector3 start,Vector3 end)
+        {
+            var path=new ShotPath { Time=1 };
+            path.CheckHull(map,vehicle,start,end);
+            return path.Hull;
+        }
+
         internal static float PoseRadiusSquared(Structure b) => (b.Half+Vector2.one*2).sqrMagnitude;
 
         internal static ShotPath First(Battlefield map,Vector3 from,Vector3 to,bool rocket=false) =>
