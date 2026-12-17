@@ -913,7 +913,7 @@ namespace Siltline.Editor
 
         static void CarryAcrossFlag(Vale vale,Battlefield field)
         {
-            for (int slot=0;slot<2;++slot)
+            foreach (var (slot,handoff) in new[]{(0,false),(1,false),(0,true)})
             {
                 var town=new Town(field,2);
                 var desk=new CommandPost();
@@ -932,31 +932,63 @@ namespace Siltline.Editor
                 var force=new Force(-1,vale.home,"Test",0);
                 force.Sites[0].Ammo=100;
                 var ai=new Commander(force,vale.relays,towns:new[]{town});
-                void Report(int tick)
+                void Report(int at)
                 {
-                    foreach (var p in people) team.LocalReports[p.Slot]=new PersonReport(p,tick);
-                    desk.Receive(new RollCall(team,tick),tick);
-                    ai.Think(desk,tick,false);
+                    foreach (var p in people) team.LocalReports[p.Slot]=new PersonReport(p,at);
+                    desk.Receive(new RollCall(team,at),at);
+                    ai.Think(desk,at,false);
                 }
                 Report(2);
                 Require(town.Owner==-1 && guard.EnRoute && guard.EmptyAmmo && guard.Reports[slot].Duty==Duty.Carrying &&
                     guard.Reports[2].Duty==Duty.Evacuated && ai.Orders.Count==0,
                     "A moving rescuer lost last-guard protection inside the flag");
+                var late=new RollCall(team,3);
+                if (handoff)
+                {
+                    carrier.Wound(false,3);
+                    carrier=people[1];
+                    carrier.Position=patient.Position;
+                    carrier.Assist(field,patient,field.Yard,3);
+                    carrier.Step(field,3);
+                }
                 carrier.Position=edge+Vector2.right*.5f;
                 patient.Position=edge-Vector2.right*.4f;
                 town.Sample(people);
                 ai.Think(desk,3,false);
-                Require(town.VacantSeconds==1 && ai.Orders.Count==0,
+                Require(town.VacantSeconds==(handoff ? 0 : 1) && ai.Orders.Count==0,
                     "The passenger kept scoring or the commander saw an undelivered departure");
-                Report(4);
+                int tick=4;
+                Report(tick);
+                if (handoff)
+                {
+                    desk.Receive(late,5);
+                    Require(guard.ReportedAt==4 && guard.Reports[0].Duty==Duty.Waiting &&
+                        guard.Reports[1].Duty==Duty.Carrying && ai.Orders.Count==0,
+                        "The second carrier pulled the injured guard off the flag or revived the first pickup");
+
+                    // Only the leader updates. The second carrier's movement expires as relief goes down.
+                    tick+=CommandPost.Expiry;
+                    var relief=Register(desk,field,Role.Line,town.Center,tick-1);
+                    foreach (var p in relief.People) p.Health=Condition.Unable;
+                    desk.Receive(new RollCall(relief,tick),tick);
+                    desk.Receive(new RollCall(team,tick),tick);
+                    var player=Register(desk,field,Role.Line,town.Center,tick);
+                    ReportMove(desk.Units[player.Id],tick,field.Opposite);
+                    ai.Think(desk,tick,false);
+                    Require(guard.EnRoute && guard.Reports[1].At==tick-CommandPost.Expiry && ai.Orders.Count==0,
+                        "Expired movement, disabled relief or a departing player squad released the last guard");
+                    Register(desk,field,Role.Line,town.Center,++tick);
+                    ai.Think(desk,tick,false);
+                    Require(!ai.Orders.Exists(d=>d.Group==player.Id),"Relief interrupted the player's move");
+                }
                 Require(ai.Orders.Exists(d=>d.Group==guard.Id && !town.Contains(d.Point)),
-                    "A reported departure left an empty section guarding the passenger");
+                    "A reported departure or fresh relief failed to release the empty section");
 
                 // Review after the depot retry delay so the player move is the only veto.
                 team.LastOrder=team.LastReceived=++guard.Issued;
-                team.Accepted=new OrderDetails { Kind=Intent.Move,Purpose=MovePurpose.Direct,OrderedAt=5 };
+                team.Accepted=new OrderDetails { Kind=Intent.Move,Purpose=MovePurpose.Direct,OrderedAt=tick+1 };
                 team.Destination=field.Opposite;
-                Report(305);
+                Report(tick+301);
                 Require(guard.EnRoute && guard.Destination==field.Opposite && ai.Orders.Count==0,
                     "A recovery retry displaced a player move during the carry");
             }

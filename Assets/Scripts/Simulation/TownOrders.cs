@@ -152,13 +152,18 @@ namespace Siltline
             if (!CanHoldFlag(g.Reports[g.LeaderSlot])) return false;
             if (inside && (!g.EnRoute || TownTrip(g) && town.Contains(g.Destination))) return true;
             if (protectAt<0) return false;
-            // A carry marks the whole section moving. Protect the carrier only
-            // while reported inside, without treating a rescue as arriving relief.
+            // A rescue can be the only movement in a section. The old helper
+            // can still hold the flag after handing the patient to a squadmate.
+            bool present=false,march=false;
             foreach (ref readonly var p in g.Reports)
-                if ((!g.EnRoute || p.Duty==Duty.Carrying) && p.At>=g.OrderedAt &&
-                    protectAt-p.At is >=0 and <CommandPost.Expiry &&
-                    CanHoldFlag(p) && town.Contains(p.Position)) return true;
-            return false;
+            {
+                if (p.At<g.OrderedAt || protectAt-p.At is <0 or >=CommandPost.Expiry || !CanHoldFlag(p)) continue;
+                if (p.EnRoute && p.Duty is not (Duty.Carrying or Duty.Assisting)) march=true;
+                if (!town.Contains(p.Position)) continue;
+                if (!g.EnRoute || p.Duty==Duty.Carrying) return true;
+                present=true;
+            }
+            return present && !march;
         }
 
         bool CanRelieve(Group g,int tick,bool allowLow=false) => g.Party<0 && g.Ready && !g.Reserved && !g.Busy &&
