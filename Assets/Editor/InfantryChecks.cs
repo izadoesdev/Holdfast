@@ -930,6 +930,15 @@ namespace Siltline.Editor
                     var hips=Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
                     Check(rig && rig.enabled && rig["Crouch"].enabled && rig["Crouch"].weight>.99f &&
                         hips && body.InverseTransformPoint(hips.position).y is >.3f and <.75f,"unposed on first view "+who);
+                    if (p.Team.Side>0 && p.Team.Role==Role.Line && p.Slot==0)
+                    {
+                        var weapon=Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name=="Prop");
+                        var posed=FieldView.PropTip(p.MemberRole,weapon);
+                        var firstShot=new Shot(point,point+Vector3.forward*10,p.Team.Side,game.Ticks,true,true,
+                            Weapon.Rifle,Strike.Person,p.Team.Id,slot:p.Slot);
+                        Check(view.LaunchPoint(firstShot)==posed && FieldView.PropTip(p.MemberRole,weapon)==posed,
+                            "first muzzle lookup lost or resampled the crouched pose");
+                    }
                 }
                 int parts=root.hierarchyCount;
                 Frame(center);

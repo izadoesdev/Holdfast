@@ -412,7 +412,7 @@ namespace Siltline.Editor
             p.Team.DirectFire(tick,upper);
             int Choose(Person guard,Sighting s) => home.Response(guard,map,(s.Position,s.Stats,s.Facing,s.Post));
             var unknown=new Sighting(upper.Key,tick,"Street",upper.Position,upper.Facing,upper.Shape);
-            Require(Choose(own.high,upper)<0 && unknown.Post<0 && Choose(p,unknown)<0,
+            Require(Choose(own.high,upper)<0 && unknown.Post<0 && Choose(p,unknown)<0 && Choose(own.high,unknown)<0,
                 "lost a clear angle or rejected a position-only report");
             p.Step(map,++tick);
             Require(p.Relief>=0 && home.Storey(p.Relief)==Structure.Upstairs && p.Target==null,

@@ -393,7 +393,6 @@ namespace Siltline
             public AnimationState Clip, Low, High, Lift;
             public PoseBlend Blend;
             public UpperBody Upper;
-            public Transform Prop;
             public int ActionUntil;
             public Vector2 ActionFacing;
             public float ReachWeight, Pulse, Kick, Flat, Depth;
@@ -1787,14 +1786,14 @@ namespace Siltline
         {
             if (f.Gesturing)
             {
-                if (f.Upper==null) BindUpper(f);
+                BindUpper(f);
                 if (f.Upper.Valid) gesturing.Add(f);
             }
             bool plant=f.Plant && (groundBlend>0 || f.Feet.Turning);
             bool changingLevel=f.Contact.Detail>0 && f.Contact.Low || groundBlend>0 && (LevelTake(f.ClipName) || f.Flat>0 && f.Flat<1);
             if (plant || changingLevel || f.Hit.Fallen || f.Hit.Contact>0)
             {
-                if (f.Left==null) BindLegs(f);
+                if (f.Left==null) BindJoints(f);
                 if (f.Left.Valid && f.Right.Valid) grounded.Add(f);
             }
         }
@@ -2873,12 +2872,18 @@ namespace Siltline
             }
         }
 
-        void BindUpper(Figure f)
+        void BindJoints(Figure f)
         {
             f.Body.GetComponentsInChildren(true,joints);
-            f.Upper=new UpperBody(joints);
+            f.Upper=new UpperBody(joints,f);
             joints.Clear();
-            if (!f.Upper.Valid) return;
+        }
+
+        void BindUpper(Figure f)
+        {
+            if (f.Upper==null) BindJoints(f);
+            if (!f.Upper.Valid || f.Upper.Referenced) return;
+            f.Upper.Referenced=true;
             bool sampled=false;
             Reach Reference(string name)
             {
@@ -2976,8 +2981,7 @@ namespace Siltline
             {
                 // Capture the outgoing stance before Walk changes the root or
                 // any clip weights. A contact first seen lying down has none.
-                if (f.Upper==null) BindUpper(f);
-                if (f.Left==null) BindLegs(f);
+                BindUpper(f);
                 f.Fall.Begin(f,role,prone);
                 h.PendingFromProne=null;
             }
@@ -3028,22 +3032,38 @@ namespace Siltline
             public readonly bool Valid;
             public readonly Transform Spade, Mallet, Passenger;
             public Reach Tall,Flat;
+            public bool Referenced;
             public (Vector3 Pivot,float Weight) ArmRest;
             Vector3 position,pelvis,folded,leftBase,rightBase;
             Quaternion pelvisTurn;
             bool shifted,masked,swinging;
             int saved;
 
-            public UpperBody(List<Transform> joints)
+            public UpperBody(List<Transform> joints,Figure figure=null)
             {
+                Transform legL=null,shinL=null,footL=null,legR=null,shinR=null,footR=null;
                 foreach (var joint in joints)
                 {
                     string name=joint.name;
-                    if (name=="Spade") Spade=joint;
-                    if (name=="Mallet") Mallet=joint;
-                    if (name=="Passenger") Passenger=joint;
+                    switch (name)
+                    {
+                        case "Spade": Spade=joint; continue;
+                        case "Mallet": Mallet=joint; continue;
+                        case "Passenger": Passenger=joint; continue;
+                        case "LegL": legL=joint; continue;
+                        case "ShinL": shinL=joint; continue;
+                        case "FootL": footL=joint; continue;
+                        case "LegR": legR=joint; continue;
+                        case "ShinR": shinR=joint; continue;
+                        case "FootR": footR=joint; continue;
+                    }
                     int i=System.Array.IndexOf(Names,name);
                     if (i>=0) Bones[i]=joint;
+                }
+                if (figure!=null)
+                {
+                    figure.Left=new Leg(legL,shinL,footL,false);
+                    figure.Right=new Leg(legR,shinR,footR,true);
                 }
                 foreach (var bone in Bones) if (!bone) return;
                 Valid=true;
@@ -3218,14 +3238,6 @@ namespace Siltline
             }
         }
 
-        void BindLegs(Figure f)
-        {
-            f.Body.GetComponentsInChildren(true,joints);
-            f.Left=new Leg(joints,"FootL","ShinL","LegL");
-            f.Right=new Leg(joints,"FootR","ShinR","LegR");
-            joints.Clear();
-        }
-
         internal void FitFeet()
         {
             // Loading and replay yields can leave the late callback running
@@ -3302,18 +3314,14 @@ namespace Siltline
             bool corrected,rolled;
             public bool Valid => hip && knee && boot;
 
-            public Leg(List<Transform> bones,string foot,string shin,string thigh)
+            public Leg(Transform thigh,Transform shin,Transform foot,bool right)
             {
-                right=foot=="FootR";
-                foreach (var bone in bones)
-                {
-                    if (bone.name!=foot) continue;
-                    boot=bone;
-                    if (boot.childCount>0) toe=boot.GetChild(0);
-                    knee=boot.parent;
-                    if (knee && knee.name==shin && knee.parent && knee.parent.name==thigh) hip=knee.parent;
-                    break;
-                }
+                this.right=right;
+                if (!foot || !shin || foot.parent!=shin || shin.parent!=thigh) return;
+                hip=thigh;
+                knee=shin;
+                boot=foot;
+                if (boot.childCount>0) toe=boot.GetChild(0);
             }
 
             // Never feed the corrected pose back into a paused or culled animation.

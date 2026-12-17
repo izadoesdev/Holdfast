@@ -751,11 +751,21 @@ namespace Siltline
             var (point,stats,facing,post)=report;
             var into=map.StructureAt(point,0);
             if (post>=0 && (into==null || !into.HasPort(post) || into.Post(post)!=point)) return -1;
+            // Resolve a position-only report once, retaining every matching storey.
+            System.Span<int> matches=stackalloc int[post<0 && into!=null && !into.Collapsed ? into.posts.Length : 0];
+            if (!matches.IsEmpty)
+            {
+                int count=0;
+                for (int j=0;j<into.posts.Length;j++)
+                    if (into.Post(j)==point) matches[count++]=j;
+                if (count==0) return -1;
+                matches=matches.Slice(0,count);
+            }
             bool directed=p.DirectedTarget.HasValue;
             // Reports carry a profile but no posture. Only a fresh look can
             // replace this estimate with the person's current stance.
             float height=stats==null ? 1.6f : Skirmish.BodyHeight(map,point,stats.Human,Stance.Stand);
-            bool Covers(Person watcher,int i)
+            bool Covers(Person watcher,int i,System.ReadOnlySpan<int> openings)
             {
                 float reach=Look.Reach(watcher,this,Storey(i));
                 var at=Window(i);
@@ -767,8 +777,8 @@ namespace Siltline
                 if (into==null || into.Collapsed)
                     return InReach((point-at).sqrMagnitude) &&
                         Look.Through(map,this,i,point,height,launch:Look.LaunchAt(watcher,stats,facing));
-                for (int j=0;j<into.posts.Length;j++)
-                    if (into.Post(j)==point && Through(j)) return true;
+                foreach (int j in openings)
+                    if (Through(j)) return true;
                 return false;
             }
 
@@ -777,9 +787,9 @@ namespace Siltline
             var target=post>=0 ? into.Window(post) : point;
             bool InRange(Person watcher,int i) => (target-Window(i)).sqrMagnitude<=watcher.RangeSquared;
             bool needsLauncher=!directed && p.Ammo>0 && Look.LaunchAt(p,stats,facing).HasValue;
-            bool watching=Covers(p,p.Post);
+            bool watching=Covers(p,p.Post,matches);
             if (watching && (!(needsLauncher || reserveShot) || InRange(p,p.Post))) return -1;
-            if (directed && p.Relief>=0 && Holders[p.Relief]==null && Covers(p,p.Relief)) return p.Relief;
+            if (directed && p.Relief>=0 && Holders[p.Relief]==null && Covers(p,p.Relief,matches)) return p.Relief;
             int changing=0, covering=0, sameSide=0;
             for (int i=0;i<Holders.Length;i++)
             {
@@ -797,7 +807,7 @@ namespace Siltline
                 // A teammate's view cannot satisfy an order to take this shot.
                 if (directed || other.Pinned || other.Meeting || other.Relief>=0) continue;
                 if (sides[i]==sides[p.Post]) ++sameSide;
-                if (!Covers(other,i)) continue;
+                if (!Covers(other,i,matches)) continue;
                 if (needsLauncher && other.Launcher && other.Ammo>0 && InRange(other,i)) needsLauncher=false;
                 if (++covering>=2 && !needsLauncher) return -1;
             }
@@ -812,7 +822,7 @@ namespace Siltline
                 float value=Vector2.Dot(facings[i],(point-Port(i)).normalized);
                 if (Level(i)==Level(p.Post)) value+=.25f;
                 if (canFire) value+=2;
-                if (value<=score || !Covers(p,i)) continue;
+                if (value<=score || !Covers(p,i,matches)) continue;
                 score=value;
                 best=i;
             }
@@ -825,7 +835,7 @@ namespace Siltline
                     if (mate==p || mate.Inside || mate.Building!=this || i<0 || mate.PostedAt!=null ||
                         !mate.Mobile || Holders[i]!=mate || !Available(i) || !InRange(p,i)) continue;
                     if (!p.Launcher && mate.Ammo>0 && InRange(mate,i)) continue;
-                    if (Covers(p,i)) return i;
+                    if (Covers(p,i,matches)) return i;
                 }
             return best;
         }

@@ -52,16 +52,9 @@ namespace Siltline
                 return true;
             }
             if (!f.Animation || !f.Placed) return false;
-            var prop=f.Upper?.Bones[^1] ?? f.Prop;
-            if (!prop)
-            {
-                // The very first shot can precede binding the close gesture
-                // rig. Read the current pose without resampling its animation.
-                f.Body.GetComponentsInChildren(true,joints);
-                foreach (var joint in joints)
-                    if (joint.name=="Prop") { f.Prop=prop=joint; break; }
-                joints.Clear();
-            }
+            // The first shot can precede gestures. Do not resample the current pose.
+            if (f.Upper==null) BindJoints(f);
+            var prop=f.Upper.Bones[^1];
             if (!prop || prop.localScale.sqrMagnitude<1e-6f) return false;
             if (f.ModelRole==Role.Drone && !f.MotionDetail.Operator.Armed) return false;
             muzzle=PropTip(f.ModelRole==Role.Drone ? Role.Line : f.ModelRole,prop);

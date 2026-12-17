@@ -245,11 +245,11 @@ namespace Siltline
             var joints=new System.Collections.Generic.List<Transform>();
             model.GetComponentsInChildren(true,joints);
             var f=new Figure {
-                Body=model.transform, Upper=new UpperBody(joints), Fall=new FallDynamics(),
-                Left=new Leg(joints,"FootL","ShinL","LegL"), Right=new Leg(joints,"FootR","ShinR","LegR"),
+                Body=model.transform, Fall=new FallDynamics(),
                 Person=new Individual(7), Placed=true, Speed=prone ? 0 : 2.8f, Bearing=model.transform.rotation,
                 DisplayPoint=model.transform.position, SampleWeight=map.CutWeight(model.transform.position.Ground())
             };
+            f.Upper=new UpperBody(joints,f);
             var animation=model.GetComponentInChildren<Animation>();
             var start=animation.GetClip(prone ? "Prone" : "Stand");
             var end=animation.GetClip(prone ? "Prone" : "Dead");
