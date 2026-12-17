@@ -1159,6 +1159,23 @@ namespace Siltline.Editor
                 Frame(prone.Position,0);
                 Check(prone.Health==Condition.Injured && Drawn(figure) && (figure.position-bank).sqrMagnitude<1e-6f,
                     "recovery changed floors on the return from overview");
+
+                // A later report can clear the push before the close rig sees the fall.
+                lens.orthographicSize=50;
+                prone.Stance=Stance.Stand;
+                prone.Duty=Duty.Waiting;
+                Frame(prone.Position,.9f);
+                prone.Health=Condition.Unable;
+                prone.ImpactDirection=prone.Facing;
+                Frame(prone.Position,.6f);
+                prone.Health=Condition.Dead;
+                prone.ImpactDirection=Vector2.zero;
+                Frame(prone.Position,0);
+                lens.orthographicSize=8;
+                Frame(prone.Position,0);
+                Check(Drawn(figure) && animation["Prone"].weight>.99f &&
+                    Vector2.Dot((head.position-hip.position).Ground(),prone.Facing)>0,
+                    "returning from overview reversed a settled fall");
             }
             finally
             {

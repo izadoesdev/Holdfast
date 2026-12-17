@@ -593,6 +593,7 @@ namespace Siltline
             }
             bool continuous=last.Follows(wearPass,phase,dt,pose.Position);
             bool fallen=Fallen(pose);
+            if (fallen || f.Hit.Fallen) ObserveFall(f,pose,fallen,dt,continuous);
             bool low=fallen || pose.Stance==Stance.Prone || pose.Diving;
             bool supported=pose.Stance==Stance.Prone && !fallen && !pose.Diving && !pose.Throwing && pose.Pose!=Duty.Carrying;
             last.Resting&=continuous && supported && !pose.Aiming && pose.Speed==0;
@@ -634,7 +635,7 @@ namespace Siltline
             float sway=low ? 0 : Mathf.InverseLerp(.12f,1.36f,pose.Speed);
             if (!continuous)
             {
-                f.Bearing=forward.sqrMagnitude>.001f ? Quaternion.LookRotation(-forward.World(0)) : Quaternion.identity;
+                if (!fallen) f.Bearing=forward.sqrMagnitude>.001f ? Quaternion.LookRotation(-forward.World(0)) : Quaternion.identity;
                 last.TurnRate=0;
                 last.Cycle=f.Phase;
                 last.Level=level;
@@ -706,7 +707,7 @@ namespace Siltline
             if (down>0)
             {
                 // Pivot at the mesh's .94 m hip. The two landing clips in Art/rig.py face opposite ways.
-                bool onBack=fallen && f.Hit.Fallen && !f.Hit.FaceDown;
+                bool onBack=fallen && !f.Hit.FaceDown;
                 Vector4 back=bearing*Vector3.forward*(f.Stature*down);
                 float reach=onBack ? 1-prone : prone-1;
                 matrix.SetColumn(1,matrix.GetColumn(1)+back*reach);

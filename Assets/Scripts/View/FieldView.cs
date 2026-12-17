@@ -1518,11 +1518,12 @@ namespace Siltline
             if (f.Animation) f.Animation.enabled = on;
         }
 
-        static Quaternion Heading(Figure f,Vector2 forward,float dt,bool foot)
+        static Quaternion Heading(Figure f,Vector2 forward,float dt,bool foot,bool returning=false)
         {
-            if (f.Placed && dt==0 || forward.sqrMagnitude < .001f) return f.Bearing;
+            bool continuous=f.Placed || returning;
+            if (continuous && dt==0 || forward.sqrMagnitude < .001f) return f.Bearing;
             Quaternion goal = Quaternion.LookRotation(-forward.World(0));
-            f.Bearing = f.Placed ? Quaternion.RotateTowards(f.Bearing,goal,dt*(foot ? 386 : 119)) : goal;
+            f.Bearing = continuous ? Quaternion.RotateTowards(f.Bearing,goal,dt*(foot ? 386 : 119)) : goal;
             return f.Bearing;
         }
 
@@ -1644,15 +1645,9 @@ namespace Siltline
                 if (pose.Shouldered || f.InTransfer)
                     f.Load.Sample(f,pose.Shouldered,phase,dt);
                 var style=BearingStyle.For(role,f.Person,pose.Temper);
+                ObserveFall(f,pose,fallen,dt,returning);
                 React(f,role,pose,fallen,phase,dt);
-                if (fallen)
-                {
-                    // The patient's head trails the helper's hands. Supine
-                    // and prone clips put the head on opposite ends of the rig.
-                    f.Feet=default;
-                    if (pose.Pose==Duty.Evacuated)
-                        Heading(f,f.Hit.FaceDown ? forward : -forward,dt,true);
-                }
+                if (fallen) f.Feet=default;
                 else f.Feet.Face(f,pose,forward,style,phase,dt,returning);
                 Walk(f,pose,f.Bearing,phase,dt,signal,point,height,building,window,style,role,returning);
                 AdvanceStride(f,pose,dt);
@@ -2549,6 +2544,7 @@ namespace Siltline
         struct Reaction
         {
             public bool Fallen, FaceDown, Low, FatalHead, Dead, Carried, Asleep, Dressed;
+            public bool? PendingFromProne;
             public int FallTick, TerrainStamp;
             public LostLimb Loss;
             public Vector2 TerrainPoint;
@@ -2559,39 +2555,33 @@ namespace Siltline
         static float Envelope(float age,float peak,float end) =>
             Mathf.SmoothStep(0,1,age/peak)*(1-Mathf.SmoothStep(0,1,(age-peak)/(end-peak)));
 
-        void React(Figure f,Role role,in Motion pose,bool fallen,float phase,float dt)
+        // Choose the landing once, even when only the overview mesh is visible.
+        void ObserveFall(Figure f,in Motion pose,bool fallen,float dt,bool returning)
         {
             ref var h=ref f.Hit;
-            bool carried=pose.Pose==Duty.Evacuated;
-            // Panning away and back during a pause must not advance a fall.
-            // A genuinely new sighting has no pose history to interpolate.
-            if (!f.Placed && fallen && h.Fallen && !carried && f.Fall.Observed &&
-                (f.Point-pose.Position).sqrMagnitude<.01f &&
-                (game.Ticks-h.FallTick+tickFraction)*Skirmish.Step-h.Age<.06f)
-                f.Placed=true;
-            h.Carried=carried;
-            h.Dead=pose.Dead;
-            if (fallen && !f.Placed && !h.Fallen) Heading(f,pose.Facing,dt,true);
-            h.Pull=f.Placed ? Mathf.MoveTowards(h.Pull,pose.BeingDragged ? 1 : 0,dt*3.2f) : pose.BeingDragged ? 1 : 0;
-            bool injured=pose.Health==Condition.Injured && !fallen;
-            float age=pose.InjuryTick<0 ? 10 : Mathf.Max(0,(game.Ticks-pose.InjuryTick+tickFraction)*Skirmish.Step);
-            float sign=f.Phase<.5f ? -1 : 1;
-            if ((fallen && !h.Fallen) || (injured && h.Contact==0))
+            if (!fallen)
             {
-                var push=Quaternion.Inverse(f.Bearing)*pose.ImpactDirection.normalized.World(0);
-                h.Side=Mathf.Clamp(push.x*.85f+sign*.25f,-1,1);
-                h.Surge=-push.z;
+                // On release the prone clip puts the head at the other end of the mesh.
+                if (returning && h.Fallen && !h.FaceDown && f.Distant.Level>KneeDepth && pose.Stance==Stance.Prone)
+                    f.Bearing*=Quaternion.AngleAxis(180,Vector3.up);
+                h.Fallen=false;
+                h.PendingFromProne=null;
+                if (pose.Health!=Condition.Injured || h.Contact!=0) return;
             }
-            if (fallen && !h.Fallen)
+            if (!h.Fallen)
             {
+                if (fallen && !f.Placed && !returning) Heading(f,pose.Facing,dt,true);
+                var push=Quaternion.Inverse(f.Bearing)*pose.ImpactDirection.normalized.World(0);
+                h.Side=Mathf.Clamp(push.x*.85f+(f.Phase<.5f ? -.25f : .25f),-1,1);
+                h.Surge=-push.z;
+                if (!fallen) return;
+
                 bool changing=f.Placed && LevelTake(f.ClipName);
                 bool prone=f.Placed ? f.Flat>.45f || changing && f.Depth>.46f : pose.Stance==Stance.Prone;
                 h.Low=f.Placed ? Depth(f.ClipName)==KneeDepth || changing && f.Depth>.19f :
                     pose.Stance==Stance.Crouch;
                 h.FatalHead=pose.Dead && pose.HeadImpact;
                 h.Loss=pose.Dead ? pose.LimbLoss : LostLimb.None;
-                // The back fall and prone take point in opposite directions.
-                // Choose once, before the pelvis drops; never yaw a planted body.
                 float momentum=f.Placed ? Mathf.Min(.8f,f.Speed*.23f) : 0;
                 h.FaceDown=prone || h.Surge+(f.ClipName=="Drag" ? -momentum : momentum)>.58f;
                 h.Duration=prone ? .24f : (h.FatalHead ? .405f : pose.Dead ? .46f : .53f)
@@ -2602,13 +2592,38 @@ namespace Siltline
                 h.Age=h.Progress=0;
                 h.Contact=prone && !changing ? 1 : 0;
                 h.TerrainStamp=-1;
+                h.Fallen=true;
+                h.PendingFromProne=prone;
+            }
+            // Both clips put the head at the helper's hands, on opposite ends of the rig.
+            if (pose.Pose==Duty.Evacuated)
+                Heading(f,h.FaceDown ? pose.Facing : -pose.Facing,dt,true,returning);
+        }
+
+        void React(Figure f,Role role,in Motion pose,bool fallen,float phase,float dt)
+        {
+            ref var h=ref f.Hit;
+            bool carried=pose.Pose==Duty.Evacuated;
+            // Panning away and back during a pause must not advance a fall.
+            // A genuinely new sighting has no pose history to interpolate.
+            if (!f.Placed && fallen && !h.PendingFromProne.HasValue && !carried && f.Fall.Observed &&
+                (f.Point-pose.Position).sqrMagnitude<.01f &&
+                (game.Ticks-h.FallTick+tickFraction)*Skirmish.Step-h.Age<.06f)
+                f.Placed=true;
+            h.Carried=carried;
+            h.Dead=pose.Dead;
+            h.Pull=f.Placed ? Mathf.MoveTowards(h.Pull,pose.BeingDragged ? 1 : 0,dt*3.2f) : pose.BeingDragged ? 1 : 0;
+            bool injured=pose.Health==Condition.Injured && !fallen;
+            float age=pose.InjuryTick<0 ? 10 : Mathf.Max(0,(game.Ticks-pose.InjuryTick+tickFraction)*Skirmish.Step);
+            if (h.PendingFromProne is bool prone)
+            {
                 // Capture the outgoing stance before Walk changes the root or
                 // any clip weights. A contact first seen lying down has none.
                 if (f.Upper==null) BindUpper(f);
                 if (f.Left==null) BindLegs(f);
                 f.Fall.Begin(f,role,prone);
+                h.PendingFromProne=null;
             }
-            h.Fallen=fallen;
             if (fallen)
             {
                 float elapsed=(game.Ticks-h.FallTick+tickFraction)*Skirmish.Step;
