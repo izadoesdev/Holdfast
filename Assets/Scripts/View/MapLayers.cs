@@ -78,6 +78,7 @@ namespace Siltline
             const int Run=8;
             readonly int across, down, runs;
             readonly bool[] dirty, refresh, touched;
+            readonly bool[] dirtyRows, refreshRows;
             readonly (byte own,byte foe)[] sources, forward;
             readonly (byte own,byte foe)[] claims;
             internal readonly (byte own,byte foe)[] Strength;
@@ -90,6 +91,8 @@ namespace Siltline
                 runs=(width+Run-1)/Run;
                 dirty=new bool[runs*height];
                 refresh=new bool[dirty.Length];
+                dirtyRows=new bool[height];
+                refreshRows=new bool[height];
                 // Both histories can leave pixels to replace on a switch. Share only coverage.
                 touched=sharedField?.touched??new bool[dirty.Length];
                 sources=new (byte,byte)[width*height];
@@ -105,13 +108,19 @@ namespace Siltline
                 ClearClaims();
                 System.Array.Clear(touched,0,touched.Length);
                 System.Array.Clear(refresh,0,refresh.Length);
+                System.Array.Clear(refreshRows,0,refreshRows.Length);
                 System.Array.Clear(forward,0,forward.Length);
                 System.Array.Clear(Strength,0,Strength.Length);
                 foreach (var (cell,_) in previous) sources[cell]=default;
                 previous.Clear();
             }
 
-            int RunAt(int cell) => cell/across*runs+cell%across/Run;
+            void Mark(int cell,bool[] pending,bool[] rows)
+            {
+                int y=cell/across;
+                rows[y]=true;
+                pending[y*runs+cell%across/Run]=true;
+            }
 
             internal bool Survey(byte[] cost,ref List<(int cell,int strength)> seeds)
             {
@@ -122,8 +131,8 @@ namespace Siltline
                 for (int i=0;i<count;i++)
                 {
                     if (i<previous.Count && i<seeds.Count && previous[i]==seeds[i]) continue;
-                    if (i<previous.Count) dirty[RunAt(previous[i].cell)]=true;
-                    if (i<seeds.Count) dirty[RunAt(seeds[i].cell)]=true;
+                    if (i<previous.Count) Mark(previous[i].cell,dirty,dirtyRows);
+                    if (i<seeds.Count) Mark(seeds[i].cell,dirty,dirtyRows);
                     changed=true;
                 }
                 if (!changed) return false;
@@ -145,42 +154,48 @@ namespace Siltline
             {
                 int rowStep=direction*across;
                 for (int y=direction>0?0:down-1;(uint)y<down;y+=direction)
-                for (int k=direction>0?0:runs-1;(uint)k<runs;k+=direction)
                 {
-                    int run=y*runs+k;
-                    if (!dirty[run]) continue;
-                    bool changed=false;
-                    int left=k*Run, right=Mathf.Min(left+Run,across);
-                    for (int x=direction>0?left:right-1;x>=left && x<right;x+=direction)
+                    if (!dirtyRows[y]) continue;
+                    dirtyRows[y]=false;
+                    for (int k=direction>0?0:runs-1;(uint)k<runs;k+=direction)
                     {
-                        int i=y*across+x, step=cost[i];
-                        if (step==255) continue;
-                        bool side=(uint)(x-direction)<across;
-                        var a=side ? output[i-direction] : default;
-                        int r=a.own, g=a.foe;
-                        if ((uint)(y-direction)<down)
+                        int run=y*runs+k;
+                        if (!dirty[run]) continue;
+                        bool changed=false;
+                        int left=k*Run, right=Mathf.Min(left+Run,across);
+                        for (int x=direction>0?left:right-1;x>=left && x<right;x+=direction)
                         {
-                            int prev=i-rowStep;
-                            var b=output[prev];
-                            var c=side ? output[prev-direction] : default;
-                            var d=(uint)(x+direction)<across ? output[prev+direction] : default;
-                            int extra=(step*2+2)/5;
-                            r=Mathf.Max(Mathf.Max(r,b.own),Mathf.Max(c.own,d.own)-extra);
-                            g=Mathf.Max(Mathf.Max(g,b.foe),Mathf.Max(c.foe,d.foe)-extra);
+                            int i=y*across+x, step=cost[i];
+                            if (step==255) continue;
+                            bool side=(uint)(x-direction)<across;
+                            var a=side ? output[i-direction] : default;
+                            int r=a.own, g=a.foe;
+                            if ((uint)(y-direction)<down)
+                            {
+                                int prev=i-rowStep;
+                                var b=output[prev];
+                                var c=side ? output[prev-direction] : default;
+                                var d=(uint)(x+direction)<across ? output[prev+direction] : default;
+                                int extra=(step*2+2)/5;
+                                r=Mathf.Max(Mathf.Max(r,b.own),Mathf.Max(c.own,d.own)-extra);
+                                g=Mathf.Max(Mathf.Max(g,b.foe),Mathf.Max(c.foe,d.foe)-extra);
+                            }
+                            var next=((byte)Mathf.Max(input[i].own,r-step),(byte)Mathf.Max(input[i].foe,g-step));
+                            if (next==output[i]) continue;
+                            output[i]=next;
+                            changed=true;
                         }
-                        var next=((byte)Mathf.Max(input[i].own,r-step),(byte)Mathf.Max(input[i].foe,g-step));
-                        if (next==output[i]) continue;
-                        output[i]=next;
-                        changed=true;
+                        // Changed forward values are the reverse sweep's input.
+                        dirty[run]=changed && direction>0;
+                        if (!changed) continue;
+                        if (direction>0) dirtyRows[y]=true;
+                        else refreshRows[y]=refresh[run]=true;
+                        if ((uint)(k+direction)<runs) dirty[run+direction]=true;
+                        if ((uint)(y+direction)>=down) continue;
+                        dirtyRows[y+direction]=true;
+                        for (int j=Mathf.Max(0,k-1);j<=Mathf.Min(k+1,runs-1);j++)
+                            dirty[(y+direction)*runs+j]=true;
                     }
-                    // Changed forward values are the reverse sweep's input.
-                    dirty[run]=changed && direction>0;
-                    if (!changed) continue;
-                    if (direction<0) refresh[run]=true;
-                    if ((uint)(k+direction)<runs) dirty[run+direction]=true;
-                    if ((uint)(y+direction)>=down) continue;
-                    for (int j=Mathf.Max(0,k-1);j<=Mathf.Min(k+1,runs-1);j++)
-                        dirty[(y+direction)*runs+j]=true;
                 }
             }
 
@@ -190,30 +205,37 @@ namespace Siltline
                 List<ControlFlag> flags=null,bool flagsChanged=false)
             {
                 if ((flagsChanged || switched) && flags!=null)
-                    foreach (var flag in flags) refresh[RunAt(flag.Cell)]=true;
+                    foreach (var flag in flags) Mark(flag.Cell,refresh,refreshRows);
                 bool changed=false;
                 int next=0, count=flags?.Count??0;
-                for (int run=0;run<refresh.Length;run++)
+                for (int y=0;y<down;y++)
                 {
-                    if (!refresh[run] && !(switched && touched[run])) continue;
-                    touched[run]=true;
-                    refresh[run]=false;
-                    int row=run/runs*across, first=row+run%runs*Run;
-                    int end=Mathf.Min(first+Run,row+across);
-                    while (next<count && flags[next].Cell<first) ++next;
-                    for (int i=first;i<end;i++)
+                    if (!refreshRows[y] && !switched) continue;
+                    refreshRows[y]=false;
+                    int row=y*across;
+                    for (int k=0;k<runs;k++)
                     {
-                        var (own,foe)=HoldGround(ref claims[i],Strength[i].own,Strength[i].foe);
-                        if (fronts==null) continue;
-                        ref var f=ref fronts[i];
-                        var value=NextFront(f,own,foe,blend,switched);
-                        while (next<count && flags[next].Cell==i) value=flags[next++].Limit(value);
-                        if (f.r!=value.r || f.g!=value.g || f.b!=value.b || f.a!=value.a)
+                        int run=y*runs+k;
+                        if (!refresh[run] && !(switched && touched[run])) continue;
+                        touched[run]=true;
+                        refresh[run]=false;
+                        int first=row+k*Run;
+                        int end=Mathf.Min(first+Run,row+across);
+                        while (next<count && flags[next].Cell<first) ++next;
+                        for (int i=first;i<end;i++)
                         {
-                            f=value;
-                            changed=true;
+                            var (own,foe)=HoldGround(ref claims[i],Strength[i].own,Strength[i].foe);
+                            if (fronts==null) continue;
+                            ref var f=ref fronts[i];
+                            var value=NextFront(f,own,foe,blend,switched);
+                            while (next<count && flags[next].Cell==i) value=flags[next++].Limit(value);
+                            if (f.r!=value.r || f.g!=value.g || f.b!=value.b || f.a!=value.a)
+                            {
+                                f=value;
+                                changed=true;
+                            }
+                            if (f.r!=f.b || f.g!=f.a) refreshRows[y]=refresh[run]=true;
                         }
-                        if (f.r!=f.b || f.g!=f.a) refresh[run]=true;
                     }
                 }
                 return changed;

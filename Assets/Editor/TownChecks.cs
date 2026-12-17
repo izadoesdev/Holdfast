@@ -308,6 +308,22 @@ namespace Siltline.Editor
             history.Apply(fronts,switched:true,flags:flags);
             Require(FieldHud.Zone(fronts[0].r,fronts[0].g)==2 && FieldHud.Zone(fronts[0].b,fronts[0].a)==2,
                 "changing sides kept the previous viewer's flag colours");
+
+            // The first row must keep fading when the only new report is across a horizontal river.
+            history.ResetDistrict();
+            Array.Fill(cost,(byte)255,width*(height/2),width);
+            var hidden=new Color32[cost.Length];
+            reports.Clear();
+            reports.Add((0,160));
+            history.Survey(cost,ref reports);
+            history.Apply(hidden);
+            reports.Clear();
+            reports.Add((0,160));
+            reports.Add((end,-180));
+            history.Survey(cost,ref reports);
+            history.Apply(hidden,.5f);
+            Require(hidden[0].b==80 && hidden[width].r==155 && hidden[end-width].g==175 &&
+                hidden[width*(height/2+1)].r==0,"a distant report lost a pending fade or crossed a blocked row");
         }
 
         static void Flags(Skirmish game)
