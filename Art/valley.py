@@ -680,6 +680,7 @@ def aspen(k):
     return m
 
 
+STONE_LIBRARY = ROOT/"Art"/"Stone.blend"
 REVIEWED_PLANTS = {
     "Brush": (ROOT/"Art"/"Brush.blend", "faad5eb26aad27baef1e5c6daa2373a25e8b9197169e7fe3d013f2a3cb18d873"),
     "Aspen0": (ROOT/"Art"/"Orchard.blend", "c264c86fc9ac4bf367fee7819ec616e1e3da0c35cecdc043b5ecd6cb28d7fa4c"),
@@ -730,16 +731,25 @@ def distant_cards(model, *suffixes):
         bpy.data.libraries.remove(source.objects[0].library)
 
 
-def reviewed_plant(model):
-    """Preserve the approved custom normals only while the entire bake is unchanged."""
-    if model.name not in REVIEWED_PLANTS:
-        return False
-    library, expected = REVIEWED_PLANTS[model.name]
+def checked_library(library, parts):
     # The catalogue can queue detached meshes before an artist saves a new revision.
     digest = sha256(library.read_bytes())
     revision = digest.digest()
-    if any(p.library_digest != revision for p in model.parts if isinstance(p, AuthoredCards)):
-        raise ValueError(f"{library} changed while loading {model.name}. Restart the bake.")
+    for part in parts:
+        if part.library_digest != revision:
+            raise ValueError(f"{library} changed while loading {part.name}. Restart the bake.")
+    return digest
+
+
+def reviewed_plant(model):
+    """Preserve the approved custom normals only while the entire bake is unchanged."""
+    if model.name == STONE_LIBRARY.stem:
+        checked_library(STONE_LIBRARY, model.parts)
+        return False
+    if model.name not in REVIEWED_PLANTS:
+        return False
+    library, expected = REVIEWED_PLANTS[model.name]
+    digest = checked_library(library, (p for p in model.parts if isinstance(p, AuthoredCards)))
     target = MODELS/f"{model.name}.fbx"
     if not target.is_file():
         return False
@@ -799,9 +809,11 @@ def boulders():
     # Each LOD1 shares its master's mesh. The Blender modifiers reduce
     # the faces and fit each stone back to its original bounds.
     def build(part, _fine):
-        part.fit(authored("Stone",part.name),(0,0,0),(1,1,1))
+        # A name-only cache hit could pair a new digest with an older mesh.
+        part.library_digest = sha256(STONE_LIBRARY.read_bytes()).digest()
+        part.fit(authored.__wrapped__(STONE_LIBRARY.stem,part.name),(0,0,0),(1,1,1))
 
-    m=Plant("Stone",build)
+    m=Plant(STONE_LIBRARY.stem,build)
     alternative(m,"Ledge",build)
     alternative(m,"Scree",build)
     return m
