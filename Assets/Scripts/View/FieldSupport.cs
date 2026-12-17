@@ -367,6 +367,24 @@ namespace Siltline
             var team=Game.Sections(Game.Viewer)[g.Id];
             var bounds=map ? chart : new Rect(6,6,w-Side-14,h-12);
             var origin=SupportScreen(g.Position,map);
+            // Keep the unit label and both targeting lines clear of the laid tube and its crew.
+            Rect crew=default;
+            if (!map && g.Role==Role.Mortar && team.LaidAt>=0 && bounds.Contains(origin))
+            {
+                var tube=SupportScreen(team.Baseplate,false);
+                var lo=Vector2.Min(origin,tube);
+                var hi=Vector2.Max(origin,tube);
+                foreach (var mark in memberMarks)
+                {
+                    if (mark.group!=g || mark.apart || !Place(mark.point,out var feet)) continue;
+                    lo=Vector2.Min(lo,feet);
+                    hi=Vector2.Max(hi,feet);
+                }
+                float metre=h/play.Rig.Span;
+                crew=Grow(Rect.MinMaxRect(lo.x,lo.y-1.92f*metre,hi.x,hi.y),.5f*metre+3);
+                reserved.Add(crew);
+            }
+            Vector2 From(Vector2 to) => crew.width>0 && SpanIn(crew,origin,to,out _,out var edge) ? edge : origin;
             if (g.Role==Role.Drone)
             {
                 if (Game.DronePose(g,1,out var aircraft)) FlightOverlay(g,team,bounds,map,aircraft);
@@ -383,7 +401,7 @@ namespace Siltline
                     {
                         var preview=SupportScreen(play.MissionPoint,map);
                         var tint=Game.MissionError(g,play.MissionPoint)==null ? amber : accent;
-                        if (SpanIn(bounds,origin,preview,out var a,out var b)) Trace(a,b,tint,2);
+                        if (SpanIn(bounds,From(preview),preview,out var a,out var b)) Trace(a,b,tint,2);
                         if (map && !chart.Contains(mouse) && bounds.Contains(preview)) TargetMark(preview,tint,14);
                     }
                     if (!map && bounds.Contains(origin))
@@ -409,7 +427,7 @@ namespace Siltline
             var spot=SupportScreen(location,map);
             var color=mission ? amber : paper;
             bool mini=map && !ExpandedMap;
-            if (mission && SpanIn(bounds,origin,spot,out var start,out var end))
+            if (mission && SpanIn(bounds,From(spot),spot,out var start,out var end))
                 Trace(start,end,color,mini?2:3.5f);
             if (bounds.Contains(spot) && (map || OnField(spot)))
             {

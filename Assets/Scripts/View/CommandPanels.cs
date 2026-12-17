@@ -1705,7 +1705,7 @@ namespace Siltline
                 bool picking=play.Mode==Tool.AimMission;
                 var mission=team.Mission;
                 int rounds=team.AvailableRounds;
-                bool sending=team.SendingMission(g);
+                bool sending=team.SendingMission(g) && mission?.Serial!=g.Issued;
                 state=sending ? "Sending order" :
                     team.Garrison!=null && team.LaidAt<0 ? "Inside  /  Move the team outdoors" :
                     team.Work!=null ? "Team working" :
