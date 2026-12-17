@@ -1712,12 +1712,14 @@ namespace Siltline
             // A ground burst sits on the excavated surface. Clear the rounding of bed plus cut.
             if (building==null && charge==BlastCharge.Mortar) origin.y+=.01f;
             var sourceRoom=building is { CanAdapt:true, Collapsed:false } && building.Contains(origin.Ground()) ? building : null;
-            // A missed vehicle may still intercept fragments, but only a direct hit skips splash.
+            // Both sides' vehicles and wrecks can screen a burst, regardless of the intended target.
+            var reach=Vector2.one*charge.PressureRadius;
+            var hulls=ShotHulls(at-reach,at+reach);
             screen??=struck;
-            bool hull=screen?.HullPresent(Ticks)==true;
             var hullOrigin=impact;
             // A hull can slide over the impact. Only an embedded burst starts at the incoming face.
-            if (hull && muzzle is Vector3 from && (screen==struck || ShotPath.Crosses(Map,screen,impact,impact,out _)) &&
+            if (muzzle is Vector3 from && screen?.HullPresent(Ticks)==true &&
+                (screen==struck || ShotPath.Crosses(Map,screen,impact,impact,out _)) &&
                 ShotPath.Crosses(Map,screen,from,impact,out float time))
                 hullOrigin=Vector3.MoveTowards(Vector3.Lerp(from,impact,time),from,.01f);
             float reach2=charge.PressureRadius*charge.PressureRadius;
@@ -1740,13 +1742,18 @@ namespace Siltline
                 var away=d2>.000001f ? delta.normalized : -p.Facing;
                 if (!human)
                 {
-                    if (p==screen || !CrossesHull(p.Position.World(body))) BlastVehicle(charge,origin,side,p,d,body);
+                    if (!CrossesHull(p.Position.World(body),p)) BlastVehicle(charge,origin,side,p,d,body);
                     continue;
                 }
                 BlastPerson(charge,at,side,p,d,away,OpenToBlast(p,room,body));
             }
 
-            bool CrossesHull(Vector3 end) => hull && ShotPath.Crosses(Map,screen,hullOrigin,end,out _);
+            bool CrossesHull(Vector3 end,Person receiver=null)
+            {
+                foreach (var hull in hulls)
+                    if (hull!=receiver && ShotPath.Crosses(Map,hull,hull==screen ? hullOrigin : impact,end,out _)) return true;
+                return false;
+            }
 
             bool OpenToBlast(Person p,Structure room,float body)
             {

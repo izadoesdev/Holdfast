@@ -1585,21 +1585,29 @@ namespace Siltline.Editor
 
         static void HullScreen(Vale flat,Vector2 at)
         {
+            foreach (bool aimAtHull in new[]{true,false})
             foreach (var (scrap,shift,rise) in new[]{(true,0,0),(false,5,0),(false,0,5)})
             {
                 var game=new Skirmish(flat);
-                var hull=game.StageCheck(-1,Role.AFV,at).Leader;
+                var hull=game.StageCheck(aimAtHull ? -1 : 1,Role.AFV,at).Leader;
                 hull.Facing=Vector2.right;
                 hull.Position=at;
-                var guard=game.StageCheck(1,Role.Line,at-Vector2.up*8).Leader;
+                var guard=game.StageCheck(aimAtHull ? 1 : -1,Role.Line,at-Vector2.up*8).Leader;
                 guard.Previous=guard.Position=at-Vector2.up*3.2f;
                 var point=(at+Vector2.up*1.8f).World(game.Map.Elevation(at));
                 var muzzle=point-Vector3.forward*18+Vector3.up*2;
                 if (scrap) hull.Wound(false,game.Ticks,damage:Profile.Durability(Role.AFV));
+                if (!aimAtHull && shift>0)
+                {
+                    game.Blast(new Grenade(point,point,1,game.Ticks-Grenade.Fuse),null);
+                    Check(hull.Injuries==1,"a vehicle screened its own grenade damage");
+                    game.Detonate(point.Ground(),1);
+                    Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"a mortar burst ignored intervening armor");
+                }
                 // The descending path just clips the roof before clearing it on the next shot.
                 var first=rise>0 ? point+Vector3.up*4.45f : point;
                 void Miss(Vector3 end) => game.Impact(new Shot(muzzle,end,1,game.Ticks,false,true,Weapon.Cannon,
-                    Strike.Ground,blastRound:true),hull,null,false);
+                    Strike.Ground,blastRound:true),aimAtHull ? hull : guard,null,false);
                 Miss(first);
                 Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"fragments passed through a hull");
                 hull.Scrapped=scrap;
