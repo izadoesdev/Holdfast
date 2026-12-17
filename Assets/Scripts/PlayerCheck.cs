@@ -1085,8 +1085,9 @@ namespace Siltline
             {
                 Point(mouse,new Vector2(8,24));
                 yield return null;
-                Require(Dispatched(unit) && unit.Course.Count>0
-                    ? null : $"No moving course for {unit.Call} / {unit.Activity}");
+                Require(Dispatched(unit) && unit.Course.Count>0 && unit.CourseRevision==game.Map.Routes.Revision
+                    ? null : $"No moving course for {unit.Call} / {unit.Activity}, ack {unit.Acknowledged}/{unit.Issued}, "+
+                        $"points {unit.Course.Count}, revision {unit.CourseRevision}/{game.Map.Routes.Revision}");
                 var from=field.View.Anchor(unit).Ground();
                 var ahead=Vector2.MoveTowards(from,unit.Course[0],10);
                 field.Rig.Frame((from+ahead)*.5f,24);
@@ -1294,12 +1295,16 @@ namespace Siltline
                 Require(game.Groups[outside.Id].Pending && Vector2.Distance(game.Groups[outside.Id].Destination,clinic.Position)<game.Company.CareReach(clinic)?
                     null:"Send here missed the medbay");
                 for (int i=0;i<1200 && ward.Team==null;i++) game.Tick();
-                Require(ward.Recovered>0 && ward.Team!=null?null:"Medbay did not recover patient and dispatch team");
+                Require(ward.Recovered>0 && ward.Team!=null?null:"Medbay did not recover patient and muster team");
                 for (int i=0;i<8;i++) yield return null;
                 Save(lens,target,"CareReady");
-                // The first march only clears the FOB. Wait for the medbay dispatch.
+                // All three medics must cross from the map edge to Alder before the ward can issue a move.
                 var medics=ward.Team;
-                for (int i=0;i<1200 && !Dispatched(medics);i++) game.Tick();
+                for (int i=0;i<120*Production.TicksPerSecond && ward.Team==medics && medics.Issued==0;i++) game.Tick();
+                Require(ward.Team==medics && medics.Staffing==ward.Request && medics.Issued>0 &&
+                    medics.Order==Intent.Move && Skirmish.InCareRange(game.Company,clinic,medics.Destination,out _)
+                    ? null : $"No medbay dispatch / {ward.Status} / {medics.Position} to {medics.Destination}");
+                for (int i=0;i<1200 && ward.Team==medics && !Dispatched(medics);i++) game.Tick();
                 Require(hud.Clinic==clinic && ward.Team==medics ? null : "Lost the open medbay's team");
                 yield return FirstLeg(medics,input,"CareFirstLeg");
                 Point(input,lens.WorldToScreenPoint(field.View.Anchor(medics)));
