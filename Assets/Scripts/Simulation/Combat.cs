@@ -1618,7 +1618,7 @@ namespace Siltline
             Explode(BlastCharge.Grenade,round.Landing,round.Side,building);
         }
 
-        internal void Explode(BlastCharge charge,Vector3 impact,int side,Structure building,Person struck=null,
+        void Explode(BlastCharge charge,Vector3 impact,int side,Structure building,Person struck=null,
             Vector3? muzzle=null,Person screen=null)
         {
             var at=impact.Ground();

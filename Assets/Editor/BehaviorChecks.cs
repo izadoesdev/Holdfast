@@ -1072,36 +1072,53 @@ namespace Siltline.Editor
 
         static void HullBlast(Vale flat,Vector2 at)
         {
-            foreach (var role in new[]{Role.Tank,Role.AFV,Role.Hauler,Role.IFV})
+            foreach (var role in new[]{Role.Tank,Role.AFV,Role.Hauler,Role.IFV,Role.Warden})
             {
                 var game=new Skirmish(flat);
                 game.StageEncounter(0);
                 var hull=game.StageCheck(-1,role,at).Leader;
-                hull.Facing=Vector2.right;
+                bool moved=role==Role.Warden;
+                hull.Facing=moved ? Vector2.up : Vector2.right;
                 hull.NextRound=int.MaxValue;
                 var squad=game.StageCheck(1,Role.Line,at-Vector2.right*12).People;
                 foreach (var p in squad) p.NextRound=int.MaxValue;
                 game.Tick();
-                float half=Routes.WreckSize(role).y;
-                var face=hull.Position+Vector2.up*half;
+                var half=Routes.WreckSize(role);
+                var ground=hull.Position.World(game.Map.Elevation(hull.Position));
+                var face=hull.Position+Vector2.up*half.y;
                 var point=face.World(game.Map.Elevation(face)+1.4f);
-                var hit=new Shot(point+Vector3.forward*18,point,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,
+                var muzzle=point+Vector3.forward*18;
+                if (moved)
+                {
+                    // Aim through the front plate toward the ground beneath the vehicle.
+                    muzzle=ground+Vector3.forward*18+Vector3.up*2.1f;
+                    point=Vector3.Lerp(ground,muzzle,half.x/18);
+                }
+                int index=game.Shots.Count;
+                var hit=new Shot(muzzle,point,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,
                     blastRound:true,struckVehicle:hull.Key);
                 game.StageFlight(hit,hull);
-                while (game.Ticks<hit.LandingTick-1) game.Tick();
+                for (int i=1;i<hit.FlightTicks;i++) game.Tick();
                 Check(hull.PendingArmorDamage==hit.ArmorDamage && hull.Injuries==0,"early hull damage or missing reservation");
+                int before=game.Ticks;
                 bool wreck=role==Role.IFV;
                 if (wreck) hull.Wound(false,game.Ticks,damage:Profile.Durability(role));
                 if (role==Role.Hauler) hull.Position+=Vector2.up*.25f;
+                if (moved) hull.Position+=Vector2.right*(half.y+1);
                 var near=squad[0];
                 var behind=squad[1];
-                near.Previous=near.Position=face+Vector2.up;
-                behind.Previous=behind.Position=hull.Position-Vector2.up*(half+1);
-                game.Tick();
-                Check(hull.PendingArmorDamage==0 && (wreck ? hull.DamageTick==game.Ticks-1 :
-                    hull.Injuries==(Profile.Armored(role) ? hit.ArmorDamage : 1) && hull.DamageTick==game.Ticks &&
-                    hull.ImpactWeapon==Weapon.Cannon),role+" repeated the hull damage or lost the direct hit");
-                Check(near.InjuryTick==hit.LandingTick && behind.Injuries==0 && behind.DiveUntil<=game.Ticks &&
+                near.Previous=near.Position=moved ? ground.Ground()-Vector2.right : face+Vector2.up;
+                behind.Previous=behind.Position=hull.Position+(moved ? Vector2.right : Vector2.down)*(half.y+1);
+                for (int i=0;i<Shot.MaxFlight && game.Ticks<game.Shots[index].LandingTick;i++) game.Tick();
+                var landed=game.Shots[index];
+                Check(game.Ticks==landed.LandingTick && hull.PendingArmorDamage==0,role+" failed to settle the arriving round");
+                if (moved)
+                    Check(landed.Strike==Strike.Ground && !landed.Hit && landed.StruckVehicle<0 &&
+                        (landed.Impact-ground).sqrMagnitude<.001f && hull.Injuries==0,"blast followed the departing vehicle");
+                else if (wreck) Check(hull.DamageTick==before,"a second shell killed the wreck again");
+                else Check(hull.Injuries==(Profile.Armored(role) ? hit.ArmorDamage : 1) && hull.DamageTick==game.Ticks &&
+                    hull.ImpactWeapon==Weapon.Cannon,role+" repeated the hull damage or lost the direct hit");
+                Check(near.InjuryTick==landed.LandingTick && behind.Injuries==0 && behind.DiveUntil<=game.Ticks &&
                     behind.Strain>0 && behind.Strain<near.Strain,role+" exposed the wrong side of an arriving hit");
             }
         }
@@ -1121,11 +1138,13 @@ namespace Siltline.Editor
                 if (scrap) hull.Wound(false,game.Ticks,damage:Profile.Durability(Role.AFV));
                 // The descending path just clips the roof before clearing it on the next shot.
                 var first=rise>0 ? point+Vector3.up*4.45f : point;
-                game.Explode(BlastCharge.Tank,first,1,null,muzzle:muzzle,screen:hull);
+                void Miss(Vector3 end) => game.Impact(new Shot(muzzle,end,1,game.Ticks,false,true,Weapon.Cannon,
+                    Strike.Ground,blastRound:true),hull,null,false);
+                Miss(first);
                 Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"fragments passed through a hull");
                 hull.Scrapped=scrap;
                 hull.Position+=Vector2.right*shift;
-                game.Explode(BlastCharge.Tank,point+Vector3.up*rise,1,null,muzzle:muzzle,screen:hull);
+                Miss(point+Vector3.up*rise);
                 Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"a clear path over or past a hull still blocked the blast");
             }
         }
