@@ -1298,8 +1298,8 @@ namespace Siltline.Editor
             screened.VisibleEnemies(1,samples);
             Require(samples.Count==0 && Array.TrueForAll(opponents.People,p=>p.LiveWitness==null),
                 "lost witness kept contacts visible through a new obstacle");
-            // The far squad's last row cuts across the formation. It gets first look before closer observers.
-            var flank=screened.StageCheck(1,Role.Line,new Vector2(55,155));
+            // Keep even prone targets in the earlier squad's view, four sectors away.
+            var flank=screened.StageCheck(1,Role.Line,center+Vector2.down*96);
             var nearbyObservers=screened.StageCheck(1,Role.Line,center+Vector2.down*35);
             flank.HoldFire=nearbyObservers.HoldFire=true;
             screened.Tick();
@@ -2047,11 +2047,11 @@ namespace Siltline.Editor
         {
             var flat=Vale.Load();
             Array.Clear(flat.levels,0,flat.levels.Length);
-            flat.props=new[]{ new Vale.Prop { model="Farm",x=210,z=211,size=1,radius=3.6f } };
+            flat.props=new[]{ new Vale.Prop { model="Farm",x=312,z=313,size=1,radius=3.6f } };
             var map=new Battlefield(flat);
             var house=map.Structures.Find(b=>b.HasTerrace);
             Require(house!=null && house.RoofAccess,"no accessible terrace");
-            var p=new Section(0,1,Role.Line,"Lookout",house.Door,-1,map,10).Leader;
+            var p=new Section(0,1,Role.Sniper,"Lookout",house.Door,-1,map,10).Leader;
             Require(p.Hold(map,house,1) && house.IsRoof(p.Post),"lookout missed the open roof");
             var outward=house.Facing(p.Post);
             var far=house.Window(p.Post)+outward*(p.Sight+22);
@@ -3019,6 +3019,9 @@ namespace Siltline.Editor
                         Vector2.Dot(delta,Vector2.Perpendicular(truck.Facing))),"delivery overlapped a rifleman");
                 }
             }
+            // Cargo is credited at the end of unloading, after the approach is complete.
+            if (truck.Deliveries==0 && truck.State==Freight.Unloading)
+                Advance(game,Mathf.CeilToInt(truck.HandlingLeft+Skirmish.Step));
             Require(truck.Deliveries>0 && truck.Linked,$"base shipment at {site}: {truck.State} at {truck.Position}, speed {truck.Speed:F2}, road {string.Join(" / ",truck.Road)}");
             game.SetBase(1);
             Require(game.Deploy(Role.Medic,out var recruits)==null && recruits.Radio==1 && !recruits.ActiveOrder,"forward muster");
