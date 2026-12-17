@@ -2135,6 +2135,13 @@ namespace Siltline
             // The hotter crown continues to rise and drift independently.
             internal float GroundDust(float seconds) => 1-Mathf.SmoothStep(0,1,seconds/(1.5f*FrontLife));
 
+            internal bool DustReaches(Battlefield map,Vector3 foot)
+            {
+                if (!map.Size.Inside(Center.Ground()) || !map.Size.Inside(foot.Ground())) return false;
+                // A burst on a face can lift soil on its own side of the wall.
+                return map.ClearWalls(Vector3.MoveTowards(Center,foot,.01f),foot);
+            }
+
             internal void Column(float seconds,out float rise,out float fade)
             {
                 rise=1-Mathf.Exp(-3.4f*seconds);
@@ -2194,6 +2201,7 @@ namespace Siltline
                 p.y=map.Bed(spot)+Battlefield.Deformation(cut);
                 bool water=InRiver(p);
                 p.y=(water ? 0 : p.y)+.05f;
+                if (!wave.DustReaches(map,p)) continue;
                 bool powder=snow!=null && !water && cut<.1f;
                 float density=strength*(map.OnRoad(spot) ? .28f : .69f);
                 var dust=water ? new Color(.56f,.81f,.94f,density) :
@@ -2293,6 +2301,7 @@ namespace Siltline
                 if (low<HalfAlphaStep) continue;
                 float width=r*(.8f+.25f*n*curl);
                 var tail=foot+new Vector3(fan.x,0,fan.z)*(size*rise*(1+curl))+shear*(.32f+.42f*n);
+                if (!wave.DustReaches(map,tail)) continue;
                 tail.y+=width*(.44f+.5f*fan.y);
                 shade=Color.Lerp(dust,haze,curl*n*.55f);
                 shade.a=(.34f+.28f*n)*low;

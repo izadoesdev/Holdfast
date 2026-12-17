@@ -490,10 +490,15 @@ namespace Siltline.Editor
             scene.Sync(map);
             Check(scene.Near(at,false,1).Radius==0 && scene.Near(at,true,1).Radius==0,
                 "an empty wall segment became scenery");
+            var face=(at-Vector2.right*Battlefield.BagHalfWidth).World(map.Natural(at)+.12f);
+            var dust=new FieldEffects.Wave(face,500,1);
+            Check(dust.DustReaches(map,face+Vector3.right),"empty sandbags stopped the ground wave");
             map.Fence(Works.Sandbags,at-Vector2.up,at+Vector2.up);
             scene.Sync(map);
             Check(scene.Near(at,true,1).Radius>0 && scene.Near(at,false,1).Radius==0,
                 "a real wall after an empty segment should support a vault without making people duck");
+            Check(dust.DustReaches(map,face-Vector3.right) && !dust.DustReaches(map,face+Vector3.right) &&
+                !dust.DustReaches(map,Vector3.left),"the ground wave crossed the bags, vanished on impact or left the map");
         }
     }
 }

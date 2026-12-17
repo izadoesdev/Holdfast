@@ -2127,17 +2127,20 @@ namespace Siltline.Editor
                 Check(guard.AtDoorway && !guard.Ducked,"guard failed to return to the door");
                 var doorway=house.Doorway;
                 var outside=doorway+(doorway-house.Center).normalized*1.65f;
-                var first=Land(doorway.World(floor+.12f));
+                var first=Land(doorway.World(map.Natural(house.Center)+guard.FloorHeight+.12f));
                 Check(game.SeenBlast(first.Landing,-1,house),"the doorway guard could not see the grenade at their feet");
                 game.Scatter(first,house);
                 Check(guard.Ducked && guard.GrenadeCoverUntil==first.Explosion+1 &&
                     !game.SeenBlast(first.Landing,-1,house),"missed the first warning or saw through the closed door");
                 game.Tick();
                 var second=Land(outside.World(map.Elevation(outside)+.12f));
+                var dust=new FieldEffects.Wave(outside.World(first.Landing.y),game.Ticks,BlastCharge.Grenade.Scale);
+                Check(!dust.DustReaches(map,first.Landing),"low dust crossed a closed door");
                 game.Scatter(second,null);
                 Check(guard.GrenadeCoverUntil==first.Explosion+1,"closed door extended the warning");
                 house.BreakOrigin=doorway;
                 house.Integrity=.6f;
+                Check(dust.DustReaches(map,first.Landing),"the breach kept screening the same dust front");
                 game.Scatter(second,null);
                 guard.Cover(second.Explosion);
                 Check(guard.Ducked && guard.GrenadeCoverUntil==second.Explosion+1 && guard.DiveUntil==0,
