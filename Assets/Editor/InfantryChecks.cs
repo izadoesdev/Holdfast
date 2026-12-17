@@ -1532,7 +1532,83 @@ namespace Siltline.Editor
                 Frame(farm.Center,0);
                 Check(sentry.AtPost && opened>0 && opened<panes && view.GlassIndices(farm,false)==opened &&
                     view.GlassIndices(farm,true)==upstairsPanes,"opening a sash removed a second pane or changed floors");
-                sentry.Eject(game.Map);
+                sentry.ShotFacing=farm.Facing(sentry.Post);
+                sentry.FireUntil=game.Ticks+Person.FireGestureTicks-1;
+                Frame(farm.Center,.05f);
+                sentry.Eject(game.Map,game.Ticks);
+
+                // Reserve the surviving front sash after losing the right corner.
+                // Skip the intervening frames, but walk the actual stairs.
+                farm.BreakOrigin=farm.Port(7);
+                farm.Integrity=.49f;
+                const int sash=2;
+                Check(farm.Available(sash) && farm.Holders[sash]==null,"lost the intact upstairs sash");
+                farm.Holders[sash]=sentry;
+                sentry.Health=Condition.Injured;
+                sentry.Position=sentry.Previous=farm.Door;
+                Check(sentry.Hold(game.Map,farm,2),"second farmhouse assignment refused");
+                for (int i=0;i<350 && !sentry.AtPost;i++) sentry.Step(game.Map,++entryTick);
+                Check(sentry.AtPost && sentry.Post==sash && sentry.Lift==Structure.Upstairs,"missed the surviving window");
+                sentry.Previous=sentry.Position;
+                sentry.Facing=farm.Facing(sash);
+                sentry.Ducked=true;
+                lens.orthographicSize=8;
+                Frame(farm.Center,0);
+                var windowRig=BodyAt(view.Member(game.Groups[watch.Id],sentry.Slot));
+                Check(windowRig && Drawn(windowRig),"reassigned guard hidden");
+                var jointsAtSash=windowRig.GetComponentsInChildren<Transform>();
+                var carbine=Array.Find(jointsAtSash,t=>t.name=="Prop");
+                var handL=Array.Find(jointsAtSash,t=>t.name=="HandL");
+                var handR=Array.Find(jointsAtSash,t=>t.name=="HandR");
+                var holdL=FieldView.GripPoint(carbine,handL);
+                var holdR=FieldView.GripPoint(carbine,handR);
+                Vector3 SashTip() => FieldView.PropTip(Role.Line,carbine);
+                bool BothGrips() => (FieldView.GripPoint(carbine,handL)-holdL).sqrMagnitude<1e-5f &&
+                    (FieldView.GripPoint(carbine,handR)-holdR).sqrMagnitude<1e-5f;
+                var lowTip=SashTip();
+                float deckY=game.Map.Natural(farm.Center)+farm.Floor+Structure.Upstairs;
+                Check(Mathf.Abs(windowRig.position.y-deckY)<.01f &&
+                    Vector2.Distance(windowRig.position.Ground(),farm.Post(sash))<.131f,"tuck displaced the guard");
+                Check(lowTip.y>deckY && lowTip.y<deckY+.9f &&
+                    Vector2.Dot(farm.Port(sash)-lowTip.Ground(),sentry.Facing)>.22f,"crouched muzzle crossed the wall");
+                lens.orthographicSize=50;
+                Frame(farm.Center,0);
+                lens.orthographicSize=8;
+                Frame(farm.Center,0);
+                Check((SashTip()-lowTip).sqrMagnitude<1e-6f && BothGrips(),"paused zoom changed the tucked rifle");
+
+                // Carry the grip past the right arm's reach while the left can still follow.
+                var rigL=(arm:handL.parent.parent,elbow:handL.parent,hand:handL);
+                var rigR=(arm:handR.parent.parent,elbow:handR.parent,hand:handR);
+                var acrossSash=Vector3.ProjectOnPlane(rigL.arm.position-rigR.arm.position,Vector3.up).normalized;
+                var graspL=carbine.TransformPoint(holdL);
+                var graspR=carbine.TransformPoint(holdR);
+                float ArmSpan(Transform elbow,Vector3 grip) =>
+                    Vector3.Distance(elbow.parent.position,elbow.position)+Vector3.Distance(elbow.position,grip);
+                var pull=rigR.arm.position+acrossSash*(ArmSpan(rigR.elbow,graspR)+.01f)-graspR;
+                pull.y=0;
+                Check(Vector3.Distance(rigL.arm.position,graspL+pull)<ArmSpan(rigL.elbow,graspL) &&
+                    Vector3.Distance(rigR.arm.position,graspR+pull)>ArmSpan(rigR.elbow,graspR),"expected one arm beyond reach");
+                Check(!FieldView.FoldWeapon(carbine,rigL,rigR,(graspL+graspR)*.5f+pull,Quaternion.identity,1) &&
+                    BothGrips() && (SashTip()-lowTip).sqrMagnitude<1e-6f,"one failed reach moved the other hand");
+                sentry.Ducked=false;
+                sentry.Exposed=true;
+                for (int frame=0;frame<16;frame++) Frame(farm.Center,.05f);
+                Check(Mathf.Abs(SashTip().y-deckY-farm.PortHeight(sash))<.08f && BothGrips(),"failed to raise both hands to the sash");
+                target.Position=sentry.Aperture+sentry.Facing*20;
+                sentry.Acquire(target,game.Ticks);
+                Frame(farm.Center,.25f);
+                Check(BothGrips() && Mathf.Abs(SashTip().y-deckY-farm.PortHeight(sash))<.08f,
+                    "wounded guard lost the grip before returning fire");
+                var returnShot=game.StageShot(sentry,target);
+                Frame(farm.Center,.05f);
+                Check(returnShot.Weapon==Weapon.Rifle && BothGrips() && SashTip().y>deckY+.9f &&
+                    Vector2.Dot(SashTip().Ground()-farm.Port(sash),sentry.Facing)>0,"return fire kept the rifle tucked");
+                sentry.DuckForGrenade(game.Ticks,game.Ticks+10);
+                for (int frame=0;frame<16;frame++) Frame(farm.Center,.05f);
+                Check(BothGrips() && Vector2.Dot(farm.Port(sash)-SashTip().Ground(),sentry.Facing)>.22f,
+                    "duck after firing lost the grip or crossed the wall");
+                sentry.Eject(game.Map,game.Ticks);
                 float watchZ=240;
                 foreach (var model in new[]{"Barn","PostOffice","Bunker","MGNest","Outpost","Ruin"})
                 {

@@ -404,7 +404,7 @@ namespace Siltline
             public ActionBeat Action;
             public Carriage MotionDetail;
             public bool RaisedPort => WindowBlend && PortLift>.001f;
-            public bool Gesturing => ReachWeight>0 || RaisedPort || Hit.Active || MotionDetail.Detail>0 || Helping || Carry!=null;
+            public bool Gesturing => ReachWeight>0 || RaisedPort || TuckWeight>0 || Hit.Active || MotionDetail.Detail>0 || Helping || Carry!=null;
             public Individual Person;
             public Footwork Feet;
             public DistantMotion Distant;
@@ -442,8 +442,8 @@ namespace Siltline
             public Quaternion Lean = Quaternion.identity;
             public string PendingPose;
             public float PoseSince, Pace;
-            public float Rise, RiseVelocity, HoldUntil, Standing, PortLift;
-            public Vector3 MountSide;
+            public float Rise, RiseVelocity, HoldUntil, Standing, PortLift, TuckWeight;
+            public Vector3 MountSide,TuckNormal;
             public int LastRoom=-1, LastPost=-1;
             public float LastFloor, Missing, Opacity=1;
             public FieldWear Wear;
@@ -1790,6 +1790,10 @@ namespace Siltline
                 float attention=reach ? Mathf.InverseLerp(-1.18f,.05f,Vector3.Dot(f.Bearing*Vector3.back,f.ActionFacing.World(0))) : 0;
                 f.ReachWeight=f.Helping || fallen || pose.Pose==Duty.Working || pose.Diving || LevelTake(f.ClipName) ? 0 :
                     f.Placed ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
+                // A quick return shot can finish the reach before the knees straighten.
+                f.TuckWeight=window && building.CanAdapt && !building.IsRoof(pose.Post) && !pose.Firing ?
+                    Mathf.SmoothStep(1,0,Mathf.InverseLerp(.66f,.96f,Mathf.Max(f.Rise,f.ReachWeight))) : 0;
+                if (f.TuckWeight>0) f.TuckNormal=building.Facing(pose.Post).World(0);
                 f.Pulse=Mathf.MoveTowards(f.Pulse,0,dt*(role==Role.AntiArmor ? 3.6f : 5));
                 f.Contact.Sample(f,game.Map,contactBlend,building);
                 // Keep the one over-the-shoulder gesture legible even after
@@ -2892,6 +2896,39 @@ namespace Siltline
         internal static Vector3 GripPoint(Transform prop,Transform wrist) =>
             prop.InverseTransformPoint(Reach.Glove(wrist.parent,wrist));
 
+        // Move both glove contacts with the prop. A failed second reach must undo the first.
+        internal static bool FoldWeapon(Transform prop,(Transform arm,Transform elbow,Transform hand) left,
+            (Transform arm,Transform elbow,Transform hand) right,Vector3 goal,Quaternion turn,float weight)
+        {
+            var l=Reach.Glove(left.elbow,left.hand);
+            var r=Reach.Glove(right.elbow,right.hand);
+            var pivot=(l+r)*.5f;
+            goal.y=pivot.y;
+            goal=Vector3.Lerp(pivot,goal,weight);
+            var upperL=left.arm.localRotation;
+            var lowerL=left.elbow.localRotation;
+            var upperR=right.arm.localRotation;
+            var lowerR=right.elbow.localRotation;
+            if (!Fold(left,l) || !Fold(right,r))
+            {
+                left.arm.localRotation=upperL;
+                left.elbow.localRotation=lowerL;
+                right.arm.localRotation=upperR;
+                right.elbow.localRotation=lowerR;
+                return false;
+            }
+            prop.GetPositionAndRotation(out var at,out var rotation);
+            prop.SetPositionAndRotation(goal+turn*(at-pivot),turn*rotation);
+            return true;
+
+            bool Fold((Transform arm,Transform elbow,Transform hand) side,Vector3 grip)
+            {
+                var target=goal+turn*(grip-pivot);
+                return FitChain(side.arm,side.elbow,grip,target) &&
+                    (Reach.Glove(side.elbow,side.hand)-target).sqrMagnitude<1e-6f;
+            }
+        }
+
         // Capture the authored closed chain as a unit. Prop is a sibling of
         // the clavicles, not a child of either hand (Art/rig.py).
         sealed class Reach
@@ -3120,7 +3157,7 @@ namespace Siltline
                 // Ordinary breathing and attention touch only spine through
                 // head. A gesture or a fall owns the whole upper chain.
                 swinging=f.MotionDetail.ArmSwing.sqrMagnitude>.0025f;
-                saved=f.ReachWeight>0 || f.RaisedPort || f.SmokeWeight>0 || f.Hit.Active || f.Contact.Arms || f.Helping ||
+                saved=f.ReachWeight>0 || f.RaisedPort || f.TuckWeight>0 || f.SmokeWeight>0 || f.Hit.Active || f.Contact.Arms || f.Helping ||
                     f.MotionDetail.Support>0 || f.MotionDetail.Tow>0 || swinging ? Bones.Length : 4;
                 // The imported take includes a generic passenger. Keep its
                 // moving anchor, but never draw a second person, even on fade.
@@ -3223,6 +3260,19 @@ namespace Siltline
                     bone.SetLocalPositionAndRotation(pivot+tilt*(at-pivot),tilt*turn);
             }
 
+            // Carry the barrel parallel to the inside face below the sill.
+            public void Tuck(Figure f)
+            {
+                if (Tall==null) return;
+                var prop=Bones[^1];
+                var normal=f.TuckNormal;
+                var along=Vector3.Cross(Vector3.up,normal)*Tall.Side;
+                var barrel=Vector3.ProjectOnPlane(-prop.forward,Vector3.up);
+                var turn=Quaternion.AngleAxis(Vector3.SignedAngle(barrel,along,Vector3.up)*f.TuckWeight,Vector3.up);
+                var goal=f.DisplayPoint+normal*(.24f*f.Stature);
+                FoldWeapon(prop,(Bones[5],Bones[6],Bones[7]),(Bones[9],Bones[10],Bones[11]),goal,turn,f.TuckWeight);
+            }
+
             public Vector3 Mouth(Figure f) => Bones[3].position+
                 f.Body.rotation*new Vector3(0,.014f,-.125f)*f.Stature;
 
@@ -3251,7 +3301,8 @@ namespace Siltline
                 var h=f.Hit;
                 var frame=f.Body.rotation;
                 var inverse=Quaternion.Inverse(frame);
-                float free=1-f.ReachWeight;
+                // A raised watch supports the weapon even before a target is acquired.
+                float free=1-Mathf.Max(f.ReachWeight,f.WindowBlend ? f.Rise : 0);
                 float guard=h.Guard*(1-f.Flat)*free*(LevelTake(f.ClipName) ? 1-f.Clip.weight : 1);
                 float shock=h.Shock*(1-.85f*f.Flat);
                 float sway=h.Side*(10*shock+6*guard);
@@ -3303,6 +3354,7 @@ namespace Siltline
                 // gestures, before a hand or a knee takes weight.
                 if (f.Contact.Detail>0) f.Contact.Balance(f,this);
                 LimitPosture(f.Upper.Bones);
+                if (f.TuckWeight>0) f.Upper.Tuck(f);
             }
             foreach (var f in grounded)
             {
