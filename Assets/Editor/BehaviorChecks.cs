@@ -1087,7 +1087,13 @@ namespace Siltline.Editor
             Check(FieldView.RecordedLaunch(full,null,history)==start,"rocket took another round's departure");
             Check((FieldEffects.RocketPoint(full,.25f)-FieldEffects.RocketPoint(cut,.5f)).magnitude<.01f,
                 "rocket regained lift after clipping");
-            var landing=ShotPath.First(map,start,start+Vector3.right*40-Vector3.up*2,true);
+            // Flattening the valley leaves the bridge deck above the riverbed.
+            ShotPath Descend(Vector3 origin) => ShotPath.First(map,origin,origin+Vector3.right*40-Vector3.up*2,true);
+            var bridge=Descend(start);
+            var landing=Descend(start+Vector3.forward*5);
+            Check(bridge.Ground && bridge.Time<landing.Time && bridge.Point.y>0 && bridge.Point.y<Battlefield.DeckHeight &&
+                !map.Bridge(bridge.Point.Ground()-Vector2.right*.01f) && map.Bridge(bridge.Point.Ground()+Vector2.right*.01f),
+                "descending rocket missed the raised bridge edge");
             Check(!landing.Passed && landing.Ground && Mathf.Abs(landing.Point.y)<.01f &&
                 landing.Point.x>start.x+30,"missed rocket landed before descending");
 
