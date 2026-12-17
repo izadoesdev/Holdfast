@@ -1,8 +1,8 @@
 """Run a local duel with stock AI in any mode or direct TypeSafe Jev in Town Control.
 
-python3 Tools/jev.py stock Logs/jev/control --map Alder
-python3 Tools/jev.py live Logs/jev/trial --map Alder    # TYPESAFE_API_KEY
-python3 Tools/jev.py replay Logs/jev/trial --map Alder  # offline
+python3 Tools/jev.py stock Logs/jev/control --map RedSalt
+python3 Tools/jev.py live Logs/jev/trial    # TYPESAFE_API_KEY
+python3 Tools/jev.py replay Logs/jev/trial  # offline
 python3 Tools/jev.py stock Logs/direct/stock --batch
 python3 Tools/jev.py stock Logs/direct/timed --timed
 python3 Tools/jev.py live Logs/next/towns --sweep --version 5 --supplies 200
@@ -253,25 +253,29 @@ def play(args):
         return game.wait()
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=CHECKS)
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--map", choices=["Alder", "Frostmill", "DryHollow", "WhiteBasin"], default="Alder")
+    parser.add_argument("--map", choices=["RedSalt"], default="RedSalt")
     parser.add_argument("--battle", choices=["TownControl", "Holdout", "Breakthrough", "Conquest"], default="TownControl")
     parser.add_argument("--level", choices=["Easy", "Regular", "Veteran"], default="Veteran")
     parser.add_argument("--supplies", type=int, choices=[100, 200, 300], default=100)
-    parser.add_argument("--seed-offset", type=int, default=0, help="add to each map's rival commander seed for paired trials")
+    parser.add_argument("--seed-offset", type=int, default=0, help="add to the rival commander seed for paired trials")
     parser.add_argument("--target", type=int, choices=[2400, 3600, 4500, 5400], default=2400,
                         help="Town Control score target (4500 for standard length)")
     batch = parser.add_mutually_exclusive_group()
     parser.set_defaults(suite="0")
-    batch.add_argument("--maps", dest="suite", action="store_const", const="maps", help="selected mode and level on all maps")
-    batch.add_argument("--sweep", dest="suite", action="store_const", const="sweep", help="selected mode on all maps and levels")
-    batch.add_argument("--timed", dest="suite", action="store_const", const="timed", help="Holdout and Breakthrough on every map and difficulty")
-    batch.add_argument("--batch", dest="suite", action="store_const", const="1", help="all maps, modes and difficulty levels")
+    batch.add_argument("--maps", dest="suite", action="store_const", const="maps", help="selected mode and level in a batch subfolder")
+    batch.add_argument("--sweep", dest="suite", action="store_const", const="sweep", help="selected mode on all difficulty levels")
+    batch.add_argument("--timed", dest="suite", action="store_const", const="timed", help="Holdout and Breakthrough on every difficulty")
+    batch.add_argument("--batch", dest="suite", action="store_const", const="1", help="all modes and difficulty levels")
     parser.add_argument("--version", type=int, choices=range(1, 11), default=3,
                         help="1 separate goal, 2 previous board, 3 and 4 majority, "
                              "5 scoring trends, 6 expire picks, 7 review after events, 8 review during lulls, "
                              "9 reconsider repeated boards, 10 offer alternatives during prolonged lulls")
-    sys.exit(play(parser.parse_args()))
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(play(parse_args()))

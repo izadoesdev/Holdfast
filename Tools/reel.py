@@ -19,7 +19,7 @@ PAPER, INK, ACCENT = "#f4efe3", "#172226", "#8ecdda"
 # The featured moment for each vehicle, in sheet order.
 ACTIONS = {
     "Warden": "Turn", "Tank": "Flash", "IFV": "Transfer", "AFV": "Flash",
-    "Mole": "Sweep", "Hauler": "Empty", "Ambulance": "Impact", "Workshop": "Impact",
+    "Hauler": "Empty", "Ambulance": "Impact",
 }
 # Commander.Approach as shown in the replay chapter list.
 APPROACHES = {
@@ -30,18 +30,22 @@ APPROACHES = {
 
 
 def models(rival_units, rival_fleet):
-    """ModelChecks films Profile.Orders in roster order, including retired models."""
+    """Match ModelChecks' active shared roles in roster order."""
     source = (ROOT / "Assets/Scripts/Simulation/Company.cs").read_text()
     roles = re.search(r"enum\s+Role\s*\{([^}]+)\}", source)
+    retired = re.search(r"bool\s+Retired\(Role role\)\s*=>\s*([^;]+);", source)
     roster = source.partition("Profile[] Roster")[2].partition("};")[0]
     profiles = re.findall(r'new\s+Profile\s*\(\s*"([^"]+)"\s*,\s*\$?"[^"]*"\s*,\s*Travel\.(\w+)', roster)
-    if not roles or not profiles:
+    if not roles or not profiles or not retired:
         raise ValueError("Cannot read the Role and Profile tables in Company.cs")
     names = source.partition("string RivalName")[2].partition("};")[0]
-    rivals = dict(re.findall(r'"(\w+)"\s*=>\s*"([^"]+)"', names))
+    rivals = dict(re.findall(r'Role\.(\w+)\s*=>\s*"([^"]+)"', names))
     foot, fleet = [], {}
-    ids = roles[1].strip().rstrip(",").split(",")
-    for role, (name, travel) in zip(map(str.strip, ids), profiles, strict=True):
+    ids = re.findall(r"(\w+)\s*=\s*\d+", roles[1])
+    skipped = set(re.findall(r"Role\.(\w+)", retired[1]))
+    for role, (name, travel) in zip(ids, profiles, strict=True):
+        if role in skipped:
+            continue
         if travel == "Foot":
             foot.append((role, name))
         elif rival_fleet:
@@ -78,7 +82,7 @@ def sheet(folder, output, title, width, columns, rows, *, overview=False):
     image = Image.new("RGB", pixels, INK)
     label = ImageDraw.Draw(image).text
     label((24, 39), f"SILTLINE   /   {title.upper()}", PAPER, font(42), anchor="lm")
-    label((pixels[0]-24, 40), "ALDER RIVER   /   NATIVE REPLAY", ACCENT, font(24, True), anchor="rm")
+    label((pixels[0]-24, 40), "RED SALT   /   NATIVE REPLAY", ACCENT, font(24, True), anchor="rm")
     for j, column in enumerate(columns):
         label((left + j*(width+gap), 104), column.upper(), ACCENT, font(25), anchor="lm")
     for i, (row, files) in enumerate(rows):
@@ -177,8 +181,8 @@ def cuts(infantry, fleet, assistance):
              ("CasualtyProneHit", 0, "Already prone"), ("CasualtyRecovery", 0, "Recovery")),
         (None, (assistance, 0, "Field care")),
         (100, ("Rescue", 0, "")),
-        (74, vehicle("Ambulance"), vehicle("Workshop"), vehicle("Hauler", 45), vehicle("Mole")),
-        (114, vehicle("Mole", 59, "   /   Earthworks")),
+        (74, vehicle("Ambulance")),
+        (114, vehicle("Hauler", 45)),
         (202, vehicle("Tank"), vehicle("Warden"), vehicle("IFV"), vehicle("AFV")),
         (141, vehicle("Tank", 56, "   /   Recoil and damage")),
         (120, ("Enemy", 0, "")),
@@ -409,7 +413,9 @@ def match(source):
 
 def boards(take, samples):
     red, blue, dim, line = "#ff8662", "#83d5ff", "#a9bbbc", "#344648"
-    chart = Image.open(ROOT/"Assets/Editor/Chart.png").convert("RGB").resize((430,344))
+    with Image.open(ROOT/"Art/RedSalt.png") as source:
+        width, height = source.size
+        chart = source.convert("RGB").resize((430,344))
     chart = Image.blend(chart, Image.new("RGB",chart.size,INK), .36)
     paths = {}
     idle = take.endswith("Idle")
@@ -417,8 +423,8 @@ def boards(take, samples):
     setup = "Blue given no orders" if idle else "Two AI commanders"
 
     def point(x, z):
-        # World north is up on the 640 by 512 Alder chart.
-        return round(1465 + float(x)*430/640), round(509 - float(z)*344/512)
+        # The source chart is one pixel per metre, north up.
+        return round(1465 + float(x)*430/width), round(509 - float(z)*344/height)
 
     for m, teams, recent in samples:
         board = Image.new("RGB", (1920,1080), INK)
@@ -480,7 +486,7 @@ def boards(take, samples):
         text(35,954,clock(m[2]),46,PAPER,True)
         text(36,1013,"GAME TIME",17,dim,True)
         title = "Town Control" if mode == "TownControl" else mode
-        text(275,952,f"{title}   /   Alder",34)
+        text(275,952,f"{title}   /   Red Salt",34)
         if mode == "TownControl":
             text(721,952,m[11],30,blue,True,True)
             text(735,952,"/",25,dim)

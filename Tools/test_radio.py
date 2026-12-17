@@ -79,9 +79,10 @@ var missing = new MissingClips();
 ResourcesAPI.overrideAPI = missing;
 var game = (Skirmish)RuntimeHelpers.GetUninitializedObject(typeof(Skirmish));
 game.Viewer = -1;
-var desk = new CommandPost { Net = new RadioNet() };
-var resident = typeof(Skirmish).GetField(nameof(Skirmish.ResidentDesk), BindingFlags.NonPublic | BindingFlags.Instance);
-resident.SetValue(game, desk);
+var desks = new CommandPost[2];
+typeof(Skirmish).GetField("desks", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(game, desks);
+CommandPost NewDesk() => desks[MatchRules.IndexOf(game.Viewer)] = new CommandPost { Net = new RadioNet() };
+var desk = NewDesk();
 var rows = Array.FindAll(File.ReadAllLines(args[0]), row => !row.StartsWith("Number0|"));
 var voices = new SquadVoices(game, string.Join(Environment.NewLine, rows));
 int heard = 0;
@@ -93,7 +94,7 @@ void Advance(float seconds)
 }
 var calls = new List<object>();
 string addressedTake = null;
-foreach (var (name, role) in new[] { ("Sappers 01", Role.Engineer), ("Rifles 01", Role.Line), ("Squad 20", Role.Line) })
+foreach (var (name, role) in new[] { ("Aid 01", Role.Medic), ("Rifles 01", Role.Line), ("Squad 20", Role.Line) })
 {
     var unit = new Group(desk.Units.Count, name, Profile.Roster[(int)role], -1, desk.Units.Count + 1, game.Viewer);
     desk.Units.Add(unit);
@@ -147,8 +148,7 @@ bool Says(string key) => Array.Exists(rows, row => row.StartsWith(key+"|") && vo
 foreach (var phase in new[] { "pending", "queued", "prepared", "playing" })
 foreach (bool mixed in new[] { false, true })
 {
-    desk = new CommandPost { Net = new RadioNet() };
-    resident.SetValue(game, desk);
+    desk = NewDesk();
     typeof(Skirmish).GetProperty(nameof(Skirmish.Ticks)).SetValue(game, 190);
     voices = new SquadVoices(game, string.Join(Environment.NewLine, rows));
     var caller = Reporter();
@@ -297,3 +297,7 @@ class RadioTests(unittest.TestCase):
                 run = self.runs[mode]
                 self.assertEqual(run["extras"], [mode == "Full", mode != "Urgent"])
                 self.assertEqual(run["cuts"], [True, mode == "Full", False])
+
+
+if __name__ == "__main__":
+    unittest.main()

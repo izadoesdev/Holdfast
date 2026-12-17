@@ -1,4 +1,4 @@
-#if UNITY_EDITOR || UNITY_STANDALONE_OSX
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
 using System;
 using System.Collections;
 using System.Linq;
@@ -6,59 +6,6 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // Both fixtures sample the actual rig. Ending work resets its clock,
-    // so a reset while stowing must never count as a return to the cut.
-    internal sealed class DigCycleCheck
-    {
-        readonly FieldView.VehicleRig rig;
-        Quaternion cut;
-        float phase,spill,cutHeight,dumpHeight;
-        bool deployed,discharged;
-        internal bool Complete { get; private set; }
-
-        internal DigCycleCheck(FieldView.VehicleRig rig) => this.rig=rig;
-
-        internal string Sample()
-        {
-            float previous=phase;
-            phase=rig.DigCycle;
-            if (!(phase>=0 && phase<1) || phase==previous || rig.Work<=0)
-                throw new InvalidOperationException($"{rig.Body.name}: stopped digging at {phase}");
-            if (phase<previous)
-            {
-                if (!discharged || rig.Spill!=0 || Quaternion.Angle(cut,rig.Cab.localRotation)>=.5f ||
-                    Mathf.Abs(rig.Bucket.position.y-cutHeight)>=Mathf.Abs(rig.Bucket.position.y-dumpHeight))
-                    throw new InvalidOperationException($"{rig.Body.name}: missing discharge or return to the cut");
-                Complete=true;
-            }
-            if (!deployed && rig.Work==1)
-            {
-                deployed=true;
-                cut=rig.Cab.localRotation;
-                cutHeight=rig.Bucket.position.y;
-                return "Work";
-            }
-            // Photograph the crest of the discharge, not its first speck.
-            if (!discharged && rig.Spill>0 && rig.Spill<=spill)
-            {
-                if (!deployed || Quaternion.Angle(cut,rig.Cab.localRotation)<=5 || rig.Bucket.position.y<=cutHeight)
-                    throw new InvalidOperationException($"{rig.Body.name}: bucket did not lift and swing before discharge");
-                discharged=true;
-                dumpHeight=rig.Bucket.position.y;
-                return "Sweep";
-            }
-            spill=rig.Spill;
-            return null;
-        }
-
-        internal void CheckStowed()
-        {
-            if (!Complete || rig.Work!=0 || rig.DigCycle!=0 || rig.Spill!=0)
-                throw new InvalidOperationException($"{rig.Body.name}: excavator still working after stowing");
-        }
-    }
-
-#if !UNITY_EDITOR
     public sealed partial class FieldView
     {
         internal static (float cutoff,int mask) ReplayDetail => (DetailSize,1<<DetailLayer);
@@ -88,26 +35,20 @@ namespace Siltline
                 if (film==null) return;
                 var (height,span)=role switch
                 {
-                    Role.Mole=>(2.1f,4.85f), Role.Tank=>(1.85f,4.76f),
+                    Role.Tank=>(1.85f,4.76f),
                     Role.Hauler=>(1.89f,4.14f), Role.Warden=>(1.45f,2.91f),
-                    Role.AFV=>(2.26f,3.89f), Role.Workshop=>(1.94f,3.55f),
+                    Role.AFV=>(2.26f,3.89f),
                     Role.IFV=>(1.96f,3.51f), _=>(1.78f,3.18f)
                 };
                 var focus=body.position+Vector3.up*height;
-                if (role==Role.Mole) focus-=body.forward*1.78f;
                 if (role==Role.Tank) focus+=lens.transform.right*1.04f;
                 film.Frame(focus,span);
             }
             var parts=body.GetComponentsInChildren<Transform>(true);
             Transform Part(string suffix) => parts.Single(t=>t.name==model+"_"+suffix);
-            var doors=role switch
-            {
-                Role.Ambulance=>new[]{Part("DoorL"),Part("DoorR"),Part("Step_Detail")},
-                Role.Workshop when rival=>new[]{Part("Gate"),Part("DoorL"),Part("DoorR")},
-                Role.Workshop=>new[]{Part("Gate")},
-                _=>Array.Empty<Transform>()
-            };
-            var belts=role is Role.Mole or Role.Tank or Role.IFV
+            var doors=role==Role.Ambulance
+                ? new[]{Part("DoorL"),Part("DoorR"),Part("Step_Detail")} : Array.Empty<Transform>();
+            var belts=role is Role.Tank or Role.IFV
                 ? new[]{Part("BeltL_Detail"),Part("BeltR_Detail")} : Array.Empty<Transform>();
             var minZ=belts.Select(t=>t.localPosition.z).ToArray();
             var maxZ=(float[])minZ.Clone();
@@ -122,7 +63,7 @@ namespace Siltline
                 ? null : $"{role}: disconnected turret");
             Require(!debris.gameObject.activeSelf && !breach.gameObject.activeSelf && wheels.Length>0
                 ? null : $"{role}: broken moving parts or visible debris at spawn");
-            var subject=armored ? new Section(0,-1,Role.Scout,"Cue",p.Position,-1,game.Map,0).Leader : null;
+            var subject=armored ? new Section(0,-1,Role.Line,"Cue",p.Position,-1,game.Map,0).Leader : null;
             var idle=turret ? turret.localRotation : Quaternion.identity;
             var reference=wheels.Select(t=>t.localRotation).ToArray();
             var travel=new float[wheels.Length];
@@ -349,43 +290,6 @@ namespace Siltline
                 Shot("Empty");
                 p.Duty=Duty.Waiting;
             }
-            if (role==Role.Mole)
-            {
-                var arm=new[]{Part("Cab"),Part("Boom"),Part("Stick"),Part("Bucket")};
-                for (int i=1;i<arm.Length;i++)
-                    Require(arm[i].parent==arm[i-1] ? null : $"{arm[i].name} disconnected");
-                var rest=arm.Select(t=>t.localRotation).ToArray();
-                var size=arm.Select(t=>t.localScale).ToArray();
-                Quaternion[] working=null;
-                var excursion=new float[arm.Length];
-                var cycle=new DigCycleCheck(field.View.ReplayRig(group));
-                int stowing=0;
-                for (int frame=0;stowing<54;frame++)
-                {
-                    p.Duty=cycle.Complete ? Duty.Waiting : Duty.Working;
-                    display(frame);
-                    yield return null;
-                    Record();
-                    for (int i=1;i<arm.Length;i++)
-                        Require(arm[i].localScale==size[i] ? null : $"{arm[i].name} stretched during dig");
-                    if (cycle.Complete) { ++stowing; continue; }
-                    string shot=cycle.Sample();
-                    if (shot=="Work") working=arm.Select(t=>t.localRotation).ToArray();
-                    if (shot!=null) Shot(shot);
-                    if (working!=null)
-                        for (int i=0;i<arm.Length;i++)
-                            excursion[i]=Mathf.Max(excursion[i],Quaternion.Angle(working[i],arm[i].localRotation));
-                }
-                cycle.CheckStowed();
-                Shot("Parked");
-                for (int i=0;i<arm.Length;i++)
-                {
-                    float residual=Quaternion.Angle(rest[i],arm[i].localRotation);
-                    Debug.Log($"FLEET {arm[i].name}: sweep {excursion[i]:F2}, idle error {residual:F2}");
-                    Require(excursion[i]>5 && residual<.5f && Drawn(arm[i],lens)
-                        ? null : $"{arm[i].name} did not cycle and return to idle");
-                }
-            }
 
             // Only armored roles survive a hit. For the rest the first damage
             // frame is already terminal; don't fabricate an impossible Wear.
@@ -456,6 +360,5 @@ namespace Siltline
             Require(!Drawn(body,lens) ? null : $"{role}: wreck still visible at 75 seconds");
         }
     }
-#endif
 }
 #endif

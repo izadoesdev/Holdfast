@@ -87,10 +87,11 @@ namespace Siltline
         // Check the visible vehicle against the manifest the simulation actually pays.
         static IEnumerator FreeTownsChecks(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
         {
-            field.Act(Action.District,(int)District.Frostmill);
             field.Restart(new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Faction.FreeTowns));
             field.Act(Action.Pause);
             var game=field.Game;
+            Require(game.Map.Layout.Id==District.RedSalt ? null : "Free Towns replay did not start on Red Salt");
+            CheckOpeningRoster(game);
             var town=game.Towns[0];
             game.StageCheck(1,Role.Line,town.Center);
             var bus=game.StageCheck(1,Profile.FieldBus,town.Center+Vector2.right*6);
@@ -191,9 +192,9 @@ namespace Siltline
             field.Rig.Center(center);
             var cameraHome=lens.transform.position;
             bool packless=false;
-            var models=Profile.SharedOrders.Where(unit=>unit.Human!=fleet).ToArray();
-            Require(models.Length==(fleet ? 8 : 10) ? null : "Update the model replay for the changed roster");
-            Require(fleet || models.Any(m=>m.Family==Role.Medic && !Profile.Retired(m.Family))
+            var models=Profile.SharedOrders.Where(unit=>unit.Human!=fleet && !Profile.Retired(unit.Family)).ToArray();
+            Require(models.Length==(fleet ? 6 : 7) ? null : "Update the model replay for the changed roster");
+            Require(fleet || models.Any(m=>m.Family==Role.Medic)
                 ? null : "Missing active medic for the carry replay");
             var axis=field.Rig.Right;
             var facing=(axis-field.Rig.North*.48f).normalized;
@@ -219,7 +220,7 @@ namespace Siltline
                 int count=Math.Min(batch,models.Length-first);
                 var actors=new Person[count];
                 var bodies=new Transform[count];
-                float size=fleet ? (models[first].Family==Role.Mole ? 5.6f : 4.2f) : 3.15f;
+                float size=fleet ? 4.2f : 3.15f;
                 if (!fleet && first>0)
                 {
                     // Move left by a full plot so every earlier injury and parked
@@ -249,7 +250,7 @@ namespace Siltline
                     foreach (var person in team.People)
                         person.Previous=person.Position=parking;
                     var p=actors[i]=team.People[0];
-                    var heading=role is Role.Ambulance or Role.Workshop or Role.Hauler or Role.IFV
+                    var heading=role is Role.Ambulance or Role.Hauler or Role.IFV
                         ? (axis+field.Rig.North*.85f).normalized : facing;
                     p.Previous=p.Position=center+axis*((i-(count-1)*.5f)*2.35f)-heading*(fleet ? 1.2f : 1.15f);
                     p.Facing=p.PreviousFacing=heading;
