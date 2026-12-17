@@ -247,12 +247,18 @@ namespace Siltline.Editor
             var link=bend+rise*2.5f;
             map.Routes.Scenery(link,1,Travel.Foot,false);
             game.UpdateCourse(reported);
+            Check(reported.Course.Count==0,"closing the link left the previous course on the map");
+            game.UpdateCourse(reported);
             Check(reported.Course.Count==0 && !game.OccupyTrench(selected,posts,false),
                 "drew or accepted an exposed shortcut around the closed link");
             map.Routes.Scenery(link,1,Travel.Foot,true);
             game.UpdateCourse(reported);
             Check(reported.Course.Count>0 && reported.Course[^1]==reported.Destination,
                 "reopening the link did not restore the route");
+            reported.ClearCourse();
+            game.UpdateCourse(reported);
+            Check(reported.Course.Count>0 && reported.Course[^1]==reported.Destination,
+                "clearing the displayed course hid a valid approach on the same tick");
 
             // The helper starts with a direct walk over the bank. A newly
             // completed link must take over before that stale first stride.

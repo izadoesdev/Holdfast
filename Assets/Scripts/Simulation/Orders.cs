@@ -486,9 +486,13 @@ namespace Siltline
             if (!record.ActiveOrder || record.Party>=0 || record.Order is Intent.Hold or Intent.SupplyWait)
             {
                 if (trenchCourses.Count>0) trenchCourses.Remove(record);
-                record.ClearCourse();
+                if (record.CourseRevision!=-1 || record.Course.Count!=0) record.ClearCourse();
                 return;
             }
+            // Only a bend can still need clipping on an unchanged approach.
+            if (record.TrenchPosts!=null && record.Course.Count<=1 && record.CourseRevision==Map.Routes.Revision &&
+                trenchCourses.TryGetValue(record,out var saved) && saved.cuts==Map.Cuts.Count &&
+                saved.leader==record.LeaderSlot && saved.from.Equals(record.Position)) return;
             bool covered=false;
             if (record.TrenchPosts!=null && Map.CutWeight(record.Position)>=Battlefield.TrenchFloor)
             {
