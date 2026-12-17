@@ -1169,15 +1169,15 @@ def verify_mac_player(app):
     verify_player_version(version.rstrip("\n"), plist)
 
 
-def clone_check_player(last, app, record, settings, hashes, options, snapshot, note):
-    """A fresh capture directory need not mean another Mono build."""
+def clone_mac_player(last, app, record, settings, hashes, options, snapshot, note):
+    """Reuse a signed build in a fresh folder without inheriting its check results."""
     try:
         source = Path(last.read_text()).resolve()
         if (source == app or source.name != app.name or not source.is_relative_to(ROOT/"Builds")
                 or source in app.parents or not source.is_dir()):
             return None
-        previous = source.with_name(record.name)
-        source_args = build_args("mac", source, False, False, False)
+        previous = (source.parent.parent if options.platform else source.parent)/record.name
+        source_args = build_args("mac", source, options.release, options.platform, False)
         before = input_key(snapshot, source_args)
         output = output_key(release_files("mac", source, hashes), hashes)
         if not matches(previous, fingerprint([before, output])):
@@ -1195,13 +1195,14 @@ def clone_check_player(last, app, record, settings, hashes, options, snapshot, n
             raise Failure("copied player differs from the verified bundle")
         verify_mac_player(pending)
         # Check the source and certify the new path from the same saved files.
-        after = input_snapshot("mac", hashes, before_stage=not options.check)
+        after = input_snapshot("mac", hashes, before_stage=not options.check and not options.platform)
         if snapshot != after:
             raise Failure("inputs changed while copying the player")
         publish_player(app, pending, Path(tmp), hashes, record, bundle_key=output)
         save_key(record, fingerprint([input_key(after, settings), output]))
         hashes.save()
-    return f"cloned verified Mono player to {app}{checks}"
+    backend = "universal IL2CPP" if options.platform else "Mono"
+    return f"cloned verified {backend} player to {app}{checks}"
 
 
 def build_output(options, platform, app):
@@ -1213,9 +1214,10 @@ def build_output(options, platform, app):
     settings = build_args(platform, app, options.release, options.platform, options.dev)
     log = "build-"+platform if options.platform else "build"
     hashes = ReleaseDigests() if reuse else None
-    last = STAGE/"last-mono-player"
+    last = STAGE/("last-universal-player" if options.platform else "last-mono-player")
+    share = (local_check or options.platform == "mac") and app.resolve().is_relative_to(ROOT/"Builds")
     recovery = record.with_suffix(".previous-build")
-    clone = local_check and last.is_file() and not app.exists() and not record.exists()
+    clone = share and last.is_file() and not app.exists() and not record.exists()
     lookup = reuse and not options.force and (clone or record.is_file())
     checked_lookup = lookup and bool(options.check)
     if checked_lookup:
@@ -1227,7 +1229,7 @@ def build_output(options, platform, app):
         note = None
         snapshot = input_snapshot(platform, hashes, before_stage=local_check)
     if lookup and clone:
-        cloned = clone_check_player(last, app, record, settings, hashes, options, snapshot, note)
+        cloned = clone_mac_player(last, app, record, settings, hashes, options, snapshot, note)
         if cloned:
             return cloned
     elif lookup:
@@ -1284,8 +1286,8 @@ def build_output(options, platform, app):
             hashes.save()
             if local_check:
                 recovery.unlink(missing_ok=True)
-                if app.is_relative_to(ROOT/"Builds"):
-                    save_key(last, str(app))
+            if share:
+                save_key(last, str(app))
         elif options.platform:
             record.unlink()
     return f"built {backend} player {app.relative_to(ROOT) if app.is_relative_to(ROOT) else app} ({size} MB); {timing}; {note}"

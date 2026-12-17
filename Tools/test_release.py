@@ -904,6 +904,30 @@ class Release(unittest.TestCase):
             self.assertEqual(tool.main(args), 0)
         self.assertEqual(self.unity.call_count, 4)
 
+    @unittest.skipUnless(sys.platform == "darwin", "uses Mac copy-on-write and archive tools")
+    def test_fresh_mac_draft_rechecks_the_cloned_universal_player(self):
+        with patch.object(tool, "cmd_scenario") as launch:
+            original = release_mac.checked_player()
+            source = Path(tool.executable(tool.release_folder("mac")))
+            with patch.object(tool, "PLATFORMS", self.outputs.parent/"Draft"):
+                self.verify_mac.side_effect = tool.Failure("invalid signature")
+                self.build("mac", expected=1)
+                self.assertFalse(tool.release_folder("mac").exists())
+                self.verify_mac.side_effect = None
+                self.assertNotEqual(release_mac.checked_player(), original)
+                self.assertEqual(launch.call_count, 2)
+                self.unity.assert_called_once()
+                self.assertEqual(tool.main(["package", "mac", "--reuse"]), 0)
+                source.write_bytes(b"damaged")
+                self.assertEqual(Path(tool.executable(tool.release_folder("mac"))).read_bytes(), b"exe")
+        with patch.object(tool, "PLATFORMS", self.outputs.parent/"Next"):
+            self.build("mac")
+            self.assertEqual(self.unity.call_count, 2)
+        with patch.object(tool, "PLATFORMS", self.outputs.parent/"Changed"):
+            self.source.write_text("changed")
+            self.build("mac")
+            self.assertEqual(self.unity.call_count, 3)
+
     def test_local_capture_copies_verified_player_and_never_shares_writes(self):
         root = tool.ROOT/"Builds"
 
