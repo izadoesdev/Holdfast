@@ -2191,7 +2191,10 @@ namespace Siltline
                 // turning onto a bypass. Don't send it back into the queue
                 // just as it gets rolling. A real stall still retries normally.
                 else if (mode!=Travel.Wheel || !detourFound || tick>=detourAt+100 || Driver is not { Still:<40 })
-                    Replan(map);
+                {
+                    // A fresh waypoint cancels the reverse stroke opening the bay turn.
+                    if (!CorrectingBayTurn) Replan(map);
+                }
                 if (!Walking || pendingFoot) return;
             }
             if (confined>=200 && Duty==Duty.SeekingShelter)
@@ -2564,6 +2567,7 @@ namespace Siltline
         }
 
         bool Docking => steps.Count!=0 && Team.Supply is { BaySite:not null, Bay:Vector2 bay } && steps[steps.Count-1]==bay;
+        bool CorrectingBayTurn => wheels.BackingForTurn && Velocity!=Vector2.zero && Docking;
         WheelSteer wheels;
         Vector2? reversePoint;
         internal bool Backing => wheels.Reversing || reversePoint.HasValue && Walking && steps[cursor]==reversePoint;
@@ -2626,7 +2630,7 @@ namespace Siltline
             // through clear samples, never through an agreed pull-over.
             float lookAhead=Tracked ? .75f : TurnRadius;
             bool docking=Docking;
-            while (!final && (!docking || cursor+2<steps.Count) && Driver?.YieldingTo==null && distance<lookAhead &&
+            while (!final && (!docking || cursor+2<steps.Count && !CorrectingBayTurn) && Driver?.YieldingTo==null && distance<lookAhead &&
                 (distance<.75f || !detourFound || tick>=detourAt || Battlefield.DistanceToLine(detourCenter,Position,steps[cursor+1])>=TurnRadius) &&
                 wheels.CanSkip(nav,Position,Facing,next,steps[cursor+1]))
             {

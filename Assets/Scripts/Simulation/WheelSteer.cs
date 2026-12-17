@@ -39,6 +39,7 @@ namespace Siltline
         internal static float TruckRadius => AxleLayout.Truck.Radius;
         internal enum Result { Rolled, Held, Blocked }
         internal bool Reversing { get; private set; }
+        internal bool BackingForTurn => Reversing && !backingToGoal && rolled<stroke;
         bool backingToGoal, parking;
         Vector2 legEnd;
         float rolled, stroke;
