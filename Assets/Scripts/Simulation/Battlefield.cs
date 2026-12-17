@@ -1771,7 +1771,7 @@ namespace Siltline
             foreach (var hub in TrenchHubs) hub.JoinPost(this,a,b);
         }
 
-        internal void Dig(Vector2 a,Vector2 b)
+        internal void Dig(Vector2 a,Vector2 b,bool deferBanks=false)
         {
             NextSightRevision();
             hasExcavation = true;
@@ -1795,7 +1795,7 @@ namespace Siltline
                 float weight = CutRadius - DistanceToLine(new Vector2(x*.5f, z*.5f), a, b);
                 brush[x,z] = Mathf.Max(brush[x,z], weight);
             }
-            (Banks??=new TrenchBanks(this)).Add(a,b);
+            (Banks??=new TrenchBanks(this)).Add(a,b,deferBanks);
         }
     }
 }

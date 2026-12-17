@@ -1129,6 +1129,9 @@ namespace Siltline.Editor
             Touch(clear[0]);
             game.Complete(new Assignment { Type=Works.Outpost,Side=f.Side,Start=at,End=at,Yaw=yaw });
             var host=f.Sites.Find(s=>s.Type==Works.Outpost).Host;
+            foreach (var batch in map.Banks.Batches)
+                foreach (var cut in batch.Cuts)
+                    Require(!cut.Pending,"an outpost left an unfinished bank after joining a spur");
             Require(host.Capacity==12 && map.CutWeight(at)==0,"outpost has no central island or missing places");
             bool Dug(Vector2 p) => map.CutWeight(p)>=Battlefield.TrenchFloor && map.Routes.Free(p,Travel.Foot);
             for (int i=0;i<host.Capacity;i++) Require(Dug(host.Post(i)),"post above the floor or obstructed");

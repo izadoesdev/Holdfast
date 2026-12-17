@@ -70,6 +70,7 @@ namespace Siltline
             internal Vector2 Mid => (A+B)*.5f;
             internal float Reach;
             internal readonly List<Sack> Bags=new(6);
+            internal bool Pending;
             internal readonly List<int> Cells=new(8);
             internal (Structure building,float top,int bag,Cut bank)[] Wall;
 
@@ -111,6 +112,7 @@ namespace Siltline
         readonly List<(int first,int last)> exposed=new();
         readonly List<Vector3> crest=new(12);
         readonly List<Sack> next=new(8);
+        readonly List<(Batch batch,Cut cut)> pending=new(Skirmish.PostRingSides);
 
         internal TrenchBanks(Battlefield map) => this.map=map;
 
@@ -146,6 +148,7 @@ namespace Siltline
                 if (batch.Near(hub.Center-pad,hub.Center+pad))
                     foreach (var cut in batch.Cuts) Connect(hub,cut);
             RefreshSteps(before);
+            Flush();
         }
 
         void RefreshSteps(int before)
@@ -153,7 +156,7 @@ namespace Siltline
             for (int i=before;i<steps.Count;i++) Refresh(steps[i].a,steps[i].b);
         }
 
-        internal void Add(Vector2 a,Vector2 b)
+        internal void Add(Vector2 a,Vector2 b,bool deferBanks=false)
         {
             if ((b-a).sqrMagnitude<1e-6f) return;
             Line run=null;
@@ -204,6 +207,19 @@ namespace Siltline
             foreach (var hub in map.TrenchHubs) Connect(hub,added);
             Refresh(a,b,run.Ring ? run : null);
             RefreshSteps(before);
+            if (!deferBanks) Flush();
+        }
+
+        // An outpost digs its entire ring synchronously. Survey each affected bank once at closure.
+        internal void Flush()
+        {
+            foreach (var (batch,cut) in pending)
+            {
+                cut.Pending=false;
+                Survey(cut);
+                batch.Include(cut);
+            }
+            pending.Clear();
         }
 
         void Refresh(Vector2 a,Vector2 b,Line ring=null)
@@ -216,8 +232,9 @@ namespace Siltline
                 foreach (var cut in batch.Cuts)
                 {
                     if (cut.Run!=ring && Battlefield.DistanceToLine(cut.Mid,a,b)>cut.Reach) continue;
-                    Survey(cut);
-                    batch.Include(cut);
+                    if (cut.Pending) continue;
+                    cut.Pending=true;
+                    pending.Add((batch,cut));
                 }
             }
         }

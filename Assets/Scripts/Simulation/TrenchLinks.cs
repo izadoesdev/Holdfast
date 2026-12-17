@@ -488,9 +488,10 @@ namespace Siltline
             for (int i=2;i<=PostRingSides+1;i++)
             {
                 var next=PostRingPoint(hub.Center,yaw,i);
-                Map.Dig(last,next);
+                Map.Dig(last,next,deferBanks:true);
                 last=next;
             }
+            Map.Banks.Flush();
             for (int i=0;i<existing;i++)
                 hub.JoinPost(Map,Map.Cuts[i].a,Map.Cuts[i].b);
         }
