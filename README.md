@@ -56,7 +56,7 @@ the desk shows the next available delivery number. Each booking lasts one trip.
 Your partner in LAN co-op sees the same booking and can change it.
 If they change it first, review the new load in **Aid** before trying again.
 
-All four maps have road and air service. Alder Reach and Frostmill have
+All five maps have road and air service. Alder Reach and Frostmill have
 river routes. Frostmill also has rail service. Road vehicles come to the yard
 in place of the regular truck. For the other routes, a truck handles the
 last leg. Select **Locate** in Aid when a service is on the map to see it
@@ -244,8 +244,8 @@ times stay the same.
 **Start with one FOB, four engineers, one excavator and one loaded supply truck.** Town Control also
 starts you with one six-person infantry squad. By default you have 100
 supplies and no unassigned personnel. A separate convoy unloads 15 seconds in, then every 45 seconds.
-The first delivery brings six people, enough for one rifle squad. On Alder Reach and Frostmill,
-staffing a research lab instead leaves four available. Each later truck brings three people. Researching **Volunteers** adds one person per truck.
+The first delivery brings six people, enough for one rifle squad. On Alder Reach, Frostmill and Red Salt,
+staffing a research lab leaves four available. Each later truck brings three people. Researching **Volunteers** adds one person per truck.
 New units, building staff and casualty replacements draw from that same pool.
 Each truck also brings 90 supplies and up to 360 ammo. Deliveries never dispatch troops automatically.
 
@@ -281,8 +281,8 @@ Losing the dispatch FOB or destination outpost refunds
 unfinished orders. If an exit is blocked or housing runs out, the FOB tries
 again for 30 seconds before refunding the order.
 
-**Base** offers a forward base, an outpost and a medbay. On Alder Reach
-and Frostmill it also offers a research lab. **Defence** has four lines
+**Base** offers a forward base, an outpost and a medbay. On Alder Reach,
+Frostmill and Red Salt it also offers a research lab. **Defence** has four lines
 you can draw on the ground. Trenches take only work time. Sandbags, wire
 and tank traps cost supplies per metre. Click a house to fit a medbay, depot, radio station or
 bunkhouse for one person and half the usual supplies, rounded up.
@@ -972,7 +972,7 @@ the rival and the base objectives. With a check player, run
 `python3 Tools/siltline.py scenario --app "$app" towns` to exercise New battle,
 town navigation and orders, scoring, contestation, the report and rematch.
 
-Run the full checks in the editor via **Siltline → Test FOB Alder**.
+Run the full checks in the editor via **Holdfast → Test FOB Alder**.
 `python3 Tools/siltline.py check Battle` runs one test. The editor's
 `check Bench` measures simulation ticks. The player camera benchmark opens
 a window and waits for five minutes of inactivity first.
@@ -1035,11 +1035,12 @@ Ground textures are CC0 from Poly Haven; see the
 ```sh
 uv venv --python 3.11 .art-env
 uv pip install --python .art-env/bin/python bpy==4.5.17 numpy==1.26.4 pillow==13.0.0 fonttools brotli scipy==1.16.3
-npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsource/barlow-semi-condensed@5.3.1 @fontsource/ibm-plex-sans@5.3.1 @fontsource/ibm-plex-mono@5.3.2
+npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsource/barlow-semi-condensed@5.3.1
 .art-env/bin/python Art/bake.py
 .art-env/bin/python Art/ground.py
 .art-env/bin/python Art/frostmill.py
 .art-env/bin/python Art/uplands.py
+.art-env/bin/python Art/red_salt.py
 .art-env/bin/python Art/icons.py
 .art-env/bin/python Art/hud.py
 .art-env/bin/python Art/sounds.py
@@ -1049,7 +1050,8 @@ Run `.art-env/bin/python Art/hud.py --verify` to check the full sheet, widths
 and licenses without writing. Add any combination of `--maps`, `--marks`,
 `--icons`, `--portraits Command Depot` (omit names for all), `--muster` and
 `--fonts` to check just those regions. Drop `--verify` to repack them.
-Only lettering needs the fonts (`--font-root` can point to another
+The Holdfast crest, application icon and Barlow Semi Condensed lettering share the
+`--fonts` step. Only lettering needs the fonts (`--font-root` can point to another
 `@fontsource` directory). Run `Art/icons.py` before `Art/hud.py --icons`
 when changing the site symbols.
 
@@ -1067,7 +1069,7 @@ infantry faces update both `Art/Muster.png` and its region on the sheet.
 Run `Art/hud.py --portraits --muster` after editing those images by hand.
 A full `Art/hud.py` run rebuilds the sheet, including lettering. Add
 `--sheet-only` to leave widths and licenses alone. After updating the sheet, use
-**Siltline → Refresh field materials** in Unity.
+**Holdfast → Refresh field materials** in Unity.
 
 Rebuild the aid fleet with `Art/bake.py --only free_aid --skip-portraits`.
 `Art/bake.py --free-towns` packs the separate `Art/FreeTowns.blend` collection

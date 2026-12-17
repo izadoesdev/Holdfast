@@ -7,7 +7,9 @@ counts toward a win. Press **F1** for the Field guide or jump to the
 
 ## Starting out
 
-**Install** — Download the [latest release](https://github.com/izadoesdev/Siltline/releases/latest) for your computer. Choose the ZIP or, when offered, the smaller `.tar.xz` archive. Both contain the full game. Extract one archive into an empty folder and open the game. Keep the Windows game files together. The in-game updater handles `.update` files. For browser play, follow the [web instructions](Tools/Web-README.md).
+**Local Mac build** — Open **Holdfast.app**, choose **Single player**, then select **Red Salt** below the four original districts. Choose **Town Control** for the five town flags. Everyone in a LAN match needs the same build.
+
+**Previous public version** — Download the [latest release](https://github.com/izadoesdev/Siltline/releases/latest) for your computer. Choose the ZIP or, when offered, the smaller `.tar.xz` archive. Both contain the full game. Extract one archive into an empty folder and open the game. Keep the Windows game files together. The in-game updater handles `.update` files. For browser play, follow the [web instructions](Tools/Web-README.md).
 
 **Updates** — On Mac and Windows the title screen offers **View update** or **Later**. Choose **Download**, then **Install and restart** when ready. The game shows each step before closing and opens the release notes the first time you run a new version.
 You can leave the menu while the download continues, or pause and resume it
@@ -213,7 +215,7 @@ means the match clock has stopped. **Queue paused** means you can pick
 number of RP you still need. If the lab goes offline, rebuild or retake
 it to continue.
 
-On Alder Reach and Frostmill, build a **Research lab** in a base area.
+On Alder Reach, Frostmill and Red Salt, build a **Research lab** in a base area.
 It takes 90 supplies and two people. On Dry Hollow and White Basin,
 the main FOB provides the lab. [All research branches](README.md#research).
 
