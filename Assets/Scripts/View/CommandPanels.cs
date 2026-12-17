@@ -451,12 +451,13 @@ namespace Siltline
                 float left=r.x+(start==0?18:9)*unit;
                 float right=r.xMax-6;
                 if (play.Mode!=Tool.Select) action=Action.Block;
-                if (Hitbox(r,action,help,id))
+                bool hot=Hitbox(r,action,help,id);
+                if (hot)
                 {
-                    if (action!=Action.Block) hint=Join(link,"  /  ",help);
+                    if (action!=Action.Block) hint=Join(OpenPanel==action?"Close ":"",link,"  /  ",help);
                     Block(left-5,y+11,right-left+10,BarHeight-14,Fade(paper,.10f));
                 }
-                Text(label,left,y+40,13,ice,Type.Heavy,spacing:.45f,max:right-left);
+                Text(label,left,y+40,13,hot && action!=Action.Block?amber:ice,Type.Heavy,spacing:.45f,max:right-left);
                 if (icon>=0)
                 {
                     Icon(icon,left,y+12,18,ice);
