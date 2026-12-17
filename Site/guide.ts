@@ -25,14 +25,14 @@ export type Chapter = {
 export const guide: Chapter = {
   id: "guide", title: "How to play",
   scene: "Two squads and a supply truck at the starting base with the Build menu open.",
-  intro: "Start Town Control on Red Salt with two six-person infantry squads and a loaded supply truck. Send one squad to West Wells and keep the other ready for Salt Market.",
+  intro: "Start Town Control on Red Salt with two six-person infantry squads and a loaded supply truck. Send both squads to West Wells. Each will take a different street.",
   notes: [
     ["Start a battle", "Choose Learn to play for training, or Single player and <kbd>Enter</kbd> to deploy. After a battle, <kbd>Enter</kbd> starts a rematch. New battle returns to setup."],
-    ["Your first order", "Pan with <kbd>WASD</kbd> and scroll to zoom. Click a squad, then right-click a flag beside the score. A left-click just moves the camera."],
+    ["Your first order", "Pan with <kbd>WASD</kbd> and scroll to zoom. Select your squads, then right-click a town beside the score. Left-click to look there."],
     ["Recruit a squad", "Click People and press <kbd>1</kbd> on the Infantry tab. The first delivery brings six people. Free Towns calls its infantry Volunteers."],
     ["Draw a trench", "Press <kbd>T</kbd> and drag near your base. Release on green. Your squad keeps moving while the trench takes shape. <a href='/systems/construction/'>Build and repair</a> directly on the field."],
     ["Check your orders", "Press <kbd>L</kbd> for Radio or <kbd>M</kbd> for the map. A gold order is waiting for a reply."],
-    ["Hold a flag", "Keep infantry alone in the circle for 20 seconds to claim a neutral flag. A contested flag stops scoring."],
+    ["Take a town", "Hold two blocks and lead the town. Each squad needs at least two fit soldiers on foot in its block. Houses and trenches count."],
     ["Pause and recover", "Press <kbd>Space</kbd> to pause for orders and again to let time pass. <kbd>Esc</kbd> cancels a tool. Open Training in the Field guide with <kbd>F1</kbd> to resume or retry skipped steps. Settings → Controls also links to the shortcuts."],
   ],
 }
@@ -42,10 +42,10 @@ export const modes: Chapter = {
   scene: "New battle with Red Salt, four victory conditions and three factions.",
   intro: "Choose between four victory conditions before you deploy.",
   notes: [
-    ["Town Control", "Each uncontested town earns one point per second for its owner. Reach the goal with a lead to win. The default is 4,500 points. A tie plays on."],
-    ["Conquest", "Keep a base and take every enemy base. There’s no time limit."],
-    ["Holdout", "Defend FOB Alder until time runs out. The opposing army must take it before the deadline."],
-    ["Breakthrough", "Take FOB Thorn before time runs out. The opposing army must defend it."],
+    ["Town Control", "Each town has four blocks. Hold at least two and lead the town to earn one point per second. Reach the goal with a lead to win. The default is 4,500."],
+    ["Conquest", "Take the enemy headquarters. If yours falls, another base gives you 90 seconds to retake it. The last army in command wins."],
+    ["Holdout", "Stop a free supply truck and a guard on foot in West Wells. Bring two of the three groups home to Alder. Thorn can intercept them on the road."],
+    ["Breakthrough", "Hold a block in Quarry, Salt Market or Kilns. Get two squads on foot into East Gate’s eastern streets while that route is open. Thorn can cut the route or stop the crossing."],
   ],
 }
 
@@ -149,7 +149,7 @@ export const systems = [
     intro: "People can vault low barriers that vehicles must find a way around.",
     notes: [
       ["On foot", "People can vault low barriers when moving through the district."],
-      ["Transport", "Select infantry and right-click a parked friendly vehicle. Once everyone is aboard, drive to cover and press <kbd>Shift</kbd>+<kbd>U</kbd> to unload. Only people on foot can take a flag."],
+      ["Transport", "Select infantry and right-click a parked friendly vehicle. Once everyone is aboard, drive to cover and press <kbd>Shift</kbd>+<kbd>U</kbd> to unload. Dismount infantry to take a block."],
       ["Turning space", "Give wheeled vehicles room to turn. Leave the delivery lane at your base clear."],
       ["Changing pace", "Hold <kbd>Shift</kbd> and right-click to run. Vehicles keep their normal pace."],
     ],
@@ -182,7 +182,7 @@ export const systems = [
     intro: "Your rival knows a town is contested before anyone reports who is there.",
     notes: [
       ["Shared rules", "The rival commander pays the same prices and receives deliveries on the same schedule."],
-      ["Town Control", "The commander counts groups already on the way before assigning more people to a town."],
+      ["Town Control", "The commander spreads squads across streets, arranges relief and sends a third squad to break a tie."],
       ["Difficulty", "Easy, Regular and Veteran change how quickly the commander reacts and how often it reviews its plans."],
       ["Limited information", "Like you, the rival makes decisions from its own reports and public objectives. Compare both sides’ last seven dispatches after a battle."],
       ["Past results", "In base modes, up to 24 outcomes shape the rival’s decisions near each objective. Failures carry more weight than successes and their influence fades over ten game minutes."],

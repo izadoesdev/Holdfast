@@ -217,12 +217,12 @@ render("/guide/", guide.title, guide.intro, `
         <ol>${steps.map((step,i)=>`<li${i ? "" : ' aria-current="step"'}>${step}</li>`).join("")}</ol>
         <div class="stage">
           <h2>Claim your first town</h2>
-          <p>Choose one of the five towns on the map. Keep infantry alone in the circle for 20 seconds to claim a neutral flag.</p>
-          <button class="band" data-action="send"><span>Send infantry to ${firstTown}</span>${icon("next")}</button>
+          <p>Choose one of the five towns. Send both squads to take separate blocks. Hold each block for 20 seconds without opposition.</p>
+          <button class="band" data-action="send"><span>Send both squads to ${firstTown}</span>${icon("next")}</button>
         </div>
         <div class="stage" hidden>
           <h2>Spend your first delivery</h2>
-          <p>Your squad has orders to reach <strong class="target"></strong>. Your first truck brings 90 supplies and six people. Who gets them?</p>
+          <p>Both squads have orders to reach <strong class="target"></strong>. Your first truck brings 90 supplies and six people. Who gets them?</p>
           <div class="orders">
             <button data-action="squad">Recruit a squad<small>100 supplies · 6 people</small></button>
             <button data-action="bunkhouse">Build a bunkhouse<small>90 supplies · 2 people</small></button>
@@ -299,19 +299,19 @@ const audio = {
 spread(modes, `
   <section class="score">
     <h2>One minute of Town Control</h2>
-    <p>You hold three towns. Your rival holds two.</p>
+    <p>You hold two towns and your rival holds two. What happens at Salt Market?</p>
     <div><span>Blue</span><meter aria-label="Blue points" min="0" max="300" value="180"></meter><b>+180</b></div>
     <div><span>Rival</span><meter aria-label="Rival points" min="0" max="300" value="120"></meter><b>+120</b></div>
     ${choice("Your third town", [
-      ["Held", "Three towns score three points per second. Your lead grows by 60 points each minute."],
-      ["Contested", "A contested flag stops scoring. Both sides now earn two points per second."],
-      ["Empty", "An empty town scores for 45 seconds before going neutral. Your other two keep scoring."],
+      ["Lead 2–1", "You hold the bazaar and caravanserai. A fight on the fourth street leaves your lead intact. You gain 60 points on your rival."],
+      ["Tied 2–2", "Your rival takes the fourth block. Salt Market pays neither army. Both sides earn 120 points from their other towns."],
+      ["Withdraw", "Your squads leave two blocks empty. With nobody challenging, they count for another 45 seconds. You finish the minute 45 points ahead."],
     ])}
   </section>`, `
   <div class="rules">
-    <section class="aside"><h2>Claiming towns</h2><p>One person on foot can claim a neutral flag in 20 seconds. Enemy flags take another 20 seconds to neutralize first.</p>
-    <p>Extra people don’t speed up a claim. A contest freezes both progress and scoring.</p></section>
-    <section class="aside"><h2>Base capture</h2><p>An uncontested capture takes 20 seconds. In Holdout and Breakthrough, choose a deadline of 5, 10, 15, 20 or 30 minutes.</p></section>
+    <section class="aside"><h2>Claiming towns</h2><p>Two fit soldiers in the same squad claim a neutral block in 20 seconds. Allow another 20 seconds to clear enemy control first.</p>
+    <p>Each squad counts in one block. A fight freezes only the block where it happens.</p></section>
+    <section class="aside"><h2>Base capture</h2><p>A raid stalls recruitment. An unguarded base falls in 20 seconds. Only Conquest lets you seize the starting headquarters.</p></section>
   </div>${pager("/guide/", "How to play", "/systems/", "Explore systems")}`)
 
 for (const chapter of systems) {
@@ -339,7 +339,7 @@ render("/districts/", redSalt.name, redSalt.description, `
       <p class="lead">${redSalt.description}</p>
       <div class="notes">
         <section><h2>Starting bases</h2><p>In solo play you start at FOB Alder in the southwest. FOB Thorn is in the northeast.</p></section>
-        <section><h2>Five flags</h2><p>Click a flag beside the score to look there. Right-click with infantry selected to send them. Each uncontested town earns one point per second.</p></section>
+        <section><h2>Five towns</h2><p>Each has four blocks. Select two squads and right-click a town beside the score to spread them across its streets. Left-click to look there.</p></section>
       </div>
     </div>
     <div class="illustration">${zoom(mapPicture, "Red Salt map")}</div>

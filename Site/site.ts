@@ -195,7 +195,7 @@ function walkthrough(lesson: Element) {
     route.setAttribute("x2", x!)
     route.setAttribute("y2", y!)
     for (const marker of towns) marker.setAttribute("aria-pressed", String(marker === town))
-    send.textContent = "Send infantry to " + name
+    send.textContent = "Send both squads to " + name
     lesson.querySelector(".target")!.textContent = name!
   }
   for (const town of towns) town.addEventListener("click", () => selectTown(town))
