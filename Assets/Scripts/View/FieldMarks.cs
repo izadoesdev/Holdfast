@@ -22,6 +22,7 @@ namespace Siltline
         int lineCount, previousLines;
         int legCount, previousLegs;
         int retained;
+        bool recolored;
         int VertexCount => retained+points.Count;
         readonly Mesh mesh;
         readonly Material material;
@@ -66,14 +67,19 @@ namespace Siltline
             retained=0;
         }
 
+        // One dark edge against snow, one light edge against soil.
+        static Color Edge(Color tint,bool fill)
+        {
+            var edge=fill ? tint : ink;
+            edge.a=tint.a;
+            return edge;
+        }
+
         void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color, bool fill=false)
         {
             if (points.Count==0) BeginWriting();
-            // One dark edge against snow, one light edge against soil, using
-            // the same four vertices even when replaying a cached mark.
-            var edge=fill ? color : ink;
             color.a *= fade;
-            edge.a=color.a;
+            var edge=Edge(color,fill);
             points.Add(a); points.Add(b); points.Add(c); points.Add(d);
             colors.Add(edge); colors.Add(color); colors.Add(color); colors.Add(edge);
         }
@@ -92,8 +98,20 @@ namespace Siltline
         {
             var tint=color;
             tint.a*=fade;
-            if (points.Count==0 && start==retained && end>start && colors[start+1].Equals(tint))
+            if (points.Count==0 && start==retained && end>start)
             {
+                // A fade or a new verdict can change only the tint of a stationary mark.
+                if (!colors[start+1].Equals(tint))
+                {
+                    var edge=Edge(tint,fill);
+                    for (int i=start;i<end;i+=4)
+                    {
+                        colors[i]=colors[i+3]=edge;
+                        colors[i+1]=colors[i+2]=tint;
+                    }
+                    Debug.Assert(colors[end-1].Equals(edge) && colors[end-2].Equals(tint));
+                    recolored=true;
+                }
                 retained=end;
                 return;
             }
@@ -499,6 +517,7 @@ namespace Siltline
             previousLines=lineCount;
             previousLegs=legCount;
             ringCount=lineCount=legCount=retained=0;
+            recolored=false;
             points.Clear();
             play.Display.GroundControl();
             if (play.Minimal || play.InAir) { Clear(); return; }
@@ -606,6 +625,7 @@ namespace Siltline
             if (retained>0 && retained==previous.Count)
             {
                 Debug.Assert(points.Count==0 && colors.Count==retained && mesh.vertexCount==retained);
+                if (recolored) mesh.SetColors(colors);
                 (points,previous)=(previous,points);
                 return;
             }
