@@ -137,6 +137,8 @@ namespace Siltline
         internal int PreviewLength { get; private set; }
         public Assignment HoveredWork { get; private set; }
         internal readonly List<Vector2> TrenchPlaces=new();
+        readonly List<Group> trenchSelection=new();
+        (int tick,Vector2 point,(int,int,int) terrain) trenchPreviewAt;
         internal int TrenchNeeded { get; private set; }
         internal bool TrenchFits => TrenchNeeded>0 && TrenchPlaces.Count==TrenchNeeded;
         internal bool ShowTrench => TrenchNeeded>0 && (Mode==Tool.Occupy || aimTrench || Pulse<=0);
@@ -394,6 +396,7 @@ namespace Siltline
             HoveredWork = null;
             TrenchNeeded=0;
             TrenchPlaces.Clear();
+            trenchSelection.Clear();
             Path.Clear();
             OpenRoofs.Clear();
             Message = Invalid = null;
@@ -959,14 +962,18 @@ namespace Siltline
             bool pauseRequested=false;
             if (acceptInput && keyboard!=null && (wasModal || !CommandHeld)) KeyboardOrders(keyboard,ref pauseRequested);
             Settle();
-            TrenchNeeded=0;
-            TrenchPlaces.Clear();
             if (Mode==Tool.Occupy && First==null) Cancel();
             if (Mode==Tool.AimMission && (Selection.Count!=1 || First.Role!=Role.Mortar || !Game.CanOrder(First) || SelectedPerson>=0)) Cancel();
-            if (!InAir && !Modal && First!=null && (!OverHud || aimTrench) &&
+            if (!InAir && !Modal && First!=null && Game.Map.Cuts.Count!=0 && (!OverHud || aimTrench) &&
                 (Mode==Tool.Occupy || aimTrench || Mode==Tool.Select && !Dragging && !Aiming &&
                  HoveredStructure==null && HoveredWork==null))
-                TrenchNeeded=Game.PlanOccupation(Selection,aimTrench ? AimPoint : WorldMouse,TrenchPlaces);
+                PreviewOccupation(aimTrench ? AimPoint : WorldMouse);
+            else if (TrenchNeeded!=0)
+            {
+                TrenchNeeded=0;
+                TrenchPlaces.Clear();
+                trenchSelection.Clear();
+            }
             // Ignore clicks meant for the previous panel or a discarded trench start.
             if (acceptInput && mouse!=null && Menu==before && Modal==wasModal &&
                 controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode==Tool.AirStation,Linking))
@@ -995,7 +1002,7 @@ namespace Siltline
             else if (!Plan.Line) PreviewSite();
             else if (Construction==Works.Trench ? !OverHud : Dragging) PreviewLine();
             else Invalid=OverHud ? null : Game.BuildError(Construction) ?? Game.GroundAt(Construction,WorldMouse);
-            SuggestPlot();
+            if (Mode==Tool.Build || searchIndex!=0) SuggestPlot();
             Builder = Mode==Tool.Build && !OverHud ?
                 BestBuilder(Plan) ?? Game.Worker(Construction,PreviewRoute?[0] ?? BuildPoint) : null;
 
@@ -1184,6 +1191,7 @@ namespace Siltline
         {
             bool staffing=order.Kind is Request.Watch or Request.Medic;
             if (staffing && hud.StationPending) return new Receipt { Error=FieldHud.WaitingForHost };
+            trenchSelection.Clear();
             var result=Lan.Active ? Lan.Submit(order) : order.Apply(Game);
             Diagnostics.Order(order.Kind,result.Error);
             if (result.Pending)
@@ -2781,6 +2789,23 @@ namespace Siltline
             House=house;
             HousePointer=Pointer;
             ReleasePointer();
+        }
+
+        void PreviewOccupation(Vector2 point)
+        {
+            // Orders can reserve posts between ticks. Remote orders bypass Order here.
+            if (!Lan.Active && trenchSelection.Count==Selection.Count &&
+                trenchPreviewAt.Equals((Game.Ticks,point,Game.Map.RefugeTerrain)))
+            {
+                int i=0;
+                while (i<Selection.Count && Selection[i]==trenchSelection[i]) ++i;
+                if (i==Selection.Count) return;
+            }
+            TrenchNeeded=Game.PlanOccupation(Selection,point,TrenchPlaces);
+            trenchSelection.Clear();
+            if (TrenchNeeded==0 || Lan.Active) return;
+            trenchPreviewAt=(Game.Ticks,point,Game.Map.RefugeTerrain);
+            trenchSelection.AddRange(Selection);
         }
 
         void TakeTrench(bool run,Vector2 heading=default)

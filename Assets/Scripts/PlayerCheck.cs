@@ -4328,6 +4328,25 @@ namespace Siltline
             Require(field.TrenchNeeded==6 && field.TrenchFits ? null :
                 $"Trench preview {field.TrenchPlaces.Count}/{field.TrenchNeeded} at {field.WorldMouse-center}, HUD {field.OverHud}");
             Save(lens,target,"OccupyTrench");
+            if (film==null)
+            {
+                field.Act(Action.Pause);
+                yield return null;
+                var posts=field.TrenchPlaces.ToArray();
+                var cursor=field.WorldMouse;
+                int tick=game.Ticks;
+                yield return null;
+                Require(field.Paused && field.TrenchFits && field.TrenchPlaces.SequenceEqual(posts) ?
+                    null : "Stationary trench preview moved on pause");
+                game.Map.Routes.Scenery(cursor,3,Travel.Foot,false);
+                yield return null;
+                Require(field.TrenchNeeded==6 && field.TrenchPlaces.Count==0 ? null : "Blocked posts stayed available on pause");
+                game.Map.Routes.Scenery(cursor,3,Travel.Foot,true);
+                yield return null;
+                Require(game.Ticks==tick && field.TrenchFits && field.TrenchPlaces.SequenceEqual(posts) ?
+                    null : "Reopened posts missing before the next tick");
+                field.Act(Action.Pause);
+            }
             var state=new UnityEngine.InputSystem.LowLevel.MouseState { position=at };
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
             yield return null;
