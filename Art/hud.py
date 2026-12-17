@@ -16,8 +16,6 @@ FIELD = ROOT/"Assets"/"Resources"/"Field"
 # Only the packed sheets belong in the player.
 EDITOR = ROOT/"Assets"/"Editor"
 PORTRAIT_DIR = EDITOR/"Portraits"
-CHART = EDITOR/"Chart.png"
-SNOW_CHART = EDITOR/"SnowChart.png"
 ICONS = EDITOR/"Icons.png"
 FONTS = ROOT/".art-tools"/"node_modules"/"@fontsource"
 PRINT = FIELD/"Print.png"
@@ -96,14 +94,8 @@ def save(image, path):
 
 
 def maps():
-    yield "Alder Reach", (1040,640), load(CHART,(640,512))
-    yield "Frostmill", (1040,2732), load(SNOW_CHART,(560,448))
-    # The desert chart occupies the retired label shadow below the two map dots.
-    yield "RedSalt", (1696,832), load(ROOT/"Art"/"RedSalt.png",(1280,1024)).resize((340,272),Image.Resampling.LANCZOS)
-    # FieldChart.Survey restores the 5:4 aspect at every zoom.
-    for name,y in [("DryHollow",2732),("WhiteBasin",2960)]:
-        image = load(ROOT/"Art"/(name+".png"))
-        yield name, (1612,y), image.resize((430,216),Image.Resampling.LANCZOS)
+    chart = load(ROOT/"Art"/"RedSalt.png",(1280,1024))
+    yield "RedSalt", (1040,640), chart.resize((640,512),Image.Resampling.LANCZOS)
 
 
 def require_cutout(image, name):
@@ -127,6 +119,9 @@ def muster_portraits(path, names=(), sheet=None):
     if sheet is None:
         sheet = load(path,MUSTER_SIZE)
     roles = {name.removeprefix("Bust").removeprefix("Free") for name in names} & set(MUSTER_ROLES)
+    # Keep shared faces in slots with no Free Towns override, including on a full rebuild.
+    if path==FREE_MUSTER and not roles:
+        roles = set(FREE_INFANTRY)
     for i,role in enumerate(MUSTER_ROLES):
         if path==FREE_MUSTER and role not in FREE_INFANTRY:
             continue
