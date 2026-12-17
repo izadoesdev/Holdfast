@@ -15,6 +15,8 @@ namespace Siltline
         readonly List<((Vector2,float,float,int,int) shape,int start,int end)> rings=new(64);
         readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start)> lines=new(64);
         readonly List<((Vector2,Vector2,Vector2,Vector2,int,int) shape,int start,int end)> strips=new(128);
+        readonly List<float> distances=new(128);
+        readonly List<Vector2> banks=new(128);
         (int start,int end) footprint, previousFootprint;
         (Blueprint,Vector2,float,int) sampledPlot;
         Vector3[] corners=new Vector3[128];
@@ -343,17 +345,42 @@ namespace Siltline
             for (int i=1;i<path.Count;i++) Dashes(path[i-1],path[i],stroke*2,color);
         }
 
-        // Share one cross-section at each bend. Limit the mitre to half
-        // of either leg so neighbouring cross-sections can't overlap.
-        static Vector2 Bank(Vector2 run,Vector2 next,float half)
+        // Measure turns over a trench width, independent of mouse sampling.
+        // Keep every original vertex for verdicts and the advancing cut.
+        internal static void Banks(List<Vector2> path,float half,List<float> along,List<Vector2> edges)
         {
-            var along=run.normalized;
-            if (next==Vector2.zero) return Vector2.Perpendicular(along)*half;
-            var tangent=along+next.normalized;
-            var edge=Vector2.Perpendicular(tangent)*(half/Mathf.Max(1,Vector2.Dot(tangent,along)));
-            float reach=Mathf.Abs(Vector2.Dot(edge,along));
-            float limit=Mathf.Min(run.magnitude,next.magnitude)*.5f;
-            return reach>limit ? edge*(limit/reach) : edge;
+            edges.Clear();
+            along.Clear();
+            along.Add(0);
+            for (int i=1;i<path.Count;i++) along.Add(along[^1]+Vector2.Distance(path[i-1],path[i]));
+            float length=along[^1], reach=Mathf.Min(half*2,length);
+            Vector2 At(float d)
+            {
+                if (d<=0) return path[0];
+                if (d>=length) return path[^1];
+                int k=along.BinarySearch(d);
+                if (k>=0) return path[k];
+                k=~k;
+                return Vector2.Lerp(path[k-1],path[k],(d-along[k-1])/(along[k]-along[k-1]));
+            }
+            for (int i=0;i<path.Count;i++)
+            {
+                // Reflect the last part of the stroke so a new, short leg
+                // rotates the tip gradually instead of kicking it sideways.
+                float a=along[i]-reach, b=along[i]+reach;
+                var before=a<0 ? 2*path[0]-At(-a) : At(a);
+                var after=b>length ? 2*path[^1]-At(2*length-b) : At(b);
+                var incoming=(path[i]-before).normalized;
+                var outgoing=(after-path[i]).normalized;
+                var bisector=(incoming+outgoing).normalized;
+                if (bisector==Vector2.zero) bisector=incoming;
+                // Cap the mitre at the reach of a right-angle turn.
+                float scale=half/Mathf.Max(.7071f,Vector2.Dot(bisector,incoming));
+                var edge=Vector2.Perpendicular(bisector)*scale;
+                // On hairpins even the outer ink edge must advance with the stroke.
+                if (i>0) edge=Vector2.MoveTowards(edges[^1],edge,.8f*(along[i]-along[i-1]));
+                edges.Add(edge);
+            }
         }
 
         // Sample along both banks. Save the whole strip, including interior
@@ -408,23 +435,17 @@ namespace Siltline
             float half=plan.Radius;
             bool distant=half<pixel*4;
             float rail=Mathf.Clamp(pen*1.45f,.16f,half*.42f)/half;
-            Vector2 edge=default;
+            if (!distant) Banks(path,half,distances,banks);
             for (int i=1;i<path.Count;i++)
             {
                 var a=path[i-1];
                 var b=path[i];
-                var run=b-a;
-                float length=run.magnitude;
-                if (length<.001f) continue;
-                var start=edge==default ? Vector2.Perpendicular(run/length)*half : edge;
-                edge=Bank(run,i+1<path.Count ? path[i+1]-b : default,half);
+                float length=Vector2.Distance(a,b);
                 if (finished>=length) { finished-=length; continue; }
-                if (finished>0)
-                {
-                    a=Vector2.Lerp(a,b,finished/length);
-                    start=Vector2.Lerp(start,edge,finished/length);
-                    finished=0;
-                }
+                float left=length-finished;
+                float clip=finished/length;
+                a=Vector2.Lerp(a,b,clip);
+                finished=0;
                 var tint=preview && path==play.PreviewRoute ? PreviewColor(i) : color;
                 if (distant)
                 {
@@ -432,6 +453,8 @@ namespace Siltline
                     Trace(a,b,tint,pen);
                     continue;
                 }
+                var edge=banks[i];
+                var start=Vector2.Lerp(banks[i-1],edge,clip);
                 if (preview)
                 {
                     var wash=tint;
@@ -439,23 +462,24 @@ namespace Siltline
                     Strip(a,b,start,edge,-1,1,wash,4);
                     if (tint==risk && (i==1 || PreviewColor(i-1)!=risk)) Blocked((a+b)*.5f);
                 }
-                // A narrow pale lead spans the fraction of a metre in progress.
-                // Only the excavated part disappears, even at a corner or pause.
+                // Keep the same two rails right up to the excavated metre.
+                // The pale lead advances with work between cuts.
                 if (advancing>0)
                 {
-                    float left=Vector2.Distance(a,b);
                     float t=Mathf.Min(1,advancing/left);
                     var front=Vector2.Lerp(a,b,t);
                     var side=Vector2.Lerp(start,edge,t);
-                    Strip(a,front,start,side,-.88f,-.81f,highlight);
-                    Strip(a,front,start,side,.81f,.88f,highlight);
+                    Rails(a,front,start,side,highlight);
                     advancing-=left;
-                    if (advancing>0) continue;
-                    Trace(front-side*.88f,front+side*.88f,highlight,pen);
                     if (t>=1) continue;
                     a=front;
                     start=side;
                 }
+                Rails(a,b,start,edge,tint);
+            }
+
+            void Rails(Vector2 a,Vector2 b,Vector2 start,Vector2 edge,Color tint)
+            {
                 for (int side=-1;side<=1;side+=2)
                 {
                     Strip(a,b,start,edge,side*(1-rail*1.5f),side*(1+rail*.42f),ink);

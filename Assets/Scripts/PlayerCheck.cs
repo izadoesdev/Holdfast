@@ -3455,16 +3455,24 @@ namespace Siltline
             var anchor=squad.Position;
             var nearby=game.Groups[squad.Id];
             int issued=nearby.Issued;
+            var defences=new System.Collections.Generic.List<Assignment>();
             foreach (var type in new[]{ Works.MGNest, Works.Bunker, Works.Outpost })
             {
                 var spot=game.FindSite(game.Company,type,anchor,heading,5);
                 Require(spot.HasValue ? null : "No room for "+type);
                 Require(game.Commission(type,spot.Value,spot.Value,null,heading));
+                var job=game.WorkAt(spot.Value);
+                Require(job!=null && job.Type==type && job.Start==spot.Value ? null : "Wrong site booked for "+type);
+                defences.Add(job);
             }
-            for (int i=0;i<20*40;i++) game.Tick();
-            Require(nearby.Issued==issued && game.Structures.Count(b=>b.BuiltBy==game.Viewer &&
-                (b.Center-anchor).sqrMagnitude<Skirmish.PresenceReach*Skirmish.PresenceReach)>=3 ?
-                null : "Field defences did not finish beside the idle squad");
+            // A finished gun can legitimately call the idle squad to crew it.
+            game.Tick();
+            Require(nearby.Issued==issued && defences.All(w=>w.Done>0) ? null : "Defences did not start independently");
+            for (int i=1;i<40*Production.TicksPerSecond;i++) game.Tick();
+            foreach (var w in defences)
+                Require(w.Progress==1 && !works.Contains(w) && game.Structures.Any(b=>b.BuiltBy==game.Viewer &&
+                    b.Center==w.Start && b.Model==w.Plan.Model && !b.Collapsed) ? null :
+                    $"{w.Type} at {w.Start} unfinished at {w.Progress:P0}, stalled {w.Stalled}, contested {w.Contested}");
             field.Rig.Inspect(anchor,false);
             for (int i=0;i<90;i++) yield return null;
             Save(lens,target,"WorkSizes");
@@ -4629,6 +4637,22 @@ namespace Siltline
             }
             yield return Click(mouse,start);
             var anchor=field.WorldMouse;
+            var along=new System.Collections.Generic.List<float>();
+            var banks=new System.Collections.Generic.List<Vector2>();
+            void CheckBanks(System.Collections.Generic.List<Vector2> path)
+            {
+                float half=Blueprint.Of(Works.Trench).Radius;
+                FieldMarks.Banks(path,half,along,banks);
+                for (int i=1;i<path.Count;i++)
+                {
+                    var run=path[i]-path[i-1];
+                    if (run.sqrMagnitude<.000001f) continue;
+                    // Neither rail may fold back or pinch into the stroke at a turn.
+                    float shift=Vector2.Dot(banks[i]-banks[i-1],run);
+                    Require(Mathf.Abs(shift)<run.sqrMagnitude && banks[i].magnitude>=half-.001f ?
+                        null : $"Trench bank folded at {along[i]:F2} m of {along[^1]:F2} m");
+                }
+            }
             IEnumerator Draw(Vector2 from,Vector2 to,bool held)
             {
                 const int frames=46;
@@ -4636,6 +4660,7 @@ namespace Siltline
                 {
                     Point(mouse,Vector2.Lerp(from,to,i/(float)frames),left:held);
                     yield return null;
+                    if (held && field.PreviewRoute is { Count: >1 } route) CheckBanks(route);
                     if (stroke!=null) yield return stroke.Record();
                 }
             }
@@ -4668,6 +4693,7 @@ namespace Siltline
             int blocked=Array.IndexOf(preview,press);
             Require(field.Invalid!=null && !field.View.LegValid(blocked,false) &&
                 field.View.LegValid(preview.Length-1,false) ? null : "Blocked corner did not preserve the clear tail");
+            CheckBanks(field.PreviewRoute);
             Save(lens,target,"TrenchBlockedBend");
             yield return HoldStroke(36);
             game.Cancel(blocker);
@@ -4682,6 +4708,7 @@ namespace Siltline
             Require(works.Count==pending+1 && group.Issued==order && works[pending].Type==Works.Trench &&
                 works[pending].Path.SequenceEqual(preview) ? null : $"Chained trench changed on release: {field.Message}");
             var trench=works[pending];
+            CheckBanks(trench.Path);
             Point(mouse,new Vector2(8,24));
             yield return null;
             yield return HoldStroke(36);
