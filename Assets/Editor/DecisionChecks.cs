@@ -91,6 +91,7 @@ namespace Siltline.Editor
             IsolatedGuard(vale,field);
             OccupiedHouse(vale,field);
             TownEngineering(vale,field);
+            ForwardWorks(vale,field);
             ObjectiveArrival(vale,field,false);
             ObjectiveArrival(vale,field,true);
             ObjectiveCosts(vale,field);
@@ -536,6 +537,53 @@ namespace Siltline.Editor
             desk.Units[2].Busy=false;
             ai.Think(desk,1401,reviewField:false);
             Require(ai.Fortifying==first,"A blocked plot never reopened");
+        }
+
+        static void ForwardWorks(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
+            var desk=new CommandPost();
+            var force=new Force(-1,vale.home,"Test",0)
+                { Supplies=Skirmish.Price(Works.ForwardBase),Personnel=Skirmish.StaffCost(Works.ForwardBase) };
+            force.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
+            var ai=new Commander(force,vale.relays,towns:new[]{town});
+            int tick=6*60*Production.TicksPerSecond;
+            Direction Plan()
+            {
+                tick+=500;
+                ai.Think(desk,tick,reviewField:false);
+                return ai.Orders.Find(d=>d.Kind==Directive.Build);
+            }
+            for (int i=0;i<3;i++)
+            {
+                Require(Plan().Type==Works.ForwardBase,"A blocked plot skipped the forward base");
+                ai.Placed(false);
+                tick+=800;
+            }
+            var first=Plan();
+            Require(first.Type==Works.ForwardBase && town.Contains(first.Point),"Forward base drifted home");
+            ai.Placed(true);
+            force.AddWork(new Assignment { Type=Works.ForwardBase,Side=-1,Start=first.Point });
+            Require(Plan().Kind!=Directive.Build,"A booking released an outpost or duplicate base");
+            force.Works.Clear();
+            var retry=Plan();
+            Require(retry.Type==Works.ForwardBase && town.Contains(retry.Point),"Cancelled forward work never recovered");
+            ai.Placed(true);
+            var site=new Site { Side=-1,Type=Works.ForwardBase,Position=retry.Point };
+            force.Sites.Add(site);
+            var post=Plan();
+            Require(post.Type==Works.Outpost && Vector2.Distance(post.Point,site.Position)<Town.Radius,
+                "The completed forward base did not anchor its outpost");
+            ai.Placed(true);
+            force.Sites.Add(new Site { Side=-1,Type=Works.Outpost,Position=post.Point });
+            site.Lost=true;
+            town.Advance(true,true);
+            Require(Plan().Kind!=Directive.Build,"Rebuilt a lost forward base on a disputed flag");
+            town.Advance(false,true);
+            var replacement=Plan();
+            Require(replacement.Type==Works.ForwardBase && town.Contains(replacement.Point),
+                "The lost forward base was never restored at the recovered town");
         }
 
         static void TownReports(Vale vale,Battlefield field)

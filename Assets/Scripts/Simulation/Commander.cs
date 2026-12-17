@@ -885,7 +885,8 @@ namespace Siltline
 
         bool Ready(Works type)
         {
-            foreach (var s in own.Sites) if (s.Type == type && !s.Lost) return true;
+            foreach (var s in own.Sites)
+                if (s.Type==type && !s.Lost && (type!=Works.ForwardBase || s!=own.Sites[0])) return true;
             return false;
         }
 
@@ -998,32 +999,35 @@ namespace Siltline
             return point-ahead*18;
         }
 
-        bool NextBuild(float minutes,out Step next,out Vector2 at)
+        bool NextBuild(float minutes,out Step next,out Vector2 at,out int flag)
         {
+            flag=-1;
             at=own.Sites[0].Lost ? own.Depot.Position : home;
             next=default;
-            while (step<program.Length)
+            // Town works can be lost after the programme moves on. Only a
+            // completed site advances these steps, never a crew booking.
+            for (int i=program==townProgram ? 0 : step;i<program.Length;i++)
             {
-                next=program[step];
-                if ((next.Type is Works.Clinic or Works.Research) && Ready(next.Type) ||
-                    next.Type==Works.ForwardBase && own.Bases>1) { ++step; continue; }
-                if (minutes<next.Minutes) return false;
-                if (next.Type==Works.ForwardBase)
+                next=program[i];
+                bool local=program==townProgram && next.Type is (Works.ForwardBase or Works.Outpost);
+                if (i<step && !local) continue;
+                if ((local || next.Type is Works.Clinic or Works.Research) && Ready(next.Type) ||
+                    !local && next.Type==Works.ForwardBase && own.Bases>1)
                 {
-                    if (towns.Count>0)
-                    {
-                        if (!TownBase(out at)) return false;
-                    }
-                    else
-                    {
-                        if (secured==0) return false;
-                        at=ForwardSite();
-                    }
+                    if (i==step) ++step;
+                    continue;
                 }
-                else if (next.Type==Works.Outpost && towns.Count>0)
+                if (minutes<next.Minutes) return false;
+                if (local)
                 {
-                    foreach (var site in own.Sites)
-                        if (site.Type==Works.ForwardBase && !site.Lost) at=site.Position;
+                    foreach (var work in own.Works) if (work.Type==next.Type) return false;
+                    flag=TownSite(next.Type,out at);
+                    if (flag<0) return false;
+                }
+                else if (next.Type==Works.ForwardBase)
+                {
+                    if (secured==0) return false;
+                    at=ForwardSite();
                 }
                 at+=ahead*next.Ahead+side*next.Side;
                 return true;
@@ -1195,7 +1199,7 @@ namespace Siltline
                 foreach (var w in own.Works)
                     if (w.Type==PostType && (w.Start-objective).sqrMagnitude<25*25) { needsPost=false; break; }
             bool room=own.Works.Count<2, retry=tick>=retryConstruction && room && (!own.OpenCountry || !saveForUnit);
-            bool due=NextBuild(minutes,out var next,out var at);
+            bool due=NextBuild(minutes,out var next,out var at,out int flag);
             // Make room for reinforcements and research before the next
             // optional purchase. A report-driven response keeps its budget.
             // In Town Control the first truck can send a second squad straight
@@ -1223,9 +1227,10 @@ namespace Siltline
             // One new job at a time, so the crews aren't spread thin.
             else if (build && own.Supplies>=budget && own.Personnel>=Blueprint.Of(next.Type).Staff)
             {
+                fortifying=flag;
                 if (Blueprint.Of(next.Type).Line)
                     Orders.Add(Direction.Line(next.Type,new List<Vector2>{ at-side*next.Span*.5f, at+side*next.Span*.5f }));
-                else Orders.Add(Direction.Build(next.Type,at,facing));
+                else Orders.Add(Direction.Build(next.Type,at,flag>=0 && next.Type==Works.Outpost ? facing+180 : facing));
             }
             // Reserve staff and supplies for this tick's build first. Compare
             // affordable offers only, counting queued as well as active units.
@@ -1358,6 +1363,7 @@ namespace Siltline
         {
             foreach (var type in rebuildOrder)
             {
+                if (type==Works.ForwardBase && program==townProgram) continue;
                 // A lab job can be cancelled before it becomes a site. Retry
                 // it like a captured lab once the opening plan has moved on.
                 bool lost=type==Works.Research && step>0, standing=false;

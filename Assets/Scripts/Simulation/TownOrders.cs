@@ -20,19 +20,33 @@ namespace Siltline
             new Step(Works.Clinic,-4,13,7,90)
         };
 
-        bool TownBase(out Vector2 point)
+        int TownSite(Works type,out Vector2 point)
         {
             point=home;
+            int choice=-1;
             float nearest=float.PositiveInfinity;
-            foreach (var town in towns)
+            for (int i=0;i<towns.Count;i++)
             {
-                if (!town.SecureFor(own.Side)) continue;
+                var town=towns[i];
+                if (!town.SecureFor(own.Side) || now<fortifyAfter[i] || townReports[i].approach.HasValue ||
+                    ArmourCovers(town.Center)) continue;
                 float distance=(town.Center-home).sqrMagnitude;
                 if (distance>=nearest) continue;
+                if (type==Works.Outpost)
+                {
+                    Site anchor=null;
+                    foreach (var site in own.Sites)
+                        if (site!=own.Sites[0] && site.Type==Works.ForwardBase && !site.Lost && site.Capture==0 &&
+                            (site.Position-town.Center).sqrMagnitude<=Skirmish.PresenceReach*Skirmish.PresenceReach)
+                        { anchor=site; break; }
+                    if (anchor==null) continue;
+                    point=anchor.Position;
+                }
+                else point=town.Center+(home-town.Center).normalized*15;
                 nearest=distance;
-                point=town.Center+(home-town.Center).normalized*15;
+                choice=i;
             }
-            return nearest<float.PositiveInfinity;
+            return choice;
         }
 
         // Map each remembered contact to one public objective. Do not use
