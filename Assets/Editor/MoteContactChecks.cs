@@ -48,6 +48,23 @@ namespace Siltline.Editor
             finally { UnityEngine.Object.DestroyImmediate(mesh); UnityEngine.Object.DestroyImmediate(smoke); }
         }
 
+        static void WallOpacity()
+        {
+            var colors=new Color32[20];
+            var runs=new List<(int start,int end)>();
+            void Set(int q,byte alpha) => FieldEffects.WallAlpha(colors,q*4,alpha,runs);
+            Set(1,0);
+            Check(runs.Count==0,"an invisible scar queued another upload");
+            Set(1,230); Set(2,150); Set(4,210); Set(0,90);
+            Check(runs.Count==3 && runs[0]==(4,10) && runs[1]==(16,18) && runs[2]==(0,2) &&
+                colors[4].a==230 && colors[5].a==230 && colors[6].a==0 && colors[8].a==150,
+                "wall tint crossed a clean quad, wrapped through the ring or colored its rim");
+            runs.Clear();
+            Set(1,230); Set(2,0); Set(2,0);
+            Check(runs.Count==1 && runs[0]==(8,10) && colors[8].a==0 && colors[9].a==0,
+                "a changed wall hid an unrelated mark or resent an unchanged one");
+        }
+
         static void FrameEvents()
         {
             const int end=500;
@@ -324,6 +341,7 @@ namespace Siltline.Editor
 
         public static void Run()
         {
+            WallOpacity();
             FrameEvents();
             BurstMotion();
             SmokeOrder();
