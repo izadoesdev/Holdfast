@@ -172,23 +172,57 @@ namespace Siltline
 
         internal enum Passage { Separate, Clear, Blocked }
 
-        internal Passage PassageTo(Battlefield map,Vector2 from,Vector2 to,List<Vector2> path)
+        // A preview has one fixed destination. Keep the two reverse searches independent
+        // and start each only if a member needs more than a direct join.
+        internal sealed class PostSearch
         {
-            if (Plan(map,from,to,path)) return Passage.Clear;
+            internal readonly TrenchWalk Floor=new();
+            internal bool Started,FloorStarted;
+            internal void Reset() => Started=FloorStarted=false;
+        }
+
+        bool Joined(Battlefield map,Vector2 from,bool floorOnly)
+        {
+            const float radius=Battlefield.TrenchFloorRadius;
+            var low=Vector2Int.CeilToInt((from-Vector2.one*radius)*SamplesPerMetre);
+            var high=Vector2Int.FloorToInt((from+Vector2.one*radius)*SamplesPerMetre);
+            // The exact, possibly off-grid root was already tested by the direct join.
+            for (int y=low.y;y<=high.y;y++)
+            for (int x=low.x;x<=high.x;x++)
+            {
+                var key=new Vector2Int(x,y);
+                if (!parent.ContainsKey(key)) continue;
+                var point=Point(key);
+                if ((point-from).sqrMagnitude<=radius*radius &&
+                    (floorOnly ? OnFloor(map,from,point) : Open(map,from,point))) return true;
+            }
+            return false;
+        }
+
+        internal Passage PassageTo(Battlefield map,Vector2 from,Vector2 to,List<Vector2> path,PostSearch posts=null)
+        {
+            if (Plan(map,from,to,path,posts:posts)) return Passage.Clear;
             if (map.CutWeight(from)<Battlefield.TrenchFloor || map.CutWeight(to)<Battlefield.TrenchFloor)
                 return Passage.Separate;
             // Only a gap in the excavation permits a crossing over open ground.
             if (!map.Routes.Free(to,Travel.Foot) || OnFloor(map,from,to)) return Passage.Blocked;
-            Begin(to);
+            var floor=posts?.Floor ?? this;
+            if (posts==null || !posts.FloorStarted)
+            {
+                floor.Begin(to);
+                if (posts!=null) posts.FloorStarted=true;
+            }
+            else if (floor.Joined(map,from,true)) return Passage.Blocked;
             const float radius=Battlefield.TrenchFloorRadius;
-            while (Next(map,out _,out var point,floorOnly:true))
+            while (floor.Next(map,out _,out var point,floorOnly:true))
                 if ((point-from).sqrMagnitude<=radius*radius && OnFloor(map,from,point)) return Passage.Blocked;
             return Passage.Separate;
         }
 
         // Search back from the exact destination. Only straighten a bend if the
         // entire shortcut is both on the floor and clear of foot obstacles.
-        internal bool Plan(Battlefield map,Vector2 from,Vector2 to,List<Vector2> path,RoadUser obstacle=null,Vector2? body=null)
+        internal bool Plan(Battlefield map,Vector2 from,Vector2 to,List<Vector2> path,RoadUser obstacle=null,Vector2? body=null,
+            PostSearch posts=null)
         {
             if (map.CutWeight(from)<Battlefield.TrenchFloor || map.CutWeight(to)<Battlefield.TrenchFloor ||
                 obstacle!=null && obstacle.Contains(to) || body.HasValue && !ClearsBody(to,to,body.Value) ||
@@ -199,7 +233,12 @@ namespace Siltline
                 path?.Add(to);
                 return true;
             }
-            Begin(to);
+            if (posts==null || !posts.Started)
+            {
+                Begin(to);
+                if (posts!=null) posts.Started=true;
+            }
+            else if (Joined(map,from,false)) return true;
             float join=body.HasValue ? Skirmish.BodyGap+1f/SamplesPerMetre : Battlefield.TrenchFloorRadius;
             while (Next(map,out var key,out var point,obstacle,body))
             {
@@ -548,6 +587,7 @@ namespace Siltline
         const int SamplesPerMetre=TrenchWalk.SamplesPerMetre;
         readonly Dictionary<Vector2Int,Vector2> trenchLine=new();
         readonly TrenchWalk trenchPaths=new();
+        readonly TrenchWalk.PostSearch postSearch=new();
         readonly List<Vector2> reservedLine=new();
         readonly List<Vector2> postOptions=new();
         int indexedCuts;
@@ -788,6 +828,7 @@ namespace Siltline
 
         bool CanReachPosts(List<Group> selection,Vector2 post)
         {
+            postSearch.Reset();
             foreach (var g in selection)
             {
                 if (!CanTakePosts(g)) continue;
@@ -796,7 +837,7 @@ namespace Siltline
                     if (person.Condition is Condition.Dead or Condition.Unable) continue;
                     var from=person.Building>=0 ? Structures[person.Building].Door : person.Position;
                     if (!Map.Routes.Nearest(from,Travel.Foot,out var open)) return false;
-                    var route=trenchPaths.PassageTo(Map,open,post,null);
+                    var route=trenchPaths.PassageTo(Map,open,post,null,postSearch);
                     if (route==TrenchWalk.Passage.Blocked ||
                         route==TrenchWalk.Passage.Separate && !Map.Routes.Reachable(open,post,Travel.Foot)) return false;
                 }

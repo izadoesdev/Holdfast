@@ -245,13 +245,32 @@ namespace Siltline.Editor
             }
             Check(previous==reported.Destination,"missing the new approach on the map");
             var link=bend+rise*2.5f;
+            var shared=new TrenchWalk();
+            var single=new TrenchWalk();
+            var batch=new TrenchWalk.PostSearch();
+            void CheckJoins(TrenchWalk.Passage expected)
+            {
+                // Visit the isolated stub between two joins to an off-grid destination.
+                var post=bend+rise*2+Vector2.right*2.11f;
+                var first=bend+rise*3+Vector2.right*2;
+                batch.Reset();
+                foreach (var origin in new[]{first,stub,closed-Vector2.right*4,first})
+                {
+                    var fresh=single.PassageTo(map,origin,post,null);
+                    Check(fresh==(origin==stub ? TrenchWalk.Passage.Separate : expected) &&
+                        shared.PassageTo(map,origin,post,null,batch)==fresh,"shared trench search changed a join");
+                }
+            }
+            CheckJoins(TrenchWalk.Passage.Clear);
             map.Routes.Scenery(link,1,Travel.Foot,false);
+            CheckJoins(TrenchWalk.Passage.Blocked);
             game.UpdateCourse(reported);
             Check(reported.Course.Count==0,"closing the link left the previous course on the map");
             game.UpdateCourse(reported);
             Check(reported.Course.Count==0 && !game.OccupyTrench(selected,posts,false),
                 "drew or accepted an exposed shortcut around the closed link");
             map.Routes.Scenery(link,1,Travel.Foot,true);
+            CheckJoins(TrenchWalk.Passage.Clear);
             game.UpdateCourse(reported);
             Check(reported.Course.Count>0 && reported.Course[^1]==reported.Destination,
                 "reopening the link did not restore the route");
