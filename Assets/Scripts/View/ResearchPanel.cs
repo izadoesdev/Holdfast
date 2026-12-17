@@ -429,7 +429,9 @@ namespace Siltline
                 Block(x+size*i/6,art.y,1,pictureHeight,Fade(steel,.23f));
                 Block(x,art.y+pictureHeight*i/6,size,1,Fade(steel,.23f));
             }
-            Portrait(picture,x,art.y,size,locked && !hot?.72f:1);
+            bool reaper=study.Id==Tech.Reaper;
+            if (reaper) ReaperArt(new Vector2(x+size*.5f,art.y+pictureHeight*.4f),size/130,locked && !hot);
+            else Portrait(picture,x,art.y,size,locked && !hot?.72f:1);
             float inset=compact?9:12;
             float left=r.x+inset;
             float room=r.width-2*inset;
@@ -437,7 +439,8 @@ namespace Siltline
             Shade(new Rect(r.x,art.yMax-fade,r.width,fade),Fade(ink,0),ink,true);
             float icon=shortCard?15:compact?19:23;
             float iconY=art.y+(shortCard?4:8);
-            Icon(Insignia(subject),left,iconY,icon,tone);
+            if (reaper) Wings(new Vector2(left+icon*.5f,iconY+icon*.5f),icon,tone);
+            else Icon(Insignia(subject),left,iconY,icon,tone);
             if (!learned)
             {
                 var duration=Minutes(running?f.StudySecondsLeft:study.Seconds);
