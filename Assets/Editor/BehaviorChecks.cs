@@ -40,6 +40,7 @@ namespace Siltline.Editor
             ShellWindow(flat,"Bunker");
             ShellWindow(flat,"MGNest");
             HullBlast(flat,start);
+            BlastWitness(flat,start);
             BlastRecovery(flat,start);
             Priorities(flat,start);
             OpenGround(flat,start);
@@ -996,6 +997,22 @@ namespace Siltline.Editor
                     hull.ImpactWeapon==Weapon.Cannon && near.InjuryTick==game.Ticks &&
                     behind.Injuries==0 && behind.Strain<near.Strain,role+" lost the hull reaction or exposed the wrong side");
             }
+        }
+
+        static void BlastWitness(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            foreach (var team in game.Teams(1)) team.Isolated=true;
+            var observer=game.StageCheck(1,Role.Tank,at).Leader;
+            observer.Position=at;
+            var bags=at+Vector2.right*3;
+            game.Map.Fence(Works.Sandbags,bags-Vector2.up*5,bags+Vector2.up*5);
+            var point=at+Vector2.right*4;
+            var high=point.World(game.Map.Elevation(point)+2.1f);
+            Check(!game.SeenBlast(high-Vector3.up*2,1) && game.SeenBlast(high,1),
+                "burst visibility ignored the height of the impact above the bags");
+            observer.Team.Isolated=true;
+            Check(!game.SeenBlast(high,1) && !game.AirSeesPoint(high),"burst remained visible without a witness");
         }
 
         static void BlastRecovery(Vale flat,Vector2 at)

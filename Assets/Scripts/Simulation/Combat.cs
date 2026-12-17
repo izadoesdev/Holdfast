@@ -1105,7 +1105,7 @@ namespace Siltline
                 var other=Picture(-round.Side);
                 if (!spotted && other!=null)
                 {
-                    if (SeenBlast(round.Landing.Ground(),building,-round.Side))
+                    if (SeenBlast(round.Landing+Vector3.up,-round.Side,building))
                         other.Grenades.Add(new Grenade(round.Landing,round.Landing,0,round.Tick));
                     else ++other.UnseenBursts;
                 }
@@ -1433,12 +1433,14 @@ namespace Siltline
 
         static int KeyDelay(Person p) => p.Key*17%91;
 
-        bool SeenBlast(Vector2 at,Structure building,int side)
+        internal bool SeenBlast(Vector3 point,int side,Structure building=null)
         {
+            var at=point.Ground();
+            float height=point.y-Map.SightBase(at,building)-(building?.Floor ?? 0);
             foreach (var team in Teams(side))
                 if (!team.Isolated && !team.Safe)
                     foreach (var p in team.People)
-                        if (p.Mobile && new Look(p,Ticks,true).Sees(Map,at,1,building)) return true;
+                        if (p.Mobile && new Look(p,Ticks,true).Sees(Map,at,height,building)) return true;
             return false;
         }
 

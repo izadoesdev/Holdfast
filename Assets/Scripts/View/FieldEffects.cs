@@ -1857,8 +1857,10 @@ namespace Siltline
             switch (shot.Strike)
             {
                 case Strike.Armor:
-                    if (hull==null || !InView(camera,point)) return;
-                    HullStrike(camera,shot,hull,face,along,born);
+                    if (!InView(camera,point)) return;
+                    if (hull!=null) HullStrike(camera,shot,hull,face,along,born);
+                    // A visible burst need not reveal a vehicle that has dropped out of sight.
+                    else if (shot.Charge!=null && field.ShowsBlast(point)) Blast(camera,point,born,size,reach);
                     return;
                 case Strike.Wall:
                     if (WallMark(field,shot,size,out var at,out var normal))

@@ -1978,6 +1978,8 @@ namespace Siltline
         internal bool RevealEnemies { get => revealEnemies && !AirFeed; set => revealEnemies=value; }
         internal bool ShowsLaunch(in Shot shot) => (shot.Seen || RevealEnemies) &&
             (!AirFeed || shot.Side==game.Viewer || InSight.Contains(shot.Shooter));
+        internal bool ShowsBlast(Vector3 point) => RevealEnemies ||
+            (AirFeed ? game.AirSeesPoint(point) : game.SeenBlast(point,game.Viewer));
         internal IReadOnlyList<Grenade> GrenadePoses => RevealEnemies ? game.AllGrenades : game.Grenades;
         internal static bool ShowsSite(Site site,int viewer,bool revealEnemies) =>
             site.Host?.Collapsed!=true && (site.Side==viewer || revealEnemies || site.Seen);

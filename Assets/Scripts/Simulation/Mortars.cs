@@ -258,7 +258,8 @@ namespace Siltline
         {
             var round=shells[index];
             var at=landing.Ground();
-            bool spotted=Picture(-round.Side)!=null && (SeenBlast(at,building,-round.Side) || Near(at,-round.Side,30));
+            // The flash is above the landing surface, including when it sits on a roof.
+            bool spotted=Picture(-round.Side)!=null && (SeenBlast(landing+Vector3.up,-round.Side) || Near(at,-round.Side,30));
             shells[index]=round.Seen(round.Side>0 || spotted,landing);
             if (thornView!=null) thornView.Shells[index]=thornView.Shells[index].Seen(round.Side<0 || spotted,landing);
             Burst(landing,round.Side,building);
