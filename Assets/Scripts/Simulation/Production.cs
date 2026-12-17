@@ -492,21 +492,79 @@ namespace Siltline
             return before-stores;
         }
 
+        public const int InfantryReach=35;
+
+        static bool ReloadInfantry(Person p,Profile member,ref int stores,int budget)
+        {
+            int cost=member.RoundCost;
+            int rounds=Mathf.Min(member.PersonalStores-p.Ammo,Mathf.Min(stores,budget)/cost);
+            if (rounds<=0) return false;
+            stores-=rounds*cost;
+            p.Ammo+=rounds;
+            return true;
+        }
+
+        static bool LocalStock(Force f,Site site,Vector2 at,int reach) =>
+            site.Side==f.Side && StockInReach(site,at,reach) && ServiceOpen(site);
+
+        static bool IssueLocalAmmo(Section s,int turn,ref int issued,bool dry)
+        {
+            if (!s.Stats.Human || s.Wiped || s.Safe || s.Isolated) return false;
+            for (int i=0;i<s.People.Length;i++)
+            {
+                var p=s.People[(i+turn)%s.People.Length];
+                if (!p.Mobile || dry && p.Ammo!=0) continue;
+                var member=s.Stats.Member(p.Slot);
+                if (p.Ammo>=member.PersonalStores) continue;
+                int slot=1<<p.Slot;
+                int paid=(issued & slot)!=0 ? member.RoundCost : 0;
+                int budget=dry ? member.RoundCost : Person.Refill-paid;
+                if (budget<member.RoundCost) continue;
+                foreach (var site in s.Company.Sites)
+                {
+                    if (!LocalStock(s.Company,site,p.Position,InfantryReach) ||
+                        !ReloadInfantry(p,member,ref site.Ammo,budget)) continue;
+                    issued|=slot;
+                    if (dry) return true;
+                    break;
+                }
+            }
+            return false;
+        }
 
         // Half-second stock transfers. A truck on a line reserves its load
         // for the chosen recipient. Unassigned trucks still serve nearby units.
         internal void Distribute(Force f)
         {
             roadsCounted=false;
-            int depotReach=f.ResupplyReach;
-            foreach (var s in Teams(f.Side))
+            var teams=Teams(f.Side);
+            foreach (var s in teams)
+                if (s.Supply!=null) AdvanceSupply(s,s.Supply);
+
+            // Share even the last delivery one dry weapon per squad at a time.
+            // Track paid slots through top-ups and reserve draws this tick only.
+            int turn=Ticks/10;
+            System.Span<int> issued=stackalloc int[teams.Count];
+            issued.Clear();
+            bool again;
+            do
             {
-                if (s.Supply!=null)
+                again=false;
+                for (int i=0;i<teams.Count;i++)
                 {
-                    AdvanceSupply(s,s.Supply);
-                    continue;
+                    var s=teams[(i+turn)%teams.Count];
+                    again|=IssueLocalAmmo(s,turn,ref issued[s.Id],dry:true);
                 }
-                if (s.Wiped || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
+            } while (again);
+            for (int i=0;i<teams.Count;i++)
+            {
+                var s=teams[(i+turn)%teams.Count];
+                IssueLocalAmmo(s,turn,ref issued[s.Id],dry:false);
+            }
+
+            foreach (var s in teams)
+            {
+                if (s.Supply!=null || s.Wiped || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
                 bool freight=s.Stats.Cargo>0;
                 bool vehicle=!s.Stats.Human;
                 if (vehicle && s.Leader.TravelPending) continue;
@@ -515,7 +573,7 @@ namespace Siltline
                     var at=s.Position;
                     foreach (var depot in f.Sites)
                     {
-                        if (depot.Lost || !StockInReach(depot,at,depotReach)) continue;
+                        if (!LocalStock(f,depot,at,f.ResupplyReach)) continue;
                         if (ReceiveStores(s,ref depot.Ammo,freight?FreightRate:18,true)==0) continue;
                         if (vehicle) s.BeginTransfer(Ticks);
                         break;
@@ -536,18 +594,9 @@ namespace Siltline
                 if (vehicle) continue;
                 for (int i=0;i<s.People.Length && s.Reserve>0;i++)
                 {
-                    var p=s.People[(i+Ticks/10)%s.People.Length];
-                    var member=s.Stats.Member(p.Slot);
-                    int limit=member.PersonalStores;
-                    if (!p.Mobile || p.Ammo>=limit || (p.Position-s.Position).sqrMagnitude>=225) continue;
-                    int cost=member.RoundCost;
-                    if (cost>1)
-                    {
-                        if (s.Reserve<cost) continue;
-                        s.Reserve-=cost;
-                        ++p.Ammo;
-                    }
-                    else Transfer(ref s.Reserve,ref p.Ammo,limit,Person.Refill);
+                    var p=s.People[(i+turn)%s.People.Length];
+                    if (!p.Mobile || (issued[s.Id] & (1<<p.Slot))!=0 || DistanceSquared(p.Position,s.Position)>=225) continue;
+                    ReloadInfantry(p,s.Stats.Member(p.Slot),ref s.Reserve,Person.Refill);
                 }
             }
         }

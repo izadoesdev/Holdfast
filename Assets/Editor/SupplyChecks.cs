@@ -31,6 +31,7 @@ namespace Siltline.Editor
             TruckLoss();
             SeparateRoutes();
             PersonalLoads();
+            LocalInfantry();
             PartialPickup();
             Automatic();
             PartialLoad();
@@ -122,6 +123,46 @@ namespace Siltline.Editor
             team.Reserve=1;
             game.Distribute(side);
             Require(partner.Ammo==normal && team.Reserve==0,"Partner could not use the last single store");
+        }
+
+        static void LocalInfantry()
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            var (post,guard)=RunnerPost(game,stocked:true);
+            Advance(game,20);
+            Require(guard.Leader.Inside && guard.Leader.PostedAt==post,"Guard never reached its outpost");
+            foreach (var site in f.Sites) site.Ammo=0;
+            var truck=game.Sections(1)[2];
+            truck.Leader.Position=truck.Leader.Previous=post.Position+Vector2.up*12;
+            Require(truck.Supply==null && !truck.Leader.TravelPending,"Post needs an idle truck competing for stores");
+            truck.Reserve=0;
+            var line=game.StageCheck(1,Role.Line,post.Position+Vector2.right*55);
+            var near=line.People[1];
+            var far=line.People[2];
+            line.Leader.Position=post.Position+Vector2.right*55;
+            near.Position=post.Position+Vector2.right*35;
+            far.Position=post.Position+Vector2.right*36;
+            line.Reserve=line.Leader.Ammo=near.Ammo=far.Ammo=0;
+            guard.Reserve=guard.People[0].Ammo=guard.People[1].Ammo=0;
+            post.Ammo=2;
+            game.Distribute(f);
+            Require(post.Ammo==0 && truck.Reserve==0 && guard.People[0].Ammo+guard.People[1].Ammo==1 && near.Ammo==1 &&
+                line.Reserve==0 && line.Leader.Ammo==0 && far.Ammo==0,"Last two stores missed a squad or reached a remote member");
+
+            var at=game.StageCheck(1,Role.AntiArmor,post.Position+Vector2.right*28);
+            at.Leader.Ammo=at.Reserve=0;
+            at.Leader.Position=post.Position+Vector2.right*28;
+            int cost=at.Stats.RoundCost;
+            post.Ammo=cost+3*Person.Refill;
+            post.Capture=1;
+            game.Distribute(f);
+            Require(post.Ammo==cost+3*Person.Refill && at.Leader.Ammo==0,"A contested post issued stores");
+            post.Capture=0;
+            game.Distribute(f);
+            Require(at.Leader.Ammo==1 && at.Reserve==0 && near.Ammo==1+Person.Refill &&
+                guard.People[0].Ammo+guard.People[1].Ammo==1+2*Person.Refill && post.Ammo==0 && truck.Reserve==0 &&
+                far.Ammo==0 && line.Leader.Ammo==0,"Reopened post mischarged a launcher or refilled beyond reach");
         }
 
         static void PartialPickup()
