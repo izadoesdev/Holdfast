@@ -754,9 +754,17 @@ namespace Siltline.Editor
             mate.Dragging=false;
             Require(group.Activity=="Dragging casualty" && FieldHud.Status(group.People[1])=="Dragging",
                 "March obscured an evacuation or the card read a live gesture");
-            mate.Duty=Duty.Assisting;
+            Require(game.Map.Routes.Nearest(game.Map.Yard,Travel.Foot,out var aidPoint),"No aid station on the apron");
+            mate.Position=mate.Previous=aidPoint;
+            var patient=new Person("Patient",team,aidPoint,2,2) { Health=Condition.Injured };
+            mate.Assist(game.Map,patient,tick:22);
             group.People[1]=new PersonReport(mate,22);
-            Require(group.Activity=="Giving aid","An interruption stayed stuck on the previous duty");
+            Require(group.Activity=="Going to help" && FieldHud.Status(group.People[1])=="To aid",
+                "A new aid assignment kept the previous dragging report");
+            mate.Step(game.Map,23);
+            group.People[1]=new PersonReport(mate,23);
+            Require(group.Activity=="Giving aid" && FieldHud.Status(group.People[1])=="Helping",
+                "First aid contact did not replace the approach report");
             point.Duty=Duty.Waiting;
             point.Stalled=true;
             var stalled=new PersonReport(point,23);

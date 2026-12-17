@@ -894,6 +894,7 @@ namespace Siltline
         {
             readonly FieldGame field;
             readonly FieldHud hud;
+            readonly Canvas canvas;
             readonly Camera lens;
             readonly RenderTexture target;
             readonly List<Vector2> plots=new();
@@ -910,6 +911,7 @@ namespace Siltline
             {
                 this.field=field;
                 this.hud=hud;
+                canvas=hud.canvas;
                 this.lens=lens;
                 this.target=target;
             }
@@ -920,7 +922,7 @@ namespace Siltline
                 Require(Flag("-capture-detail") && (selection=="all" || chapters.Contains(selection)) ? null :
                     "Use -capture-detail -infantry-watch all or "+string.Join(", ",chapters));
                 field.enabled=false;
-                hud.canvas.enabled=false;
+                canvas.enabled=false;
                 field.Act(Action.District,(int)District.Alder);
                 foreach (string chapter in chapters)
                 {
@@ -1029,7 +1031,7 @@ namespace Siltline
                             if (pose.Shouldered) state+=" / carried";
                             if (pose.BeingDragged) state+=" / dragged";
                             if (pose.LimbLoss!=LostLimb.None) state+=" / "+pose.LimbLoss;
-                            if (hud.canvas.enabled)
+                            if (canvas.enabled)
                             {
                                 hud.SetVerticesDirty();
                                 // Batch URP can skip the canvas in a film. Keep the
@@ -1679,7 +1681,7 @@ namespace Siltline
                 var observer=game.StageCheck(1,Role.Line,at-axis*7);
                 foreach (var p in red.People.Concat(observer.People)) p.NextRound=int.MaxValue;
                 foreach (var p in red.People) { p.Wound(p.Slot>=3,game.Ticks); p.Strain=1; }
-                hud.canvas.enabled=true;
+                canvas.enabled=true;
                 yield return Take("Surrender",observer.Leader,t=>
                 {
                     if (!red.Safe) foreach (var p in red.People) p.Strain=1;
@@ -1689,7 +1691,7 @@ namespace Siltline
                         0=>true,1=>red.BreakingSince>=0,2=>red.Surrendered,
                         3=>game.Headquarters.WhiteFlags.Count>0,_=>game.Headquarters.WhiteFlags.Count==0
                     });
-                hud.canvas.enabled=false;
+                canvas.enabled=false;
             }
         }
 

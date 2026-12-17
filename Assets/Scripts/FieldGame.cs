@@ -1033,8 +1033,7 @@ namespace Siltline
             bool pauseRequested=false;
             if (readKeys) KeyboardOrders(keyboard,drawers,ref pauseRequested);
             Settle();
-            if ((Mode==Tool.Occupy && First==null) || (Mode==Tool.ForceTarget && !CanAim())) Cancel();
-            if (Mode==Tool.AimMission && (Selection.Count!=1 || First.Role!=Role.Mortar || !Game.CanOrder(First) || SelectedPerson>=0)) Cancel();
+            ValidateOrderTool();
             if (!InAir && !Modal && First!=null && Game.Map.Cuts.Count!=0 && !OverHud &&
                 (Mode==Tool.Occupy || aimTrench || Mode==Tool.Select && !Dragging && !Aiming &&
                  HoveredStructure==null && HoveredWork==null))
@@ -1132,6 +1131,7 @@ namespace Siltline
             }
             SimulationMs = Elapsed(ref started);
             Timings.Add(Timings.Part.Simulation,SimulationMs);
+            int selected=Selection.Count;
             for (int i=Selection.Count-1;i>=0;i--)
                 if (Selection[i].Safe || Selection[i].Archived(Game.Ticks))
                 {
@@ -1140,6 +1140,7 @@ namespace Siltline
                     Training.SelectionPruned(Selection[i]);
                     Selection.RemoveAt(i);
                 }
+            if (Selection.Count!=selected) ValidateOrderTool();
             if (House!=null && (House.Collapsed || Modal || Minimal || Mode!=Tool.Select || First==null && !House.CanAdapt))
                 House=null;
             // A replacement takes the slot, but the old member's local view lasts until the new roll call.
@@ -1951,6 +1952,13 @@ namespace Siltline
             result.Add(point-right*4);
             result.Add(point+right*4);
             return result;
+        }
+
+        void ValidateOrderTool()
+        {
+            if (Mode==Tool.Occupy && First==null || Mode==Tool.ForceTarget && !CanAim() ||
+                Mode==Tool.AimMission && (Selection.Count!=1 || First.Role!=Role.Mortar || !Game.CanOrder(First) || SelectedPerson>=0))
+                Cancel();
         }
 
         void Cancel()
