@@ -8258,8 +8258,45 @@ namespace Siltline
             var scale=field.Prefs.HudScale;
             int previous=scale.Selected;
             var resized=new RenderTexture(844,390,24);
+            var oldFocus=FieldGame.FocusOverride;
+            int oldPage=field.Prefs.Page;
             try
             {
+                // Carry a real scale-button press back through Pause and onto a visible target.
+                yield return PressKey(UnityEngine.InputSystem.Key.P);
+                Require(field.Mode==Tool.ForceTarget ? null : "Vehicle picker did not open");
+                var targeting=SteadyField(field);
+                field.Act(Action.Menu);
+                field.Act(Action.Options);
+                field.Act(Action.SettingsPage,Array.FindIndex(field.Prefs.Pages,p=>p.rows.Contains(scale)));
+                yield return null;
+                yield return posed;
+                int choice=previous==0 ? scale.Labels.Length-1 : 0;
+                Point(mouse,hud.ControlCenter(Action.SetPreference,Array.IndexOf(field.Prefs.Rows,scale)*10+choice),left:true);
+                yield return null;
+                Require(scale.Selected==choice ? null : "Held press did not switch HUD size");
+                yield return Escape();
+                Require(field.Menu==Panel.Pause ? null : "Held press escaped past Pause");
+                var restart=hud.ControlCenter(Action.Restart);
+                FieldGame.FocusOverride=false;
+                yield return null;
+                FieldGame.FocusOverride=oldFocus;
+                Point(mouse,restart,left:true);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Require(field.Menu==Panel.Pause && hud.FocusedMenuAction==Action.Back && hud.ShowsPauseHighlights(Action.Restart) ?
+                    null : "Refocus missed or activated the hovered pause link");
+                yield return Escape();
+                Point(mouse,VehiclePixel(),left:true);
+                yield return null;
+                yield return ReleaseOverVehicle();
+                Require(field.Mode==Tool.ForceTarget ? null : "A held Settings click picked a vehicle");
+                targeting("Refocus while targeting");
+                yield return Click(mouse,hud.ControlCenter(Action.ForceTarget));
+                Require(field.Mode==Tool.Select ? null : "Fresh click after refocus did not close targeting");
+                scale.Choose(previous);
+                yield return null;
+                yield return posed;
                 foreach (bool resize in new[]{false,true})
                 {
                     yield return Aim();
@@ -8281,6 +8318,8 @@ namespace Siltline
             }
             finally
             {
+                FieldGame.FocusOverride=oldFocus;
+                field.Prefs.Page=oldPage;
                 scale.Choose(previous);
                 CaptureTarget(lens,target);
                 resized.Release();

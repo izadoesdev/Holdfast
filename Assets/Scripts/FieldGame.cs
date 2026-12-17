@@ -713,13 +713,18 @@ namespace Siltline
         // The window changed hands. A release that happened in another app
         // never reaches this one, so a key, modifier or button would read as
         // held until pressed again: a stuck Command turns every click into an
-        // order, a stuck Option every click into a camera drag. Start with
-        // everything released (the cursor keeps its place) and stop all motion.
-        void ResetSessionInput()
+        // order, a stuck Option every click into a camera drag.
+        void ResetSessionInput(bool focused)
         {
             following=false;
             if (Keyboard.current != null) InputSystem.ResetDevice(Keyboard.current);
-            if (Mouse.current != null) InputSystem.ResetDevice(Mouse.current);
+            var mouse=Mouse.current;
+            if (mouse==null) return;
+            if (focused) Pointer=mouse.position.ReadValue();
+            // Input is blocked this frame. Resetting a fresh down report on return
+            // would turn the next motion with the same button held into a second click.
+            if (!focused || !mouse.wasUpdatedThisFrame || !(mouse.leftButton.isPressed || mouse.rightButton.isPressed))
+                InputSystem.ResetDevice(mouse);
         }
 
         static bool CommandHeld => Keyboard.current is Keyboard k &&
@@ -887,7 +892,7 @@ namespace Siltline
                 BeginFocusTransition();
                 if (recording) Debug.Log($"Siltline focus: {(focused ? "back" : "lost")} at {Time.realtimeSinceStartup:F1} s");
             }
-            if (focusTransition) ResetSessionInput();
+            if (focusTransition) ResetSessionInput(focused);
             // Behind another app the window keeps drawing (runInBackground), so
             // it never looks hung. Only rendering is throttled: vsync
             // and the frame cap stay as MacFramePacing set them, since switching
