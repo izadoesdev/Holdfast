@@ -1595,7 +1595,11 @@ namespace Siltline.Editor
                 sentry.Ducked=false;
                 sentry.Exposed=true;
                 for (int frame=0;frame<16;frame++) Frame(farm.Center,.05f);
-                Check(Mathf.Abs(SashTip().y-deckY-farm.PortHeight(sash))<.08f && BothGrips(),"failed to raise both hands to the sash");
+                var watchPose=game.FriendlyMotion(game.Groups[watch.Id],sentry.Slot,1);
+                Check(watchPose.Exposed && !watchPose.Aiming && !watchPose.Firing,"sash watch required a target or shot");
+                Check(Mathf.Abs(SashTip().y-deckY-farm.PortHeight(sash))<.08f,
+                    $"watch muzzle at {SashTip().y-deckY:F3} m missed the {farm.PortHeight(sash):F3} m sash");
+                Check(BothGrips(),"failed to raise both hands to the sash");
                 target.Position=sentry.Aperture+sentry.Facing*20;
                 sentry.Acquire(target,game.Ticks);
                 Frame(farm.Center,.25f);

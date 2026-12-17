@@ -1831,6 +1831,12 @@ namespace Siltline
                     pose.Pose is not (Duty.Carrying or Duty.Assisting) && !TaskPose(f.ClipName) && !LevelTake(f.ClipName);
                 float release=fallen ? 8 : 5;
                 float attention=reach ? Mathf.InverseLerp(-1.18f,.05f,Vector3.Dot(f.Bearing*Vector3.back,f.ActionFacing.World(0))) : 0;
+                // Brace both hands along the watch bearing before a target appears.
+                if (window && pose.Exposed && !pose.Ducked && !pose.Aiming && !f.Blend.HasClip("Throw"))
+                {
+                    f.ActionFacing=forward;
+                    attention=f.Rise;
+                }
                 f.ReachWeight=f.Helping || fallen || pose.Pose==Duty.Working || pose.Diving || LevelTake(f.ClipName) ? 0 :
                     f.Placed && !returnShot ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
                 // Throw starts with the outgoing crouch still visible, even on pause.
