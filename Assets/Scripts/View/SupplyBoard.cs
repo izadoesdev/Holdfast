@@ -12,6 +12,7 @@ namespace Siltline
             public readonly Site Site;
             public readonly Group Group;
             public readonly int Stock, Goal, Inbound, Id, Assigned;
+            readonly int rank;
             public readonly SupplyLine Service;
             public readonly SupplyRun Road;
             public bool Interrupted => InterruptedRoad(Road);
@@ -50,16 +51,19 @@ namespace Siltline
             public SupplyPoint(Site site,Group group,int id,int stock,int goal,int inbound,SupplyLine service,SupplyRun road=null,int assigned=0)
             {
                 Site=site; Group=group; Id=id; Stock=stock; Goal=goal; Inbound=inbound; Service=service; Road=road; Assigned=assigned;
+                // Snapshot priority with the report. The separate truck roster is never sorted.
+                rank=0;
+                if (Truck) return;
+                rank=Stock<0 ? 4 : Standby || Missing==0 && Inbound==0 ? 5 :
+                    Low && !Covered && !Paused ? 0 :
+                    Paused || Interrupted || Service?.Blocked==true ? 1 :
+                    !Covered ? 2 : 3;
             }
 
             // Unserved shortages first. A paused or blocked route still needs attention.
-            int Rank => Stock<0 ? 4 : Standby || Missing==0 && Inbound==0 ? 5 :
-                Low && !Covered && !Paused ? 0 :
-                Paused || Interrupted || Service?.Blocked==true ? 1 :
-                !Covered ? 2 : 3;
             public static int Compare(SupplyPoint a,SupplyPoint b)
             {
-                int order=a.Rank.CompareTo(b.Rank);
+                int order=a.rank.CompareTo(b.rank);
                 if (order==0) order=(a.Stock*b.Goal).CompareTo(b.Stock*a.Goal);
                 if (order==0) order=((int)a.Command).CompareTo((int)b.Command);
                 return order!=0?order:a.Id.CompareTo(b.Id);
@@ -67,6 +71,7 @@ namespace Siltline
         }
 
         const int Trucks=0,Destinations=2;
+        static readonly Comparer<SupplyPoint> stopOrder=Comparer<SupplyPoint>.Create(SupplyPoint.Compare);
         readonly List<SupplyPoint> stops=new(48),fleet=new(12);
         readonly List<SupplyLine> shuttles=new(12);
         readonly List<(BattleOrder order,bool fromRoster)> offers=new(12);
@@ -294,7 +299,7 @@ namespace Siltline
                     var (stock,capacity)=VisibleSupply(g);
                     stops.Add(new SupplyPoint(null,g,g.Id,stock,capacity,0,Serving(null,g,out int count,out _),assigned:count));
                 }
-            stops.Sort(SupplyPoint.Compare);
+            stops.Sort(stopOrder);
         }
 
         // FOBs dispatch independently. Show the next field truck that can
