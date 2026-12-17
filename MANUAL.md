@@ -94,10 +94,24 @@ empty enemy base in 20 seconds. Defenders can slow or reverse capture.
 
 **Alder Reach** has a river and orchards. **Frostmill** has reservoirs
 and rail yards. **Dry Hollow** and **White Basin** are open districts
-with few buildings. **Red Salt** is a 1,280 × 1,024 metre desert. Take
-the road through Salt Market or move around the flats through Quarry
-and Kilns. On this map, build a research lab at a base. See [districts and base rules](README.md#solo-play)
+with few buildings. See [districts and base rules](README.md#solo-play)
 and [flag scoring](README.md#town-control).
+
+### Finding your way across Red Salt
+
+[Red Salt](Art/RedSalt.png) spans 1,280 × 1,024 metres. Press **M** and
+move the pointer over the map. The highlighted letter and number give
+your grid reference. Each column covers 160 metres here, twice the width
+on the other four maps. Use the 50 m scale to judge shorter distances.
+
+From FOB Alder in the southwest, follow the main road through
+**West Wells (B5)** and **Salt Market** to **East Gate (G2)** near FOB Thorn.
+The market sits at the centre of the map, on the northwest corner of **E4**.
+To bypass it, follow the northern road through **Quarry (C2)** or the
+southern road through **Kilns (F5)**.
+
+In Town Control, select infantry and right-click a town name to send them
+to its flag.
 
 ## Camera
 
