@@ -1634,7 +1634,7 @@ namespace Siltline
         static bool PlaceAtPost(Figure f,in Motion pose,Structure building,bool fallen,bool continuous,
             float phase,float dt,ref Vector2 point)
         {
-            bool window=building!=null && (building.FixedDeck || building.Model=="Outpost") && building.HasPort(pose.Post) && !fallen &&
+            bool window=building!=null && building.HasPort(pose.Post) && !fallen &&
                 pose.Pose==Duty.Holding && !pose.Throwing && !pose.Diving;
             if (window)
             {

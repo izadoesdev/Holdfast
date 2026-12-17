@@ -1472,7 +1472,7 @@ namespace Siltline.Editor
                     view.GlassIndices(farm,true)==upstairsPanes,"opening a sash removed a second pane or changed floors");
                 sentry.Eject(game.Map);
                 float watchZ=240;
-                foreach (var model in new[]{"Barn","PostOffice","Bunker","MGNest","Outpost"})
+                foreach (var model in new[]{"Barn","PostOffice","Bunker","MGNest","Outpost","Ruin"})
                 {
                     var location=new Vector2(210,watchZ);
                     watchZ+=30;

@@ -356,17 +356,16 @@ namespace Siltline
             bool clear=planning>0 ? map.ClearView(start,eye,point,height,planning,OnMap(room),OnMap(into)) :
                 map.ClearSight(start,eye,point,height,room,into);
             if (!clear) return false;
-            if (!room.FixedDeck && !(opening && into.FixedDeck)) return true;
             var a=start.World(map.SightBase(start,room)+eye);
             var b=point.World(map.SightBase(point,into)+height);
-            bool Obstructed(Vector3 from) => room.FixedDeck && ShotPath.Crosses(map,room,from,b) ||
-                opening && into.FixedDeck && ShotPath.Crosses(map,into,from,b);
+            bool Obstructed(Vector3 from) => ShotPath.Crosses(map,room,from,b) ||
+                opening && ShotPath.Crosses(map,into,from,b);
             if (Obstructed(a)) return false;
             // A flank guard can see past the bags while the shared barrel points back through them.
             if (fixedGun && room.Model=="MGNest") blocked=Obstructed(room.NestMuzzle.World(a.y));
             // Sight is to the center. A hit lands on the near hull and can
             // need a much steeper launch over the same parapet.
-            else blocked=room.FixedDeck && launch is { } tank &&
+            else blocked=launch is { } tank &&
                 ShotPath.Crosses(map,room,a,Skirmish.HullPoint(tank.role,tank.facing,a,b),true);
             return true;
 

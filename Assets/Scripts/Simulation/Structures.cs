@@ -169,8 +169,8 @@ namespace Siltline
             return Window(post);
         }
 
-        // A ring guard stands on the trench floor, not on the higher outer bank.
-        internal Vector2 PortOrigin(int post) => Model=="Outpost" ? posts[post] :
+        // On open ground start at the guard, behind the bank or surviving brickwork.
+        internal Vector2 PortOrigin(int post) => !FixedDeck ? posts[post] :
             CanAdapt ? Port(post)-facings[post]*PortSetback : Port(post);
 
         // All three crew positions serve the one fixed barrel in Art/works.py.
@@ -412,10 +412,11 @@ namespace Siltline
                     posts.Add((new Vector2(1,.35f),new Vector2(.6f,.8f)));
                     return new Vector2(1.75f,1.75f);
                 case "Ruin":
-                    posts.Add((new Vector2(-1.5f,1.95f),Vector2.up));
-                    posts.Add((new Vector2(.1f,1.95f),Vector2.up));
-                    posts.Add((new Vector2(-2.35f,.6f),Vector2.left));
-                    posts.Add((new Vector2(-2.35f,-.9f),Vector2.left));
+                    // The brickwork still reaches x=-.47 and z=-1.44 at rifle height.
+                    posts.Add((new Vector2(-.05f,1.95f),Vector2.up));
+                    posts.Add((new Vector2(1.25f,1.95f),Vector2.up));
+                    posts.Add((new Vector2(-2.35f,-1.76f),Vector2.left));
+                    posts.Add((new Vector2(-2.35f,-2.63f),Vector2.left));
                     posts.Add((new Vector2(1.6f,-1.4f),Vector2.right));
                     posts.Add((new Vector2(-.6f,-2),Vector2.down));
                     return new Vector2(2.9f,2.9f);

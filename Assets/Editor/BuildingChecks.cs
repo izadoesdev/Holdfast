@@ -19,6 +19,7 @@ namespace Siltline.Editor
             report.Add(Footprints());
             Openings();
             SteepAngles();
+            RuinWatch();
             DirectedWatch();
             StackedWindows();
             EntryWindows();
@@ -156,6 +157,27 @@ namespace Siltline.Editor
                 guard.TargetScore(visitor,(guard.Aperture-visitor.Aperture).sqrMagnitude,tick)==float.MaxValue,
                 "lost hold fire or missed the fresh look after a grenade");
             guard.Team.DirectFire(tick);
+        }
+
+        static void RuinWatch()
+        {
+            var (map,_)=WatchHouse();
+            var ruin=new Structure(map.Structures.Count,"Ruin","Corner",new Vector2(250,211),113,4,map.Routes);
+            map.Structures.Add(ruin);
+            map.Silhouette(ruin);
+            var corner=ruin.ToWorld(new Vector2(-4,4));
+            for (int i=0;i<ruin.Capacity;i++)
+            {
+                var at=ruin.Post(i);
+                float height=ruin.PortHeight(i);
+                if (i is 0 or 2)
+                    Require(ruin.Faces(i,corner) && !Look.Through(map,ruin,i,corner,height),
+                        "ruin watch saw through the surviving corner");
+                var clear=at+ruin.Facing(i)*8;
+                Require(ruin.PortOrigin(i)==at && Look.Through(map,ruin,i,clear,height) &&
+                    !ShotPath.Crosses(map,ruin,clear.World(height),at.World(height)),
+                    $"ruin post {i} cannot exchange fire over the broken wall");
+            }
         }
 
         static void SteepAngles()
