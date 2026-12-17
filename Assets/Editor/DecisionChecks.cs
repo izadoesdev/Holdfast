@@ -98,6 +98,7 @@ namespace Siltline.Editor
             BlindPost(vale,field);
             ReportedFloor(field);
             SharedWatch(field);
+            ArmedWatch(field);
             HouseCover(vale,field);
             TownRegroup(vale,field);
             VacatedHouse(vale,field);
@@ -902,6 +903,50 @@ namespace Siltline.Editor
                 "Late reports from two repaired floors sustained an uncovered entry");
         }
 
+        static void ArmedWatch(Battlefield field)
+        {
+            var town=new Town(field,2);
+            var roads=new Routes();
+            var house=new Structure(0,"PostOffice","North",town.Center+Vector2.up*5.2f,0,4,roads,town.Center);
+            var target=new Structure(1,"Farm","South",town.Center-Vector2.up*11,180,3.7f,roads,town.Center);
+            var ai=new Commander(new Force(-1,field.Yard,"Test",0),field.Layout.relays,new[]{house,target},towns:new[]{town});
+            var desk=new CommandPost();
+            int tick=1, upper=Upstairs(house);
+            var team=Register(desk,field,Role.AntiArmor,house.Door,tick);
+            var crew=desk.Units[team.Id];
+            team.Accepted=new OrderDetails { Kind=Intent.Garrison,Building=house.Id,OrderedAt=tick };
+            desk.Receive(ReachWindow(field,house,team.Leader,0,ref tick),tick);
+            Require(crew.ArmedLauncher && !Commander.ReportedWatch(crew,house,0,tick),
+                "A loaded launcher borrowed a rifle from outside the house");
+            var escort=team.People[1];
+            escort.Position=house.Door;
+            desk.Receive(ReachWindow(field,house,escort,upper,ref tick),tick);
+            Require(!Commander.ReportedWatch(crew,house,0,tick) && Commander.ReportedWatch(crew,house,upper,tick) &&
+                !Commander.ReportedWatch(crew,house,upper,tick,house.Window(upper)+Vector2.right*120),
+                "The escort's weapon reached the wrong floor or fired beyond its range");
+            var spare=Register(desk,field,Role.Line,town.Center,tick);
+            var entry=desk.Units[spare.Id];
+            desk.Receive(new Sighting(502,tick,"South",target.Post(0),Vector2.up,Role.Line),tick);
+            ai.Think(desk,tick,false);
+            Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==target.Id),"A loaded escort failed to cover entry");
+            entry.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=tick,Building=target.Id },target.Door);
+            entry.Acknowledged=++entry.Issued;
+            entry.EnRoute=true;
+            int rounds=escort.Ammo;
+            escort.Ammo=0;
+            team.LocalReports[escort.Slot]=new PersonReport(escort,++tick);
+            ai.Think(desk,tick,false);
+            Require(!ai.Orders.Exists(d=>d.Group==entry.Id),"An undelivered ammo change recalled the entry");
+            desk.Receive(new RollCall(team,tick),tick);
+            ai.Think(desk,++tick,false);
+            Require(crew.ArmedLauncher && ai.Orders.Exists(d=>d.Group==entry.Id && d.Kind==Directive.Move),
+                "The launcher or shared reserve sustained an empty escort's covering fire");
+            escort.Ammo=rounds;
+            team.LocalReports[escort.Slot]=new PersonReport(escort,++tick);
+            desk.Receive(new RollCall(team,tick),tick);
+            Require(Commander.ReportedWatch(crew,house,upper,tick),"Reloading failed to restore the escort's watch");
+        }
+
         static void HouseCover(Vale vale,Battlefield field)
         {
             var town=new Town(field,2);
@@ -917,8 +962,8 @@ namespace Siltline.Editor
                 var reserve=new Structure(3,"Farm","Reserve",town.Center+Vector2.left*14,0,3.7f,roads,town.Center);
                 var houses=blocked ? new[]{left,right,target,reserve} : new[]{left,right,target};
                 var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,houses,towns:new[]{town,far});
-                Register(desk,field,Role.Line,town.Center,1);
-                Register(desk,field,Role.Line,town.Center,1);
+                Register(desk,field,Role.Line,town.Center,321);
+                Register(desk,field,Role.Line,town.Center,321);
                 Register(desk,field,Role.Line,far.Center,1);
                 desk.Receive(new Sighting(501,1,"Window",target.Post(0),Vector2.down,Role.Line),1);
                 ai.Think(desk,321,false);

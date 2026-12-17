@@ -316,33 +316,45 @@ namespace Siltline
             return map.Routes.Nearest(Departure(g),Travel.Foot,out var start,4) && map.Routes.Reachable(start,b.Door,Travel.Foot);
         }
 
-        bool Watches(int index,Vector2 from,Group unit)
+        bool Watches(int index,Vector2 from,Group unit,Stance? reported=null)
         {
             var (point,house,window,_)=townReports[index];
             if (!point.HasValue) return true;
-            var stance=from==unit.Position ? unit.Reports[unit.LeaderSlot].Stance : Stance.Stand;
+            var stance=reported ?? (from==unit.Position ? unit.Reports[unit.LeaderSlot].Stance : Stance.Stand);
             float height=Skirmish.BodyHeight(map,from,unit.Stats.Human,stance);
             if (house!=null) return Look.Through(map,house,window,from,height,planning:Planning);
             return map==null || map.ClearView(from,height,point.Value,Skirmish.BodyHeight(map,point.Value,true,Stance.Stand),Planning);
         }
 
-        internal static bool ReportedWatch(Group crew,Structure room,int window,int tick)
+        // The weapon, rounds and angle have to belong to the same reported member.
+        static bool CanCover(Group crew,int slot,int tick,float distanceSquared,bool gunner=false)
+        {
+            ref readonly var p=ref crew.Reports[slot];
+            if (!p.CanReport || p.Ammo<=0 || p.Pinned || p.EnRoute || p.At<0 ||
+                tick-p.At is <0 or >=CommandPost.Expiry || p.Duty is Duty.Working or Duty.Carrying or Duty.Assisting or Duty.Evacuated)
+                return false;
+            if (!crew.Stats.Human) return Profile.Armored(crew.Role);
+            float reach=Person.RangeAgainstInfantry(crew.Stats.Member(slot).Family,gunner);
+            if (crew.Role==Role.Scout && p.Strain<.1f) reach=Mathf.Min(reach,Person.ScoutRestraint);
+            return reach>0 && distanceSquared<=reach*reach;
+        }
+
+        internal static bool ReportedWatch(Group crew,Structure room,int window,int tick,Vector2? target=null)
         {
             var point=room.Post(window);
             for (int slot=0;slot<crew.Reports.Length;slot++)
             {
                 ref readonly var p=ref crew.Reports[slot];
-                if (!p.CanReport || p.Pinned || p.EnRoute || p.Building>=0 && p.Building!=room.Id) continue;
+                if (p.Building>=0 && (p.Building!=room.Id || p.Duty!=Duty.Holding) || p.Post>=0 && p.Post!=window) continue;
                 if (crew.EnRoute && (p.Post<0 || p.At<crew.OrderedAt)) continue;
                 if (p.Post<0 && slot==crew.LeaderSlot)
                 {
-                    if (crew.Garrison==room.Id && crew.Position==point && tick-crew.ReportedAt is >=0 and <CommandPost.Expiry &&
-                        CurrentPost(room,window,crew.ReportedAt))
-                        return true;
-                    continue;
+                    if (crew.Garrison!=room.Id || crew.Position!=point || tick-crew.ReportedAt is <0 or >=CommandPost.Expiry) continue;
                 }
-                if (p.Building==room.Id && p.Position==point && (p.Post<0 || p.Post==window) &&
-                    tick-p.At is >=0 and <CommandPost.Expiry && CurrentPost(room,window,p.At)) return true;
+                else if (p.Building!=room.Id || p.Position!=point) continue;
+                if (!CurrentPost(room,window,p.At)) continue;
+                float distance=target.HasValue ? (target.Value-room.Window(window)).sqrMagnitude : 0;
+                if (CanCover(crew,slot,tick,distance,p.Post>=0 && room.Model=="MGNest")) return true;
             }
             return false;
         }
@@ -352,10 +364,12 @@ namespace Siltline
             var (point,house,window,_)=townReports[index];
             if (!point.HasValue) return true;
             float height=house==null ? Skirmish.BodyHeight(map,point.Value,true,Stance.Stand) : 0;
+            var target=house==null || crew==null ? point.Value : house.Window(window);
             for (int i=0;i<b.Holders.Length;++i)
             {
-                if (crew!=null && !ReportedWatch(crew,b,i,now)) continue;
-                if (Look.Through(map,b,i,point.Value,height,house,window,planning:Planning)) return true;
+                if (crew!=null && !ReportedWatch(crew,b,i,now,target)) continue;
+                if (Look.Through(map,b,i,point.Value,height,house,window,planning:Planning,
+                    fixedGun:crew!=null && b.Model=="MGNest")) return true;
             }
             return false;
         }
@@ -367,8 +381,16 @@ namespace Siltline
             // EnRoute includes any straggler. A sentry can already be covering the assigned house.
             if (g.EnRoute && (g.Garrison<0 || g.Order!=Intent.Garrison || g.Target!=g.Garrison)) return false;
             if (g.Garrison>=0) return g.Garrison<buildings.Count && Watches(index,buildings[g.Garrison],g);
-            return (g.Position-townReports[index].house.Center).sqrMagnitude<45*45 &&
-                Watches(index,g.Position,g);
+            var (_,house,window,_)=townReports[index];
+            var target=house.Window(window);
+            for (int slot=0;slot<g.Reports.Length;slot++)
+            {
+                ref readonly var p=ref g.Reports[slot];
+                if (p.Building>=0 || (p.Position-house.Center).sqrMagnitude>=45*45 ||
+                    !CanCover(g,slot,now,(p.Position-target).sqrMagnitude)) continue;
+                if (Watches(index,p.Position,g,p.Stance)) return true;
+            }
+            return false;
         }
 
         // A vehicle covering an entry cannot leave for a second objective
