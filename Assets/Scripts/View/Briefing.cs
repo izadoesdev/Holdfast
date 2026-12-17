@@ -437,13 +437,12 @@ namespace Siltline
             Code(Join(Clock(),"   /   2027"),left+28,plate.y+113,amber,15);
         }
 
-        static readonly FieldSize redSalt = new(District.RedSalt);
         static readonly (string topic,int icon,int picture,string title,string first,string second,string third)[] news =
         {
-            ("Highlights",28,Art(Works.Outpost).picture,GameName+" 1.2.0",
-                GameName+" is the game's new name. Look for the fortress icon.",
-                $"Red Salt adds a {redSalt.Width} × {redSalt.Height} m desert district.",
-                "Choose Town Control to fight for its five towns."),
+            ("Highlights",28,Art(Works.Outpost).picture,GameName+" 1.2.1",
+                "Look for the fortress icon on the new desktop downloads.",
+                "Large updates can download several parts at once.",
+                "Pause at any time and resume from the last saved part."),
             ("Supply",Insignia(Role.Hauler),Picture(Role.Hauler),"Send a truck",
                 "Open Map, then Supply. Select Send beside a shortage.",
                 "Trucks choose where to load and wait clear of fighting.",
@@ -473,8 +472,8 @@ namespace Siltline
                 "Do first moves a study and its prerequisites to the front.",
                 "The lab finishes its current study before switching."),
             ("Updates",46,Picture(Role.Workshop),"Smaller downloads",
-                "The main menu now shows available updates.",
-                "Pause and resume without losing your progress.",
+                "The game reuses matching data from your installed copy.",
+                "It chooses the download with the fewest bytes left.",
                 "Choose Install and restart when you're ready.")
         };
 

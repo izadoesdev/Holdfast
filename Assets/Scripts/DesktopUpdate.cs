@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,7 +30,7 @@ namespace Siltline
             {
                 if (Size<=0) return default;
                 // Read the worker once. The bar can round to full with bytes still missing.
-                long bytes=State==Phase.Ready ? Size : active?.Received ?? offer.Bytes;
+                long bytes=State==Phase.Ready ? Size : active?.Progress ?? offer.Bytes;
                 return (bytes,(float)bytes/Size,(int)(100m*bytes/Size));
             }
         }
@@ -51,6 +52,7 @@ namespace Siltline
         internal bool OfferPending => Version!=seenOffer &&
             State is Phase.Available or Phase.Downloading or Phase.Ready;
 
+        const int RangeBytes=2*1024*1024, RangeCount=3;
         const string Repository="izadoesdev/Siltline";
         const string Latest="https://api.github.com/repos/"+Repository+"/releases/latest";
         const string Downloads="https://github.com/"+Repository+"/releases/download/";
@@ -70,7 +72,35 @@ namespace Siltline
             internal long Received { get => Interlocked.Read(ref received); set => Interlocked.Exchange(ref received,value); }
             internal volatile float BytesPerSecond;
             internal volatile bool Verifying;
+            internal int RetryDelay;
             internal long RetryUntil, SampleAt;
+
+            // Show bytes in flight, but pause and resume only at the saved prefix.
+            long downloaded,sample,mark;
+            internal long Progress => Stopping ? Received : Math.Max(Received,Interlocked.Read(ref downloaded));
+
+            internal void StartReading()
+            {
+                sample=Received;
+                Interlocked.Exchange(ref downloaded,sample);
+                mark=Stopwatch.GetTimestamp();
+            }
+
+            internal void Advance(int count)
+            {
+                lock (this)
+                {
+                    long position=Interlocked.Add(ref downloaded,count);
+                    long now=Stopwatch.GetTimestamp();
+                    double elapsed=(now-mark)/(double)Stopwatch.Frequency;
+                    if (elapsed<.5) return;
+                    float rate=(float)((position-sample)/elapsed);
+                    BytesPerSecond=BytesPerSecond>0 ? (3*BytesPerSecond+rate)/4 : rate;
+                    Interlocked.Exchange(ref SampleAt,now);
+                    sample=position;
+                    mark=now;
+                }
+            }
         }
 
         [Serializable] sealed class Release
@@ -109,22 +139,50 @@ namespace Siltline
             Check();
         }
 
-        // Reproduce two outages, the second while the server is replaying the
-        // prefix. The third reply crosses the saved boundary inside a read.
+        // The second window has a mislabeled byte. Later bytes must not bridge the gap.
+        sealed class RangeReplies : HttpMessageHandler
+        {
+            internal readonly byte[] Bytes={1,2,3,4,5,6,7};
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage message,CancellationToken token)
+            {
+                foreach (var range in message.Headers.Range.Ranges)
+                {
+                    int i=(int)range.From.Value;
+                    if (range.To!=i) throw new InvalidDataException("Expected a one-byte range");
+                    var content=new ByteArrayContent(Bytes,i,1);
+                    int from=i==4 ? 3 : i;
+                    content.Headers.ContentRange=new ContentRangeHeaderValue(from,from,Bytes.Length);
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent)
+                        { Content=content });
+                }
+                throw new InvalidDataException("Missing update range");
+            }
+        }
+
         static async Task CheckResume()
         {
-            byte[] bytes={1,2,3,4,5,6,7};
+            var replies=new RangeReplies();
+            var bytes=replies.Bytes;
+            using var client=new HttpClient(replies);
             var request=new Request();
             using var stop=request.Stop;
             using var output=new MemoryStream();
             using var hash=SHA256.Create();
-            foreach (int count in new[]{4,2,bytes.Length})
+            var first=await Get(client,new Uri(Downloads+"fixture"),0,stop.Token,0);
+            using (first.response) await SaveRanges(client,first,output,hash,request,bytes.Length,1);
+            if (output.Length!=4 || request.Progress!=4 || request.Received!=4)
+                throw new InvalidDataException("Bad range changed the saved update prefix");
+
+            // Reproduce two outages during full-body fallback. The last reply crosses
+            // the saved boundary inside a read.
+            foreach (int count in new[]{5,2,bytes.Length})
             {
                 using var reply=new HttpResponseMessage(HttpStatusCode.OK) { Content=new ByteArrayContent(bytes,0,count) };
                 reply.Content.Headers.ContentLength=bytes.Length;
                 long start=BodyStart(reply,bytes.Length,output.Position);
                 try { await Save(reply.Content,output,hash,new byte[3],request,bytes.Length,start); }
-                catch (EndOfStreamException) when (count<bytes.Length && output.Length==4 && request.Received==4) { continue; }
+                catch (EndOfStreamException) when (count<bytes.Length && output.Length==5 && request.Received==5) { continue; }
                 if (count<bytes.Length) throw new InvalidDataException("Premature download completion");
             }
             hash.TransformFinalBlock(Array.Empty<byte>(),0,0);
@@ -358,7 +416,9 @@ namespace Siltline
                     return Candidates(File.ReadAllText(PlayerCheck.Value("-update-metadata")),request);
             }
 #endif
-            using var client=new HttpClient(new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false }) {
+            using var client=new HttpClient(new HttpClientHandler {
+                AllowAutoRedirect=false, UseCookies=false, MaxConnectionsPerServer=RangeCount
+            }) {
                 Timeout=TimeSpan.FromSeconds(15), MaxResponseContentBufferSize=1024*1024
             };
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Siltline-Updater");
@@ -567,6 +627,8 @@ namespace Siltline
             {
                 var buffer=new byte[128*1024];
                 if (file.Length>asset.size) file.SetLength(0);
+                var url=new Uri(asset.browser_download_url);
+                bool parallel=asset.size-file.Length>=2*RangeCount*RangeBytes;
                 int retries=0;
                 while (true)
                 {
@@ -586,28 +648,32 @@ namespace Siltline
                     bool useRange=true;
                     while (file.Position<asset.size)
                     {
-                        int delay=2<<retries;
+                        request.RetryDelay=2<<retries;
                         try
                         {
                             long offset=useRange ? file.Position : 0;
-                            using var response=await Get(client,asset,offset,token);
-                            if (offset>0 && response.StatusCode==HttpStatusCode.RequestedRangeNotSatisfiable)
+                            long? end=parallel ? offset+RangeBytes-1 : (long?)null;
+                            parallel=false; // After any range failure, resume with one stream.
+                            var reply=await Get(client,url,offset,token,end);
+                            using var response=reply.response;
+                            if (!CheckStatus(response,request))
+                            {
+                                if (offset>0 && response.StatusCode==HttpStatusCode.RequestedRangeNotSatisfiable) useRange=false;
+                                else if (!end.HasValue) throw new IOException();
+                                continue;
+                            }
+                            if (end.HasValue && response.StatusCode==HttpStatusCode.PartialContent)
+                            {
+                                await SaveRanges(client,reply,file,hash,request,asset.size,RangeBytes);
+                                continue;
+                            }
+                            long start;
+                            try { start=BodyStart(response,asset.size,offset); }
+                            catch (InvalidDataException) when (offset>0 || end.HasValue)
                             {
                                 useRange=false;
                                 continue;
                             }
-                            if (!response.IsSuccessStatusCode)
-                            {
-                                // Refresh release metadata on permanent failures instead of retrying a stale URL.
-                                if ((int)response.StatusCode is not (408 or 429 or 500 or 502 or 503 or 504))
-                                    throw new IOException();
-                                var after=response.Headers.RetryAfter;
-                                var wait=after?.Delta ?? (after?.Date-DateTimeOffset.UtcNow);
-                                if (wait?.TotalSeconds>30) throw new IOException();
-                                if (wait?.TotalSeconds>delay) delay=(int)Math.Ceiling(wait.Value.TotalSeconds);
-                                response.EnsureSuccessStatusCode();
-                            }
-                            long start=BodyStart(response,asset.size,offset);
                             useRange=true;
                             await Save(response.Content,file,hash,buffer,request,asset.size,start);
                         }
@@ -618,6 +684,7 @@ namespace Siltline
                             if (retries>=3) throw;
                             retries++;
                             request.BytesPerSecond=0;
+                            int delay=request.RetryDelay;
                             Interlocked.Exchange(ref request.RetryUntil,Stopwatch.GetTimestamp()+delay*Stopwatch.Frequency);
                             await Task.Delay(delay*1000,token);
                         }
@@ -626,6 +693,7 @@ namespace Siltline
                     if (Matches(hash.Hash,asset.Hash)) break;
                     file.SetLength(0);
                     request.Received=0;
+                    request.StartReading();
                     request.BytesPerSecond=0;
                     if (!cached) throw new InvalidDataException();
                     // A bad prefix gets exactly one clean download.
@@ -641,15 +709,27 @@ namespace Siltline
             else File.Move(partial,archive);
         }
 
-        static async Task<HttpResponseMessage> Get(HttpClient client,Asset asset,long offset,CancellationToken token)
+        // A rejected range or expired CDN link gets one ordinary request via GitHub.
+        static bool CheckStatus(HttpResponseMessage response,Request request)
         {
-            var url=new Uri(asset.browser_download_url);
-            for (int hop=0;;hop++)
+            if (response.IsSuccessStatusCode) return true;
+            if ((int)response.StatusCode is not (408 or 429 or 500 or 502 or 503 or 504)) return false;
+            var after=response.Headers.RetryAfter;
+            var wait=after?.Delta ?? (after?.Date-DateTimeOffset.UtcNow);
+            if (wait?.TotalSeconds>30) throw new IOException();
+            lock (request)
+                if (wait?.TotalSeconds>request.RetryDelay) request.RetryDelay=(int)Math.Ceiling(wait.Value.TotalSeconds);
+            throw new HttpRequestException("Download interrupted");
+        }
+
+        static async Task<(Uri url,HttpResponseMessage response)> Get(HttpClient client,Uri url,long offset,CancellationToken token,long? end=null)
+        {
+            while (true)
             {
                 using var get=new HttpRequestMessage(HttpMethod.Get,url);
-                if (offset>0) get.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(offset,null);
+                if (offset>0 || end.HasValue) get.Headers.Range=new RangeHeaderValue(offset,end);
                 var response=await client.SendAsync(get,HttpCompletionOption.ResponseHeadersRead,token);
-                if (hop!=0 || response.StatusCode!=HttpStatusCode.Found) return response;
+                if (url.Host!="github.com" || response.StatusCode!=HttpStatusCode.Found) return (url,response);
                 using (response)
                 {
                     url=response.Headers.Location;
@@ -660,24 +740,97 @@ namespace Siltline
             }
         }
 
+        static bool ExactRange(HttpResponseMessage response,long size,long offset,long end)
+        {
+            if (response.StatusCode!=HttpStatusCode.PartialContent || response.Content==null) return false;
+            var headers=response.Content.Headers;
+            var range=headers.ContentRange;
+            return range!=null &&
+                string.Equals(range.Unit,"bytes",StringComparison.OrdinalIgnoreCase) &&
+                range.From==offset && range.To==end && range.Length==size &&
+                (!headers.Contains("Content-Length") || headers.ContentLength==end-offset+1);
+        }
+
         static long BodyStart(HttpResponseMessage response,long size,long offset)
         {
-            if (response.StatusCode!=HttpStatusCode.OK && response.StatusCode!=HttpStatusCode.PartialContent)
-                throw new InvalidDataException();
+            if (offset>0 && ExactRange(response,size,offset,size-1)) return offset;
+            if (response.StatusCode!=HttpStatusCode.OK || response.Content==null) throw new InvalidDataException();
             var headers=response.Content.Headers;
-            if (response.StatusCode==HttpStatusCode.OK)
+            if (headers.Contains("Content-Range") ||
+                headers.Contains("Content-Length") && headers.ContentLength!=size) throw new InvalidDataException();
+            return 0; // The server may ignore Range and send the entire ZIP.
+        }
+
+        static async Task<int> Read(Stream input,byte[] buffer,int offset,CancellationTokenSource idle)
+        {
+            idle.CancelAfter(30000);
+            int read;
+            try { read=await input.ReadAsync(buffer,offset,buffer.Length-offset,idle.Token); }
+            catch (Exception e) when (e is IOException or ObjectDisposedException)
             {
-                if (headers.Contains("Content-Range")) throw new InvalidDataException();
-                offset=0; // The server may ignore Range and send the entire ZIP.
+                throw new HttpRequestException("Download interrupted",e);
             }
-            else
+            idle.Token.ThrowIfCancellationRequested();
+            return read;
+        }
+
+        // Reuse the validated CDN URL and one fixed window. Only complete, contiguous ranges
+        // reach the file and its running hash, so a normal GET can take over at any boundary.
+        static async Task SaveRanges(HttpClient client,(Uri url,HttpResponseMessage response) first,
+            Stream output,SHA256 hash,Request request,long size,int chunk)
+        {
+            var token=request.Stop.Token;
+            long start=output.Position;
+            if (!ExactRange(first.response,size,start,start+chunk-1)) return;
+            var buffers=new byte[RangeCount][];
+            var parts=new Task<int>[RangeCount];
+            for (int i=0;i<buffers.Length;i++) buffers[i]=new byte[chunk+1];
+            request.StartReading();
+            try
             {
-                var range=headers.ContentRange;
-                if (offset==0 || range==null || !string.Equals(range.Unit,"bytes",StringComparison.OrdinalIgnoreCase) ||
-                    range.From!=offset || range.To!=size-1 || range.Length!=size) throw new InvalidDataException();
+                while (output.Position<size)
+                {
+                    long offset=output.Position;
+                    for (int i=0;i<parts.Length;i++)
+                    {
+                        int count=(int)Math.Min(chunk,size-offset);
+                        parts[i]=ReadRange(offset,count,buffers[i]);
+                        offset+=count;
+                    }
+                    var counts=await Task.WhenAll(parts);
+                    for (int i=0;i<counts.Length && output.Position<size;i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        int count=counts[i];
+                        if (count==0) return;
+                        output.Write(buffers[i],0,count);
+                        hash.TransformBlock(buffers[i],0,count,buffers[i],0);
+                        request.Received=output.Position;
+                    }
+                }
+                request.Verifying=true;
             }
-            if (headers.Contains("Content-Length") && headers.ContentLength!=size-offset) throw new InvalidDataException();
-            return offset;
+            finally { request.StartReading(); }
+
+            async Task<int> ReadRange(long offset,int count,byte[] buffer)
+            {
+                if (count==0) return 0;
+                long end=offset+count-1;
+                using var next=offset==start ? null : (await Get(client,first.url,offset,token,end)).response;
+                if (next!=null && (!CheckStatus(next,request) || !ExactRange(next,size,offset,end))) return 0;
+                using var input=await (next ?? first.response).Content.ReadAsStreamAsync();
+                using var idle=CancellationTokenSource.CreateLinkedTokenSource(token);
+                using var cancel=idle.Token.Register(input.Dispose);
+                int total=0,read;
+                while ((read=await Read(input,buffer,total,idle))>0)
+                {
+                    total+=read;
+                    if (total>count) return 0;
+                    request.Advance(read);
+                }
+                if (total!=count) throw new EndOfStreamException();
+                return total;
+            }
         }
 
         static async Task Save(HttpContent content,Stream output,SHA256 hash,byte[] buffer,Request request,long size,long position)
@@ -685,18 +838,12 @@ namespace Siltline
             using var input=await content.ReadAsStreamAsync();
             using var idle=CancellationTokenSource.CreateLinkedTokenSource(request.Stop.Token);
             using var cancel=idle.Token.Register(input.Dispose);
-            long start=output.Position,sample=start,mark=Stopwatch.GetTimestamp();
+            long start=output.Position;
+            request.StartReading();
             if (position<start) request.BytesPerSecond=0;
             while (true)
             {
-                idle.CancelAfter(30000);
-                int read;
-                try { read=await input.ReadAsync(buffer,0,buffer.Length,idle.Token); }
-                catch (Exception e) when (e is IOException or ObjectDisposedException)
-                {
-                    throw new HttpRequestException("Download interrupted",e);
-                }
-                idle.Token.ThrowIfCancellationRequested();
+                int read=await Read(input,buffer,0,idle);
                 if (read==0) break;
                 if (read>size-position)
                 {
@@ -707,22 +854,12 @@ namespace Siltline
                 // A 200 can replay a saved prefix and disconnect before catching up.
                 int skip=(int)Math.Min(read,output.Position-position);
                 position+=read;
-                if (skip==read) { mark=Stopwatch.GetTimestamp(); continue; }
+                if (skip==read) { request.StartReading(); continue; }
                 output.Write(buffer,skip,read-skip);
                 hash.TransformBlock(buffer,skip,read-skip,buffer,skip);
                 request.Received=position;
                 request.Verifying=position==size;
-                long now=Stopwatch.GetTimestamp();
-                double elapsed=(now-mark)/(double)Stopwatch.Frequency;
-                if (elapsed>=.5)
-                {
-                    float rate=(float)((position-sample)/elapsed);
-                    float prior=request.BytesPerSecond;
-                    request.BytesPerSecond=prior>0 ? (3*prior+rate)/4 : rate;
-                    Interlocked.Exchange(ref request.SampleAt,now);
-                    sample=position;
-                    mark=now;
-                }
+                request.Advance(read-skip);
             }
             Debug.Assert(output.Position==Math.Max(start,position) && request.Received==output.Position,
                 "Resumed update lost or repeated saved bytes");
