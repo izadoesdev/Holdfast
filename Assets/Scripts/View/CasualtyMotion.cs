@@ -52,7 +52,7 @@ namespace Siltline
             cells=size;
             indoors=inside;
             enclosure=room;
-            doorway=entry ? room.Model switch { "Farm"=>.55f, "Mill"=>.65f, "Barn"=>1.1f, _=>1.3f } : 0;
+            doorway=entry ? room.DoorHalfWidth : 0;
             Wall=Vector3.zero;
             deck=at.y;
             if (inside) return true;

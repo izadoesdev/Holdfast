@@ -289,6 +289,12 @@ namespace Siltline.Editor
             farm.Integrity=.4f;
             Check(ground.Sample(map,upstairs,true,0,room:farm,storey:Structure.Upstairs) &&
                 ground.Inside(high,.09f)==high,"damaged wall kept an invisible barrier");
+            var office=new Structure(1,"PostOffice","Door",at,37,4,map.Routes);
+            ground.Sample(map,p,true,0,room:office);
+            var clear=office.ToWorld(new Vector2(office.DoorHalfWidth-.1f,-office.Half.y)).World(p.y);
+            var jamb=office.ToWorld(new Vector2(office.DoorHalfWidth-.05f,-office.Half.y)).World(p.y);
+            Check(ground.Inside(clear,.09f)==clear && office.Contains(ground.Inside(jamb,.09f).Ground(),-.3f),
+                "a falling limb crossed the jamb of the narrow street door");
         }
 
         static void Landings(Vale flat,Vector2 at)
@@ -893,6 +899,19 @@ namespace Siltline.Editor
                 float wide=view.Member(group,upstairs.Slot).y;
                 Check(Mathf.Abs(close-floor)<.15f && Mathf.Abs(wide-floor)<.15f,
                     $"upper-floor anchor at {close}/{wide} instead of {floor} across zoom");
+                lens.orthographicSize=8;
+                Frame(farm.Center);
+                var roofGuard=BodyAt(view.Member(group,upstairs.Slot));
+                Check(roofGuard && Drawn(roofGuard),"missing terrace rig before ejection");
+                var roofHips=Array.Find(roofGuard.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
+                upstairs.ResolveInjury(game.Map,true,0,game.Ticks,Vector2.right);
+                Frame(upstairs.Position);
+                var outside=upstairs.Position.World(game.Map.Elevation(upstairs.Position));
+                Check(upstairs.Health==Condition.Dead && !upstairs.Inside && roofHips && Drawn(roofGuard) &&
+                    (roofHips.position-outside).sqrMagnitude<1,"first fatal pose inherited the upstairs skeleton");
+                lens.orthographicSize=50;
+                Frame(upstairs.Position,0);
+                Check((view.Member(group,upstairs.Slot)-outside).sqrMagnitude<.01f,"overview returned the casualty upstairs");
 
                 // Reveal sees [J,X,P,Q,H], direct sight [J,P,Q]. Index 2
                 // would put P on Q's helper J, close enough to pass the reach check.

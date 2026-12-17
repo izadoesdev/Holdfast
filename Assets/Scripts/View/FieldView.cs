@@ -1591,6 +1591,13 @@ namespace Siltline
         // A storey can change without a change of horizontal position or terrain.
         Vector3 Sample(Figure f,in Motion pose,Vector2 offset=default)
         {
+            // Ejection changes floors before the first fatal pose reaches either mesh.
+            if (pose.Dead && !pose.Indoors && f is { LastRoom:>=0 })
+            {
+                f.Placed=false;
+                f.Distant=default;
+                f.Hit=default;
+            }
             var point=pose.Position+offset;
             var at=f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
             if (pose.Building>=0 && game.Structures[pose.Building] is { CanAdapt:true } room)
