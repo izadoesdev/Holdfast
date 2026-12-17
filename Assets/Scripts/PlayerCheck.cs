@@ -8578,12 +8578,18 @@ namespace Siltline
             field.Rig.Frame(patch+axis*4,20);
             yield return null;
             yield return posed;
-            var grass=patch+axis*3+field.Rig.North*4;
+            // The foreshortened ground behind the truck still picks its cab.
+            // Aim beside the truck and in front of the IFV, including after resize.
+            var grass=patch+axis*6-field.Rig.North*5;
             IEnumerator Aim()
             {
-                PressRight(mouse,lens.WorldToScreenPoint(grass.World(game.Map.Elevation(grass))));
+                var pixel=lens.WorldToScreenPoint(grass.World(game.Map.Elevation(grass)));
+                Require(hud.LayoutCurrent && hud.Exposed(pixel) && hud.Hit(pixel,out _).action==Action.Ground ?
+                    null : $"Ground press covered at {pixel} by {hud.Hit(pixel,out _)}");
+                PressRight(mouse,pixel);
                 yield return null;
-                Require(field.Aiming ? null : "Fresh ground press did not start a gesture");
+                Require(field.Aiming && field.TrenchNeeded==0 && field.Hovered==null && hud.EnemyUnderPointer(out _) is null ?
+                    null : $"Fresh ground press did not start a gesture at {pixel}, hover {field.Hovered?.Call}, {field.HoveredStructure?.Name}");
             }
             var scale=field.Prefs.HudScale;
             int previous=scale.Selected;
