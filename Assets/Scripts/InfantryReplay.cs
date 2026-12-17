@@ -1,12 +1,61 @@
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
 using System.Collections;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEngine;
 
 namespace Siltline
 {
+    public sealed partial class Skirmish
+    {
+        internal bool WatchThrow(Person p,Person target) => TryThrow(p,target);
+
+        // Put a round on a repeatable line. CombatStep still owns the
+        // landing check, pressure, injury rolls, displacement and expiry.
+        internal Grenade WatchGrenade(Person thrower,Person subject,Vector2 aim,bool spotted)
+        {
+            var round=GrenadeFlight(thrower,subject,aim,out var room);
+            live.Add((round,room,spotted));
+            AllGrenades.Add(round);
+            if (spotted) alderView.Grenades.Add(round);
+            thornView?.Grenades.Add(round);
+            return round;
+        }
+
+        internal void WatchShell(Vector2 at,int remaining)
+        {
+            var tube=at+Vector2.right*(at.x>Map.Size.Width/2 ? -120 : 120);
+            Ballistics(120,out _,out _,out float seconds);
+            int flight=Mathf.RoundToInt(seconds/Step);
+            var round=new Shell(tube.World(Map.Elevation(tube)+1),ShellLanding(at,out _,launch:true),-1,
+                Ticks+remaining-flight,flight,false,false,false,++nextAudioId);
+            shells.Add(round);
+            thornView?.Shells.Add(round);
+            inbound.Add((shells.Count-1,null,null));
+        }
+    }
+
     public sealed partial class FieldView
     {
+        internal string WatchPose(Person actor)
+        {
+            var f=groups[actor.Team.Id][actor.Slot];
+            if (f.OverviewFrame==Time.frameCount) return "Overview";
+            if (!f.Shown || f.CarryHidden) return "Hidden";
+            if (f.WindowBlend) return $"Window {f.Rise:P0}";
+            if (f.MotionDetail.Operator!=null) return f.MotionDetail.Operator.Armed ? "Rifle" : "Controller";
+            return f.ClipName ?? "Rig";
+        }
+
+        internal Vector3? WatchHead(Person actor)
+        {
+            var f=groups[actor.Team.Id][actor.Slot];
+            return f.Shown && !f.CarryHidden && f.Upper is { Valid:true } ? f.Upper.Bones[3].position : null;
+        }
+
+        internal void WatchFloor(Structure house,int level) => buildings[house.Id].FloorLock=level;
+
         internal (float pack,float knee) HandoffGaps(Person patient,Person helper)
         {
             var body=groups[patient.Team.Id][patient.Slot];
@@ -839,10 +888,785 @@ namespace Siltline
             float HeightAt(Vector3 p) => p.y-game.Map.Elevation(p.Ground());
         }
 
+        // scenario poses -- -capture-detail -infantry-watch all (or one chapter).
+        // Play each distance independently so a camera cut never resets a blend.
+        sealed class InfantryWatch
+        {
+            readonly FieldGame field;
+            readonly FieldHud hud;
+            readonly Camera lens;
+            readonly RenderTexture target;
+            readonly List<Vector2> plots=new();
+            Skirmish game => field.Game;
+            Battlefield map => game.Map;
+            Vector2 axis => field.Rig.Right;
+            Vector2 north => field.Rig.North;
+            float phase;
+            bool wide,checkedZoom;
+            DetailFilm film;
+            StreamWriter index;
+
+            internal InfantryWatch(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+            {
+                this.field=field;
+                this.hud=hud;
+                this.lens=lens;
+                this.target=target;
+            }
+
+            internal IEnumerator Run(string selection)
+            {
+                string[] chapters={"open","cover","rooms","works","care","roles","surrender"};
+                Require(Flag("-capture-detail") && (selection=="all" || chapters.Contains(selection)) ? null :
+                    "Use -capture-detail -infantry-watch all or "+string.Join(", ",chapters));
+                field.enabled=false;
+                hud.canvas.enabled=false;
+                field.Act(Action.District,(int)District.Alder);
+                foreach (string chapter in chapters)
+                {
+                    if (selection!="all" && selection!=chapter) continue;
+                    foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+                    foreach (bool overview in new[]{false,true})
+                    {
+                        field.Restart(new MatchRules(BattleMode.Conquest,versus:chapter!="surrender",alderFaction:faction));
+                        yield return null;
+                        plots.Clear();
+                        phase=0;
+                        wide=overview;
+                        checkedZoom=false;
+                        string name=$"Watch_{chapter}_{faction}_{(wide ? "Overview" : "Close")}";
+                        using var movie=DetailFilm.Open(lens,target,name);
+                        using var log=new StreamWriter(Path.Combine(Application.dataPath,"../../Footage",name+".tsv"));
+                        film=movie;
+                        index=log;
+                        yield return chapter switch
+                        {
+                            "open"=>Open(), "cover"=>Cover(), "rooms"=>Rooms(), "works"=>WorksWatch(),
+                            "care"=>Care(), "roles"=>Roles(), _=>Surrender()
+                        };
+                        index.WriteLine("Complete");
+                        Debug.Log("INFANTRY "+name+" complete");
+                    }
+                }
+            }
+
+            Vector2 Plot()
+            {
+                var at=game.OpenField(axis,q=>plots.All(p=>(q-p).sqrMagnitude>26*26),district:true);
+                plots.Add(at);
+                return at;
+            }
+
+            Person Actor(Vector2 at,Role role=Role.Line,int side=1)
+            {
+                var s=game.StageCheck(side,role,at);
+                s.HoldFire=true;
+                foreach (var p in s.People)
+                {
+                    p.Previous=p.Position=map.Size.Clamp(at+(p.Slot==0 ? Vector2.zero : north*9+axis*(p.Slot-3)*1.5f));
+                    p.Facing=p.PreviousFacing=axis*side;
+                }
+                return s.People[0];
+            }
+
+            void PoseTick()
+            {
+                game.AdvancePoseClock();
+                map.Routes.NewTick(game.Ticks);
+            }
+
+            // The film queues its readback after feet and rescue fitting, while
+            // this frame's overview instances and transient effects still exist.
+            IEnumerator Take(string name,Person p,System.Action<int> act,(int tick,string label)[] frames,
+                bool live=false,float span=6,Vector2? focus=null,System.Func<int,bool> reached=null)
+            {
+                const int samples=3;
+                const float dt=Skirmish.Step/samples;
+                int next=0;
+                Vector3? head=null;
+                float jump=0;
+                int jumpAt=0;
+                for (int tick=0;tick<=frames[^1].tick && next<frames.Length;tick++)
+                {
+                    if (live) game.Tick();
+                    else PoseTick();
+                    act?.Invoke(tick);
+                    if (live)
+                    {
+                        field.Picture.Clear();
+                        foreach (var pair in game.OwnDesk.Contacts) field.Picture.Add(pair.Key,pair.Value);
+                    }
+                    for (int i=1;i<=samples;i++)
+                    {
+                        float fraction=(float)i/samples;
+                        var pose=game.FriendlyMotion(game.Groups[p.Team.Id],p.Slot,fraction);
+                        var at=pose.Position+Vector2.ClampMagnitude((focus ?? pose.Position)-pose.Position,span*.52f);
+                        field.Rig.Frame(at,wide ? 94 : span);
+                        float height=pose.Indoors ? map.Natural(p.Building.Center)+pose.Lift+pose.Storey : map.Elevation(at);
+                        var camera=lens.transform;
+                        camera.position+=Vector3.ProjectOnPlane(at.World(height+.85f)-camera.position,camera.forward);
+                        phase+=dt;
+                        field.View.Display(lens,dt,phase,fraction,field.Picture,field.OpenRoofs);
+                        if (i==samples && (reached?.Invoke(next) ?? tick==frames[next].tick))
+                        {
+                            var shown=field.View.WatchPose(p);
+                            if (!checkedZoom)
+                            {
+                                Require((wide ? shown=="Overview" : field.View.WatchHead(p).HasValue)
+                                    ? null : "Missed infantry zoom");
+                                checkedZoom=true;
+                            }
+                            string state=$"{shown} / {pose.Stance} / {pose.Health}";
+                            if (pose.Diving) state+=" / dive";
+                            if (pose.Ducked) state+=" / duck";
+                            if (pose.Exposed) state+=" / exposed";
+                            if (pose.Aiming && !pose.Firing) state+=" / aim";
+                            if (pose.Throwing) state+=" / throw";
+                            if (pose.Firing) state+=p.Suppressing(game.Ticks) ? " / suppress" : " / fire";
+                            if (p.Pinned) state+=" / pinned";
+                            if (pose.Shouldered) state+=" / carried";
+                            if (pose.BeingDragged) state+=" / dragged";
+                            if (pose.LimbLoss!=LostLimb.None) state+=" / "+pose.LimbLoss;
+                            if (hud.canvas.enabled)
+                            {
+                                hud.SetVerticesDirty();
+                                // Batch URP can skip the canvas in a film. Keep the
+                                // confirmation with the explicit still overlay too.
+                                if (game.Headquarters.WhiteFlags.Count>0)
+                                    Save(lens,target,$"Footage/WatchFlag_{game.Rules.AlderFaction}_{(wide ? "Overview" : "Close")}",jpg:true);
+                                state+=$" / {game.Rules.FactionFor(-1)} " +
+                                    (game.Headquarters.WhiteFlags.Count>0 ? "flag" : "no flag");
+                            }
+                            index.WriteLine($"{name}\t{tick}\t{frames[next++].label}\t{state}\t{p.MemberRole}\t{pose.Pose}\t"+
+                                $"{pose.Position:F2}\t{pose.Storey:F2}\t{pose.Post}\t{p.Ammo}\t{Mathf.Max(0,p.NextRound-game.Ticks)}");
+                            film.Record(everyFrame:true);
+                        }
+                        yield return null;
+                        var now=field.View.WatchHead(p);
+                        if (head.HasValue && now.HasValue)
+                        {
+                            float step=Vector3.Distance(head.Value,now.Value);
+                            if (step>jump) { jump=step; jumpAt=tick; }
+                        }
+                        head=now;
+                    }
+                }
+                if (jump>0) Debug.Log($"INFANTRY {name} largest head step {jump:F3} m at +{jumpAt} ticks");
+                Require(next==frames.Length && pendingFilm==null ? null : "Missed keyframe in "+name);
+            }
+
+            IEnumerator Incoming(string name,Person p,Vector2 aim,Vector2 from,bool shell=false,bool expectDive=false,
+                bool spotted=true)
+            {
+                // Keep the thrower's squad out of the scene. A second contact would
+                // alert or turn the subject before the round arrives.
+                var thrower=shell ? null : Actor(from,Role.Line,-1);
+                if (thrower!=null) thrower.Team.Safe=true;
+                int launch=12, burst=launch+(shell ? 36 : Grenade.Fuse);
+                int land=shell ? burst-12 : launch+Grenade.Flight;
+                Vector2 start=p.Position;
+                bool dived=false;
+                yield return Take(name,p,tick=>
+                {
+                    if (tick==launch)
+                    {
+                        if (shell) game.WatchShell(aim,burst-launch);
+                        else
+                        {
+                            var round=game.WatchGrenade(thrower,p,aim,spotted);
+                            Debug.Log($"INFANTRY {name} aim {aim:F2}, landed {round.Landing:F2}, subject {p.Position:F2}");
+                        }
+                    }
+                    if (tick==land)
+                        Debug.Log($"INFANTRY {name} facing {p.Facing:F2}, goal {p.DiveGoal:F2}, flinch {p.FlinchTick==game.Ticks}");
+                    if (tick<burst && p.DiveUntil>game.Ticks) dived=true;
+                },new[]{(10,"Before"),(land-3,"Incoming"),(land,shell ? "Warning" : "Landing"),(land+3,"Reaction"),
+                    (burst-1,"Before blast"),(burst+1,"Blast"),(burst+8,"Fall"),(burst+29,"Settle"),
+                    (burst+31,"Ground"),(burst+52,"After")},
+                    live:true,span:7,focus:start);
+                if (expectDive) Require(dived && p.DiveUntil<=game.Ticks && (start-p.Position).sqrMagnitude>1
+                    ? null : name+" did not complete an evasive dive");
+            }
+
+            IEnumerator Open()
+            {
+                var walker=Actor(Plot());
+                yield return Take("Stride and stop",walker,t=>
+                {
+                    float speed=t<10 || t>=76 ? 0 : t<30 ? 1.4f : t<50 ? 2.7f : 4.7f;
+                    MoveSample(walker,speed,speed>0 ? Duty.Moving : Duty.Waiting);
+                },new[]{(9,"Stand"),(25,"Walk"),(46,"Run"),(72,"Sprint"),(78,"Brake"),(97,"Stop")});
+                yield return Take("Posture",walker,t=>
+                {
+                    walker.Stance=t<16 ? Stance.Crouch : t<65 ? Stance.Prone : Stance.Stand;
+                    bool crawl=t>=38 && t<60;
+                    MoveSample(walker,crawl ? .72f : 0,crawl ? Duty.Moving : Duty.Waiting);
+                },new[]{(13,"Crouch"),(22,"Lower"),(37,"Prone"),(54,"Crawl"),(71,"Push off"),(92,"Stand")});
+                var tired=Actor(Plot());
+                yield return Take("Exhaustion",tired,t=>
+                {
+                    if (t==10) tired.Fatigue=.94f;
+                    if (t==40) tired.Fatigue=.49f;
+                    Step(tired);
+                },new[]{(8,"Ready"),(12,"Winded"),(36,"Rest"),(44,"Recovered")});
+
+                foreach (var (name,stance,offset) in new[]{
+                    ("Standing front",Stance.Stand,1.3f),("Standing rear",Stance.Stand,-1.3f),
+                    ("Crouched",Stance.Crouch,1.3f),("Prone",Stance.Prone,1.3f),
+                    ("Inside four metres",Stance.Stand,3.85f),("Outside four metres",Stance.Stand,4.15f)})
+                {
+                    var at=Plot();
+                    var p=Actor(at);
+                    p.Team.OrderedStance=stance;
+                    yield return Incoming(name,p,at+axis*offset,at+axis*Mathf.Sign(offset)*11,
+                        expectDive:name=="Standing front");
+                }
+                var unseen=Actor(Plot());
+                yield return Incoming("Unseen thrower",unseen,unseen.Position+axis*1.3f,unseen.Position+axis*11,
+                    spotted:false);
+                var moving=Actor(Plot()-axis*4);
+                Require(moving.Accept(map,moving.Position+axis*12,1) ? null : "Cannot start moving grenade take");
+                yield return Incoming("On the march",moving,moving.Position+axis*4,moving.Position+axis*14);
+                var neighbour=Actor(Plot());
+                Actor(neighbour.Position-axis*2.8f,Role.Guard);
+                yield return Incoming("Another squad behind",neighbour,neighbour.Position+axis,neighbour.Position+axis*11);
+
+                // Isolate the surviving branch even when every close burst in
+                // this seed wounds or kills its subject.
+                var survivor=Actor(Plot());
+                yield return Take("Knockdown and rise",survivor,t=>
+                {
+                    if (t==12) survivor.KnockDown(map,-axis,.6f,game.Ticks);
+                    Step(survivor);
+                },new[]{(10,"Standing"),(12,"Impulse"),(16,"Fall"),(24,"Down"),(30,"Rise"),(54,"Recovery")});
+                Require(survivor.Stance==Stance.Stand && survivor.DiveUntil<=game.Ticks
+                    ? null : "Survivor never recovered from knockdown");
+            }
+
+            void Cut(Vector2 at,float end=6)
+            {
+                for (int i=-6;i<end;i++) map.Excavate(at+Vector2.right*i,at+Vector2.right*Mathf.Min(i+1,end));
+            }
+
+            IEnumerator Cover()
+            {
+                foreach (bool screened in new[]{true,false})
+                {
+                    var at=Plot();
+                    var wall=at+axis;
+                    map.Fence(Works.Sandbags,wall-north*4,wall+north*4);
+                    var p=Actor(at);
+                    var dir=screened ? axis : -axis;
+                    yield return Incoming(screened ? "Beyond bags" : "Against bags",p,at+dir*2,at+dir*11);
+                }
+                var bags=Plot();
+                map.Fence(Works.Sandbags,bags+axis-north*3,bags+axis+north*3);
+                var leaving=Actor(bags);
+                yield return Take("Leaving sandbags",leaving,t=>
+                {
+                    if (t==15) Require(leaving.Accept(map,bags-axis*5,1) ? null : "Cannot leave sandbags");
+                },new[]{(12,"Cover"),(17,"Turn"),(25,"Break cover"),(41,"Withdraw"),(85,"Stop")},live:true);
+                var rail=map.Layout.props.First(b=>b.model=="SplitRail" && map.Size.Inside(b.Point,20) &&
+                    map.Routes.Free(b.Point,Travel.Foot));
+                var normal=(Quaternion.Euler(0,rail.yaw,0)*Vector3.forward).Ground();
+                yield return Incoming("Back to rail",Actor(rail.Point+normal),rail.Point+normal*2.5f,rail.Point+normal*12);
+                foreach (bool wreck in new[]{false,true})
+                {
+                    var at=Plot();
+                    var hull=Actor(at,Role.Warden);
+                    hull.Facing=hull.PreviousFacing=north;
+                    if (wreck) hull.Wound(true,game.Ticks,damage:Profile.Durability(hull.Team.Role));
+                    var p=Actor(at-axis*2.35f);
+                    Actor(at+axis*2.35f,Role.Guard);
+                    yield return Incoming(wreck ? "Wreck screen" : "Hull screen",p,at+axis*3,default,shell:true);
+                }
+                var brush=map.Layout.props.First(b=>b.model=="Brush" && map.Size.Inside(b.Point,14) &&
+                    map.Routes.OpenSegment(b.Point-axis*3,b.Point+axis*4,Travel.Foot)).Point;
+                var scout=Actor(brush-axis);
+                yield return Take("Leaving brush",scout,t=>
+                {
+                    if (t==8) scout.Suppress(brush+axis*6,.3f,game.Ticks);
+                    if (t==22) scout.Accept(map,brush+axis*4,1);
+                },new[]{(6,"In brush"),(11,"Flinch"),(21,"Low"),(32,"Leave"),(53,"Cross"),(87,"Clear")},live:true);
+                foreach (string name in new[]{"In cut","Beyond parapet","Closed end","Shell in cut"})
+                {
+                    var at=Plot();
+                    Cut(at,name=="Closed end" ? 1.7f : 6);
+                    var dir=name=="Beyond parapet" ? Vector2.up : Vector2.left;
+                    yield return Incoming(name,Actor(at),at+dir*(name=="Beyond parapet" ? 2.65f : 1.1f),
+                        at+dir*11,shell:name=="Shell in cut");
+                }
+                var center=Plot();
+                Cut(center);
+                var sentry=Actor(center);
+                var enemy=Actor(center+Vector2.up*11,Role.Line,-1);
+                yield return Take("Parapet",sentry,t=>
+                {
+                    sentry.InTrench=true;
+                    sentry.Stance=t>=38 && t<63 ? Stance.Prone : Stance.Crouch;
+                    sentry.Acquire(t>=10 && t<37 ? enemy : null,game.Ticks);
+                    if (t==24) Fire(sentry);
+                    if (t==38) sentry.Suppress(enemy.Position,3,game.Ticks);
+                    if (t==63) sentry.Strain=0;
+                    if (t==68) sentry.Facing=sentry.PreviousFacing=Vector2.right;
+                    MoveSample(sentry,t>=68 ? 1.2f : 0,t>=68 ? Duty.Moving : Duty.Waiting);
+                },new[]{(8,"Floor"),(22,"Peek"),(26,"Fire"),(42,"Pinned"),(60,"Down"),(88,"Traverse")});
+            }
+
+            void Fire(Person p)
+            {
+                p.ShotFacing=p.Target==null ? p.Facing : p.LookFacing;
+                p.FireUntil=game.Ticks+Person.FireGestureTicks;
+            }
+
+            void Step(Person p)
+            {
+                p.Previous=p.Position;
+                p.PreviousFacing=p.Facing;
+                p.Step(map,game.Ticks);
+                p.Cover(game.Ticks);
+            }
+
+            Person Enter(Structure room,int post,bool walk=false)
+            {
+                var p=Actor(room.Door);
+                // Reserve the requested elevation before taking the real door and stairs.
+                Require(room.Available(post) && room.Holders[post]==null ? null : "Unavailable watch post");
+                room.Holders[post]=p;
+                Require(p.Hold(map,room,1) && p.Post==post ? null : "Could not enter "+room.Name);
+                field.OpenRoofs.Add(room.Id);
+                field.View.WatchFloor(room,room.Level(post));
+                if (!walk)
+                {
+                    for (int i=0;i<500 && !p.AtPost;i++) { PoseTick(); Step(p); }
+                    Require(p.AtPost ? null : "Missed post in "+room.Name);
+                    p.Previous=p.Position;
+                }
+                return p;
+            }
+
+            IEnumerator WatchPort(Person p,string name,float span=5)
+            {
+                var room=p.Building;
+                p.Previous=p.Position;
+                p.Stance=Stance.Crouch;
+                var other=Actor(p.Aperture+room.Facing(p.Post)*12,Role.Line,-1);
+                other.Team.Safe=true;
+                yield return Take(name,p,t=>
+                {
+                    p.Acquire(t>=12 && t<35 || t>=58 ? other : null,game.Ticks);
+                    if (t==23) Fire(p);
+                    if (t==35) p.Suppress(other.Position,3,game.Ticks);
+                    if (t==58) { p.Strain=0; Fire(p); }
+                    p.Cover(game.Ticks);
+                    if (t==0) p.Facing=p.PreviousFacing=room.Facing(p.Post);
+                },new[]{(10,"Watch"),(20,"Sight"),(25,"Fire"),(38,"Incoming"),(55,"Duck"),(69,"Return")},span:span);
+                p.Acquire(null,game.Ticks);
+            }
+
+            IEnumerator Rooms()
+            {
+                var houses=map.Structures.Where(b=>b.CanAdapt && !b.Collapsed && b.Service==null &&
+                    map.Size.Inside(b.Center,25)).ToList();
+                Structure House(System.Func<Structure,bool> fits)
+                {
+                    var room=houses.First(fits);
+                    houses.Remove(room);
+                    return room;
+                }
+                int Post(Structure b,int level) => Enumerable.Range(0,b.Capacity)
+                    .First(i=>b.Level(i)==level && b.Available(i));
+
+                var farm=House(b=>b.Model=="Farm");
+                var ground=Enter(farm,Post(farm,0));
+                for (int i=0;i<=Structure.Fortified;i++)
+                {
+                    farm.Fortification=i;
+                    yield return WatchPort(ground,new[]{"Bare window","Sandbagged window","Boarded window"}[i]);
+                }
+                var barn=House(b=>b.Model=="Barn");
+                barn.Fortification=Structure.Fortified;
+                int high=Enumerable.Range(0,barn.Capacity).Where(barn.Available).OrderByDescending(barn.PortHeight).First();
+                yield return WatchPort(Enter(barn,high),"High sill");
+
+                var wall=House(b=>b.Model=="Farm");
+                var outward=wall.Facing(0);
+                var outside=Actor(wall.Port(0)+outward*1.25f);
+                yield return Incoming("Back to wall",outside,outside.Position+outward*1.2f,outside.Position+outward*11);
+
+                var upper=House(b=>b.Model=="Farm");
+                var climber=Enter(upper,Post(upper,1),walk:true);
+                yield return Take("Entry and stairs",climber,t=>Step(climber),
+                    new[]{(0,"Entry"),(0,"Door"),(0,"Hall"),(0,"Stairs"),(0,"Landing"),(500,"Window")},
+                    reached:i=>i switch
+                    {
+                        0=>true, 1=>climber.CrossingDoor, 2=>climber.Inside && !climber.CrossingDoor,
+                        3=>climber.Lift>1, 4=>climber.Lift>2.5f, _=>climber.AtPost
+                    });
+                yield return WatchPort(climber,"Upstairs");
+                var post=climber.Position;
+                yield return Take("Indoor fatal hit",climber,t=>
+                {
+                    if (t==15) climber.ResolveInjury(map,true,0,game.Ticks,axis,head:true);
+                },new[]{(13,"Window"),(15,"Eject"),(17,"Impact"),(23,"Fall"),(32,"Ground"),(57,"Rest")},
+                    span:11,focus:post);
+                Require(!climber.Inside && climber.Health==Condition.Dead ? null : "Fatal hit left occupant inside");
+
+                var terrace=House(b=>b.RoofAccess);
+                var roof=Enter(terrace,Post(terrace,2));
+                yield return WatchPort(roof,"Terrace");
+                yield return Incoming("Rooftop shell",roof,roof.Position,default,shell:true);
+
+                var door=House(b=>b.Model=="Farm");
+                var defender=Enter(door,Post(door,0));
+                var visitor=Actor(door.Door,Role.Line,-1);
+                visitor.Team.Garrison=door;
+                visitor.Team.Accepted=new OrderDetails { Kind=Intent.Garrison,Building=door.Id };
+                visitor.Team.LastOrder=visitor.Team.LastReceived=1;
+                Require(visitor.Hold(map,door,1) ? null : "Door challenge refused");
+                yield return Take("Door challenge",defender,t=>
+                {
+                    Step(visitor);
+                    Step(defender);
+                    door.ResolveEntry(map,game.Ticks);
+                },new[]{(0,"Challenge"),(0,"Leave post"),(0,"Approach"),(400,"Meeting")},span:8,
+                    reached:i=>i switch { 0=>true,1=>defender.Meeting,2=>defender.Meeting &&
+                        (defender.Position-door.Doorway).sqrMagnitude<1, _=>defender.AtDoorway });
+                yield return Incoming("Doorway grenade",defender,door.Doorway,
+                    door.Doorway+(door.Doorway-door.Center).normalized*12);
+                visitor.LeaveRoom(map);
+                door.ResolveEntry(map,game.Ticks);
+
+                var changing=House(b=>b.Model=="Farm");
+                var watch=Enter(changing,Post(changing,0));
+                int original=watch.Post;
+                var flank=Enumerable.Range(0,changing.Capacity)
+                    .Select(i=>changing.Port(i)+changing.Facing(i)*13)
+                    .First(at=>changing.Response(watch,map,(at,null,default,-1))>=0);
+                var contact=Actor(flank,Role.Line,-1);
+                contact.Team.Safe=true;
+                yield return Take("Change window",watch,t=>
+                {
+                    if (t==6) Fire(watch);
+                    if (t>=23) watch.Hear(new Sighting(contact,game.Ticks,"Flank"));
+                    Step(watch);
+                    if (watch.Relief>=0) field.View.WatchFloor(changing,changing.Level(watch.Relief));
+                },new[]{(0,"Fire"),(0,"Report"),(0,"Leave"),(0,"Junction"),(500,"New angle")},span:8,
+                    reached:i=>i switch { 0=>watch.FireUntil>game.Ticks,1=>watch.Relief>=0,
+                        2=>!watch.AtPost,3=>watch.Post!=original,_=>watch.Post!=original && watch.AtPost });
+
+                foreach (bool through in new[]{false,true})
+                {
+                    var b=House(h=>h.Model=="Farm");
+                    var p=Enter(b,Post(b,0));
+                    var dir=b.Facing(p.Post);
+                    yield return Incoming(through ? "Window high arc" : "Window low arc",p,
+                        p.Aperture-dir*(through ? 2.1f : .9f),p.Aperture+dir*16);
+                }
+                var damaged=House(b=>b.Model=="Farm");
+                damaged.Integrity=.12f;
+                var occupant=Enter(damaged,Enumerable.Range(0,damaged.Holders.Length).First(damaged.Available));
+                yield return Incoming("Roof collapse",occupant,damaged.Center,default,shell:true);
+                Require(damaged.Collapsed && !occupant.Inside ? null : "Occupied building did not collapse");
+            }
+
+            IEnumerator WorksWatch()
+            {
+                foreach (var type in new[]{Works.Bunker,Works.MGNest,Works.Outpost})
+                {
+                    var at=Plot();
+                    game.Complete(new Assignment { Type=type,Start=at,End=at });
+                    var room=map.Structures[^1];
+                    var crew=Actor(room.Door).Team.People;
+                    int count=Mathf.Min(crew.Length,room.Capacity);
+                    for (int i=0;i<count;i++)
+                    {
+                        var p=crew[i];
+                        p.Position=p.Previous=room.Door;
+                        Require(p.Hold(map,room,1) ? null : "Cannot enter "+room.Name);
+                    }
+                    void March()
+                    {
+                        for (int i=0;i<count;i++) if (crew[i].Building==room) Step(crew[i]);
+                        room.Census();
+                    }
+                    for (int t=0;t<400 && crew.Take(count).Any(p=>!p.AtPost);t++)
+                    {
+                        PoseTick();
+                        March();
+                    }
+                    Require(crew.Take(count).All(p=>p.AtPost) ? null : "Missing crew at "+room.Name);
+                    field.OpenRoofs.Add(room.Id);
+                    var gun=room.Holders[type==Works.Bunker ? 1 : 0];
+                    yield return WatchPort(gun,room.Model,9);
+                    if (type==Works.Bunker)
+                    {
+                        var reserve=room.Holders[3];
+                        yield return Take("Bunker relief",reserve,t=>
+                        {
+                            if (t==10) gun.ResolveInjury(map,true,1,game.Ticks,axis);
+                            if (t==28) gun.LeaveRoom(map);
+                            March();
+                        },new[]{(8,"Three plus two"),(15,"Down"),(27,"Occupied"),(30,"Vacant"),
+                            (43,"Relief"),(108,"New gunner")},span:10,focus:at);
+                        Require(reserve.AtPost && reserve.Post==1 && room.Holders[4]!=null
+                            ? null : "Bunker reserve failed to fill the vacancy");
+                        var front=room.Facing(reserve.Post);
+                        yield return Incoming("Recessed slit",reserve,reserve.Aperture-front*2.8f,reserve.Aperture+front*16);
+                    }
+                    var hub=map.TrenchHubs[^1];
+                    var port=hub.Port(1);
+                    var dir=hub.Normal(1);
+                    for (int i=0;i<5;i++) map.Excavate(port+dir*i,port+dir*(i+1));
+                    var runner=Actor(port+dir*4);
+                    yield return Take(room.Model+" steps",runner,t=>
+                    {
+                        if (t==6 || t==95)
+                            Require(runner.Accept(map,t==6 ? hub.Sill(1)+dir*.4f : port+dir*4,t)
+                                ? null : "Hub route refused");
+                        Step(runner);
+                    },new[]{(4,"Cut"),(31,"Approach"),(51,"Steps"),(92,"Sill"),(116,"Exit"),(169,"Return")});
+                }
+            }
+
+            IEnumerator Care()
+            {
+                foreach (string fate in new[]{"Fatal head hit","Blast limb loss","Bleed out","Hit while prone"})
+                {
+                    var p=Actor(Plot());
+                    if (fate=="Hit while prone") p.Stance=Stance.Prone;
+                    yield return Take(fate,p,t=>
+                    {
+                        if (t==14) p.ResolveInjury(map,true,fate is "Bleed out" or "Hit while prone" ? 1 : 0,
+                            game.Ticks,-axis,head:fate=="Fatal head hit",blast:fate=="Blast limb loss");
+                        if (t==43 && fate=="Bleed out") p.Bleeding=p.AidDeadline-1;
+                        if (t>=14) Step(p);
+                    },new[]{(12,"Before"),(15,"Hit"),(20,"Fall"),(33,"Contact"),(45,"Settle"),(75,"After")});
+                    Require(fate switch
+                    {
+                        "Fatal head hit"=>p.Health==Condition.Dead && p.HeadImpact,
+                        "Blast limb loss"=>p.LimbLoss!=LostLimb.None,
+                        "Bleed out"=>p.Health==Condition.Dead,
+                        _=>p.Health==Condition.Unable
+                    } ? null : "Wrong casualty outcome in "+fate);
+                }
+
+                var injured=Actor(Plot());
+                yield return Take("Wounded march",injured,t=>
+                {
+                    if (t==7) injured.ResolveInjury(map,false,1,game.Ticks,-axis);
+                    if (t==30) injured.Team.OrderedStance=Stance.Stand;
+                    if (t==53) injured.Team.OrderedStance=Stance.Prone;
+                    if (t==76) { injured.ReceiveAid(1); injured.Team.OrderedStance=null; }
+                    Step(injured);
+                    if (t>=10 && t<76) MoveSample(injured,t<53 ? .85f : .55f,Duty.Moving);
+                },new[]{(6,"Fit"),(9,"Injured"),(28,"Default"),(50,"Ordered upright"),(73,"Crawl"),(95,"Treated")});
+
+                foreach (var role in new[]{Role.Line,Role.Medic})
+                {
+                    var p=Actor(Plot());
+                    var helper=Actor(p.Position+axis,role);
+                    helper.Facing=helper.PreviousFacing=-axis;
+                    yield return Take(role==Role.Line ? "Buddy aid" : "Medic aid",p,t=>
+                    {
+                        if (t==8) p.ResolveInjury(map,role==Role.Medic,1,game.Ticks,axis);
+                        if (t==26)
+                        {
+                            // A helper ordered to hold treats in place.
+                            helper.Team.LastOrder=helper.LastOrder=1;
+                            helper.Assist(map,p,tick:game.Ticks);
+                        }
+                        Step(helper);
+                        Step(p);
+                    },new[]{(6,"Before"),(15,"Casualty"),(28,"Attend"),(43,"Treat"),(104,"Recovery"),(196,"Released")});
+                    Require(p.Health==Condition.Fit && p.Helper==null ? null : "Aid stalled for "+role);
+                }
+                foreach (bool trench in new[]{false,true})
+                {
+                    var at=Plot();
+                    if (trench) Cut(at);
+                    var dir=trench ? Vector2.right : axis;
+                    var p=Actor(at);
+                    var first=Actor(at-dir*.8f,Role.Medic);
+                    var relief=trench ? Actor(at+Vector2.up*.95f) : null;
+                    var helper=first;
+                    void Lift()
+                    {
+                        helper.Assist(map,p,at+dir*5,game.Ticks);
+                        Step(helper);
+                        Require(helper.Passenger==p && !helper.Dragging ? null : "Missing shoulder pickup");
+                    }
+                    void Halt() => Require(helper.Accept(map,helper.Position,helper.LastOrder+1) &&
+                        p.Helper==null ? null : "Missing set-down");
+                    yield return Take(trench ? "Trench handoff" : "Shoulder carry",p,t=>
+                    {
+                        p.Previous=p.Position;
+                        if (t==6) p.ResolveInjury(map,true,1,game.Ticks,dir);
+                        if (t==23) Lift();
+                        else if (trench && t==42) { Halt(); helper=relief; Lift(); }
+                        else if (t==61) Halt();
+                        else if (t>23 && t<61 && (!trench || t>42)) Step(helper);
+                        Step(p);
+                    },new[]{(21,"Down"),(28,"Lift"),(40,"Support"),(43,"Transfer"),(56,"Carry"),(65,"Lower"),(87,"Rest")});
+                }
+                var house=map.Structures.First(b=>b.Model=="Farm" && b.CanAdapt && !b.Collapsed);
+                int upper=Enumerable.Range(0,house.Capacity).First(i=>house.Level(i)==1 && house.Available(i));
+                var stair=Enter(house,upper,walk:true);
+                var medic=Actor(house.Door,Role.Medic);
+                for (int i=0;i<400 && stair.Lift<1;i++) { PoseTick(); Step(stair); }
+                Require(stair.Lift>=1 && !stair.AtPost ? null : "Missing stair casualty");
+                yield return Take("Stair rescue boundary",stair,t=>
+                {
+                    if (t==8) stair.ResolveInjury(map,true,1,game.Ticks,-axis);
+                    if (t==23)
+                    {
+                        medic.Assist(map,stair,house.Door+axis*4,game.Ticks);
+                        Require(stair.Helper==null ? null : "Indoor rescue rules changed");
+                    }
+                    if (t==37)
+                    {
+                        stair.LeaveRoom(map);
+                        medic.Assist(map,stair,tick:game.Ticks);
+                    }
+                    Step(medic);
+                    Step(stair);
+                },new[]{(6,"On stairs"),(14,"Down"),(27,"No pickup"),(38,"Outside"),(54,"Approach"),(80,"Rescue")},span:9);
+            }
+
+            IEnumerator Roles()
+            {
+                var line=Actor(Plot());
+                var group=game.Groups[line.Team.Id];
+                yield return Take("Signal",line,t=>
+                {
+                    if (t==10) ++group.Issued;
+                    if (t==34) group.Acknowledged=group.Issued;
+                },new[]{(8,"Idle"),(12,"Order"),(20,"Signal"),(30,"Hold"),(37,"Reply"),(53,"Idle")});
+
+                var engineer=Actor(Plot(),Role.Engineer);
+                yield return Take("Engineer",engineer,t=>
+                {
+                    if (t%25!=0) return;
+                    engineer.Duty=t>=75 ? Duty.Waiting : Duty.Working;
+                    engineer.Team.Work=t>=75 ? null : new Assignment { Type=t==0 ? Works.Trench :
+                        t==25 ? Works.Sandbags : Works.Bunker,Start=engineer.Position };
+                },new[]{(12,"Dig"),(23,"Trench"),(39,"Sandbags"),(59,"Build"),(71,"Work"),(91,"Stop")});
+
+                // Show the two extra Free Towns recruits beside the closest
+                // available duties in the other armies. Keep the actual role in the index.
+                var patrol=Actor(Plot(),game.Company.Offers(Role.Scout) ? Role.Scout : Role.Line);
+                var builder=Actor(patrol.Position+axis*2,game.Company.Offers(Role.Specialist) ? Role.Specialist : Role.Engineer);
+                patrol.Facing=patrol.PreviousFacing=north;
+                yield return Take("Patrol and field defences",patrol,t=>
+                {
+                    if (t==6) builder.Team.Work=new Assignment { Type=Works.Sandbags,Start=builder.Position };
+                    if (t==46) builder.Team.Work=null;
+                    builder.Duty=builder.Team.Work==null ? Duty.Waiting : Duty.Working;
+                    MoveSample(patrol,t<34 ? 1.5f : 0,t<34 ? Duty.Moving : Duty.Waiting);
+                },new[]{(4,"Approach"),(16,"Build"),(30,"Patrol"),(42,"Stop"),(56,"Finish")});
+
+                var thrower=Actor(Plot());
+                var pair=Actor(thrower.Position+axis*10,Role.Line,-1);
+                pair.Team.People[1].Previous=pair.Team.People[1].Position=pair.Position+north;
+                yield return Take("Throw",thrower,t=>
+                {
+                    if (t==12) Require(game.WatchThrow(thrower,pair) ? null : "Grenade throw rejected");
+                },new[]{(10,"Before"),(12,"Launch"),(16,"Windup"),(23,"Release"),(32,"Landing"),(43,"Blast")},
+                    live:true);
+                pair.Team.Safe=true;
+
+                foreach (var role in new[]{Role.Line,Role.Guard,Role.Sniper,Role.AntiArmor,Role.Drone})
+                {
+                    var p=Actor(Plot(),role);
+                    bool launcher=p.Launcher;
+                    var enemy=Actor(p.Position+axis*10,launcher ? Role.Warden : Role.Line,-1);
+                    int ammo=p.Ammo;
+                    p.Team.LastOrder=1;
+                    foreach (var mate in p.Team.People)
+                    {
+                        mate.LastOrder=1;
+                        if (mate!=p) mate.NextRound=int.MaxValue;
+                    }
+                    p.Team.OrderedStance=launcher ? Stance.Crouch : Stance.Stand;
+                    int start=game.Ticks;
+                    p.NextRound=start+36;
+                    p.Grenades=0;
+                    yield return Take(role.ToString(),p,t=>
+                    {
+                        if (t==12)
+                        {
+                            // A move by the assistant recalls the aircraft while
+                            // the operator remains in place to draw the rifle.
+                            if (role==Role.Drone)
+                            {
+                                var mate=p.Team.People[1];
+                                Require(p.Team.Flight>0 && mate.Accept(map,p.Position+north*3,2)
+                                    ? null : "Drone was not airborne before recall");
+                            }
+                            p.Team.DirectFire(game.Ticks);
+                            p.Team.SuppressionOrdered=role==Role.Guard;
+                            p.Acquire(enemy,game.Ticks);
+                        }
+                        if (t==58) p.Team.DirectFire(game.Ticks,hold:true);
+                        if (t==69) p.Suppress(enemy.Position,1.5f,game.Ticks);
+                    },new[]{(9,"Ready"),(21,"Aim"),(33,"Brace"),(36,"Shot"),(46,"Burst"),(55,"Recovery"),(61,"Hold fire"),
+                        (71,"Flinch"),(91,"Pinned")},live:true);
+                    Debug.Log($"INFANTRY {role} spent {ammo-p.Ammo}, next round {p.NextRound-start}, suppression {p.LastSuppression-start}");
+                    Require(p.Ammo<ammo && (role!=Role.Guard || p.LastSuppression>=start)
+                        ? null : role+" did not fire");
+                    enemy.Team.Safe=true;
+                }
+
+                var crew=Actor(Plot(),Role.Mortar);
+                var s=crew.Team;
+                var point=crew.Position+Vector2.right*(crew.Position.x>map.Width/2 ? -120 : 120);
+                yield return Take("Mortar",crew,t=>
+                {
+                    if (t==5)
+                    {
+                        s.LaidAt=game.Ticks+15;
+                        s.Lay=(point-s.Baseplate).normalized;
+                        s.HoldFire=false;
+                        s.Mission=new FireMission { Target=point,Ordered=true };
+                        s.NextMortar=game.Ticks+32;
+                    }
+                    if (t==58) crew.Accept(map,crew.Position+axis*8,1);
+                },new[]{(3,"Set up"),(19,"Baseplate"),(25,"Laid"),(37,"Launch"),(44,"Recoil"),(76,"Pack")},live:true,span:8);
+                Require(game.Shells.Count>0 ? null : "No mortar launch");
+            }
+
+            IEnumerator Surrender()
+            {
+                // Only the resident side can surrender. The player's side is the
+                // witness and the white flag belongs to its delayed radio report.
+                var at=Plot();
+                var red=game.StageCheck(-1,Role.Line,at);
+                var observer=game.StageCheck(1,Role.Line,at-axis*7);
+                foreach (var p in red.People.Concat(observer.People)) p.NextRound=int.MaxValue;
+                foreach (var p in red.People) { p.Wound(p.Slot>=3,game.Ticks); p.Strain=1; }
+                hud.canvas.enabled=true;
+                yield return Take("Surrender",observer.Leader,t=>
+                {
+                    if (!red.Safe) foreach (var p in red.People) p.Strain=1;
+                },new[]{(0,"Sighted"),(0,"Hesitate"),(0,"Stand down"),(0,"Flag"),(410,"Cleared")},
+                    live:true,span:13,focus:at,reached:i=>i switch
+                    {
+                        0=>true,1=>red.BreakingSince>=0,2=>red.Surrendered,
+                        3=>game.Headquarters.WhiteFlags.Count>0,_=>game.Headquarters.WhiteFlags.Count==0
+                    });
+                hud.canvas.enabled=false;
+            }
+        }
+
         // Drive the normal view with controlled 20 Hz movement samples. Leave
         // Unity's animation, late foot fitting and gameplay camera rendering live.
         static IEnumerator Poses(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,bool trench=false)
         {
+            if (!trench && Flag("-infantry-watch"))
+            {
+                yield return new InfantryWatch(field,hud,lens,target).Run(Value("-infantry-watch"));
+                yield break;
+            }
             var game=field.Game;
             var axis=trench ? Vector2.right : field.Rig.Right;
             // Leave the foreground clear in the tight portrait. Smoke from

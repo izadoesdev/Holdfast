@@ -70,7 +70,7 @@ def font(size, mono=False):
     return ImageFont.truetype(stream, size)
 
 
-def sheet(folder, output, title, width, columns, rows):
+def sheet(folder, output, title, width, columns, rows, *, overview=False):
     height = width * 5 // 8
     left = max(170, 48 + round(max(font(24, True).getlength(row.upper()) for row, _ in rows)))
     top, gap = 134, 6
@@ -85,10 +85,79 @@ def sheet(folder, output, title, width, columns, rows):
         y = top + i*(height+gap)
         label((24, y+height//2), row.upper(), PAPER, font(24, True), anchor="lm")
         for j, name in enumerate(files):
-            with Image.open(folder / (name + ".png")) as source:
-                thumb = source.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
-                image.paste(thumb, (left + j*(width+gap), y))
+            path, caption = (folder / (name + ".png"), "") if isinstance(name, str) else name
+            x = left + j*(width+gap)
+            with Image.open(path) as source:
+                if overview:
+                    # Keep the gameplay LOD. Enlarge its actual central pixels, never re-render closer.
+                    cx, cy = source.width//2, source.height//2
+                    source = source.crop((cx-width//4, cy-height//4, cx+width//4, cy+height//4))
+                thumb = source.convert("RGB").resize((width, height), Image.Resampling.NEAREST if overview else Image.Resampling.LANCZOS)
+                image.paste(thumb, (x, y))
+            if caption:
+                ImageDraw.Draw(image).rectangle((x, y+height-33, x+width-1, y+height-1), INK)
+                label((x+8, y+height-16), caption, PAPER, font(20), anchor="lm")
     image.save(output, quality=93, subsampling=0)
+
+
+def watch_frames(path):
+    """DetailFilm writes consecutive JPEGs. Each row describes exactly one late pose."""
+    with path.with_suffix(".tsv").open() as stream:
+        rows = list(csv.reader(stream, delimiter="\t"))
+    if len(rows) < 2 or rows.pop() != ["Complete"]:
+        raise ValueError(f"Incomplete infantry watch: {path}")
+    data = path.read_bytes()
+    start = 0
+    for take, tick, label, state, *details in rows:
+        if len(details) != 7 or not re.fullmatch(r"[A-Za-z0-9 ]+", take):
+            raise ValueError(f"Invalid infantry watch row: {path} / {take}")
+        end = data.find(b"\xff\xd9", start)
+        if end < 0 or not data.startswith(b"\xff\xd8", start):
+            raise ValueError(f"Missing frame: {path} / {take} / {label}")
+        frame = io.BytesIO(data[start:end+2])
+        if take == "Surrender" and label == "Flag":
+            frame = path.with_name(path.stem.replace("Watch_surrender_", "WatchFlag_") + ".jpg")
+        yield (take, label), (frame, f"+{tick} ticks    {state}"), (tick, state, *details)
+        start = end+2
+    if start != len(data):
+        raise ValueError(f"Unindexed frames: {path}")
+
+
+def infantry_watch(folder, selected):
+    factions = ("Union", "Frontier", "FreeTowns")
+    chapters = ("open", "cover", "rooms", "works", "care", "roles", "surrender")
+    if selected != "all" and selected not in chapters:
+        raise ValueError(f"Expected all or one of {', '.join(chapters)}")
+    matrix = [("Chapter", "Scene", "Moment", "Faction", "View", "Tick", "State", "Role", "Duty",
+               "Position", "Height", "Post", "Ammo", "Ticks to next round", "Sheet")]
+    with TemporaryDirectory(dir=folder) as tmp:
+        for chapter in chapters if selected == "all" else (selected,):
+            close = []
+            for view in ("Close", "Overview"):
+                sequence = []
+                streams = [watch_frames(folder/"Footage"/f"Watch_{chapter}_{faction}_{view}.mjpeg")
+                           for faction in factions]
+                for take, frames in groupby(zip(*streams, strict=True), key=lambda row: row[0][0][0]):
+                    output = Path(tmp)/f"Watch-{chapter}-{take.replace(' ', '-')}-{view}.jpg"
+                    rows = []
+                    for row in frames:
+                        marks, images, details = zip(*row)
+                        if len(set(marks)) != 1:
+                            raise ValueError(f"Unmatched watch frames: {marks}")
+                        sequence.append(marks[0])
+                        rows.append((marks[0][1], images))
+                        for faction, detail in zip(factions, details, strict=True):
+                            matrix.append((chapter, *marks[0], faction, view, *detail, output.name))
+                    sheet(folder, output, f"{take} / {view}", 768, ["Union", "Frontier", "Free Towns"], rows,
+                          overview=view == "Overview")
+                if view == "Close":
+                    close = sequence
+                elif sequence != close:
+                    raise ValueError(f"Close and overview moments differ in {chapter}")
+        with (Path(tmp)/f"Watch-{selected}.tsv").open("w", newline="") as stream:
+            csv.writer(stream, delimiter="\t").writerows(matrix)
+        for output in Path(tmp).iterdir():
+            output.replace(folder/output.name)
 
 
 def cuts(infantry, fleet, assistance):
@@ -430,11 +499,16 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--match", action="store_true", help="read a recorded match TSV instead of a folder")
     mode.add_argument("--sheet", choices=("infantry", "fleet", "both"), help="build only the selected still sheets")
+    mode.add_argument("--watch", metavar="CHAPTER", help="compare all factions from poses -- -capture-detail -infantry-watch CHAPTER (or all)")
     parser.add_argument("--rival-units", "-rival-units", action="store_true",
                         help="use Frontier infantry and field care (combine both flags for all Frontier models)")
     parser.add_argument("--rival-fleet", "-rival-fleet", action="store_true", help="use Frontier vehicles")
     args = parser.parse_args()
-    if args.match:
+    if args.watch:
+        if args.rival_units or args.rival_fleet:
+            parser.error("--watch already includes all factions")
+        infantry_watch(args.source.resolve(), args.watch)
+    elif args.match:
         if args.rival_units or args.rival_fleet or args.source.suffix != ".tsv":
             parser.error("--match requires a match TSV and no model selection")
         match(args.source.resolve())
