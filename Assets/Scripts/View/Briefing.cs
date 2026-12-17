@@ -289,8 +289,8 @@ namespace Siltline
         string ModeTip(MatchRules rules) => rules.Mode switch
         {
             BattleMode.TownControl=>Phrase("Two fit soldiers in one squad hold a block in {0}s.",Town.Seconds),
-            BattleMode.Holdout=>"Stop within 20 m of Alder to deliver a group.",
-            BattleMode.Breakthrough=>"Two squads need two soldiers each on the far side.",
+            BattleMode.Holdout=>BriefingSide==1 ? "Stop within 20 m of Alder to deliver a group." : "Prevent two deliveries to Alder.",
+            BattleMode.Breakthrough=>BriefingSide==1 ? "Run or use the truck. Unload before crossing." : "Cut the route behind advancing squads.",
             _=>Phrase("Infantry take an empty yard in {0}s. Raids halt recruits.",Site.CaptureSeconds)
         };
 

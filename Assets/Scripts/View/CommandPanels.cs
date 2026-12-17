@@ -2318,9 +2318,16 @@ namespace Siltline
             return Game.EvacuationDelivered ? "Hold West Wells for the next pickup" : "Stop a truck beside infantry in West Wells";
         }
 
-        string MissionStatus() => Game.Rules.Mode==BattleMode.Holdout ?
-            Join(Phrase("{0}/2 HOME",Game.Evacuated),Phrase("   ·   PICKUP {0}   ",Game.EvacuationRun),TownTime(Game.EvacuationLeft)) :
-            Join(Game.RouteOpen ? "ROUTE OPEN" : "ROUTE CLOSED",Phrase("   ·   {0}/2 ACROSS",Mathf.Min(2,Game.AcrossGate)));
+        string MissionStatus()
+        {
+            if (Game.Rules.Mode==BattleMode.Breakthrough)
+                return Join(Game.RouteOpen ? "ROUTE OPEN" : "ROUTE CLOSED",Phrase("   ·   {0}/2 ACROSS",Mathf.Min(2,Game.AcrossGate)));
+            string home=Phrase("{0}/2 HOME",Game.Evacuated);
+            if (Game.Viewer==1 && Game.EvacuationLoad>0)
+                return Join(home,Phrase("   ·   GROUP {0} ABOARD",Game.EvacuationLoad));
+            return Join(home,Game.EvacuationDelivered ? "   ·   NEXT IN   " :
+                Phrase("   ·   PICKUP {0}   ",Game.EvacuationRun),TownTime(Game.EvacuationLeft));
+        }
 
         int ExtraObjectiveRow => Game.Rules.Deadline>0 || Game.Armies.Count>2 ? 24 : 0;
 
@@ -2361,7 +2368,9 @@ namespace Siltline
                     bool home=evacuation && i==1;
                     var town=home ? null : Game.Towns[i];
                     var action=home ? Game.Viewer==1 ? Action.LocateBase : Action.Enemy : Action.Town;
-                    if (Hitbox(cell,action,home ? "Return the loaded truck to Alder" : TownHint(town),home ? 0 : i))
+                    string tip=!home ? TownHint(town) : Game.Viewer==1 ?
+                        "Right-click to return the loaded truck to Alder." : "Intercept the truck before it reaches Alder.";
+                    if (Hitbox(cell,action,tip,home ? 0 : i))
                         Paint(cell,Fade(paper,.12f));
                     Text(home ? "FOB Alder" : town.Name,cell.center.x,cell.center.y,14,home ? OwnerTint(1) :
                         Game.IsGate(town) || evacuation ? amber : town.RouteHeld ? OwnerTint(1) : paper,

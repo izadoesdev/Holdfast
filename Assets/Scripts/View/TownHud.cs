@@ -59,7 +59,7 @@ namespace Siltline
                 BattleMode.Holdout=>Game.Viewer==1 ? "Stop a supply truck here with infantry on foot, then return to Alder." :
                     "Deny the pickup or intercept the truck on its way home.",
                 BattleMode.Breakthrough when Game.IsGate(town)=>Game.Viewer==1 ?
-                    "Get two squads on foot into either eastern block. Keep a route open." :
+                    "Get two fit soldiers from each of two squads across on foot. Keep your route open." :
                     "Keep Alder’s squads out of the two eastern blocks.",
                 BattleMode.Breakthrough=>Game.Viewer==1 ? "Hold one block to open a route to East Gate." :
                     "Contest Alder’s block here to cut this route.",

@@ -751,6 +751,21 @@ namespace Siltline
                     while (field.Menu==Panel.Loading) yield return null;
                     Require(field.Menu==Panel.Field && field.Game.Rules.Mode==mode && field.Game.Ticks==0 ? null : "Rematch");
                     CheckOpening(field);
+                    // Send a real order from the objective strip after the rematch.
+                    bool pickup=mode==BattleMode.Holdout;
+                    var group=field.Game.OwnGroups[pickup ? 2 : 0];
+                    field.Act(Action.Group,group.Id);
+                    field.Act(Action.ToggleScore);
+                    yield return null;
+                    yield return null;
+                    var button=hud.ControlCenter(Action.Town,pickup ? 0 : field.Game.Towns.Count-1);
+                    PressRight(mouse,button);
+                    yield return null;
+                    Point(mouse,button);
+                    yield return null;
+                    Require(group.Issued==1 && (pickup ? field.Game.Wells.Contains(group.Destination) :
+                        field.Game.EastGate.BeyondGate(group.Destination)) ? null :
+                        $"{mode} right-click issued {group.Issued} orders to {group.Destination}");
                 }
             }
 
