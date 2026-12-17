@@ -37,6 +37,8 @@ namespace Siltline
         District soloMap;
         MatchRules soloRules;
         bool sentRequest;
+        ILanOrder targetRequest;
+        internal bool TargetPending => targetRequest?.State==LanOrderState.Pending;
 
         public Skirmish Game { get; private set; }
         public FieldView View { get; private set; }
@@ -384,6 +386,7 @@ namespace Siltline
             hud.Tab = 0;
             SetRoot(destination);
             Mode = Tool.Select;
+            targetRequest=null;
             MatchSpeed=1;
             Paused = following = false;
             Minimal = false;
@@ -854,6 +857,7 @@ namespace Siltline
             var before=Menu;
             int beforeLan=Lan.MenuRevision;
             var beforeAir=(InAir,Mode==Tool.AirStation);
+            bool picking=Mode==Tool.ForceTarget;
             int beforeNetwork=Game.Ticks;
             if (Lan.Stage!=LanStage.Idle)
             {
@@ -862,6 +866,14 @@ namespace Siltline
                 // A reply can replace the entire view before input. Discard
                 // presses aimed at the old controls on this frame.
                 if (InAir || airRequest!=null || Mode==Tool.AirStation) SyncAir();
+            }
+            if (targetRequest!=null && !TargetPending)
+            {
+                var state=targetRequest.State;
+                targetRequest=null;
+                if (state==LanOrderState.Applied) Cancel();
+                else if (state!=LanOrderState.Cleared) PriorityMessage=true;
+                if (state!=LanOrderState.Cleared) OrderSound(state==LanOrderState.Applied);
             }
             video.UpdateScale();
             if (recording && (Time.frameCount==120 || Time.frameCount==600))
@@ -887,7 +899,7 @@ namespace Siltline
             bool acceptInput = !arriving && Menu==before && focused && !focusTransition &&
                 (Root!=Panel.Field || Game.Winner==0) &&
                 (before!=Panel.Lan || beforeLan==Lan.MenuRevision) &&
-                beforeAir==(InAir,Mode==Tool.AirStation);
+                picking==(Mode==Tool.ForceTarget) && beforeAir==(InAir,Mode==Tool.AirStation);
             // Acknowledge the last focused layout before Back can close it.
             if (acceptInput && Menu==Panel.WhatsNew && Updates.NewsPending && hud.HasPanelControl(Action.NewsTopic,0))
                 Updates.MarkNewsSeen();
@@ -1553,8 +1565,9 @@ namespace Siltline
             {
                 if (Mode==Tool.ForceTarget && !OverHud)
                 {
+                    if (TargetPending) return;
                     if (hud.EnemyUnderPointer(out _) is VisibleEnemy enemy) ForceTarget(enemy);
-                    else Result("Click a visible enemy",null,priority:true);
+                    else OrderSound(false);
                     return;
                 }
                 if (Mode==Tool.AirStation && !OverHud)
@@ -1846,6 +1859,7 @@ namespace Siltline
 
         void Cancel()
         {
+            targetRequest=null;
             House=null;
             DiggingIn=false;
             Shape=TrenchShape.Zigzag;
@@ -2719,6 +2733,12 @@ namespace Siltline
         void ForceTarget(VisibleEnemy enemy)
         {
             var order=Order(new(Request.ForceTarget,value:enemy.Key){Teams=Selection});
+            if (order.Pending)
+            {
+                if (Mode==Tool.ForceTarget) targetRequest=Lan.LastSubmission;
+                Notify(FieldHud.WaitingForHost);
+                return;
+            }
             if (order.Ok)
             {
                 if (Mode==Tool.ForceTarget) Cancel();
@@ -2732,13 +2752,9 @@ namespace Siltline
         {
             if (!CanAim()) { Result("Select an armed unit",null); return; }
             if (Mode!=Tool.Select || Aiming || Dragging) Cancel();
-            bool hold=false;
-            if (toggle)
-                foreach (var g in Selection)
-                    if (Game.CanDirectFire(g) && !Game.Sections(Game.Viewer)[g.Id].HoldFire)
-                    { hold=true; break; }
-            var order=Order(new(hold ? Request.HoldFire : Request.FireAtWill){Teams=Selection});
-            Result(order.Error,order.Confirmation(hold ? "Holding fire" : "Fire at will",Selection.Count));
+            var order=Order(new(toggle ? Request.HoldFire : Request.FireAtWill,flag:toggle){Teams=Selection});
+            if (order.Pending) { Notify(FieldHud.WaitingForHost); return; }
+            Result(order.Error,order.Confirmation(order.HoldingFire ? "Holding fire" : "Fire at will",Selection.Count));
         }
 
         Group Pick(Vector2 point)

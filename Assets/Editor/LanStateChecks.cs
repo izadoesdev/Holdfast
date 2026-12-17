@@ -59,6 +59,13 @@ namespace Siltline.Editor
             var auto=new BattleOrder(Request.FireAtWill) { Side=-1, Teams=new(){unit} };
             Require(auto.Apply(a).Ok && Transfer(a,b,auto).Apply(b).Ok && !squad.HoldFire &&
                 a.StateHash()==b.StateHash() && unit.Issued==issued,"fire at will disturbed the route or peer");
+            var toggle=new BattleOrder(Request.HoldFire,flag:true) { Side=-1, Teams=new(){unit} };
+            var first=Transfer(a,b,toggle);
+            var second=Transfer(a,b,toggle);
+            Require(first.Apply(b).HoldingFire && !second.Apply(b).HoldingFire && !b.Sections(-1)[squad.Id].HoldFire,
+                "two guest presses before confirmation did not release hold fire");
+            Require(toggle.Apply(a).HoldingFire && !toggle.Apply(a).HoldingFire && a.LanFingerprint()==b.LanFingerprint(),
+                "replaying rapid fire toggles diverged");
             Require(order.Apply(a).Ok && Transfer(a,b,order).Apply(b).Ok,"could not retarget");
             a.Tick();
             b.Tick();

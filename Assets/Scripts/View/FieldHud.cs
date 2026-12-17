@@ -540,7 +540,7 @@ namespace Siltline
                 ReserveFieldPanels(convert);
                 if (play.Mode==Tool.Select) FieldLabels();
                 else SupportOverlay(false);
-                if (play.Mode==Tool.ForceTarget) aimHint=TargetPreview();
+                if (play.Mode==Tool.ForceTarget) aimHint=play.TargetPending ? WaitingForHost : TargetPreview();
                 else if (play.Mode==Tool.Select) OrderedTarget(false);
             }
             Timings.Lap(Timings.Part.Counters,counted);

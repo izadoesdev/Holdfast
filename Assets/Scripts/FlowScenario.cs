@@ -1107,8 +1107,8 @@ namespace Siltline
             yield return null;
             InputSystem.QueueStateEvent(mouse,new MouseState{position=empty}.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left));
             yield return null;
-            Check(field.Mode==Tool.ForceTarget && atTeam.HoldFire && !atTeam.ForcedTarget.HasValue &&
-                field.First.Issued==before,"empty pick replaced orders or moved the team");
+            Check(field.Mode==Tool.ForceTarget && !field.PriorityMessage && atTeam.HoldFire &&
+                !atTeam.ForcedTarget.HasValue && field.First.Issued==before,"empty pick masked the next hover or changed orders");
             Point(aim);
             yield return null;
             InputSystem.QueueStateEvent(mouse,new MouseState{position=aim}.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left));

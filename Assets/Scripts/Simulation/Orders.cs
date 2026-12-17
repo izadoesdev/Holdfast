@@ -74,6 +74,14 @@ namespace Siltline
 
         internal bool CanDirectFire(Group g) => Orderable(g) && (g.Stats.Human || Profile.Armored(g.Role));
 
+        internal bool ShouldHoldFire(List<Group> selection)
+        {
+            if (selection==null) return false;
+            foreach (var g in selection)
+                if (CanDirectFire(g) && !Team(g).HoldFire) return true;
+            return false;
+        }
+
         internal string DirectFire(List<Group> selection,int? key,bool hold,out int accepted)
         {
             accepted=0;

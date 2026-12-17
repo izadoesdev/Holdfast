@@ -20,7 +20,7 @@ namespace Siltline
     {
         internal string Error;
         internal bool Ok => Error==null;
-        internal bool Pending, Linked;
+        internal bool Pending, Linked, HoldingFire;
         internal bool? Suppressing;
         internal int Directed;
         internal SupplyLine Line;
@@ -115,8 +115,10 @@ namespace Siltline
                 case Request.Move: accepted=game.Move(Unit,Point,Flag,Heading); break;
                 case Request.Hold: game.Stop(Unit); break;
                 case Request.ForceTarget: case Request.HoldFire: case Request.FireAtWill:
+                    // Resolve a toggle in command order, including two presses before a guest gets a reply.
+                    result.HoldingFire=Kind==Request.HoldFire && (!Flag || game.ShouldHoldFire(Teams));
                     result.Error=game.DirectFire(Teams,Kind==Request.ForceTarget ? Value : null,
-                        Kind==Request.HoldFire,out result.Directed);
+                        result.HoldingFire,out result.Directed);
                     break;
                 case Request.Posture: accepted=game.SetPosture(Unit,Value<0 ? null : (Stance)Value); break;
                 case Request.Suppress: result.Suppressing=game.ToggleSuppression(Teams); accepted=result.Suppressing!=null; break;
