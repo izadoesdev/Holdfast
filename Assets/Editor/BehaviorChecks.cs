@@ -810,8 +810,24 @@ namespace Siltline.Editor
             game.Detonate(at+Vector2.right*4,1);
             Check(guard.Mobile && guard.Injuries==0 && guard.DiveUntil<=game.Ticks && guard.Strain>0,
                 "trench failed to screen fragments or erased pressure");
-            game.Detonate(at,1);
+            game.Detonate(at-Vector2.up*3,1);
             Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"bomb on the trench floor was screened by its own bank");
+
+            game=new Skirmish(flat);
+            var line=game.StageCheck(-1,Role.Line,at).People;
+            var bags=at+Vector2.right;
+            game.Map.Fence(Works.Sandbags,bags-Vector2.up*5,bags+Vector2.up*5);
+            near=line[0];
+            behind=line[1];
+            near.Previous=near.Position=at;
+            behind.Previous=behind.Position=at+Vector2.right*2;
+            near.Sheltered=behind.Sheltered=true;
+            near.Stance=behind.Stance=Stance.Crouch;
+            point=(at-Vector2.right*3).World(game.Map.Elevation(at)+.8f);
+            var rear=new Shot(point+Vector3.left*20,point,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
+            game.Impact(rear,near,null,false);
+            Check(near.Injuries==1 && behind.Injuries==0 && behind.Strain>0 && behind.DiveUntil==0,
+                "sandbags protected their exposed side or failed to shield the far side");
         }
 
         static void ShellWindow(Vale flat)

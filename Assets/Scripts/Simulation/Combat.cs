@@ -1463,6 +1463,8 @@ namespace Siltline
             var at=impact.Ground();
             // Trace from the incoming side of the surface. Keep range and push at the contact.
             var origin=building!=null && muzzle.HasValue ? Vector3.MoveTowards(impact,muzzle.Value,.1f) : impact;
+            // A ground burst sits on the excavated surface. Clear the rounding of bed plus cut.
+            if (building==null && charge==BlastCharge.Mortar) origin.y+=.01f;
             var sourceRoom=building is { CanAdapt:true, Collapsed:false } && building.Contains(origin.Ground()) ? building : null;
             bool hull=struck!=null && !struck.Team.Stats.Human;
             var half=hull ? Routes.WreckSize(struck.Team.Role) : default;
@@ -1533,11 +1535,20 @@ namespace Siltline
             if (!clear || distance>charge.FragmentRadius) return;
 
             // Sample posture before the pressure front knocks the person flat.
-            float exposure;
-            if (inside) exposure=.5f;
-            else if (Map.Sheltered(p.Position)) exposure=d<3 ? .5f : .06f;
-            else exposure=p.Stance==Stance.Prone || p.DiveUntil>Ticks ? .26f : p.Stance==Stance.Crouch ? .66f : 1;
-            if (p.Sheltered && !inside) exposure*=.4f;
+            float exposure=inside ? .5f :
+                p.Stance==Stance.Prone || p.DiveUntil>Ticks ? .26f : p.Stance==Stance.Crouch ? .66f : 1;
+            if (!inside)
+            {
+                // A blast can land on the defended side of the bags or in the same cut.
+                bool cover=Map.Sheltered(p.Position,out bool floor);
+                bool screened=floor ? Map.CutWeight(at)<Battlefield.TrenchFloor :
+                    (cover || p.Sheltered) && Person.Screens(Map,p.Position,at);
+                if (screened)
+                {
+                    if (cover) exposure=Mathf.Min(exposure,d<3 ? .5f : .06f);
+                    if (p.Sheltered) exposure*=.4f;
+                }
+            }
             // One draw chooses a miss, a wound or a disabling wound. Cover
             // can only improve the outcome for the same draw.
             float strength=charge.Fragments+charge.Shock*impulse;
