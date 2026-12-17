@@ -25,7 +25,8 @@ namespace Siltline
             AudioId=audioId;
         }
 
-        internal Shell Seen(bool burst) => new Shell(Muzzle,Landing,Side,Tick,Flight,Launch,burst,Adjusting,AudioId);
+        internal Shell Seen(bool burst,Vector3? landing=null) =>
+            new Shell(Muzzle,landing ?? Landing,Side,Tick,Flight,Launch,burst,Adjusting,AudioId);
 
         // The vacuum arc through both ends, rising to its apex at the right time.
         public Vector3 At(float tick)
@@ -242,9 +243,9 @@ namespace Siltline
                 if (remaining==Mathf.Min(32,round.Flight-1)) Incoming(round,false);
                 if (remaining==12) Incoming(round,true);
                 if (Ticks<round.Explosion) continue;
-                var at=round.Landing.Ground();
-                var building=StruckBuilding(at);
-                ResolveBurst(index,round,building);
+                // A roof may have fallen or a trench been dug while the bomb was in flight.
+                var landing=ShellLanding(round.Landing.Ground(),out var building);
+                ResolveBurst(index,landing,building);
                 if (round.Adjusting && crew.Mission==mission) Spot(crew,mission,round);
                 inbound.RemoveAt(i);
             }
@@ -253,13 +254,14 @@ namespace Siltline
                     if (s.Role==Role.Mortar) Mortar(s);
         }
 
-        void ResolveBurst(int index,in Shell round,Structure building)
+        void ResolveBurst(int index,Vector3 landing,Structure building)
         {
-            var at=round.Landing.Ground();
+            var round=shells[index];
+            var at=landing.Ground();
             bool spotted=Picture(-round.Side)!=null && (SeenBlast(at,building,-round.Side) || Near(at,-round.Side,30));
-            shells[index]=round.Seen(round.Side>0 || spotted);
-            if (thornView!=null) thornView.Shells[index]=thornView.Shells[index].Seen(round.Side<0 || spotted);
-            Burst(round,building);
+            shells[index]=round.Seen(round.Side>0 || spotted,landing);
+            if (thornView!=null) thornView.Shells[index]=thornView.Shells[index].Seen(round.Side<0 || spotted,landing);
+            Burst(landing,round.Side,building);
         }
 
         void ShiftInbound(int removed)
@@ -368,12 +370,10 @@ namespace Siltline
             var landing=Map.Size.Clamp(aim+bearing*along+Vector2.Perpendicular(bearing)*across);
             Ballistics((landing-s.Baseplate).magnitude,out _,out _,out float seconds);
             int flight=Mathf.Max(20,Mathf.RoundToInt(seconds/Step));
-            var building=StruckBuilding(landing);
-            float roof=building!=null ? building.Floor+3 : 0;
             gunner.FireUntil=Ticks+Person.FireGestureTicks;
             RefreshPose();
             var muzzle=AllEmplacements[^1].Muzzle(Map);
-            var round=new Shell(muzzle,landing.World(Map.Elevation(landing)+roof),s.Side,Ticks,flight,
+            var round=new Shell(muzzle,ShellLanding(landing,out _),s.Side,Ticks,flight,
                 shown,false,!mission.Effect,++nextAudioId);
             shells.Add(round);
             thornView?.Shells.Add(new Shell(muzzle,round.Landing,s.Side,Ticks,flight,
@@ -494,11 +494,17 @@ namespace Siltline
             return false;
         }
 
-        Structure StruckBuilding(Vector2 at)
+        internal Vector3 ShellLanding(Vector2 at,out Structure building)
         {
             foreach (var b in Map.Structures)
-                if (!b.Collapsed && b.Contains(at)) return b;
-            return null;
+                if (!b.Collapsed && b.Contains(at))
+                {
+                    building=b;
+                    float ground=b.CanAdapt ? Map.Natural(b.Center) : Map.Elevation(at);
+                    return at.World(ground+b.Floor+b.Overhead);
+                }
+            building=null;
+            return at.World(Map.Elevation(at));
         }
 
         static bool AutomaticContact(in Sighting c) =>
@@ -556,16 +562,16 @@ namespace Siltline
         // A round bursting at a point with no tube behind it, for the checks.
         internal void Detonate(Vector2 at,int side)
         {
-            var landing=at.World(Map.Elevation(at));
-            Burst(new Shell(landing,landing,side,Ticks,0,false,true,false),StruckBuilding(at));
+            var landing=ShellLanding(at,out var building);
+            Burst(landing,side,building);
         }
 
-        void Burst(in Shell round,Structure building)
+        void Burst(Vector3 landing,int side,Structure building)
         {
-            var at=round.Landing.Ground();
+            var at=landing.Ground();
             if (building!=null) Damage(building,.24f,at);
             else DamageFreight(at);
-            Explode(BlastCharge.Mortar,round.Landing,round.Side,building);
+            Explode(BlastCharge.Mortar,landing,side,building);
         }
     }
 }

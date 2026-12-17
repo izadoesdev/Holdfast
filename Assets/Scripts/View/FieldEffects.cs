@@ -721,13 +721,7 @@ namespace Siltline
 
         // Height above the ground floor, in the same coordinates as Motion.Storey.
         // After roof loss the upper floor still shelters the room below.
-        internal static float RainCover(Structure house)
-        {
-            if (house==null || house.Collapsed || house.Model=="Ruin") return 0;
-            if (house.CanAdapt && !FieldView.RoofRemains(house))
-                return house.TwoStorey ? Structure.Upstairs : 0;
-            return house.HasTerrace ? Structure.RoofLevel : house.WallHeight-house.Floor;
-        }
+        internal static float RainCover(Structure house) => house?.Overhead ?? 0;
 
         // Contacts can be outside the camera's rain patch, or under a
         // different roof from the centre of the rig.

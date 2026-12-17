@@ -175,14 +175,13 @@ namespace Siltline
             if (Ticks<air.Impact) return;
             air.Strike=AirStrike.Complete;
             var at=p.Position;
-            var building=StruckBuilding(at);
-            var landing=at.World(Map.Elevation(at)+(building!=null ? building.Floor+3 : 0));
+            var landing=ShellLanding(at,out var building);
             // Record only the burst. No launch, warning, or trajectory is
             // published to either side during the cancellable delay.
             var round=new Shell(landing,landing,f.Side,Ticks,0,false,true,false,++nextAudioId);
             shells.Add(round);
             thornView?.Shells.Add(round);
-            ResolveBurst(shells.Count-1,round,building);
+            ResolveBurst(shells.Count-1,landing,building);
             Desk(f.Side).LogAt(Ticks,"Reaper Drone / Strike complete",position:at);
         }
     }

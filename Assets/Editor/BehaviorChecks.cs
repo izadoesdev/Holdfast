@@ -29,6 +29,7 @@ namespace Siltline.Editor
             TeamRoles(flat,start);
             FlightTiming(flat,start);
             ShellImpacts(flat,start);
+            ShellSurfaces(flat);
             BlastRecovery(flat,start);
             Priorities(flat,start);
             OpenGround(flat,start);
@@ -670,6 +671,29 @@ namespace Siltline.Editor
                 Check(target.Injuries==1 && target.InjuryTick==game.Ticks &&
                     (tank ? !target.Mobile : target.Strain==0),weapon+" direct hit was skipped or also took splash");
             }
+        }
+
+        static void ShellSurfaces(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            var house=game.Structures[0];
+            var at=house.Center;
+            var roof=game.ShellLanding(at,out var hit);
+            var round=new Shell(roof+Vector3.left*90,roof,1,1,300,true,false,true,17);
+            house.Integrity=.2f;
+            var upper=game.ShellLanding(at,out var damaged);
+            float ground=game.Map.Natural(at);
+            Check(hit==house && damaged==house && roof.y>upper.y &&
+                Mathf.Approximately(upper.y,ground+house.Floor+Structure.Upstairs),
+                "mortar passed through a surviving floor or stopped on a missing roof");
+            house.Integrity=0;
+            var rubble=game.ShellLanding(at,out var collapsed);
+            var burst=round.Seen(true,rubble);
+            Check(collapsed==null && rubble.y==game.Map.Elevation(at) && burst.At(round.Explosion)==rubble &&
+                burst.AudioId==round.AudioId && burst.Explosion==round.Explosion,
+                "collapse during flight separated mortar sound, burst and landing");
+            house.Integrity=1;
+            Check(game.ShellLanding(at,out _)==roof,"restored roof no longer intercepted a round");
         }
 
         static void BlastRecovery(Vale flat,Vector2 at)
