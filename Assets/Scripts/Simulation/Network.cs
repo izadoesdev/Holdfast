@@ -41,11 +41,9 @@ namespace Siltline
             return cost;
         }
 
-        public PostRoster With(Role role,bool on)
-        {
-            int bit=1<<(int)role;
-            return new PostRoster(on ? mask|bit : mask & ~bit);
-        }
+        public PostRoster With(Role role,bool on) => Set(1<<(int)role,on);
+        internal PostRoster With(PostRoster teams,bool on) => Set(teams.mask,on);
+        PostRoster Set(int bits,bool on) => new PostRoster(on ? mask|bits : mask & ~bits);
     }
 
     internal sealed partial class Person

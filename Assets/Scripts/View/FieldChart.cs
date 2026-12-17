@@ -646,7 +646,7 @@ namespace Siltline
             foreach (int key in expiredSlots) slots.Remove(key);
         }
         const int GroupKey=1<<16, ChartKey=2<<16, SiteKey=3<<16, SupplyKey=4<<16, EnemySiteKey=5<<16, ConvoyKey=6<<16,
-            RallyKey=7<<16, StructureKey=8<<16, JobKey=9<<16;
+            RallyKey=7<<16, StructureKey=8<<16, JobKey=int.MinValue;
 
         Rect Candidate(int attempt,Vector2 point,float length,float height,float rise,Rect bounds)
         {
@@ -1204,8 +1204,8 @@ namespace Siltline
                 Marker(at,job.Label,play.HoveredWork==job ? Phrase("Del cancels / {0} supplies back",job.CancellationRefund) :
                     WorkLabel(job),
                     Glyph(job.Type),amber,job.Type==Works.Outpost?Action.PlanWatch:job.Building!=null?Action.Structure:Action.Block,
-                    job.Type==Works.Outpost?Game.WorksInProgress.IndexOf(job):job.Building?.Id??0,
-                    bounds,JobKey|(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(job)&0xFFFF));
+                    job.Type==Works.Outpost?job.Ticket:job.Building?.Id??0,
+                    bounds,JobKey|job.Ticket);
             }
             foreach (var g in Units)
             {

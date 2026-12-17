@@ -1179,8 +1179,6 @@ namespace Siltline
         internal Receipt Order(BattleOrder order)
         {
             bool staffing=order.Kind is Request.Watch or Request.Medic;
-            // A watch edit sends the whole roster, so a second edit based on
-            // the last displayed roster would undo the first one in flight.
             if (staffing && hud.StationPending) return new Receipt { Error=FieldHud.WaitingForHost };
             var result=Lan.Active ? Lan.Submit(order) : order.Apply(Game);
             Diagnostics.Order(order.Kind,result.Error);
@@ -1579,7 +1577,7 @@ namespace Siltline
                 if (box) SelectBox(shift);
                 else if (pressedUnit >= 0) Click(Game.OwnGroups[pressedUnit], shift);
                 else if (!shift && HoveredWork?.Type==Works.Outpost)
-                    Act(Action.PlanWatch,Game.WorksInProgress.IndexOf(HoveredWork));
+                    Act(Action.PlanWatch,HoveredWork.Ticket);
                 else if (!shift && HoveredStructure?.Service is { Type: Works.Clinic, Lost: false } clinic && clinic.Side==Game.Viewer &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
                     Act(Action.Care,Game.Sites.IndexOf(clinic));
@@ -2032,9 +2030,10 @@ namespace Siltline
                     hud.PageRoster(id);
                     break;
                 case Action.PlanWatch:
-                    if (id<0 || id>=Game.WorksInProgress.Count || Game.WorksInProgress[id].Type!=Works.Outpost) break;
+                    var job=Game.Own.WorkByTicket(id);
+                    if (job?.Type!=Works.Outpost) { Notify(BattleOrder.Stale); break; }
                     Cancel();
-                    hud.WatchJob=Game.WorksInProgress[id];
+                    hud.WatchJob=job;
                     break;
                 case Action.Care:
                     var medbay=Game.Sites[id];
@@ -2048,7 +2047,7 @@ namespace Siltline
                 case Action.CareTeam:
                     if (hud.Clinic is Site bay)
                     {
-                        bool order=!Game.Medbay(bay).Requested;
+                        bool order=!hud.DisplayedMedic;
                         Result(Order(new(Request.Medic,flag:order){Site=bay}).Error,order?"Medic cover requested":"Medic cover ended");
                     }
                     break;
@@ -2454,12 +2453,19 @@ namespace Siltline
                     if (ring==null)
                     {
                         if (hud.WatchJob==null && (Mode!=Tool.Build || Construction!=Works.Outpost)) break;
-                        var current=hud.WatchJob?.Watch ?? Watch;
-                        var chosen=action==Action.WatchPreset ? PostRoster.Empty :
-                            current.With(request,!current.Has(request));
-                        string watchError=hud.WatchJob==null ? Game.WatchError(chosen) : Order(new(Request.Watch){Ticket=hud.WatchJob.Ticket,Watch=chosen}).Error;
-                        if (watchError==null && hud.WatchJob==null) Watch=chosen;
-                        Result(watchError,Skirmish.WatchSummary(chosen,Game.Own.Faction));
+                        var shown=hud.DisplayedWatch;
+                        var teams=action==Action.WatchPreset ? shown : PostRoster.Empty.With(request,true);
+                        bool add=action==Action.PostTeam && !shown.Has(request);
+                        string watchError;
+                        if (hud.WatchJob!=null)
+                            watchError=Order(new(Request.Watch,flag:add){Ticket=hud.WatchJob.Ticket,Watch=teams}).Error;
+                        else
+                        {
+                            var chosen=Watch.With(teams,add);
+                            watchError=Game.WatchError(chosen);
+                            if (watchError==null) Watch=chosen;
+                        }
+                        Result(watchError,Skirmish.WatchSummary(hud.WatchJob?.Watch ?? Watch,Game.Own.Faction));
                         break;
                     }
                     if (!Game.Own.Offers(request)) break;
@@ -2469,7 +2475,7 @@ namespace Siltline
                         hud.SelectResearch(ResearchNode.RequiredFor(request),true);
                         break;
                     }
-                    bool enable=!Game.PostRequested(ring,request);
+                    bool enable=!hud.DisplayedWatch.Has(request);
                     Result(Order(new(Request.PostTeam,value:(int)request,flag:enable){Site=ring}).Error,enable ?
                         $"{Profile.Roster[id].NameFor(Game.Own.Faction)} requested for {ring.Name}" : $"{Profile.Roster[id].NameFor(Game.Own.Faction)} request cancelled at {ring.Name}");
                     break;

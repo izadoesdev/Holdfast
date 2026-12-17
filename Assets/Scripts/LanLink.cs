@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Older peers can settle a blocked pickup across a trench bank.
-        internal const uint Protocol = 0x534C0011;
+        // Older peers replace the whole outpost plan on each team edit.
+        internal const uint Protocol = 0x534C0012;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

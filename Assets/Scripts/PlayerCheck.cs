@@ -3191,10 +3191,16 @@ namespace Siltline
 
             Require(works[count].Watch.Has(Role.Medic) && !works[count].Watch.Has(Role.Line)?null:"Order dropped the planned watch");
             for (int frame=0;frame<6;frame++) yield return null;
-            yield return Click(mouse,buildHud.ControlCenter(Action.PlanWatch,count));
+            yield return Click(mouse,buildHud.ControlCenter(Action.PlanWatch,works[count].Ticket));
             Require(buildHud.WatchJob==works[count]?null:"Could not edit an unfinished outpost");
             yield return Click(mouse,buildHud.ControlCenter(Action.PostTeam,(int)Role.Line));
             Require(works[count].Watch.Has(Role.Line) && works[count].Watch.Has(Role.Medic)?null:"In-progress watch edit failed");
+            // A teammate removes infantry while our button still says Remove.
+            Require(game.SetWatch(works[count],works[count].Watch.With(Role.Line,false)));
+            field.Act(Action.PostTeam,(int)Role.Line);
+            Require(!works[count].Watch.Has(Role.Line) && works[count].Watch.Has(Role.Medic)?null:"Remove re-added a teammate's cancelled team");
+            yield return Click(mouse,buildHud.ControlCenter(Action.PostTeam,(int)Role.Line));
+            Require(works[count].Watch.Has(Role.Line)?null:"Could not add the team again after the plan refreshed");
             Point(mouse,new Vector2(8,24));
             yield return null;
             Save(lens,target,"WatchPlan");

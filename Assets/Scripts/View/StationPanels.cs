@@ -32,6 +32,9 @@ namespace Siltline
             (Station.Type==Works.ForwardBase || Outpost?.Host?.Service==Station);
         internal ILanOrder StationRequest;
         internal bool StationPending => StationRequest?.State==LanOrderState.Pending;
+        // LAN orders can arrive between drawing a button and handling its click.
+        internal PostRoster DisplayedWatch { get; private set; }
+        internal bool DisplayedMedic { get; private set; }
         internal const string WaitingForHost="Waiting for host";
         Site dockedStation;
         bool stationLeft;
@@ -302,6 +305,7 @@ namespace Siltline
         {
             var unit=Profile.Roster[(int)role];
             bool requested=Game.PostRequested(Station,role);
+            if (requested!=DisplayedWatch.Has(role)) DisplayedWatch=DisplayedWatch.With(role,requested);
             var team=Game.PostGroup(Station,role);
             string state=Game.PostStatus(Station,role);
             string unlock=UnlockNote(role,out var next);
@@ -347,6 +351,7 @@ namespace Siltline
         void PostOrders(Rect r)
         {
             var watch=WatchJob?.Watch ?? play.Watch;
+            DisplayedWatch=watch;
             int free=PostRoster.Capacity-watch.Seats;
             string seats=free==1 ? "1 seat free" : Phrase("{0} seats free",free);
             StationHeader(r,PlanningWatch?"Outpost plan":"Outpost build",seats,free==0?amber:ice);
@@ -418,6 +423,7 @@ namespace Siltline
         void MedbayOrders(Rect r)
         {
             var ward=Game.Medbay(Clinic);
+            DisplayedMedic=ward.Requested;
             int reach=Game.Own.CareReach(Clinic);
             float x=r.x,y=r.y;
             StationHeader(r,Clinic.Name,Phrase("{0} m radius",reach),ice);

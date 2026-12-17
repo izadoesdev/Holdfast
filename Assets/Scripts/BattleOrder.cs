@@ -83,8 +83,7 @@ namespace Siltline
             Assignment work=null;
             if (Kind is Request.Watch or Request.CancelWork or Request.Help)
             {
-                foreach (var item in force.Works)
-                    if (item.Ticket==Ticket) { work=item; break; }
+                work=force.WorkByTicket(Ticket);
                 if (work==null) return new Receipt { Error=Stale };
             }
 
@@ -118,7 +117,8 @@ namespace Siltline
                 case Request.Fortify: result.Error=game.Fortify(House,Unit,Teams,side); break;
                 case Request.Help: accepted=game.Help(work,Teams,Flag); break;
                 case Request.CancelWork: game.Cancel(work); break;
-                case Request.Watch: result.Error=game.SetWatch(work,Watch); break;
+                // A teammate may have changed other teams on this ticket in transit.
+                case Request.Watch: result.Error=game.SetWatch(work,work.Watch.With(Watch,Flag)); break;
                 case Request.PostTeam: result.Error=game.SetPostRequest(Site,(Role)Value,Flag); break;
                 case Request.Medic: result.Error=game.SetMedbayRequest(Site,Flag); break;
                 case Request.Care: result.Error=game.SendToCare(Unit,Site); break;

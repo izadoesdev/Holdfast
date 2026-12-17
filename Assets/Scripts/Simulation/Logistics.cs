@@ -153,6 +153,13 @@ namespace Siltline
             Works.Add(job);
         }
 
+        internal Assignment WorkByTicket(int ticket)
+        {
+            foreach (var job in Works)
+                if (job.Ticket==ticket) return job;
+            return null;
+        }
+
         public readonly List<Assignment> Works = new List<Assignment>();
         public readonly List<Production> Queue = new List<Production>();
         public float Supplies = 100;

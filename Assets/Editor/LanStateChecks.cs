@@ -414,11 +414,22 @@ namespace Siltline.Editor
                 { Side=-1, Point=plot.Value, Yaw=180, Teams=new(){engineer} };
             Send(build);
             int job=a.Rival.Works[0].Ticket;
-            var watch=new BattleOrder(Request.Watch)
-                { Side=-1, Ticket=job, Watch=default(PostRoster).With(Role.Line,true) };
+            var watch=new BattleOrder(Request.Watch,flag:true) { Side=-1, Ticket=job, Watch=PostRoster.Infantry };
             var help=new BattleOrder(Request.Help) { Side=-1, Ticket=job, Teams=new(){engineer} };
             var cancel=new BattleOrder(Request.CancelWork) { Side=-1, Ticket=job };
             Send(watch);
+            var clear=new BattleOrder(Request.Watch) { Side=-1, Ticket=job, Watch=a.Rival.Works[0].Watch };
+            Send(new(Request.Watch,flag:true) { Side=-1, Ticket=job, Watch=PostRoster.Empty.With(Role.Medic,true) });
+            Send(watch);
+            // Each request fits with infantry alone. Together they need 13 seats.
+            var engineers=new BattleOrder(Request.Watch,flag:true) { Side=-1, Ticket=job, Watch=PostRoster.Empty.With(Role.Engineer,true) };
+            Send(engineers,false);
+            var both=a.Rival.Works[0].Watch;
+            Require(both.Slots==2 && both.Has(Role.Line) && both.Has(Role.Medic),"one outpost edit erased another");
+            Send(clear);
+            var remaining=a.Rival.Works[0].Watch;
+            Require(remaining.Slots==1 && remaining.Has(Role.Medic),"late clear removed a teammate's new request");
+            Send(engineers);
             Send(help);
             Send(cancel);
             Send(build);
