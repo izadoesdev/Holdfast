@@ -1239,6 +1239,7 @@ namespace Siltline.Editor
             Skirmish.FinishStudyForCheck(own);
             ai.Think(desk,1);
             Require(Wants(Role.AntiArmor),"Researched team was never ordered");
+            LauncherLoss(own,vale,field);
 
             // Continued sightings should keep the commander saving for the
             // armor path. Only its working lab earns points from here on.
@@ -1256,6 +1257,47 @@ namespace Siltline.Editor
                 own.AdvanceResearch();
             }
             Require(own.CanRecruit(Role.Tank),"Rival never finished the armor path");
+        }
+
+        static void LauncherLoss(Force own,Vale vale,Battlefield field)
+        {
+            var flag=new Town(field,2);
+            var other=new Town(field,4);
+            for (int i=0;i<Town.Seconds;i++) flag.Advance(false,true);
+            var desk=new CommandPost();
+            Register(desk,field,Role.Engineer,vale.home,1);
+            var squad=Register(desk,field,Role.AntiArmor,flag.Center,1);
+            var ai=new Commander(own,vale.relays,towns:new[]{flag,other});
+            desk.Receive(new Sighting(501,1,"Armour",flag.Center,Vector2.left,Role.Tank),1);
+            bool Replacing(int tick)
+            {
+                ai.Think(desk,tick,reviewField:false);
+                return ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.AntiArmor);
+            }
+            var lead=squad.People[0];
+            lead.Health=Condition.Dead;
+            Require(!Replacing(2),"An undelivered launcher loss changed production");
+            void Report(int tick)
+            {
+                squad.LocalReports[0]=new PersonReport(lead,tick);
+                desk.Receive(new RollCall(squad,tick),tick);
+            }
+            Report(3);
+            Require(Replacing(3),"Survivors without a launcher filled the anti-armour quota");
+            lead.Health=Condition.Fit;
+            lead.Ammo=0;
+            Report(4);
+            Require(Replacing(4),"An empty launcher counted as ready");
+            lead.Ammo=squad.Stats.PersonalStores;
+            Report(5);
+            Require(!Replacing(5),"Reloaded launcher did not restore coverage");
+            lead.Health=Condition.Dead;
+            Report(6);
+            var relief=Register(desk,field,Role.AntiArmor,other.Center+Vector2.right*45,6);
+            ai.Think(desk,6,false);
+            Require(ai.Orders.Exists(d=>d.Group==relief.Id && d.Point==flag.Center) &&
+                !ai.Orders.Exists(d=>d.Group==squad.Id && !flag.Contains(d.Point)),
+                "A surviving rifleman suppressed the armed response to a reported tank");
         }
 
         static void Reinforcements(Vale vale,Battlefield field)

@@ -286,7 +286,7 @@ namespace Siltline
                 if (!assault.Contains(g.Id)) continue;
                 ++op.Groups;
                 op.Committed+=Strength(g);
-                op.AntiArmor|=g.Role==Role.AntiArmor;
+                op.AntiArmor|=LauncherReady(g);
             }
             op.Left=op.Committed;
             operations.Add(op);
@@ -592,7 +592,10 @@ namespace Siltline
                 // Away from the flags a depleted section that can't be refilled no
                 // longer fills its role; at a flag one able person still holds it.
                 if (planEconomy && (g.ReportedAt<0 || g.Dead<g.Reports.Length && (towns.Count>0 || !lightDuty.Contains(g.Id))))
-                    ++roster[(int)g.Role];
+                {
+                    var role=g.Role==Role.AntiArmor && g.ReportedAt>=0 && !g.ArmedLauncher ? Role.Line : g.Role;
+                    if (role==g.Role || g.Ready) ++roster[(int)role];
+                }
                 if (g.Ready && !g.Busy && g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry &&
                     (g.Role is Role.Hauler or Role.Workshop or Role.Ambulance or Role.Medic ||
                      (g.Role is Role.IFV or Role.AFV) && g.Id!=escort))
@@ -2105,7 +2108,7 @@ namespace Siltline
             // Keep stationary support off the flag rotation. Entering a
             // building or marching to the next flag cancels their work.
             if (g.Role is not (Role.Drone or Role.Mortar) &&
-                (towns.Count>0 || g.Role is not (Role.Sniper or Role.AntiArmor))) return false;
+                (towns.Count>0 || g.Role!=Role.Sniper && !LauncherReady(g))) return false;
             // A mission acknowledgement also refreshes the roll call.
             // Do not mistake that update for a request to move the team.
             if (g.OnMission) return true;
@@ -2266,7 +2269,7 @@ namespace Siltline
                     if (!runs.TryGetValue(g.Id,out var run) || !run.Active) armour.Add(g);
                     continue;
                 }
-                if (g.Role==Role.AntiArmor && hunting) { hunters.Add(g); continue; }
+                if (hunting && LauncherReady(g)) { hunters.Add(g); continue; }
                 if (g.Role==Role.Medic || Cover(g,reports)) continue;
                 if (!g.Stats.Human) continue;
                 if (towns.Count>0) { available.Add(g); continue; }

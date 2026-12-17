@@ -546,6 +546,7 @@ namespace Siltline
                 return LowSupply(stock,capacity);
             }
         }
+        internal bool ArmedLauncher => Role==Role.AntiArmor && AmmoIn(people).stock>0;
         internal bool EmptyAmmo
         {
             get

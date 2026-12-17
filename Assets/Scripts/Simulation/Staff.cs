@@ -312,13 +312,15 @@ namespace Siltline
             return (enemy,mine,guns,known);
         }
 
+        bool LauncherReady(Group g) => g.ArmedLauncher && g.Ready && g.Party<0 && g.ReportedAt>=0 &&
+            now-g.ReportedAt<CommandPost.Expiry && now-g.Reports[0].At<CommandPost.Expiry &&
+            !recovering.ContainsKey(g.Id);
+
         bool CanFightArmour(CommandPost reports)
         {
             if (armour.Count>0) return true;
             foreach (var g in reports.Units)
-                if (g.Role==Role.AntiArmor && g.Ready && g.Party<0 && g.ReportedAt>=0 &&
-                    now-g.ReportedAt<CommandPost.Expiry && !recovering.ContainsKey(g.Id) && g.AmmoIn(g.People).stock>0)
-                    return true;
+                if (LauncherReady(g)) return true;
             return false;
         }
 
@@ -453,7 +455,7 @@ namespace Siltline
         // The next point on a group's way to `goal`: straight there, or if the
         // straight way crosses ground a reported weapon covers and the group
         // can't fight it, round the side of that weapon's reach, outside it.
-        Vector2 Around(Group g,Vector2 goal) => g.Stats.Human ? Waypoint(g,goal,g.Role==Role.AntiArmor) : goal;
+        Vector2 Around(Group g,Vector2 goal) => g.Stats.Human ? Waypoint(g,goal,LauncherReady(g)) : goal;
 
         Vector2 Waypoint(Group g,Vector2 goal,bool againstArmour)
         {

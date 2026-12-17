@@ -495,7 +495,7 @@ namespace Siltline
             void Post(Group g,int i)
             {
                 ++townPosts[i];
-                if (i==reported && g.Role==Role.AntiArmor) responding=true;
+                if (i==reported && LauncherReady(g)) responding=true;
             }
             foreach (var g in reports.Units)
             {
@@ -535,7 +535,7 @@ namespace Siltline
                     if (respondingHere) checking??=g;
                     bool keep=g.Posted || quiet && lightDuty.Contains(g.Id) ||
                         approach.HasValue && !g.EnRoute && !CanCheckApproach(g);
-                    bool spare=approach.HasValue && g.EnRoute || g.Role==Role.AntiArmor && reported>=0 && reported!=i;
+                    bool spare=approach.HasValue && g.EnRoute || reported>=0 && reported!=i && LauncherReady(g);
                     // Don't swap the guard and reserve as they spread out.
                     bool covering=house!=null && !respondingHere && CoveringHouse(g,i);
                     int overflow=quiet && !approach.HasValue && !g.Posted && !g.EnRoute &&
@@ -606,7 +606,7 @@ namespace Siltline
                 {
                     var t=towns[i];
                     if (!t.Contains(g.Destination)) continue;
-                    bool response=g.Role==Role.AntiArmor && i==reported && !responding;
+                    bool response=i==reported && !responding && LauncherReady(g);
                     if (!g.Posted && townGuards[i]!=null && t.SecureFor(own.Side) && !response && !NeedsSecondSection(i)) continue;
                     Post(g,i);
                     available.RemoveAt(j);
@@ -623,7 +623,7 @@ namespace Siltline
                 var (failed,goal)=FailedTown(g);
                 bool retry=failed>=0;
                 if (retry!=(pass==1)) continue;
-                bool response=g.Role==Role.AntiArmor && reported>=0 && reported!=failed && !responding;
+                bool response=reported>=0 && reported!=failed && !responding && LauncherReady(g);
                 int index=response ? reported : TownChoice(g,reports,false,reported,failed);
                 Vector2? station=null;
                 // After a second blocked entry, prefer another unstaffed
