@@ -1024,7 +1024,8 @@ namespace Siltline
                 foreach (var job in Game.WorksInProgress)
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
-            var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First);
+            var display=(InAir,Minimal);
+            var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,Mode,Linking,House,First);
             int drawnSelection=selectionRevision;
             var inspection=(SelectedPerson,Following);
             bool pauseRequested=false;
@@ -1042,11 +1043,14 @@ namespace Siltline
                 TrenchPlaces.Clear();
                 trenchSelection.Clear();
             }
-            // Inspecting a soldier replaces the unit card but leaves the clock and menu in place.
-            if (acceptInput && !interrupt && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
-                (!overPanel || drawnSelection==selectionRevision) &&
+            // The field clock and menu stay in place across squad and drawer changes.
+            bool fixedButton=!InAir && !Modal && hit.action is Action.Pause or Action.Speed or Action.Menu;
+            bool sameControls=(!overPanel || drawnSelection==selectionRevision) &&
                 (!unitCard || inspection==(SelectedPerson,Following)) &&
-                controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First))
+                controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,Mode,Linking,House,First);
+            if (acceptInput && !interrupt && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
+                display==(InAir,Minimal) && (sameControls || fixedButton && mouse.leftButton.wasPressedThisFrame &&
+                    !mouse.rightButton.wasPressedThisFrame))
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
             else draggedMixer=null;
             // Let Back cancel before claiming a helper that became ready this frame.

@@ -7338,9 +7338,19 @@ namespace Siltline
             Require(!field.Following && field.SelectedPerson==2 ? null : "Fresh member tap did not leave Follow");
             int priorSpeed=FieldGame.SpeedChoice(field.SpeedStep);
             int changedSpeed=priorSpeed==1 ? 2 : 1;
+            field.Act(Action.MapLayer,(int)MapLayer.Supply);
+            yield return null;
+            Require(hud.SupplyOpen ? null : "Missing supply map for simultaneous clock input");
             yield return TapWithKeys(hud.ControlCenter(Action.Speed,changedSpeed),UnityEngine.InputSystem.Key.F);
-            Require(field.SpeedStep==changedSpeed && field.SelectedPerson<0 && first.Issued==issued
-                ? null : "Returning to the squad swallowed a speed change");
+            Require(!hud.ExpandedMap && field.SpeedStep==changedSpeed && field.SelectedPerson<0 && first.Issued==issued
+                ? null : "Returning to the squad from Supply swallowed a speed change");
+            bool pausedBefore=field.Paused;
+            yield return TapWithKeys(hud.ControlCenter(Action.Pause),UnityEngine.InputSystem.Key.LeftShift,NumberKey(second));
+            Require(field.Paused!=pausedBefore && field.Selection.Count==2 && field.First==first
+                ? null : "Adding a squad swallowed Pause");
+            yield return TapWithKeys(hud.ControlCenter(Action.Pause),NumberKey(first));
+            Require(field.Paused==pausedBefore && field.Selection.Count==1 && field.First==first
+                ? null : "Selecting one squad swallowed the next clock press");
             field.Act(Action.Speed,priorSpeed);
             yield return Click(mouse,member,sameFrame:true);
             yield return PressKey(UnityEngine.InputSystem.Key.I);
