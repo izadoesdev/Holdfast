@@ -3217,7 +3217,8 @@ namespace Siltline
                     site!=null && site.Side!=Game.Viewer ? "  /  Protected headquarters" :
                     pickup && Game.Viewer==1 ? "  /  Stop truck and escort inside" :
                     crossing && Game.Viewer==1 ? "  /  Cross on foot" :
-                    town!=null && sent==1 && Game.Rules.Towns && town.Held(Game.Viewer)==0 ? "  /  Send a second squad" :
+                    town!=null && Game.Rules.Towns && town.Held(Game.Viewer)==0 && (assigned&(assigned-1))==0 ?
+                        "  /  Send a second squad" :
                     runners==0 ? "" : runners==sent ? "  /  Run" : "  /  Infantry run";
                 Notify((sent==1?First.Call:sent+" units")+" to "+(town?.Name ?? site?.Name ?? Game.Location(destination))+detail,needsFoot);
             }

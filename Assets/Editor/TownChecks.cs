@@ -629,6 +629,9 @@ namespace Siltline.Editor
             var force=new Force(-1,game.Rival.Yard,"Thorn",0)
                 { Supplies=Skirmish.Price(Works.ForwardBase), Personnel=Skirmish.StaffCost(Works.ForwardBase) };
             var planner=new Commander(force,game.Map.Layout.relays,towns:new[]{flag});
+            planner.Think(desk,tick,reviewField:false);
+            Require(planner.Orders.Exists(d=>d.Kind==Directive.Line && d.Type==Works.Trench),"missing opening trench");
+            planner.Placed(true);
             bool PlansBase()
             {
                 planner.Think(desk,tick,reviewField:false);

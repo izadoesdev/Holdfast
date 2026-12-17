@@ -103,7 +103,7 @@ namespace Siltline
                         Vector2.zero,new(-57,2),new(-59,9),new(-56,17),new(-24,52),new(-12,57),new(-4,36));
                     Plot("Hill mills",new(16,15),
                         Vector2.zero,new(-4,36),new(-12,57),new(0,62),new(8,59),new(45,2),new(30,-1));
-                    Plot("Smithy",new(18,-20),
+                    Plot("Smithy",new(11,-25),
                         Vector2.zero,new(30,-1),new(45,2),new(47,-8),new(42,-31),new(33,-55),new(25,-58),new(13,-58),new(5,-36));
                     Plot("Old ruins",new(-10,-18),
                         Vector2.zero,new(5,-36),new(13,-58),new(-1,-57),new(-41,-44),new(-50,-25),new(-57,2));

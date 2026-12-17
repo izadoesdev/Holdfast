@@ -290,7 +290,7 @@ namespace Siltline
         {
             BattleMode.TownControl=>Phrase("Two fit soldiers in one squad hold a block in {0}s.",Town.Seconds),
             BattleMode.Holdout=>"Stop within 20 m of Alder to deliver a group.",
-            BattleMode.Breakthrough=>"Reach the two eastern blocks on foot.",
+            BattleMode.Breakthrough=>"Two squads need two soldiers each on the far side.",
             _=>Phrase("Infantry take an empty yard in {0}s. Raids halt recruits.",Site.CaptureSeconds)
         };
 
@@ -464,7 +464,7 @@ namespace Siltline
             ("Bases",Glyph(Works.ForwardBase),Art(Works.ForwardBase).picture,"Contested bases",
                 "Unopposed infantry take a base in 20 seconds.",
                 "Outnumber defenders two to one to take it in a minute.",
-                "More defenders can reverse progress. Town flags are unchanged."),
+                "Retake the yard to get recruitment moving again."),
             ("LAN",27,Art(Works.Relay).picture,"Co-op, teams or free-for-all",
                 "Up to four players can share armies or fight independently.",
                 "The host picks each faction. AI runs unclaimed armies.",

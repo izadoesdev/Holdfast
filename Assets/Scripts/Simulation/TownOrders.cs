@@ -105,7 +105,7 @@ namespace Siltline
 
         // A leader alone cannot take a block. Count only fresh, dismounted
         // reports, including a rescuer but never the passenger.
-        static int OnPost(Group g,Town town,int tick)
+        int OnPost(Group g,Town town,int tick)
         {
             if (!g.Reports[g.LeaderSlot].CanReport) return -1;
             System.Span<int> count=stackalloc int[Town.BlockCount];
@@ -121,7 +121,10 @@ namespace Siltline
             int post=-1;
             for (int b=0;b<count.Length;b++)
                 if (count[b]>=2 && (post<0 || count[b]>count[post])) post=b;
-            if (post<0 || !g.EnRoute || g.Reply==OrderReply.HeldUp || !marching && OnDuty(g)) return post;
+            // A straggler still heading for the door does not displace the
+            // sentries already at the assigned windows across a block edge.
+            if (post<0 || !g.EnRoute || g.Reply==OrderReply.HeldUp || !marching && OnDuty(g) ||
+                g.Order==Intent.Garrison && AtTarget(g)) return post;
             return TownTrip(g) && town.BlockAt(g.Destination)==post ? post : -1;
         }
 
