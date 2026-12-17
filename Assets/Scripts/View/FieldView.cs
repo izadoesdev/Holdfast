@@ -1616,8 +1616,8 @@ namespace Siltline
         // A storey can change without a change of horizontal position or terrain.
         Vector3 Sample(Figure f,in Motion pose,Vector2 offset=default)
         {
-            // Ejection changes floors before the first fatal pose reaches either mesh.
-            if (pose.Dead && !pose.Indoors && f is { LastRoom:>=0 })
+            // Ejection can change floors before or after the casualty has landed.
+            if (!pose.Indoors && f is { LastRoom:>=0 } && Fallen(pose) && pose.Pose!=Duty.Evacuated)
             {
                 f.Placed=false;
                 f.Distant=default;

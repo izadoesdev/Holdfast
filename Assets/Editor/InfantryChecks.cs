@@ -941,12 +941,35 @@ namespace Siltline.Editor
                 Frame(upstairs.Position,0);
                 Check((view.Member(group,upstairs.Slot)-outside).sqrMagnitude<.01f,"overview returned the casualty upstairs");
 
+                var survivor=residents.People[2];
+                survivor.Position=survivor.Previous=farm.Door;
+                Check(survivor.Hold(game.Map,farm,1),"survivor refused entry");
+                int entryTick=farm.DoorFreeAt;
+                for (int i=0;i<350 && !survivor.AtPost;i++) survivor.Step(game.Map,++entryTick);
+                Check(survivor.AtPost && farm.IsRoof(survivor.Post),"missing relief on the terrace");
+                lens.orthographicSize=8;
+                Frame(farm.Center);
+                var survivorRig=BodyAt(view.Member(group,survivor.Slot));
+                var hipsAfterFall=Array.Find(survivorRig.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
+                survivor.ResolveInjury(game.Map,true,1,game.Ticks,Vector2.right);
+                Frame(farm.Center);
+                Check(survivor.Health==Condition.Unable && survivor.Inside && hipsAfterFall.position.y>=floor-.15f,
+                    "injury ejected a living casualty");
+                survivor.Eject(game.Map,entryTick);
+                outside=survivor.Position.World(game.Map.Elevation(survivor.Position));
+                Frame(survivor.Position,0);
+                Check(Drawn(survivorRig) && (hipsAfterFall.position-outside).sqrMagnitude<1,
+                    "paused casualty inherited the roof after ejection");
+                lens.orthographicSize=50;
+                Frame(survivor.Position,0);
+                Check((view.Member(group,survivor.Slot)-outside).sqrMagnitude<.01f,"overview retained the upper floor");
+
                 var entrant=residents.People[1];
                 entrant.Position=entrant.Previous=farm.Door;
                 entrant.Health=Condition.Injured;
                 residents.OrderedStance=Stance.Stand;
                 Check(entrant.Hold(game.Map,farm,1),"wounded sentry refused entry");
-                int entryTick=farm.DoorFreeAt+1;
+                entryTick=farm.DoorFreeAt+1;
                 entrant.Suppress(farm.Door+Vector2.right*5,.08f,entryTick);
                 entrant.Step(game.Map,entryTick);
                 Check(entrant.CrossingDoor && entrant.Sheltered && entrant.Stance==Stance.Crouch &&
