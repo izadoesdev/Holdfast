@@ -25,8 +25,11 @@ namespace Siltline
             AudioId=audioId;
         }
 
-        internal Shell Seen(bool burst,Vector3? landing=null) =>
-            new Shell(Muzzle,landing ?? Landing,Side,Tick,Flight,Launch,burst,Adjusting,AudioId);
+        internal Shell Seen(bool burst,Vector3? landing=null)
+        {
+            var point=landing ?? Landing;
+            return new Shell(Flight==0 ? point : Muzzle,point,Side,Tick,Flight,Launch,burst,Adjusting,AudioId);
+        }
 
         // The vacuum arc through both ends, rising to its apex at the right time.
         public Vector3 At(float tick)
@@ -247,9 +250,7 @@ namespace Siltline
                 if (remaining==Mathf.Min(32,round.Flight-1)) Incoming(round,false);
                 if (remaining==12) Incoming(round,true);
                 if (Ticks<round.Explosion) continue;
-                // A roof may have fallen or a trench been dug while the bomb was in flight.
-                var landing=ShellLanding(round.Landing.Ground(),out var building);
-                ResolveBurst(index,landing,building);
+                ResolveBurst(index);
                 if (round.Adjusting && crew.Mission==mission) Spot(crew,mission,round);
                 inbound.RemoveAt(i);
             }
@@ -258,15 +259,26 @@ namespace Siltline
                     if (s.Role==Role.Mortar) Mortar(s);
         }
 
-        void ResolveBurst(int index,Vector3 landing,Structure building)
+        void ResolveBurst(int index)
         {
             var round=shells[index];
-            var at=landing.Ground();
-            // The flash is above the landing surface, including when it sits on a roof.
-            bool spotted=Picture(-round.Side)!=null && (SeenBlast(landing+Vector3.up,-round.Side) || Near(at,-round.Side,30));
-            shells[index]=round.Seen(round.Side>0 || spotted,landing);
-            if (thornView!=null) thornView.Shells[index]=thornView.Shells[index].Seen(round.Side<0 || spotted,landing);
+            var at=round.Landing.Ground();
+            var landing=ShellLanding(at,out var building,out var hull);
+            Publish(alderView,1);
+            if (thornView!=null) Publish(thornView,-1);
             Burst(landing,round.Side,building);
+
+            void Publish(BattlePicture picture,int side)
+            {
+                // A blind mission still shows its burst. Its height must not
+                // disclose a hidden chassis or resurrect a roof lost in flight.
+                var point=landing;
+                if (hull!=null && hull.Team.Side!=side && !Visible(hull,record:false) &&
+                    !(round.Flight==0 && round.Side==side && AirSees(Of(side),hull)))
+                    point=ShellLanding(at,out _,launch:true);
+                bool spotted=round.Side==side || SeenBlast(point+Vector3.up,side) || Near(at,side,30);
+                picture.Shells[index]=picture.Shells[index].Seen(spotted,point);
+            }
         }
 
         void ShiftInbound(int removed)
@@ -384,12 +396,7 @@ namespace Siltline
             tubeUntil=gunner.MortarFireUntil=Ticks+Person.FireGestureTicks;
             RefreshPose();
             var muzzle=AllEmplacements[^1].Muzzle(Map);
-            var round=new Shell(muzzle,ShellLanding(landing,out _,launch:true),s.Side,Ticks,flight,
-                shown,false,!mission.Effect,++nextAudioId);
-            shells.Add(round);
-            thornView?.Shells.Add(new Shell(muzzle,round.Landing,s.Side,Ticks,flight,
-                residentShown,false,!mission.Effect,nextAudioId));
-            inbound.Add((shells.Count-1,s,mission));
+            var round=QueueShell(s,mission,muzzle,landing,flight,shown,residentShown);
             if (!mission.Effect)
             {
                 mission.Spotting=round.Explosion;
@@ -400,6 +407,18 @@ namespace Siltline
             Radio(s,"Rounds complete",false);
             s.Mission=null;
             s.NextMortar=Ticks+200;
+        }
+
+        internal Shell QueueShell(Section s,FireMission mission,Vector3 muzzle,Vector2 landing,int flight,
+            bool shown,bool residentShown)
+        {
+            var round=new Shell(muzzle,ShellLanding(landing,out _,launch:true),s.Side,Ticks,flight,
+                shown,false,!mission.Effect,++nextAudioId);
+            shells.Add(round);
+            thornView?.Shells.Add(new Shell(muzzle,round.Landing,s.Side,Ticks,flight,
+                residentShown,false,!mission.Effect,nextAudioId));
+            inbound.Add((shells.Count-1,s,mission));
+            return round;
         }
 
         // The crew takes its places around the tube, facing along the lay.
@@ -504,13 +523,17 @@ namespace Siltline
             return false;
         }
 
-        internal Vector3 ShellLanding(Vector2 at,out Structure building,bool launch=false)
+        internal Vector3 ShellLanding(Vector2 at,out Structure building,bool launch=false) =>
+            ShellLanding(at,out building,out _,launch);
+
+        Vector3 ShellLanding(Vector2 at,out Structure building,out Person hull,bool launch=false)
         {
             // Keep the chosen ground point. A surviving pitch can project beyond
             // the wall, or leave a hole over the room before the whole roof goes.
             var nearby=Map.ShotCandidates(at,at);
             float ground=Map.Elevation(at), top=ground;
             building=null;
+            hull=null;
             foreach (var b in nearby)
             {
                 if ((at-b.Center).sqrMagnitude>ShotPath.PoseRadiusSquared(b)) continue;
@@ -528,6 +551,7 @@ namespace Siltline
                 if (hit.Hull || hit.Wall is { Collapsed:true })
                 {
                     building=null;
+                    hull=hit.Contact;
                     return hit.Point;
                 }
                 if (hit.Wall is { CanAdapt:true } surface)
