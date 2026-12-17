@@ -1113,7 +1113,8 @@ namespace Siltline
                 foreach (var (name,stance,offset) in new[]{
                     ("Standing front",Stance.Stand,1.3f),("Standing rear",Stance.Stand,-1.3f),
                     ("Crouched",Stance.Crouch,1.3f),("Prone",Stance.Prone,1.3f),
-                    ("Inside four metres",Stance.Stand,3.85f),("Outside four metres",Stance.Stand,4.15f)})
+                    ("Inside warning radius",Stance.Stand,BlastCharge.Grenade.FragmentRadius-.15f),
+                    ("Outside warning radius",Stance.Stand,BlastCharge.Grenade.FragmentRadius+.15f)})
                 {
                     var at=Plot();
                     var p=Actor(at);
@@ -1465,20 +1466,24 @@ namespace Siltline
                 foreach (var role in new[]{Role.Line,Role.Medic})
                 {
                     var p=Actor(Plot());
-                    var helper=Actor(p.Position+axis,role);
+                    bool medicOnPost=role==Role.Medic;
+                    var helper=Actor(p.Position+axis*(medicOnPost ? 1 : 3),role);
                     helper.Facing=helper.PreviousFacing=-axis;
                     yield return Take(role==Role.Line ? "Buddy aid" : "Medic aid",p,t=>
                     {
-                        if (t==8) p.ResolveInjury(map,role==Role.Medic,1,game.Ticks,axis);
+                        if (t==8) p.ResolveInjury(map,medicOnPost,1,game.Ticks,axis);
                         if (t==26)
                         {
                             // A helper ordered to hold treats in place.
-                            helper.Team.LastOrder=helper.LastOrder=1;
+                            if (medicOnPost) helper.Team.LastOrder=helper.LastOrder=1;
                             helper.Assist(map,p,tick:game.Ticks);
                         }
-                        Step(helper);
+                        // Hold the first approach sample so premature treatment
+                        // can be distinguished from actual hand contact.
+                        if (medicOnPost || t<26 || t>=35) Step(helper);
                         Step(p);
-                    },new[]{(6,"Before"),(15,"Casualty"),(28,"Attend"),(43,"Treat"),(104,"Recovery"),(196,"Released")});
+                    },new[]{(6,"Before"),(15,"Casualty"),(32,"Assigned"),(39,"Approach"),(62,"Treat"),
+                        (111,"Recovery"),(224,"Released")});
                     Require(p.Health==Condition.Fit && p.Helper==null ? null : "Aid stalled for "+role);
                 }
                 foreach (bool trench in new[]{false,true})
@@ -1500,13 +1505,14 @@ namespace Siltline
                         p.Helper==null ? null : "Missing set-down");
                     yield return Take(trench ? "Trench handoff" : "Shoulder carry",p,t=>
                     {
-                        p.Previous=p.Position;
                         if (t==6) p.ResolveInjury(map,true,1,game.Ticks,dir);
+                        // The helper moves the passenger. Preserve that tick's
+                        // starting position for all three interpolated samples.
+                        Step(p);
                         if (t==23) Lift();
                         else if (trench && t==42) { Halt(); helper=relief; Lift(); }
                         else if (t==61) Halt();
                         else if (t>23 && t<61 && (!trench || t>42)) Step(helper);
-                        Step(p);
                     },new[]{(21,"Down"),(28,"Lift"),(40,"Support"),(43,"Transfer"),(56,"Carry"),(65,"Lower"),(87,"Rest")});
                 }
                 var house=map.Structures.First(b=>b.Model=="Farm" && b.CanAdapt && !b.Collapsed);
@@ -1617,17 +1623,16 @@ namespace Siltline
                     enemy.Team.Safe=true;
                 }
 
-                var crew=Actor(Plot(),Role.Mortar);
-                var s=crew.Team;
-                var point=crew.Position+Vector2.right*(crew.Position.x>map.Width/2 ? -120 : 120);
+                var s=game.StageCheck(1,Role.Mortar,Plot());
+                s.HoldFire=true;
+                var crew=s.Leader;
                 yield return Take("Mortar",crew,t=>
                 {
                     if (t==5)
                     {
                         s.LaidAt=game.Ticks+15;
-                        s.Lay=(point-s.Baseplate).normalized;
                         s.HoldFire=false;
-                        s.Mission=new FireMission { Target=point,Ordered=true };
+                        s.Mission=new FireMission { Target=s.Baseplate+s.Lay*120,Ordered=true };
                         s.NextMortar=game.Ticks+32;
                     }
                     if (t==58) crew.Accept(map,crew.Position+axis*8,1);
