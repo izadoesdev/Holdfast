@@ -1672,6 +1672,33 @@ namespace Siltline.Editor
             Require(next.HasValue && Vector2.Distance(next.Value,project.Start)>project.Plan.Radius &&
                 ai.FailedPlot(desk,8)==null,"The replacement reused the blocked plot or kept the cancelled job");
             PlanningHandover(game);
+            LineRetries(game,next.Value);
+        }
+
+        static void LineRetries(Skirmish game,Vector2 at)
+        {
+            var force=game.Rival;
+            int before=force.Works.Count;
+            Vector2 a=at-Vector2.right*2, b=at+Vector2.right*2;
+            var offset=Vector2.up*3.5f;
+            // The original and first positive shift hit the bunker. The negative shift fits.
+            force.Sites.Add(new Site { Type=Works.Bunker,Side=force.Side,Position=at+offset*1.5f });
+            var wire=Direction.Line(Works.Wire,new(){a+offset,b+offset});
+            int price=Skirmish.Price(wire.Type,Vector2.Distance(a,b));
+            force.Supplies=price-1;
+            Require(game.LayLine(force,wire).Shortage && force.Works.Count==before && force.Supplies==price-1,
+                "A shifted line short of supplies was booked or charged");
+            ++force.Supplies;
+            Require(game.LayLine(force,wire).Success && force.Works.Count==before+1 && force.Supplies==0,
+                "A funded line retry failed or charged for rejected shifts");
+            var wall=force.Works[before];
+            var trench=Direction.Line(Works.Trench,wire.Path);
+            Require(game.LayLine(force,trench).Success,"A shifted trench failed on the cleared plot");
+            var cut=force.Works[before+1];
+            var outside=Direction.Line(Works.Trench,new(){Vector2.left*10,Vector2.left*4});
+            Require(!game.LayLine(force,outside).Success && force.Works.Count==before+2 &&
+                wire.Path[0]==a+offset && wall.Path[0]==a && wall.Path[1]==b && cut.Path[0]==a && cut.Path[1]==b,
+                "Failed retries changed the original order or a previously booked path");
         }
 
         static void PlanningHandover(Skirmish game)

@@ -728,6 +728,24 @@ namespace Siltline
 
         Commander Planner(Force force) => force==Company ? companyAI : residentActive ? resident : null;
 
+        // Try either side of the original line, stopping on the first fit or shortage.
+        internal OrderCheck LayLine(Force force,Direction line)
+        {
+            var path=line.Path;
+            var result=Commission(force,line.Type,line.Point,path,0,nobody,false);
+            if (result.Success || result.Shortage) return result;
+            var across=Vector2.Perpendicular(path[path.Count-1]-path[0]).normalized;
+            for (int k=1;k<=8;++k)
+            {
+                var shift=across*((k+1)/2*3.5f*(k%2==0 ? -1 : 1));
+                lineEnds.Clear();
+                foreach (var p in path) lineEnds.Add(p+shift);
+                result=Commission(force,line.Type,lineEnds[0],lineEnds,0,nobody,false);
+                if (result.Success || result.Shortage) break;
+            }
+            return result;
+        }
+
         void ExecuteOrders(Commander planner,Force force,CommandPost desk,List<Section> teams,bool periodic,bool review=true)
         {
             if (review) desk.ReviewPending=false;
@@ -755,17 +773,7 @@ namespace Siltline
                         break;
                     case Directive.Line:
                         t = Timings.Now;
-                        // The staff try the line a few metres either side before
-                        // reporting it can't go in (the company's works may be there).
-                        result = Commission(force,d.Type,d.Point,d.Path,0,nobody,false);
-                        var across = Vector2.Perpendicular(d.Path[d.Path.Count-1]-d.Path[0]).normalized;
-                        for (int k = 1; k <= 8 && !result.Success && !result.Shortage; ++k)
-                        {
-                            var shift = across*((k+1)/2*3.5f*(k%2 == 0 ? -1 : 1));
-                            var moved = new List<Vector2>(d.Path.Count);
-                            foreach (var p in d.Path) moved.Add(p+shift);
-                            result = Commission(force,d.Type,moved[0],moved,0,nobody,false);
-                        }
+                        result=LayLine(force,d);
                         planner.Placed(result.Success,result.Shortage);
                         t = Timings.Lap(Timings.Part.Siting,t);
                         break;

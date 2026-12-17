@@ -1037,18 +1037,23 @@ namespace Siltline
             var plan = Blueprint.Of(type);
             var result=CheckBuild(f,type);
             if (!result.Success) return result;
-            var job = new Assignment { Type = type, Side = f.Side, Yaw = yaw, Start = at, End = at };
+            List<Vector2> route=null;
             if (plan.Line)
             {
-                result=CheckLine(f,type,path,out var route,out _,out _,shape:shape);
+                // Only buildings keep an access preview during commission. Lines can reuse its buffer.
+                result=CheckLine(f,type,path,out route,out _,out _,staffAccess,shape:shape);
                 if (!result.Success) return result;
-                job.Path.AddRange(route);
-                job.Measure();
             }
             else
             {
                 var error=Placement(f,type,at,yaw);
                 if (error!=null) return new OrderCheck(error);
+            }
+            var job = new Assignment { Type = type, Side = f.Side, Yaw = yaw, Start = at, End = at };
+            if (plan.Line)
+            {
+                job.Path.AddRange(route);
+                job.Measure();
             }
             Book(f,job);
             foreach (var crew in crews) Assign(crew,job,queue);
