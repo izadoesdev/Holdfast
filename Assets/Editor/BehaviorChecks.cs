@@ -37,6 +37,7 @@ namespace Siltline.Editor
             Triage(flat,start);
             Volunteers(flat,start);
             TrenchCare(flat,start);
+            TrenchTraffic(flat,start);
             Rendezvous(flat,start);
             SharedCare(flat);
             MobilityDuringRescue(flat,start);
@@ -864,6 +865,44 @@ namespace Siltline.Editor
                 "carrier reached the floor but left the patient on the bank");
             Check(fallen.Aid==0 && fallen.AidFingerprint(next)!=beforePickup,
                 "a completed drop-off looked like a fresh pickup before treatment");
+        }
+
+        static void TrenchTraffic(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            var pickup=at-Vector2.up*4;
+            var handoff=at+Vector2.up*2.5f;
+            map.Excavate(pickup-Vector2.up,handoff+Vector2.up);
+            var team=new Section(0,1,Role.Medic,"Relief",pickup,-1,map,0);
+            var medic=team.Leader;
+            var patient=team.People[1];
+            medic.Position=medic.Goal=patient.Position=pickup;
+            patient.Health=Condition.Unable;
+            medic.Assist(map,patient,handoff);
+            medic.Step(map,1);
+            Check(medic.FollowingTrench && medic.Passenger==patient,"missing protected carry");
+
+            var truck=new RoadUser(new Section(1,1,Role.Hauler,"Truck",at,-1,map,20).Leader,null);
+            truck.Begin(at,Vector2.right,false,at,0);
+            var nav=map.Routes;
+            nav.Traffic.Add(truck);
+            nav.Walkers.Build(nav.Traffic);
+            for (int tick=2;tick<=360 && medic.Passenger!=null;tick++)
+            {
+                if (tick==181)
+                {
+                    nav.Traffic.Clear();
+                    nav.Walkers.Build(nav.Traffic);
+                }
+                medic.Previous=medic.Position;
+                medic.ShareRoad(map,tick,medic.CheckPassage(nav));
+                medic.Step(map,tick);
+                Check(TrenchWalk.OnFloor(map,medic.Previous,medic.Position) &&
+                    map.CutWeight(patient.Position)>=Battlefield.TrenchFloor,"carry left the trench to pass a truck");
+                if (tick<=180) Check(medic.FollowingTrench && medic.Passenger==patient &&
+                    medic.Position.y<=at.y-RoadUser.HalfWidth,"parked truck caused a crossing or early drop");
+            }
+            Check(medic.Position==handoff && patient.Duty==Duty.Recovering,"carry did not resume after the truck left");
         }
 
         static void StartLeg(Battlefield map,Person p,Vector2 at)

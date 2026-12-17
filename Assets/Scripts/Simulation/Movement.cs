@@ -1537,16 +1537,12 @@ namespace Siltline
                 {
                     if (FollowingTrench)
                     {
-                        // A shoulder probe can reach the bank even when the
-                        // actual hull is clear. Only leave a fully blocked run.
+                        // A parked vehicle can block a connected floor temporarily.
+                        // Keep the route and its progress deadline if no bypass fits.
                         if (!driver.BlocksStep(Position,steps[cursor])) continue;
-                        if (Team.TrenchPaths.Plan(map,Position,destination,steps,driver))
-                        {
-                            FollowTrench();
-                            detourAt=tick+40;
-                            continue;
-                        }
-                        trenchRoute=false;
+                        if (Team.TrenchPaths.Plan(map,Position,destination,steps,driver)) FollowTrench();
+                        detourAt=tick+40;
+                        continue;
                     }
                     if (ApproachParked(map,driver,continuing ? previousAxis : Leg,previousShoulder,continuing,eyeAt,tick))
                     {
@@ -2238,7 +2234,7 @@ namespace Siltline
                 // A multi-point turn can take several seconds without
                 // shortening the route. Let it finish on a clear approach.
                 if ((mode!=Travel.Wheel || Tracked || Headway<.05f) &&
-                    !(Duty==Duty.Moving && TrenchDuty) && (Duty!=Duty.SeekingShelter || Sheltered) &&
+                    !FollowingTrench && !(Duty==Duty.Moving && TrenchDuty) && (Duty!=Duty.SeekingShelter || Sheltered) &&
                     (left < 1.6f || (cursor==steps.Count-1 && stall >= 100 && left < 4.5f)) &&
                     nav.OpenSegment(Position,steps[steps.Count-1],mode))
                 {
