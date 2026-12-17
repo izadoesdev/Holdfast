@@ -2123,6 +2123,19 @@ namespace Siltline
                     Require(hud.HasPanelControl(Action.FindReport,0) ? null : "No report control for "+role);
                     Save(lens,target,role+"Support");
                     if (role==Role.Sniper) yield return Reach(unit,unit.Reports[0].Position,pair.People[0].Range);
+                    else
+                    {
+                        // Change priority between reports, before the next personal scan.
+                        var truck=game.StageCheck(-1,Role.Hauler,pair.Position+Vector2.right*11).Leader;
+                        game.Tick();
+                        var previous=hud.SupportPoint(unit);
+                        Require(previous.HasValue && unit.Reports[0].Direct?.Key==contact.Leader.Key
+                            ? null : "Last launcher report missing before retargeting");
+                        Require(field.Order(new(Request.FocusVehicle,unit,truck.Key)).Error);
+                        Require(!hud.SupportPoint(unit).HasValue ? null : "Marked truck linked to the previous vehicle");
+                        game.Stop(unit);
+                        Require(hud.SupportPoint(unit)==previous ? null : "Clearing priority lost the launcher report");
+                    }
                 }
                 var armor=game.StageCheck(1,Role.Tank,origin+new Vector2(0,18));
                 var tankCard=game.Groups[armor.Id];

@@ -1626,7 +1626,7 @@ namespace Siltline
                 string status=report.HasValue ? "Last reported target" : "No reported target";
                 if (team.VehiclePriority is Sighting priority)
                 {
-                    status=report?.Key==priority.Key ? "Target reported" : "Priority set";
+                    status=report.HasValue ? "Target reported" : "Priority set";
                     detail=Join("AT priority  /  ",priority.Stats.NameFor(Game.Foe.Faction));
                 }
                 else detail=report is Sighting focus ? ReportDetail(focus) : issue!=null ? "Select a team member for details." :

@@ -45,6 +45,9 @@ namespace Siltline
                     if (g.Role==Role.AntiArmor && member.Key!=g.Reports[0].Key) continue;
                     if (!member.CanReport || !member.Focused || member.Direct is not Sighting seen ||
                         !Sighting.Recent(seen.At,-1,Game.Ticks) || !play.Picture.ContainsKey(seen.Key)) continue;
+                    // The marker and Find report must refer to the vehicle named on the card.
+                    if (g.Role==Role.AntiArmor && Game.Sections(Game.Viewer)[g.Id].VehiclePriority is Sighting priority &&
+                        seen.Key!=priority.Key) continue;
                     if (!latest.HasValue || seen.At>latest.Value.At) latest=seen;
                 }
             return latest;
