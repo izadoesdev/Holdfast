@@ -51,8 +51,7 @@ namespace Siltline
                 h.Order(call.Accepted); h.Add((int)call.Reply);
                 h.Add(call.Safe); h.Add(call.Surrendered); h.Add(call.Working); h.Add(call.Paused);
                 h.Add(call.OnMission); h.Add(call.FieldStation); h.Add(call.AtPoint); h.Add(call.Destination);
-                h.Add(call.People.Length);
-                for (int i=0;i<call.People.Length;i++) h.Status(call.People[i]);
+                h.Add(Skirmish.LanHash.MemberReports(call.People));
             }
             return h.Value;
         }
@@ -282,12 +281,23 @@ namespace Siltline
                 Add(report.Key); Add(report.At); Add(report.Position); Add(report.Facing); Add(report.Stats.OrderId);
             }
 
+            // The commander acts on the last delivered roll call even when
+            // the live squad has since moved, stood up or been resupplied.
+            internal static uint MemberReports(System.ReadOnlySpan<PersonReport> members)
+            {
+                var h=Start;
+                h.Add(members.Length);
+                foreach (ref readonly var report in members) h.Status(report);
+                return h.Value;
+            }
+
             internal void Status(in PersonReport report)
             {
                 Add(report.Key); Add(report.At); Add((int)report.Condition); Add(report.Recovered);
                 Add((int)report.Duty); Add(report.CarePartner!=null); Add(report.Position);
                 Add(report.Building); Add(report.EnRoute); Contact(report.Direct); Contact(report.Shared);
-                Add(report.Strain); Add(report.Pinned); Add(report.UnderFire);
+                Add((int)report.Stance); Add(report.Strain); Add(report.Pinned); Add(report.UnderFire);
+                Add(report.Ammo); Add(report.Reserve);
                 if (report.PostOrder>=0)
                 {
                     Add(report.PostOrder); Add(report.TrenchPost); Add(report.AtTrench); Add(report.HeldUp);
@@ -349,13 +359,8 @@ namespace Siltline
                 {
                     if (g.Pending) Posts(g.ReportedPosts);
                     Add(g.Trench.pending);
-                    foreach (ref readonly var report in g.Reports) Status(report);
                 }
-                else if (g.Held>0 || g.Dead>0)
-                    foreach (ref readonly var report in g.Reports)
-                    {
-                        Add(report.Key); Add(report.Building); Add((int)report.Condition); Add(report.Recovered);
-                    }
+                Add(MemberReports(g.Reports));
                 Point(s.ExitRally); SiteRef(f,s.ExitPost); SiteRef(f,s.Replacement.Base);
                 if (s.Replacement.Base!=null)
                 {

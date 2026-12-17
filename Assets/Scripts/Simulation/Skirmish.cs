@@ -888,6 +888,7 @@ namespace Siltline
                 {
                     Mix(g.Issued); Mix(g.Acknowledged); Mix(g.ReportedAt); Mix(g.Garrison); Mix(g.LeaderSlot);
                     Mix(g.Contact?1:0); Mix(g.UnderFire?1:0); Mix(g.PinnedDown?1:0); Mix(g.LastFireReport);
+                    Mix(unchecked((int)LanHash.MemberReports(g.Reports)));
                 }
                 foreach (var s in Teams(f.Side))
                 {

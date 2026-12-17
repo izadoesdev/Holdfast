@@ -618,6 +618,23 @@ namespace Siltline.Editor
 
             Require(Synced(),"a cleared warning still affected the command net");
 
+            // Only the report differs. The field positions and live squad still match.
+            var section=a.Sections(1)[guard.Id];
+            var reports=guard.People;
+            var leader=section.Leader;
+            var stance=leader.Stance;
+            leader.Stance=stance==Stance.Prone ? Stance.Stand : Stance.Prone;
+            guard.People=new RollCall(section,a.Ticks).People;
+            leader.Stance=stance;
+            Require(!Synced() && a.StateHash()!=b.StateHash(),"missed a different reported firing height");
+            --leader.Ammo;
+            guard.People=new RollCall(section,a.Ticks).People;
+            ++leader.Ammo;
+            Require(guard.ReportedAmmo.stock!=b.Groups[guard.Id].ReportedAmmo.stock &&
+                !Synced() && a.StateHash()!=b.StateHash(),"missed different reported supplies");
+            guard.People=reports;
+            Require(Synced() && a.StateHash()==b.StateHash(),"restoring the roll call did not restore agreement");
+
             // The same rounded integrity can describe two different damage stages.
             var house=a.Structures[0];
             var peer=b.Structures[0];
