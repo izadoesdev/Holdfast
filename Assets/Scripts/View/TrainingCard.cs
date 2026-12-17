@@ -189,13 +189,11 @@ namespace Siltline
                         ("Recruit or unload infantry.",RecruitProgress(),play.Paused ? "Resume   Space" : "Pause   Space",Action.Pause,0) :
                         ("Recruit or unload infantry.","Shift+U unloads a selected transport.","Open infantry",Action.Tab,2);
                 }
-                if (lesson==Lesson.Select && play.First==squad && play.Selection.Count==1)
-                    return ExpandedMap ? ("Return to the field.","Press M to close the map.","Close map",Action.Chart,0) :
-                        ("Click empty ground, then pick the squad.",status,"Find squad",Action.Training,Training.FindSquad);
-                bool marked=GuideMark(ExpandedMap ? Action.Group : Action.Unit,squad.Id);
+                bool again=play.First==squad && play.Selection.Count==1;
+                bool marked=(!ExpandedMap && GuideMark(Action.Unit,squad.Id)) || GuideMark(Action.Group,squad.Id);
                 string tip=take && play.VehiclesOnly ? "Only infantry can hold the objective." :
-                    marked ? "Click the gold-marked badge to select." : "Find squad brings its badge into view.";
-                return (Join("Select ",squad.Call,"."),tip,"Find squad",Action.Training,Training.FindSquad);
+                    marked ? "Use the marked badge or Units row." : "Find squad brings its badge into view.";
+                return (Join("Click ",squad.Call,again ? " again." : "."),tip,"Find squad",Action.Training,Training.FindSquad);
             }
             return ("Right-click the rival base with infantry.",play.Paused ? status : Phrase("Hold it unopposed for {0}s.",Site.CaptureSeconds),
                 "Find rival base",Action.Training,Training.ViewObjective);
