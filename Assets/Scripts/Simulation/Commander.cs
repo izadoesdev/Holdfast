@@ -465,6 +465,7 @@ namespace Siltline
             townPosts=new int[this.towns.Count];
             townSupport=new int[this.towns.Count];
             townGuards=new Group[this.towns.Count];
+            townEntries=new (Group,int,Vector2)[this.towns.Count];
             awaitingRelief=new bool[this.towns.Count];
             townReports=new (Vector2?,Structure,int,bool)[this.towns.Count];
             fortifyAfter=new int[this.towns.Count];
@@ -2790,12 +2791,17 @@ namespace Siltline
             if (d.Building>=0)
             {
                 if (g.Garrison==d.Building || g.EnRoute && g.Target==d.Building) return false;
-                claimed.Add(d.Building);
             }
             else if (AtOrHeadingTo(g,d.Point)) return false;
+            QueueTask(g,d,tick,response);
+            return true;
+        }
+
+        void QueueTask(Group g,Direction d,int tick,bool response=false)
+        {
+            if (d.Building>=0) claimed.Add(d.Building);
             Orders.Add(d);
             lastTask[g.Id]=(tick,g.Issued+1,d.Building,d.Point,response);
-            return true;
         }
 
         // The nearest standing building to a post that no other section has taken

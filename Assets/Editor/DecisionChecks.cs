@@ -603,7 +603,7 @@ namespace Siltline.Editor
             var town=new Town(field,2);
             var far=new Town(field,4);
             for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
-            foreach (bool vehicle in new[]{false,true})
+            foreach (var (vehicle,reassigned) in new[]{(false,false),(true,false),(false,true)})
             {
                 var desk=new CommandPost();
                 var roads=new Routes();
@@ -624,9 +624,10 @@ namespace Siltline.Editor
                     Require(order.Kind==Directive.Garrison && order.Building!=target.Id,"No friendly covering house");
                     ReportPost(g,houses[order.Building],321,vehicle || i==0 ? 8 : 0);
                 }
+                Section tank=null;
                 if (vehicle)
                 {
-                    Register(desk,field,Role.Tank,town.Center-Vector2.up*26,621);
+                    tank=Register(desk,field,Role.Tank,town.Center-Vector2.up*26,621);
                     Register(desk,field,Role.Tank,vale.home,621);
                     ReportMove(desk.Units[4],621,town.Center);
                     ++desk.Units[4].Issued;
@@ -637,6 +638,60 @@ namespace Siltline.Editor
                 Require(ai.Orders.Exists(d=>d.Group==(vehicle ? 1 : 0) && d.Building==target.Id) &&
                     !ai.Orders.Exists(d=>d.Group==(vehicle ? 3 : 1)),
                     "The only section or vehicle covering the window left during entry");
+
+                var entry=desk.Units[vehicle ? 1 : 0];
+                var guard=desk.Units[vehicle ? 0 : 1];
+                var shelter=houses[entry.Garrison];
+                void BeginEntry(int tick,bool pending)
+                {
+                    ++entry.Issued;
+                    entry.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=tick,Building=target.Id },target.Door);
+                    if (pending) return;
+                    entry.Acknowledged=entry.Issued;
+                    entry.Garrison=-1;
+                    entry.Held=0;
+                    entry.EnRoute=true;
+                    entry.ReportedAt=tick;
+                }
+                BeginEntry(621,vehicle);
+                if (vehicle) tank.Leader.Health=Condition.Dead;
+                ai.Think(desk,641,false);
+                Require(!ai.Orders.Exists(d=>d.Group==entry.Id),"An undelivered loss cancelled a covered approach");
+                if (vehicle) desk.Receive(new RollCall(tank,642),661);
+                else if (reassigned)
+                {
+                    ReportMove(guard,641,far.Center);
+                    shelter.Integrity=0;
+                }
+                else
+                {
+                    var remote=new Structure(3,"Bunker","Away",far.Center,0,3,roads,far.Center);
+                    Require(!ai.CanSpare(guard,desk,641,remote),"An assault counted as relief before reaching the door");
+                    guard.Position=houses[guard.Garrison].Post(8);
+                }
+                ai.Think(desk,661,false);
+                if (reassigned)
+                {
+                    Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Kind==Directive.Move && town.Contains(d.Point) &&
+                        !target.Contains(d.Point)),"Lost both cover and shelter without falling back inside the flag");
+                    continue;
+                }
+                Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==shelter.Id),
+                    "An exposed entry continued after its cover was lost");
+                ReportPost(entry,shelter,661,8);
+                entry.EnRoute=false;
+                entry.ReportedAt=guard.ReportedAt=661;
+                guard.Position=houses[guard.Garrison].Post(0);
+                desk.Receive(new Sighting(501,961,"Window",target.Post(0),Vector2.down,Role.Line),961);
+                ai.Think(desk,961,false);
+                Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==target.Id),
+                    "A recalled section could not resume with fresh cover");
+                BeginEntry(961,false);
+                ReportMove(guard,981,far.Center);
+                if (vehicle) entry.Entry=new EntryReport(target.Id,981,true,0);
+                else ++entry.Issued;
+                ai.Think(desk,981,false);
+                Require(!ai.Orders.Exists(d=>d.Group==entry.Id),"Recall overrode a door fight or a newer order");
             }
         }
 
