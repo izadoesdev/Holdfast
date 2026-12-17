@@ -232,8 +232,7 @@ namespace Siltline
         {
             public readonly Rect Row,Label,Cancel;
             public readonly bool Paired;
-            const int MinPitch=24;
-            readonly float button;
+            const int MinPitch=24, Button=18;
 
             // Recapture restores the same base. Keep its place unless building
             // replacements has left more historical sites than the panel fits.
@@ -246,20 +245,21 @@ namespace Siltline
 
             public ProductionRow(Rect area,int bases,int index)
             {
-                Paired=bases*MinPitch>area.height;
-                int columns=Paired?2:1;
-                int rows=(bases+columns-1)/columns;
-                float pitch=Mathf.Min(area.height/rows,34);
-                float width=(area.width+2)/columns;
-                Row=new Rect(area.x+index%columns*width,area.y+index/columns*pitch+2,width-2,pitch-2);
-                // Reserve the upgrade slot before Scheduling finishes under the pointer.
+                // Fill down before pairing. A new FOB replaces only the extra
+                // description beside a queue, never its refund buttons.
+                int rows=Mathf.Max(Mathf.FloorToInt(area.height/MinPitch),(bases+1)/2);
+                int line=index%rows;
+                Paired=line+rows<bases;
+                float pitch=area.height/rows;
+                float width=(area.width-2)/2;
+                Row=new Rect(area.x+index/rows*(width+2),area.y+line*pitch+2,
+                    Paired?width:area.width,pitch-2);
                 int slots=Production.QueueLimit+ResearchNode.For(Tech.Scheduling).Amount;
-                button=Paired?18:22;
-                Cancel=new Rect(Row.xMax-button-2,Row.y,button+2,Row.height);
-                Label=new Rect(Row.x,Row.y,Row.width-button*slots-2,Row.height);
+                Label=new Rect(Row.x,Row.y,width-Button*slots-2,Row.height);
+                Cancel=new Rect(Row.x+width-Button-2,Row.y,Button+2,Row.height);
             }
 
-            public Rect Waiting(int slot) => new(Label.xMax+button*(slot-1),Row.y,button,Row.height);
+            public Rect Waiting(int slot) => new(Label.xMax+Button*(slot-1),Row.y,Button,Row.height);
         }
 
         void ProductionRows(Rect area)
@@ -283,18 +283,20 @@ namespace Siltline
                 var label=layout.Label;
                 bool paired=layout.Paired;
                 bool hot=Hitbox(label,Action.LocateBase,null,siteIndex);
+                if (!paired) hot|=Hitbox(Rect.MinMaxRect(layout.Cancel.xMax,row.y,row.xMax,row.yMax),
+                    Action.LocateBase,null,siteIndex);
                 bool muster=!source.Lost && source==Game.Own.Depot;
                 string name=BaseLabel(source);
                 float bar=paired?4:2;
-                float center=paired ? row.center.y-bar*.5f : row.center.y;
+                float center=row.center.y-2;
                 Paint(row,hot?raised:slate);
                 if (muster) Block(row.x,row.y,3,row.height,amber);
                 if (source.Lost || !busy.TryGetValue(source,out int lane))
                 {
                     if (hot) hint=Join(source.Name,source.Lost?" / Lost / Click to locate":
                         muster?" / New units muster here / Click to locate":" / Idle / Click to locate");
-                    Text(name,row.x+6,center,15,muster?amber:quiet,Type.Heavy,max:paired?label.width-9:54);
-                    Text(source.Lost?"Lost":"Idle",row.xMax-7,row.center.y,14,source.Lost?accent:quiet,align:Align.Right);
+                    Text(name,row.x+6,center,15,muster?amber:quiet,Type.Heavy,max:label.width-9);
+                    Text(source.Lost?"Lost":"Idle",row.xMax-7,center,14,source.Lost?accent:quiet,align:Align.Right);
                     continue;
                 }
                 var indices=orders[lane];
@@ -313,11 +315,12 @@ namespace Siltline
                 if (paired) Block(row.x+2,row.yMax-bar,row.width-4,bar,steel);
                 Block(row.x+2,row.yMax-bar,(row.width-4)*progress,bar,blocked?accent:calm);
                 Text(name,row.x+6,center,15,paired && blocked?accent:muster?amber:paper,Type.Heavy,
-                    max:paired?label.width-9:54);
+                    max:label.width-9);
                 if (!paired)
                 {
-                    Text(job.Name,row.x+64,row.center.y,15,white,max:label.width-64-(blocked?62:40));
-                    Text(clock,label.xMax-3,row.center.y,14,blocked?accent:amber,Type.Mono,Align.Right,max:blocked?56:34);
+                    float left=layout.Cancel.xMax+6;
+                    Text(job.Name,left,center,15,white,max:row.xMax-left-(blocked?62:40));
+                    Text(clock,row.xMax-3,center,14,blocked?accent:amber,Type.Mono,Align.Right,max:blocked?56:34);
                 }
                 for (int slot=1;slot<depth;slot++)
                 {

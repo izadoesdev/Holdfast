@@ -995,7 +995,11 @@ namespace Siltline.Editor
             for (int i=0;i<bases;i++)
             {
                 var row=new FieldHud.ProductionRow(areaForQueues,bases,i);
-                Require(row.Row.yMax<=areaForQueues.yMax && row.Label.width>=50 && row.Row.height>=20,
+                var first=new FieldHud.ProductionRow(areaForQueues,i+1,i);
+                Require(row.Label==first.Label && row.Cancel==first.Cancel,
+                    "Finishing a base moved another base's name or active refund");
+                Require(row.Row.yMax<=areaForQueues.yMax && row.Row.xMax<=areaForQueues.xMax &&
+                    row.Cancel.xMax<=row.Row.xMax && row.Label.width>=50 && row.Row.height>=20,
                     "Compact production hid a base or shrank its refund targets");
                 for (int j=0;j<i;j++)
                     Require(!row.Row.Overlaps(new FieldHud.ProductionRow(areaForQueues,bases,j).Row),
@@ -1004,6 +1008,7 @@ namespace Siltline.Editor
                 for (int slot=1;slot<=Production.QueueLimit;slot++)
                 {
                     var waiting=row.Waiting(slot);
+                    Require(waiting==first.Waiting(slot),"Finishing a base moved a waiting refund");
                     Require(waiting.xMin>=previous.xMax && waiting.xMax<=row.Cancel.xMin && waiting.width>=18,
                         "Scheduling put a waiting refund over another target");
                     previous=waiting;
