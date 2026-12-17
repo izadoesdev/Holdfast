@@ -608,10 +608,10 @@ namespace Siltline
             for (int i = 0; i < n; ++i)
             {
                 var c = play.Picture[contactKeys[i]];
-                if (!Place(c.Position.World(Game.Map.Elevation(c.Position)+1.2f),out var q)) continue;
+                if (!play.View.ContactPoint(c,out var point,out bool seen)) continue;
+                if (!Place(point.World(Game.Map.Elevation(point)+1.2f),out var q)) continue;
                 if (q.x < -20 || q.x > w+20 || q.y < -20 || q.y > h+20) continue;
                 int age = Game.Ticks-c.At;
-                bool seen = play.View.InSight.Contains(c.Key);
                 int m = 0;
                 for (; m < clusters; ++m) if ((enemies[m].At-q).sqrMagnitude < 22*22) break;
                 ref var cluster=ref enemies[m];

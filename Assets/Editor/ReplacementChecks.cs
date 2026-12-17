@@ -43,6 +43,8 @@ namespace Siltline.Editor
             f.Supplies=11;
             Advance(game,220);
             var recruit=team.People[1];
+            Require(game.PersonIndex(recruit.Key)==lost.Key && game.PersonIndex(lost.Key)<0 &&
+                game.PersonIndex(recruit.Key+1)<0,"Contact lookup lost a replacement or reused a retired identity");
             Require(recruit!=lost && recruit.Experience==12 && f.Supplies==0 && f.Personnel==0 &&
                 Vector2.Distance(recruit.Position,f.Yard)<=25,"Trained relief failed at the extended perimeter");
 

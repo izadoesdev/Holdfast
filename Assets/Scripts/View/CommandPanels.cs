@@ -2204,7 +2204,7 @@ namespace Siltline
                     var site=f.Sites[j];
                     if (site.Type!=Works.ForwardBase || (i==0 ? site.Lost : !play.View.ShowsSite(site) || play.View.RivalSiteTaken(j))) continue;
                     ++held;
-                    danger = Mathf.Max(danger,site.Capture);
+                    danger = Mathf.Max(danger,play.View.SiteCapture(site));
                 }
                 string state = danger>0 ? Phrase(i==0?"{0}% overrun":"{0}% taken",Mathf.RoundToInt(danger*100)) :
                     Number(held);

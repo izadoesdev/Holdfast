@@ -56,7 +56,7 @@ namespace Siltline
         // The scenery index keeps wall effects on the intended facade.
         internal readonly int WallId;
         internal readonly Vector3 ImpactNormal, Bend;
-        internal readonly bool Anchored;
+        internal readonly bool Anchored, DepartureOnly;
         internal readonly int Restart;
         internal readonly float Progress;
 
@@ -73,6 +73,7 @@ namespace Siltline
             // A simulated chassis contact is already on the incoming face.
             // Pose-only replays can still provide the centre for the rig to resolve.
             Anchored=path.HasValue && (path.Value.Anchored || strike==Strike.Armor);
+            DepartureOnly=false;
             Restart=0;
             Progress=0;
             Bend=path?.Bend ?? (weapon==Weapon.Launcher ? ShotPath.Arc(impact-muzzle) : default);
@@ -116,6 +117,23 @@ namespace Siltline
             if (path.Time<=after) FlightTicks=elapsed+1;
             else if (source.Strike!=strike || !Hit || transferred)
                 FlightTicks=Mathf.Max(elapsed+1,Duration(Weapon,Vector3.Distance(Muzzle,Impact)));
+        }
+
+        // Only the launch direction survives. No plate position, normal, handle or impact cue.
+        internal Shot(in Shot launch,Vector3 aim) : this(launch.Muzzle,launch.Muzzle+(aim-launch.Muzzle).normalized,
+            launch.Side,launch.Tick,false,launch.Seen,launch.Weapon,Strike.Pass,launch.Shooter,launch.Sniper,
+            blastRound:launch.BlastRound,slot:launch.Slot)
+        {
+            DepartureOnly=true;
+        }
+
+        // Reuse the physical flight clock even if this viewer missed the previous contact.
+        internal Shot(in Shot flight,in Shot launch,int vehicle)
+        {
+            this=flight;
+            Seen=launch.Seen;
+            Shooter=launch.Shooter;
+            StruckVehicle=vehicle;
         }
 
         // Moving the ends onto the rendered meshes must not change flight time.
@@ -1117,6 +1135,8 @@ namespace Siltline
         readonly List<(Grenade round,Structure building,bool spotted)> live=new List<(Grenade,Structure,bool)>(32);
         readonly List<(Person actor,Grenade round,BattlePicture witness,bool atPost)> windups=new(8);
         public IReadOnlyList<Shot> Shots => Picture(Viewer).Shots;
+        // Unfiltered visual replay is available only in solo play, like AllGrenades.
+        internal readonly List<Shot> AllShots;
         public IReadOnlyList<Grenade> Grenades => Picture(Viewer).Grenades;
         // Visual replay includes the original path, even when observers only
         // heard the blast. Audio and normal views still use Grenades.
@@ -1407,6 +1427,7 @@ namespace Siltline
             if (expired>0)
             {
                 shots.RemoveRange(0,expired);
+                AllShots?.RemoveRange(0,expired);
                 thornView?.Shots.RemoveRange(0,expired);
             }
             // Flights overlap. A later tracer can arrive ahead of a rocket.
@@ -1590,7 +1611,7 @@ namespace Siltline
             return span<=1 ? center : center+d.World(0)/span;
         }
 
-        void Shoot(Person p,Person enemy,float distance)
+        Shot Shoot(Person p,Person enemy,float distance)
         {
             bool suppressing=p.ShouldSuppress(enemy,Ticks);
             bool heavy=Profile.Armored(p.Team.Role);
@@ -1713,8 +1734,9 @@ namespace Siltline
                 vehicle ? (recipient.Team.Side==side ? recipient.Team.Id : recipient.Key) : -1,heavy ? -1 : p.Slot,
                 path);
             var shot=ForSide(1);
-            shots.Add(shot);
-            if (thornView!=null) thornView.Shots.Add(ForSide(-1));
+            AllShots?.Add(shot);
+            shots.Add(ShotReport(shot,recipient,1,destination));
+            if (thornView!=null) thornView.Shots.Add(ShotReport(ForSide(-1),recipient,-1,destination));
             var wall=path.Wall ?? (strike==Strike.Person && atWindow ? enemy.Building : null);
             if (heavy || launcher)
             {
@@ -1722,6 +1744,16 @@ namespace Siltline
                 enemy.NoticeFire(Map,p,Ticks);
             }
             else Impact(shot,recipient,wall,head,suppressing);
+            return shot;
+        }
+
+        Shot ShotReport(in Shot shot,Person recipient,int side,Vector3 aim)
+        {
+            if (shot.Strike!=Strike.Armor || recipient.Team.Side==side) return shot;
+            var witness=recipient.Witness;
+            bool seen=!recipient.Team.Isolated && !recipient.Team.Safe && Visible(recipient,record:false);
+            recipient.Witness=witness;
+            return seen ? shot : new Shot(shot,aim);
         }
 
         void QueueFlight(in Shot shot,Person target,Structure wall,bool head,Vector3 aim,Strike intended,
@@ -1755,17 +1787,21 @@ namespace Siltline
             var strike=path.Wall!=null ? Strike.Wall : path.Hull ? Strike.Armor : pass ? Strike.Pass :
                 path.Contact!=null ? Strike.Person : through || path.Ground ? Strike.Ground : round.intended;
             // Ignore sub-millimetre jitter in flight, then publish the exact face.
-            if (recipient==round.recipient && strike==shot.Strike && shot.WallId==(path.Wall?.Id ?? -1) &&
+            bool unchanged=recipient==round.recipient && strike==shot.Strike && shot.WallId==(path.Wall?.Id ?? -1) &&
                 (Ticks<shot.LandingTick ? (shot.Impact-path.Point).sqrMagnitude<.000001f :
-                    shot.Impact.Equals(path.Point) && shot.ImpactNormal==path.Normal)) return;
+                    shot.Impact.Equals(path.Point) && shot.ImpactNormal==path.Normal);
+            if (unchanged && strike!=Strike.Armor) return;
 
-            // Both views retain their launch visibility and their own vehicle handles.
+            // Sight can break or return even when the same plate stays on the ray.
             int Vehicle(int side) => strike!=Strike.Armor ? -1 : recipient.Team.Side==side ? recipient.Team.Id : recipient.Key;
             int index=round.index;
             bool transferred=round.recipient!=recipient;
-            var next=new Shot(shot,path,strike,Vehicle(1),elapsed,after,transferred);
-            shots[index]=next;
-            if (thornView!=null) thornView.Shots[index]=new Shot(thornView.Shots[index],path,strike,Vehicle(-1),elapsed,after,transferred);
+            var next=unchanged ? shot : new Shot(shot,path,strike,Vehicle(1),elapsed,after,transferred);
+            if (AllShots!=null && !unchanged) AllShots[index]=next;
+            shots[index]=ShotReport(next,recipient,1,round.aim);
+            if (thornView!=null)
+                thornView.Shots[index]=ShotReport(new Shot(next,thornView.Shots[index],Vehicle(-1)),recipient,-1,round.aim);
+            if (unchanged) return;
             round.recipient.PendingArmorDamage-=shot.ArmorDamage;
             round.recipient=recipient;
             recipient.PendingArmorDamage+=next.ArmorDamage;

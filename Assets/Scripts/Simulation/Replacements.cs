@@ -53,6 +53,16 @@ namespace Siltline
         int replacementKey=FirstReplacement;
         internal const int ReplacementTicks=200;
 
+        // The drone overlay queries a roster slot, while visible poses carry permanent keys.
+        internal int PersonIndex(int key)
+        {
+            if ((uint)key<people.Count && people[key].Key==key) return key;
+            if (key>=FirstReplacement)
+                for (int i=0;i<people.Count;i++)
+                    if (people[i].Key==key) return i;
+            return -1;
+        }
+
         void Replacements(Force f)
         {
             var desk=Desk(f.Side);

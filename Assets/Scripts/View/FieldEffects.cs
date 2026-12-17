@@ -1477,14 +1477,14 @@ namespace Siltline
             firedThrough=game.Ticks;
             lastTick=tick;
             if (!events.Changed) return;
-            var shots=game.Shots;
+            var shots=view.ShotPoses;
             for (int i=0; i<shots.Count; ++i)
             {
                 var shot=shots[i];
                 int lands=shot.LandingTick;
                 bool fire=events.Launch(shot.Tick) && view.ShowsLaunch(shot);
                 bool land=events.Impact(shot);
-                bool wake=shot.Weapon==Weapon.Launcher && previous>=0 && previous<lands && previous<game.Ticks &&
+                bool wake=!shot.DepartureOnly && shot.Weapon==Weapon.Launcher && previous>=0 && previous<lands && previous<game.Ticks &&
                     game.Ticks>shot.Tick && view.ShowsLaunch(shot);
                 if (!fire && !land && !wake) continue;
                 var rig=view.ShotRig(shot);
@@ -2697,9 +2697,10 @@ namespace Siltline
             // at the zoom it is played at, without enlarging whole bursts up close.
             float stroke=Mathf.Clamp(pixel*.92f,.012f,.22f);
             float scale=Mathf.Clamp(pixel*24,1,3.5f);
-            for (int i=0; i<game.Shots.Count; ++i)
+            var shots=view.ShotPoses;
+            for (int i=0; i<shots.Count; ++i)
             {
-                var shot=game.Shots[i];
+                var shot=shots[i];
                 float age=(tick-shot.Tick)*Skirmish.Step;
                 float flight=shot.Flight;
                 if (age<0 || age>flight+.45f) continue;
@@ -2711,7 +2712,7 @@ namespace Siltline
                 const float hullFlash=.21f;
                 bool impact=shot.Travelling && shot.Strike!=Strike.Pass && game.Ticks>=shot.LandingTick &&
                     age<flight+(shot.StruckVehicle>=0 ? hullFlash : FlashLife);
-                bool launch=(age<flight || age<flash || marksman && age<flight+.45f) && view.ShowsLaunch(shot);
+                bool launch=(age<flash || !shot.DepartureOnly && age<flight+(marksman ? .45f : 0)) && view.ShowsLaunch(shot);
                 if (!impact && !launch) continue;
                 var rig=view.ShotRig(shot);
                 Vector3 from=view.LaunchPoint(shot,rig,out var liveTip),to=shot.Impact;
@@ -2745,7 +2746,7 @@ namespace Siltline
                 var along=(to-from)/Mathf.Max(.01f,length);
                 // A little above 1: bright after tonemapping without bleaching to white.
                 var hot=Tracer(shot.Side);
-                if (age<flight)
+                if (!shot.DepartureOnly && age<flight)
                 {
                     float t=shot.Fraction(tick-shot.Tick);
                     if (rocket)
@@ -2773,7 +2774,7 @@ namespace Siltline
                     }
                 }
                 // A marksman's round leaves a faint trail that lingers a moment.
-                if (marksman && age<flight+.45f)
+                if (!shot.DepartureOnly && marksman && age<flight+.45f)
                 {
                     float fade=age<flight ? 1 : 1-(age-flight)/.45f;
                     var end=age<flight ? from+along*(length*age/flight) : to;

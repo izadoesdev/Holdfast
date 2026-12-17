@@ -1412,7 +1412,42 @@ namespace Siltline.Editor
             DivingTarget(flat,at);
             NearbyVehicles(flat,at);
             InterveningHull(flat,at);
+            HiddenPlate(flat,at);
             LauncherImpacts(flat,at);
+        }
+
+        static void HiddenPlate(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var gun=game.StageCheck(1,Role.Tank,at).Leader;
+            var tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*60).Leader;
+            var truck=game.StageCheck(-1,Role.Hauler,at+Vector2.right*35).Leader;
+            gun.NextRound=tank.NextRound=truck.NextRound=int.MaxValue;
+            gun.Previous=gun.Position=at;
+            tank.Previous=tank.Position=at+Vector2.right*60;
+            truck.Previous=truck.Position=at+Vector2.right*35;
+            truck.Facing=truck.PreviousFacing=Vector2.up;
+            foreach (var team in game.Sections(1)) team.Isolated=true;
+            var shot=game.StageShot(gun,tank);
+            void Hidden()
+            {
+                var cue=game.Shots[0];
+                Check(cue.Seen && cue.Strike==Strike.Pass && !cue.Hit && cue.StruckVehicle<0 &&
+                    cue.ImpactNormal==default && cue.Impact!=shot.Impact &&
+                    !new FieldEffects.FrameEvents(0,0,shot.LandingTick,shot.LandingTick).Impact(cue),
+                    "unseen plate disclosed an impact");
+            }
+            Check(shot.StruckVehicle==truck.Key && shot.LandingTick>2,"missing physical interception");
+            Hidden();
+            gun.Team.Isolated=false;
+            game.Tick();
+            Check(game.Shots[0].StruckVehicle==truck.Key,"sight did not restore the incoming plate");
+            gun.Team.Isolated=true;
+            while (game.Ticks<shot.LandingTick) game.Tick();
+            Hidden();
+            game.Viewer=-1;
+            Check(game.Shots[0].StruckVehicle==truck.Team.Id && truck.DamageTick==game.Ticks &&
+                tank.Injuries==0 && truck.PendingArmorDamage==0,"masking changed damage or the defender's cue");
         }
 
         static void NearbyVehicles(Vale flat,Vector2 at)
@@ -1522,6 +1557,7 @@ namespace Siltline.Editor
                 var gun=team.Leader;
                 var tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*54).Leader;
                 var other=game.StageCheck(-1,Role.IFV,at+new Vector2(26,18)).Leader;
+                game.StageCheck(1,Role.Hauler,at+Vector2.up*12).Leader.NextRound=int.MaxValue;
                 foreach (var p in team.People) p.NextRound=p.NextThrow=int.MaxValue;
                 tank.NextRound=other.NextRound=int.MaxValue;
                 gun.Acquire(tank,game.Ticks);
@@ -1620,6 +1656,7 @@ namespace Siltline.Editor
             // This lane crosses the door, misses the stairs and exits a rear breach.
             Vector2 Lane(float z) => farm.ToWorld(new Vector2(.2f,z));
             var tank=game.StageCheck(-1,Role.Tank,Lane(19)).Leader;
+            game.StageCheck(1,Role.Hauler,Lane(19)+Vector2.right*12).Leader.NextRound=int.MaxValue;
             tank.NextRound=int.MaxValue;
             tank.Position=Lane(19);
             tank.Facing=new Vector2(.43f,-.903f).normalized;
@@ -1661,6 +1698,7 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
             var tank=game.StageCheck(-1,Role.Tank,at+Vector2.up*54).Leader;
+            game.StageCheck(1,Role.Hauler,at+new Vector2(12,54)).Leader.NextRound=int.MaxValue;
             tank.NextRound=int.MaxValue;
             tank.Position=at+Vector2.up*54;
             tank.Facing=Vector2.down;

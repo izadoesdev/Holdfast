@@ -884,6 +884,7 @@ namespace Siltline.Editor
         static void Station(Site post,Faction faction)
         {
             var station=new FieldView.ConstructionKit().Station(null,faction);
+            var desk=new CommandPost();
             uint Draw(float progress)
             {
                 station.Show(progress);
@@ -891,7 +892,7 @@ namespace Siltline.Editor
             }
             uint View(int side,int expectedPaint=1,bool reveal=false)
             {
-                var (progress,paint)=FieldView.ConstructionKit.StationState(post,side,reveal);
+                var (progress,paint)=FieldView.ConstructionKit.StationState(post,side,reveal,desk);
                 Require(paint==expectedPaint,faction+" station shows the wrong colours");
                 return Draw(progress);
             }
@@ -923,11 +924,16 @@ namespace Siltline.Editor
                 Require(View(-owner,-1,true)==empty && View(-owner,0)==empty,
                     "reveal leaked stores or marked a site seen");
                 post.Seen=true;
+                desk.SiteReport(0,post.Type,post.Position,true,1);
                 Require(View(-owner,-1)==empty,"reported station missing or showing rival stores");
                 post.Lost=true;
+                desk.SiteReport(0,post.Type,post.Position,false,2);
                 Require(View(owner,0)==empty && View(-owner,0)==empty && FieldView.ShowsSite(post,-owner,false),
                     "capture destroyed the station or left supplies on show");
                 post.Lost=false;
+                Require(View(-owner,0)==empty && View(-owner,-1,true)==empty,"unreported retake changed station paint");
+                desk.SiteReport(0,post.Type,post.Position,true,3);
+                Require(View(-owner,-1)==empty,"retake report failed to restore station paint");
                 Require(View(owner)==full,"retaken station did not restore its stock");
                 post.Ammo=0;
                 Require(View(owner)==empty,"station kept empty supply crates");

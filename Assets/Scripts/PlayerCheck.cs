@@ -1159,16 +1159,21 @@ namespace Siltline
             }
             else if (Flag("-check-contacts"))
             {
+                if (!field.Paused) field.Act(Action.Pause);
                 var friend=game.Groups[0].Position;
                 var actor=game.StageCheck(-1,Role.Scout,friend+new Vector2(3,1)).Leader;
+                game.Tick();
                 var home=actor.Position;
                 for (int i=0;i<9;i++) yield return null;
                 Require(field.View.DisplayedAlpha(actor.Key,out var last)==1 ? null : "No visible actor");
+                var old=new Sighting(actor.Key,0,"Earlier",home+Vector2.right*15,actor.Facing,Role.Scout);
+                Require(field.View.ContactPoint(old,out var point,out bool live) && live &&
+                    (point-home).sqrMagnitude<1 ? null : "Live marker stayed at an old report");
                 actor.Previous=actor.Position=new Vector2(290,225);
                 game.Tick();
                 for (int i=0;i<9;i++) yield return null;
                 float heldAlpha=field.View.DisplayedAlpha(actor.Key,out var hold);
-                Require(!field.View.InSight.Contains(actor.Key) && heldAlpha==1 &&
+                Require(field.View.ContactPoint(old,out point,out live) && point==old.Position && !live && heldAlpha==1 &&
                     (last-hold).sqrMagnitude<.01f ? null : $"Brief gap: {heldAlpha}, {last} -> {hold}");
                 actor.Previous=actor.Position=home;
                 game.Tick();
@@ -1177,11 +1182,15 @@ namespace Siltline
                     null : "Brief gap did not resume cleanly");
                 actor.Previous=actor.Position=new Vector2(290,225);
                 game.Tick();
-                int halfway=Mathf.RoundToInt(30*(FieldView.ContactHold+FieldView.FadeEnd));
-                for (int i=0;i<halfway;i++) yield return null;
+                int halfway=Mathf.RoundToInt(.5f*(FieldView.ContactHold+FieldView.FadeEnd)/Skirmish.Step);
+                for (int i=1;i<halfway;i++) game.Tick();
+                yield return null;
                 float alpha=field.View.DisplayedAlpha(actor.Key,out _);
                 Require(alpha>0 && alpha<1 ? null : $"No intermediate fade: {alpha}");
-                for (int i=halfway;i<Mathf.CeilToInt(FieldView.FadeEnd*60)+2;i++) yield return null;
+                for (int i=0;i<6;i++) yield return null;
+                Require(field.View.DisplayedAlpha(actor.Key,out _)==alpha ? null : "Paused pose kept fading");
+                for (int i=halfway;i<=Mathf.CeilToInt(FieldView.FadeEnd/Skirmish.Step);i++) game.Tick();
+                yield return null;
                 Require(field.View.DisplayedAlpha(actor.Key,out _)==0 ? null : "Expired pose remained");
                 Debug.Log("Last-pose check passed: brief loss, return, gradual fade and expiry");
                 yield return FogOfWar(field,hud,lens,target);
@@ -9021,8 +9030,12 @@ namespace Siltline
         // The pose replay supplies its own positions and actions, not AI.
         internal void AdvancePoseClock() => ++Ticks;
 
-        internal void AudioCheckShot(Vector3 a,Vector3 b,Weapon sound) =>
-            shots.Add(new Shot(a,b,1,Ticks+1,false,true,sound,Strike.Ground));
+        internal void AudioCheckShot(Vector3 a,Vector3 b,Weapon sound)
+        {
+            var shot=new Shot(a,b,1,Ticks+1,false,true,sound,Strike.Ground);
+            shots.Add(shot);
+            AllShots?.Add(shot);
+        }
 
         internal Shot StageHullHit(Person receiver,Weapon weapon,Vector2 offset)
         {
@@ -9036,6 +9049,7 @@ namespace Siltline
         internal void StageFlight(in Shot shot,Person receiver)
         {
             shots.Add(shot);
+            AllShots?.Add(shot);
             thornView?.Shots.Add(shot);
             int id=shot.Vehicle;
             var shooter=id<0 ? null : shot.Side>0 ? blue[id].Leader : people[id];
@@ -9089,8 +9103,7 @@ namespace Siltline
         // opening roll each time a test resets the two actors' poses.
         internal Shot StageShot(Person actor,Person subject)
         {
-            Shoot(actor,subject,Vector2.Distance(actor.Aperture,subject.Aperture));
-            return shots[shots.Count-1];
+            return Shoot(actor,subject,Vector2.Distance(actor.Aperture,subject.Aperture));
         }
 #endif
 

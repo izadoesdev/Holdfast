@@ -569,10 +569,12 @@ namespace Siltline
             internal const float StationReady=.8f;
             // As with other finished structures the shell is public. Its service
             // colours follow reports, and only the owner can see the supply stacks.
-            internal static (float progress,int paint) StationState(Site post,int viewer,bool revealEnemies)
+            internal static (float progress,int paint) StationState(Site post,int viewer,bool revealEnemies,CommandPost desk)
             {
                 if (post.Host.Collapsed) return (.18f,0);
-                if (!ShowsSite(post,viewer,revealEnemies) || post.Lost) return (StationReady,0);
+                if (!ShowsSite(post,viewer,revealEnemies) ||
+                    (post.Side==viewer || revealEnemies ? post.Lost : desk.OccupiedAt(post.Position)<0))
+                    return (StationReady,0);
                 if (post.Side!=viewer) return (StationReady,-1);
                 int stacks=Mathf.Clamp(Mathf.CeilToInt(4f*post.Stock/Mathf.Max(1,post.Goal)),0,4);
                 return (StationReady+stacks*.05f,1);
@@ -1234,7 +1236,7 @@ namespace Siltline
                 var s = b.Data;
                 if (b.Station!=null)
                 {
-                    var (progress,paint)=ConstructionKit.StationState(s.Service,game.Viewer,RevealEnemies);
+                    var (progress,paint)=ConstructionKit.StationState(s.Service,game.Viewer,RevealEnemies,game.OwnDesk);
                     if (b.Shown!=paint)
                     {
                         b.Station.Panels.sharedMaterial=Team(kit.Paint,paint);
@@ -1800,7 +1802,15 @@ namespace Siltline
         }
 
         // Enemies any of our people can see right now, by identity, for the HUD.
-        public readonly HashSet<int> InSight = new HashSet<int>();
+        readonly Dictionary<int,int> observed=new(128);
+        public ICollection<int> InSight => observed.Keys;
+
+        internal bool ContactPoint(in Sighting report,out Vector2 point,out bool live)
+        {
+            live=observed.TryGetValue(report.Key,out int index);
+            point=live ? visible[index].Motion.Position : report.Position;
+            return !live || visible[index].Motion.Health is not (Condition.Dead or Condition.Unable);
+        }
 
         internal int GlassIndices(Structure house,bool upper)
         {
@@ -1812,7 +1822,7 @@ namespace Siltline
         // Presentation only. A lost contact leaves a frozen copy at the last
         // displayed location. A short interruption keeps the last pose steady
         // before it fades. This does not refresh a report or a live target.
-        internal const float ContactHold=1.25f, FadeEnd=4;
+        internal const float ContactHold=.25f, FadeEnd=1.5f;
         internal static float ContactAlpha(float missing) =>
             1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(ContactHold,FadeEnd,missing));
 
@@ -1822,7 +1832,7 @@ namespace Siltline
         {
             into.Clear();
             foreach (var f in activeContacts)
-                if (f.Shown && f.Placed && !f.Down) into.Add((f.Marker,f.Opacity));
+                if (f.Shown && f.Placed && !f.Down && !HeldContact(f)) into.Add((f.Marker,f.Opacity));
         }
 
         // The rig is authoritative for presentation only. Never follow a
@@ -2163,12 +2173,16 @@ namespace Siltline
         internal bool ShowsBlast(Vector3 point) => RevealEnemies ||
             (AirFeed ? game.AirSeesPoint(point) : game.SeenBlast(point,game.Viewer));
         internal IReadOnlyList<Grenade> GrenadePoses => RevealEnemies ? game.AllGrenades : game.Grenades;
+        internal IReadOnlyList<Shot> ShotPoses => RevealEnemies && game.AllShots!=null ? game.AllShots : game.Shots;
         internal static bool ShowsSite(Site site,int viewer,bool revealEnemies) =>
             site.Host?.Collapsed!=true && (site.Side==viewer || revealEnemies || site.Seen);
         internal bool ShowsSite(Site site) => ShowsSite(site,game.Viewer,RevealEnemies);
         internal bool RivalSiteTaken(int index) => RevealEnemies ? game.Foe.Sites[index].Lost : game.ReportedTaken(index);
+        internal float SiteCapture(Site site) => site.Side==game.Viewer || RevealEnemies ? site.Capture : 0;
         internal IReadOnlyList<VisibleEnemy> EnemyPoses => visible;
         bool revealedLastFrame;
+        int contactViewer;
+        float contactTick;
         readonly Dictionary<int,int> revealedHelpers=new();
 
         // Only the player gets this picture. Never add a witness, a radio report
@@ -2198,7 +2212,8 @@ namespace Siltline
 
         void Contacts(Camera camera,float fraction,float phase,float dt,Dictionary<int,Sighting> picture)
         {
-            bool changed=RevealEnemies!=revealedLastFrame || airLastFrame!=AirFeed;
+            bool changed=RevealEnemies!=revealedLastFrame || airLastFrame!=AirFeed || contactViewer!=game.Viewer;
+            contactViewer=game.Viewer;
             airLastFrame=AirFeed;
             revealedLastFrame=RevealEnemies;
             if (AirFeed) game.AirContacts(fraction,visible);
@@ -2206,10 +2221,10 @@ namespace Siltline
             else game.VisibleEnemies(fraction,visible);
             float now=game.Ticks+fraction;
             BodyCap(now,changed);
-            float elapsed=dt>0?Mathf.Min(Time.deltaTime,.1f):0;
-            InSight.Clear();
-            foreach (var enemy in visible)
-                InSight.Add(enemy.Key);
+            float elapsed=Mathf.Max(0,now-contactTick)*Skirmish.Step;
+            contactTick=now;
+            observed.Clear();
+            for (int i=0;i<visible.Count;i++) observed[visible[i].Key]=i;
             // Remember only the final observed pose. Never add remembered
             // wrecks to InSight, radar, targeting or the live audio contacts.
             if (AirFeed) game.AirWrecks(visible);

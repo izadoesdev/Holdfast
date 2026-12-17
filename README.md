@@ -609,8 +609,8 @@ closer, and anyone firing much further. Rifles reach 80 m and machine guns
 pins people down.
 The field shows every enemy in plain sight of any of your people. Each of
 your people still acts only on what they notice themselves. An enemy who
-drops out of sight stays still at the last seen position for 1.25 seconds
-and fades away by four seconds. The figure gives no updates on hidden movement.
+drops out of sight loses the red ring immediately. The last pose holds
+for a quarter second and fades away by 1.5 seconds of game time.
 
 Look for green woodland fabric, flared helmets and paired orange armbands
 on the rival's infantry. Their vehicles have their own bodies and names.

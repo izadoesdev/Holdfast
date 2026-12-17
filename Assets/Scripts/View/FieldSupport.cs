@@ -65,7 +65,7 @@ namespace Siltline
             for(int i=0;i<poses.Count;i++)
             {
                 var enemy=poses[i];
-                if (play.View.InSight.Contains(enemy.Key) && Game.DroneContact(team,enemy.Key))
+                if (play.View.InSight.Contains(enemy.Key) && Game.DroneContact(team,Game.PersonIndex(enemy.Key)))
                     droneContacts.Add((enemy.Key,enemy.Motion.Position));
             }
         }

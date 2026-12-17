@@ -309,9 +309,10 @@ namespace Siltline
             }
             foreach(var contact in play.Picture.Values)
             {
-                Vector2 p=MapPoint(contact.Position);
+                if (!play.View.ContactPoint(contact,out var point,out bool live)) continue;
+                Vector2 p=MapPoint(point);
                 Dot(p,11,ink);
-                Dot(p,8,territoryEnemy,Game.Ticks-contact.At>130 && !play.View.InSight.Contains(contact.Key));
+                Dot(p,8,territoryEnemy,!live && Game.Ticks-contact.At>130);
             }
             foreach (var mark in memberMarks)
             {
@@ -1230,9 +1231,10 @@ namespace Siltline
                 if (!play.View.ShowsSite(site)) continue;
                 float alpha=site.Type==Works.ForwardBase?1:district;
                 bool taken=play.View.RivalSiteTaken(i);
-                string status=taken?"Taken":site.Capture>0?Phrase("{0}% taken",Mathf.Min(99,Mathf.RoundToInt(site.Capture*100))):"Enemy";
+                float capture=play.View.SiteCapture(site);
+                string status=taken?"Taken":capture>0?Phrase("{0}% taken",Mathf.Min(99,Mathf.RoundToInt(capture*100))):"Enemy";
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
-                    SiteMarker(site,i,p,status,site.Capture>0||taken?calm:accent,Action.Enemy,alpha);
+                    SiteMarker(site,i,p,status,capture>0||taken?calm:accent,Action.Enemy,alpha);
             }
             if(Game.Inbound.OnMap && Project(Game.Inbound.Position.World(Game.Map.Natural(Game.Inbound.Position)+3.7f),out var dock))
             {

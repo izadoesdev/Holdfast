@@ -337,8 +337,9 @@ the sighting expires or the target is visibly down. A new move clears the mark.
 ### Spotting and range
 
 Units observe and fire on their own. The map can lag behind events.
-An enemy marker shows the last reported position. It can turn into a
-question mark and disappear. A red frame on a unit means contact.
+While an enemy is in sight, its marker follows it. When sight breaks,
+the marker returns to the last radio report and ages into a question mark.
+A red frame on a unit means contact.
 Open **Details** to read the latest report. **Auto** on a squad's stance
 controls lets people choose a stance again.
 

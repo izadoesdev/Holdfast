@@ -332,7 +332,7 @@ namespace Siltline
                 var source=view != null ? view.LaunchPoint(shot) : shot.Muzzle;
                 var start=source.Ground();
                 Hear(rig,start,report,Strength(weapon),elevation:source.y);
-                if (shot.Travelling) return;
+                if (shot.Travelling || shot.DepartureOnly) return;
                 path=end-start;
                 if (path.sqrMagnitude==0) return;
                 along = Mathf.Clamp01(Vector2.Dot(rig.SoundFocus-start,path)/path.sqrMagnitude);
@@ -536,7 +536,7 @@ namespace Siltline
                     ordinal=i+1<shots.Count && shots[i+1].Tick==shot.Tick ? ordinal+1 : 0;
                     bool launch=events.Launch(shot.Tick);
                     if (launch) Fired(rig,shot,speed,tick);
-                    if (now>heardTo && shot.Travelling) Flyby(rig,shot,now,ordinal,launch);
+                    if (now>heardTo && shot.Travelling && !shot.DepartureOnly) Flyby(rig,shot,now,ordinal,launch);
                     if (events.Impact(shot)) Landed(rig,shot);
                 }
                 if (now>heardTo)

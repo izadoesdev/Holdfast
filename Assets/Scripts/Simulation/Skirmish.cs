@@ -89,6 +89,7 @@ namespace Siltline
                 ResidentDesk.Net=new RadioNet();
                 thornView=new BattlePicture();
             }
+            else AllShots=new(512);
             Map = new Battlefield(layout);
             Map.Routes.PrepareFoot();
             CellWidth=Map.Width/3+4;

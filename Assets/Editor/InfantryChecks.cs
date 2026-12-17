@@ -1078,7 +1078,7 @@ namespace Siltline.Editor
                 game.AdvancePoseClock();
                 HoldPose(loweringAt,"lost sight mid-release and the patient jumped to the get-up pose");
                 view.ShownContacts(rings);
-                Check(rings.Exists(r=>r.at==ring.at),"lost sight and the contact ring left the held pose");
+                Check(!rings.Exists(r=>r.at==ring.at),"a held pose kept its live contact ring");
                 Check(!view.InSight.Contains(patient.Key) && !view.InSight.Contains(other.Key),
                     "a patient remained visible during the interrupted release");
                 // Only the second patient moved during the break in sight.
