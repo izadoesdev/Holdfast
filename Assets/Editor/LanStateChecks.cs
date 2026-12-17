@@ -423,7 +423,8 @@ namespace Siltline.Editor
                 "local cross-side order was applied");
 
             var engineer=a.OwnGroups[0];
-            var plot=a.FindSite(a.Rival,Works.Outpost,a.Rival.Yard,180,16);
+            // Leave the truck parked. Clearing the site would require a radio stop on detach.
+            var plot=a.FindSite(a.Rival,Works.Outpost,truck.Position,180,16);
             Require(plot.HasValue,"missing outpost plot");
             var build=new BattleOrder(Request.Commission,value:(int)Works.Outpost)
                 { Side=-1, Point=plot.Value, Yaw=180, Teams=new(){engineer} };
@@ -491,6 +492,7 @@ namespace Siltline.Editor
             var detach=new BattleOrder(Request.Detach,truck) { Side=-1 };
             var reroute=new BattleOrder(Request.Deliver,truck) { Side=-1, Target=engineer };
             Send(detach);
+            Require(a.AvailableTruck(truck,selected:true),"detached truck still busy before the paused reassignment");
             Send(dispatch,false);
             Send(new(Request.Assign,truck) { Side=-1, Target=red, Source=home });
             var replacement=truck.Supply;
