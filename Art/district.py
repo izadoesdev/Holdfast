@@ -9,6 +9,7 @@ import numpy as np
 from mathutils import Vector
 from PIL import Image
 
+from hud import output
 from interior import STAIRS, TOP, UPPER, UPPER_WINDOWS, furnish_barn, furnish_house
 from mesh import Atlas, Model, MODELS, RESOURCES, Part, UV_INSET, UV_SPAN, rotation
 from paint import SWATCHES, image, noise, rgb
@@ -250,7 +251,8 @@ class Building(Model):
     def save_masonry(self):
         """A partial model bake replaces only its own collision survey."""
         path = RESOURCES/"Masonry.json"
-        models = {p["name"]: p for p in json.loads(path.read_text())["models"]} if path.exists() else {}
+        previous = path.read_text() if path.exists() else None
+        models = {p["name"]: p for p in json.loads(previous)["models"]} if previous is not None else {}
         rooms = [box for part in self.parts if part.name.endswith("Rooms0")
                  for box in getattr(part, "partitions", ())]
         model = {"name": self.name}
@@ -259,7 +261,10 @@ class Building(Model):
             model[key] = [round(n, 5) for a,b in boxes for end in (min,max) for n in map(end, a, b)]
         models[self.name] = model
         rows = [json.dumps(models[k], separators=(",",":")) for k in sorted(models)]
-        path.write_text('{"models":[\n'+',\n'.join(rows)+'\n]}\n')
+        data = '{"models":[\n'+',\n'.join(rows)+'\n]}\n'
+        if data != previous:
+            with output(path) as ready:
+                ready.write_text(data)
 
 
 ORIGIN = (0, 0, 0)
