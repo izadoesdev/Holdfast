@@ -1663,14 +1663,16 @@ namespace Siltline
                 else f.Feet.Face(f,pose,forward,style,phase,dt,returning);
                 Walk(f,pose,f.Bearing,phase,dt,signal,point,height,building,window,style,role,returning);
                 AdvanceStride(f,pose,dt);
-                if (f.ClipName=="Carry") f.Carry=f.Clip;
+                bool carrying=f.ClipName=="Carry";
+                if (carrying) f.Carry=f.Clip;
                 else if (f.Carry!=null && !f.Carry.enabled) f.Carry=null;
                 if (fallen) f.Flat=f.Hit.Contact;
                 float contact=Mathf.Max(f.Hit.Contact,f.Flat);
                 if (LevelTake(f.ClipName))
                     contact=Mathf.Max(contact,f.Clip.weight*Mathf.SmoothStep(0,1,(f.Depth-.15f)/.41f));
                 if (contact>0) FitGround(f,point,building==null,contact);
-                f.Feet.Balance(f,groundBlend,dt);
+                // Fading hip shift or torso lean with zoom moves the passenger anchor on the chest.
+                f.Feet.Balance(f,carrying ? 1 : groundBlend,dt);
                 bool reach=!fallen && pose.Aiming && !pose.Ducked && f.ActionFacing.sqrMagnitude>.5f &&
                     pose.Pose is not (Duty.Carrying or Duty.Assisting) && !TaskPose(f.ClipName) && !LevelTake(f.ClipName);
                 float release=fallen ? 8 : 5;
@@ -1681,7 +1683,7 @@ namespace Siltline
                 f.Contact.Sample(f,game.Map,contactBlend,building);
                 // Keep the one over-the-shoulder gesture legible even after
                 // ordinary close-up mannerisms fade with zoom.
-                f.MotionDetail.Sample(f,pose,style,phase,dt,pose.WatchSeconds>0 ? 1 : gestureBlend);
+                f.MotionDetail.Sample(f,pose,style,phase,dt,carrying || pose.WatchSeconds>0 ? 1 : gestureBlend);
                 f.SmokeWeight=f.SmokeSeconds=f.SmokePull=0;
                 if (pose.SmokeSeconds>0 && !signal && !fallen && !f.Hit.Active &&
                     f.ClipName=="Stand" && f.MotionDetail.Detail>0 && f.ReachWeight==0)
