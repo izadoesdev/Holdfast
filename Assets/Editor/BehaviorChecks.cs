@@ -1550,7 +1550,17 @@ namespace Siltline.Editor
             var game=new Skirmish(flat);
             var house=game.Structures[0];
             var at=house.Center;
+            var corner=house.ToWorld(new Vector2(2.3f,-2));
+            var pitch=game.ShellLanding(corner,out _);
+            var lip=house.ToWorld(new Vector2(2.3f,-house.Half.y-.15f));
+            var eave=game.ShellLanding(lip,out var overhang);
+            Check(!house.Contains(lip) && overhang==house && eave.y<pitch.y && pitch.y<game.ShellLanding(at,out _).y,
+                "incoming mortar ignored the slope or missed the projecting eave");
             house.Integrity=.251f;
+            var gap=game.ShellLanding(corner,out var exposed);
+            Check(exposed==house && Mathf.Abs(gap.y-game.Map.Natural(at)-house.Floor-Structure.Upstairs)<.01f &&
+                game.ShellLanding(lip,out var clear).y==game.Map.Elevation(lip) && clear==null,
+                "the broken corner still caught a round above the room or street");
             var roof=game.Detonate(at,1);
             var round=new Shell(roof+Vector3.left*90,roof,1,1,300,true,false,true,17);
             Check(house.RoofRemains && house.PendingDamage>0,"roof disappeared before structural damage propagated");
@@ -1570,7 +1580,16 @@ namespace Siltline.Editor
                 "collapse during flight separated mortar sound, burst and landing");
             house.PendingDamage=0;
             house.Integrity=1;
-            Check(game.ShellLanding(at,out _)==roof,"restored roof no longer intercepted a round");
+            Check(game.ShellLanding(at,out _)==roof && game.ShellLanding(corner,out _)==pitch,
+                "restored roof no longer intercepted a round");
+
+            var terrace=new Structure(game.Structures.Count,"PostOffice",null,new Vector2(210,211),31,5,
+                game.Map.Routes,game.Map.Yard);
+            game.Map.Structures.Add(terrace);
+            var deck=game.ShellLanding(terrace.ToWorld(new Vector2(.26f,.85f)),out _);
+            var step=game.ShellLanding(terrace.ToWorld(new Vector2(-.26f,.85f)),out var stairs);
+            Check(stairs==terrace && step.y<deck.y-.55f && step.y>deck.y-Structure.Upstairs,
+                "mortar sealed the open hatch or fell through the flight of stairs");
         }
 
         static void ShellCover(Vale flat,Vector2 at)

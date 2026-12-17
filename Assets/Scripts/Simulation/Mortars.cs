@@ -506,14 +506,29 @@ namespace Siltline
 
         internal Vector3 ShellLanding(Vector2 at,out Structure building)
         {
-            foreach (var b in Map.Structures)
-                if (!b.Collapsed && b.Contains(at))
-                {
-                    building=b;
-                    return at.World(Map.SightBase(at,b)+b.Floor+b.Overhead);
-                }
+            // Keep the chosen ground point. A surviving pitch can project beyond
+            // the wall, or leave a hole over the room before the whole roof goes.
+            var nearby=Map.ShotCandidates(at,at);
+            float ground=Map.Elevation(at), top=ground;
             building=null;
-            return at.World(Map.Elevation(at));
+            foreach (var b in nearby)
+            {
+                if (b.Collapsed || (at-b.Center).sqrMagnitude>ShotPath.PoseRadiusSquared(b)) continue;
+                if ((building==null || b.Id<building.Id) && b.Contains(at)) building=b;
+                if (b.CanAdapt && b.RoofRemains) top=Mathf.Max(top,Map.Natural(b.Center)+b.Height+1);
+            }
+            if (top>ground)
+            {
+                var hit=ShotPath.First(Map,at.World(top),at.World(ground),candidates:nearby);
+                if (hit.Wall is { CanAdapt:true, RoofRemains:true } surface)
+                {
+                    building=surface;
+                    return hit.Point;
+                }
+            }
+            if (building==null) return at.World(ground);
+            float deck=building.CanAdapt && building.RoofRemains ? 0 : building.Overhead;
+            return at.World(Map.SightBase(at,building)+building.Floor+deck);
         }
 
         static bool AutomaticContact(in Sighting c) =>

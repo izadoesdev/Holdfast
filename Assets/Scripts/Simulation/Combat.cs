@@ -1812,9 +1812,11 @@ namespace Siltline
             var at=impact.Ground();
             // Trace from the incoming side of the surface. Keep range and push at the contact.
             var origin=building!=null && muzzle.HasValue ? Vector3.MoveTowards(impact,muzzle.Value,.1f) : impact;
-            // A ground burst sits on the excavated surface. Clear the rounding of bed plus cut.
-            if (building==null && charge==BlastCharge.Mortar) origin.y+=.01f;
-            var sourceRoom=building is { CanAdapt:true, Collapsed:false } && building.Contains(origin.Ground()) ? building : null;
+            // Clear the struck roof or ground before tracing the first fragment.
+            bool overhead=charge==BlastCharge.Mortar;
+            if (overhead) origin.y+=.01f;
+            var sourceRoom=building is { CanAdapt:true, Collapsed:false } &&
+                (overhead || building.Contains(origin.Ground())) ? building : null;
             // A built gun position can share a sight cell with a burst just outside its face.
             if (sourceRoom==null)
                 foreach (var work in Map.ShotCandidates(at,at))
@@ -1879,10 +1881,17 @@ namespace Siltline
                 if (room!=null)
                 {
                     // A bomb can break into the top room. The deck below still shields the next.
-                    if (room==building && charge==BlastCharge.Mortar)
+                    if (room==building && overhead && room.Contains(at))
                     {
                         if (!room.CanAdapt) return room.Overhead==0;
-                        if (room.TwoStorey && p.Lift<(room.HasTerrace ? Structure.RoofLevel : Structure.Upstairs)) return false;
+                        if (room.TwoStorey)
+                        {
+                            // A hatch can land the burst partway down the stairs.
+                            float deck=room.HasTerrace ? Structure.RoofLevel : Structure.Upstairs;
+                            if (origin.y<Map.Natural(room.Center)+room.Floor+deck)
+                                return !ShotPath.Crosses(Map,room,origin,end);
+                            if (p.Lift<deck) return false;
+                        }
                         return !ShotPath.Crosses(Map,room,at.World(body),end);
                     }
                     if (room==building && charge==BlastCharge.Grenade && !room.CanAdapt) return !CrossesHull(end);
