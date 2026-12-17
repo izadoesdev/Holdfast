@@ -1305,6 +1305,9 @@ namespace Siltline.Editor
             screened.StageCheck(1,Role.Line,center+Vector2.left*30);
             screened.Map.BlockSite(center+Vector2.left*15,6,8);
             var observers=screened.StageCheck(1,Role.Scout,center+Vector2.up*45);
+            // Split the first scout from the others, with its 170 m arc cutting across the formation.
+            var splitScout=observers.People[0];
+            splitScout.Position=center+new Vector2(102,136);
             screened.VisibleEnemies(1,samples);
             Require(samples.Count==opponents.People.Length && Array.TrueForAll(opponents.People,
                 p=>p.Witness?.Team==observers),"a blocked squad masked a scout's clear view");
@@ -1314,6 +1317,7 @@ namespace Siltline.Editor
             foreach (var subject in opponents.People)
                 Require(subject.Witness==FirstObserver(subject) && subject.LiveWitness==null,
                     "the preview reordered ground witnesses or retained a new contact");
+            splitScout.Position=splitScout.Previous;
             foreach (var team in screened.Teams(1)) team.HoldFire=true;
             opponents.HoldFire=true;
             screened.Tick();

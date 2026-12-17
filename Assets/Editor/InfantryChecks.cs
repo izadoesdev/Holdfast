@@ -84,7 +84,8 @@ namespace Siltline.Editor
                         var cap=new Bounds();
                         float front=0;
                         int count=0;
-                        foreach (var point in baked.vertices)
+                        var pointsAtRest=baked.vertices;
+                        foreach (var point in pointsAtRest)
                         {
                             var p=local.MultiplyPoint3x4(point);
                             if (Mathf.Abs(p.x)>.11f || Mathf.Abs(p.y)>.16f || p.z>front+.0001f) continue;
@@ -97,6 +98,30 @@ namespace Siltline.Editor
                         var tip=FieldView.PropTip(equipment!=null ? Role.Line : model.Family,prop);
                         Check(count>=4 && Vector3.Distance(tip,expected)<.001f,
                             $"{mesh.name} shot origin {tip:F4}, posed face {expected:F4} ({count} corners, local {cap.center:F4}, target {prop.InverseTransformPoint(tip):F4})");
+                        if (model.Family==Role.Guard)
+                        {
+                            // Changing the face must not rotate the normal map on the detached weapon.
+                            int faceIndex=FieldView.Individual.Shape(mesh,"Face1");
+                            var before=baked.tangents;
+                            Check(faceIndex>=0 && before.Length==pointsAtRest.Length,mesh.name+" missing face or tangent basis");
+                            skin.SetBlendShapeWeight(faceIndex,100);
+                            skin.BakeMesh(baked);
+                            skin.SetBlendShapeWeight(faceIndex,0);
+                            var shaped=baked.vertices;
+                            var after=baked.tangents;
+                            bool changed=false,weapon=false;
+                            for (int i=0;i<pointsAtRest.Length;i++)
+                            {
+                                var point=pointsAtRest[i];
+                                if (local.MultiplyPoint3x4(point).z<-.2f)
+                                {
+                                    weapon=true;
+                                    Check(point==shaped[i] && before[i]==after[i],mesh.name+" face changed rifle shading");
+                                }
+                                else if (point!=shaped[i]) changed=true;
+                            }
+                            Check(changed && weapon,mesh.name+" missing face movement or detached weapon");
+                        }
                         if (equipment!=null)
                         {
                             equipment.Present(false);

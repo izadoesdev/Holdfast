@@ -1418,17 +1418,22 @@ namespace Siltline
             }
         }
 
+        internal int PendingTicks => game==null ? 0 : lastSent-game.Ticks;
+        internal bool HasUpdates => pending.Count!=0 || PendingTicks>0;
+
         internal int Advance(float dt)
         {
             if (!Guest || game==null || !Active && !rejoining) return 0;
             bool replay=rejoining;
             double deadline=replay ? Now+.008 : 0;
-            int steps=0, lag=lastSent-game.Ticks;
-            credit=Math.Min(4,credit+Math.Max(0,dt)*Speed*Hz*(lag>4 ? 1.15f : 1));
-            int limit=rejoining ? 256 : lag>Hz/2 ? 8 : (int)credit;
+            int steps=0, lag=PendingTicks;
+            // At 4x and 20 fps the host adds four ticks a frame. Keep the fractional catch-up credit.
+            const int maxLiveSteps=8;
+            credit=Math.Min(maxLiveSteps,credit+Math.Max(0,dt)*Speed*Hz*(lag>4 ? 1.15f : 1));
+            int limit=rejoining ? 256 : lag>Hz/2 ? maxLiveSteps : (int)credit;
             try
             {
-                while (pending.Count!=0 || game.Ticks<lastSent)
+                while (HasUpdates)
                 {
                     if (rejoining && Now>=deadline) break;
                     int through=pending.Count==0 ? lastSent : pending.Peek().tick;

@@ -139,22 +139,42 @@ namespace Siltline
             Check();
         }
 
-        // The second window has a mislabeled byte. Later bytes must not bridge the gap.
+        // Byte 1 waits for a refill. A rejected byte 6 must cancel stalled byte 4.
         sealed class RangeReplies : HttpMessageHandler
         {
             internal readonly byte[] Bytes={1,2,3,4,5,6,7};
+            internal readonly Request Request=new();
+            internal bool Drained;
+            internal HttpStatusCode? LastStatus;
+            readonly TaskCompletionSource<bool> refill=new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage message,CancellationToken token)
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message,CancellationToken token)
             {
                 foreach (var range in message.Headers.Range.Ranges)
                 {
                     int i=(int)range.From.Value;
                     if (range.To!=i) throw new InvalidDataException("Expected a one-byte range");
+                    if (i==1)
+                    {
+                        using var cancel=token.Register(()=>refill.TrySetCanceled());
+                        await refill.Task;
+                    }
+                    if (i==3)
+                    {
+                        if (Request.Received!=1) throw new InvalidDataException("Update window advanced before saving its prefix");
+                        refill.SetResult(true);
+                    }
+                    if (i==4 && LastStatus.HasValue)
+                    {
+                        try { await Task.Delay(Timeout.Infinite,token); }
+                        finally { Drained=true; }
+                    }
+                    if (i==6 && LastStatus is HttpStatusCode status && status!=HttpStatusCode.PartialContent)
+                        return new HttpResponseMessage(status);
                     var content=new ByteArrayContent(Bytes,i,1);
-                    int from=i==4 ? 3 : i;
+                    int from=i==6 && LastStatus.HasValue ? 5 : i;
                     content.Headers.ContentRange=new ContentRangeHeaderValue(from,from,Bytes.Length);
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent)
-                        { Content=content });
+                    return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content=content };
                 }
                 throw new InvalidDataException("Missing update range");
             }
@@ -162,21 +182,39 @@ namespace Siltline
 
         static async Task CheckResume()
         {
-            var replies=new RangeReplies();
+            await CheckResume(null);
+            await CheckResume(HttpStatusCode.PartialContent);
+            await CheckResume(HttpStatusCode.Forbidden);
+            await CheckResume(HttpStatusCode.ServiceUnavailable);
+        }
+
+        static async Task CheckResume(HttpStatusCode? lastStatus)
+        {
+            var replies=new RangeReplies { LastStatus=lastStatus };
             var bytes=replies.Bytes;
             using var client=new HttpClient(replies);
-            var request=new Request();
+            var request=replies.Request;
             using var stop=request.Stop;
+            stop.CancelAfter(5000);
             using var output=new MemoryStream();
             using var hash=SHA256.Create();
             var first=await Get(client,new Uri(Downloads+"fixture"),0,stop.Token,0);
-            using (first.response) await SaveRanges(client,first,output,hash,request,bytes.Length,1);
-            if (output.Length!=4 || request.Progress!=4 || request.Received!=4)
-                throw new InvalidDataException("Bad range changed the saved update prefix");
+            bool interrupted=false;
+            using (first.response)
+            {
+                try { await SaveRanges(client,first,output,hash,request,bytes.Length,1); }
+                catch (HttpRequestException) { interrupted=true; }
+            }
+            if (interrupted!=(lastStatus==HttpStatusCode.ServiceUnavailable))
+                throw new InvalidDataException("Range failure bypassed the download retry policy");
+            int saved=lastStatus.HasValue ? 4 : bytes.Length;
+            if (replies.Drained!=lastStatus.HasValue || request.Verifying==lastStatus.HasValue ||
+                stop.IsCancellationRequested || output.Length!=saved || request.Progress!=saved || request.Received!=saved)
+                throw new InvalidDataException("Incorrect saved update prefix");
 
             // Reproduce two outages during full-body fallback. The last reply crosses
             // the saved boundary inside a read.
-            foreach (int count in new[]{5,2,bytes.Length})
+            if (lastStatus.HasValue) foreach (int count in new[]{5,2,bytes.Length})
             {
                 using var reply=new HttpResponseMessage(HttpStatusCode.OK) { Content=new ByteArrayContent(bytes,0,count) };
                 reply.Content.Headers.ContentLength=bytes.Length;
@@ -774,47 +812,71 @@ namespace Siltline
             return read;
         }
 
-        // Reuse the validated CDN URL and one fixed window. Only complete, contiguous ranges
-        // reach the file and its running hash, so a normal GET can take over at any boundary.
+        // Reuse the validated CDN URL. A buffer is free only once its bytes are saved in order.
         static async Task SaveRanges(HttpClient client,(Uri url,HttpResponseMessage response) first,
             Stream output,SHA256 hash,Request request,long size,int chunk)
         {
-            var token=request.Stop.Token;
-            long start=output.Position;
+            long start=output.Position,nextOffset=start;
             if (!ExactRange(first.response,size,start,start+chunk-1)) return;
-            var buffers=new byte[RangeCount][];
-            var parts=new Task<int>[RangeCount];
-            for (int i=0;i<buffers.Length;i++) buffers[i]=new byte[chunk+1];
+            using var ranges=CancellationTokenSource.CreateLinkedTokenSource(request.Stop.Token);
+            var token=ranges.Token;
+            var queue=new Queue<(byte[] buffer,Task<int> read)>(RangeCount);
+            var pending=new List<Task<int>>(RangeCount);
             request.StartReading();
             try
             {
-                while (output.Position<size)
+                while (queue.Count<RangeCount && nextOffset<size) Enqueue(new byte[chunk+1]);
+                while (queue.Count>0)
                 {
-                    long offset=output.Position;
-                    for (int i=0;i<parts.Length;i++)
+                    // A failed later range must interrupt a stalled head. Keep completed
+                    // bytes in the queue, but never wait on an out-of-order reply twice.
+                    var (buffer,head)=queue.Peek();
+                    var ready=head.IsCompleted ? head : await Task.WhenAny(pending);
+                    pending.Remove(ready);
+                    int count=await ready;
+                    token.ThrowIfCancellationRequested();
+                    if (count==0)
                     {
-                        int count=(int)Math.Min(chunk,size-offset);
-                        parts[i]=ReadRange(offset,count,buffers[i]);
-                        offset+=count;
+                        // A concurrent HTTP fault still needs Fetch's retry delay.
+                        foreach (var peer in pending) if (peer.IsFaulted) await peer;
+                        return;
                     }
-                    var counts=await Task.WhenAll(parts);
-                    for (int i=0;i<counts.Length && output.Position<size;i++)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        int count=counts[i];
-                        if (count==0) return;
-                        output.Write(buffers[i],0,count);
-                        hash.TransformBlock(buffers[i],0,count,buffers[i],0);
-                        request.Received=output.Position;
-                    }
+                    if (ready!=head) continue;
+                    queue.Dequeue();
+                    output.Write(buffer,0,count);
+                    hash.TransformBlock(buffer,0,count,buffer,0);
+                    request.Received=output.Position;
+                    if (nextOffset<size) Enqueue(buffer);
                 }
                 request.Verifying=true;
             }
-            finally { request.StartReading(); }
+            finally
+            {
+                try
+                {
+                    if (pending.Count>0)
+                    {
+                        try { ranges.Cancel(); }
+                        finally { await Task.WhenAll(pending); }
+                    }
+                }
+                // Closing a peer's socket must not replace the original failure.
+                catch (Exception e) when (Interrupted(e) || e is ObjectDisposedException) { }
+                finally { request.StartReading(); }
+            }
+
+            void Enqueue(byte[] buffer)
+            {
+                token.ThrowIfCancellationRequested();
+                int count=(int)Math.Min(chunk,size-nextOffset);
+                var read=ReadRange(nextOffset,count,buffer);
+                queue.Enqueue((buffer,read));
+                pending.Add(read);
+                nextOffset+=count;
+            }
 
             async Task<int> ReadRange(long offset,int count,byte[] buffer)
             {
-                if (count==0) return 0;
                 long end=offset+count-1;
                 using var next=offset==start ? null : (await Get(client,first.url,offset,token,end)).response;
                 if (next!=null && (!CheckStatus(next,request) || !ExactRange(next,size,offset,end))) return 0;

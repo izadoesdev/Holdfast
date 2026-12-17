@@ -67,6 +67,58 @@ namespace Siltline
                 Save(lens,target,"Lan"+name);
             }
 
+            IEnumerator StallGuest()
+            {
+                var match=field.Game;
+                // One vote starts the check without stopping the clock. The host and
+                // second guest withhold the remaining votes until they see recovery.
+                if (seat==1)
+                {
+                    yield return Until(()=>lan.Confirmed>=100,"running at 4x");
+                    field.Act(Action.Pause);
+                }
+                yield return Until(()=>lan.VotingOnPause,"checkpoint proposal");
+                if (host)
+                {
+                    yield return Until(()=>lan.GuestBehind,"guest lag");
+                    int during=match.Ticks;
+                    yield return Until(()=>!lan.GuestBehind && lan.Confirmed>=during,"all guests caught up");
+                }
+                else if (seat==2)
+                {
+                    int frozen=match.Ticks, backlog=lan.PendingTicks;
+                    // Keep reading frames and answering pings while only this field stops ticking.
+                    field.enabled=false;
+                    try
+                    {
+                        yield return Until(()=>{
+                            lan.Poll();
+                            return lan.PendingTicks>=backlog+80;
+                        },"receiving during stall",10);
+                        Verify(match.Ticks==frozen && lan.Confirmed==frozen,"advanced during stall");
+                    }
+                    finally { field.enabled=true; }
+                    int through=frozen+lan.PendingTicks;
+                    yield return null;
+                    Verify(field.StepsThisFrame is >4 and <=8 && match.Ticks-frozen==field.StepsThisFrame,
+                        "unbounded or uncounted recovery");
+                    yield return Until(()=>lan.Confirmed>=through && lan.PendingTicks==0,"catching the moving host");
+                }
+                if (host || seat==2)
+                {
+                    Verify(!lan.Paused && lan.VotingOnPause && lan.VoteNeeded==3,"stall changed the clock or voters");
+                    field.Act(Action.VoteYes,lan.VoteId);
+                }
+                if (!lan.Paused) yield return Until(()=>lan.Paused,"recovery checkpoint");
+                int at=match.Ticks;
+                Verify(AllSeated() && lan.HandoverTick<0 && lan.Speed==4 && field.Game==match,"lost seat during stall");
+                uint hash=match.LanFingerprint();
+                // All three guests must see the same pause before the majority resumes.
+                if (!host) field.Act(Action.Pause);
+                yield return Until(()=>!lan.Paused && lan.Confirmed>=at+40,"confirmed hashes after recovery");
+                Debug.Log($"LAN {role} confirmed recovery tick {at}, hash {hash:X8}");
+            }
+
             IEnumerator VictoryReplay()
             {
                 var match=field.Game;
@@ -213,6 +265,7 @@ namespace Siltline
                 yield return Until(()=>match.Headquarters.Units[2].Issued>0 && (!versus || match.ResidentDesk.Units[2].Issued>0)
                     && field.MatchSpeed==4,"shared orders");
                 Verify(field.Selection.Count==(command ? 1 : 0) && (!command || field.First==match.OwnGroups[2]),"selection leaked");
+                if (players==4) yield return StallGuest();
                 yield return Until(()=>lan.Confirmed>=500,"shared clock");
                 if (victoryReplay)
                 {
