@@ -37,10 +37,11 @@ namespace Siltline
             return path.Wall!=null;
         }
 
-        internal static bool Crosses(Battlefield map,Person vehicle,Vector3 start,Vector3 end)
+        internal static bool Crosses(Battlefield map,Person vehicle,Vector3 start,Vector3 end,out float time)
         {
             var path=new ShotPath { Time=1 };
             path.CheckHull(map,vehicle,start,end);
+            time=path.Time;
             return path.Hull;
         }
 
