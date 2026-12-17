@@ -305,11 +305,12 @@ namespace Siltline
             return overall ? Mathf.Lerp(share,1,.6f) : share;
         }
 
-        public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1,bool tracking=false,int post=-1) =>
-            Spot(map,point,height,into,share,tracking,post,null,out _);
+        public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1,bool tracking=false,int post=-1,
+            Battlefield.SurveyMask survey=null) =>
+            Spot(map,point,height,into,share,tracking,post,null,out _,survey);
 
         bool Spot(Battlefield map,Vector2 point,float height,Structure into,float share,bool tracking,
-            int post,(Role role,Vector2 facing)? launch,out bool blocked)
+            int post,(Role role,Vector2 facing)? launch,out bool blocked,Battlefield.SurveyMask survey=null)
         {
             blocked=false;
             if (window!=null && !observer.WatchingPost) return false;
@@ -324,10 +325,10 @@ namespace Siltline
                 (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
             if (into!=null && post<0 && Vector2.Dot(point-into.Center,delta)>=0) return false;
             if (window!=null) return Trace(map,window,observer.Post,point,height,into,post,launch,0,out blocked,
-                !overall && observer.MountedNest!=null);
+                !overall && observer.MountedNest!=null,survey);
             if (into!=null && post>=0)
                 return Through(map,into,post,Eye,Skirmish.BodyHeight(map,observer,tick));
-            return map.ClearSight(Eye,observer.Team.Stats.Eye,point,height+(into?.Floor ?? 0),null,into);
+            return map.ClearSight(Eye,observer.Team.Stats.Eye,point,height+(into?.Floor ?? 0),null,into,survey);
         }
 
         // Terrain exempts endpoint buildings. Trace their shells from the
@@ -337,7 +338,8 @@ namespace Siltline
             Trace(map,room,post,point,height,into,other,launch,planning,out bool blocked,fixedGun) && !blocked;
 
         static bool Trace(Battlefield map,Structure room,int post,Vector2 point,float height,
-            Structure into,int other,(Role role,Vector2 facing)? launch,float planning,out bool blocked,bool fixedGun=false)
+            Structure into,int other,(Role role,Vector2 facing)? launch,float planning,out bool blocked,bool fixedGun=false,
+            Battlefield.SurveyMask survey=null)
         {
             blocked=false;
             if (!room.HasPort(post)) return false;
@@ -345,16 +347,16 @@ namespace Siltline
             bool opening=into!=null && other>=0;
             if (opening)
             {
-                if (!into.Faces(other,start)) return false;
+                if (!into.Faces(other,start,survey!=null)) return false;
                 point=into.PortOrigin(other);
                 height=into.PortHeight(other)+into.Storey(other);
             }
-            if (!room.Faces(post,point)) return false;
+            if (!room.Faces(post,point,survey!=null)) return false;
             if (map==null) return planning>0;
             float eye=room.Floor+room.Storey(post)+room.PortHeight(post);
             height+=into?.Floor ?? 0;
             bool clear=planning>0 ? map.ClearView(start,eye,point,height,planning,OnMap(room),OnMap(into)) :
-                map.ClearSight(start,eye,point,height,room,into);
+                map.ClearSight(start,eye,point,height,room,into,survey);
             if (!clear) return false;
             var a=start.World(map.SightBase(start,room)+eye);
             var b=point.World(map.SightBase(point,into)+height);

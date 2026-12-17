@@ -104,7 +104,9 @@ namespace Siltline
                     var obj=new GameObject(Mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
                     obj.transform.SetParent(body,false);
                     obj.GetComponent<MeshFilter>().sharedMesh=Mesh;
-                    Panels=obj.GetComponent<MeshRenderer>();
+                    var panels=obj.GetComponent<MeshRenderer>();
+                    panels.SetShaderUserValue(Scenery);
+                    Panels=panels;
                     Panels.sharedMaterial=kit.Paint;
                 }
 

@@ -22,6 +22,7 @@ Shader "Siltline/Alder River"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "ReflectedSky.hlsl"
+            #include "Sight.hlsl"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
             float _RiverTime;
             float _Frostmill;
@@ -194,6 +195,7 @@ Shader "Siltline/Alder River"
                     ice*=.71+.47*grit.y+.25*grit.x;
                     water=lerp(water,ice*fill,shelf);
                 }
+                water=GroundShade(water,v.world.xz);
                 return half4(ValleyMist(MixFog(water,v.fog),v.world),1);
             }
             ENDHLSL

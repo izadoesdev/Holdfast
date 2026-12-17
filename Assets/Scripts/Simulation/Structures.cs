@@ -119,32 +119,38 @@ namespace Siltline
         // surviving posts together so the UI, reservations and eviction agree.
         int openPosts, mappedStage=-1;
         Vector2 mappedOrigin;
-        internal bool Available(int i)
+        internal bool Available(int i) => Available(i,false);
+        bool Available(int i,bool readOnly)
         {
             if (Stage==0) return true;
             if (Collapsed) return false;
+            int open=openPosts;
             if (mappedStage!=Stage || !mappedOrigin.Equals(BreakOrigin))
             {
-                mappedStage=Stage;
-                mappedOrigin=BreakOrigin;
-                openPosts=0;
+                open=0;
                 int remaining=0;
                 for (int j=0;j<posts.Length;j++)
-                    if (!IsRoof(j) || RoofAccess) { openPosts|=1<<j; ++remaining; }
+                    if (!IsRoof(j) || RoofAccess) { open|=1<<j; ++remaining; }
                 for (;remaining>Capacity;--remaining)
                 {
                     int nearest=-1;
                     float best=float.MaxValue;
                     for (int j=0;j<posts.Length;j++)
                     {
-                        if ((openPosts & (1<<j))==0) continue;
+                        if ((open & (1<<j))==0) continue;
                         float d=(posts[j]-BreakOrigin).sqrMagnitude;
                         if (d<best) { nearest=j; best=d; }
                     }
-                    openPosts&=~(1<<nearest);
+                    open&=~(1<<nearest);
+                }
+                if (!readOnly)
+                {
+                    mappedStage=Stage;
+                    mappedOrigin=BreakOrigin;
+                    openPosts=open;
                 }
             }
-            return (openPosts & (1<<i))!=0;
+            return (open & (1<<i))!=0;
         }
         public Vector2 Post(int i) => posts[i];
         // Floor height of a post above the building's ground floor (upstairs windows).
@@ -209,9 +215,9 @@ namespace Siltline
             return front ? .47f : .49f;
         }
 
-        internal bool Faces(int post,Vector2 point)
+        internal bool Faces(int post,Vector2 point,bool readOnly=false)
         {
-            if (!HasPort(post) || !Available(post)) return false;
+            if (!HasPort(post) || !Available(post,readOnly)) return false;
             var normal=facings[post];
             if (!CanAdapt && Model!="Bunker") return Vector2.Dot(point-WatchPoint(post),normal)>0;
             var delta=point-Port(post);

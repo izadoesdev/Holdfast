@@ -26,6 +26,7 @@ Shader "Siltline/Earthworks"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "ReflectedSky.hlsl"
+            #include "Sight.hlsl"
 
             struct Varyings
             {
@@ -68,6 +69,7 @@ Shader "Siltline/Earthworks"
                 // Galvanised sheet catches a little of the sky.
                 half sheen = kind > 1.5 && kind < 2.5 ? pow(saturate(dot(reflect(-sun.direction,n),half3(0,1,0))),6)*.2h : 0;
                 half3 color = albedo*(indirect+sun.color*diffuse*.59+FlashLight(i.world,n))+sheen*sun.color*diffuse;
+                color=GroundShade(color,i.world.xz);
                 return half4(ValleyMist(MixFog(color,i.fog),i.world),1);
             }
             ENDHLSL

@@ -40,6 +40,7 @@ Shader "Siltline/Glazed atlas"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitForwardPass.hlsl"
             #include "ReflectedSky.hlsl"
+            #include "Sight.hlsl"
             float _Frostmill;
 
             #if defined(_VEHICLES) || defined(_UNIFORM)
@@ -47,7 +48,7 @@ Shader "Siltline/Glazed atlas"
             {
                 // Coating.Layers in FieldWear.cs packs dust, dirt, clay,
                 // ground moisture, panel exposure and rain in five-bit bands.
-                uint layers=unity_RendererUserValue;
+                uint layers=unity_RendererUserValue&0x3fffffffu;
                 if (layers==0u) return;
                 half4 coat=half4(layers&31u,(layers>>5)&31u,(layers>>10)&31u,(layers>>15)&31u)/31.0h;
                 half exposure=half((layers>>20)&31u)/31.0h;
@@ -264,6 +265,12 @@ Shader "Siltline/Glazed atlas"
                     UseAlphaPremultiply(),UseClearCoat() || UseClearCoatMap(),ReceiveShadows(),
                     IsSurfaceTypeTransparent(),UseEnvironmentReflections());
                 color.rgb+=surface.albedo*(LampLight(data.positionWS)+FlashLight(data.positionWS,data.normalWS));
+                #if defined(_VILLAGE)
+                color.rgb=GroundShade(color.rgb,TransformObjectToWorld(float3(0,0,0)).xz);
+                #elif defined(_VEHICLES)
+                if ((unity_RendererUserValue&0x40000000u)!=0u)
+                    color.rgb=GroundShade(color.rgb,TransformObjectToWorld(float3(0,0,0)).xz);
+                #endif
                 color.rgb=ClampExposed(data.preExposureMultiplier*BlendDistanceFog(color.rgb,input.positionCS));
                 color.rgb=ValleyMist(color.rgb,data.positionWS);
                 return color;

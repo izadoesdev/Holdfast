@@ -364,6 +364,39 @@ namespace Siltline.Editor
             map.BlockSite((observer.Position+subject.Position)*.5f,4,8);
             Check(!new Look(observer,102).Sees(map,subject) && !new Look(observer,102,true).Sees(map,subject),
                 "retained a live contact through a wall");
+
+            // A hidden service blocks combat immediately. Its shadow only joins
+            // the presentation survey after the site report arrives.
+            var site=new Site { Type=Works.ForwardBase, Position=at+Vector2.up*20, Yaw=17 };
+            var point=at+Vector2.up*40;
+            var look=new Look(observer,103,true);
+            var hidden=new Battlefield.SurveyMask(map);
+            var rival=new Force(-1,map.Opposite,"Rival",0);
+            rival.Sites.Add(site);
+            map.BlockRect(site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth);
+            int traces=map.SightTraces,revision=map.SightRevision;
+            hidden.Refresh(rival);
+            Check(look.Sees(map,point,subject.Team.Stats.Eye,survey:hidden),"unreported base cast a sight shadow");
+            site.Seen=true;
+            hidden.Refresh(rival);
+            Check(!look.Sees(map,point,subject.Team.Stats.Eye,survey:hidden) &&
+                map.SightTraces==traces && map.SightRevision==revision && subject.Witness==observer,
+                "reported base stayed transparent or the survey changed live sight");
+            Check(!look.Sees(map,point,subject.Team.Stats.Eye),"survey removed a combat obstruction");
+
+            var bags=new Assignment { Type=Works.Sandbags, Side=-1, Laid=4 };
+            bags.Path.Add(at);
+            bags.Path.Add(at+Vector2.right*8);
+            rival.AddWork(bags);
+            hidden.Refresh(rival);
+            map.BlockLine(Works.Sandbags,at,at+Vector2.right*bags.Laid);
+            var near=at+Vector2.right-Vector2.up;
+            var far=near+Vector2.up*2;
+            Check(map.ClearSight(near,.5f,far,.5f,survey:hidden) && !map.ClearSight(near,.5f,far,.5f) &&
+                !hidden.Unpublished(at+Vector2.right*6),"a private wall cast a shadow or lost physical cover");
+            rival.Works.Remove(bags);
+            Check(hidden.Refresh(rival) && !map.ClearSight(far,.5f,near,.5f,survey:hidden),
+                "published part of a cancelled wall stayed hidden");
         }
 
         static void SupportRoles(Vale flat,Vector2 at)

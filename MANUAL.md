@@ -346,6 +346,9 @@ the sighting expires or the target is visibly down. A new move clears the mark.
 ### Spotting and range
 
 Units observe and fire on their own. The map can lag behind events.
+Cooler ground on the field and map lies outside your troops' estimated
+view of a standing person in the open. The shading updates in patches.
+Cover can still hide a unit in a bright area or block a shot.
 While an enemy is in sight, its marker follows it. When sight breaks,
 the marker returns to the last radio report and ages into a question mark.
 A red frame on a unit means contact.

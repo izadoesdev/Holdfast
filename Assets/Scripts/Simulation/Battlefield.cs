@@ -2,6 +2,7 @@
 extern alias Imported;
 #endif
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -403,7 +404,8 @@ namespace Siltline
             internal float Silhouette { get=>silhouette; set { silhouette=value; Update(); } }
             internal float Canopy { get=>canopy; set { canopy=value; Update(); } }
             internal readonly float Obstacle => Mathf.Max(canopy,silhouette);
-            internal readonly bool Blocks(Battlefield map,double low,Vector3 a,Vector3 b,Structure from,Structure into,ref Structure tested)
+            internal readonly bool Blocks(Battlefield map,double low,Vector3 a,Vector3 b,Structure from,Structure into,ref Structure tested,
+                SurveyMask survey=null)
             {
                 foreach (var wall in Walls)
                 {
@@ -416,6 +418,7 @@ namespace Siltline
                     var room=wall.building;
                     if (room==null)
                     {
+                        if (survey!=null && survey.Unpublished(map.Sandbags[wall.bag].at)) continue;
                         if (ShotPath.CrossesBag(map,wall.bag,a,b)) return true;
                         continue;
                     }
@@ -850,7 +853,65 @@ namespace Siltline
 
         // A building's rectangle: people can't walk through it, vehicles keep further
         // off, and it hides what is behind it up to its height.
-        public void BlockRect(Vector2 center, float yaw, float width, float depth, float high = 3.3f,bool footprint=false)
+        public void BlockRect(Vector2 center, float yaw, float width, float depth, float high = 3.3f,bool footprint=false) =>
+            SiteCells(center,yaw,width,depth,high,null,footprint);
+
+        // Owned by the view. A shadow on empty ground would disclose a private work.
+        internal sealed class SurveyMask
+        {
+            readonly Battlefield map;
+            internal readonly BitArray Sites;
+            Force rival;
+            int sites,missing,walls;
+
+            internal SurveyMask(Battlefield map)
+            {
+                this.map=map;
+                Sites=new BitArray(map.Width*map.Height);
+            }
+
+            internal bool Refresh(Force foe)
+            {
+                int hidden=0,building=0;
+                foreach (var site in foe.Sites)
+                    if (!site.Seen && site.Host==null) ++hidden;
+                foreach (var job in foe.Works)
+                    if (job.Type==Works.Sandbags && job.Laid>0) ++building;
+                bool changed=building!=walls;
+                walls=building;
+                if (foe==rival && sites==foe.Sites.Count && missing==hidden) return changed;
+                rival=foe;
+                sites=foe.Sites.Count;
+                missing=hidden;
+                Sites.SetAll(false);
+                foreach (var site in foe.Sites)
+                    if (!site.Seen && site.Host==null)
+                        map.SiteCells(site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,0,Sites);
+                return true;
+            }
+
+            // Completion and cancellation both publish the laid prefix in Defences.
+            internal bool Unpublished(Vector2 at)
+            {
+                const float margin=.002f;
+                if (walls==0) return false;
+                foreach (var job in rival.Works)
+                {
+                    if (job.Type!=Works.Sandbags) continue;
+                    float left=job.Laid;
+                    for (int i=1;i<job.Path.Count && left>0;i++)
+                    {
+                        var a=job.Path[i-1];
+                        var b=Vector2.MoveTowards(a,job.Path[i],left);
+                        if ((NearestOnLine(at,a,b)-at).sqrMagnitude<=margin*margin) return true;
+                        left-=(b-a).magnitude;
+                    }
+                }
+                return false;
+            }
+        }
+
+        void SiteCells(Vector2 center,float yaw,float width,float depth,float high,BitArray mask,bool footprint=false)
         {
             float top = Natural(center)+high;
             for (float z = -depth*.5f; z <= depth*.5f+.01f; z += .7f)
@@ -858,10 +919,12 @@ namespace Siltline
             {
                 var p = Footprint.ToWorld(new Vector2(x,z),center,yaw);
                 if (!Size.Inside(p)) continue;
+                int index=(int)p.y*Width+(int)p.x;
+                if (mask!=null) { mask[index]=true; continue; }
                 Routes.Block(p,.75f,Travel.Foot);
                 Routes.Block(p,1.9f,Travel.Wheel);
                 if (footprint) continue;
-                ref var cell=ref EditSight((int)p.y*Width+(int)p.x);
+                ref var cell=ref EditSight(index);
                 cell.Silhouette=Mathf.Max(cell.Silhouette,top);
             }
         }
@@ -1100,10 +1163,16 @@ namespace Siltline
 
         // Only live observations see the haze. Static map queries (road
         // planning, solid obstructions, etc.) keep using ClearView.
-        internal bool ClearSight(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
+        internal bool ClearSight(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null,
+            SurveyMask survey=null)
         {
             // A moving cloud changes the haze, not the solid terrain underneath.
-            if (!ClearView(a,aHeight,b,bHeight,from,into)) return false;
+            if (survey!=null)
+            {
+                if (!Size.Inside(a) || !Size.Inside(b) ||
+                    !ClearCells(a,SightBase(a,from)+aHeight,b,SightBase(b,into)+bHeight,from,into,survey:survey)) return false;
+            }
+            else if (!ClearView(a,aHeight,b,bHeight,from,into)) return false;
             if (Smoke.Count==0) return true;
             var eye=a.World(SightBase(a,from)+aHeight);
             var point=b.World(SightBase(b,into)+bHeight);
@@ -1229,7 +1298,8 @@ namespace Siltline
             return cell.Walls!=null ? cell.Top : float.NegativeInfinity;
         }
 
-        bool ClearCells(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into,SightLayer layer=SightLayer.All)
+        bool ClearCells(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into,SightLayer layer=SightLayer.All,
+            SurveyMask survey=null)
         {
             if (ReverseSight(a,start,b,end))
             {
@@ -1268,7 +1338,7 @@ namespace Siltline
                         else
                         {
                             float top=tileTops[Tile(x,z)];
-                            if (top==float.PositiveInfinity) top=RefreshTop(x,z);
+                            if (survey==null && top==float.PositiveInfinity) top=RefreshTop(x,z);
                             // Resume from the last cell, clamped past any skipped tiles.
                             // Rounding the entry point could miss a sliver at a corner.
                             if (top>low && !Walk(Mathf.Clamp(cellX,x,x+size-1),Mathf.Clamp(cellZ,z,z+size-1),
@@ -1293,9 +1363,10 @@ namespace Siltline
             bool ClearCell(in SightCell cell,int x,int z,double low,double enter,double stop)
             {
                 float top=layer==SightLayer.All ? cell.Obstacle : float.NegativeInfinity;
+                if (survey!=null && top>low && survey.Sites[z*Width+x]) top=cell.Canopy;
                 if (top>low && from==null && into==null) return false;
                 if (layer!=SightLayer.Terrain && cell.Walls!=null &&
-                    cell.Blocks(this,low,a.World(start),b.World(end),from,into,ref tested)) return false;
+                    cell.Blocks(this,low,a.World(start),b.World(end),from,into,ref tested,survey)) return false;
                 if (layer==SightLayer.Walls) return true;
                 // Check walls and openings up to the cell exit even when the ground is split.
                 Vector2 Below(float height) => Point(HeightAt(stop)<=height ? stop : (height-(double)start)/rise);

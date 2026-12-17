@@ -46,6 +46,7 @@ Shader "Siltline/Grove"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitForwardPass.hlsl"
             #include "ReflectedSky.hlsl"
+            #include "Sight.hlsl"
 
             // Art/valley.py packs the distant crowns into the right half of
             // the birch swatch. Classify by UV so filtering can't light wood.
@@ -123,6 +124,7 @@ Shader "Siltline/Grove"
                     UseAlphaPremultiply(),UseClearCoat() || UseClearCoatMap(),ReceiveShadows(),
                     IsSurfaceTypeTransparent(),UseEnvironmentReflections());
                 color.rgb+=TransmittedSun(input.uv,data,surface);
+                color.rgb=GroundShade(color.rgb,TransformObjectToWorld(float3(0,0,0)).xz);
                 color.rgb=ClampExposed(data.preExposureMultiplier*BlendDistanceFog(color.rgb,input.positionCS));
                 color.rgb=ValleyMist(color.rgb,data.positionWS);
                 color.a=OutputAlpha(color.a,IsSurfaceTypeTransparent());

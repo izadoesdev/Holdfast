@@ -14,6 +14,7 @@ Shader "Siltline/Hothouse"
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "ReflectedSky.hlsl"
+            #include "Sight.hlsl"
             struct Pane
             {
                 float4 clip:SV_POSITION;
@@ -43,6 +44,7 @@ Shader "Siltline/Hothouse"
                 half fresnel=Pow4(1-saturate(abs(dot(eye,i.normal))));
                 half streak=1-smoothstep(.015,.19,abs(i.uv.x+.25*i.uv.y+.34*ray.z-.65));
                 tint+=haze*half3(.19,.18,.155)+streak*.043+rim*.096;
+                tint=GroundShade(tint,TransformObjectToWorld(float3(0,0,0)).xz);
                 return half4(ValleyMist(MixFog(tint*SkyFill(),i.fog),i.world),saturate(.225+.56*fresnel+.16*haze+.22*rim));
             }
             ENDHLSL

@@ -61,6 +61,9 @@ namespace Siltline
             Block(box.x+(Vale.UpperLift.x-3.5f)*sx,cable-4*sy,7*sx,8*sy,ink);
         }
 
+        // Keep the briefing's blank survey and all overprinted symbols clear.
+        void SightOverlay(Rect box) => Paint(box,white,new Rect(-4*sheetWidth,0,sheetWidth,SheetHeight));
+
         // Clip range rings at the map edge, including at a corner FOB.
         void ChartRing(Vector2 center,float radius,Color32 tint,bool dashed=false)
         {
@@ -166,6 +169,7 @@ namespace Siltline
             // Register after fieldHits so the map wins over counters below it.
             Hitbox(chart,Action.Map);
             Survey(chart,Game.Map.Layout,chartPaper);
+            SightOverlay(chart);
             if (ExpandedMap ? layer==MapLayer.Control : FieldLayer==MapLayer.Control || TerritoryOpacity>0)
                 ControlOverlay();
             if (ExpandedMap) ChartGrid();

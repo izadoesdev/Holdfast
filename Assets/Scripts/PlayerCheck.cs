@@ -14,6 +14,8 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
+        internal bool SurveySettled => sight.Settled;
+
         // Read the submitted material override, including a wreck whose
         // suspension and debris have already stopped animating.
         internal float HullTintForCheck(int key)
@@ -2846,6 +2848,16 @@ namespace Siltline
                 if (pass!=0) SetFog(!reveal);
                 yield return null;
                 yield return null;
+                for (int i=0;i<360 && !field.View.SurveySettled;i++) yield return null;
+                var survey=(Texture2D)Shader.GetGlobalTexture("_SightMap");
+                var settings=Shader.GetGlobalVector("_SightState");
+                var near=game.Teams(game.Viewer)[0].Leader.Position;
+                var patch=survey.GetPixelBilinear(near.x*settings.x,near.y*settings.y);
+                Require(field.View.SurveySettled && settings.w==(reveal?0:1) &&
+                    survey.width*4==game.Map.Width && survey.height*4==game.Map.Height &&
+                    (reveal ? patch.r==0 && patch.g==0 : patch.r>.05f) &&
+                    survey.GetPixelBilinear(site.Position.x*settings.x,site.Position.y*settings.y).r==0 ?
+                    null : $"Wrong ground survey after fog change {pass}");
                 Canvas.ForceUpdateCanvases();
                 float alpha=field.View.DisplayedAlpha(scout.Key,out _);
                 bool dot=field.Picture.TryGetValue(scout.Key,out var contact);

@@ -241,7 +241,9 @@ times stay the same.
 - **Gameplay** controls start paused, pause on focus loss and fast-forward speed.
 - **Settings → Gameplay → Fog of war** is on by default. In solo play, turn it off
   at the title or during a match to see enemy units and bases live on the field and map.
-  This saves locally. Both sides keep their normal sight, targeting and radio reports.
+  With fog on, cooler shading shows where you lack a clear view of open ground.
+  Finding a new enemy site still requires a scout within 80 m and a delivered report.
+  The setting saves locally. Both sides keep their normal sight, targeting and radio reports.
 
 **Start with one FOB, four engineers, one excavator and one loaded supply truck.** Town Control also
 starts you with one six-person infantry squad. By default you have 100

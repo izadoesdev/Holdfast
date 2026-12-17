@@ -37,6 +37,7 @@ Shader "Siltline/Amber ground"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "ReflectedSky.hlsl"
             #include "Territory.hlsl"
+            #include "Sight.hlsl"
 
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
@@ -412,6 +413,7 @@ Shader "Siltline/Amber ground"
                         color=lerp(color,sky*SkyFill(),pool*(.095h+.54h*Pow4(grazing)));
                     }
                 }
+                color=GroundShade(color,xy);
                 if (_TerritoryWeight>0)
                 {
                     half4 wash=Territory(xy/_Vale.xy);

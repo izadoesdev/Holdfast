@@ -17,6 +17,7 @@ namespace Siltline
         readonly Transform root;
         readonly Skirmish game;
         readonly Landscape land;
+        readonly GroundSight sight;
         readonly FieldEffects effects;
         internal FieldEffects Effects => effects;
         readonly Footing footing;
@@ -469,6 +470,7 @@ namespace Siltline
             var district = new GameObject("Amber Vale").transform;
             district.SetParent(parent,false);
             land = new Landscape(game.Map,district,friendly);
+            sight = new GroundSight(game.Map);
             effects = new FieldEffects(game.Map,root,land);
             footing = new Footing(root,game.Map.Size);
             lamps=new Texture2D(game.Map.Width,game.Map.Height,TextureFormat.RG16,false,true);
@@ -478,7 +480,12 @@ namespace Siltline
 
         internal IEnumerable<string> Build()
         {
-            foreach (var step in land.Build()) yield return step;
+            foreach (var step in land.Build())
+            {
+                // Use existing loading frames to start the opening survey.
+                if (!sight.Settled) sight.Update(game,-1,false,false,Time.unscaledDeltaTime);
+                yield return step;
+            }
             yield return "Raising buildings";
             var home = game.Map.Layout.home;
             Finished("Stores",home+new Vector2(3,-7.6f),-19,game.Relative(1));
@@ -534,9 +541,12 @@ namespace Siltline
 
         // Built works are drawn squeezed across the ground to their compact
         // footprint (Blueprint.Scale); heights stay true to the soldiers.
-        Transform Make(string name,int side,out Renderer[] parts)
+        Transform Make(string name,int side,out Renderer[] parts,bool scenery=false)
         {
             var t = Model(name,side,out parts);
+            if (scenery)
+                foreach (var part in parts)
+                    if (part is MeshRenderer mesh) mesh.SetShaderUserValue(Scenery);
             float k = Blueprint.ModelScale(name);
             if (k != 1) t.localScale = new Vector3(k,1,k);
             return t;
@@ -791,11 +801,13 @@ namespace Siltline
             return result;
         }
 
+        // The works and fleet share an atlas. FieldWear uses the low 30 bits.
+        const uint Scenery=1u<<30;
         Transform Place(string name,Vector2 at,int side,float angle) => Place(name,at,side,angle,out _);
 
         Transform Place(string name,Vector2 at,int side,float angle,out Renderer[] parts)
         {
-            var item = Make(name,side,out parts);
+            var item = Make(name,side,out parts,scenery:true);
             item.SetPositionAndRotation(at.World(game.Map.Natural(at)),Quaternion.Euler(0,angle,0));
             if (name=="Outpost") SeatPost(item);
             return item;
@@ -1450,6 +1462,7 @@ namespace Siltline
             groundBlend=levels.FineBlend(7);
             gestureBlend=Mathf.SmoothStep(0,1,levels.FineBlend(4));
             contactBlend=1-Mathf.SmoothStep(0,1,(camera.orthographicSize-9)/7);
+            sight.Update(game,owner?.Lan.LocalSeat ?? -1,AirFeed,RevealEnemies || owner?.AtTitle==true,Time.unscaledDeltaTime);
             land.Render(camera,phase,game.Ticks+fraction,game);
             t=Timings.Lap(Timings.Part.Ground,t);
             Buildings(camera,AirFeed ? 1 : Time.deltaTime,open,survey,levels.Detail);
@@ -2628,7 +2641,7 @@ namespace Siltline
                 {
                     float laid=Mathf.Min(span,remaining-k*span);
                     if (laid<.001f) return;
-                    if (index+k==into.Count) into.Add(Make(work.Plan.Model,game.Relative(work.Side)));
+                    if (index+k==into.Count) into.Add(Make(work.Plan.Model,game.Relative(work.Side),out _,scenery:true));
                     var piece=into[index+k];
                     var at=a+along*(k*span+laid*.5f);
                     piece.SetPositionAndRotation(at.World(game.Map.Natural(at)),Quaternion.LookRotation(along.World(0)));
@@ -2651,7 +2664,7 @@ namespace Siltline
             for (int i = into.Count; i < shown; ++i)
             {
                 var at = a+along*((i+.5f)*length/count);
-                var piece = Make(plan.Model,side);
+                var piece = Make(plan.Model,side,out _,scenery:true);
                 piece.SetPositionAndRotation(at.World(game.Map.Natural(at)),turn);
                 piece.localScale = new Vector3(1,1,length/count/Segment(type));
                 into.Add(piece);
@@ -3956,6 +3969,7 @@ namespace Siltline
             Object.Destroy(lamps);
             foreach (var mesh in lowWalls.Values) Object.Destroy(mesh);
             effects.Dispose();
+            sight.Dispose();
             land.Dispose();
         }
     }
