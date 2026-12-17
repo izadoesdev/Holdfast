@@ -899,6 +899,10 @@ namespace Siltline.Editor
             Advance(game,90);
             Require(fob.Run.Linked && fob.Run.Idle && FreightIncome()==0,
                 "Opening an empty supply road must establish the link without earning supplies");
+            fob.Target=29;
+            Advance(game,1);
+            Require(fob.Run.Idle && fob.Run.Cargo==0 && fob.Ammo==0,
+                "A linked road dispatched below the minimum load");
             fob.Target=Skirmish.Load/2;
             var stop=new FieldView.FreightStop();
             int landings=0;

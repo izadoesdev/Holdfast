@@ -832,6 +832,7 @@ namespace Siltline
             {
                 if (site==destination || !CanSupplyFrom(site)) continue;
                 float distance=(site.Position-to).magnitude;
+                if (distance>=best) continue;
                 if (!CanLoad(site,target,driver))
                 {
                     // A loaded truck can start a job even before a pickup opens.

@@ -195,19 +195,16 @@ namespace Siltline
             return load;
         }
 
-        // Reports guide dispatch. An older report cannot reserve storage
-        // already used by a delivery since the last update.
-        int Shortfall(Force f,Site site,SupplyRun run) =>
-            site.Goal-Mathf.Max(site.Ammo,Known(f,site))-Pending(f,site,run);
-
         Site FightingAt(CommandPost desk,Site target,Site from) => Contested(desk,target,Ticks) ? target :
             from!=null && Contested(desk,from,Ticks) ? from : null;
 
         // A parked, empty truck picks its next road. Returns the reason it waits.
         void Choose(Force f,SupplyRun run)
         {
+            const int minimum=30;
             var desk=Desk(f.Side);
             Site best=null, opening=null;
+            int want=0, openingLoad=0;
             float top=0;
             // Why it waits, as a kind and a site: the text is made only when it changes.
             var wait=SupplyWait.None;
@@ -215,9 +212,13 @@ namespace Siltline
             foreach (var n in f.Sites)
             {
                 if (!n.Node || n.Lost || n.Parent==null) continue;
-                int need=Shortfall(f,n,run);
                 bool first=n.Run==run && !run.Linked && n.Type==Works.ForwardBase;
-                if (need<30 && !first) continue;
+                // Inbound loads can only reduce the room left by reports and actual stock.
+                // Only an opening trip can leave below the usual minimum.
+                int known=Known(f,n);
+                int need=n.Goal-Mathf.Max(n.Ammo,known);
+                if (need>=minimum || first && need>0) need-=Pending(f,n,run);
+                if (need<minimum && !first) continue;
                 if (n.Priority==Urgency.Paused)
                 {
                     if (best==null && wait!=SupplyWait.Contact) { wait=SupplyWait.Paused; about=n; }
@@ -234,10 +235,10 @@ namespace Siltline
                     if (best==null) { wait=SupplyWait.Contact; about=unsafeSite; }
                     continue;
                 }
-                if (first) opening=n;
-                if (need<30) continue;
+                if (first) { opening=n; openingLoad=need; }
+                if (need<minimum) continue;
                 int available=(from==f.Sites[0] ? from.Ammo : Known(f,from))-Floor(f,from);
-                if (available<30)
+                if (available<minimum)
                 {
                     if (best==null && wait!=SupplyWait.Contact) { wait=SupplyWait.NoStores; about=from; }
                     continue;
@@ -250,15 +251,16 @@ namespace Siltline
                 // A FOB's own truck favours its own road.
                 if (n.Run==run) score*=1.5f;
                 // A site headquarters believes empty comes first.
-                if (Known(f,n)<=0) score*=2;
+                if (known<=0) score*=2;
                 if (score<=top) continue;
                 top=score;
                 best=n;
+                want=need;
             }
             // One trip opens the link even if another truck stocked the base.
             // Once linked, wait at the yard until there is cargo to move.
             bool linking=best==null && opening!=null;
-            if (linking) best=opening;
+            if (linking) { best=opening; want=openingLoad; }
             if (best==null && (run.Home-run.Base).sqrMagnitude>.01f)
             {
                 // Nothing to carry: wait in the main yard, never on a forward
@@ -294,7 +296,6 @@ namespace Siltline
             run.Retarget(Pad(f,run,best.Parent),best.Position);
             if (!run.AtHome) return;
             var source=best.Parent;
-            int want=Shortfall(f,best,run);
             run.Cargo=Mathf.Max(0,Mathf.Min(f.RoadLoad,Mathf.Min(source.Ammo-Floor(f,source),want)));
             source.Ammo-=run.Cargo;
             run.Decided=true;
