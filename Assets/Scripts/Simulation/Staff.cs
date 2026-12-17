@@ -29,10 +29,11 @@ namespace Siltline
             public bool Still => Site || !Moved || Seen-Since>=400;
             public float Reach => Armour ? 105 : 95;
 
-            public void Reset(Vector2 at,int tick)
+            public void Reset(Vector2 at,int tick,bool moved)
             {
                 At=at;
-                Since=tick;
+                Since=Seen=tick;
+                Moved=moved;
                 Surveyed=0;
                 for (int i=0;i<Bearings;i++) Clear[i]=-1;
             }
@@ -40,8 +41,9 @@ namespace Siltline
 
         const int Bearings=16;
         static readonly float[] rings={30,50,70,90,105};
-        readonly List<Threat> threats=new(16);
-        readonly Stack<Threat> retiredThreats=new(16);
+        const int ThreatLimit=16;
+        readonly List<Threat> threats=new(ThreatLimit);
+        readonly Stack<Threat> retiredThreats=new(ThreatLimit);
         int surveyTurn, outpostRevision;
 
         void Forget(int index)
@@ -61,29 +63,26 @@ namespace Siltline
             var t=Find(key);
             if (t==null)
             {
-                if (threats.Count==16)
+                if (threats.Count==ThreatLimit)
                 {
                     // Forget the stalest moving report first.
                     int stale=0;
                     for (int i=1;i<threats.Count;i++)
                         if (threats[i].Still==threats[stale].Still ? threats[i].Seen<threats[stale].Seen : threats[stale].Still) stale=i;
-                    Forget(stale);
+                    // Keep the same survey rotation as removing and appending a new report.
+                    t=threats[stale];
+                    threats.RemoveAt(stale);
                 }
-                t=retiredThreats.Count>0 ? retiredThreats.Pop() : new Threat();
+                else t=retiredThreats.Count>0 ? retiredThreats.Pop() : new Threat();
                 t.Key=key;
                 t.Armour=armour;
                 t.Site=site;
-                t.Moved=false;
-                t.Reset(at,tick);
+                t.Reset(at,tick,false);
                 threats.Add(t);
             }
             else if (tick<=t.Seen) return;
-            else if ((t.At-at).sqrMagnitude>8*8)
-            {
-                t.Reset(at,tick);
-                t.Moved=true;
-            }
-            t.Seen=tick;
+            else if ((t.At-at).sqrMagnitude>8*8) t.Reset(at,tick,true);
+            else t.Seen=tick;
         }
 
         // Refresh from the desk's contacts and the enemy works our people have

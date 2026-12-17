@@ -373,6 +373,23 @@ namespace Siltline.Editor
             post.Integrity=0;
             ai.Think(desk,1022,false);
             Require(!ai.GunNear(at),"Public collapse left a reported outpost covering the approach");
+
+            // Reuse the lost site's survey, then displace a moving vehicle from a full desk.
+            var away=at+Vector2.up*60;
+            desk.Receive(new Sighting(500,1023,"Gun",away,Vector2.left,Role.Guard),1023);
+            for (int i=1;i<16;i++)
+                desk.Receive(new Sighting(500+i,1023,"Column",away,Vector2.left,Role.Warden),1023);
+            ai.Think(desk,1023,false,reviewField:false);
+            Require(ai.GunNear(away),"A reused gun report inherited the collapsed site");
+            desk.Receive(new Sighting(501,1024,"Column",at,Vector2.left,Role.Warden),1024);
+            ai.Think(desk,1024,false,reviewField:false);
+            desk.Receive(new Sighting(516,1625,"Gun",at,Vector2.left,Role.Guard),1625);
+            ai.Think(desk,1625,false,reviewField:false);
+            ai.Think(desk,2526,false,reviewField:false);
+            Require(ai.GunNear(away) && ai.GunNear(at),"A replacement gun inherited armour or movement from its old survey");
+            desk.ConfirmSurrender(new(){516},at,2527,2527);
+            ai.Think(desk,2527,false,reviewField:false);
+            Require(ai.GunNear(away) && !ai.GunNear(at),"Surrender cleared the wrong survey after replacement");
         }
 
         static void ReportPost(Group guard,Structure house,int tick,int post=0)
