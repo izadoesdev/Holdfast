@@ -93,8 +93,8 @@ namespace Siltline
         // below the current stack of navigation, air and pinned-layer controls.
         void MeasureFieldInset()
         {
-            if (OpenPanel!=Action.Ground || play.House!=null || UnitDetails || play.Mode!=Tool.Select ||
-                !(play.Rig.Wide || play.DraggingMap)) return;
+            bool survey=play.Mode==Tool.Select && !UnitDetails && (play.Rig.Wide || play.DraggingMap);
+            if (OpenPanel!=Action.Ground || play.House!=null || !survey && play.Mode!=Tool.AimMission) return;
             float width=Mathf.Min(fieldControls.width-24,h*.27f);
             chart=new Rect(fieldControls.xMax-12-width,fieldControls.yMax+10,width,width*Game.Map.Height/Game.Map.Width);
             fieldPanels.Add(chart);
@@ -1773,14 +1773,15 @@ namespace Siltline
         {
             if (play.Mode==Tool.AimMission)
             {
-                bool hit=!play.OverHud || chart.Contains(mouse);
+                bool onMap=chart.Contains(mouse);
+                if (onMap) hint=null;
+                bool hit=onMap || !ExpandedMap && !play.OverHud;
                 string error=hit ? Game.MissionError(play.First,play.MissionPoint) : null;
                 var tint=error==null ? amber : accent;
                 if (hit) TargetMark(mouse,tint,24);
                 string reach=hit ? Join(Phrase("{0} m  /  ",Mathf.RoundToInt(Vector2.Distance(play.First.Position,play.MissionPoint))),
                     error??"Click to assign", "  /  ", missionReach) : "Pick on the field or map  /  Esc cancels";
-                Tag(reach,
-                    new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),tint,16);
+                Tag(reach,new Vector2((w-Side)*.5f,ExpandedMap?h-22:card.width>0?card.y-26:h-40),tint,16);
                 return;
             }
             float row=PlacementY(out var palette);

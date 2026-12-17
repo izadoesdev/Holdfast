@@ -1970,7 +1970,8 @@ namespace Siltline
                 case Action.Support:
                 {
                     bool close=hud.OpenPanel==action;
-                    Cancel();
+                    if (action==Action.Chart && Mode==Tool.AimMission) hud.Fold();
+                    else Cancel();
                     Minimal=false;
                     if (close) break;
                     if (action==Action.Support) hud.ShowOrders(FieldHud.SupportTab,false);
@@ -2151,6 +2152,7 @@ namespace Siltline
                     break;
                 case Action.MapLayer:
                     var selectedSite=hud.Station;
+                    if (Mode==Tool.AimMission && (MapLayer)id!=MapLayer.Field) Cancel();
                     if (!hud.ExpandedMap) Act(Action.Chart);
                     hud.ShowLayer((MapLayer)id);
                     if (hud.SupplyOpen && Game.CanSupplyTo(selectedSite))

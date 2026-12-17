@@ -2074,11 +2074,28 @@ namespace Siltline
                 yield return Click(mouse,Ground(crew.Position+Vector2.right*18));
                 Require(!hud.SupportPoint(battery).HasValue ? null : "Invalid point accepted");
                 Require(field.Mode==Tool.AimMission ? null : "Invalid point forced a restart");
+                Vector2 OnChart(Vector2 worldPoint)
+                {
+                    var center=hud.ControlCenter(Action.Map);
+                    var middle=hud.ToMap(center);
+                    return center+(worldPoint-middle)*16/(hud.ToMap(center+Vector2.one*16)-middle);
+                }
+                var aiming=SteadyField(field);
+                yield return Click(mouse,OnChart(crew.Position));
+                Require(field.Mode==Tool.AimMission && !hud.SupportPoint(battery).HasValue && !field.DraggingMap ?
+                    null : "A close minimap target consumed the mission or started a map drag");
+                yield return PressKey(UnityEngine.InputSystem.Key.M);
+                Require(hud.ExpandedMap && field.Mode==Tool.AimMission ? null : "M cancelled mortar targeting");
+                yield return PressKey(UnityEngine.InputSystem.Key.M);
+                Require(!hud.ExpandedMap && field.Mode==Tool.AimMission ? null : "Closing the map lost mortar targeting");
+                aiming("Mortar minimap and district map");
                 field.Rig.Frame((crew.Position+point)*.5f,218);
                 Point(mouse,Ground(point));
                 for (int i=0;i<6;i++) yield return null;
                 Save(lens,target,"SupportRange");
-                yield return Click(mouse,Ground(point));
+                yield return PressKey(UnityEngine.InputSystem.Key.M);
+                yield return Click(mouse,OnChart(point));
+                Require(!hud.ExpandedMap && field.Mode==Tool.Select ? null : "Successful map order left targeting open");
                 for (int i=0;i<5;i++) yield return null;
                 Require(hud.SupportPoint(battery) is Vector2 assigned && Vector2.Distance(assigned,point)<4 ?
                     null : "Missing ordered point");

@@ -582,7 +582,8 @@ namespace Siltline
             if (chart.width>0) Map();
             if (ExpandedMap || ResearchOpen)
             {
-                if (ExpandedMap && play.Message!=null)
+                if (ExpandedMap && play.Mode==Tool.AimMission) Placement();
+                else if (ExpandedMap && play.Message!=null)
                 {
                     float bottom=SupplyOpen ? MapSpace.yMax : h;
                     Tag(play.Message,new Vector2((w-Side)*.5f,bottom-22),paper,16);
