@@ -841,6 +841,13 @@ namespace Siltline.Editor
             tip=posed;
             Check(FieldView.Departure(full,posed,ref tip)==posed && tip==posed &&
                 FieldView.Departure(cut,posed,ref tip)==start && tip==start,"rocket departed off its clear path");
+            var history=new (int Stamp,Vector3 Point)[Shot.RetentionTicks+1];
+            history[0]=(1,posed);
+            var unseen=new Shot(start,end,1,0,false,false,Weapon.Launcher,Strike.Pass);
+            Check(FieldView.RecordedLaunch(full,null,history)==posed && FieldView.RecordedLaunch(cut,null,history)==start &&
+                FieldView.RecordedLaunch(unseen,null,history)==start,"lost sight moved the rocket or exposed an unseen launch");
+            history[0]=(history.Length+1,posed);
+            Check(FieldView.RecordedLaunch(full,null,history)==start,"rocket took another round's departure");
             Check((FieldEffects.RocketPoint(full,.25f)-FieldEffects.RocketPoint(cut,.5f)).magnitude<.01f,
                 "rocket regained lift after clipping");
             var landing=ShotPath.First(map,start,start+Vector3.right*40-Vector3.up*2,true);
@@ -968,7 +975,54 @@ namespace Siltline.Editor
 
             ChangingCover(flat,at);
             TurningHull(flat,at);
+            CommittedFire(flat,at);
             LauncherImpacts(flat,at);
+        }
+
+        static void CommittedFire(Vale flat,Vector2 at)
+        {
+            foreach (var role in new[]{Role.Tank,Role.IFV,Role.AntiArmor})
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                game.StageEncounter(0);
+                var team=game.StageCheck(1,role,at);
+                var gun=team.Leader;
+                var tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*54).Leader;
+                var other=game.StageCheck(-1,Role.IFV,at+new Vector2(26,18)).Leader;
+                foreach (var p in team.People) p.NextRound=p.NextThrow=int.MaxValue;
+                tank.NextRound=other.NextRound=int.MaxValue;
+                gun.Acquire(tank,game.Ticks);
+                gun.NextCheck=int.MaxValue;
+                Shot shot=default;
+                for (int i=0;i<64 && !shot.Hit;i++) shot=game.StageShot(gun,tank);
+                int index=game.Shots.Count-1;
+                Check(shot.ArmorDamage>0 && shot.FlightTicks>3,role+" missing committed hit");
+                game.Tick();
+                var order=new BattleOrder(Request.ForceTarget,value:other.Key){Teams=new(){game.Groups[team.Id]}};
+                Check(gun.Target==tank && order.Apply(game).Ok,role+" could not redirect fire");
+                game.Tick();
+                Check(gun.Target==other && other.PendingArmorDamage==0,role+" redirected the round or lost the new target");
+                var hold=new BattleOrder(Request.HoldFire){Teams=order.Teams};
+                Check(hold.Apply(game).Ok && gun.Target==null,role+" did not hold fire");
+                while (game.Ticks<shot.LandingTick-1) game.Tick();
+                Check(tank.PendingArmorDamage==shot.ArmorDamage && tank.Injuries==0,role+" cancelled a round on hold");
+                gun.Wound(true,game.Ticks,damage:Profile.Durability(role));
+                game.Tick();
+                var landed=game.Shots[index];
+                Check(!gun.Mobile && tank.DamageTick==shot.LandingTick && tank.Injuries==shot.ArmorDamage &&
+                    tank.PendingArmorDamage==0 && other.PendingArmorDamage==0 && other.Injuries==0,
+                    role+" lost or transferred damage when the gun fell silent");
+                Check(landed.StruckVehicle==tank.Key && landed.ImpactNormal==Vector3.left &&
+                    landed.Muzzle==shot.Muzzle && (landed.Impact-shot.Impact).sqrMagnitude<.000001f &&
+                    (landed.Bend-shot.Bend).sqrMagnitude<.000001f && landed.LandingTick==shot.LandingTick,
+                    role+" changed the launch, trajectory or struck plate");
+                game.Viewer=-1;
+                var incoming=game.Shots[index];
+                Check(incoming.Shooter==gun.Key && incoming.StruckVehicle==tank.Team.Id &&
+                    incoming.Impact==landed.Impact && incoming.ImpactNormal==landed.ImpactNormal &&
+                    new FieldEffects.FrameEvents(game.Ticks-1,game.Ticks-1,game.Ticks,game.Ticks).Impact(incoming),
+                    role+" dropped the defending player's impact");
+            }
         }
 
         static void LauncherImpacts(Vale flat,Vector2 at)

@@ -1776,20 +1776,37 @@ namespace Siltline
                 return Departure(shot,rig.LaunchAt(shot.Tick),ref tip);
             }
             int id=shot.Shooter,slot=shot.Slot;
-            if (id<0 || slot<0 || !shot.Seen && !RevealEnemies) return tip;
+            if (id<0 || shot.Tick<0 || !ShowsLaunch(shot)) return tip;
             Figure f;
             if (shot.Side==game.Viewer)
             {
-                if (id>=groups.Count || slot>=groups[id].Length) return tip;
+                if (slot<0 || id>=groups.Count || slot>=groups[id].Length) return tip;
                 f=groups[id][slot];
             }
-            else if (!sightings.TryGetValue(id,out f) || f.SeenAt!=Time.frameCount) return tip;
-            if (f==null || shot.Tick<0) return tip;
+            else if (!sightings.TryGetValue(id,out f)) return tip;
+            else if (f.SeenAt!=Time.frameCount) return tip=RecordedLaunch(shot,f.Vehicle,f.Departures);
+            if (f==null || slot<0) return tip;
             var samples=f.Departures ??= new (int,Vector3)[Shot.RetentionTicks+1];
             ref var saved=ref samples[shot.Tick%samples.Length];
             if (!FiringPoint(f,out tip)) tip=saved.Stamp==shot.Tick+1 ? saved.Point : shot.Muzzle;
             if (saved.Stamp!=shot.Tick+1) saved=(shot.Tick+1,tip);
             return Departure(shot,saved.Point,ref tip);
+        }
+
+        // A witnessed launch survives loss of sight. Never sample the hidden pose.
+        internal static Vector3 RecordedLaunch(in Shot shot,VehicleRig vehicle,(int Stamp,Vector3 Point)[] history)
+        {
+            if (!shot.Seen || !shot.Travelling || shot.Tick<0) return shot.Muzzle;
+            Vector3 point;
+            if (vehicle?.HasLaunch(shot.Tick)==true) point=vehicle.LaunchAt(shot.Tick);
+            else
+            {
+                if (history==null) return shot.Muzzle;
+                var last=history[shot.Tick%history.Length];
+                if (last.Stamp!=shot.Tick+1) return shot.Muzzle;
+                point=last.Point;
+            }
+            return Departure(shot,point,ref point);
         }
 
         internal static Vector3 Departure(in Shot shot,Vector3 posed,ref Vector3 tip)
