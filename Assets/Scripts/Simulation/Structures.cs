@@ -697,22 +697,21 @@ namespace Siltline
 
         // A report names a place, never a live occupant. If that place was a
         // window, test the matching openings on the public plan, not its holders.
-        internal int Response(Person p,Battlefield map,(Vector2 point,Profile stats) report)
+        internal int Response(Person p,Battlefield map,(Vector2 point,Profile stats,Vector2 facing) report)
         {
             if (Contested || Service!=null || Collapsed) return -1;
-            var (point,stats)=report;
+            var (point,stats,facing)=report;
             var into=map.StructureAt(point,0);
             // Reports carry a profile but no posture. Only a fresh look can
             // replace this estimate with the person's current stance.
             float height=stats==null ? 1.6f : Skirmish.BodyHeight(map,point,stats.Human,Stance.Stand);
-            bool armor=stats!=null && Profile.Armored(stats.Family);
             bool Covers(Person watcher,int i)
             {
                 float reach=Look.Reach(watcher,this,Storey(i));
                 var at=Window(i);
                 if (into==null || into.Collapsed)
                     return Look.InReach((point-at).sqrMagnitude,reach) &&
-                        Look.Through(map,this,i,point,height,rocket:armor && watcher.Launcher);
+                        Look.Through(map,this,i,point,height,launch:Look.LaunchAt(watcher,stats,facing));
                 for (int j=0;j<into.posts.Length;j++)
                     if (into.Post(j)==point && Look.InReach((into.Window(j)-at).sqrMagnitude,reach,into,j) &&
                         Look.Through(map,this,i,point,height,into,j)) return true;
@@ -785,7 +784,7 @@ namespace Siltline
             return best;
         }
 
-        internal int Round(Person p,Battlefield map,int tick,(Vector2 point,Profile stats)? report)
+        internal int Round(Person p,Battlefield map,int tick,(Vector2 point,Profile stats,Vector2 facing)? report)
         {
             if (Contested || tick<nextRelief || Service!=null || Collapsed) return -1;
             int best=report.HasValue ? Response(p,map,report.Value) : Patrol(p,map,tick);
@@ -1279,8 +1278,6 @@ namespace Siltline
             DropContact(tick);
             Inside = true;
             exiting = false;
-            nextWatch=tick+240+Key%97;
-            nextResponse=tick;
             reached = -1;
             Way(0);
             Duty = Duty.Moving;
@@ -1319,12 +1316,12 @@ namespace Siltline
             }
         }
 
-        (Vector2 point,Profile stats)? WatchReport(int tick)
+        (Vector2 point,Profile stats,Vector2 facing)? WatchReport(int tick)
         {
             if (Seen is Sighting direct && tick-direct.At<ContactMemory)
-                return (direct.Position,direct.Stats);
-            if (tick<pressureUntil && !Building.Contains(danger)) return (danger,null);
-            if (RecentReport(tick) is Sighting report) return (report.Position,report.Stats);
+                return (direct.Position,direct.Stats,direct.Facing);
+            if (tick<pressureUntil && !Building.Contains(danger)) return (danger,null,default);
+            if (RecentReport(tick) is Sighting report) return (report.Position,report.Stats,report.Facing);
             return null;
         }
 
@@ -1391,8 +1388,6 @@ namespace Siltline
                         ChangePost(relief);
                     relief=-1;
                     Way(reached+1);
-                    nextWatch=tick+300+Key%97;
-                    nextResponse=tick+14+Key%7;
                     return;
                 }
                 if (exiting)
@@ -1400,7 +1395,13 @@ namespace Siltline
                     FinishExit(map,tick,displaced);
                     return;
                 }
-                if (!Meeting) NextCheck=tick+1;
+                if (!Meeting)
+                {
+                    // A long climb is not time spent on watch.
+                    nextWatch=tick+(Duty==Duty.Holding ? 300 : 240)+Key%97;
+                    nextResponse=tick;
+                    NextCheck=tick+1;
+                }
             }
             Velocity = Vector2.zero;
             if (Meeting)

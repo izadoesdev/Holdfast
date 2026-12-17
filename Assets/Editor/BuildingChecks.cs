@@ -19,6 +19,7 @@ namespace Siltline.Editor
             report.Add(Footprints());
             Openings();
             SteepAngles();
+            LauncherWatch();
             ContactWatch(1);
             ContactWatch(-1);
             StairOrders();
@@ -119,7 +120,7 @@ namespace Siltline.Editor
             guard.Track(map,++tick);
             Require(guard.Target==null && !new Look(visitor,tick,true).Sees(map,guard) &&
                 !Look.Through(map,house,guard.Post,near,1.59f,planning:.5f),"looked through the parapet");
-            int better=house.Response(guard,map,(near,visitor.Team.Stats));
+            int better=house.Response(guard,map,(near,visitor.Team.Stats,visitor.Facing));
             Require(better>=0 && house.Storey(better)==0 && Look.Through(map,house,better,near,1.59f),
                 "missed a lower angle below the parapet");
 
@@ -128,8 +129,8 @@ namespace Siltline.Editor
             var start=house.PortOrigin(guard.Post).World(map.Natural(house.Center)+guard.FloorHeight+house.PortHeight(guard.Post));
             var end=tank.World(map.Elevation(tank)+body);
             Require(!ShotPath.Crosses(map,house,start,end,true) &&
-                !Look.Through(map,house,guard.Post,tank,body,rocket:true) &&
-                Look.Through(map,house,guard.Post,far,body,rocket:true),"used a launch arc as a sight line");
+                !Look.Through(map,house,guard.Post,tank,body,launch:(Role.Tank,-normal)) &&
+                Look.Through(map,house,guard.Post,far,body,launch:(Role.Tank,-normal)),"used a launch arc as a sight line");
             for (int level=1;level<=Structure.Fortified;level++)
             {
                 house.Fortification=level;
@@ -138,7 +139,7 @@ namespace Siltline.Editor
                     "fortification blocked a clear view or exposed a prone passer under the sill");
             }
             Require(Look.Through(map,house,lower,far,body) &&
-                !Look.Through(map,house,lower,far,body,rocket:true),"launcher ignored the upper board");
+                !Look.Through(map,house,lower,far,body,launch:(Role.Tank,-normal)),"launcher ignored the upper board");
             map.AddSmoke(Vector2.Lerp(house.Port(lower),far,.5f).World(0),tick);
             map.AdvanceSmoke(tick+70);
             Require(!Look.Through(map,house,lower,far,1.59f) &&
@@ -149,6 +150,44 @@ namespace Siltline.Editor
             Require(Look.Through(planning,house,lower,far,1.59f,planning:1.5f) &&
                 !Look.Through(planning,house,lower,near,.37f,planning:1.5f),
                 "public map hid a matching opening or ignored the boards");
+        }
+
+        static void LauncherWatch()
+        {
+            var (map,house)=WatchHouse();
+            var crew=new Section(0,1,Role.AntiArmor,"Watch",house.Door,-1,map,10).People;
+            // Reserve the first two levels before assigning the launcher.
+            foreach (int i in new[]{1,2,0})
+            {
+                crew[i].Position=crew[i].Previous=house.Door;
+                Require(crew[i].Hold(map,house,1),"launcher entry refused");
+            }
+            var p=crew[0];
+            int tick=0;
+            while (++tick<450 && !p.AtPost) p.Step(map,tick);
+            Require(p.Launcher && p.AtPost && house.IsRoof(p.Post),"missing terrace launcher");
+            var normal=house.Facing(p.Post);
+            var near=house.Port(p.Post)+normal*4.5f;
+            var tank=new Section(1,-1,Role.Tank,"Tank",near,-1,map,30).Leader;
+            tank.Position=near;
+            tank.Facing=-normal;
+            var report=new Sighting(tank.Key,tick,"Tank",tank.Position,tank.Facing,tank.Team.Role);
+            var look=new Look(p,tick);
+            Require(new Look(p,tick,true).Sees(map,tank) && !look.Sees(map,tank),
+                "visible center granted a shot at a hidden hull");
+            tank.Facing=Vector2.Perpendicular(normal);
+            Require(look.Sees(map,tank),"turning the hull did not clear the parapet");
+            tank.Facing=-normal;
+            tank.Position=near+normal*12;
+            Require(look.Sees(map,tank),"receding hull stayed blocked");
+            p.Hear(report);
+            p.Step(map,++tick);
+            Require(p.Relief>=0 && house.Storey(p.Relief)==0 && p.Target==null,
+                "launcher used a live hull instead of the reported approach");
+            while (++tick<900 && !p.AtPost) p.Step(map,tick);
+            tank.Position=near;
+            Require(p.AtPost && p.Lift==0 && p.Target==null && new Look(p,tick).Sees(map,tank),
+                "launcher failed to recover a clear angle downstairs");
         }
 
         static void ContactWatch(int side)

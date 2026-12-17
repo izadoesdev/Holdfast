@@ -187,11 +187,14 @@ namespace Siltline
                 (last.Position-p.Position).sqrMagnitude<64;
             float share=engaged ? 1 : exposure ?? Conspicuous(p);
             if (following) share=Mathf.Lerp(share,1,.75f)+ReleaseMargin;
-            bool rocket=!overall && window!=null && observer.Launcher && Profile.Armored(p.Team.Role);
+            var launch=!overall && window!=null ? LaunchAt(observer,p.Team.Stats,p.Facing) : null;
             float height=window!=null && !p.Inside ?
                 Skirmish.BodyHeight(map,p) : p.Team.Stats.Eye+p.Lift;
-            return Sees(map,point,height,p.Inside ? p.Building : null,share,tracking,p.Post,rocket);
+            return Sees(map,point,height,p.Inside ? p.Building : null,share,tracking,p.Post,launch);
         }
+
+        internal static (Role role,Vector2 facing)? LaunchAt(Person watcher,Profile stats,Vector2 facing) =>
+            watcher.Launcher && stats!=null && Profile.Armored(stats.Family) ? (stats.Family,facing) : null;
 
         // How far off someone can be picked out, as a share of the sight radius.
         float Conspicuous(Person p)
@@ -206,7 +209,7 @@ namespace Siltline
         }
 
         public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1,bool tracking=false,
-            int post=-1,bool rocket=false)
+            int post=-1,(Role role,Vector2 facing)? launch=null)
         {
             if (window!=null && !observer.WatchingPost) return false;
             if (observer.Ducked && (overall || !tracking || observer.Pinned)) return false;
@@ -219,7 +222,7 @@ namespace Siltline
                 Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d) &&
                 (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
             if (into!=null && post<0 && Vector2.Dot(point-into.Center,delta)>=0) return false;
-            if (window!=null) return Through(map,window,observer.Post,point,height,into,post,rocket);
+            if (window!=null) return Through(map,window,observer.Post,point,height,into,post,launch);
             if (into!=null && post>=0)
                 return Through(map,into,post,Eye,Skirmish.BodyHeight(map,observer));
             return map.ClearSight(Eye,observer.Team.Stats.Eye,point,height+(into?.Floor ?? 0),null,into);
@@ -228,7 +231,7 @@ namespace Siltline
         // Terrain exempts endpoint buildings. Trace their shells from the
         // inset position. Public planning uses static terrain without smoke.
         internal static bool Through(Battlefield map,Structure room,int post,Vector2 point,float height,
-            Structure into=null,int other=-1,bool rocket=false,float planning=0)
+            Structure into=null,int other=-1,(Role role,Vector2 facing)? launch=null,float planning=0)
         {
             if (!room.HasPort(post)) return false;
             var start=room.PortOrigin(post);
@@ -249,10 +252,11 @@ namespace Siltline
             if (!room.CanAdapt && !(opening && into.CanAdapt)) return true;
             var a=start.World(map.SightBase(start,room)+eye);
             var b=point.World(map.SightBase(point,into)+height);
-            // A launch arc can clear a parapet that hides the target, or
-            // clip the top of a slit that leaves the target visible.
-            if (room.CanAdapt && (ShotPath.Crosses(map,room,a,b) ||
-                rocket && ShotPath.Crosses(map,room,a,b,true))) return false;
+            // Sight is to the center. A hit lands on the near hull and can
+            // need a much steeper launch over the same parapet.
+            if (room.CanAdapt && ShotPath.Crosses(map,room,a,b)) return false;
+            if (room.CanAdapt && launch is { } tank &&
+                ShotPath.Crosses(map,room,a,Skirmish.HullPoint(tank.role,tank.facing,a,b),true)) return false;
             return !opening || !into.CanAdapt || !ShotPath.Crosses(map,into,a,b);
 
             // The commander's public map has its own wall references. Only
