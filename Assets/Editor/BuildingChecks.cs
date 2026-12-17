@@ -123,6 +123,13 @@ namespace Siltline.Editor
             Require(better>=0 && house.Storey(better)==0 && Look.Through(map,house,better,near,1.59f),
                 "missed a lower angle below the parapet");
 
+            var tank=house.Port(guard.Post)+normal*2.85f;
+            float body=Skirmish.BodyHeight(map,tank,false,Stance.Stand);
+            var start=house.PortOrigin(guard.Post).World(map.Natural(house.Center)+guard.FloorHeight+house.PortHeight(guard.Post));
+            var end=tank.World(map.Elevation(tank)+body);
+            Require(!ShotPath.Crosses(map,house,start,end,true) &&
+                !Look.Through(map,house,guard.Post,tank,body,rocket:true) &&
+                Look.Through(map,house,guard.Post,far,body,rocket:true),"used a launch arc as a sight line");
             for (int level=1;level<=Structure.Fortified;level++)
             {
                 house.Fortification=level;
@@ -130,6 +137,8 @@ namespace Siltline.Editor
                     !Look.Through(map,house,lower,house.Port(lower)+normal*.15f,.37f),
                     "fortification blocked a clear view or exposed a prone passer under the sill");
             }
+            Require(Look.Through(map,house,lower,far,body) &&
+                !Look.Through(map,house,lower,far,body,rocket:true),"launcher ignored the upper board");
             map.AddSmoke(Vector2.Lerp(house.Port(lower),far,.5f).World(0),tick);
             map.AdvanceSmoke(tick+70);
             Require(!Look.Through(map,house,lower,far,1.59f) &&

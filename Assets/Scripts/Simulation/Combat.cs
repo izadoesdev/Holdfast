@@ -249,8 +249,11 @@ namespace Siltline
             if (!room.CanAdapt && !(opening && into.CanAdapt)) return true;
             var a=start.World(map.SightBase(start,room)+eye);
             var b=point.World(map.SightBase(point,into)+height);
-            return (!room.CanAdapt || !ShotPath.Crosses(map,room,a,b,rocket)) &&
-                (!opening || !into.CanAdapt || !ShotPath.Crosses(map,into,a,b));
+            // A launch arc can clear a parapet that hides the target, or
+            // clip the top of a slit that leaves the target visible.
+            if (room.CanAdapt && (ShotPath.Crosses(map,room,a,b) ||
+                rocket && ShotPath.Crosses(map,room,a,b,true))) return false;
+            return !opening || !into.CanAdapt || !ShotPath.Crosses(map,into,a,b);
 
             // The commander's public map has its own wall references. Only
             // the terrain exemptions use those, not the current board cuts.
