@@ -237,7 +237,7 @@ namespace Siltline
             // A single shared draw per floor until the first window is opened.
             // Remove its sash once on this instance, keeping the outside frame
             // and the other windows intact even after the occupant moves away.
-            public void OpenWindow(int post)
+            public void OpenWindow(int post,List<Vector3> vertices,List<int> indices)
             {
                 if (post<0 || (Opened & (1<<post))!=0 || Data.IsRoof(post)) return;
                 bool upstairs=Data.Level(post)==1;
@@ -253,26 +253,28 @@ namespace Siltline
                     else LowerPanes=mesh;
                     filter.sharedMesh=mesh;
                 }
-                var vertices=mesh.vertices;
-                var indices=mesh.triangles;
-                int kept=0;
+                mesh.GetVertices(vertices);
                 var transform=filter.transform.localToWorldMatrix;
                 var at=Data.Post(post);
                 var normal=Data.Facing(post);
                 var tangent=Vector2.Perpendicular(normal);
-                for (int i=0;i<indices.Length;i+=3)
+                for (int part=0;part<mesh.subMeshCount;part++)
                 {
-                    var center=(vertices[indices[i]]+vertices[indices[i+1]]+vertices[indices[i+2]])/3;
-                    var p=transform.MultiplyPoint3x4(center).Ground();
-                    var delta=p-at;
-                    float depth=Vector2.Dot(delta,normal);
-                    if (depth>0 && depth<1.15f && Mathf.Abs(Vector2.Dot(delta,tangent))<.76f)
-                        continue;
-                    indices[kept++]=indices[i];
-                    indices[kept++]=indices[i+1];
-                    indices[kept++]=indices[i+2];
+                    mesh.GetTriangles(indices,part);
+                    int kept=0;
+                    for (int i=0;i<indices.Count;i+=3)
+                    {
+                        var center=(vertices[indices[i]]+vertices[indices[i+1]]+vertices[indices[i+2]])/3;
+                        var delta=transform.MultiplyPoint3x4(center).Ground()-at;
+                        float depth=Vector2.Dot(delta,normal);
+                        if (depth>0 && depth<1.15f && Mathf.Abs(Vector2.Dot(delta,tangent))<.76f)
+                            continue;
+                        indices[kept++]=indices[i];
+                        indices[kept++]=indices[i+1];
+                        indices[kept++]=indices[i+2];
+                    }
+                    if (kept!=indices.Count) mesh.SetTriangles(indices,0,kept,part,false);
                 }
-                mesh.SetTriangles(indices,0,kept,0,false);
                 Opened|=1<<post;
             }
 
@@ -1003,6 +1005,8 @@ namespace Siltline
             b.Paint = b.Shell ? b.Shell.sharedMaterial : friendly;
             if (data.CanAdapt)
             {
+                PrepareGlass(b.Glass);
+                PrepareGlass(b.UpperGlass);
                 DressDistrict(b);
                 b.Entry=FitDoor(b);
                 // The two-storey combined shell is only used with the roof on.
@@ -1016,6 +1020,21 @@ namespace Siltline
                     if (r!=b.Whole) b.Trim.Add(r);
             }
             return b;
+        }
+
+        readonly List<int> paneIndices=new();
+
+        void PrepareGlass(Renderer glass)
+        {
+            if (!glass || !glass.TryGetComponent<MeshFilter>(out var filter)) return;
+            var mesh=filter.sharedMesh;
+            if (!mesh || !mesh.isReadable) return;
+            if (wallVertices.Capacity<mesh.vertexCount) wallVertices.Capacity=mesh.vertexCount;
+            for (int i=0;i<mesh.subMeshCount;i++)
+            {
+                int count=(int)mesh.GetIndexCount(i);
+                if (paneIndices.Capacity<count) paneIndices.Capacity=count;
+            }
         }
 
         // Test the segment against its own building, then require support from the
@@ -1397,7 +1416,7 @@ namespace Siltline
             if (pose.Building < 0 || pose.Building >= buildings.Count) return;
             var b=buildings[pose.Building];
             b.Entry?.Pass(pose);
-            b.OpenWindow(pose.Post);
+            b.OpenWindow(pose.Post,wallVertices,paneIndices);
             if (pose.Storey>Structure.Upstairs+1.2f) ++b.OnRoof;
             else if (pose.Storey>1.2f) ++b.Upstairs;
             else ++b.Downstairs;
@@ -2215,7 +2234,7 @@ namespace Siltline
                 {
                     var b=buildings[enemy.Motion.Building];
                     b.Entry?.Pass(enemy.Motion);
-                    b.OpenWindow(enemy.Motion.Post);
+                    b.OpenWindow(enemy.Motion.Post,wallVertices,paneIndices);
                 }
                 var point=enemy.Motion.Position;
                 sightings.TryGetValue(enemy.Key,out var f);

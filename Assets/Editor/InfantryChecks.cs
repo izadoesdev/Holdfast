@@ -1437,6 +1437,17 @@ namespace Siltline.Editor
                 // These two recruits span the authored height range (0.939 to 1.061).
                 var watch=game.StageCheck(1,Role.Line,new Vector2(210,240));
                 var target=game.StageCheck(-1,Role.Line,new Vector2(230,240)).Leader;
+                int panes=view.GlassIndices(farm,false), upstairsPanes=view.GlassIndices(farm,true);
+                var sentry=watch.Leader;
+                sentry.Position=sentry.Previous=farm.Door;
+                Check(sentry.Hold(game.Map,farm,1),"glazed window refused a sentry");
+                for (int i=0;i<200 && !sentry.AtPost;i++) sentry.Step(game.Map,++entryTick);
+                Frame(farm.Center);
+                int opened=view.GlassIndices(farm,false);
+                Frame(farm.Center,0);
+                Check(sentry.AtPost && opened>0 && opened<panes && view.GlassIndices(farm,false)==opened &&
+                    view.GlassIndices(farm,true)==upstairsPanes,"opening a sash removed a second pane or changed floors");
+                sentry.Eject(game.Map);
                 float watchZ=240;
                 foreach (var model in new[]{"Barn","PostOffice","Bunker","MGNest"})
                 {
