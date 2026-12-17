@@ -1756,11 +1756,12 @@ namespace Siltline
                 f.ActionUntil=0;
             }
             bool window=PlaceAtPost(f,pose,building,fallen,f.Placed || returning,phase,dt,ref point);
+            bool newAction=(pose.Firing || pose.Throwing) && f.ActionUntil!=pose.ActionUntil;
             if (human && pose.ActionUntil!=0 && pose.Pose is not (Duty.Carrying or Duty.Assisting))
             {
                 // Body, head and both grips start to turn on the sighting.
                 // Only the actual gesture adds an impulse to the pose.
-                if ((pose.Firing || pose.Throwing) && f.ActionUntil!=pose.ActionUntil)
+                if (newAction)
                 {
                     f.ActionUntil=pose.ActionUntil;
                     f.Pulse=1;
@@ -1771,8 +1772,8 @@ namespace Siltline
                 if (pose.Throwing || pose.Speed<.22f)
                 {
                     forward=f.ActionFacing;
-                    // After ejection the overview may still be turning when the first shot is paused.
-                    if (returning && pose.Firing && !pose.Indoors && f.ClipName!=null && float.IsNegativeInfinity(f.PosedPhase))
+                    // A new shot can overtake the overview turn. Keep the bearing on repeat views.
+                    if (returning && newAction && pose.Firing && !pose.Indoors && f.ClipName!=null)
                         returning=false;
                 }
             }
@@ -1811,7 +1812,9 @@ namespace Siltline
                 f.TuckWeight=(window || leavingLow) && building.CanAdapt && !building.IsRoof(pose.Post) && !pose.Firing ?
                     Mathf.SmoothStep(1,0,Mathf.InverseLerp(.66f,.96f,Mathf.Max(rise,f.ReachWeight))) : 0;
                 if (f.TuckWeight>0) f.TuckNormal=building.Facing(pose.Post).World(0);
-                f.Pulse=Mathf.MoveTowards(f.Pulse,0,dt*(role==Role.AntiArmor ? 3.6f : 5));
+                // The detailed rig can sit out a burst in overview. Age only its previous impulse.
+                float pulseTime=!f.Placed && !newAction && f.Pulse>0 ? Mathf.Max(dt,phase-f.PosedPhase) : dt;
+                f.Pulse=Mathf.MoveTowards(f.Pulse,0,pulseTime*(role==Role.AntiArmor ? 3.6f : 5));
                 f.Contact.Sample(f,game.Map,contactBlend,building);
                 // Keep the one over-the-shoulder gesture legible even after
                 // ordinary close-up mannerisms fade with zoom.

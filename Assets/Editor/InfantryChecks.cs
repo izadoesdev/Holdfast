@@ -1884,22 +1884,70 @@ namespace Siltline.Editor
                             var sight=shoot ? Vector2.Perpendicular(afterExit.DisplayFacing) : afterExit.DisplayFacing;
                             contact.Position=guard.Position+sight*16;
                             guard.Acquire(contact,game.Ticks);
-                            if (shoot) game.StageShot(guard,contact);
-                            Frame(guard.Position,.01f);
-                            lens.orthographicSize=8;
-                            Frame(guard.Position,0);
                             var trigger=Array.Find(partsAtPost,t=>t.name=="HandR");
-                            var shown=game.FriendlyMotion(reports,0,1);
-                            Check(Drawn(lookout) && shown.Aiming && shown.Firing==shoot &&
-                                !lookout.GetComponentInChildren<Animation>()["Throw"].enabled &&
-                                Vector2.Dot(-rifle.forward.Ground(),sight)>.98f &&
-                                FieldView.GripPoint(rifle,trigger).sqrMagnitude<1e-5f &&
-                                (FieldView.GripPoint(rifle,glove)-grip).sqrMagnitude<1e-5f,
-                                "paused return kept the throw, old bearing or open grip");
-                            float pitch=rifle.forward.y;
-                            Frame(guard.Position,.05f);
-                            float change=Mathf.Abs(rifle.forward.y-pitch);
-                            Check(shoot ? change>.02f : change<.01f,"ejected guard lost or invented recoil");
+                            void CheckAim(bool firing)
+                            {
+                                var shown=game.FriendlyMotion(reports,0,1);
+                                Check(Drawn(lookout) && shown.Aiming && shown.Firing==firing &&
+                                    !lookout.GetComponentInChildren<Animation>()["Throw"].enabled &&
+                                    Vector2.Dot(-rifle.forward.Ground(),sight)>.98f &&
+                                    FieldView.GripPoint(rifle,trigger).sqrMagnitude<1e-5f &&
+                                    (FieldView.GripPoint(rifle,glove)-grip).sqrMagnitude<1e-5f,
+                                    "paused return kept the throw, old bearing or open grip");
+                            }
+                            void CheckReturn(bool firing)
+                            {
+                                Frame(guard.Position,.01f);
+                                lens.orthographicSize=8;
+                                Frame(guard.Position,0);
+                                CheckAim(firing);
+                                float pitch=rifle.forward.y;
+                                Frame(guard.Position,.05f);
+                                float change=Mathf.Abs(rifle.forward.y-pitch);
+                                Check(firing ? change>.02f : change<.01f,"ejected guard lost or invented recoil");
+                                CheckAim(firing);
+                                var heldKick=rifle.rotation;
+                                lens.orthographicSize=50;
+                                Frame(guard.Position,0);
+                                lens.orthographicSize=8;
+                                Frame(guard.Position,0);
+                                CheckAim(firing);
+                                Check(Quaternion.Angle(rifle.rotation,heldKick)<.2f,"paused zoom restarted recoil");
+                            }
+                            // Give successive rounds distinct gesture expiries on the fixed simulation clock.
+                            void FireRound(int intervalsAgo)
+                            {
+                                game.StageShot(guard,contact);
+                                guard.FireUntil-=intervalsAgo*Person.BurstInterval;
+                            }
+                            if (shoot) FireRound(2);
+                            CheckReturn(shoot);
+                            if (shoot)
+                            {
+                                // The latest round turns toward a new bearing before the next close view.
+                                lens.orthographicSize=50;
+                                float interval=Person.BurstInterval*Skirmish.Step;
+                                Frame(guard.Position,interval);
+                                FireRound(1);
+                                Frame(guard.Position,interval-Skirmish.Step);
+                                guard.Facing=sight;
+                                sight=afterExit.DisplayFacing;
+                                guard.TurnOnFoot(sight);
+                                contact.Position=guard.Position+sight*16;
+                                guard.Acquire(contact,game.Ticks);
+                                Frame(guard.Position,Skirmish.Step);
+                                FireRound(0);
+                                CheckReturn(true);
+
+                                // Leave at peak recoil and let an entire burst expire unseen.
+                                lens.orthographicSize=50;
+                                FireRound(1);
+                                Frame(guard.Position,interval);
+                                FireRound(0);
+                                Frame(guard.Position,Person.FireGestureTicks*Skirmish.Step);
+                                guard.FireUntil=game.Ticks;
+                                CheckReturn(false);
+                            }
                         }
                         if (role==Role.Drone)
                         {
