@@ -37,7 +37,7 @@ namespace Siltline
                 }
                 w=new WoundTrace { Active=true, Key=f.Person.Key, Tick=pose.InjuryTick, Last=at,
                     Head=pose.HeadImpact, Loss=pose.LimbLoss, NextDrop=pose.InjuryTick+6 };
-                if (!hit || pose.Indoors || age<0 || age>5) return;
+                if (!hit || pose.Indoors || pose.InjuryIndoors || age<0 || age>5) return;
                 var along=pose.ImpactDirection==Vector2.zero ? pose.Facing : pose.ImpactDirection;
                 bool down=pose.Health is Condition.Dead or Condition.Unable;
                 if (draw && f.Placed && f.Missing==0)

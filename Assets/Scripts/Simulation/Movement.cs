@@ -18,7 +18,7 @@ namespace Siltline
         internal readonly int DamageTick;
         internal readonly bool Loaded, Transferring, BusDeployed;
         internal readonly int InjuryTick;
-        internal readonly bool HeadImpact;
+        internal readonly bool HeadImpact, InjuryIndoors;
         public readonly LostLimb LimbLoss;
         internal readonly Vector2 ImpactDirection;
         internal readonly Weapon ImpactWeapon;
@@ -61,6 +61,7 @@ namespace Siltline
             Health = actor.Health;
             InjuryTick = actor.InjuryTick;
             HeadImpact = actor.HeadImpact;
+            InjuryIndoors = actor.InjuryIndoors;
             LimbLoss = actor.LimbLoss;
             ImpactDirection = actor.ImpactDirection;
             ImpactWeapon = actor.ImpactWeapon;

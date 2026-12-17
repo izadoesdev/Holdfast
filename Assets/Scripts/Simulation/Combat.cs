@@ -696,13 +696,13 @@ namespace Siltline
             if (!Mobile) return;
             Wound(severe,tick,source);
             if (!Team.Stats.Human) return;
+            // A fatal indoor hit moves the casualty outside before the view samples it.
+            if (tick>=0) SetInjuryCue(tick,direction,head);
             if (Injuries>=4 || (severe && fate<.32f) || (Health==Condition.Unable && Injuries>=2 && fate<.18f))
                 Die(map);
-            if (tick<0) return;
-            SetInjuryCue(tick,direction,head);
             // Presentation only. Never consume another simulation roll, or
             // leave a limb behind for someone who could receive aid and walk.
-            if (blast && severe && !head && Health==Condition.Dead)
+            if (tick>=0 && blast && severe && !head && Health==Condition.Dead)
             {
                 uint variation=PersonalKit.MixKey(unchecked((uint)(Key*31+tick)));
                 LimbLoss=(LostLimb)(1+(variation&3));

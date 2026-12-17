@@ -100,7 +100,7 @@ namespace Siltline
         public Condition Health;
         // Presentation only. A timed transition without a push is not a direct hit.
         internal int InjuryTick = -1;
-        internal bool HeadImpact;
+        internal bool HeadImpact, InjuryIndoors;
         public LostLimb LimbLoss { get; private set; }
         internal Vector2 ImpactDirection;
 
@@ -108,6 +108,7 @@ namespace Siltline
         {
             InjuryTick = tick;
             HeadImpact = head;
+            InjuryIndoors = tick>=0 && Inside;
             LimbLoss = LostLimb.None;
             ImpactDirection = direction.normalized;
         }

@@ -944,6 +944,16 @@ namespace Siltline.Editor
                 game.Detonate(guard.Position,1);
                 Check(guard.Strain>0 && (model=="Bunker" ? guard.Injuries==0 && guard.DiveUntil==0 : guard.Injuries==1),
                     model+" ignored its overhead cover during a mortar burst");
+                if (model=="Bunker")
+                {
+                    guard.ResolveInjury(map,false,1,1,Vector2.right,blast:true);
+                    guard.ReceiveAid(1);
+                    Check(guard.Mobile && !guard.InjuryIndoors && guard.InjuryTick<0,"aid retained an indoor hit");
+                    guard.ResolveInjury(map,true,0,2,Vector2.right,blast:true);
+                    var loss=new Motion(guard,1,2);
+                    Check(loss.Dead && !loss.Indoors && loss.InjuryIndoors && loss.InjuryTick==2 &&
+                        loss.ImpactDirection==Vector2.right,"ejection replayed a fatal hit outside or lost the fall direction");
+                }
                 return;
             }
             var face=house.Facing(guard.Post);
