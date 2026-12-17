@@ -1020,7 +1020,8 @@ namespace Siltline.Editor
                 var end=point.World(b.Plan.top+.04f);
                 var hit=SameShot(map,start,end);
                 var toss=ShotPath.Toss(map,start,end,Vector3.up*14);
-                Check(hit.Wall==b && hit.Normal.y>0 && toss.Wall==b && (hit.Point-toss.Point).magnitude<.001f,
+                Check(hit.Wall==b && hit.Normal.y>0 && toss.Wall==b && (hit.Point-toss.Point).magnitude<.001f &&
+                    ShotPath.Crosses(map,b,start,end,true),
                     "descending shot and throw disagreed at the rotated roof edge on "+model);
                 if (model=="Inn")
                 {
@@ -1029,7 +1030,8 @@ namespace Siltline.Editor
                         "overhanging eave stopped shots beyond the gallery");
                 }
                 b.Integrity=.42f;
-                Check(!SameShot(map,start,end).Blocked,"roof sealed the torn corner on "+model);
+                Check(!SameShot(map,start,end).Blocked && !ShotPath.Crosses(map,b,start,end,true),
+                    "roof sealed the torn corner on "+model);
                 b.Integrity=1;
                 Check(SameShot(map,start,end).Point.Equals(hit.Point),"repair did not restore the roof on "+model);
             }
@@ -1078,7 +1080,9 @@ namespace Siltline.Editor
             {
                 var hit=ShotPath.First(map,P(x,8),P(x,0));
                 float depth=x==.52f ? 1.795f : 1.68f;
-                Check(hit.Wall==bunker && (hit.Point-P(x,depth*scale)).sqrMagnitude<.000001f,
+                // The back wall is tested first. A jamb must still win the nearer impact.
+                Check(ShotPath.Crosses(map,bunker,P(x,8),P(x,1.74f*scale))==(x==.52f) &&
+                    hit.Wall==bunker && hit.Normal.y==0 && (hit.Point-P(x,depth*scale)).sqrMagnitude<.000001f,
                     "bunker slit lost its recess or opened through the wall");
             }
             var a=P(0,10);
