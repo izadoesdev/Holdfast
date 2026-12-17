@@ -122,7 +122,7 @@ class Workwear:
                     h.hull([(1.762,.028,.178,.01,s*.065,-.012),
                             (1.806,.022,.12,.009,s*.065,-.012),
                             (1.818,.016,.093,.007,s*.065,-.012)],"trim")
-        elif self.role=="Scout":
+        elif role=="Scout":
             with option(h,"Face",(0,2,5,7,9,11)):
                 headwear(h,kit,"Survey peak")
                 panel(h,(0,1.781,-.009),.096,.092,role,rotation(90))
