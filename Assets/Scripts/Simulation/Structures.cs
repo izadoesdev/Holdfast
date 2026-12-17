@@ -695,13 +695,14 @@ namespace Siltline
             }
         }
 
-        // A report names a place, never a live occupant. If that place was a
-        // window, test the matching openings on the public plan, not its holders.
-        internal int Response(Person p,Battlefield map,(Vector2 point,Profile stats,Vector2 facing) report)
+        // Stacked windows can share a footprint. Use only the witnessed opening
+        // when known, never the opposing building's current occupants.
+        internal int Response(Person p,Battlefield map,(Vector2 point,Profile stats,Vector2 facing,int post) report)
         {
             if (Contested || Service!=null || Collapsed) return -1;
-            var (point,stats,facing)=report;
+            var (point,stats,facing,post)=report;
             var into=map.StructureAt(point,0);
+            if (post>=0 && (into==null || !into.HasPort(post) || into.Post(post)!=point)) return -1;
             bool directed=p.DirectedTarget.HasValue;
             // Reports carry a profile but no posture. Only a fresh look can
             // replace this estimate with the person's current stance.
@@ -710,14 +711,16 @@ namespace Siltline
             {
                 float reach=Look.Reach(watcher,this,Storey(i));
                 var at=Window(i);
-                bool InReach(float distanceSquared,Structure room=null,int post=-1) =>
-                    (!directed || distanceSquared<=watcher.RangeSquared) && Look.InReach(distanceSquared,reach,room,post);
+                bool InReach(float distanceSquared,Structure room=null,int opening=-1) =>
+                    (!directed || distanceSquared<=watcher.RangeSquared) && Look.InReach(distanceSquared,reach,room,opening);
+                bool Through(int j) => InReach((into.Window(j)-at).sqrMagnitude,into,j) &&
+                    Look.Through(map,this,i,point,height,into,j);
+                if (post>=0) return Through(post);
                 if (into==null || into.Collapsed)
                     return InReach((point-at).sqrMagnitude) &&
                         Look.Through(map,this,i,point,height,launch:Look.LaunchAt(watcher,stats,facing));
                 for (int j=0;j<into.posts.Length;j++)
-                    if (into.Post(j)==point && InReach((into.Window(j)-at).sqrMagnitude,into,j) &&
-                        Look.Through(map,this,i,point,height,into,j)) return true;
+                    if (into.Post(j)==point && Through(j)) return true;
                 return false;
             }
 
@@ -796,7 +799,7 @@ namespace Siltline
             return best;
         }
 
-        internal int Round(Person p,Battlefield map,int tick,(Vector2 point,Profile stats,Vector2 facing)? report)
+        internal int Round(Person p,Battlefield map,int tick,(Vector2 point,Profile stats,Vector2 facing,int post)? report)
         {
             if (Contested || tick<nextRelief || Service!=null || Collapsed) return -1;
             int best=report.HasValue ? Response(p,map,report.Value) : Patrol(p,map,tick);
@@ -1331,14 +1334,14 @@ namespace Siltline
             }
         }
 
-        (Vector2 point,Profile stats,Vector2 facing)? WatchReport(int tick)
+        (Vector2 point,Profile stats,Vector2 facing,int post)? WatchReport(int tick)
         {
             if (DirectedTarget is Sighting priority)
-                return (priority.Position,priority.Stats,priority.Facing);
+                return (priority.Position,priority.Stats,priority.Facing,priority.Post);
             if (Seen is Sighting direct && tick-direct.At<ContactMemory)
-                return (direct.Position,direct.Stats,direct.Facing);
-            if (tick<pressureUntil && !Building.Contains(danger)) return (danger,null,default);
-            if (RecentReport(tick) is Sighting report) return (report.Position,report.Stats,report.Facing);
+                return (direct.Position,direct.Stats,direct.Facing,direct.Post);
+            if (tick<pressureUntil && !Building.Contains(danger)) return (danger,null,default,-1);
+            if (RecentReport(tick) is Sighting report) return (report.Position,report.Stats,report.Facing,report.Post);
             return null;
         }
 
@@ -1406,7 +1409,7 @@ namespace Siltline
                 if (turning && Duty==Duty.Holding && !Meeting && !exiting && CanChangeWatch(tick) &&
                     DirectedTarget is Sighting order)
                 {
-                    int other=Building.Response(this,map,(order.Position,order.Stats,order.Facing));
+                    int other=Building.Response(this,map,(order.Position,order.Stats,order.Facing,order.Post));
                     if (other>=0 && other!=relief) BeginRound(other);
                     else if (other<0 && relief>=0)
                     {

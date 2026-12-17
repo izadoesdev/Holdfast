@@ -20,6 +20,7 @@ namespace Siltline.Editor
             Openings();
             SteepAngles();
             DirectedWatch();
+            StackedWindows();
             LauncherWatch();
             WindowLaunch();
             MarkedTransport();
@@ -128,7 +129,7 @@ namespace Siltline.Editor
             guard.Track(map,++tick);
             Require(guard.Target==null && !new Look(visitor,tick,true).Sees(map,guard) &&
                 !Look.Through(map,house,guard.Post,near,1.59f,planning:.5f),"looked through the parapet");
-            int better=house.Response(guard,map,(near,visitor.Team.Stats,visitor.Facing));
+            int better=house.Response(guard,map,(near,visitor.Team.Stats,visitor.Facing,-1));
             Require(better>=0 && house.Storey(better)==0 && Look.Through(map,house,better,near,1.59f),
                 "missed a lower angle below the parapet");
 
@@ -181,7 +182,7 @@ namespace Siltline.Editor
             {
                 var report=new Sighting(90,tick,"Spotter",at,-normal,Role.Line);
                 team.ForcedTarget=directed ? report : null;
-                return house.Response(p,map,(at,report.Stats,report.Facing));
+                return house.Response(p,map,(at,report.Stats,report.Facing,report.Post));
             }
             for (int i=1;i<=2;i++)
             {
@@ -211,6 +212,57 @@ namespace Siltline.Editor
             for (int i=0;i<200 && !p.AtPost;i++) p.Step(map,++tick);
             Require(p.AtPost && p.Post==closer && p.NextCheck==tick+1 && p.Target==null && Choose(edge)<0,
                 "moved again or acquired a target from the order alone");
+        }
+
+        static void StackedWindows()
+        {
+            var layout=WatchLayout();
+            var across=layout.props[0];
+            across.z-=8+2*Architecture.Find(across.model).z;
+            layout.props=new[]{layout.props[0],across};
+            var map=new Battlefield(layout);
+            var home=map.StructureAt(layout.props[0].Point);
+            var away=map.StructureAt(across.Point);
+            home.Fortification=away.Fortification=Structure.Fortified;
+            int tick=0;
+            (Person low,Person high) Staff(Structure house,int side,Vector2 bearing)
+            {
+                var team=new Section(0,side,Role.Line,"Watch",house.Door,-1,map,side>0 ? 10 : 30);
+                team.DirectFire(tick,new Sighting(90,tick,"Street",bearing,Vector2.zero,Role.Line));
+                for (int i=0;i<2;i++)
+                {
+                    var member=team.People[i];
+                    member.Position=member.Previous=house.Door;
+                    Require(member.Hold(map,house,1),"street watch refused");
+                    for (int j=0;j<400 && !member.AtPost;j++) member.Step(map,++tick);
+                    Require(member.AtPost && member.Lift==i*Structure.Upstairs,"missing street lookout");
+                }
+                team.DirectFire(tick);
+                return (team.People[0],team.People[1]);
+            }
+            var own=Staff(home,1,away.Post(1));
+            var enemy=Staff(away,-1,home.Post(0));
+            var p=own.low;
+            var down=new Look(p,tick);
+            Require(enemy.low.Position==enemy.high.Position && down.Sees(map,enemy.low) && !down.Sees(map,enemy.high) &&
+                new Look(own.high,tick).Sees(map,enemy.high),"street slits did not separate the two floors");
+            int lower=enemy.low.Post;
+            enemy.low.LeaveRoom(map);
+            for (int i=0;i<200 && enemy.low.Inside;i++) enemy.low.Step(map,++tick);
+            own.high.See(enemy.high,tick);
+            var upper=own.high.Seen.Value;
+            Require(away.Holders[lower]==null && upper.Post==enemy.high.Post,"missing witnessed floor or vacant downstairs");
+            p.Team.DirectFire(tick,upper);
+            int Choose(Person guard,Sighting s) => home.Response(guard,map,(s.Position,s.Stats,s.Facing,s.Post));
+            var unknown=new Sighting(upper.Key,tick,"Street",upper.Position,upper.Facing,upper.Shape);
+            Require(Choose(own.high,upper)<0 && unknown.Post<0 && Choose(p,unknown)<0,
+                "lost a clear angle or rejected a position-only report");
+            p.Step(map,++tick);
+            Require(p.Relief>=0 && home.Storey(p.Relief)==Structure.Upstairs && p.Target==null,
+                "an empty downstairs window hid the marked upstairs contact");
+            for (int i=0;i<400 && !p.AtPost;i++) p.Step(map,++tick);
+            Require(p.AtPost && p.Lift==Structure.Upstairs && p.Target==null && new Look(p,tick).Sees(map,enemy.high),
+                "failed to gain a real view from a second upstairs window");
         }
 
         static void LauncherWatch()
@@ -290,7 +342,7 @@ namespace Siltline.Editor
             var road=house.Port(escort.Post)+normal*40;
             var ifv=game.StageCheck(1,Role.IFV,road).Leader;
             ifv.NextRound=int.MaxValue;
-            Require(!house.Faces(p.Post,road) && house.Response(p,game.Map,(road+normal*60,ifv.Team.Stats,ifv.Facing))<0,
+            Require(!house.Faces(p.Post,road) && house.Response(p,game.Map,(road+normal*60,ifv.Team.Stats,ifv.Facing,-1))<0,
                 "launcher abandoned the other wall for a distant IFV already under watch");
             p.Facing=(ifv.Position-p.Position).normalized;
             p.NextCheck=game.Ticks+1;
@@ -303,7 +355,7 @@ namespace Siltline.Editor
             var along=Vector2.Perpendicular(normal);
             if (Vector2.Dot(along,p.Aperture-house.Center)>0) along=-along;
             var edge=p.Aperture+normal*69+along*30;
-            int closer=house.Response(p,game.Map,(edge,ifv.Team.Stats,ifv.Facing));
+            int closer=house.Response(p,game.Map,(edge,ifv.Team.Stats,ifv.Facing,-1));
             Require(house.Faces(p.Post,edge) && (edge-p.Aperture).sqrMagnitude>p.RangeSquared &&
                 closer>=0 && (edge-house.Window(closer)).sqrMagnitude<=p.RangeSquared,
                 "launcher kept a distant view despite an open window in range");
