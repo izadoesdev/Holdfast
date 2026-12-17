@@ -185,6 +185,7 @@ namespace Siltline.Editor
 
         static void Territory()
         {
+            MovingFront();
             Require(FieldHud.ControlFade(62,0,1)==0 && FieldHud.ControlFade(120,0,1)==0,
                 "control covered the field as soon as unit counters appeared");
             float first=FieldHud.ControlFade(300,0,1f/60);
@@ -221,6 +222,33 @@ namespace Siltline.Editor
             var switched=FieldHud.NextFront(entering,0,0,.5f,switched:true);
             Require(FieldHud.Zone(switched.b,switched.a)==0 && FieldHud.Zone(switched.r,switched.g)==0,
                 "the next viewer inherited the previous observer's frontier");
+        }
+
+        static void MovingFront()
+        {
+            const int width=27, height=9;
+            var history=new FieldHud.ControlHistory(width,height);
+            var cost=new byte[width*height];
+            Array.Fill(cost,(byte)5);
+            int end=cost.Length-1;
+            var reports=new List<(int cell,int strength)>{(0,188),(0,156),(end,-180)};
+            history.Survey(cost,ref reports);
+            // Eight diagonals cost seven each, then eighteen straight steps cost five.
+            Require(history.Strength[end]==(42,180) && history.Strength[0]==(188,34),
+                "control failed to cross the map in both directions");
+            reports.Clear();
+            reports.Add((0,156));
+            history.Survey(cost,ref reports);
+            Require(history.Strength[end]==(10,0) && history.Strength[0]==(156,0),
+                "expired reports still extended or contested control");
+
+            history.Reset();
+            for (int i=8;i<cost.Length;i+=width) cost[i]=255;
+            reports.Clear();
+            reports.Add((end,-180));
+            history.Survey(cost,ref reports);
+            Require(history.Strength[0]==(0,0) && history.Strength[end]==(0,180),
+                "a new district inherited control or spread it over water");
         }
 
         static void Flags(Skirmish game)
