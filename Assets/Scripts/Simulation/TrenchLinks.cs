@@ -158,14 +158,14 @@ namespace Siltline
         Vector2 Point(Vector2Int key) => key==root ? origin : (Vector2)key/SamplesPerMetre;
 
         internal bool Next(Battlefield map,out Vector2Int key,out Vector2 point,RoadUser obstacle=null,Vector2? body=null,
-            bool floorOnly=false)
+            bool floorOnly=false,int stride=1)
         {
             if (!frontier.TryDequeue(out key)) { point=default; return false; }
             point=Point(key);
             for (int y=-1;y<=1;y++)
             for (int x=-1;x<=1;x++)
             {
-                var near=key+new Vector2Int(x,y);
+                var near=key+new Vector2Int(x*stride,y*stride);
                 if (parent.ContainsKey(near)) continue;
                 var end=Point(near);
                 if (floorOnly ? !OnFloor(map,point,end) : !Open(map,point,end,obstacle,body)) continue;
@@ -256,23 +256,137 @@ namespace Siltline
             while (Next(map,out var key,out var point,obstacle,body))
             {
                 if ((point-from).sqrMagnitude>join*join || !Open(map,from,point,obstacle,body)) continue;
-                if (path==null) return true;
-                path.Clear();
-                while (key!=root)
-                {
-                    key=parent[key];
-                    var next=Point(key);
-                    if (!Open(map,from,next,obstacle,body))
-                    {
-                        path.Add(point);
-                        from=point;
-                    }
-                    point=next;
-                }
-                path.Add(to);
+                if (path!=null) Trace(map,from,key,path,obstacle,body);
                 return true;
             }
             return false;
+        }
+
+        void Trace(Battlefield map,Vector2 from,Vector2Int key,List<Vector2> path,RoadUser obstacle=null,Vector2? body=null)
+        {
+            path.Clear();
+            var point=Point(key);
+            while (key!=root)
+            {
+                key=parent[key];
+                var next=Point(key);
+                if (!Open(map,from,next,obstacle,body))
+                {
+                    path.Add(point);
+                    from=point;
+                }
+                point=next;
+            }
+            path.Add(origin);
+        }
+
+        readonly List<Vector2> span=new(), approach=new();
+
+        static Vector2 Landing(Battlefield map,Vector2 at,float reach)
+        {
+            if (map.CutWeight(at)>=Battlefield.TrenchFloor) return at;
+            float nearest=reach*reach;
+            var landing=at;
+            foreach (var (a,b) in map.Cuts)
+            {
+                var point=Battlefield.NearestOnLine(at,a,b);
+                float gap=(point-at).sqrMagnitude;
+                if (gap>=nearest || !map.Routes.Free(point,Travel.Foot)) continue;
+                landing=point;
+                nearest=gap;
+            }
+            return landing;
+        }
+
+        // A runner can leave the cut early. Remember the closest reachable
+        // floor on this side if the other landing is beyond a gap.
+        bool RunnerSpan(Battlefield map,Vector2 start,Vector2 end,Vector2 goal,int budget)
+        {
+            span.Clear();
+            if (Open(map,end,start))
+            {
+                span.Add(end);
+                span.Add(start);
+                return true;
+            }
+            Begin(start);
+            var nearest=root;
+            float gap=(goal-start).sqrMagnitude;
+            // Sample every half metre and bound the work by the length of the trip.
+            while (budget-- > 0 && Next(map,out var key,out var point,stride:2))
+            {
+                if ((point-end).sqrMagnitude<.5f && Open(map,end,point))
+                {
+                    Trace(map,end,key,span);
+                    span.Insert(0,end);
+                    return true;
+                }
+                float distance=(point-goal).sqrMagnitude;
+                if (distance>=gap) continue;
+                nearest=key;
+                gap=distance;
+            }
+            if (nearest!=root)
+            {
+                var stop=Point(nearest);
+                Trace(map,stop,nearest,span);
+                span.Insert(0,stop);
+            }
+            return false;
+        }
+
+        // Start at either end. A disconnected ring, an unfinished spur or a
+        // closed bend can still leave a useful stretch on the other side.
+        internal bool RunnerPath(Battlefield map,Vector2 from,Vector2 to,List<Vector2> path,
+            out (Vector2 entry,Vector2 exit) link)
+        {
+            link=default;
+            float direct=Vector2.Distance(from,to);
+            var nav=map.Routes;
+            if (direct<3 || !nav.Free(from,Travel.Foot) || !nav.Free(to,Travel.Foot)) return false;
+            var entry=Landing(map,from,direct);
+            var exit=Landing(map,to,direct);
+            if (entry==exit || map.CutWeight(entry)<Battlefield.TrenchFloor ||
+                map.CutWeight(exit)<Battlefield.TrenchFloor) return false;
+
+            bool Join(Vector2 a,Vector2 b,bool first,ref float cost)
+            {
+                if (a==b) return true;
+                approach.Clear();
+                if (nav.OpenSegment(a,b,Travel.Foot)) approach.Add(b);
+                else if (!nav.TryFootDetour(a,b,approach)) return false;
+                cost+=Vector2.Distance(a,approach[0])+Assignment.PathLength(approach);
+                if (first) span.InsertRange(0,approach);
+                else span.AddRange(approach);
+                return true;
+            }
+
+            // A metre exposed costs twice a metre in cover. Keep the open
+            // walk when the detour saves less than a metre of exposure.
+            float best=direct-1;
+            bool found=false;
+            int budget=Mathf.CeilToInt(direct*16);
+            for (int side=0;side<2;side++)
+            {
+                bool joined=side==0 ? RunnerSpan(map,exit,entry,from,budget) : RunnerSpan(map,entry,exit,to,budget);
+                if (span.Count==0) continue;
+                if (side!=0) span.Reverse();
+                float cost=Assignment.PathLength(span)*.5f;
+                var enter=span[0];
+                var leave=span[^1];
+                span.RemoveAt(0);
+                if (cost+Vector2.Distance(from,enter)+Vector2.Distance(leave,to)<best &&
+                    Join(from,enter,true,ref cost) && Join(leave,to,false,ref cost) && cost<best)
+                {
+                    best=cost;
+                    path.Clear();
+                    path.AddRange(span);
+                    link=(enter,leave);
+                    found=true;
+                }
+                if (joined) break;
+            }
+            return found;
         }
     }
 
@@ -287,18 +401,47 @@ namespace Siltline
     internal sealed partial class Person
     {
         bool trenchRoute;
+        (Vector2 entry,Vector2 exit)? runnerCut;
         (int cuts,int foot) triedTrench;
         int postOrder=-1;
         bool OwnPost => postOrder==LastOrder || Team.TrenchOrder==LastOrder && Goal==MarchGoal;
         internal bool FollowingTrench => trenchRoute && Walking;
 
-        void FollowTrench()
+        void FollowTrench(bool covered=true)
         {
             cursor=0;
             tailCursor=-1;
-            trenchRoute=InPassage=true;
+            trenchRoute=InPassage=covered;
             Leg=(steps[0]-Position).normalized;
             Blocker=null;
+        }
+
+        bool RunningErrand => Posting==PostDuty.Runner && Errand!=RunnerLeg.None && ErrandOrder==LastOrder;
+
+        bool RunnerRoute(Battlefield map,Vector2 point)
+        {
+            triedTrench=(map.Cuts.Count,map.Routes.RevisionOf(Travel.Foot));
+            // After a sustained jam, let the ordinary foot planner go around it.
+            if (map.Cuts.Count==0 || Delayed) return false;
+            Team.TrenchPaths ??= new TrenchWalk();
+            if (!Team.TrenchPaths.RunnerPath(map,Position,point,steps,out var link)) return false;
+            runnerCut=link;
+            FollowTrench(Position==link.entry);
+            return true;
+        }
+
+        // A body or vehicle can force a different bend. Preserve the open
+        // walk from the end of the boards to the actual door.
+        bool PassInTrench(Battlefield map,RoadUser obstacle=null,Vector2? body=null)
+        {
+            if (runnerCut is not {} link)
+                return Team.TrenchPaths.Plan(map,Position,destination,steps,obstacle,body);
+            int end=steps.IndexOf(link.exit,cursor);
+            bypass ??= new(12);
+            if (end<0 || !Team.TrenchPaths.Plan(map,Position,link.exit,bypass,obstacle,body)) return false;
+            steps.RemoveRange(0,end+1);
+            steps.InsertRange(0,bypass);
+            return true;
         }
 
         // InTrench describes a stationary pose. Check the actual ground
@@ -306,7 +449,14 @@ namespace Siltline
         bool UseTrenchRoute(Battlefield map,Vector2 point,Duty next)
         {
             trenchRoute=false;
+            runnerCut=null;
             triedTrench=default;
+            if (next==Duty.Moving && RunningErrand)
+            {
+                if (!RunnerRoute(map,point)) return false;
+                Duty=next;
+                return true;
+            }
             bool exact=ExactFootStop(point,next);
             if (!exact && (next!=Duty.Moving || point!=Goal || !OnMarch)) return false;
             if (map.CutWeight(Position)<Battlefield.TrenchFloor) return false;

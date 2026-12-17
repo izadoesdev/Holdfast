@@ -18,6 +18,7 @@ namespace Siltline.Editor
             ConstructionCrossing(flat);
             BarrierDetour(flat);
             TrenchShift();
+            RunnerTrip(flat);
             Approach(flat);
             MarchSurface(flat);
             Recovery(flat);
@@ -371,6 +372,62 @@ namespace Siltline.Editor
                 walker.Step(map,rescueTick);
             }
             Check(walker.FollowingTrench && walker.Destination==north,"forgot the post when the bend reopened");
+        }
+
+        static void RunnerTrip(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            var map=game.Map;
+            var nav=map.Routes;
+            var center=new Vector2(25.5f,155.5f);
+            game.Complete(new Assignment { Type=Works.Outpost, Side=1, Start=center, End=center });
+            var post=game.Sites[^1];
+            var door=post.Host.Door;
+            var pickup=center+Vector2.right*42;
+            var runner=new Section(100,1,Role.Line,"Runner",door,-1,map,1000).Leader;
+            runner.Position=runner.Previous=door;
+            runner.Team.Garrison=post.Host;
+            runner.PostedAt=post;
+            runner.Posting=PostDuty.Runner;
+            runner.ErrandOrder=runner.Team.LastOrder=1;
+            runner.Errand=RunnerLeg.Leaving;
+            Check(nav.OpenSegment(door,pickup,Travel.Foot) && runner.Accept(map,pickup,1),"runner refused a clear trip");
+            runner.Errand=RunnerLeg.Outbound;
+
+            // Dig after dispatch. The bend leaves both doors off the floor.
+            var corner=center+Vector2.right*12;
+            var bend=corner+Vector2.up*4;
+            map.Excavate(map.TrenchHubs.Find(h=>h.Center==center).Port(1),corner);
+            map.Excavate(corner,bend);
+            map.Excavate(bend,bend+Vector2.right*22);
+            var crossing=bend+Vector2.right*12;
+            int tick=0;
+            void Walk(Vector2 goal)
+            {
+                float covered=0;
+                bool through=false;
+                for (int i=0;i<900 && runner.Walking;i++)
+                {
+                    if (goal==door && i==Production.TicksPerSecond) nav.Scenery(crossing,1.5f,Travel.Foot,true);
+                    nav.NewTick(++tick);
+                    runner.Previous=runner.Position;
+                    runner.CheckPassage(nav);
+                    runner.Step(map,tick);
+                    float step=Vector2.Distance(runner.Previous,runner.Position);
+                    Check(step<.5f && nav.OpenSegment(runner.Previous,runner.Position,Travel.Foot),
+                        "runner jumped or crossed a closed passage");
+                    if (TrenchWalk.OnFloor(map,runner.Previous,runner.Position)) covered+=step;
+                    through|=(runner.Position-crossing).sqrMagnitude<1;
+                }
+                Check((runner.Position-goal).sqrMagnitude<.02f && covered>24 && through,
+                    "runner missed the bend or the door: "+runner.Trace(nav));
+            }
+            Walk(pickup);
+            runner.Errand=RunnerLeg.Returning;
+            Check(runner.Hold(map,post.Host,1),"runner refused the return trip");
+            nav.Scenery(crossing,1.5f,Travel.Foot,false);
+            Walk(door);
+            Check(runner.Inside,"runner did not enter the outpost");
         }
 
         static void ConstructionCrossing(Vale flat)

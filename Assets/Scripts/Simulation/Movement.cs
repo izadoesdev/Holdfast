@@ -1200,7 +1200,7 @@ namespace Siltline
             // search so the bypass can go either way around that turn.
             if (FollowingTrench)
             {
-                if (Team.TrenchPaths.Plan(map,Position,destination,steps,body:Blocker.Previous))
+                if (PassInTrench(map,body:Blocker.Previous))
                 {
                     FollowTrench();
                     detourAt=nextBypass;
@@ -1558,7 +1558,7 @@ namespace Siltline
                         // A parked vehicle can block a connected floor temporarily.
                         // Keep the route and its progress deadline if no bypass fits.
                         if (!driver.BlocksStep(Position,steps[cursor])) continue;
-                        if (Team.TrenchPaths.Plan(map,Position,destination,steps,driver)) FollowTrench();
+                        if (PassInTrench(map,driver)) FollowTrench();
                         detourAt=tick+40;
                         continue;
                     }
@@ -1999,6 +1999,9 @@ namespace Siltline
                 if (!AwaitingPostRoute) StartFootOrder(nav);
                 return;
             }
+            if (Walking && Duty==Duty.Moving && RunningErrand && (tick+Key)%Production.TicksPerSecond==0 && nav.Spare &&
+                triedTrench!=(map.Cuts.Count,nav.RevisionOf(mode)) && RunnerRoute(map,destination))
+                plannedAt=triedTrench.foot;
             bool walking = Walking;
             int revision = walking ? nav.RevisionOf(mode) : plannedAt;
             if (plannedAt != revision && nav.Spare)
@@ -2301,7 +2304,7 @@ namespace Siltline
             }
             // Cut corners whenever the waypoint after next is in clear sight, so
             // a borrowed or grid-shaped path straightens out as people walk it.
-            if (mode==Travel.Foot && !FollowingTrench && tick>=detourAt && cursor+1<steps.Count &&
+            if (mode==Travel.Foot && !FollowingTrench && runnerCut==null && tick>=detourAt && cursor+1<steps.Count &&
                 ((steps[cursor]-Position).sqrMagnitude<6 || (tick+Key)%5==0) &&
                 nav.Cruise(Position,steps[cursor+1],mode) &&
                 (detourAt==0 || nav.ParkedClear(Position,steps[cursor+1],mode))) ++cursor;
@@ -2462,7 +2465,15 @@ namespace Siltline
                 RoundHull(nav,hull);
             }
             candidate = clear;
-            if (reached && candidate==next) ++cursor;
+            if (reached && candidate==next)
+            {
+                ++cursor;
+                if (runnerCut is {} link)
+                {
+                    if (next==link.entry) trenchRoute=true;
+                    if (next==link.exit) { trenchRoute=false; runnerCut=null; }
+                }
+            }
             Velocity = (candidate-Position)/Skirmish.Step;
             // A push out of a vehicle's way is not a stride: kept as velocity
             // it would slide the walker on at that speed for several ticks.
