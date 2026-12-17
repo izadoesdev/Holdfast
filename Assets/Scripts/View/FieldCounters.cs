@@ -223,7 +223,8 @@ namespace Siltline
                 float rise = 0;
                 bool following=t.LabelVisible && !fresh;
                 var lastLabel=t.Label;
-                t.LabelVisible = t.Shown && wideness < 1 && Place(t.World+Vector3.up*1.1f,out t.Label);
+                float labelHeight=g.Role==Role.Mole ? 2.6f : 1.1f;
+                t.LabelVisible = t.Shown && wideness < 1 && Place(t.World+Vector3.up*labelHeight,out t.Label);
                 // When a unit brakes the smoothed centre still has momentum.
                 // Follow its actual screen travel, closing any lag at a steady pace.
                 if (following && t.LabelVisible)

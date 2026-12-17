@@ -18,8 +18,8 @@ EDITOR_MODELS = ROOT / "Assets" / "Editor" / "Models"
 
 # Keep these in the editable libraries and portrait sheets without writing Unity FBXs.
 AUTHORING_ONLY = {"Scout", "RivalScout", "FreeScout", "Specialist", "RivalSpecialist",
-                  "Engineer", "RivalEngineer", "FreeEngineer", "Mole", "RivalMole",
-                  "FreeMole", "Workshop", "RivalWorkshop", "Bridge", "Landing"}
+                  "Engineer", "RivalEngineer", "FreeEngineer", "Workshop", "RivalWorkshop",
+                  "Bridge", "Landing"}
 
 IDENTITY = Matrix.Identity(3)
 Piece = namedtuple("Piece", "verts faces smooth")

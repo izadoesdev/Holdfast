@@ -262,11 +262,11 @@ namespace Siltline.Editor
                         $"{asset}: chassis {hull} extends beyond wreck clearance {half}");
                     if (asset==model.RivalModel && role==Role.IFV)
                         Require(v.LeftDoor && v.RightDoor,asset+" missing paired hinges");
-                    if (role is Role.Hauler or Role.Ambulance or Role.IFV)
+                    if (role is Role.Mole or Role.Hauler or Role.Ambulance or Role.IFV)
                         Deployment(map,model,v,copy.transform,asset);
                     Departures(v,role,asset);
                     if (role==Role.Tank && asset==model.RivalModel) PlateMarks(v,asset);
-                    int zones=v.Turret || v.Cargo ? 5 : 4;
+                    int zones=role==Role.Mole ? 8 : v.Turret || v.Cargo ? 5 : 4;
                     Require(v.Plates.Length==zones && v.Plates.All(p=>p.Box.size.sqrMagnitude>0 && p.Part),
                         asset+" missing impact volumes");
                     Require(v.Spec.Tracked==(v.LeftRun!=null) && Mathf.Abs(v.Spec.HalfTrack-v.Track)<.002f,
@@ -457,8 +457,9 @@ namespace Siltline.Editor
         {
             var role=model.Family;
             var unit=new Section(0,1,model,"Rig",map.Yard,-1,map,0).Leader;
-            body.position=map.Yard.World(map.Natural(map.Yard));
+            body.position=unit.Position.World(map.Natural(unit.Position));
             var moving=role switch {
+                Role.Mole=>rig.Stick,
                 Role.IFV=>rig.Gate,
                 Role.Hauler=>body.Find(asset+(model==Profile.FieldBus?"_Mast":"_Bow_Detail")),
                 _=>body.Find(asset+"_Step_Detail")
@@ -479,6 +480,34 @@ namespace Siltline.Editor
                 swing=Mathf.Max(swing,Quaternion.Angle(home,moving.localRotation));
             }
             Require(swing>5,$"{moving.name} never moved");
+            if (role==Role.Mole)
+            {
+                // Leave the pad and aim at a cut beside the tracks for one full stroke.
+                var cut=unit.Position+Vector2.right*6;
+                unit.Team.Work=new Assignment { Type=Works.Trench, Start=cut };
+                work=new Motion(unit,1,2);
+                var scale=rig.Boom.localScale;
+                var dump=Vector3.zero;
+                float peak=0;
+                for (int i=0;i<144;++i)
+                {
+                    var before=rig.Cab.localRotation;
+                    rig.Deploy(role,work,1f/30,0,true,map);
+                    Require(Quaternion.Angle(before,rig.Cab.localRotation)<=rig.Spec.Slew/30+.01f &&
+                        rig.Boom.localScale==scale,asset+" cab snapped or boom changed length");
+                    if (rig.Spill<=peak) continue;
+                    peak=rig.Spill;
+                    dump=rig.Bucket.position;
+                }
+                var wrist=rig.Bucket.position;
+                Require(peak>0 && dump.y>wrist.y && (dump.Ground()-cut).magnitude>1 &&
+                    rig.Spill==0 && (wrist.Ground()-cut).magnitude<.1f,asset+" failed to lift, dump and return to the cut");
+                var wear=new FieldView.FieldWear();
+                wear.Observe(map,unit.Key,role,work,0,0,rig.Track);
+                wear.Observe(map,unit.Key,role,work,4,1,rig.Track);
+                Require(wear.Bucket.Dirt>0 && wear.First.Grade==0 && wear.Second.Grade==0,
+                    asset+" did not keep excavated soil on the bucket alone");
+            }
             if (rig.LeftDoor)
             {
                 var left=rig.LeftDoor.localRotation*Vector3.right;
@@ -497,15 +526,25 @@ namespace Siltline.Editor
                     model.Model+" roller left over empty bed");
             }
             var held=moving.localRotation;
+            float phase=rig.DigCycle;
             if (rig.Gate) rig.Gate.hasChanged=false;
             if (rig.Canopy) rig.Canopy.hasChanged=false;
             rig.Deploy(role,work,0,0,true,map);
-            Require(Quaternion.Angle(held,moving.localRotation)<.1f,$"{moving.name} moved on pause");
+            Require(Quaternion.Angle(held,moving.localRotation)<.1f && rig.DigCycle==phase,$"{moving.name} moved on pause");
             Require((!rig.Gate || !rig.Gate.hasChanged) && (!rig.Canopy || !rig.Canopy.hasChanged),
                 asset+" rewrote a stationary gate or canvas on pause");
+            if (rig.Cab)
+            {
+                // Interrupt a new job while the cab still faces the previous cut.
+                unit.Team.Work=null;
+                rig.Deploy(role,new Motion(unit,1,3),1f/30,0,true,map);
+            }
             unit.Duty=Duty.Moving;
             unit.Team.Reserve=1;
-            for (int i=0;i<60;++i) rig.Deploy(role,new Motion(unit,1,2),1f/30,0,true,map);
+            for (int i=0;i<60;++i) rig.Deploy(role,new Motion(unit,1,4),1f/30,0,true,map);
+            if (rig.Cab)
+                Require(rig.Cab.localRotation==Quaternion.identity && rig.Work==0 && rig.Spill==0 && rig.DigCycle==0,
+                    asset+" interrupted excavator did not finish stowing");
             if (rig.LeftDoor)
                 Require(Quaternion.Angle(Quaternion.identity,rig.LeftDoor.localRotation)<.1f &&
                     Quaternion.Angle(Quaternion.identity,rig.RightDoor.localRotation)<.1f,asset+" doors failed to latch");

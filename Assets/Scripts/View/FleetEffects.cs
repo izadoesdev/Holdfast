@@ -106,6 +106,15 @@ namespace Siltline
                 if (v.Wear>0) Damage(v,right,up,size,wind);
                 RoadDust(v,offset,size,right,up,side);
                 if (size>36) continue;
+                if (v.Role==Role.Mole)
+                {
+                    if (v.Work<=0) continue;
+                    Beacon(v.Rig.CabLight,right,up,.188f*v.Work,offset*.87f,new Color(3.4f,1.42f,.26f));
+                    var teeth=v.Rig.BucketEdge;
+                    ScoopDust(teeth,offset,v.Work);
+                    if (v.Rig.Spill>0 && size<22) Spoil(teeth,v.Rig.Spill,offset,right,up);
+                    continue;
+                }
                 if (v.Role==Role.Ambulance)
                 {
                     // The roof lenses use the viewer's team paint on either body.
@@ -290,6 +299,39 @@ namespace Siltline
             }
         }
 
+        void Spoil(Vector3 lip,float amount,float clock,Vector3 right,Vector3 up)
+        {
+            float drop=lip.y-map.Elevation(lip.Ground());
+            if (drop<=.12f) return;
+            for (int i=0;i<Particles;i++)
+            {
+                float t=Mathf.Repeat(clock*1.95f+i*.381f,1);
+                var p=lip+new Vector3((i%5-2)*(.11f+.09f*t),-drop*t*t,(i%3-1)*.19f);
+                float scale=(.039f+.014f*(i%4))*amount;
+                var soil=new Color(.23f,.14f,.073f,Mathf.Clamp01((1-t)*6));
+                Quad(p-right*scale,p+up*scale,p+right*scale,p-up*scale*1.6f,soil,soil);
+            }
+        }
+
+        // Only the part of the scoop stroke close to the ground disturbs it.
+        void ScoopDust(Vector3 source,float clock,float strength)
+        {
+            float height=map.Elevation(source.Ground());
+            strength*=1-Mathf.SmoothStep(0,1,(source.y-height-.12f)/.55f);
+            if (strength<=0) return;
+            source.y=height;
+            for (int i=0;i<Particles/2;i++)
+            {
+                float t=Mathf.Repeat(clock*1.38f+i*.371f,1);
+                float a=i*2.4f+clock*.25f;
+                float radius=.14f+.75f*t;
+                float r=(.45f+t)*.53f;
+                var point=source+new Vector3(Mathf.Cos(a)*radius,.13f+r*.32f,Mathf.Sin(a)*radius);
+                var tint=Soil(strength*t*(1-t)*1.62f);
+                Volume(point,r*.82f,tint,tint,i,t/1.38f);
+            }
+        }
+
         void Beacon(Vector3 point,Vector3 right,Vector3 up,float radius,float clock,Color tint)
         {
             float t=Mathf.Repeat(clock,1);
@@ -309,6 +351,7 @@ namespace Siltline
         {
             Role.Tank => (Scrap.Plate,1.22f),
             Role.IFV => (Scrap.Plate,1.04f),
+            Role.Mole => (Scrap.Plate,.94f),
             Role.Warden => (Scrap.Tread,1.06f),
             Role.AFV => (Scrap.Tread,.74f),
             Role.Hauler => (Scrap.Sheet,.98f),
@@ -538,6 +581,7 @@ namespace Siltline
             {
                 Role.Ambulance => new Color(.67f,.61f,.46f),
                 Role.Hauler => new Color(.39f,.25f,.13f),
+                Role.Mole => new Color(.58f,.32f,.07f),
                 _ => new Color(.29f,.32f,.33f)
             };
             for (int i=0;i<detail;i++)

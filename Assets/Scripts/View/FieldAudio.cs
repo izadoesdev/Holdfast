@@ -127,7 +127,7 @@ namespace Siltline
         {
             public Role Role;
             public float Pan, Cutoff, Speed;
-            public bool Wheeled;
+            public bool Digging, Wheeled;
             public FieldAcoustics.WheelContact Wheels;
         }
 
@@ -184,7 +184,7 @@ namespace Siltline
             public FieldFoley.WheelPhase Phase;
             public Motor Motor;
             public VehicleSpec Spec;
-            public float Level, Target, Throttle;
+            public float Level, Target, Throttle, WorkLevel;
         }
 
         public FieldAudio(Skirmish game,Transform parent)
@@ -931,12 +931,12 @@ namespace Siltline
                 machines.Add(key,bed);
                 bed.Key=key;
                 bed.Spec=machine;
-                bed.Level=bed.Throttle=0;
+                bed.Level=bed.WorkLevel=bed.Throttle=0;
                 bed.Motor=default;
                 Start(bed.Engine,Clip(machine.Engine));
                 bed.Phase=new FieldFoley.WheelPhase(bed.Engine.Source.Seek);
                 Start(bed.Gear,Clip(machine.RunningGear));
-                Start(bed.Work,Profile.Armored(role) ? Clip("Turret") : null);
+                Start(bed.Work,role==Role.Mole ? Clip("Hydraulic") : Profile.Armored(role) ? Clip("Turret") : null);
             }
             bed.Target=level*body.Gain;
             var axles=machine.Axles;
@@ -944,7 +944,8 @@ namespace Siltline
             bed.Now=new Rumble
             {
                 Role=role,Pan=pan,Cutoff=Mathf.Min(air,body.Cutoff),
-                Wheeled=axles.Wheelbase>0, Speed=pose.Speed
+                Wheeled=axles.Wheelbase>0, Speed=pose.Speed,
+                Digging=role==Role.Mole && pose.Pose==Duty.Working
             };
             if (!bed.Now.Wheeled || pose.Speed<=0 || EffectsVolume<=0) return;
 
@@ -1160,11 +1161,14 @@ namespace Siltline
                 // Only the engine spools down. The bus smooths short motor and belt stops.
                 float spool=bed.Now.Wheeled ? dt : Mathf.Max(0,motionStep);
                 bed.Throttle = Mathf.MoveTowards(bed.Throttle,bed.Motor.Load,spool*.9f);
+                bed.WorkLevel = bed.Now.Role==Role.Mole
+                    ? Mathf.MoveTowards(bed.WorkLevel,bed.Now.Digging ? .7f : 0,dt*2)
+                    : .25f*bed.Motor.Traverse;
                 float lift = bed.Level*EffectsVolume;
                 // An idling engine is a murmur; under load it comes up.
                 bed.Engine.Gain = lift*(.3f+.7f*bed.Throttle);
                 bed.Engine.Pitch = Mathf.Lerp(bed.Spec.IdlePitch,bed.Spec.FullPitch,bed.Throttle);
-                bed.Work.Gain = lift*.25f*bed.Motor.Traverse;
+                bed.Work.Gain = lift*bed.WorkLevel;
                 if (Profile.Armored(bed.Now.Role)) bed.Work.Pitch=Mathf.Lerp(.76f,1.13f,bed.Motor.Traverse);
                 bed.Engine.Pan = bed.Work.Pan = cut ? bed.Now.Pan : Mathf.MoveTowards(bed.Engine.Pan,bed.Now.Pan,dt*8);
                 bed.Engine.Cutoff=bed.Work.Cutoff=bed.Now.Cutoff;
