@@ -1722,7 +1722,9 @@ namespace Siltline
                     }
                     if (room==building && charge==BlastCharge.Grenade && !room.CanAdapt) return true;
                     bool raised=p.AtPost && !p.Ducked && p.Stance!=Stance.Prone && room.HasPort(p.Post);
-                    if (room!=building && room.Model!="Outpost" && (!raised || !room.Faces(p.Post,at))) return false;
+                    // A guard in the hall can be exposed through a breached door without occupying a firing port.
+                    bool inHall=room.CanAdapt && !p.AtPost;
+                    if (room!=building && !inHall && room.Model!="Outpost" && (!raised || !room.Faces(p.Post,at))) return false;
                     // A lookout can be exposed through a narrow slot even when the torso is below it.
                     if (raised && (room.CanAdapt || room.Model is "Bunker" or "MGNest")) end=DirectPoint(p);
                     if (ShotPath.Crosses(Map,room,origin,end)) return false;

@@ -40,6 +40,7 @@ namespace Siltline.Editor
             ShellWindow(flat,"PostOffice",boarded:true);
             ShellWindow(flat,"Bunker");
             ShellWindow(flat,"MGNest");
+            CommittedShell(flat);
             HullBlast(flat,start);
             HullScreen(flat,start);
             HullCorner(flat,start);
@@ -1342,6 +1343,59 @@ namespace Siltline.Editor
             var exposed=new Shot(muzzle,outside,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
             game.Impact(exposed,guard,null,false);
             Check(guard.Injuries==1,model+" opening shielded its exposed guard");
+        }
+
+        static void CommittedShell(Vale flat)
+        {
+            foreach (bool hold in new[]{true,false})
+            foreach (bool breach in new[]{false,true})
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                var house=game.Structures[0];
+                var outside=(house.Doorway-house.Center).normalized;
+                var at=house.Doorway+outside*1.65f;
+                var gun=game.StageCheck(1,Role.Tank,at+outside*18).Leader;
+                var next=game.StageCheck(-1,Role.AFV,gun.Position+Vector2.right*10).Leader;
+                var shelter=house.Center-outside*(house.Half.y+1);
+                var squad=game.StageCheck(-1,Role.Line,shelter).People;
+                gun.NextRound=next.NextRound=int.MaxValue;
+                foreach (var p in squad) p.NextRound=p.NextThrow=int.MaxValue;
+                var original=squad[0];
+                var guard=squad[1];
+                original.Previous=original.Position=at;
+                guard.Position=guard.Previous=house.Door;
+                Check(guard.Hold(game.Map,house,1),"could not reserve a guard post");
+                int tick=0;
+                while (!guard.AtPost && tick<400) guard.Step(game.Map,++tick);
+                Check(guard.AtPost,"door guard did not reach the window");
+                guard.MeetAtDoor();
+                while ((guard.Position-house.Doorway).sqrMagnitude>.04f && tick<800) guard.Step(game.Map,++tick);
+                Check(guard.Meeting && !guard.AtDoorway,"guard did not approach the door");
+                gun.Acquire(original,game.Ticks);
+                var point=at.World(game.Map.Elevation(at)+.08f);
+                var shot=new Shot(gun.Position.World(game.Map.Elevation(gun.Position)+2.1f),point,1,game.Ticks,
+                    false,true,Weapon.Cannon,Strike.Ground,shooter:gun.Team.Id,blastRound:true);
+                game.StageFlight(shot,original);
+                game.Tick();
+                var order=new BattleOrder(hold ? Request.HoldFire : Request.ForceTarget,value:next.Key)
+                    { Teams=new(){game.Groups[gun.Team.Id]} };
+                Check(order.Apply(game).Ok && (hold ? gun.Team.HoldFire : gun.Team.ForcedTarget?.Key==next.Key),
+                    "fire order did not change during flight");
+                original.Previous=original.Position=shelter;
+                for (int i=2;i<shot.FlightTicks;i++) game.Tick();
+                Check(guard.AtDoorway && guard.Injuries==0,"door was not reoccupied before the burst");
+                if (breach) { house.BreakOrigin=house.Doorway; house.Integrity=.6f; }
+                game.Tick();
+                Check(game.Shots[0].Impact==point && game.Shots[0].LandingTick==shot.LandingTick &&
+                    original.Injuries==0 && next.Injuries==0 && guard.Strain>0,
+                    "committed shell followed a target or lost the burst on a fire order");
+                if (breach)
+                    Check(guard.InjuryTick==shot.LandingTick && guard.InjuryIndoors &&
+                        Vector2.Dot(guard.ImpactDirection,-outside)>.99f &&
+                        (!guard.Mobile || guard.DiveUntil>game.Ticks && guard.DiveGoal==guard.Position),
+                        "breached door protected its new guard or pushed them through the room");
+                else Check(guard.Injuries==0 && guard.DiveUntil==0,"fragments passed through a closed door");
+            }
         }
 
         static void HullBlast(Vale flat,Vector2 at)
