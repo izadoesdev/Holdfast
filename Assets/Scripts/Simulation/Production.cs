@@ -501,6 +501,7 @@ namespace Siltline
         // for the chosen recipient. Unassigned trucks still serve nearby units.
         internal void Distribute(Force f)
         {
+            roadsCounted=false;
             int rate=Mathf.Max(1,f.Bonus(Tech.Handling));
             int depotReach=f.ResupplyReach;
             foreach (var s in Teams(f.Side))

@@ -179,26 +179,35 @@ namespace Siltline
             return pad;
         }
 
-        // A field truck or runner needs one total. A dispatcher compares every destination.
-        readonly Dictionary<Site,int> pendingLoads=new(8);
-        int Pending(Force f,Site site,bool unloading=false,SupplyLine requester=null) =>
-            site.RunnerCarry+TruckLoads(f,site,unloading,requester);
+        readonly Dictionary<Site,List<Section>> siteDrivers=new(8);
+        readonly Dictionary<Site,(int cargo,int due)> roadLoads=new(8);
+        bool roadsCounted;
 
-        int TruckLoads(Force f,Site only=null,bool unloading=false,SupplyLine requester=null,SupplyRun except=null)
+        // Roads are fixed within one decision, runner review or distribution pass. Drivers and runners change live.
+        int Pending(Force f,Site site,bool unloading=false,SupplyLine requester=null,SupplyRun except=null)
         {
-            int load=0;
-            if (only==null) pendingLoads.Clear();
-            if (!unloading && PlayerSide(f.Side) && only?.Priority!=Urgency.Paused)
-                foreach (var truck in Teams(f.Side))
-                {
-                    if (truck.Supply is not { Destination:Site to } line || truck.Reserve==0 ||
-                        line.Blocked || truck.Wiped || truck.Safe || to.Priority==Urgency.Paused) continue;
-                    // A driver tops up to a total and must never wait on itself or another driver already yielding.
-                    if (requester!=null && (line==requester || line.Loading && line.Wait==SupplyWait.Inbound)) continue;
-                    Count(to,truck.Reserve);
-                }
+            if (!roadsCounted) CountRoads(f,except);
+            roadLoads.TryGetValue(site,out var road);
+            if (unloading) return site.RunnerCarry+road.cargo;
+            int load=site.RunnerCarry+road.due;
+            if (!PlayerSide(f.Side) || site.Priority==Urgency.Paused || !siteDrivers.TryGetValue(site,out var drivers)) return load;
+            foreach (var truck in drivers)
+            {
+                var line=truck.Supply;
+                if (truck.Reserve==0 || line.Blocked || truck.Wiped || truck.Safe) continue;
+                // A driver tops up to a total and must never wait on itself or another driver already yielding.
+                if (requester!=null && (line==requester || line.Loading && line.Wait==SupplyWait.Inbound)) continue;
+                load+=truck.Reserve;
+            }
+            return load;
+        }
+
+        void CountRoads(Force f,SupplyRun except)
+        {
+            roadsCounted=true;
+            roadLoads.Clear();
             // SupplyTrucks parks every automatic road while the main yard is lost.
-            if (f.Sites[0].Lost) return load;
+            if (f.Sites[0].Lost) return;
             foreach (var other in f.Sites)
             {
                 var run=other.Run;
@@ -206,18 +215,9 @@ namespace Siltline
                     run.Wrecked || run.State==Freight.Blocked || run.Idle) continue;
                 // Only an empty truck heading to or waiting at a pickup can still load.
                 bool pickup=run.PendingLoad || run.State==Freight.Homebound && run.Source is { Lost:false };
-                Count(to,!unloading && pickup && run.Cargo==0 ? f.RoadLoad : run.Cargo);
-            }
-            return load;
-
-            void Count(Site to,int cargo)
-            {
-                if (to==only) load+=cargo;
-                else if (only==null && cargo!=0)
-                {
-                    pendingLoads.TryGetValue(to,out int prior);
-                    pendingLoads[to]=prior+cargo;
-                }
+                if (run.Cargo==0 && !pickup) continue;
+                roadLoads.TryGetValue(to,out var prior);
+                roadLoads[to]=(prior.cargo+run.Cargo,prior.due+(run.Cargo==0 ? f.RoadLoad : run.Cargo));
             }
         }
 
@@ -231,7 +231,8 @@ namespace Siltline
             var desk=Desk(f.Side);
             Site best=null, opening=null;
             int want=0, openingLoad=0;
-            bool counted=false;
+            // Earlier drivers may already have reserved or returned stores on this tick.
+            roadsCounted=false;
             float top=0;
             // Why it waits, as a kind and a site: the text is made only when it changes.
             var wait=SupplyWait.None;
@@ -244,13 +245,7 @@ namespace Siltline
                 // Only an opening trip can leave below the usual minimum.
                 int known=Known(f,n);
                 int need=n.Goal-Mathf.Max(n.Ammo,known);
-                if (need>=minimum || first && need>0)
-                {
-                    // An earlier truck can reserve or return stores on this same tick.
-                    if (!counted) { TruckLoads(f,except:run); counted=true; }
-                    pendingLoads.TryGetValue(n,out int inbound);
-                    need-=n.RunnerCarry+inbound;
-                }
+                if (need>=minimum || first && need>0) need-=Pending(f,n,except:run);
                 if (need<minimum && !first) continue;
                 if (n.Priority==Urgency.Paused)
                 {
@@ -799,6 +794,7 @@ namespace Siltline
 
         void Outposts(Force f)
         {
+            roadsCounted=false;
             var desk=Desk(f.Side);
             // Redirecting a recovered team removes its watch before Provision
             // can release the queued relief, including orders behind other jobs.

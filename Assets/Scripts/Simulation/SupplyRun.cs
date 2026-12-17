@@ -992,6 +992,15 @@ namespace Siltline
         {
             if (s.Supply==line) return;
             if (s.Supply!=null) Map.Routes.LeaveBay(s.Supply);
+            if (s.Supply?.Destination!=line?.Destination)
+            {
+                if (s.Supply?.Destination is Site old) siteDrivers[old].Remove(s);
+                if (line?.Destination is Site to)
+                {
+                    if (!siteDrivers.TryGetValue(to,out var drivers)) siteDrivers.Add(to,drivers=new(2));
+                    drivers.Add(s);
+                }
+            }
             var truck=(line??s.Supply).Truck;
             truck.SupplyTicket=++Of(s.Side).LastTicket;
             truck.Supply=s.Supply=line;
