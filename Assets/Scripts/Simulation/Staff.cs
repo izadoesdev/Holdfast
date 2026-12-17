@@ -41,7 +41,14 @@ namespace Siltline
         const int Bearings=16;
         static readonly float[] rings={30,50,70,90,105};
         readonly List<Threat> threats=new(16);
+        readonly Stack<Threat> retiredThreats=new(16);
         int surveyTurn, outpostRevision;
+
+        void Forget(int index)
+        {
+            retiredThreats.Push(threats[index]);
+            threats.RemoveAt(index);
+        }
 
         Threat Find(int key)
         {
@@ -60,30 +67,29 @@ namespace Siltline
                     int stale=0;
                     for (int i=1;i<threats.Count;i++)
                         if (threats[i].Still==threats[stale].Still ? threats[i].Seen<threats[stale].Seen : threats[stale].Still) stale=i;
-                    threats.RemoveAt(stale);
+                    Forget(stale);
                 }
-                t=new Threat { Key=key, Armour=armour, Site=site };
+                t=retiredThreats.Count>0 ? retiredThreats.Pop() : new Threat();
+                t.Key=key;
+                t.Armour=armour;
+                t.Site=site;
+                t.Moved=false;
                 t.Reset(at,tick);
                 threats.Add(t);
             }
+            else if (tick<=t.Seen) return;
             else if ((t.At-at).sqrMagnitude>8*8)
             {
                 t.Reset(at,tick);
                 t.Moved=true;
             }
-            t.Seen=Mathf.Max(t.Seen,tick);
+            t.Seen=tick;
         }
 
         // Refresh from the desk's contacts and the enemy works our people have
         // seen, then survey a few sight lines of one weapon's field of fire.
         void Remember(CommandPost reports)
         {
-            foreach (var c in reports.Contacts.Values)
-            {
-                if (now-c.At>=600) continue;
-                bool heavy=Profile.Armored(c.Shape);
-                if (heavy || c.Shape==Role.Guard) Note(c.Key,c.Position,c.At,heavy,false);
-            }
             if (outpostRevision!=reports.OutpostRevision)
             {
                 outpostRevision=reports.OutpostRevision;
@@ -101,9 +107,11 @@ namespace Siltline
                 // Scouts report a fixed site again only when its ownership changes.
                 if (t.Site)
                 {
-                    if (buildings[-1-t.Key].Collapsed || reports.OccupiedAt(t.At)<0) threats.RemoveAt(i);
+                    if (buildings[-1-t.Key].Collapsed || reports.OccupiedAt(t.At)<0) Forget(i);
                     continue;
                 }
+                if (reports.Surrendered(t.Key)) { Forget(i); continue; }
+                if (now-t.Seen<=300) continue;
                 // Our own people stood near where it was and reported nothing there since.
                 foreach (var g in reports.Units)
                     if (g.Stats.Human && g.ReportedAt>t.Seen+300 && g.Present>0 && (g.Position-t.At).sqrMagnitude<30*30)
@@ -113,7 +121,7 @@ namespace Siltline
                     }
                 // A weapon that sat still is taken to be there until reported
                 // gone or moved; one on the move soon could be anywhere.
-                if (now-t.Seen>(t.Still ? 6000 : 900)) threats.RemoveAt(i);
+                if (now-t.Seen>(t.Still ? 6000 : 900)) Forget(i);
             }
             Survey(16);
         }
@@ -212,8 +220,10 @@ namespace Siltline
 
         bool ArmourCovers(Vector2 p)
         {
+            // A moving vehicle at the door matters while the report is live.
             foreach (var t in threats)
-                if (t.Armour && t.Still && Covers(t,p)) return true;
+                if (t.Armour && (t.Still || towns.Count>0 && Sighting.Recent(t.Seen,-1,now) &&
+                    (p-t.At).sqrMagnitude<30*30) && Covers(t,p)) return true;
             return false;
         }
 
@@ -307,9 +317,9 @@ namespace Siltline
                 guns|=!t.Armour;
                 ++known;
             }
-            foreach (var c in reports.Contacts.Values)
+            foreach (var c in reportedContacts.Values)
             {
-                if (now-c.At>=600 || Profile.Armored(c.Shape) || c.Shape==Role.Guard ||
+                if (Profile.Armored(c.Shape) || c.Shape==Role.Guard ||
                     (c.Position-target).sqrMagnitude>=55*55) continue;
                 enemy+=1;
                 ++known;

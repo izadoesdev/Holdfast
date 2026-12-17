@@ -21,8 +21,6 @@ namespace Siltline
         readonly (Group unit,int shelter,Vector2 from)[] townEntries;
         readonly bool[] awaitingRelief;
         readonly Dictionary<int,int> reliefSince=new();
-        readonly Dictionary<int,Sighting> townContacts=new();
-        readonly List<int> expiredContacts=new();
         readonly List<(Assignment job,float done,int failures)> townPlots=new();
         readonly Dictionary<int,(int ticket,int serial)> builderTrips=new();
         readonly Dictionary<Works,(Vector2 at,int until)> failedPlots=new();
@@ -174,8 +172,6 @@ namespace Siltline
         static bool CurrentPost(Structure room,int window,int observed) =>
             room.Available(window) && (room.PostLostAt==null || room.PostLostAt[window]==0 || observed>room.PostLostAt[window]);
 
-        // A roll call may overtake a map marker. Fuse by observation time so
-        // late packets can't put someone back in a house they already left.
         void ReadTownReports()
         {
             // Structure IDs are append-only. Keep survey order and check
@@ -186,29 +182,6 @@ namespace Siltline
                 if (b.BuiltBy!=0 && b.BuiltBy!=own.Side) continue;
                 for (int i=0;i<towns.Count;i++)
                     if ((b.Center-towns[i].Center).sqrMagnitude<=70*70) townBuildings[i].Add(b);
-            }
-            expiredContacts.Clear();
-            foreach (var seen in townContacts.Values)
-                if (now-seen.At>=PressureMemory || desk.Surrendered(seen.Key)) expiredContacts.Add(seen.Key);
-            foreach (int key in expiredContacts) townContacts.Remove(key);
-            void Note(Sighting seen)
-            {
-                if (seen.At<0 || now-seen.At is <0 or >=PressureMemory || desk.Surrendered(seen.Key)) return;
-                if (!townContacts.TryGetValue(seen.Key,out var old) || old.At<seen.At)
-                    townContacts[seen.Key]=seen;
-            }
-            foreach (var seen in desk.Contacts.Values) Note(seen);
-            foreach (var g in desk.Units)
-            {
-                if (g.ReportedAt<0 || now-g.ReportedAt>=CommandPost.Expiry) continue;
-                foreach (ref readonly var p in g.Reports)
-                {
-                    if (g.Ready && p.Building!=g.Garrison && ReportedInside(p))
-                        Claim(g,p.Building);
-                    if (!p.CanReport) continue;
-                    if (p.Direct is Sighting direct) Note(direct);
-                    if (p.Shared is Sighting shared) Note(shared);
-                }
             }
             for (int i=0;i<towns.Count;i++)
             {
@@ -223,7 +196,7 @@ namespace Siltline
                 foreach (var b in townBuildings[i])
                 {
                     if (b.BuiltBy!=0 || b.Collapsed) continue;
-                    foreach (var seen in townContacts.Values)
+                    foreach (var seen in reportedContacts.Values)
                     {
                         if (!b.Contains(seen.Position) || !OnApproach(seen,center)) continue;
                         // A later packet from a lost window cannot displace a live contact upstairs.

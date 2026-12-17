@@ -94,6 +94,7 @@ namespace Siltline.Editor
             IsolatedGuard(vale,field);
             IncomingFire(field);
             OccupiedHouse(vale,field);
+            DoorwayWarning(vale,field);
             BlindPost(vale,field);
             ReportedFloor(field);
             SharedWatch(field);
@@ -650,6 +651,48 @@ namespace Siltline.Editor
                 Require(ai.Orders.Count==1 && ai.Orders[0].Group==1 && ai.Orders[0].Point==far.Center,
                     faction+" held relief at an expired contact");
             }
+        }
+
+        static void DoorwayWarning(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            var roads=new Routes();
+            var target=new Structure(0,"Farm","North",town.Center+Vector2.up*11,0,3.7f,roads,town.Center);
+            var cover=new Structure(1,"Farm","South",town.Center-Vector2.up*11,180,3.7f,roads,town.Center);
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{target,cover},towns:new[]{town});
+            var desk=new CommandPost();
+            Register(desk,field,Role.Line,cover.Door,1);
+            ReportPost(desk.Units[0],cover,1);
+            Register(desk,field,Role.Line,town.Center,1);
+            var entry=desk.Units[1];
+            var scout=Register(desk,field,Role.Engineer,vale.home,1);
+            Sighting Window(int at) => new(501,at,"Window",target.Post(0),Vector2.down,Role.Line);
+            Sighting Armour(int at,Vector2 point) => new(502,at,"Vehicle",point,Vector2.left,Role.Warden);
+            desk.Receive(Armour(1,vale.home),1);
+            scout.Leader.See(Window(2));
+            desk.Receive(new RollCall(scout,2),2);
+            ai.Think(desk,2,false);
+            Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==target.Id),"Missing covered entry before warning");
+            entry.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=2,Building=target.Id },target.Door);
+            entry.Acknowledged=++entry.Issued;
+            entry.EnRoute=true;
+            scout.Leader.Hear(Armour(3,target.Door));
+            ai.Think(desk,3,false);
+            Require(!ai.Orders.Exists(d=>d.Group==entry.Id),"Undelivered armour warning recalled the entry");
+            desk.ReviewPending=false;
+            desk.Receive(new RollCall(scout,4),5);
+            Require(desk.ReviewPending,"An existing contact silenced a new armour warning");
+            ai.Think(desk,5,false);
+            Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Kind==Directive.Move),
+                "Shared armour at the door lost to an older map marker");
+            ReportMove(entry,5,entry.Position);
+            scout.Leader.See(Armour(240,vale.home));
+            desk.Receive(new RollCall(scout,241),242);
+            desk.Receive(Armour(230,target.Door),243);
+            desk.Receive(Window(243),243);
+            ai.Think(desk,243,false);
+            Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==target.Id),
+                "A late marker overruled the direct report of departing armour");
         }
 
         static void BlindPost(Vale vale,Battlefield field)

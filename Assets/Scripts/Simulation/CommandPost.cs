@@ -242,6 +242,12 @@ namespace Siltline
             foreach (int key in expired) Contacts.Remove(key);
         }
 
+        // Contact can stay true when a squad switches from infantry to a tank.
+        bool NewArmour(Sighting? report,Sighting? prior,int now) =>
+            report is Sighting c && Profile.Armored(c.Shape) && IsContact(c,now) &&
+            (prior is not Sighting old || old.Key!=c.Key || !IsContact(old,now) || old.Position!=c.Position) &&
+            (!Contacts.TryGetValue(c.Key,out var marker) || marker.At<c.At);
+
         internal void Receive(RollCall report, int now, bool fromRadio=false)
         {
             Group g = Units[report.Id];
@@ -300,7 +306,9 @@ namespace Siltline
                     if (!ReviewPending)
                         ReviewPending = member.Post!=prior.Post || member.Building!=prior.Building ||
                             (member.Key,member.Condition,member.Duty,member.Recovered,member.Ammo,member.Reserve)
-                            != (prior.Key,prior.Condition,prior.Duty,prior.Recovered,prior.Ammo,prior.Reserve);
+                            != (prior.Key,prior.Condition,prior.Duty,prior.Recovered,prior.Ammo,prior.Reserve) ||
+                            member.CanReport && (member.SawAt>prior.SawAt && NewArmour(member.Direct,prior.Direct,now) ||
+                                member.HeardAt>prior.HeardAt && NewArmour(member.Shared,prior.Shared,now));
                     if (!g.Stats.Human && member.Condition!=Condition.Dead && member.Injuries>prior.Injuries)
                     {
                         ReviewPending=true;

@@ -353,13 +353,24 @@ namespace Siltline
             regroupUntil=now+(failed?900:200);
         }
 
-        // Compare costs in equivalent metres, only between commitments. Reports
-        // fade over 30 seconds; sum integer ticks so arrival order cannot sway ties.
+        // A roll call can overtake a map marker. Keep the newest observation
+        // even when the next roll call names somebody else.
         const int PressureMemory=600;
+        readonly Dictionary<int,Sighting> reportedContacts=new();
+        readonly List<int> expiredContacts=new();
+
+        void MergeContact(in Sighting seen)
+        {
+            if (seen.At<0 || now-seen.At is <0 or >=PressureMemory ||
+                reportedContacts.TryGetValue(seen.Key,out var old) && old.At>=seen.At || desk.Surrendered(seen.Key)) return;
+            reportedContacts[seen.Key]=seen;
+        }
+
+        // Sum integer ticks so arrival order cannot sway ties.
         float LocalPressure(CommandPost reports,Vector2 point)
         {
             int weight=0;
-            foreach (var c in (towns.Count==0 ? reports.Contacts : townContacts).Values)
+            foreach (var c in (towns.Count==0 ? reports.Contacts : reportedContacts).Values)
             {
                 int age=now-c.At;
                 if (age<0 || age>=PressureMemory || (c.Position-point).sqrMagnitude>=30*30) continue;
@@ -569,14 +580,26 @@ namespace Siltline
                 fieldPatients=fieldShortages=0;
             }
             if (planEconomy) System.Array.Clear(roster,0,roster.Length);
+            expiredContacts.Clear();
+            foreach (var seen in reportedContacts.Values)
+                if (now-seen.At>=PressureMemory || reports.Surrendered(seen.Key)) expiredContacts.Add(seen.Key);
+            foreach (int key in expiredContacts) reportedContacts.Remove(key);
+            foreach (var seen in reports.Contacts.Values) MergeContact(seen);
             int casualties=0,shortages=0;
             foreach (var g in reports.Units)
             {
-                if (g.Ready && g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry)
+                if (g.ReportedAt>=0 && tick-g.ReportedAt is >=0 and <CommandPost.Expiry)
                 {
-                    if (g.Garrison>=0) Claim(g,g.Garrison);
-                    if (g.Target>=0 && (g.Pending || g.EnRoute || towns.Count>0 && g.Order==Intent.Garrison && !StalledEntry(g)))
+                    if (g.Ready && g.Garrison>=0) Claim(g,g.Garrison);
+                    if (g.Ready && g.Target>=0 && (g.Pending || g.EnRoute || towns.Count>0 && g.Order==Intent.Garrison && !StalledEntry(g)))
                         Claim(g,g.Target);
+                    foreach (ref readonly var p in g.Reports)
+                    {
+                        if (towns.Count>0 && g.Ready && p.Building!=g.Garrison && ReportedInside(p)) Claim(g,p.Building);
+                        if (!p.CanReport) continue;
+                        if (p.Direct is Sighting direct) MergeContact(direct);
+                        if (p.Shared is Sighting shared) MergeContact(shared);
+                    }
                 }
                 // A failed entry clears the accepted building. Match the reply
                 // to our dispatch before another group is offered the same door.
@@ -621,15 +644,14 @@ namespace Siltline
             while (drop<scars.Count && tick-scars[drop].tick>3600) ++drop;
             if (drop>0) scars.RemoveRange(0,drop);
 
-            Remember(reports);
-            if (towns.Count>0) ReadTownReports();
             Sighting? threat=null;
             int sawArmor=0;
-            foreach (var c in reports.Contacts.Values)
+            foreach (var c in reportedContacts.Values)
             {
                 int age=tick-c.At;
-                if (age>600) continue;
-                if (Profile.Armored(c.Shape)) ++sawArmor;
+                bool heavy=Profile.Armored(c.Shape);
+                if (heavy || c.Shape==Role.Guard) Note(c.Key,c.Position,c.At,heavy,false);
+                if (heavy) ++sawArmor;
                 if (age>=300 || threat is Sighting t && (c.At<t.At || c.At==t.At && c.Key>=t.Key)) continue;
                 foreach (var site in own.Sites)
                 {
@@ -639,6 +661,8 @@ namespace Siltline
                     break;
                 }
             }
+            Remember(reports);
+            if (towns.Count>0) ReadTownReports();
             if (planEconomy)
             {
                 sawArmor=Mathf.Max(sawArmor,ArmourReported);
@@ -1749,7 +1773,7 @@ namespace Siltline
         {
             Sighting? nearest=null;
             float best=float.PositiveInfinity;
-            foreach (var contact in (towns.Count==0 ? desk.Contacts : townContacts).Values)
+            foreach (var contact in (towns.Count==0 ? desk.Contacts : reportedContacts).Values)
             {
                 // A fresh observation on the approach can be farther out than
                 // the reports that keep the flag contested after contact fades.
@@ -2942,7 +2966,7 @@ namespace Siltline
             }
             if (hostileAt[b.Id] == decision) return hostile[b.Id];
             bool inside = false;
-            foreach (var report in (towns.Count==0 ? reports.Contacts : townContacts).Values)
+            foreach (var report in (towns.Count==0 ? reports.Contacts : reportedContacts).Values)
                 if (tick-report.At is >=0 and <450 && b.Contains(report.Position,.5f)) { inside = true; break; }
             hostileAt[b.Id] = decision;
             hostile[b.Id] = inside;
