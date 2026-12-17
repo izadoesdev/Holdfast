@@ -1250,6 +1250,22 @@ namespace Siltline.Editor
             var lip=ShotPath.First(map,at.World(map.Elevation(at)+.6f),raised);
             Check(lip.Ground && lip.Point.x>at.x && lip.Point.x<at.x+2 &&
                 Mathf.Abs(lip.Point.y-map.Elevation(lip.Point.Ground()))<.01f,"a round skipped the trench bank");
+
+            var joint=at+new Vector2(42,14);
+            var axis=new Vector2(.6f,.8f);
+            var across=Vector2.Perpendicular(axis);
+            map.BlockLine(Works.Sandbags,joint-axis*32,joint);
+            Vector3 P(float along,float offset) => (joint+axis*along+across*offset).World(1);
+            var a=P(.3f,-4);
+            var b=P(.3f,4);
+            Check(ShotPath.First(map,a,b).Passed,"an unfinished wall blocked its future extension");
+            map.BlockLine(Works.Sandbags,joint,joint+axis*.6f);
+            var front=ShotPath.First(map,a,b);
+            var back=ShotPath.First(map,b,a);
+            Check(front.Ground && back.Ground && (front.Point-P(.3f,-.228f)).sqrMagnitude<.000001f &&
+                (back.Point-P(.3f,.228f)).sqrMagnitude<.000001f && ShotPath.First(map,a,b,true).Passed &&
+                ShotPath.First(map,P(2.45f,-1),P(2.45f,1)).Anchored,
+                "the last rotated segment lost a face, the barrel margin or overhead clearance");
         }
 
         static void ObstructedFire(Vale flat,Vector2 at)

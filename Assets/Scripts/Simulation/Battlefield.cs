@@ -372,8 +372,10 @@ namespace Siltline
         // Finished sandbag walls, wire and tank traps, for the view and the chart.
         public readonly List<(Works type, Vector2 a, Vector2 b, int side)> Defences = new List<(Works, Vector2, Vector2, int)>();
         // BlockLine also receives the laid portions of unfinished walls.
-        internal const float BagHeight=1.15f;
+        internal const float BagHeight=1.15f, BagMargin=2;
         internal readonly List<(Vector2 at,Vector2 axis,float half,float ground)> Sandbags=new();
+        internal readonly List<(int first,int end,Vector2 low,Vector2 high)> BagRuns=new();
+        Vector2 lastBagEnd;
         // Open ground next to each main yard that every doorstep must connect to.
         public Vector2 Yard { get; }
         public Vector2 Opposite { get; }
@@ -1385,10 +1387,24 @@ namespace Siltline
             if (type != Works.Sandbags) return;
             var span=b-a;
             int count=Mathf.Max(1,Mathf.RoundToInt(span.magnitude/2));
+            float half=span.magnitude/(2*count);
+            var axis=span.normalized;
+            // Include the full barrel clearance radius, rounded out for distant endpoints.
+            var pad=Vector2.one*(half+BagMargin+.01f);
             for (int i=0;i<count && a!=b;i++)
             {
                 var at=a+span*((i+.5f)/count);
-                Sandbags.Add((at,span.normalized,span.magnitude/(2*count),Natural(at)));
+                int index=Sandbags.Count;
+                Sandbags.Add((at,axis,half,Natural(at)));
+                // LayWall may finish a connected run in many small increments.
+                if (index==0 || i==0 && a!=lastBagEnd || index-BagRuns[^1].first>=16)
+                    BagRuns.Add((index,index+1,at-pad,at+pad));
+                else
+                {
+                    var run=BagRuns[^1];
+                    BagRuns[^1]=(run.first,index+1,Vector2.Min(run.low,at-pad),Vector2.Max(run.high,at+pad));
+                }
+                lastBagEnd=b;
             }
             Routes.Wall(a,b);
             int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-4), x1 = Mathf.Min(Width*2-1, Mathf.CeilToInt(Mathf.Max(a.x, b.x)*2)+4);

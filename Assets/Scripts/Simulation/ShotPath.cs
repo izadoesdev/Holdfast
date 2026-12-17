@@ -113,16 +113,24 @@ namespace Siltline
                 if (near.sqrMagnitude>(b.Half+Vector2.one*reach).sqrMagnitude) continue;
                 Trace(map,b,from,to);
             }
-            foreach (var bag in map.Sandbags)
+            var low=Vector2.Min(a,end.Ground());
+            var high=Vector2.Max(a,end.Ground());
+            foreach (var run in map.BagRuns)
             {
-                var off=bag.at-a;
-                var near=off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse);
-                if (near.sqrMagnitude>(bag.half+2)*(bag.half+2)) continue;
-                Anchored=true;
-                if (!OrientedBox(from,to,bag.at,bag.axis,bag.ground,bag.half,.228f,Battlefield.BagHeight)) continue;
-                Ground=true;
-                Wall=null;
-                Contact=null;
+                if (run.low.x>high.x || run.low.y>high.y || run.high.x<low.x || run.high.y<low.y) continue;
+                for (int i=run.first;i<run.end;i++)
+                {
+                    var bag=map.Sandbags[i];
+                    var off=bag.at-a;
+                    var near=off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse);
+                    float reach=bag.half+Battlefield.BagMargin;
+                    if (near.sqrMagnitude>reach*reach) continue;
+                    Anchored=true;
+                    if (!OrientedBox(from,to,bag.at,bag.axis,bag.ground,bag.half,.228f,Battlefield.BagHeight)) continue;
+                    Ground=true;
+                    Wall=null;
+                    Contact=null;
+                }
             }
             if (Surface(map,from,to,after,Time,begin,At(from,to,Bend,Time)))
             {
