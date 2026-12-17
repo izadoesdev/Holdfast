@@ -659,9 +659,9 @@ namespace Siltline.Editor
             var side=near+Vector2.up*7;
             var site=new Site { Type=Works.Outpost, Position=near+Vector2.right*10 };
             var far=site.Position+Vector2.right*10;
-            SupplyRun Dispatch()
+            SupplyRun Dispatch(Vector2? origin=null)
             {
-                var run=new SupplyRun(start) { Destination=site, Cargo=Skirmish.Load };
+                var run=new SupplyRun(origin??start) { Destination=site, Cargo=Skirmish.Load };
                 run.Bays.Add(far);
                 run.Bays.Add(near);
                 run.Bays.Add(side);
@@ -678,6 +678,23 @@ namespace Siltline.Editor
             for (int i=0;i<140 && !retry.Moving;i++) retry.Tick(map);
             Require(retry.Bay==side && retry.Cargo==Skirmish.Load,"Truck retried the same failed approach");
             roads.LeaveBay(retry);
+            var held=Dispatch(near-Vector2.right*24);
+            // Hold the wheels with traffic while the two nearer approaches take turns blocking.
+            var claim=new object();
+            foreach (var blocked in new[] { near,side })
+            {
+                Require(held.Bay==blocked,$"Expected approach at {blocked}, got {held.Bay}");
+                roads.HoldBay(claim,blocked);
+                for (int i=0;i<120 && held.Bay==blocked;i++)
+                {
+                    held.Driver.Begin(held.Position,held.Facing,held.Moving,held.RoadTarget,1);
+                    held.Driver.Waiting=true;
+                    held.Tick(map);
+                }
+                roads.LeaveBay(claim);
+            }
+            Require(held.Bay==far && held.Cargo==Skirmish.Load,"Truck cycled back to a failed approach");
+            roads.LeaveBay(held);
             var shoulder=near+Vector2.up*RoadUser.HalfWidth;
             roads.Scenery(shoulder,.1f,Travel.Wheel,false);
             Require(roads.Cruise(near,near-Vector2.right*SupplyRun.ApproachDistance) && Dispatch().Bay==side,
@@ -763,7 +780,11 @@ namespace Siltline.Editor
             for (int t=0;t<360*20 && fob.Ammo==0;t++)
             {
                 if (run.State==Freight.Loading) promised=null;
-                else promised??=run.Bay;
+                else if (run.State==Freight.Outbound && run.Bay is Vector2 nextBay && nextBay!=promised)
+                {
+                    Require(roads.BayTaken(nextBay,null) && run.LegEnd==nextBay,"Truck rerouted without claiming its new bay");
+                    promised=nextBay;
+                }
                 unloading=run.State==Freight.Unloading;
                 if (unloading)
                 {
@@ -986,9 +1007,12 @@ namespace Siltline.Editor
             var stop=new FieldView.FreightStop();
             int landings=0, deliveredAt=-1;
             bool received=false, heard=false;
+            var run=fob.Run;
+            string trace="";
             for (int i=0;i<90*Production.TicksPerSecond;i++)
             {
                 game.Tick();
+                if (i%200==0) trace+=$" [{i/20}s {run.State} {run.Position} next {run.RoadTarget} bay {run.Bay} cargo {run.Cargo} {run.Reason}]";
                 if (deliveredAt<0 && fob.Ammo>0) deliveredAt=game.Ticks;
                 if (!heard && fob.Reported>0)
                 {
@@ -1004,14 +1028,14 @@ namespace Siltline.Editor
                 if (transferring && FieldView.FreightPose.Landed(before.FrontAcross,stop.Pose.FrontAcross)) ++landings;
                 received|=stop.Received && stop.Pose.Weight==0;
             }
-            Require(heard,"Headquarters never heard of the half load");
+            Require(deliveredAt>0,$"Half load never reached the FOB at {fob.Position} from {run.Home}:{trace}");
+            Require(heard,$"Half load delivered at {deliveredAt}, headquarters has {fob.Reported} from {fob.ReportedAt} at {game.Ticks}");
             Require(landings==2 && received,$"single skid landed {landings} times, received {received}");
-            Require(fob.Ammo==fob.Target && fob.Run.Idle && FreightIncome()==SupplyRun.Shipment/2,
-                $"Half load earned {FreightIncome()} supplies, stock {fob.Ammo}, truck {fob.Run.Reason}");
+            Require(fob.Ammo==fob.Target && run.Idle && FreightIncome()==SupplyRun.Shipment/2,
+                $"Half load earned {FreightIncome()} supplies, stock {fob.Ammo}, truck {run.State} at {run.Position} / {run.Reason}:{trace}");
 
             // Simulate a second delivery filling the store before the truck
             // gets there. The surplus must travel back to the loading pad.
-            var run=fob.Run;
             fob.Target+=Skirmish.Load;
             for (int i=0;i<1200 && run.State!=Freight.Outbound;i++) game.Tick();
             int sent=run.Cargo;

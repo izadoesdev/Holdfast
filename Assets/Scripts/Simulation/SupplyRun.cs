@@ -83,7 +83,7 @@ namespace Siltline
         // The bay this delivery is driving to or unloading at.
         public Vector2? Bay { get; private set; }
         Vector2? failedBay;
-        int rebays;
+        int rebays, triedBays;
         bool waitingForBay;
         readonly List<Vector2> route = new List<Vector2>();
         bool Docking => outbound && Destination!=null && route.Count!=0 && Bay==route[route.Count-1];
@@ -122,6 +122,7 @@ namespace Siltline
             deliveredSinceLoss=false;
             Cargo=0;
             Bay=null;
+            rebays=triedBays=0;
             Previous=Position;
             PreviousFacing=Facing;
             speed=0;
@@ -307,15 +308,16 @@ namespace Siltline
         }
 
         internal static Vector2? BestBay(Routes roads,Vector2 from,Site site,List<Vector2> bays,
-            object owner,RoadUser driver,Vector2? missed,List<Vector2> path,out bool busy)
+            object owner,RoadUser driver,Vector2? missed,List<Vector2> path,out bool busy,int tried=0)
         {
             Vector2? chosen=null;
             busy=false;
             // Sort the twelve possible stops by a lower bound on the whole drive, including backing in.
             System.Span<(Vector2 bay,Vector2 turn,float bound)> options=stackalloc (Vector2,Vector2,float)[bays.Count];
             int count=0;
-            foreach (var bay in bays)
+            for (int slot=0;slot<bays.Count;slot++)
             {
+                var bay=bays[slot];
                 var turn=bay;
                 if (!roads.Free(bay,Travel.Wheel) || site!=null && !Approach(roads,site,bay,out turn)) continue;
                 if (roads.BayTaken(bay,owner,driver) || !roads.ParkedClear(bay,turn,Travel.Wheel,driver))
@@ -325,7 +327,7 @@ namespace Siltline
                 }
                 float bound=Vector2.Distance(from,turn)+Vector2.Distance(turn,bay);
                 // A driver who stopped short can retry that spot only if every alternative fails.
-                if (missed is Vector2 last && (bay-last).sqrMagnitude<1) bound=float.MaxValue;
+                if ((tried&(1<<slot))!=0 || missed is Vector2 last && (bay-last).sqrMagnitude<1) bound=float.MaxValue;
                 int i=count++;
                 while (i>0 && options[i-1].bound>bound) { options[i]=options[i-1]; --i; }
                 options[i]=(bay,turn,bound);
@@ -385,8 +387,8 @@ namespace Siltline
                     Bays.Add(baseCenter+(axis*Mathf.Cos(angle)+side*Mathf.Sin(angle))*9.5f);
                 }
             }
-            Vector2? missed=rebays>0 && Driver.Still>=retryAfter ? Bay : Destination==Avoid ? failedBay : null;
-            var stop=BestBay(roads,Position,Destination,Bays,this,Driver,missed,bypass,out waitingForBay);
+            var stop=BestBay(roads,Position,Destination,Bays,this,Driver,Destination==Avoid ? failedBay : null,
+                bypass,out waitingForBay,triedBays);
             if (stop is not Vector2 chosen || !BayRoute(roads,Position,Destination,chosen,route)) return false;
             Bay=chosen;
             roads.HoldBay(this,chosen);
@@ -429,6 +431,15 @@ namespace Siltline
         }
 
         bool LaneClear => Throttle>0 && !Driver.Waiting && Driver.YieldingTo==null && Driver.Behind==null && Driver.HeldBy==null;
+
+        void RetryBay(Vector2 bay)
+        {
+            // The twelve slots stay fixed for this job. Don't alternate between two failed turns.
+            int slot=Bays.IndexOf(bay);
+            if (slot>=0 && Destination!=null) triedBays|=1<<slot;
+            ++rebays;
+            revision=-1;
+        }
 
         internal void TurnBack(Routes roads,bool fighting=false)
         {
@@ -482,13 +493,17 @@ namespace Siltline
                 // A parked vehicle can block the turn-in point while the
                 // unloading pad itself stays empty. Try another approach.
                 bool blockedTurn=Docking && cursor+2>=route.Count && Driver.Behind is { Moving:false };
-                if (outbound && State==Freight.Outbound && Driver.Still>=retryAfter && (Position-claimed).sqrMagnitude<30*30 &&
-                    Driver.Still%retryAfter==0 && (wreckAhead ? rebays<2 : blockedTurn || map.Routes.BayTaken(claimed,this,Driver) || Docking && LaneClear))
+                bool stopped=Driver.Still>=retryAfter && Driver.Still%retryAfter==0 &&
+                    (wreckAhead ? rebays<2 : blockedTurn || map.Routes.BayTaken(claimed,this,Driver) || Docking && LaneClear);
+                // A truck can keep moving back and forth without reaching the turn-in point.
+                // Once it starts the reverse manoeuvre, let it finish.
+                bool circling=Docking && cursor+2==route.Count && LaneClear && Bays.Count>1 && rebays<2 && progressBay==claimed &&
+                    delayed>=retryAfter && delayed%retryAfter==0;
+                if (outbound && State==Freight.Outbound && (Position-claimed).sqrMagnitude<30*30 && (stopped || circling))
                 {
                     exhausted=rebays>=2;
-                    if (!exhausted) ++rebays;
-                    revision=-1;
-                    speed=0;
+                    if (!exhausted) RetryBay(claimed);
+                    if (stopped) speed=0;
                 }
             }
             // Held still by someone down in the road with no way round, or by
@@ -607,7 +622,11 @@ namespace Siltline
                     else if (following!=wreck && Driver.Still%40==0 && nav.Spare)
                         PassVehicle(nav,wreck.At,wreck.Facing);
                 }
-                if (result==WheelSteer.Result.Blocked) revision=-1;
+                if (result==WheelSteer.Result.Blocked)
+                {
+                    if (docking && cursor+2>=route.Count && Bays.Count>1 && rebays<2) RetryBay(LegEnd);
+                    else revision=-1;
+                }
                 if (result!=WheelSteer.Result.Rolled) return 0;
                 Position=at;
                 Facing=facing;
@@ -643,7 +662,7 @@ namespace Siltline
         int Arrive()
         {
             if (outbound && Destination==Avoid) failedBay=null;
-            rebays=0;
+            rebays=triedBays=0;
             speed=0;
             wheels=default;
             State = outbound ? Freight.Unloading : Freight.Loading;
