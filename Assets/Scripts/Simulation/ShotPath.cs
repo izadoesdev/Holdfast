@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline
@@ -33,18 +34,23 @@ namespace Siltline
             return path.Wall!=null;
         }
 
-        internal static ShotPath First(Battlefield map,Vector3 from,Vector3 to,bool rocket=false)
+        internal static float PoseRadiusSquared(Structure b) => (b.Half+Vector2.one*2).sqrMagnitude;
+
+        internal static ShotPath First(Battlefield map,Vector3 from,Vector3 to,bool rocket=false) =>
+            First(map,from,to,rocket,map.ShotCandidates(from.Ground(),to.Ground()));
+
+        internal static ShotPath First(Battlefield map,Vector3 from,Vector3 to,bool rocket,List<Structure> candidates)
         {
             var path=new ShotPath { time=1, Point=to, Bend=rocket ? Arc(to-from) : default };
             var a=from.Ground();
             var d=to.Ground()-a;
             float inverse=1/Mathf.Max(d.sqrMagnitude,.000001f);
-            foreach (var b in map.Structures)
+            foreach (var b in candidates)
             {
                 var off=b.Center-a;
                 var near=off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse);
                 // A posed barrel or moving hull can shift a clear line into a corner.
-                if (near.sqrMagnitude<(b.Half+Vector2.one*2).sqrMagnitude) path.Anchored=true;
+                if (near.sqrMagnitude<PoseRadiusSquared(b)) path.Anchored=true;
                 if (near.sqrMagnitude>(b.Half+Vector2.one*.1f).sqrMagnitude) continue;
                 path.Trace(map,b,from,to);
             }
@@ -183,7 +189,8 @@ namespace Siltline
                     face=1;
                 }
             }
-            if (enter>time || leave<=0 || enter==time && Wall!=null) return;
+            // Equal-time contacts keep original map order across cell boundaries.
+            if (enter>time || leave<=0 || enter==time && Wall!=null && Wall.Id<=b.Id) return;
             time=enter;
             Wall=b;
             if (face<0) Normal=-(b.ToWorld(delta.Ground())-b.Center).World(delta.y).normalized;

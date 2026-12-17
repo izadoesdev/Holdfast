@@ -614,22 +614,52 @@ namespace Siltline.Editor
             Check(gun && rifle && squad.People[0].Ammo==squad.Stats.Member(0).PersonalStores,"AT escorts did not cover the launcher");
         }
 
+        static ShotPath SameShot(Battlefield map,Vector3 from,Vector3 to,bool rocket=false)
+        {
+            var found=ShotPath.First(map,from,to,rocket);
+            var all=ShotPath.First(map,from,to,rocket,map.Structures);
+            Check(found.Wall==all.Wall && found.Point.Equals(all.Point) && found.Normal.Equals(all.Normal) &&
+                found.Bend.Equals(all.Bend) && found.Anchored==all.Anchored,
+                $"{map.Layout.Id} shot candidates changed contact {from} -> {to}, rocket {rocket}");
+            return found;
+        }
+
+        internal static void ShotCandidates(Battlefield map)
+        {
+            foreach (var row in map.Layout.bridges)
+            {
+                var span=new Vector2(map.Layout.middle[row],row);
+                var bank=span+Vector2.right*45;
+                SameShot(map,span.World(map.Natural(span)+1),bank.World(map.Natural(bank)+1));
+            }
+            foreach (var b in map.Structures)
+            {
+                var start=b.ToWorld(new Vector2(-28,-19));
+                var end=b.ToWorld(new Vector2(28,19));
+                var a=start.World(map.Natural(start)+1.4f);
+                var z=end.World(map.Natural(end)+1.4f);
+                SameShot(map,a,z);
+                SameShot(map,z+Vector3.up*3,a+Vector3.up*3,true);
+            }
+        }
+
         static void ShotContacts(Vale flat,Vector2 at)
         {
             var map=new Battlefield(flat);
             var house=new Structure(map.Structures.Count,"Farm","House",at,37,4,map.Routes);
             map.Structures.Add(house);
+            Vector3 P(float x,float z,float y=1.8f) => house.ToWorld(new Vector2(x,z)).World(y);
+            Check(SameShot(map,P(-25,0),P(9,0)).Wall==house,"missing first house before construction");
             var barn=new Structure(map.Structures.Count,"Barn","Barn",house.ToWorld(new Vector2(-14,-.8f)),37,5,map.Routes);
             map.Structures.Add(barn);
-            Vector3 P(float x,float z,float y=1.8f) => house.ToWorld(new Vector2(x,z)).World(y);
             bool Stops(Vector3 a,Vector3 b) => ShotPath.Crosses(map,house,a,b);
             Check(Stops(P(1,-10),P(1,-2)) && !Stops(P(1,-10),P(1,-3)),"wall missed or extended past the endpoint");
             Check(!Stops(P(1.947f,-10),P(1.947f,-2.5f)) && !Stops(P(1.947f,-2.5f),P(1.947f,-10)) &&
                 Stops(P(1.947f,-10,.99f),P(1.947f,-2.5f,.99f)),"window or sill blocked the wrong ray");
             Check(!Stops(P(1.6f,-10,4.7f),P(1.6f,-2.5f,4.7f)) && Stops(P(0,-10,4.7f),P(0,-2.5f,4.7f)) &&
                 Stops(P(1.6f,-2,4.7f),P(1.6f,-2)),"upper sash, plaster or floor missing");
-            var near=ShotPath.First(map,P(-25,0),P(9,0));
-            var through=ShotPath.First(map,P(-25,.8f),P(9,.8f));
+            var near=SameShot(map,P(-25,0),P(9,0));
+            var through=SameShot(map,P(-25,.8f),P(9,.8f));
             Check(near.Wall==barn && through.Wall==house &&
                 (through.Point-P(-house.Half.x,.8f)).magnitude<.001f,"did not take the first solid across two houses");
             house.Integrity=.74f;
@@ -645,12 +675,13 @@ namespace Siltline.Editor
             Check(!Stops(P(1,0,9),P(1,0,5)) && Stops(P(1,-8),P(1,-2.5f)),
                 "roof loss kept a ceiling or removed a standing wall");
             house.Integrity=0;
-            Check(!Stops(P(1,-8),P(1,8)) && Stops(P(1,-8,1),P(1,8,1)),"collapse left a tall wall or lost rubble");
+            Check(SameShot(map,P(1,-8),P(1,8)).Wall==null && SameShot(map,P(1,-8,1),P(1,8,1)).Wall==house,
+                "collapse left a tall wall or lost rubble");
             house.Integrity=1;
             Check(Stops(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f)),"repair did not restore plaster");
-            var a=P(-14,-20,4);
-            var b=P(-14,20,4);
-            Check(ShotPath.First(map,a,b).Wall==barn && ShotPath.First(map,a,b,true).Wall==null,
+            var arcStart=P(-14,-20,4);
+            var arcEnd=P(-14,20,4);
+            Check(SameShot(map,arcStart,arcEnd).Wall==barn && SameShot(map,arcStart,arcEnd,true).Wall==null,
                 "rocket hit the obstacle under its arc");
             // At half flight the rocket has covered .41 of the horizontal leg.
             var start=new Vector3(16.4f,1,at.y+35);

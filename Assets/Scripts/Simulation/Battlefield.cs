@@ -418,6 +418,10 @@ namespace Siltline
         const int GrowthCell = 16;
         int GrowthColumns => Width/GrowthCell;
         readonly List<Vale.Prop>[] growth;
+        readonly List<Structure>[] shotCells;
+        readonly List<Structure> shotCandidates=new();
+        int indexedStructures;
+        float shotReach;
         internal readonly List<(Vale.Prop prop,int tick,int side,Vector2 direction)> Cleared = new();
         internal static bool Tree(string model) => model.StartsWith("Fir",StringComparison.Ordinal) ||
             model.StartsWith("Aspen",StringComparison.Ordinal);
@@ -460,6 +464,7 @@ namespace Siltline
             sight=new SightCell[Width*Height];
             fences=new ushort[Width*2,Height*2];
             growth=new List<Vale.Prop>[GrowthColumns*(Height/GrowthCell)];
+            shotCells=new List<Structure>[growth.Length];
             cover=new bool[Width*2,Height*2];
             surface=new float[Stride*(Height+1)];
             dugTiles=new bool[tileCount];
@@ -573,6 +578,7 @@ namespace Siltline
                 building.SetDoor(Routes,Yard);
                 Silhouette(building);
             }
+            IndexShotCells();
             for (int z=0;z<Height;z+=TileSize)
             for (int x=0;x<Width;x+=TileSize)
                 RefreshTop(x,z);
@@ -671,6 +677,35 @@ namespace Siltline
             foreach (var b in Structures)
                 if ((b.Center-p).sqrMagnitude < (b.Radius+3)*(b.Radius+3) && b.Contains(p,margin)) return b;
             return null;
+        }
+
+        int ShotColumn(float x) => Mathf.Clamp((int)(x/GrowthCell),0,GrowthColumns-1);
+        int ShotRow(float z) => Mathf.Clamp((int)(z/GrowthCell),0,Height/GrowthCell-1);
+
+        // Structures only append. Repairs and collapse keep the same centre.
+        void IndexShotCells()
+        {
+            while (indexedStructures<Structures.Count)
+            {
+                var room=Structures[indexedStructures++];
+                int cell=ShotRow(room.Center.y)*GrowthColumns+ShotColumn(room.Center.x);
+                (shotCells[cell]??=new List<Structure>()).Add(room);
+                shotReach=Mathf.Max(shotReach,Mathf.Sqrt(ShotPath.PoseRadiusSquared(room))+.01f);
+            }
+        }
+
+        // Rockets also travel monotonically along their horizontal segment.
+        // Include the full pose margin and round out across cell boundaries.
+        internal List<Structure> ShotCandidates(Vector2 a,Vector2 b)
+        {
+            if (indexedStructures!=Structures.Count) IndexShotCells();
+            int x0=ShotColumn(Mathf.Min(a.x,b.x)-shotReach), x1=ShotColumn(Mathf.Max(a.x,b.x)+shotReach);
+            int z0=ShotRow(Mathf.Min(a.y,b.y)-shotReach), z1=ShotRow(Mathf.Max(a.y,b.y)+shotReach);
+            shotCandidates.Clear();
+            for (int z=z0;z<=z1;z++)
+            for (int x=x0;x<=x1;x++)
+                if (shotCells[z*GrowthColumns+x] is { } rooms) shotCandidates.AddRange(rooms);
+            return shotCandidates;
         }
 
         // Circular navigation clearance can extend past a side window or miss

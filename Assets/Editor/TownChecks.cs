@@ -14,6 +14,7 @@ namespace Siltline.Editor
         internal static string District(Vale layout)
         {
             var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl),17);
+            BehaviorChecks.ShotCandidates(game.Map);
             if (layout.Id==Siltline.District.RedSalt)
             {
                 var map=game.Map;
