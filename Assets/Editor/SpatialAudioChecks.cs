@@ -562,7 +562,7 @@ namespace Siltline.Editor
             {
                 tank.Facing=hull;
                 tank.TurretFacing=gun;
-                motor.Observe(tank.Team.Stats,new Motion(tank,1,1),step);
+                motor.Observe(tank.Team.Vehicle,new Motion(tank,1,1),step);
             }
 
             var left=new Vector2(-.01f,-1).normalized;

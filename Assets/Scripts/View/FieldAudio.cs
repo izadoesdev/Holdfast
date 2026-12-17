@@ -135,11 +135,11 @@ namespace Siltline
             internal float Traverse, SpeedFraction, Load;
             internal float GearPitch => Mathf.Lerp(.55f,1.25f,SpeedFraction);
 
-            internal void Observe(Profile profile,in Motion pose,float seconds)
+            internal void Observe(VehicleSpec profile,in Motion pose,float seconds)
             {
-                float gauge=FieldView.VehicleRig.BeltGauge(profile.Model);
+                float gauge=profile.Tracked ? profile.HalfTrack : 0;
                 float top=Mathf.Max(.5f,profile.Speed);
-                bool turret=Profile.Armored(profile.Family);
+                bool turret=profile.Gun!=null;
                 if (gauge==0)
                 {
                     SpeedFraction=Mathf.Clamp01(pose.Speed/top);
@@ -155,7 +155,7 @@ namespace Siltline
                     // A gun holding its world bearing still turns on a pivoting hull.
                     float yaw=Mathf.Atan2(pose.TurretFacing.x,pose.TurretFacing.y)*Mathf.Rad2Deg-heading;
                     float slew=continuous ? Mathf.Abs(Mathf.DeltaAngle(ring,yaw))/seconds : 0;
-                    Traverse=Mathf.InverseLerp(.5f,45,slew);
+                    Traverse=Mathf.InverseLerp(.5f,profile.Gun.Traverse,slew);
                     ring=yaw;
                 }
                 if (gauge==0) return;
@@ -180,6 +180,7 @@ namespace Siltline
             public Rumble Now;
             public FieldFoley.WheelPhase Phase;
             public Motor Motor;
+            public VehicleSpec Spec;
             public float Level, Target, Throttle, WorkLevel;
         }
 
@@ -243,18 +244,6 @@ namespace Siltline
         {
             Weapon.Marksman => .61f, Weapon.Machinegun => .44f, Weapon.Cannon => 1.65f,
             Weapon.Autocannon => 1.2f, Weapon.Launcher => .84f, _ => .4f
-        };
-
-        // The loops a vehicle runs, and how loud it is: a tank driving past the
-        // middle of the view about as loud as the fire of a company fight there,
-        // an idling truck well under it.
-        static (string engine,string gear,float level) Machine(Role role) => role switch
-        {
-            Role.Tank => ("EngineTrack","Tracks",.16f),
-            Role.IFV or Role.Mole => ("EngineTrack","Tracks",.13f),
-            Role.Warden or Role.AFV => ("EngineTruck","Tyres",.1f),
-            Role.Hauler or Role.Ambulance or Role.Workshop => ("EngineTruck","Tyres",.08f),
-            _ => (null,null,0)
         };
 
         // Gain, side and distance of a sound at `at`. The ear sits above the
@@ -847,13 +836,13 @@ namespace Siltline
                 var g = groups[i];
                 if (g.ReportedAt < 0 || g.Safe || g.Stats.Human || g.Reports.IsEmpty) continue;
                 var pose = game.FriendlyMotion(g,0,fraction);
-                if (!pose.Dead && !pose.Recovered) Add(rig,g.Id,g.Role,pose,duck);
+                if (!pose.Dead && !pose.Recovered) Add(rig,g.Id,g.Stats,pose,duck);
             }
             for (int i = 0; i < inSight; ++i)
             {
                 var enemy=seen[i];
                 if (!Profile.Roster[(int)enemy.Role].Human && !enemy.Motion.Dead)
-                    Add(rig,-1-enemy.Key,enemy.Role,enemy.Motion,duck);
+                    Add(rig,-1-enemy.Key,enemy.Stats,enemy.Motion,duck);
             }
 
             // The visible delivery and our depot trucks aren't roster groups.
@@ -863,7 +852,7 @@ namespace Siltline
             if (arrival.Visible)
             {
                 var at = offline ? arrival.Position : Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
-                Add(rig,int.MaxValue,Role.Hauler,new Motion(at,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded,idle:offline),duck);
+                Add(rig,int.MaxValue,Profile.Roster[(int)Role.Hauler],new Motion(at,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded,idle:offline),duck);
             }
             for (int i = 0; i < game.Sites.Count; ++i)
             {
@@ -873,17 +862,17 @@ namespace Siltline
                 bool idle=offline || run.Idle;
                 var at = idle ? run.Position : Vector2.Lerp(run.Previous,run.Position,fraction);
                 var facing=idle ? run.Facing : Vector2.Lerp(run.PreviousFacing,run.Facing,fraction).normalized;
-                Add(rig,int.MaxValue-1-i,Role.Hauler,new Motion(at,facing,run.Speed,run.State,run.Loaded,idle:idle),duck);
+                Add(rig,int.MaxValue-1-i,Profile.Roster[(int)Role.Hauler],new Motion(at,facing,run.Speed,run.State,run.Loaded,idle:idle),duck);
             }
 
         }
 
-        void Add(FieldCamera rig,int key,Role role,in Motion pose,float duck)
+        void Add(FieldCamera rig,int key,Profile profile,in Motion pose,float duck)
         {
-            var machine=Machine(role);
-            if (machine.engine==null) return;
+            var role=profile.Family;
+            var machine=VehicleLibrary.For(profile,key<0 ? game.Foe.Faction : game.Own.Faction);
             var (gain,pan,distance,ground)=Place(rig,pose.Position);
-            float air=Muffle(distance), level=gain*machine.level*duck;
+            float air=Muffle(distance), level=gain*machine.Volume*duck;
             var body=Trace(pose.Position,height:1.1f);
             if (!machines.TryGetValue(key,out var bed))
             {
@@ -895,17 +884,17 @@ namespace Siltline
                 }
                 machines.Add(key,bed);
                 bed.Key=key;
+                bed.Spec=machine;
                 bed.Level=bed.WorkLevel=bed.Throttle=0;
                 bed.Motor=default;
-                Start(bed.Engine,Clip(machine.engine));
+                Start(bed.Engine,Clip(machine.Engine));
                 bed.Phase=new FieldFoley.WheelPhase(bed.Engine.Source.Seek);
-                Start(bed.Gear,Clip(machine.gear));
+                Start(bed.Gear,Clip(machine.RunningGear));
                 Start(bed.Work,role==Role.Mole ? Clip("Hydraulic") : Profile.Armored(role) ? Clip("Turret") : null);
             }
             bed.Target=level*body.Gain;
-            var profile=Profile.Roster[(int)role];
-            var axles=AxleLayout.For(profile);
-            bed.Motor.Observe(profile,pose,motionStep);
+            var axles=machine.Axles;
+            bed.Motor.Observe(machine,pose,motionStep);
             bed.Now=new Rumble
             {
                 Role=role,Pan=pan,Cutoff=Mathf.Min(air,body.Cutoff),
@@ -1132,7 +1121,7 @@ namespace Siltline
                 float lift = bed.Level*EffectsVolume;
                 // An idling engine is a murmur; under load it comes up.
                 bed.Engine.Gain = lift*(.3f+.7f*bed.Throttle);
-                bed.Engine.Pitch = bed.Now.Role == Role.Tank ? Mathf.Lerp(.84f,1.14f,bed.Throttle) : Mathf.Lerp(.72f,1.32f,bed.Throttle);
+                bed.Engine.Pitch = Mathf.Lerp(bed.Spec.IdlePitch,bed.Spec.FullPitch,bed.Throttle);
                 bed.Work.Gain = lift*bed.WorkLevel;
                 if (Profile.Armored(bed.Now.Role)) bed.Work.Pitch=Mathf.Lerp(.76f,1.13f,bed.Motor.Traverse);
                 bed.Engine.Pan = bed.Work.Pan = cut ? bed.Now.Pan : Mathf.MoveTowards(bed.Engine.Pan,bed.Now.Pan,dt*8);

@@ -74,7 +74,7 @@ namespace Siltline
         internal int PersonalStores { get; private set; }
         internal int RoundCost => Family is Role.Tank or Role.AntiArmor ? 6 : 1;
         internal int BlastCapacity => Family==Role.Tank ? PersonalStores/2 : 0;
-        public readonly float Speed;
+        public float Speed { get; private set; }
         public readonly Travel Travel;
         public bool Human => Travel == Travel.Foot;
         // The section owns orders and reports. Equipment belongs to the slot,
@@ -95,7 +95,7 @@ namespace Siltline
         };
         public float Eye => Human ? 1.59f : 2.24f;
 
-        Profile(string name, string description, Travel travel, int members, int cost, float speed, int crew = 0, int cargo = 0, int relay = 0)
+        Profile(string name, string description, Travel travel, int members, int cost, float speed=0, int crew = 0, int cargo = 0, int relay = 0)
         {
             Name = name;
             Description = description;
@@ -121,15 +121,15 @@ namespace Siltline
             new Profile("Medics", "Leave formation to assist people in distress.", Travel.Foot, 3, 65, 2.72f),
             new Profile("Engineers", "Build, convert and fortify buildings.", Travel.Foot, 4, 55, 2.46f),
             new Profile("Gunners", "Two gunners and three riflemen.", Travel.Foot, 5, 105, 2.28f),
-            new Profile("Carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 140, 7.7f, 2),
-            new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105, 3.35f),
-            new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,6.8f,2,360),
-            new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,8.4f,3),
-            new Profile("Workshop", "Park beside builders. Does not stack.", Travel.Wheel,1,115,6.2f,2),
+            new Profile("Carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 140,crew:2),
+            new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105),
+            new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,crew:2,cargo:360),
+            new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,crew:3),
+            new Profile("Workshop", "Park beside builders. Does not stack.", Travel.Wheel,1,115,crew:2),
             new Profile("AT team", "One launcher, one gunner and one rifleman.", Travel.Foot,3,105,2.48f),
-            new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,4.6f,4),
-            new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,185,6.4f,3,120),
-            new Profile("Swift relay", "Fast mobile relay.", Travel.Wheel,1,160,8.1f,2,relay:35),
+            new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,crew:4),
+            new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,185,crew:3,cargo:120),
+            new Profile("Swift relay", "Fast mobile relay.", Travel.Wheel,1,160,crew:2,relay:35),
             new Profile("Marksmen", $"Pins exposed infantry out to {Person.SniperRange:0} m.", Travel.Foot,2,155,1.95f),
             new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
@@ -139,7 +139,7 @@ namespace Siltline
 
         // The command bus shares the truck's cost and crew, but has its own order ID after the stable role IDs.
         internal static readonly Profile FieldBus=new("Branik Command","Park to raise the mast.",Travel.Wheel,1,
-            Roster[(int)Role.Hauler].Cost,5.4f,Roster[(int)Role.Hauler].Personnel,90,50) { Family=Role.Hauler, Model="FieldBus" };
+            Roster[(int)Role.Hauler].Cost,crew:Roster[(int)Role.Hauler].Personnel,cargo:90,relay:50) { Family=Role.Hauler, Model="FieldBus" };
         internal static Profile[] SharedOrders => Roster;
         internal static readonly Profile[] Orders=new List<Profile>(Roster) { FieldBus }.ToArray();
 
@@ -158,6 +158,7 @@ namespace Siltline
                     profile.PersonalStores=Person.StartingStores(profile.Family);
                 profile.RivalModel="Rival"+profile.Model;
                 profile.FreeModel="Free"+profile.Model;
+                if (!profile.Human) profile.Speed=VehicleLibrary.For(profile,Faction.Union).Speed;
             }
         }
     }

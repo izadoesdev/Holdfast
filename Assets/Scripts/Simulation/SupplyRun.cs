@@ -392,7 +392,7 @@ namespace Siltline
             return route.Count > 0;
         }
 
-        const float CruiseSpeed=6.77f;
+        const float CruiseSpeed=VehicleLibrary.ConvoySpeed;
         float ServiceBrake => WheelSteer.TruckBrake(Payload);
         const int TurnBackTicks=30*Production.TicksPerSecond;
         const int retryAfter=5*Production.TicksPerSecond;

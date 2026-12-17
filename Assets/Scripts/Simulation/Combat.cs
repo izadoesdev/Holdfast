@@ -362,7 +362,7 @@ namespace Siltline
                 float scan=(Mathf.Sin(sweep)+.27f*Mathf.Sin(sweep*2.37f))*range/(1+Velocity.magnitude*.57f);
                 angle=Vector2.SignedAngle(TurretFacing,Rotate(Facing,scan));
             }
-            float step=(role==Role.Tank ? 42 : 126)*Skirmish.Step;
+            float step=Team.Vehicle.Gun.Traverse*Skirmish.Step;
             TurretFacing=Rotate(TurretFacing,Mathf.Clamp(angle,-step,step));
             return tracking && Mathf.Abs(angle)<=step;
         }
@@ -396,16 +396,16 @@ namespace Siltline
         // How far a person picks out someone standing in the open by day; vehicle
         // optics see further.
         internal const float NormalSight=130, SniperSight=220;
-        public float Sight => MemberRole==Role.Sniper ? SniperSight : Profile.Armored(Team.Role) ? 145 :
+        public float Sight => MemberRole==Role.Sniper ? SniperSight : Team.Vehicle!=null ? Team.Vehicle.Sight :
             Team.Role is Role.Scout or Role.Sniper ? 170 : NormalSight;
         // The longest shot each will take. Hits fall off steeply with distance
         // (see Shoot), so fire beyond close range mostly keeps heads down.
-        internal const float AntiArmorRange=75, SniperRange=190, ArmorRange=110;
+        internal const float AntiArmorRange=75, SniperRange=190, ArmorRange=VehicleLibrary.ArmorRange;
         public float Range => MemberRole switch
         {
             Role.Line => 80, Role.Scout => 95, Role.Guard => 100,
             Role.Sniper => SniperRange, Role.Specialist => 70,
-            Role.Warden or Role.Tank or Role.IFV or Role.AFV => ArmorRange,
+            Role.Warden or Role.Tank or Role.IFV or Role.AFV => Team.Vehicle.Gun.Range,
             Role.AntiArmor => AntiArmorRange,
             // Support crews carry rifles to defend themselves close in.
             Role.Medic or Role.Engineer or Role.Mortar or Role.Drone => 40, _ => 0
@@ -676,6 +676,7 @@ namespace Siltline
                 bool familiar=Seen is Sighting last && last.Key==target.Key && tick-last.At<ContactMemory;
                 // Use a different bit from the staggered observation pass.
                 int delay=d<=Look.CloseSquared ? 1+((Key>>1)&1) : d<35*35 ? 3+Key%5 : 5+Key*7%18;
+                if (Team.Vehicle?.Gun is VehicleGun gun) delay=Mathf.Max(delay,gun.SettleTicks);
                 if (Target==null)
                 {
                     if (!familiar) readyAt=tick+delay;
@@ -1350,23 +1351,12 @@ namespace Siltline
         internal float VehicleEngagementChance(Person p,Person enemy,float distance)
         {
             bool launcher=p.Launcher;
-            float accuracy=p.Team.Role switch
-            {
-                Role.Tank => .9f,
-                Role.IFV => .36f,
-                Role.AFV => .31f,
-                Role.Warden => .27f,
-                _ => .84f
-            };
-            float size=enemy.Team.Stats.Human ? .55f : enemy.Team.Role switch
-            {
-                Role.Tank => 1,
-                Role.AFV => .78f,
-                _ => .9f
-            };
+            var gun=p.Team.Vehicle?.Gun;
+            float accuracy=launcher ? .84f : gun.Accuracy;
+            float size=enemy.Team.Vehicle?.TargetSize ?? .55f;
             float range=distance/p.Range;
             float motion=launcher ? p.MovementAccuracy() :
-                1-.35f*Mathf.Clamp01(p.Velocity.magnitude/p.Team.Stats.Speed);
+                1-gun.MovementPenalty*Mathf.Clamp01(p.Velocity.magnitude/p.Team.Speed);
             // Vehicles don't accumulate suppression. A recent hit briefly disrupts aim.
             float pressure=!launcher && p.DamageTick>=0 && Ticks-p.DamageTick<40 ? .85f : 1-.6f*p.Strain;
             float skill=1+Mathf.Min(p.Experience,80)*.002f;
@@ -1406,12 +1396,14 @@ namespace Siltline
             bool scout=sniper || p.Team.Role==Role.Scout;
             // Machine gunners fire long bursts close in and short ones at range.
             var cadence=Person.Cadence(p.MemberRole,guard,distance>45);
-            if (p.Burst==0) p.Burst=tank || launcher ? 1 : heavy ? 3 : cadence.burst;
+            var gun=p.Team.Vehicle?.Gun;
+            if (p.Burst==0) p.Burst=launcher ? 1 : heavy ? gun.Burst : cadence.burst;
             // Each burst at a distant target is aimed, so it comes more slowly.
             int pause=Person.BurstPause(cadence.pause,distance,Roll());
             // A refill starts a new burst, even when the old load ended partway through one.
             p.Burst=Mathf.Min(p.Burst-1,p.Ammo);
-            p.NextRound=Ticks+(p.Burst>0 ? (heavy ? 5 : Person.BurstInterval) : tank ? 120+(int)(Roll()*40) : launcher ? 100 : pause);
+            p.NextRound=Ticks+(p.Burst>0 ? (heavy ? gun.IntervalTicks : Person.BurstInterval) :
+                tank ? gun.ReloadTicks+(int)(Roll()*gun.ReloadSpread) : launcher ? 100 : pause);
             if (launcher) p.Launched(Ticks,enemy.Aperture);
             else p.FireUntil=Ticks+Person.FireGestureTicks;
             p.SuppressiveBurst=suppressing;
