@@ -327,6 +327,7 @@ namespace Siltline
     internal sealed partial class Person
     {
         public Person NextInSector, Target, Witness;
+        internal Person NextHull;
         internal int DamageTick = -1;
         internal int PendingArmorDamage;
         internal bool LethalHitPending => PendingArmorDamage>0 && Injuries+PendingArmorDamage>=Profile.Durability(Team.Role);
@@ -1032,6 +1033,43 @@ namespace Siltline
         // heard the blast. Audio and normal views still use Grenades.
         internal readonly List<Grenade> AllGrenades=new(32);
 
+        // Observation sectors can predate motion. Snapshot only the chassis,
+        // after ResolveHulls, and recheck live wreck status on every query.
+        Person[] hullCells;
+        int hullTick=-1, hullCount;
+        float hullReach;
+        readonly List<Person> shotHulls=new();
+
+        internal List<Person> ShotHulls(Vector2 a,Vector2 b)
+        {
+            if (hullTick!=Ticks || hullCount!=vehicles.Count)
+            {
+                hullCells??=new Person[sectors.Length];
+                System.Array.Clear(hullCells,0,hullCells.Length);
+                foreach (var p in vehicles)
+                {
+                    if (!p.HullPresent(Ticks)) continue;
+                    int cell=SectorAt(p.Position);
+                    p.NextHull=hullCells[cell];
+                    hullCells[cell]=p;
+                    hullReach=Mathf.Max(hullReach,Routes.WreckSize(p.Team.Role).magnitude);
+                }
+                hullTick=Ticks;
+                hullCount=vehicles.Count;
+            }
+            var low=Vector2.Min(a,b)-Vector2.one*(hullReach+.01f);
+            var high=Vector2.Max(a,b)+Vector2.one*(hullReach+.01f);
+            int x0=Mathf.Max(0,(int)low.x/Sector), x1=Mathf.Min(Columns-1,(int)high.x/Sector);
+            int y0=Mathf.Max(0,(int)low.y/Sector), y1=Mathf.Min(Rows-1,(int)high.y/Sector);
+            shotHulls.Clear();
+            for (int y=y0;y<=y1;y++)
+            for (int x=x0;x<=x1;x++)
+            for (var p=hullCells[y*Columns+x];p!=null;p=p.NextHull)
+                if (p.HullPresent(Ticks) && p.Position.x>=low.x && p.Position.x<=high.x &&
+                    p.Position.y>=low.y && p.Position.y<=high.y) shotHulls.Add(p);
+            return shotHulls;
+        }
+
         void IndexPeople()
         {
             System.Array.Clear(sectors,0,sectors.Length);
@@ -1225,6 +1263,7 @@ namespace Siltline
 
         void CombatStep()
         {
+            hullTick=-1;
             int expired=0;
             while (expired<shots.Count && Ticks-shots[expired].Tick>Shot.RetentionTicks) ++expired;
             if (expired>0)

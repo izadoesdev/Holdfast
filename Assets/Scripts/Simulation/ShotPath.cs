@@ -141,10 +141,11 @@ namespace Siltline
         {
             // ResolveBodies uses the same shoulder spacing and prone reach.
             const float radius=Skirmish.BodyGap*.5f;
+            const float prone=(Skirmish.ProneRear+Skirmish.ProneFront)*.5f;
             bool low=p.Stance==Stance.Prone;
-            var center=low ? p.Position-p.Facing*.28f : p.Position;
+            var center=low ? p.Position-p.Facing*(prone-Skirmish.ProneFront) : p.Position;
             float top=Skirmish.BodyHeight(map,p)+(low ? .15f : .32f);
-            if (OrientedBox(from,aim,center,p.Facing,map.Elevation(p.Position),low ? .84f : radius,radius,top))
+            if (OrientedBox(from,aim,center,p.Facing,map.Elevation(p.Position),low ? prone : radius,radius,top))
                 Contact=p;
         }
 

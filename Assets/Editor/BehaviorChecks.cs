@@ -1051,7 +1051,25 @@ namespace Siltline.Editor
             TurningHull(flat,at);
             CommittedFire(flat,at);
             DivingTarget(flat,at);
+            NearbyVehicles(flat,at);
             LauncherImpacts(flat,at);
+        }
+
+        static void NearbyVehicles(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var edge=game.StageCheck(-1,Role.Hauler,at+Vector2.right*22).Leader;
+            var far=game.StageCheck(1,Role.Tank,at+Vector2.right*60).Leader;
+            var axis=Routes.WreckSize(edge.Team.Role);
+            edge.Facing=new Vector2(axis.x,-axis.y).normalized;
+            edge.Position=at+new Vector2(24.5f,10);
+            var corner=edge.Position-Vector2.right*(axis.magnitude-.02f);
+            var candidates=game.ShotHulls(at,corner);
+            Check(candidates.Contains(edge) && !candidates.Contains(far),"missed a rotated chassis corner or included a remote tank");
+            edge.Wound(false,game.Ticks);
+            Check(game.ShotHulls(corner,at).Contains(edge),"fresh wreck vanished from the reverse query");
+            edge.Scrapped=true;
+            Check(!game.ShotHulls(at,corner).Contains(edge),"scrapped wreck stayed solid within a tick");
         }
 
         static void DivingTarget(Vale flat,Vector2 at)
