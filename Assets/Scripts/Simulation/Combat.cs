@@ -1072,9 +1072,9 @@ namespace Siltline
         static byte Opponents(int side) => side>0 ? RivalPresent : CompanyPresent;
         int indexed=-1, visibleAt=-1, visibleSide;
         List<Person> visible => Picture(Viewer).Contacts;
-        readonly List<Look> observers=new(128);
-        readonly List<(Vector2 min,Vector2 max,int first,int end)> observerBounds=new(32);
-        List<int>[] observerRows;
+        Look[] observers=new Look[128];
+        (Vector2 min,Vector2 max,int first,int end)[] observerBounds;
+        int[] observerRows, observerCounts;
         bool observersReady;
         // Remember the sight and sound of an event when it happens, even if
         // several ticks pass before the next frame. Only Versus needs both.
@@ -1241,16 +1241,18 @@ namespace Siltline
 
         int ObserverRow(float y) => Mathf.Clamp((int)y/Sector,0,Rows-1);
 
-        void ResetObserverRows()
+        // A whole side can converge on one row. Grow scratch with the roster,
+        // so moving a formation or revealing new contacts never grows a row.
+        void ReserveObservers(int side,List<Section> teams)
         {
-            observers.Clear();
-            observerBounds.Clear();
-            if (observerRows==null)
-            {
-                observerRows=new List<int>[Rows];
-                for (int row=0;row<Rows;row++) observerRows[row]=new(observerBounds.Capacity);
-            }
-            else foreach (var row in observerRows) row.Clear();
+            if (observers.Length<people.Count) observers=new Look[people.Capacity];
+            var contacts=Picture(-side)?.Contacts;
+            if (contacts!=null && contacts.Capacity<people.Count) contacts.Capacity=people.Capacity;
+            if (observerBounds!=null && teams.Count<=observerBounds.Length) return;
+            int capacity=Mathf.Max(32,teams.Capacity);
+            observerBounds=new (Vector2,Vector2,int,int)[capacity];
+            observerRows=new int[Rows*capacity];
+            observerCounts ??= new int[Rows];
         }
 
         // A single clear view is sufficient. Try the previous witness first.
@@ -1272,11 +1274,17 @@ namespace Siltline
             // Events between moves still need a fresh look at that instant.
             if (!batch || !observersReady)
             {
-                if (batch) ResetObserverRows();
+                int groups=0,count=0;
+                if (batch)
+                {
+                    // Only the live row prefixes can reach this pass's observers.
+                    Debug.Assert(observerBounds.Length>=Teams(side).Count && observers.Length>=people.Count);
+                    System.Array.Clear(observerCounts,0,Rows);
+                }
                 foreach (var team in Teams(side))
                 {
                     if (team.Isolated || team.Safe) continue;
-                    int start=observers.Count;
+                    int start=count;
                     var min=Vector2.positiveInfinity;
                     var max=Vector2.negativeInfinity;
                     foreach (var p in team.People)
@@ -1289,29 +1297,30 @@ namespace Siltline
                             var reach=Vector2.one*(look.Radius+.01f);
                             min=Vector2.Min(min,look.Eye-reach);
                             max=Vector2.Max(max,look.Eye+reach);
-                            observers.Add(look);
+                            observers[count++]=look;
                         }
                         else if (look.TryWitness(Map,enemy,prior,point,ref exposure)) return true;
                     }
-                    if (!batch || observers.Count==start) continue;
+                    if (count==start) continue;
                     // A row can skip entire teams, so keep each range's own start and roster order.
                     int last=ObserverRow(max.y);
                     for (int row=ObserverRow(min.y);row<=last;row++)
-                        observerRows[row].Add(observerBounds.Count);
-                    observerBounds.Add((min,max,start,observers.Count));
+                        observerRows[row*observerBounds.Length+observerCounts[row]++]=groups;
+                    observerBounds[groups++]=(min,max,start,count);
                 }
                 if (batch) observersReady=true;
             }
             if (batch)
             {
                 // Only the prior witness can retain sight beyond its radius.
-                foreach (int group in observerRows[ObserverRow(point.y)])
+                int row=ObserverRow(point.y), offset=row*observerBounds.Length;
+                for (int j=0;j<observerCounts[row];j++)
                 {
-                    var (min,max,first,end)=observerBounds[group];
+                    var (min,max,first,end)=observerBounds[observerRows[offset+j]];
                     if (point.x>=min.x && point.x<=max.x && point.y>=min.y && point.y<=max.y)
                         for (int i=first;i<end;i++)
                         {
-                            var look=observers[i];
+                            ref readonly var look=ref observers[i];
                             if (DistanceSquared(look.Eye,point)<=look.Radius*look.Radius &&
                                 look.TryWitness(Map,enemy,prior,point,ref exposure)) return true;
                         }

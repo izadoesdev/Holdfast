@@ -172,6 +172,7 @@ namespace Siltline
             teams.Add(team);
             if (team.Role==Role.Drone) Picture(side)?.Drones.Add(team);
             people.AddRange(team.People);
+            ReserveObservers(side,teams);
             if (team.Stats.Travel==Travel.Wheel) vehicles.Add(team.Leader);
             // Register a moving arrival on its first roll call. Neither
             // command post should see a freshly arrived unit idle at the edge.
