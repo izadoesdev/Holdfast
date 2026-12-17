@@ -44,6 +44,10 @@
       "frost": [118, 169, 338, 232, 457, 63, 171, 376, 484, 374, 147, 222, 369, 67] },
     { "name": "GoodsHall", "label": "Goods warehouse", "family": "industry", "lot": "Hangar", "x": 4, "z": 6, "top": 3.85, "height": 5.96, "wall": "cargo", "sliding": true,
       "alder": [99, 125, 292, 133, 525, 253, 358, 262, 156, 144, 206, 207],
-      "frost": [118, 153, 361, 233, 463, 128, 187, 366, 518, 329, 76, 324, 113, 453] }
+      "frost": [118, 153, 361, 233, 463, 128, 187, 366, 518, 329, 76, 324, 113, 453] },
+    { "name": "GrandBazaar", "label": "Grand bazaar", "family": "bazaar", "lot": "Hangar", "x": 5.16, "z": 4.04, "top": 5.75, "height": 9.86, "wall": "plaster", "upper": true, "display": 1.84, "alder": [], "frost": [] },
+    { "name": "Caravanserai", "label": "Caravanserai", "family": "bazaar", "lot": "Hangar", "x": 5.1, "z": 4.14, "top": 4.12, "height": 7.38, "wall": "cream", "sliding": true, "display": 1.66, "alder": [], "frost": [] },
+    { "name": "MerchantHouse", "label": "Merchant’s house", "family": "bazaar", "lot": "Mill", "x": 3.78, "z": 3.26, "top": 5.75, "height": 8.14, "wall": "cream", "upper": true, "terrace": true, "alder": [], "frost": [] },
+    { "name": "SaltArcade", "label": "Salt arcade", "family": "bazaar", "lot": "Farm", "x": 3.58, "z": 3.12, "top": 3.56, "height": 5.18, "wall": "plaster", "display": 1.52, "alder": [], "frost": [] }
   ]
 }

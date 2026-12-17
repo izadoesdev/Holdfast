@@ -19,6 +19,9 @@ NORTH = (SPAN+H)//2
 BASES = [(160,86),(1120,938)]
 WELLS, QUARRY, MARKET, KILNS, GATE = TOWNS = [(284,266),(395,794),(640,512),(885,230),(996,758)]
 SITES = [(427,366),(610,580),(853,658)]
+MARKET_RADIUS = 57
+FLANKS = [(158,936),(1134,80)]
+APRON = 32
 
 # Freight enters at the south and north gates. The caravan road climbs from
 # well to well, meeting the quarry haulers on the pan's narrow strip of marl.
@@ -96,7 +99,7 @@ def streets(walk):
     # names go into the survey directly. Keep the parent lot for yard painting.
     plans={p["name"]:p["lot"] for p in json.loads((OUT/"Architecture.json").read_text())["buildings"]}
     radii=dict(Farm=3.7,Mill=4,Barn=4.3,Hangar=6.6,Cistern=2.2,Ruin=3.2,Stores=1.7)
-    landmarks=dict(Market=2.5,ClockHall=3.5,Granary=3)
+    landmarks=dict(SpiceStall=1.7,RugStall=1.7,SaltBench=1.4,ClockHall=3.5,Granary=3)
     props=[]
     def place(town,rows):
         for name,u,v,yaw in rows:
@@ -109,14 +112,28 @@ def streets(walk):
                  ("Cistern",-24,8,0),("Bakery",20,-9,180),("Farm",-19,-9,180)])
     place(QUARRY,[("Smithy",10,-10,-90),("Tenement",-10,10,90),("Ruin",-14,-9,180),
                   ("GoodsHall",22,-11,180),("Stores",13,8,0),("Stores",19,8,0)])
-    place(MARKET,[("Drapers",-10,9,0),("PostOffice",10,-9,180),("TownHall",-21,10,0),
-                  ("Inn",20,-10,180),("Market",17,7,0),("Market",24,7,0),
-                  ("Market",-15,-7,180),("Bakery",9,17,-90),("Printworks",-8,-15,90)])
+    # Keep the diagonal foot approaches between the four trading courts.
+    # Stalls stop at counter height in the sight grid, below their cloth.
+    place(MARKET,[
+        ("GrandBazaar",-24,10,0),("SaltArcade",-10,16,5),("SaltBench",-16,18,180),
+        ("RugStall",-33,4,-90),("SpiceStall",-33,8,-90),("SpiceStall",-16,6,0),
+        ("RugStall",-12,6,0),("RugStall",-7,10,0),
+        ("MerchantHouse",7,14,-90),("MerchantHouse",29,13,0),("SaltBench",34,9,0),
+        ("SaltBench",5,8,90),("SaltBench",11,6,0),("RugStall",15,7,0),("SpiceStall",20,7,0),
+        ("RugStall",25,7,0),("SpiceStall",17,11,-90),("RugStall",21,12,-90),
+        ("SpiceStall",23,16,-90),("RugStall",12,19,0),("SpiceStall",16,19,0),
+        ("Caravanserai",25,-10,180),("SaltArcade",10,-16,185),("SaltBench",18,-5,180),
+        ("RugStall",34,-4,90),("SpiceStall",16,-10,180),("RugStall",14,-6,180),
+        ("SpiceStall",7,-10,180),("RugStall",16,-18,90),
+        ("MerchantHouse",-7,-14,90),("SaltArcade",-31,-14,180),("SaltBench",-37,-12,180),
+        ("RugStall",-27,-8,180),("SpiceStall",-26,-18,-90),("SpiceStall",-16,-18,-90),
+        ("SpiceStall",-12,-19,180),("SaltBench",-17,-11,90),("SaltBench",-5,-8,-90),
+        ("RugStall",-17,-7,180),("SpiceStall",-13,-6,180)])
     place(KILNS,[("Mill",-11,10,0),("Smithy",11,-10,180),("LoomWorks",-19,19,90),
                  ("Granary",10,13,0),("Granary",19,13,0),("Mill",-13,-9,180)])
     place(GATE,[("PostOffice",-10,10,0),("Tenement",10,-10,180),("ClockHall",20,-9,180),
                 ("GoodsHall",-21,11,0),("Inn",21,9,0),("Stores",19,-17,180)])
-    blocks=[(*MARKET,57,38),(*QUARRY,50,24),(*KILNS,48,24),(*WELLS,45,24),(*GATE,46,24)]
+    blocks=[(*MARKET,MARKET_RADIUS,38),(*QUARRY,50,24),(*KILNS,48,24),(*WELLS,45,24),(*GATE,46,24)]
     # Road houses, isolated dismantled sheds and the last stops before the pan.
     stops=[(214,112),(438,391),(157,445),(241,609),(551,616),(678,213),
            (826,346),(842,633),(1034,414),(1129,591),(1068,914),(816,858)]
@@ -125,6 +142,9 @@ def streets(walk):
     for model,x,z,yaw,r in lots:
         # Full-length freight sheds need a deeper lot than a house frontage.
         if model=="Hangar": model,r="Barn",radii["Barn"]
+        if hypot(x-MARKET[0],z-MARKET[1])<MARKET_RADIUS+r:
+            model="MerchantHouse" if model=="Barn" else "SaltArcade"
+            r=radii[plans[model]]
         props.append(dict(model=model,x=x,z=z,yaw=yaw,radius=r,size=1))
     return [dict(p,model=plans.get(p["model"],p["model"])) for p in props],props
 
@@ -142,6 +162,13 @@ def survey(lots,walk):
     for i,p in enumerate(lots):
         x,z,r=p["x"],p["z"],p["radius"]
         assert margin[i]>r+.5 and walk[z,x]>r+1, ("Obstructed approach",p)
+        assert all(hypot(x-a,z-b)>r+APRON for a,b in BASES+FLANKS), ("Blocked camp",p)
+        u,v=x-MARKET[0],z-MARKET[1]
+        for a,b in FLANKS:
+            if hypot(u,v)<MARKET_RADIUS+r:
+                dx,dz=a-MARKET[0],b-MARKET[1]
+                if dx*u+dz*v>0:
+                    assert abs(dx*v-dz*u)/hypot(dx,dz)>r+1, ("Blocked market alley",p)
         for q in lots[:i]:
             assert hypot(q["x"]-x,q["z"]-z)>q["radius"]+r+.5, ("Overlapping lots",p,q)
     for a,b in TOWNS:
@@ -253,6 +280,13 @@ def scatter(props,h,verge,salt,walk,rng):
         props.append(p)
         if model!="Tuft": clear[b-3:b+4,a-3:a+4]=False
 
+    # Reserve the extra starts after scattering to keep the same random
+    # draws for every grove outside the aprons.
+    for a,b in FLANKS:
+        d=np.hypot(x-a,z-b)
+        h+=np.round((h[b,a]-h)*ease((2*APRON-d)/APRON),2)
+        props[:]=[p for p in props if d[p["z"],p["x"]]>APRON]
+
 
 def crust(salt,rng,unit):
     # Jittered salt polygons. Sample only the evaporite beds, with a raised
@@ -262,6 +296,20 @@ def crust(salt,rng,unit):
     seeds=np.mgrid[:int(points[:,0].max())+3,:int(points[:,1].max())+3].reshape(2,-1).T
     a,b=cKDTree(seeds+rng.uniform(-.46,.46,seeds.shape)).query(points,k=2)[0].T
     salt[y,x]*=.92+.09*np.exp(-((b-a-.13)*9)**2)-.19*np.exp(-((b-a)*18)**2)
+
+
+def paving(tint,x,z,lane,grain,wash):
+    # Worn limestone across the shared courts. Sand returns over the edges
+    # and the caravan tracks wear through the flags at the crossing.
+    u,v=x[0]-MARKET[0],z[:,0]-MARKET[1]
+    rows=np.ix_(abs(v)<26,abs(u)<40)
+    u,v=u[rows[1]],v[rows[0]]
+    edge=np.maximum.reduce(np.broadcast_arrays(abs(u)-34,abs(v)-19,abs(u)+abs(v)-47))
+    wear=ease(.73-.24*edge+.23*wash[rows]+.13*grain[rows])*(1-.81*lane[rows])
+    row=np.floor(v)
+    joint=np.minimum(abs((u*.72+.5*row+.5)%1-.5),abs((v+.5)%1-.5))
+    stone=rgb("d5b187")*(1-.16*ease(1-joint*6)+.057*np.sin(13*row+5*np.floor(u*.72+.5*row)))[:,:,None]
+    tint[rows]+=(stone-tint[rows])*wear[:,:,None]
 
 
 def surface(lots,props,h,salt,dune,rng):
@@ -312,6 +360,7 @@ def surface(lots,props,h,salt,dune,rng):
     # A darker compacted stripe on pale salt and a lip of kicked-up sand.
     tint+=(rgb("997253")-tint)*earth[:,:,None]
     tint+=(rgb("d8ad7e")-tint)*(verge*1.27)[:,:,None]
+    paving(tint,x,z,lane,grain,wash)
     exposure*=1-.24*rut+.052*lane*wash+.047*apron
     gravel=saturate(rock*.94+salt*.27+grain*.18)*(1-earth)
     gravel+=earth*saturate(.44+.3*chips+.18*wash-.25*rut)+.63*verge

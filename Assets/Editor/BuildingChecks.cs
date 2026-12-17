@@ -224,7 +224,7 @@ namespace Siltline.Editor
             house.Fortification=1;
             Require(map.SightRevision!=revision,"sandbags left bare windows in sight");
             house.Fortification=0;
-            var guard=new Section(0,1,Role.Scout,"Roof",house.Door,-1,map,10).Leader;
+            var guard=new Section(0,1,Role.Sniper,"Roof",house.Door,-1,map,10).Leader;
             guard.Position=guard.Previous=house.Door;
             Require(guard.Hold(map,house,1),"roof order refused");
             int tick=0;
@@ -709,7 +709,7 @@ namespace Siltline.Editor
             for (int i=0;i<24;i++) Step();
             Require(!p.HasNews(tick) && p.AtPost && p.Post==recovered,"late relay renewed an expired contact");
 
-            var arrival=new Section(2,side,Role.Scout,"Relief",house.Door,-1,map,50).Leader;
+            var arrival=new Section(2,side,Role.Sniper,"Relief",house.Door,-1,map,50).Leader;
             arrival.Position=arrival.Previous=house.Door;
             Require(arrival.Hold(map,house,1) && house.IsRoof(arrival.Post),"missing second watch");
             arrival.Step(map,++tick);
@@ -732,7 +732,7 @@ namespace Siltline.Editor
         static void StairOrders()
         {
             var (map,house)=WatchHouse();
-            var p=new Section(0,-1,Role.Scout,"Roof",house.Door,-1,map,10).Leader;
+            var p=new Section(0,-1,Role.Sniper,"Roof",house.Door,-1,map,10).Leader;
             p.Position=p.Previous=house.Door;
             int tick=0;
             void WalkUntil(Func<bool> done)
@@ -969,6 +969,15 @@ namespace Siltline.Editor
                 "repair failed to restore the upper slope");
             Ridge(map);
             InnRidge(map);
+            var hall=map.Structures.Find(b=>b.Model=="GrandBazaar");
+            float high=map.Natural(hall.Center)+8;
+            bool Dome(float z) => ShotPath.Crosses(map,hall,
+                hall.ToWorld(new Vector2(-6,z)).World(high),hall.ToWorld(new Vector2(6,z)).World(high));
+            Require(Dome(0) && !Dome(3.6f),"bazaar dome missed a shot or covered the whole roof");
+            hall.Integrity=.49f;
+            Require(!Dome(0),"broken dome kept blocking shots");
+            hall.Integrity=1;
+            Require(Dome(0),"repairs left the dome open");
         }
 
         static void Ridge(Battlefield map)
@@ -1193,7 +1202,7 @@ namespace Siltline.Editor
         // Each refusal names one plain reason, found where it really applies.
         static string Reasons()
         {
-            var game=new Skirmish(Vale.Load());
+            var game=new Skirmish(Vale.Load(District.RedSalt));
             var f=game.Company;
             f.Supplies+=5000;
             var map=game.Map;
@@ -1206,21 +1215,21 @@ namespace Siltline.Editor
                 squad.Leader.Position=p;
                 return game.Placement(f,type,p,0);
             }
-            var found=new HashSet<string>();
             Structure house=null;
             foreach (var b in game.Structures)
                 if (b.Model=="Farm" && (house==null || (b.Center-f.Yard).sqrMagnitude<(house.Center-f.Yard).sqrMagnitude)) house=b;
             Require(At(house.Center)=="Blocked by "+house.Name,$"on {house.Name}: {At(house.Center)}");
-            found.Add("Blocked by "+house.Name);
-            var wanted=new[]{ "Too steep", "Too near the water", "On a road" };
-            for (int y=8;y<FieldSize.Standard.Height-8 && found.Count<4;y+=3)
-            for (int x=8;x<FieldSize.Standard.Width-8 && found.Count<4;x+=3)
+            var wanted=new[]{ "Too steep", "On a road" };
+            var found=new HashSet<string>();
+            for (int y=8;y<map.Height-8 && found.Count<wanted.Length;y+=3)
+            for (int x=8;x<map.Width-8 && found.Count<wanted.Length;x+=3)
             {
                 var p=new Vector2(x,y);
                 string why=At(p);
                 if (Array.IndexOf(wanted,why)>=0) found.Add(why);
             }
             foreach (var why in wanted) Require(found.Contains(why),"never refused: "+why);
+            found.Add("Blocked by "+house.Name);
             squad.Leader.Position=f.Yard+new Vector2(0,8);
             var spot=game.FindSite(f,Works.Clinic,f.Yard,0,8);
             Require(spot.HasValue,"no clinic site");
@@ -1236,45 +1245,81 @@ namespace Siltline.Editor
             return "reasons: "+string.Join(", ",found);
         }
 
+        static void Market(Skirmish game)
+        {
+            var market=game.Towns[2];
+            var map=game.Map;
+            const int reach=3*Town.Radius;
+            foreach (var army in game.Armies)
+            {
+                var entrance=market.Center+(army.Yard-market.Center).normalized*reach;
+                Require(map.Routes.OpenSegment(entrance,market.Center,Travel.Foot),"blocked market alley from "+army.Side);
+                var teams=game.Sections(army.Side);
+                Require(teams.Count==3 && teams[0].Role==Role.Line && teams[1].Role==Role.Line && teams[2].Role==Role.Hauler,
+                    "wrong Red Salt opening at "+army.Side);
+                foreach (var team in teams)
+                    Require(map.Routes.Reachable(team.Leader.Position,market.Center,team.Stats.Travel),
+                        team.Call+" cannot reach "+market.Name);
+            }
+            for (int z=-reach;z<reach;z++)
+            for (int x=-reach;x<reach;x++)
+            {
+                var p=market.Center+new Vector2(x+.5f,z+.5f);
+                if (map.OnRoad(p)) Require(map.Routes.Free(p,Travel.Wheel),"market road blocked at "+p);
+            }
+            // Every possible watch position must keep scoring, even after a change of window.
+            int guards=0;
+            foreach (var b in map.Structures)
+            {
+                if (!market.Contains(b.Center) || b.Capacity==0) continue;
+                Require(map.Routes.Reachable(b.Door,market.Center,Travel.Foot),"market entry cut off at "+b.Name);
+                bool inside=market.Contains(b.Door);
+                for (int i=0;i<b.Capacity && inside;i++) inside=market.Contains(b.Post(i));
+                if (inside) guards++;
+            }
+            Require(guards>=2,"market needs two defensible buildings inside the flag");
+        }
+
         static void Conversions()
         {
-            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,versus:true));
-            var crew=game.Groups[0];
+            var game=new Skirmish(Vale.Load(District.RedSalt),new MatchRules(BattleMode.TownControl,teamCount:4));
+            Market(game);
             var houses=game.Map.Structures.FindAll(b=>b.CanAdapt);
             var first=houses[0];
-            var next=houses[1];
+            var next=houses.Find(b=>b.Model=="GrandBazaar");
+            Require(next!=null && game.Map.Routes.Reachable(next.Door,game.Map.Yard,Travel.Foot),"bazaar door cut off");
             // Graze the padded upper corner of the rotated farmhouse and miss its lower floors.
             var corner=first.ToWorld(first.Half+Vector2.one*.1f);
             var tangent=Vector2.Perpendicular(corner-first.Center).normalized.World(-1);
             var roof=new Ray(corner.World(game.Map.Natural(first.Center)+6.8f)-tangent*40,tangent);
             Require(FieldGame.StructureUnder(game.Map,roof)==first,"missed the upper corner of the farmhouse");
             game.Company.Personnel=1;
-            Require(game.Fortify(first,crew)==null,"could not start shoring");
-            float supplies=game.Supplies;
-            Require(game.Adapt(next,Works.Clinic,new[]{crew},queue:true)==null && game.Queued(crew)==1,
-                "conversion not queued behind shoring");
-
-            var other=houses[2];
+            Require(game.Fortify(first)==null && game.Adapt(next,Works.Clinic)==null,
+                "could not shore and convert separate buildings directly");
+            var conversion=game.WorkAt(next.Center);
+            var other=houses.Find(b=>b.Model=="Caravanserai");
             var rival=game.Rival;
             rival.Personnel=1;
-            game.Stop(game.ResidentDesk.Units[0]);
-            Require(game.Adapt(other,Works.Depot,side:rival.Side)==null && !game.Claimed(rival.Works[0]),
-                "expected an unclaimed rival conversion");
+            Require(other!=null && game.Adapt(other,Works.Depot,side:rival.Side)==null,"rival conversion refused");
             var partial=rival.Works[0];
             partial.Done=partial.Total*.5f;
-            float balance=rival.Supplies+partial.CancellationRefund;
+            float supplies=game.Supplies, balance=rival.Supplies;
 
             first.Integrity=next.Integrity=other.Integrity=.25f;
             game.Tick();
-            Require(game.Queued(crew)==1 && game.Personnel==0,"sound building lost its conversion");
+            Require(conversion!=null && game.WorkAt(next.Center)==conversion && conversion.Done>0 &&
+                game.WorkAt(first.Center)?.Done>0 && game.Personnel==0,"direct work failed to progress");
+            foreach (var group in game.Groups)
+                Require(group.Issued==0,"construction commandeered "+group.Call);
             first.PendingDamage=next.PendingDamage=other.PendingDamage=.004f;
             game.Tick();
-            Require(game.Queued(crew)==0 && game.WorkAt(next.Center)==null &&
-                game.Supplies==supplies && game.Personnel==1,"unsafe conversion retained its crew or payment");
+            Require(game.WorkAt(next.Center)==null && game.Supplies==supplies+conversion.CancellationRefund &&
+                game.Personnel==1,"unsafe conversion kept its staff or refunded completed work");
+            balance+=partial.CancellationRefund;
             Require(rival.Works.Count==0 && rival.Supplies==balance && rival.Personnel==1,
-                "unclaimed work kept its staff or refunded completed work");
+                "rival conversion kept its staff or refunded completed work");
             Require(game.WorkAt(first.Center)?.Type==Works.Fortify && game.AdaptError(next,Works.Clinic)!=null &&
-                game.Fortify(next,crew)==null,"damage blocked repair or allowed conversion");
+                game.Fortify(next)==null,"damage blocked repair or allowed conversion");
             first.Integrity=first.PendingDamage=.002f;
             game.Tick();
             Require(FieldGame.StructureUnder(game.Map,roof)!=first,"collapsed roof still intercepted the pointer");
@@ -1302,6 +1347,8 @@ namespace Siltline.Editor
         static (Skirmish game,Structure work,Section squad) Fixture(Works type)
         {
             var game=new Skirmish(Vale.Load());
+            // Keep the opening infantry on hold so only the staged teams can take the watch.
+            foreach (var group in game.Groups) if (group.Role==Role.Line) game.Stop(group);
             var work=Raise(game,type,game.Company.Yard+new Vector2(30,10));
             var squad=game.StageCheck(1,Role.Line,work.Door+new Vector2(-14,6));
             return (game,work,squad);
@@ -1512,7 +1559,7 @@ namespace Siltline.Editor
                 p=>!p.Stalled && !p.Walking && p.LastOrder==travelling.LastOrder),
                 "dismissed medics resumed a blocked trip");
             Require(game.SetMedbayRequest(site,true)==null && bay.Order!=null,"dismissal prevented a fresh request");
-            var away=game.StageCheck(1,Role.Scout,at+Vector2.right*32);
+            var away=game.StageCheck(1,Role.Line,at+Vector2.right*32);
             Advance(12);
             var squad=game.Groups[away.Id];
             Require(game.SendToCare(squad,site)==null && (squad.Destination-at).magnitude<f.CareReach(site),
@@ -1533,7 +1580,7 @@ namespace Siltline.Editor
             var housing=new Site { Type=Works.Bunkhouse, Side=f.Side, Position=f.Yard+Vector2.up*45 };
             f.Sites.Add(housing);
             int spare=f.Slots-f.Count-1;
-            for (int i=0;i<spare;++i) game.StageCheck(1,Role.Engineer,f.Yard+new Vector2(30,8*i));
+            for (int i=0;i<spare;++i) game.StageCheck(1,Role.Line,f.Yard+new Vector2(30,8*i));
             f.Personnel=30;
             Require(game.FieldTruckQuote(out var available)==null && game.SetMedbayRequest(site,true)==null,
                 "Could not request the last unit slot");
