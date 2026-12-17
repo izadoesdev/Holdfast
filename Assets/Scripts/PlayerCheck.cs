@@ -5465,7 +5465,11 @@ namespace Siltline
             var game=field.Game;
             var right=field.Rig.Right;
             var north=field.Rig.North;
-            var center=game.OpenField(right);
+            bool close=Flag("-cinematic");
+            using var film=DetailFilm.Open(lens,target,close ? "BurstClose" : "BurstField");
+            // Show both zooms on the same street, with nearby roofs for scale and shadow.
+            var market=game.Map.Size.Center;
+            var center=film!=null && game.Map.ClearPlot(market,4) ? market-right*3 : game.OpenField(right);
             var squad=game.StageCheck(1,Role.Line,center);
             for (int i=0;i<squad.People.Length;i++)
             {
@@ -5473,8 +5477,6 @@ namespace Siltline
                 p.Previous=p.Position=center+right*(1+i*.9f)+north*(i%2==0 ? 0 : 2);
                 p.Facing=-right;
             }
-            bool close=Flag("-cinematic");
-            using var film=DetailFilm.Open(lens,target,close ? "BurstClose" : "BurstField");
             var focus=center+right*1.8f;
             if (film!=null && !close) field.Rig.Center(focus,true);
             else field.Rig.Frame(focus,12);
