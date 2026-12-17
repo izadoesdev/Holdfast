@@ -7105,6 +7105,22 @@ namespace Siltline
             Require(field.Selection.Count==1 && field.First==second ? null : "Shift-click did not remove the first squad");
             yield return Click(mouse,At(first),sameFrame:true);
             Require(!field.Dragging && field.Selection.Count==1 && field.First==first ? null : "Shift-toggle counted as a first tap");
+            foreach (bool returnToStart in new[]{false,true})
+            {
+                var counter=At(first);
+                var card=hud.ControlCenter(Action.Person,0);
+                Point(mouse,counter,left:true);
+                yield return null;
+                Point(mouse,card,left:true);
+                yield return null;
+                Require(field.Boxing && field.OverHud ? null : "Box did not reach the squad card");
+                Point(mouse,returnToStart ? counter : card);
+                yield return null;
+                Require(!field.Dragging && field.First==first && field.Selection.Count==1 && field.SelectedPerson<0 ?
+                    null : "Cancelled box changed the selection or inspected a soldier");
+                yield return Click(mouse,At(first),sameFrame:true);
+                Require(field.First==first && field.Selection.Count==1 ? null : "Cancelled box counted toward a double-click");
+            }
             // Switching squads cancels the held press and breaks the previous click pair.
             var heldCounter=At(first);
             Point(mouse,heldCounter,left:true);

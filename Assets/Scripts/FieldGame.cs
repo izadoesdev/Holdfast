@@ -199,6 +199,7 @@ namespace Siltline
         // A unit's counter or label pressed at the start of a drag; it is
         // chosen on release unless the drag became a box.
         int pressedUnit = -1;
+        bool boxStarted;
         Group lastClicked;
         float lastClickAt;
 
@@ -950,6 +951,7 @@ namespace Siltline
             Pulse = Mathf.Max(0, Pulse - dt);
             var mouse = Mouse.current;
             if (acceptInput && mouse != null) Pointer = mouse.position.ReadValue();
+            if (Boxing) boxStarted=true;
             if (Aiming && (mouse==null || !mouse.rightButton.isPressed && !mouse.rightButton.wasReleasedThisFrame))
                 ReleasePointer();
             if ((Dragging || draggingMap) && (mouse == null ||
@@ -1673,6 +1675,7 @@ namespace Siltline
                 else if (!Modal)
                 {
                     pressedUnit = unit ? hit.value : -1;
+                    boxStarted=false;
                     Dragging = true;
                     DragStart = Pointer;
                     DigFrom = WorldMouse;
@@ -1707,9 +1710,9 @@ namespace Siltline
             draggingMap = false;
             if (!Dragging) return;
             bool box = Boxing;
+            // Returning a box to its origin cancels the drag. A same-update tap still hits its counter.
+            if (Modal || (OverHud && !unit) || (boxStarted && !box)) { ReleasePointer(); return; }
             Dragging = false;
-            // With both edges in this update the hit still names the pressed counter.
-            if (Modal || OverHud && !unit) return;
             if (Mode == Tool.Select)
             {
                 bool shift = k != null && k.shiftKey.isPressed;
