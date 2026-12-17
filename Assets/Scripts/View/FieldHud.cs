@@ -185,16 +185,38 @@ namespace Siltline
         internal bool Exposed(Vector3 screen) =>
             screen.z>0 && play.Rig.Lens.pixelRect.Contains(screen) && PanelAt(ToHud(screen))<0;
 
+        // Input and hover read the same drawn controls, even if a key changed tools.
+        (Vector2 point,bool labels,int index)? lastHit;
+
+        void ClearHits()
+        {
+            hits.Clear();
+            fieldHits=0;
+            lastHit=null;
+        }
+
+        public (Action action,int value) Hit(Vector2 point,out bool fieldLabel)
+        {
+            var p=ToHud(point);
+            bool labels=play.Mode==Tool.Select && !play.Dragging && !play.Aiming;
+            int best;
+            if (lastHit is { } last && last.labels==labels && last.point.Equals(p)) best=last.index;
+            else
+            {
+                best=HitIndex(p,labels);
+                lastHit=(p,labels,best);
+            }
+            fieldLabel=best>=0 && best<fieldHits;
+            return best<0 ? (Action.Ground,0) : (hits[best].action,hits[best].id);
+        }
+
         // Panels win over the field. Among field marks under the pointer the
         // one whose centre is nearest wins, so padded counters in a tight
         // cluster each keep their own share of the ground.
-        public (Action action,int value) Hit(Vector2 point,out bool fieldLabel)
+        int HitIndex(Vector2 p,bool labels)
         {
-            Vector2 p = ToHud(point);
             int best=PanelAt(p);
-            fieldLabel=false;
-            if (best>=0) return (hits[best].action,hits[best].id);
-            if (play.Mode!=Tool.Select || play.Dragging || play.Aiming) return (Action.Ground,0);
+            if (best>=0 || !labels) return best;
             float nearest=float.MaxValue;
             // Back to front, so the last drawn mark also wins exact ties.
             for(int i=fieldHits-1;i>=0;--i)
@@ -204,9 +226,7 @@ namespace Siltline
                 float d=(r.center-p).sqrMagnitude;
                 if (d<nearest) { nearest=d; best=i; }
             }
-            fieldLabel=best>=0;
-            if (best<0) return (Action.Ground,0);
-            return (hits[best].action,hits[best].id);
+            return best;
         }
 
         bool Hitbox(Rect r,Action action,string text = null,int id = 0)
@@ -505,10 +525,9 @@ namespace Siltline
             }
             drawnAt=LayoutKey;
             bool pointerOnPanel=hover.action!=Action.Ground && !fieldLabel;
-            hits.Clear();
+            ClearHits();
             fieldPanels.Clear();
             ClearReservations();
-            fieldHits=0;
             chart=default;
             Inset = 0;
             if (play.Game==null && play.Menu!=Panel.Loading) return;

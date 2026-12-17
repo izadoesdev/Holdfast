@@ -998,7 +998,7 @@ namespace Siltline
             rectTransform.sizeDelta=resolution;
             MeasureScreen(resolution,battleScale:null);
             vertexCount=0;
-            hits.Clear();
+            ClearHits();
             mouse=pointer;
             ResetSupply();
             ReadNetwork();

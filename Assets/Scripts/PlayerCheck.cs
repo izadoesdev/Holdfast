@@ -7095,6 +7095,11 @@ namespace Siltline
             var pointer=At(hovered);
             Require(lens.pixelRect.Contains(pointer) && hud.Hit(pointer,out var label) == (Action.Unit,hovered.Id) && label
                 ? null : $"{hovered.Call} counter at {pointer} resolves to {hud.Hit(pointer,out _)}");
+            // A tool can take the pointer between input and hover, before a redraw.
+            field.Act(Action.OccupyTrench);
+            Require(hud.Hit(pointer,out label).action==Action.Ground && !label ? null : "Tool kept a unit hit under the pointer");
+            field.Act(Action.OccupyTrench);
+            Require(hud.Hit(pointer,out label)==(Action.Unit,hovered.Id) && label ? null : "Counter did not recover on tool exit");
             Point(mouse,pointer);
             for (int i=0;i<20;i++) yield return null;
             // From afar the counters and enemy reports carry no words, picked
