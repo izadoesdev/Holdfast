@@ -1625,14 +1625,15 @@ namespace Siltline.Editor
 
         static void HouseCover(Vale vale,Battlefield field)
         {
-            var town=new Town(field,2);
+            var town=new Town(field,1);
             var far=new Town(field,4);
             for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
             foreach (var (vehicle,blocked) in new[]{(false,false),(true,false),(false,true),(true,true)})
             {
                 var desk=new CommandPost();
                 var roads=new Routes();
-                var square=town.Center+Vector2.up*23;
+                // The Quarry road divides the two shelters and the two possible entry lanes.
+                var square=town.Center+new Vector2(-4,19);
                 float side=vehicle ? 1 : -1;
                 var offset=blocked ? new Vector2(side*22,23) : new Vector2(side*7,11);
                 var reserve=new Structure(0,"Farm","Reserve",town.Center+offset,0,3.7f,roads,town.Center)
@@ -1667,7 +1668,8 @@ namespace Siltline.Editor
                 ai.Think(desk,621,false);
                 Require(ai.Orders.Exists(d=>d.Group==(vehicle ? 1 : 0) && d.Building==target.Id) &&
                     !ai.Orders.Exists(d=>d.Group==(vehicle ? 3 : 1)),
-                    "The only section or vehicle covering the window left during entry");
+                    $"Entry lost cover, vehicle {vehicle}, blocked {blocked}, orders "+
+                    string.Join(", ",ai.Orders.ConvertAll(d=>$"{d.Group} {d.Reason} {d.Building}")));
 
                 var attacker=vehicle ? b : a;
                 var entry=desk.Units[attacker.Id];

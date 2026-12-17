@@ -735,7 +735,8 @@ namespace Siltline.Editor
                 game.Tick();
                 // The opposite block has its own guard, unavailable as relief here.
                 if (game.Rules.Towns) game.StageCheck(-1,Role.Line,town.BlockCenter(3));
-                var post=town.BlockCenter(1);
+                // A guard at the north edge can build on either side of the town boundary.
+                var post=town.Center+new Vector2(21,32);
                 var team=game.StageCheck(-1,Role.Line,post+Vector2.left*8);
                 team.NextReport=game.Ticks+1;
                 var guard=desk.Units[team.Id];
@@ -751,11 +752,11 @@ namespace Siltline.Editor
                 if (game.Rules.Towns) game.StageEncounter(0);
                 Structure Raise()
                 {
-                    var at=game.FindSite(game.Rival,Works.Bunker,local?post:town.Center,0,local?10:Town.SearchRadius+6);
+                    var at=game.FindSite(game.Rival,Works.Bunker,post+Vector2.up*(local ? -9 : 22),0,1);
                     Require(at.HasValue,"no space for crew assignment");
                     game.Complete(new Assignment { Side=-1,Type=Works.Bunker,Start=at.Value,End=at.Value });
                     var b=game.Map.Structures[^1];
-                    Require(town.Contains(b.Door)==local,"unexpected crew destination");
+                    Require(town.Contains(b.Door)==local,$"unexpected crew destination {b.Door-town.Center}, local {local}");
                     return b;
                 }
                 void Review()
