@@ -786,6 +786,7 @@ namespace Siltline.Editor
                 // StageCheck marks the new section busy until its next roll call.
                 var relief=game.StageCheck(-1,Role.Line,post+(post-first.Door).normalized*10);
                 var other=desk.Units[relief.Id];
+                Require(other.Reports[1].At==game.Ticks,"a late reinforcement arrived with an expired roll call");
                 Review();
                 Require(guard.Issued==1,"busy relief released the guard");
                 desk.Receive(new RollCall(relief,game.Ticks),game.Ticks);

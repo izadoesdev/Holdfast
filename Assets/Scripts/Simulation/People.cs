@@ -1501,7 +1501,7 @@ namespace Siltline
             : this(id,side,Profile.Roster[(int)role],call,at,party,map,firstKey) {}
 
         internal Section(int id, int side, Profile stats, string call, Vector2 at, int party,
-                         Battlefield map, int firstKey, Production order=null, Faction faction=Faction.Union)
+                         Battlefield map, int firstKey, Production order=null, Faction faction=Faction.Union, int tick=0)
         {
             Id = id;
             Side = side;
@@ -1532,7 +1532,7 @@ namespace Siltline
             if (party >= 0) People[1].Health = Condition.Injured;
             Reserve=Capacity;
             if (Stats.Human) map.Residents.Add(this);
-            for (int i=0; i<People.Length; ++i) LocalReports[i] = new PersonReport(People[i],0);
+            for (int i=0; i<People.Length; ++i) LocalReports[i] = new PersonReport(People[i],tick);
         }
 
         // A nearby slot can be across a solid wall. Rotate the offset around

@@ -1777,7 +1777,7 @@ namespace Siltline.Editor
 
         static void TownRegroup(Vale vale,Battlefield field)
         {
-            var town=new Town(field,2);
+            var town=new Town(field,1);
             for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
             foreach (bool replaced in new[]{false,true})
             {
@@ -1788,9 +1788,9 @@ namespace Siltline.Editor
                 {
                     houses.Add(new Structure(houses.Count,model,model,town.Center+new Vector2(x,y),yaw,3.7f,roads,town.Center));
                 }
-                Add("Farm",-8,14,180);
-                Add("Farm",8,14,180);
-                Add("Farm",-5,34);
+                Add("Farm",-12,10,180);
+                Add("Farm",4,10,180);
+                Add("Farm",-9,30);
                 var target=houses[2];
                 var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,houses,towns:new[]{town});
                 Station(desk,field,Role.Line,houses[0].Door,321);

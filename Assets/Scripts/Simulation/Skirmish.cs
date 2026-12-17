@@ -202,7 +202,7 @@ namespace Siltline
             var teams = Teams(side);
             var desk = Desk(side);
             if (Map.Routes.Nearest(at,stats.Travel,out var open,8)) at = open;
-            var team = new Section(teams.Count,side,stats,call,at,party,Map,people.Count,order,f.Faction);
+            var team = new Section(teams.Count,side,stats,call,at,party,Map,people.Count,order,f.Faction,Ticks);
             team.Company=f;
             team.Radio = f.NetworkTier;
             ++f.Count;
