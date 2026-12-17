@@ -1441,17 +1441,17 @@ namespace Siltline
                 if (!Game.CanOrder(unit)) continue;
                 ++orderableUnits;
                 if (unit.Pending) ++awaitingReplies;
-                if (Game.CanDirectFire(unit))
+                if (!mixedFire && Game.CanDirectFire(unit))
                 {
                     var team=Game.Sections(Game.Viewer)[unit.Id];
                     if (fireOrder is { } firstOrder)
-                        mixedFire |= firstOrder.hold!=team.HoldFire || firstOrder.suppress!=team.SuppressionOrdered ||
+                        mixedFire=firstOrder.hold!=team.HoldFire || firstOrder.suppress!=team.SuppressionOrdered ||
                             firstOrder.target?.Key!=team.ForcedTarget?.Key;
                     else fireOrder=(team.HoldFire,team.SuppressionOrdered,team.ForcedTarget);
                 }
-                digControls |= Blueprint.Of(Works.Trench).CanBuild(unit.Role);
+                if (!digControls) digControls=Blueprint.Of(Works.Trench).CanBuild(unit.Role);
                 if (!unit.Stats.Human) continue;
-                if (!summary)
+                if (!summary && (!squadControls || stanceChoice.HasValue))
                 {
                     int choice=Game.Posture(unit) is Stance stance ? (int)stance : -1;
                     if (!squadControls) stanceChoice=choice;
