@@ -193,7 +193,6 @@ namespace Siltline
             if (window!=null && !observer.WatchingPost) return false;
             if (observer.Ducked && (overall || !tracking || observer.Pinned)) return false;
             var delta=point-Eye;
-            if (window!=null && !window.Faces(observer.Post,point)) return false;
             float d=delta.sqrMagnitude, reach=Radius*share;
             if (d>reach*reach) return false;
             if (into!=null && d>reach*reach*(into.IsRoof(post) ? .72f : .38f)) return false;
@@ -202,13 +201,20 @@ namespace Siltline
             if (!overall && window==null && !Profile.Armored(observer.Team.Role) && d>CloseSquared &&
                 Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d) &&
                 (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
+            var start=window!=null ? window.Port(observer.Post) : Eye;
             if (into!=null)
             {
                 // A corner window faces along its wall normal, not the diagonal
                 // from the building centre. Check the opening at both ends.
-                if (post>=0 ? !into.Faces(post,Eye) : Vector2.Dot(point-into.Center,delta)>=0) return false;
+                if (post>=0)
+                {
+                    if (!into.Faces(post,start)) return false;
+                    point=into.Port(post);
+                }
+                else if (Vector2.Dot(point-into.Center,delta)>=0) return false;
             }
-            return map.ClearSight(Eye,observer.Team.Stats.Eye+observer.FloorHeight,
+            if (window!=null && !window.Faces(observer.Post,point)) return false;
+            return map.ClearSight(start,observer.Team.Stats.Eye+observer.FloorHeight,
                 point,height+(into?.Floor ?? 0),window,into);
         }
     }

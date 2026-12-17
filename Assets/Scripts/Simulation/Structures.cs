@@ -19,7 +19,7 @@ namespace Siltline
         public readonly int Variant;
         internal readonly BuildingPlan Plan;
         internal bool HasPorch => CanAdapt && Floor>.3f;
-        public bool HasTerrace => Plan?.terrace ?? (TwoStorey && Variant>=3);
+        public bool HasTerrace => TwoStorey && (Plan?.terrace ?? Variant>=3);
         public bool RoofAccess => HasTerrace && Stage<3;
         public float DoorHalfWidth => Model switch
         {
@@ -119,13 +119,35 @@ namespace Siltline
         internal float Rise(int post, int k) => ways[post][k].y;
         public Vector2 Facing(int i) => facings[i];
 
-        // The visual window point sticks out beyond the wall. Test the actual
-        // wall plane so a passer-by between the two stays visible from either end.
+        // Rooms puts every post .55 m inside its wall. Window is the outside
+        // visual marker, Port the actual opening for sight and projectile paths.
+        internal Vector2 Port(int post) => CanAdapt ? posts[post]+facings[post]*.55f : Window(post);
+
+        // Sash cuts in Art/district.py, Art/streets.py and EntryDoor.
+        internal float PortHalfWidth(int post)
+        {
+            if (IsRoof(post)) return sides[post]<2 ? half.x : half.y;
+            bool front=sides[post]==0;
+            if (front && !HasPorch && Mathf.Abs(ToLocal(posts[post]).x)<DoorHalfWidth) return .35f;
+            if (Plan!=null) return front && Storey(post)==0 && Plan.display>0 ? Plan.display*.5f : .52f;
+            if (Model=="Hangar") return .82f;
+            if (Model=="Barn" || Storey(post)>0) return .45f;
+            return front ? .47f : .49f;
+        }
+
         internal bool Faces(int post,Vector2 point)
         {
             var normal=facings[post];
             if (!CanAdapt) return Vector2.Dot(point-posts[post],normal)>0;
-            return Vector2.Dot(point-Center,normal)>=(sides[post]<2 ? half.y : half.x);
+            var delta=point-Port(post);
+            float outwards=Vector2.Dot(delta,normal);
+            if (outwards<0 || !Available(post)) return false;
+            if (IsRoof(post)) return true;
+            // Lean 20 cm into the opening. The ray must clear both jambs,
+            // even when the target is just inside the visual marker.
+            const float setback=.35f;
+            float across=Mathf.Abs(Vector2.Dot(delta,Vector2.Perpendicular(normal)));
+            return across*setback <= PortHalfWidth(post)*(outwards+setback);
         }
         public Vector2 Corner(int i) =>
             FromModel(new Vector2(i == 0 || i == 3 ? -half.x : half.x,i < 2 ? -half.y : half.y));

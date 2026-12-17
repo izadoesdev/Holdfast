@@ -17,6 +17,7 @@ namespace Siltline.Editor
         {
             var report=new List<string>();
             report.Add(Footprints());
+            Openings();
             report.Add(PostRing());
             report.Add(Placeable());
             report.Add(Reasons());
@@ -29,6 +30,31 @@ namespace Siltline.Editor
             report.Add(Nobody());
             report.Add(Services());
             return string.Join("; ",report);
+        }
+
+        static void Openings()
+        {
+            var routes=new Routes();
+            var house=new Structure(0,"PostOffice","Watch",new Vector2(40,40),31,4,routes);
+            int roof=-1;
+            for (int i=0;i<house.Capacity;i++)
+            {
+                var port=house.Port(i);
+                var normal=house.Facing(i);
+                var along=Vector2.Perpendicular(normal);
+                Require(house.Contains(port-normal*.01f) && !house.Contains(port+normal*.01f) &&
+                    house.Faces(i,port+normal*.05f) && !house.Faces(i,port-normal*.05f),
+                    "blind strip or sight through the wall");
+                if (house.IsRoof(i)) roof=i;
+                else Require(house.Faces(i,port+(normal+along)*10) && !house.Faces(i,port+normal+along*8),
+                    "window did not distinguish an open angle from a solid jamb");
+            }
+            Require(roof>=0,"missing terrace");
+            var approach=house.Port(roof)+house.Facing(roof)*20;
+            house.Integrity=.2f;
+            Require(!house.Faces(roof,approach),"sight from a lost roof");
+            house.Integrity=1;
+            Require(house.Faces(roof,approach),"repaired roof stayed blind");
         }
 
         static Structure Raise(Skirmish game,Works type,Vector2 near)
