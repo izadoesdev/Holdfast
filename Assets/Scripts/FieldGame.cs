@@ -1017,7 +1017,11 @@ namespace Siltline
             else if (Mode==Tool.AirStation) Invalid=OverHud ? null : Game.AirStationError(Game.Own,WorldMouse);
             else if (Mode!=Tool.Build) Invalid=null;
             else if (Conversion!=null) Invalid=Game.AdaptError(Conversion,Construction);
-            else if (!Plan.Line) PreviewSite();
+            else if (!Plan.Line)
+            {
+                if (OverHud) Invalid=null;
+                else PreviewSite();
+            }
             else if (Construction==Works.Trench ? !OverHud : Dragging) PreviewLine();
             else Invalid=OverHud ? null : Game.BuildError(Construction) ?? Game.GroundAt(Construction,WorldMouse);
             if (Mode==Tool.Build || searchIndex!=0) SuggestPlot();

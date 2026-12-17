@@ -191,11 +191,15 @@ namespace Siltline
                 float r=Skirmish.BaseReach(site);
                 if (!site.Lost && r>0) Ring(site.Position,r,Mathf.Max(.11f,stroke*1.8f),tint);
             }
-            var near=play.Game.NearestArea(plan,play.BuildPoint);
-            if (!plan.NeedsBase && near.radius==Skirmish.PresenceReach)
-                Ring(near.center,near.radius,Mathf.Max(.11f,stroke*1.8f),tint,4);
-            if (play.Invalid==Skirmish.OutsideArea && near.radius>0)
-                Dashes(play.BuildPoint,Vector2.MoveTowards(near.center,play.BuildPoint,near.radius),stroke*2,tint);
+            bool presence=!plan.NeedsBase, outside=play.Invalid==Skirmish.OutsideArea;
+            if (presence || outside)
+            {
+                var near=play.Game.NearestArea(plan,play.BuildPoint);
+                if (presence && near.radius==Skirmish.PresenceReach)
+                    Ring(near.center,near.radius,Mathf.Max(.11f,stroke*1.8f),tint,4);
+                if (outside && near.radius>0)
+                    Dashes(play.BuildPoint,Vector2.MoveTowards(near.center,play.BuildPoint,near.radius),stroke*2,tint);
+            }
             if (plan.Line) return;
             if (!play.UsingPlot && play.NearbyPlot is Vector2 plot)
             {
