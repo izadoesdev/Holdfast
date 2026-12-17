@@ -42,6 +42,7 @@ namespace Siltline.Editor
             ShellSurfaces(flat);
             ShellCover(flat,start);
             ShellSeam(flat,start);
+            BankCorner(flat,start);
             TrenchBlast(flat,start);
             ShellWindow(flat,"Farm");
             ShellWindow(flat,"Barn");
@@ -2124,6 +2125,50 @@ namespace Siltline.Editor
             game.Impact(shot,near,null,false);
             Check(near.Injuries==1 && behind.Strain>pressure && behind.Injuries==0 && behind.DiveUntil==0,
                 "a grazing burst screened the open side or passed through the adjoining bags");
+        }
+
+        static void BankCorner(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var map=game.Map;
+            for (int i=0;i<28;i++) map.Excavate(at+Vector2.right*i,at+Vector2.right*(i+1));
+            TrenchBanks.Sack upper=default;
+            foreach (var batch in map.Banks.Batches)
+            foreach (var cut in batch.Cuts)
+            foreach (var bag in cut.Bags)
+                if (bag.At.y>.31f && Mathf.Abs(bag.Tilt)>Mathf.Abs(upper.Tilt)) upper=bag;
+            Check(upper.Tilt!=0,"missing a sloped upper course");
+            var aim=upper.At.Ground();
+            var outward=Vector2.up*Mathf.Sign(aim.y-at.y);
+            var from=aim+outward*8;
+            var thrower=game.StageCheck(1,Role.Line,from).Leader;
+            thrower.Previous=thrower.Position=from;
+            var line=game.StageCheck(-1,Role.Line,aim).People;
+            var near=line[0];
+            var behind=line[1];
+            var clear=game.GrenadeFlight(thrower,near,aim,out _);
+            // A return alongside the descending arc catches just the downhill offset.
+            float shift=clear.Landing.x-aim.x;
+            var side=Vector2.right*Mathf.Sign(shift);
+            var corner=aim+side*(Battlefield.BagHalfWidth+Mathf.Abs(shift)*.5f);
+            map.Fence(Works.Sandbags,corner-outward,corner+outward);
+            near.Previous=near.Position=aim+outward-side*.65f;
+            behind.Previous=behind.Position=aim+outward+side*.85f;
+            var round=game.GrenadeFlight(thrower,near,aim,out var room);
+            Check(!map.ClearWalls(clear.Landing,clear.Landing) && map.ClearWalls(round.Landing,round.Landing) &&
+                round.Landing.y>upper.At.y+upper.Rise && room==null,"the return swallowed the grenade on the bank");
+            game.Scatter(round,room);
+            Check((near.DiveUntil>game.Ticks || near.FlinchTick==game.Ticks) && behind.DiveUntil==0 &&
+                behind.FlinchTick<0,"the grenade warning reached the wrong side of the bank");
+            game.Blast(round,room);
+            Check(near.Strain>behind.Strain && behind.Strain>0 &&
+                behind.Injuries==0 && behind.DiveUntil==0,"the bank screened the open side or leaked through the return");
+
+            thrower.Previous=thrower.Position=aim+outward*2-side*.5f;
+            float pressure=behind.Strain;
+            var top=game.Detonate(aim,1);
+            Check(Mathf.Abs(top.y-upper.At.y-upper.Rise)<.001f && (!thrower.Mobile || thrower.DiveUntil>game.Ticks) &&
+                behind.Strain>pressure && behind.Injuries==0 && behind.DiveUntil==0,"a mortar crossed the bank corner");
         }
 
         static void TrenchBlast(Vale flat,Vector2 at)

@@ -1948,7 +1948,7 @@ namespace Siltline
             var path=ShotPath.Toss(Map,from,aim,Grenade.Arc,hulls:hulls);
             building=path.Hull ? null : path.Wall ?? room;
             const float radius=.06f;
-            var landing=path.Point+path.Normal*radius;
+            var landing=Rest(path);
             bool aboveFloor=path.Passed && room is { CanAdapt:true } && enemy.Lift>0;
             if (aboveFloor || path.Normal!=default && path.Normal.y<=0)
             {
@@ -1959,13 +1959,23 @@ namespace Siltline
                 {
                     var drop=ShotPath.Toss(Map,landing,ground,default,hulls:hulls);
                     building=drop.Hull ? null : drop.Wall ?? building;
-                    landing=drop.Point+drop.Normal*radius;
+                    landing=Rest(drop);
                 }
             }
             // A blind gun recess is inside the footprint, but outside the crew compartment.
             if (building!=null && (building.Collapsed || !building.Contains(landing.Ground()) ||
                 !building.CanAdapt && building.Overhead>0)) building=null;
             return new Grenade(from,landing,thrower.Team.Side,Ticks,aim,path.Time);
+
+            Vector3 Rest(in ShotPath hit)
+            {
+                var center=hit.Point+hit.Normal*radius;
+                // The downhill offset on a tilted bag can bury the grenade in an adjoining course.
+                if (hit.Ground && hit.Normal.y>0 && hit.Normal.y<1 &&
+                    (!Map.Size.Inside(center.Ground()) || !Map.ClearWalls(center,center)))
+                    return hit.Point+Vector3.up*radius;
+                return center;
+            }
         }
 
         static int KeyDelay(Person p) => p.Key*17%91;
