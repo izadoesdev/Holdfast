@@ -31,6 +31,7 @@ namespace Siltline.Editor
             ShotContacts(flat,start);
             RoofOpening(flat);
             BunkerContact(flat,start);
+            NestContact(flat,start);
             LowCover(flat,start);
             ObstructedFire(flat,start);
             FlightTiming(flat,start);
@@ -1046,6 +1047,35 @@ namespace Siltline.Editor
             Check(toss.Wall==bunker && toss.Normal==Vector3.up && Mathf.Abs(toss.Point.y-1.3f)<.001f &&
                 (ShotPath.At(a,toss.Point,toss.Bend,.5f)-ShotPath.At(a,b,bend,toss.Time*.5f)).sqrMagnitude<.000001f,
                 "descending grenade used the rocket clock or gained a second lift");
+        }
+
+        static void NestContact(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var map=game.Map;
+            var nest=new Structure(map.Structures.Count,"MGNest","Gun",at,37,2,map.Routes,at-Vector2.up*10);
+            map.Structures.Add(nest);
+            var gun=game.StageCheck(1,Role.Guard,nest.Door-Vector2.up*5).Leader;
+            Check(gun.Hold(map,nest,1),"gunner refused the nest");
+            for (int tick=1;tick<=400 && !gun.AtPost;tick++) gun.Step(map,tick);
+            Check(gun.OnGun && gun.Post==0,"guard never reached the central gun");
+            var target=game.StageCheck(-1,Role.Line,nest.ToWorld(new Vector2(10,18))).Leader;
+            var tip=nest.NestMuzzle.World(map.Natural(at)+nest.PortHeight(gun.Post));
+            var shot=game.StageShot(gun,target);
+            var flash=tip;
+            Check(shot.Weapon==Weapon.Machinegun && shot.Muzzle==tip && FieldView.Departure(shot,tip,ref flash)==tip &&
+                flash==tip,"diagonal nest fire left the barrel");
+            var port=nest.PortOrigin(gun.Post);
+            var plate=(port+tip.Ground())*.5f;
+            var truck=game.StageCheck(-1,Role.Hauler,at+Vector2.up*8).Leader;
+            truck.Facing=(tip.Ground()-port).normalized;
+            truck.Position=plate+truck.Facing*Routes.WreckSize(truck.Team.Role).x;
+            var blocked=game.StageShot(gun,target);
+            Check(blocked.Muzzle.Ground()==port && blocked.Strike==Strike.Armor &&
+                (blocked.Impact.Ground()-plate).sqrMagnitude<.000001f,"fixed barrel skipped a plate between the aperture and tip");
+            truck.Wound(false,game.Ticks);
+            truck.Scrapped=true;
+            Check(game.StageShot(gun,target).Muzzle==tip,"clearing a plate did not restore the fixed barrel");
         }
 
         static void LowCover(Vale flat,Vector2 at)

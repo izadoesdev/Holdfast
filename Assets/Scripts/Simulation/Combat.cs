@@ -1528,9 +1528,12 @@ namespace Siltline
             var aim=(end-origin).normalized;
             p.ShotFacing=aim;
             float span=(end-origin).magnitude;
-            // Advance along the sight line so a raised barrel clears the same sill.
-            var muzzle=p.AtPost ? start : start+Vector3.ClampMagnitude((impact-start)*.35f,heavy ? 2 : .68f);
-            var path=p.AtPost ? default : ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p,enemy);
+            // A fixed gun has one barrel for the entire crew. The guarded
+            // aperture still owns incoming shots and the clearance to the tip.
+            bool fixedGun=p.Gunner && p.Building?.Model=="MGNest";
+            var muzzle=fixedGun ? p.Building.NestMuzzle.World(Map.Natural(p.Building.Center)+p.Building.PortHeight(p.Post)) :
+                p.AtPost ? start : start+Vector3.ClampMagnitude((impact-start)*.35f,heavy ? 2 : .68f);
+            var path=muzzle==start ? default : ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p,enemy);
             bool head=hit && enemy.DirectHitCue(Ticks,ref impact);
             if (hit && !enemy.Team.Stats.Human && (heavy || launcher)) impact=HullPoint(enemy,muzzle,impact);
             if (!hit)
@@ -1545,8 +1548,10 @@ namespace Siltline
             var intended=hit ? (enemy.Team.Stats.Human ? Strike.Person : Strike.Armor) :
                 atWindow ? Strike.Pass : Strike.Ground;
             var destination=impact;
-            if (path.Blocked || path.Hull) muzzle=start;
-            path=ShotPath.Remaining(Map,muzzle,impact,launcher,0,0,this,p,enemy);
+            bool obstructed=path.Blocked || path.Hull || path.Outside;
+            if (obstructed) muzzle=start;
+            if (!fixedGun || !obstructed)
+                path=ShotPath.Remaining(Map,muzzle,impact,launcher,0,0,this,p,enemy);
             bool pass=path.Outside || atWindow && !hit && path.Passed;
             impact=path.Point;
             if (path.Blocked || pass) hit=false;
