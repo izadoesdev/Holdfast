@@ -827,10 +827,19 @@ namespace Siltline.Editor
                 posed.LandingTick==shot.LandingTick && posed.BlastRound==shot.BlastRound,
                 "mesh correction changed the flight or lost the struck vehicle");
             while (game.Ticks<shot.LandingTick-1) game.Tick();
-            Check(tank.Injuries==0,"target reacted before arrival");
+            Check(tank.Injuries==0 && tank.PendingArmorDamage==shot.ArmorDamage,"hit did not stay pending until arrival");
             game.Tick();
-            Check(tank.Injuries==8 && tank.DamageTick==shot.LandingTick,"hit did not resolve on arrival");
+            Check(tank.Injuries==8 && tank.DamageTick==shot.LandingTick && tank.PendingArmorDamage==0,
+                "hit did not resolve on arrival");
             Check(tank.ImpactWeapon==shot.Weapon && tank.ImpactDirection.x>.9f,"missing directional impact cue");
+
+            var slow=game.StageHullHit(source,Weapon.Launcher,Vector2.up);
+            var fast=game.StageHullHit(source,Weapon.Autocannon,Vector2.up);
+            Check(source.PendingArmorDamage==slow.ArmorDamage+fast.ArmorDamage,"staged flights skipped the reservation");
+            while (game.Ticks<fast.LandingTick) game.Tick();
+            Check(source.PendingArmorDamage==slow.ArmorDamage,"first impact spent both reservations");
+            while (game.Ticks<slow.LandingTick) game.Tick();
+            Check(source.PendingArmorDamage==0,"staged flights left a damage debt");
         }
 
         static void ShellImpacts(Vale flat,Vector2 at)

@@ -8469,7 +8469,7 @@ namespace Siltline
         internal void StageFlight(in Shot shot,Person receiver)
         {
             shots.Add(shot);
-            travelling.Add((shot,receiver,null,false));
+            QueueFlight(shot,receiver,null,false);
         }
 
         internal void AudioCheckPair(Vector2 at)

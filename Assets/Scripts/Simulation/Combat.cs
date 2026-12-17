@@ -1348,11 +1348,16 @@ namespace Siltline
             var wall=path.Wall ?? (hit && atWindow ? enemy.Building : null);
             if (heavy || launcher)
             {
-                travelling.Add((shot,enemy,wall,head));
-                enemy.PendingArmorDamage+=shot.ArmorDamage;
+                QueueFlight(shot,enemy,wall,head);
                 enemy.NoticeFire(Map,p,Ticks);
             }
             else Impact(shot,enemy,wall,head,suppressing);
+        }
+
+        void QueueFlight(in Shot shot,Person target,Structure wall,bool head)
+        {
+            travelling.Add((shot,target,wall,head));
+            target.PendingArmorDamage+=shot.ArmorDamage;
         }
 
         internal void Impact(in Shot shot,Person enemy,Structure wall,bool head,bool suppressing=false)
