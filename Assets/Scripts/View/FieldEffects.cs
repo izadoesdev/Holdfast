@@ -1330,10 +1330,7 @@ namespace Siltline
                 }
                 var edge=b.Radius>0 ? right*b.Radius : b.Across;
                 var rise=b.Radius>0 ? up*b.Radius : b.Rise;
-                // Only a flat ejecta jet carries a phase. Its leading edge
-                // widens as the narrow spray breaks up into rolling smoke.
-                var tip=b.Radius==0 && b.Phase>0 ? edge*(1-.86f*b.Low.a) : edge;
-                Vapour(b.Center-rise,edge,b.Center+rise,tip,b.Low,b.High,b.Radius,b.Phase);
+                Vapour(b.Center-rise,edge,b.Center+rise,edge,b.Low,b.High,b.Radius,b.Phase);
             }
         }
 
@@ -2174,7 +2171,7 @@ namespace Siltline
             internal float ColumnLife => Medium==BurstMedium.Wake ? 0 : 2.1f+3.7f*Scale;
 
             // Keep the bright area proportional to the scale of large sprays.
-            internal float FlashRadius(float rise) => Mathf.Min(Scale,Mathf.Sqrt(Scale))*(.86f+.66f*rise);
+            internal float FlashRadius(float rise) => Mathf.Min(Scale,Mathf.Sqrt(Scale))*(1.18f+.56f*rise);
 
             // Dust near the ground loses its lift with the passing front.
             // The hotter crown continues to rise and drift independently.
@@ -2188,6 +2185,19 @@ namespace Siltline
             }
 
             const float LiftRate=4.8f;
+            float Height => Medium==BurstMedium.Hard ? 3.65f : 4.65f;
+
+            // The fast spray stalls where the rolling smoke catches it.
+            internal Vector3 Jet(Vector3 fan,float rise,bool low)
+            {
+                float brake=1-rise;
+                var reach=fan*(low ? 3.45f : 2.21f);
+                reach.y=fan.y*Height*(low ? .32f : .93f);
+                return Center+reach*(Scale*(1-brake*brake*brake));
+            }
+
+            internal static float Spray(float seconds) => 1-Mathf.SmoothStep(0,1,(seconds-.095f)/.29f);
+
             internal void Column(float seconds,out float rise,out float fade)
             {
                 rise=1-Mathf.Exp(-LiftRate*seconds);
@@ -2199,10 +2209,9 @@ namespace Siltline
             internal Vector3 Head(Vector3 fan,float seconds,float rise)
             {
                 float roll=Mathf.SmoothStep(0,1,(seconds-.2f)/(.64f+.48f*fan.y));
-                float height=Medium==BurstMedium.Hard ? 3.65f : 4.65f;
                 var outward=new Vector3(fan.x,0,fan.z);
                 var offset=outward*(.1f+rise*1.72f+3.5f*roll*(1-roll));
-                offset.y=.12f+fan.y*(height*rise+roll*(1.15f-.76f*roll));
+                offset.y=.12f+fan.y*(Height*rise+roll*(1.15f-.76f*roll));
                 return Center+offset*Scale+Vector3.up*(seconds*.6f)+
                     Wind*((seconds-rise/LiftRate)*(.78f+.51f*fan.y));
             }
@@ -2256,7 +2265,7 @@ namespace Siltline
                 var dust=water ? new Color(.56f,.81f,.94f,density) :
                     powder ? new Color(.68f,.79f,.94f,density) : new Color(.78f,.64f,.43f,density);
                 var edge=Vector3.Cross(Vector3.up,dir)*Mathf.Max(pixel*2,.65f*width+4*radius/count);
-                var top=p+Vector3.up*(width*(.64f+.53f*n))+shear-dir*(width*(1.6f+age));
+                var top=p+Vector3.up*(width*(.63f+.94f*n))+shear-dir*(width*(1.42f+age+1.15f*n));
                 var veil=dust;
                 veil.a*=.46f+.27f*n;
                 Vapour(p,edge,top,edge*.87f,dust,veil);
@@ -2282,8 +2291,8 @@ namespace Siltline
 
         void BurstFlash(in Wave wave,Vector3 foot,Vector3 normal,Vector3 right,float r,float flash)
         {
-            var core=new Color(7.6f,1.35f+3.85f*flash,.22f+2.4f*flash,flash);
-            var rim=new Color(4.6f,1.03f,.12f,flash*flash);
+            var core=new Color(8,.68f+4.4f*flash*flash,.12f+2.7f*flash*flash,flash);
+            var rim=new Color(4.2f,.52f,.065f,flash*flash);
             if (wave.Medium==BurstMedium.Elevated)
             {
                 SortedPuff(foot,puffRight[0]*r,puffUp[0]*r,core);
@@ -2303,12 +2312,12 @@ namespace Siltline
             SortedPuff((near+tip)*.5f,side*r,(tip-near)*.5f,core);
         }
 
-        void Ejecta(Vector3 foot,Vector3 tip,float width,Color root,Color cap,float flash)
+        void Ejecta(Vector3 foot,Vector3 tip,float width,Color root,Color cap,float phase)
         {
             var edge=Vector3.Cross(tip-foot,smokeForward).normalized;
             if (Vector3.Dot(edge,Landscape.LightRay)>0) edge=-edge;
             QueueBillow(new Billow { Center=(foot+tip)*.5f, Rise=(tip-foot)*.5f, Across=edge*width,
-                Low=root, High=cap, Phase=1+flash });
+                Low=root, High=cap, Phase=1+phase });
         }
 
         void DrawColumn(in Wave wave,Vector3 normal,Vector3 right,float seconds,float pixel)
@@ -2321,27 +2330,28 @@ namespace Siltline
             if (flash>0) BurstFlash(wave,foot,normal,right,Mathf.Max(pixel*3,wave.FlashRadius(rise)),flash);
             if (seconds==0) return;
 
-            float curl=Mathf.SmoothStep(0,1,(seconds-.14f)/.56f);
-            float stem=1-curl;
+            float curl=Mathf.SmoothStep(0,1,(seconds-.09f)/.5f);
+            float spray=Wave.Spray(seconds);
             float lowDust=wave.Medium==BurstMedium.Elevated ? 0 : curl*wave.GroundDust(seconds);
             var dark=wave.Loose ? new Color(.028f,.016f,.009f) : new Color(.062f,.057f,.052f);
             var dust=wave.Loose ? new Color(.39f,.272f,.155f) : new Color(.4f,.385f,.35f);
             var haze=powder ? new Color(.68f,.74f,.8f) : new Color(.43f,.405f,.37f);
+            var sand=powder ? haze : new Color(.66f,.51f,.34f);
             var shadow=Color.Lerp(dark,haze,(1-fade)*(1-fade));
-            var root=Color.Lerp(dark,new Color(4.6f,1.12f,.18f),flash*flash);
-            root.a=stem;
+            var root=Color.Lerp(dark,new Color(2.7f,.43f,.055f),flash*flash);
+            root.a=spray;
             var shear=Wind*(seconds*rise);
-            float thickness=Mathf.SmoothStep(0,1,(seconds-.055f)/.32f);
+            float thickness=Mathf.SmoothStep(0,1,(seconds-.028f)/.22f);
             int turnOffset=(int)(wave.Seed*PuffCount);
             // A slower, sooty stem joins the fans, then lifts clear before
             // the last high curls. The ground mark shows through underneath.
-            float soot=rise*fade*fade;
+            float soot=Mathf.Sqrt(rise)*fade*fade;
             if (soot>HalfAlphaStep)
             {
                 var core=wave.Head(Vector3.up*(.26f+.42f*curl),seconds,rise);
                 var baseTint=shadow;
                 baseTint.a=soot;
-                var crown=Color.Lerp(shadow,dust,.54f);
+                var crown=Color.Lerp(shadow,dust,.34f);
                 crown.a=soot;
                 Volume(core,size*(.28f+1.46f*rise+.27f*curl),baseTint,crown,turnOffset+13,seconds,impact:true);
             }
@@ -2360,22 +2370,15 @@ namespace Siltline
                 var top=Color.Lerp(dust,haze,powder ? .2f+.72f*n : .26f*n);
                 shade.a=thickness*opacity;
                 top.a=shade.a*(.94f-.17f*rise);
-                if (stem>HalfAlphaStep)
+                if (spray>HalfAlphaStep)
                 {
-                    // The narrow jet gets ahead of the head, then stalls as
-                    // the growing fold overtakes it on the same trajectory.
-                    var tipAt=p+(p-foot)*(.52f*stem)+Vector3.up*r;
-                    var tip=Color.Lerp(dark,dust,n*.32f);
-                    tip.a=stem;
-                    float spread=Mathf.Max(pixel*1.65f,r*1.22f);
-                    Ejecta(foot,tipAt,spread,root,tip,flash);
-                    if (Particles>=8 && size>pixel*10)
-                    {
-                        var side=wave.Medium==BurstMedium.Elevated && normal!=Vector3.zero ?
-                            Vector3.Cross(normal,Vector3.up) : new Vector3(fan.z,0,-fan.x);
-                        var split=Vector3.Lerp(foot,tipAt,.58f+.34f*n)+side*(r*(i%2==0 ? 1 : -1));
-                        Ejecta(foot,split,spread*.4f,root,tip,flash);
-                    }
+                    var tip=Color.Lerp(dark,dust,n*.21f);
+                    tip.a=spray;
+                    float spread=Mathf.Max(pixel*2.1f,size*(.11f+rise*(.29f+.31f*n)));
+                    float phase=n+seconds*.38f;
+                    Ejecta(foot,wave.Jet(fan,rise,false),spread,root,tip,phase);
+                    if (Particles>=8 && size>pixel*6)
+                        Ejecta(foot,wave.Jet(wave.Fan(i+8),rise,true),spread*.65f,root,tip,phase+.41f);
                 }
                 int turn=i+turnOffset;
                 if (shade.a>HalfAlphaStep)
@@ -2400,9 +2403,9 @@ namespace Siltline
                 tail.y=map.ImpactFloor(tail.Ground())+.05f;
                 if (InRiver(tail) || !wave.DustReaches(map,tail)) continue;
                 tail.y+=width*(.24f+.31f*fan.y);
-                shade=Color.Lerp(dust,haze,curl*n*.55f);
+                shade=Color.Lerp(dust,sand,curl*n*.55f);
                 shade.a=(.34f+.28f*n)*low;
-                top=haze;
+                top=sand;
                 top.a=.36f*low;
                 Volume(tail,width,shade,top,turn+8,seconds*.7f,impact:true);
             }
@@ -2452,8 +2455,8 @@ namespace Siltline
             for (int k=0;k<(wave.Loose ? 18 : 6)*size;k++)
             {
                 var fan=wave.Fan(k);
-                var velocity=fan*(speed*(4+Noise()*3));
-                velocity.y*=1.55f;
+                var velocity=fan*(speed*(4+Noise()*5));
+                velocity.y*=k%3==0 ? .72f : 1.31f;
                 bool ice=medium==BurstMedium.Powder && k%3==1;
                 var tint=ice ? new Color(.75f,.83f,.92f) : wave.Loose ?
                     Color.Lerp(new Color(.012f,.007f,.004f),new Color(.11f,.068f,.032f),Noise()) :
@@ -2464,10 +2467,12 @@ namespace Siltline
             {
                 // Flecks separate along the same jets. Only the hottest
                 // leave a bright trail, the rest read against the low dust.
-                var fan=wave.Fan(k);
+                var fan=wave.Fan(k+8);
                 bool hot=k%2==0;
-                Ember(source,fan*(speed*(8+Noise()*9)),born,.13f+Noise()*(hot ? .29f : .17f),9.8f,floor,
-                    hot ? .064f : .018f,hot ? new Color(7,3.4f,1.16f) : new Color(.032f,.021f,.012f));
+                var velocity=fan*(speed*(14+Noise()*16));
+                if (k%3!=0) velocity.y*=.52f;
+                Ember(source,velocity,born,.11f+Noise()*(hot ? .2f : .14f),9.8f,floor,
+                    hot ? .032f : .012f,hot ? new Color(6,1.94f,.44f) : new Color(.032f,.021f,.012f));
             }
         }
 
@@ -2480,10 +2485,11 @@ namespace Siltline
             bool powder=snow?.Stamp(SnowMark.Blast,spot,axis,2*radius,2*radius)==true;
             bool hard=map.Bridge(spot) || map.OnRoad(spot);
             var centre=GroundPoint(map,spot);
+            int sectors=radius>1 ? 14 : 9;
             var previous=Edge(0);
-            for (int i=1;i<=rim.Length;i++)
+            for (int i=1;i<=sectors;i++)
             {
-                var next=Edge(i%rim.Length);
+                var next=Edge(i%sectors);
                 var inner=NextScar(default,centre,centre,previous.soil,next.soil);
                 scarTint[inner]=scarTint[inner+1]=ScorchCore;
                 scarTint[inner+2]=scarTint[inner+3]=Soot;
@@ -2501,15 +2507,17 @@ namespace Siltline
 
             (Vector3 soil,Vector3 lip,Vector3 tip,Color32 tint) Edge(int i)
             {
-                float a=angle+i*(2*Mathf.PI/rim.Length);
-                var ray=new Vector2(Mathf.Cos(a),Mathf.Sin(a));
-                var d=ray*(radius*SnowSurface.BlastReach(spot,axis,ray));
-                float grit=Mathf.PerlinNoise(spot.x+ray.x*4,spot.y+ray.y*4);
-                var soil=GroundPoint(map,spot+d*(.35f+.32f*grit));
-                var lip=GroundPoint(map,spot+d*(.56f+.26f*grit));
-                var tip=GroundPoint(map,spot+d*((hard ? .95f : 1.12f)+.93f*grit*grit));
+                // The long fallout streaks start outside a compact bowl.
+                var ray=Turn(angle+i*(2*Mathf.PI/sectors));
+                float reach=SnowSurface.BlastReach(spot,axis,ray);
+                float grit=Variation(angle,i);
+                float bowl=.36f+.21f*grit;
+                float edge=bowl+.09f+.16f*Variation(angle,i+17);
+                var soil=GroundPoint(map,spot+ray*(radius*bowl));
+                var lip=GroundPoint(map,spot+ray*(radius*edge));
+                var tip=GroundPoint(map,spot+ray*(radius*(edge+(hard ? .49f : .67f)*reach*reach)));
                 var gritTint=hard || powder ? new Color32(81,72,60,155) : new Color32(67,40,21,158);
-                var tint=Color32.Lerp(Soot,gritTint,Mathf.SmoothStep(0,1,(grit-.35f)*2.6f));
+                var tint=Color32.Lerp(Soot,gritTint,grit*grit);
                 return (soil,lip,tip,tint);
             }
         }
