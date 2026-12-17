@@ -274,7 +274,9 @@ namespace Siltline
                 if (map || pickup || play.Rig.Span>245) continue;
                 var p=SupportScreen(town.BlockCenter(i),false);
                 string state=gate ? "Cross here" : b.Contested ? "Contested" :
-                    b.Claimant!=0 ? Join(OwnerName(b.Claimant),Phrase(" {0}s",b.PhaseLeft)) :
+                    b.Receding ? Phrase("Fading · {0}s",b.PhaseLeft) :
+                    b.Claimant==Game.Viewer ? Phrase(b.Owner==0 ? "Taking · {0}s" : "Clearing · {0}s",b.PhaseLeft) :
+                    b.Claimant!=0 ? Join(OwnerName(b.Claimant),Phrase(" · {0}s",b.PhaseLeft)) :
                     b.Empty ? Phrase("{0}s left",Town.Grace-b.VacantSeconds+1) : OwnerName(b.Owner);
                 string caption=Join(town.BlockName(i),"   ",state);
                 float width=Length(caption,13,Type.Heavy)+18;

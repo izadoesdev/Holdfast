@@ -108,7 +108,9 @@ namespace Siltline
             Require(game.Map.Layout.Id==District.RedSalt ? null : "Free Towns replay did not start on Red Salt");
             game.CheckOpeningRoster();
             var town=game.Towns[0];
-            game.StageCheck(1,Role.Line,town.Center);
+            // Keep the bus in the junction, with volunteers on two separate streets.
+            game.StageCheck(1,Role.Line,Vector2.MoveTowards(town.Center,town.BlockCenter(2),6));
+            game.StageCheck(1,Role.Line,town.BlockCenter(0),"Reed");
             var bus=game.StageCheck(1,Profile.FieldBus,town.Center+Vector2.right*6);
             field.Rig.Frame(town.Center,17);
             yield return null;
@@ -143,8 +145,9 @@ namespace Siltline
             Require(game.Inbound.Deliveries==1 && game.Company.Personnel==before+DeliverySchedule.FirstRecruits &&
                 game.Company.Supplies==supplies+DeliverySchedule.Stores ? null : "Incorrect opening load");
             while (game.Ticks<(Town.Seconds+1)*Production.TicksPerSecond && game.Winner==0) game.Tick();
-            Require(town.Scoring==1 && game.Company.NextRecruits==DeliverySchedule.Recruits ?
-                null : "Volunteers did not secure normal town income");
+            Require(town.Held(1)==2 && town.Scoring==1 && game.CompanyScore==1 &&
+                game.Company.NextRecruits==DeliverySchedule.Recruits ? null :
+                $"Volunteers held {town.Held(1)} blocks, score {game.CompanyScore}, next recruits {game.Company.NextRecruits}");
             field.Rig.Frame(bus.Position,13);
             yield return null;
             Save(lens,target,"FreeVolunteers");

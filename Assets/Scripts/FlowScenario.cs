@@ -546,6 +546,17 @@ namespace Siltline
             yield return null;
         }
 
+        void CheckTownView(Town town)
+        {
+            var lens=field.Rig.Lens;
+            for (int i=0;i<Town.BlockCount;i++)
+            {
+                var at=town.BlockCenter(i);
+                Check(hud.FieldViewport.Contains(lens.WorldToViewportPoint(at.World(field.Game.Map.Elevation(at)))),
+                    town.BlockName(i)+" was outside the town view");
+            }
+        }
+
         // The opening orders have scored for both sides. Keep this same public
         // picture for all three sizes, before the contest fixture changes it.
         IEnumerator TownTerritory(RenderTexture desktop,RenderTexture compact,RenderTexture small)
@@ -653,8 +664,14 @@ namespace Siltline
             yield return Tap(click:Action.TownLabel);
             Check(rig.Gliding,"flag click did not start navigation: "+ViewState());
             for (int i=0;i<90 && rig.Gliding;i++) yield return null;
-            Check(!rig.Gliding && Vector2.Distance(rig.Focus,town.Center)<1 && rig.Span<62 &&
-                hud.Pinned==MapLayer.Control && hud.TerritoryOpacity>0,"flag click lost the pinned close overlay: "+ViewState());
+            Check(!rig.Gliding && Vector2.Distance(rig.Focus,town.Center)<1 &&
+                hud.Pinned==MapLayer.Control && hud.TerritoryOpacity>0,"flag click lost the pinned overlay: "+ViewState());
+            CheckTownView(town);
+            PlayerCheck.Save(lens,desktop,"TownBlocks");
+            rig.Frame(town.Center,42);
+            yield return null;
+            Check(rig.Span<62 && hud.Pinned==MapLayer.Control && hud.TerritoryOpacity>0,
+                "zooming to the street lost the pinned close overlay: "+ViewState());
             yield return Tap(click:Action.PinLayer);
             Check(hud.Pinned==MapLayer.Field && hud.TerritoryOpacity==0,"unpin left close territory visible: "+ViewState());
             Turn(1);
@@ -784,12 +801,7 @@ namespace Siltline
             Frame(Panel.Field);
             var town=game.Towns[0];
             Check(Vector2.Distance(field.Rig.Focus,town.Center)<1 && field.Paused && game.Ticks==paused,"scoreboard focus or pause");
-            for (int i=0;i<Town.BlockCount;i++)
-            {
-                var at=town.BlockCenter(i);
-                Check(hud.FieldViewport.Contains(lens.WorldToViewportPoint(at.World(game.Map.Elevation(at)))),
-                    town.BlockName(i)+" was outside the town view");
-            }
+            CheckTownView(town);
             int infantryId=-1;
             foreach (var g in game.Groups) if (g.Role==Role.Line) infantryId=g.Id;
             Check(infantryId>=0,"no infantry");
