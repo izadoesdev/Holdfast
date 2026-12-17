@@ -31,7 +31,7 @@ namespace Siltline
             detailGroup=null;
             discipline=null;
             disciplines.Clear();
-            aidIndex=0;
+            AidSelection=DistrictAid.Bus;
             DisplayedAid=default;
             UsePortraits(Game.Own.FreeTowns);
             award=lastEarned=0;
@@ -40,7 +40,7 @@ namespace Siltline
         internal void ShowPanel(Action action)
         {
             if (action==Action.Aid && (Game.Own.BookedAid ?? Game.Own.NextAid) is DistrictAid service)
-                aidIndex=service.Id;
+                AidSelection=service;
             if (action==Action.Research)
             {
                 ResearchOpen=true;

@@ -23,7 +23,7 @@ namespace Siltline
         AutoResearch, PrioritizeStudy, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
-        TrenchShape, Support, Aid, AidRoute, AidNext, AidSelect, BookAid, LocateAid, RefundOnly,
+        TrenchShape, Support, Aid, AidSelect, BookAid, LocateAid, RefundOnly,
         Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill
     }
 
@@ -1990,14 +1990,14 @@ namespace Siltline
                     if (next<=last) hud.ShowOrders(next,true);
                     break;
                 }
-                case Action.AidRoute: case Action.AidNext: case Action.AidSelect:
-                    if (hud.OpenPanel==Action.Aid) hud.BrowseAid(action,id);
+                case Action.AidSelect:
+                    if (hud.OpenPanel==Action.Aid) hud.BrowseAid(id);
                     break;
                 case Action.LocateAid:
                     if (View.AidPosition is Vector3 arrival)
                     {
                         BeginNavigation();
-                        Rig.Frame(arrival.Ground(),Game.Own.AidInTransit?.Route==AidRoute.Air ? 100 : 24);
+                        Rig.Frame(arrival.Ground(),24);
                     }
                     break;
                 case Action.BookAid:

@@ -776,7 +776,7 @@ namespace Siltline.Editor
                 Require(bus.transform.Find(Profile.FieldBus.FreeModel+"_"+part),"Branik bus missing "+part);
             foreach (var model in new[]{"FreeCommand","FreeBunkhouse","FreeClinic","FreeRelay","FreeDepot","Farm","Mill","Stores","Fir0","Command","Cut","Clinic","Hauler","Frame","Hangar","Bridge","Barn","DistantPerson"})
                 Require(Resources.Load<GameObject>("Field/Models/"+model),"missing "+model);
-            // District bookings use portraits of these sites. Only their transports spawn.
+            // These sites are editor references, separate from the playable buildings.
             static GameObject EditorSite(string model) =>
                 AssetDatabase.LoadAssetAtPath<GameObject>($"{FieldArt.EditorModels}/{model}.fbx");
             var works=Resources.Load<Material>("Field/Materials/VehicleWorks");
@@ -825,21 +825,27 @@ namespace Siltline.Editor
                 Require(meadow && image && meadow.GetTexture(name=="Ground" ? "_BaseMap" : "_"+name)==image,
                     "missing or stale terrain layer: "+name);
             }
-            Require(Resources.Load<Texture2D>("Field/Print").width==2048 &&
-                Resources.Load<Texture2D>("Field/Print_Free").width==2768,"missing HUD sheets");
-            var names=Resources.Load<TextAsset>("Field/AidPortraits").text.TrimEnd().Split('\n');
-            var expected=new SortedSet<string>(StringComparer.Ordinal);
+            var sheet=Resources.Load<Texture2D>("Field/Print_Free");
+            Require(Resources.Load<Texture2D>("Field/Print").width==2048 && sheet.width==2768,"missing HUD sheets");
+            var portraits=FieldHud.AidPortraits();
+            var expected=new HashSet<string>(StringComparer.Ordinal);
             foreach (var aid in DistrictAid.All)
             {
                 expected.Add(aid.Model); expected.Add(aid.Building); expected.Add(aid.Crew); expected.Add(aid.Kit);
-                var vehicle=Resources.Load<GameObject>("Field/Models/Free"+aid.Model);
-                Require(vehicle && vehicle.GetComponentInChildren<MeshFilter>(),"missing district transport "+aid.Model);
-                foreach (var mesh in vehicle.GetComponentsInChildren<MeshRenderer>())
+            }
+            Require(expected.SetEquals(portraits.Keys) && portraits.Values.Distinct().Count()==portraits.Count &&
+                portraits.Values.All(r=>r.xMin>=2048 && r.xMax<=sheet.width && r.yMin>=0 && r.yMax<=sheet.height),
+                "district portraits missing, overlapping or outside the sheet");
+            foreach (var model in DistrictAid.All.Select(a=>a.Model).Append("Shunter"))
+            {
+                var vehicle=Resources.Load<GameObject>("Field/Models/Free"+model);
+                Require(vehicle && vehicle.GetComponentInChildren<MeshFilter>(),"missing district transport "+model);
+                var parts=vehicle.GetComponentsInChildren<MeshRenderer>();
+                Require(parts.Count(m=>m.name.Contains("_Wheel") && m.transform.localPosition.y>0)>=4,
+                    "missing wheel pivots on "+model);
+                foreach (var mesh in parts)
                     Require(mesh.sharedMaterial && mesh.sharedMaterial.mainTexture,"unpainted "+mesh.name);
             }
-            Require(expected.Count==names.Length && expected.SetEquals(names),"district portraits and bookings differ");
-            for (int i=1;i<names.Length;i++)
-                Require(string.CompareOrdinal(names[i-1],names[i])<0,"district portraits out of order");
             return "Skin, clips, chart and river assets present.";
         }
 

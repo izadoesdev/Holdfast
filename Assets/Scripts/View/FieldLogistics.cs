@@ -139,7 +139,7 @@ namespace Siltline
         }
 
         // Only the booked vehicle is present. A road carrier takes the reserved
-        // spur itself. Off-road services hand over to the ordinary yard truck.
+        // spur itself. Trains hand over to the ordinary yard truck.
         AidTrip aidTrip;
         internal Vector3? AidPosition => aidTrip!=null && game.Map.Size.Inside(aidTrip.Position.Ground())
             ? aidTrip.Position : null;
@@ -150,57 +150,36 @@ namespace Siltline
             public Vector3 Position => body.position;
             readonly Vector2 half;
             readonly WheelBed support;
-            readonly bool drone;
-            readonly List<(Transform part,Vector3 axis,float rate)> moving=new(8);
+            readonly List<(Transform pivot,float rate)> wheels=new(8);
             Vector3 lastRail;
             float railMetres;
 
             public AidTrip(FieldView view,DistrictAid order,int side)
             {
                 Order=order;
-                drone=order.Model is "Surveyor" or "Parcel";
                 body=view.Model("Free"+order.Model,side,out var pieces);
-                var axles=order.Route==AidRoute.Road ? new List<Vector3>() : null;
-                Bind(pieces,axles);
-                if (order.Route==AidRoute.Rail && order.Model is not ("Shunter" or "RailBike" or "Trolley"))
+                BindWheels(pieces);
+                if (order.Route==AidRoute.Rail)
                 {
                     engine=view.Model("FreeShunter",side,out var locomotive);
-                    Bind(locomotive);
+                    BindWheels(locomotive);
+                    return;
                 }
                 var bounds=new Bounds(body.position,Vector3.zero);
                 foreach (var piece in pieces) bounds.Encapsulate(piece.bounds);
                 half=bounds.extents.Ground();
-                if (axles!=null)
-                {
-                    // Tracked district machines have a single rigid undercarriage.
-                    if (axles.Count==0)
-                    {
-                        var edge=half*new Vector2(.8f,.62f);
-                        for (int s=-1;s<=1;s+=2)
-                        {
-                            axles.Add(new Vector3(s*edge.x,0,-edge.y));
-                            axles.Add(new Vector3(s*edge.x,0,edge.y));
-                        }
-                    }
-                    support=new WheelBed(axles.ToArray());
-                }
+                var axles=new Vector3[wheels.Count];
+                for (int i=0;i<axles.Length;i++) axles[i]=wheels[i].pivot.localPosition;
+                support=new WheelBed(axles);
             }
 
-            void Bind(Renderer[] pieces,List<Vector3> axles=null)
+            void BindWheels(Renderer[] pieces)
             {
                 foreach (var piece in pieces)
                 {
                     var pivot=piece.transform;
-                    string name=piece.name;
-                    if (name.Contains("_Wheel") && pivot.localPosition.y>0)
-                    {
-                        axles?.Add(pivot.localPosition);
-                        moving.Add((pivot,Vector3.right,-Mathf.Rad2Deg/pivot.localPosition.y));
-                    }
-                    else if (name.Contains("_Prop")) moving.Add((pivot,Vector3.forward,8930));
-                    else if (name.Contains("_TailRotor")) moving.Add((pivot,Vector3.right,7410));
-                    else if (name.Contains("_Rotor"))
-                        moving.Add((pivot,Vector3.up,(name.Contains("_Rotor-")?-1:1)*(drone ? 8130 : 1640)));
+                    if (piece.name.Contains("_Wheel") && pivot.localPosition.y>0)
+                        wheels.Add((pivot,-Mathf.Rad2Deg/pivot.localPosition.y));
                 }
             }
 
@@ -210,85 +189,42 @@ namespace Siltline
                 if (engine) Object.Destroy(engine.gameObject);
             }
 
-            public void Display(FieldView view,DeliverySchedule arrival,float phase,float fraction)
+            public void Display(FieldView view,DeliverySchedule arrival,float fraction)
             {
-                var map=view.game.Map;
-                var yard=map.Layout.home;
-                const int arrivalTick=DeliverySchedule.TravelTicks+DeliverySchedule.UnloadTicks;
-                const int tripTicks=arrivalTick+DeliverySchedule.TravelTicks;
-                float tick=arrival.TripTick(fraction);
-                // Both vehicles wait if a blockage stops the dispatch clock.
-                float leg=Mathf.SmoothStep(0,1,Mathf.Min(tick,tripTicks-tick)/DeliverySchedule.TravelTicks);
-                float travel=phase;
-                switch (Order.Route)
+                float travel;
+                if (Order.Route==AidRoute.Road)
                 {
-                    case AidRoute.Road:
-                        var at=Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
-                        var facing=arrival.Direction;
-                        travel=Vector2.Dot(at-yard,facing);
-                        var frame=view.VehicleTilt(at)*Quaternion.LookRotation(-facing.World(0));
-                        float ground=map.Natural(at);
-                        var bed=support.Fit(map,at,frame,ground);
-                        body.SetPositionAndRotation(at.World(ground+bed.z),frame*Quaternion.Euler(bed.x,0,bed.y));
-                        view.footing.Add(map,body,half);
-                        break;
-                    case AidRoute.Air:
-                        bool north=yard.y>map.Height*.5f;
-                        if (drone)
-                        {
-                            // Small couriers hover over the yard and retrace
-                            // the short leg to the district boundary.
-                            float edge=north ? map.Height+40 : -40;
-                            float h=map.Natural(yard)+Mathf.Lerp(27,13,leg);
-                            var p=new Vector3(yard.x,h,Mathf.Lerp(edge,yard.y,leg));
-                            body.SetPositionAndRotation(p,Quaternion.Euler(0,north?0:180,0));
-                            break;
-                        }
-                        // Cross the yard at handover, approaching from the
-                        // interior of the district and leaving over its edge.
-                        float run=(tick-arrivalTick)*Skirmish.Step*44;
-                        float height=map.Layout.Id==District.WhiteBasin ? 54 : 42;
-                        var course=new Vector3(.15f,0,north ? 1 : -1).normalized;
-                        body.SetPositionAndRotation(yard.World(height)+course*run,Quaternion.LookRotation(-course));
-                        break;
-                    case AidRoute.River:
-                        // Use the unbridged end nearest the yard. The longest
-                        // barge needs 12 m clear of the local launches.
-                        bool south=map.Layout.Id==District.Frostmill;
-                        float z=Mathf.Lerp(-40,36,leg);
-                        if (!south) z=map.Height-z;
-                        var bank=map.Layout.middle;
-                        float Channel(float row)
-                        {
-                            row=Mathf.Clamp(row,0,map.Height);
-                            int i=Mathf.Min((int)row,map.Height-1);
-                            return Mathf.Lerp(bank[i],bank[i+1],row-i);
-                        }
-                        var tangent=new Vector3(Channel(z+4)-Channel(z-4),0,8);
-                        var motion=Quaternion.Euler(.55f*Mathf.Sin(phase*2),0,1.1f*Mathf.Sin(phase*1.6f));
-                        body.SetPositionAndRotation(new Vector3(Channel(z),.035f*Mathf.Sin(phase*1.84f),z),
-                            Quaternion.LookRotation(south ? -tangent : tangent)*motion);
-                        break;
-                    case AidRoute.Rail:
-                        // Between the viaduct and the freight sheds, before the
-                        // first crossing. Follow the coupling length around bends.
-                        float x=Mathf.Lerp(-44,108,leg);
-                        var cab=Vale.Railway(x);
-                        if (lastRail!=Vector3.zero)
-                            railMetres+=(cab-lastRail).magnitude*Mathf.Sign(x-lastRail.x);
-                        lastRail=cab;
-                        travel=railMetres;
-                        if (engine)
-                        {
-                            Rail(engine,x,2.3f);
-                            x-=8.68f;
-                            for (int i=0;i<2;i++) x+=(cab-Vale.Railway(x)).magnitude-8.68f;
-                        }
-                        Rail(body,x,engine ? 2.88f : Order.Model=="Shunter" ? 2.3f : 1);
-                        break;
+                    var map=view.game.Map;
+                    var at=Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
+                    var facing=arrival.Direction;
+                    travel=Vector2.Dot(at-map.Layout.home,facing);
+                    var frame=view.VehicleTilt(at)*Quaternion.LookRotation(-facing.World(0));
+                    float ground=map.Natural(at);
+                    var bed=support.Fit(map,at,frame,ground);
+                    body.SetPositionAndRotation(at.World(ground+bed.z),frame*Quaternion.Euler(bed.x,0,bed.y));
+                    view.footing.Add(map,body,half);
                 }
-                foreach (var joint in moving)
-                    joint.part.localRotation=Quaternion.AngleAxis(travel*joint.rate,joint.axis);
+                else
+                {
+                    // Both vehicles wait if a blockage stops the dispatch clock.
+                    const int tripTicks=2*DeliverySchedule.TravelTicks+DeliverySchedule.UnloadTicks;
+                    float tick=arrival.TripTick(fraction);
+                    float leg=Mathf.SmoothStep(0,1,Mathf.Min(tick,tripTicks-tick)/DeliverySchedule.TravelTicks);
+                    // Between the viaduct and the freight sheds, before the
+                    // first crossing. Follow the coupling length around bends.
+                    float x=Mathf.Lerp(-44,108,leg);
+                    var cab=Vale.Railway(x);
+                    if (lastRail!=Vector3.zero)
+                        railMetres+=(cab-lastRail).magnitude*Mathf.Sign(x-lastRail.x);
+                    lastRail=cab;
+                    travel=railMetres;
+                    Rail(engine,x,2.3f);
+                    x-=8.68f;
+                    for (int i=0;i<2;i++) x+=(cab-Vale.Railway(x)).magnitude-8.68f;
+                    Rail(body,x,2.88f);
+                }
+                foreach (var wheel in wheels)
+                    wheel.pivot.localRotation=Quaternion.AngleAxis(travel*wheel.rate,Vector3.right);
             }
 
             static void Rail(Transform car,float x,float wheelbase)
@@ -316,7 +252,7 @@ namespace Siltline
                     incoming.Body.gameObject.SetActive(useTruck);
                     incoming.Placed=false;
                 }
-                if (aid!=null) aidTrip.Display(this,owner.Inbound,phase,fraction);
+                if (aid!=null) aidTrip.Display(this,owner.Inbound,fraction);
                 if (useTruck) Hauler(owner,incoming,camera,phase,dt,fraction);
             }
             else if (incoming!=null)

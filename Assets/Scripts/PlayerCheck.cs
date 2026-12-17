@@ -634,7 +634,7 @@ namespace Siltline
             if (Flag("-check-free"))
             {
                 yield return FreeTownsChecks(field,hud,lens,target);
-                Passed("Headless check passed: district support, volunteer call and four delivery routes");
+                Passed("Headless check passed: district support, volunteer call, road and rail deliveries");
                 Application.Quit();
                 yield break;
             }

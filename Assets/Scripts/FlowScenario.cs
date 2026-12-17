@@ -394,24 +394,21 @@ namespace Siltline
                 yield return FieldClick(Action.Aid);
                 steady("Aid");
                 yield return FieldClick(Action.BookAid);
-                var first=game.Company.BookedAid;
-                Check(first!=null,"aid booking ignored");
-                yield return FieldClick(Action.AidNext,1);
-                var road=hud.AidSelection;
-                Check(road!=first && road.Route==AidRoute.Road && game.Company.BookedAid==first &&
-                    road.Recruits==first.Recruits && road.Stores==first.Stores,
-                    "changing the vehicle changed the route, load or booking");
-                yield return FieldClick(Action.AidRoute,(int)AidRoute.Air);
-                var air=hud.AidSelection;
-                Check(air.Route==AidRoute.Air && game.Company.BookedAid==first &&
-                    air.Recruits==first.Recruits && air.Stores==first.Stores,
-                    "route changed the load or booking");
-                yield return FieldClick(Action.AidRoute,(int)AidRoute.Road);
-                Check(hud.AidSelection==road && game.Company.BookedAid==first,"returning to Road lost the preview or booking");
-                yield return FieldClick(Action.AidRoute,(int)AidRoute.Air);
-                Check(hud.AidSelection==air && game.Company.BookedAid==first,"returning to Air lost the preview or booking");
+                Check(game.Company.BookedAid==DistrictAid.Bus,"district bus booking ignored");
+                yield return FieldClick(Action.AidSelect,DistrictAid.Logger.Id);
+                Check(hud.AidSelection==DistrictAid.Logger && game.Company.BookedAid==DistrictAid.Bus,
+                    "preview replaced a booked delivery");
+                bool rail=game.Map.Layout.Id==District.Frostmill;
+                Check(hud.HasPanelControl(Action.AidSelect,DistrictAid.Freight.Id)==rail,"wrong district rail access");
+                if (rail)
+                {
+                    yield return FieldClick(Action.AidSelect,DistrictAid.Freight.Id);
+                    Check(hud.AidSelection==DistrictAid.Freight && game.Company.BookedAid==DistrictAid.Bus,
+                        "changing route changed the load or booking");
+                }
                 yield return FieldClick(Action.BookAid);
-                Check(game.Company.BookedAid==air,"the confirmed vehicle did not match the air preview");
+                Check(game.Company.BookedAid==(rail ? DistrictAid.Freight : DistrictAid.Logger),
+                    "confirmed vehicle did not match the preview");
                 PlayerCheck.Save(lens,lens.targetTexture,"DistrictAid");
                 yield return FieldClick(Action.Back);
                 Check(hud.OpenPanel==Action.Ground && game.Company.BookedAid!=null,"closing lost the booked load");

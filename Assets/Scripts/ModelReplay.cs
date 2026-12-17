@@ -117,13 +117,10 @@ namespace Siltline
             });
             field.Act(Action.Back);
             var canvas=hud.canvas;
-            string[] services={"DistrictBus","Passenger","Tug","Lifeline","Logger","Kitchen","CraneTruck",
-                "Sleeper","Freight","Ferry","FloatingClinic"};
+            var services=new[]{DistrictAid.Bus,DistrictAid.Passenger,DistrictAid.Logger,DistrictAid.Freight};
             DistrictAid Book(int ticket)
             {
-                string model=services[ticket-1];
-                var service=Array.Find(DistrictAid.All,a=>a.Model==model);
-                Require(service!=null ? null : "Missing district service "+model);
+                var service=services[ticket-1];
                 Require(field.Order(new BattleOrder(Request.BookAid,value:service.Id){Ticket=ticket}).Error);
                 return service;
             }
@@ -152,6 +149,14 @@ namespace Siltline
                 yield return null;
                 Canvas.ForceUpdateCanvases();
                 Require(hud.AidSelection==aid && hud.HasPanelControl(Action.LocateAid,0) ? null : "Cannot locate "+key);
+                if (aid.Route==AidRoute.Road)
+                {
+                    var train=aid==DistrictAid.Bus ? DistrictAid.Passenger : DistrictAid.Freight;
+                    Require(hud.HasPanelControl(Action.AidSelect,train.Id) ? null : "No rail option for "+key);
+                    field.Act(Action.AidSelect,train.Id);
+                    Require(hud.AidSelection==train && game.Company.BookedAid==null &&
+                        game.Company.AidInTransit==aid ? null : "Rail preview changed the delivery");
+                }
                 field.Act(Action.LocateAid);
                 yield return null;
                 var screen=lens.WorldToViewportPoint(body.position);
@@ -161,7 +166,8 @@ namespace Siltline
                 canvas.enabled=false;
                 yield return null;
                 Photo(lens,target,"Free"+key,body);
-                if (aid.Route==AidRoute.Rail) Photo(lens,target,"Free"+key+"Pair",body,Vehicle("Shunter"));
+                var engine=aid.Route==AidRoute.Rail ? Vehicle("Shunter") : null;
+                if (engine) Photo(lens,target,"Free"+key+"Pair",body,engine);
                 canvas.enabled=true;
                 int people=game.Personnel, expected=game.Company.NextRecruits;
                 float supplies=game.Supplies+game.Company.DeliveryStores+aid.Stores;
@@ -177,7 +183,7 @@ namespace Siltline
                 AdvanceTo(departed);
                 yield return null;
                 yield return null;
-                Require(!body && game.Company.AidInTransit==null && game.Company.BookedAid==next ?
+                Require(!body && !engine && game.Company.AidInTransit==null && game.Company.BookedAid==next ?
                     null : key+" left the wrong vehicle or booking after departure");
                 aid=next;
                 if (delivery==1)

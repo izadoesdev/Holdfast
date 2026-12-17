@@ -854,44 +854,55 @@ namespace Siltline.Editor
             var game=new Skirmish(vale,new MatchRules(BattleMode.Conquest,alderFaction:Faction.FreeTowns),17);
             var f=game.Company;
             var trip=game.Inbound;
+            BattleOrder RequestLoad(int id,DistrictAid seen) => LanStateChecks.Transfer(game,game,
+                new BattleOrder(Request.BookAid,value:id) { Ticket=1, ExpectedAid=seen });
+            void Reject(int id,DistrictAid seen=null)
+            {
+                try { RequestLoad(id,seen); Require(false,"invalid district service accepted over LAN"); }
+                catch (System.IO.InvalidDataException) { }
+            }
             var models=new HashSet<string>();
             foreach (var offer in DistrictAid.All)
             {
                 Require(models.Add(offer.Model) && DistrictAid.All[offer.Id]==offer,"ambiguous aid vehicle "+offer.Model);
                 Require(offer.Stores*offer.Recruits<0 && f.DeliveryStores+offer.Stores>=0 &&
                     f.DeliveryRecruits+offer.Recruits>=0,"invalid aid load "+offer.Model);
-                if (offer.Route==AidRoute.Rail && vale.Id!=Siltline.District.Frostmill ||
-                    offer.Route==AidRoute.River && !vale.HasRiver)
+                if (offer.Route==AidRoute.Rail && vale.Id!=Siltline.District.Frostmill)
+                {
                     Require(game.BookAid(offer.Id,1,null)!=null,"route outside surveyed district "+offer.Model);
+                    Reject(offer.Id);
+                    Reject(-1,offer);
+                }
             }
 
-            var bus=Array.Find(DistrictAid.All,a=>a.Model=="DistrictBus");
-            var freight=Array.Find(DistrictAid.All,a=>a.Model=="Courier");
+            var bus=DistrictAid.Bus;
+            var logger=DistrictAid.Logger;
+            Reject(-2);
+            Reject(DistrictAid.All.Length);
             Require(alder.BookAid(bus.Id,1,null)!=null && game.BookAid(-2,1,null)!=null &&
                 game.BookAid(DistrictAid.All.Length,1,null)!=null && f.BookedAid==null,"invalid district order accepted");
             int crew=f.NextRecruits, stores=f.NextStores;
-            BattleOrder RequestLoad(int id,DistrictAid seen) => LanStateChecks.Transfer(game,game,
-                new BattleOrder(Request.BookAid,value:id) { Ticket=1, ExpectedAid=seen });
             var booking=RequestLoad(bus.Id,null);
-            Require(game.BookAid(freight.Id,1,null)==null,"first aid request refused");
-            var cancel=RequestLoad(-1,freight);
-            Require(!booking.Apply(game).Ok && f.BookedAid==freight,"stale booking replaced a partner's load");
-            Require(RequestLoad(bus.Id,freight).Apply(game).Ok && !cancel.Apply(game).Ok &&
+            Require(RequestLoad(logger.Id,null).Apply(game).Ok && f.NextStores==stores+60 && f.NextRecruits==crew-3,
+                "logging truck forecast did not trade three people for 60 supplies");
+            var cancel=RequestLoad(-1,logger);
+            Require(!booking.Apply(game).Ok && f.BookedAid==logger,"stale booking replaced a partner's load");
+            Require(RequestLoad(bus.Id,logger).Apply(game).Ok && !cancel.Apply(game).Ok &&
                 f.BookedAid==bus && f.NextStores==stores+bus.Stores,"late cancellation erased the new booking");
             Require(RequestLoad(-1,bus).Apply(game).Ok && f.NextRecruits==crew && f.NextStores==stores,
                 "cancelled load still due");
             Require(booking.Apply(game).Ok && f.BookedAid==bus && f.AidInTransit==null,"lost aid booking");
             float start=f.Supplies;
             for (int i=1;i<DeliverySchedule.First*Production.TicksPerSecond;i++) game.Tick();
-            Require(trip.BookingDelivery==2 && !booking.Apply(game).Ok && game.BookAid(freight.Id,2,null)==null &&
+            Require(trip.BookingDelivery==2 && !booking.Apply(game).Ok && game.BookAid(logger.Id,2,null)==null &&
                 f.AidInTransit==bus && f.NextAid==bus && f.Supplies==start && f.Personnel==0,
                 "inbound load changed or paid before unloading");
             game.Tick();
-            Require(f.Supplies==start+stores+bus.Stores && f.Personnel==crew+bus.Recruits &&
-                f.RoadCarrier==bus && f.NextAid==freight && f.NextRecruits==f.DeliveryRecruits+freight.Recruits &&
-                f.NextStores==f.DeliveryStores+freight.Stores,"wrong load credited or forecast");
+            Require(f.Supplies==start+stores-80 && f.Personnel==crew+4 &&
+                f.RoadCarrier==bus && f.NextAid==logger && f.NextRecruits==f.DeliveryRecruits+logger.Recruits &&
+                f.NextStores==f.DeliveryStores+logger.Stores,"wrong load credited or forecast");
             for (int i=0;trip.Visible && i<DeliverySchedule.First*Production.TicksPerSecond;i++) game.Tick();
-            Require(!trip.Visible && f.AidInTransit==null && f.BookedAid==freight && game.BookAid(-1,2,freight)==null &&
+            Require(!trip.Visible && f.AidInTransit==null && f.BookedAid==logger && game.BookAid(-1,2,logger)==null &&
                 f.NextAid==null && f.NextRecruits==f.DeliveryRecruits,"returning vehicle erased the next booking");
         }
 

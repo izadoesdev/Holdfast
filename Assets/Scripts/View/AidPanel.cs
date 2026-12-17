@@ -5,43 +5,33 @@ namespace Siltline
 {
     public sealed partial class FieldHud
     {
-        int aidIndex;
         internal (int delivery,DistrictAid offer,DistrictAid booked) DisplayedAid { get; private set; }
-        internal DistrictAid AidSelection => DistrictAid.All[aidIndex];
+        internal DistrictAid AidSelection { get; private set; }=DistrictAid.Bus;
 
-        // Each desk remembers its own vehicle for each load and route. Browsing never books it.
-        readonly Dictionary<(AidLoad,AidRoute),DistrictAid> aidChoices=new();
-
-        DistrictAid ServiceFor(AidLoad load,AidRoute route)
+        internal void BrowseAid(int id)
         {
-            if (AidSelection.Load==load && AidSelection.Route==route) return AidSelection;
-            aidChoices.TryGetValue((load,route),out var remembered);
-            return load.Resolve(route,Game.Map.Layout,remembered,Game.Own.BookedAid);
-        }
-
-        internal void BrowseAid(Action action,int value)
-        {
-            var offer=AidSelection;
-            var item=action switch
-            {
-                Action.AidRoute => ServiceFor(offer.Load,(AidRoute)value),
-                Action.AidNext => offer.Step(value),
-                Action.AidSelect when (uint)value<DistrictAid.All.Length => DistrictAid.All[value],
-                _ => null
-            };
-            if (item==null || !item.Available(Game.Map.Layout)) return;
-            aidChoices[(offer.Load,offer.Route)]=offer;
-            aidIndex=item.Id;
+            if ((uint)id>=DistrictAid.All.Length || !DistrictAid.All[id].Available(Game.Map.Layout)) return;
+            AidSelection=DistrictAid.All[id];
             SetVerticesDirty();
         }
 
-        static readonly string[] routeNames={"Road","Air","River","Rail"};
-        string[] aidArt;
+        Dictionary<string,Rect> aidArt;
+        internal static Dictionary<string,Rect> AidPortraits()
+        {
+            var slots=new Dictionary<string,Rect>();
+            foreach (var line in Resources.Load<TextAsset>("Field/AidPortraits").text.TrimEnd().Split('\n'))
+            {
+                var entry=line.Split(' ');
+                int i=int.Parse(entry[1]);
+                slots.Add(entry[0],new Rect(2052+i%6*120,596+i/6*120,112,112));
+            }
+            return slots;
+        }
+
         void AidPicture(string model,float x,float y,float size)
         {
-            aidArt??=Resources.Load<TextAsset>("Field/AidPortraits").text.TrimEnd().Split('\n');
-            int i=System.Array.BinarySearch(aidArt,model,System.StringComparer.Ordinal);
-            if (i>=0) Paint(new Rect(x,y,size,size),white,new Rect(2052+i%6*120,596+i/6*120,112,112));
+            aidArt??=AidPortraits();
+            Paint(new Rect(x,y,size,size),white,aidArt[model]);
         }
 
         void AidPanel(Rect r)
@@ -51,11 +41,10 @@ namespace Siltline
             int delivery=trip.BookingDelivery;
             var booked=f.BookedAid;
             var previous=DisplayedAid;
-            if (previous.delivery==0) aidChoices.Clear();
             // Follow a replaced booking, but leave a different local preview alone.
             if (booked!=null && booked!=previous.booked && previous.delivery==delivery &&
                 previous.offer==previous.booked && previous.offer==AidSelection)
-                aidIndex=booked.Id;
+                AidSelection=booked;
             var offer=AidSelection;
             bool next=delivery==trip.Deliveries+1;
             bool lost=Game.Sites[0].Lost;
@@ -100,37 +89,30 @@ namespace Siltline
             }
             y+=100;
 
-            // Each pair is one target. The signed amounts always refer to the standard load.
             Text("Changes from the standard load",x,y+11,15,quiet);
             y+=24;
             float row=Mathf.Min(86,(r.yMax-y-164)/2);
             var preview=offer;
-            void Choices(string gain,string cost,AidLoad[] loads)
+            void Choice(string gain,string cost,DistrictAid item)
             {
                 float mid=y+row/2;
                 Text(gain,x,mid-11,16,white,Type.Heavy);
                 Text(cost,x,mid+10,15,quiet);
-                float left=x+110, pitch=(r.xMax-left+4)/loads.Length;
-                foreach (var load in loads)
-                {
-                    var item=ServiceFor(load,offer.Route);
-                    var cell=new Rect(left,y+2,pitch-4,row-4);
-                    left+=pitch;
-                    Debug.Assert(item!=null,"Missing district service for this load and route");
-                    if (item==null) continue;
-                    bool selected=offer==item;
-                    bool hot=Hitbox(cell,Action.AidSelect,id:item.Id);
-                    if (hot) preview=item;
-                    ControlFace(cell,hot,selected);
-                    Text(Phrase("+{0}",load.Benefit),cell.center.x,mid-11,19,
-                        selected?ink:white,Type.Heavy,Align.Center);
-                    Text(Phrase("−{0}",load.Cost),cell.center.x,mid+10,16,
-                        selected?ink:quiet,align:Align.Center);
-                }
+                var cell=new Rect(x+110,y+2,width-110,row-4);
+                bool selected=offer==item;
+                bool hot=Hitbox(cell,Action.AidSelect,id:item.Id);
+                if (hot) preview=item;
+                ControlFace(cell,hot,selected);
+                bool peopleLoad=item.Load==AidLoad.People;
+                Text(Phrase("+{0}",peopleLoad?item.Recruits:item.Stores),cell.center.x,mid-11,19,
+                    selected?ink:white,Type.Heavy,Align.Center);
+                Text(Phrase("−{0}",peopleLoad?-item.Stores:-item.Recruits),cell.center.x,mid+10,16,
+                    selected?ink:quiet,align:Align.Center);
                 y+=row;
             }
-            Choices("More people","Fewer supplies",DistrictAid.MorePeople);
-            Choices("More supplies","Fewer people",DistrictAid.MoreSupplies);
+            bool road=offer.Route==AidRoute.Road;
+            Choice("More people","Fewer supplies",road ? DistrictAid.Bus : DistrictAid.Passenger);
+            Choice("More supplies","Fewer people",road ? DistrictAid.Logger : DistrictAid.Freight);
             if (preview.Load!=booked?.Load)
                 Totals(preview==offer?"If booked":"Preview",preview,preview==offer?amber:white);
             else if (preview!=booked)
@@ -147,8 +129,8 @@ namespace Siltline
                     Paint(button,slate);
                     Text(Phrase("Delivery {0} booked",delivery),button.center.x,button.center.y,16,calm,Type.Heavy,Align.Center);
                 }
-                else StationButton(button,Phrase(booked==null ? "Book delivery {0}" :
-                    booked.Load==offer.Load ? "Delivery {0} · Swap vehicle" : "Change delivery {0}",delivery),Action.BookAid,0,amber);
+                else StationButton(button,Phrase(booked==null ? "Book delivery {0}" : "Change delivery {0}",delivery),
+                    Action.BookAid,0,amber);
                 var cancel=new Rect(button.xMax+4,y,94,button.height);
                 if (booked!=null) StationButton(cancel,"Cancel aid",Action.BookAid,-1,paper);
                 else Text("One trip",cancel.center.x,cancel.center.y,15,quiet,align:Align.Center);
@@ -162,37 +144,30 @@ namespace Siltline
             Block(x,y,width,1,steel);
             const int title=74;
             y+=6;
-            Text("Vehicle",x,y+16,16,paper,Type.Heavy);
-            float pitch=(width-title)/routeNames.Length;
-            for (int i=0;i<routeNames.Length;i++)
+            Text("Route",x,y+16,16,paper,Type.Heavy);
+            float pitch=(width-title)/2;
+            bool people=offer.Load==AidLoad.People;
+            var road=people ? DistrictAid.Bus : DistrictAid.Logger;
+            var rail=people ? DistrictAid.Passenger : DistrictAid.Freight;
+            PanelTab(new Rect(x+title,y,pitch,34),"Road",Action.AidSelect,road.Id,offer==road);
+            var tab=new Rect(x+title+pitch,y,pitch,34);
+            if (rail.Available(Game.Map.Layout))
+                PanelTab(tab,"Rail",Action.AidSelect,rail.Id,offer==rail);
+            else
             {
-                var tab=new Rect(x+title+pitch*i,y,pitch,34);
-                var route=(AidRoute)i;
-                if (ServiceFor(offer.Load,route)!=null)
-                    PanelTab(tab,routeNames[i],Action.AidRoute,i,offer.Route==route);
-                else
-                {
-                    Hitbox(tab,Action.Block,route==AidRoute.Rail ? "Rail service runs in Frostmill." : "This district has no river.");
-                    Text(routeNames[i],tab.center.x,tab.center.y,15,Fade(quiet,.6f),Type.Heavy,Align.Center);
-                }
+                Hitbox(tab,Action.Block,"Rail service runs in Frostmill.");
+                Text("Rail",tab.center.x,tab.center.y,15,Fade(quiet,.6f),Type.Heavy,Align.Center);
             }
             y+=40;
-            int count=offer.VehicleCount;
             float size=Mathf.Min(72,r.yMax-y);
             float cy=y+size/2;
-            if (count>1)
-            {
-                StationButton(new Rect(x,cy-20,38,40),"<",Action.AidNext,-1,paper,"Previous vehicle");
-                StationButton(new Rect(r.xMax-38,cy-20,38,40),">",Action.AidNext,1,paper,"Next vehicle");
-            }
-            var face=new Rect(x+42,y,width-84,size);
-            AidPicture(offer.Model,face.x,y,size);
-            float left=face.x+size+4;
-            Text(offer.Name,left,cy-10,16,white,Type.Heavy,max:face.xMax-left);
-            string details=count>1 ? Pair(offer.VehicleIndex+1,count) : null;
-            if (play.Prefs.Hints.Enabled) details=Join(details,count>1?"  ·  ":null,"Hover for info");
-            Text(details,left,cy+10,14,quiet,max:face.xMax-left);
-            if (!Hitbox(face,Action.Block) || !play.Prefs.Hints.Enabled) return;
+            var face=new Rect(x,y,width,size);
+            AidPicture(offer.Model,x,y,size);
+            float left=x+size+4;
+            bool hints=play.Prefs.Hints.Enabled;
+            Text(offer.Name,left,hints?cy-10:cy,16,white,Type.Heavy,max:face.xMax-left);
+            if (hints) Text("Hover for info",left,cy+10,14,quiet,max:face.xMax-left);
+            if (!Hitbox(face,Action.Block) || !hints) return;
 
             var box=new Rect(w-DockWidth-324,DrawerTop+12,312,180);
             PanelPlate(box,ink,false);

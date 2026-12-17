@@ -329,8 +329,9 @@ namespace Siltline
                 case Request.Base: case Request.Priority: return (uint)Value<game.Of(Side).Sites.Count;
                 case Request.Recruit: return (uint)Value<Profile.Orders.Length && game.Of(Side).Offers(Profile.Orders[Value]);
                 case Request.RingBell: return game.Of(Side).FreeTowns && (uint)Value<game.Towns.Count;
-                case Request.BookAid: return game.Of(Side).FreeTowns && Ticket>0 && (Value==-1 ||
-                    (uint)Value<DistrictAid.All.Length && DistrictAid.All[Value].Available(game.Map.Layout));
+                case Request.BookAid: return game.Of(Side).FreeTowns && Ticket>0 &&
+                    (ExpectedAid==null || ExpectedAid.Available(game.Map.Layout)) &&
+                    (Value==-1 || (uint)Value<DistrictAid.All.Length && DistrictAid.All[Value].Available(game.Map.Layout));
                 case Request.Assign: return Unit!=null && Source!=null && (Target!=null ^ Site!=null);
                 case Request.Deliver: return Target!=null ^ Site!=null;
                 case Request.Study: case Request.RemoveStudy: case Request.CancelStudy:

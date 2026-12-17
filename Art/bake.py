@@ -28,15 +28,19 @@ import free_fleet
 import free_freight
 import free_works
 import free_cars
-import free_air, free_municipal, free_rail, free_reserve, free_river, free_rural
+import free_municipal
+import free_rail
 
 
 def free_aid():
-    for family in (free_cars,free_municipal,free_rural,free_reserve,free_river,free_rail,free_air):
+    for family in (free_cars,free_municipal,free_rail):
         for model in family.models():
-            if model.name!="FreeFieldBus":
+            if model.name in ("FreeDistrictBus","FreeLogger","FreePassenger","FreeFreight"):
                 model.portrait_folder = hud.FREE_PREVIEWS/family.__name__.removeprefix("free_")
                 yield model
+            elif model.name=="FreeShunter":
+                yield model
+
 
 def free_machines():
     for family in (free_light, free_freight, free_fleet, free_works):
@@ -333,10 +337,10 @@ def display_model(group, offset):
 
 def free_collection(scene, mat, stage):
     """Pack the whole art collection without putting display models in the player."""
-    import free_civic, free_crews, free_industry, free_props
+    import free_civic, free_crews, free_industry, free_props, free_reserve, free_rural
     families = (free_people, free_light, free_freight, free_fleet, free_works,
                 free_crews, free_cars, free_municipal, free_rural, free_reserve,
-                free_river, free_rail, free_air, free_civic, free_industry, free_props)
+                free_rail, free_civic, free_industry, free_props)
     groups = []
     for family in families:
         label = family.__name__.removeprefix("free_")

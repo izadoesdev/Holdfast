@@ -41,28 +41,24 @@ per battle.
 
 ### Mutual aid
 
-As the Free Towns, press **K** and pick a load under **More people** or
-**More supplies**. Each extra person takes the place of 20 supplies.
-The plus and minus signs compare each choice with **Standard**. If you
-already booked +60 supplies, switching to +20 gives you 40 fewer supplies
-and two more people. Compare **Booked** with **If booked** before confirming.
+As the Free Towns, press **K** to change one scheduled delivery. Choose
+**More people** for 4 extra people and 80 fewer supplies, or **More supplies**
+for 60 extra supplies and 3 fewer people. Compare the totals with **Standard**
+before you book. Without a booking the regular truck brings the standard load.
 
-You can book the numbered delivery right away. To pick a different vehicle
-first, use the route tabs and arrows under **Vehicle**. Switching routes
-keeps the load and arrival time. Return to a route to see your last vehicle
-for that load. **Show** brings back the booked vehicle without changing it.
+On every map a district bus carries the extra people by road and a logging
+truck carries the extra supplies. In Frostmill, select **Rail** for a passenger
+coach or freight wagon. A shunter pulls the car and a truck covers the last
+leg to the yard. Switching routes keeps the load and arrival time.
 
-Change or cancel a booking until dispatch. If a load is already on the way,
-the desk shows the next available delivery number. Each booking lasts one trip.
-Your partner in LAN co-op sees the same booking and can change it.
-If they change it first, review the new load in **Aid** before trying again.
+Change or cancel a booking until dispatch. Once a delivery is on the way,
+**Aid** shows the next delivery you can book. Select **Locate** to see the
+incoming vehicle on the map. Hover over a vehicle preview to see its
+building, crew and kit. Field units still come from **Recruit**.
 
-All five maps have road and air service. Alder Reach and Frostmill have
-river routes. Frostmill also has rail service. Road vehicles come to the yard
-in place of the regular truck. For the other routes, a truck handles the
-last leg. Select **Locate** in Aid when a service is on the map to see it
-arrive. The issuing building, crew and kit identify the district service.
-You control the shipment through Aid. Field units still come from Recruit.
+In LAN co-op, your partner can change the same booking. If they change it
+first, review the new load before trying again. **Show** returns to the
+booked vehicle without changing the order.
 
 ### LAN co-op and versus
 
@@ -945,7 +941,7 @@ adds both macOS Game Mode keys to `Info.plist`, then ad-hoc signs the bundle
 and runs `codesign --verify --strict`. This is a local build, not a notarized
 release. Keep logs and provenance files outside the signed bundle.
 
-For Free Towns, the `free` and `flow` scenarios cover four delivery routes,
+For Free Towns, the `free` and `flow` scenarios cover road and rail deliveries,
 the volunteer call and faction selection. Run `scenario --app "$app" lan -- -lan-loopback`
 for local co-op and a guest booking on this Mac.
 
@@ -1095,11 +1091,13 @@ A full `Art/hud.py` run rebuilds the sheet, including lettering. Add
 `--sheet-only` to leave widths and licenses alone. After updating the sheet, use
 **Holdfast → Refresh field materials** in Unity.
 
-Rebuild the aid fleet with `Art/bake.py --only free_aid --skip-portraits`.
+Rebuild the four aid vehicles and the shunter with
+`Art/bake.py --only free_aid --skip-portraits`.
 `Art/bake.py --free-towns` packs the separate `Art/FreeTowns.blend` collection
 and renders previews under `Builds/FreeTowns/`. Run
 `Art/hud.py --free-towns --aid` after those previews to repack the aid
-portraits and index. The manifest identifies the crew, partner and kit for each trip.
+portraits. `AidPortraits.txt` pairs each vehicle, building, crew and kit
+with its slot on the Free Towns sheet.
 
 `Art/sounds.py` layers edited recordings in `Art/Field takes.wav` with synthetic
 effects and writes the bank to `Assets/Resources/Field/Sounds` using NumPy and
