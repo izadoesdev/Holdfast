@@ -43,9 +43,8 @@ namespace Siltline
         }
     }
 
-    // A call for fire on a point: adjusting rounds one at a time, each spotted
-    // and corrected by whoever can see it, until a round lands within 50 m of the
-    // target; then fire for effect. Only explicit orders continue after two lost rounds.
+    // Offset is the persistent error in the lay. Each round also scatters independently.
+    // Only explicit orders continue after two lost rounds.
     internal sealed class FireMission
     {
         public Vector2 Target, Offset;
@@ -111,7 +110,8 @@ namespace Siltline
         // Charge 0 to 4 for the M720, in m/s. The lowest charge that reaches
         // keeps the round high and its fall steep.
         static readonly float[] charges={ 62, 92, 120, 145, 165 };
-        internal const float MortarMinimum=70, MortarMaximum=750, DangerClose=45;
+        internal const float MortarMinimum=70, MortarMaximum=750, MortarAccuracy=20, DangerClose=45;
+        const float StationRadiusSquared=4*4;
         // A trained crew lays a 60 mm mortar in about half a minute; a fire for
         // effect is six rounds at the 30-a-minute burst rate, then the sustained 20.
         internal const int LayTicks=600, EffectRounds=6, EffectInterval=48, RoundCost=8;
@@ -176,6 +176,8 @@ namespace Siltline
         }
 
         static readonly string tooClose=$"Too close: {MortarMinimum:F0} m minimum";
+        static string RangeError(float range) =>
+            range<MortarMinimum ? tooClose : range>MortarMaximum ? "Out of range" : null;
 
         // The outpost is an open ring. Its assigned places replace the
         // team's usual formation, and the team keeps its post while working.
@@ -189,9 +191,7 @@ namespace Siltline
             if (g.Role!=Role.Mortar) return "Not a mortar team";
             if (Team(g).AvailableRounds==0) return "Out of rounds";
             at=Map.Size.Clamp(at);
-            float range=(at-g.Position).magnitude;
-            if (range<MortarMinimum) return tooClose;
-            if (range>MortarMaximum) return "Out of range";
+            if (RangeError((at-g.Position).magnitude) is string error) return error;
             var s=Team(g);
             if (s.Garrison!=null && !InRing(s)) return "Leave the building first";
             return null;
@@ -246,13 +246,23 @@ namespace Siltline
                     if (!InRing(s)) foreach (var p in s.People)
                         if (p.Mobile) p.Accept(Map,p.Position,serial);
                 }
-                float range=(at-s.Baseplate).magnitude;
-                // The first round carries the error of the target's location and
-                // the day's weather: tens of metres, more for a stale report.
-                float error=25+.08f*range+(ordered ? 0 : 20);
+                // The mission order stores the range ring's centre in Destination.
+                // Only a march can move the crew clear of that firing position.
+                var origin=s.LaidAt<0 ? s.Position : s.Baseplate;
+                float range=(at-origin).magnitude;
+                if (RangeError(range) is string error &&
+                    (!ordered || s.LaidAt<0 || (origin-record.Destination).sqrMagnitude>StationRadiusSquared))
+                {
+                    if (!ordered) return;
+                    s.Respond(error,OrderReply.Refused);
+                    network.Report(s,Supported(s));
+                    return;
+                }
+                // A reported contact is less precise than a point picked on the map.
+                float uncertainty=4+.012f*range+(ordered ? 0 : 4);
                 float angle=Roll()*Mathf.PI*2;
                 s.Mission=new FireMission { Target=at, Ordered=ordered,
-                    Offset=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*error*(.7f+Roll()*.8f) };
+                    Offset=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*uncertainty*(.7f+Roll()*.8f) };
                 s.Respond("Copy: fire mission",OrderReply.Acknowledged);
                 network.Report(s,Supported(s));
             });
@@ -330,7 +340,7 @@ namespace Siltline
             // A walk to a station at the tube is not a march.
             foreach (var p in s.People)
                 marching|=p.Mobile && p.Walking && p.Duty!=Duty.SeekingShelter &&
-                    (s.LaidAt<0 || (p.Destination-s.Baseplate).sqrMagnitude>16);
+                    (s.LaidAt<0 || (p.Destination-s.Baseplate).sqrMagnitude>StationRadiusSquared);
             if (marching || s.Garrison!=null && !InRing(s))
             {
                 // March order: the tube comes off the baseplate and the mission ends.
@@ -379,14 +389,16 @@ namespace Siltline
             if (mission.Spotting>=0) return;
             var aim=mission.Target+mission.Offset;
             var line=aim-s.Baseplate;
-            float range=line.magnitude;
-            if (range<MortarMinimum || range>MortarMaximum || !Ballistics(range,out _,out _,out _))
+            // Set the charge and flight time before scatter. A miss can land
+            // outside the range ring even when the target was in reach.
+            float range=Mathf.Clamp(line.magnitude,MortarMinimum,MortarMaximum);
+            if (!Ballistics(range,out _,out _,out float seconds))
             {
-                Radio(s,range<MortarMinimum ? "Target inside minimum range" : "Target out of range",false);
+                Radio(s,"Target out of range",false);
                 s.Mission=null;
                 return;
             }
-            var bearing=line/range;
+            var bearing=line.normalized;
             float swing=Vector2.Angle(s.Lay,bearing);
             if (swing>3)
             {
@@ -417,12 +429,11 @@ namespace Siltline
                 return;
             }
             bearer.Ammo-=RoundCost;
-            // Dispersion grows with range: a few metres across the line of fire
-            // and about three times that along it.
-            float along=(3+.012f*range)*1.48f*Gauss(), across=(1.5f+.004f*range)*1.48f*Gauss();
+            // Twice as much dispersion along the line of fire as across it.
+            float spread=2+.006f*range;
+            float along=spread*Gauss(), across=.5f*spread*Gauss();
             var landing=Map.Size.Clamp(aim+bearing*along+Vector2.Perpendicular(bearing)*across);
-            Ballistics((landing-s.Baseplate).magnitude,out _,out _,out float seconds);
-            int flight=Mathf.Max(20,Mathf.RoundToInt(seconds/Step));
+            int flight=Mathf.RoundToInt(seconds/Step);
             tubeUntil=gunner.MortarFireUntil=Ticks+Person.FireGestureTicks;
             RefreshPose();
             var muzzle=AllEmplacements[^1].Muzzle(Map);
@@ -482,9 +493,7 @@ namespace Siltline
             desk.LogAt(Ticks,$"{desk.Units[s.Id].Call} / {text}",urgent);
         }
 
-        // Whoever on the firing side can see the burst calls the correction. A
-        // spotted miss is corrected by what the observer judges it to be; within
-        // 50 m of the target the next call is fire for effect.
+        // A spotted round inside the target area starts fire for effect.
         void Spot(Section s,FireMission mission,in Shell round)
         {
             mission.Spotting=-1;
@@ -512,18 +521,20 @@ namespace Siltline
                 return;
             }
             ++mission.Adjusted;
-            var miss=at-mission.Target;
+            // Limit the observed correction to the error in the lay. Chasing
+            // one round's random scatter would shift the entire salvo.
+            float miss=(at-mission.Target).magnitude;
+            var correction=Vector2.ClampMagnitude(mission.Offset,miss)*(.9f+.2f*Roll())+new Vector2(Gauss(),Gauss());
+            mission.Offset-=correction;
             var line=(mission.Target-s.Baseplate).normalized;
-            float add=-Vector2.Dot(miss,line), right=-Vector2.Dot(miss,-Vector2.Perpendicular(line));
-            // The observer's judgement of distance is off by a tenth or so.
-            mission.Offset-=miss*(.88f+.24f*Roll())+new Vector2(Gauss(),Gauss())*3;
-            if (miss.magnitude<50 || mission.Adjusted>=6) { Effect(s,mission,Correction(add,right)+", fire for effect"); return; }
-            Radio(s,Correction(add,right),false);
+            string call=Correction(-Vector2.Dot(correction,line),Vector2.Dot(correction,Vector2.Perpendicular(line)));
+            if (miss<=MortarAccuracy || mission.Adjusted>=6) Effect(s,mission,call+", fire for effect");
+            else Radio(s,call,false);
         }
 
         static string Correction(float add,float right)
         {
-            int range=Mathf.RoundToInt(add/50)*50, side=Mathf.RoundToInt(right/10)*10;
+            int range=Mathf.RoundToInt(add/5)*5, side=Mathf.RoundToInt(right/5)*5;
             string text=range>0 ? $"Add {range}" : range<0 ? $"Drop {-range}" : "";
             if (side!=0) text+=(text.Length>0 ? ", " : "")+(side>0 ? $"right {side}" : $"left {-side}");
             return text.Length>0 ? text : "On target";

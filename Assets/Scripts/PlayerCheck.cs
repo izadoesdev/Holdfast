@@ -6466,8 +6466,9 @@ namespace Siltline
             Time.captureFramerate=30;
             for (int i=0;i<Skirmish.LayTicks+40;i++) game.Tick();
             Require(crew.LaidAt>=0 && game.Ticks>=crew.LaidAt ? null : "the mortar was not laid");
-            // Laid on the expected direction of the target, as a crew would be.
-            crew.Lay=(point-crew.Baseplate).normalized;
+            // Start across the line of fire so even a precise first aim needs
+            // a traverse, leaving time to film the launch after the order.
+            crew.Lay=Vector2.Perpendicular(toward);
             field.Act(Action.Group,crew.Id);
             field.Rig.Center(tube,true);
             for (int i=0;i<4;i++) yield return null;
@@ -6490,19 +6491,21 @@ namespace Siltline
             Require(field.Mode==Tool.Select && game.Groups[crew.Id].Task=="Fire mission" ? null : "Mission refused");
             field.Rig.Center(crew.Baseplate,true);
             field.Rig.Inspect(crew.Baseplate,false);
-            int fired=game.Shells.Count;
             bool Ready() => crew.Mission!=null && crew.Mission.Spotting<0 && crew.NextMortar-game.Ticks<=24 &&
                 Vector2.Angle(crew.Lay,crew.Mission.Target+crew.Mission.Offset-crew.Baseplate)<=3;
             for (int i=0;i<1500 && !Ready();i++) yield return null;
             Require(Ready() ? null : "the fire mission never reached the tube");
             Require(crew.Mission.Ordered ? null : "Manual order did not take priority");
+            var requested=crew.Mission.Target;
             Save(lens,target,"MortarStatus");
             Require(hud.ShowsReach($"{Skirmish.MortarMinimum:0}–{Skirmish.MortarMaximum:0} m",ReachSurface.Card) ?
                 null : "Mortar status card lost its range during the mission");
             yield return CompactSupport(hud,lens,target,Action.AimMission,"MortarCompact");
             bool listener=Flag("-check-listener");
+            int start=game.Ticks;
+            bool Ours(Shell round) => round.Side==crew.Side && round.Tick>start && round.Flight>0;
             yield return Recording("MortarLaunch",150,listener?0:1,lens,target);
-            Require(game.Shells.Count>fired ? null : "the mortar did not fire");
+            Require(game.Shells.Any(r=>Ours(r) && r.Adjusting) ? null : "the adjusting round did not launch on camera");
             // Close enough to see a burst and the people around it, wide
             // enough to keep the whole sheaf of rounds in frame.
             field.Rig.Center(point);
@@ -6512,16 +6515,24 @@ namespace Siltline
             field.Rig.Steer(1/60f,new CameraInput{ Wheel=-2, Pointer=middle });
             for (int i=0;i<30;i++) yield return null;
             Debug.Log($"MORTAR impact view span {field.Rig.Span:F0} m");
-            bool Due()
-            {
-                foreach (var round in game.Shells)
-                    if (!round.Adjusting && round.Explosion-game.Ticks<=30) return true;
-                return false;
-            }
+            bool Due() => game.Shells.Any(r=>Ours(r) && !r.Adjusting && r.Explosion-game.Ticks is >0 and <=30);
             for (int i=0;i<4000 && !Due();i++) yield return null;
             Require(Due() ? null : "no round fired for effect");
-            var bursts=new System.Collections.Generic.HashSet<int>();
-            void Count() { foreach (var round in game.Shells) if (round.Burst && round.Explosion<=game.Ticks) bursts.Add(round.Tick); }
+            int previous=game.Ticks,bursts=0,onTarget=0;
+            void Count()
+            {
+                foreach (var round in game.Shells)
+                {
+                    if (!Ours(round) || round.Adjusting || !round.Burst || round.Explosion<=previous || round.Explosion>game.Ticks) continue;
+                    ++bursts;
+                    var screen=lens.WorldToViewportPoint(round.Landing);
+                    bool seen=screen.z>0 && hud.FieldViewport.Contains(screen);
+                    float miss=Vector2.Distance(requested,round.Landing.Ground());
+                    if (seen && miss<=Skirmish.MortarAccuracy) ++onTarget;
+                    Debug.Log($"MORTAR effect {bursts}: miss {miss:F1} m, in view {seen}");
+                }
+                previous=game.Ticks;
+            }
             if (!listener) yield return Recording("MortarImpact",540,1,lens,target,Count);
             else
             {
@@ -6566,8 +6577,9 @@ namespace Siltline
                     $"Listener transition: accelerated {faster}, slowed {slower}, half {half}, offscreen blast {offscreen}");
             }
             Time.captureFramerate=pace;
-            Debug.Log($"MORTAR {bursts.Count} bursts filmed at {point}, tube at {tube}");
-            Require(bursts.Count>=3 ? null : $"only {bursts.Count} bursts filmed");
+            Debug.Log($"MORTAR {bursts} bursts, {onTarget} in view within {Skirmish.MortarAccuracy} m of {requested}, tube at {tube}");
+            bool complete=listener ? bursts>=3 : bursts==Skirmish.EffectRounds && onTarget>bursts/2;
+            Require(complete ? null : $"Mortar volley: {bursts} impacts, {onTarget} on target in view");
         }
 
         // What the speakers play for `frames` frames at 30 a second, written as

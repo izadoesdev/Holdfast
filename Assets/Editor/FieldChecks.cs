@@ -3879,12 +3879,9 @@ namespace Siltline.Editor
             return $"{rounds} rounds in a minute, first after {(first-start)*Skirmish.Step:F1} s, at least {shortest*Skirmish.Step:F1} s apart";
         }
 
-        // A 60 mm mortar team, against the M224's published figures: no round
-        // inside 70 m, ten to twenty seconds of flight, the tube laid before the
-        // first round, rounds walked onto a target an observer can see and then
-        // six fired for effect close around it; without an observer two lost
-        // rounds and fire for effect where the data says. Fragments hurt people
-        // standing in the open far more than people lying flat.
+        // Check the 60 mm tube's limits and flight, then measure all six impacts
+        // for effect with and without an observer. Fragments hurt people standing
+        // in the open far more than people lying flat.
         static string Mortars(Vale vale)
         {
             Require(!Skirmish.Ballistics(60,out _,out _,out _),"a 60 mm round fired inside its 70 m minimum");
@@ -3898,7 +3895,7 @@ namespace Siltline.Editor
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
-            (int adjusting,int effect,float miss,int first,int lost) Mission(bool observed)
+            (int adjusting,int effect,float worst,float mean,int first,int lost) Mission(bool observed)
             {
                 var game=new Skirmish(flat);
                 Vector2 Open(Vector2 near)
@@ -3916,7 +3913,7 @@ namespace Siltline.Editor
                 Require(game.FireMission(team,at+new Vector2(0,45))!=null,"a mission inside the minimum range was accepted");
                 Require(game.FireMission(team,target)==null,"fire mission refused");
                 int start=game.Ticks, firstRound=-1, adjust=0, ffe=0;
-                float worst=0;
+                float worst=0,total=0;
                 var counted=new HashSet<int>();
                 for (int t=0;t<20*240 && ffe<Skirmish.EffectRounds;t++)
                 {
@@ -3929,21 +3926,57 @@ namespace Siltline.Editor
                         Require(flight>10 && flight<20,$"a {Vector2.Distance(at,target):F0} m round flew {flight:F1} s");
                         if (round.Adjusting) { ++adjust; continue; }
                         ++ffe;
-                        worst=Mathf.Max(worst,Vector2.Distance(round.Landing.Ground(),target));
+                        float miss=Vector2.Distance(round.Landing.Ground(),target);
+                        total+=miss;
+                        worst=Mathf.Max(worst,miss);
                     }
                 }
                 int lost=0;
                 foreach (var line in game.Headquarters.Log) if (line.Text.Contains("Lost, repeat")) ++lost;
-                return (adjust,ffe,worst,firstRound-start,lost);
+                return (adjust,ffe,worst,total/Skirmish.EffectRounds,firstRound-start,lost);
             }
             var seen=Mission(true);
             Require(seen.first>=Skirmish.LayTicks,$"the first round left {seen.first} ticks after the order, before the tube was laid");
             Require(seen.effect==Skirmish.EffectRounds,$"{seen.effect} rounds fired for effect");
             Require(seen.adjusting>=1 && seen.adjusting<=6,$"{seen.adjusting} adjusting rounds with an observer");
-            Require(seen.miss<65,$"a round for effect landed {seen.miss:F0} m from an observed target");
+            Require(seen.worst<=Skirmish.MortarAccuracy && seen.mean<8,
+                $"observed salvo missed by {seen.mean:F1} m on average, worst {seen.worst:F1} m");
             var blind=Mission(false);
             Require(blind.adjusting==2 && blind.lost>=1 && blind.effect==Skirmish.EffectRounds,
                 $"unobserved: {blind.adjusting} adjusting, {blind.lost} lost calls, {blind.effect} for effect");
+            Require(blind.worst<=Skirmish.MortarAccuracy && blind.mean<14,
+                $"blind salvo missed by {blind.mean:F1} m on average, worst {blind.worst:F1} m");
+
+            // Put the baseplate just beyond the reported team's range limit.
+            // Hold setup until the order arrives, then force an outward miss.
+            var edges=new Skirmish(flat);
+            void Limit(Vector2 at,float distance,float shift)
+            {
+                var crew=edges.StageCheck(1,Role.Mortar,at);
+                var group=edges.Groups[crew.Id];
+                var target=group.Position+Vector2.right*distance;
+                var outward=Vector2.right*Mathf.Sign(shift);
+                crew.Baseplate=group.Position-outward*.9f;
+                crew.Lay=Vector2.right;
+                crew.LaidAt=edges.Ticks+Skirmish.LayTicks;
+                string error=edges.FireMission(group,target+outward);
+                Require((shift<0 ? error!=null : error=="Out of range") && !group.Pending,
+                    $"accepted a mission beyond the {distance} m limit");
+                Require(edges.FireMission(group,target)==null,$"{distance} m mission refused");
+                for (int i=0;i<120 && crew.Mission==null;i++) edges.Tick();
+                Require(crew.Mission?.Target==target,$"{distance} m mission lost on delivery");
+                crew.Mission.Offset=Vector2.right*shift;
+                crew.LaidAt=edges.Ticks;
+                int before=edges.Shells.Count;
+                edges.Tick();
+                Require(edges.Shells.Count==before+1,$"{distance} m mission did not fire after an outward correction");
+                var shell=edges.Shells[before];
+                float flight=shell.Flight*Skirmish.Step;
+                Require(flight>10 && flight<20,$"{distance} m mission flew for {flight:F1} s");
+                Require(Vector2.Dot(shell.Landing.Ground()-target,outward)>0,$"{distance} m miss clipped to the range ring");
+            }
+            Limit(new Vector2(820.5f,540.5f),70,-20);
+            Limit(new Vector2(80.5f,50.5f),750,40);
 
             // Two dozen people 12 m from repeated bursts: half standing, half flat.
             var range=new Skirmish(flat);
@@ -3984,13 +4017,8 @@ namespace Siltline.Editor
             float standRate=standHits/(150f*standing.Count), proneRate=proneHits/(150f*prone.Count);
             Require(standRate>.33f && standRate<.53f,$"{standRate:P0} of people standing 12 m away were hit");
             Require(proneRate*2.2f<standRate,$"lying flat: {proneRate:P0} hit against {standRate:P0} standing");
-            // Both orders must stay on the map so clamping cannot shorten them.
-            var corner=range.StageCheck(1,Role.Mortar,new Vector2(20.5f,20.5f));
-            var group=range.Groups[corner.Id];
-            var diagonal=new Vector2(.8f,.6f);
-            Require(range.FireMission(group,group.Position+diagonal*750)==null,"750 m mission refused");
-            Require(range.FireMission(group,group.Position+diagonal*751)=="Out of range","751 m mission not rejected as out of range");
-            return $"observed: {seen.adjusting} adjusting, effect within {seen.miss:F0} m; unobserved {blind.adjusting}+{blind.effect}; "+
+            return $"observed: {seen.adjusting} adjusting, mean/worst miss {seen.mean:F1}/{seen.worst:F1} m; "+
+                $"unobserved {blind.adjusting}+{blind.effect}, mean/worst miss {blind.mean:F1}/{blind.worst:F1} m; "+
                 $"hit at 12 m {standRate:P0} standing, {proneRate:P0} prone";
         }
 
