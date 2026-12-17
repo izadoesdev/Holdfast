@@ -750,9 +750,11 @@ namespace Siltline.Editor
 
                 // Keep crew reviews and radio traffic running between field decisions.
                 if (game.Rules.Towns) game.StageEncounter(0);
-                Structure Raise()
+                Structure Raise(bool another=false)
                 {
-                    var at=game.FindSite(game.Rival,Works.Bunker,post+Vector2.up*(local ? -9 : 22),0,1);
+                    // Keep the next building clear of the first crew's approach.
+                    var offset=local ? Vector2.down*9 : another ? new Vector2(-8,24) : new Vector2(7,21);
+                    var at=game.FindSite(game.Rival,Works.Bunker,post+offset,0,1);
                     Require(at.HasValue,"no space for crew assignment");
                     game.Complete(new Assignment { Side=-1,Type=Works.Bunker,Start=at.Value,End=at.Value });
                     var b=game.Map.Structures[^1];
@@ -792,14 +794,16 @@ namespace Siltline.Editor
                 desk.Receive(new RollCall(relief,game.Ticks),game.Ticks);
                 Review();
                 Require(guard.Target==first.Id && other.Issued==0,"reported relief did not release the nearer guard");
-                var second=Raise();
+                var second=Raise(true);
+                Require(game.Map.Routes.Free(first.Door,Travel.Foot),
+                    $"first door at {first.Door-town.Center} was blocked after building at {second.Center-town.Center}");
                 Review();
                 Require(guard.Pending && other.Issued==0 && game.NeedsCrew(second),"pending transfer counted as relief");
                 AwaitReply();
                 Require(guard.EnRoute && town.Contains(guard.Position) && !town.Contains(guard.Destination) &&
                     other.Issued==0 && game.NeedsCrew(second),
                     $"Guard {guard.Reply} at {guard.Position-town.Center} to {guard.Destination-town.Center}, "+
-                    $"moving {guard.EnRoute}, relief order {other.Issued} to {other.Target}, second {game.CrewStatus(second)}");
+                    $"door {first.Door-town.Center}, moving {guard.EnRoute}, relief order {other.Issued} to {other.Target}, second {game.CrewStatus(second)}");
                 game.Stop(guard);
                 AwaitReply();
                 Require(guard.Holding && guard.Target<0 && other.Issued==0 && game.NeedsCrew(first),

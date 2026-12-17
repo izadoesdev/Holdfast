@@ -2827,6 +2827,15 @@ namespace Siltline.Editor
             var blocked=ops[0].Objective;
             float span=Vector2.Distance(own.Yard,game.Company.Yard), closest=span;
             int heldAt=-1,retry=-1,reviews=0,guard=0,attempts=0;
+            string abandoned=null;
+            string Positions()
+            {
+                var state=$"tick {game.Ticks}, retry {ops[retry].Objective}";
+                foreach (var g in desk.Units)
+                    if (g.Ready && g.Stats.Human)
+                        state+=$" [{g.Id} {g.Role}{(ai.Committed(g.Id) ? "*" : "")} {Vector2.Distance(g.Position,own.Yard):F0}m {g.Position} to {g.Destination} {g.Activity}]";
+                return state;
+            }
             while (game.Ticks<8*60*Production.TicksPerSecond && game.Winner==0 && ai.Secured==0)
             {
                 // Keep the original stop contested through the next decision,
@@ -2868,6 +2877,7 @@ namespace Siltline.Editor
                     else if (!desk.Contacts.ContainsKey(contact))
                         closest=Mathf.Min(closest,Vector2.Distance(s.Position,game.Company.Yard));
                 }
+                if (home==0) abandoned??=Positions();
                 guard=reviews==0 ? home : Mathf.Min(guard,home);
                 ++reviews;
             }
@@ -2875,6 +2885,8 @@ namespace Siltline.Editor
             string result=$"Conquest seed {seed} at {game.Seconds:F0}s, retry moved {shift:F0} m, {reviews} reviews, "+
                 $"{ai.Secured} stops, {span-closest:F0} m from home toward FOB after contact faded, minimum home groups {guard}";
             result+=$", {attempts} retries, first stop held at tick {heldAt}, failed at {ops[0].End}, base known {desk.KnownBases.ContainsKey(0)}";
+            if (abandoned!=null) result+="; empty at "+abandoned;
+            if (ai.Secured==0 && retry>=0) result+="; ended at "+Positions();
             Debug.Log(result);
             Require(retry>=0 && shift>30 && !ops[retry].Failed && ops[retry].End>=0 && ai.Secured>0 &&
                 reviews>=2 && guard>0 && closest<span*.8f && desk.KnownBases.ContainsKey(0),result);
