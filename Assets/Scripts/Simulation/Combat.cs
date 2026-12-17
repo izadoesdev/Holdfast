@@ -1508,7 +1508,8 @@ namespace Siltline
             Explode(BlastCharge.Grenade,round.Landing,round.Side,building);
         }
 
-        void Explode(BlastCharge charge,Vector3 impact,int side,Structure building,Person struck=null,Vector3? muzzle=null)
+        internal void Explode(BlastCharge charge,Vector3 impact,int side,Structure building,Person struck=null,
+            Vector3? muzzle=null,Person screen=null)
         {
             var at=impact.Ground();
             // Trace from the incoming side of the surface. Keep range and push at the contact.
@@ -1516,10 +1517,14 @@ namespace Siltline
             // A ground burst sits on the excavated surface. Clear the rounding of bed plus cut.
             if (building==null && charge==BlastCharge.Mortar) origin.y+=.01f;
             var sourceRoom=building is { CanAdapt:true, Collapsed:false } && building.Contains(origin.Ground()) ? building : null;
-            bool hull=struck!=null && !struck.Team.Stats.Human;
-            var half=hull ? Routes.WreckSize(struck.Team.Role) : default;
+            // A missed vehicle may still intercept fragments, but only a direct hit skips splash.
+            screen??=struck;
+            bool hull=screen?.HullPresent(Ticks)==true;
+            var half=hull ? Routes.WreckSize(screen.Team.Role) : default;
+            float top=hull ? Point(screen).y : 0;
             // A moving hull can overlap the frozen impact. Let fragments escape back out of that face.
-            float entry=hull ? Mathf.Min(0,Routes.Gap(half,struck.Facing,Vector2.zero,struck.Facing,struck.Position-at)) : 0;
+            float entry=hull && impact.y<=top ?
+                Mathf.Min(0,Routes.Gap(half,screen.Facing,Vector2.zero,screen.Facing,screen.Position-at)) : 0;
             float reach2=charge.PressureRadius*charge.PressureRadius;
             var area=Nearby(at,charge.PressureRadius);
             for (int y=area.yMin;y<area.yMax;y++)
@@ -1538,15 +1543,24 @@ namespace Siltline
                 if (d2+dy*dy>=reach2) continue;
                 float d=Mathf.Sqrt(d2+dy*dy);
                 var away=d2>.000001f ? delta.normalized : -p.Facing;
-                // Test the fragment path as a zero-width box against the same chassis as the hit.
-                bool shielded=hull && dy>=0 && Routes.Gap(half,struck.Facing,new Vector2(delta.magnitude*.5f,0),
-                    away,struck.Position-at-delta*.5f)<entry-.001f;
+                bool shielded=hull && p!=screen && CrossesHull(delta,away,body);
                 if (!human)
                 {
                     if (!shielded) BlastVehicle(charge,origin,side,p,d,body);
                     continue;
                 }
                 BlastPerson(charge,at,side,p,d,away,!shielded && OpenToBlast(p,room,body));
+            }
+
+            bool CrossesHull(Vector2 delta,Vector2 away,float body)
+            {
+                // Project only the part of the fragment path below the hull top.
+                if (impact.y>top && body>top) return false;
+                float start=impact.y>top ? Mathf.InverseLerp(impact.y,body,top) : 0;
+                float end=body>top ? Mathf.InverseLerp(impact.y,body,top) : 1;
+                var span=new Vector2(delta.magnitude*(end-start)*.5f,0);
+                var center=at+delta*((start+end)*.5f);
+                return Routes.Gap(half,screen.Facing,span,away,screen.Position-center)<entry-.001f;
             }
 
             bool OpenToBlast(Person p,Structure room,float body)

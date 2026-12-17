@@ -40,6 +40,7 @@ namespace Siltline.Editor
             ShellWindow(flat,"Bunker");
             ShellWindow(flat,"MGNest");
             HullBlast(flat,start);
+            HullScreen(flat,start);
             BlastWitness(flat,start);
             BlastRecovery(flat,start);
             Priorities(flat,start);
@@ -1014,7 +1015,7 @@ namespace Siltline.Editor
 
         static void HullBlast(Vale flat,Vector2 at)
         {
-            foreach (var role in new[]{Role.Tank,Role.AFV,Role.Hauler})
+            foreach (var role in new[]{Role.Tank,Role.AFV,Role.Hauler,Role.IFV})
             {
                 var game=new Skirmish(flat);
                 game.StageEncounter(0);
@@ -1026,17 +1027,46 @@ namespace Siltline.Editor
                 game.Tick();
                 float half=Routes.WreckSize(role).y;
                 var face=hull.Position+Vector2.up*half;
+                var point=face.World(game.Map.Elevation(face)+1.4f);
+                var hit=new Shot(point+Vector3.forward*18,point,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,
+                    blastRound:true,struckVehicle:hull.Key);
+                game.StageFlight(hit,hull);
+                while (game.Ticks<hit.LandingTick-1) game.Tick();
+                Check(hull.PendingArmorDamage==hit.ArmorDamage && hull.Injuries==0,"early hull damage or missing reservation");
+                bool wreck=role==Role.IFV;
+                if (wreck) hull.Wound(false,game.Ticks,damage:Profile.Durability(role));
                 if (role==Role.Hauler) hull.Position+=Vector2.up*.25f;
                 var near=squad[0];
                 var behind=squad[1];
                 near.Previous=near.Position=face+Vector2.up;
                 behind.Previous=behind.Position=hull.Position-Vector2.up*(half+1);
-                var point=face.World(game.Map.Elevation(face)+1.4f);
-                var hit=new Shot(point+Vector3.forward*18,point,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,blastRound:true);
-                game.Impact(hit,hull,null,false);
-                Check(hull.Injuries==(Profile.Armored(role) ? hit.ArmorDamage : 1) && hull.DamageTick==game.Ticks &&
-                    hull.ImpactWeapon==Weapon.Cannon && near.InjuryTick==game.Ticks &&
-                    behind.Injuries==0 && behind.Strain<near.Strain,role+" lost the hull reaction or exposed the wrong side");
+                game.Tick();
+                Check(hull.PendingArmorDamage==0 && (wreck ? hull.DamageTick==game.Ticks-1 :
+                    hull.Injuries==(Profile.Armored(role) ? hit.ArmorDamage : 1) && hull.DamageTick==game.Ticks &&
+                    hull.ImpactWeapon==Weapon.Cannon),role+" repeated the hull damage or lost the direct hit");
+                Check(near.InjuryTick==hit.LandingTick && behind.Injuries==0 && behind.DiveUntil<=game.Ticks &&
+                    behind.Strain>0 && behind.Strain<near.Strain,role+" exposed the wrong side of an arriving hit");
+            }
+        }
+
+        static void HullScreen(Vale flat,Vector2 at)
+        {
+            foreach (var (scrap,shift,rise) in new[]{(true,0,0),(false,5,0),(false,0,5)})
+            {
+                var game=new Skirmish(flat);
+                var hull=game.StageCheck(-1,Role.AFV,at).Leader;
+                hull.Facing=Vector2.right;
+                hull.Position=at;
+                var guard=game.StageCheck(1,Role.Line,at-Vector2.up*8).Leader;
+                guard.Previous=guard.Position=at-Vector2.up*3.2f;
+                var point=(at+Vector2.up*1.8f).World(game.Map.Elevation(at));
+                if (scrap) hull.Wound(false,game.Ticks,damage:Profile.Durability(Role.AFV));
+                game.Explode(BlastCharge.Tank,point,1,null,screen:hull);
+                Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"low fragments passed through a hull");
+                hull.Scrapped=scrap;
+                hull.Position+=Vector2.right*shift;
+                game.Explode(BlastCharge.Tank,point+Vector3.up*rise,1,null,screen:hull);
+                Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"a clear path over or past a hull still blocked the blast");
             }
         }
 

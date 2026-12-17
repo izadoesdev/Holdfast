@@ -712,7 +712,7 @@ namespace Siltline
             {
                 if (!vehicle.Mobile)
                 {
-                    if (vehicle.Health!=Condition.Dead || vehicle.Team.Safe || vehicle.Recovered || vehicle.WreckExpired(Ticks)) continue;
+                    if (vehicle.Health!=Condition.Dead || !vehicle.HullPresent(Ticks)) continue;
                     // Retire a wreck claimed by new works before indexing it.
                     if ((terrainChanged || vehicle.DamageTick==Ticks-1) && !Map.Routes.Free(vehicle.Position,Travel.Wheel))
                     {
@@ -1077,6 +1077,7 @@ namespace Siltline
         internal bool Scrapped;
         internal bool WreckExpired(int tick) => !Team.Stats.Human && Health==Condition.Dead &&
             (Scrapped || DamageTick>=0 && tick-DamageTick>=WreckTicks);
+        internal bool HullPresent(int tick) => Team.Stats.Travel==Travel.Wheel && !Team.Safe && !Recovered && !WreckExpired(tick);
 
         public Vector2 Previous, Velocity, Steering;
         internal Vector2 PreviousFacing;
