@@ -645,8 +645,8 @@ namespace Siltline.Editor
 
         static void ReportedFloor(Battlefield field)
         {
-            var center=new Town(field,2).Center;
-            var house=new Structure(0,"PostOffice","Street",center,0,4,new Routes(),center+Vector2.down*12);
+            var center=field.Yard+Vector2.up*5.2f;
+            var house=new Structure(0,"PostOffice","Street",center,0,4,new Routes(),field.Yard);
             int upper=1;
             while (upper<house.Holders.Length && house.Post(upper)!=house.Post(0)) ++upper;
             Require(upper<house.Holders.Length && house.Storey(upper)>house.Storey(0),"No stacked windows in the fixture");
@@ -654,6 +654,20 @@ namespace Siltline.Editor
             var witnessed=Report(upper);
             Require(Commander.ReportedWindow(house,witnessed)==upper && Commander.ReportedWindow(house,Report(-1))==0 &&
                 Commander.ReportedWindow(house,Report(1))<0,"Town cover substituted the wrong floor for the reported opening");
+            var desk=new CommandPost();
+            var team=Register(desk,field,Role.Line,house.Door,1);
+            var crew=desk.Units[team.Id];
+            var member=team.Leader;
+            house.Holders[upper]=member;
+            Require(member.Hold(field,house,1),"Friendly lookout could not reach the door");
+            int tick=1;
+            while (!member.AtPost && tick<401) member.Step(field,++tick);
+            Require(member.AtPost && member.Post==upper && !Commander.ReportedWatch(crew,house,upper,tick),
+                "An unreported lookout supplied covering fire");
+            desk.Receive(new RollCall(team,tick),tick);
+            Require(Commander.ReportedWatch(crew,house,upper,tick) && !Commander.ReportedWatch(crew,house,0,tick) &&
+                !Commander.ReportedWatch(crew,house,upper,tick+CommandPost.Expiry),
+                "The friendly upstairs report covered both floors or survived expiry");
             house.Integrity=.25f;
             Require(Commander.ReportedWindow(house,witnessed)==upper,"Damage relocated a remembered contact downstairs");
         }

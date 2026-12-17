@@ -316,6 +316,25 @@ namespace Siltline
             return map==null || map.ClearView(from,height,point.Value,Skirmish.BodyHeight(map,point.Value,true,Stance.Stand),Planning);
         }
 
+        internal static bool ReportedWatch(Group crew,Structure room,int window,int tick)
+        {
+            var point=room.Post(window);
+            for (int slot=0;slot<crew.Reports.Length;slot++)
+            {
+                ref readonly var p=ref crew.Reports[slot];
+                if (!p.CanReport || p.Pinned || p.EnRoute || p.Building>=0 && p.Building!=room.Id) continue;
+                if (p.Post<0 && slot==crew.LeaderSlot)
+                {
+                    if (crew.Garrison==room.Id && crew.Position==point && tick-crew.ReportedAt is >=0 and <CommandPost.Expiry)
+                        return true;
+                    continue;
+                }
+                if (p.Building==room.Id && p.Position==point && (p.Post<0 || p.Post==window) &&
+                    tick-p.At is >=0 and <CommandPost.Expiry) return true;
+            }
+            return false;
+        }
+
         bool Watches(int index,Structure b,Group crew=null)
         {
             var (point,house,window,_)=townReports[index];
@@ -323,14 +342,7 @@ namespace Siltline
             float height=house==null ? Skirmish.BodyHeight(map,point.Value,true,Stance.Stand) : 0;
             for (int i=0;i<b.Holders.Length;++i)
             {
-                if (crew!=null && (crew.Position!=b.Post(i) || crew.Reports[crew.LeaderSlot].Pinned))
-                {
-                    bool held=false;
-                    foreach (ref readonly var p in crew.Reports)
-                        if (p.Building==b.Id && p.CanReport && !p.Pinned && !p.EnRoute && now-p.At<CommandPost.Expiry &&
-                            p.Position==b.Post(i)) { held=true; break; }
-                    if (!held) continue;
-                }
+                if (crew!=null && !ReportedWatch(crew,b,i,now)) continue;
                 if (Look.Through(map,b,i,point.Value,height,house,window,planning:Planning)) return true;
             }
             return false;
