@@ -14,6 +14,8 @@ namespace Siltline
         // Fire discipline is independent of route, stance and garrison orders.
         internal void DirectFire(int tick,Sighting? target=null,bool hold=false)
         {
+            // A newer fire order wins even while a mortar request is on the radio.
+            ResumeOnMission=false;
             HoldFire=hold;
             ForcedTarget=target;
             SuppressionOrdered=false;
@@ -935,6 +937,7 @@ namespace Siltline
                     }
                     if (s.Role!=Role.Mortar) continue;
                     Mix(s.LaidAt); Mix(s.NextMortar);
+                    if (s.ResumeOnMission) Mix(-5);
                     if (s.PendingAssignment is Vector2 job) { Real(job.x); Real(job.y); }
                     if (s.Mission!=null) { Real(s.Mission.Offset.x); Real(s.Mission.Offset.y); Mix(s.Mission.Rounds); }
                 }

@@ -385,7 +385,7 @@ namespace Siltline
                     SiteRef(f,line.WaitSite); Add(line.WaitGroup?.Id ?? -1); Add(line.ClearAt); Point(line.Anchor);
                 }
                 if (s.Role!=Role.Mortar) return;
-                Add(s.LaidAt); Add(s.Baseplate); Add(s.Lay); Add(s.NextMortar); Add(s.MissionOrder);
+                Add(s.LaidAt); Add(s.Baseplate); Add(s.Lay); Add(s.NextMortar); Add(s.MissionOrder); Add(s.ResumeOnMission);
                 Add(s.OrderedPoint); Point(s.PendingAssignment);
                 var mission=s.Mission;
                 Add(mission!=null);

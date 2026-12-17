@@ -414,10 +414,11 @@ namespace Siltline.Editor
             Check(spare.Holding && spare.Mission==null && !spare.PendingAssignment.HasValue,
                 "automatic assignment bypassed hold");
             int held=spare.LastOrder;
+            spare.DirectFire(game.Ticks,hold:true);
             Check(game.FireMission(group,point)==null,"held team refused a new assignment");
             foreach (var p in spare.People) p.Ammo=0;
             Advance(160);
-            Check(group.Holding && spare.Holding && game.MissionPoint(group)==null &&
+            Check(group.Holding && spare.Holding && spare.HoldFire && game.MissionPoint(group)==null &&
                 group.Acknowledged==group.Issued && spare.LastOrder==held &&
                 Array.TrueForAll(spare.People,p=>!p.Mobile || p.HoldingStation),
                 "failed replacement lost the previous hold");
@@ -426,8 +427,27 @@ namespace Siltline.Editor
             Check(game.FireMission(group,point)==null && game.FireMission(group,replacement)==null,
                 "could not replace pending order");
             Advance(160);
-            Check(!group.Pending && !spare.Holding && spare.Mission?.Target==replacement,
-                "replacement order lost to an earlier reply");
+            Check(!group.Pending && !spare.Holding && !spare.HoldFire && spare.Mission?.Target==replacement,
+                "accepted replacement lost to an earlier hold or reply");
+
+            // The laid tube is already pointing at the old target and due to fire.
+            spare.DirectFire(game.Ticks,hold:true);
+            var prior=spare.Mission;
+            prior.Offset=Vector2.zero;
+            prior.Spotting=-1;
+            prior.Effect=true;
+            prior.Rounds=3;
+            spare.Lay=(prior.Target-spare.Baseplate).normalized;
+            spare.NextMortar=game.Ticks;
+            spare.Leader.Ammo=spare.Stats.PersonalStores;
+            Check(game.FireMission(group,point)==null && spare.HoldFire,"dispatch released a held salvo");
+            spare.DirectFire(game.Ticks);
+            Advance(1);
+            Check(spare.Mission==prior && prior.Rounds==3,"old salvo fired during delivery");
+            spare.DirectFire(game.Ticks,hold:true);
+            Advance(120);
+            Check(spare.Mission?.Target==point && spare.HoldFire && prior.Rounds==3,
+                "mission delivery overrode a newer hold or discharged at the old point");
         }
 
         static void SupportSafety(Vale flat)

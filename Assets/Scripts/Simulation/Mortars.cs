@@ -64,6 +64,7 @@ namespace Siltline
         internal bool CanFireMortar => !HoldFire && !ForcedTarget.HasValue;
         internal Vector2 OrderedPoint;
         internal int MissionOrder=-1;
+        internal bool ResumeOnMission;
         // Reserve an automatic job while its radio message is still in flight.
         internal Vector2? PendingAssignment;
         internal bool SendingMission(Group g) => g.Pending && g.Issued==MissionOrder;
@@ -211,6 +212,7 @@ namespace Siltline
                 else
                 {
                     if (!ReceiveOrder(s,record,serial,network,s.AvailableRounds>0)) return;
+                    if (s.ResumeOnMission) s.DirectFire(Ticks);
                     s.Destination=s.Leader.Position;
                     s.Heading=Vector2.zero;
                     if (!InRing(s)) foreach (var p in s.People)
@@ -316,6 +318,8 @@ namespace Siltline
             if (shown) alderView.Emplacements.Add(AllEmplacements[^1]);
             if (residentShown) thornView.Emplacements.Add(AllEmplacements[^1]);
             if (!laid || !s.CanFireMortar || Ticks<s.NextMortar) return;
+            // Silence the previous salvo only until delivery, not until the reply comes back.
+            if (s.MissionOrder>s.LastReceived && s.SendingMission(Desk(s.Side).Units[s.Id])) return;
             if (s.Mission==null)
             {
                 if (s.Holding || s.PendingAssignment.HasValue || s.AvailableRounds==0 ||

@@ -185,7 +185,8 @@ namespace Siltline
             // An earlier request could already be in effect while its reply travels back.
             if (record.Pending && record.TrenchPosts!=null && record.OrderedAt<Ticks)
                 (record.SupersededPosts??=new()).Enqueue((record.Issued,Ticks,record.TrenchPosts));
-            if (s.ForcedTarget.HasValue || mission && s.HoldFire) s.DirectFire(Ticks);
+            if (s.ForcedTarget.HasValue) s.DirectFire(Ticks);
+            s.ResumeOnMission=mission && s.HoldFire;
             int serial=++record.Issued;
             record.ApplyOrder(new OrderDetails
             {
@@ -207,6 +208,7 @@ namespace Siltline
             record.PendingWork=null;
             if (cancelled || building?.Collapsed==true || !possible || !s.Leader.Mobile)
             {
+                s.ResumeOnMission=false;
                 s.Respond(cancelled ? "Job cancelled" :
                     building?.Collapsed==true ? building.Name+" collapsed" : "Unable to proceed",OrderReply.Refused);
                 network.Report(s,Supported(s));
