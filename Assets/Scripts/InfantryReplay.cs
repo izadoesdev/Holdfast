@@ -235,6 +235,14 @@ namespace Siltline
             var arcs=joints.Select(row=>new JointTravel(row)).ToArray();
             var strides=new float[actors.Length];
             var lowering=new int[actors.Length];
+            void Treat(Person helper,Person patient)
+            {
+                // Contact starts the Help pose. Assignment alone is still the approach.
+                helper.Team.LastOrder=helper.LastOrder=1;
+                helper.Assist(field.Game.Map,patient,tick:field.Game.Ticks+1);
+                helper.Step(field.Game.Map,field.Game.Ticks+1);
+                Require(helper.Helping && patient.Helper==helper ? null : "Medic did not reach the patient");
+            }
             float peak=0;
             for (int frame=0;frame<330;frame++)
             {
@@ -252,6 +260,8 @@ namespace Siltline
                     float speed=frame>=60 && frame<120 ? 1.5f : frame>=180 && frame<240 ? .8f : 0;
                     MoveSample(p,speed,work ? (p.Team.Role==Role.Medic ? Duty.Assisting : Duty.Working) :
                         speed>0 ? Duty.Moving : Duty.Waiting);
+                    if (frame==120 && p.Team.Role==Role.Medic)
+                        Treat(p,new Person("Patient",p.Team,p.Position,field.Game.People.Count,0){Health=Condition.Injured});
                 }
                 display(frame);
                 yield return null;
@@ -328,7 +338,7 @@ namespace Siltline
                 for (int frame=0;frame<120;frame++)
                 {
                     if (frame%3==0) MoveSample(medic,frame>=36 && frame<84 ? 1.55f : 0,Duty.Assisting);
-                    if (frame==84) medic.Assist(field.Game.Map,patient,medic.Position+axis*5,field.Game.Ticks+1);
+                    if (frame==84) Treat(medic,patient);
                     display(frame);
                     yield return null;
                     assistance?.Frame((patientBody.position+helperBody.position)*.5f+Vector3.up*.66f,1.66f);
@@ -341,6 +351,9 @@ namespace Siltline
 
                 // The replay supplies a destination and a halt. The real aid
                 // step owns the lift, the trailing position and the release.
+                Require(medic.Accept(field.Game.Map,medic.Position,medic.LastOrder+1) && !patient.InCare
+                    ? null : "Treatment did not release before evacuation");
+                medic.Assist(field.Game.Map,patient,medic.Position+axis*5,field.Game.Ticks+1);
                 var hips=patientBody.GetComponentsInChildren<Transform>().Single(t=>t.name=="Hips");
                 var anchor=helperBody.GetComponentsInChildren<Transform>().Single(t=>t.name=="Passenger");
                 var group=field.Game.Groups[patient.Team.Id];
