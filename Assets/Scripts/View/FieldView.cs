@@ -2496,7 +2496,8 @@ namespace Siltline
                 // Only an outpost seats its children on the excavated surface.
                 bool post=plan.Type==Works.Outpost;
                 var placement=(point,turn,stretch,post ? game.Map.Cuts.Count : 0);
-                if (activate || !preview.Placement.Equals(placement))
+                // Hiding keeps the pose. A new preview's zero quaternion never matches a rotation.
+                if (!preview.Placement.Equals(placement))
                 {
                     preview.Body.SetPositionAndRotation(point.World(game.Map.Natural(point)+.03f),turn);
                     if (plan.Line) preview.Body.localScale=new Vector3(1,1,stretch);
@@ -2504,6 +2505,8 @@ namespace Siltline
                     preview.Placement=placement;
                 }
                 Tint(preview,valid);
+                Debug.Assert(!activate || preview.Body.position.Ground()==point &&
+                    preview.Body.forward==turn*Vector3.forward && preview.Valid==valid);
             }
 
             bool show = plan != null && plan.Type != Works.Trench;
