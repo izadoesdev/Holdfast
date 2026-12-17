@@ -1500,8 +1500,10 @@ namespace Siltline
         void Mortars(float fraction)
         {
             int ours=0, theirs=0;
-            foreach (var e in RevealEnemies ? game.AllEmplacements : game.Emplacements)
+            var emplacements=RevealEnemies ? game.AllEmplacements : game.Emplacements;
+            for (int i=0;i<emplacements.Count;i++)
             {
+                var e=emplacements[i];
                 if (!e.Laid || AirFeed && e.Side!=game.Viewer) continue;
                 var pool=tubes[e.Side==game.Viewer ? 0 : 1];
                 int index=e.Side==game.Viewer ? ours++ : theirs++;
