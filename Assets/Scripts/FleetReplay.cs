@@ -114,7 +114,7 @@ namespace Siltline
             var turret=parts.SingleOrDefault(t=>t.name.EndsWith("_Turret"));
             var emitter=armored ? Part("Emitter") : null;
             var extended=armored ? emitter.localPosition : Vector3.zero;
-            Vector3 launch=default;
+            Vector3 muzzle=default,launch=default;
             var debris=parts.Single(t=>t.name.EndsWith("_Debris"));
             var breach=Part("Breach");
             var wheels=parts.Where(t=>t.name.Contains("_Wheel") || t.name.Contains("_Roll")).ToArray();
@@ -136,7 +136,14 @@ namespace Siltline
                     var home=lens.transform.position;
                     var focus=body.position+Vector3.up*1.85f+lens.transform.right*1.04f;
                     lens.transform.position+=Vector3.ProjectOnPlane(focus-home,lens.transform.forward);
-                    try { Save(lens,target,"Fleet"+model+state); }
+                    try
+                    {
+                        var tip=lens.WorldToViewportPoint(emitter.position);
+                        Require(Drawn(emitter,lens) && tip.x>=0 && tip.x<=1 && tip.y>=0 && tip.y<=1 &&
+                            tip.z>=lens.nearClipPlane && tip.z<=lens.farClipPlane
+                            ? null : $"{role}: muzzle outside {state} capture at {tip}");
+                        Save(lens,target,"Fleet"+model+state);
+                    }
                     finally { lens.transform.position=home; }
                 }
                 else Photo(lens,target,"Fleet"+model+state,body);
@@ -241,21 +248,36 @@ namespace Siltline
                     Require(pose.Aiming && !pose.Firing && error<9 ? null : $"{role}: late turret turn");
                     Shot("Turn");
                 }
-                if (frame==150)
+                if (frame is 150 or 152)
                 {
                     var round=game.Shots.Last();
-                    launch=field.View.LaunchPoint(round);
-                    Require(round.Vehicle==group.Id && round.Tick==game.Ticks && Drawn(emitter,lens) &&
-                        Vector3.Distance(launch,emitter.position)<.002f &&
-                        Vector2.Angle((-emitter.forward).Ground(),p.ShotFacing)<2
-                        ? null : $"{role}: shot not aligned with visible tip");
-                    Shot("Flash");
+                    var rig=field.View.ReplayRig(group);
+                    Require(round.Vehicle==group.Id && round.Tick==game.Ticks && rig.Emitter==emitter &&
+                        rig.HasLaunch(round.Tick) && field.View.ShotRig(round)==rig
+                        ? null : $"{role}: missing launch on the firing rig at {frame}");
+                    var sample=rig.LaunchAt(round.Tick);
+                    Require(Vector3.Distance(rig.Muzzle,emitter.position)<.002f &&
+                        Vector2.Angle(rig.Bore.Ground(),p.ShotFacing)<2 &&
+                        (frame==150 ? Vector3.Distance(sample,emitter.position)<.002f : sample==muzzle)
+                        ? null : $"{role}: barrel or launch sample misaligned at {frame}");
+                    // Only the flash follows recoil. Anchored rounds also project both points onto the verified lane.
+                    var tip=emitter.position;
+                    var expected=FieldView.Departure(round,frame==150 ? emitter.position : muzzle,ref tip);
+                    var from=field.View.LaunchPoint(round,rig,out var flash);
+                    Require(Vector3.Distance(from,expected)<.002f && Vector3.Distance(flash,tip)<.002f
+                        ? null : $"{role}: tracer or flash left its firing path at {frame}");
+                    if (frame==150)
+                    {
+                        muzzle=sample;
+                        launch=from;
+                        Shot("Flash");
+                    }
+                    else Require(from==launch ? null : $"{role}: departure moved during recoil");
                 }
                 if (frame==152)
                 {
                     float stroke=emitter.localPosition.z-extended.z;
-                    Require(stroke>.08f && stroke<.5f && field.View.LaunchPoint(game.Shots.Last())==launch
-                        ? null : $"{role}: disconnected recoil or moving departure");
+                    Require(stroke>.08f && stroke<.5f ? null : $"{role}: disconnected recoil");
                     var paused=new StillPose(parts);
                     display(-1);
                     yield return null;
