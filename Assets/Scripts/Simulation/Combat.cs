@@ -155,15 +155,21 @@ namespace Siltline
         public readonly Vector3 From, Landing;
         public readonly int Side, Tick;
         internal readonly int Release, ThrowerKey;
-        readonly Vector3 aim;
-        readonly float contact,descent,ledge;
+        internal readonly int SupportStage;
+        readonly Vector3 origin,aim;
+        readonly float contact,descent,ledge,resume,lift;
         readonly int dropTick;
         internal bool LostSupport => dropTick!=0;
         public int Explosion => Tick+Fuse;
 
-        internal Grenade(Vector3 from,Vector3 landing,int side,int tick,Vector3? aim=null,float contact=1,int throwerKey=-1)
+        internal Grenade(Vector3 from,Vector3 landing,int side,int tick,Vector3? aim=null,float contact=1,int throwerKey=-1,
+            int stage=0,float? bend=null)
         {
             From=from; Landing=landing; Side=side; Tick=tick;
+            origin=from;
+            resume=0;
+            lift=bend ?? Arc.y;
+            SupportStage=stage;
             ThrowerKey=throwerKey;
             // Art/rig.py raises the throwing hand over the first 40% of the clip.
             Release=tick+Flight*2/5;
@@ -172,7 +178,26 @@ namespace Siltline
             dropTick=0;
             ledge=0;
             // A clear arc can end over a hatch. Continue down at its arrival speed within the same flight.
-            descent=contact==1 ? Mathf.Max(0,this.aim.y-landing.y)/Mathf.Max(1,Arc.y+from.y-this.aim.y) : 0;
+            descent=contact==1 ? Mathf.Max(0,this.aim.y-landing.y)/Mathf.Max(1,lift+from.y-this.aim.y) : 0;
+        }
+
+        internal Grenade(in Grenade prior,in Grenade tail,int now)
+        {
+            this=tail;
+            From=prior.From;
+            Release=prior.Release;
+            resume=Mathf.InverseLerp(Release,Tick+Flight,now);
+            origin=prior.At(Tick+resume*Flight);
+        }
+
+        internal void Remaining(int now,out Vector3 from,out Vector3 to,out Vector3 bend)
+        {
+            float t=Mathf.InverseLerp(Release,Tick+Flight,now);
+            from=At(Tick+t*Flight);
+            float phase=Mathf.InverseLerp(resume,1,t)*(1+descent);
+            // A grenade already sliding down a wall cannot resume its forward arc.
+            to=phase>=contact ? from : aim;
+            bend=phase>=contact ? default : Vector3.up*(lift*(1-phase)*(1-phase));
         }
 
         internal Grenade(in Grenade round,int release)
@@ -207,12 +232,13 @@ namespace Siltline
             }
             float t=Mathf.Clamp01((tick-Tick)/Flight);
             if (t>=1 || Side==0) return rest;
-            t*=1+descent;
-            if (t>=1) return Vector3.Lerp(aim,rest,(t-1)/descent);
-            if (t<contact) return ShotPath.At(From,aim,Arc,t);
+            if (t<resume) return ShotPath.At(From,origin,Arc*(resume*resume),t/resume);
+            t=Mathf.InverseLerp(resume,1,t)*(1+descent);
+            if (t>=1) return descent>0 ? Vector3.Lerp(aim,rest,(t-1)/descent) : rest;
+            if (t<contact) return ShotPath.At(origin,aim,Vector3.up*lift,t);
             // A wall stops forward travel. Show the drop onto the nearest ledge or ground.
             float fall=(t-contact)/(1-contact);
-            return Vector3.Lerp(ShotPath.At(From,aim,Arc,contact),rest,fall*fall);
+            return Vector3.Lerp(ShotPath.At(origin,aim,Vector3.up*lift,contact),rest,fall*fall);
         }
     }
 
@@ -1577,16 +1603,35 @@ namespace Siltline
             // Siege runs after combat. Resolve a lost floor once, without replaying the landing warning.
             for (int i=0;i<live.Count;i++)
             {
-                if (live[i].building is not { Collapsed:true }) continue;
-                var (round,_,spotted)=live[i];
-                if (Ticks<round.Tick+Grenade.Flight) continue;
-                var at=round.Landing.Ground();
-                var drop=ShotPath.Toss(Map,round.Landing,at.World(Map.ImpactFloor(at)),default);
-                float stop=Mathf.Min(round.Landing.y,drop.Point.y+Grenade.Radius);
-                live[i]=(new Grenade(round,Ticks,stop),null,spotted);
-                Revise(AllGrenades,round,stop);
-                Revise(Picture(round.Side)?.Grenades,round,stop);
-                if (spotted) Revise(Picture(-round.Side)?.Grenades,round,stop);
+                if (live[i].building==null) continue;
+                var (round,building,spotted)=live[i];
+                Grenade next;
+                if (Ticks<round.Tick+Grenade.Flight)
+                {
+                    if (building.Stage==round.SupportStage) continue;
+                    round.Remaining(Ticks,out var from,out var aim,out var bend);
+                    var room=!building.Collapsed && building.Contains(aim.Ground()) ? building : null;
+                    if (bend==default)
+                    {
+                        float floor=room is { CanAdapt:true } ? Map.Natural(room.Center)+room.Floor : Map.ImpactFloor(from.Ground());
+                        aim.y=Mathf.Min(from.y,floor+Grenade.Radius);
+                    }
+                    var tail=TraceGrenade(from,aim,bend,room,true,round.Side,round.Tick,round.ThrowerKey,out building);
+                    next=new Grenade(round,tail,Ticks);
+                }
+                else
+                {
+                    if (!building.Collapsed) continue;
+                    var at=round.Landing.Ground();
+                    var drop=ShotPath.Toss(Map,round.Landing,at.World(Map.ImpactFloor(at)),default);
+                    float stop=Mathf.Min(round.Landing.y,drop.Point.y+Grenade.Radius);
+                    next=new Grenade(round,Ticks,stop);
+                    building=null;
+                }
+                live[i]=(next,building,spotted);
+                Revise(AllGrenades,round,next);
+                Revise(Picture(round.Side)?.Grenades,round,next);
+                if (spotted) Revise(Picture(-round.Side)?.Grenades,round,next);
             }
             for (int i=windups.Count-1;i>=0;i--)
             {
@@ -1608,7 +1653,7 @@ namespace Siltline
                 windups.RemoveAt(i);
             }
 
-            void Revise(List<Grenade> records,Grenade round,float? stop=null)
+            void Revise(List<Grenade> records,in Grenade round,Grenade next=default)
             {
                 if (records==null) return;
                 int match=-1;
@@ -1618,13 +1663,13 @@ namespace Siltline
                     if (seen.Tick!=round.Tick || seen.LostSupport) continue;
                     if (seen.Side==round.Side && seen.ThrowerKey==round.ThrowerKey) { match=j; break; }
                     // Anonymous landings publish in reverse order. Rubble can leave their positions identical.
-                    if (match<0 && seen.Side==0 && stop.HasValue && records==Picture(-round.Side)?.Grenades &&
+                    if (match<0 && seen.Side==0 && next.LostSupport && records==Picture(-round.Side)?.Grenades &&
                         seen.Landing.Equals(round.Landing)) match=j;
                 }
                 if (match<0) return;
                 var prior=records[match];
-                records[match]=stop.HasValue ? new Grenade(prior,Ticks,stop.Value) :
-                    new Grenade(prior,Mathf.Max(prior.Tick,Ticks-1));
+                records[match]=next.Side==0 ? new Grenade(prior,Mathf.Max(prior.Tick,Ticks-1)) :
+                    next.LostSupport ? new Grenade(prior,Ticks,next.Landing.y) : new Grenade(prior,next,Ticks);
             }
         }
 
@@ -2024,15 +2069,22 @@ namespace Siltline
             var from=DirectPoint(thrower);
             var room=enemy.Inside && enemy.Building.Contains(at) ? enemy.Building : null;
             var aim=at.World((room==null ? Map.ImpactFloor(at) : Map.SightBase(at,room)+enemy.FloorHeight)+.12f);
-            var hulls=ShotHulls(from.Ground(),at);
-            var path=ShotPath.Toss(Map,from,aim,Grenade.Arc,hulls:hulls);
+            return TraceGrenade(from,aim,Grenade.Arc,room,room is { CanAdapt:true } && enemy.Lift>0,
+                thrower.Team.Side,Ticks,thrower.Key,out building);
+        }
+
+        Grenade TraceGrenade(Vector3 from,Vector3 aim,Vector3 bend,Structure room,bool settle,int side,int tick,
+            int key,out Structure building)
+        {
+            var hulls=ShotHulls(from.Ground(),aim.Ground());
+            var path=ShotPath.Toss(Map,from,aim,bend,hulls:hulls);
             building=path.Hull ? null : path.Wall ?? room;
             var landing=Rest(path);
-            bool aboveFloor=path.Passed && room is { CanAdapt:true } && enemy.Lift>0;
+            bool aboveFloor=path.Passed && settle;
             if (aboveFloor || path.Normal!=default && path.Normal.y<=0)
             {
                 var below=landing.Ground();
-                float floor=aboveFloor ? Map.Natural(room.Center)+room.Floor : Map.ImpactFloor(below);
+                float floor=aboveFloor && room is { CanAdapt:true } ? Map.Natural(room.Center)+room.Floor : Map.ImpactFloor(below);
                 var ground=below.World(floor+Grenade.Radius);
                 if (ground.y<landing.y)
                 {
@@ -2044,7 +2096,7 @@ namespace Siltline
             // A blind gun recess is inside the footprint, but outside the crew compartment.
             if (building!=null && (building.Collapsed || !building.Contains(landing.Ground()) ||
                 !building.CanAdapt && building.Overhead>0)) building=null;
-            return new Grenade(from,landing,thrower.Team.Side,Ticks,aim,path.Time,thrower.Key);
+            return new Grenade(from,landing,side,tick,aim,path.Time,key,building?.Stage ?? 0,bend.y);
 
             Vector3 Rest(in ShotPath hit)
             {

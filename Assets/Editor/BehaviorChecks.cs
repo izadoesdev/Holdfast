@@ -2474,7 +2474,7 @@ namespace Siltline.Editor
 
         static void FallingGrenade(Vale flat)
         {
-            foreach (bool witness in new[]{false,true})
+            foreach (var (witness,airborne) in new[]{(false,false),(true,false),(false,true)})
             {
                 var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
                 var map=game.Map;
@@ -2495,18 +2495,29 @@ namespace Siltline.Editor
                 var round=game.Grenades[0];
                 foreach (var p in game.People) p.NextRound=int.MaxValue;
                 game.Viewer=-1;
-                for (int i=1;i<Grenade.Flight;i++) game.Tick();
-                guard.Team.Isolated=!witness;
-                game.Tick();
+                int collapse=airborne ? Grenade.Flight-5 : Grenade.Flight+1;
+                for (int i=1;i<=Grenade.Flight+1;i++)
+                {
+                    if (i==collapse) { house.Integrity=.002f; house.PendingDamage=.004f; }
+                    if (i==Grenade.Flight) guard.Team.Isolated=!witness;
+                    game.Tick();
+                    if (airborne && i==collapse)
+                        Check(FieldEffects.GrenadePoint(round,i,out var before) &&
+                            FieldEffects.GrenadePoint(game.AllGrenades[0],i,out var after) &&
+                            (before-after).sqrMagnitude<.000001f,"losing the deck moved the grenade in flight");
+                    if (airborne && i==Grenade.Flight)
+                        Check(FieldEffects.GrenadePoint(game.AllGrenades[0],i,out var point) &&
+                            (point-game.ShellLanding(at,out _)-Vector3.up*Grenade.Radius).sqrMagnitude<.000001f,
+                            "a grenade landed on a vanished terrace");
+                }
                 Check(game.Grenades.Count==(witness ? 1 : 0) && round.Landing.Ground()==at &&
                     round.Landing.y>guard.FloorHeight,"throw missed the deck or revealed a hidden launch");
-                house.Integrity=.002f;
-                house.PendingDamage=.004f;
-                game.Tick();
                 int fell=game.Ticks;
                 var lower=game.AllGrenades[0];
                 float seconds=(round.Explosion-fell)*Skirmish.Step;
-                Check(house.Collapsed && !guard.Inside && lower.At(fell)==round.Landing &&
+                Check(house.Collapsed && !guard.Inside && lower.Explosion==round.Explosion &&
+                    lower.At(round.Explosion)==lower.Landing,"collapse changed the fuse or kept the lookout inside");
+                if (!airborne) Check(lower.At(fell)==round.Landing &&
                     Mathf.Abs(lower.Landing.y-round.Landing.y+.5f*Shell.Gravity*seconds*seconds)<.001f &&
                     FieldEffects.GrenadePoint(lower,fell+3.5f,out var mid) && mid.y<round.Landing.y &&
                     mid.y>lower.Landing.y && lower.At(round.Explosion)==lower.Landing,
