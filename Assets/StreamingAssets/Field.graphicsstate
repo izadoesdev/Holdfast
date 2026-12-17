@@ -2274,7 +2274,27 @@
                 "keywordNames": "FOG_LINEAR INSTANCING_ON _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _NORMALMAP _VILLAGE",
                 "subShaderIndex": 0,
                 "passIndex": 2,
-                "graphicsStateInfoSet": []
+                "graphicsStateInfoSet": [
+                    {
+                        "vertexLayout": 2678698996222534488,
+                        "renderPass": 260146400961996158,
+                        "renderState": 10752332352761785415,
+                        "subPassIndex": 0,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": true,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    }
+                ]
             }
         },
         {
@@ -3758,6 +3778,25 @@
                         "nonfilteringSamplerBindings": 0
                     },
                     {
+                        "vertexLayout": 2678698996222534488,
+                        "renderPass": 260146400961996158,
+                        "renderState": 17362284578857779077,
+                        "subPassIndex": 1,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": true,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    },
+                    {
                         "vertexLayout": 986409626935810975,
                         "renderPass": 260146400961996158,
                         "renderState": 17362284578857779077,
@@ -4723,6 +4762,25 @@
                     {
                         "vertexLayout": 2678698996222534488,
                         "renderPass": 5325411647626884789,
+                        "renderState": 3960533064645286770,
+                        "subPassIndex": 1,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": true,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    },
+                    {
+                        "vertexLayout": 2678698996222534488,
+                        "renderPass": 15670486738397999322,
                         "renderState": 3960533064645286770,
                         "subPassIndex": 1,
                         "topology": 0,

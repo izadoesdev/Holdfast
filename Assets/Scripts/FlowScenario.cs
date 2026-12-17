@@ -951,6 +951,9 @@ namespace Siltline
                 for (int i=0;i<game.Towns.Count;i++)
                     Check(hud.Hit(hud.ControlCenter(Action.Town,i),out _)==(Action.Town,i),"compact flag covered "+i);
                 PlayerCheck.Save(lens,narrow,"TownPaceCompact");
+                // The two opening marches can finish a few seconds apart on Red Salt.
+                while (game.RivalScore==0 && game.Ticks<2400) game.Tick();
+                Check(game.RivalScore>0,"rival infantry never scored before the territory survey");
                 Input(Key.Space);
                 yield return null;
                 yield return TownTerritory(wide,narrow,small);

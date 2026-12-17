@@ -2569,10 +2569,13 @@ namespace Siltline
 
         static IEnumerator SettleSurvey(FieldGame field)
         {
-            // Newly placed units have to report before the first visibility blend.
-            yield return null;
-            yield return null;
-            for (int i=0;i<360 && !field.View.SurveySettled;i++) yield return null;
+            // One settled frame can fall between reports as a newly placed formation arrives.
+            float steady=0;
+            for (int i=0;i<360 && steady<.25f;i++)
+            {
+                yield return null;
+                steady=field.View.SurveySettled ? steady+Time.unscaledDeltaTime : 0;
+            }
         }
 
         static IEnumerator FogOfWar(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)

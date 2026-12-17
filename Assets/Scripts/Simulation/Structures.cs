@@ -980,6 +980,9 @@ namespace Siltline
                 b.Service.Lost=true;
                 Desk(b.Service.Side).LogAt(Ticks,b.Service.Name+" destroyed",true,b.Center);
             }
+            // Supersede the damage report before evacuation clears the occupant's side.
+            if (b.Side!=0 && b.Side!=b.Service?.Side)
+                Desk(b.Side).LogAt(Ticks,b.Name+" collapsed",true,b.Center);
             CancelInvalidWork(b);
             // Everyone bound for it, not only those holding a post: the overflow
             // waiting outside and anyone still on the way.

@@ -3791,6 +3791,8 @@ namespace Siltline.Editor
             Require(house.Capacity<capacity && house.Capacity>0 && !house.Collapsed,"missing intermediate structural damage");
             Advance(game,10);
             Require(house.Collapsed,"damage progression stopped");
+            var report=game.Headquarters.Log.Find(d=>d.Urgent && d.Position==house.Center);
+            Require(report.Text!=null && report.Text.Contains("collapsed"),"old capacity report survived the collapse");
             foreach (var p in occupants) injuries-=p.Injuries;
             Require(injuries==0,"empty surroundings: collapse inflicted uniform injury");
             Advance(game,3);
