@@ -2574,8 +2574,30 @@ namespace Siltline.Editor
                 var post=posts[p==team.Leader ? 0 : count-p.Slot];
                 Require(p.MarchGoal==post,$"trench approach crossed at slot {p.Slot}: {p.MarchGoal} instead of {post}");
             }
-            for (int i=0;i<400 && !team.People.All(p=>p.AtTrench);i++) game.Tick();
+            // The guide has the order, but headquarters has not heard back yet.
+            var first=selected[0];
+            var relief=game.StageCheck(1,Role.Line,center+Vector2.up*8);
+            var second=new List<Group>{game.Groups[relief.Id]};
+            var span=Vector2.right*8;
+            var site=ClearSite(game,Works.Sandbags,vale.home+Vector2.up*30,span);
+            Require(first.Pending && game.Commission(Works.Sandbags,site,site+span,first)==null &&
+                first.PendingWork!=null,"could not replace the order before the reply");
+            game.Cancel(first.PendingWork);
+            var preview=new List<Vector2>();
+            var retry=LanStateChecks.Transfer(game,game,new BattleOrder(Request.Occupy){Teams=second,Path=posts});
+            Require(game.PlanOccupation(second,center,preview)==count && preview.Count<count &&
+                !retry.Apply(game).Ok && !second[0].Pending,
+                "a cancelled job released the first squad's posts before its reply");
+            for (int i=0;i<400 && (first.Pending || !team.People.All(p=>p.AtTrench));i++) game.Tick();
             Require(team.People.All(p=>p.AtTrench),"approach failed to settle in the trench");
+            Require(!first.Pending && first.TrenchPosts!=null && !retry.Apply(game).Ok,
+                "the refused job lost the original posts");
+            Require(game.Move(first,center-Vector2.up*8),"could not leave the trench");
+            for (int i=0;i<400 && (first.Pending || first.EnRoute);i++) game.Tick();
+            Require(retry.Apply(game).Ok,"the confirmed departure kept the line reserved");
+            // A correction on the same tick cannot leave a walker bound for those posts.
+            game.Stop(second[0]);
+            Require(game.OccupyTrench(selected,posts,false),"same-tick correction left a phantom reservation");
         }
 
         // Read back the same cuts as Landscape, including connections dug by a finished post.

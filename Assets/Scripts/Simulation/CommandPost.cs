@@ -309,6 +309,11 @@ namespace Siltline
             g.Position = report.AtPoint;
             g.Present = report.Present;
             g.Trench = report.Trench;
+            g.ReportedPosts=report.Accepted.TrenchPosts;
+            // A roll call after replacement also rules out an order that never reached the squad.
+            while (g.SupersededPosts!=null && g.SupersededPosts.TryPeek(out var priorOrder) &&
+                (report.Number>=priorOrder.order || report.At>priorOrder.replacedAt))
+                g.SupersededPosts.Dequeue();
             g.ReportedAt = report.At;
             g.ReceivedAt = now;
             g.LinkSeconds = (now-report.At)*Skirmish.Step;

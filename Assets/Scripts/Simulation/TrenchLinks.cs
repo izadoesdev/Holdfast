@@ -788,11 +788,13 @@ namespace Siltline
             return needed;
         }
 
+        bool CanTakePosts(Group g) => Orderable(g) && g.Stats.Human;
+
         bool CanReachPosts(List<Group> selection,Vector2 post)
         {
             foreach (var g in selection)
             {
-                if (!Orderable(g) || !g.Stats.Human) continue;
+                if (!CanTakePosts(g)) continue;
                 foreach (ref readonly var person in g.Reports)
                 {
                     if (person.Condition is Condition.Dead or Condition.Unable) continue;
@@ -812,15 +814,20 @@ namespace Siltline
             foreach (var g in Desk(selection[0].Side).Units)
             {
                 if (g.Safe) continue;
-                bool moving=selection.Contains(g);
-                // Until everyone has heard the order, any marked post could be taken.
-                bool claims=!moving && g.TrenchPosts!=null && g.Ready;
-                bool all=claims && (g.Pending || g.Trench.pending);
-                if (all) reservedLine.AddRange(g.TrenchPosts);
+                bool moving=selection.Contains(g) && CanTakePosts(g);
+                // The old assignment still stands if the next order is refused.
+                if (!moving && g.Pending && g.Dead<g.Reports.Length)
+                {
+                    if (g.TrenchPosts!=null) reservedLine.AddRange(g.TrenchPosts);
+                    if (g.SupersededPosts!=null)
+                        foreach (var request in g.SupersededPosts) reservedLine.AddRange(request.posts);
+                }
+                bool assigned=!moving && g.ReportedPosts!=null;
+                if (assigned && g.Trench.pending) reservedLine.AddRange(g.ReportedPosts);
                 // ResolveBodies still sees a casualty until a carrier takes them away.
                 foreach (ref readonly var person in g.Reports)
                 {
-                    if (claims && !all && person.Condition!=Condition.Dead && person.TrenchPost!=default)
+                    if (assigned && !g.Trench.pending && person.Condition!=Condition.Dead && person.TrenchPost!=default)
                         reservedLine.Add(person.TrenchPost);
                     if ((!moving || person.Condition is Condition.Unable or Condition.Dead) && person.Building<0 &&
                         !person.Recovered && person.Duty!=Duty.Evacuated && Map.CutWeight(person.Position)>1.09f)
@@ -841,7 +848,7 @@ namespace Siltline
         {
             int total=0;
             foreach (var g in selection)
-                if (Orderable(g) && g.Stats.Human) total+=g.Present;
+                if (CanTakePosts(g)) total+=g.Present;
             return total;
         }
 
@@ -856,7 +863,7 @@ namespace Siltline
             int index=0;
             foreach (var g in selection)
             {
-                if (!Orderable(g) || !g.Stats.Human) continue;
+                if (!CanTakePosts(g)) continue;
                 var posts=new Vector2[g.Present];
                 places.CopyTo(index,posts,0,posts.Length);
                 index+=posts.Length;

@@ -662,6 +662,8 @@ namespace Siltline
         internal OrderReply Reply { get; set; }
         public string Place { get => details.Place; internal set => details.Place=value; }
         internal Vector2[] TrenchPosts => details.TrenchPosts;
+        internal Vector2[] ReportedPosts;
+        internal Queue<(int order,int replacedAt,Vector2[] posts)> SupersededPosts;
         internal (int posted,int unassigned,int watch,bool alert,bool pending) Trench;
         internal bool Posted => Garrison>=0 || Target>=0 || TrenchPosts!=null;
         // The building this unit last reported holding, and how many are inside.

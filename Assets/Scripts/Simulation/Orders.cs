@@ -154,6 +154,9 @@ namespace Siltline
             // Taking up posts replaces an unstarted job for the same building.
             if (building!=null && previous?.Building==building && PlayerSide(s.Side) && !Claimed(previous,true))
                 CancelJob(previous);
+            // An earlier request could already be in effect while its reply travels back.
+            if (record.Pending && record.TrenchPosts!=null && record.OrderedAt<Ticks)
+                (record.SupersededPosts??=new()).Enqueue((record.Issued,Ticks,record.TrenchPosts));
             int serial=++record.Issued;
             record.ApplyOrder(new OrderDetails
             {

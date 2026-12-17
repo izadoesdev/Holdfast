@@ -2788,7 +2788,8 @@ namespace Siltline
                     $"Only {TrenchPlaces.Count} of {TrenchNeeded} places free / Extend the trench or select fewer troops",null);
                 return;
             }
-            if (!Order(new(Request.Occupy,flag:run){Teams=Selection,Path=TrenchPlaces,Heading=heading}).Ok) return;
+            var receipt=Order(new(Request.Occupy,flag:run){Teams=Selection,Path=TrenchPlaces,Heading=heading});
+            if (!receipt.Ok) { Result(receipt.Error,null); return; }
             if (Mode==Tool.Occupy) Cancel();
             Mark(TrenchPlaces[0]);
             Result(null,$"Occupy trench  /  {TrenchNeeded} infantry"+(run ? "  /  Run" : ""));

@@ -309,9 +309,13 @@ namespace Siltline
             internal void Order(in OrderDetails order)
             {
                 Add(order.Kind.HasValue ? (int)order.Kind.Value : -1); Add((int)order.Purpose);
-                Add(order.OrderedAt); Add(order.Building ?? -1); Add(order.TrenchPosts?.Length ?? -1);
-                if (order.TrenchPosts!=null)
-                    foreach (var point in order.TrenchPosts) Add(point);
+                Add(order.OrderedAt); Add(order.Building ?? -1); Posts(order.TrenchPosts);
+            }
+
+            void Posts(Vector2[] posts)
+            {
+                Add(posts?.Length ?? -1);
+                if (posts!=null) foreach (var point in posts) Add(point);
             }
 
             public void Unit(Force f,Section s,Group g)
@@ -327,8 +331,14 @@ namespace Siltline
                 Add(s.Overwatch); Add(s.Bound); Add(s.NextBound); Add(s.NextAreaEvent); Add(s.Spacing); Add(s.Garrison?.Id ?? -1);
                 Add(g.LeaderSlot); Add(s.ActingLeader?.Key ?? -1); Add(s.HandoverTicks);
                 Add(g.Held);
-                if (g.TrenchPosts!=null)
+                if (g.SupersededPosts is { Count: >0 })
+                    foreach (var request in g.SupersededPosts)
+                    {
+                        Add(request.order); Add(request.replacedAt); Posts(request.posts);
+                    }
+                if (g.TrenchPosts!=null || g.ReportedPosts!=null)
                 {
+                    if (g.Pending) Posts(g.ReportedPosts);
                     Add(g.Trench.pending);
                     foreach (ref readonly var report in g.Reports) Status(report);
                 }

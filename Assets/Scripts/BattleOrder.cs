@@ -113,7 +113,10 @@ namespace Siltline
                 case Request.Suppress: result.Suppressing=game.ToggleSuppression(Teams); accepted=result.Suppressing!=null; break;
                 case Request.Mission: result.Error=game.FireMission(Unit,Point); break;
                 case Request.Garrison: accepted=game.Garrison(Unit,House); break;
-                case Request.Occupy: accepted=game.OccupyTrench(Teams,Path,Flag,Heading); break;
+                case Request.Occupy:
+                    if (!game.OccupyTrench(Teams,Path,Flag,Heading))
+                        result.Error="Trench positions unavailable / Choose a new stretch";
+                    break;
                 case Request.Man: result.Error=game.Man(House,side); break;
                 case Request.Commission:
                     var type=(Works)Value;

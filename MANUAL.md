@@ -121,7 +121,9 @@ Right-click a finished trench to occupy it if there's room. Drag from a
 trench to set the facing while keeping the marked positions. The squad
 card counts arrivals at those posts as radio reports come in. If it shows
 **unassigned** after someone recovers or a recruit joins, right-click a
-stretch with room for the whole squad.
+stretch with room for the whole squad. When you send a squad elsewhere,
+its old posts stay reserved until the change is confirmed and the
+soldiers clear the ground.
 
 If a passage closes on the way, troops wait and retry from cover. A blocked medic
 leaves the casualty available to another helper. If they're already
