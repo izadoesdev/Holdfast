@@ -150,9 +150,9 @@ namespace Siltline
                 if (reject) throw new InvalidOperationException($"Accepted {type} in {Stage} at revision {revision}");
             }
 
-            // The previous local player expects the host to wait for it.
+            // Reject a crew-based build before allocating it a seat, even at the same version.
             peers.Add(peer);
-            Begin(Packet.Hello).Write(0x534C0028u);
+            Begin(Packet.Hello).Write(0x534C002Bu);
             writer.Write(Version);
             writer.Write("Guest");
             writer.Write(Guid.Empty.ToByteArray());
