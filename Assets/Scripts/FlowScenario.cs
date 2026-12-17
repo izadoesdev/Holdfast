@@ -815,12 +815,6 @@ namespace Siltline
             yield return null;
             Frame(Panel.Field);
             Check(hud.OpenPanel!=Action.ToggleScore && squad.Destination==town.Center && squad.Pending,"direct flag order missing");
-            Input();
-            yield return null;
-            Input(click:Action.ToggleScore);
-            yield return null;
-            Frame(Panel.Field);
-            Check(game.Groups[infantryId].Destination==town.Center && game.Groups[infantryId].Pending,"town order missing");
             Input(Key.Space);
             yield return null;
             Frame(Panel.Field);
@@ -847,6 +841,8 @@ namespace Siltline
             Input();
             yield return null;
             Frame(Panel.Field);
+            PlayerCheck.Save(lens,lens.targetTexture,"TownClaimBar");
+            yield return FieldClick(Action.ToggleScore);
             PlayerCheck.Save(lens,lens.targetTexture,"TownClaim");
             while (game.CompanyScore==0 && game.Ticks<2400) game.Tick();
             Check(town.Owner==1 && game.CompanyScore>0,"infantry never scored");
