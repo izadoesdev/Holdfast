@@ -1065,6 +1065,28 @@ namespace Siltline.Editor
             var next=game.FindSite(force,project.Type,force.Yard,0,20,avoid:ai.FailedSite(project.Type));
             Require(next.HasValue && Vector2.Distance(next.Value,project.Start)>project.Plan.Radius &&
                 ai.FailedPlot(desk,8)==null,"The replacement reused the blocked plot or kept the cancelled job");
+            PlanningHandover(game);
+        }
+
+        static void PlanningHandover(Skirmish game)
+        {
+            var survey=game.Resident.PlanningMap;
+            var at=survey.Yard;
+            var far=survey.Opposite;
+            bool view=survey.ClearView(at,1.6f,far,1.4f);
+            game.Map.Routes.Block(at,2,Travel.Foot);
+            uint state=game.Resident.DecisionState;
+            game.Handover(1);
+            var first=game.CompanyAI;
+            first.Think(game.Headquarters,1,false);
+            game.Reclaim(1);
+            game.Handover(1);
+            var next=game.CompanyAI;
+            Require(first!=next && first.PlanningMap==survey && next.PlanningMap==survey && survey!=game.Map &&
+                !game.Map.Routes.Free(at,Travel.Foot) && survey.Routes.Reachable(at,at,Travel.Foot) &&
+                next.PlanningMap.ClearView(far,1.4f,at,1.6f)==view,"A handover copied live obstacles or lost the starting survey");
+            Require(game.Resident.DecisionState==state && first.Orders!=next.Orders && next.Orders.Count==0 &&
+                next.Orders!=game.Resident.Orders,"Handover carried orders or changed the other commander's decisions");
         }
 
         static void TownArrival(Vale vale,Battlefield field)

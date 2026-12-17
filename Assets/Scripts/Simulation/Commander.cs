@@ -459,6 +459,18 @@ namespace Siltline
 
         public Commander(Force own, Vector2[] posts, IReadOnlyList<Structure> buildings = null, Battlefield map = null,
             int seed = 0, IReadOnlyList<Town> towns = null, int holdoutMinutes=0)
+            : this(own,posts,buildings,seed,towns,holdoutMinutes,map==null ? null : new Battlefield(map.Layout)) {}
+
+        // Both planners run sequentially on one starting survey. Each owns
+        // its decisions, intelligence and seed. Movement uses the live field.
+        internal Commander Opponent(Force force) => new(force,map.Layout.relays,buildings,0,towns,0,map);
+
+#if UNITY_EDITOR
+        internal Battlefield PlanningMap => map;
+#endif
+
+        Commander(Force own,Vector2[] posts,IReadOnlyList<Structure> buildings,int seed,
+            IReadOnlyList<Town> towns,int holdoutMinutes,Battlefield survey)
         {
             this.own = own;
             this.holdoutMinutes=holdoutMinutes;
@@ -477,9 +489,7 @@ namespace Siltline
             if (luck==0) luck=1;
             compareGroups=CompareGroups;
             this.buildings = buildings ?? System.Array.Empty<Structure>();
-            // Plan against the starting terrain, never an unreported enemy
-            // blueprint or hidden obstacle. Actual movement still uses the field.
-            this.map = map==null ? null : new Battlefield(map.Layout);
+            map=survey;
             home = own.Yard;
             ahead = (own.Size.Center-home).normalized;
             side = Vector2.Perpendicular(ahead);

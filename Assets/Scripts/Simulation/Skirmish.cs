@@ -721,7 +721,7 @@ namespace Siltline
         // handover; only Thorn's attacker plays against the clock.
         internal void EnableDuel()
         {
-            companyAI=new Commander(Company,Map.Layout.relays,Map.Structures,Map,towns:towns);
+            companyAI=resident.Opponent(Company);
         }
 
         Commander Planner(Force force) => force==Company ? companyAI : residentActive ? resident : null;
