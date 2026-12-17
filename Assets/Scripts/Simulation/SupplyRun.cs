@@ -1261,22 +1261,24 @@ namespace Siltline
             const float tolerance=SupplyRun.DockReach;
             if (stop==null)
             {
-                if (!s.Leader.TravelPending && DistanceSquared(s.Position,line.Target.Position)<=reach*reach)
+                if (!s.Leader.TravelPending)
                 {
-                    Map.Routes.LeaveBay(line);
-                    return true;
-                }
-                // Keep the rendezvous through small report changes, including
-                // when the truck arrives before the group does.
-                if (line.Anchor is Vector2 sent && DistanceSquared(sent,at)<=20*20 ||
-                    !s.Leader.TravelPending && DistanceSquared(s.Position,at)<=reach*reach)
-                {
-                    if (s.Leader.TravelPending)
+                    if (DistanceSquared(s.Position,line.Target.Position)<=reach*reach)
                     {
-                        line.Set(leg,group:line.Target.EnRoute ? line.Target : null);
-                        if (line.Bay is Vector2 held) Map.Routes.HoldBay(line,held);
+                        Map.Routes.LeaveBay(line);
+                        return true;
                     }
-                    else line.Set(SupplyStage.Waiting,group:line.Target,wait:SupplyWait.Rendezvous);
+                    if (DistanceSquared(s.Position,at)<=reach*reach)
+                    {
+                        line.Set(SupplyStage.Waiting,group:line.Target,wait:SupplyWait.Rendezvous);
+                        return false;
+                    }
+                }
+                // Ignore small report changes only while driving. A parked truck must be within reach.
+                else if (line.Anchor is Vector2 sent && DistanceSquared(sent,at)<=20*20)
+                {
+                    line.Set(leg,group:line.Target.EnRoute ? line.Target : null);
+                    if (line.Bay is Vector2 held) Map.Routes.HoldBay(line,held);
                     return false;
                 }
             }

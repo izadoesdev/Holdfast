@@ -24,6 +24,7 @@ namespace Siltline.Editor
             StockedGroup();
             StandbyPickup();
             MovingGroup();
+            ShiftedHalt();
             ContestedGroup();
             ContestedSite();
             ContestedRoad();
@@ -279,6 +280,26 @@ namespace Siltline.Editor
             }
             Require(sent>0 && sent<=3 && Vector2.Distance(start,group.Position)>85 && line.Delivered>0,
                 $"{sent} supply orders in 60 s, team walked {Vector2.Distance(start,group.Position):F1} m, delivered {line.Delivered}");
+        }
+
+        static void ShiftedHalt()
+        {
+            var game=new Skirmish(Vale.Load(District.RedSalt));
+            var group=EmptyGroup(game,new Vector2(280,113));
+            var driver=game.StageCheck(1,Role.Hauler,group.Position-Vector2.right*21,"Relief");
+            var truck=game.Groups[driver.Id];
+            Require(game.SendTruck(null,group,truck,out var line)==null,"Could not assign the relief truck");
+            // The truck parked 11 m short of the old halt. The squad stopped 10 m farther along the road.
+            line.Anchor=group.Position-Vector2.right*10;
+            line.Bay=driver.Position;
+            line.BayLeg=SupplyStage.Delivering;
+            line.Set(SupplyStage.Waiting,group:group,wait:SupplyWait.Rendezvous);
+            game.Distribute(game.Company);
+            Require(line.Stage==SupplyStage.Delivering && line.Bay is Vector2 bay &&
+                Vector2.Distance(bay,group.Position)<=game.Company.TruckReach && line.Delivered==0,
+                "Parked truck failed to move into range of the new halt");
+            for (int t=0;t<20*20 && line.Delivered==0;t++) game.Tick();
+            Require(line.Delivered>0 && driver.Reserve+line.Delivered==driver.Capacity,"Truck failed to resupply at the new halt");
         }
 
         static void ContestedGroup()
