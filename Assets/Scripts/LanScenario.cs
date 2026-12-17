@@ -55,6 +55,25 @@ namespace Siltline
 
             bool Ready() => AllSeated() && lan.StartBlocker==null;
 
+            Group OpeningLine(Skirmish game,int side)
+            {
+                var units=game.Desk(side).Units;
+                var line=units.Find(g=>g.Role==Role.Line);
+                Verify(line!=null && line.Side==side && (uint)line.Id<units.Count && units[line.Id]==line,
+                    "missing opening infantry on side "+side);
+                return line;
+            }
+
+            bool Moved(Group line) => line.Issued>0 && line.Purpose==MovePurpose.Direct;
+
+            void VerifyReplay(Group original)
+            {
+                var units=field.Game.Desk(original.Side).Units;
+                Verify(original.Id<units.Count && units[original.Id].Id==original.Id && units[original.Id].Side==original.Side &&
+                    units[original.Id].Role==Role.Line && units[original.Id].Issued>=original.Issued,
+                    "replay lost infantry orders on side "+original.Side);
+            }
+
             IEnumerator Leave()
             {
                 field.Act(Action.Main);
@@ -67,7 +86,7 @@ namespace Siltline
                 Save(lens,target,"Lan"+name);
             }
 
-            IEnumerator VictoryReplay()
+            IEnumerator VictoryReplay(Group home,Group rival)
             {
                 var match=field.Game;
                 int deadline=match.Rules.Deadline;
@@ -125,11 +144,13 @@ namespace Siltline
                     lan.Confirmed==deadline && !lan.Paused && lan.Speed==4,"lost the seat, handover or clock");
                 Verify(report.Ticks==deadline && report.Result==Ending.Held && report.Winner==1 &&
                     report.LanFingerprint()==frozen,"winning frame changed");
+                if (!host) { VerifyReplay(home); VerifyReplay(rival); }
                 Debug.Log($"LAN {role} victory replay tick {report.Ticks}, winner {report.Winner}, hash {frozen:X8}");
                 Capture(role+"VictoryReplayReport");
                 yield return Leave();
             }
 
+            var solo=field.Setup;
             field.Act(Action.Lan);
             yield return null;
             Verify(field.Menu==Panel.Lan && lan.Stage==LanStage.Browse,"no lobby");
@@ -191,8 +212,7 @@ namespace Siltline
                 int side=versus && seat==1 ? -1 : 1;
                 Verify(lan.LocalSeat==seat && lan.Versus==versus && lan.LocalSide==side && match.Viewer==side,
                     "wrong side or viewer");
-                Verify(match.Own.Faction==(side>0 ? Faction.Frontier : Faction.Union) &&
-                    match.Own.Faction!=match.Foe.Faction,"factions lost in transit");
+                Verify(match.Of(1).Faction==Faction.Frontier && match.Of(-1).Faction==Faction.Union,"factions lost in transit");
                 foreach (var unit in match.OwnGroups) Verify(unit.Side==lan.LocalSide,"another side in own groups");
                 Verify(match.Rules.Mode==mode && match.Rules.Minutes==minutes && match.Rules.Equals(lan.Rules) &&
                     match.Map.Layout.Id==District.RedSalt && lan.Map==match.Map.Layout.Id,"settings differed");
@@ -200,20 +220,22 @@ namespace Siltline
                 if (host) field.Act(Action.Speed,4);
                 else Capture("Seat"+seat+"Field");
                 bool command=host || side<0;
+                var home=OpeningLine(match,1);
+                var rival=versus ? OpeningLine(match,-1) : null;
+                var group=side>0 ? home : rival;
                 if (command)
                 {
-                    var group=match.OwnGroups[2];
                     Verify(group.Side==side && match.CanOrder(group),"cannot command own group");
                     field.Selection.Add(group);
                     field.Issue(match.Rules.Towns ? match.Towns[0].Center : Vector2.MoveTowards(group.Position,match.Foe.Yard,25));
                 }
-                yield return Until(()=>match.Headquarters.Units[2].Issued>0 && (!versus || match.ResidentDesk.Units[2].Issued>0)
+                yield return Until(()=>Moved(home) && (!versus || Moved(rival))
                     && field.MatchSpeed==4,"shared orders");
-                Verify(field.Selection.Count==(command ? 1 : 0) && (!command || field.First==match.OwnGroups[2]),"selection leaked");
+                Verify(field.Selection.Count==(command ? 1 : 0) && (!command || field.First==group),"selection leaked");
                 yield return Until(()=>lan.Confirmed>=500,"shared clock");
                 if (victoryReplay)
                 {
-                    yield return VictoryReplay();
+                    yield return VictoryReplay(home,rival);
                     yield break;
                 }
                 if (seat==last)
@@ -232,6 +254,8 @@ namespace Siltline
                     yield return Until(()=>lan.Active && field.Menu==Panel.Field,"live replay");
                     Verify(lan.LocalSeat==last && field.Game.Viewer==side && field.Game.Ticks>=before &&
                         field.Game!=match && field.Game.Rules.Equals(match.Rules),"seat or replay mismatch");
+                    VerifyReplay(home);
+                    if (versus) VerifyReplay(rival);
                     Debug.Log($"LAN {role} rejoined tick {field.Game.Ticks}, hash {field.Game.LanFingerprint():X8}");
                 }
                 else
@@ -339,27 +363,30 @@ namespace Siltline
 
                 yield return Until(()=>lan.Active && field.Menu==Panel.Field,"start");
                 var game=field.Game;
-                Verify(game.Map.Layout.Id==District.RedSalt && lan.Map==game.Map.Layout.Id && game.Rules.Towns!=direct && game.Rules.Minutes==5 && game.Own.FreeTowns==direct,
+                Verify(game.Map.Layout.Id==District.RedSalt && lan.Map==game.Map.Layout.Id && game.Rules.Equals(lan.Rules) &&
+                    game.Rules.Mode==(direct ? BattleMode.Holdout : BattleMode.TownControl) && game.Rules.Minutes==5 &&
+                    game.Viewer==1 && game.Own.Faction==(direct ? Faction.FreeTowns : Faction.Union),
                     "setup did not match the host");
                 Verify(!lan.Paused,"LAN inherited a local starting pause");
                 if (host) field.Act(Action.Speed,4);
                 if (direct)
                 {
                     // Both seats see the same normal delivery and the guest's squad purchase.
+                    int initial=game.Company.Serials[(int)Role.Line];
                     yield return Until(()=>game.Inbound.Deliveries>0,"opening delivery");
-                    if (!host) Require(field.Order(new BattleOrder(Request.Recruit,value:(int)Role.Line)).Error);
-                    yield return Until(()=>game.Company.Serials[(int)Role.Line]>0,"shared volunteer squad",90);
+                    if (!host) Require(field.Order(BattleOrder.Recruit(Profile.Roster[(int)Role.Line],game.Own.Depot)).Error);
+                    yield return Until(()=>game.Company.Serials[(int)Role.Line]>initial,"shared volunteer squad",90);
                     yield return Until(()=>field.Menu==Panel.Report,"final report",180);
                     Verify(game.Winner!=0 && lan.Active,"lost LAN before the report");
                     Debug.Log($"LAN {role} full battle {game.Ticks} ticks, winner {game.Winner}, hash {game.LanFingerprint():X8}");
                     Capture(role+"Report");
                     field.Act(Action.Main);
                     yield return Until(()=>field.Menu==Panel.Main,"leave report");
-                    Require(!field.Setup.FreeTowns ? null : "LAN faction replaced solo setup");
+                    Verify(field.Setup.Equals(solo),"LAN replaced solo setup");
                     yield break;
                 }
 
-                var squad=game.Groups[2];
+                var squad=OpeningLine(game,1);
                 if (host)
                 {
                     Require(field.Order(new(Request.Rally){Point=squad.Position}).Error);
@@ -370,12 +397,12 @@ namespace Siltline
                     field.Selection.Add(squad);
                     field.Issue(game.Towns[0].Center);
                 }
-                yield return Until(()=>game.Company.HasRally && squad.Issued>0 &&
+                yield return Until(()=>game.Company.HasRally && Moved(squad) &&
                     game.Ticks>=60 && field.MatchSpeed==4,"shared orders");
                 // A guest can clear the host's rally without changing either player's selection.
                 if (!host) Require(field.Order(new(Request.ClearRally)).Error);
                 yield return Until(()=>!game.Company.HasRally,"guest cleared the shared rally");
-                Verify(field.Selection.Count==(host?0:1),"selection leaked between players");
+                Verify(field.Selection.Count==(host?0:1) && (host || field.First==squad),"selection leaked between players");
                 var focus=FieldGame.FocusOverride;
                 int awayAt=game.Ticks;
                 try
