@@ -71,6 +71,26 @@ namespace Siltline
             return path.OrientedBox(from,to,bag.at,bag.axis,bag.ground,bag.half,Battlefield.BagHalfWidth,Battlefield.BagHeight);
         }
 
+        internal static bool Crosses(TrenchBanks.Cut cut,Vector3 from,Vector3 to)
+        {
+            var path=new ShotPath { Time=1,anyHit=true };
+            path.Bank(cut,from,to);
+            return path.Ground;
+        }
+
+        void Bank(TrenchBanks.Cut cut,Vector3 from,Vector3 to)
+        {
+            foreach (var bag in cut.Bags)
+            {
+                if (!OrientedBox(from,to,bag.At.Ground(),bag.Along,bag.At.y-bag.Rise,
+                    bag.Half,bag.Width,2*bag.Rise,grade:bag.Tilt/bag.Half)) continue;
+                Ground=true;
+                Wall=null;
+                Contact=null;
+                if (anyHit) return;
+            }
+        }
+
         internal static ShotPath Toss(Battlefield map,Vector3 from,Vector3 to,Vector3 bend,
             List<Structure> candidates=null,List<Person> hulls=null)
         {
@@ -144,6 +164,20 @@ namespace Siltline
                     Contact=null;
                 }
             }
+            if (map.Banks is { } banks)
+                foreach (var batch in banks.Batches)
+                {
+                    if (!batch.Near(low,high)) continue;
+                    foreach (var cut in batch.Cuts)
+                    {
+                        if (cut.Bags.Count==0) continue;
+                        var off=cut.Mid-a;
+                        var near=off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse);
+                        if (near.sqrMagnitude>cut.Reach*cut.Reach) continue;
+                        Anchored=true;
+                        Bank(cut,from,to);
+                    }
+                }
             if (Surface(map,from,to,after,Time,begin,At(from,to,Bend,Time)))
             {
                 Ground=!Outside;
@@ -196,19 +230,26 @@ namespace Siltline
         }
 
         bool OrientedBox(Vector3 from,Vector3 aim,Vector2 center,Vector2 axis,float ground,float halfLength,float halfWidth,float top,
-            Structure wall=null)
+            Structure wall=null,float grade=0)
         {
             var across=Vector2.Perpendicular(axis);
             Vector3 Local(Vector3 p) => new(Vector2.Dot(p.Ground()-center,axis),p.y-ground,
                 Vector2.Dot(p.Ground()-center,across));
             start=Local(from);
             delta=Local(aim)-start;
-            if (!Intersects(-halfLength,0,-halfWidth,halfLength,top,halfWidth,out float enter,out int face)) return false;
+            // Flatten the bag along its own grade. Rockets also accelerate
+            // along that axis, so the vertical curve changes in this frame.
+            start.y-=grade*start.x;
+            delta.y-=grade*delta.x;
+            float lift=Bend.y;
+            if (Bend.x!=0 || Bend.z!=0) lift+=Acceleration*grade*delta.x;
+            if (!Intersects(-halfLength,0,-halfWidth,halfLength,top,halfWidth,out float enter,out int face,lift)) return false;
             if (wall!=null && enter==Time && Wall!=null && Wall.Id<=wall.Id) return false;
             Time=enter;
             if (anyHit) return true;
             if (face<0) Normal=-(aim-from+Bend*(1-2*enter)).normalized;
-            else if (face==1) Normal=VerticalNormal(enter);
+            else if (face==1) Normal=grade==0 ? VerticalNormal(enter) :
+                (-grade*axis).World(1).normalized*-Mathf.Sign(delta.y+lift*(1-2*enter));
             else Normal=(face==0 ? axis : across).World(0)*-Mathf.Sign(delta[face]);
             return true;
         }
@@ -588,7 +629,7 @@ namespace Siltline
             return enter<=leave;
         }
 
-        bool Intersects(float x0,float y0,float z0,float x1,float y1,float z1,out float enter,out int face)
+        bool Intersects(float x0,float y0,float z0,float x1,float y1,float z1,out float enter,out int face,float? lift=null)
         {
             enter=after;
             float leave=Mathf.Max(1,Time);
@@ -613,15 +654,16 @@ namespace Siltline
                     enter=Clock(enter);
                     leave=Clock(leave);
                 }
-                float rise=delta.y+Bend.y;
-                float height=start.y+enter*(rise-enter*Bend.y);
+                float bend=lift ?? Bend.y;
+                float rise=delta.y+bend;
+                float height=start.y+enter*(rise-enter*bend);
                 if (height<y0 || height>y1)
                 {
                     float gap=(height<y0 ? y0 : y1)-start.y;
-                    float disc=rise*rise-4*Bend.y*gap;
+                    float disc=rise*rise-4*bend*gap;
                     if (disc<0) return false;
                     float root=Mathf.Sqrt(disc)*(height<y0 ? 1 : -1);
-                    float t=Mathf.Abs(rise+root)>Mathf.Abs(rise-root) ? 2*gap/(rise+root) : (rise-root)/(2*Bend.y);
+                    float t=Mathf.Abs(rise+root)>Mathf.Abs(rise-root) ? 2*gap/(rise+root) : (rise-root)/(2*bend);
                     if (!(t>=enter && t<=leave)) return false;
                     enter=t;
                     face=1;

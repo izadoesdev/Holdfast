@@ -862,7 +862,7 @@ namespace Siltline
 
         // A cut changes the ground up to 2.2 m from its line (the brush), the
         // lattice interpolates another half metre, and normals one more point.
-        internal const float CutReach = 3.25f;
+        internal const float CutReach = TrenchBanks.CutReach;
 
         // Use the same footprint for the survey and the actual cut, including its normal halo.
         void Mark(Vector2 a,Vector2 b,bool survey=false)

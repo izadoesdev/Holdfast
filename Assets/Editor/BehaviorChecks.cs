@@ -35,6 +35,7 @@ namespace Siltline.Editor
             RuinContact(flat,start);
             SlopedWorks();
             LowCover(flat,start);
+            TrenchParapets(flat,start);
             ObstructedFire(flat,start);
             FlightTiming(flat,start);
             ShellImpacts(flat,start);
@@ -1382,6 +1383,83 @@ namespace Siltline.Editor
             map.BlockRect(joint,0,4,4);
             Check(!map.ClearSight(clear.Ground(),1,end.Ground(),1) && map.ClearWalls(clear,end) && !map.ClearWalls(a,b) &&
                 map.ClearWalls(clear-Vector3.up*2,end-Vector3.up*2),"dust treated a sight obstacle or terrain as masonry");
+        }
+
+        static void TrenchParapets(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var map=game.Map;
+            for (int i=0;i<28;i++) map.Excavate(at+Vector2.right*i,at+Vector2.right*(i+1));
+            // Find an actual staggered upper course, away from the end caps.
+            TrenchBanks.Sack upper=default;
+            foreach (var batch in map.Banks.Batches)
+            foreach (var cut in batch.Cuts)
+            foreach (var bag in cut.Bags)
+                if (bag.At.x>at.x+3 && bag.At.x<at.x+25 && bag.At.y>upper.At.y) upper=bag;
+            Check(upper.At.y>.31f,"the long trench had no stacked parapet");
+            var outward=Vector2.up*Mathf.Sign(upper.At.z-at.y);
+            var a=upper.At-outward.World(0)*.6f;
+            var b=upper.At+outward.World(0)*.6f;
+            bool Sees(Vector3 p,Vector3 q) => map.ClearSight(p.Ground(),p.y-map.Elevation(p.Ground()),
+                q.Ground(),q.y-map.Elevation(q.Ground()));
+            var hit=SameShot(map,a,b);
+            Check(hit.Ground && hit.Normal.y==0 && !Sees(a,b) && !Sees(b,a) && !map.ClearWalls(a,b) &&
+                SameShot(map,a+Vector3.up,b+Vector3.up).Passed &&
+                ShotPath.Toss(map,a,b,Vector3.up*14).Passed,"parapet lost its upper course or stopped a clear arc");
+            var foot=new Vector2(upper.At.x,at.y);
+            map.Excavate(foot,foot+outward*5);
+            Check(SameShot(map,a,b).Passed && Sees(a,b) && Sees(b,a) && map.ClearWalls(a,b),
+                "a new junction left an invisible parapet or stale sight result");
+
+            var center=at+Vector2.right*120;
+            const float yaw=37;
+            game.Complete(new Assignment { Type=Works.Outpost,Side=1,Start=center,End=center,Yaw=yaw });
+            var ring=map.Structures[^1];
+            Vector2 Post(int i) => Skirmish.PostRingPoint(center,yaw,i);
+            Check(ring.Capacity==Skirmish.PostRingSides/2,"the ring lost an occupied firing position");
+            for (int i=0;i<ring.Capacity;i++)
+            {
+                var seat=ring.PortOrigin(i);
+                var outside=seat+ring.Facing(i)*20;
+                float height=Skirmish.BodyHeight(map,outside,true,Stance.Stand);
+                var rifle=seat.World(map.SightBase(seat,ring)+ring.PortHeight(i));
+                var target=outside.World(map.Elevation(outside)+height);
+                Check(Look.Through(map,ring,i,outside,height) &&
+                    map.ClearSight(outside,height,seat,ring.PortHeight(i),null,ring) &&
+                    SameShot(map,rifle,target).Passed && SameShot(map,target,rifle).Passed,
+                    $"outpost bags sealed the raised firing lane at seat {i}");
+            }
+            var crew=game.StageCheck(1,Role.Line,ring.Door).People;
+            var guard=crew[1];
+            int tick=SeatCrew(map,ring,crew[0],guard);
+            var origin=ring.PortOrigin(guard.Post);
+            var approach=origin+ring.Facing(guard.Post)*20;
+            var visitor=game.StageCheck(-1,Role.Line,approach).Leader;
+            visitor.Position=approach;
+            visitor.Facing=-ring.Facing(guard.Post);
+            visitor.Stance=Stance.Stand;
+            Check(new Look(guard,tick).Sees(map,visitor) && new Look(visitor,tick).Sees(map,guard),
+                "the occupied ring notch was visible in only one direction");
+            var muzzle=game.StageShot(guard,visitor).Muzzle;
+            Check((muzzle.Ground()-origin).sqrMagnitude<.000001f &&
+                Mathf.Abs(muzzle.y-map.ImpactFloor(origin)-ring.PortHeight(guard.Post))<.001f,
+                "outpost fire skipped the physical notch or lifted the guard off the boards");
+            var chord=Post(3)-Post(2);
+            var rim=Vector2.Perpendicular(chord).normalized;
+            var point=(Post(2)+Post(3))*.5f-chord*(.25f*(1+1.39f/Skirmish.PostRadius))+rim*1.39f;
+            var top=ShotPath.Toss(map,point.World(4),point.World(.1f),Vector3.up*14);
+            Check(top.Ground && Mathf.Abs(top.Point.y-map.DugHeight(point)-.437f)<.001f &&
+                map.WallTop(point)>top.Point.y && top.Normal==Vector3.up,
+                "a falling round missed the third course on a rotated outpost");
+            var shoulder=top.Point-Vector3.up*.06f;
+            var inner=Post(3).World(map.ImpactFloor(Post(3))+ring.PortHeight(guard.Post));
+            var outer=shoulder+(shoulder-inner)*.5f;
+            Check(SameShot(map,inner,outer).Ground && SameShot(map,outer,inner).Ground &&
+                !Sees(inner,outer) && !Sees(outer,inner),"the firing notch opened the adjoining third course");
+            var gap=Post(6);
+            var axis=(gap-center).normalized;
+            Check(SameShot(map,gap.World(.32f),(gap+axis*2.5f).World(.32f)).Passed,
+                "the ring closed the landing between bagged arcs");
         }
 
         static void ObstructedFire(Vale flat,Vector2 at)

@@ -367,6 +367,12 @@ namespace Siltline
         public readonly Routes Routes;
         public readonly List<(Vector2 a, Vector2 b)> Cuts = new List<(Vector2, Vector2)>();
         internal readonly List<TrenchHub> TrenchHubs = new();
+        internal TrenchBanks Banks { get; private set; }
+        internal void AddHub(TrenchHub hub)
+        {
+            TrenchHubs.Add(hub);
+            Banks?.Connect(hub);
+        }
         public readonly List<Structure> Structures = new List<Structure>();
         internal readonly List<Section> Residents = new List<Section>();
         // Finished sandbag walls, wire and tank traps, for the view and the chart.
@@ -385,7 +391,7 @@ namespace Siltline
         {
             internal float Top;
             internal readonly float Ceiling;
-            internal (Structure building,float top,int bag)[] Walls;
+            internal (Structure building,float top,int bag,TrenchBanks.Cut bank)[] Walls;
             float silhouette, canopy;
             internal SightCell(float ceiling)
             {
@@ -402,6 +408,11 @@ namespace Siltline
                 foreach (var wall in Walls)
                 {
                     if (wall.top<=low) continue;
+                    if (wall.bank!=null)
+                    {
+                        if (ShotPath.Crosses(wall.bank,a,b)) return true;
+                        continue;
+                    }
                     var room=wall.building;
                     if (room==null)
                     {
@@ -415,7 +426,7 @@ namespace Siltline
                 }
                 return false;
             }
-            internal void AddWall((Structure building,float top,int bag)[] wall)
+            internal void AddWall((Structure building,float top,int bag,TrenchBanks.Cut bank)[] wall)
             {
                 // One shared entry for every cell touched by this object, except overlaps.
                 if (Walls==null) Walls=wall;
@@ -425,6 +436,21 @@ namespace Siltline
                     Walls[^1]=wall[0];
                 }
                 Top=Mathf.Max(Top,wall[0].top);
+            }
+            internal void RemoveBank(TrenchBanks.Cut cut)
+            {
+                for (int i=0;i<Walls.Length;i++)
+                {
+                    if (Walls[i].bank!=cut) continue;
+                    if (Walls.Length==1) Walls=null;
+                    else
+                    {
+                        Walls[i]=Walls[^1];
+                        Array.Resize(ref Walls,Walls.Length-1);
+                    }
+                    Update();
+                    return;
+                }
             }
             internal void Update()
             {
@@ -751,7 +777,7 @@ namespace Siltline
         {
             if (b.Model=="Outpost" || b.SightMap==this) return;
             b.SightMap=this;
-            var wall=new[]{(building:b,top:Natural(b.Center)+b.Height+.01f,bag:-1)};
+            var wall=new[]{(building:b,top:Natural(b.Center)+b.Height+.01f,bag:-1,bank:(TrenchBanks.Cut)null)};
             foreach (var point in b.FootprintCells(ShotPath.ShellMargin(b)))
             {
                 if (!Size.Inside(point)) continue;
@@ -762,7 +788,7 @@ namespace Siltline
         void BagSilhouette(int index)
         {
             var bag=Sandbags[index];
-            var wall=new[]{(building:(Structure)null,top:bag.ground+BagHeight+.001f,bag:index)};
+            var wall=new[]{(building:(Structure)null,top:bag.ground+BagHeight+.001f,bag:index,bank:(TrenchBanks.Cut)null)};
             float dx=Mathf.Abs(bag.axis.x), dz=Mathf.Abs(bag.axis.y);
             var extent=new Vector2(dx*bag.half+dz*BagHalfWidth,dz*bag.half+dx*BagHalfWidth)+Vector2.one*.001f;
             var low=bag.at-extent;
@@ -770,6 +796,37 @@ namespace Siltline
             for (int z=Mathf.Max(0,Mathf.FloorToInt(low.y));z<=high.y && z<Height;z++)
             for (int x=Mathf.Max(0,Mathf.FloorToInt(low.x));x<=high.x && x<Width;x++)
                 EditSight(z*Width+x).AddWall(wall);
+        }
+
+        // Retire both courses at a new junction without erasing independent
+        // barriers, canopy or a neighbouring run in the same metre.
+        internal void SetBank(TrenchBanks.Cut cut,List<TrenchBanks.Sack> bags)
+        {
+            if (cut.Unchanged(bags)) return;
+            foreach (int index in cut.Cells) EditSight(index).RemoveBank(cut);
+            cut.Cells.Clear();
+            cut.Bags.Clear();
+            if (bags.Count==0) return;
+            cut.Bags.AddRange(bags);
+            float top=float.NegativeInfinity;
+            foreach (var bag in bags)
+                top=Mathf.Max(top,bag.At.y+bag.Rise+Mathf.Abs(bag.Tilt));
+            var wall=new[]{(building:(Structure)null,top:top+.001f,bag:-1,bank:cut)};
+            foreach (var bag in bags)
+            {
+                float dx=Mathf.Abs(bag.Along.x),dz=Mathf.Abs(bag.Along.y);
+                var extent=new Vector2(dx*bag.Half+dz*bag.Width,dz*bag.Half+dx*bag.Width)+Vector2.one*.001f;
+                var low=bag.At.Ground()-extent;
+                var high=bag.At.Ground()+extent;
+                for (int z=Mathf.Max(0,Mathf.FloorToInt(low.y));z<=high.y && z<Height;z++)
+                for (int x=Mathf.Max(0,Mathf.FloorToInt(low.x));x<=high.x && x<Width;x++)
+                {
+                    int index=z*Width+x;
+                    if (cut.Cells.Contains(index)) continue;
+                    cut.Cells.Add(index);
+                    EditSight(index).AddWall(wall);
+                }
+            }
         }
 
         public void Rubble(Structure b) => Silhouette(b);
@@ -1552,6 +1609,7 @@ namespace Siltline
                 float weight = CutRadius - DistanceToLine(new Vector2(x*.5f, z*.5f), a, b);
                 brush[x,z] = Mathf.Max(brush[x,z], weight);
             }
+            (Banks??=new TrenchBanks(this)).Add(a,b);
         }
     }
 }

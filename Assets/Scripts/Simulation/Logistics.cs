@@ -555,7 +555,7 @@ namespace Siltline
                 StepOff(w);
                 if (w.Type!=Works.Outpost)
                 {
-                    Map.TrenchHubs.Add(new TrenchHub(plan,w.Start,w.Yaw,f.Side,host:held));
+                    Map.AddHub(new TrenchHub(plan,w.Start,w.Yaw,f.Side,host:held));
                     return;
                 }
                 int posts=0;
@@ -567,7 +567,7 @@ namespace Siltline
                 InitializeWatch(w,post);
                 f.Sites.Add(post);
                 var hub=new TrenchHub(plan,w.Start,w.Yaw,f.Side,post,held);
-                Map.TrenchHubs.Add(hub);
+                Map.AddHub(hub);
                 DigPost(hub,w.Yaw);
                 Link(f);
                 Desk(f.Side).LogAt(Ticks,post.Name+(PlayerSide(f.Side) ? " ready / "+WatchSummary(w.Watch,f.Faction) : " ready"),position:post.Position);
@@ -591,7 +591,7 @@ namespace Siltline
             if (w.Type==Works.Depot) site.Run=new SupplyRun(Map,site.Position,f.Yard);
             if (site.Node) { site.Reported=0; site.ReportedAt=Ticks; }
             f.Sites.Add(site);
-            if (!w.Conversion) Map.TrenchHubs.Add(new TrenchHub(plan,w.Start,w.Yaw,f.Side,site));
+            if (!w.Conversion) Map.AddHub(new TrenchHub(plan,w.Start,w.Yaw,f.Side,site));
             Link(f);
             if (w.Type == Works.ForwardBase) Establish(f,site);
             else Desk(f.Side).LogAt(Ticks,site.Name+" ready",position:site.Position);

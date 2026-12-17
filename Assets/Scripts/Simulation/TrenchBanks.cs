@@ -9,6 +9,7 @@ namespace Siltline
     {
         internal const float TopHalf=1.17f, LipHalf=1.46f, LipRise=.2f;
         internal const float CrestOuter=LipHalf-.04f, Spill=.45f, JoinRadius=.501f, StepWidth=.57f;
+        internal const float CutReach=3.25f;
 
         internal class Line
         {
@@ -58,6 +59,220 @@ namespace Siltline
                 Width=width;
                 Piece=piece;
             }
+        }
+
+        internal sealed class Cut
+        {
+            internal Line Run;
+            internal int Index;
+            internal Vector2 A => Run.Points[Index];
+            internal Vector2 B => Run.Points[Index+1];
+            internal Vector2 Mid => (A+B)*.5f;
+            internal float Reach;
+            internal readonly List<Sack> Bags=new(6);
+            internal readonly List<int> Cells=new(8);
+
+            internal bool Unchanged(List<Sack> next)
+            {
+                if (Bags.Count!=next.Count) return false;
+                for (int i=0;i<next.Count;i++)
+                {
+                    var a=Bags[i];
+                    var b=next[i];
+                    if (!a.At.Equals(b.At) || !a.Along.Equals(b.Along) || a.Tilt!=b.Tilt ||
+                        a.Half!=b.Half || a.Rise!=b.Rise || a.Width!=b.Width) return false;
+                }
+                return true;
+            }
+        }
+
+        internal sealed class Batch
+        {
+            internal readonly List<Cut> Cuts=new(10);
+            internal Vector2 Low,High;
+            internal bool Near(Vector2 a,Vector2 b) =>
+                Low.x<=b.x && Low.y<=b.y && High.x>=a.x && High.y>=a.y;
+
+            internal void Include(Cut cut)
+            {
+                var pad=Vector2.one*(cut.Reach+.01f);
+                Low=Vector2.Min(Low,cut.Mid-pad);
+                High=Vector2.Max(High,cut.Mid+pad);
+            }
+        }
+
+        readonly Battlefield map;
+        readonly List<Line> lines=new();
+        internal readonly List<Batch> Batches=new();
+        readonly HashSet<Vector2> landings=new();
+        readonly List<(Vector2 a,Vector2 b,float width)> steps=new(),nearby=new();
+        readonly List<(Vector2 at,Vector2 edge)> ribs=new();
+        readonly List<(int first,int last)> exposed=new();
+        readonly List<Vector3> crest=new(12);
+        readonly List<Sack> next=new(8);
+
+        internal TrenchBanks(Battlefield map) => this.map=map;
+
+        static void Join(Line branch,Vector2 point,Line trunk,Vector2 a,Vector2 b)
+        {
+            if ((point-Battlefield.NearestOnLine(point,a,b)).sqrMagnitude>JoinRadius*JoinRadius) return;
+            if (!branch.Openings.Contains(point)) branch.Openings.Add(point);
+            if (!trunk.Openings.Contains(point)) trunk.Openings.Add(point);
+        }
+
+        // A sill can be built after the adjoining trench. Only completed
+        // connections remove a bank, irrespective of which side finishes first.
+        void Connect(TrenchHub hub,Cut cut)
+        {
+            if (hub.Plan.Type==Works.Outpost || !hub.Active) return;
+            float reach=hub.Plan.Radius+4;
+            if ((hub.Center-cut.A).sqrMagnitude>reach*reach) return;
+            for (int i=0;i<4;i++)
+            {
+                var p=hub.Port(i);
+                if (Battlefield.DistanceToLine(p,cut.A,cut.B)>JoinRadius || !landings.Add(p)) continue;
+                if (!cut.Run.Openings.Contains(p)) cut.Run.Openings.Add(p);
+                steps.Add((p,hub.Sill(i),StepWidth));
+            }
+        }
+
+        internal void Connect(TrenchHub hub)
+        {
+            if (hub.Plan.Type==Works.Outpost) return;
+            int before=steps.Count;
+            var pad=Vector2.one*(hub.Plan.Radius+4);
+            foreach (var batch in Batches)
+                if (batch.Near(hub.Center-pad,hub.Center+pad))
+                    foreach (var cut in batch.Cuts) Connect(hub,cut);
+            RefreshSteps(before);
+        }
+
+        void RefreshSteps(int before)
+        {
+            for (int i=before;i<steps.Count;i++) Refresh(steps[i].a,steps[i].b);
+        }
+
+        internal void Add(Vector2 a,Vector2 b)
+        {
+            if ((b-a).sqrMagnitude<1e-6f) return;
+            Line run=null;
+            foreach (var line in lines)
+                if (!line.Closed && (line.Points[^1]-a).sqrMagnitude<1e-4f) { run=line; break; }
+            if (run==null)
+            {
+                run=new Line();
+                run.Begin(map,a,b);
+                lines.Add(run);
+            }
+            a=run.Points[^1];
+            if ((b-a).sqrMagnitude<1e-6f) return;
+            int index=run.Points.Count-1;
+            run.Points.Add(b);
+            int before=steps.Count;
+            if (run.Closed && index+1==Skirmish.PostRingSides)
+                foreach (var hub in map.TrenchHubs)
+                {
+                    if (hub.Plan.Type!=Works.Outpost || Mathf.Abs((hub.Center-b).magnitude-Skirmish.PostRadius)>.01f) continue;
+                    run.Ring=true;
+                    run.Front=1;
+                    var foot=hub.Sill(0);
+                    run.Openings.Add(foot);
+                    steps.Add((foot,hub.Center+hub.Normal(0)*1.1f,StepWidth));
+                    break;
+                }
+            var low=Vector2.Min(a,b);
+            var high=Vector2.Max(a,b);
+            foreach (var batch in Batches)
+            {
+                if (!batch.Near(low,high)) continue;
+                foreach (var cut in batch.Cuts)
+                {
+                    var other=cut.Run;
+                    if (other==run) continue;
+                    if (index==0) Join(run,a,other,cut.A,cut.B);
+                    Join(run,b,other,cut.A,cut.B);
+                    if (cut.Index==0) Join(other,cut.A,run,a,b);
+                    if (cut.Index==other.Points.Count-2) Join(other,cut.B,run,a,b);
+                }
+            }
+            var added=new Cut { Run=run,Index=index,Reach=(b-a).magnitude*.5f+JoinRadius };
+            if (Batches.Count==0 || Batches[^1].Cuts.Count==10 || Batches[^1].Cuts[^1].Run!=run)
+                Batches.Add(new Batch { Low=low,High=high });
+            Batches[^1].Cuts.Add(added);
+            Batches[^1].Include(added);
+            foreach (var hub in map.TrenchHubs) Connect(hub,added);
+            Refresh(a,b,run.Ring ? run : null);
+            RefreshSteps(before);
+        }
+
+        void Refresh(Vector2 a,Vector2 b,Line ring=null)
+        {
+            var low=Vector2.Min(a,b);
+            var high=Vector2.Max(a,b);
+            foreach (var batch in Batches)
+            {
+                if (batch.Cuts[0].Run!=ring && !batch.Near(low,high)) continue;
+                foreach (var cut in batch.Cuts)
+                {
+                    if (cut.Run!=ring && Battlefield.DistanceToLine(cut.Mid,a,b)>cut.Reach) continue;
+                    Survey(cut);
+                    batch.Include(cut);
+                }
+            }
+        }
+
+        void Survey(Cut cut)
+        {
+            var run=cut.Run;
+            int i=cut.Index;
+            var a=cut.A;
+            var b=cut.B;
+            float length=(b-a).magnitude;
+            var dir=(b-a)/length;
+            var left=Vector2.Perpendicular(dir);
+            var start=Joint(run,i).bank;
+            var end=Joint(run,i+1).bank;
+            if (start==default) start=left;
+            if (end==default) end=left;
+            run.Mid=cut.Mid;
+            run.Reach=length*.5f+(LipHalf+Spill)*Mathf.Max(start.magnitude,end.magnitude)+CrestOuter;
+            var pad=Vector2.one*run.Reach;
+            nearby.Clear();
+            foreach (var batch in Batches)
+                if (batch.Near(run.Mid-pad,run.Mid+pad))
+                    foreach (var other in batch.Cuts)
+                        if (other!=cut && Battlefield.DistanceToLine(run.Mid,other.A,other.B)<=run.Reach)
+                            nearby.Add((other.A,other.B,CrestOuter));
+            foreach (var step in steps)
+                if (Battlefield.DistanceToLine(run.Mid,step.a,step.b)<=run.Reach) nearby.Add(step);
+
+            next.Clear();
+            for (int side=-1;side<=1;side+=2)
+            {
+                float span=length+Vector2.Dot(end-start,dir)*side*LipHalf;
+                if (span<=0) continue;
+                FindRibs(a,b,start*side,end*side,span,nearby,null,ribs,exposed);
+                foreach (var (first,last) in exposed)
+                {
+                    float from=(float)first/(ribs.Count-1), to=(float)last/(ribs.Count-1);
+                    if (run.Ring && side==run.Front)
+                    {
+                        RingRim(next,map,run,a,b,left*side,i,from,to);
+                        continue;
+                    }
+                    crest.Clear();
+                    for (int j=first;j<=last;j++)
+                    {
+                        var (at,edge)=ribs[j];
+                        var lip=Crest(run.Seed,(int)Hash(at+edge*LipHalf));
+                        var p=at+edge*lip.width;
+                        crest.Add(p.World(map.RootHeight(p,lip.height)));
+                    }
+                    Parapet(next,crest,run,dir,left*side,span*(to-from),side==run.Front,i,side);
+                }
+            }
+            cut.Reach=run.Ring ? Mathf.Max(run.Reach,CutReach+LipHalf+length) : run.Reach;
+            map.SetBank(cut,next);
         }
 
         internal static uint Hash(Vector2 p) =>
@@ -155,7 +370,12 @@ namespace Siltline
             for (int row=0;row<3;row++)
             for (int k=0;k<2;k++)
             {
-                float t=.25f+k*.5f-(row%2)*.15f;
+                // DigPost starts at guard 1. Each pair of chords runs from
+                // guard to guard. Step the four base bags up to three and
+                // then two between them, leaving a firing notch at each end.
+                int slot=2*(i&1)+k;
+                if (row>0 && slot==0 || row==2 && slot==3) continue;
+                float t=k*.5f+(row==1 ? 0 : .25f);
                 if (t<from || t>to) continue;
                 float lip=LipHalf-.035f*row;
                 var spot=(a+b)*.5f+(b-a)*((t-.5f)*(1+lip/Skirmish.PostRadius))+outward*lip;
