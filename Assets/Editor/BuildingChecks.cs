@@ -201,8 +201,10 @@ namespace Siltline.Editor
             int closer=Choose(edge);
             Require((edge-p.Aperture).sqrMagnitude>p.RangeSquared && closer>=0 && house.Holders[closer]==null &&
                 (edge-house.Window(closer)).sqrMagnitude<=p.RangeSquared,"covered target prevented an in-range rifle shot");
+            p.Wound(false,tick);
             p.Step(map,++tick);
-            Require(p.Relief==closer && house.Holders[old]==p && !p.CanShoot,"lost the claim or fired while moving");
+            Require(p.Health==Condition.Injured && p.Relief==closer && house.Holders[old]==p && !p.CanShoot,
+                "injured rifleman ignored the order, lost the claim or fired while moving");
             team.DirectFire(tick,hold:true);
             for (int i=0;i<100 && p.Post==old;i++) p.Step(map,++tick);
             house.Census();
@@ -502,6 +504,7 @@ namespace Siltline.Editor
             arrival.Position=arrival.Previous=house.Door;
             Require(arrival.Hold(map,house,1) && house.IsRoof(arrival.Post),"missing second watch");
             arrival.Step(map,++tick);
+            if (side<0) p.Wound(false,tick);
             p.Strain=.8f;
             p.Cover(tick);
             p.Hear(new Sighting(enemy.Key,tick,"Flank",house.Center-normal*30,normal,Role.Line));

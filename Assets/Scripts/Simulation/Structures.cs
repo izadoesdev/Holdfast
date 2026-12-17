@@ -1346,7 +1346,7 @@ namespace Siltline
         }
 
         bool CanChangeWatch(int tick) =>
-            Building.CanAdapt && Health==Condition.Fit && PostedAt==null && Team.Work==null && Target==null &&
+            Building.CanAdapt && Mobile && PostedAt==null && Team.Work==null && Target==null &&
             (!Ducked || tick>=alarmUntil) && Strain<.3f && tick>=FireUntil && tick>=ThrowUntil;
 
         void Watch(Battlefield map,int tick)
@@ -1373,7 +1373,7 @@ namespace Siltline
             }
             else
             {
-                if (tick<nextWatch || UnderFire(tick)) return;
+                if (Health!=Condition.Fit || tick<nextWatch || UnderFire(tick)) return;
                 nextWatch=tick+40+Key%23;
             }
             int other=Building.Round(this,map,tick,report);
