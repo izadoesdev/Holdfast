@@ -372,7 +372,7 @@ namespace Siltline
         // Finished sandbag walls, wire and tank traps, for the view and the chart.
         public readonly List<(Works type, Vector2 a, Vector2 b, int side)> Defences = new List<(Works, Vector2, Vector2, int)>();
         // BlockLine also receives the laid portions of unfinished walls.
-        internal const float BagHeight=1.15f, BagMargin=2;
+        internal const float BagHeight=1.15f, BagHalfWidth=.228f, BagMargin=2;
         internal readonly List<(Vector2 at,Vector2 axis,float half,float ground)> Sandbags=new();
         internal readonly List<(int first,int end,Vector2 low,Vector2 high)> BagRuns=new();
         Vector2 lastBagEnd;
@@ -385,7 +385,7 @@ namespace Siltline
         {
             internal float Top;
             internal readonly float Ceiling;
-            internal (Structure building,float top)[] Walls;
+            internal (Structure building,float top,int bag)[] Walls;
             float silhouette, canopy;
             internal SightCell(float ceiling)
             {
@@ -397,6 +397,20 @@ namespace Siltline
             internal float Silhouette { get=>silhouette; set { silhouette=value; Update(); } }
             internal float Canopy { get=>canopy; set { canopy=value; Update(); } }
             internal readonly float Obstacle => Mathf.Max(canopy,silhouette);
+            internal void AddWall((Structure building,float top,int bag)[] wall)
+            {
+                // One shared entry for every cell touched by this object, except overlaps.
+                if (Walls==null) Walls=wall;
+                else
+                {
+                    var building=wall[0].building;
+                    int i=building==null ? Walls.Length : 0;
+                    while (i<Walls.Length && Walls[i].building!=building) ++i;
+                    if (i==Walls.Length) Array.Resize(ref Walls,i+1);
+                    Walls[i]=wall[0];
+                }
+                Update();
+            }
             internal void Update()
             {
                 Top=Mathf.Max(Ceiling,Obstacle);
@@ -716,25 +730,25 @@ namespace Siltline
         void Silhouette(Structure b)
         {
             float top=Natural(b.Center)+(b.Collapsed ? 1.1f : b.Model=="Ruin" ? 2 : b.WallHeight);
-            var wall=new[]{(building:b,top)};
+            var wall=new[]{(building:b,top,bag:-1)};
             foreach (var point in b.FootprintCells())
             {
                 if (!Size.Inside(point)) continue;
-                ref var cell=ref EditSight((int)point.y*Width+(int)point.x);
-                // Share the same entry unless two footprints touch this cell.
-                if (cell.Walls==null || cell.Walls.Length==1 && cell.Walls[0].building==b) cell.Walls=wall;
-                else
-                {
-                    int i=Array.FindIndex(cell.Walls,w=>w.building==b);
-                    if (i<0)
-                    {
-                        i=cell.Walls.Length;
-                        Array.Resize(ref cell.Walls,i+1);
-                    }
-                    cell.Walls[i]=wall[0];
-                }
-                cell.Update();
+                EditSight((int)point.y*Width+(int)point.x).AddWall(wall);
             }
+        }
+
+        void BagSilhouette(int index)
+        {
+            var bag=Sandbags[index];
+            var wall=new[]{(building:(Structure)null,top:bag.ground+BagHeight+.001f,bag:index)};
+            float dx=Mathf.Abs(bag.axis.x), dz=Mathf.Abs(bag.axis.y);
+            var extent=new Vector2(dx*bag.half+dz*BagHalfWidth,dz*bag.half+dx*BagHalfWidth)+Vector2.one*.001f;
+            var low=bag.at-extent;
+            var high=bag.at+extent;
+            for (int z=Mathf.Max(0,Mathf.FloorToInt(low.y));z<=high.y && z<Height;z++)
+            for (int x=Mathf.Max(0,Mathf.FloorToInt(low.x));x<=high.x && x<Width;x++)
+                EditSight(z*Width+x).AddWall(wall);
         }
 
         public void Rubble(Structure b)
@@ -1120,7 +1134,8 @@ namespace Siltline
                 var p=new Vector2((float)x,(float)y);
                 if (cell.Walls!=null)
                     foreach (var wall in cell.Walls)
-                        if (wall.top>h && wall.building!=from && wall.building!=into && wall.building.Contains(p)) return false;
+                        if (wall.top>h && (wall.building==null ? ShotPath.CrossesBag(this,wall.bag,a.World(start),b.World(end)) :
+                            wall.building!=from && wall.building!=into && wall.building.Contains(p))) return false;
                 if (cell.Obstacle>h && !AtWindow(from,p) && !AtWindow(into,p)) return false;
                 if (cell.Ceiling > h && Elevation(p) > h) return false;
             }
@@ -1203,8 +1218,8 @@ namespace Siltline
                     // A facade can share a cell with the pavement outside it.
                     if (!terrainOnly && cell.Walls!=null)
                         foreach (var wall in cell.Walls)
-                            if (wall.top>low && wall.building!=from && wall.building!=into &&
-                                wall.building.Crosses(Point(enter),Below(wall.top))) return false;
+                            if (wall.top>low && (wall.building==null ? ShotPath.CrossesBag(this,wall.bag,a.World(start),b.World(end)) :
+                                wall.building!=from && wall.building!=into && wall.building.Crosses(Point(enter),Below(wall.top)))) return false;
                     if (top>low)
                     {
                         var p=Point(enter);
@@ -1380,9 +1395,6 @@ namespace Siltline
                 if (!Size.Inside(p, .5f)) continue;
                 if (type == Works.Wire) { Routes.Block(p, .8f, Travel.Foot); continue; }
                 Routes.Block(p, type == Works.TankTraps ? 1.5f : 1.9f, Travel.Wheel);
-                if (type != Works.Sandbags) continue;
-                ref var cell=ref EditSight((int)p.y*Width+(int)p.x);
-                cell.Silhouette=Mathf.Max(cell.Silhouette,Natural(p)+BagHeight);
             }
             if (type != Works.Sandbags) return;
             var span=b-a;
@@ -1396,6 +1408,7 @@ namespace Siltline
                 var at=a+span*((i+.5f)/count);
                 int index=Sandbags.Count;
                 Sandbags.Add((at,axis,half,Natural(at)));
+                BagSilhouette(index);
                 // LayWall may finish a connected run in many small increments.
                 if (index==0 || i==0 && a!=lastBagEnd || index-BagRuns[^1].first>=16)
                     BagRuns.Add((index,index+1,at-pad,at+pad));

@@ -1234,7 +1234,13 @@ namespace Siltline.Editor
             target.Position=at+Vector2.right*18;
             target.Stance=Stance.Prone;
             var center=at+Vector2.right*9;
+            var near=center-Vector2.right*.25f;
+            var far=center+Vector2.right*.25f;
+            Check(map.ClearSight(at,1.59f,far,.12f),"an open grenade sight line was blocked");
             map.Fence(Works.Sandbags,center-Vector2.up*4,center+Vector2.up*4);
+            Check(map.ClearSight(at,1.59f,near,.12f) && map.ClearSight(near,.12f,at,1.59f) &&
+                !map.ClearSight(at,1.59f,far,.12f) && !map.ClearSight(far,.12f,at,1.59f),
+                "the sandbag sight cell hid a grenade on the near side or exposed the far side");
             var from=at.World(Skirmish.BodyHeight(map,rifle));
             var low=target.Position.World(Skirmish.BodyHeight(map,target));
             var shot=game.StageShot(rifle,target);
@@ -1266,6 +1272,9 @@ namespace Siltline.Editor
                 (back.Point-P(.3f,.228f)).sqrMagnitude<.000001f && ShotPath.First(map,a,b,true).Passed &&
                 ShotPath.First(map,P(2.45f,-1),P(2.45f,1)).Anchored,
                 "the last rotated segment lost a face, the barrel margin or overhead clearance");
+            Check(!map.ClearSight(a.Ground(),1,b.Ground(),1) &&
+                map.ClearSight(P(.62f,-4).Ground(),1,P(.62f,4).Ground(),1),
+                "sight and fire disagreed at the end of a rotated wall");
         }
 
         static void ObstructedFire(Vale flat,Vector2 at)

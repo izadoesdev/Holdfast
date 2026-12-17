@@ -58,6 +58,13 @@ namespace Siltline
 
         internal static float PoseRadiusSquared(Structure b) => (b.Half+Vector2.one*2).sqrMagnitude;
 
+        internal static bool CrossesBag(Battlefield map,int index,Vector3 from,Vector3 to)
+        {
+            var path=new ShotPath { Time=1 };
+            var bag=map.Sandbags[index];
+            return path.OrientedBox(from,to,bag.at,bag.axis,bag.ground,bag.half,Battlefield.BagHalfWidth,Battlefield.BagHeight);
+        }
+
         internal static ShotPath Toss(Battlefield map,Vector3 from,Vector3 to,Vector3 bend,
             List<Structure> candidates=null,List<Person> hulls=null)
         {
@@ -126,7 +133,7 @@ namespace Siltline
                     float reach=bag.half+Battlefield.BagMargin;
                     if (near.sqrMagnitude>reach*reach) continue;
                     Anchored=true;
-                    if (!OrientedBox(from,to,bag.at,bag.axis,bag.ground,bag.half,.228f,Battlefield.BagHeight)) continue;
+                    if (!OrientedBox(from,to,bag.at,bag.axis,bag.ground,bag.half,Battlefield.BagHalfWidth,Battlefield.BagHeight)) continue;
                     Ground=true;
                     Wall=null;
                     Contact=null;
