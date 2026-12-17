@@ -7760,11 +7760,15 @@ namespace Siltline
                     null : "Station orders did not block the expected edge");
                 Require(hud.HasPanelControl(Action.Fleet,truck)==(site==home) ? null : "Convoy offered at the wrong base");
             }
+            void PressRight(Vector2 at)
+            {
+                var state=new UnityEngine.InputSystem.LowLevel.MouseState { position=at };
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+            }
             IEnumerator CancelRow(Action row,int id=truck)
             {
                 var at=hud.ControlCenter(row,id);
-                var state=new UnityEngine.InputSystem.LowLevel.MouseState { position=at };
-                UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+                PressRight(at);
                 yield return null;
                 Point(mouse,at);
                 yield return null;
@@ -7936,7 +7940,7 @@ namespace Siltline
             var axis=field.Rig.Right;
             var patch=game.OpenField(axis,p=>p.x>95 && p.y>95,district:true);
             var hidden=game.Groups[game.StageCheck(1,Role.Hauler,patch).Id];
-            foreach (int side in new[]{-1,1})
+            IEnumerator Dock(int side)
             {
                 field.Rig.Frame(home.Position-axis*(side<0 ? 28*lens.aspect*.31f : 0),28);
                 Point(mouse,new Vector2(8,24));
@@ -7945,6 +7949,10 @@ namespace Siltline
                 field.Act(Action.Base,0);
                 yield return null;
                 yield return posed;
+            }
+            foreach (int side in new[]{-1,1})
+            {
+                yield return Dock(side);
                 field.Rig.Frame(field.View.Anchor(hidden).Ground()-axis*(side*80*lens.aspect*.35f),80);
                 yield return null;
                 yield return posed;
@@ -7969,6 +7977,82 @@ namespace Siltline
                 yield return Click(mouse,plate);
                 Require(field.Selection.Contains(game.Groups[visible.Id]) && field.Selection.Contains(hidden)!=open ?
                     null : "Double-click ignored drawer occlusion or recovery");
+            }
+
+            var team=game.Groups[game.StageCheck(1,Role.AntiArmor,patch-axis*7).Id];
+            var vehicle=game.StageCheck(-1,Role.IFV,patch+axis*7).Leader;
+            game.AdvancePoseClock();
+            field.Act(Action.Group,team.Id);
+            var beforeRelease=(team.Issued,field.Marker);
+            Vector3 VehiclePixel()
+            {
+                Require(field.View.DisplayedAlpha(vehicle.Key,out var body)>0 && field.View.InSight.Contains(vehicle.Key) ?
+                    null : "No visible vehicle behind the panel");
+                return lens.WorldToScreenPoint(body+Vector3.up);
+            }
+            IEnumerator ReleaseOverVehicle()
+            {
+                var pixel=VehiclePixel();
+                Require(hud.LayoutCurrent && hud.Exposed(pixel) && hud.Hit(pixel,out _).action==Action.Ground ?
+                    null : "Vehicle still covered on release");
+                Point(mouse,pixel);
+                yield return null;
+                Require(field.First==team && !field.Aiming && (team.Issued,field.Marker)==beforeRelease ?
+                    null : "Releasing over a vehicle after a layout change issued an order");
+            }
+            foreach (int side in new[]{-1,1})
+            {
+                yield return Dock(side);
+                field.Rig.Frame(vehicle.Position-axis*(side*18*lens.aspect*.35f),18);
+                yield return null;
+                yield return posed;
+                Require(!hud.Exposed(VehiclePixel()) ? null : "Vehicle missed station edge "+side);
+                PressRight(hud.ControlCenter(Action.Back));
+                yield return null;
+                yield return Escape();
+                yield return ReleaseOverVehicle();
+            }
+
+            field.Rig.Frame(patch+axis*4,20);
+            yield return null;
+            yield return posed;
+            var grass=patch+axis*3+field.Rig.North*4;
+            IEnumerator Aim()
+            {
+                PressRight(lens.WorldToScreenPoint(grass.World(game.Map.Elevation(grass))));
+                yield return null;
+                Require(field.Aiming ? null : "Fresh ground press did not start a gesture");
+            }
+            var scale=field.Prefs.HudScale;
+            int previous=scale.Selected;
+            var resized=new RenderTexture(844,390,24);
+            try
+            {
+                foreach (bool resize in new[]{false,true})
+                {
+                    yield return Aim();
+                    if (resize) CaptureTarget(lens,resized);
+                    else scale.Choose(previous==0 ? scale.Labels.Length-1 : 0);
+                    // Finish the redraw before Update can see the size mismatch.
+                    hud.SetVerticesDirty();
+                    Canvas.ForceUpdateCanvases();
+                    yield return ReleaseOverVehicle();
+                }
+                yield return Aim();
+                field.Act(Action.Menu);
+                yield return Escape();
+                yield return ReleaseOverVehicle();
+                yield return Aim();
+                Point(mouse,field.Pointer);
+                yield return null;
+                Require(!field.Aiming && team.Issued==beforeRelease.Issued+1 ? null : "Fresh move failed after the menu");
+            }
+            finally
+            {
+                scale.Choose(previous);
+                CaptureTarget(lens,target);
+                resized.Release();
+                Destroy(resized);
             }
         }
 

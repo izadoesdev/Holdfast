@@ -456,10 +456,19 @@ namespace Siltline
         }
 
         float? BattleScale => play.Modal ? null : play.Prefs.HudScale.Factor;
-        (Vector2 size,float? scale,Rect viewport,Panel menu,bool air,bool supply) drawnAt;
-        (Vector2,float?,Rect,Panel,bool,bool) LayoutKey =>
-            (rectTransform.rect.size,BattleScale,play.Rig?.Lens.pixelRect ?? default,play.Menu,play.InAir,SupplyOpen);
+        (Vector2 size,float? scale,Rect viewport,Panel menu,bool air,bool supply,Action panel) drawnAt;
+        (Vector2,float?,Rect,Panel,bool,bool,Action) LayoutKey =>
+            (rectTransform.rect.size,BattleScale,play.Rig?.Lens.pixelRect ?? default,play.Menu,play.InAir,SupplyOpen,OpenPanel);
         internal bool LayoutCurrent => drawnAt.viewport.width>=2 && drawnAt.viewport.height>=2 && drawnAt==LayoutKey;
+
+        // A redraw between input samples can replace the layout that took the press.
+        bool layoutChanged;
+        internal bool BeginPointerFrame(bool captured)
+        {
+            bool stale=layoutChanged && (captured || dragTruck!=null);
+            layoutChanged=false;
+            return !stale && LayoutCurrent;
+        }
 
         void MeasureScreen(Vector2 resolution,float? battleScale)
         {
@@ -476,7 +485,11 @@ namespace Siltline
             if (!play) return;
             // Resolve against the same complete layout and scale that received input.
             hover=Hit(play.Pointer,out bool fieldLabel);
-            if (!LayoutCurrent) hover=(Action.Ground,0);
+            if (!LayoutCurrent)
+            {
+                layoutChanged=true;
+                hover=(Action.Ground,0);
+            }
             drawnAt=LayoutKey;
             bool pointerOnPanel=hover.action!=Action.Ground && !fieldLabel;
             hits.Clear();

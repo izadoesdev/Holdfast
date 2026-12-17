@@ -925,8 +925,7 @@ namespace Siltline
                 (!mouse.leftButton.isPressed && !mouse.leftButton.wasReleasedThisFrame)))
                 ReleasePointer();
             var hit = hud.Hit(Pointer,out bool fieldLabel);
-            // A resized canvas has no valid targets until the next HUD draw.
-            bool currentLayout=hud.LayoutCurrent;
+            bool currentLayout=hud.BeginPointerFrame(Aiming || Dragging || draggingMap || Rig.Grabbing || airDragging);
             if (!currentLayout)
             {
                 ReleasePointer();
