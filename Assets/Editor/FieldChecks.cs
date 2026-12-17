@@ -1300,6 +1300,14 @@ namespace Siltline.Editor
             screened.VisibleEnemies(1,samples);
             Require(samples.Count==opponents.People.Length && Array.TrueForAll(opponents.People,
                 p=>p.Witness?.Team==observers),"a blocked squad masked a scout's clear view");
+            foreach (var subject in opponents.People)
+            {
+                var first=screened.Teams(1).Where(team=>!team.Safe && !team.Isolated)
+                    .SelectMany(team=>team.People).FirstOrDefault(p=>p.Mobile &&
+                        new Look(p,screened.Ticks,true).Sees(screened.Map,subject,retainWitness:false));
+                Require(subject.Witness==first && subject.LiveWitness==null,
+                    "the preview reordered ground witnesses or retained a new contact");
+            }
             screened.Map.BlockSite(center+Vector2.up*22,6,8);
             screened.Tick();
             screened.VisibleEnemies(1,samples);

@@ -989,6 +989,8 @@ namespace Siltline
         int indexed=-1, visibleAt=-1, visibleSide;
         List<Person> visible => Picture(Viewer).Contacts;
         readonly List<Look> observers=new(128);
+        readonly List<(Vector2 min,Vector2 max,int end)> observerBounds=new(32);
+        bool observersReady;
         // Remember the sight and sound of an event when it happens, even if
         // several ticks pass before the next frame. Only Versus needs both.
         sealed class BattlePicture
@@ -1143,7 +1145,7 @@ namespace Siltline
         }
 
         // Events and live contacts share one uninterrupted witness history.
-        bool Visible(Person enemy,List<Look> batch=null,bool record=true)
+        bool Visible(Person enemy,bool batch=false,bool record=true)
         {
             bool seen=FindWitness(enemy,batch);
             if (record) enemy.LiveWitness=enemy.Witness;
@@ -1152,7 +1154,7 @@ namespace Siltline
 
         // A single clear view is sufficient. Try the previous witness first.
         // Sorting by distance used to exclude a farther, unobstructed observer.
-        bool FindWitness(Person enemy,List<Look> batch)
+        bool FindWitness(Person enemy,bool batch)
         {
             var prior=enemy.LiveWitness;
             enemy.Witness=prior;
@@ -1167,26 +1169,47 @@ namespace Siltline
             var point=enemy.Aperture;
             // Only the camera's uninterrupted sweep can share observers.
             // Events between moves still need a fresh look at that instant.
-            if (batch==null || batch.Count==0)
+            if (!batch || !observersReady)
             {
                 foreach (var team in Teams(side))
                 {
                     if (team.Isolated || team.Safe) continue;
+                    int start=observers.Count;
+                    var min=Vector2.positiveInfinity;
+                    var max=Vector2.negativeInfinity;
                     foreach (var p in team.People)
                     {
                         if (!p.Mobile) continue;
                         var look=new Look(p,Ticks,true);
-                        if (batch!=null) batch.Add(look);
+                        if (batch)
+                        {
+                            // Bound actual apertures and sight bonuses. Pad rounded edges outwards.
+                            var reach=Vector2.one*(look.Radius+.01f);
+                            min=Vector2.Min(min,look.Eye-reach);
+                            max=Vector2.Max(max,look.Eye+reach);
+                            observers.Add(look);
+                        }
                         else if (look.TryWitness(Map,enemy,prior,point,ref exposure)) return true;
                     }
+                    if (observers.Count>start) observerBounds.Add((min,max,observers.Count));
                 }
+                if (batch) observersReady=true;
             }
-            if (batch!=null)
+            if (batch)
             {
                 // Only the prior witness can retain sight beyond its radius.
-                foreach (var look in batch)
-                    if (DistanceSquared(look.Eye,point)<=look.Radius*look.Radius &&
-                        look.TryWitness(Map,enemy,prior,point,ref exposure)) return true;
+                int first=0;
+                foreach (var (min,max,end) in observerBounds)
+                {
+                    if (point.x>=min.x && point.x<=max.x && point.y>=min.y && point.y<=max.y)
+                        for (int i=first;i<end;i++)
+                        {
+                            var look=observers[i];
+                            if (DistanceSquared(look.Eye,point)<=look.Radius*look.Radius &&
+                                look.TryWitness(Map,enemy,prior,point,ref exposure)) return true;
+                        }
+                    first=end;
+                }
             }
             return false;
         }
@@ -1198,12 +1221,14 @@ namespace Siltline
         {
             picture.Contacts.Clear();
             observers.Clear();
+            observerBounds.Clear();
+            observersReady=false;
             foreach (var team in Teams(-side))
                 if (!team.Isolated && !team.Safe)
                     foreach (var p in team.People)
                     {
                         if (p.Recovered || p.WreckExpired(Ticks) || Ticks<p.NextLook) continue;
-                        if (Visible(p,observers,record)) picture.Contacts.Add(p);
+                        if (Visible(p,batch:true,record:record)) picture.Contacts.Add(p);
                         // A new view need not produce a target or even a report.
                         else if (record) p.NextLook=Ticks+1;
                     }
