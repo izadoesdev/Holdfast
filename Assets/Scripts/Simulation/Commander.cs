@@ -1220,7 +1220,9 @@ namespace Siltline
                 if (townMatch)
                 {
                     if (posts<=towns.Count) Need(Role.Line,line+1);
-                    Need(Role.AFV);
+                    // A scout car can help a threatened town, but it cannot
+                    // occupy an empty street. Send the walking teams first.
+                    if (sawArmor>0 || reportedContacts.Count>0) Need(Role.AFV);
                     if (fieldPatients>0) Need(Role.Medic);
                     if (sawArmor>0) Need(Role.Tank);
                     // A town requires a pair on different streets. Give each
@@ -1234,6 +1236,7 @@ namespace Siltline
                         Need(Role.Guard,2);
                         Need(Role.AntiArmor,towns.Count-guard);
                     }
+                    Need(Role.AFV);
                     Need(Role.IFV);
                     FieldSupport();
                     Need(Role.Mortar);

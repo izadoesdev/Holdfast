@@ -2916,7 +2916,8 @@ namespace Siltline.Editor
                     Require(error==null,"Could not muster retry groups: "+error);
                 }
 
-                int tick=1;
+                // A pair without a spare does not set out in the first five minutes.
+                int tick=5*60*Production.TicksPerSecond+1;
                 void Review(int elapsed,bool followOrders=false)
                 {
                     if (followOrders)
