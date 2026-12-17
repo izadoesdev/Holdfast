@@ -141,12 +141,14 @@ namespace Siltline
                 for (int j=0;j<house.Holders.Length;j++)
                 {
                     float d=(house.Post(j)-latest.Value.Position).sqrMagnitude;
-                    if (!house.Available(j) || d>=nearest) continue;
+                    if (d>=nearest) continue;
                     nearest=d;
                     window=j;
                 }
+                // Keep the reported opening even after damage. Through will
+                // reject it instead of crediting a different window as cover.
                 if (window<0) continue;
-                var outside=house.Window(window)+house.Facing(window)*9;
+                var outside=house.Port(window)+house.Facing(window)*9;
                 townReports[i]=(Vector2.MoveTowards(center,outside,CheckpointRadius),house,window,
                     desk.IsContact(latest.Value,now));
             }
@@ -218,32 +220,32 @@ namespace Siltline
             return map.Routes.Nearest(Departure(g),Travel.Foot,out var start,4) && map.Routes.Reachable(start,b.Door,Travel.Foot);
         }
 
-        bool Watches(int index,Vector2 from,float height,Structure post=null)
+        bool Watches(int index,Vector2 from,Group unit)
         {
             var (point,house,window,_)=townReports[index];
             if (!point.HasValue) return true;
-            if (house!=null && !house.Faces(window,from)) return false;
-            return map==null || map.ClearView(from,height,house?.Window(window) ?? point.Value,
-                1.6f+(house==null ? 0 : house.Floor+house.Storey(window)),Planning,post,house);
+            var stance=from==unit.Position ? unit.Reports[unit.LeaderSlot].Stance : Stance.Stand;
+            float height=Skirmish.BodyHeight(map,from,unit.Stats.Human,stance);
+            if (house!=null) return Look.Through(map,house,window,from,height,planning:Planning);
+            return map==null || map.ClearView(from,height,point.Value,Skirmish.BodyHeight(map,point.Value,true,Stance.Stand),Planning);
         }
 
         bool Watches(int index,Structure b,Group crew=null)
         {
             var (point,house,window,_)=townReports[index];
             if (!point.HasValue) return true;
-            var target=house?.Window(window) ?? point.Value;
+            float height=house==null ? Skirmish.BodyHeight(map,point.Value,true,Stance.Stand) : 0;
             for (int i=0;i<b.Holders.Length;++i)
             {
-                if (!b.Available(i) || !b.Faces(i,target)) continue;
-                if (crew!=null && (crew.Position-b.Post(i)).sqrMagnitude>1)
+                if (crew!=null && (crew.Position!=b.Post(i) || crew.Reports[crew.LeaderSlot].Pinned))
                 {
                     bool held=false;
                     foreach (ref readonly var p in crew.Reports)
-                        if (p.Building==b.Id && p.CanReport && !p.EnRoute && now-p.At<CommandPost.Expiry &&
-                            (p.Position-b.Post(i)).sqrMagnitude<=1) { held=true; break; }
+                        if (p.Building==b.Id && p.CanReport && !p.Pinned && !p.EnRoute && now-p.At<CommandPost.Expiry &&
+                            p.Position==b.Post(i)) { held=true; break; }
                     if (!held) continue;
                 }
-                if (Watches(index,b.Window(i),1.6f+b.Floor+b.Storey(i),b)) return true;
+                if (Look.Through(map,b,i,point.Value,height,house,window,planning:Planning)) return true;
             }
             return false;
         }
@@ -254,7 +256,7 @@ namespace Siltline
                 lastTask.TryGetValue(g.Id,out var sent) && sent.tick==now) return false;
             if (g.Garrison>=0) return g.Garrison<buildings.Count && Watches(index,buildings[g.Garrison],g);
             return (g.Position-townReports[index].house.Center).sqrMagnitude<45*45 &&
-                Watches(index,g.Position,g.Stats.Eye);
+                Watches(index,g.Position,g);
         }
 
         // A vehicle covering an entry cannot leave for a second objective
@@ -286,7 +288,7 @@ namespace Siltline
             var point=approach.Value;
             if (map!=null && !map.Routes.NearestReachable(g.Position,point,Travel.Foot,out point,4)) return false;
             return town.Contains(point) && !house.Contains(point) && !ArmourCovers(point) &&
-                Watches(index,point,g.Stats.Eye) && CheckApproach(g,point);
+                Watches(index,point,g) && CheckApproach(g,point);
         }
 
         bool StalledEntry(Group g) => g.Order==Intent.Garrison && g.Target>=0 && g.Held==0 &&
@@ -344,7 +346,7 @@ namespace Siltline
                 var offset=Turn(toward,i*45)*11;
                 if (!map.Routes.NearestReachable(g.Position,town.Center+offset,Travel.Foot,out var at,4) ||
                     !town.Contains(at) || reserve && (at-anchor).sqrMagnitude<9*9 || ArmourCovers(at) ||
-                    blocked is Vector2 failed && SameGoal(at,failed) || !Watches(index,at,g.Stats.Eye)) continue;
+                    blocked is Vector2 failed && SameGoal(at,failed) || !Watches(index,at,g)) continue;
                 float score=Vector2.Dot(offset,toward)+(map.AtEdge(at)?12:0)-
                     (map.OnRoad(at)?8:0)-Danger(at)*4;
                 if (score<=top) continue;
@@ -499,9 +501,9 @@ namespace Siltline
                     if (CoveringHouse(g,index)) continue;
                     for (int turn=0;turn<3;turn++)
                     {
-                        var at=house.Window(window)+Turn(house.Facing(window),turn==0 ? 0 : turn==1 ? 45 : -45)*32;
+                        var at=house.Port(window)+Turn(house.Facing(window),turn==0 ? 0 : turn==1 ? 45 : -45)*32;
                         if (map!=null && !map.Routes.NearestReachable(g.Position,at,Travel.Wheel,out at,6) ||
-                            !Watches(index,at,g.Stats.Eye)) continue;
+                            !Watches(index,at,g)) continue;
                         point=at;
                         break;
                     }
