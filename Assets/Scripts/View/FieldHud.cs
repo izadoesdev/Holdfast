@@ -636,6 +636,9 @@ namespace Siltline
                 hint=Join(work.Label,"  /  ",WorkLabel(work),
                     "  /  Shift-right-click to queue help  /  Delete cancels");
             }
+            if (hint==null && play.Prefs.Hints.Enabled && !pointerOnPanel && !play.Dragging && !play.Aiming &&
+                play.Hovered is Group squad && (uint)play.HoveredMember<squad.Reports.Length)
+                PersonHint(squad,play.HoveredMember);
             if (play.Mode==Tool.Occupy || play.ShowTrench)
             {
                 hint=play.TrenchNeeded==0 ? "Click a dug trench  /  Esc to cancel" :

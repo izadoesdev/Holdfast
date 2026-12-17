@@ -1130,6 +1130,9 @@ namespace Siltline
         float TrafficTop => objectiveBounds.yMax+FollowSpace;
         bool PersonCard => play.SelectedPerson>=0 && play.Selection.Count==1 && play.First.Stats.Human;
         bool ShortCard => !PersonCard && detailGroup==null;
+        const float MemberHeight=46;
+        bool ShowMembers => (ShortCard || PersonCard) && play.Selection.Count==1 &&
+            play.First.Stats.Human && play.First.Reports.Length>0;
         const int RosterTop=DrawerTop+54;
         void Measure()
         {
@@ -1463,20 +1466,22 @@ namespace Siltline
             }
 
             bool support=ShowSupport(first);
+            float fullWidth=Mathf.Min(610,w-Side-36)+20;
             float width,height;
             if (summary)
             {
-                width=support?604:414+TrenchWidth;
+                width=ShowMembers ? fullWidth : support ? 604 : 414+TrenchWidth;
                 height=68;
             }
             else
             {
                 bool singleSquad=play.Selection.Count==1 && first.Stats.Human;
-                width=Mathf.Min(610,w-Side-36)+20;
+                width=fullWidth;
                 height=18+(play.Selection.Count>6 ? 166 : singleSquad ? 160 : 138);
                 if (digControls) height+=OrderHeight;
                 if (PersonCard) height+=20;
             }
+            if (ShowMembers) height+=MemberHeight;
             if (support) height+=SupportHeight;
             if (fireOrder.HasValue) height+=OrderHeight;
             card=new Rect(0,h-height,width,height);
@@ -1492,6 +1497,11 @@ namespace Siltline
             {
                 FireOrders(new Rect(r.x,r.y,r.width,OrderHeight),order.hold,order.suppress,order.target);
                 r.yMin+=OrderHeight;
+            }
+            if (ShowMembers)
+            {
+                r.height-=MemberHeight;
+                Members(new Rect(r.x,r.yMax,r.width,MemberHeight),g);
             }
             if (ShortCard) { SelectionSummary(r,g); return; }
             PanelPlate(r,ink);
@@ -1868,6 +1878,46 @@ namespace Siltline
             }
         }
 
+        void PersonHint(Group g,int i)
+        {
+            ref readonly var p=ref g.Reports[i];
+            var pose=Posture(p);
+            var info=pose==null ? PersonLine(p) : Join(PersonLine(p),"  /  ",pose);
+            var who=Join(PersonName(p),"  /  ",MemberJob(g.Stats.Member(i)));
+            hint=Join(who,"  /  ",info,Join("  /  ",KitLine(p),"  /  ",ReportLabel(p.At)));
+            if (p.LastSuppression>=0) hint=Join(hint,"  /  Last suppressive fire ",Clock(p.LastSuppression));
+        }
+
+        void FacePortrait(Rect frame,Group g,int index)
+        {
+            ref readonly var p=ref g.Reports[index];
+            // Art/bake.py packs the heads in people.LIVERY order. Use the
+            // reported identity, just like the name and rank on this card.
+            var member=g.Stats.Member(index);
+            int slot=InfantryIndex(member.Family)*12+FieldView.Individual.Head(p.Key);
+            Paint(frame,Color.white,new Rect(4+slot%16*128,3204+slot/16*128,120,120));
+        }
+
+        // Keep the same slots under the pointer when switching between personal reports.
+        void Members(Rect row,Group g)
+        {
+            PanelPlate(row,ink);
+            float width=row.width/g.Reports.Length;
+            for (int i=0;i<g.Reports.Length;i++)
+            {
+                ref readonly var p=ref g.Reports[i];
+                var cell=new Rect(row.x+i*width,row.y,width,row.height);
+                bool hot=Hitbox(cell,Action.Person,null,i);
+                bool active=play.SelectedPerson==i;
+                if (hot || active || play.Hovered==g && play.HoveredMember==i) Paint(cell,hot?raised:slate);
+                if (hot) PersonHint(g,i);
+                if (active) Block(cell.x,cell.yMax-3,cell.width,3,amber);
+                FacePortrait(new Rect(cell.x+4,cell.y+6,34,34),g,i);
+                Text(p.Name,cell.x+41,cell.y+14,14,active?amber:white,Type.Heavy,max:width-44);
+                Text(Status(p),cell.x+41,cell.y+31,13,StatusTint(p),max:width-44);
+            }
+        }
+
         // Fire teams of the selected unit: rank, name and what each one is doing.
         void Squad(Rect area,Group g)
         {
@@ -1895,11 +1945,7 @@ namespace Siltline
                     if (hot)
                     {
                         Paint(cell,raised);
-                        var pose=Posture(p);
-                        var info=pose==null ? PersonLine(p) : Join(PersonLine(p),"  /  ",pose);
-                        var who=Join(PersonName(p),"  /  ",MemberJob(g.Stats.Member(i)));
-                        hint=Join(who,"  /  ",info,Join("  /  ",KitLine(p),"  /  ",ReportLabel(p.At)));
-                        if (p.LastSuppression>=0) hint=Join(hint,"  /  Last suppressive fire ",Clock(p.LastSuppression));
+                        PersonHint(g,i);
                     }
                     // Keep each gauge with its rank so it doesn't underline the whole team.
                     if (p.Condition!=Condition.Dead)
@@ -1927,11 +1973,8 @@ namespace Siltline
             ref readonly var p = ref g.Reports[index];
             var frame = new Rect(r.x+8,r.y+8,100,100);
             Shade(frame,raised,slate,true);
-            // Art/bake.py packs the heads in people.LIVERY order. Use the
-            // reported identity, just like the name and rank on this card.
             var member=g.Stats.Member(index);
-            int slot=InfantryIndex(member.Family)*12+FieldView.Individual.Head(p.Key);
-            Paint(frame,Color.white,new Rect(4+slot%16*128,3204+slot/16*128,120,120));
+            FacePortrait(frame,g,index);
             Block(frame.x,frame.yMax-3,frame.width,3,StatusTint(p));
             Hitbox(frame,Action.Frame,"Back to the unit   F");
             StationButton(new Rect(frame.x,frame.yMax+5,frame.width,34),"Unit   F",Action.Frame,0,paper,"Back to the unit   F");
@@ -2070,19 +2113,22 @@ namespace Siltline
                 Support(new Rect(r.x,r.yMax+4,r.width,SupportHeight-4),g);
             }
             TopPlate(r);
-            var details=new Rect(r.xMax-84,r.y+6,78,r.height-12);
-            var hold=new Rect(details.x-76,details.y,76,details.height);
+            var hold=new Rect(r.xMax-82,r.y+6,76,r.height-12);
             var orders=new Rect(hold.x-4-TrenchWidth,hold.y,TrenchWidth,hold.height);
             var name=new Rect(r.x,r.y,orders.x-r.x,r.height);
-            const string help="Show people, supplies and orders";
+            const string help="Click for orders and supplies";
             bool over=Hitbox(name,Action.ToggleUnit,help);
             if (over) Paint(name,slate);
+            var tip=new Vector2(name.xMax-13,name.center.y-3);
+            Stroke(tip+new Vector2(-5,5),tip,2,over?white:quiet);
+            Stroke(tip,tip+new Vector2(5,5),2,over?white:quiet);
+            name.width-=20;
             if (single)
             {
                 Icon(Insignia(g.Role),r.x+12,r.center.y-13,26,UnitTint(g));
                 Text(g.Call,r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-56);
                 string rounds=!support && g.Wounded==0?AmmoReadout(g):null;
-                if (over && rounds!=null) hint=g.Role==Role.Tank?Join(rounds," / ",TankPolicy):UnitStores(g);
+                if (over && rounds!=null) hint=Join(help,"  /  ",g.Role==Role.Tank?Join(rounds," / ",TankPolicy):UnitStores(g));
                 TaskSummary(g,r.x+48,r.y+35,name.width-56,15,rounds:rounds);
             }
             else
@@ -2115,7 +2161,6 @@ namespace Siltline
             }
             if (digControls) TrenchOrders(orders);
             if (!single || orderableUnits>0) TextLink(hold,"Hold   X",Action.Halt,0,paper);
-            TextLink(details,"Details",Action.ToggleUnit,0,ice,help);
         }
 
         void ScoreSummary(float cx)

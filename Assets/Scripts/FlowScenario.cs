@@ -457,8 +457,8 @@ namespace Siltline
             yield return null;
             Check(field.Paused,"clock running");
             int tick=game.Ticks;
-            if (!hud.UnitDetails) yield return FieldClick(Action.ToggleUnit);
             yield return FieldClick(Action.Person);
+            Check(field.SelectedPerson==0 && field.First==unit && !field.Following,"could not inspect the first squad member");
             rig.Frame(game.Towns[2].Center,78);
             var origin=rig.Focus;
             Input(Key.L);

@@ -7208,12 +7208,22 @@ namespace Siltline
             // along, the wheel then zooms on that person, and panning ends it.
             field.Selection.Clear();
             field.Selection.Add(first);
-            field.Act(Action.Person,2);
+            if (hud.UnitDetails) field.Act(Action.ToggleUnit);
+            yield return null;
+            int issued=first.Issued;
+            var member=hud.ControlCenter(Action.Person,2);
+            Point(mouse,member);
+            yield return null;
+            Require(field.SelectedPerson<0 && !hud.UnitDetails && field.First==first ? null : "Hover changed the squad view");
+            yield return Click(mouse,hud.ControlCenter(Action.Person,0),sameFrame:true);
+            Require(field.SelectedPerson==0 && hud.ControlCenter(Action.Person,2)==member ? null : "Inspection moved the roster");
+            yield return Click(mouse,member);
             for (int i=0;i<40;i++) yield return null;
-            Require(!field.Following && field.SelectedPerson==2 ? null : "a name on the card started following");
-            field.Act(Action.Inspect,2);
+            Require(!field.Following && field.SelectedPerson==2 && field.First==first && first.Issued==issued
+                ? null : "Switching soldiers changed the order, squad or follow mode");
+            yield return PressKey(UnityEngine.InputSystem.Key.I);
             for (int i=0;i<60;i++) yield return null;
-            Require(field.Following && field.Rig.Span<8 ? null : $"I did not ride along (span {field.Rig.Span:F1})");
+            Require(field.Following && field.SelectedPerson==2 && field.Rig.Span<8 ? null : $"I did not ride along (span {field.Rig.Span:F1})");
             var rider=game.FriendlyMotion(first,2,1).Position;
             field.Rig.Steer(1/60f,new CameraInput{ Wheel=-3, Pointer=new Vector2(40,40) });
             for (int i=0;i<40;i++) yield return null;

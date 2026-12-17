@@ -160,8 +160,9 @@ Press **Z** to cycle building tabs. **R** cycles through **Infantry**,
 **Vehicles** and **Support**, then closes the panel.
 Use the numbers shown on the cards. While placing a building, **R** turns it
 90 degrees. Press **Esc** to cancel placement before opening Recruit.
-Open **Details** on a unit card to find **Focus** and **Follow**.
-Select a name to inspect a person and **Unit** to return.
+Select a squad to see its soldiers. Hover for a report or click any portrait
+to inspect that person. Press **I** to follow them or **F** to frame the squad.
+Click the unit name to expand its orders and supplies.
 
 **Space** or the **Pause** button stops the clock for orders. Choose **0.5×,
 1×, 2×, 3× or 4×** beside the clock, or press **[** to slow down

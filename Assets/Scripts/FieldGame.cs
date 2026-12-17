@@ -96,6 +96,7 @@ namespace Siltline
         public bool OverHud { get; private set; }
         public bool Boxing => Dragging && Mode == Tool.Select && (Pointer-DragStart).sqrMagnitude > Prefs.Drag.Value*Prefs.Drag.Value;
         public Group Hovered { get; private set; }
+        internal int HoveredMember { get; private set; } = -1;
         public Structure HoveredStructure { get; private set; }
         // Buildings whose roofs are lifted: the one under the cursor and those
         // the selected units hold or are heading for.
@@ -995,6 +996,7 @@ namespace Siltline
             else if (Root==Panel.Field && !InAir && !hud.SupplyOpen) Rig.RefitField();
             WorldMouse = currentLayout ? Rig.Intersect(Pointer) : Rig.Focus;
             bool selecting = !wasModal && !InAir && Mode == Tool.Select;
+            HoveredMember=-1;
             Hovered = !selecting ? null :
                 fieldLabel && hit.action == Action.Unit ? Game.OwnGroups[hit.value] : OverHud ? null : Pick(Pointer);
             Conversion=Mode==Tool.Build && Plan.Adaptable && !OverHud && !wasModal ? StructureUnder(Dragging?DragStart:Pointer) : null;
@@ -1476,7 +1478,11 @@ namespace Siltline
             if (drawers.Aid) Act(Action.Aid);
             if (drawers.Build) Act(Action.Build);
             if (drawers.Traffic) Act(Action.Traffic);
-            if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,First.FollowSlot(Following ? SelectedPerson : -1));
+            if (k.iKey.wasPressedThisFrame && First != null)
+            {
+                bool inspected=!Following && (uint)SelectedPerson<First.Reports.Length && First.Reports[SelectedPerson].CanFollow;
+                Act(Action.Inspect,inspected ? SelectedPerson : First.FollowSlot(Following ? SelectedPerson : -1));
+            }
         }
 
         void ClockKeys(Keyboard k,ref bool pauseRequested)
@@ -2841,6 +2847,7 @@ namespace Siltline
                     float dist = (point-(Vector2)pos).sqrMagnitude;
                     if (dist >= best || dist > reach*reach || !hud.Exposed(pos)) continue;
                     nearest = g;
+                    HoveredMember=!Rig.Wide && g.Stats.Human ? m : -1;
                     best = dist;
                 }
             }

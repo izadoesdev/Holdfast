@@ -122,9 +122,13 @@ field to zoom. **Q** and **E** turn the view unless you're placing a
 building. **Backtick** shows the whole district. Click or drag on the
 small map to move the view.
 
-Press **F** to center on your selection. Open **Details** on the unit
-card and click a name to inspect that person. Press **I** to follow a
-person and again to follow the next. Pan to stop following.
+Select a squad to see each soldier’s name and status. Hover over a portrait
+or a soldier up close to read their report. Click a portrait to see that
+soldier’s local picture. Click another to switch. Orders still go to the squad.
+
+Press **I** to follow the inspected soldier or the squad leader, then **I**
+again to cycle. Pan to stop following. **Esc** leaves the personal view
+and **F** centers on your selection.
 
 ## Selecting and moving
 
@@ -340,7 +344,7 @@ Units observe and fire on their own. The map can lag behind events.
 While an enemy is in sight, its marker follows it. When sight breaks,
 the marker returns to the last radio report and ages into a question mark.
 A red frame on a unit means contact.
-Open **Details** to read the latest report. **Auto** on a squad's stance
+Click the unit name to expand orders and supplies. **Auto** on a squad's stance
 controls lets people choose a stance again.
 
 Select a team and open the district map with **M** to see its reach.
@@ -482,7 +486,7 @@ cards. **Num** means the numeric keypad.
 | Double-click | Field | Select visible units of the same role. |
 | 1-9 | Field | Select the unit with that number when order cards have no numbers. |
 | Tab | Field | Select all available units. |
-| F / I | Selection | Focus the selection or follow the next person. |
+| F / I | Selection | Focus the selection or follow the inspected soldier. Repeat I to cycle. |
 | J / C | Selection | Locate a separated member or regroup infantry. |
 | X | Selection | Hold position and clear queued work. |
 | Right-click | Ground or work site | Move, occupy a trench or help at a work site. |

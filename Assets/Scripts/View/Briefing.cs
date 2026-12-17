@@ -1322,7 +1322,7 @@ namespace Siltline
                 ("Double-click","Same role in view"),
                 ("1-9","Select unit if no card numbers"),
                 ("Tab","Select all available units"),
-                ("F / I","Focus / follow next person"),
+                ("F / I","Focus / follow soldier, then cycle"),
                 ("J / C","Find stray / regroup infantry"),
             }),
             ("Give orders",new[] {
