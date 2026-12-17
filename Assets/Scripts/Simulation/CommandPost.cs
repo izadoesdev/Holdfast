@@ -145,15 +145,21 @@ namespace Siltline
         // the radio's delay: coming under fire, being pinned down, reaching
         // where it was sent. Each fight is told once, and a unit says at most
         // one such line every eight seconds.
-        void Chatter(Group g, in RollCall report, int now)
+        readonly HashSet<int> announcedPins=new();
+        void Chatter(Group g, in RollCall report, int now,bool announce)
         {
-            if (!g.HasReports || report.Safe) return;
+            if (report.Safe || report.Present==0)
+            {
+                g.PinnedDown=g.UnderFire=false;
+                announcedPins.Remove(g.Id);
+                return;
+            }
             float worst = 0;
             bool incoming=false;
             int pinned = 0, present = 0;
             foreach (var p in report.People)
             {
-                if (!p.CanReport) continue;
+                if (!p.CanReport || p.At<0 || now-p.At>=Expiry) continue;
                 ++present;
                 incoming |= p.UnderFire;
                 worst = Mathf.Max(worst, p.Strain);
@@ -162,11 +168,21 @@ namespace Siltline
             // A member can reach shelter and lose strain between radio samples.
             // Preserve the report of incoming fire, not just the residual strain.
             if (incoming || worst>=.08f) g.LastFireReport=now;
-            else if (!g.RecentFire(now)) g.UnderFire=g.PinnedDown=false;
-            if (!g.PinnedDown && present > 0 && pinned*2 >= present &&
+            else if (!g.RecentFire(now))
+            {
+                g.UnderFire=false;
+                announcedPins.Remove(g.Id);
+            }
+            // Acknowledgements and radio cooldowns silence the caption only.
+            bool pinnedDown=present>0 && pinned*2>=present;
+            ReviewPending|=g.PinnedDown!=pinnedDown;
+            g.PinnedDown=pinnedDown;
+            if (pinnedDown) g.UnderFire=true;
+            if (!announce) return;
+            if (pinnedDown && !announcedPins.Contains(g.Id) &&
                 Caption(g,now,"Pinned down",true,160,report.AtPoint,report.At))
             {
-                g.PinnedDown = g.UnderFire = true;
+                announcedPins.Add(g.Id);
                 return;
             }
             if (!g.UnderFire && (incoming || worst >= .3f) &&
@@ -242,12 +258,13 @@ namespace Siltline
             bool failedLater=report.Number>0 && report.Reply!=g.Reply &&
                 (report.Reply is OrderReply.Short or OrderReply.Unreachable ||
                  report.Reply==OrderReply.Refused && g.Entry.Active);
-            if (report.Number==g.Issued && (report.Number>g.Acknowledged || failedLater))
+            bool answer=report.Number==g.Issued && (report.Number>g.Acknowledged || failedLater);
+            if (answer)
             {
                 Caption(g,now,report.Response ?? "Copy",false,0,report.AtPoint,report.At);
                 Net?.Answer(g, now, report);
             }
-            else if (!first) Chatter(g, report, now);
+            Chatter(g,report,now,!first && !answer);
             Net?.Observe(this, g, report, now, first);
             // Once when a unit starts taking casualties; after that its card
             // and counter keep the count while medics and mates see to them.

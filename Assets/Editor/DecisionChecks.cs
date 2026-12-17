@@ -423,22 +423,28 @@ namespace Siltline.Editor
             var truck=Register(desk,field,Role.Hauler,vale.home,1,reserve:100);
             var force=new Force(-1,vale.home,"Test",0);
             var ai=new Commander(force,vale.relays,towns:new[]{town});
+            var guard=desk.Units[team.Id];
+            team.LastOrder=team.LastReceived=++guard.Issued;
             void Review(int tick)
             {
                 foreach (var member in team.People)
                 {
+                    member.Strain=.8f;
                     member.Ammo=0;
                     team.LocalReports[member.Slot]=new PersonReport(member,tick);
                 }
                 desk.Receive(new RollCall(team,tick),tick);
                 desk.Receive(new RollCall(truck,tick),tick);
-                desk.Units[team.Id].UnderFire=desk.Units[team.Id].PinnedDown=true;
                 ai.Think(desk,tick,false);
             }
+            int Pins() => desk.Log.FindAll(d=>d.Text==guard.Call+" / Pinned down").Count;
             int grace=Town.Grace*Production.TicksPerSecond;
             Review(2);
-            Require(ai.Orders.Count==1 && ai.Orders[0].Group==truck.Id && !town.Contains(ai.Orders[0].Point),
+            Require(guard.PinnedDown && guard.EmptyAmmo && Pins()==0 && ai.Orders.Count==1 &&
+                ai.Orders[0].Group==truck.Id && !town.Contains(ai.Orders[0].Point),
                 "A pinned guard drew a supply truck into the fight or left without waiting");
+            Review(102);
+            Require(guard.PinnedDown && Pins()==0,"Pin status followed the radio cooldown");
             Review(grace+2);
             Require(!ai.Orders.Exists(d=>d.Group==team.Id),"A pinned guard left before the resupply attempt could finish");
             Review(2*grace+2);
@@ -452,12 +458,14 @@ namespace Siltline.Editor
             team.Reserve=team.Capacity;
             foreach (var member in team.People)
             {
+                member.Strain=0;
                 member.Ammo=team.Stats.Member(member.Slot).PersonalStores;
                 team.LocalReports[member.Slot]=new PersonReport(member,2*grace+402);
             }
             desk.Receive(new RollCall(team,2*grace+402),2*grace+402);
             ai.Think(desk,2*grace+402,false);
-            Require(ai.Orders.Exists(d=>d.Group==team.Id && d.Point==town.Center),
+            Require(!guard.PinnedDown && !guard.LowAmmo && Pins()==1 &&
+                ai.Orders.Exists(d=>d.Group==team.Id && d.Point==town.Center),
                 "A resupplied section failed to return to the empty flag");
         }
 
