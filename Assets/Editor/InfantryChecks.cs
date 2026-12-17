@@ -1206,7 +1206,14 @@ namespace Siltline.Editor
                 Frame(prone.Position,0);
                 prone.Health=Condition.Unable;
                 Frame(prone.Position,.42f);
+                // The overview muzzle follows the instance matrix, including the bank tilt.
+                var bankShot=new Shot(default,default,game.Viewer,game.Ticks,false,true,Weapon.Rifle,
+                    Strike.Ground,prone.Team.Id,slot:prone.Slot);
+                view.LaunchPoint(bankShot,null,out var beforeTip);
                 Frame(prone.Position,0);
+                view.LaunchPoint(bankShot,null,out var afterTip);
+                Check(beforeTip!=Vector3.zero && (beforeTip-afterTip).sqrMagnitude<1e-6f,
+                    "a paused casualty changed its tilt on the bank");
                 Check(!Drawn(figure) && (view.Member(game.Groups[prone.Team.Id],prone.Slot)-bank).sqrMagnitude<1e-6f,
                     "a downed figure missed the overview floor at the edge of the boards");
                 prone.ReceiveAid(1);

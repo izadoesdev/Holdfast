@@ -565,6 +565,9 @@ namespace Siltline
         {
             public int NextPass;
             public Vector2 Position;
+            public Vector2 TiltPoint;
+            public int TiltCuts;
+            public Quaternion Tilt;
             public float Clock, Cycle, Level, Sway, TurnRate;
             public float? CrawlTravel;
             public bool Resting, Changing;
@@ -674,9 +677,12 @@ namespace Siltline
                 last.Sway=Mathf.MoveTowards(last.Sway,sway,dt*6);
                 // A crawl can begin before the rig is bound. Convert the
                 // distance with the actual clip length only on re-entry.
-                float distance=Vector2.Distance(pose.Position,last.Position);
-                if (last.CrawlTravel.HasValue) last.CrawlTravel+=distance;
-                else if (last.Sway>0) last.Cycle=Mathf.Repeat(last.Cycle+distance/(2*StepLength(pose,low,f.Stature)),1);
+                if (last.CrawlTravel.HasValue || last.Sway>0)
+                {
+                    float distance=Vector2.Distance(pose.Position,last.Position);
+                    if (last.CrawlTravel.HasValue) last.CrawlTravel+=distance;
+                    else last.Cycle=Mathf.Repeat(last.Cycle+distance/(2*StepLength(pose,low,f.Stature)),1);
+                }
             }
             last.Clock=phase;
             last.NextPass=wearPass+1;
@@ -691,9 +697,16 @@ namespace Siltline
                 var tilt=f.GroundTilt;
                 if (tilt.w==0 || f.Hit.TerrainStamp!=game.Map.Cuts.Count || !f.Hit.TerrainPoint.Equals(point))
                 {
-                    surface.Sample(game.Map,f.DisplayPoint,false,f.SampleWeight,true);
-                    tilt=Quaternion.RotateTowards(Quaternion.identity,
-                        Quaternion.FromToRotation(Vector3.up,surface.Normal(f.DisplayPoint,.64f)),23);
+                    // Fallen figures share a scratch surface. Keep their slope off the close rig.
+                    if (last.Tilt.w==0 || last.TiltCuts!=game.Map.Cuts.Count || !last.TiltPoint.Equals(point))
+                    {
+                        surface.Sample(game.Map,f.DisplayPoint,false,f.SampleWeight,true);
+                        last.Tilt=Quaternion.RotateTowards(Quaternion.identity,
+                            Quaternion.FromToRotation(Vector3.up,surface.Normal(f.DisplayPoint,.64f)),23);
+                        last.TiltPoint=point;
+                        last.TiltCuts=game.Map.Cuts.Count;
+                    }
+                    tilt=last.Tilt;
                 }
                 bearing=Quaternion.Slerp(Quaternion.identity,tilt,down)*bearing;
             }
