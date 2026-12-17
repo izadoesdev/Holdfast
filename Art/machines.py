@@ -1652,7 +1652,7 @@ def roof_hatch(turret, detail, x, y, z, r):
     detail.fit(authored("Hatch", "Fittings"), (x,y,z), scale)
 
 
-def tank():
+def tank(*, muzzle_z=-6.18):
     m = FieldModel("Tank")
     tracks(m)
     m.hull([(.32,2.06,6.13,.3,0,0),(1.13,2.3,7.28,.29,0,0),
@@ -1666,7 +1666,7 @@ def tank():
     t.hull([(1.82,3.026,3.43,.61,0,-.18),(2.14,3.618,3.941,.812,0,-.21),
             (2.61,2.991,3.318,.58,0,-.1),(2.68,2.773,3.094,.563,0,-.1)],
            "armor","hull",{(1,i):"panel" for i in (1,2,6,7)})
-    cradle = slide(m,(0,2.246,-1.98),(0,2.246,-6.18),.146,"armor")
+    cradle = slide(m,(0,2.246,-1.98),(0,2.246,muzzle_z),.146,"armor")
     cradle.block((0,2.246,-2.04),(.71,.618,.72),"hull",.125,front="panel")
     d = m.joint("Turret_Detail", t.pivot)
     d.rounded((0,2.692,-1.19),(1.864,.054,.398),"armor",.019,top="panel",cut=.116)

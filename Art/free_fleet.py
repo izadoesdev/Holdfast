@@ -251,7 +251,7 @@ def carrier(bradley=False):
 
 
 def models():
-    for m in (carrier(), carrier(True), machines.tank()):
+    for m in (carrier(), carrier(True), machines.tank(muzzle_z=-5.49)):
         # Paint over the former owners' bands without changing the shared sheet.
         atlas = m.atlas
         old = {atlas.tiles["team"], atlas.tiles["band"]}

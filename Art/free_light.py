@@ -102,12 +102,14 @@ def relay(m, farm=False, broadcast=False):
 def dorna(farm):
     m = FieldModel("FreeWarden" if farm else "FreeAFV")
     if farm:
-        half,front,back,rear,belt = 1.398,-3.948,-.56,3.864,1.527
-        chassis(m,(-2.63,-1.13,.98,2.48),1.206,.646,.51,half,front,rear,belt,"hull",(1,1.48,3.98))
+        # The plate and rear step must fit the Warden's 3.97 m half-length.
+        # Shorten the overhangs, keeping the windscreen and axles in place.
+        half,front,back,rear,belt = 1.398,-3.774,-.56,3.704,1.527
+        chassis(m,(-2.63,-1.13,.98,2.48),1.206,.646,.51,half,front,rear,belt,"hull",(1,1.48,rear+.116))
     else:
         half,front,back,rear,belt = 1.156,-2.372,.016,2.403,1.422
         chassis(m,(-1.577,1.47),1.039,.61,.462,half,front,rear,belt,"armor",(.805,1.32,2.54))
-    cab(m,half,front,back,belt,2.304,1.22 if farm else .708,"hull",1.466 if farm else 1.245)
+    cab(m,half,front,back,belt,2.304,-2.728-front if farm else .708,"hull",1.466 if farm else 1.245)
     stripes(m,(0,2.315,back-.69),1.467,.932)
     d = m.detail
     length = rear-back
@@ -135,7 +137,7 @@ def dorna(farm):
                     d.pipe((x,h+belt,z),(x+s*.124,h+belt,z),.024,"steel",n=6)
     m.rounded((0,1.935,back+.474),(1.689,.922,.942),"armor",.053,top="panel")
     if farm:
-        m.block((0,.842,4.014),(1.68,.093,.248),"steel",.031,top="vent")
+        m.block((0,.842,rear+.14),(1.68,.093,.248),"steel",.031,top="vent")
         # Tied hay bales and a patched canvas cover in the long stake bed.
         for s in SIDES:
             for z in (1.219,2.813):
