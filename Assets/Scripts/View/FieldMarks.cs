@@ -16,6 +16,8 @@ namespace Siltline
         readonly List<((Vector2,Vector2,float,int,int) shape,int start)> dashes=new(64);
         int ringCount, previousRings;
         int dashCount, previousDashes;
+        int retained;
+        int VertexCount => retained+points.Count;
         readonly Mesh mesh;
         readonly Material material;
         // The Orders shader takes linear vertex colours. Convert the HUD's
@@ -51,8 +53,17 @@ namespace Siltline
             renderer.shadowCastingMode = ShadowCastingMode.Off;
         }
 
+        // Keep a matching prefix in the old buffer until a mark actually changes.
+        void BeginWriting()
+        {
+            for (int i=0;i<retained;i++) points.Add(previous[i]);
+            colors.RemoveRange(retained,colors.Count-retained);
+            retained=0;
+        }
+
         void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color, bool fill=false)
         {
+            if (points.Count==0) BeginWriting();
             // One dark edge against snow, one light edge against soil, using
             // the same four vertices even when replaying a cached mark.
             var edge=fill ? color : ink;
@@ -74,6 +85,13 @@ namespace Siltline
         // between excavations. Colour and contact fade are always current.
         void Replay(int start,int end,Color color)
         {
+            var tint=color;
+            tint.a*=fade;
+            if (points.Count==0 && start==retained && end>start && colors[start+1].Equals(tint))
+            {
+                retained=end;
+                return;
+            }
             for (int i=start;i<end;i+=4)
                 Quad(previous[i],previous[i+1],previous[i+2],previous[i+3],color);
         }
@@ -84,7 +102,7 @@ namespace Siltline
             int n = Mathf.CeilToInt(d.magnitude / Mathf.Max(.95f, play.Rig.Span*.042f));
             if (n<=0) return;
             var shape=(a,b,width,n,field.Cuts.Count);
-            int start=points.Count;
+            int start=VertexCount;
             if (dashCount<previousDashes && dashes[dashCount].shape.Equals(shape))
             {
                 int first=dashes[dashCount].start;
@@ -92,7 +110,7 @@ namespace Siltline
             }
             else
                 for (int i = 0; i < n; i++) Band(a + d*(i/(float)n), a + d*((i+.63f)/n), width, color);
-            Debug.Assert(points.Count-start==4*n);
+            Debug.Assert(VertexCount-start==4*n);
             if (dashCount==dashes.Count) dashes.Add(default);
             dashes[dashCount++]=(shape,start);
         }
@@ -114,7 +132,7 @@ namespace Siltline
         {
             var directions=radius > 12 ? wideRing : play.Rig.Span < 18 ? nearRing : farRing;
             var shape=(center,radius,width,gap,directions.Length,field.Cuts.Count);
-            int start=points.Count;
+            int start=VertexCount;
             if (ringCount<previousRings && rings[ringCount].shape.Equals(shape))
             {
                 var saved=rings[ringCount];
@@ -131,7 +149,7 @@ namespace Siltline
                 }
             }
             if (ringCount==rings.Count) rings.Add(default);
-            rings[ringCount++]=(shape,start,points.Count);
+            rings[ringCount++]=(shape,start,VertexCount);
         }
 
         // A building's footprint turned to its yaw, with a tick on its front.
@@ -404,9 +422,8 @@ namespace Siltline
             (points,previous)=(previous,points);
             previousRings=ringCount;
             previousDashes=dashCount;
-            ringCount=dashCount=0;
+            ringCount=dashCount=retained=0;
             points.Clear();
-            colors.Clear();
             play.Display.GroundControl();
             if (play.Minimal || play.InAir) { Clear(); return; }
             // The expanded map reads off-screen orders and the supply drawer reads truck courses.
@@ -510,6 +527,14 @@ namespace Siltline
                     if (play.Fitted && !play.Dragging) Ring(p,.36f,stroke,amber);
                 }
             }
+            if (retained>0 && retained==previous.Count)
+            {
+                Debug.Assert(points.Count==0 && colors.Count==retained && mesh.vertexCount==retained);
+                (points,previous)=(previous,points);
+                return;
+            }
+            if (retained>0) BeginWriting();
+            Debug.Assert(points.Count==0 || colors.Count==points.Count);
             // Every mark uses the same quad indices even as its points move.
             bool rebuild=previous.Count!=points.Count;
             if (points.Count==0) { Clear(); return; }
