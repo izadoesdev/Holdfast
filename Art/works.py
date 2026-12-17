@@ -1,11 +1,13 @@
 """Alder Reach construction stages and field installations. Doors face local -Z."""
+from hashlib import sha256
 from math import atan2, cos, degrees, radians, sin, sqrt, pi
 from random import Random
 
+import bpy
 from mathutils import Vector
 
-from machines import ATLAS, FieldModel, SIDES, jerrycan, studs
-from mesh import circle, rotation
+from machines import ATLAS, FieldModel, LIVERIES, SIDES, jerrycan, studs
+from mesh import MODELS, ROOT, authored, circle, rotation
 
 
 def stores(m, x, z, scale=1):
@@ -879,10 +881,30 @@ def nest():
     return m
 
 
+class SandbagWall(FieldModel):
+    def export(self, material):
+        # Keep the reviewed diagonal splits. Blender retriangulates the compressed bags on export.
+        source = ROOT / "Art" / f"{self.name}.blend"
+        target = MODELS / f"{self.name}.fbx"
+        reviewed = "de5a4ff0a0883e2121ff884764bc7da345e90d2e8c6de656eb241b4e166d83d0"
+        if (not target.is_file() or sha256(source.read_bytes()+target.read_bytes()).hexdigest() != reviewed
+                or not all((MODELS / f"{self.atlas.name}{s}.png").is_file() for s in (*LIVERIES, "_Normal"))):
+            return super().export(material)
+
+        group = bpy.data.collections.new(self.name)
+        bpy.context.scene.collection.children.link(group)
+        for part in self.parts:
+            part.object(material,group)
+        bpy.context.view_layer.update()
+        return group
+
+
 def sandbags():
-    m = FieldModel("Sandbags",ATLAS)
-    run = bags(m,(0,-1),(0,1),5,height=.234,length=.679,ears=m.detail)
-    id_band(m,run)
+    m = SandbagWall("Sandbags",ATLAS)
+    for part in (m,m.detail):
+        part.fit(authored(m.name,part.name),(0,0,0),(1,1,1))
+        if not all(abs(x)<=.228 and 0<=y<=1.15 and abs(z)<=1 for x,y,z in part.verts):
+            raise ValueError(f"{part.name} exceeds the wall segment used by ShotPath")
     return m
 
 
