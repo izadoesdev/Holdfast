@@ -245,6 +245,19 @@ namespace Siltline.Editor
             history.Survey(cost,ref reports);
             Require(history.Strength[0]==(0,0) && history.Strength[end]==(0,180),
                 "a new district inherited control or spread it over water");
+            var fronts=new Color32[cost.Length];
+            history.Apply(fronts);
+            reports.Clear();
+            reports.Add((end,-180));
+            reports.Add((0,160));
+            history.Survey(cost,ref reports);
+            history.Apply(fronts,.5f);
+            Require(fronts[end].g==180 && fronts[end].a==90 && fronts[0].r==160 && fronts[0].b==0,
+                "a report beyond the river interrupted a fading frontier");
+            history.Apply();
+            history.Apply(fronts,switched:true);
+            Require(fronts[end].a==180 && fronts[0].b==160,
+                "returning from a local view skipped unchanged command claims");
         }
 
         static void Flags(Skirmish game)

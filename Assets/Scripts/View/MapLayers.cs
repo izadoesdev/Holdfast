@@ -77,9 +77,10 @@ namespace Siltline
             // Revisit short runs in that order until their outputs stop changing.
             const int Run=8;
             readonly int across, down, runs;
-            readonly bool[] dirty;
+            readonly bool[] dirty, refresh;
             readonly (byte own,byte foe)[] sources, forward;
-            internal readonly (byte own,byte foe)[] Strength, Claims;
+            readonly (byte own,byte foe)[] claims;
+            internal readonly (byte own,byte foe)[] Strength;
             internal List<(int cell,int strength)> Seeds=new(256);
 
             internal ControlHistory(int width,int height)
@@ -88,15 +89,17 @@ namespace Siltline
                 down=height;
                 runs=(width+Run-1)/Run;
                 dirty=new bool[runs*height];
+                refresh=new bool[dirty.Length];
                 sources=new (byte,byte)[width*height];
                 forward=new (byte,byte)[sources.Length];
                 Strength=new (byte,byte)[sources.Length];
-                Claims=new (byte,byte)[sources.Length];
+                claims=new (byte,byte)[sources.Length];
             }
 
             internal void Reset()
             {
-                System.Array.Clear(Claims,0,Claims.Length);
+                System.Array.Clear(claims,0,claims.Length);
+                System.Array.Clear(refresh,0,refresh.Length);
                 System.Array.Clear(forward,0,forward.Length);
                 System.Array.Clear(Strength,0,Strength.Length);
                 foreach (var (cell,_) in Seeds) sources[cell]=default;
@@ -159,10 +162,32 @@ namespace Siltline
                     // Changed forward values are the reverse sweep's input.
                     dirty[run]=changed && direction>0;
                     if (!changed) continue;
+                    if (direction<0) refresh[run]=true;
                     if ((uint)(k+direction)<runs) dirty[run+direction]=true;
                     if ((uint)(y+direction)>=down) continue;
                     for (int j=Mathf.Max(0,k-1);j<=Mathf.Min(k+1,runs-1);j++)
                         dirty[(y+direction)*runs+j]=true;
+                }
+            }
+
+            // Unchanged reports keep the same claim. A frontier can still be
+            // partway through its fade when a different part of the map changes.
+            internal void Apply(Color32[] fronts=null,float blend=1,bool switched=false,bool flagsChanged=false)
+            {
+                for (int run=0;run<refresh.Length;run++)
+                {
+                    if (!refresh[run] && !switched && !flagsChanged) continue;
+                    refresh[run]=false;
+                    int row=run/runs*across, first=row+run%runs*Run;
+                    int end=Mathf.Min(first+Run,row+across);
+                    for (int i=first;i<end;i++)
+                    {
+                        var (own,foe)=HoldGround(ref claims[i],Strength[i].own,Strength[i].foe);
+                        if (fronts==null) continue;
+                        ref var f=ref fronts[i];
+                        f=NextFront(f,own,foe,blend,switched);
+                        if (f.r!=f.b || f.g!=f.a) refresh[run]=true;
+                    }
                 }
             }
         }
@@ -357,19 +382,11 @@ namespace Siltline
             bool local=observer.HasValue || revealed;
             if (reset) commandControl.Reset();
             if (switched) localControl.Reset();
-            if (local && SurveyGround(commandControl,reset))
-                for (int i=0;i<commandControl.Strength.Length;i++)
-                    HoldGround(ref commandControl.Claims[i],commandControl.Strength[i].own,commandControl.Strength[i].foe);
+            if (local && SurveyGround(commandControl,reset)) commandControl.Apply();
 
             var active=local ? localControl : commandControl;
             if (!SurveyGround(active,switched || flagsChanged)) return;
-            float blend=FrontBlend(Game.Ticks);
-            for (int i=0;i<fronts.Length;i++)
-            {
-                ref var f=ref fronts[i];
-                var (own,foe)=HoldGround(ref active.Claims[i],active.Strength[i].own,active.Strength[i].foe);
-                f=NextFront(f,own,foe,blend,switched);
-            }
+            active.Apply(fronts,FrontBlend(Game.Ticks),switched,flagsChanged);
             if (Game.Rules.Towns)
                 for (int i=0;i<Game.Towns.Count;i++) Flag(Game.Towns[i]);
             frontStart=switched ? Game.Ticks-SurveyTicks : Game.Ticks;
