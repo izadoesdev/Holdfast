@@ -709,6 +709,18 @@ namespace Siltline.Editor
             Check(intact.Gain<plaster.Gain && damaged.Gain>intact.Gain && ear.Trace(beyond,true).Gain>.85f &&
                 ear.Trace(Local(side,1).World(1.38f),true).Echo==0,"intervening walls survived collapse");
 
+            // A new floor halfway along the path changes the sound even with both ends still.
+            var crossing=at+Vector2.left*7;
+            var across=(at+Vector2.left*14).World(1.38f);
+            ear.Listen(map,at,Vector2.right,7,false);
+            float before=ear.Trace(across).Gain;
+            map.Excavate(crossing-Vector2.up,crossing+Vector2.up);
+            ear.Listen(map,at,Vector2.right,7,false);
+            Check(ear.PathsChanged && !ear.Cut && ear.Trace(across).Gain>before,
+                "stationary listener missed the new trench floor or restarted the mix");
+            ear.Listen(map,at,Vector2.right,7,false);
+            Check(!ear.PathsChanged,"unchanged trench kept invalidating sound paths");
+
             float crest=Mathf.PI*.5f;
             Check(FieldView.Exhale(crest-.1f,crest,.8f) && !FieldView.Exhale(crest,crest+.1f,.8f) &&
                 !FieldView.Exhale(crest,crest,.8f) && !FieldView.Exhale(crest-.1f,crest,.1f) &&

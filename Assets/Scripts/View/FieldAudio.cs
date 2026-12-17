@@ -491,7 +491,7 @@ namespace Siltline
             }
             PeakOverlap=Mathf.Max(PeakOverlap,playing.Count);
             Gather(rig,fraction,seen,inSight,elapsed);
-            bool retrace=cut || Ear is { WallsChanged:true } ||
+            bool retrace=cut || Ear is { PathsChanged:true } ||
                 !lastListener.focus.Equals(rig.SoundFocus) || lastListener.span!=rig.SoundSpan;
             bool turned=!lastListener.right.Equals(listenerRight);
             // A pause without a move should also hold a crossfade halfway through.

@@ -22,7 +22,7 @@ namespace Siltline
         }
 
         readonly Wall[] walls=new Wall[96];
-        int count;
+        int count, cuts;
         Battlefield map;
         (FieldEffects source,float phase,int tick) weather;
         Structure house;
@@ -33,7 +33,7 @@ namespace Siltline
         public bool Silent { get; private set; }=true;
         internal bool Detailed => !Silent && detail>0;
         public bool Cut { get; private set; }
-        public bool WallsChanged { get; private set; }
+        public bool PathsChanged { get; private set; }
         public bool Holding(Battlefield field,float phase,int tick) =>
             map==field && !Silent && weather.tick==tick && weather.phase==phase;
 
@@ -44,7 +44,7 @@ namespace Siltline
             Cut=map!=field || Silent && !silent || weather.phase<this.weather.phase || weather.tick<this.weather.tick ||
                 (Focus-focus).sqrMagnitude>64 || span>Span*2 || Span>span*2;
             int previous=count;
-            WallsChanged=Cut || !Focus.Equals(focus);
+            PathsChanged=Cut || !Focus.Equals(focus);
             map=field;
             this.weather=weather;
             Focus=focus;
@@ -55,7 +55,10 @@ namespace Siltline
             detail=Mathf.InverseLerp(92,32,span);
             count=0;
             house=null;
-            if (!Detailed) { WallsChanged|=previous>0; return; }
+            if (!Detailed) { PathsChanged|=previous>0; return; }
+            // Trace samples the ground between source and listener as well as the walls.
+            PathsChanged|=cuts!=field.Cuts.Count;
+            cuts=field.Cuts.Count;
             height=map.Elevation(focus)+1.38f;
 
             // Public scenery and our finished work only. Never consult an
@@ -108,7 +111,7 @@ namespace Siltline
                 float ground=field.Natural(near);
                 Panel((line.a+line.b)*.5f,Vector2.Perpendicular(axis.normalized),axis.magnitude*.5f,ground-.1f,ground+1.15f,.34f,0);
             }
-            WallsChanged|=count!=previous;
+            PathsChanged|=count!=previous;
         }
 
         // Art/works.py local metres. Import mirrors X, then FieldView.Make
@@ -188,8 +191,8 @@ namespace Siltline
             };
             // Damage or construction can change a direct path under a stationary ear.
             ref var old=ref walls[count++];
-            if (!WallsChanged)
-                WallsChanged=old.Loss!=loss || old.Plane!=wall.Plane || old.Middle!=wall.Middle ||
+            if (!PathsChanged)
+                PathsChanged=old.Loss!=loss || old.Plane!=wall.Plane || old.Middle!=wall.Middle ||
                     old.Normal!=normal || old.Half!=half || old.Top!=top || old.Bottom!=low ||
                     old.Door!=door || old.Lintel!=lintel;
             old=wall;
