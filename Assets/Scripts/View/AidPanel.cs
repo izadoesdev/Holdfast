@@ -69,13 +69,13 @@ namespace Siltline
             y+=40;
 
             // First delivery staffing and town volunteers apply only to the next arrival.
-            int people=next ? f.NextRecruits-(f.NextAid?.Recruits ?? 0) : f.DeliveryRecruits;
+            int people=next ? f.NextRecruits-(f.NextAid?.Recruits ?? 0) : DeliverySchedule.Recruits;
             float seats=r.xMax-119, stores=r.xMax-39, line=y+33;
             void Totals(string name,DistrictAid load,Color32 color)
             {
                 Text(name,x,line,16,color,Type.Heavy,max:width-160);
                 Code(Number(people+(load?.Recruits ?? 0)),seats,line,color,16,Align.Center);
-                Code(Number(f.DeliveryStores+(load?.Stores ?? 0)),stores,line,color,16,Align.Center);
+                Code(Number(DeliverySchedule.Stores+(load?.Stores ?? 0)),stores,line,color,16,Align.Center);
                 line+=26;
             }
             Text("People",seats,y+10,15,quiet,align:Align.Center);

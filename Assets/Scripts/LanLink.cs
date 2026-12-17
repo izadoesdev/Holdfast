@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Aid IDs now mean bus, logger, passenger and freight. Watch roles depend on faction.
-        internal const uint Protocol = 0x534C0026;
+        // Order and building IDs changed. Reject older peers before decoding their orders.
+        internal const uint Protocol = 0x534C0027;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

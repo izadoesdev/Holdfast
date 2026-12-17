@@ -19,7 +19,7 @@ namespace Siltline.Editor
             {
                 var map=game.Map;
                 Require(map.Width==1280 && map.Height==1024 && !layout.HasRiver && !layout.Winter &&
-                    !game.Company.HasLab && !game.Rival.HasLab,"wrong desert survey or opening services");
+                    !game.Company.OpenCountry && !game.Rival.OpenCountry,"wrong desert survey or opening services");
                 foreach (var side in new[]{game.Company,game.Rival})
                 {
                     Require(map.Routes.Nearest(side.Yard,Travel.Wheel,out var gate),"no road out of camp");
@@ -58,19 +58,26 @@ namespace Siltline.Editor
             string routes=Routes(game);
             foreach (var side in new[]{ game.Company,game.Rival })
             {
-                Require(side.Sites.Count==1 && side.HasLab && side.Slots==10 && side.Personnel==0 &&
-                    !side.CanRecruit(Role.Guard),id+" opening on side "+side.Side);
+                Require(side.Sites.Count==1 && side.OpenCountry && side.Slots==10 && side.Personnel==0 &&
+                    side.Offers(Role.Guard),id+" opening on side "+side.Side);
                 Require(map.Routes.Nearest(side.Yard,Travel.Wheel,out var gate),id+" motor exit");
                 foreach (var town in game.Towns)
                     Require(map.Routes.Reachable(gate,town.Center,Travel.Wheel),"no vehicle access to "+town.Name);
             }
             int ours=game.Sections(1).Count, theirs=game.Sections(-1).Count;
-            for (int i=1;i<=ResearchNode.LabSeconds*Production.TicksPerSecond;++i)
+            for (int i=1;i<=(DeliverySchedule.First+DeliverySchedule.Period)*Production.TicksPerSecond;++i)
             {
                 int blue=game.Sections(1).Count, red=game.Sections(-1).Count;
                 game.Tick();
                 if (i==DeliverySchedule.First*Production.TicksPerSecond)
-                    Require(game.Enqueue(Role.Line)==null && game.Personnel==0,id+" first squad staffing");
+                {
+                    float stores=game.Company.Supplies;
+                    Require(game.Enqueue(Role.Guard)==null && game.Company.Supplies==stores-game.Company.UnitCost(Role.Guard),
+                        id+" first delivery could not fund gunners");
+                    game.CancelProduction(0);
+                    Require(game.Enqueue(Role.Line)==null && game.Personnel==0 &&
+                        game.Company.Supplies==stores-game.Company.UnitCost(Role.Line),id+" first squad staffing or refund");
+                }
                 if (game.Sections(1).Count>blue) CheckEntry(game.Company,blue);
                 if (game.Sections(-1).Count>red) CheckEntry(game.Rival,red);
             }
@@ -85,19 +92,7 @@ namespace Siltline.Editor
             }
             Require(game.Sections(1).Count>ours && game.Sections(-1).Count>theirs,
                 id+" reinforcements never reached the map");
-            Require(game.Personnel==DeliverySchedule.Recruits &&
-                game.BuildError(Works.Research)!=null,id+" unexpected recruits or duplicate lab");
-            var guards=ResearchNode.RequiredFor(Role.Guard);
-            Require(game.Company.ResearchPoints==1 && game.Research(guards.Id)==null &&
-                game.Company.ActiveStudy==guards && !game.Company.CanRecruit(Role.Guard),
-                id+" first study did not start at the FOB");
-            for (int i=1;i<guards.Seconds*Production.TicksPerSecond;++i) game.Tick();
-            Require(!game.Company.CanRecruit(Role.Guard) && game.Rival.ActiveStudy==guards,
-                id+" early unlock or rival did not use its FOB lab");
-            game.Tick();
-            Require(game.Company.CanRecruit(Role.Guard),id+" guards unavailable after research");
-            for (int i=0;i<2*game.Rules.ReviewInterval;++i) game.Tick();
-            Require(game.Rival.CanRecruit(Role.Guard),id+" rival's first study did not finish");
+            Require(game.Personnel==DeliverySchedule.Recruits,id+" unexpected recruits after the second delivery");
 
             // Let the rival play without player intervention. It should be
             // able to occupy flags and advance in Conquest on the initial FOB.
@@ -109,7 +104,7 @@ namespace Siltline.Editor
                 $"{id} construction stalled advance after {advance.Resident.Secured} stops");
 
             // Town Control protects both yards. In Conquest a second FOB keeps
-            // the match running while the original research site is lost.
+            // the match running while the main yard is lost.
             var conquest=new Skirmish(layout);
             var company=conquest.Company;
             Require(conquest.Prebuild(Works.ForwardBase)!=null,id+" backup FOB");
@@ -117,20 +112,18 @@ namespace Siltline.Editor
             int slots=company.Slots;
             company.Sites[0].Lost=true;
             conquest.Tick();
-            Require(!company.HasLab && company.LabTicks==1 &&
-                company.Slots==slots-company.Sites[0].Plan.Slots-Force.OpenSlots,
-                id+" main FOB services survived capture");
+            Require(company.Slots==slots-company.Sites[0].Plan.Slots-Blueprint.Of(Works.Bunkhouse).Slots,
+                id+" main FOB capacity survived capture");
             company.Sites[0].Lost=false;
             conquest.Tick();
-            Require(company.HasLab && company.LabTicks==2 && company.Slots==slots,
-                id+" retaking the main FOB did not resume research");
+            Require(company.Slots==slots,id+" retaking the main FOB did not restore capacity");
             return routes+$" {map.Structures.Count} buildings, rival scored at {game.Seconds:F0}s and advanced at {advance.Seconds:F0}s";
         }
 
         static string Yards(Skirmish game)
         {
             string yards="";
-            var type=game.Map.Layout.OpenCountry ? Works.Clinic : Works.Research;
+            var type=game.Map.Layout.OpenCountry ? Works.Clinic : Works.Bunkhouse;
             foreach (var force in new[]{game.Company,game.Rival})
             {
                 int sites=0;
@@ -510,7 +503,6 @@ namespace Siltline.Editor
 
             var force=new Force(-1,game.Rival.Yard,"Thorn",0)
                 { Supplies=Skirmish.Price(Works.ForwardBase), Personnel=Skirmish.StaffCost(Works.ForwardBase) };
-            force.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=force.Yard });
             var planner=new Commander(force,game.Map.Layout.relays,towns:new[]{flag});
             bool PlansBase()
             {
@@ -778,7 +770,6 @@ namespace Siltline.Editor
             var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl),17);
             // Both sides order their reinforcements through the starting FOB.
             while (game.Ticks<20*90) game.Tick();
-            ResearchChecks.Unlock(game,Role.IFV);
             Require(game.Enqueue(Role.IFV)==null,"player IFV purchase");
             var flag=game.Towns[4];
             Require(game.Map.Routes.NearestReachable(game.Map.Yard,flag.Center,Travel.Wheel,out var road,12),
@@ -865,8 +856,8 @@ namespace Siltline.Editor
             foreach (var offer in DistrictAid.All)
             {
                 Require(models.Add(offer.Model) && DistrictAid.All[offer.Id]==offer,"ambiguous aid vehicle "+offer.Model);
-                Require(offer.Stores*offer.Recruits<0 && f.DeliveryStores+offer.Stores>=0 &&
-                    f.DeliveryRecruits+offer.Recruits>=0,"invalid aid load "+offer.Model);
+                Require(offer.Stores*offer.Recruits<0 && DeliverySchedule.Stores+offer.Stores>=0 &&
+                    DeliverySchedule.Recruits+offer.Recruits>=0,"invalid aid load "+offer.Model);
                 if (offer.Route==AidRoute.Rail && vale.Id!=Siltline.District.Frostmill)
                 {
                     Require(game.BookAid(offer.Id,1,null)!=null,"route outside surveyed district "+offer.Model);
@@ -899,11 +890,11 @@ namespace Siltline.Editor
                 "inbound load changed or paid before unloading");
             game.Tick();
             Require(f.Supplies==start+stores-80 && f.Personnel==crew+4 &&
-                f.RoadCarrier==bus && f.NextAid==logger && f.NextRecruits==f.DeliveryRecruits+logger.Recruits &&
-                f.NextStores==f.DeliveryStores+logger.Stores,"wrong load credited or forecast");
+                f.RoadCarrier==bus && f.NextAid==logger && f.NextRecruits==DeliverySchedule.Recruits+logger.Recruits &&
+                f.NextStores==DeliverySchedule.Stores+logger.Stores,"wrong load credited or forecast");
             for (int i=0;trip.Visible && i<DeliverySchedule.First*Production.TicksPerSecond;i++) game.Tick();
             Require(!trip.Visible && f.AidInTransit==null && f.BookedAid==logger && game.BookAid(-1,2,logger)==null &&
-                f.NextAid==null && f.NextRecruits==f.DeliveryRecruits,"returning vehicle erased the next booking");
+                f.NextAid==null && f.NextRecruits==DeliverySchedule.Recruits,"returning vehicle erased the next booking");
         }
 
         static void FreeTowns(Vale vale,Skirmish alder)
@@ -912,16 +903,18 @@ namespace Siltline.Editor
             var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Faction.FreeTowns),17);
             var f=game.Company;
             Require(game.Rules.FreeTowns && f.FreeTowns && game.Rival.Faction==Faction.Union &&
-                !game.Rival.FreeTowns && game.Rival.WorkRate(Works.Clinic,conversion:true)==1,
+                !game.Rival.FreeTowns && game.Rival.ConversionRate==1,
                 "Free Towns bonuses crossed to Thorn");
             Require(game.OpeningCount==alder.OpeningCount+2 && game.Rival.Count==alder.Rival.Count &&
                 f.Serials[(int)Role.Line]==2 && f.Serials[(int)Role.Warden]==1,"Free Towns opening");
             foreach (var unit in game.Sections(1))
                 Require(f.Offers(unit.Stats),"unavailable starting unit "+unit.Role);
-            Require(f.CanRecruit(Role.Scout) && !f.Offers(Role.Specialist) && !alder.Company.Offers(Role.Scout) &&
+            Require(f.Offers(Role.Scout) && !f.Offers(Role.Specialist) && !alder.Company.Offers(Role.Scout) &&
                 !game.Rival.Offers(Role.Scout),"district roster leaked across sides");
-            Require(f.WorkRate(Works.Clinic,conversion:true)==1.25f && f.WorkRate(Works.Clinic)==1,
-                "conversion bonus applied to new construction");
+            int BuildTime(Group crew) => game.BuildSeconds(Works.Clinic,0,crew,crew.Position);
+            int normal=BuildTime(game.ResidentDesk.Units[0]);
+            Require(f.ConversionRate==1.25f && normal>0 && BuildTime(game.Groups[0])==normal,
+                "Free Towns conversion bonus missing or applied to new construction");
 
             var flag=game.Towns[0];
             var bell=new BattleOrder(Request.RingBell);
@@ -947,9 +940,8 @@ namespace Siltline.Editor
             Require(flag.Owner==1 && !bell.Apply(game).Ok,"recaptured flag paid twice");
             for (int i=0;i<DeliverySchedule.First*Production.TicksPerSecond;i++) game.Tick();
             Require(f.Inbound.Deliveries==1 && f.Personnel==regular+DeliverySchedule.FirstRecruits &&
-                f.NextRecruits==f.DeliveryRecruits,"volunteers missing or carried into next load");
+                f.NextRecruits==DeliverySchedule.Recruits,"volunteers missing or carried into next load");
 
-            ResearchChecks.Unlock(game,Role.AntiArmor);
             f.Supplies=1000;
             Require(game.Enqueue(Role.Tank)!=null && game.Enqueue(Role.AntiArmor)==null,"district armor defence unavailable");
             game.CancelProduction(0);
@@ -1048,7 +1040,7 @@ namespace Siltline.Editor
             Require(deployed.Contains(Role.AntiArmor) && deployed.Contains(Role.Guard) &&
                 deployed.Contains(Role.AFV) && (deployed.Contains(Role.IFV) || deployed.Contains(Role.Tank)),
                 $"town deployments: {string.Join(", ",deployed)}, peak rifles={peakLines}, {game.Seconds:F0}s, {game.Rival.Count}/{game.Rival.Slots} units, "+
-                $"{game.Rival.Personnel} people, {game.Rival.Supplies} stores, IFV researched={game.Rival.CanRecruit(Role.IFV)}");
+                $"{game.Rival.Personnel} people, {game.Rival.Supplies} stores");
             int end=game.Ticks;
             game.Tick();
             Require(game.Ticks==end,"continued after victory");

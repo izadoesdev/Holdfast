@@ -146,7 +146,7 @@ namespace Siltline
             var a=red.Yard;
             var b=game.Company.Yard;
             output.WriteLine(System.FormattableString.Invariant(
-                $"M\t{frame}\t{game.Ticks}\t{ai.Secured}\t{ai.Attacks}\t{red.Supplies:F0}\t{red.Personnel}\t{red.Queue.Count}\t{red.Sites.Count}\t{red.ActiveStudy?.Name}\t{game.RivalScore}\t{game.CompanyScore}\t{subject?.Id ?? -1}\t{a.x:F1}\t{a.y:F1}\t{b.x:F1}\t{b.y:F1}\t{game.Result}"));
+                $"M\t{frame}\t{game.Ticks}\t{ai.Secured}\t{ai.Attacks}\t{red.Supplies:F0}\t{red.Personnel}\t{red.Queue.Count}\t{red.Sites.Count}\t{red.Slots}\t{game.RivalScore}\t{game.CompanyScore}\t{subject?.Id ?? -1}\t{a.x:F1}\t{a.y:F1}\t{b.x:F1}\t{b.y:F1}\t{game.Result}"));
             for (int side=-1;side<=1;side+=2)
             {
                 var desk=side<0 ? game.ResidentDesk : game.Headquarters;

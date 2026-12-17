@@ -170,7 +170,7 @@ namespace Siltline
                 if (engine) Photo(lens,target,"Free"+key+"Pair",body,engine);
                 canvas.enabled=true;
                 int people=game.Personnel, expected=game.Company.NextRecruits;
-                float supplies=game.Supplies+game.Company.DeliveryStores+aid.Stores;
+                float supplies=game.Supplies+DeliverySchedule.Stores+aid.Stores;
                 AdvanceTo(game.Ticks+1);
                 Require(game.Inbound.Deliveries==delivery && game.Personnel==people+expected &&
                     game.Supplies==supplies ? null : key+" paid the wrong load");

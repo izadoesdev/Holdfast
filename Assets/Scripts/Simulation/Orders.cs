@@ -682,7 +682,8 @@ namespace Siltline
 
         float BuilderRate(Force f,Blueprint plan,Role role,Vector2 at,float progress=0,bool conversion=false)
         {
-            float rate=plan.Rate(role,progress)*f.WorkRate(plan.Type,role,conversion);
+            float rate=plan.Rate(role,progress);
+            if (conversion) rate*=f.ConversionRate;
             if (!(role==Role.Mole && plan.Type==Works.Trench) && WorkshopAt(f.Side,at)) rate*=f.WorkshopRate;
             return rate;
         }
@@ -713,7 +714,6 @@ namespace Siltline
         {
             var plan=Blueprint.Of(type);
             if (Winner!=0) return new OrderCheck("Battle over");
-            if (type==Works.Research && f.OpenCountry) return new OrderCheck("Research runs at the main FOB");
             int minimum=plan.Line && type!=Works.Trench ? plan.Cost*3 : plan.Cost;
             var cost=OrderCheck.Cost(f,minimum,plan.Staff);
             if (!cost.Success) return cost;
@@ -754,7 +754,7 @@ namespace Siltline
             return Mathf.Abs(local.x)<=hw && Mathf.Abs(local.y)<=hd;
         }
 
-        // Base areas: research and service buildings go up near a forward base
+        // Base areas: service buildings go up near a forward base
         // or the HQ, or close to an outpost or depot that keeps them supplied.
         public static float BaseReach(Site site) => site.Type switch
         {
@@ -1551,7 +1551,7 @@ namespace Siltline
             {
                 // The excavator works its way along the zigzag from beside it.
                 leader.Duty = Duty.Working;
-                w.Done += w.Plan.Rate(Role.Mole)*Step*f.WorkRate(w.Type,Role.Mole);
+                w.Done += w.Plan.Rate(Role.Mole)*Step;
                 var p = w.Along(w.Metres);
                 var ahead = w.Along(w.Metres+.6f)-p;
                 if (ahead.sqrMagnitude > .0001f) leader.Facing = ahead.normalized;

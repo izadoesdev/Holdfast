@@ -46,8 +46,7 @@ Frontier and three horizontal bars mark Free Towns.
   Moving it or running out of supplies ends both services. An ambulance treats
   patients faster.
 - **Free Towns** start with a Dorna utility pickup and convert buildings 25% faster.
-  Research **Heavy infantry** followed by **Anti-armor** to defend against tanks
-  with AT teams. Both studies together cost 3 RP.
+  An AT team costs 140 supplies and three people. Recruit it from **Infantry** to counter tanks.
   Press **K** to book [mutual aid](README.md#mutual-aid) for the next available
   delivery. Change or cancel it until dispatch. If a wreck blocks the convoy,
   the booking countdown pauses until the road clears. In Town Control, hold a flag
@@ -67,9 +66,8 @@ again so teams can move and deliveries can arrive.
 3. **Send infantry to a flag.** Open **Map** with **M**. Right-click the suggested flag's name to send the squad. **View flag** just moves the camera. Press **M** again to close the map.
 4. **Recruit while they march.** Press **R** for **Recruit → Infantry**, then **1**. If you're short of people or supplies, check the next delivery on the card and let the clock run. The step counts when the order enters the queue.
 5. **Dig a trench.** Press **T** near the base. Follow the gold example when it appears, or drag your own line across clear ground. Release on green. Digging takes time but costs no supplies.
-6. **Choose a study.** Press **U**. The highlighted study shows what your faction gains. Queue it, choose another or use **Auto**. Research needs a lab and RP to start. Press **U** to return.
-7. **Check the radio.** Press **L** to read the squad's reply. Choose **Show** to visit a report with a location, or press **L** again to close the log.
-8. **Hold the flag.** Follow the squad's progress on the card. Keep infantry alone in the circle for 20 seconds to take a neutral flag. Each uncontested flag earns a point per second.
+6. **Check the radio.** Press **L** to read the squad's reply. Choose **Show** to visit a report with a location, or press **L** again to close the log.
+7. **Hold the flag.** Follow the squad's progress on the card. Keep infantry alone in the circle for 20 seconds to take a neutral flag. Each uncontested flag earns a point per second.
 
 Finish the checklist and keep playing for the win. **F1 → Training** shows
 your progress and lets you start training in an existing solo battle.
@@ -239,15 +237,14 @@ it for supply and convoy trucks. The number on each card works whether
 you navigated with the mouse or keyboard.
 Free Towns can also order a command bus. Union and Frontier can order
 ambulances and workshops.
-Hover over a card for its role and requirements. Click to order a unit
-or open its required research. Each base has a row below the cards.
+Every unit your faction can field is available from the start. Hover over a card for its price and crew, then click to order. Each base has a row below the cards.
 Field units reserve supplies, people and a unit slot immediately. Convoy
 trucks use supplies and people but leave unit slots free.
 
 The first card on the **Infantry** tab is **Volunteers** for Free Towns
 and **Infantry** for Union and Frontier. The first standard delivery brings
 the six people this squad needs. Booking **Aid** can change that number.
-Before upgrades, the squad costs 85 supplies and takes 16 seconds to
+The squad costs 100 supplies and takes 16 seconds to
 dispatch, plus travel time.
 
 Free Towns can also recruit Rangers, Rescue crews, Road workers, Town guards,
@@ -259,28 +256,15 @@ Cancel automatic staffing at the outpost or medbay that requested it. Press **G*
 and click land to set a rally point for arrivals. Press **G** again to
 clear it. [Buildings and queues](README.md#building-and-recruiting).
 
-## Research
+The default opening gives you 100 supplies. Once the first truck arrives you
+have 190 supplies and six people. One infantry squad uses all six people.
+An AT team leaves three people and 50 supplies. To save for a tank instead,
+let three standard deliveries arrive without spending supplies.
 
-Click a locked card in **Recruit** or **Support** to see its research branch.
-**Esc** returns to those cards. Choose a study to queue its prerequisites
-and the study itself. **Auto** picks studies when your queue
-is empty. One study runs at a time. It needs research points (RP) and a
-working lab. Unlocking a unit makes it available in **Recruit**.
-
-Choose **Do first** to move a waiting study and its prerequisites to the
-front. Your current study continues and a paused queue stays paused.
-The queue estimates when each study will finish using lab income and
-earlier work. Earning extra RP can shorten the wait.
-
-If progress stops, check the message beside the study. **Paused**
-means the match clock has stopped. **Queue paused** means you can pick
-**Resume queue** to start the next study. A shortfall appears as the
-number of RP you still need. If the lab goes offline, rebuild or retake
-it to continue.
-
-On Alder Reach, Frostmill and Red Salt, build a **Research lab** in a base area.
-It takes 90 supplies and two people. On Dry Hollow and White Basin,
-the main FOB provides the lab. [All research branches](README.md#research).
+A **Bunkhouse** costs 90 supplies and two people and adds two unit slots.
+Converting an existing house costs 45 supplies and one person. Each
+additional forward base adds three slots and a separate dispatch queue.
+[Compare unit prices](README.md#unit-prices).
 
 ## Reports and the radio log
 
@@ -398,23 +382,16 @@ Select a team and open the district map with **M** to see its reach.
   the aircraft. White dashes show the patrol route. **Find drone** centers
   the view on the moving circle.
 
-**Aerial scouting** unlocks a two-person patrol team under **Recruit → Infantry**.
-For Free Towns, start Recon with **Aerial scouting** and recruit a **Survey crew**.
-Union and Frontier research **Snipers** first and recruit **Drones**.
+Choose **Recruit → Infantry** and order a **Survey crew** for Free Towns
+or **Drones** for Union and Frontier. The two-person team costs 135 supplies.
 
 ## Reaper Drone
 
-Only **Union** and **Frontier** can call a Reaper. Open **Support** and
-choose **Reaper Drone**, or press **Y** to see the **Recon** path.
-Queue **Reaper Drone** to include Snipers, Aerial scouting and Survey flights.
-From scratch the path costs 17 RP and takes seven minutes of lab work,
-plus any wait for points.
-
-Once researched, choose **Dispatch** in **Support** or press **Y**. The dashed circle
-previews the observation area. The red boundary protects the enemy’s
+Union and Frontier can choose **Reaper Drone** in **Support** or press **Y**.
+The dashed circle previews the observation area. The red boundary protects the enemy’s
 starting FOB. You cannot place a station or order a strike inside it.
 **Esc** cancels placement for free. Clicking valid ground spends
-**360 supplies**, the value of four standard deliveries.
+**450 supplies**, the value of five standard deliveries.
 
 The clock beside **Support** counts down the **30 seconds** to arrival,
 then the **90 seconds** on station. Choose **Open view** in **Support**
@@ -501,7 +478,7 @@ If the host sees **This computer only**, connect the host to the same network
 as the guests. The lobby checks for an address every five seconds. If it
 changes, give guests joining directly the new address.
 
-Teammates share orders, resources and research. Each player has a separate
+Teammates share orders, supplies and personnel. Each player has a separate
 camera, selection and panels. Opening the guide or menu leaves the clock
 alone. Back on the field, press **Space** to pause or resume for all players.
 Everyone shares the same speed. When you leave a local menu, field sounds resume at the current point in the battle.
@@ -562,9 +539,8 @@ cards. **Num** means the numeric keypad.
 | V | Placement preview | Hold to place without trench connections. |
 | Shift | Placing work | Queue the job and keep placing. |
 | Delete / Backspace | Outside placement | Cancel unfinished work under the pointer. |
-| U | Field | Open or close Research. |
 | K | Free Towns | Open or close Aid to book a delivery or locate an incoming service. |
-| Y | Union or Frontier | Shortcut to the Reaper Drone in Support. Show research, dispatch or reopen the view. |
+| Y | Union or Frontier | Choose a station for the Reaper Drone or reopen its view. |
 | WASD / Arrows / Wheel / = / - | Reaper Drone | Pan with keys and zoom with the wheel or zoom keys. |
 | Middle-drag / Home | Reaper Drone | Drag the picture or return to the station and its starting zoom. |
 | I | Reaper Drone | Toggle infrared. |
@@ -597,6 +573,5 @@ cards. **Num** means the numeric keypad.
 - **A number picks the wrong thing.** Close Build or Recruit with **Esc** before choosing a unit. To order a card, open the panel with **Z** or **R** and look for numbers.
 - **R turns a building.** Press **Esc** to leave placement, then **R** to recruit.
 - **A squad won't arrive.** Check free people, supplies, unit slots and the dispatch queue. Let the clock run and keep the entrance clear.
-- **Research is waiting.** Check the lab and RP total. After a cancellation, select **Resume queue** if shown.
 - **The interface disappeared.** Press **F2**. If only **Units** is missing, turn on **Settings → Interface → Unit roster**.
 - **The host is missing.** Check the version and local network access on every computer. Enter the address shown on the host's screen and choose **Join**.

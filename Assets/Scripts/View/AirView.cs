@@ -35,13 +35,8 @@ namespace Siltline
             if (Modal) return;
             if (InAir) { LeaveAir(); return; }
             var f=Game.Own;
-            if (AirPending || !f.Offers(Tech.Reaper)) return;
+            if (AirPending || !f.OffersReaper) return;
             Minimal=false;
-            if (!f.Learned(Tech.Reaper))
-            {
-                ShowRequirement(ResearchNode.For(Tech.Reaper));
-                return;
-            }
             if (f.Air.OnStation(Game.Ticks)) { EnterAir(); return; }
             if (f.Air.Active) { Notify("Reaper Drone en route",true); return; }
             if (Game.FlightError(f) is string error)
@@ -328,12 +323,12 @@ namespace Siltline
 
         void SupportButton(Rect cell)
         {
-            var air=OffersReaper ? Game.Own.Air : default;
+            var air=Game.Own.OffersReaper ? Game.Own.Air : default;
             bool ready=air.OnStation(Game.Ticks);
             string label=air.Active ? Join("Support  ",FlightTime(ready ? air.Remaining(Game.Ticks) :
                 air.UntilReady(Game.Ticks))) : "Support";
             TopButton(cell,label,Action.Support,ready ? "Reaper Drone on station   /   Y opens the view" :
-                air.Active ? "Reaper Drone en route" : OffersReaper ? tabs[SupportTab].help :
+                air.Active ? "Reaper Drone en route" : Game.Own.OffersReaper ? tabs[SupportTab].help :
                 "Support vehicles, convoys and command bus");
             if (air.Active)
                 Block(cell.x+6,cell.yMax-3,cell.width-12,2,ready ? amber : quiet);
@@ -342,25 +337,15 @@ namespace Siltline
         // The vehicle grid, numbers and queue stay put as a flight changes state.
         void SupportOrders(Rect r)
         {
-            var force=Game.Own;
-            var air=force.Air;
-            bool locked=!force.Learned(Tech.Reaper);
+            var air=Game.Own.Air;
             bool ready=air.OnStation(Game.Ticks);
             int wait=air.UntilReady(Game.Ticks);
             bool transit=air.Active && !ready;
-            bool shortfall=!locked && !air.Active && wait==0 && Game.Supplies<Sortie.Price;
+            bool shortfall=!air.Active && wait==0 && Game.Supplies<Sortie.Price;
             bool recall=transit && !play.AirPending;
             string detail=airSchedule;
             string label;
             if (play.AirPending) label="Waiting for host";
-            else if (locked)
-            {
-                var study=ResearchNode.For(Tech.Reaper);
-                int queuedAt=force.StudyIndex(study);
-                label=force.ActiveStudy==study ? Join(StudyWait(force)??"Studying","   ",Minutes(force.StudySecondsLeft)) :
-                    queuedAt>=0 ? Phrase("Queued   /   No. {0}",queuedAt+1) :
-                    Phrase("Research   /   {0} RP",force.AdditionalCost(study));
-            }
             else if (ready)
             {
                 label=Join("Open view   ",FlightTime(air.Remaining(Game.Ticks)));
@@ -368,14 +353,13 @@ namespace Siltline
             }
             else if (wait>0) label=Join(transit ? "Arriving   " : "Refit   ",FlightTime(wait));
             else label=shortfall ? Phrase("Need {0} more",Sortie.Price-(int)Game.Supplies) : "Dispatch";
-            string help=locked ? Join("Open Recon research   /   ",airTerms) :
-                ready ? "Open the live picture   Y" : transit ? "View available after arrival" : airTerms;
+            string help=ready ? "Open the live picture   Y" : transit ? "View available after arrival" : airTerms;
             var link=r;
             if (recall) link.xMax-=88;
             bool hot=Hitbox(link,Action.AirView,help);
             Shade(r,hot ? raised : slate,new Color32(20,23,23,255),true);
             float artHeight=r.height-35;
-            ReaperArt(new Vector2(r.xMax-68,r.y+artHeight*.52f),Mathf.Min(1,artHeight/66),locked);
+            ReaperArt(new Vector2(r.xMax-68,r.y+artHeight*.52f),Mathf.Min(1,artHeight/66));
             float left=r.x+12;
             bool compact=r.height<88;
             float titleY=r.y+(compact?15:18);
@@ -385,8 +369,7 @@ namespace Siltline
             if (!compact) Text(detail,left,r.y+40,15,paper,max:171);
             float y=r.yMax-17;
             Block(r.x+10,y-17,r.width-20,1,steel);
-            if (locked) Padlock(left,y,amber);
-            Text(label,left+(locked?20:0),y,17,shortfall ? accent : amber,Type.Heavy,max:locked ? 152 : 172);
+            Text(label,left,y,17,shortfall ? accent : amber,Type.Heavy,max:172);
             if (recall)
                 StationButton(new Rect(link.xMax,r.yMax-34,84,34),"Recall",Action.RecallAir,air.Ticket,paper,"End this flight without refund");
             else if (!air.Active && !play.AirPending)
@@ -401,12 +384,11 @@ namespace Siltline
         }
 
         // MQ-9A planform, 66 ft across by 36 ft long. Broaden the nose at card scale.
-        void ReaperArt(Vector2 center,float scale,bool locked)
+        void ReaperArt(Vector2 center,float scale)
         {
-            var light=locked ? quiet : paper;
-            var metal=locked ? new Color32(135,131,121,255) : new Color32(186,176,152,255);
+            var metal=new Color32(186,176,152,255);
             var shade=new Color32(97,96,87,255);
-            var trim=locked ? shade : new Color32(72,112,130,255);
+            var trim=new Color32(72,112,130,255);
             Vector2 P(float x,float y,float lift=0) =>
                 center+new Vector2(x*.90f-y*.41f,y*.76f+x*.34f-lift)*scale;
             // The pusher sits behind the raised tail surfaces.
@@ -415,18 +397,18 @@ namespace Siltline
             for (int side=-1;side<=1;side+=2)
             {
                 Vector2 Wing(float x,float y,float lift=0) => P(side*x,y,lift);
-                var face=side>0 ? light : metal;
+                var face=side>0 ? paper : metal;
                 Quad(Wing(2,-7),Wing(66,-3),Wing(66,3),Wing(2,6),face,default);
                 Quad(Wing(3,3),Wing(61,1),Wing(61,3),Wing(3,6),shade,default);
-                Quad(Wing(3,-7),Wing(61,-3),Wing(61,-2),Wing(3,-5),light,default);
+                Quad(Wing(3,-7),Wing(61,-3),Wing(61,-2),Wing(3,-5),paper,default);
                 Quad(Wing(48,-4),Wing(53,-4),Wing(53,2),Wing(48,2),trim,default);
-                Quad(Wing(63,-3),Wing(66,-3),Wing(66,3),Wing(63,3),locked ? metal : amber,default);
+                Quad(Wing(63,-3),Wing(66,-3),Wing(66,3),Wing(63,3),amber,default);
                 Quad(Wing(1,17),Wing(20,24,7),Wing(20,29,7),Wing(1,29),face,default);
                 Stroke(Wing(2,28),Wing(20,28,7),1.8f*scale,shade);
                 Quad(Wing(0,-36),Wing(5,-32),Wing(5,-13),Wing(0,-9),face,default);
                 Quad(Wing(0,-10),Wing(5,-15),Wing(3,30),Wing(0,36),side>0 ? metal : shade,default);
             }
-            Stroke(P(1,-27),P(1,19),1.6f*scale,light);
+            Stroke(P(1,-27),P(1,19),1.6f*scale,paper);
             Dot(P(-4,-28),7*scale,shade);
             Dot(P(-4,-29),4*scale,trim);
         }

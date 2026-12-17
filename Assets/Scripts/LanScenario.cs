@@ -361,30 +361,19 @@ namespace Siltline
                 var squad=game.Groups[2];
                 if (host)
                 {
-                    field.Act(Action.Study,(int)Tech.Tanks);
-                    field.Act(Action.Study,(int)Tech.Guards);
+                    Require(field.Order(new(Request.Rally){Point=squad.Position}).Error);
                     field.Rig.Overview();
                 }
                 else
                 {
                     field.Selection.Add(squad);
                     field.Issue(game.Towns[0].Center);
-                    field.Act(Action.AutoResearch);
                 }
-                yield return Until(()=>game.Company.AutoResearch && game.Company.StudyIndex(ResearchNode.For(Tech.Tanks))>=0 &&
-                    squad.Issued>0 && game.Ticks>=60 && field.MatchSpeed==4,"shared orders");
-                // Reorder the host's plan from the guest. Both peers must see
-                // the same front of the queue, before testing shared pause.
-                var priority=ResearchNode.For(Tech.Guards);
-                yield return Until(()=>game.Company.StudyIndex(priority)>=0,"host research plan");
-                if (!host)
-                {
-                    Verify(game.Company.CanPrioritize(priority),"missing guest priority action");
-                    field.Act(Action.PrioritizeStudy,(int)priority.Id);
-                }
-                yield return Until(()=>game.Company.NextProject==priority,"guest research priority");
-                Verify(game.Company.AutoResearch && game.Company.StudyIndex(ResearchNode.For(Tech.Tanks))>0,
-                    "guest priority lost the host plan");
+                yield return Until(()=>game.Company.HasRally && squad.Issued>0 &&
+                    game.Ticks>=60 && field.MatchSpeed==4,"shared orders");
+                // A guest can clear the host's rally without changing either player's selection.
+                if (!host) Require(field.Order(new(Request.ClearRally)).Error);
+                yield return Until(()=>!game.Company.HasRally,"guest cleared the shared rally");
                 Verify(field.Selection.Count==(host?0:1),"selection leaked between players");
                 if (!host) field.Act(Action.Pause);
                 yield return Until(()=>field.Paused,"guest pause");

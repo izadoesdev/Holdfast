@@ -1,13 +1,13 @@
-"""Run a local duel against stock AI or direct TypeSafe Jev. Add --batch for all 48 starts.
+"""Run a local duel with stock AI in any mode or direct TypeSafe Jev in Town Control.
 
 python3 Tools/jev.py stock Logs/jev/control --map Alder
 python3 Tools/jev.py live Logs/jev/trial --map Alder    # TYPESAFE_API_KEY
 python3 Tools/jev.py replay Logs/jev/trial --map Alder  # offline
-python3 Tools/jev.py live Logs/direct/jev --batch
-python3 Tools/jev.py live Logs/direct/timed --timed --version 4
+python3 Tools/jev.py stock Logs/direct/stock --batch
+python3 Tools/jev.py stock Logs/direct/timed --timed
 python3 Tools/jev.py live Logs/next/towns --sweep --version 5 --supplies 200
 python3 Tools/jev.py stock Logs/next/new-starts --sweep --seed-offset 1000
-python3 Tools/jev.py replay Logs/direct/jev --maps --battle Conquest
+python3 Tools/jev.py stock Logs/direct/conquest --maps --battle Conquest
 """
 import argparse
 import http.client
@@ -132,30 +132,6 @@ def town_prompt(board, version, previous):
     return state, questions
 
 
-def economy_prompt(board, previous, version):
-    economy, *studies = board.split(" | ")
-    options = {"default": "Keep the standard research plan."}
-    clock = dict(part.split("=", 1) for part in economy.split())
-    deadline = int(clock["deadline"])
-    remaining = deadline - int(clock["t"])
-    for study in studies:
-        index, label = study.split(" ", 1)
-        if label.endswith(" complete"):
-            continue
-        if version >= 4 and deadline and int(label.rsplit("time=", 1)[1].removesuffix("s")) >= remaining:
-            continue
-        options["study" + index] = label
-    rules = ("Choose a research priority in Siltline for the next 180 game seconds. "
-             "Use only the displayed budget, capacity, queue and time left. Deadline zero means "
-             "unlimited time. Research unlocks prerequisites in order when affordable. "
-             "Choose default if no available change is worth the opportunity cost.")
-    state = {"rules": rules, "economy": economy, "studies": studies}
-    if previous:
-        state.update(previousBoard=previous["board"], previousPick=previous["applied"])
-    return state, {"priority": {"type": "choice", "instructions": "Which study best helps our game economy?",
-                                "criteria": options}}
-
-
 def evaluate(connection, key, state, questions):
     body = json.dumps({"model": MODEL, "state": state, "questions": questions})
     start = time.monotonic()
@@ -177,10 +153,7 @@ def evaluate(connection, key, state, questions):
 
 
 def choose(board, key, version, previous, connection):
-    town = " goal=" in board
-    state, questions = town_prompt(board, version, previous) if town else economy_prompt(board, previous, version)
-    if len(questions["priority"]["criteria"]) == 1:
-        return {"board": board, "applied": "default", "skipped": "No eligible studies"}
+    state, questions = town_prompt(board, version, previous)
     result, elapsed, retries = evaluate(connection, key, state, questions)
     if not result["model"].startswith("jev-"):
         raise ValueError("Unexpected TypeSafe model")
@@ -212,23 +185,14 @@ def choose(board, key, version, previous, connection):
 
 def pick(record):
     choice = record["applied"]
-    if "skipped" in record:
-        return "0 " + record["skipped"]
-    index = 0 if choice == "default" else int(choice.removeprefix("flag").removeprefix("study"))
+    index = 0 if choice == "default" else int(choice.removeprefix("flag"))
     if "goal" in record:
         goal = MOTIVES[record["goal"]["choice"]]
     elif choice != record["priority"]["choice"]:
         goal = "No majority. Keep standard priorities."
-    elif choice.startswith("study"):
-        goal = record["board"].split(" | ")[index].split(":")[0][2:]
     else:
         goal = effect(record["board"].split(" | ")[index]) if index else "Keep standard priorities."
-    review = ""
-    if " goal=" in record["board"]:
-        if record["version"] >= 8:
-            review = "lull "
-        elif record["version"] == 7:
-            review = "reactive "
+    review = "lull " if record["version"] >= 8 else "reactive " if record["version"] == 7 else ""
     lifetime = "until-change " if record["version"] >= 6 and choice.startswith("flag") else ""
     return f"{review}{lifetime}{index} {goal}"
 
@@ -268,6 +232,8 @@ def listen(game, root, key, version, batch):
 
 
 def play(args):
+    if args.mode == "live" and (args.battle != "TownControl" or args.suite in ("timed", "1")):
+        raise ValueError("Live matches require Town Control. Use stock for other modes.")
     key = os.environ.pop("TYPESAFE_API_KEY", "").strip()
     os.environ.pop("AI_GATEWAY_API_KEY", None)
     if args.mode == "live" and not key:
@@ -305,7 +271,7 @@ if __name__ == "__main__":
     batch.add_argument("--timed", dest="suite", action="store_const", const="timed", help="Holdout and Breakthrough on every map and difficulty")
     batch.add_argument("--batch", dest="suite", action="store_const", const="1", help="all maps, modes and difficulty levels")
     parser.add_argument("--version", type=int, choices=range(1, 11), default=3,
-                        help="1 separate goal, 2 previous board, 3 majority, 4 deadline filter, "
+                        help="1 separate goal, 2 previous board, 3 and 4 majority, "
                              "5 scoring trends, 6 expire picks, 7 review after events, 8 review during lulls, "
                              "9 reconsider repeated boards, 10 offer alternatives during prolonged lulls")
     sys.exit(play(parser.parse_args()))

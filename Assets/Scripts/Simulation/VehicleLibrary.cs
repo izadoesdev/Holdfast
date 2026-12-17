@@ -158,7 +158,7 @@ namespace Siltline
         public const float DroneMotorRadius=.015f; // Motor housing including the arm fairing.
 
         public const int ReaperTravelSeconds=30, ReaperStationSeconds=90, ReaperRefitSeconds=120;
-        public const int ReaperStrikeSeconds=3, ReaperPrice=4*DeliverySchedule.Stores;
+        public const int ReaperStrikeSeconds=3, ReaperPrice=5*DeliverySchedule.Stores;
 
         public const float ArmorRange=110, Optics=145;
         public const float TrackThrust=1.55f, TrackBrake=2.35f, WheelThrust=2.25f, WheelBrake=3.25f;

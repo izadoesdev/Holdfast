@@ -67,13 +67,14 @@ namespace Siltline
             int plain=Preview();
             var truck=game.StageCheck(f.Side,Role.Workshop,at+Vector2.right*(9*f.Side)).Leader;
             int powered=Preview();
-            float perHand=job.Plan.Rate(crew.Role)*f.WorkRate(job.Type);
+            const float workshopRate=1.35f;
+            float perHand=job.Plan.Rate(crew.Role);
             float work=job.Total/(perHand*crew.People.Length);
             float travel=Vector2.Distance(group.Position,at)/crew.Stats.Speed;
             if (powered>=plain || plain!=Mathf.CeilToInt(work+travel) ||
-                powered!=Mathf.CeilToInt(work/f.WorkshopRate+travel))
+                powered!=Mathf.CeilToInt(work/workshopRate+travel))
                 return $"{f.Faction} preview truck/alone {powered}/{plain}s, expected "+
-                    $"{Mathf.CeilToInt(work/f.WorkshopRate+travel)}/{Mathf.CeilToInt(work+travel)}s";
+                    $"{Mathf.CeilToInt(work/workshopRate+travel)}/{Mathf.CeilToInt(work+travel)}s";
 
             string Step(string source,bool boosted)
             {
@@ -83,7 +84,7 @@ namespace Siltline
                 game.Tick();
                 float gain=job.Done-before;
                 float normal=job.Workers*Skirmish.Step*perHand;
-                float target=boosted ? normal*f.WorkshopRate : normal;
+                float target=boosted ? normal*workshopRate : normal;
                 if (workshop!=boosted || seconds!=expected || job.Workers==0 || Mathf.Abs(gain-target)>.00001f)
                     return $"{f.Faction} {source}: workshop {workshop}/{boosted}, preview {seconds}/{expected}s, "+
                         $"work {gain}/{target} for {job.Workers} builders";

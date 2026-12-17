@@ -393,13 +393,8 @@ namespace Siltline
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Scout)==free && !hud.HasPanelControl(Action.Buy,(int)Role.Specialist) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.Mortar)!=free && hud.HasPanelControl(Action.Buy,(int)Role.Sniper)!=free &&
                 hud.HasPanelControl(Action.Buy,(int)Role.AntiArmor),"wrong faction choices in Infantry");
-            yield return FieldClick(Action.Buy,(int)Role.Drone);
-            steady("Research branch");
-            Check(hud.ResearchFocus==Tech.Drones && hud.HasPanelControl(Action.Study,(int)Tech.Drones) &&
-                hud.HasPanelControl(Action.Study,(int)Tech.Snipers)!=free && hud.HasPanelControl(Action.Study,(int)Tech.Sweep) &&
-                hud.HasPanelControl(Action.Study,(int)Tech.Reaper)!=free,"wrong faction choices in Recon");
-            yield return FieldClick(Action.Research);
-            Check(hud.OpenPanel==Action.Recruit && hud.Tab==2 && hud.Keys,"lost Infantry after a research detour");
+            Check(hud.HasPanelControl(Action.Buy,(int)Role.Drone) && hud.Keys,"missing survey or drone crew");
+            steady("Infantry orders");
             yield return FieldClick(Action.Recruit);
             Check(hud.HasPanelControl(Action.Aid,0)==free && game.Company.BookedAid==null,
                 "wrong aid access or stale booking");

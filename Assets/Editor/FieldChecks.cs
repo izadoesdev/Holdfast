@@ -239,7 +239,6 @@ namespace Siltline.Editor
         static void Driving() => DrivingChecks.Run();
         static void Shelter() => ShelterChecks.Run();
         static void Roster() => RosterChecks.Run();
-        static void Research(Vale vale) => ResearchChecks.Run(vale);
         static string Load() => LoadChecks.Run();
         static string LoadRedSalt() => LoadChecks.Run(District.RedSalt);
         static string Duel() => DuelChecks.Run();
@@ -348,7 +347,6 @@ namespace Siltline.Editor
             Diagnostics(vale);
             Targeting(vale);
             Databuddy();
-            Research(vale);
             Endurance(vale);
             Logistics(vale);
             Adaptations(vale);
@@ -395,7 +393,7 @@ namespace Siltline.Editor
             string recovery=Recovery(vale);
             string soak=Soak(vale);
             string load=Load();
-            return $"Alder passed: {camera}, quiet opening, research lab built by hand, purchases, comms, independent orders, rescue, {combat}, earthworks, {works}, {defences}, {buildings}, {movement}, {battle}; "+
+            return $"Alder passed: {camera}, quiet opening, bunkhouse built by hand, purchases, comms, independent orders, rescue, {combat}, earthworks, {works}, {defences}, {buildings}, {movement}, {battle}; "+
                 $"edges: {edges}; {formation}; {bounding}; determinism {determinism}; {conquest}; {fortress}; {offensive}; {recovery}; {soak}; {load}.";
         }
 
@@ -464,7 +462,7 @@ namespace Siltline.Editor
                 rival.Personnel=12;
                 Require(game.OrderUnit(rival,Role.Line)==null,"production fixture "+difficulty);
                 var order=rival.Queue[0];
-                Require(order.Left==Skirmish.Duration(Role.Line)*20 && order.Cost==85 && order.Staff==6,
+                Require(order.Left==Skirmish.Duration(Role.Line)*20 && order.Cost==rival.UnitCost(Role.Line) && order.Staff==6,
                     "production terms "+difficulty);
                 for (int remaining=order.Left-1;remaining>=0;remaining--)
                 {
@@ -912,53 +910,50 @@ namespace Siltline.Editor
             }
             int available=DeliverySchedule.FirstRecruits+DeliverySchedule.Recruits;
             Require(game.Personnel==available && game.Supplies==280,"next arrival");
-            // Two deliveries can pay for any one unit. Check the actual order
-            // gate here so a shortage cannot conceal an unlocked vehicle.
             foreach (Role role in Enum.GetValues(typeof(Role)))
             {
-                bool basic=role is Role.Line or Role.Medic or Role.Engineer or Role.Hauler or Role.Mole;
-                var error=game.RecruitError(role);
-                Require(basic ? error==null : error!=null && error==game.Company.ResearchError(role) &&
-                    game.Enqueue(role)==error,"opening roster gate: "+role);
+                var check=game.CheckRecruit(game.Company,role,false,null,out _);
+                bool offered=game.Company.Offers(role);
+                if (offered && game.Company.UnitCost(role)<=game.Supplies)
+                    Require(check.Success,"opening roster refused "+role+": "+check.Error);
+                else
+                    Require(!check.Success && game.Enqueue(role)==check.Error &&
+                        (!offered || check.Missing==MissingResource.Supplies),"opening roster gate: "+role);
             }
             Require(game.Company.Queue.Count==0 && game.Company.Reserved==0 && game.Personnel==available && game.Supplies==280,
-                "locked unit reserved space or spent resources");
-            var site=ClearSite(game,Works.Research,vale.home+new Vector2(-4,26));
-            Require(game.Commission(Works.Research,site,site)==null,"research lab order");
-            Require(game.Supplies==190 && game.Personnel==available-2,"research lab price");
+                "refused unit reserved space or spent resources");
+            var housing=Blueprint.Of(Works.Bunkhouse);
+            int slots=game.Slots;
+            var site=ClearSite(game,housing.Type,vale.home+new Vector2(-4,26));
+            Require(game.Commission(housing.Type,site,site)==null,"bunkhouse order");
+            Require(game.Supplies==280-housing.Cost && game.Personnel==available-housing.Staff,"bunkhouse price");
             var crew=game.Groups[0];
             float walked=0;
-            for (int t=0;t<20*120 && !game.Company.HasLab;t++)
+            for (int t=0;t<20*120 && game.Producer(housing.Type)==null;t++)
             {
                 var before=crew.Position;
                 game.Tick();
                 walked+=(crew.Position-before).magnitude;
             }
-            Require(game.Company.HasLab && game.Slots==9,"research lab built by hand");
+            Require(game.Producer(housing.Type)!=null && game.Slots==slots+2,"bunkhouse built by hand");
             Require(walked>5 && (crew.Position-site).magnitude<12,$"crew walked {walked:F0} m to the site");
             float supplies=game.Supplies;
             int people=game.Personnel;
-            int lineCost=Profile.Roster[(int)Role.Line].Cost;
+            int lineCost=game.Company.UnitCost(Role.Line);
             Require(game.Deploy(Role.Line,out var recruits)==null && recruits.People.Length==6,"line section size");
             Require(game.Personnel==people-6 && game.Supplies==supplies-lineCost,"line section price charged");
             Require((recruits.Position-game.Depot).magnitude<30,"squad mustered away from the FOB");
-            var carriers=ResearchNode.For(Tech.Carriers);
-            // Keep this arrival clear of the rival's first attack. The lab-only
-            // schedule runs separately in ResearchChecks.ArmorPath.
-            game.Company.CreditLoss(Role.Warden);
-            Require(game.Enqueue(Role.Warden)!=null && game.Research(Tech.Carriers)==null &&
-                game.Enqueue(Role.Warden)!=null,"carrier order bypassed research");
-            Advance(game,carriers.Seconds);
-            Require(game.RecruitError(Role.Tank)!=null,"carrier research unlocked heavy armor");
+            int carrierCost=game.Company.UnitCost(Role.Warden);
+            for (int t=0;t<2*DeliverySchedule.Period*Production.TicksPerSecond && game.Supplies<carrierCost;t++) game.Tick();
             supplies=game.Supplies;
             people=game.Personnel;
             int carrierIndex=game.Groups.Count;
             string bought=game.Enqueue(Role.Warden);
             Require(bought==null,"vehicle purchase: "+bought+$" ({game.Supplies} supplies, {game.Personnel} people)");
-            Require(game.Personnel==people-2 && game.Supplies==supplies-140,"vehicle price charged");
-            Advance(game,game.Company.DispatchSeconds(Role.Warden));
+            Require(game.Personnel==people-2 && game.Supplies==supplies-carrierCost,"vehicle price charged");
+            Advance(game,Skirmish.Duration(Role.Warden));
             Require(game.Groups.Count==carrierIndex+1 && game.Groups[carrierIndex].Role==Role.Warden &&
-                game.Groups[carrierIndex].EnRoute,"researched carrier did not roll out");
+                game.Groups[carrierIndex].EnRoute,"carrier did not roll out");
             var carrier=game.Groups[carrierIndex];
             // Include travel from the map edge. Watch actual motion as well
             // as the final report so a blocked vehicle cannot pass by timing out.
@@ -971,7 +966,7 @@ namespace Siltline.Editor
             journey.Require();
             Require(!recruits.ActiveOrder && !carrier.ActiveOrder && (carrier.Position-game.Depot).magnitude<30,
                 $"Recruits did not settle at the FOB: {recruits.Activity}, carrier {carrier.Activity} at {carrier.Position}");
-            Require(game.Supplies>=Profile.Roster[(int)Role.Mole].Cost || game.Deploy(Role.Mole,out _)!=null,"no overspending");
+            Require(game.Supplies>=game.Company.UnitCost(Role.Mole) || game.Deploy(Role.Mole,out _)!=null,"no overspending");
             game.Company.Supplies+=2000;
             game.Company.Personnel+=200;
             while (game.Count<game.Slots)
@@ -2412,7 +2407,7 @@ namespace Siltline.Editor
             var other=new Battlefield(vale);
             Require(other.Rail(at) && !other.Routes.Free(at,Travel.Foot),"clearing leaked into a new match");
             other.BlockSite(at,1);
-            var building=new Assignment { Type=Works.Research,Start=at,Yaw=37 };
+            var building=new Assignment { Type=Works.Bunkhouse,Start=at,Yaw=37 };
             other.ClearGrowth(building,1);
             int cleared=other.Cleared.Count;
             other.ClearGrowth(building,1);
@@ -3062,7 +3057,7 @@ namespace Siltline.Editor
             int staff=game.Personnel;
             string error=game.Commission(Works.ForwardBase,site,site);
             Require(error==null,"FOB placement: "+error);
-            Require(game.Personnel==staff-4 && game.Supplies==stock-125,"FOB cost");
+            Require(game.Personnel==staff-Blueprint.Of(Works.ForwardBase).Staff && game.Supplies==stock-Skirmish.Price(Works.ForwardBase),"FOB cost");
             for (int t=0;t<20*80 && game.Bases<2;t++) game.Tick();
             string jobs="";
             foreach (var w in game.WorksInProgress) jobs+=$"{w.Type} {w.Progress:P0} workers {w.Workers}; ";
@@ -3387,12 +3382,12 @@ namespace Siltline.Editor
             Require(gap<.05f && job.Path.Count>4,$"branch joined ({gap:F2} m) and zigzags ({job.Path.Count} points) at {straight}, first {first.Start} to {first.End}, branch {branch[0]} snapped to {job.Path[0]}");
 
             // Units standing where work is placed step aside; an excavator helps level it.
-            var yard=ClearSite(game,Siltline.Works.Research,squad.Position+new Vector2(0,-4));
+            var yard=ClearSite(game,Siltline.Works.Bunkhouse,squad.Position+new Vector2(0,-4));
             game.Move(squad,yard);
             Advance(game,25);
-            Require(game.Commission(Siltline.Works.Research,yard,null,0,new[]{game.Groups[0]},false)==null,"research site on the squad");
+            Require(game.Commission(Siltline.Works.Bunkhouse,yard,null,0,new[]{game.Groups[0]},false)==null,"bunkhouse site on the squad");
             Advance(game,8);
-            var project=game.WorksInProgress.Find(w => w.Type==Siltline.Works.Research);
+            var project=game.WorksInProgress.Find(w => w.Type==Siltline.Works.Bunkhouse);
             int inside=0;
             string who="";
             for (int i=0;i<squad.People.Length;i++)
@@ -3445,7 +3440,6 @@ namespace Siltline.Editor
             foreach (var t in game.Teams(-1)) state+=$" {t.Role} {t.Work?.Type} '{t.Response}' deferred {t.RetryAt?.Count??0};";
             state+=" log:";
             for (int i=Mathf.Max(0,game.ResidentDesk.Log.Count-12);i<game.ResidentDesk.Log.Count;i++) state+=" | "+game.ResidentDesk.Log[i].Text;
-            Require(game.Rival.HasLab,"resident force built no research lab: "+state);
             Require(units>=8,"resident force fielded only "+units+" units");
             Require(nearest<100,$"no attack came nearer than {nearest:F0} m to FOB Alder: {state}");
 
@@ -3511,12 +3505,12 @@ namespace Siltline.Editor
                 var home=game.Company.Yard;
                 var enemy=game.Rival.Sites[0].Position;
                 var groups=game.Groups;
-                if (!game.Company.HasLab && !Planned(Works.Research)) Build(Works.Research,home+new Vector2(-4,26));
+                if (game.Count+game.Company.Reserved>=game.Slots && !Planned(Works.Bunkhouse))
+                    Build(Works.Bunkhouse,home+new Vector2(-4,26));
                 else if (Roll()<.4f)
                 {
                     var roles=new[]{ Role.Line,Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Warden,Role.Engineer,Role.Mole,
                         Role.Hauler,Role.Ambulance,Role.Workshop,Role.IFV,Role.AntiArmor,Role.Sniper,Role.Drone };
-                    if (game.Company.ResearchPoints>0 && game.Research(ResearchNode.Tree[Pick(ResearchNode.Tree.Length)].Id)==null) ++Orders;
                     if (game.Enqueue(roles[Pick(roles.Length)])==null) ++Orders;
                 }
                 if (Roll()<.12f)
@@ -3782,20 +3776,20 @@ namespace Siltline.Editor
             {
                 DeadBuilders(vale), CancelledOnTheWay(vale), LostMuster(vale), SiteOnEnemies(vale),
                 StrayOrders(vale), WalledOff(vale), BlockedTruck(vale), CrowdedPoint(vale), SharedCorridor(vale),
-                CollapseWithOverflow(vale), Bankrupt(vale), BaseCap(vale), CapturedResearch(vale)
+                CollapseWithOverflow(vale), Bankrupt(vale), BaseCap(vale), CapturedHousing(vale)
             };
             return string.Join(", ",results);
         }
 
-        // The crew building a research lab is killed: the job goes to the spare crew.
+        // The crew building a bunkhouse is killed: the job goes to the spare crew.
         static string DeadBuilders(Vale vale)
         {
             var game=new Skirmish(vale);
             Advance(game,20);
             game.Company.Supplies+=400;
             game.Company.Personnel+=30;
-            var site=ClearSite(game,Works.Research,vale.home+new Vector2(-4,26));
-            Require(game.Commission(Works.Research,site,site,game.Groups[0])==null,"research lab order");
+            var site=ClearSite(game,Works.Bunkhouse,vale.home+new Vector2(-4,26));
+            Require(game.Commission(Works.Bunkhouse,site,site,game.Groups[0])==null,"bunkhouse order");
             var job=game.WorksInProgress[0];
             for (int t=0;t<20*90 && job.Progress<.15f;t++) game.Tick();
             Require(job.Progress>0,"the crew never started");
@@ -3867,9 +3861,9 @@ namespace Siltline.Editor
             var enemy=game.StageCheck(-1,Role.Line,spot);
             enemy.People[3].Wound(true);
             enemy.People[4].Health=Condition.Dead;
-            game.Complete(new Assignment{ Type=Works.Research,Side=1,Start=spot,End=spot });
+            game.Complete(new Assignment{ Type=Works.Bunkhouse,Side=1,Start=spot,End=spot });
             foreach (var p in enemy.People)
-                Require(game.Map.Routes.Free(p.Position,Travel.Foot),$"{p.Name} ({p.Health}) left inside the new research lab");
+                Require(game.Map.Routes.Free(p.Position,Travel.Foot),$"{p.Name} ({p.Health}) left inside the new bunkhouse");
             return "enemies under a new building stepped off";
         }
 
@@ -3906,7 +3900,6 @@ namespace Siltline.Editor
             Advance(game,20);
             var pen=OpenGround(game,vale.home+new Vector2(30,-30),9);
             Ring(game,Works.Wire,pen,7);
-            ResearchChecks.Unlock(game,Role.Warden);
             Require(game.Deploy(Role.Line,out var squad)==null,"squad");
             Require(game.Deploy(Role.Warden,out var carrier)==null,"carrier");
             var walls=OpenGround(game,vale.home+new Vector2(26,40),12);
@@ -4042,7 +4035,7 @@ namespace Siltline.Editor
             // Fund all four sections at the current roster price. This check
             // exercises overflow and collapse, not the opening economy.
             var line=Profile.Roster[(int)Role.Line];
-            game.Company.Supplies=Mathf.Max(game.Company.Supplies,4*line.Cost);
+            game.Company.Supplies=Mathf.Max(game.Company.Supplies,4*game.Company.UnitCost(Role.Line));
             game.Company.Personnel=Mathf.Max(game.Company.Personnel,4*line.Personnel);
             Require(game.Deploy(Role.Line,out var squad)==null,"squad");
             var sections=new List<Group>{squad};
@@ -4224,7 +4217,7 @@ namespace Siltline.Editor
             {
                 foreach (var p in standing) { p.Health=Condition.Fit; p.Injuries=0; p.Stance=Stance.Stand; p.Sheltered=false; p.Position=point+(p.Position-point).normalized*12; }
                 foreach (var p in prone) { p.Health=Condition.Fit; p.Injuries=0; p.Stance=Stance.Prone; p.Sheltered=false; p.Position=point+(p.Position-point).normalized*12; }
-                range.Detonate(point,1);
+                range.Detonate(point);
                 foreach (var p in standing) if (p.Injuries>0) ++standHits;
                 foreach (var p in prone) if (p.Injuries>0) ++proneHits;
             }
@@ -4621,7 +4614,6 @@ namespace Siltline.Editor
         static void Composition(Vale vale)
         {
             var g=new Skirmish(vale);
-            ResearchChecks.Unlock(g,Role.AntiArmor,g.Rival);
             var ai=new Commander(g.Rival,vale.relays,g.Structures,g.Map);
             g.Rival.Supplies=400;
             g.Rival.Personnel=30;
@@ -4752,7 +4744,7 @@ namespace Siltline.Editor
             Require(g.Enqueue(Role.Line)==null && g.Enqueue(Role.Hauler)==null && g.Enqueue(Role.Mole)==null,"production orders");
             Require(g.Count==count && g.Company.Reserved==3,"instant units or missing reservations");
             g.CancelProduction(2);
-            Require(g.Supplies==1500-Profile.Roster[(int)Role.Line].Cost-85 && g.Personnel==92 && g.Company.Reserved==2,"queue refund");
+            Require(g.Supplies==1500-g.Company.UnitCost(Role.Line)-g.Company.UnitCost(Role.Hauler) && g.Personnel==92 && g.Company.Reserved==2,"queue refund");
             Require(g.Enqueue(Role.Hauler,true)==null && g.Enqueue(Role.Hauler,true)!=null,"convoy queue limit");
             Advance(g,11);
             Require(g.Count==count,"early completion");
@@ -4784,7 +4776,6 @@ namespace Siltline.Editor
             Advance(g,76);
             Require(g.Inbound.Deliveries==4,"upgraded convoy schedule");
             Require(g.Prebuild(Works.ForwardBase)!=null,"second FOB");
-            ResearchChecks.Unlock(g,Role.AntiArmor);
             g.SetBase(1);
             Require(g.Enqueue(Role.Guard)==null,"forward order");
             g.SetBase(0);
@@ -4803,7 +4794,7 @@ namespace Siltline.Editor
             var side=isolated.Rival;
             side.Supplies=2000;
             side.Personnel=100;
-            Require(isolated.OrderUnit(side,Role.Hauler,true)==null && side.Supplies==1850 && side.Personnel==97,
+            Require(isolated.OrderUnit(side,Role.Hauler,true)==null && side.Supplies==2000-Skirmish.TruckPrice(side) && side.Personnel==97,
                 "rival fleet cost mismatch");
             var runners=isolated.StageCheck(1,Role.Scout,new Vector2(150,125));
             var straggler=runners.People[1];
@@ -4826,7 +4817,7 @@ namespace Siltline.Editor
             Require(jam.Company.Queue.Count==1 && jam.Company.Queue[0].BlockedSince>=0,"housing loss did not pause production");
             Advance(jam,30);
             Require(jam.Company.Queue.Count==0 && jam.Company.Reserved==0 &&
-                jam.Supplies==1090 && jam.Personnel==100+DeliverySchedule.FirstRecruits,$"blocked head: {jam.Company.Queue.Count} queued, {jam.Company.Reserved} reserved, {jam.Supplies} supplies, {jam.Personnel} people");
+                jam.Supplies==1000+DeliverySchedule.Stores && jam.Personnel==100+DeliverySchedule.FirstRecruits,$"blocked head: {jam.Company.Queue.Count} queued, {jam.Company.Reserved} reserved, {jam.Supplies} supplies, {jam.Personnel} people");
         }
 
         // No supplies on either side: nothing is bought or built on credit.
@@ -4868,37 +4859,28 @@ namespace Siltline.Editor
             return "four-base cap";
         }
 
-        // Losing the only research lab halts new studies but leaves
-        // purchased skills and ordinary FOB orders intact.
-        static string CapturedResearch(Vale vale)
+        // Capturing housing removes its slots without closing the main FOB.
+        static string CapturedHousing(Vale vale)
         {
             var game=new Skirmish(vale);
-            var lab=game.Prebuild(Works.Research);
             var f=game.Company;
+            int slots=f.Slots;
+            var housing=game.Prebuild(Works.Bunkhouse);
+            Require(housing!=null && f.Slots==slots+2,"missing bunkhouse capacity");
             f.Supplies=500;
-            f.ResearchPoints=100;
             f.Personnel=Profile.Roster[(int)Role.Sniper].Personnel+Profile.Roster[(int)Role.Line].Personnel;
-            Require(lab!=null && game.Research(Tech.Snipers)==null,"research fixture");
-            Skirmish.FinishStudyForCheck(f);
-            Require(game.Research(Tech.Drones)==null,"could not start the second project");
-            var away=(lab.Position-game.Map.Yard).normalized;
+            var away=(housing.Position-game.Map.Yard).normalized;
             foreach (var g in game.Groups) game.Move(g,game.Map.Yard-away*10);
             Advance(game,30);
-            game.StageCheck(-1,Role.Line,lab.Position+away*9);
-            for (int t=0;t<20*40 && !lab.Lost;t++) game.Tick();
+            game.StageCheck(-1,Role.Line,housing.Position+away*9);
+            for (int t=0;t<20*40 && !housing.Lost;t++) game.Tick();
             int near=0;
-            foreach (var p in game.People) if (p.Team.Side>0 && (p.Position-lab.Position).magnitude<17) ++near;
-            Require(lab.Lost && game.Winner==0,$"research lab not taken: capture {lab.Capture:P0}, {near} company people within 17 m");
-            int points=f.ResearchPoints, left=f.StudyTicksLeft;
-            Advance(game,1);
-            Require(left>0 && f.StudyTicksLeft==left && game.Research(Tech.Drones)!=null &&
-                f.ResearchPoints==points && !f.Learned(Tech.Drones) &&
-                f.Learned(Tech.Snipers) && game.Enqueue(Role.Sniper)==null && game.Enqueue(Role.Line)==null,
-                "loss erased skills, allowed research or blocked the FOB");
-            Require(game.Prebuild(Works.Research)!=null,"could not rebuild lab");
-            game.Tick();
-            Require(f.StudyTicksLeft==left-1,"rebuilding did not resume the project");
-            return "research suspended and restored";
+            foreach (var p in game.People) if (p.Team.Side>0 && (p.Position-housing.Position).magnitude<17) ++near;
+            Require(housing.Lost && game.Winner==0,$"bunkhouse not taken: capture {housing.Capture:P0}, {near} company people within 17 m");
+            Require(f.Slots==slots && game.Enqueue(Role.Sniper)==null && game.Enqueue(Role.Line)==null,
+                "lost housing kept its slots or blocked the FOB");
+            Require(game.Prebuild(Works.Bunkhouse)!=null && f.Slots==slots+2,"new housing did not restore capacity");
+            return "bunkhouse capacity lost and restored";
         }
 
         // A squad marching across open ground keeps together without treading
@@ -5145,14 +5127,9 @@ namespace Siltline.Editor
             return $"forward base found at {seenAt*Skirmish.Step/60:F1} min, {resident.Attacks} attacks with two approaches, armour near its infantry {escorted}/{samples} and ahead of it {alone}/{samples}";
         }
 
-        // The resident commander retakes a forward base the company took, and
-        // rebuilds a research lab it lost.
         static string Recovery(Vale vale)
         {
             var game=new Skirmish(vale);
-            for (int t=0;t<20*60*6 && !game.Rival.HasLab;t++) game.Tick();
-            var lab=game.Rival.Producer(Works.Research);
-            Require(lab!=null,"no resident research lab");
             game.Rival.Supplies+=300;
             game.Rival.Personnel+=20;
             var ahead=(new Vector2(game.Map.Size.Width,game.Map.Size.Height)*.5f-game.Rival.Yard).normalized;
@@ -5167,18 +5144,9 @@ namespace Siltline.Editor
             var outpost=game.Rival.Sites[game.Rival.Sites.Count-1];
             outpost.Lost=true;
             outpost.Capture=1;
-            lab.Lost=true;
-            lab.Capture=1;
-            int retaken=-1, rebuilt=-1;
-            for (int t=0;t<20*60*8 && (retaken<0 || rebuilt<0) && game.Winner==0;t++)
-            {
-                game.Tick();
-                if (retaken<0 && !outpost.Lost) retaken=t;
-                if (rebuilt<0 && game.Rival.HasLab) rebuilt=t;
-            }
-            Require(retaken>=0,"the lost forward base was never retaken");
-            Require(rebuilt>=0,"no research lab again after losing it");
-            return $"forward base retaken in {retaken*Skirmish.Step/60:F1} min, research lab back in {rebuilt*Skirmish.Step/60:F1} min";
+            for (int t=0;t<20*60*8 && outpost.Lost && game.Winner==0;t++) game.Tick();
+            Require(!outpost.Lost,"the lost forward base was never retaken");
+            return $"forward base retaken in {game.Ticks*Skirmish.Step/60:F1} min";
         }
     }
 }

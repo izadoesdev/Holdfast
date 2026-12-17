@@ -44,11 +44,6 @@ namespace Siltline.Editor
                 f.Personnel=40;
                 f.Supplies=900;
                 var role=model.Family;
-                if (!f.CanRecruit(role))
-                {
-                    Require(game.Enqueue(model)!=null && f.Queue.Count==0,"model skipped research");
-                    ResearchChecks.Unlock(game,role);
-                }
                 int start=f.Count, cost=f.UnitCost(role), staff=f.Personnel;
                 float cash=f.Supplies;
                 Require(game.Enqueue(role)==null && game.Enqueue(model)==null && f.Queue.Count==2 &&

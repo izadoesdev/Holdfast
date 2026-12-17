@@ -132,9 +132,7 @@ namespace Siltline
         public void Fold()
         {
             page=Action.Ground;
-            ResearchOpen=false;
             radioAnchor=0;
-            ResearchFocus=null;
             Station=Clinic=null;
             WatchJob=null;
             ShowLayer(MapLayer.Field);
@@ -579,7 +577,7 @@ namespace Siltline
             var job=house==null ? null : play.HouseWork(house);
             bool convert=house!=null && house.CanAdapt && house.Service==null && job==null;
             string aimHint=null;
-            if (!ExpandedMap && !ResearchOpen && play.Mode is Tool.Select or Tool.AimMission or Tool.ForceTarget)
+            if (!ExpandedMap && play.Mode is Tool.Select or Tool.AimMission or Tool.ForceTarget)
             {
                 ReserveFieldPanels(convert);
                 if (play.Mode==Tool.Select) FieldLabels();
@@ -601,8 +599,7 @@ namespace Siltline
                 }
             }
             fieldHits=hits.Count;
-            if (ResearchOpen) ResearchTree();
-            else if (ExpandedMap)
+            if (ExpandedMap)
             {
                 var backdrop=new Rect(0,0,w-Side,h);
                 if (!SupplyOpen) Paint(backdrop,Fade(ground,.63f));
@@ -628,10 +625,10 @@ namespace Siltline
             if (play.Prefs.Hints.Enabled && play.BoardTarget(hover,hint:true) is Group vehicle) hint=BoardHint(vehicle);
             // Coach the actual final hit rectangles, including labels displaced on the map.
             TrainingCard();
-            if (ExpandedMap || ResearchOpen)
+            if (ExpandedMap)
             {
-                if (ExpandedMap && play.Mode==Tool.AimMission) Placement();
-                else if (ExpandedMap && play.Message!=null)
+                if (play.Mode==Tool.AimMission) Placement();
+                else if (play.Message!=null)
                 {
                     float bottom=SupplyOpen ? MapSpace.yMax : h;
                     Tag(play.Message,new Vector2((w-Side)*.5f,bottom-22),paper,16);

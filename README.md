@@ -32,9 +32,7 @@ Free Towns, FOB Thorn fields Union.
 
 The Free Towns start with an extra Dorna pickup and convert buildings 25% faster.
 **Infantry** offers Volunteers, Rescue crew, Road workers, Town guard,
-AT team, Survey crew and Rangers. Research **Heavy infantry** and
-**Anti-armor** for AT teams to counter enemy tanks. **Aerial scouting**
-opens the Recon branch and unlocks Survey crews.
+AT team, Survey crew and Rangers. AT teams can counter enemy tanks.
 
 Look for the single amber tie on the right arm. The Free Towns wear
 knitted masks under a mix of hoods, caps and cloth wraps. The Rescue
@@ -138,9 +136,8 @@ with the camera facing FOB Thorn.
 
 Dry Hollow and White Basin are open districts. All five flags stand outside
 buildings. The contours on the chart show where the ground rises and dips.
-Both main FOBs provide research and two extra unit slots from the start
-(ten in total). Deliveries, staffing costs and the research tree stay the same.
-Losing the main FOB removes those services until you retake it.
+Both main FOBs provide two extra unit slots from the start (ten in total).
+Losing the main FOB removes those slots until you retake it.
 
 Set starting supplies for both sides (100, 200 or 300)
 and, for timed modes, choose 5, 10, 15, 20 or 30 minutes. **Deploy** starts the clock.
@@ -170,7 +167,7 @@ settings categories. Enter opens the selected menu item. Restarting or
 leaving a battle requires confirmation.
 
 Use the buttons at top right to open **Units**, **Build**, **Recruit**,
-**Support**, **Map**, **Research** or **Radio**. With the roster hidden,
+**Support**, **Map** or **Radio**. With the roster hidden,
 **Home** replaces **Units**. To return to the field, select the highlighted
 button again, use **Close** or press Esc.
 Press **Z** to cycle building tabs. **R** cycles through **Infantry**,
@@ -265,22 +262,21 @@ times stay the same.
 **Start with one FOB, four engineers, one excavator and one loaded supply truck.** Town Control also
 starts you with one six-person infantry squad. By default you have 100
 supplies and no unassigned personnel. A separate convoy unloads 15 seconds in, then every 45 seconds.
-The first delivery brings six people, enough for one rifle squad. On Alder Reach, Frostmill and Red Salt,
-staffing a research lab leaves four available. Each later truck brings three people. Researching **Volunteers** adds one person per truck.
+The first delivery brings six people, enough for one rifle squad.
+Staffing a bunkhouse leaves four available. Each later truck brings three people.
 New units, building staff and casualty replacements draw from that same pool.
 Each truck also brings 90 supplies and up to 360 ammo. Deliveries never dispatch troops automatically.
 
 **Recruit infantry** — After the first delivery, press **R** then **1** on
-the Infantry tab. The squad costs 85 supplies and 6 people. After 16 seconds the
+the Infantry tab. The squad costs 100 supplies and 6 people. After 16 seconds the
 six walk in from the edge of the map and gather near your starting FOB.
 
 ## Building and recruiting
 
 Inspect a FOB and choose **Muster here** to switch where new recruits arrive.
 Changing bases clears the rally point. Each FOB
-handles four orders in sequence and works independently. **Scheduling**
-raises that limit to five. A forward FOB adds three unit slots, or four
-with **Base annex**, and sends teams out from its own perimeter. **G** sets
+handles four orders in sequence and works independently. A forward FOB adds
+three unit slots and sends teams out from its own perimeter. **G** sets
 a rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
@@ -291,8 +287,7 @@ carries 120 stores and **Radio relay** speeds messages within 35 m.
 Open **Support** beside **Recruit** for supply trucks, ambulances, workshops
 and convoy trucks. A supply truck carries 360 stores. Use the separate convoy
 card for scheduled deliveries. [Free Towns](#free-towns) have a smaller roster.
-Union and Frontier have a Reaper Drone card that opens Recon research until
-they unlock flights.
+Union and Frontier can dispatch a Reaper Drone for 450 supplies.
 
 **Move infantry by vehicle.** Select your squads and right-click a parked
 transport. The starting supply truck fits two full infantry squads.
@@ -307,21 +302,19 @@ Losing the dispatch FOB or destination outpost refunds
 unfinished orders. If an exit is blocked or housing runs out, the FOB tries
 again for 30 seconds before refunding the order.
 
-**Base** offers a forward base, an outpost and a medbay. On Alder Reach,
-Frostmill and Red Salt it also offers a research lab. **Defence** has four lines
+**Base** offers a forward base, an outpost, a bunkhouse and a medbay.
+**Defence** has four lines
 you can draw on the ground. Trenches take only work time. Sandbags, wire
 and tank traps cost supplies per metre. Click a house to fit a medbay, depot, radio station or
 bunkhouse for one person and half the usual supplies, rounded up.
-A research lab and a bunkhouse each add one unit slot before upgrades.
-**Shelter frames** adds 30 percentage points to the work rate when converting
-a building into a bunkhouse. It stacks with **Refitting**.
+A bunkhouse adds two unit slots. Free Towns crews convert buildings 25% faster.
 
 Green marks a valid order. Red shows what is blocking it. For a building,
 look for a second, green outline nearby. Hold **C** to preview that site and
 click while holding **C** to use it. Release **C** to return to the cursor.
 **Find open ground** moves the camera without spending supplies.
 
-The small map shows construction limits while you build. A lab or medbay
+The small map shows construction limits while you build. A bunkhouse or medbay
 needs a base area. The main FOB reaches 60 m, another FOB 50 m, a depot or
 outpost 28 m. Other work also fits within 30 m of a friendly unit. Nearby
 FOBs and outposts connect to trenches where the ground allows. Hold **V**
@@ -423,64 +416,36 @@ separately at the main FOB.
 * **Coverage** shows where stocked sites and loaded, parked trucks supply
   nearby units. **All labels** adds names and reserves for healthy groups.
 
-## Research
+## Unit prices
 
-Press **U** to browse **ten branches** with 77 studies for Free Towns
-and 91 for Union and Frontier. Start with infantry,
-medics, engineers, excavators and supply trucks. Free Towns can also recruit
-Rangers and order a command bus without research. Choose a locked unit
-to highlight its next study. With the lab idle, the tree shows the remaining
-RP, study time and expected wait if you earn no more combat rewards.
+**Recruit** and **Support** show the full roster for your faction from the start.
+Both sides pay the same prices. The first delivery brings your default balance
+to 190 supplies, enough for a squad or a carrier. Saving all three of the
+first deliveries brings it to 370, enough for a tank.
 
-Click the study you want to queue it and any missing prerequisites in order.
-You can plan before you have a lab or enough points. **Auto** fills idle time
-after your queue finishes, choosing the lowest RP cost and then the shortest
-duration. Selecting a goal yourself always takes priority over the next auto pick.
-Remove a queued step to drop the goals that need it. **Clear** removes waiting
-work and turns off Auto while the current study continues.
+| Unit | Supplies | People |
+|---|---:|---:|
+| Engineers / Road workers | 70 | 4 |
+| Rangers (Free Towns) | 75 | 3 |
+| Medics / Rescue crew | 80 | 3 |
+| Infantry / Volunteers | 100 | 6 |
+| Supply truck or Free Towns command bus | 105 | 2 |
+| Excavator | 125 | 1 |
+| Gunners / Town guard | 135 | 5 |
+| Drones / Survey crew | 135 | 2 |
+| Ambulance | 135 | 3 |
+| AT team | 140 | 3 |
+| Workshop | 145 | 2 |
+| Mortars | 160 | 3 |
+| Carrier / Utility pickup | 175 | 2 |
+| Marksmen | 185 | 2 |
+| Radio relay | 210 | 2 |
+| Infantry support vehicle | 250 | 3 |
+| Tank | 330 | 4 |
 
-On Dry Hollow and White Basin, the main FOB has a lab. On Alder Reach,
-Frostmill and Red Salt, choose **Build research lab** inside a base area. It costs
-90 supplies and two people. Each enemy killed earns **1 RP** and each enemy
-vehicle destroyed earns **3 RP**, even before you have a lab. A working lab
-earns **1 RP every 75 seconds** while you play, including during research.
-
-The rival starts with zero RP and five basic unit types available.
-It has to earn its own points, hold a lab and finish every prerequisite.
-The post-match report shows each side’s completed studies and RP earned
-and spent. The rival’s progress stays hidden during the match.
-
-Both sides study **one project at a time**. You spend the RP when you start
-and get the benefit when the timer ends. Close the tree to keep playing.
-Reopen it to check progress or cancel for a full refund. Cancellation discards
-the time spent, disables Auto and pauses unrelated queued studies until you
-press **Resume queue**. Extra labs provide backup. Losing your last lab pauses both
-clocks until you retake it or build another. Completed studies last all match.
-
-**AT teams take two studies and 3 RP.** Heavy infantry takes 35 seconds
-and Anti-armor takes 40. With RP banked, both finish in the same 75 seconds
-as Carriers. Auto research now puts Anti-armor third.
-
-**Union and Frontier can unlock heavy tanks in five studies for 21 RP.**
-Follow Carriers (3 RP), Relay vehicles
-(3), Tracked IFVs (4), Heavy haul (4) and Heavy armor (7). With the points banked,
-these take 9 minutes 35 seconds. With lab income alone, starting each study
-as soon as you can, carriers unlock after 5 minutes and tanks after 29 minutes
-15 seconds. These times start when the lab opens. Order the unit separately
-at a FOB and allow time for dispatch and travel.
-
-| Branch | First study | What you can work toward |
-|---|---|---|
-| Infantry | Heavy infantry | AT teams, faster recruiting, extra unit slots and less fatigue. Union and Frontier also get mortars. |
-| Armor | Carriers | Lower vehicle costs, faster dispatch and longer relay range. Union and Frontier also get relay vehicles, IFVs and tanks. |
-| Recon | Aerial scouting for Free Towns, Snipers for Union and Frontier | Drone teams and quicker reports. Union and Frontier also get marksmen and the Reaper Drone. |
-| Engineering | Field engineering | Faster digging and base construction. Union and Frontier also get workshops. |
-| Logistics | Dispatch | More supplies, volunteers, bigger shipments and cheaper convoys |
-| Medical | Triage | Faster treatment and replacements. Union and Frontier also get ambulances. |
-| Personnel | Rest rotations | Better rest, training and lower recruiting costs |
-| Signals | Signals | Wider radio coverage, faster orders and stock reports |
-| Fieldworks | Bagging crews | Faster fortification, building conversions and site preparation |
-| Bases | Scheduling | Larger queues, more housing and stronger supply roads |
+Each extra convoy truck costs three people. The second truck costs 150
+supplies, the third 225 and the fourth 300. These trucks shorten the
+interval between deliveries and use no field unit slots.
 
 ## Automatic construction
 
@@ -746,7 +711,7 @@ the team to its target. **Find target** centers the camera there. The card
 distinguishes your orders from automatic reports. Hold (X) cancels the
 assignment and pauses automatic orders until you move or pick a new target.
 
-A three-person team costs 120 supplies at the selected FOB.
+A three-person team costs 160 supplies at the selected FOB.
 
 - It must halt and lay the tube first, about 30 seconds for a full crew.
 - Each round leaves the tube at the lowest of five charges that reaches,
@@ -788,14 +753,12 @@ the radio log reports each unit's first casualties and its losses once per
 report rather than each soldier. Medics can still report a recovery after
 the unit's final roll call. Death is permanent. After recovery
 and reporting, a depleted foot unit can take a replacement after 10 quiet
-seconds together at an active, supplied FOB. **Relief crews** cuts this to
-five seconds. A capture in progress or a recent enemy report near the FOB
+seconds together at an active, supplied FOB. A capture in progress or a recent enemy report near the FOB
 interrupts the muster. A new assignment starts a fresh countdown. When a
 replacement is next in line to lead, the acting leader stays in charge
 until the two are within four metres for two quiet seconds.
 Each replacement costs one person and the unit's per-member
-supply cost rounded up. **Reserve cadre** discounts that cost by 20% and
-**Induction** gives replacements 12 starting XP.
+supply cost rounded up. Replacing one member of an infantry squad costs 17 supplies.
 
 ## Watching the units
 
@@ -948,7 +911,7 @@ are reused when their contents, saved inputs and settings match. Requested
 checks and scenarios always run, including on a player hit.
 
 ```sh
-python3 Tools/siltline.py build --check Art,SpatialAudio --scenarios smoke,research,drone,wreck
+python3 Tools/siltline.py build --check Art,SpatialAudio --scenarios smoke,dispatch,drone,wreck
 ```
 
 Use `build --force` to rebuild the check player. Use `check` alone for the
@@ -973,7 +936,7 @@ IL2CPP release directly and avoid switching backends, run
 
 ```sh
 app="$PWD/Builds/Detail/Holdfast.app"
-python3 Tools/siltline.py build --release --out "$app" --check all --reuse --scenarios smoke,research
+python3 Tools/siltline.py build --release --out "$app" --check all --reuse --scenarios smoke,dispatch
 ```
 
 The absolute output path targets the reviewed app outside staging. Change
@@ -999,7 +962,7 @@ and copy its arrays on every load. Each scenario has its own log in
 `Logs/siltline/`. Timing, startup, persistence,
 and dedicated audio tests still launch separately. Older players and runs
 with extra player flags after `--` use separate launches too. Use
-`scenario --isolated smoke research` to compare with a fresh process each time.
+`scenario --isolated smoke dispatch` to compare with a fresh process each time.
 The runner waits for an available Unity slot across local checkouts before
 launching. Set `SILTLINE_UNITY_SLOTS` consistently across sessions to change
 the default of three. The foreground play guard listens for app switches

@@ -11,8 +11,7 @@ namespace Siltline
         Move, Hold, Posture, Suppress, Mission, Garrison, Occupy, Man,
         Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam,
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
-        Priority, Deliver, Assign, Detach, Study, RemoveStudy, ClearStudies,
-        Auto, Resume, CancelStudy, PrioritizeStudy, CallAir, RecallAir, Strike, RingBell, BookAid,
+        Priority, Deliver, Assign, Detach, CallAir, RecallAir, Strike, RingBell, BookAid,
         ForceTarget, HoldFire, FireAtWill, Board, Unload
     }
 
@@ -177,16 +176,6 @@ namespace Siltline
                     else result.Error=game.AssignSupply(Unit,Source,Site,Target);
                     break;
                 case Request.Detach: game.CancelSupply(Unit); break;
-                case Request.Study: result.Error=game.PlanResearch((Tech)Value,side); break;
-                case Request.PrioritizeStudy: result.Error=game.PrioritizeStudy((Tech)Value,side); break;
-                case Request.RemoveStudy: result.Error=game.RemoveStudy((Tech)Value,side); break;
-                case Request.ClearStudies: result.Error=game.ClearStudies(side); break;
-                case Request.Auto: result.Error=game.SetAutoResearch(Flag,side); break;
-                case Request.Resume: result.Error=game.ResumeStudies(side); break;
-                case Request.CancelStudy:
-                    result.Error=force.ActiveStudy?.Id==(Tech)Value && force.StudyTicket==Ticket
-                        ? game.CancelResearch(side) : Stale;
-                    break;
                 default: throw new InvalidDataException();
             }
             if (!accepted) result.Error="Order refused";
@@ -339,12 +328,10 @@ namespace Siltline
                     (Value==-1 || (uint)Value<DistrictAid.All.Length && DistrictAid.All[Value].Available(game.Map.Layout));
                 case Request.Assign: return Unit!=null && Source!=null && (Target!=null ^ Site!=null);
                 case Request.Deliver: return Target!=null ^ Site!=null;
-                case Request.Study: case Request.RemoveStudy: case Request.CancelStudy:
-                case Request.PrioritizeStudy: return game.Of(Side).Offers((Tech)Value);
-                case Request.CallAir: return Ticket>=0 && game.Of(Side).Offers(Tech.Reaper);
-                case Request.RecallAir: return Ticket>0 && game.Of(Side).Offers(Tech.Reaper);
-                case Request.Strike: return Ticket>0 && Value>=0 && game.Of(Side).Offers(Tech.Reaper);
-                default: return Kind<=Request.CancelStudy;
+                case Request.CallAir: return Ticket>=0 && game.Of(Side).OffersReaper;
+                case Request.RecallAir: return Ticket>0 && game.Of(Side).OffersReaper;
+                case Request.Strike: return Ticket>0 && Value>=0 && game.Of(Side).OffersReaper;
+                default: return Kind<=Request.Detach;
             }
         }
     }

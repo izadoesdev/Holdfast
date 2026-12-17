@@ -66,13 +66,12 @@ namespace Siltline
         void Replacements(Force f)
         {
             var desk=Desk(f.Side);
-            int radius=20+f.Bonus(Tech.Reception);
+            const int radius=20;
             foreach (var s in Teams(f.Side))
             {
                 if (!s.Stats.Human || s.Party>=0) continue;
                 var g=desk.Units[s.Id];
-                int cost=(s.Stats.Cost+s.Stats.Members-1)/s.Stats.Members;
-                if (f.Learned(Tech.Cadre)) cost=Mathf.RoundToInt(cost*(100-f.Bonus(Tech.Cadre))/100f);
+                int cost=s.Stats.ReplacementCost;
                 var vacancy=s.Riding==null && g.Boarding==null && !s.Wiped && !s.Safe && !s.Isolated && g.Dead>0 && !g.Pending && f.Personnel>0 && f.Supplies>=cost
                     ? Vacancy(s,g) : null;
                 var site=vacancy==null ? null : ReplacementSite(f,s,radius);
@@ -82,7 +81,7 @@ namespace Siltline
                 if (muster!=s.Replacement)
                 {
                     s.Replacement=muster;
-                    s.ReplacementDue=site==null ? 0 : Ticks+(f.Learned(Tech.Replacements) ? ReplacementTicks/2 : ReplacementTicks);
+                    s.ReplacementDue=site==null ? 0 : Ticks+ReplacementTicks;
                 }
                 if (site==null || Ticks<s.ReplacementDue || !EntryPoint(f,s,site,radius,out var at)) continue;
 
@@ -95,10 +94,7 @@ namespace Siltline
                 foreach (var p in s.People) duplicate|=p.Name==name;
                 foreach (var p in g.Fallen) duplicate|=p.Name==name;
                 if (duplicate) name+=" "+(key-FirstReplacement+1);
-                var recruit=new Person(name,s,at,key,vacancy.Slot)
-                {
-                    Experience=f.Bonus(Tech.ReliefTraining), LastOrder=s.LastOrder
-                };
+                var recruit=new Person(name,s,at,key,vacancy.Slot) { LastOrder=s.LastOrder };
                 people[index]=recruit;
                 s.AdmitRecruit(recruit,Ticks);
                 f.Supplies-=cost;

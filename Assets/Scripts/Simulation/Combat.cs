@@ -946,10 +946,7 @@ namespace Siltline
                 face=(from-Position).normalized;
         }
 
-        // Keep the cause while a casualty can still recover. Only a final loss
-        // earns points, including a later death while waiting for help.
-        Force attacker;
-        public void Wound(bool severe,int tick=-1,Force source=null,int damage=1)
+        public void Wound(bool severe,int tick=-1,int damage=1)
         {
             if (!Mobile) return;
             if (!Team.Stats.Human)
@@ -967,12 +964,7 @@ namespace Siltline
             if (Team.Stats.Human) ++Injuries;
             else Injuries=Mathf.Min(Profile.Durability(Team.Role),Injuries+damage);
             if (Injuries<Profile.Durability(Team.Role)) return;
-            attacker=source?.Side==-Team.Side && !Team.Isolated && Team.Party<0 ? source : null;
-            if (!Team.Stats.Human)
-            {
-                Team.Reserve=0;
-                attacker?.CreditLoss(Team.Role);
-            }
+            if (!Team.Stats.Human) Team.Reserve=0;
             SetInjuryCue();
             Health=!Team.Stats.Human ? Condition.Dead : severe || Health==Condition.Injured ? Condition.Unable : Condition.Injured;
             needsInjuryRest=Team.Stats.Human;
@@ -997,10 +989,10 @@ namespace Siltline
         }
 
         internal void ResolveInjury(Battlefield map,bool severe,float fate,int tick=-1,
-            Vector2 direction=default,bool head=false,Force source=null,bool blast=false)
+            Vector2 direction=default,bool head=false,bool blast=false)
         {
             if (!Mobile) return;
-            Wound(severe,tick,source);
+            Wound(severe,tick);
             if (!Team.Stats.Human) return;
             // A fatal indoor hit moves the casualty outside before the view samples it.
             if (tick>=0) SetInjuryCue(tick,direction,head);
@@ -1025,7 +1017,6 @@ namespace Siltline
             steps.Clear();
             Velocity=Vector2.zero;
             Health=Condition.Dead;
-            attacker?.CreditLoss(Team.Role);
             if (Inside) Eject(map);
             else Abandon();
             Duty=Duty.Recovering;
@@ -2014,14 +2005,14 @@ namespace Siltline
                 {
                     // Spend the reserved damage even on a soft launcher target.
                     // Wound caps it at durability and ignores a second hit on a wreck.
-                    enemy.Wound(false,Ticks,Of(shot.Side),shot.ArmorDamage);
+                    enemy.Wound(false,Ticks,shot.ArmorDamage);
                 }
                 else if (charge==BlastCharge.Tank && enemy.Team.Stats.Human)
                 {
-                    BlastPerson(charge,impact.Ground(),shot.Side,enemy,0,aim,direct:true,head:head);
+                    BlastPerson(charge,impact.Ground(),enemy,0,aim,direct:true,head:head);
                 }
                 else enemy.ResolveInjury(Map,Roll()<(heavy ? .24f : .065f),Roll(),Ticks,aim,head,
-                    Of(shot.Side),blast:shot.Weapon==Weapon.Autocannon);
+                    blast:shot.Weapon==Weapon.Autocannon);
                 if (hull)
                 {
                     enemy.ImpactDirection=aim;
@@ -2032,7 +2023,7 @@ namespace Siltline
             {
                 // Skip only a confirmed hit. A miss affects the intended
                 // target just like anybody else at that distance.
-                Explode(charge,impact,shot.Side,wall,hit ? enemy : null,shot.Muzzle,screen:enemy);
+                Explode(charge,impact,wall,hit ? enemy : null,shot.Muzzle,screen:enemy);
                 return;
             }
             float pressure=suppressing ? .29f : heavy ? .47f : guard ? .21f : .116f;
@@ -2196,19 +2187,19 @@ namespace Siltline
         }
 
         internal void Scatter(Grenade round,Structure building) =>
-            Explode(BlastCharge.Grenade,round.Landing,round.Side,building,warningUntil:round.Explosion);
+            Explode(BlastCharge.Grenade,round.Landing,building,warningUntil:round.Explosion);
 
         internal void Blast(Grenade round,Structure building)
         {
             var at=round.Landing.Ground();
             Damage(building,.045f,at);
             if (building==null) DamageFreight(at);
-            Explode(BlastCharge.Grenade,round.Landing,round.Side,building);
+            Explode(BlastCharge.Grenade,round.Landing,building);
         }
 
         static bool OpenPosition(Structure room) => !room.CanAdapt && room.Overhead==0;
 
-        void Explode(BlastCharge charge,Vector3 impact,int side,Structure building,Person struck=null,
+        void Explode(BlastCharge charge,Vector3 impact,Structure building,Person struck=null,
             Vector3? muzzle=null,Person screen=null,int? warningUntil=null)
         {
             var at=impact.Ground();
@@ -2275,10 +2266,10 @@ namespace Siltline
                 if (!human)
                 {
                     var end=p.Position.World(body);
-                    if (!CrossesHull(end,p)) BlastVehicle(charge,FragmentStart(end),side,p,d,end,sourceRoom);
+                    if (!CrossesHull(end,p)) BlastVehicle(charge,FragmentStart(end),p,d,end,sourceRoom);
                     continue;
                 }
-                BlastPerson(charge,at,side,p,d,away,OpenToBlast(p,room,body));
+                BlastPerson(charge,at,p,d,away,OpenToBlast(p,room,body));
             }
 
             bool CrossesHull(Vector3 end,Person receiver=null)
@@ -2339,7 +2330,7 @@ namespace Siltline
             (source==null || source==room || !ShotPath.Crosses(Map,source,origin,end)) &&
             Map.ClearViewAt(origin.Ground(),origin.y,end.Ground(),end.y,from:source,into:room);
 
-        void BlastPerson(BlastCharge charge,Vector2 at,int side,Person p,float distance,Vector2 away,
+        void BlastPerson(BlastCharge charge,Vector2 at,Person p,float distance,Vector2 away,
             bool clear=true,bool direct=false,bool head=false)
         {
             float d=Mathf.Max(1.2f,distance);
@@ -2375,14 +2366,14 @@ namespace Siltline
             if (direct || roll<chance)
             {
                 bool severe=direct || roll<chance*(impulse>0 ? charge.Severity : .25f);
-                p.ResolveInjury(Map,severe,Roll(),Ticks,away,head,Of(side),blast:true);
+                p.ResolveInjury(Map,severe,Roll(),Ticks,away,head,blast:true);
             }
             // An indoor loss may already have been moved to the door.
             if (impulse>0 && (!inside || p.Mobile))
                 p.KnockDown(Map,away,impulse*charge.Scale*.62f*Mathf.Sqrt(exposure),Ticks,this);
         }
 
-        void BlastVehicle(BlastCharge charge,Vector3 origin,int side,Person p,float distance,Vector3 end,Structure source)
+        void BlastVehicle(BlastCharge charge,Vector3 origin,Person p,float distance,Vector3 end,Structure source)
         {
             bool armored=Profile.Armored(p.Team.Role);
             if (charge==BlastCharge.Autocannon && armored) return;
@@ -2391,11 +2382,11 @@ namespace Siltline
             if (distance>=range || !BlastLine(origin,end,source)) return;
             if (charge==BlastCharge.Grenade)
             {
-                if (armored || Roll()<(distance<2 ? .96f : .68f)) p.Wound(false,Ticks,Of(side));
+                if (armored || Roll()<(distance<2 ? .96f : .68f)) p.Wound(false,Ticks);
                 return;
             }
             float d=Mathf.Max(1.2f,distance);
-            if (Roll()<(armored ? .18f : .7f)*(1-d/range)) p.Wound(false,Ticks,Of(side));
+            if (Roll()<(armored ? .18f : .7f)*(1-d/range)) p.Wound(false,Ticks);
         }
     }
 }

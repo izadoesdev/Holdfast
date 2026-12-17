@@ -181,8 +181,6 @@ namespace Siltline
             Side = side;
             Faction = faction ?? (side>0 ? Faction.Union : Faction.Frontier);
             WatchRoles = FreeTowns ? System.Array.FindAll(Skirmish.WatchRoles,Offers) : Skirmish.WatchRoles;
-            // Keep technology IDs stable across peers. Only the list of choices varies.
-            StudyOptions = FreeTowns ? System.Array.FindAll(ResearchNode.Tree,node=>Offers(node.Id)) : ResearchNode.Tree;
             Yard = yard;
             OpenCountry = openCountry;
             Size=size;
@@ -202,23 +200,39 @@ namespace Siltline
             }
         }
 
-        // Open districts house both services at the original FOB.
-        internal static int OpenSlots => Blueprint.Of(Siltline.Works.Research).Slots+Blueprint.Of(Siltline.Works.Bunkhouse).Slots;
+        // Open districts start with the bunkhouse capacity at their main base.
+        internal static int OpenSlots => Blueprint.Of(Siltline.Works.Bunkhouse).Slots;
+        public int SiteSlots(Works type) => Blueprint.Of(type).Slots+
+            (type==Siltline.Works.Depot && Faction==Faction.Union ? 1 : 0);
 
-        public int SiteSlots(Works type) => Blueprint.Of(type).Slots+(type switch
+        public int UnitCost(Role role) => Profile.Roster[(int)role].Cost;
+        public int NextRecruits => VolunteersDue+(NextAid?.Recruits ?? 0)+
+            (Inbound.Deliveries==0 ? DeliverySchedule.FirstRecruits : DeliverySchedule.Recruits);
+
+        internal int ResupplyReach => 20;
+        internal int TruckReach => 15;
+        internal int IfvReach => 15;
+        internal int WorkshopPercent => 35;
+        internal float WorkshopRate => 1+WorkshopPercent/100f;
+        internal float ConversionRate => FreeTowns ? 1.25f : 1;
+        internal int MedbayReach => 16;
+        internal int CareReach(Site site) => site==Sites[0] ? 19 : MedbayReach;
+        internal int RelayReach => 65;
+
+        internal int RadioReach(Site site)
         {
-            Siltline.Works.Bunkhouse => Bonus(Tech.Quarters),
-            Siltline.Works.ForwardBase => Bonus(Tech.Annex),
-            Siltline.Works.Depot when Faction==Faction.Union => 1,
-            _ => 0
-        });
+            if (site.Type==Siltline.Works.Relay) return RelayReach;
+            if (site.Type!=Siltline.Works.ForwardBase) return 0;
+            if (site==Sites[0]) return 40;
+            return site.Run?.Linked==true ? 52 : 0;
+        }
 
         public int Slots
         {
             get
             {
                 // Include the field truck without taking a recruitment slot.
-                int slots=5+Bonus(Tech.Reserves);
+                int slots=5;
                 if (OpenCountry && !Sites[0].Lost) slots+=OpenSlots;
                 foreach (var s in Sites)
                 {
@@ -360,14 +374,12 @@ namespace Siltline
 
         internal bool MobileRelay(Section s)
         {
-            int bonus=s.Bonus(Tech.MobileRelay);
             var at=s.Position;
             foreach (var vehicle in vehicles)
             {
                 if (vehicle.Team.Side!=s.Side) continue;
                 int range=vehicle.Team.Stats.RelayRange;
                 if (range==0 || vehicle.Team.Stats==Profile.FieldBus && !vehicle.BusDeployed) continue;
-                range+=bonus;
                 if (!vehicle.Team.Safe && vehicle.Mobile && !vehicle.Team.Isolated && DistanceSquared(vehicle.Position,at)<range*range)
                     return true;
             }
@@ -651,8 +663,6 @@ namespace Siltline
         void ReceiveDeliveries(Force f)
         {
             var desk = Desk(f.Side);
-            if (f.AdvanceResearch() is ResearchNode completed)
-                desk.LogAt(Ticks,"Research complete / "+completed.Name);
             int recruits=f.NextRecruits, stores=f.NextStores;
             bool visible=f.Inbound.Visible;
             bool received=f.Inbound.Advance(this,offline:f.Sites[0].Lost);
@@ -662,7 +672,7 @@ namespace Siltline
                 f.Supplies+=stores;
                 f.Personnel+=recruits;
                 f.VolunteersDue=0;
-                f.Sites[0].Ammo=Mathf.Min(2400+f.Bonus(Tech.Warehouse),f.Sites[0].Ammo+360+f.Bonus(Tech.Pallets));
+                f.Sites[0].Ammo=Mathf.Min(2400,f.Sites[0].Ammo+360);
                 desk.LogAt(Ticks,$"{f.AidInTransit?.Name ?? f.Sites[0].Name}  +{stores} supplies  +{recruits} personnel  /  ammo stocked",
                     position:f.Sites[0].Position);
             }

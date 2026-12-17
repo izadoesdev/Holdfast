@@ -25,7 +25,10 @@ namespace Siltline.Editor
             Require(p.Recovered && p.Health==Condition.Dead && p.Helper==null,"Recovery fixture failed");
         }
 
-        static void TrainedRelief()
+        static int EngineerShare(Force f) =>
+            Mathf.CeilToInt((float)f.UnitCost(Role.Engineer)/Profile.Roster[(int)Role.Engineer].Members);
+
+        static void Relief()
         {
             var game=new Skirmish(Vale.Load(District.DryHollow));
             var f=game.Company;
@@ -34,22 +37,18 @@ namespace Siltline.Editor
             lost.Health=Condition.Dead;
             Recover(game,lost);
             f.Personnel=1;
-            f.Supplies=14;
+            f.Supplies=EngineerShare(f);
             Advance(game,60);
             Require(team.ReplacementDue==0,"Ordinary replacement started beyond the assembly area");
 
-            foreach (var tech in new[]{Tech.Reception,Tech.Cadre,Tech.ReliefTraining})
-                Skirmish.StudyForCheck(f,tech);
-            f.Supplies=11;
+            foreach (var member in team.People) member.Position+=new Vector2(-8,-6);
             Advance(game,220);
             var recruit=team.People[1];
             Require(game.PersonIndex(recruit.Key)==lost.Key && game.PersonIndex(lost.Key)<0 &&
                 game.PersonIndex(recruit.Key+1)<0,"Contact lookup lost a replacement or reused a retired identity");
-            Require(recruit!=lost && recruit.Experience==12 && f.Supplies==0 && f.Personnel==0 &&
-                Vector2.Distance(recruit.Position,f.Yard)<=25,"Trained relief failed at the extended perimeter");
+            Require(recruit!=lost && recruit.Experience==0 && f.Supplies==0 && f.Personnel==0 &&
+                Vector2.Distance(recruit.Position,f.Yard)<=20,"Relief failed inside the assembly area");
 
-            foreach (var tech in new[]{Tech.FirstAid,Tech.Paramedics,Tech.Mentors,Tech.Convalescence})
-                Skirmish.StudyForCheck(f,tech);
             foreach (var role in new[]{Role.Line,Role.Medic})
             {
                 var helpers=game.StageCheck(1,role,f.Yard+Vector2.right*30);
@@ -62,21 +61,19 @@ namespace Siltline.Editor
                 int elapsed=0;
                 while (patient.Helper!=null && elapsed<180) helper.Step(game.Map,++elapsed);
                 int normal=(role==Role.Medic ? 4 : 8)*Production.TicksPerSecond;
-                Require(Mathf.Abs(elapsed-normal*.8f)<=2 && helper.Experience==before+24 &&
-                    patient.Health==Condition.Fit && patient.Fatigue==.1f,"Trained aid failed for "+role);
+                Require(Mathf.Abs(elapsed-normal)<=2 && helper.Experience==before+16 &&
+                    patient.Health==Condition.Fit && patient.Fatigue==.2f,"First aid failed for "+role);
             }
 
-            foreach (var tech in new[]{Tech.Rest,Tech.ShelteredRest,Tech.Rotation,Tech.SteadyHands})
-                Skirmish.StudyForCheck(f,tech);
             recruit.Duty=Duty.Resting;
             recruit.Health=Condition.Exhausted;
             recruit.RestUntil=game.Ticks+40;
-            recruit.Fatigue=.55f;
+            recruit.Fatigue=.5f;
             recruit.Strain=.15f;
             recruit.InTrench=true;
             recruit.Step(game.Map,game.Ticks+1);
-            Require(recruit.Health==Condition.Fit && recruit.Fatigue<.548f && recruit.Strain<.1405f,
-                "Trained rest did not help an exhausted recruit in a trench");
+            Require(recruit.Health==Condition.Fit && recruit.Fatigue<.5f && recruit.Strain<.15f,
+                "Rest did not help an exhausted recruit in a trench");
         }
 
         static void CommandHandover()
@@ -88,7 +85,7 @@ namespace Siltline.Editor
             lost.Health=Condition.Dead;
             Recover(game,lost);
             game.Company.Personnel=1;
-            game.Company.Supplies=14;
+            game.Company.Supplies=EngineerShare(game.Company);
             Advance(game,80);
             Require(team.ReplacementDue>game.Ticks,"Missing command replacement");
             var acting=team.Leader;
@@ -117,7 +114,7 @@ namespace Siltline.Editor
             lost.Health=Condition.Dead;
             Recover(game,lost);
             game.Company.Personnel=1;
-            game.Company.Supplies=14;
+            game.Company.Supplies=EngineerShare(game.Company);
             Advance(game,80);
             Require(team.ReplacementDue>game.Ticks,"Missing muster");
             Advance(game,team.ReplacementDue-game.Ticks-1);
@@ -141,7 +138,7 @@ namespace Siltline.Editor
             var first=team.People[2];
             var second=team.People[1];
             game.Company.Personnel=1;
-            game.Company.Supplies=14;
+            game.Company.Supplies=EngineerShare(game.Company);
             first.Health=Condition.Dead;
             Recover(game,first);
             Advance(game,80);
@@ -188,7 +185,7 @@ namespace Siltline.Editor
             {
                 var f=forces[i];
                 f.Personnel=2;
-                f.Supplies=28; // Two engineer shares, below any production order.
+                f.Supplies=2*EngineerShare(f);
                 var p=lost[i]=game.Sections(f.Side)[0].People[1];
                 p.Experience=63;
                 p.Injuries=2;
@@ -199,7 +196,7 @@ namespace Siltline.Editor
             foreach (var f in forces)
             {
                 var s=game.Sections(f.Side)[0];
-                Require(s.ReplacementDue>game.Ticks && f.Supplies==28 && f.Personnel==2,"No progress or charged early");
+                Require(s.ReplacementDue>game.Ticks && f.Supplies==2*EngineerShare(f) && f.Personnel==2,"No progress or charged early");
             }
             Advance(game,210); // Before first inbound truck.
             for (int i=0;i<2;++i)
@@ -216,31 +213,33 @@ namespace Siltline.Editor
                     g.People[1].Key==next.Key && g.Present==4 && g.Dead==0,"World or radio roster out of sync");
                 Require(desk.Fatalities==1 && g.Fallen.Count==1 && g.Fallen[0].Name==old.Name &&
                     g.Fallen[0].Experience==63 && g.Fallen[0].Injuries==2 && g.Fallen[0].Recovered,"Lost service record");
-                Require(f.Supplies==14 && f.Personnel==1 && s.LastOrder==0 && f.Count==game.OpeningCount,"Wrong debit or forced order");
+                Require(f.Supplies==EngineerShare(f) && f.Personnel==1 && s.LastOrder==0 && f.Count==game.OpeningCount,"Wrong debit or forced order");
             }
             Advance(game,240);
-            Require(game.Supplies==14+DeliverySchedule.Stores && game.Personnel==1+DeliverySchedule.FirstRecruits,
+            int balance=EngineerShare(game.Company)+DeliverySchedule.Stores;
+            Require(game.Supplies==balance && game.Personnel==1+DeliverySchedule.FirstRecruits,
                 "Full section charged twice");
             var replacement=game.Sections(1)[0].People[1];
             replacement.Health=Condition.Dead;
             Advance(game,260);
             Require(game.Headquarters.Fatalities==2 && game.Groups[0].Fallen.Count==2 &&
                 game.Groups[0].Fallen[1].Key==replacement.Key && game.Groups[0].Dead==1 &&
-                game.Supplies==104 && game.Personnel==1+DeliverySchedule.FirstRecruits,"Unrecovered second death lost or replaced");
+                game.Supplies==balance && game.Personnel==1+DeliverySchedule.FirstRecruits,"Unrecovered second death lost or replaced");
 
             var blocked=new Skirmish(Vale.Load());
             var team=blocked.Sections(1)[0];
             var casualty=team.People[0];
             casualty.Health=Condition.Dead;
             Recover(blocked,casualty);
-            blocked.Company.Supplies=14;
+            int share=EngineerShare(blocked.Company);
+            blocked.Company.Supplies=share;
             Advance(blocked,70);
             Require(team.ReplacementDue==0,"No personnel");
             blocked.Company.Personnel=1;
-            blocked.Company.Supplies=13;
+            blocked.Company.Supplies=share-1;
             Advance(blocked,20);
             Require(team.ReplacementDue==0,"Insufficient supplies");
-            blocked.Company.Supplies=14;
+            blocked.Company.Supplies=share;
             Advance(blocked,20);
             Require(team.ReplacementDue>blocked.Ticks,"Didn't resume after funding");
             blocked.Company.Sites[0].Capture=.8f;
@@ -253,12 +252,12 @@ namespace Siltline.Editor
             blocked.Company.Sites[0].Lost=false;
             team.Leader.Position=blocked.Rival.Yard;
             Advance(blocked,10);
-            Require(team.ReplacementDue==0 && blocked.Supplies==14 && blocked.Personnel==1,"Field replacement");
+            Require(team.ReplacementDue==0 && blocked.Supplies==share && blocked.Personnel==1,"Field replacement");
             foreach (var member in team.People) member.Health=Condition.Dead;
             Advance(blocked,260);
             Require(team.Wiped && blocked.Groups[0].Dead==4 && blocked.Headquarters.Fatalities==4 &&
                 team.People[0]==casualty,"Wiped section revived");
-            TrainedRelief();
+            Relief();
             CommandHandover();
             TwoVacancies();
             LastReturn();

@@ -60,7 +60,7 @@ namespace Siltline.Editor
             // The opening builders have no movement orders. Give the desk
             // a responder and observe its acknowledgement through the radio.
             game.Rival.Personnel+=Profile.Roster[(int)Role.Line].Personnel;
-            game.Rival.Supplies+=Profile.Roster[(int)Role.Line].Cost;
+            game.Rival.Supplies+=game.Rival.UnitCost(Role.Line);
             string error=game.Deploy(game.Rival,Role.Line,out var team);
             if (error!=null) throw new InvalidOperationException(error);
             Report(1002,home-Vector2.right*45);

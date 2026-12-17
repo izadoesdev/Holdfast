@@ -63,7 +63,7 @@ namespace Siltline
         internal DistrictAid BookedAid, AidInTransit;
         internal DistrictAid RoadCarrier => AidInTransit is { Route:AidRoute.Road } ? AidInTransit : null;
         internal DistrictAid NextAid => Inbound.BookingDelivery==Inbound.Deliveries+1 ? BookedAid : AidInTransit;
-        internal int NextStores => DeliveryStores+(NextAid?.Stores ?? 0);
+        internal int NextStores => DeliverySchedule.Stores+(NextAid?.Stores ?? 0);
 
         // Only the two visibility transitions matter. Booking another load during
         // the return leg must neither replace this vehicle nor vanish with it.

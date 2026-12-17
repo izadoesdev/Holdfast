@@ -126,22 +126,13 @@ namespace Siltline
                 Shell(site.Position+(x*u+z*v)*scale,x,z,new Vector2(w,d)*(.5f*scale),floor-.1f,floor+(tent ? 3.3f : 2.5f),
                     tent ? .26f : .55f,tent ? .036f : .23f,tent ? .75f*scale : 0,floor+2);
             }
-            // FieldView.Research seats the two unscaled models against opposite edges.
-            float Edge(Works type)
-            {
-                var part=Blueprint.Of(type);
-                return .5f*(site.Plan.Width/scale-part.Width/part.Scale);
-            }
-            void Hall(float u) => Box(u,0,8.39f,5.48f);
-            void Relay(float u) => Box(u-1.374f,.239f,2.423f,3.526f);
             switch (site.Type)
             {
                 case Works.ForwardBase: Box(-.601f,.461f,5.351f,6.614f,true); Box(4.117f,1.419f,2.447f,5.266f); break;
-                case Works.Research: Hall(Edge(Works.Bunkhouse)); Relay(-Edge(Works.Relay)); break;
                 case Works.Clinic: Box(-.71f,.329f,5.544f,5.533f,true); break;
                 case Works.Depot: Box(-3.491f,1.077f,2.392f,5.073f); Box(-.845f,1.077f,2.392f,5.073f); break;
-                case Works.Relay: Relay(0); break;
-                case Works.Bunkhouse: Hall(0); break;
+                case Works.Relay: Box(-1.374f,.239f,2.423f,3.526f); break;
+                case Works.Bunkhouse: Box(0,0,8.39f,5.48f); break;
             }
         }
 

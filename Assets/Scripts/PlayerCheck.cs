@@ -539,21 +539,11 @@ namespace Siltline
                     while (field.Menu==Panel.Loading) yield return null;
                     for (int i=0;i<12;i++) yield return null;
                     var loaded=field.Game.Map.Layout;
-                    Require(loaded.Id==id && field.Game.Towns.Count==5 && field.Game.Company.HasLab==loaded.OpenCountry &&
-                        (!loaded.OpenCountry || !hud.HasPanelControl(Action.Blueprint,(int)Works.Research)) &&
+                    Require(loaded.Id==id && field.Game.Towns.Count==5 && field.Game.Slots==(loaded.OpenCountry ? 10 : 8) &&
                         Shader.GetGlobalFloat("_Frostmill")== (loaded.Winter ? 1 : 0)
-                        ? null : "Wrong deployed district, weather or research service on "+id);
+                        ? null : "Wrong deployed district, weather or unit capacity on "+id);
                     CheckOpening(field);
                     Save(lens,target,id+"Opening");
-                    if (loaded.OpenCountry)
-                    {
-                        field.Act(Action.Research);
-                        yield return null;
-                        Require(hud.ResearchOpen && !hud.HasPanelControl(Action.Blueprint,(int)Works.Research)
-                            ? null : "Research unavailable on "+id);
-                        Save(lens,target,id+"Research");
-                        field.Act(Action.Research);
-                    }
                     field.Rig.Overview();
                     for (int i=0;i<110;i++) yield return null;
                     Save(lens,target,id+"Overview");
@@ -579,7 +569,7 @@ namespace Siltline
                     CaptureTarget(lens,target);
                     small.Release();
                     Destroy(small);
-                    Require(field.Game.Map.Layout==loaded && field.Game.Company.HasLab==loaded.OpenCountry
+                    Require(field.Game.Map.Layout==loaded && field.Game.Slots==(loaded.OpenCountry ? 10 : 8)
                         ? null : "Restart changed district "+id);
                 }
                 yield return WinterContacts(field,hud,lens,target);
@@ -741,8 +731,8 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.NewsTopic,6));
                 Require(hud.NewsIndex==6 ? null : "Cannot select snow notes");
                 yield return PressKey(UnityEngine.InputSystem.Key.DownArrow);
-                Require(hud.NewsIndex==7 ? null : "Cannot advance to research notes");
-                Save(lens,target,"WhatsNewResearch");
+                Require(hud.NewsIndex==7 ? null : "Cannot advance to recruitment notes");
+                Save(lens,target,"WhatsNewRecruitment");
                 yield return PressKey(UnityEngine.InputSystem.Key.DownArrow);
                 Require(hud.NewsIndex==8 ? null : "Cannot advance to update notes");
                 yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
@@ -952,11 +942,11 @@ namespace Siltline
                 field.Act(Action.Group,0);
                 Require(field.First!=null?null:"Missing test selection");
                 steady=SteadyField(field);
-                field.Act(Action.Research);
+                field.Act(Action.Support);
                 yield return null;
-                steady("Research");
+                steady("Support");
                 yield return Escape();
-                Require(!hud.ResearchOpen && field.First!=null && field.Menu==Panel.Field ? null : "Escape lost selection behind research");
+                Require(hud.OpenPanel==Action.Ground && field.First!=null && field.Menu==Panel.Field ? null : "Escape lost selection behind Support");
                 yield return Escape();
                 Require(field.First==null && field.Menu==Panel.Field?null:"Escape should deselect");
                 field.Act(Action.Chart);
@@ -1323,138 +1313,19 @@ namespace Siltline
                     Save(lens,target,type.ToString());
                 }
             }
-            else if (Flag("-check-research"))
+            else if (Flag("-check-dispatch"))
             {
                 var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
                 mouse.MakeCurrent();
                 var f=game.Company;
                 f.Supplies=1000;
                 f.Personnel=60;
-                yield return Click(mouse,hud.ControlCenter(Action.Research));
-                Require(hud.ResearchOpen && hud.HasPanelControl(Action.Blueprint,(int)Works.Research) ? null : "Missing lab action");
-                Save(lens,target,"ResearchStart");
-                bool wasPaused=field.Paused;
-                if (!wasPaused) field.Act(Action.Pause);
-                yield return CompactStation(lens,"ResearchStartNarrow",Action.Blueprint,(int)Works.Research);
-                yield return CompactStation(lens,"ResearchStartSmall",Action.Blueprint,(int)Works.Research,585,338);
-                if (!wasPaused) field.Act(Action.Pause);
-                yield return Click(mouse,hud.ControlCenter(Action.Blueprint,(int)Works.Research));
-                Require(!hud.ResearchOpen && field.Mode==Tool.Build && field.Construction==Works.Research
-                    ? null : "Lab did not enter placement");
-                var plot=game.FindSite(game.Company,Works.Research,game.Depot,0,16);
-                Require(plot.HasValue ? null : "Missing lab plot");
-                Require(game.Commission(Works.Research,plot.Value,plot.Value));
-                field.Act(Action.Research);
-                yield return null;
-                Save(lens,target,"ResearchBuilding");
-                game.Cancel(game.WorksInProgress[0]);
-                var lab=game.Prebuild(Works.Research);
-                field.Rig.Inspect(lab.Position,false);
-                for (int i=0;i<45;i++) yield return null;
-                yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)Tech.Snipers));
-                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Snipers));
-                Require(!f.Learned(Tech.Snipers) && f.ResearchPoints==0 ? null : "Spent unavailable points");
-                Require(f.PlannedStudies.Count==1 && f.PlannedStudies[0].Id==Tech.Snipers ? null :
-                    "Unfunded research was not queued");
-                Save(lens,target,"ResearchEmpty");
-                yield return Click(mouse,hud.ControlCenter(Action.ClearStudies));
-                Require(f.PlannedStudies.Count==0 ? null : "Clear left a pending request");
-                foreach (var person in game.Sections(-1)[0].People)
-                    person.ResolveInjury(game.Map,true,0,game.Ticks,source:f);
-                yield return null;
                 bool resume=!field.Paused;
                 if (resume) field.Act(Action.Pause);
-                int earned=f.ResearchPoints;
-                Require(earned==game.Sections(-1)[0].People.Length*ResearchNode.PersonPoints ? null : "Missing kill credit");
-                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Drones));
-                Require(f.PlannedStudies.Count==1 && f.PlannedStudies[0].Id==Tech.Drones && !f.Learned(Tech.Drones)
-                    ? null : "One click did not plan the drone prerequisite");
-                var snipers=ResearchNode.For(Tech.Snipers);
-                Require(f.ActiveStudy==snipers && !f.CanRecruit(Role.Sniper) && f.ResearchPoints==earned-snipers.Cost
-                    ? null : "Sniper research was free or instant");
-                for (int i=0;i<snipers.Seconds*Production.TicksPerSecond/2;i++) f.AdvanceResearch();
-                Point(mouse,new Vector2(10,50));
-                yield return null;
-                Save(lens,target,"ResearchProgress");
-                yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)Tech.Guards));
-                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Guards));
-                yield return Click(mouse,hud.ControlCenter(Action.AutoResearch));
-                Require(f.AutoResearch && f.ActiveStudy==snipers && !f.Learned(Tech.Guards) &&
-                    f.PlannedStudies.Count==2 && f.PlannedStudies[1].Id==Tech.Guards
-                    ? null : "Auto changed manual research priority");
-                Point(mouse,new Vector2(10,50));
-                yield return null;
-                Save(lens,target,"ResearchQueue");
-                int paidTicks=f.StudyTicksLeft;
-                yield return Click(mouse,hud.ControlCenter(Action.PrioritizeStudy,(int)Tech.Guards));
-                Require(f.NextProject?.Id==Tech.Guards && f.PlannedStudies[1].Id==Tech.Drones &&
-                    f.AutoResearch && f.ActiveStudy==snipers && f.StudyTicksLeft==paidTicks &&
-                    !hud.HasPanelControl(Action.PrioritizeStudy,(int)Tech.Guards)
-                    ? null : "Moving a study changed paid work or lost the waiting plan");
-                Point(mouse,new Vector2(10,50));
-                yield return null;
-                Save(lens,target,"ResearchPriority");
-                yield return Click(mouse,hud.ControlCenter(Action.Research));
-                Require(!hud.ResearchOpen && f.ActiveStudy==snipers && !hud.HasPanelControl(Action.CancelResearch,f.StudyTicket)
-                    ? null : "Closing research lost the project or left its control active");
-                Save(lens,target,"ResearchRunning");
-                yield return Click(mouse,hud.ControlCenter(Action.Research));
-                Require(hud.HasPanelControl(Action.Study,(int)Tech.Snipers) ? null : "Research did not return to the active project");
-                lab.Lost=true;
-                int remaining=f.StudyTicksLeft;
-                f.AdvanceResearch();
-                Require(f.StudyTicksLeft==remaining ? null : "Research continued after losing the lab");
-                yield return null;
-                Save(lens,target,"ResearchSuspended");
-                int beforeCancel=f.ResearchPoints;
-                yield return Click(mouse,hud.ControlCenter(Action.CancelResearch,f.StudyTicket));
-                Require(f.ActiveStudy==null && !f.CanRecruit(Role.Sniper) && f.ResearchPoints==beforeCancel+snipers.Cost
-                    ? null : "Study cancellation failed to restore points");
-                Point(mouse,new Vector2(10,50));
-                yield return null;
-                Save(lens,target,"ResearchRefund");
-                Require(!f.AutoResearch && f.StudyQueuePaused && f.PlannedStudies.Count==1 &&
-                    f.PlannedStudies[0].Id==Tech.Guards ? null : "Cancel lost unrelated work or restarted auto");
-                yield return Click(mouse,hud.ControlCenter(Action.RemoveStudy,(int)Tech.Guards));
-                lab.Lost=false;
-                yield return null;
-
-                // Keep the rest of the scenario frozen while exercising each
-                // research tick, including the final one that unlocks orders.
-                void FinishStudy(Tech id)
-                {
-                    var study=ResearchNode.For(id);
-                    Require(f.ActiveStudy==study ? null : "Study did not start "+id);
-                    for (int i=1;i<study.Seconds*Production.TicksPerSecond;i++) f.AdvanceResearch();
-                    Require(!f.Learned(id) && f.StudySecondsLeft==1 ? null : "Study finished early "+id);
-                    f.AdvanceResearch();
-                    Require(f.Learned(id) && f.ActiveStudy==null ? null : "Study did not finish "+id);
-                }
-                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Snipers));
-                FinishStudy(Tech.Snipers);
-                Point(mouse,new Vector2(10,50));
-                yield return null;
-                Save(lens,target,"ResearchTree");
+                Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "Missing room for dispatch");
                 var small=new RenderTexture(1024,590,24,RenderTextureFormat.ARGB32);
                 CaptureTarget(lens,small);
                 for (int i=0;i<5;i++) yield return null;
-                IEnumerator CheckBranches()
-                {
-                    foreach (var root in f.StudyOptions)
-                    {
-                        if (f.Prerequisite(root)!=null) continue;
-                        yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)root.Id));
-                        foreach (var item in ResearchNode.Tree)
-                        {
-                            int id=(int)item.Id;
-                            bool shown=f.Offers(item.Id) && item.Branch==root.Branch;
-                            Require(hud.HasPanelControl(Action.Study,id)==shown ? null : "Wrong research tab for "+item.Id);
-                            if (!shown) continue;
-                            var hit=hud.Hit(hud.ControlCenter(Action.Study,id),out bool label);
-                            Require(!label && hit==(Action.Study,id) ? null : "Covered research control "+item.Id);
-                        }
-                    }
-                }
                 IEnumerator CheckBuildOrders(RenderTexture buffer,string suffix)
                 {
                     int previousTab=hud.Tab;
@@ -1465,7 +1336,7 @@ namespace Siltline
                         ? null : "Build duplicated the recruitment controls");
                     var bounds=new Rect(0,0,buffer.width,buffer.height);
                     foreach (var (tab,name,plans) in new[] {
-                        (0,"Base",new[]{Works.ForwardBase,Works.Outpost,Works.Research,Works.Clinic}),
+                        (0,"Base",new[]{Works.ForwardBase,Works.Outpost,Works.Bunkhouse,Works.Clinic}),
                         (1,"Defence",new[]{Works.Trench,Works.Sandbags,Works.Wire,Works.TankTraps}) })
                     {
                         yield return Click(mouse,centers[tab]);
@@ -1488,16 +1359,10 @@ namespace Siltline
                     Point(mouse,pointer);
                     yield return null;
                 }
-                yield return CheckBranches();
-                yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)Tech.Snipers));
-                Save(lens,small,"ResearchCompact");
                 var chartCenter=hud.ControlCenter(Action.Map);
-                Require(!hud.Keys && !hud.HasPanelControl(Action.Tab,2) ? null : "Recruit controls over research");
                 yield return Click(mouse,hud.ControlCenter(Action.Recruit));
                 Require(hud.Keys && hud.Tab==2 && !hud.HasPanelControl(Action.Tab,0) && !hud.HasPanelControl(Action.Tab,4)
                     ? null : "Recruit showed unrelated categories or lost its shortcuts");
-                Require(!hud.ResearchOpen && !hud.HasPanelControl(Action.Study,(int)Tech.Drones)
-                    ? null : "Tab left hidden study controls");
                 Require(hud.ControlCenter(Action.Map)==chartCenter ? null : "Map moved on changing tabs");
                 foreach (var role in new[]{Role.Line,Role.Medic,Role.Engineer,Role.Guard,Role.AntiArmor,
                     Role.Mortar,Role.Sniper,Role.Drone})
@@ -1510,14 +1375,25 @@ namespace Siltline
                 Point(mouse,hud.ControlCenter(Action.Buy,(int)Role.Drone));
                 yield return null;
                 yield return null;
-                Save(lens,small,"RecruitRequirement");
+                int price=f.UnitCost(Role.Drone);
+                f.Supplies=price-1;
+                yield return null;
+                Save(lens,small,"RecruitShortfall");
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Drone));
-                Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Drones && f.Queue.Count==0
-                    ? null : "Locked recruit missed its study");
+                Require(f.Queue.Count==0 && f.Supplies==price-1 && f.Personnel==60 ?
+                    null : "An unaffordable drone reserved resources");
+                f.Supplies=price;
+                yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Drone));
+                Require(f.Queue.Count==1 && f.Queue[0].Role==Role.Drone && f.Supplies==0 ?
+                    null : "The first drone did not cost its listed price");
+                field.Act(Action.CancelProduction,f.Queue[0].Ticket);
+                Require(f.Queue.Count==0 && f.Supplies==price && f.Personnel==60 ?
+                    null : "Cancelling the drone failed to return the crew and supplies");
+                f.Supplies=1000;
                 var narrow=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
                 CaptureTarget(lens,narrow);
                 for (int i=0;i<5;i++) yield return null;
-                yield return CheckBranches();
                 var narrowMap=hud.ControlCenter(Action.Map);
                 var narrowRecruit=hud.ControlCenter(Action.Recruit);
                 foreach (var (tab,vehicles) in new[] {
@@ -1546,35 +1422,15 @@ namespace Siltline
                     Save(lens,narrow,tab==4?"SupportModels":"GroundModels");
                 }
                 yield return CheckBuildOrders(narrow,"Narrow");
-                yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Tank));
-                Require(hud.ResearchFocus==Tech.Tanks && f.Queue.Count==0 && hud.HasPanelControl(Action.Study,(int)Tech.Carriers)
-                    ? null : "Locked heavy armor missed its branch");
-                int bank=f.ResearchPoints;
-                for (int i=bank;i<ResearchNode.For(Tech.Carriers).Cost;i++) f.CreditLoss(Role.Line);
-                yield return Click(mouse,hud.ControlCenter(Action.Study,(int)Tech.Tanks));
-                Require(f.ActiveStudy?.Id==Tech.Carriers && !f.Learned(Tech.Tanks) && f.PlannedStudies.Count==4 &&
-                    f.PlannedStudies[0].Id==Tech.AFV && f.PlannedStudies[^1].Id==Tech.Tanks ? null : "Incomplete armor path");
-                Require(!hud.HasPanelControl(Action.PrioritizeStudy,(int)Tech.Tanks)
-                    ? null : "Offered to move research ahead of its own prerequisites");
-                Save(lens,narrow,"ResearchQueueNarrow");
-                yield return Click(mouse,hud.ControlCenter(Action.ClearStudies));
-                FinishStudy(Tech.Carriers);
-                Require(f.NextStudy(Tech.Tanks)==Tech.AFV && hud.ResearchFocus==Tech.Tanks && !f.CanRecruit(Role.Tank)
-                    ? null : "Lost the next prerequisite");
                 if (resume) field.Act(Action.Pause);
-                Point(mouse,new Vector2(8,24));
-                yield return null;
-                Save(lens,narrow,"ResearchNarrow");
                 CaptureTarget(lens,target);
                 narrow.Release();
                 Destroy(narrow);
                 small.Release();
                 Destroy(small);
                 for (int i=0;i<4;i++) yield return null;
-                Save(lens,target,"ResearchArmor");
-                yield return Escape();
                 Require(hud.OpenPanel==Action.Recruit && hud.Tab==3 && hud.Keys && f.Queue.Count==0
-                    ? null : "Research did not return to the locked vehicle");
+                    ? null : "Build did not restore vehicle orders");
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"GroundOrders");
@@ -1725,11 +1581,6 @@ namespace Siltline
                     $"Staffed outpost never sent a runner: stock {post.Ammo}/{post.Goal}, problem {post.Runners.problem}");
                 for (int i=0;i<4;i++) yield return null;
                 Save(lens,target,"OutpostRunners");
-                int firstStudies=snipers.Cost+ResearchNode.For(Tech.Carriers).Cost;
-                Require(f.CompletedStudies==2 && f.SpentPoints==firstStudies ? null : "Initial studies missing from report totals");
-                Skirmish.StudyForCheck(f,Role.Guard);
-                Skirmish.StudyForCheck(f,Role.Mortar);
-                yield return null;
                 foreach (var role in new[]{Role.Medic,Role.Mortar})
                 {
                     yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)role));
@@ -2061,22 +1912,17 @@ namespace Siltline
                 yield return PressKey(UnityEngine.InputSystem.Key.X);
                 Require(!hud.ExpandedMap && sniper.Issued==teamIssued+1 && sniper.Order==Intent.Hold && secondTruck.Issued==truckIssued+1
                     ? null : "Field Hold did not recover after closing Supply");
-                Require(game.ResidentLog==null ? null : "Enemy research exposed during play");
+                Require(game.ResidentLog==null ? null : "Enemy dispatches exposed during play");
                 game.DeclareWinner(1);
                 for (int i=0;i<4;++i) yield return null;
-                Require(field.Menu==Panel.Report && game.ResidentLog!=null && f.CompletedStudies==5 &&
-                    f.SpentPoints==firstStudies+ResearchNode.For(Tech.Guards).Cost+
-                        ResearchNode.For(Tech.AntiArmor).Cost+ResearchNode.For(Tech.Mortars).Cost ? null : "Research report lost the match totals");
-                Save(lens,target,"ResearchReport");
+                Require(field.Menu==Panel.Report && game.ResidentLog!=null ? null : "Missing after-action report");
+                Save(lens,target,"DispatchReport");
             }
             else if (Flag("-check-service"))
             {
                 game.Company.Supplies=1000;
                 game.Company.Personnel=60;
-                Require(game.Prebuild(Works.Research)!=null ? null : "Missing service lab");
                 int initialCount=game.Count;
-                Skirmish.StudyForCheck(game.Company,Role.Ambulance);
-                Skirmish.StudyForCheck(game.Company,Role.Workshop);
                 field.Act(Action.Tab,4);
                 field.Act(Action.Buy,(int)Role.Ambulance);
                 field.Act(Action.Buy,(int)Role.Workshop);
@@ -2387,11 +2233,9 @@ namespace Siltline
             else if (Flag("-check-overview"))
             {
                 while (game.Inbound.Deliveries<5) game.Tick();
-                game.Prebuild(Works.Research);
                 game.Prebuild(Works.Bunkhouse);
                 foreach (Role type in new[]{ Role.Line,Role.Line,Role.Medic,Role.Warden })
                 {
-                    Skirmish.StudyForCheck(game.Company,type);
                     string problem=game.Deploy(type,out var group);
                     if(problem!=null) throw new Exception(problem);
                     game.Move(group,new Vector2(107+group.Id*10,125+group.Id*6));
@@ -2594,7 +2438,7 @@ namespace Siltline
             yield return Leg("collapse",90,() => house.Integrity=0);
             yield return Leg("home again",90,() => rig.Frame(home));
 
-            // Mid-game: a forward base, research lab, bunkhouse and depot, seven
+            // Mid-game: a forward base, bunkhouse and depot, seven
             // units across the district, then every kind of unit of both sides.
             var company=game.StageBench();
             game.Prebuild(Works.Depot);
@@ -2617,7 +2461,6 @@ namespace Siltline
             yield return Leg("parade again",200,() => rig.Inspect(parade+new Vector2(0,12),false));
             if (trace!=null)
             {
-                Skirmish.StudyForCheck(game.Own,Tech.Reaper);
                 game.Own.Supplies+=Sortie.Price;
                 Require(field.Order(new(Request.CallAir){Point=parade, Ticket=game.Own.Air.Ticket}).Error);
                 for (int i=0;i<Sortie.Travel;i++) game.Tick();
@@ -2627,7 +2470,7 @@ namespace Siltline
             }
             yield return Leg("chart",90,() => field.Act(Action.Chart));
             field.Act(Action.Chart);
-            yield return Leg("placing",90,() => { field.Act(Action.Group,0); field.Act(Action.Blueprint,(int)Works.Research); });
+            yield return Leg("placing",90,() => { field.Act(Action.Group,0); field.Act(Action.Blueprint,(int)Works.Bunkhouse); });
             field.Act(Action.Back);
             yield return Leg("parade zoom out",150,() => zoom=-1);
             yield return Leg("parade zoom in",150,() => zoom=1);
@@ -2917,7 +2760,6 @@ namespace Siltline
         {
             var game=field.Game;
             while (game.Inbound.Deliveries<3) game.Tick();
-            game.Prebuild(Works.Research);
             Require(game.Deploy(Role.Line,out var squad));
             Require(game.Deploy(Role.Line,out var extra));
             Structure house=null;
@@ -3090,7 +2932,6 @@ namespace Siltline
             var away=new Vector2(1110,14);
             Point(mouse,away);
             while (game.Inbound.Deliveries<2) game.Tick();
-            game.Prebuild(Works.Research);
             var squads=new Group[4];
             for (int n=0;n<squads.Length;n++)
             {
@@ -3424,10 +3265,10 @@ namespace Siltline
         }
 
         // Build a base by hand the way a player does: the menu, the ghost under
-        // the cursor, the site, the frame, the finished research lab, a sandbag line
+        // the cursor, the site, the frame, the finished bunkhouse, a sandbag line
         // and the first squad mustering there.
         // Close-ups of the build tool: the tinted ground and base area round a
-        // research lab, a gun pit refused on a farmhouse, a sandbag line being
+        // bunkhouse, a gun pit refused on a farmhouse, a sandbag line being
         // dragged, then the field works at their compact sizes beside a squad.
         static IEnumerator Placing(FieldGame field,Camera lens,RenderTexture target)
         {
@@ -3437,12 +3278,12 @@ namespace Siltline
             var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
             mouse.MakeCurrent();
             var home=game.Map.Layout.home;
-            var site=game.FindSite(game.Company,Works.Research,home,0,18) ?? home;
+            var site=game.FindSite(game.Company,Works.Bunkhouse,home,0,18) ?? home;
             Vector2 Screen(Vector2 at) => lens.WorldToScreenPoint(at.World(game.Map.Natural(at)));
             field.Rig.Inspect(site,false);
             for (int i=0;i<60;i++) yield return null;
             field.Act(Action.Build);
-            field.Act(Action.Blueprint,(int)Works.Research);
+            field.Act(Action.Blueprint,(int)Works.Bunkhouse);
             var far=Vector2.Lerp(home,FieldSize.Standard.Mirror(home),.36f);
             field.Rig.Center(far);
             for (int i=0;i<6;i++) { Point(mouse,Screen(far)); yield return null; }
@@ -3465,7 +3306,7 @@ namespace Siltline
             for (int i=0;i<44;i++) { Point(mouse,Screen(game.Sites[0].Position)); yield return null; }
             var suggested=field.NearbyPlot;
             Require(suggested.HasValue && field.Invalid!=null &&
-                game.CheckWork(Works.Research,suggested.Value,suggested.Value,null,field.BuildYaw)==null?
+                game.CheckWork(Works.Bunkhouse,suggested.Value,suggested.Value,null,field.BuildYaw)==null?
                 null:"No legal alternative for occupied ground / "+field.Invalid);
             Save(lens,target,"NearbySite");
             var fitKeys=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
@@ -3488,11 +3329,11 @@ namespace Siltline
             Require(game.WorksInProgress.Count==pending+1 && game.WorksInProgress[pending].Start==accepted &&
                 accepted==suggested.Value?null:"Green plot changed on click");
             game.Cancel(game.WorksInProgress[pending]);
-            field.Act(Action.Blueprint,(int)Works.Research);
+            field.Act(Action.Blueprint,(int)Works.Bunkhouse);
             field.Rig.Center(site);
             Point(mouse,Screen(site));
             for (int i=0;i<40;i++) { Point(mouse,Screen(site)); yield return null; }
-            Require(field.Invalid==null ? null : "Research preview refused: "+field.Invalid);
+            Require(field.Invalid==null ? null : "Bunkhouse preview refused: "+field.Invalid);
             // Follow the orthographic rays back to the viewer.
             Vector2 Viewer() => -lens.transform.forward.Ground().normalized;
             float CheckEntrance(Works type)
@@ -3505,13 +3346,13 @@ namespace Siltline
                 var ghost=field.transform.Find("Match").Cast<Transform>().SingleOrDefault(t=>
                     t.gameObject.activeInHierarchy && t.name==field.Plan.Model && t.position.Ground()==field.BuildPoint);
                 Require(ghost && ghost.GetComponentsInChildren<Renderer>().Any(r=>r.enabled) ? null : $"Missing {type} ghost");
-                // Art/works.py puts the tent openings and the research hall door on local -Z.
+                // Art/works.py puts the tent openings and the bunkhouse door on local -Z.
                 var door=ghost.TransformVector(Vector3.back).Ground().normalized;
                 Require(Vector2.Dot(door,Viewer())>.99999f ? null : $"{type} entrance faces {door}, viewer is {Viewer()}");
                 return ghost.eulerAngles.y;
             }
-            CheckEntrance(Works.Research);
-            Save(lens,target,"PlaceResearch");
+            CheckEntrance(Works.Bunkhouse);
+            Save(lens,target,"PlaceBunkhouse");
             var keys=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
             keys.MakeCurrent();
             float initial=field.BuildYaw;
@@ -3547,7 +3388,7 @@ namespace Siltline
             Require(Vector2.Angle(original,turned)>10 && Mathf.Abs(turned.x)>.1f && Mathf.Abs(turned.y)>.1f ?
                 null : $"Expected an oblique view after turning from {original} to {turned}");
             foreach (var (type,shot) in new[]{ (Works.Clinic,"PlaceClinic"), (Works.ForwardBase,"PlaceForwardBase"),
-                (Works.Research,"PlaceResearchTurned") })
+                (Works.Bunkhouse,"PlaceBunkhouseTurned") })
             {
                 field.Act(Action.Blueprint,(int)type);
                 yield return null;
@@ -3707,12 +3548,12 @@ namespace Siltline
             {
                 float angle=i*2.39996f, reach=16+i*.2f;
                 var p=home+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
-                if (game.CheckWork(Works.Research,p,p)==null) { site=p; break; }
+                if (game.CheckWork(Works.Bunkhouse,p,p)==null) { site=p; break; }
             }
             field.Rig.Center(site+new Vector2(4,-2));
             field.Act(Action.Build);
             for (int i=0;i<20;i++) yield return null;
-            field.Act(Action.Blueprint,(int)Works.Research);
+            field.Act(Action.Blueprint,(int)Works.Bunkhouse);
             var spot=lens.WorldToScreenPoint(site.World(game.Map.Natural(site)));
             UnityEngine.InputSystem.LowLevel.InputState.Change(mouse.position,(Vector2)spot);
             for (int i=0;i<30;i++) yield return null;
@@ -3720,7 +3561,7 @@ namespace Siltline
             float yaw=field.BuildYaw;
             field.Act(Action.Back);
             UnityEngine.InputSystem.LowLevel.InputState.Change(mouse.position,new Vector2(80,80));
-            Require(game.Commission(Works.Research,site,site,game.Groups[0],yaw));
+            Require(game.Commission(Works.Bunkhouse,site,site,game.Groups[0],yaw));
             Assignment job=game.WorksInProgress[game.WorksInProgress.Count-1];
             for (int i=0;i<20*120 && job.Progress<.2f;i++) game.Tick();
             for (int i=0;i<20;i++) yield return null;
@@ -3728,8 +3569,8 @@ namespace Siltline
             for (int i=0;i<20*120 && job.Progress<.65f;i++) game.Tick();
             for (int i=0;i<20;i++) yield return null;
             Save(lens,target,"Frame");
-            for (int i=0;i<20*120 && game.Producer(Works.Research)==null;i++) game.Tick();
-            Require(game.Producer(Works.Research)==null ? "Research never finished" : null);
+            for (int i=0;i<20*120 && game.Producer(Works.Bunkhouse)==null;i++) game.Tick();
+            Require(game.Producer(Works.Bunkhouse)==null ? "Bunkhouse never finished" : null);
             for (int i=0;i<20*30 && game.BuildError(Works.Sandbags)!=null;i++) game.Tick();
             var a=site+new Vector2(-7,-9);
             var b=a+new Vector2(12,0);
@@ -3739,7 +3580,7 @@ namespace Siltline
             field.Act(Action.Buy,(int)Role.Line);
             for (int i=0;i<20*(Skirmish.Duration(Role.Line)+1);i++) game.Tick();
             for (int i=0;i<30;i++) yield return null;
-            Save(lens,target,"Research");
+            Save(lens,target,"BunkhouseFinished");
             field.Act(Action.Tab,1);
             field.Act(Action.Build);
             field.Act(Action.Build);
@@ -3788,13 +3629,11 @@ namespace Siltline
         {
             var game=field.Game;
             for (int i=0;i<3100;i++) game.Tick();
-            game.Prebuild(Works.Research);
             game.Prebuild(Works.Bunkhouse);
             var home=game.Map.Layout.home;
             Group squad=null, carrier=null;
             foreach (Role type in new[]{ Role.Line,Role.Warden })
             {
-                Skirmish.StudyForCheck(game.Company,type);
                 Require(game.Deploy(type,out var group));
                 game.Move(group,home+new Vector2(type==Role.Line ? 6 : 12,-8));
                 if (type==Role.Line) squad=group; else carrier=group;
@@ -3837,10 +3676,7 @@ namespace Siltline
             int recruits=game.Groups.Count;
             game.Company.Supplies+=4000;
             game.Company.Personnel+=500;
-            game.Prebuild(Works.Research);
             game.Prebuild(Works.Bunkhouse);
-            Skirmish.StudyForCheck(game.Company,Role.Guard);
-            Skirmish.StudyForCheck(game.Company,Role.Warden);
             field.Act(Action.Speed);
             var roles=new[]{ Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Line,Role.Warden,Role.Line,Role.Medic,Role.Line,Role.Guard,Role.Line,Role.Medic };
             int next=0, dug=0, gc=GC.CollectionCount(0);
@@ -4517,14 +4353,8 @@ namespace Siltline
             Require(field.Order(new(Request.Commission,value:(int)Works.Trench)
                 {Point=line[0],Path=line,Teams=new(){game.OwnGroups.First(g=>g.Role==Role.Mole)}}).Error);
             Require(training.Current==5 && game.WorksInProgress.Count>0 ? null : "Missed construction order");
-            yield return PressKey(UnityEngine.InputSystem.Key.U);
-            Require(hud.ResearchOpen && training.LearningResearch && !hud.ShowsTraining ? null : "Training covered research");
-            Save(lens,target,"TrainingResearch");
-            field.Act(Action.Study,(int)Tech.Snipers);
-            Require(training.Current==6 && training.ResearchQueued && game.Own.PlannedStudies.Count>0 ?
-                null : "Missed study without a lab");
             yield return PressKey(UnityEngine.InputSystem.Key.L);
-            Require(!training.ResearchQueued && hud.Dispatches && training.Current==7 ? null : "Missed radio log");
+            Require(hud.Dispatches && training.Current==6 ? null : "Missed radio log");
             Save(lens,target,"TrainingRadio");
             yield return PressKey(UnityEngine.InputSystem.Key.M);
             Require(hud.ExpandedMap && hud.ShowsTraining ? null : "Capture lesson missing on the map");
@@ -4635,7 +4465,7 @@ namespace Siltline
                 !Enumerable.Range(0,training.Count).Any(training.Skipped) ?
                 null : "Title replay kept the previous faction or skipped steps");
             yield return PressKey(UnityEngine.InputSystem.Key.L);
-            Require(hud.Dispatches && training.Complete(6) && training.Current==0 && training.Completed==1 ?
+            Require(hud.Dispatches && training.Complete(5) && training.Current==0 && training.Completed==1 ?
                 null : "Opening radio early displaced the current lesson");
             yield return PressKey(UnityEngine.InputSystem.Key.L);
             field.Act(Action.Training,2);
@@ -4644,7 +4474,7 @@ namespace Siltline
             field.Act(Action.Confirm);
             while (field.Menu==Panel.Loading) yield return null;
             Require(field.Game!=game && field.Game.Rules.Equals(game.Rules) && training.Active &&
-                training.Current==1 && training.Skipped(0) && training.Complete(6) && training.Completed==2 ?
+                training.Current==1 && training.Skipped(0) && training.Complete(5) && training.Completed==2 ?
                 null : "Restart lost the training battle or completed lessons");
             field.Game.DeclareWinner(field.Game.Viewer);
             yield return null;
@@ -5781,38 +5611,11 @@ namespace Siltline
             hud.Fold();
             yield return null;
             Require(!hud.HasPanelControl(Action.AirView,0) ? null : "Flight escaped the Support menu");
-            var balance=game.Own.Supplies;
             yield return Click(mouse,hud.ControlCenter(Action.Support));
             Require(hud.OpenPanel==Action.Support && hud.Keys && !hud.HasPanelControl(Action.Tab,4) && hud.HasPanelControl(Action.AirView,0)
                 && hud.HasPanelControl(Action.Buy,(int)Role.Hauler) && hud.HasPanelControl(Action.Buy,(int)Role.Ambulance)
                 && hud.HasPanelControl(Action.Buy,(int)Role.Workshop) && hud.HasPanelControl(Action.Fleet,(int)Role.Hauler)
                 ? null : "Support did not present flights and field vehicles together");
-            Save(lens,target,"SupportLocked");
-            yield return CompactStation(lens,"SupportLockedCompact",Action.AirView,0,585,338);
-            var exposed=lens.pixelRect.center;
-            while (exposed.x>lens.pixelWidth*.25f && hud.Hit(exposed,out _).action!=Action.Ground) exposed.x-=16;
-            Require(hud.Hit(exposed,out _).action==Action.Ground ? null : "No exposed field beside Support");
-            yield return Click(mouse,hud.ControlCenter(Action.AirView));
-            Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Reaper && game.Own.Supplies==balance &&
-                !game.Own.Air.Active ? null : "Locked support card missed research or spent supplies");
-            field.Rig.CancelNavigation();
-            Require(hud.Hit(exposed,out _).action!=Action.Ground ? null : "Research missed the scroll position");
-            var still=SteadyField(field);
-            var back=Escape();
-            float scroll=.24f;
-            while (back.MoveNext())
-            {
-                Point(mouse,exposed,scroll);
-                yield return back.Current;
-                still("Scroll across Research and Support");
-                Require(field.Rig.Wheel==WheelKind.Swallowed ? null : "Research released a trackpad gesture to the field");
-                scroll=.16f;
-            }
-            Require(hud.OpenPanel==Action.Support && hud.HasPanelControl(Action.AirView,0) && hud.Keys &&
-                hud.Hit(exposed,out _).action==Action.Ground ? null : "Closing flight research lost the Support cards");
-            Point(mouse,exposed,1);
-            yield return null;
-            Require(field.Rig.AppliedWheel!=0 ? null : "A fresh wheel notch stayed blocked beside Support");
             yield return Click(mouse,hud.ControlCenter(Action.Support));
             field.Rig.CancelNavigation();
             IEnumerator AirKey(Vector2 at,float wheel=0,bool middle=false)
@@ -5823,16 +5626,9 @@ namespace Siltline
                 while (key.MoveNext())
                 {
                     yield return key.Current;
-                    steady(middle ? "Drag across Reaper placement" : "Wheel on the Reaper research shortcut");
+                    steady(middle ? "Drag across Reaper placement" : "Wheel on the Reaper shortcut");
                 }
             }
-            yield return AirKey(lens.pixelRect.center,1);
-            Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Reaper && !game.Own.Air.Active ?
-                null : "Locked shortcut missed the Recon path");
-            Save(lens,target,"ReaperResearch");
-            yield return PressKey(UnityEngine.InputSystem.Key.Escape);
-            if (!game.Own.HasLab) Require(game.Prebuild(Works.Research)!=null ? null : "No Recon lab");
-            Skirmish.StudyForCheck(game.Own,Tech.Reaper);
             var rig=field.Rig;
             var station=game.OpenField(rig.Right,q=>q.x>150 && q.y>110 && !game.ProtectedYard(game.Own,q) &&
                 game.Map.ClearView(q,1.5f,q+rig.North*18,1.5f) &&
@@ -5840,7 +5636,9 @@ namespace Siltline
             rig.Frame(station,72);
             game.Own.Supplies=Sortie.Price-1;
             yield return null;
-            Require(!hud.HasPanelControl(Action.AirView,0) ? null : "Research added a standalone flight button");
+            yield return AirKey(lens.pixelRect.center,1);
+            Require(field.Mode==Tool.Select && !game.Own.Air.Active && game.Own.Supplies==Sortie.Price-1 ?
+                null : "Unaffordable shortcut entered placement or spent supplies");
             yield return Click(mouse,hud.ControlCenter(Action.Support));
             yield return Click(mouse,hud.ControlCenter(Action.AirView));
             Require(hud.OpenPanel==Action.Support && field.Mode==Tool.Select && !game.Own.Air.Active && game.Own.Supplies==Sortie.Price-1 ?
@@ -6740,16 +6538,16 @@ namespace Siltline
             while(game.Inbound.Deliveries<2) game.Tick();
             yield return Tap(UnityEngine.InputSystem.Key.Z);
             yield return Tap(UnityEngine.InputSystem.Key.Digit3);
-            Require(field.Mode==Tool.Build && field.Construction==Works.Research?null:"Z 3 failed");
-            var site=game.FindSite(game.Company,Works.Research,game.Depot,field.BuildYaw,16);
-            Require(site.HasValue?null:"No place for research lab");
+            Require(field.Mode==Tool.Build && field.Construction==Works.Bunkhouse?null:"Z 3 failed");
+            var site=game.FindSite(game.Company,Works.Bunkhouse,game.Depot,field.BuildYaw,16);
+            Require(site.HasValue?null:"No place for bunkhouse");
             rig.Center(site.Value);
             yield return null;
             var at=(Vector2)lens.WorldToScreenPoint(site.Value.World(game.Map.Natural(site.Value)));
             yield return Click(mouse,at);
-            Require(game.WorksInProgress.Count>0?null:"Click missed the research lab: "+field.Message);
-            for (int i=0;i<2400 && game.Producer(Works.Research)==null;i++) game.Tick();
-            Require(game.Producer(Works.Research)!=null?null:"Research lab did not finish");
+            Require(game.WorksInProgress.Count>0?null:"Click missed the bunkhouse: "+field.Message);
+            for (int i=0;i<2400 && game.Producer(Works.Bunkhouse)==null;i++) game.Tick();
+            Require(game.Producer(Works.Bunkhouse)!=null?null:"Bunkhouse did not finish");
             for (int i=0;i<9000 && game.Inbound.Deliveries<9 && game.Winner==0;i++) game.Tick();
             Require(game.Inbound.Deliveries>=9?null:"Delivery schedule blocked before recruitment");
             yield return Tap(UnityEngine.InputSystem.Key.R);
@@ -6757,21 +6555,17 @@ namespace Siltline
             Save(lens,target,"SessionInfantry");
             yield return Tap(UnityEngine.InputSystem.Key.R);
             Require(hud.Tab==3?null:"Ground tab");
-            yield return Tap(UnityEngine.InputSystem.Key.Digit1);
-            Require(hud.ResearchOpen && game.Company.Queue.Count==0 && !game.Company.CanRecruit(Role.Tank)
-                ? null : "Tank shortcut bypassed research");
             Save(lens,target,"SessionArmor");
-            Skirmish.StudyForCheck(game.Company,Role.Tank);
-            yield return Tap(UnityEngine.InputSystem.Key.U);
-            Require(!hud.ResearchOpen && hud.OpenPanel==Action.Recruit && hud.Tab==3 && hud.Keys ?
-                null : "Research lost the vehicle orders or shortcuts");
+            float vehicleBudget=game.Company.Supplies;
             int firstVehicle=game.Groups.Count;
             foreach (var key in new[]{UnityEngine.InputSystem.Key.Digit1,UnityEngine.InputSystem.Key.Digit2,UnityEngine.InputSystem.Key.Digit3})
                 yield return Tap(key);
-            Require(game.Company.Queue.Count==3?null:"Ground queue: "+field.Message);
+            Require(game.Company.Queue.Count==3 && game.Company.Supplies==vehicleBudget-
+                game.Company.UnitCost(Role.Tank)-game.Company.UnitCost(Role.IFV)-game.Company.UnitCost(Role.AFV)
+                ? null : "Ground queue or vehicle cost incorrect: "+field.Message);
             Save(lens,target,"SessionOrders");
             yield return Tap(UnityEngine.InputSystem.Key.R);
-            Require(hud.OpenPanel==Action.Support && hud.Keys && hud.HasPanelControl(Action.AirView,0)==game.Own.Offers(Tech.Reaper)
+            Require(hud.OpenPanel==Action.Support && hud.Keys && hud.HasPanelControl(Action.AirView,0)!=game.Own.FreeTowns
                 ? null : "Recruit shortcut missed Support");
             yield return Tap(UnityEngine.InputSystem.Key.R);
             Require(hud.OpenPanel==Action.Ground && !hud.Keys ? null : "Recruit cycle did not close Support");
@@ -6790,7 +6584,7 @@ namespace Siltline
                 for (int i=0;i<40;i++) yield return null;
                 Save(lens,target,"Session"+game.Groups[id].Role);
             }
-            Debug.Log("SESSION: constructed research lab, paid for and selected all three ground vehicles");
+            Debug.Log("SESSION: constructed bunkhouse, paid for and selected all three ground vehicles");
         }
 
         // Sample the real passing front at the northern pool and on its bank.
@@ -7050,7 +6844,6 @@ namespace Siltline
             Point(mouse,rest);
             // The field truck fills the third spot in this ten-unit workload.
             while (game.Inbound.Deliveries<2) game.Tick();
-            game.Prebuild(Works.Research);
             while (game.Slots<10) Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "No room to house ten units");
             // Fund the display fixture at once. Waiting for each recruit lets
             // the rival overrun the idle starting group before the box test.
@@ -7058,7 +6851,6 @@ namespace Siltline
             foreach (var role in roster) game.Company.Personnel+=Profile.Roster[(int)role].Personnel;
             foreach (var role in roster)
             {
-                Skirmish.StudyForCheck(game.Company,role);
                 for (int i=0;i<20*600 && game.RecruitError(role)!=null && game.RecruitError(role).StartsWith("Need");i++) game.Tick();
                 Require(game.Deploy(role,out _));
             }
@@ -7647,7 +7439,6 @@ namespace Siltline
 
             // Units to follow and lose.
             while (game.Inbound.Deliveries<2) game.Tick();
-            game.Prebuild(Works.Research);
             var squads=new System.Collections.Generic.List<Group>();
             for (int n=0;n<3;n++)
             {
@@ -7965,10 +7756,10 @@ namespace Siltline
             var side=new Vector2(lens.pixelWidth-30,lens.pixelHeight*.68f);
             foreach (var (key,page) in new[] {
                 (UnityEngine.InputSystem.Key.R,Action.Recruit),(UnityEngine.InputSystem.Key.Z,Action.Build),
-                (UnityEngine.InputSystem.Key.L,Action.Traffic),(UnityEngine.InputSystem.Key.U,Action.Research),
+                (UnityEngine.InputSystem.Key.L,Action.Traffic),
                 (UnityEngine.InputSystem.Key.M,Action.Chart) })
             {
-                var at=page is Action.Research or Action.Chart ? spot : side;
+                var at=page==Action.Chart ? spot : side;
                 Need(hud.Hit(at,out bool label).action==Action.Ground || label,$"{key} started over a panel");
                 Mouse(spot,middleButton:true);
                 yield return null;
@@ -8114,9 +7905,9 @@ namespace Siltline
                 field.Act(Action.Inspect,0);
                 yield return Frames(40);
                 Need(field.Following,"I did not ride along");
-                field.Act(Action.Research);
+                field.Act(Action.Traffic);
                 yield return null;
-                Need(hud.ResearchOpen && field.Following,"opening research interrupted the ride");
+                Need(hud.Dispatches && field.Following,"opening the log interrupted the ride");
                 Section unit=null;
                 foreach (var s in game.Sections(1)) if (s.Id==squad.Id) unit=s;
                 Need(unit!=null,"no section behind "+squad.Call);
@@ -8129,8 +7920,8 @@ namespace Siltline
                 if (wholeUnit) Need(squad.Archived(game.Ticks),"the wiped-out unit was never archived");
                 yield return Frames(3);
                 Need(!field.Following,wholeUnit ? "following survived the unit's loss" : "following survived the person's death");
-                Need(hud.ResearchOpen,"loss of the followed person closed research");
-                field.Act(Action.Research);
+                Need(hud.Dispatches,"loss of the followed person closed the log");
+                field.Act(Action.Traffic);
                 // Measure the stop before selecting the squad starts a new camera glide.
                 yield return Calm(wholeUnit ? "followed unit destroyed" : "followed person died");
                 if (!wholeUnit)
@@ -8472,15 +8263,14 @@ namespace Siltline
             Save(lens,target,"SiteSupply");
 
             // Only the shared recruit drawer shows all FOBs. Four busy bases
-            // force paired rows on the shortest HUD. Annex includes Scheduling.
+            // force paired rows on the shortest HUD.
             field.Act(Action.Tab,3);
-            Skirmish.StudyForCheck(f,Tech.Annex);
             f.Supplies=3000;
             f.Personnel=60;
             while (game.BuildError(Works.ForwardBase)==null)
                 if (game.Prebuild(Works.ForwardBase)==null) break;
             Require(f.Bases>=4 ? null : $"Only {f.Bases} FOBs fit for compact production");
-            int capacity=f.Bases*f.QueueLimit;
+            int capacity=f.Bases*Production.QueueLimit;
             // One convoy upgrade takes a ticket but no field unit slot.
             while (f.Slots<f.Count+capacity-1)
                 Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "No room for production housing");
@@ -8488,7 +8278,7 @@ namespace Siltline
             for (int i=0;i<f.Bases;i++)
             {
                 field.Act(Action.CycleBase);
-                int depth=f.Depot==home ? f.QueueLimit-3 : f.QueueLimit;
+                int depth=f.Depot==home ? Production.QueueLimit-3 : Production.QueueLimit;
                 for (int j=f.QueueDepth(f.Depot);j<depth;j++) Require(game.Enqueue(orders[(i+j)%orders.Length]));
             }
 
@@ -8546,7 +8336,7 @@ namespace Siltline
                     null : $"Compact refund changed another order at {last.Name}");
                 Require(Button(Action.CancelProduction,ticket)==cancel ? null : "Refund moved another base's queue");
                 yield return CaptureQueue("GroundQueueRefund");
-                Debug.Log($"PRODUCTION 585x338 / {f.Bases} FOBs x {f.QueueLimit} orders / refunded ticket {remove.Ticket} at {last.Name}");
+                Debug.Log($"PRODUCTION 585x338 / {f.Bases} FOBs x {Production.QueueLimit} orders / refunded ticket {remove.Ticket} at {last.Name}");
             }
             finally
             {
@@ -9308,33 +9098,6 @@ namespace Siltline
                 Map.ClearView(q-reach,2,q+reach,2) && Map.ClearPlot(q-north*9,6),district:true);
         }
 
-        // Fixtures for dispatch and movement fund just the required path.
-        // They still need a lab and must pass the regular purchase checks.
-        internal static void StudyForCheck(Force f,Role role)
-        {
-            if (ResearchNode.RequiredFor(role) is ResearchNode node) StudyForCheck(f,node.Id);
-        }
-
-        internal static void StudyForCheck(Force f,Tech tech)
-        {
-            while (!f.Learned(tech))
-            {
-                var next=f.NextStudy(tech);
-                int cost=ResearchNode.For(next).Cost;
-                while (f.ResearchPoints<cost) f.CreditLoss(Role.Line);
-                if (f.Study(next) is string error) throw new System.InvalidOperationException(error);
-                FinishStudyForCheck(f);
-            }
-        }
-
-        internal static void FinishStudyForCheck(Force f)
-        {
-            if (!f.HasLab || f.ActiveStudy==null) throw new System.InvalidOperationException("No working lab project");
-            int remaining=f.StudyTicksLeft;
-            for (int i=0;i<remaining;i++) f.AdvanceResearch();
-            if (f.ActiveStudy!=null) throw new System.InvalidOperationException("Study failed to finish");
-        }
-
         // The pose replay supplies its own positions and actions, not AI.
         internal void AdvancePoseClock() => ++Ticks;
 
@@ -9433,7 +9196,7 @@ namespace Siltline
         }
 
         // The benchmark's mid-game company, built through the same calls the
-        // player makes: a forward base, research lab and bunkhouse, seven units sent
+        // player makes: a forward base, bunkhouse, seven units sent
         // across the district and two trenches. Identical across builds.
         internal System.Collections.Generic.List<Group> StageBench()
         {
@@ -9452,7 +9215,6 @@ namespace Siltline
             }
             Need(Commission(Works.ForwardBase,site,site));
             for (int i=0;i<20*120 && Bases<2;i++) Tick();
-            Prebuild(Works.Research);
             Prebuild(Works.Bunkhouse);
             var company=new System.Collections.Generic.List<Group>();
             var relays=Map.Layout.relays;
@@ -9463,7 +9225,6 @@ namespace Siltline
             foreach (var role in roles) Company.Personnel+=Profile.Roster[(int)role].Personnel;
             for (int n=0;n<roles.Length;n++)
             {
-                StudyForCheck(Company,roles[n]);
                 for (int i=0;i<20*600 && RecruitError(roles[n])!=null && RecruitError(roles[n]).StartsWith("Need");i++) Tick();
                 Need(Deploy(roles[n],out var unit));
                 Move(unit,goals[n]);
@@ -9514,9 +9275,7 @@ namespace Siltline
         {
             StageSecondDiggers();
             foreach (var f in sides) { f.Supplies+=8000; f.Personnel+=800; }
-            Prebuild(Works.Research);
             Prebuild(Works.Bunkhouse);
-            Prebuild(Rival,Works.Research);
             Prebuild(Rival,Works.Bunkhouse);
             var focus=Map.Size.Center; // Salt Market on Red Salt.
             var front=focus;

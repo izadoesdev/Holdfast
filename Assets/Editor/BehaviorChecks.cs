@@ -1394,18 +1394,18 @@ namespace Siltline.Editor
             var at=bunker.ToWorld(Vector2.up);
             var roof=ShotPath.First(map,at.World(map.Natural(at)+5),at.World(map.Elevation(at)));
             Check(roof.Wall==bunker && game.ShellLanding(at,out var surface,launch:true)==roof.Point && surface==bunker &&
-                game.Detonate(at,1)==roof.Point && bunker.PendingDamage>0,
+                game.Detonate(at)==roof.Point && bunker.PendingDamage>0,
                 "bunker burst followed the flue or slope instead of the roof");
             var seat=nest.ToWorld(Vector2.up*.6f);
             Check(game.ShellLanding(seat,out var open).y==map.Natural(nest.Center) && open==nest,
                 "an open gun position caught a round above its level deck");
             var nestFront=nest.ToWorld(Vector2.up*1.18f);
             var bags=game.ShellLanding(nestFront,out var works,launch:true);
-            Check(works==nest && bags.y>map.Natural(nest.Center)+1 && game.Detonate(nestFront,1)==bags && nest.PendingDamage>0,
+            Check(works==nest && bags.y>map.Natural(nest.Center)+1 && game.Detonate(nestFront)==bags && nest.PendingDamage>0,
                 "the nest rim sank to the deck or lost the impact");
             bunker.Integrity=0;
             bunker.PendingDamage=0;
-            Check(game.Detonate(at,1).y<roof.Point.y && bunker.PendingDamage==0,
+            Check(game.Detonate(at).y<roof.Point.y && bunker.PendingDamage==0,
                 "the next burst hit a collapsed bunker roof");
         }
 
@@ -2104,11 +2104,11 @@ namespace Siltline.Editor
             Check(exposed==house && Mathf.Abs(gap.y-game.Map.Natural(at)-house.Floor-Structure.Upstairs)<.01f &&
                 game.ShellLanding(lip,out var clear).y==game.Map.Elevation(lip) && clear==null,
                 "the broken corner still caught a round above the room or street");
-            var roof=game.Detonate(at,1);
+            var roof=game.Detonate(at);
             var round=new Shell(roof+Vector3.left*90,roof,1,1,300,true,false,true,17);
             Check(house.RoofRemains && house.PendingDamage>0,"roof disappeared before structural damage propagated");
             game.Tick();
-            var upper=game.Detonate(at,1);
+            var upper=game.Detonate(at);
             float ground=game.Map.Natural(at);
             var tread=game.ShellLanding(house.Center,out var hall);
             Check(!house.RoofRemains && roof.y>upper.y &&
@@ -2122,7 +2122,7 @@ namespace Siltline.Editor
             var rubble=game.ShellLanding(at,out var collapsed);
             var burst=round.Seen(true,rubble);
             Check(collapsed==null && rubble.y>game.Map.Elevation(at) && rubble.y<tread.y &&
-                game.Detonate(at,1)==rubble && house.PendingDamage==0 && burst.At(round.Explosion)==rubble &&
+                game.Detonate(at)==rubble && house.PendingDamage==0 && burst.At(round.Explosion)==rubble &&
                 burst.AudioId==round.AudioId && burst.Explosion==round.Explosion,
                 "collapse lost the rubble contact, repeated damage or separated burst and sound");
             house.Integrity=1;
@@ -2142,7 +2142,7 @@ namespace Siltline.Editor
             var brick=ruin.ToWorld(new Vector2(-2.78f,2.4f));
             var bare=ruin.ToWorld(new Vector2(2,0));
             var parapet=game.ShellLanding(brick,out var wall,launch:true);
-            Check(wall==ruin && parapet.y>game.Map.Natural(ruin.Center)+3 && game.Detonate(brick,1)==parapet &&
+            Check(wall==ruin && parapet.y>game.Map.Natural(ruin.Center)+3 && game.Detonate(brick)==parapet &&
                 game.ShellLanding(bare,out var floor).y==game.Map.Elevation(bare) && floor==ruin,
                 "overhead burst missed the high brick or filled the open ruin");
         }
@@ -2171,10 +2171,10 @@ namespace Siltline.Editor
             var guard=game.StageCheck(-1,Role.Line,at).Leader;
             guard.Position=guard.Previous=at;
             game.Map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
-            game.Detonate(at+Vector2.right*4,1);
+            game.Detonate(at+Vector2.right*4);
             Check(guard.Mobile && guard.Injuries==0 && guard.DiveUntil<=game.Ticks && guard.Strain>0,
                 "trench failed to screen fragments or erased pressure");
-            game.Detonate(at-Vector2.up*3,1);
+            game.Detonate(at-Vector2.up*3);
             Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"bomb on the trench floor was screened by its own bank");
 
             game=new Skirmish(flat);
@@ -2271,7 +2271,7 @@ namespace Siltline.Editor
 
             // The last centimetre of the top course still lies between the burst and both torsos.
             var lip=joint+Vector2.up*Battlefield.BagHalfWidth;
-            var top=game.Detonate(lip-Vector2.up*.01f,1);
+            var top=game.Detonate(lip-Vector2.up*.01f);
             Check(Mathf.Abs(top.y-game.Map.Natural(joint)-Battlefield.BagHeight)<.001f &&
                 near.Strain>0 && behind.Strain>0 && near.Injuries==0 && behind.Injuries==0 &&
                 near.DiveUntil==0 && behind.DiveUntil==0,"a descending burst cleared the lip at a bag joint");
@@ -2328,7 +2328,7 @@ namespace Siltline.Editor
 
             thrower.Previous=thrower.Position=aim+outward*2-side*.5f;
             float pressure=behind.Strain;
-            var top=game.Detonate(aim,1);
+            var top=game.Detonate(aim);
             Check(Mathf.Abs(top.y-upper.At.y-upper.Rise)<.001f && (!thrower.Mobile || thrower.DiveUntil>game.Ticks) &&
                 behind.Strain>pressure && behind.Injuries==0 && behind.DiveUntil==0,"a mortar crossed the bank corner");
         }
@@ -2389,16 +2389,16 @@ namespace Siltline.Editor
                 var grenade=front.World(map.Elevation(front)+.12f);
                 Check(guard.Post==0 && house.Contains(front) && !house.Contains(rear),"missing ruined wall post");
                 game.Scatter(new Grenade(grenade,grenade,1,game.Ticks-Grenade.Flight),house);
-                game.Detonate(front,1);
+                game.Detonate(front);
                 Check(guard.GrenadeCoverUntil==0 && guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,
                     "a shared ruin footprint bypassed the standing wall");
-                game.Detonate(rear,1);
+                game.Detonate(rear);
                 Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"the open rear screened a blast outside the firing arc");
                 return;
             }
             if (house.CrewWork)
             {
-                game.Detonate(guard.Position,1);
+                game.Detonate(guard.Position);
                 Check(guard.Strain>0 && (model=="Bunker" ? guard.Injuries==0 && guard.DiveUntil==0 : guard.Injuries==1),
                     model+" ignored its overhead cover during a mortar burst");
                 if (model=="Bunker")
@@ -3022,7 +3022,7 @@ namespace Siltline.Editor
             var shielded=squad[1];
             exposed.Position=exposed.Previous=at+Vector2.up*(half.y+1.8f);
             shielded.Position=shielded.Previous=at-Vector2.up*(half.y+1.8f);
-            var burst=game.Detonate(edge,1);
+            var burst=game.Detonate(edge);
             Check(forecast.y==game.Map.Elevation(edge) && burst.y>forecast.y+1 && burst.Ground()==edge &&
                 (!exposed.Mobile || exposed.DiveUntil>game.Ticks) && shielded.DiveUntil==0 &&
                 shielded.Injuries==0 && shielded.Strain>0 && hull.Injuries<=1,
@@ -3141,7 +3141,7 @@ namespace Siltline.Editor
                 {
                     game.Blast(new Grenade(point,point,1,game.Ticks-Grenade.Fuse),null);
                     Check(hull.Injuries==1,"a vehicle screened its own grenade damage");
-                    game.Detonate(point.Ground(),1);
+                    game.Detonate(point.Ground());
                     Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"a mortar burst ignored intervening armor");
                 }
                 // The descending path just clips the roof before clearing it on the next shot.

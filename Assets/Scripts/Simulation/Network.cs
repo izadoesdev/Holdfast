@@ -16,30 +16,24 @@ namespace Siltline
         public static readonly PostRoster Empty=default;
         public static readonly PostRoster Infantry=Empty.With(Role.Line,true);
         readonly int mask;
-        public readonly int Seats, Personnel, Slots;
+        public readonly int Seats, Personnel, Slots, Cost;
 
         PostRoster(int mask)
         {
             this.mask=mask;
-            Seats=Personnel=Slots=0;
+            Seats=Personnel=Slots=Cost=0;
             for (int i=0;i<Profile.Roster.Length;++i)
             {
                 if ((mask & (1<<i))==0) continue;
                 var profile=Profile.Roster[i];
                 Seats+=profile.Members;
                 Personnel+=profile.Personnel;
+                Cost+=profile.Cost;
                 ++Slots;
             }
         }
 
         public bool Has(Role role) => (mask & (1<<(int)role))!=0;
-        public int Cost(Force force)
-        {
-            int cost=0;
-            foreach (var role in Skirmish.WatchRoles)
-                if (Has(role)) cost+=force.UnitCost(role);
-            return cost;
-        }
 
         public PostRoster With(Role role,bool on) => Set(1<<(int)role,on);
         internal PostRoster With(PostRoster teams,bool on) => Set(teams.mask,on);
@@ -217,7 +211,7 @@ namespace Siltline
                 bool pickup=run.PendingLoad || run.State==Freight.Homebound && run.Source is { Lost:false };
                 if (run.Cargo==0 && !pickup) continue;
                 roadLoads.TryGetValue(to,out var prior);
-                roadLoads[to]=(prior.cargo+run.Cargo,prior.due+(run.Cargo==0 ? f.RoadLoad : run.Cargo));
+                roadLoads[to]=(prior.cargo+run.Cargo,prior.due+(run.Cargo==0 ? Load : run.Cargo));
             }
         }
 
@@ -275,7 +269,7 @@ namespace Siltline
                 // The emptier a site is against its target, the sooner it is served:
                 // a near, half-full FOB must not starve an empty outpost.
                 float shortfall=Mathf.Clamp01(need/(float)Mathf.Max(1,n.Goal));
-                float score=Mathf.Min(need,f.RoadLoad)*(.25f+3*shortfall*shortfall)/(60+distance);
+                float score=Mathf.Min(need,Load)*(.25f+3*shortfall*shortfall)/(60+distance);
                 // A FOB's own truck favours its own road.
                 if (n.Run==run) score*=1.5f;
                 // A site headquarters believes empty comes first.
@@ -324,7 +318,7 @@ namespace Siltline
             run.Retarget(Pad(f,run,best.Parent),best.Position);
             if (!run.AtHome) return;
             var source=best.Parent;
-            run.Cargo=Mathf.Max(0,Mathf.Min(f.RoadLoad,Mathf.Min(source.Ammo-Floor(f,source),want)));
+            run.Cargo=Mathf.Max(0,Mathf.Min(Load,Mathf.Min(source.Ammo-Floor(f,source),want)));
             source.Ammo-=run.Cargo;
             run.Decided=true;
         }
@@ -438,7 +432,6 @@ namespace Siltline
                         int cargo=Mathf.Min(room,run.Cargo);
                         run.Cargo-=cargo;
                         shipment=target.Type==Works.ForwardBase ? shipment*cargo/Load : 0;
-                        shipment+=Mathf.RoundToInt(shipment*f.Bonus(Tech.Contracts)/100f);
                         f.Supplies+=shipment;
                         target.Ammo+=cargo;
                         // The driver's word reaches headquarters by radio.
@@ -485,8 +478,7 @@ namespace Siltline
 
         int StockDelay(Force f,Site site,int minimum)
         {
-            int delay=minimum+Mathf.RoundToInt(48*Mathf.Min(1,Vector2.Distance(site.Position,f.Yard)/191));
-            return f.Learned(Tech.Couriers) ? delay/2 : delay;
+            return minimum+Mathf.RoundToInt(48*Mathf.Min(1,Vector2.Distance(site.Position,f.Yard)/191));
         }
 
         static void Heard(Site site,int stock,int at)
@@ -499,10 +491,9 @@ namespace Siltline
         bool RadioUp(Force f,Site post)
         {
             if (Ticks<post.JamUntil) return false;
-            int reach=RadioReach+f.Bonus(Tech.Signals);
             foreach (var s in f.Sites)
                 if (s!=post && !s.Lost && s.Type is Works.ForwardBase or Works.Relay &&
-                    (s.Position-post.Position).sqrMagnitude<reach*reach) return true;
+                    (s.Position-post.Position).sqrMagnitude<RadioReach*RadioReach) return true;
             return FieldStationAt(f,post.Position);
         }
 
@@ -513,7 +504,7 @@ namespace Siltline
         public static readonly Role[] WatchRoles =
             { Role.Line, Role.Guard, Role.Mortar, Role.Medic, Role.Sniper, Role.AntiArmor, Role.Engineer };
 
-        // Research and the physical seats must fit the whole plan. Temporary
+        // The entire roster must fit the physical seats. Temporary
         // shortages (including unit slots) are handled when the FOB dispatches.
         public string WatchError(PostRoster watch) => WatchError(Own,watch);
 
@@ -522,11 +513,7 @@ namespace Siltline
             if (Winner!=0) return "Battle over";
             int supported=0;
             foreach (var role in f.WatchRoles)
-            {
-                if (!watch.Has(role)) continue;
-                if (f.ResearchError(role) is string reason) return reason;
-                ++supported;
-            }
+                if (watch.Has(role)) ++supported;
             if (supported!=watch.Slots) return "Choose an outpost team";
             return watch.Seats>PostRoster.Capacity ? $"Needs {watch.Seats} seats / {PostRoster.Capacity} available" : null;
         }
@@ -583,7 +570,6 @@ namespace Siltline
             var request=RequestFor(crew,role);
             if (on)
             {
-                if (Of(post.Side).ResearchError(role) is string reason) return reason;
                 if (request==null) crew.Watch.Add(request=new StaffRequest(role,Ticks,crew.Watch));
                 crew.Auto=true;
                 request.Due=Ticks;
@@ -840,7 +826,7 @@ namespace Siltline
                 // FOBs and depots radio their stock every half minute.
                 if (post.Type is Works.ForwardBase or Works.Depot && post!=f.Sites[0] && !post.Lost && Ticks>=post.NextReport)
                 {
-                    post.NextReport=Ticks+600/Mathf.Max(1,f.Bonus(Tech.Ledgers));
+                    post.NextReport=Ticks+600;
                     ReportStock(f,post);
                 }
                 if (post.Type!=Works.Outpost) continue;
@@ -884,7 +870,7 @@ namespace Siltline
                 if (Ticks%300<20 && manned>0) post.Ammo=Mathf.Max(0,post.Ammo-(manned+2)/3);
                 if (manned>0 && Ticks>=post.NextReport)
                 {
-                    post.NextReport=Ticks+600/Mathf.Max(1,f.Bonus(Tech.Survey));
+                    post.NextReport=Ticks+600;
                     if (RadioUp(f,post)) ReportStock(f,post,4);
                     else if (runner!=null && runner.Errand==RunnerLeg.None && runner.Carry==0 && post.Parent!=null && OnPostDuty(runner,post))
                         StartErrand(runner,post,null);

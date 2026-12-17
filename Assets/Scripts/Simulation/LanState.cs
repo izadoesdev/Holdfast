@@ -237,13 +237,6 @@ namespace Siltline
                 Add(f.DeploymentBase); Add(f.HasRally);
                 if (f.HasRally) Add(f.Rally);
                 Add(f.Inbound.Fleet); Add(f.Inbound.Deliveries); Add(f.Inbound.UnloadLeft); Add((int)f.Inbound.State);
-                Add(f.ResearchPoints); Add(f.EarnedPoints); Add(f.LabTicks); Add(f.StudyTicksLeft);
-                Add(f.ActiveStudy==null ? -1 : (int)f.ActiveStudy.Id);
-                if (f.ActiveStudy!=null) Add(f.StudyTicket);
-                Add(f.NextProject==null ? -1 : (int)f.NextProject.Id);
-                Add(f.AutoResearch); Add(f.StudyQueuePaused); Add(f.ResearchGoals.Count);
-                for (int i=0;i<f.ResearchGoals.Count;i++) Add((int)f.ResearchGoals[i].Id);
-                foreach (var node in ResearchNode.Tree) Add(f.Learned(node.Id));
 
                 Add(f.Queue.Count);
                 foreach (var job in f.Queue)

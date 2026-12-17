@@ -18,9 +18,8 @@ namespace Siltline
         Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, SendSupply, FindGround, Care, Posture,
-        DigIn, RosterPage, Research, Study, Outpost, ResearchBranch, OccupyTrench, AimMission, FindDrone, CancelResearch,
-        FindReport, VisitReport, NextAlert, ReturnView,
-        AutoResearch, PrioritizeStudy, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
+        DigIn, RosterPage, Outpost, OccupyTrench, AimMission, FindDrone,
+        FindReport, VisitReport, NextAlert, ReturnView, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         TrenchShape, Support, Aid, AidSelect, BookAid, LocateAid, RefundOnly,
@@ -627,7 +626,6 @@ namespace Siltline
         void BeginNavigation(int person = -1, bool keepMap=false)
         {
             EndVisits();
-            if (hud.ResearchOpen) hud.Fold();
             if (!keepMap) hud.LeaveMap();
             ReleasePointer();
             Rig.CancelNavigation();
@@ -741,7 +739,7 @@ namespace Siltline
             (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
 
         bool AirShortcut(Keyboard k) => k.yKey.wasPressedThisFrame &&
-            (InAir || !k.altKey.isPressed && Game.Own.Offers(Tech.Reaper));
+            (InAir || !k.altKey.isPressed && Game.Own.OffersReaper);
 
         // Measure the previous Update interval, independent of captureFramerate
         // and the gameplay time caps. Background time never enters percentiles.
@@ -990,7 +988,7 @@ namespace Siltline
                 float navigationTime=hud.SupplyOpen ? Mathf.Min(dt,1f/30) : dt;
                 // Hits still describe the previous draw. Let the camera classify a
                 // covered scroll as panel input without moving the field underneath.
-                bool covered=drawers.Chart || drawers.Research ||
+                bool covered=drawers.Chart ||
                     (drawers.Recruit || drawers.Build || drawers.Aid) && hud.OverDrawer(Pointer) ||
                     drawers.Traffic && hud.OverRadio(Pointer);
                 if (covered && Rig.Grabbing) Rig.CancelNavigation();
@@ -1366,7 +1364,7 @@ namespace Siltline
         // Read once before steering, dispatch in the usual order around number keys.
         readonly struct DrawerKeys
         {
-            public readonly bool Rotate,Recruit,Chart,Research,Unload,Aid,Build,Traffic;
+            public readonly bool Rotate,Recruit,Chart,Unload,Aid,Build,Traffic;
 
             public DrawerKeys(Keyboard k,bool placing,bool freeTowns)
             {
@@ -1375,7 +1373,6 @@ namespace Siltline
                 Recruit=r && !placing;
                 Chart=k.mKey.wasPressedThisFrame;
                 Unload=k.uKey.wasPressedThisFrame && k.shiftKey.isPressed;
-                Research=k.uKey.wasPressedThisFrame && !Unload;
                 Aid=freeTowns && k.kKey.wasPressedThisFrame;
                 Build=k.zKey.wasPressedThisFrame;
                 Traffic=k.lKey.wasPressedThisFrame;
@@ -1454,7 +1451,7 @@ namespace Siltline
                 if (House!=null) { House=null; return; }
                 // Back out of the active interaction before clearing its selection.
                 if (Mode!=Tool.Select || Dragging || draggingMap) { Cancel(); return; }
-                if (hud.BackFromSupply() || hud.BackFromResearch()) return;
+                if (hud.BackFromSupply()) return;
                 if (hud.OpenPanel!=Action.Ground) { hud.Fold(); return; }
                 if (SelectedPerson>=0) { BeginNavigation(); return; }
                 if (hud.UnitDetails) { hud.ToggleUnit(); return; }
@@ -1520,7 +1517,7 @@ namespace Siltline
             if (k.fKey.wasPressedThisFrame) Act(Action.Frame);
             if (Mode==Tool.Select)
             {
-                if (drawers.Unload && !hud.SupplyOpen && !hud.ResearchOpen) Act(Action.Unload);
+                if (drawers.Unload && !hud.SupplyOpen) Act(Action.Unload);
                 if (k.cKey.wasPressedThisFrame) Act(Action.Regroup);
                 if (k.jKey.wasPressedThisFrame) Act(Action.LocateStray);
                 if (k.vKey.wasPressedThisFrame && !hud.ExpandedMap && !Dragging)
@@ -1548,7 +1545,6 @@ namespace Siltline
             if (k.homeKey.wasPressedThisFrame) Act(Action.LocateBase);
             if (k.backquoteKey.wasPressedThisFrame) Act(Action.Overview);
             if (drawers.Chart) Act(Action.Chart);
-            if (drawers.Research) Act(Action.Research);
             if (drawers.Aid) Act(Action.Aid);
             if (drawers.Build) Act(Action.Build);
             if (drawers.Traffic) Act(Action.Traffic);
@@ -1620,7 +1616,7 @@ namespace Siltline
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
             // A sidebar destination replaces the popup on the first click.
             if (House!=null && click && !order && hit.action is Action.Menu or Action.Back or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
-                Action.Research or Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab or Action.Aid)
+                Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab or Action.Aid)
                 House=null;
             if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
             {
@@ -2102,14 +2098,6 @@ namespace Siltline
             Training.Start();
         }
 
-        void ShowRequirement(ResearchNode study)
-        {
-            // Keep the originating cards underneath research. Other tools must exit first.
-            if (hud.OpenPanel is Action.Recruit or Action.Support) hud.ShowPanel(Action.Research);
-            else if (!hud.ResearchOpen) Act(Action.Research);
-            hud.SelectResearch(study,true);
-        }
-
         internal void Act(Action action, int id = 0)
         {
             if (action==Action.Training) { Train(id); return; }
@@ -2157,10 +2145,8 @@ namespace Siltline
                 case Action.ToggleScore:
                 case Action.Traffic:
                 case Action.Chart:
-                case Action.Research:
                 case Action.Support:
                 {
-                    if (action==Action.Research && hud.BackFromResearch()) break;
                     bool close=hud.OpenPanel==action;
                     if (action==Action.Chart && Mode==Tool.AimMission) hud.Fold();
                     else Cancel();
@@ -2200,59 +2186,6 @@ namespace Siltline
                         id<0 ? "Standard delivery restored" : aid.Name+" requested");
                     break;
                 }
-                case Action.ResearchBranch:
-                    if (Game.Own.Offers((Tech)id)) hud.SelectResearch(ResearchNode.For((Tech)id));
-                    break;
-                case Action.Study:
-                {
-                    var force=Game.Own;
-                    if (!force.Offers((Tech)id)) break;
-                    var study=ResearchNode.For((Tech)id);
-                    if (force.StudyIndex(study)>=0)
-                    {
-                        hud.ShowStudy(study);
-                        break;
-                    }
-                    string error=Order(new(Request.Study,value:(int)study.Id)).Error;
-                    if (error==null) hud.ShowStudy(study);
-                    Result(error,(force.ActiveStudy==study ? "Started " : "Queued ")+study.Name);
-                    break;
-                }
-                case Action.ShowStudy:
-                    if (Game.Own.Offers((Tech)id)) hud.ShowStudy(ResearchNode.For((Tech)id));
-                    break;
-                case Action.StudyPage:
-                    hud.PageStudies(id);
-                    break;
-                case Action.PrioritizeStudy:
-                {
-                    var receipt=Order(new(Request.PrioritizeStudy,value:id));
-                    if (receipt.Ok) hud.ShowStudy(ResearchNode.For((Tech)id),first:true);
-                    Result(receipt.Error,Game.Own.StudyQueuePaused ? "Priority changed / queue paused" : "Research priority changed");
-                    break;
-                }
-                case Action.RemoveStudy:
-                {
-                    string error=Order(new(Request.RemoveStudy,value:id)).Error;
-                    Result(error,Game.Own.StudyQueuePaused ? "Removed / queue paused" : "Removed from queue");
-                    break;
-                }
-                case Action.ClearStudies:
-                    Result(Order(new(Request.ClearStudies)).Error,"Queue cleared / auto off");
-                    break;
-                case Action.AutoResearch:
-                {
-                    bool autoStudy=!Game.Own.AutoResearch;
-                    Result(Order(new(Request.Auto,flag:autoStudy)).Error,autoStudy ? "Auto on / your queue goes first" : "Auto off");
-                    break;
-                }
-                case Action.ResumeStudies:
-                    Result(Order(new(Request.Resume)).Error,"Research queue resumed");
-                    break;
-                case Action.CancelResearch:
-                    Result(Order(new(Request.CancelStudy,value:(int)hud.DisplayedStudy.Id){Ticket=id}).Error,
-                        "Points refunded / auto off");
-                    break;
                 case Action.Outpost:
                 case Action.Base:
                 {
@@ -2711,7 +2644,7 @@ namespace Siltline
                     Result(Order(new(Request.Refund){Ticket=id}).Error,"Order cancelled / resources refunded");
                     break;
                 case Action.Fleet:
-                    Result(Order(new(Request.Fleet)).Error,$"Convoy truck ordered / {Game.Own.ConvoySeconds}s at {Game.Sites[0].Name}");
+                    Result(Order(new(Request.Fleet)).Error,$"Convoy truck ordered / {Production.ConvoySeconds}s at {Game.Sites[0].Name}");
                     break;
                 case Action.WatchPreset:
                 case Action.PostTeam:
@@ -2736,11 +2669,6 @@ namespace Siltline
                         break;
                     }
                     if (!Game.Own.Offers(request)) break;
-                    if (!Game.Own.CanRecruit(request))
-                    {
-                        ShowRequirement(ResearchNode.RequiredFor(request));
-                        break;
-                    }
                     bool enable=!hud.DisplayedWatch.Has(request);
                     Result(Order(new(Request.PostTeam,value:(int)request,flag:enable){Site=ring}).Error,enable ?
                         $"{Profile.Roster[id].NameFor(Game.Own.Faction)} requested for {ring.Name}" : $"{Profile.Roster[id].NameFor(Game.Own.Faction)} request cancelled at {ring.Name}");
@@ -2749,15 +2677,10 @@ namespace Siltline
                     var model=Profile.Orders[id];
                     var role=model.Family;
                     if (!Game.Own.Offers(model)) break;
-                    if (!Game.Own.CanRecruit(role))
-                    {
-                        ShowRequirement(ResearchNode.RequiredFor(role));
-                        break;
-                    }
                     var buy=BattleOrder.Recruit(model,hud.Station);
                     var post=buy.Site;
                     string route=post!=null ? $"{post.Parent?.Name} to {post.Name}" : Game.DepotName;
-                    Result(Order(buy).Error,$"{Game.Own.UnitName(model)} / {route} / {Game.Own.DispatchSeconds(role)}s");
+                    Result(Order(buy).Error,$"{Game.Own.UnitName(model)} / {route} / {Skirmish.Duration(role)}s");
                     break;
                 case Action.TrenchShape:
                     if (Mode==Tool.Build && Construction==Works.Trench && !DiggingIn && !Dragging &&

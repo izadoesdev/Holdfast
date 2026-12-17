@@ -56,9 +56,6 @@ class JevTests(unittest.TestCase):
         self.assertTrue(jev.pick(record).startswith("reactive until-change 1 "))
         record["version"] = 8
         self.assertTrue(jev.pick(record).startswith("lull until-change 1 "))
-        record.update(board="t=0 deadline=900 | 1 Scheduling: queue", applied="study1",
-                      priority={"choice": "study1"})
-        self.assertEqual(jev.pick(record).split()[0], "1")
 
     def test_only_applied_flag_preferences_can_expire(self):
         record = {"board": "t=0 us=0 them=0 goal=2400 | 1 Ferry neutral idle",
@@ -68,9 +65,6 @@ class JevTests(unittest.TestCase):
         self.assertEqual(jev.pick(record), "until-change " + fixed)
         record["applied"] = "default"
         self.assertEqual(jev.pick(record).split()[0], "0")
-        record.update(board="t=0 deadline=900 | 1 Scheduling: queue", applied="study1",
-                      priority={"choice": "study1"})
-        self.assertEqual(jev.pick(record).split()[0], "1")
 
     def test_score_changes_use_the_public_forecast_after_a_flag_expires(self):
         previous = {"board": "t=0 us=0 them=0 goal=100 | 1 Ferry neutral idle", "applied": "default"}
@@ -102,25 +96,6 @@ class JevTests(unittest.TestCase):
         # Identical scores and income, but an expiring flag breaks this tie.
         expiry = jev.score_trend(score + " forecast=them forecastSeconds=2", None)
         self.assertEqual((expiry["forecast"], expiry["forecastSeconds"]), ("them", 2))
-
-    def test_deadline_keeps_original_study_numbers_and_unlimited_games(self):
-        labels = (" | 1 Scheduling: queue complete | 2 Dispatch: faster cost=3 time=180s"
-                  " | 3 Bulk freight: supplies cost=4 time=179s | 4 Reserves: slots cost=7 time=360s")
-
-        def choices(deadline, version):
-            _, questions = jev.economy_prompt(f"t=720 deadline={deadline}" + labels, None, version)
-            return set(questions["priority"]["criteria"])
-
-        self.assertEqual(choices(900, 4), {"default", "study3"})
-        self.assertEqual(choices(0, 4), {"default", "study2", "study3", "study4"})
-        self.assertEqual(choices(900, 3), choices(0, 4))
-
-    def test_exhausted_options_skip_the_network_and_release_the_preference(self):
-        board = "t=720 deadline=900 | 1 Dispatch: faster complete | 2 Reserves: slots cost=4 time=200s"
-        record = jev.choose(board, None, 4, None, None)
-        self.assertEqual(jev.pick(record).split()[0], "0")
-        self.assertIn("skipped", record)
-        self.assertNotIn("latencyMs", record)
 
     def test_majority_and_invalid_scores(self):
         # The selected option alone cannot establish a majority.

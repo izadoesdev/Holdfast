@@ -131,8 +131,9 @@ namespace Siltline.Editor
             Delivery();
             AmbulanceArrival();
             Engineering(vale,field);
-            ResearchPriorities(vale,field,Faction.Frontier);
-            ResearchPriorities(vale,field,Faction.FreeTowns);
+            PurchasePriorities(vale,field,Faction.Union);
+            PurchasePriorities(vale,field,Faction.Frontier);
+            PurchasePriorities(vale,field,Faction.FreeTowns);
             Reinforcements(vale,field);
             NormalProgression(vale);
             HoldoutAssault(vale);
@@ -1730,7 +1731,6 @@ namespace Siltline.Editor
             for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
             var house=new Structure(0,"Farm","House",town.Center+Vector2.up*11,0,3.7f,new Routes(),town.Center);
             var force=new Force(-1,vale.home,"Test",0){ Supplies=300 };
-            force.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
             var desk=new CommandPost();
             var team=Register(desk,field,Role.Line,town.Center,1);
             Register(desk,field,Role.Engineer,vale.home,1);
@@ -1772,18 +1772,17 @@ namespace Siltline.Editor
                 Register(desk,field,Role.Line,town.Center,1);
             }
             Register(desk,field,Role.Engineer,vale.home,1);
-            var force=new Force(-1,vale.home,"Test",0){ Personnel=Profile.Roster[(int)Role.Line].Personnel };
-            force.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
+            var force=new Force(-1,vale.home,"Test",0){ Personnel=Profile.Roster[(int)Role.AntiArmor].Personnel };
             var ai=new Commander(force,vale.relays,towns:flags);
-            force.Supplies=force.UnitCost(Role.Line)+Skirmish.Price(Works.MGNest)-1;
+            force.Supplies=force.UnitCost(Role.AntiArmor)+Skirmish.Price(Works.MGNest)-1;
             ai.Think(desk,1,reviewField:false);
-            Require(ai.Fortifying==null && ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.Line),
-                "A gun pit spent the relief squad's supplies");
+            Require(ai.Fortifying==null && ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.AntiArmor),
+                "A gun pit spent the relief team's supplies");
             ++force.Supplies;
             ai.Think(desk,101,reviewField:false);
             var pit=ai.Orders.Find(d=>d.Kind==Directive.Build && d.Type==Works.MGNest);
             var first=ai.Fortifying;
-            Require(first!=null && first.Contains(pit.Point) && ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.Line),
+            Require(first!=null && first.Contains(pit.Point) && ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.AntiArmor),
                 "Surplus supplies failed to fund simultaneous relief and engineering");
             var gun=new Structure(0,"MGNest","Pit",pit.Point,pit.Yaw,Blueprint.Of(pit.Type).Radius,new Routes(),first.Center);
             Require(gun.Faces(0,force.Size.Mirror(force.Yard)) && first.Contains(gun.Door),
@@ -1813,10 +1812,8 @@ namespace Siltline.Editor
             var force=new Force(-1,home,"Test",0){ Personnel=30,Supplies=500 };
             var forward=new Site { Side=-1,Type=Works.ForwardBase,Position=Vector2.MoveTowards(town.Center,home,15) };
             force.Sites.Add(forward);
-            force.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=home });
-            ResearchChecks.Unlock(force,Role.IFV);
             var desk=new CommandPost();
-            foreach (var role in new[]{Role.Engineer,Role.Line,Role.Guard,Role.AntiArmor,Role.AFV})
+            foreach (var role in new[]{Role.Engineer,Role.Line,Role.Line,Role.Guard,Role.AntiArmor,Role.AFV})
                 Register(desk,field,role,home,1);
             force.Count=desk.Units.Count;
             var ai=new Commander(force,vale.relays,towns:new[]{town});
@@ -1826,7 +1823,7 @@ namespace Siltline.Editor
                 return ai.Orders.Exists(d=>d.Kind==Directive.Base && d.Building==index) &&
                     ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.IFV);
             }
-            Require(OrdersAt(1,1),"Researched IFV not offered at the nearby town base");
+            Require(OrdersAt(1,1),"IFV not offered at the nearby town base");
             force.SelectBase(1);
             ai.PurchaseResult(Role.IFV,"Blocked",2,forward);
             Require(OrdersAt(302,0) && force.DeploymentBase==1,"Armour retried the blocked exit or changed the base during planning");
@@ -1845,7 +1842,7 @@ namespace Siltline.Editor
             {
                 var home=side>0 ? vale.home : vale.Size.Mirror(vale.home);
                 var own=new Force(side,home,"Test",0,size:vale.Size) { Supplies=500, Personnel=30 };
-                foreach (var type in new[]{Works.Research,Works.ForwardBase,Works.Clinic})
+                foreach (var type in new[]{Works.ForwardBase,Works.Clinic})
                     own.Sites.Add(new Site { Side=side,Type=type,Position=home });
                 var ai=new Commander(own,vale.relays);
                 var desk=new CommandPost();
@@ -1873,7 +1870,6 @@ namespace Siltline.Editor
             var desk=new CommandPost();
             var force=new Force(-1,vale.home,"Test",0)
                 { Supplies=Skirmish.Price(Works.ForwardBase),Personnel=Skirmish.StaffCost(Works.ForwardBase) };
-            force.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
             var ai=new Commander(force,vale.relays,towns:new[]{town});
             int tick=6*60*Production.TicksPerSecond;
             Direction Plan()
@@ -2192,7 +2188,7 @@ namespace Siltline.Editor
             var at=spot.Value;
             PlotClearance(game,at);
             Require(game.Worker(Works.Bunker,at)==engineer && game.Worker(Works.Bunker,at,engineer)==engineer &&
-                game.Worker(Works.Research,at)==engineer && game.Worker(Works.Trench,game.Groups[1].Position)==game.Groups[1],
+                game.Worker(Works.Bunkhouse,at)==engineer && game.Worker(Works.Trench,game.Groups[1].Position)==game.Groups[1],
                 "Engineering, excavation or selected builder priority");
             Require(game.Commission(Works.Bunker,at,at)==null && engineer.Pending,
                 "Automatic dispatch disagreed with the preview");
@@ -2202,101 +2198,54 @@ namespace Siltline.Editor
 
             const int tick=13*60*20;
             var own=new Force(-1,vale.home,"Test",0){ Supplies=200,Personnel=30 };
-            var lab=new Site { Side=-1,Type=Works.Research,Position=vale.home };
-            own.Sites.Add(lab);
-            ResearchChecks.Unlock(own,Role.Guard);
             own.Works.Add(new Assignment { Side=-1,Type=Works.Bunker,Start=at });
             own.Works.Add(new Assignment { Side=-1,Type=Works.Outpost,Start=at+Vector2.up*12 });
             var desk=new CommandPost();
-            foreach (var role in new[]{Role.Engineer,Role.Line,Role.Line,Role.Guard,Role.Medic})
+            foreach (var role in new[]{Role.Engineer,Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Warden})
                 Register(desk,field,role,vale.home,tick);
             own.Count=desk.Units.Count;
             var ai=new Commander(own,vale.relays);
-            bool WantsCrew()=>ai.Orders.Exists(d=>d.Kind==Directive.Recruit && Profile.Retired(d.Role));
-            bool WantsStudy()=>ai.Orders.Exists(d=>d.Kind==Directive.Study && d.Tech==Tech.Engineers);
-            ai.Think(desk,tick);
-            Require(!WantsCrew() && !WantsStudy(),"Unfunded engineering research");
-            int cost=ResearchNode.For(Tech.Engineers).Cost;
-            for (int i=0;i<cost;i++) own.CreditLoss(Role.Line);
             ai.Think(desk,tick,false);
-            Require(!WantsStudy(),"Urgent reports spent research points");
-            lab.Lost=true;
+            Require(!ai.Orders.Exists(d=>d.Kind==Directive.Recruit),"Urgent reports spent the engineering budget");
             ai.Think(desk,tick);
-            Require(!WantsStudy(),"Research at a lost lab");
-            lab.Lost=false;
-            ai.Think(desk,tick);
-            Require(WantsStudy() && own.ResearchPoints==cost && !WantsCrew(),"Research planning bypassed its order");
-            float baseline=own.WorkRate(Works.Bunker);
-            Require(own.Study(Tech.Engineers)==null,"Engineering research rejected");
-            Skirmish.FinishStudyForCheck(own);
-            ai.Think(desk,tick);
-            Require(own.WorkRate(Works.Bunker)>baseline && !WantsCrew() && !WantsStudy() &&
-                !own.CanRecruit(Role.Specialist) && !own.CanRecruit(Role.Scout),
-                "Engineering should upgrade the existing crew without a duplicate role");
+            Require(ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.Engineer) &&
+                !own.Offers(Role.Specialist) && !own.Offers(Role.Scout),
+                "The construction backlog did not bring in another engineer crew");
         }
 
-        static void ResearchPriorities(Vale vale,Battlefield field,Faction faction)
+        static void PurchasePriorities(Vale vale,Battlefield field,Faction faction)
         {
-            var own=new Force(-1,vale.home,"Test",0,faction:faction) { Supplies=300, Personnel=20 };
-            own.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
+            var own=new Force(-1,vale.home,"Test",0,faction:faction) { Personnel=20 };
             var desk=new CommandPost();
             Register(desk,field,Role.Engineer,vale.home,1);
             var ai=new Commander(own,vale.relays);
-            void Report(int tick) => desk.Receive(new Sighting(42,tick,"Test",vale.home+Vector2.right*40,
-                Vector2.left,Role.IFV),tick);
-            Report(1);
             bool Wants(Role role) => ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==role);
-            void Begin(Tech tech)
-            {
-                ai.Think(desk,1);
-                var order=ai.Orders.Find(d=>d.Kind==Directive.Study);
-                Require(order.Kind==Directive.Study && order.Tech==tech && !Wants(Role.AntiArmor) &&
-                    own.Study(order.Tech)==null && !own.Learned(tech),"Failed to start prerequisite "+tech);
-            }
-            own.CreditLoss(Role.Line);
-            Begin(Tech.Guards);
-            own.CreditLoss(Role.Line);
-            ai.Think(desk,1);
-            Require(!ai.Orders.Exists(d=>d.Kind==Directive.Study) && Wants(Role.Line) && !Wants(Role.Guard),
-                "Busy lab accepted another order, blocked rifles or unlocked guards too soon");
-            Skirmish.FinishStudyForCheck(own);
-            ai.Think(desk,1);
-            Require(!ai.Orders.Exists(d=>d.Kind==Directive.Study) && Wants(Role.Line) && !Wants(Role.AntiArmor),
-                "Spent the point saved for an urgent unlock, or stalled other recruitment");
-            own.CreditLoss(Role.Line);
-            Begin(Tech.AntiArmor);
-            Skirmish.FinishStudyForCheck(own);
-            ai.Think(desk,1);
-            Require(Wants(Role.AntiArmor),"Researched team was never ordered");
+            own.Supplies=own.UnitCost(Role.AntiArmor)-1;
+            ai.Think(desk,1,reviewField:false);
+            Require(Wants(Role.Line),faction+" delayed affordable infantry");
+            desk.Receive(new Sighting(42,2,"Test",vale.home+Vector2.right*40,Vector2.left,Role.IFV),2);
+            ai.Think(desk,2,reviewField:false);
+            Require(!ai.Orders.Exists(d=>d.Kind==Directive.Recruit),faction+" spent the anti-armour reserve");
+            ++own.Supplies;
+            ai.Think(desk,3,reviewField:false);
+            Require(Wants(Role.AntiArmor),faction+" ignored affordable anti-armour");
             LauncherLoss(own,vale,field);
 
-            if (own.FreeTowns)
-            {
-                Skirmish.StudyForCheck(own,Role.Warden);
-                own.ResearchPoints=ResearchNode.For(Tech.Drones).Cost;
-                ai.Think(desk,1);
-                Require(ai.Orders.Exists(d=>d.Kind==Directive.Study && d.Tech==Tech.Drones) &&
-                    !ai.Orders.Exists(d=>d.Kind==Directive.Recruit && !own.Offers(d.Role)),
-                    "District commander waited for unavailable armor instead of researching survey crews");
-                return;
-            }
-
-            // Continued sightings should keep the commander saving for the
-            // armor path. Only its working lab earns points from here on.
-            for (int tick=2;tick<=40*60*Production.TicksPerSecond && !own.CanRecruit(Role.Tank);++tick)
-            {
-                if (tick%100==1)
-                {
-                    Report(tick);
-                    ai.Think(desk,tick,reviewField:false);
-                    foreach (var order in ai.Orders)
-                        if (order.Kind==Directive.Study)
-                            Require(order.Tech==own.NextStudy(Tech.Tanks) && own.Study(order.Tech)==null,
-                                "Interrupted the saved armor path with "+order.Tech);
-                }
-                own.AdvanceResearch();
-            }
-            Require(own.CanRecruit(Role.Tank),"Rival never finished the armor path");
+            foreach (var role in new[]{Role.Line,Role.Line,Role.Guard,Role.AntiArmor,Role.Warden})
+                Register(desk,field,role,vale.home,4);
+            own.Count=desk.Units.Count;
+            ai=new Commander(own,vale.relays,towns:new[]{new Town(field,0),new Town(field,1),new Town(field,2),new Town(field,3)});
+            var relief=own.FreeTowns ? Role.Scout : Role.Line;
+            own.Supplies=own.UnitCost(relief);
+            ai.Think(desk,4,reviewField:false);
+            Require(Wants(relief),faction+" missed the relief section for the flags");
+            Register(desk,field,relief,vale.home,5);
+            ++own.Count;
+            var next=own.FreeTowns ? Role.Drone : Role.AFV;
+            own.Supplies=own.UnitCost(next);
+            ai.Think(desk,5,reviewField:false);
+            Require(Wants(next) && !ai.Orders.Exists(d=>d.Kind==Directive.Recruit && !own.Offers(d.Role)),
+                faction+" waited for unavailable vehicles or skipped "+next);
         }
 
         static void LauncherLoss(Force own,Vale vale,Battlefield field)
@@ -2350,9 +2299,9 @@ namespace Siltline.Editor
             var ai=new Commander(own,vale.relays);
             void Fill(Site site)
             {
-                for (int i=0;i<own.QueueLimit;i++)
+                for (int i=0;i<Production.QueueLimit;i++)
                     own.Queue.Add(new Production { Role=Role.Medic, Source=site, Left=200 });
-                own.Reserved+=own.QueueLimit;
+                own.Reserved+=Production.QueueLimit;
             }
             Fill(own.Depot);
             ai.Think(desk,1);
@@ -2468,7 +2417,7 @@ namespace Siltline.Editor
             var ai=new Commander(own,vale.relays);
             var work=new Assignment { Type=Works.Bunker,Side=-1,Start=home+Vector2.up*60,Workers=3 };
             own.Works.Add(work);
-            own.Works.Add(new Assignment { Type=Works.Research,Side=-1,Start=home+Vector2.up*30 });
+            own.Works.Add(new Assignment { Type=Works.Bunkhouse,Side=-1,Start=home+Vector2.up*30 });
             var injury=Register(reports,field,Role.Line,home+Vector2.right*70,1,Condition.Injured);
             var fallen=Register(reports,field,Role.Line,home+Vector2.up*80,1,Condition.Dead);
             var low=Register(reports,field,Role.Guard,home+Vector2.right*90,1,reserve:0);
@@ -2608,17 +2557,13 @@ namespace Siltline.Editor
             const int tick=12*60*20;
             var home=vale.home;
             var own=new Force(-1,home,"Test",0){ Personnel=50 };
-            own.Sites.Add(new Site { Type=Works.Research,Side=-1,Position=home });
             own.Sites.Add(new Site { Type=Works.Bunkhouse,Side=-1,Position=home });
-            foreach (var role in new[]{Role.Guard,Role.Tank,Role.Workshop,Role.Ambulance})
-                ResearchChecks.Unlock(own,role);
             own.Sites.Add(new Site { Side=-1,Type=Works.ForwardBase,Position=home+Vector2.right*40 });
-            // Heavy haul discounts the truck. Leave enough for medics, but
-            // one supply short of the service the field actually needs.
+            // Leave enough for medics but one supply short of the truck.
             own.Supplies=own.UnitCost(Role.Hauler)-1;
             Require(own.Supplies>=own.UnitCost(Role.Medic),"No cheaper alternative to the supply truck");
             var desk=new CommandPost();
-            foreach (var role in new[]{Role.Engineer,Role.Engineer,Role.Line,Role.Line,Role.Guard,
+            foreach (var role in new[]{Role.Engineer,Role.Engineer,Role.Line,towns==null ? Role.Line : Role.AntiArmor,Role.Guard,
                 Role.Medic,Role.Tank,Role.Warden})
                 Register(desk,field,role,home,tick);
             if (towns!=null)
@@ -2963,7 +2908,7 @@ namespace Siltline.Editor
                         supported|=g.Task!=null && g.Task.StartsWith("Support ");
                         travelled|=Vector2.Distance(g.Position,game.Rival.Yard)>60;
                     }
-                    Require(game.Rival.CanRecruit(g.Role),"Rival skipped research for "+g.Role);
+                    Require(game.Rival.Offers(g.Role),"Rival fielded an unavailable unit: "+g.Role);
                 }
                 built=0;
                 foreach (var b in game.Structures)
@@ -2976,7 +2921,6 @@ namespace Siltline.Editor
             }
             Require(false,$"Normal progression: {game.Resident.Secured} stops, {built} forward structures, "+
                 $"carrier support={supported}, travelled={travelled} at {game.Seconds:F0}s, "+
-                $"IFV researched={game.Rival.CanRecruit(Role.IFV)}, RP {game.Rival.ResearchPoints}, "+
                 $"{game.Rival.Personnel} people, {game.Rival.Supplies} stores, {game.Rival.Count}/{game.Rival.Slots} units: "+
                 string.Join(", ",game.ResidentDesk.Units.ConvertAll(g=>g.Role.ToString())));
         }
@@ -3036,8 +2980,7 @@ namespace Siltline.Editor
             Require(planner.Orders.Exists(d=>d.Group==team.Id),"quiet squad never resumed its post");
         }
 
-        // Both commanders have opponents to engage and must fund each
-        // project before they can send a second type of armored vehicle.
+        // Under pressure the first carrier must still be followed by heavier armour.
         static void ContestedProgression(Vale vale)
         {
             var game=new Skirmish(vale);
@@ -3049,17 +2992,17 @@ namespace Siltline.Editor
                 if (t%100!=0) continue;
                 foreach (var group in game.ResidentDesk.Units)
                 {
-                    Require(game.Rival.CanRecruit(group.Role),"Rival skipped research for "+group.Role);
+                    Require(game.Rival.Offers(group.Role),"Rival fielded an unavailable unit: "+group.Role);
                     if (!group.Ready) continue;
                     if (group.Role==Role.Warden && first<0) first=game.Ticks;
                     if (group.Role is not (Role.IFV or Role.Tank)) continue;
                     Require(first>=0 && first<game.Ticks,"Skipped the carrier stage");
-                    Debug.Log($"Contested carrier {first*Skirmish.Step:F0}s, {group.Role} {game.Seconds:F0}s, {game.Rival.EarnedPoints} RP earned");
+                    Debug.Log($"Contested carrier {first*Skirmish.Step:F0}s, {group.Role} {game.Seconds:F0}s");
                     return;
                 }
             }
-            Require(false,$"Contested match at {game.Seconds:F0}s: {game.Result}, IFV researched={game.Rival.CanRecruit(Role.IFV)}, "+
-                $"active={game.Rival.ActiveStudy?.Name}, RP {game.Rival.ResearchPoints}/{game.Rival.EarnedPoints}, "+
+            Require(false,$"Contested match at {game.Seconds:F0}s: {game.Result}, "+
+                $"{game.Rival.Personnel} people, {game.Rival.Supplies} stores, {game.Rival.Count}/{game.Rival.Slots} units: "+
                 string.Join(", ",game.ResidentDesk.Units.ConvertAll(g=>g.Role.ToString())));
         }
 
@@ -3067,10 +3010,7 @@ namespace Siltline.Editor
         {
             var own=new Force(-1,vale.home,"Test",0) { Supplies=1000, Personnel=80 };
             own.Sites.Add(new Site { Side=-1,Type=Works.Bunkhouse,Position=vale.home });
-            own.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
-            ResearchChecks.Unlock(own,Role.Guard);
             own.Sites.Add(new Site { Side=-1,Type=Works.ForwardBase,Position=vale.home+Vector2.right*40 });
-            ResearchChecks.Unlock(own,Role.Tank);
             var start=vale.home+Vector2.right*12;
             Register(reports,field,Role.Engineer,start,tick);
             for (int i=0;i<5;++i) Register(reports,field,Role.Line,start,tick);
@@ -3093,9 +3033,13 @@ namespace Siltline.Editor
             var reports=new CommandPost();
             var own=MixedForce(vale,field,reports,tick);
             var buyer=new Commander(own,vale.relays);
-            var models=new[]{Role.Tank,Role.Warden,Role.IFV,Role.AFV};
+            var models=new[]{Role.Warden,Role.IFV,Role.Tank,Role.AFV};
             foreach (var role in models)
             {
+                own.Supplies=own.UnitCost(role)-1;
+                buyer.Think(reports,tick);
+                Require(!buyer.Orders.Exists(d=>d.Kind==Directive.Recruit),"Spent the reserve for "+role);
+                ++own.Supplies;
                 buyer.Think(reports,tick);
                 Require(buyer.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==role),
                     "Missing model or duplicate queued purchase: "+role);

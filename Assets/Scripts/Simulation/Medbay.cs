@@ -144,7 +144,6 @@ namespace Siltline
                 if (!site.Plan.ProvidesCare || !ServiceOpen(site) ||
                     !InCareRange(f,site,p.Position,out float distance)) continue;
                 float duration=site.Type==Works.Clinic ? (site.Host==null ? 4 : 5) : site==f.Sites[0] ? 5 : 12;
-                if (site.Type==Works.Outpost) duration/=1+f.Bonus(Tech.Dispensary)/100f;
                 if (duration>seconds || duration==seconds && distance>=nearest) continue;
                 seconds=duration;
                 nearest=distance;
@@ -159,7 +158,7 @@ namespace Siltline
             if (!float.IsFinite(seconds)) return;
             var ward=PlayerSide(f.Side) && provider?.Type==Works.Clinic ? Ward(provider,true) : null;
             MedbayReport.Treat(p,ward,Ticks);
-            p.ReceiveAid(f.CareRate*Step/seconds);
+            p.ReceiveAid(Step/seconds);
         }
 
         bool AvailableMedbay(Site site) => site is { Type:Works.Clinic, Lost:false } && PlayerSide(site.Side) &&

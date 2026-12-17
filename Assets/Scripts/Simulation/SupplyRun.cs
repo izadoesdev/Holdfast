@@ -1118,7 +1118,7 @@ namespace Siltline
             Desk(s.Side).LogAt(Ticks,$"{truck.Call} / took over supply to {line.Recipient} from {s.Call}",false,truck.Position);
         }
 
-        void AdvanceSupply(Section s,SupplyLine line,int rate)
+        void AdvanceSupply(Section s,SupplyLine line)
         {
             if (s.Wiped || !s.Leader.Mobile) { LostTruck(s,line); return; }
             if (s.Safe) { SetSupply(s,null); return; }
@@ -1169,7 +1169,7 @@ namespace Siltline
                 int available=source.Ammo-minimum;
                 if (s.Reserve<want)
                 {
-                    Transfer(ref source.Ammo,ref s.Reserve,want,Mathf.Min(available,rate*FreightRate));
+                    Transfer(ref source.Ammo,ref s.Reserve,want,Mathf.Min(available,FreightRate));
                     s.BeginTransfer(Ticks);
                     ReportStock(s.Company,source);
                 }
@@ -1189,7 +1189,7 @@ namespace Siltline
                 // pickup or are being carried back by the post's own runners.
                 int goal=site.Goal-Pending(s.Company,site,unloading:true);
                 if (site.Ammo>=goal) { StandBy(s,line,SupplyWait.Inbound,site); return; }
-                Transfer(ref s.Reserve,ref site.Ammo,goal,rate*FreightRate);
+                Transfer(ref s.Reserve,ref site.Ammo,goal,FreightRate);
                 ReportStock(s.Company,site);
             }
             else
@@ -1203,7 +1203,7 @@ namespace Siltline
                     if (!waiting) line.Set(SupplyStage.Waiting,group:target,wait:SupplyWait.Rendezvous);
                     return;
                 }
-                if (ReceiveStores(recipient,ref s.Reserve,rate*TruckRate,true)==0)
+                if (ReceiveStores(recipient,ref s.Reserve,TruckRate,true)==0)
                 {
                     if (waiting) return;
                     line.Loading=vehicle && recipient.Leader.NeedsVehicleAmmo && s.Reserve<recipient.Stats.RoundCost;

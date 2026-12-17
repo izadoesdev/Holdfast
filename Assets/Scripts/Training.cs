@@ -7,8 +7,7 @@ namespace Siltline
     // receipts as the player, and never submits an order of its own.
     internal sealed class Training
     {
-        // These indices are also the bits in existing players' saved lessons.
-        internal enum Step { Look, Select, Move, Recruit, Build, Research, Reports, Capture, Done }
+        internal enum Step { Look, Select, Move, Recruit, Build, Reports, Capture, Done }
         internal const int FindSquad=4, RetrySkipped=5, ViewObjective=6;
         const string Key="TrainingSteps";
         internal const string SoloOnly="Training is available in solo battles only.";
@@ -27,18 +26,19 @@ namespace Siltline
         internal string BattleResult { get; private set; }
         internal bool HasSkipped => mask>>16!=0;
         internal bool LearningBuild => Active && Lesson==Step.Build;
-        internal bool LearningResearch => Active && Lesson==Step.Research;
-        internal bool ResearchQueued { get; private set; }
         internal int Count => (int)Step.Done;
         internal int Completed { get; private set; }
         internal int Current { get; private set; }
-        internal bool Complete(int step) => (mask & 1<<step)!=0;
-        internal bool Skipped(int step) => (mask & 1<<(step+16))!=0;
+        // Leave a gap so old saves keep the same bits for radio and capture.
+        const int RetiredStep=5;
+        static int Bit(int step) => 1<<(step<RetiredStep ? step : step+1);
+        internal bool Complete(int step) => (mask & Bit(step))!=0;
+        internal bool Skipped(int step) => (mask & (Bit(step)<<16))!=0;
 
         internal Training(FieldGame play)
         {
             this.play=play;
-            Read(SavedOptions.Read(Key,0));
+            Read(SavedOptions.Read(Key,0) & ~((1<<RetiredStep) | (1<<(RetiredStep+16))));
         }
 
         void Read(int value)
@@ -77,7 +77,6 @@ namespace Siltline
         {
             running=false;
             preselected.Clear();
-            ResearchQueued=false;
             confirmationLeft=0;
             if (!victory || !Available) BattleResult=null;
         }
@@ -94,7 +93,8 @@ namespace Siltline
             if (Complete(index)) return;
             // The lower bits record progress, the upper bits distinguish skips.
             int prior=Current;
-            Save(mask | 1<<index | (skipped ? 1<<(index+16) : 0));
+            int bit=Bit(index);
+            Save(mask | bit | (skipped ? bit<<16 : 0));
             Debug.Assert(Complete(index) && (index==prior ? Current>prior : Current==prior),
                 "Completing a later lesson must leave the first unfinished lesson active.");
             if (Current==Count)
@@ -112,7 +112,6 @@ namespace Siltline
             Step.Move => "Give a move order",
             Step.Recruit => "Recruit a squad",
             Step.Build => "Dig a trench",
-            Step.Research => "Choose a study",
             Step.Reports => "Check the radio",
             Step.Capture => Towns ? "Hold a flag" : "Take a base",
             _ => null
@@ -125,7 +124,6 @@ namespace Siltline
             Step.Move => Towns ? "Open Map with M. Right-click a flag name." : "Right-click open ground near your squad.",
             Step.Recruit => "Press R for Infantry, then 1 to queue a squad.",
             Step.Build => "Press T. Drag a short line near your base.",
-            Step.Research => "Press U. Pick a study or turn on Auto.",
             Step.Reports => "Press L. Use Show to locate a report.",
             Step.Capture => Towns ? "Keep infantry alone in the circle for 20s." :
                 "Send infantry to an enemy base and hold it.",
@@ -139,7 +137,6 @@ namespace Siltline
                 return "Press M to close the map after resuming.";
             if (play.Mode!=Tool.Select && Lesson is Step.Select or Step.Move or Step.Capture)
                 return "Press Esc to cancel the current tool.";
-            var force=play.Game.Own;
             return Lesson switch
             {
                 Step.Look => Panned ? "Pan complete. Zoom next." : Zoomed ? "Zoom complete. Pan next." : "Home returns to base.",
@@ -148,9 +145,6 @@ namespace Siltline
                 Step.Recruit => play.Display.RecruitProgress(),
                 Step.Build => play.Mode==Tool.Build ? "Release on green to send the crew." :
                     "Trenches give cover and cost no supplies.",
-                Step.Research when force.ResearchComplete => "All studies complete in this battle.",
-                Step.Research => force.HasLab ? "Your lab spends RP when work starts." : force.OpenCountry ?
-                    "Retake your main base to run studies." : "Queue now. Build a lab with Z to begin.",
                 Step.Reports => "Show takes you to the reported location.",
                 Step.Capture => play.Paused ? "Space resumes the battle." : "Only infantry can capture ground.",
                 _ => null
@@ -239,7 +233,6 @@ namespace Siltline
 
         internal void Update()
         {
-            if (!play.Display.ResearchOpen) ResearchQueued=false;
             if (Finished && play.Display.ShowsTraining) confirmationLeft-=Time.unscaledDeltaTime;
             if (!Active || play.Menu!=Panel.Field || play.Game.Winner==-play.Game.Viewer) return;
             if (play.Display.Dispatches) FinishStep(Step.Reports);
@@ -266,7 +259,6 @@ namespace Siltline
 
         internal void Accepted(in BattleOrder order)
         {
-            var force=play.Game.Own;
             switch (order.Kind)
             {
                 case Request.Move when order.Unit.Order==Intent.Move && play.Selection.Contains(order.Unit):
@@ -274,11 +266,6 @@ namespace Siltline
                     break;
                 case Request.Recruit: FinishStep(Step.Recruit); break;
                 case Request.Commission or Request.Convert or Request.Fortify: FinishStep(Step.Build); break;
-                case Request.Study when force.ActiveStudy!=null || force.PlannedStudies.Count>0:
-                case Request.Auto when force.AutoResearch:
-                    if (LearningResearch && play.Display.ResearchOpen) ResearchQueued=true;
-                    FinishStep(Step.Research);
-                    break;
             }
         }
     }

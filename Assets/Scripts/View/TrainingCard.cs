@@ -9,8 +9,7 @@ namespace Siltline
             "Select infantry, then right-click a flag." : "Select infantry, then right-click a town." :
             "Select a squad and right-click to move.";
 
-        internal bool ShowsTraining => !play.Minimal && !play.Modal && !play.Away && play.House==null &&
-            !ResearchOpen && !SupplyOpen;
+        internal bool ShowsTraining => !play.Minimal && !play.Modal && !play.Away && play.House==null && !SupplyOpen;
 
         internal string RecruitDetail()
         {
@@ -124,11 +123,6 @@ namespace Siltline
                     else GuideMark(Action.Blueprint,(int)Works.Trench);
                     return ("Press T or choose Build → Defence → Trench.",
                         "A trench gives infantry cover for no supplies.","Plan trench   T",Action.Trench,0);
-                case Lesson.Research:
-                    if (Game.Own.ResearchComplete)
-                        return ("Choose Skip step to keep going.",status,clock,Action.Pause,0);
-                    GuideMark(Action.Research);
-                    return ("Open Research and choose a study.",status,"Research   U",Action.Research,0);
                 case Lesson.Reports:
                     GuideMark(Action.Traffic);
                     return ("Open Radio to check your orders.",status,"Open radio   L",Action.Traffic,0);
@@ -281,7 +275,7 @@ namespace Siltline
             }
             if (!training.Available) return;
             float bottom=box.yMax-50;
-            Text(done && training.HasSkipped ? "Retry keeps the steps you finished." : done ? "Replay starts all eight steps again." : "You can end training and resume later.",
+            Text(done && training.HasSkipped ? "Retry keeps the steps you finished." : done ? Phrase("Replay starts all {0} steps again.",training.Count) : "You can end training and resume later.",
                 x,bottom+25,18,quiet,max:box.width-470);
             var primary=new Rect(box.xMax-230,bottom,230,50);
             if (done)

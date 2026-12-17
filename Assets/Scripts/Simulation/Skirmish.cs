@@ -25,7 +25,6 @@ namespace Siltline
                 else member.NextCheck=tick+1;
             }
         }
-        internal int Bonus(Tech tech) => Company?.Bonus(tech) ?? 0;
     }
 
     // The company starts at FOB Alder and the resident force at FOB Thorn,
@@ -165,9 +164,6 @@ namespace Siltline
             var team = new Section(teams.Count,side,stats,call,at,party,Map,people.Count,order,f.Faction);
             team.Company=f;
             team.Radio = f.NetworkTier;
-            int xp=f.RecruitExperience(team.Role);
-            if (xp>0)
-                foreach (var member in team.People) member.Experience+=xp;
             ++f.Count;
             ++f.Enlisted;
             teams.Add(team);
@@ -781,9 +777,6 @@ namespace Siltline
                     case Directive.Base:
                         force.SelectBase(d.Building);
                         break;
-                    case Directive.Study:
-                        force.Study(d.Tech);
-                        break;
                     case Directive.Recruit:
                         planner.PurchaseResult(d.Role,OrderUnit(force,d.Role),Ticks);
                         break;
@@ -905,14 +898,7 @@ namespace Siltline
                 }
                 Real(f.Supplies); Mix(f.Personnel); Mix(f.Count); Mix(f.Works.Count); Mix(f.Sites.Count);
                 Mix(f.Reserved); Mix(f.Inbound.Deliveries); Mix(f.Inbound.Fleet); Mix(f.Inbound.Remaining);
-                Mix(f.DeploymentBase); Mix(f.ResearchPoints); Mix(f.EarnedPoints); Mix(f.LabTicks);
-                Mix(f.ActiveStudy==null ? -1 : (int)f.ActiveStudy.Id); Mix(f.StudyTicksLeft);
-                if (f.AutoResearch || f.ResearchGoals.Count>0)
-                {
-                    Mix(f.AutoResearch?1:0); Mix(f.StudyQueuePaused?1:0); Mix(f.ResearchGoals.Count);
-                    for (int i=0;i<f.ResearchGoals.Count;i++) Mix((int)f.ResearchGoals[i].Id);
-                }
-                foreach (var node in ResearchNode.Tree) Mix(f.Learned(node.Id) ? 1 : 0);
+                Mix(f.DeploymentBase);
                 foreach (var job in f.Queue)
                 {
                     Mix(job.Stats.OrderId); Mix(job.Left); Mix(job.Cost); Mix(f.Sites.IndexOf(job.Source));

@@ -293,7 +293,7 @@ namespace Siltline
             var landing=ShellLanding(at,out var building,out var hull);
             Publish(alderView,1);
             if (thornView!=null) Publish(thornView,-1);
-            Burst(landing,round.Side,building);
+            Burst(landing,building);
 
             void Publish(BattlePicture picture,int side)
             {
@@ -681,19 +681,19 @@ namespace Siltline
         }
 
         // A round bursting at a point with no tube behind it, for the checks.
-        internal Vector3 Detonate(Vector2 at,int side)
+        internal Vector3 Detonate(Vector2 at)
         {
             var landing=ShellLanding(at,out var building);
-            Burst(landing,side,building);
+            Burst(landing,building);
             return landing;
         }
 
-        void Burst(Vector3 landing,int side,Structure building)
+        void Burst(Vector3 landing,Structure building)
         {
             var at=landing.Ground();
             if (building!=null) Damage(building,.24f,at);
             else DamageFreight(at);
-            Explode(BlastCharge.Mortar,landing,side,building);
+            Explode(BlastCharge.Mortar,landing,building);
         }
     }
 }

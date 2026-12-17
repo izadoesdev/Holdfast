@@ -11,6 +11,30 @@ namespace Siltline.Editor
             if (!ok) throw new InvalidOperationException(message);
         }
 
+        static void DistrictOrders()
+        {
+            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,alderFaction:Faction.FreeTowns));
+            var f=game.Company;
+            f.Personnel=30;
+            f.Supplies=500;
+            foreach (var model in Profile.Orders)
+            {
+                bool excluded=model.Family is Role.Mortar or Role.Specialist or Role.Sniper or Role.Tank or
+                    Role.IFV or Role.AFV or Role.Ambulance or Role.Workshop;
+                if (excluded)
+                {
+                    uint before=game.LanFingerprint();
+                    Require(!f.Offers(model.Family) && game.Enqueue(model)!=null && game.LanFingerprint()==before,
+                        "Restricted district order accepted or charged for "+model.Name);
+                }
+                else
+                {
+                    Require(game.Enqueue(model)==null && f.Queue[0].Stats==model,"Missing district order "+model.Name);
+                    game.CancelProduction(0);
+                }
+            }
+        }
+
         static void CheckInfantry(Role role,int members)
         {
             var game=new Skirmish(Vale.Load());
@@ -19,9 +43,8 @@ namespace Siltline.Editor
             f.Personnel=20;
             var stats=Profile.Roster[(int)role];
             Require(stats.Human && stats.Members==members,"Incorrect profile: "+role);
-            ResearchChecks.Unlock(game,role);
             Require(game.Enqueue(role)==null && f.Queue[0].Source==f.Sites[0],"Wrong FOB: "+role);
-            Require(f.Supplies==500-stats.Cost && f.Personnel==20-members && f.Reserved==1,"Incorrect debit: "+role);
+            Require(f.Supplies==500-f.UnitCost(role) && f.Personnel==20-members && f.Reserved==1,"Incorrect debit: "+role);
             var units=game.Sections(f.Side);
             int start=units.Count;
             var order=f.Queue[0];
@@ -43,9 +66,8 @@ namespace Siltline.Editor
             int ours=game.Company.Count, theirs=game.Rival.Count;
             foreach (var f in new[]{game.Company,game.Rival})
             {
-                f.Supplies=stats.Cost;
+                f.Supplies=f.UnitCost(role);
                 f.Personnel=stats.Personnel;
-                ResearchChecks.Unlock(game,role,f);
                 Require(game.OrderUnit(f,role)==null,"Rejected edge arrival: "+role);
                 f.Queue[0].Left=1;
             }
@@ -149,7 +171,7 @@ namespace Siltline.Editor
                         if (side.Gate!=preferred.Gate) game.Map.BlockSite(side.Start(0),1);
                 }
 
-                int enqueue=dispatch-f.DispatchSeconds(Role.Hauler)*hz;
+                int enqueue=dispatch-Skirmish.Duration(Role.Hauler)*hz;
                 for (int t=0;t<enqueue;t++) game.Tick();
                 int before=f.Count;
                 Require(game.Enqueue(Role.Hauler)==null && f.Queue[0].Source==f.Sites[1],"Forward truck order rejected");
@@ -183,8 +205,6 @@ namespace Siltline.Editor
             var f=game.Company;
             f.Supplies=1000;
             f.Personnel=60;
-            ResearchChecks.Unlock(game,Role.Ambulance);
-            ResearchChecks.Unlock(game,Role.Workshop);
             int initial=f.Count;
             Require(game.Enqueue(Role.Ambulance)==null && game.Enqueue(Role.Workshop)==null &&
                 game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Hauler,true)==null,"Service queue rejected");
@@ -200,8 +220,11 @@ namespace Siltline.Editor
             var f=game.Company;
             var forward=game.Prebuild(Works.ForwardBase);
             Require(forward!=null,"No forward FOB");
-            ResearchChecks.Unlock(game,Role.Workshop);
             f.Supplies=1500;
+            f.Personnel=1;
+            var convoy=game.CheckRecruit(f,Role.Hauler,true,null,out var bill);
+            Require(convoy.Missing==MissingResource.Personnel && convoy.Error==OrderCheck.Cost(f,bill.cost,bill.staff).Error,
+                "Convoy did not account for available personnel");
             f.Personnel=100;
             Require(game.Enqueue(Role.Hauler)==null,"No main order");
             game.SetBase(1);
@@ -221,6 +244,9 @@ namespace Siltline.Editor
             var error=game.RecruitError(Role.Hauler);
             Require(error!=null && game.Enqueue(Role.Hauler)==error && q.Count==5 && f.Reserved==4,
                 "Full FOB accepted an order");
+            Require(game.FieldTruckQuote(out var full)==error && full.source==f.Depot && full.waiting &&
+                full.cost==f.UnitCost(Role.Hauler) && full.staff==Profile.Roster[(int)Role.Hauler].Personnel,
+                "Full queue hid the supply truck quote");
             game.CancelProduction(2);
             Require(fleet.Waiting && last.Waiting && f.Reserved==3,"Middle cancellation promoted a follower");
             game.CancelProduction(0);
@@ -258,22 +284,19 @@ namespace Siltline.Editor
             var f=game.Company;
             f.Supplies=500;
             f.Personnel=30;
-            ResearchChecks.Unlock(game,Role.Mortar);
-            f.ResearchPoints=ResearchNode.For(Tech.Logistics).Cost;
             Require(game.Enqueue(Role.Mortar)==null,"Dispatch fixture");
             game.Tick();
             var first=f.Queue[0];
             int elapsed=first.Left;
-            Require(game.Research(Tech.Logistics)==null,"Dispatch upgrade rejected");
-            Skirmish.FinishStudyForCheck(f);
             Require(game.Enqueue(Role.Mortar)==null,"Dispatch order rejected");
             var second=f.Queue[1];
             Require(first.Left==elapsed && first.DurationTicks==elapsed+1 &&
-                second.Waiting && second.Left*5==first.DurationTicks*4,"Dispatch changed an earlier order or skipped its discount");
+                second.Waiting && second.Left==first.DurationTicks &&
+                second.Seconds==Skirmish.Duration(Role.Mortar),"Queued dispatch changed the active or waiting clock");
             game.CancelProduction(0);
             game.Tick();
             Require(!second.Waiting && second.Left==second.DurationTicks-1 && second.Progress>0 && second.Progress<.01f,
-                "Shorter dispatch clock lost progress after cancellation");
+                "Dispatch clock lost progress after cancellation");
         }
 
         static void CheckDrone()
@@ -408,8 +431,8 @@ namespace Siltline.Editor
             var crew=new Group(0,"Crew",Role.Engineer,-1,1) {
                 People=new PersonReport[1], Present=1, ReportedAt=20, Busy=true
             };
-            crew.ApplyOrder(new OrderDetails { Kind=Intent.Work, Task="Build research lab" },Vector2.zero);
-            Require(crew.Activity=="Build research lab","Missing work activity");
+            crew.ApplyOrder(new OrderDetails { Kind=Intent.Work, Task="Build bunkhouse" },Vector2.zero);
+            Require(crew.Activity=="Build bunkhouse","Missing work activity");
             crew.ApplyOrder(new OrderDetails { Kind=Intent.Work, Task="Idle" },Vector2.zero);
             Require(crew.DescribeActivity(out var detail)=="Idle" && detail==Group.ActivityDetail.Other,
                 "A job name changed whether the team was idle");
@@ -469,9 +492,9 @@ namespace Siltline.Editor
                     "Acknowledged move did not return to the reported activity");
 
                 // Cancel a replacement before delivery. The crew refuses it and keeps moving.
-                game.Company.Personnel=Blueprint.Of(Works.Research).Staff;
-                var lab=game.FindSite(game.Company,Works.Research,game.Company.Yard,0,18);
-                Require(lab.HasValue && game.Commission(Works.Research,lab.Value,lab.Value,group)==null &&
+                game.Company.Personnel=Blueprint.Of(Works.Bunkhouse).Staff;
+                var plot=game.FindSite(game.Company,Works.Bunkhouse,game.Company.Yard,0,18);
+                Require(plot.HasValue && game.Commission(Works.Bunkhouse,plot.Value,plot.Value,group)==null &&
                     group.PendingWork!=null,"Could not send a replacement job");
                 game.Cancel(group.PendingWork);
                 AwaitReply();
@@ -619,17 +642,6 @@ namespace Siltline.Editor
             f.Personnel=plan.Staff;
             Require(hud.BuildQuote(plan) is ({ Success:true },{ Success:true }),"Full construction did not recover");
 
-            // A locked order opens its research path. Extending that path
-            // must not move the first page's buttons as arrows appear.
-            var drone=Profile.Roster[(int)Role.Drone];
-            var prerequisite=hud.RecruitQuote(drone).next;
-            Require(prerequisite!=null && game.PlanResearch(prerequisite.Id)==null,"Missing drone prerequisite");
-            const float compactQueue=609;
-            var firstPage=hud.StudyWindow(compactQueue,f.PlannedStudies.Count);
-            Require(game.PlanResearch(Tech.Recall)==null && f.PlannedStudies.Count>firstPage.slots &&
-                hud.StudyWindow(compactQueue,f.PlannedStudies.Count)==firstPage &&
-                game.ClearStudies()==null,"Adding a research path moved the existing remove targets");
-
             var forward=game.Prebuild(Works.ForwardBase);
             Require(forward!=null,"No room for a second base");
             var lanes=new Rect(12,594,312,72);
@@ -663,15 +675,14 @@ namespace Siltline.Editor
             var quote=hud.RecruitQuote(paid.Stats);
             Require(quote.source==forward && quote.depth==1 && quote.result.Missing==MissingResource.Supplies,
                 "An existing truck hid the shortage for the next order");
-            Require(game.Prebuild(Works.Research)!=null,"No room for a lab at the truck base");
-            Skirmish.StudyForCheck(f,Tech.HeavyTransport);
-            var cheaper=hud.RecruitQuote(paid.Stats);
-            Require(cheaper.result.Success && cheaper.price<quote.price && hud.RefundFor(truck,false)==paid.Ticket,
-                "A discount did not update the next order independently of the paid ticket");
+            f.Supplies=paid.Cost;
+            var funded=hud.RecruitQuote(paid.Stats);
+            Require(funded.result.Success && funded.price==paid.Cost && hud.RefundFor(truck,false)==paid.Ticket,
+                "Funding the next order changed the previous refund ticket or price");
             float before=f.Supplies;
             game.CancelProduction(f.Queue.IndexOf(paid));
             Require(f.Supplies==before+quote.price && hud.RecruitQuote(paid.Stats).depth==0,
-                "Refund used the new quote or counted another base's orders");
+                "Refund changed the paid price or counted another base's orders");
 
             f.Supplies=500;
             var clinic=game.Prebuild(Works.Clinic);
@@ -1053,12 +1064,12 @@ namespace Siltline.Editor
                     Require(!row.Row.Overlaps(new FieldHud.ProductionRow(areaForQueues,bases,j).Row),
                         "Two bases share a production target");
                 var previous=row.Label;
-                for (int slot=1;slot<=Production.QueueLimit;slot++)
+                for (int slot=1;slot<Production.QueueLimit;slot++)
                 {
                     var waiting=row.Waiting(slot);
                     Require(waiting==first.Waiting(slot),"Finishing a base moved a waiting refund");
                     Require(waiting.xMin>=previous.xMax && waiting.xMax<=row.Cancel.xMin && waiting.width>=18,
-                        "Scheduling put a waiting refund over another target");
+                        "A waiting refund overlaps another target");
                     previous=waiting;
                 }
             }
@@ -1067,6 +1078,7 @@ namespace Siltline.Editor
         public static void Run()
         {
             OrderTargets();
+            DistrictOrders();
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
             f.Supplies=1000;
@@ -1094,29 +1106,29 @@ namespace Siltline.Editor
                 catch (InvalidDataException) when (retired) { }
                 if (!retired) continue;
                 uint before=game.LanFingerprint();
-                Require(!f.CanRecruit(role) && game.RecruitError(role)!=null && game.Enqueue(profile)!=null &&
+                Require(!f.Offers(role) && game.RecruitError(role)!=null && game.Enqueue(profile)!=null &&
                     !request.Apply(game).Ok && game.Deploy(f,role,out _)!=null && game.LanFingerprint()==before,
                     "A retired unit was accepted or its refusal changed the battle: "+role);
             }
             var line=Profile.Roster[(int)Role.Line];
-            Require(line.Members==6 && line.Cost==85 && Skirmish.Duration(Role.Line)==16,"Incorrect rifle squad");
+            Require(line.Members==6 && f.UnitCost(Role.Line)==100 && Skirmish.Duration(Role.Line)==16,"Incorrect rifle squad");
             var pair=Profile.Roster[(int)Role.Sniper];
-            Require(pair.Cost==155 && pair.Speed<Profile.Roster[(int)Role.Guard].Speed &&
+            Require(f.UnitCost(Role.Sniper)>f.UnitCost(Role.Guard) && pair.Speed<Profile.Roster[(int)Role.Guard].Speed &&
                 Skirmish.Duration(Role.Sniper)==34,"Sniper pair lost its cost or mobility tradeoff");
             var recruits=new Skirmish(Vale.Load());
             for (int t=0;t<DeliverySchedule.First*Production.TicksPerSecond;t++) recruits.Tick();
             Require(recruits.Enqueue(Role.Line)==null && recruits.Personnel==0 &&
-                recruits.BuildError(Works.Research)!=null && recruits.Enqueue(Role.Line)!=null,
+                recruits.BuildError(Works.Bunkhouse)!=null && recruits.Enqueue(Role.Line)!=null,
                 "The first squad should commit the entire opening draft");
             recruits.CancelProduction(0);
-            var lab=recruits.FindSite(recruits.Company,Works.Research,recruits.Company.Yard,0,18);
-            Require(lab.HasValue && recruits.Commission(Works.Research,lab.Value,lab.Value)==null &&
-                recruits.Personnel==line.Personnel-2 && recruits.Enqueue(Role.Line)!=null,
-                "Lab staff and infantry must come from the same pool");
+            var plot=recruits.FindSite(recruits.Company,Works.Bunkhouse,recruits.Company.Yard,0,18);
+            Require(plot.HasValue && recruits.Commission(Works.Bunkhouse,plot.Value,plot.Value)==null &&
+                recruits.Personnel==line.Personnel-Blueprint.Of(Works.Bunkhouse).Staff && recruits.Enqueue(Role.Line)!=null,
+                "Bunkhouse staff and infantry must come from the same pool");
             recruits.Cancel(recruits.WorksInProgress[0]);
-            Require(recruits.Personnel==line.Personnel,"Cancelled lab did not release its staff");
+            Require(recruits.Personnel==line.Personnel,"Cancelled bunkhouse did not release its staff");
             for (int t=0;t<DeliverySchedule.Period*Production.TicksPerSecond;t++) recruits.Tick();
-            Require(recruits.Enqueue(Role.Line)==null && recruits.Supplies>=line.Cost &&
+            Require(recruits.Enqueue(Role.Line)==null && recruits.Supplies>=recruits.Company.UnitCost(Role.Line) &&
                 recruits.Enqueue(Role.Line)!=null && recruits.Enqueue(Role.Medic)==null && recruits.Personnel==0,
                 "Two deliveries should staff one squad and medics, even with supplies for two squads");
             CheckInfantry(Role.Guard,5);
@@ -1142,12 +1154,10 @@ namespace Siltline.Editor
             {
                 var role=roles[i];
                 Require((int)role==11+i && Profile.Roster[(int)role].Travel==Travel.Wheel,"Invalid roster entry: "+role);
-                Require(game.RecruitError(role)!=null,"Vehicle available before research: "+role);
+                Require(f.Offers(role) && game.RecruitError(role)==null,"Vehicle unavailable at the opening: "+role);
                 foreach (var plan in Blueprint.Catalog) Require(!plan.CanBuild(role),"Unexpected builder: "+role);
             }
 
-            // Reaching heavy armor must also unlock its intermediate vehicles.
-            ResearchChecks.Unlock(game,Role.Tank);
             var units=game.Sections(f.Side);
             int start=units.Count;
             foreach (var role in roles)
@@ -1158,7 +1168,7 @@ namespace Siltline.Editor
                 Require(game.Enqueue(role)==null && f.Reserved==1,"Could not reserve "+role);
                 var job=f.Queue[0];
                 Require(job.Source==f.Sites[0] && job.Seconds==Skirmish.Duration(role) &&
-                    f.Supplies==before-stats.Cost && f.Personnel==staff-stats.Personnel,"Incorrect order: "+role);
+                    f.Supplies==before-f.UnitCost(role) && f.Personnel==staff-stats.Personnel,"Incorrect order: "+role);
                 job.Left=1;
                 game.Tick();
                 Require(f.Reserved==0 && f.Queue.Count==0 && units[units.Count-1].Role==role,"Failed muster: "+role);
@@ -1200,7 +1210,7 @@ namespace Siltline.Editor
             CheckHandover(game.Map);
             CheckService();
             CheckClocks(game.Map.Yard);
-            Debug.Log("ROSTER OK: infantry, research, FOB arrivals, stock, relay, delayed reports and delivery clocks");
+            Debug.Log("ROSTER OK: infantry, FOB arrivals, stock, relay, delayed reports and delivery clocks");
         }
     }
 }

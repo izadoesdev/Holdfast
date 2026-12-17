@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace Siltline.Editor
 {
-    // The Duel observer reads both sides. Jev only receives public flags or the rival’s economy.
+    // The Duel observer reads both sides. Jev only receives public flags.
     static class DuelChecks
     {
         sealed class Track
@@ -89,30 +89,6 @@ namespace Siltline.Editor
         // absolute folder for one match. Respond to each <seconds>.state with
         // <seconds>.pick containing an option number (0 = stock), space and goal.
         // Write picks by atomic rename. Replay refuses changed observations.
-        static readonly Tech[] Studies={Tech.Scheduling,Tech.Logistics,Tech.Freight,Tech.Reserves};
-
-        static string EconomyBoard(Skirmish game)
-        {
-            var own=game.Rival;
-            var info=new System.Text.StringBuilder();
-            info.Append($"t={game.Ticks/20} mode={game.Rules.Mode} deadline={game.Rules.Deadline/20} ");
-            info.Append($"supplies={(int)own.Supplies} people={own.Personnel} slots={own.Count+own.Reserved}/{own.Slots} ");
-            info.Append($"queue={own.Queue.Count} lab={own.HasLab} points={own.ResearchPoints} ");
-            info.Append($"studying={own.ActiveStudy?.Id.ToString()??"none"} completed={own.CompletedStudies}");
-            for (int i=0;i<Studies.Length;i++)
-            {
-                var goal=Studies[i];
-                var study=ResearchNode.For(goal);
-                info.Append($" | {i+1} {study.Name}: {study.Benefit} ");
-                if (own.Learned(goal)) info.Append("complete");
-                else
-                {
-                    var plan=own.StudyPlan(goal);
-                    info.Append($"cost={plan.Cost} time={plan.Elapsed}s");
-                }
-            }
-            return info.ToString();
-        }
 
         // Older recordings labelled the last point paid. Replay their exact
         // observations and preference lifetimes, including the capture second.
@@ -120,7 +96,7 @@ namespace Siltline.Editor
 
         static string PublicBoard(Skirmish game,bool legacy)
         {
-            if (!game.Rules.Towns) return EconomyBoard(game);
+            if (!game.Rules.Towns) return $"t={game.Ticks/20} mode={game.Rules.Mode} deadline={game.Rules.Deadline/20}";
             var board=new System.Text.StringBuilder();
             board.Append($"t={game.Ticks/20} us={game.RivalScore} them={game.CompanyScore} goal={game.Rules.TownTarget}");
             if (!legacy)
@@ -457,6 +433,8 @@ namespace Siltline.Editor
             }
             // Only an explicitly recorded stock game can replay without picks.
             else if (recorded.StartsWith("controller=stock ",StringComparison.Ordinal)) guided=false;
+            if (guided && mode!=BattleMode.TownControl)
+                throw new InvalidOperationException("Jev guidance requires Town Control");
             int offset=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_SEED_OFFSET")??"0");
             int seed=checked(new[]{17,43,89,137}[(int)map]+offset);
             int supplies=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_SUPPLIES")??"100");
@@ -496,17 +474,13 @@ namespace Siltline.Editor
                 if (guided)
                 {
                     decisions.Start();
-                    int choice=Pick(file+".pick",game.Rules.Towns?game.Towns.Count:Studies.Length,replay,out bool untilChange,out review);
-                    if (game.Rules.Towns)
+                    int choice=Pick(file+".pick",game.Towns.Count,replay,out bool untilChange,out review);
+                    game.Resident.PreferredTown=choice;
+                    if (choice>=0 && untilChange)
                     {
-                        game.Resident.PreferredTown=choice;
-                        if (choice>=0 && untilChange)
-                        {
-                            watched=game.Towns[choice];
-                            snapshot=(watched.Owner,watched.Contested,BoardIncome(watched,legacy));
-                        }
+                        watched=game.Towns[choice];
+                        snapshot=(watched.Owner,watched.Contested,BoardIncome(watched,legacy));
                     }
-                    else game.Resident.PreferredStudy=choice<0 ? (Tech?)null : Studies[choice];
                     decisions.Stop();
                 }
                 ++rounds;
@@ -552,7 +526,7 @@ namespace Siltline.Editor
             winner=game.Winner;
             string runner=RunInfo(replay?"JevReplay":guided?"Jev":"JevStock");
             if (guided && !replay) runner+=$" version={Environment.GetEnvironmentVariable("SILTLINE_JEV_VERSION")??"unknown"}";
-            var stats=$"{runner} {match} studies={game.Resident.PreferredStarts} expired={expired} "+
+            var stats=$"{runner} {match} expired={expired} "+
                 $"simMs={simulation.ElapsedMilliseconds} waitMs={decisions.ElapsedMilliseconds}";
             if (mode==BattleMode.Conquest)
                 stats+=" "+company.Summary("company",game.Company)+" "+rival.Summary("rival",game.Rival);

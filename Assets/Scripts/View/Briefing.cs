@@ -284,8 +284,6 @@ namespace Siltline
                 : "You lose if time expires or your last FOB falls.";
         }
 
-        string OpenCountryHelp => Phrase("Main FOB provides research and {0} extra unit slots.",Force.OpenSlots);
-
         // Use the printed survey while the real terrain is still being built.
         // The four sections follow the builder, regardless of frame rate.
         void LoadingPage()
@@ -467,10 +465,10 @@ namespace Siltline
                 "Look closely at the ground on Frostmill and White Basin.",
                 "Boots kick up powder. Tyres press ridges into the snow.",
                 "Soot follows the broken edges of the displaced snow."),
-            ("Research",Glyph(Works.Research),Art(Works.Research).picture,"Change the research order",
-                "Press U to see the queue and estimated finish times.",
-                "Do first moves a study and its prerequisites to the front.",
-                "The lab finishes its current study before switching."),
+            ("Recruiting",Insignia(Role.Line),Picture(Role.Line),"Choose your first orders",
+                "Your faction's full roster is available from the start.",
+                "Units cost more. Check supplies and people on each card.",
+                "Hover over Delivery to see what the next convoy brings."),
             ("Updates",46,Picture(Role.Workshop),"Smaller downloads",
                 "The game reuses matching data from your installed copy.",
                 "It chooses the download with the fewest bytes left.",
@@ -1045,7 +1043,9 @@ namespace Siltline
                 Option(slot,Vale.Title(id),Action.District,layout.Id==id,i);
             }
             Text(DistrictDetail(layout.Id),map.x,y+553,18,paper,max:map.width);
-            Text(layout.OpenCountry ? OpenCountryHelp : "Build a lab to start research.",map.x,y+576,18,quiet,max:map.width);
+            Text(layout.OpenCountry ? Phrase("Your main FOB adds {0} unit slots.",Force.OpenSlots) :
+                Phrase("Build a bunkhouse for {0} more unit slots.",Blueprint.Of(Works.Bunkhouse).Slots),
+                map.x,y+576,18,quiet,max:map.width);
             for (int i=0;i<setupModes.Length;i++)
             {
                 var mode=setupModes[i];
@@ -1259,13 +1259,9 @@ namespace Siltline
             {
                 float x=r.x+34+451*side;
                 Code(side==0?"YOUR RADIO LOG":Game.Rules.Versus?"OPPONENT RADIO LOG":"RIVAL RADIO LOG",x,r.y+166,side==0?ice:accent,14);
-                var force=Game.Of(side==0 ? Game.Viewer : -Game.Viewer);
-                string research=Join(Phrase(force.CompletedStudies==1 ? "{0} study" : "{0} studies",force.CompletedStudies),
-                    Phrase("   /   {0} RP spent",force.SpentPoints),Phrase("   /   {0} RP earned",force.EarnedPoints));
-                Text(research,x,r.y+191,16,paper,max:410);
                 // The report opens only once the battle is decided, so both logs are public.
                 var log = Game.Desk(side==0 ? Game.Viewer : -Game.Viewer).Log;
-                RadioRows(log,x,r.y+218,410,27,7);
+                RadioRows(log,x,r.y+191,410,27,8);
             }
             if (play.Lan.Active)
             {
@@ -1347,14 +1343,14 @@ namespace Siltline
                 ("Delete / Backspace","Cancel job at pointer"),
             }),
 
-            ("Build, recruit and research",new[] {
+            ("Build and recruit",new[] {
                 ("Z","Build / cycle Base and Defence"),
+                ("Z then 3","Bunkhouse for more unit slots"),
                 ("R","Recruit / cycle tabs / close"),
                 ("1-9 / 0","Choose a card by its number"),
                 ("Right-click","Cancel matching recruit order"),
                 ("T","Trench by two clicks or drag"),
                 ("B / H","Forward base / medbay"),
-                ("U","Open or close Research"),
             }),
             ("During placement",new[] {
                 ("Q / E / Drag","Turn a building"),
@@ -1411,7 +1407,6 @@ namespace Siltline
         {
             var layout=PreviewingBattle?play.SelectedLayout:Game.Map.Layout;
             var rules=PreviewingBattle?play.Setup:Game.Rules;
-            bool hasLab=PreviewingBattle?layout.OpenCountry:Game.Own.HasLab;
             float x=box.x,y=box.y;
             const float width=400;
             Text(layout.Name,x,y+16,29,white,Type.Heavy,max:215);
@@ -1439,10 +1434,8 @@ namespace Siltline
             Tip("Select units","Click a unit or drag a box. Shift-click to add or remove a unit.");
             Tip("Move",rules.Towns ? Join("Right-click ground or a ",ControlPoint(layout)," name on the map. Send infantry to claim it.") :
                 "Right-click ground or a base on the map. Send infantry to take it.");
-            Tip("Build, recruit and research","Z opens Build, R Recruit, U Research. Click a card or press its number.",
-                hasLab ? "Choose a study or turn on Auto. Your lab handles one study at a time." :
-                layout.OpenCountry ? "Queue a study now. Retake your main FOB to restart research." :
-                "Queue a study now. Build a research lab in a base area to start work.");
+            Tip("Build and recruit","Z opens Build. R opens Recruit. Click a card or press its number.",
+                "Cards show costs. Hover over Delivery to see the next load.");
             Tip("Pause and speed",play.Lan.Active ? "Space pauses or resumes for all players. [ and ] change the shared speed." :
                 "Space pauses or resumes. Give orders while paused. [ and ] change speed.");
             Tip("Map and radio","M opens Map. L opens Radio. N visits urgent reports. Shift+N returns.");

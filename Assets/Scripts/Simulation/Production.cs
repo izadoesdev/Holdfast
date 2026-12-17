@@ -154,7 +154,7 @@ namespace Siltline
             Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };
 
-        internal static int TruckPrice(Force f) => 150+(f.Inbound.Fleet-1)*75-f.Bonus(Tech.Fleet);
+        internal static int TruckPrice(Force f) => 150+(f.Inbound.Fleet-1)*75;
         public int FleetPrice => TruckPrice(Own);
         public string FleetError() => CheckRecruit(Own,Role.Hauler,true,null,out _).Error;
         public string RecruitError(Role role,Site post=null) => CheckRecruit(Own,role,false,post,out _).Error;
@@ -188,16 +188,15 @@ namespace Siltline
             }
             else
             {
-                string error=f.ResearchError(role);
-                if (error!=null) return new OrderCheck(error);
+                if (!f.Offers(role)) return new OrderCheck("Unit unavailable for this faction");
                 if (post!=null && PostError(f,role,post) is string reason) return new OrderCheck(reason);
             }
 
             var source=f.ProductionSite(out int depth,fleet,post);
             if (source==null) return new OrderCheck("FOB unavailable");
             var profile=Profile.Roster[(int)role];
-            order=(source,depth>0,fleet?TruckPrice(f):f.UnitCost(role),fleet?3:profile.Personnel);
-            if (depth>=f.QueueLimit) return new OrderCheck(post!=null ? "FOB queue full" : source.Name+" queue full");
+            order=(source,depth>0,fleet?TruckPrice(f):profile.Cost,fleet?3:profile.Personnel);
+            if (depth>=Production.QueueLimit) return new OrderCheck(post!=null ? "FOB queue full" : source.Name+" queue full");
             if (!fleet && f.Count+f.Reserved>=f.Slots)
                 return new OrderCheck(post!=null ? "Needs a unit slot" : "Build a forward base or bunkhouse for more units");
             // Only convoy orders report a supply shortage before a personnel shortage.
@@ -218,10 +217,9 @@ namespace Siltline
             string error=CheckRecruit(f,role,fleet,post,out var order).Error;
             if (error!=null) return error;
             if (!f.Offers(unit)) return "Unit unavailable for this faction";
-            // Keep the dispatch time, FOB and any destination post the player
-            // chose. Research and base changes only affect subsequent orders.
+            // Keep the selected FOB and destination post even if the rally point changes.
             var item=new Production { Size=Map.Size, Stats=unit, Faction=f.Faction, Source=order.source, Outpost=post, Request=request, Fleet=fleet, Waiting=order.waiting,
-                Cost=order.cost, Staff=order.staff, DispatchSeconds=fleet ? f.ConvoySeconds : f.DispatchSeconds(role) };
+                Cost=order.cost, Staff=order.staff, DispatchSeconds=fleet ? Production.ConvoySeconds : Duration(role) };
             // Landlocked districts bring reinforcements in alongside the freight lane.
             // Use the fixed approach even when the truck is on its return leg.
             if (order.source==f.Sites[0]) item.MainApproach=!Map.Layout.HasRiver ? f.Inbound.Approach : Vector2.right*f.Side;
@@ -429,7 +427,7 @@ namespace Siltline
 
         bool Parked(int side,Role role,Vector2 at)
         {
-            int reach=12+Of(side).Bonus(role==Role.Workshop ? Tech.ToolCarts : Tech.Transport);
+            const int reach=12;
             foreach (var truck in vehicles)
                 if (truck.Team.Side==side && truck.Team.Role==role && truck.Mobile && !truck.TravelPending &&
                     (truck.Position-at).sqrMagnitude<=reach*reach) return true;
@@ -502,13 +500,12 @@ namespace Siltline
         internal void Distribute(Force f)
         {
             roadsCounted=false;
-            int rate=Mathf.Max(1,f.Bonus(Tech.Handling));
             int depotReach=f.ResupplyReach;
             foreach (var s in Teams(f.Side))
             {
                 if (s.Supply!=null)
                 {
-                    AdvanceSupply(s,s.Supply,rate);
+                    AdvanceSupply(s,s.Supply);
                     continue;
                 }
                 if (s.Wiped || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
@@ -521,7 +518,7 @@ namespace Siltline
                     foreach (var depot in f.Sites)
                     {
                         if (depot.Lost || !StockInReach(depot,at,depotReach)) continue;
-                        if (ReceiveStores(s,ref depot.Ammo,rate*(freight?FreightRate:18),true)==0) continue;
+                        if (ReceiveStores(s,ref depot.Ammo,freight?FreightRate:18,true)==0) continue;
                         if (vehicle) s.BeginTransfer(Ticks);
                         break;
                     }
@@ -532,7 +529,7 @@ namespace Siltline
                                 !truck.Mobile || truck.Team.Reserve==0) continue;
                             int reach=truck.Team.Role==Role.IFV ? f.IfvReach : f.TruckReach;
                             if ((truck.Position-at).sqrMagnitude>reach*reach) continue;
-                            if (ReceiveStores(s,ref truck.Team.Reserve,rate*(truck.Team.Role==Role.IFV?6:TruckRate),false)==0) continue;
+                            if (ReceiveStores(s,ref truck.Team.Reserve,truck.Team.Role==Role.IFV?6:TruckRate,false)==0) continue;
                             if (vehicle) s.BeginTransfer(Ticks);
                             truck.Team.BeginTransfer(Ticks);
                             break;

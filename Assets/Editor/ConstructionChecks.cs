@@ -16,15 +16,12 @@ namespace Siltline.Editor
             var kit=new FieldView.ConstructionKit();
             foreach (var plan in Blueprint.Catalog)
             {
-                // Research uses the two models tested in Compound.
-                if (!plan.Placeable || plan.Line || plan.Type is Works.Research or Works.Outpost) continue;
+                if (!plan.Placeable || plan.Line || plan.Type==Works.Outpost) continue;
                 Model(kit,plan.Model);
                 if (plan.Adaptable) Model(kit,plan.Model+"Sign");
             }
-            Compound(kit);
-            Repair(kit);
             Galleries(kit);
-            Require(!FieldView.ShowWork(new Assignment { Type=Works.Research, Side=-1 }),"opposing plan drawn");
+            Require(!FieldView.ShowWork(new Assignment { Type=Works.Bunkhouse, Side=-1 }),"opposing plan drawn");
             Require(!FieldView.ShowWork(new Assignment { Type=Works.Trench }),"duplicate trench");
         }
 
@@ -119,6 +116,8 @@ namespace Siltline.Editor
                 if (!model.EndsWith("Sign"))
                     Require(Array.Exists(parts,r=>r.enabled && r.name.EndsWith("_Frame")),model+" frame not tied in");
                 var hold=mesh.GetIndexCount(0);
+                // Another site can reuse the shared buffers while this one is paused.
+                if (model=="Bunkhouse") Repair(kit);
                 build.Show(.65f);
                 Require(hold==mesh.GetIndexCount(0) && body.localScale==scale,model+" changed while paused or resized");
                 build.Show(1);
@@ -129,44 +128,6 @@ namespace Siltline.Editor
             {
                 if (build!=null) Object.DestroyImmediate(build.Mesh);
                 Object.DestroyImmediate(body.gameObject);
-            }
-        }
-
-        // Both builds see one renderer array, inherit one compact footprint
-        // and borrow the same index scratch. Neither may advance its neighbour.
-        static void Compound(FieldView.ConstructionKit kit)
-        {
-            var plan=Blueprint.Of(Works.Research);
-            var root=new GameObject(plan.Model).transform;
-            root.localScale=new Vector3(plan.Scale,1,plan.Scale);
-            Transform Add(string name,float x)
-            {
-                var child=Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+name),root,false).transform;
-                child.name=name;
-                child.localPosition=Vector3.right*x;
-                return child;
-            }
-            FieldView.ConstructionKit.Build a=null,b=null;
-            try
-            {
-                var hall=Add("Bunkhouse",-3.5f);
-                var relay=Add("Relay",5);
-                var parts=root.GetComponentsInChildren<Renderer>();
-                a=kit.Assemble(hall,parts);
-                b=kit.Assemble(relay,parts);
-                a.Show(.67f);
-                uint count=a.Mesh.GetIndexCount(0);
-                b.Show(.2f);
-                Require(count>0 && a.Mesh.GetIndexCount(0)==count &&
-                    Array.Exists(parts,r=>r.enabled && r.name.EndsWith("_Frame") && r.transform.IsChildOf(hall)) &&
-                    Array.Exists(parts,r=>r.enabled && r.name.EndsWith("_Site") && r.transform.IsChildOf(relay)),
-                    "compound stages interfere");
-            }
-            finally
-            {
-                if (a!=null) Object.DestroyImmediate(a.Mesh);
-                if (b!=null) Object.DestroyImmediate(b.Mesh);
-                Object.DestroyImmediate(root.gameObject);
             }
         }
 

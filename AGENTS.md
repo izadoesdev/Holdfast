@@ -8,7 +8,7 @@ Holdfast is a hyperrealistic warfare RTS. Keep scale, weight, motion, sight, sou
 
 Keep common actions on the selection. Show squad members directly, reuse visible information as controls and remove duplicate tabs or intermediate clicks. Keep inspection separate from issuing an order.
 
-Before adding a player ability, place it in the existing progression and economy. Compare its cost with other choices, play through the opening from both sides, and check how it interacts with research, counterplay, visibility, destroyed units and the field controls.
+Before adding a player ability, place it in the existing progression and economy. Compare its cost with other choices, play through the opening from both sides, and check how it interacts with faction rosters, counterplay, visibility, destroyed units and the field controls.
 
 ## One integrator
 

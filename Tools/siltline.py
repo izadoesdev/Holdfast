@@ -5,7 +5,7 @@
     python3 Tools/siltline.py check [Battle,Soak]  # editor field checks (all by default)
     python3 Tools/siltline.py watch Art,SpatialAudio # repeat focused checks on C# saves
     python3 Tools/siltline.py build [--release]    # Mono check player, or the IL2CPP player Play opens
-    python3 Tools/siltline.py build --check Art,Battle --scenarios smoke,research
+    python3 Tools/siltline.py build --check Art,Battle --scenarios smoke,dispatch
     python3 Tools/siltline.py scenario camera zoom # headless player scenarios on the check player
     python3 Tools/siltline.py play                 # open the release player
 
@@ -64,7 +64,7 @@ STAMP = re.compile(r"^\S+Z\|0x[0-9a-f]+\|")
 SCENARIOS = {name: ["-batchmode", "-siltline-smoke", f"-check-{name}"] for name in (
     "updates", "lan", "adapt", "base", "buildings", "camera", "casualties", "closeup", "contacts", "convoy", "daylight", "depot", "docks", "enemy",
     "engineers", "fire", "destruction", "flank", "fleet", "free", "houses", "load", "load-redsalt", "mixed", "drone", "mortar", "motion", "overview", "placement", "poses",
-    "service", "session", "snow", "soak", "squad", "trench", "terrain", "units", "zoom", "menus", "flow", "towns", "rival", "wreck", "distant", "radio", "research")}
+    "service", "session", "snow", "soak", "squad", "trench", "terrain", "units", "zoom", "menus", "flow", "towns", "rival", "wreck", "distant", "radio", "dispatch")}
 SCENARIOS["smoke"] = ["-batchmode", "-siltline-smoke"]
 # Windowed: they need a real swap chain, so they open a window.
 WINDOWED = {"bench": ["-siltline-bench"], "hitch": ["-siltline-hitch"]}

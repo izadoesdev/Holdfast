@@ -225,8 +225,6 @@ namespace Siltline
                     Hitbox(badge,Action.Outpost,"Manage automatic outpost teams",i);
                 else if (!site.Lost && site.Type==Works.Clinic)
                     Hitbox(badge,Action.Care,"View patients and request medics",i);
-                else if (!site.Lost && site.Type==Works.Research)
-                    Hitbox(badge,Action.Research,"Open research tree   U");
                 else if (Hitbox(badge,Action.LocateBase,null,i))
                     hint=site.Lost ? Join(site.Name," (lost)") : site.Node ? Join(site.Name,"  /  ",StockReport(site)) : site.Name;
                 var run=site.Run;
@@ -759,7 +757,7 @@ namespace Siltline
             // Keep quiet units and sites identifiable without a repeated nameplate.
             if (!onChart && !tall && FieldLayer==MapLayer.Field &&
                 (action==Action.Unit && !CounterPicked(id) ||
-                 action is Action.Base or Action.Research or Action.Care or Action.Outpost))
+                 action is Action.Base or Action.Care or Action.Outpost))
                 length=BadgeWidth;
             float height=tall?ReportHeight:24;
             if (rows!=null) height+=(rows.Length-1)*ReportStep;
@@ -924,7 +922,6 @@ namespace Siltline
             else if (over && action==Action.Care) hint=CareInfo(Game.Sites[id]);
             else if (over && action==Action.SupplySite) hint=StockReport(Game.Sites[id]);
             else if (over && action==Action.SupplyUnit) hint=UnitStores(Game.OwnGroups[id]);
-            else if (over && action==Action.Research) hint="Open research tree   U";
             else if (over && action==Action.Route)
             {
                 var site=Game.Sites[id];
@@ -1188,14 +1185,14 @@ namespace Siltline
                 var site=Game.Sites[i];
                 if (!play.View.ShowsSite(site)) continue;
                 var type=site.Type;
-                float alpha=type is Works.ForwardBase or Works.Research || site.Host!=null?1:district;
+                float alpha=type==Works.ForwardBase || site.Host!=null?1:district;
                 if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+(site.Host?.Height??4.23f)),out var p))
                 {
                     var (status,tint)=SiteLabel(site,FieldLayer==MapLayer.Supply);
                     var action=site.Lost ? Action.Block : type switch
                     {
                         Works.ForwardBase=>Action.Base, Works.Outpost=>Action.Outpost,
-                        Works.Research=>Action.Research, Works.Depot=>Action.Route, Works.Clinic=>Action.Care, _=>Action.Block
+                        Works.Depot=>Action.Route, Works.Clinic=>Action.Care, _=>Action.Block
                     };
                     if (action==Action.Care && status==null)
                     {
@@ -1560,7 +1557,7 @@ namespace Siltline
 
         void Tag(string text,Vector2 position,Color32 color,int size,bool hover=false,Rect? bounds=null)
         {
-            bool fieldTip=hover && !ExpandedMap && !ResearchOpen && play.Mode==Tool.Select;
+            bool fieldTip=hover && !ExpandedMap && play.Mode==Tool.Select;
             var area=bounds ?? (fieldTip ? FeedbackArea : FieldArea);
             float width=Mathf.Min(area.width-12,Length(text,size,Type.Heavy)+18);
             position.x=Mathf.Clamp(position.x,area.xMin+width*.5f+6,area.xMax-width*.5f-6);
@@ -1611,9 +1608,7 @@ namespace Siltline
                 // Never cover the live price or a selection control while comparing cards.
                 y=Mathf.Min(y,PlacementY(out _)-34);
             }
-            if (ResearchOpen && hoveredStudy is Rect study)
-                Tag(text,new Vector2(mouse.x,study.center.y<h*.5f ? study.yMax+20 : study.yMin-20),paper,15);
-            else Tag(text,new Vector2(mouse.x,y),paper,15,true);
+            Tag(text,new Vector2(mouse.x,y),paper,15,true);
         }
 
         // Messages sit centred over the field, above the unit card.

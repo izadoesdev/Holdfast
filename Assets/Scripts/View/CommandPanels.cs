@@ -10,8 +10,8 @@ namespace Siltline
         const int DockWidth=336, BarHeight=52, NavRow=40, DrawerTop=BarHeight+2*NavRow;
         Action page;
         Group detailGroup;
-        internal Action OpenPanel => ResearchOpen ? Action.Research :
-            Clinic!=null ? Action.Care : Outpost!=null || WatchJob!=null ? Action.Outpost : Station!=null ? Action.Base :
+        internal Action OpenPanel => Clinic!=null ? Action.Care : Outpost!=null || WatchJob!=null ? Action.Outpost :
+            Station!=null ? Action.Base :
             play.Mode==Tool.Build && !play.DiggingIn ? Action.Build : page;
         public bool ExpandedMap => page==Action.Chart;
         public bool Dispatches => page==Action.Traffic;
@@ -29,37 +29,20 @@ namespace Siltline
         {
             ResetControl();
             detailGroup=null;
-            discipline=null;
-            disciplines.Clear();
             AidSelection=DistrictAid.Bus;
             DisplayedAid=default;
             for (int tab=2;tab<tabs.Length;tab++)
                 recruitCards[tab]=System.Array.FindAll(tabs[tab].cards,c=>Game.Own.Offers(Profile.Orders[c.Id]));
             stationVehicles=System.Array.FindAll(baseVehicles,Game.Own.Offers);
             UsePortraits(Game.Own.FreeTowns);
-            award=lastEarned=0;
         }
 
         internal void ShowPanel(Action action)
         {
             if (action==Action.Aid && (Game.Own.BookedAid ?? Game.Own.NextAid) is DistrictAid service)
                 AidSelection=service;
-            if (action==Action.Research)
-            {
-                ResearchOpen=true;
-                OpenStudies();
-            }
-            else page=action;
+            page=action;
             SetVerticesDirty();
-        }
-
-        internal bool BackFromResearch()
-        {
-            if (!ResearchOpen || page is not (Action.Recruit or Action.Support)) return false;
-            ResearchOpen=false;
-            ResearchFocus=null;
-            SetVerticesDirty();
-            return true;
         }
 
         internal const int SupportTab=4;
@@ -95,7 +78,7 @@ namespace Siltline
         static readonly (string title,string help,Choice[] cards)[] tabs =
         {
             ("Base","Base buildings",new Choice[] {
-                new(Works.ForwardBase),new(Works.Outpost),new(Works.Research),new(Works.Clinic) }),
+                new(Works.ForwardBase),new(Works.Outpost),new(Works.Bunkhouse),new(Works.Clinic) }),
             ("Defence","Defences",new Choice[] {
                 new(Works.Trench),new(Works.Sandbags),new(Works.Wire),new(Works.TankTraps) }),
             ("Infantry","Infantry and support teams",new Choice[] {
@@ -106,16 +89,9 @@ namespace Siltline
             ("Support","Support vehicles, convoys and Reaper Drone",new Choice[] {
                 new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet),new(Profile.FieldBus) })
         };
-        bool OffersReaper => Game.Own.Offers(Tech.Reaper);
         bool TurnsBuilding => play.Mode==Tool.Build && !play.Plan.Line;
-        static readonly Choice[] fieldBase=System.Array.FindAll(tabs[0].cards,c=>c.Id!=(int)Works.Research);
         readonly Choice[][] recruitCards=new Choice[tabs.Length][];
-        Choice[] Cards => Tab switch
-        {
-            0 when Game.Own.OpenCountry => fieldBase,
-            0 or 1 => tabs[Tab].cards,
-            _ => recruitCards[Tab]
-        };
+        Choice[] Cards => Tab<2 ? tabs[Tab].cards : recruitCards[Tab];
         internal void ShowBlueprint(Works type)
         {
             for (int i=0;i<2;i++)
@@ -124,12 +100,10 @@ namespace Siltline
         }
 
         static readonly string[] teamNames = { "ALPHA", "BRAVO" };
-        int lastEarned, award;
-        float awardUntil;
         internal Site Station,Clinic;
         internal Site Outpost => Station?.Type==Works.Outpost ? Station : null;
         internal Assignment WatchJob;
-        internal bool DetailsOpen => ResearchOpen || Station!=null || WatchJob!=null || Clinic!=null;
+        internal bool DetailsOpen => Station!=null || WatchJob!=null || Clinic!=null;
         bool PlanningWatch => play.Mode==Tool.Build && play.Construction==Works.Outpost;
         readonly Dictionary<Site,int> busy = new();
         readonly Dictionary<string,string> compactBaseNames = new();
@@ -176,7 +150,7 @@ namespace Siltline
 
         static (int picture,int icon) Art(Works type) => type switch
         {
-            Works.Trench=>(24,41), Works.ForwardBase=>(25,10), Works.Clinic=>(26,2), Works.Research=>(38,25),
+            Works.Trench=>(24,41), Works.ForwardBase=>(25,10), Works.Clinic=>(26,2),
             Works.Depot=>(36,11), Works.Relay=>(37,27), Works.Bunkhouse=>(38,8),
             Works.Bunker=>(31,36), Works.Outpost=>(31,7), Works.MGNest=>(32,37), Works.Sandbags=>(33,38),
             Works.Wire=>(34,39), Works.TankTraps=>(35,40), _=>(27,3)
@@ -256,8 +230,7 @@ namespace Siltline
                 float width=(area.width-2)/2;
                 Row=new Rect(area.x+index/rows*(width+2),area.y+line*pitch+2,
                     Paired?width:area.width,pitch-2);
-                int slots=Production.QueueLimit+ResearchNode.For(Tech.Scheduling).Amount;
-                Label=new Rect(Row.x,Row.y,width-Button*slots-2,Row.height);
+                Label=new Rect(Row.x,Row.y,width-Button*Production.QueueLimit-2,Row.height);
                 Cancel=new Rect(Row.x+width-Button-2,Row.y,Button+2,Row.height);
             }
 
@@ -416,7 +389,7 @@ namespace Siltline
         void TopButton(Rect cell,string label,Action action,string help)
         {
             bool active=OpenPanel==action;
-            if (active) help=action==Action.Research?null:"Close   Esc";
+            if (active) help="Close   Esc";
             bool hot=Hitbox(cell,action,help);
             var face=new Rect(cell.x+4,cell.center.y-16,cell.width-8,32);
             TopPlate(face,hot);
@@ -460,9 +433,8 @@ namespace Siltline
             SupportButton(new Rect(left,nav.y,nav.xMax-left,NavRow));
             left=x;
             nav.y+=NavRow;
-            float linkWidth=DockWidth/(Game.Own.FreeTowns?4:3);
+            float linkWidth=DockWidth/(Game.Own.FreeTowns?3:2);
             Link(linkWidth,"Map",Action.Chart,"District, control and supply maps   M");
-            Link(linkWidth,"Research",Action.Research,"Choose studies and manage the research queue   U");
             Link(linkWidth,"Radio",Action.Traffic,"Radio log   L   /   Next alert   N   /   Return   Shift+N");
             if (Game.Own.FreeTowns) Link(linkWidth,"Aid",Action.Aid,"Choose people or supplies for a delivery   K");
             if (companyHidden && !Dispatches && FieldLayer!=MapLayer.Field)
@@ -478,7 +450,7 @@ namespace Siltline
             var f=Game.Own;
             int used=Game.Count+f.Reserved;
             float unit=width/StockWidth;
-            Rect Stock(float start,float size,string label,string value,int icon,Color32 tint,string help,string gain=null)
+            void Stock(float start,float size,string label,string value,int icon,Color32 tint,string help)
             {
                 var r=new Rect(x+start*unit,y,size*unit,BarHeight-1);
                 float left=r.x+(start==0?18:9)*unit;
@@ -491,42 +463,21 @@ namespace Siltline
                     Icon(icon,left,y+12,18,ice);
                     left+=22;
                 }
-                if (gain!=null)
-                {
-                    float space=Mathf.Min(Length(gain,14,Type.Heavy),(right-left)*.4f);
-                    Text(gain,right,y+21,14,calm,Type.Heavy,Align.Right,max:space);
-                    right-=space+4;
-                }
                 Text(value,left,y+21,20,tint,Type.Heavy,max:right-left);
-                return r;
             }
             string incoming=PeopleCount(f.NextRecruits);
-            Stock(0,105,"SUPPLIES",Number((int)Game.Supplies),11,white,
-                Join(Phrase("Next delivery brings {0} supplies and ",f.NextStores),
-                    incoming,Phrase(" / Then every {0}s",Game.Inbound.Interval)));
+            string load=Join(Phrase("Next delivery brings {0} supplies and ",f.NextStores),
+                incoming,Phrase(" / Then every {0}s",Game.Inbound.Interval));
+            Stock(0,105,"SUPPLIES",Number((int)Game.Supplies),11,white,load);
             Stock(105,94,"PEOPLE",Number(Game.Personnel),12,white,
                 Join("Next delivery brings ",incoming,
-                    Phrase(" / Standard load {0}",f.DeliveryRecruits)," / Shared by buildings, units and replacements"));
+                    Phrase(" / Standard load {0}",DeliverySchedule.Recruits)," / Shared by buildings, units and replacements"));
             Stock(199,74,"SLOTS",Pair(used,Game.Slots),-1,used>=Game.Slots?accent:white,
                 Join(Phrase("{0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
                     Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)));
-            var study=f.ActiveStudy??f.NextProject;
-            string status=StudyWait(f);
-            if (f.ActiveStudy!=null)
-                status=status==null ? Minutes(f.StudySecondsLeft) : Join(status,"   /   ",Minutes(f.StudySecondsLeft));
-            else status??=f.AutoResearch ? "Auto research on" : "Choose studies in Research   U";
-            int earned=f.EarnedPoints;
-            if (earned!=lastEarned)
-            {
-                int gain=earned-lastEarned;
-                award=gain<=0 ? 0 : Time.unscaledTime<awardUntil ? award+gain : gain;
-                lastEarned=earned;
-                awardUntil=Time.unscaledTime+2.5f;
-            }
-            var research=Stock(273,101,"RESEARCH",Phrase("{0} RP",f.ResearchPoints),-1,white,
-                study==null?status:Join(study.Name,"   /   ",status),
-                award>0 && Time.unscaledTime<awardUntil ? Phrase("+{0}",award) : null);
-            if (study!=null) Block(research.x+6,research.yMax-2,(research.width-12)*f.StudyProgress,2,f.HasLab?ice:quiet);
+            var (hold,clock)=DeliveryTiming;
+            Stock(273,101,"DELIVERY",clock,-1,hold==null?white:accent,
+                Game.Sites[0].Lost ? "Retake the main FOB to resume deliveries" : hold ?? load);
         }
 
         void Playback(Rect bar)
@@ -637,8 +588,7 @@ namespace Siltline
             ReadProduction();
             var queue=new Rect(body.x,body.yMax-queueHeight,body.width,queueHeight);
             body.yMax=queue.y-8;
-            if (ResearchOpen) ResearchBranches(body);
-            else ShowCards(body,Game.Count+Game.Own.Reserved>=Game.Slots);
+            ShowCards(body,Game.Count+Game.Own.Reserved>=Game.Slots);
             ProductionRows(queue);
         }
 
@@ -772,7 +722,7 @@ namespace Siltline
         {
             bool plans=Cards[0].Command==Action.Blueprint;
             bool placing=plans && play.Mode==Tool.Build;
-            var grid=new OrderGrid(area,Cards.Length,Tab==2,plans,Tab==SupportTab && OffersReaper);
+            var grid=new OrderGrid(area,Cards.Length,Tab==2,plans,Tab==SupportTab && Game.Own.OffersReaper);
             if (grid.Flight.height>0) SupportOrders(grid.Flight);
             // Share scans across cards, never across HUD updates (even when paused).
             if (plans)
@@ -803,8 +753,8 @@ namespace Siltline
         // The forward-base limit also depends on lost and unfinished posts.
         readonly ((int supplies,int people)? key,OrderCheck result,OrderCheck? conversion)[] buildChecks=
             new ((int,int)?,OrderCheck,OrderCheck?)[Blueprint.Catalog.Length];
-        readonly ((int supplies,int people,bool full,Site source,int depth,int limit,int fleet,int price,bool ordered,ResearchNode need)? key,OrderCheck result)[] recruitChecks=
-            new ((int,int,bool,Site,int,int,int,int,bool,ResearchNode)?,OrderCheck)[Profile.Orders.Length+1];
+        readonly ((int supplies,int people,bool full,Site source,int depth,int fleet,bool ordered)? key,OrderCheck result)[] recruitChecks=
+            new ((int,int,bool,Site,int,int,bool)?,OrderCheck)[Profile.Orders.Length+1];
 
         internal (OrderCheck result,OrderCheck? conversion) BuildQuote(Blueprint plan)
         {
@@ -830,7 +780,7 @@ namespace Siltline
             {
                 Works.ForwardBase=>Phrase("Dispatch units · +{0} unit slots",slots),
                 Works.Outpost=>"Staff a trench ring from a base",
-                Works.Research=>Phrase("Research · 1 RP every {0}s",ResearchNode.LabSeconds),
+                Works.Bunkhouse=>Phrase("+{0} unit slots",slots),
                 Works.Clinic=>"Treat nearby casualties",
                 Works.Trench=>"Dig cover for infantry",
                 Works.Sandbags=>"Cover on both sides",
@@ -859,9 +809,9 @@ namespace Siltline
             string note=plan.Adaptable ? (convertOnly?"House only":"Convert house") : result.Error ??
                 (active ? "Placing · Esc cancels" : building>0 ? Phrase("{0} in progress",building) :
                 plan.Line ? "Drag to build" : type==Works.Outpost ? "Choose teams, then place" : "Choose a site");
-            Card(c,Art(type).picture,plan.Name,cost,plan.Staff,result.Missing,over,active,index,note,
-                blocked:blocked,annex:type==Works.Research ? Art(Works.Relay).picture : -1,
-                ring:type==Works.Outpost,purpose:purpose,conversion:conversion is OrderCheck fit ? (plan.ConversionCost,fit.Missing) : null);
+            Card(c,Art(type).picture,plan.Name,cost,plan.Staff,result.Missing,over,active,index,note,blocked,
+                ring:type==Works.Outpost,purpose:purpose,
+                conversion:conversion is OrderCheck fit ? (plan.ConversionCost,fit.Missing) : null);
         }
 
         internal string UnitDescription(Profile unit)
@@ -899,31 +849,20 @@ namespace Siltline
                 _ => null
             };
 
-        string UnlockNote(Role role,out ResearchNode step)
-        {
-            var f=Game.Own;
-            step=f.CanRecruit(role)?null:ResearchNode.For(f.NextStudy(ResearchNode.RequiredFor(role).Id));
-            if (step==null) return null;
-            if (f.ActiveStudy==step) return Join(StudyWait(f)??"Studying"," ",Minutes(f.StudySecondsLeft));
-            int at=f.StudyIndex(step);
-            return at>=0 ? Phrase("Queued {0}",at+1) : step.Name;
-        }
-
         // Training can ask before the drawer is drawn, or from the guide with it closed.
-        internal (OrderCheck result,Site source,int depth,int price,int staff,bool complete,ResearchNode next,string unlock) RecruitQuote(
+        internal (OrderCheck result,Site source,int depth,int price,int staff,bool complete) RecruitQuote(
             Profile unit,bool? full=null,bool fleet=false,bool ordered=false)
         {
             var role=unit.Family;
             var f=Game.Own;
             var source=f.ProductionSite(out int depth,fleet);
-            string unlock=UnlockNote(role,out var next);
-            int price=fleet?Game.FleetPrice:f.UnitCost(role);
+            int price=fleet?Game.FleetPrice:unit.Cost;
             var key=((int)Game.Supplies,Game.Personnel,full ?? f.Count+f.Reserved>=f.Slots,
-                source,depth,f.QueueLimit,Game.Inbound.Fleet,price,ordered,next);
+                source,depth,Game.Inbound.Fleet,ordered);
             ref var check=ref recruitChecks[fleet?Profile.Orders.Length:unit.OrderId];
             if (check.key!=key) check=(key,Game.CheckRecruit(f,role,fleet,null,out _));
             bool complete=fleet && Game.Inbound.FleetFull;
-            return (check.result,source,depth,price,complete?0:fleet?3:unit.Personnel,complete,next,unlock);
+            return (check.result,source,depth,price,complete?0:fleet?3:unit.Personnel,complete);
         }
 
         void RecruitCard(Rect c,Profile unit,int index,bool full,bool fleet,bool over)
@@ -933,11 +872,10 @@ namespace Siltline
             string name=fleet?"Convoy truck":f.UnitName(unit);
             queued.TryGetValue((unit,fleet),out var entry);
             var last=entry.last;
-            var (check,source,depth,price,staff,complete,next,unlock)=RecruitQuote(unit,full,fleet,last!=null);
+            var (check,source,depth,price,staff,complete)=RecruitQuote(unit,full,fleet,last!=null);
             bool reserved=last!=null && fleet;
-            int seconds=fleet?f.ConvoySeconds:f.DispatchSeconds(role);
-            bool locked=next!=null;
-            bool blocked=!check.Success && !locked && !reserved && !complete;
+            int seconds=fleet?Production.ConvoySeconds:Skirmish.Duration(role);
+            bool blocked=!check.Success && !reserved && !complete;
             if (over && play.Prefs.Hints.Enabled)
             {
                 string schedule=complete?"Fleet complete":reserved?last.Source.Name:
@@ -949,15 +887,6 @@ namespace Siltline
                     (fleet ? "Click to upgrade the convoy" : Join("Click to queue at ",source.Name));
                 string extra=last!=null ? Join("Right-click refunds last at ",BaseLabel(last.Source)," · ",RefundAmount(last)) :
                     fleet ? "Uses no unit slot" : "Uses 1 unit slot";
-                if (locked)
-                {
-                    var goal=ResearchNode.RequiredFor(role);
-                    int cost=f.AdditionalCost(goal);
-                    schedule=cost>0?Phrase("{0} RP in new studies",cost):"Research planned";
-                    action=Join("Open ",goal.Branch," research · ",goal.Name);
-                    extra=f.ActiveStudy==next || f.StudyIndex(next)>=0 ? Join(next.Name," · ",unlock) :
-                        Join("Next step · ",next.Name,Phrase(" · {0} RP",next.Cost));
-                }
                 OrderHelp(name,schedule,description,action,extra,blocked);
             }
             // The card quotes the next click. Existing work keeps its own clock,
@@ -967,15 +896,8 @@ namespace Siltline
                 unit.Human ? null : VehiclePurpose(unit);
             if (complete) note=Phrase("{0}s delivery cycle",Game.Inbound.Interval);
             else if (reserved) note=Join(BaseLabel(last.Source)," · Right-click to cancel");
-            else if (locked)
-            {
-                int at=f.StudyIndex(next);
-                if (!unit.Human) note=Join("Research · ",unlock);
-                else if (f.ActiveStudy==next) note=StudyWait(f)??Phrase("Study {0}s",f.StudySecondsLeft);
-                else note=at>=0?Phrase("Study #{0}",at+1):"Research";
-            }
             else if (source==null) note=unit.Human?"No base":check.Error;
-            else if (depth>=f.QueueLimit) note=unit.Human?"Queue full":check.Error;
+            else if (depth>=Production.QueueLimit) note=unit.Human?"Queue full":check.Error;
             else if (full && !fleet) note=unit.Human?"No slots":"No unit slots";
             else if (unit.Human && check.Shortage)
                 note=Phrase("Need {0}",check.Missing==MissingResource.Personnel ? staff-Game.Personnel : price-(int)Game.Supplies);
@@ -983,7 +905,7 @@ namespace Siltline
             else if (depth>0) note=unit.Human?Phrase("Queue #{0}",depth+1):Join("Queue at ",source.Name,Phrase(" · #{0}",depth+1));
             else note=unit.Human ? Phrase("Order {0}s",seconds) : Join("Order at ",source.Name,Phrase(" · {0}s",seconds));
             Card(c,unit.Human?Picture(role):Picture(unit),name,complete?"Max":Number(reserved?last.Cost:price),
-                reserved?last.Staff:staff,check.Missing,over,last!=null,index,note,locked,blocked,
+                reserved?last.Staff:staff,check.Missing,over,last!=null,index,note,blocked,
                 annex:fleet?Picture(role):-1,insignia:unit.Human?Insignia(role):-1,purpose:complete?null:purpose);
         }
 
@@ -1016,7 +938,7 @@ namespace Siltline
         }
 
         void Card(Rect c,int picture,string name,string cost,int staff,MissingResource missing,bool over,bool active,int index,string note,
-            bool locked=false,bool blocked=false,int annex=-1,bool ring=false,int insignia=-1,string purpose=null,
+            bool blocked,int annex=-1,bool ring=false,int insignia=-1,string purpose=null,
             (int cost,MissingResource missing)? conversion=null)
         {
             var face=new Rect(c.x+2,c.y+2,c.width-4,c.height-4);
@@ -1027,28 +949,23 @@ namespace Siltline
             var art=new Rect(face.x,face.y,side,face.height);
             Paint(face,over?raised:slate);
             Shade(art,shadow,Fade(shadow,0));
-            var tint=locked && !over?quiet:white;
             float top=face.center.y-(roomy?18:9);
-            if (compact)
-            {
-                if (locked) Padlock(art.xMax-14,top,amber);
-                else Icon(insignia,art.xMax-17,top-8,16,tint);
-            }
+            if (compact) Icon(insignia,art.xMax-17,top-8,16,white);
             else if (ring) RingPortrait(art.center,Mathf.Min(side,face.height*1.35f));
             else
             {
                 float size=team ? side*1.65f : annex>=0?side*.70f:side;
                 float cy=team?Mathf.Max(art.center.y,art.y+size*.5f):art.center.y;
                 float offset=annex>=0?side*.16f:0;
-                if (annex>=0) OrderPortrait(annex,art,art.center.x+offset,cy-offset*.3f,size,Fade(tint,.8f));
-                OrderPortrait(picture,art,art.center.x-offset,cy+offset*.3f,size,tint);
+                if (annex>=0) OrderPortrait(annex,art,art.center.x+offset,cy-offset*.3f,size,Fade(white,.8f));
+                OrderPortrait(picture,art,art.center.x-offset,cy+offset*.3f,size,white);
             }
 
             float left=art.xMax+4,right=face.xMax-(team?4:8);
             float priceY=team?top+18:top;
             float suppliesX=compact?face.x+31:team?left+32:right-48;
             float peopleX=suppliesX+(compact?29:34);
-            Text(name,left,top,team?16:18,tint,Type.Heavy,max:(team?right:suppliesX-38)-left);
+            Text(name,left,top,team?16:18,white,Type.Heavy,max:(team?right:suppliesX-38)-left);
             void Price(float y,string amount,int count,MissingResource shortfall)
             {
                 var supplies=shortfall==MissingResource.Supplies?accent:paper;
@@ -1073,16 +990,11 @@ namespace Siltline
                 Price(statusY,Number(fit.cost),1,fit.missing);
                 right=suppliesX-38;
             }
-            Text(note,statusX,statusY,team?14:15,blocked?accent:active||locked||conversion.HasValue?amber:paper,max:right-statusX);
+            Text(note,statusX,statusY,team?14:15,blocked?accent:active||conversion.HasValue?amber:paper,max:right-statusX);
             if (Keys && index<10)
             {
                 Block(face.x,face.y,17,17,ink);
                 Code(Number((index+1)%10),face.x+8,face.y+8,amber,13,Align.Center);
-            }
-            if (locked && !compact)
-            {
-                Block(art.x,art.yMax-18,18,18,ink);
-                Padlock(art.x+3,art.yMax-9,amber);
             }
             if (active) Block(face.x,face.y,3,face.height,amber);
             if (over) Border(face,amber);
@@ -2433,7 +2345,7 @@ namespace Siltline
         {
             float y=TrafficTop,center=objectiveBounds.center.x,width=objectiveBounds.width;
             var empty=new Rect(center,y,0,0);
-            if (!play.Prefs.Radio.Enabled || ExpandedMap || ResearchOpen) return empty;
+            if (!play.Prefs.Radio.Enabled || ExpandedMap) return empty;
             var net=play.Voices;
             if (net?.Caption!=null)
             {

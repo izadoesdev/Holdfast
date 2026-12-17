@@ -194,30 +194,14 @@ namespace Siltline.Editor
                 }
                 Require(Synced(),"air replay diverged");
             }
-            void Research(Skirmish game, Force f)
-            {
-                if (!f.HasLab) Require(game.Prebuild(f,Works.Research)!=null,"missing Recon lab");
-                var plan=f.StudyPlan(Tech.Reaper);
-                while (f.ResearchPoints<plan.Cost) f.CreditLoss(Role.Line);
-                var study=new BattleOrder(Request.Study,value:(int)Tech.Reaper){Side=f.Side};
-                Require(Transfer(game,game,study).Apply(game).Ok,"cannot queue Reaper Drone");
-                for (int i=1;i<plan.Work*Production.TicksPerSecond;i++) f.AdvanceResearch();
-                Require(f.CanRecruit(Role.Drone) && f.Learned(Tech.Sweep) && !f.Learned(Tech.Reaper) &&
-                    game.CallAir(f,0,station)!=null && !f.Air.Active,"scout research unlocked paid flights early");
-                f.AdvanceResearch();
-                Require(f.Learned(Tech.Reaper),"completed Recon path did not unlock flights");
-            }
             void Dispatch(Skirmish game,Vector2 point)
             {
-                Research(game,game.Own);
                 Require(new BattleOrder(Request.CallAir){Point=point}.Apply(game).Ok,"fresh call refused");
                 for (int i=0;i<Sortie.Travel;i++) game.Tick();
             }
             var call=new BattleOrder(Request.CallAir) { Side=-1, Point=station };
-            var district=new Skirmish(flat,rules.With(alderFaction:Faction.FreeTowns),17) { Viewer=-1 };
-            foreach (var order in new[]{new BattleOrder(Request.Study,value:(int)Tech.Reaper),
-                new BattleOrder(Request.Study,value:(int)Tech.Tanks),
-                new BattleOrder(Request.Recruit,value:(int)Role.Specialist),
+            var district=new Skirmish(flat,rules.With(supplies:Sortie.Price,alderFaction:Faction.FreeTowns),17) { Viewer=-1 };
+            foreach (var order in new[]{new BattleOrder(Request.Recruit,value:(int)Role.Specialist),
                 new BattleOrder(Request.Recruit,value:(int)Role.IFV),
                 new BattleOrder(Request.Mission,district.Groups[0]),
                 new BattleOrder(Request.Watch,flag:true){Watch=PostRoster.Empty.With(Role.Mortar,true)},
@@ -228,18 +212,12 @@ namespace Siltline.Editor
                 try { Transfer(district,district,order); Require(false,"District packet accepted for "+order.Kind); }
                 catch (InvalidDataException) { }
             }
-            Require(Transfer(district,district,new BattleOrder(Request.Study,value:(int)Tech.Reaper){Side=-1})
-                .Apply(district).Ok,"Union opponent lost its Recon path");
-            Require(Transfer(district,district,new BattleOrder(Request.Study,value:(int)Tech.Sweep)).Apply(district).Ok &&
-                district.Company.NextProject?.Id==Tech.Drones,"District lost its survey path on the wire");
-            foreach (var game in new[]{a,b}) game.Rival.Supplies=Sortie.Price*3;
-            Send(call,false);
-            Require(!a.Own.Air.Active && a.Own.Supplies==Sortie.Price*3,"funded opening call was accepted");
-            foreach (var game in new[]{a,b})
-            {
-                Research(game,game.Rival);
-                game.Rival.Supplies=rules.Supplies;
-            }
+            Require(Transfer(district,district,call).Apply(district).Ok && district.Rival.Air.Active &&
+                !district.Company.Air.Active,"Union opponent lost its flight");
+            district.Company.Personnel=Profile.Roster[(int)Role.Drone].Personnel;
+            var drone=new BattleOrder(Request.Recruit,value:(int)Role.Drone);
+            Require(Transfer(district,district,drone).Apply(district).Ok && district.Company.Queue[0].Role==Role.Drone,
+                "District lost its survey team on the wire");
             Send(call,false);
             Require(a.Own.Supplies==rules.Supplies && !a.Own.Air.Active,"short call debited supplies");
             foreach (var game in new[]{a,b})
@@ -318,7 +296,6 @@ namespace Siltline.Editor
             Require(edge.Own.Air.Strike==AirStrike.Protected && edge.Shells.Count==0,"base protection lost on entry");
 
             var abort=new Skirmish(flat,rules.With(supplies:Sortie.Price));
-            Research(abort,abort.Own);
             Require(new BattleOrder(Request.CallAir){Point=station}.Apply(abort).Ok &&
                 new BattleOrder(Request.RecallAir){Ticket=abort.Own.Air.Ticket}.Apply(abort).Ok &&
                 abort.Own.Supplies==0 && !abort.Own.Air.Active && abort.Own.Air.UntilReady(abort.Ticks)==Sortie.Refit,
@@ -486,52 +463,6 @@ namespace Siltline.Editor
                 game.Company.Supplies==stock,"late refund took the replacement");
         }
 
-        static void DelayedStudyCancel(Vale vale)
-        {
-            var a=new Skirmish(vale);
-            var b=new Skirmish(vale);
-            var f=a.Company;
-            foreach (var game in new[]{a,b})
-            {
-                game.Company.CreditLoss(Role.Line);
-                game.Company.Personnel=Profile.Roster[(int)Role.Line].Personnel;
-                Require(game.Prebuild(Works.Research)!=null && game.Research(Tech.Guards)==null,"could not start study");
-            }
-            BattleOrder Cancel() => new(Request.CancelStudy,value:(int)f.ActiveStudy.Id){Ticket=f.StudyTicket};
-            void Send(BattleOrder order,string error=null)
-            {
-                var copy=Transfer(a,b,order);
-                Require(order.Apply(a).Error==error && copy.Apply(b).Error==error && a.LanFingerprint()==b.LanFingerprint(),
-                    $"unexpected result or peer mismatch for {order.Kind} ticket {order.Ticket}");
-            }
-
-            // Direct, automatic and queued starts of the same study, all on one tick.
-            var direct=Cancel();
-            Send(direct);
-            Send(direct,BattleOrder.Stale);
-            Require(f.ActiveStudy==null && f.ResearchPoints==1,"study did not refund exactly once");
-            Send(new(Request.Auto,flag:true));
-            var automatic=Cancel();
-            Require(automatic.Value==direct.Value,"auto chose a different study");
-            Send(direct,BattleOrder.Stale);
-            Send(automatic);
-            Send(new(Request.Study,value:(int)Tech.Muster));
-            Send(new(Request.Study,value:(int)Tech.Signals));
-            Send(new(Request.Auto,flag:true));
-            var queued=Cancel();
-            // A later purchase advances LastTicket without invalidating this study.
-            Send(new(Request.Recruit,value:(int)Role.Line));
-            uint before=a.LanFingerprint();
-            Send(automatic,BattleOrder.Stale);
-            Send(new(Request.CancelStudy,value:(int)Tech.Signals){Ticket=queued.Ticket},BattleOrder.Stale);
-            Require(a.LanFingerprint()==before && f.ActiveStudy?.Id==Tech.Guards && f.ResearchPoints==0 &&
-                f.PlannedStudies.Count==2 && f.PlannedStudies[0].Id==Tech.Muster && f.PlannedStudies[1].Id==Tech.Signals &&
-                !f.StudyQueuePaused && f.AutoResearch,"stale cancellation changed the restarted study or queue");
-            Send(queued);
-            Require(f.ResearchPoints==1 && f.StudyQueuePaused && !f.AutoResearch &&
-                f.PlannedStudies.Count==1 && f.NextProject.Id==Tech.Signals,"fresh cancel lost the unrelated plan");
-        }
-
         static int Versus(Vale vale)
         {
             var rules=new MatchRules(BattleMode.TownControl,supplies:300,versus:true);
@@ -612,21 +543,10 @@ namespace Siltline.Editor
             Send(new(Request.Posture,red,(int)Stance.Crouch) { Side=-1 });
             Send(new(Request.Suppress) { Side=-1, Teams=new(){red} });
             Send(new(Request.Rally) { Side=-1, Point=goal });
-            Send(new(Request.Study,value:(int)Tech.Tanks) { Side=-1 });
-            Send(new(Request.Study,value:(int)Tech.Guards) { Side=-1 });
-            var first=new BattleOrder(Request.PrioritizeStudy,value:(int)Tech.Guards) { Side=-1 };
-            Send(first);
-            Require(a.Rival.NextProject?.Id==Tech.Guards && a.Company.NextProject==null,"research priority crossed sides");
-            Send(first,false);
-            Reject(new(Request.PrioritizeStudy,value:-1) { Side=-1 });
-            Send(new(Request.RemoveStudy,value:(int)Tech.Guards) { Side=-1 });
-            Send(first,false);
-            Send(new(Request.Auto,flag:true) { Side=-1 });
             var dispatch=new BattleOrder(Request.Assign,truck) { Side=-1, Target=red, Source=home };
             Send(dispatch);
             Require(red.Issued>0 && a.Posture(red)==Stance.Crouch && a.Posture(blue)==null &&
-                a.Rival.HasRally && !a.Company.HasRally && a.Rival.AutoResearch && !a.Company.AutoResearch &&
-                a.Rival.ResearchGoals.Count==1 && a.Company.ResearchGoals.Count==0 &&
+                a.Rival.HasRally && !a.Company.HasRally &&
                 truck.Supply?.Target==red && a.Groups[truck.Id].Supply==null,"red orders crossed sides");
 
             var line=truck.Supply;
@@ -857,8 +777,6 @@ namespace Siltline.Editor
                 throw new InvalidOperationException("LAN accepted a vehicle order outside the roster");
             }
             catch (InvalidDataException) { }
-            Require(a.PlanResearch(Tech.Tanks)==null && !Synced(),"missed a research plan");
-            Require(b.PlanResearch(Tech.Tanks)==null && Synced(),"matching research did not restore agreement");
 
             var start=vale.home+new Vector2(9,-2);
             var dig=new BattleOrder(Request.Commission,value:(int)Works.Trench)
@@ -913,7 +831,6 @@ namespace Siltline.Editor
             AirSupport();
             DelayedMuster(vale);
             DelayedRefund(new Skirmish(vale,new MatchRules(BattleMode.Conquest,supplies:300)));
-            DelayedStudyCancel(vale);
             Require(!rules.Versus && a.Viewer==1 && a.LastCommandTick>0,"solo commander stood down");
             return $"{a.Ticks} solo and {Versus(vale)} Versus ticks with independent views, {allocations} GC.Alloc events across 32 samples";
         }

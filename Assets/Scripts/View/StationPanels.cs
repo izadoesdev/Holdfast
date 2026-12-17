@@ -206,7 +206,7 @@ namespace Siltline
                     if (pending) Dot(center,5,amber);
                 }
             }
-            else Line("DISPATCH",Join(Pair(Game.Own.QueueDepth(Station),Game.Own.QueueLimit)," queued"),118);
+            else Line("DISPATCH",Join(Pair(Game.Own.QueueDepth(Station),Production.QueueLimit)," queued"),118);
         }
 
         void StationRow(Rect row,string name,Action action,int id,string help,int cost,int people,
@@ -256,12 +256,6 @@ namespace Siltline
             Text(command,right,y,15,!ready?quiet:hot?white:amber,Type.Heavy,Align.Right);
         }
 
-        string StationResearch(Role role,ResearchNode next)
-        {
-            var goal=ResearchNode.RequiredFor(role);
-            return Join("Open research for ",goal.Name,goal==next?null:Join("  /  Next step · ",next.Name));
-        }
-
         void StationVehicle(Rect row,Role role,bool fleet=false)
         {
             var unit=Profile.Roster[(int)role];
@@ -269,11 +263,10 @@ namespace Siltline
             var first=entry.first;
             var quote=RecruitQuote(unit,fleet:fleet,ordered:first!=null);
             bool here=quote.source==Station;
-            bool locked=here && quote.next!=null;
             string error=here?quote.result.Error:"Muster here first";
-            string order=fleet ? Phrase("{0}s preparation · No unit slot",Game.Own.ConvoySeconds) :
-                Phrase("{0}s preparation · 1 unit slot",Game.Own.DispatchSeconds(role));
-            string help=locked?StationResearch(role,quote.next):error ?? (fleet?ConvoyHint():Join(Station.Name,"  /  ",order));
+            string order=fleet ? Phrase("{0}s preparation · No unit slot",Production.ConvoySeconds) :
+                Phrase("{0}s preparation · 1 unit slot",Skirmish.Duration(role));
+            string help=error ?? (fleet?ConvoyHint():Join(Station.Name,"  /  ",order));
             string queue=null;
             if (first!=null)
             {
@@ -287,11 +280,10 @@ namespace Siltline
             if (!here || quote.complete) action=first==null ? Action.Block : Action.RefundOnly;
             int id=action==Action.RefundOnly ? entry.last.Ticket : unit.OrderId;
             var refund=action==Action.RefundOnly || fleet ? entry.last : null;
-            string command=refund!=null?"Right-click to cancel":quote.complete?"Max":
-                locked?"Research":error==null?"Order":null;
-            string status=!here && StationPending ? quote.unlock??order : locked?quote.unlock:error??order;
+            string command=refund!=null?"Right-click to cancel":quote.complete?"Max":error==null?"Order":null;
+            string status=!here && StationPending ? order : error??order;
             StationRow(row,fleet?"Convoy truck":Game.Own.UnitName(unit),action,id,help,
-                quote.price,quote.staff,status,command,refund!=null || error==null || locked,
+                quote.price,quote.staff,status,command,refund!=null || error==null,
                 missing:here?quote.result.Missing:MissingResource.None,refund:refund);
 
             string purpose=!fleet ? VehiclePurpose(unit) : quote.complete ? Phrase("Deliveries every {0}s",Game.Inbound.Interval) :
@@ -308,18 +300,11 @@ namespace Siltline
             if (requested!=DisplayedWatch.Has(role)) DisplayedWatch=DisplayedWatch.With(role,requested);
             var team=Game.PostGroup(Station,role);
             string state=Game.PostStatus(Station,role);
-            string unlock=UnlockNote(role,out var next);
             OrderCheck dispatch=default;
             Production refund=null;
             string command;
             string help;
-            if (next!=null)
-            {
-                state??=unlock;
-                command="Research";
-                help=StationResearch(role,next);
-            }
-            else if (requested)
+            if (requested)
             {
                 // A manual posting can cover a request without owning its refund.
                 foreach (var job in Game.Own.Queue)
@@ -337,14 +322,14 @@ namespace Siltline
             else
             {
                 dispatch=Game.CheckRecruit(Game.Own,role,false,Station,out var order);
-                state=dispatch.Error ?? Join("From ",order.source.Name,Phrase(" · {0}s",Game.Own.DispatchSeconds(role)));
+                state=dispatch.Error ?? Join("From ",order.source.Name,Phrase(" · {0}s",Skirmish.Duration(role)));
                 command=dispatch.Success?"Request":"Request & wait";
                 help=Join(dispatch.Success?Join("Request from ",order.source.Name):"Request now, pay when queued",
                     " · 1 unit slot per team. Replacements cost full price.");
             }
             int eta=Game.PostEta(Station,role);
             if (eta>0) state=Join(state,"  ",Minutes(eta));
-            StationRow(row,Game.Own.UnitName(unit),Action.PostTeam,(int)role,help,Game.Own.UnitCost(role),
+            StationRow(row,Game.Own.UnitName(unit),Action.PostTeam,(int)role,help,unit.Cost,
                 unit.Personnel,state,command,true,team,dispatch.Missing,refund);
         }
 
@@ -373,8 +358,7 @@ namespace Siltline
                 var row=new Rect(r.x,r.y+80+i*pitch,r.width,pitch);
                 bool requested=watch.Has(role);
                 string name=Game.Own.UnitName(unit);
-                string cost=OrderCost(Game.Own.UnitCost(role),unit.Personnel);
-                string state=UnlockNote(role,out var next);
+                string cost=OrderCost(unit.Cost,unit.Personnel);
                 string error=requested ? null : Game.WatchError(watch.With(role,true));
                 string help=error ?? (requested?"Remove this team from the plan":
                     Join(cost," and 1 unit slot when queued. Replacements cost full price."));
@@ -383,19 +367,18 @@ namespace Siltline
                 float offset=Mathf.Min(9,row.height*.23f);
                 float left=row.x+8, right=button.x-8;
                 if (requested) Block(row.x,row.y+2,3,row.height-5,calm);
-                Text(name,left,y-offset,15,error!=null?quiet:paper,Type.Heavy,max:right-left-Length(state,14)-8);
-                Text(state,right,y-offset,14,amber,align:Align.Right);
+                Text(name,left,y-offset,15,error!=null?quiet:paper,Type.Heavy,max:right-left);
                 string need=Phrase("{0} seats",unit.Members);
                 Text(cost,left,y+offset,14,requested?calm:paper,max:right-left-Length(need,14)-8);
-                Text(need,right,y+offset,14,error!=null && next==null?amber:quiet,align:Align.Right);
+                Text(need,right,y+offset,14,error!=null?amber:quiet,align:Align.Right);
                 if (hover.action==Action.Block && row.Contains(mouse)) hint=help;
-                StationButton(button,requested?"Remove":next!=null?"Locked":error!=null?"No room":"Add",
+                StationButton(button,requested?"Remove":error!=null?"No room":"Add",
                     Action.PostTeam,(int)role,error!=null?quiet:requested?calm:ice,help);
                 Block(row.x,row.yMax-1,row.width,1,steel);
             }
             float end=r.y+80+roles.Length*pitch;
             string bill=watch.Slots==0 ? "No teams requested" :
-                Join("Teams · ",OrderCost(watch.Cost(Game.Own),watch.Personnel),
+                Join("Teams · ",OrderCost(watch.Cost,watch.Personnel),
                     watch.Slots==1?" · 1 slot":Phrase(" · {0} slots",watch.Slots));
             Text(bill,r.x+4,end+15,15,paper,Type.Heavy,max:r.width-8);
             Text(watch.Slots==0?"Send your own teams or request them later.":"You pay when each team enters the queue.",
@@ -464,7 +447,7 @@ namespace Siltline
             else
             {
                 status=Clinic.Capture>0?"Care paused":quote.result.Error ??
-                    Join("From ",quote.source.Name,Phrase(" · {0}s",Game.Own.DispatchSeconds(Role.Medic)));
+                    Join("From ",quote.source.Name,Phrase(" · {0}s",Skirmish.Duration(Role.Medic)));
                 command=Game.Own.FreeTowns?"Request rescue crew":"Request medic team";
                 help="Request now, pay when queued. The team travels here from the FOB.";
             }

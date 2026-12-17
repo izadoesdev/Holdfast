@@ -849,7 +849,7 @@ class Release(unittest.TestCase):
         self.assertEqual(Path(tool.executable(first)).read_bytes(), b"exe")
 
     def test_scenarios_use_exact_built_player_and_rerun_on_hit(self):
-        args = ["build", "--release", "--reuse", "--scenarios", "smoke,research"]
+        args = ["build", "--release", "--reuse", "--scenarios", "smoke,dispatch"]
         with patch.object(tool, "cmd_scenario", return_value="passed") as run:
             self.assertEqual(tool.main(["build","--scenarios","bench"]), 1)
             self.assertEqual(tool.main(args+["--platform","windows"]), 1)
@@ -859,7 +859,7 @@ class Release(unittest.TestCase):
             self.assertEqual(tool.main(args), 1)
             self.unity.assert_called_once()
             self.assertEqual(run.call_count, 2)
-            self.assertEqual(run.call_args.args[0].names, ["smoke","research"])
+            self.assertEqual(run.call_args.args[0].names, ["smoke","dispatch"])
             self.assertEqual(run.call_args.args[0].app, tool.RELEASE_APP)
 
     def test_checks_share_editor_on_rebuild_and_always_run_on_hits(self):

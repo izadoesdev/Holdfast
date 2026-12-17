@@ -262,22 +262,22 @@ function walkthrough(lesson: Element) {
     const first = index === 0
     const secondTruck = index >= 3
     const hasSquad = (index >= 2 && squadFirst) || index === 4
-    const hasLab = (index >= 2 && !squadFirst) || index === 4
+    const hasBunkhouse = (index >= 2 && !squadFirst) || index === 4
     const available = first ? 0 : secondTruck ? 9 : 6
     const total = first ? 100 : secondTruck ? 280 : 190
     clock.textContent = first ? "00:00" : secondTruck ? "01:00" : "00:15"
-    supplies.textContent = String(total - (hasSquad ? 85 : 0) - (hasLab ? 90 : 0))
-    people.textContent = String(available - (hasSquad ? 6 : 0) - (hasLab ? 2 : 0))
+    supplies.textContent = String(total - (hasSquad ? 100 : 0) - (hasBunkhouse ? 90 : 0))
+    people.textContent = String(available - (hasSquad ? 6 : 0) - (hasBunkhouse ? 2 : 0))
     lesson.querySelector<HTMLElement>(".map")!.hidden = !first
     lesson.querySelector<HTMLElement>(".allocation")!.hidden = first
-    const staff = hasLab ? 2 : 0
+    const staff = hasBunkhouse ? 2 : 0
     const recruits = hasSquad ? 6 : 0
     lesson.querySelectorAll<SVGElement>(".roster svg").forEach((person, i) => {
       person.classList.toggle("absent", i >= available)
       person.classList.toggle("assigned", i < staff + recruits)
     })
     lesson.querySelector(".roster span")!.textContent = [
-      recruits && "6 in squad", staff && "2 in lab", people.textContent + " available",
+      recruits && "6 in squad", staff && "2 in bunkhouse", people.textContent + " available",
     ].filter(Boolean).join(" · ")
     reset.hidden = first
     lesson.querySelectorAll("li").forEach((item, i) => {
@@ -301,13 +301,13 @@ function walkthrough(lesson: Element) {
       case "send":
       case "rethink": advance(1); break
       case "squad":
-      case "lab":
+      case "bunkhouse":
         squadFirst = action === "squad"
-        lesson.querySelector(".result")!.textContent = squadFirst ? "All six join the squad" : "Two people staff the lab"
+        lesson.querySelector(".result")!.textContent = squadFirst ? "All six join the squad" : "Two people staff the bunkhouse"
         lesson.querySelector(".effect")!.textContent = squadFirst
-          ? "Your recruits start walking in from the map edge 16 seconds later. You have nobody left to staff a lab."
-          : "Four people are still available. You need two more before you can recruit a full squad."
-        lesson.querySelector('[data-action="finish"] span')!.textContent = squadFirst ? "Build a lab" : "Recruit a squad"
+          ? "Your recruits start walking in from the map edge 16 seconds later. You have nobody left to staff a bunkhouse."
+          : "The bunkhouse adds two unit slots when finished. Four people are still available. You need two more before you can recruit a full squad."
+        lesson.querySelector('[data-action="finish"] span')!.textContent = squadFirst ? "Build a bunkhouse" : "Recruit a squad"
         advance(2)
         break
       case "advance": advance(3); break

@@ -234,8 +234,8 @@ render("/guide/", guide.title, guide.intro, `
           <h2>Spend your first delivery</h2>
           <p>Your scouts have orders to reach <strong class="target"></strong>. Your first truck brings 90 supplies and six people. Who gets them?</p>
           <div class="orders">
-            <button data-action="squad">Recruit a squad<small>85 supplies · 6 people</small></button>
-            <button data-action="lab">Build a lab<small>90 supplies · 2 people</small></button>
+            <button data-action="squad">Recruit a squad<small>100 supplies · 6 people</small></button>
+            <button data-action="bunkhouse">Build a bunkhouse<small>90 supplies · 2 people</small></button>
           </div>
         </div>
         <div class="stage" hidden>
@@ -250,7 +250,7 @@ render("/guide/", guide.title, guide.intro, `
         </div>
         <div class="stage" hidden>
           <h2>One person left</h2>
-          <p>You’ve paid for a squad and a lab. New recruits, replacements and base staff all draw from the same pool.</p>
+          <p>You’ve paid for a squad and a bunkhouse. New recruits, replacements and base staff all draw from the same pool.</p>
           <a class="band" href="/systems/logistics/">How supplies work ${icon("next")}</a>
         </div>
         <button class="undo" data-action="reset" hidden>Start over</button>
@@ -350,7 +350,7 @@ render("/districts/", "Districts", districtIntro, `
     ${districts.map((d,i)=>`<section class="region" id="${d.id}">
       ${picture(d.id,d.landscape,i===0)}
       <div><h2>${d.name}</h2><p>${d.description}</p>
-      <p>${i < 2 ? "Build a lab to start research." : "Your main base provides research."}</p></div>
+      <p>${i < 2 ? "Start with eight unit slots." : "Start with ten unit slots."}</p></div>
       <img src="/media/scenes/${d.id}-map.webp" width="426" height="340" alt="${d.name} command map with the five flags and both starting bases">
     </section>`).join("")}
   </div>`)

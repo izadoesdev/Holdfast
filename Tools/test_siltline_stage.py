@@ -514,10 +514,10 @@ class StageTests(unittest.TestCase):
         self.assertTrue(tool.scenario_support(self.root, names)[1])
 
     def test_only_consecutive_compatible_checks_share_a_process(self):
-        names = "research drone load smoke flow towns zoom camera".split()
+        names = "dispatch drone load smoke flow towns zoom camera".split()
         self.assertEqual(list(tool.scenario_groups(names, False)), [[n] for n in names])
         self.assertEqual(list(tool.scenario_groups(names, True)),
-                         [["research","drone"],["load"],["smoke"],["flow"],["towns"],["zoom","camera"]])
+                         [["dispatch","drone"],["load"],["smoke"],["flow"],["towns"],["zoom","camera"]])
 
     def test_windowed_completion_and_unterminated_log_lines(self):
         def finish(command, **kwargs):

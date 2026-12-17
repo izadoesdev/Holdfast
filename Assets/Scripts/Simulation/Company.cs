@@ -8,7 +8,7 @@ namespace Siltline
         Line=0, Scout=1, Medic=2, Engineer=3, Guard=4, Warden=5, Mole=6, Hauler=7, Ambulance=8,
         Workshop=9, AntiArmor=10, Tank=11, IFV=12, AFV=13, Sniper=14, Specialist=15, Mortar=16, Drone=17
     }
-    public enum Works { Trench, ForwardBase, Clinic, Fortify, Research, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Outpost }
+    public enum Works { Trench, ForwardBase, Clinic, Fortify, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Outpost }
     public enum Condition { Fit, Injured, Exhausted, Unable, Dead }
     public enum Stance { Stand, Crouch, Prone }
     public enum Duty { Waiting, Moving, SeekingShelter, Resting, Assisting, Working, Returning, Recovering, Carrying, Evacuated, Holding }
@@ -68,6 +68,7 @@ namespace Siltline
         internal int OrderId { get; private set; }
         internal readonly int RelayRange;
         public readonly int Members, Cost, Personnel, Cargo;
+        internal int ReplacementCost => (Cost+Members-1)/Members;
         public int StockLimit(int members) => Human ? members*12 : Cargo;
         internal int PersonalStores { get; private set; }
         internal int RoundCost => Family is Role.Tank or Role.AntiArmor ? 6 : 1;
@@ -116,25 +117,25 @@ namespace Siltline
 
         public static readonly Profile[] Roster =
         {
-            new Profile("Infantry", "Six people under a single order.", Travel.Foot, 6, 85, 2.65f),
-            new Profile("Scouts", "Small, mobile team.", Travel.Foot, 3, 60, 3.37f),
-            new Profile("Medics", "Leave formation to assist people in distress.", Travel.Foot, 3, 65, 2.72f),
-            new Profile("Engineers", "Build, convert and fortify buildings.", Travel.Foot, 4, 55, 2.46f),
-            new Profile("Gunners", "Two gunners and three riflemen.", Travel.Foot, 5, 105, 2.28f),
-            new Profile("Carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 140,crew:2,seats:6),
-            new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105),
-            new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,crew:2,cargo:360,seats:12),
-            new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,crew:3,seats:4),
-            new Profile("Workshop", "Park beside builders. Does not stack.", Travel.Wheel,1,115,crew:2,seats:4),
-            new Profile("AT team", "One launcher, one gunner and one rifleman.", Travel.Foot,3,105,2.48f),
-            new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,crew:4),
-            new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,185,crew:3,cargo:120,seats:8),
-            new Profile("Swift relay", "Fast mobile relay.", Travel.Wheel,1,160,crew:2,relay:35,seats:6),
-            new Profile("Marksmen", $"Pins exposed infantry out to {Person.SniperRange:0} m.", Travel.Foot,2,155,1.95f),
+            new Profile("Infantry", "Six people under a single order.", Travel.Foot, 6, 100, 2.65f),
+            new Profile("Scouts", "Small, mobile team.", Travel.Foot, 3, 75, 3.37f),
+            new Profile("Medics", "Leave formation to assist people in distress.", Travel.Foot, 3, 80, 2.72f),
+            new Profile("Engineers", "Build, convert and fortify buildings.", Travel.Foot, 4, 70, 2.46f),
+            new Profile("Gunners", "Two gunners and three riflemen.", Travel.Foot, 5, 135, 2.28f),
+            new Profile("Carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 175,crew:2,seats:6),
+            new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 125),
+            new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,105,crew:2,cargo:360,seats:12),
+            new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,135,crew:3,seats:4),
+            new Profile("Workshop", "Park beside builders. Does not stack.", Travel.Wheel,1,145,crew:2,seats:4),
+            new Profile("AT team", "One launcher, one gunner and one rifleman.", Travel.Foot,3,140,2.48f),
+            new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,330,crew:4),
+            new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,250,crew:3,cargo:120,seats:8),
+            new Profile("Swift relay", "Fast mobile relay.", Travel.Wheel,1,210,crew:2,relay:35,seats:6),
+            new Profile("Marksmen", $"Pins exposed infantry out to {Person.SniperRange:0} m.", Travel.Foot,2,185,1.95f),
             new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
-            new Profile("Mortars", $"Halts to fire on enemies reported {Skirmish.MortarMinimum:0} to {Skirmish.MortarMaximum:0} m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,120,2.3f),
-            new Profile("Drones", $"Scouts a {VehicleLibrary.DroneRadius:0} m radius while idle. Recalls the drone to move or work.", Travel.Foot,2,100,2.8f)
+            new Profile("Mortars", $"Halts to fire on enemies reported {Skirmish.MortarMinimum:0} to {Skirmish.MortarMaximum:0} m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,160,2.3f),
+            new Profile("Drones", $"Scouts a {VehicleLibrary.DroneRadius:0} m radius while idle. Recalls the drone to move or work.", Travel.Foot,2,135,2.8f)
         };
 
         // The command bus shares the truck's cost and crew, but has its own order ID after the stable role IDs.
@@ -225,7 +226,7 @@ namespace Siltline
             return 1;
         }
 
-        // Research and service buildings go up only inside a base area;
+        // Service buildings go up only inside a base area;
         // forward bases, outposts and field defences wherever our people are.
         public bool NeedsBase => !Line && !Defence && Type != Works.ForwardBase;
 
@@ -254,8 +255,6 @@ namespace Siltline
                 false, 65, 2, 72, 9, 7, scale: .78f),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
                 true, Structure.Price, 0, 48, 0, 0),
-            new Blueprint(Works.Research,"Research lab","Research",$"Earn 1 RP every {ResearchNode.LabSeconds}s and research units and skills. Adds one unit slot.",
-                false,90,2,104,16,7,slots:1,scale:.7f),
             new Blueprint(Works.Bunker, "Bunker", "Bunker", "A roofed, dug-in post for five. Very hard to break.",
                 true, 70, 0, 96, 5, 4, scale: .8f),
             new Blueprint(Works.MGNest, "MG nest", "MGNest", "A sandbagged gun pit for a crew of three.",
@@ -270,8 +269,8 @@ namespace Siltline
                 false,80,2,84,10,8,stockGoal:480),
             new Blueprint(Works.Relay,"Radio station","Relay","Speeds company messages in radio range.",
                 false,60,1,64,6,5,scale:.7f),
-            new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Adds one unit slot.",
-                false,70,2,76,9,6,slots:1,scale:.78f),
+            new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Adds two unit slots.",
+                false,90,2,76,9,6,slots:2,scale:.78f),
             new Blueprint(Works.Outpost,"Outpost","Outpost","Trench ring linked to a supply FOB. Choose teams now. The FOB trains and replaces them.",
                 true,60,0,90,11,11,stockGoal:240),
         };

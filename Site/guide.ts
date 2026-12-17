@@ -84,14 +84,13 @@ export const systems = [
   },
   {
     id: "logistics", title: "Logistics",
-    intro: "Assign two people to research and your first squad must wait.",
+    intro: "Staff a bunkhouse first and your squad must wait for the second truck.",
     scene: "A loaded field supply truck in company colors.",
     notes: [
       ["Deliveries", "The first truck brings 90 supplies and six people. Later deliveries bring 90 supplies and three people."],
       ["Convoys", "Additional convoy trucks shorten the time between deliveries. The current load keeps its original arrival time."],
       ["Field supply", "Trucks choose a destination using reported shortages, cargo already on the way, priority and distance."],
       ["Missed deliveries", "A truck that returns undelivered restores its load to a surviving base and avoids that destination for a minute."],
-      ["Expanding deliveries", "Research Bulk freight for 20 more supplies per truck, then Volunteers for one extra person."],
     ],
   },
   {
@@ -101,7 +100,7 @@ export const systems = [
     notes: [
       ["Delivery priority", "Select an outpost to see which base supplies it, change its delivery priority or pause deliveries."],
       ["Reserved positions", "Requesting a team reserves its places while people walk to the outpost."],
-      ["Stock reports", "A staffed outpost reports every 30 seconds. Research Stock reports to cut that to 15."],
+      ["Stock reports", "A staffed outpost reports every 30 seconds."],
       ["Supplying base", "Outposts draw supplies from the nearest base along their route back to the main base."],
     ],
   },
@@ -131,22 +130,11 @@ export const systems = [
     intro: "Additional bases let you recruit multiple squads at the same time.",
     scene: "New recruits walking into the district from the edge of the map.",
     notes: [
-      ["Your first squad", "Recruit a squad for 85 supplies and six people. Orders reserve supplies, people and a unit slot."],
+      ["Your first squad", "Recruit a squad for 100 supplies and six people. Orders reserve supplies, people and a unit slot."],
+      ["Choosing a unit", "Every faction starts with its full roster available. Union and Frontier can order a carrier for 175 supplies, an IFV for 250 or a tank for 330."],
       ["Parallel queues", "Queue up to four orders per base. Each base processes one at a time, so different bases can recruit simultaneously."],
       ["Rally points", "Press <kbd>G</kbd> to set where newly recruited units gather."],
       ["Refunds", "Losing a base refunds unfinished orders. A blocked exit holds up everyone behind the first group."],
-    ],
-  },
-  {
-    id: "research", title: "Research",
-    intro: "Thirty studies span six branches. Three of them can cut medic dispatch from nine seconds to three.",
-    scene: "The Recon branch of the research tree, with Signals selected.",
-    notes: [
-      ["Laboratories", "A laboratory costs 90 supplies and two people in Alder Reach and Frostmill. Dry Hollow and White Basin already have one."],
-      ["Research progress", "Press <kbd>U</kbd> to open the research tree. A working lab earns one point per minute. Additional labs provide backup without increasing that rate."],
-      ["Losing a lab", "If the last lab shuts down 50 seconds into earning a point, only ten seconds of work remain when research resumes."],
-      ["Combining studies", "Dispatch, Rapid muster and Triage together cut the time to dispatch a medic from nine seconds to three."],
-      ["Unlocking units", "Studies can unlock ambulances or speed construction. Unlocked units still cost resources."],
     ],
   },
   {
@@ -171,8 +159,7 @@ export const systems = [
       ["Getting back on foot", "Medics can carry injured people to care on their own. Treatment can restore mobility before full fitness."],
       ["Permanent losses", "Death is permanent. A replacement comes from your available pool of people."],
       ["Replacements", "Once the fallen person is recovered and the report arrives, a new recruit joins after ten quiet seconds at a supplied base."],
-      ["Replacement costs", "The game rounds up one person’s share of the unit cost. Replacing a member of a six-person squad costs one person and 15 supplies."],
-      ["Relief crews", "Medical research can halve the wait for replacements."],
+      ["Replacement costs", "The game rounds up one person’s share of the unit cost. Replacing a member of a six-person squad costs one person and 17 supplies."],
     ],
   },
   {
@@ -190,7 +177,7 @@ export const systems = [
     intro: "Your rival knows a town is contested before anyone reports who is there.",
     scene: "The resident force building up its base at FOB Thorn.",
     notes: [
-      ["Shared rules", "The rival commander uses the same research system, pays the same prices and receives deliveries on the same schedule."],
+      ["Shared rules", "The rival commander pays the same prices and receives deliveries on the same schedule."],
       ["Town Control", "The commander counts groups already on the way before assigning more people to a town."],
       ["Difficulty", "Easy, Regular and Veteran change how quickly the commander reacts and how often it reviews its plans."],
       ["Limited information", "Like you, the rival makes decisions from its own reports and public objectives. Compare both sides’ last seven dispatches after a battle."],
@@ -204,7 +191,7 @@ export const groups: [string, SystemId[]][] = [
   ["Giving orders", ["orders", "commander"]],
   ["People in the field", ["people", "movement", "recovery", "sound"]],
   ["People and supplies", ["logistics", "outposts", "recruitment"]],
-  ["Developing your base", ["construction", "buildings", "research"]],
+  ["Developing your base", ["construction", "buildings"]],
 ]
 
 // Follow the effects of each system into two others, independent of directory order.
@@ -213,8 +200,8 @@ export const related: Record<SystemId, [SystemId, SystemId]> = {
   people: ["movement", "recovery"], movement: ["people", "sound"],
   recovery: ["buildings", "recruitment"], sound: ["movement", "orders"],
   logistics: ["recruitment", "outposts"], outposts: ["logistics", "orders"],
-  recruitment: ["logistics", "research"], construction: ["buildings", "recruitment"],
-  buildings: ["construction", "recovery"], research: ["recovery", "logistics"],
+  recruitment: ["logistics", "buildings"], construction: ["buildings", "recruitment"],
+  buildings: ["construction", "recovery"],
 }
 
 export type Example = [string, [string, string][], number?]
@@ -237,7 +224,7 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
   recovery: ["Replace a squad member", [
     ["Report missing", "Even after someone has been recovered, the squad must wait for confirmation by radio."],
     ["At a supplied base", "With confirmation, the squad needs ten quiet seconds together before a replacement can join."],
-    ["Relief crews", "Medical research cuts the wait to five seconds. The new recruit still costs one person and supplies."],
+    ["Pay for a replacement", "A six-person rifle squad costs 100 supplies, so one replacement costs 17 supplies and one person."],
   ]],
   commander: ["How often can your rival change plans?", [
     ["Easy", "Every 10 seconds. The commander still checks what it can buy every five seconds."],
@@ -255,7 +242,7 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
   recruitment: ["Place a recruitment order", [
     ["Queue a squad", "Your base reserves the people, supplies and unit slot. It checks for space for every arriving person."],
     ["Exit blocked", "The whole queue waits. If the first group still can’t leave after 30 seconds, that order is refunded."],
-    ["Finish research", "A faster dispatch time applies to subsequent orders. The current order keeps its original schedule."],
+    ["Cancel an order", "Cancel before dispatch to recover the supplies, people and unit slot."],
   ]],
   construction: ["Start a building project", [
     ["Excavator only", "An excavator can help with the first 40% of an eligible building. People must finish the job."],
@@ -267,12 +254,4 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
     ["Build a clinic", "A clinic costs 65 supplies and two people. It treats patients 25% faster than a converted medbay."],
     ["Damaged house", "Below 25% integrity, you have to repair the building before you can convert it."],
   ]],
-  research: ["Research branches", [
-    ["Infantry", "Rapid muster cuts infantry wait time by 15%."],
-    ["Armor", "Motorization cuts the wait for armor by 20%."],
-    ["Recon", "Research Stock reports to hear from outposts twice as often."],
-    ["Engineering", "Construction increases the work rate by 25%."],
-    ["Logistics", "Volunteers adds one person to each delivery."],
-    ["Medical", "Research Relief crews to halve replacement time."],
-  ], 2],
 }
