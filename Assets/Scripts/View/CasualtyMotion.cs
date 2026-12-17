@@ -948,9 +948,26 @@ namespace Siltline
                     // A clamped reach can place the wrist uphill of the
                     // simulated hand. Refit there before orienting the palm.
                     var tip=wrist.position;
-                    float support=ground.Support(tip,.056f*scale,out _);
+                    float support=ground.Support(tip,.056f*scale,out var normal);
                     if (tip.y<support)
-                        Solve(bones[arm],bones[arm+1],tip,tip+Vector3.up*(support-tip.y),elbow,.082f,.056f);
+                    {
+                        var goal=tip;
+                        goal.y=support;
+                        // A vertical lift can overfold the elbow. Slide along the
+                        // slope to minimum reach so FitChain won't push the wrist back down.
+                        var shoulder=bones[arm].position;
+                        var hinge=bones[arm+1].position;
+                        float near=JointReach((hinge-shoulder).magnitude,(tip-hinge).magnitude,0,false);
+                        var delta=goal-shoulder;
+                        if (delta.sqrMagnitude<near*near)
+                        {
+                            float height=Vector3.Dot(delta,normal);
+                            var tangent=delta-normal*height;
+                            if (tangent.sqrMagnitude<1e-7f) tangent=Vector3.ProjectOnPlane(outwards,normal);
+                            goal=shoulder+normal*height+tangent.normalized*Mathf.Sqrt(Mathf.Max(0,near*near-height*height));
+                        }
+                        Solve(bones[arm],bones[arm+1],tip,goal,elbow,.082f,.056f);
+                    }
                     // Preserve forearm length while a loose hand drops to the
                     // surface. The mitten and detailed glove share this axis.
                     var direction=(hand-joint).normalized;
