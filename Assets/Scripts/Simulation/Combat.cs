@@ -1225,7 +1225,7 @@ namespace Siltline
             return at.World(Map.SightBase(at,b)+p.FloorHeight+height);
         }
 
-        static Vector3 HullPoint(Person enemy,Vector3 from,Vector3 center)
+        internal static Vector3 HullPoint(Person enemy,Vector3 from,Vector3 center)
         {
             var half=Routes.WreckSize(enemy.Team.Role);
             var d=(from-center).Ground();
