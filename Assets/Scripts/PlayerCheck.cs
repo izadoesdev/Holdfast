@@ -5659,6 +5659,8 @@ namespace Siltline
             {
                 var other=game.StageCheck(-1,Role.IFV,mid+axis*20+across*6);
                 foreach (var p in other.People) p.Facing=-axis;
+                // Cover the opposite flank at the opening so the launcher can kneel before the IFV traverses.
+                if (!distant) other.Leader.TurretFacing=-across;
             }
             if (!distant) AddCarrier();
             foreach (var s in ours) foreach (var p in s.People) p.Facing=axis;
