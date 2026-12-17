@@ -612,9 +612,9 @@ namespace Siltline.Editor
         static void ShotContacts(Vale flat,Vector2 at)
         {
             var map=new Battlefield(flat);
-            var house=new Structure(0,"Farm","House",at,37,4,map.Routes);
-            var barn=new Structure(1,"Barn","Barn",house.ToWorld(new Vector2(-14,-.8f)),37,5,map.Routes);
+            var house=new Structure(map.Structures.Count,"Farm","House",at,37,4,map.Routes);
             map.Structures.Add(house);
+            var barn=new Structure(map.Structures.Count,"Barn","Barn",house.ToWorld(new Vector2(-14,-.8f)),37,5,map.Routes);
             map.Structures.Add(barn);
             Vector3 P(float x,float z,float y=1.8f) => house.ToWorld(new Vector2(x,z)).World(y);
             bool Stops(Vector3 a,Vector3 b) => ShotPath.Crosses(map,house,a,b);
@@ -629,9 +629,16 @@ namespace Siltline.Editor
                 (through.Point-P(-house.Half.x,.8f)).magnitude<.001f,"did not take the first solid across two houses");
             house.Integrity=.74f;
             Check(Stops(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f)),"chip removed a wall early");
+            Check(Stops(P(0,-8),P(0,-2.5f)),"distant chip removed the front door");
+            house.BreakOrigin=house.Doorway;
+            Check(!Stops(P(0,-8),P(0,-2.5f)),"lost door still stopped a shot");
             house.Integrity=.49f;
             Check(!Stops(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f)) && Stops(P(1,-8),P(1,-2.5f)),
                 "broken corner or surviving jamb disagreed with damaged shell");
+            Check(Stops(P(1,0,9),P(1,0,5)),"damage dropped the roof early");
+            house.Integrity=.24f;
+            Check(!Stops(P(1,0,9),P(1,0,5)) && Stops(P(1,-8),P(1,-2.5f)),
+                "roof loss kept a ceiling or removed a standing wall");
             house.Integrity=0;
             Check(!Stops(P(1,-8),P(1,8)) && Stops(P(1,-8,1),P(1,8,1)),"collapse left a tall wall or lost rubble");
             house.Integrity=1;
@@ -653,13 +660,34 @@ namespace Siltline.Editor
             var landing=ShotPath.First(map,start,start+Vector3.right*40-Vector3.up*2,true);
             Check(!landing.Passed(map,start) && landing.Wall==null && Mathf.Abs(landing.Point.y)<.01f &&
                 landing.Point.x>start.x+30,"missed rocket landed before descending");
+
+            void Apertures(string model)
+            {
+                var room=new Structure(0,model,model,at,113,4,map.Routes);
+                for (int level=0;level<=Structure.Fortified;level++)
+                for (int i=0;i<room.Holders.Length;i++)
+                {
+                    if (!room.HasPort(i)) continue;
+                    room.Fortification=level;
+                    float y=map.SightBase(room.Port(i),room)+room.Floor+room.Storey(i)+room.PortHeight(i);
+                    var port=room.Port(i).World(y);
+                    var normal=room.Facing(i).World(0);
+                    var inRoom=room.CanAdapt ? port-normal*Structure.PortSetback : port;
+                    var outside=port+normal*5;
+                    Check(!ShotPath.Crosses(map,room,inRoom,outside) && !ShotPath.Crosses(map,room,outside,inRoom),
+                        $"{model} post {i} blocked at fortification {level}");
+                }
+            }
+            foreach (var plan in Architecture.Plans.buildings) Apertures(plan.name);
+            foreach (var model in new[]{"Farm","Mill","Barn","Hangar","Bunker","MGNest","Ruin","Outpost"})
+                Apertures(model);
         }
 
         static void ObstructedFire(Vale flat,Vector2 at)
         {
             var game=new Skirmish(flat);
             var map=game.Map;
-            var wall=new Structure(map.Structures.Count,"Farm","House",at,0,4,map.Routes);
+            var wall=new Structure(map.Structures.Count,"Farm","House",at,0,4,map.Routes,at+Vector2.down*15);
             map.Structures.Add(wall);
             Vector2 Site(float z) => wall.ToWorld(new Vector2(1,z));
             var target=game.StageCheck(-1,Role.Line,Site(22)).Leader;
@@ -689,6 +717,19 @@ namespace Siltline.Editor
                         shot.WallNormal.z<-.99f && tank.PendingArmorDamage==0,"interception reserved a hull hit");
                 }
             }
+            var guard=game.StageCheck(-1,Role.Guard,wall.Door+Vector2.down*12).Leader;
+            Check(guard.Hold(map,wall,1),"guard could not enter");
+            for (int t=1;t<=400 && !guard.AtPost;t++) guard.Step(map,t);
+            Check(guard.AtPost,"guard did not reach an opening");
+            rifle.Position=wall.Port(guard.Post)+wall.Facing(guard.Post)*16;
+            var outgoing=game.StageShot(guard,rifle);
+            Check(outgoing.Strike!=Strike.Wall && outgoing.Anchored &&
+                !ShotPath.Crosses(map,wall,outgoing.Impact,outgoing.Muzzle),"occupied window blocked one direction");
+            var flanker=rifle.Team.People[1];
+            flanker.Position=wall.ToWorld(new Vector2(0,wall.Half.y+.35f));
+            var rear=game.StageShot(flanker,guard);
+            Check(rear.Strike==Strike.Wall && !rear.Hit && rear.WallId==wall.Id &&
+                rear.WallNormal.z>.99f,"a barrel at the rear wall skipped past the facade");
         }
 
         static void FlightTiming(Vale flat,Vector2 at)
