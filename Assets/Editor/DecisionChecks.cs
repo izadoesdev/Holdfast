@@ -2247,7 +2247,13 @@ namespace Siltline.Editor
                 Require(resumed && game.Resident.Secured==3,"Skipped local response, regrouping or checkpoint progression");
                 return;
             }
-            Require(false,$"Expansion stalled after distraction (offset {warmup}): {game.Resident.Secured} stops, nearest Line {closest:F1} m");
+            string trace="";
+            foreach (var op in game.Resident.Operations)
+                trace+=$" [{op.Start*Skirmish.Step:F0}–{op.End*Skirmish.Step:F0}s {op.Kind} at {op.Objective} {(op.Failed ? "failed" : "")}]";
+            foreach (var g in game.ResidentDesk.Units)
+                if (g.Ready && g.Stats.Human) trace+=$" [{g.Id} {g.Role} {g.Position} to {g.Destination} {g.Activity}]";
+            Require(false,$"Expansion stalled after distraction (offset {warmup}): {game.Resident.Secured} stops, "+
+                $"nearest Line {closest:F1} m at {game.Seconds:F0}s, response {responded}, resumed {resumed}.{trace}");
         }
 
         static void PlotClearance(Skirmish game,Vector2 at)
