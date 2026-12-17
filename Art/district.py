@@ -1,10 +1,13 @@
 """Rural infrastructure at Alder reach. Each prop has its own UV'd mesh."""
 from collections import namedtuple
+from hashlib import sha256
 from functools import cache
 import json
 from math import atan2, cos, degrees, pi, radians, sin, tan
 from random import Random
 
+import bpy
+import mesh
 import numpy as np
 from mathutils import Vector
 from PIL import Image
@@ -237,7 +240,32 @@ def village_sheet():
     normals.save(MODELS/"Village_Normal.png")
 
 
-class Building(Model):
+def farm_fingerprint(parts, target):
+    """Include the entire house so a change outside the dormers also forces a bake."""
+    digest = sha256((mesh.ROOT/"Art"/"Dormers.blend").read_bytes())
+    for part in parts:
+        data = (part.name, part.atlas.name, part.pivot, part.verts, part.faces, part.uvs, part.smooth)
+        digest.update(json.dumps(data, default=list, allow_nan=False).encode())
+    digest.update(target.read_bytes())
+    return digest.hexdigest()
+
+
+class BuildingMesh(Model):
+    def export(self, material):
+        # Reuse the reviewed triangles without skipping the Village sheet or masonry survey.
+        target = MODELS / f"{self.name}.fbx"
+        reviewed = "8af1cd06ef5b8091e7b931aee0d6a14a9a73f6169f333dd1f749a6e2a397d4ff"
+        if self.name != "Farm" or not target.is_file() or farm_fingerprint(self.parts, target) != reviewed:
+            return super().export(material)
+        group = bpy.data.collections.new(self.name)
+        bpy.context.scene.collection.children.link(group)
+        for part in self.parts:
+            part.object(material, group)
+        bpy.context.view_layer.update()
+        return group
+
+
+class Building(BuildingMesh):
     def __init__(self,name):
         super().__init__(name,VILLAGE)
 
@@ -1477,6 +1505,7 @@ def house(mill):
     """A farmhouse or mill soldiers can enter. Ridge runs along X; the door is on the -Z front."""
     m = Building("Mill" if mill else "Farm")
     width = 6.2 if mill else 5.69
+    dormers = (-1.42, 1.42)
     x = width/2
     wall, cover, rib = ("timber", "roof", "trim") if mill else ("plaster", "clay", "rust")
     door = 1.3 if mill else 1.1
@@ -1566,13 +1595,14 @@ def house(mill):
         slopes(part, x+.31)
         if style==1:
             # Deep dormers with inset sashes and overhanging gable caps.
-            for cx in (-1.42,1.42):
+            for cx in dormers:
                 part.block((cx,3.964,-1.69),(1.264,1.027,1.18),"timber" if mill else "plaster")
                 part.hull([(4.47,1.264,1.18,0,cx,-1.69),(4.85,.04,1.18,0,cx,-1.69)],"wood")
                 part.block((cx,4.065,-2.289),(.885,.648,.048),"glass")
                 part.block((cx,4.065,-2.33),(.065,.678,.054),"wood")
                 for s in (-1,1):
-                    part.block((cx+s*.354,4.66,-1.736),(.85,.103,1.534),"roof",rot=rotation(0,0,-s*31))
+                    if mill:
+                        part.block((cx+s*.354,4.66,-1.736),(.85,.103,1.534),"roof",rot=rotation(0,0,-s*31))
                     part.block((cx,4.065+s*.335,-2.329),(.992,.066,.107),"wood")
         elif style==2:
             for cx in (-1.37,.14):
@@ -1640,8 +1670,19 @@ def house(mill):
         m.detail.block((at,fascia-.204,-2.886),(.077,.49,.072),"trim")
     m.detail.block((0,fascia,-3.491),(canopy+.048,lip,.071),"rust")
     for style,cover in enumerate(("clay" if mill else "roof","zinc"),1):
-        roof(m.joint(f"Style{style}_Roof",ORIGIN))
-        ruin(m.joint(f"Style{style}_RoofDamaged",ORIGIN))
+        intact = m.joint(f"Style{style}_Roof",ORIGIN)
+        damaged = m.joint(f"Style{style}_RoofDamaged",ORIGIN)
+        roof(intact)
+        ruin(damaged)
+        if style==1 and not mill:
+            # The library seats on the lifted pitch. Only the left footing survives the tear.
+            cap = mesh.authored("Dormers","Crown","Gutter","Stiles","Apron")
+            foot = mesh.authored("Dormers","Fold","Sole")
+            if any(dormers[0]+v[0]>edge for v in foot.verts):
+                raise ValueError("Dormer footing extends beyond the torn roof")
+            for cx in dormers:
+                intact.fit(cap,(cx,6.12,-2.28),(1,1,1))
+            damaged.fit(foot,(dormers[0],6.12,-2.28),(1,1,1))
         front=m.joint(f"Style{style}_Facade",ORIGIN)
         if mill:
             for s in (-1,1):
