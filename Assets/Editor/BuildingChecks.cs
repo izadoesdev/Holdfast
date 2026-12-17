@@ -68,6 +68,7 @@ namespace Siltline.Editor
             game.Complete(new Assignment { Type=type, Side=1, Start=spot.Value, End=spot.Value });
             var b=game.Map.Structures[game.Map.Structures.Count-1];
             Require(b.BuiltBy==1,"not a built work: "+type);
+            Require((b.Overhead>0)==(type==Works.Bunker),type+" overhead cover disagrees with the model");
             // Every post and its cover stay inside the compact footprint, and the
             // door is open ground a crew can walk to.
             for (int i=0;i<b.Capacity;i++)

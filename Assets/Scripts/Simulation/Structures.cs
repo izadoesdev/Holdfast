@@ -23,7 +23,7 @@ namespace Siltline
         public bool RoofAccess => HasTerrace && Stage<3;
         // A damaged terrace may still shelter the floor below after access closes.
         internal bool RoofRemains => !Collapsed && (Stage<3 || HasTerrace);
-        internal float Overhead => Collapsed || Model=="Ruin" ? 0 :
+        internal float Overhead => Collapsed || Model is "Ruin" or "Outpost" or "MGNest" ? 0 :
             CanAdapt && !RoofRemains ? (TwoStorey ? Upstairs : 0) : HasTerrace ? RoofLevel : WallHeight-Floor;
         public float DoorHalfWidth => Model switch
         {
