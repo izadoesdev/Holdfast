@@ -2904,11 +2904,11 @@ namespace Siltline.Editor
                 var desk=game.ResidentDesk;
                 var ai=game.Resident;
                 var ops=ai.Operations;
-                // The largest retry needs six additional squads alongside the starting platoon.
-                own.Sites.Add(new Site { Side=own.Side,Type=Works.Bunkhouse,Position=own.Yard });
-                // The first two Line groups guard home and hold the latest stop.
-                int guardId=desk.Units.Count;
-                for (int i=0;i<4+spares;i++)
+                // The two opening squads guard home and hold the latest stop.
+                const int guardId=0;
+                Require(desk.Units[guardId].Role==Role.Line && desk.Units[guardId+1].Role==Role.Line,
+                    "Missing opening guard or checkpoint holder");
+                for (int i=0;i<2+spares;i++)
                 {
                     own.Personnel+=Profile.Roster[(int)Role.Line].Personnel;
                     own.Supplies+=own.UnitCost(Role.Line);

@@ -1228,9 +1228,11 @@ namespace Siltline
                     if (posts<towns.Count*Town.RequiredBlocks)
                     {
                         Need(Role.Line,towns.Count);
+                        // Use three-person crews for the last open blocks. A
+                        // two-person marksman team loses its vote on one injury.
                         Need(Role.AntiArmor,2);
                         Need(Role.Guard,2);
-                        Need(Role.Sniper);
+                        Need(Role.AntiArmor,towns.Count-guard);
                     }
                     Need(Role.IFV);
                     FieldSupport();
