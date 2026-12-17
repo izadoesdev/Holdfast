@@ -7336,6 +7336,13 @@ namespace Siltline
             Require(field.Following && field.SelectedPerson==2 && first.Issued==issued ? null : "A stale member tap overrode Follow");
             yield return Click(mouse,member,sameFrame:true);
             Require(!field.Following && field.SelectedPerson==2 ? null : "Fresh member tap did not leave Follow");
+            int priorSpeed=FieldGame.SpeedChoice(field.SpeedStep);
+            int changedSpeed=priorSpeed==1 ? 2 : 1;
+            yield return TapWithKeys(hud.ControlCenter(Action.Speed,changedSpeed),UnityEngine.InputSystem.Key.F);
+            Require(field.SpeedStep==changedSpeed && field.SelectedPerson<0 && first.Issued==issued
+                ? null : "Returning to the squad swallowed a speed change");
+            field.Act(Action.Speed,priorSpeed);
+            yield return Click(mouse,member,sameFrame:true);
             yield return PressKey(UnityEngine.InputSystem.Key.I);
             for (int i=0;i<60;i++) yield return null;
             Require(field.Following && field.SelectedPerson==2 && field.Rig.Span<8 ? null : $"I did not ride along (span {field.Rig.Span:F1})");

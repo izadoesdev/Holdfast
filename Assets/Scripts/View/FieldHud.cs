@@ -57,7 +57,7 @@ namespace Siltline
         Rect chart;
         string hint;
         int glyphs;
-        int fieldHits;
+        int fieldHits,cardStart,cardEnd;
         (Action action,int id) hover;
         // Multiplies the alpha of everything drawn while it is below one, so a
         // whole group of marks can fade in or out together.
@@ -188,12 +188,13 @@ namespace Siltline
 
         // Input and hover read the same drawn controls, even if a key changed tools.
         (Vector2 point,bool labels,int index)? lastHit;
+        internal bool HitUnitCard => lastHit is { } hit && hit.index>=cardStart && hit.index<cardEnd;
 
         void ClearHits()
         {
             hits.Clear();
             drawnUnit=play.First;
-            fieldHits=0;
+            fieldHits=cardStart=cardEnd=0;
             lastHit=null;
         }
 
@@ -611,7 +612,9 @@ namespace Siltline
             else
             {
                 if (Dispatches || play.Prefs.Radio.Enabled) Traffic();
+                cardStart=hits.Count;
                 Selection();
+                cardEnd=hits.Count;
                 if (Station!=null) StationPanel();
                 if (play.Following)
                 {

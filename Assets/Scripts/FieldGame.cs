@@ -958,6 +958,7 @@ namespace Siltline
                 (!mouse.leftButton.isPressed && !mouse.leftButton.wasReleasedThisFrame)))
                 ReleasePointer();
             var hit = hud.Hit(Pointer,out bool fieldLabel);
+            bool unitCard=hud.HitUnitCard;
             bool currentLayout=hud.BeginPointerFrame(Aiming || Dragging || draggingMap || Rig.Grabbing || airDragging || draggedMixer!=null);
             if (!currentLayout)
             {
@@ -1024,7 +1025,8 @@ namespace Siltline
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
             var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First);
-            var drawnSelection=(selectionRevision,SelectedPerson,Following);
+            int drawnSelection=selectionRevision;
+            var inspection=(SelectedPerson,Following);
             bool pauseRequested=false;
             if (readKeys) KeyboardOrders(keyboard,drawers,ref pauseRequested);
             Settle();
@@ -1040,9 +1042,10 @@ namespace Siltline
                 TrenchPlaces.Clear();
                 trenchSelection.Clear();
             }
-            // A shortcut can change the squad list or the inspected soldier without changing First.
+            // Inspecting a soldier replaces the unit card but leaves the clock and menu in place.
             if (acceptInput && !interrupt && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
-                (!overPanel || drawnSelection==(selectionRevision,SelectedPerson,Following)) &&
+                (!overPanel || drawnSelection==selectionRevision) &&
+                (!unitCard || inspection==(SelectedPerson,Following)) &&
                 controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First))
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
             else draggedMixer=null;
