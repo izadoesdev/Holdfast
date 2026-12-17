@@ -5,12 +5,62 @@ using UnityEngine;
 
 namespace Siltline.Editor
 {
-    public static class FieldArt
+    public sealed class FieldArt : AssetPostprocessor
     {
         const string Folder = "Assets/Resources/Field/";
         internal const string EditorModels = "Assets/Editor/Models";
         [Serializable] sealed class Take { public string name; public int start, end; public bool once; }
         [Serializable] sealed class Timeline { public Take[] clips; }
+
+        public override uint GetVersion() => 1;
+
+        void OnPostprocessModel(GameObject root)
+        {
+            if (!assetPath.StartsWith(Folder+"Models/",StringComparison.Ordinal)) return;
+            foreach (var skin in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                var mesh=skin.sharedMesh;
+                if (mesh && FieldView.Individual.Shape(mesh,"Face1")>=0) CompactUniform(mesh);
+            }
+        }
+
+        // The FBX importer recalculates tangents even on untouched islands. Applying
+        // face, coat and pack together used to turn the same rifle tangent three times.
+        static void CompactUniform(Mesh mesh)
+        {
+            int n=mesh.vertexCount;
+            var triangles=mesh.triangles;
+            var positions=new Vector3[n];
+            var normals=new Vector3[n];
+            var tangents=new Vector3[n];
+            var moved=new bool[n];
+            var keep=new bool[n];
+            var source=UnityEngine.Object.Instantiate(mesh);
+            try
+            {
+                mesh.ClearBlendShapes();
+                for (int shape=0;shape<source.blendShapeCount;shape++)
+                for (int frame=0;frame<source.GetBlendShapeFrameCount(shape);frame++)
+                {
+                    source.GetBlendShapeFrameVertices(shape,frame,positions,normals,tangents);
+                    for (int i=0;i<n;i++)
+                    {
+                        moved[i]=!positions[i].Equals(Vector3.zero);
+                        keep[i]=moved[i] || !normals[i].Equals(Vector3.zero);
+                    }
+                    // A stationary corner still needs its tangent if either neighbour moved.
+                    for (int t=0;t<triangles.Length;t+=3)
+                    {
+                        int a=triangles[t],b=triangles[t+1],c=triangles[t+2];
+                        if (moved[a] || moved[b] || moved[c]) keep[a]=keep[b]=keep[c]=true;
+                    }
+                    for (int i=0;i<n;i++) if (!keep[i]) tangents[i]=default;
+                    mesh.AddBlendShapeFrame(source.GetBlendShapeName(shape),source.GetBlendShapeFrameWeight(shape,frame),
+                        positions,normals,tangents);
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(source); }
+        }
 
         [MenuItem("Holdfast/Refresh field materials")]
         public static void Prepare()
