@@ -28,6 +28,7 @@ namespace Siltline.Editor
             InfantryBursts(flat,start);
             TeamRoles(flat,start);
             ShotContacts(flat,start);
+            ObstructedFire(flat,start);
             FlightTiming(flat,start);
             ShellImpacts(flat,start);
             ShellSurfaces(flat);
@@ -639,6 +640,42 @@ namespace Siltline.Editor
             var b=P(-14,20,4);
             Check(ShotPath.First(map,a,b).Wall==barn && ShotPath.First(map,a,b,true).Wall==null,
                 "rocket hit the obstacle under its arc");
+        }
+
+        static void ObstructedFire(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var map=game.Map;
+            var wall=new Structure(map.Structures.Count,"Farm","House",at,0,4,map.Routes);
+            map.Structures.Add(wall);
+            Vector2 Site(float z) => wall.ToWorld(new Vector2(1,z));
+            var target=game.StageCheck(-1,Role.Line,Site(22)).Leader;
+            target.Position=Site(22);
+            var rifle=game.StageCheck(1,Role.Line,Site(-5)).Leader;
+            rifle.Position=Site(-5);
+            rifle.Team.SuppressionOrdered=true;
+            var burst=game.StageShot(rifle,target);
+            Check(burst.Strike==Strike.Wall && !burst.Hit && burst.WallId==wall.Id &&
+                target.Strain==0 && target.Injuries==0 && wall.PendingDamage==0,
+                "covering fire pinned a distant target or changed structural damage");
+            rifle.Team.SuppressionOrdered=false;
+            var round=game.StageShot(rifle,target);
+            Check(round.Strike==Strike.Wall && wall.PendingDamage>0 &&
+                (round.Impact.Ground()-wall.BreakOrigin).sqrMagnitude<.0001f,"rifle scar and contact disagreed");
+            var tank=game.StageCheck(-1,Role.Tank,Site(26)).Leader;
+            tank.Position=Site(26);
+            foreach (var role in new[]{Role.Tank,Role.IFV})
+            {
+                var vehicle=game.StageCheck(1,role,Site(-8)).Leader;
+                vehicle.Position=Site(-5);
+                for (int i=0;i<8;i++)
+                {
+                    var shot=game.StageShot(vehicle,tank);
+                    Check(shot.Strike==Strike.Wall && shot.WallId==wall.Id && !shot.Hit && shot.StruckVehicle<0 &&
+                        Mathf.Abs(wall.ToLocal(shot.Impact.Ground()).y+wall.Half.y)<.001f &&
+                        shot.WallNormal.z<-.99f && tank.PendingArmorDamage==0,"interception reserved a hull hit");
+                }
+            }
         }
 
         static void FlightTiming(Vale flat,Vector2 at)

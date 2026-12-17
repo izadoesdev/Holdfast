@@ -123,16 +123,43 @@ namespace Siltline
         internal float Rise(int post, int k) => ways[post][k].y;
         public Vector2 Facing(int i) => facings[i];
 
-        // Rooms puts every post .55 m inside its wall. Window is the outside
-        // visual marker, Port the actual opening for sight and projectile paths.
-        internal Vector2 Port(int post) => CanAdapt ? posts[post]+facings[post]*.55f : Window(post);
+        // A lookout leans 20 cm forward from the .55 m post. Window is the
+        // outside marker, Port the opening for sight and projectile paths.
+        internal const float PortSetback=.35f;
+        internal bool HasPort(int post) => post>=0 && post<posts.Length && (Model!="Bunker" || post<3);
+        internal Vector2 Port(int post)
+        {
+            if (CanAdapt) return posts[post]+facings[post]*.55f;
+            if (Model=="Bunker" && HasPort(post))
+                return posts[post]+facings[post]*(.55f*Blueprint.Of(Works.Bunker).Scale);
+            return Window(post);
+        }
+
+        bool DoorPost(int post) => sides[post]==0 && !HasPorch && Storey(post)==0 &&
+            Mathf.Abs(ToLocal(posts[post]).x)<DoorHalfWidth;
+
+        // Height above the local deck. Boards leave a .16 m slot starting
+        // .30 m above the authored sill. Sliding doors have their own cut.
+        internal float PortHeight(int post)
+        {
+            if (Model=="Bunker") return .78f-Floor;
+            if (Model=="MGNest") return 1.295f;
+            if (!CanAdapt) return Profile.Roster[(int)Role.Line].Eye;
+            if (DoorPost(post)) return 1.33f;
+            if (Fortification==0 || IsRoof(post)) return 1.38f;
+            float sill=Plan!=null ? .86f : Model=="Barn" ? 1.3f-Floor :
+                Model=="Hangar" ? 2.005f-Floor-GalleryRise : Storey(post)>0 ? .9f :
+                (sides[post]==0 ? 1.26f : 1.203f)-Floor;
+            return Fortification>=Fortified ? sill+.38f : Mathf.Max(1.38f,sill+.38f);
+        }
 
         // Sash cuts in Art/district.py, Art/streets.py and EntryDoor.
         internal float PortHalfWidth(int post)
         {
+            if (Model=="Bunker") return HasPort(post) ? .32f*Blueprint.Of(Works.Bunker).Scale : 0;
             if (IsRoof(post)) return sides[post]<2 ? half.x : half.y;
+            if (DoorPost(post)) return .35f;
             bool front=sides[post]==0;
-            if (front && !HasPorch && Mathf.Abs(ToLocal(posts[post]).x)<DoorHalfWidth) return .35f;
             if (Plan!=null) return front && Storey(post)==0 && Plan.display>0 ? Plan.display*.5f : .52f;
             if (Model=="Hangar") return .82f;
             if (Model=="Barn" || Storey(post)>0) return .45f;
@@ -141,23 +168,22 @@ namespace Siltline
 
         internal bool Faces(int post,Vector2 point)
         {
+            if (!HasPort(post) || !Available(post)) return false;
             var normal=facings[post];
-            if (!CanAdapt) return Vector2.Dot(point-posts[post],normal)>0;
+            if (!CanAdapt && Model!="Bunker") return Vector2.Dot(point-posts[post],normal)>0;
             var delta=point-Port(post);
             float outwards=Vector2.Dot(delta,normal);
-            if (outwards<0 || !Available(post)) return false;
+            if (outwards<0) return false;
             if (IsRoof(post)) return true;
-            // Lean 20 cm into the opening. The ray must clear both jambs,
-            // even when the target is just inside the visual marker.
-            const float setback=.35f;
             float across=Mathf.Abs(Vector2.Dot(delta,Vector2.Perpendicular(normal)));
-            return across*setback <= PortHalfWidth(post)*(outwards+setback);
+            return across*PortSetback <= PortHalfWidth(post)*(outwards+PortSetback);
         }
         public Vector2 Corner(int i) =>
             FromModel(new Vector2(i == 0 || i == 3 ? -half.x : half.x,i < 2 ? -half.y : half.y));
         // Where someone at a post looks out: just beyond the wall at the window,
         // or over the low rubble of a ruin.
-        public Vector2 Window(int i) => posts[i]+facings[i]*(Model == "Ruin" ? 1.6f : Model == "MGNest" ? .6f : 1.05f);
+        public Vector2 Window(int i) => !HasPort(i) ? posts[i] :
+            posts[i]+facings[i]*(Model == "Ruin" ? 1.6f : Model == "MGNest" ? .6f : 1.05f);
 
         public static bool Enterable(string model) =>
             model == "Farm" || model == "Mill" || model == "Barn" || model == "Hangar" || model == "Ruin" || Architecture.Find(model)!=null;
@@ -319,9 +345,11 @@ namespace Siltline
             switch (model)
             {
                 case "Bunker":
-                    // Three at the front slit, one at each side slit. The way in is at the back.
-                    foreach (float x in new[]{-1.5f,0,1.5f}) Window(x,2,0,1);
-                    Window(-2.5f,.4f,-1,0); Window(2.5f,.4f,1,0);
+                    // Three front slits with the gun in the middle. Two relief
+                    // crew wait behind them, clear of the entrance.
+                    foreach (float x in new[]{-1.05f,0,1.05f}) Window(x,1.84f,0,1);
+                    posts.Add((new Vector2(-1.05f,-.55f),Vector2.up));
+                    posts.Add((new Vector2(1.05f,-.55f),Vector2.up));
                     return new Vector2(2.5f,2);
                 case "MGNest":
                     posts.Add((new Vector2(0,.9f),Vector2.up));
@@ -481,16 +509,17 @@ namespace Siltline
 
         // One short survey per layout change, shared by every arrival. A wall
         // facing a shed can still guard the gap, but prefer an unobstructed view.
-        int surveyed, clearPosts;
+        int surveyed, surveyedFortification, clearPosts;
         void Survey(Battlefield map)
         {
-            if (surveyed==map.SightRevision) return;
+            if (surveyed==map.SightRevision && surveyedFortification==Fortification) return;
             surveyed=map.SightRevision;
+            surveyedFortification=Fortification;
             clearPosts=0;
             for (int i=0;i<posts.Length;i++)
             {
-                var eye=Window(i);
-                if (map.ClearView(eye,1.6f+Floor+Storey(i),eye+facings[i]*24,1.6f,.5f,this))
+                var eye=Port(i);
+                if (map.ClearView(eye,PortHeight(i)+Floor+Storey(i),eye+facings[i]*24,1.6f,.5f,this))
                     clearPosts|=1<<i;
             }
         }
@@ -531,6 +560,16 @@ namespace Siltline
         }
 
         internal int Level(int post) => Storey(post)<Upstairs ? 0 : IsRoof(post) ? 2 : 1;
+
+        internal int FreeSlit()
+        {
+            bool Open(int i) => Holders[i]==null && Available(i);
+            int slit=Open(1) ? 1 : Open(0) ? 0 : Open(2) ? 2 : -1;
+            if (slit<0) return -1;
+            foreach (var holder in Holders)
+                if (holder is { Mobile:true, Relief:>=0 }) return -1;
+            return slit;
+        }
 
         // A reservation chooses a window. Only physical arrival can exclude the
         // other side from an ordinary building. Works keep their staffing rules.
@@ -658,7 +697,7 @@ namespace Siltline
             bool Covers(int i)
             {
                 var start=Port(i);
-                float height=p.Team.Stats.Eye+Floor+Storey(i);
+                float height=PortHeight(i)+Floor+Storey(i);
                 float reach=Look.Reach(p,this,Storey(i));
                 var at=Window(i);
                 if (into==null || into.Collapsed)
@@ -667,7 +706,7 @@ namespace Siltline
                 for (int j=0;j<into.posts.Length;j++)
                     if (into.Post(j)==point && Faces(i,into.Port(j)) && into.Faces(j,start) &&
                         Look.InReach((into.Window(j)-at).sqrMagnitude,reach,into,j) &&
-                        map.ClearSight(start,height,into.Port(j),eye+into.Floor+into.Storey(j),this,into)) return true;
+                        map.ClearSight(start,height,into.Port(j),into.PortHeight(j)+into.Floor+into.Storey(j),this,into)) return true;
                 return false;
             }
 
@@ -1290,7 +1329,7 @@ namespace Siltline
                 42*Mathf.Clamp(Mathf.Sin(phase*(2*Mathf.PI/period))*1.35f,-1,1);
             float angle=Vector2.SignedAngle(outward,Facing);
             Facing=Rotate(outward,Mathf.MoveTowardsAngle(angle,turn,ahead ? 9 : 5));
-            if (Health!=Condition.Fit || PostedAt!=null || Team.Work!=null || Target!=null ||
+            if (!Building.CanAdapt || Health!=Condition.Fit || PostedAt!=null || Team.Work!=null || Target!=null ||
                 Ducked || Strain>=.3f || tick<FireUntil || tick<ThrowUntil) return;
             if (report.HasValue)
             {
@@ -1356,8 +1395,17 @@ namespace Siltline
                 return;
             }
             if (Duty != Duty.Resting && Duty != Duty.Recovering) Duty = Duty.Holding;
-            if (Building.CanAdapt && Duty==Duty.Holding) Watch(map,tick);
-            else TurnOnFoot(Building.Facing(Post));
+            if (Duty==Duty.Holding && (Building.CanAdapt || Building.Model=="Bunker" && Building.HasPort(Post)))
+            {
+                Watch(map,tick);
+                return;
+            }
+            TurnOnFoot(Building.Facing(Post));
+            if (!Building.HasPort(Post) && Duty==Duty.Holding && !Pinned && Team.Work==null)
+            {
+                int slit=Building.FreeSlit();
+                if (slit>=0) BeginRound(slit);
+            }
         }
 
         // Only the original event inflicts injury. Losing a room is not a
@@ -1365,7 +1413,7 @@ namespace Siltline
         public void Eject(Battlefield map,int tick=0)
         {
             var door = Building != null ? Building.Door : Position;
-            var edge=AtPost ? Building.Window(Post)+Building.Facing(Post)*1.8f : Position;
+            var edge=AtPost && Building.HasPort(Post) ? Building.Window(Post)+Building.Facing(Post)*1.8f : Position;
             hall.Clear();
             rise.Clear();
             var spot = edge+new Vector2(Mathf.Sin(Key*2.4f),Mathf.Cos(Key*2.4f))*.52f;

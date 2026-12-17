@@ -1426,7 +1426,7 @@ namespace Siltline
                 var shot=shots[i];
                 int lands=shot.LandingTick;
                 bool fire=events.Launch(shot.Tick) && view.ShowsLaunch(shot);
-                bool land=events.Landing(lands);
+                bool land=shot.Strike!=Strike.Pass && events.Landing(lands);
                 if (!fire && !land) continue;
                 var rig=view.ShotRig(shot);
                 var from=view.LaunchPoint(shot,rig,out _);
@@ -1771,14 +1771,8 @@ namespace Siltline
 
         // Sample the tip and its wake on the same clock, with a little lift
         // for the silhouette. Both must meet the original impact on its tick.
-        internal static Vector3 RocketPoint(in Shot shot,float t)
-        {
-            float progress=t*(.64f+.36f*t);
-            var point=Vector3.LerpUnclamped(shot.Muzzle,shot.Impact,progress);
-            float lift=Mathf.Min(1.65f,Vector3.Distance(shot.Muzzle,shot.Impact)*.06f);
-            point.y+=4*lift*t*(1-t);
-            return point;
-        }
+        internal static Vector3 RocketPoint(in Shot shot,float t) =>
+            Vector3.LerpUnclamped(shot.Muzzle,shot.Impact,t)+shot.Bend*(t*(1-t));
 
         void Launch(in Shot shot,Vector3 along,float born)
         {
@@ -1870,7 +1864,7 @@ namespace Siltline
                     if (WallMark(field,shot,size,out var at,out var normal))
                     {
                         if (InView(camera,at)) Breach(at,normal,born,size);
-                        Blast(camera,at+normal*.3f,born,size*.8f,reach);
+                        Blast(camera,at,born,size*.8f,reach);
                     }
                     else Blast(camera,point,born,size,reach);
                     return;
@@ -2328,7 +2322,11 @@ namespace Siltline
         internal bool WallMark(FieldView field,in Shot shot,float size,out Vector3 at,out Vector3 normal)
         {
             int id=shot.WallId;
-            float clearance=field.WallSupport(id,shot.Muzzle,shot.Impact,out at,out normal);
+            at=shot.Impact;
+            normal=shot.WallNormal;
+            if ((uint)id>=(uint)field.WallCount || Mathf.Abs(normal.y)>.01f) return false;
+            float clearance=normal==Vector3.zero ? field.WallSupport(id,shot.Muzzle,shot.Impact,out at,out normal) :
+                field.WallClearance(id,at,normal);
             if (clearance<=0) return false;
             bool small=size==0;
             float radius=small ? .17f : .45f+.4f*size;
@@ -2607,7 +2605,7 @@ namespace Siltline
                     auto=shot.Weapon==Weapon.Autocannon, rocket=shot.Weapon==Weapon.Launcher;
                 float flash=gun ? .065f : cannon ? .19f : auto ? .115f : rocket ? .091f : .076f;
                 const float hullFlash=.21f;
-                bool impact=age>=flight && age<flight+(shot.StruckVehicle>=0 ? hullFlash : FlashLife) && (cannon || auto || rocket);
+                bool impact=shot.Strike!=Strike.Pass && age>=flight && age<flight+(shot.StruckVehicle>=0 ? hullFlash : FlashLife) && (cannon || auto || rocket);
                 bool launch=(age<flight || age<flash || marksman && age<flight+.45f) && view.ShowsLaunch(shot);
                 if (!impact && !launch) continue;
                 var rig=view.ShotRig(shot);

@@ -7,9 +7,8 @@ namespace Siltline
     // the Cannon, the lighter armour's quick-firing gun the Autocannon, and an
     // anti-tank team's shot at a vehicle a Launcher.
     public enum Weapon { Rifle, Marksman, Machinegun, Cannon, Autocannon, Launcher }
-    // What a round struck, for how it looks where it lands: the ground near
-    // its target, the wall of the building they hold, a person or a vehicle.
-    public enum Strike { Ground, Wall, Person, Armor }
+    // A round leaving the field through open air has no landing effect.
+    public enum Strike { Ground, Wall, Person, Armor, Pass }
 
     // The core knocks people off their feet. Fragments and pressure travel
     // farther. A tank's HE shell is the larger charge: it throws fragments at
@@ -55,8 +54,10 @@ namespace Siltline
         internal int Vehicle => Slot<0 ? Shooter : -1;
         // The scenery index keeps wall effects on the intended facade.
         internal readonly int WallId;
+        internal readonly Vector3 WallNormal, Bend;
+        internal readonly bool Anchored;
 
-        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int shooter=-1,bool sniper=false,int wallId=-1,bool blastRound=false,int struckVehicle=-1,int slot=-1)
+        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int shooter=-1,bool sniper=false,int wallId=-1,bool blastRound=false,int struckVehicle=-1,int slot=-1,ShotPath? path=null)
         {
             StruckVehicle=struckVehicle;
             Muzzle=muzzle; Impact=impact; Side=side; Tick=tick; Hit=hit; Seen=seen; Weapon=weapon; Strike=strike;
@@ -64,6 +65,9 @@ namespace Siltline
             Slot=slot;
             Sniper=sniper; BlastRound=blastRound;
             WallId=wallId;
+            WallNormal=path?.Normal ?? default;
+            Anchored=path?.Anchored ?? false;
+            Bend=path?.Bend ?? (weapon==Weapon.Launcher ? ShotPath.Arc(impact-muzzle) : default);
             float span=Vector3.Distance(muzzle,impact);
             FlightTicks=weapon switch
             {
@@ -80,6 +84,7 @@ namespace Siltline
             this=source;
             Muzzle=muzzle;
             Impact=impact;
+            if (!Anchored && Weapon==Weapon.Launcher) Bend=ShotPath.Arc(impact-muzzle);
         }
     }
 
@@ -219,11 +224,13 @@ namespace Siltline
                 {
                     if (!into.Faces(post,start)) return false;
                     point=into.Port(post);
+                    height=into.PortHeight(post)+into.Storey(post);
                 }
                 else if (Vector2.Dot(point-into.Center,delta)>=0) return false;
             }
             if (window!=null && !window.Faces(observer.Post,point)) return false;
-            return map.ClearSight(start,observer.Team.Stats.Eye+observer.FloorHeight,
+            float eye=window!=null ? window.PortHeight(observer.Post) : observer.Team.Stats.Eye;
+            return map.ClearSight(start,eye+observer.FloorHeight,
                 point,height+(into?.Floor ?? 0),window,into);
         }
     }
@@ -315,12 +322,12 @@ namespace Siltline
         {
             get { float range=Range; return range*range; }
         }
-        internal bool WatchingPost => AtPost && Duty is Duty.Holding or Duty.Working;
+        internal bool WatchingPost => AtPost && Building.HasPort(Post) && Duty is Duty.Holding or Duty.Working;
         internal bool Launcher => MemberRole==Role.AntiArmor && !Gunner;
         public bool CanShoot => Target!=null && Mobile && !Team.Isolated && patient==null &&
             !(Serving && Team.Mission!=null || Team.Flight>0 && Team.Leader==this) &&
             Duty is not (Duty.Working or Duty.SeekingShelter or Duty.Returning or Duty.Carrying) &&
-            (!Inside || AtPost && Duty==Duty.Holding) && Helper==null;
+            (!Inside || WatchingPost && Duty==Duty.Holding) && Helper==null;
 
         int nextCover, alarmUntil, readyAt;
         int steadyTicks, pauseUntil, moveUntil, fallBackAt;
@@ -346,7 +353,8 @@ namespace Siltline
         internal bool ReadyToFire(int tick)
         {
             if (!CanShoot || Ducked || Target.Ducked ||
-                Inside && Building.CanAdapt && (tick>=LookUntil || Vector2.Dot(Facing,LookFacing)<.95f))
+                Inside && (Building.CanAdapt || Building.Model=="Bunker") &&
+                (tick>=LookUntil || Vector2.Dot(Facing,LookFacing)<.95f))
             {
                 steadyTicks=0;
                 return false;
@@ -446,7 +454,7 @@ namespace Siltline
 
         internal void Cover(int tick)
         {
-            if (!AtPost) { Ducked=Exposed=false; return; }
+            if (!AtPost || !Building.HasPort(Post)) { Ducked=Exposed=false; return; }
             bool pressed=Strain>=.3f, alert=tick<alarmUntil || pressed;
             bool firing=tick<FireUntil || tick<ThrowUntil;
             bool aiming=Target!=null && Mathf.Max(NextRound,readyAt)-tick<=(pressed ? 3 : 8);
@@ -1139,7 +1147,7 @@ namespace Siltline
                 p.Stance==Stance.Crouch ? 1.02f : 1.38f;
             if (p.Inside) height+=p.FloorHeight;
             else if (Map.CutWeight(at)>1.09f) height+=.42f;
-            return at.World(Map.Elevation(at)+height);
+            return at.World(Map.SightBase(at,p.Inside ? p.Building : null)+height);
         }
 
         // Single shots have a higher chance than each round in a three-shot burst.
@@ -1168,6 +1176,26 @@ namespace Siltline
             float pressure=!launcher && p.DamageTick>=0 && Ticks-p.DamageTick<40 ? .85f : 1-.6f*p.Strain;
             float skill=1+Mathf.Min(p.Experience,80)*.002f;
             return Mathf.Min(.95f,accuracy*size*skill*motion*pressure/(1+.9f*range*range));
+        }
+
+        Vector3 DirectPoint(Person p)
+        {
+            if (!p.AtPost) return Point(p);
+            var b=p.Building;
+            var at=b.Port(p.Post);
+            if (b.CanAdapt) at-=b.Facing(p.Post)*Structure.PortSetback;
+            float height=p.Ducked ? .62f : b.PortHeight(p.Post);
+            return at.World(Map.SightBase(at,b)+p.FloorHeight+height);
+        }
+
+        static Vector3 HullPoint(Person enemy,Vector3 from,Vector3 center)
+        {
+            var half=Routes.WreckSize(enemy.Team.Role);
+            var d=(from-center).Ground();
+            var forward=enemy.Facing;
+            float span=Mathf.Max(Mathf.Abs(Vector2.Dot(d,forward))/half.x,
+                Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(forward)))/half.y);
+            return span<=1 ? center : center+d.World(0)/span;
         }
 
         void Shoot(Person p,Person enemy,float distance)
@@ -1233,35 +1261,48 @@ namespace Siltline
             if (enemy.Velocity.sqrMagnitude>.25f || enemy.DiveUntil>Ticks) chance*=.8f;
             // The order trades accuracy for pressure but never grants immunity.
             bool hit=Roll()<chance*(suppressing ? .2f : 1);
-            var origin=p.ContactPoint(enemy.Aperture);
-            var end=enemy.ContactPoint(origin);
+            var start=DirectPoint(p);
+            var impact=DirectPoint(enemy);
+            var origin=start.Ground();
+            var end=impact.Ground();
             var aim=(end-origin).normalized;
             p.ShotFacing=aim;
             float span=(end-origin).magnitude;
-            var muzzle=Point(p)+(origin-p.Aperture+aim*Mathf.Min(span*.35f,heavy ? 2 : .68f)).World(0);
-            var impact=Point(enemy)+(end-enemy.Aperture).World(0);
+            // A protruding barrel cannot start the shot beyond a nearby corner.
+            var muzzle=p.AtPost ? start : start+aim.World(0)*Mathf.Min(span*.35f,heavy ? 2 : .68f);
+            var path=p.AtPost ? default : ShotPath.First(Map,start,muzzle);
             bool head=hit && enemy.DirectHitCue(Ticks,ref impact);
+            if (hit && !enemy.Team.Stats.Human && (heavy || launcher)) impact=HullPoint(enemy,muzzle,impact);
             if (!hit)
             {
                 // Misses spread wider the further the shot.
                 float spread=Mathf.Min(.7f*span,atWindow ? 2 : 4.7f+distance*.05f);
                 var miss=end+new Vector2(Roll()-.5f,Roll()-.5f)*spread;
                 impact=miss.World(atWindow ? impact.y+Roll()-.5f : Map.Elevation(miss)+.08f);
+                // A miss through an opening keeps going until the next solid.
+                if (atWindow) impact=muzzle+(impact-muzzle).normalized*p.Range;
             }
+            if (path.Wall!=null) muzzle=start;
+            else path=ShotPath.First(Map,muzzle,impact,launcher);
+            bool pass=atWindow && !hit && path.Passed(Map,muzzle);
+            impact=path.Point;
+            if (path.Wall!=null) hit=head=false;
             var role=p.Team.Role;
             var weapon=heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
                 launcher ? Weapon.Launcher :
                 guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
-            var strike=hit ? (enemy.Team.Stats.Human ? Strike.Person : Strike.Armor) : atWindow ? Strike.Wall : Strike.Ground;
+            var strike=hit ? (enemy.Team.Stats.Human ? Strike.Person : Strike.Armor) :
+                path.Wall!=null ? Strike.Wall : pass ? Strike.Pass : Strike.Ground;
             bool vehicle=strike==Strike.Armor && (heavy || launcher);
             Shot ForSide(int side) => new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side==side || Visible(p),
                 weapon,strike,p.Team.Side==side ? p.Team.Id : p.Key,sniper,
-                strike==Strike.Wall ? enemy.Building.Id : -1,tank && p.LastBlast,
-                vehicle ? (enemy.Team.Side==side ? enemy.Team.Id : enemy.Key) : -1,heavy ? -1 : p.Slot);
+                path.Wall?.Id ?? -1,tank && p.LastBlast,
+                vehicle ? (enemy.Team.Side==side ? enemy.Team.Id : enemy.Key) : -1,heavy ? -1 : p.Slot,
+                path);
             var shot=ForSide(1);
             shots.Add(shot);
             if (thornView!=null) thornView.Shots.Add(ForSide(-1));
-            var wall=atWindow ? enemy.Building : null;
+            var wall=path.Wall ?? (hit && atWindow ? enemy.Building : null);
             if (heavy || launcher)
             {
                 travelling.Add((shot,enemy,wall,head));
@@ -1284,7 +1325,6 @@ namespace Siltline
             // occupant does not also take a bite out of the structure.
             if (!suppressing && wall!=null && (heavy || !hit))
                 Damage(wall,charge==BlastCharge.Tank ? .16f : heavy ? .049f : .0002f,impact.Ground());
-            float impactFloor=enemy.FloorHeight;
             if (hit && !enemy.Team.Isolated)
             {
                 bool hull=!enemy.Team.Stats.Human && enemy.Mobile;
@@ -1306,7 +1346,7 @@ namespace Siltline
                     enemy.ImpactWeapon=shot.Weapon;
                 }
             }
-            if (charge!=null)
+            if (charge!=null && shot.Strike!=Strike.Pass)
             {
                 // Skip only a confirmed hit. A miss affects the intended
                 // target just like anybody else at that distance.
@@ -1317,9 +1357,20 @@ namespace Siltline
             const float reach=4;
             // A near miss still affects the contact. Count it only once, even
             // when the contact also falls inside the impact area.
-            bool direct=sniper || suppressing;
+            bool reached=wall==null || hit;
+            if (!reached && enemy.AtPost && enemy.Building==wall)
+            {
+                var offset=DirectPoint(enemy)-impact;
+                reached=offset.sqrMagnitude<reach*reach && Mathf.Abs(offset.y)<FloorTolerance;
+            }
+            bool direct=(sniper || suppressing) && reached;
             bool felt=direct;
             if (direct) enemy.Suppress(from,suppressing ? .42f : hit ? .8f : .46f,Ticks);
+            if (shot.Strike==Strike.Pass)
+            {
+                if (!felt) enemy.Suppress(from,pressure*.5f,Ticks);
+                return;
+            }
             var area=Nearby(impact.Ground(),reach);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
@@ -1330,12 +1381,13 @@ namespace Siltline
                 if (d>=reach*reach) continue;
                 // The sector grid is flat. A wall strike in one room should
                 // not pin the people upstairs or on their way through the hall.
-                if (!heavy && (q.Inside && !q.AtPost || Mathf.Abs(q.FloorHeight-impactFloor)>FloorTolerance)) continue;
+                if (q.Inside && !q.AtPost || wall!=null && q.Inside && q.Building!=wall ||
+                    (wall!=null || q.Inside) && Mathf.Abs(DirectPoint(q).y-impact.y)>FloorTolerance) continue;
                 q.Suppress(from,pressure*(1-d/(reach*reach)),Ticks);
                 felt|=q==enemy;
             }
             // A round that cracks past its target still keeps their head down.
-            if (!felt && !hit) enemy.Suppress(from,pressure*.5f,Ticks);
+            if (!felt && !hit && reached) enemy.Suppress(from,pressure*.5f,Ticks);
         }
 
         bool TryThrow(Person p,Person enemy)

@@ -1585,13 +1585,12 @@ namespace Siltline
                 else if (pose.Ducked) f.HoldUntil=phase;
                 bool up=phase<f.HoldUntil;
                 if (dt>0) f.Rise=Mathf.SmoothDamp(f.Rise,up?1:0,ref f.RiseVelocity,up?.19f:.24f,2.8f,Mathf.Min(dt,.05f));
-                // Window boards narrow the opening, but leave the terrace parapet unchanged.
-                f.Standing=(building.Fortification>0 && !building.IsRoof(pose.Post) ? .22f : .46f)*f.Rise;
+                // Blend the kneeling and standing aim to the actual opening.
+                f.Standing=Mathf.InverseLerp(1.02f,1.38f,building.PortHeight(pose.Post))*f.Rise;
                 var post=building.Post(pose.Post);
-                // Turn with the observer, but keep the feet behind the same sill.
-                var rest=post-building.Facing(pose.Post)*.34f;
+                // The authored post already sits inside the sill, clear of the aisle.
                 var side=Vector2.ClampMagnitude(building.Cover(pose.Post)-post,.13f);
-                var desired=rest+side*(1-f.Rise);
+                var desired=post+side*(1-f.Rise);
                 point=continuous && (f.DisplayPoint.Ground()-desired).sqrMagnitude<1
                     ? Vector2.MoveTowards(f.DisplayPoint.Ground(),desired,dt*.65f) : desired;
             }
@@ -1770,7 +1769,7 @@ namespace Siltline
             if (rig!=null)
             {
                 tip=rig.Muzzle;
-                return rig.LaunchAt(shot.Tick);
+                return Departure(shot,rig.LaunchAt(shot.Tick),ref tip);
             }
             int id=shot.Shooter,slot=shot.Slot;
             if (id<0 || slot<0 || !shot.Seen && !RevealEnemies) return tip;
@@ -1786,7 +1785,19 @@ namespace Siltline
             ref var saved=ref samples[shot.Tick%samples.Length];
             if (!FiringPoint(f,out tip)) tip=saved.Stamp==shot.Tick+1 ? saved.Point : shot.Muzzle;
             if (saved.Stamp!=shot.Tick+1) saved=(shot.Tick+1,tip);
-            return saved.Point;
+            return Departure(shot,saved.Point,ref tip);
+        }
+
+        static Vector3 Departure(in Shot shot,Vector3 posed,ref Vector3 tip)
+        {
+            if (!shot.Anchored) return posed;
+            // Advance along the verified lane only. Re-aiming from a moving
+            // barrel can cross the jamb or put the flash beyond a close wall.
+            var d=shot.Impact-shot.Muzzle;
+            if (Vector3.Dot(shot.Impact-tip,d)<=0) tip=shot.Muzzle;
+            if (shot.Weapon==Weapon.Launcher) return shot.Muzzle;
+            float t=Vector3.Dot(posed-shot.Muzzle,d)/Mathf.Max(.0001f,d.sqrMagnitude);
+            return t>0 && t<1 ? shot.Muzzle+d*t : shot.Muzzle;
         }
 
         bool FiringPoint(Figure f,out Vector3 point)
@@ -1794,16 +1805,14 @@ namespace Siltline
             if (f.LastRoom>=0 && f.LastPost>=0)
             {
                 var room=buildings[f.LastRoom];
-                // Fixed works use the same local sockets as Art/works.py.
-                // TransformPoint applies both placement yaw and footprint scale.
                 if (room.Data.Model=="MGNest")
                 {
-                    point=room.Body.TransformPoint(0,1.295f,1.85f);
+                    point=room.Body.TransformPoint(0,room.Data.PortHeight(f.LastPost),1.85f);
                     return true;
                 }
-                if (room.Data.Model=="Bunker" && f.LastPost<3)
+                if (room.Data.Model=="Bunker" && room.Data.HasPort(f.LastPost))
                 {
-                    point=room.Body.TransformPoint((1-f.LastPost)*1.05f,.78f,1.84f);
+                    point=room.Data.Port(f.LastPost).World(room.Body.position.y+room.Data.Floor+room.Data.PortHeight(f.LastPost));
                     return true;
                 }
             }
@@ -1830,7 +1839,7 @@ namespace Siltline
             var local=HullFace(hull,body.InverseTransformPoint(from),out normal);
             local.y=Mathf.Min(local.y,f.Vehicle.TailLight.y);
             normal=body.TransformDirection(normal);
-            at=body.TransformPoint(local)+normal*.035f;
+            if (!shot.Anchored) at=body.TransformPoint(local)+normal*.035f;
             return f.Vehicle;
         }
 

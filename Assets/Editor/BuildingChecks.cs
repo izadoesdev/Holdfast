@@ -21,6 +21,7 @@ namespace Siltline.Editor
             ContactWatch(1);
             ContactWatch(-1);
             StairOrders();
+            BunkerWatch();
             report.Add(PostRing());
             report.Add(Placeable());
             report.Add(Reasons());
@@ -53,6 +54,14 @@ namespace Siltline.Editor
                     "window did not distinguish an open angle from a solid jamb");
             }
             Require(roof>=0,"missing terrace");
+            house.Fortification=Structure.Fortified;
+            Require(house.PortHeight(0) is >1.16f and <1.32f && house.PortHeight(roof)>1.32f,
+                "boards blocked the street lookout or lowered the parapet watch");
+            var barn=new Structure(1,"Barn","Barn",new Vector2(70,40),0,4,routes);
+            Require(barn.PortHeight(0)>1.245f,"barn aim under the sill");
+            barn.Fortification=Structure.Fortified;
+            Require(barn.PortHeight(0) is >1.48f and <1.64f && barn.PortHeight(barn.Capacity-1)<1.48f,
+                "barn aim missed the boarded cut or the unboarded door sash");
             var approach=house.Port(roof)+house.Facing(roof)*20;
             house.Integrity=.2f;
             Require(!house.Faces(roof,approach) && house.Overhead==Structure.RoofLevel,
@@ -167,12 +176,17 @@ namespace Siltline.Editor
             }
             Require(p.Hold(map,house,1) && house.IsRoof(p.Post),"missing terrace route");
             int roof=p.Post;
-            WalkUntil(()=>p.Lift>Structure.Upstairs+.5f);
+            WalkUntil(()=>p.Lift>Structure.RoofLevel-.6f);
+            var point=house.Port(roof)+house.Facing(roof)*18+Vector2.right*8;
             p.Wound(false,tick);
+            p.Hear(new Sighting(40,tick,"Visitor",point,-house.Facing(roof),Role.Line));
             p.ReceiveAid(1);
             WalkUntil(()=>p.AtPost);
-            Require(p.WatchingPost && p.Post==roof,"aid on a flight left a resting lookout");
-            var point=house.Port(roof)+house.Facing(roof)*18;
+            Require(p.WatchingPost && p.Post==roof && p.NextCheck==tick+1,"aid on a flight left a resting lookout");
+            int settle=tick+18;
+            WalkUntil(()=>tick>=settle);
+            Require(p.Target==null && p.HasNews(tick) && Vector2.Dot(p.Facing,(point-p.Aperture).normalized)>.99f,
+                "recovered lookout lost the report or acquired through fog");
             var guest=new Section(1,1,Role.Line,"Visitor",point,-1,map,40).Leader;
             guest.Position=point;
             Require(new Look(p,tick).Sees(map,guest),"no roof view");
@@ -198,6 +212,47 @@ namespace Siltline.Editor
             WalkUntil(()=>!p.Inside);
             Require(house.Holders[roof]==null && p.Lift==0 && p.Post<0 && map.Routes.Free(p.Position,Travel.Foot),
                 "loss of roof access stranded the climber");
+        }
+
+        static void BunkerWatch()
+        {
+            var (map,_)=WatchHouse();
+            var b=new Structure(map.Structures.Count,"Bunker","Watch",new Vector2(210,240),0,3,map.Routes,map.Yard);
+            var crew=new Section(0,1,Role.Line,"Crew",b.Door,-1,map,10).People;
+            int tick=0;
+            void Step()
+            {
+                ++tick;
+                for (int i=0;i<5;i++)
+                    if (crew[i].Building==b) crew[i].Step(map,tick);
+            }
+            for (int i=0;i<5;i++)
+            {
+                crew[i].Position=crew[i].Previous=b.Door;
+                Require(crew[i].Hold(map,b,1),"bunker entry refused");
+            }
+            for (int i=0;i<160;i++) Step();
+            var gun=b.Holders[1];
+            var rear=b.Holders[3];
+            var point=b.Port(1)+b.Facing(1)*19+Vector2.right*7;
+            Require(gun.OnGun && Mathf.Abs(b.ToLocal(b.Port(1)).x)<.01f && new Look(gun,tick).Sees(map,point,1.59f),
+                "gunner missed the centre slit");
+            for (int i=0;i<5;i++)
+                Require(b.Holders[i].AtPost && !b.Faces(i,b.Center+Vector2.right*20) &&
+                    new Look(b.Holders[i],tick).Sees(map,point,1.59f)==(i<3),"bunker exposed a solid wall or rear seat");
+            gun.Wound(true,tick);
+            Step();
+            Require(b.Holders[1]==gun && rear.AtPost,"relief displaced an occupied seat");
+            gun.LeaveRoom(map);
+            rear.Hear(new Sighting(40,tick,"Approach",point,-b.Facing(1),Role.Line));
+            Step();
+            Require(!rear.AtPost && !rear.WatchingPost && b.Holders[3]==rear,"relief skipped the hall");
+            for (int i=0;i<70 && !rear.AtPost;i++) Step();
+            Require(rear.OnGun && rear.NextCheck==tick+1 && b.Holders[3]==null && b.Holders[4]==crew[4],
+                "bunker relief lost the gun or moved both reserves");
+            for (int i=0;i<12;i++) Step();
+            Require(rear.Target==null && rear.HasNews(tick) && Vector2.Dot(rear.Facing,(point-rear.Aperture).normalized)>.99f &&
+                new Look(rear,tick).Sees(map,point,1.59f),"replacement failed to watch the reported approach");
         }
 
         static Structure Raise(Skirmish game,Works type,Vector2 near)

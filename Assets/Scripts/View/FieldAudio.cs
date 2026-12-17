@@ -307,7 +307,11 @@ namespace Siltline
                 // the attack at the very same screen position.
                 if (!heavy) separation=Mathf.Lerp(.2f,1,Mathf.Clamp01((closest-start).sqrMagnitude/25));
             }
-            else Anonymous(report,Strength(Weapon.Rifle),0);
+            else
+            {
+                Anonymous(report,Strength(Weapon.Rifle),0);
+                if (shot.Strike==Strike.Pass) return;
+            }
 
             // Choose the moving layer from the public cue. An unseen source
             // still has only the ordinary anonymous snap at its landing.
@@ -356,6 +360,7 @@ namespace Siltline
 
         void Landed(FieldCamera rig,in Shot shot)
         {
+            if (shot.Strike==Strike.Pass) return;
             var end = shot.Impact.Ground();
             bool armor = shot.Strike == Strike.Armor, wall = shot.Strike == Strike.Wall;
             bool heavy = shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
@@ -370,7 +375,7 @@ namespace Siltline
 
             // Small details recede sooner than reports. Hard surfaces may
             // throw a short after-ring; its side is independent of the shooter.
-            var cue=Locate(rig,end,Landing,heavy ? shot.Impact.y : null);
+            var cue=Locate(rig,end,Landing,shot.Impact.y);
             float detail=RangeGain(cue.Ground);
             cue.Sound=armor ? "Plate" : wall ? "Chip" : "Thud";
             cue.Gain=cue.ListenerGain*(detail*(armor ? .47f : wall ? .38f : .29f));

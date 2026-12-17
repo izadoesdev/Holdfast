@@ -993,7 +993,8 @@ namespace Siltline
             Duty = !Inside ? Duty.Resting : AtPost ? Duty.Holding : Duty.Moving;
             // A walking casualty may have rested before the final dose.
             needsInjuryRest=!Inside;
-            if (!Inside)
+            if (Inside) nextResponse=0;
+            else
             {
                 // The helper can finish after the patient's turn.
                 RestAfterInjury(TreatedAt);

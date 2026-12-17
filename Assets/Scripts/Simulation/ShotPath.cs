@@ -8,6 +8,7 @@ namespace Siltline
     {
         internal Structure Wall;
         internal Vector3 Normal, Point, Bend;
+        internal bool Anchored;
         float time;
         Vector3 start, delta;
 
@@ -31,7 +32,8 @@ namespace Siltline
             {
                 var off=b.Center-a;
                 var near=off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse);
-                // Include the boards outside the shell.
+                // A posed barrel or moving hull can shift a clear line into a corner.
+                if (near.sqrMagnitude<(b.Half+Vector2.one*2).sqrMagnitude) path.Anchored=true;
                 if (near.sqrMagnitude>(b.Half+Vector2.one*.1f).sqrMagnitude) continue;
                 path.Trace(map,b,from,to);
             }
@@ -45,6 +47,33 @@ namespace Siltline
             return path;
         }
 
+        // A miss at a window can emerge over open ground, or leave the map
+        // without landing. Only follow it as far as the first wall.
+        internal bool Passed(Battlefield map,Vector3 from)
+        {
+            var d=Point-from;
+            int steps=Mathf.Max(1,Mathf.CeilToInt(d.Ground().magnitude*2));
+            for (int i=1;i<=steps;i++)
+            {
+                var p=from+d*((float)i/steps);
+                bool outside=!map.Size.Inside(p.Ground());
+                if (!outside && p.y>map.Elevation(p.Ground())) continue;
+                float lo=(i-1f)/steps, hi=(float)i/steps;
+                for (int n=0;n<7;n++)
+                {
+                    float t=(lo+hi)*.5f;
+                    var q=from+d*t;
+                    if (map.Size.Inside(q.Ground()) && q.y>map.Elevation(q.Ground())) lo=t;
+                    else hi=t;
+                }
+                Point=from+d*lo;
+                Wall=null;
+                Normal=default;
+                return outside;
+            }
+            return Wall==null;
+        }
+
         void Trace(Battlefield map,Structure b,Vector3 from,Vector3 to)
         {
             if (b.Model=="Outpost") return; // Open trench ring.
@@ -55,7 +84,9 @@ namespace Siltline
             if (b.Collapsed || !b.CanAdapt)
             {
                 float top=b.Collapsed ? 1.1f : b.Model=="Ruin" ? 2 : b.Model=="MGNest" ? 1.08f : 1.3f;
-                Box(b,-h.x,-1,-h.y,h.x,top,h.y);
+                // The bunker gun sockets protrude beyond the 1.795 m front wall.
+                float front=!b.Collapsed && b.Model=="Bunker" ? 1.795f*Blueprint.ModelScale(b.Model) : h.y;
+                Box(b,-h.x,-1,-h.y,h.x,top,front);
                 return;
             }
 
