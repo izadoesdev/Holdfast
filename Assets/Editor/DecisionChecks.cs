@@ -2231,9 +2231,9 @@ namespace Siltline.Editor
             float closest=float.PositiveInfinity;
             // Red Salt puts the yards 1.28 km apart. Require all three stops
             // and a real attack on time, then allow the pair its final march.
-            const int advance=603*Production.TicksPerSecond;
+            int advance=game.Ticks+603*Production.TicksPerSecond;
             int limit=advance;
-            for (int i=0;i<limit && game.Winner==0;++i)
+            while (game.Ticks<limit && game.Winner==0)
             {
                 game.Tick();
                 if (game.LastCommandTick==game.Ticks)
@@ -2243,11 +2243,11 @@ namespace Siltline.Editor
                         responded|=order.Reason=="Defend the base";
                         resumed|=responded && order.Reason=="Form up";
                     }
-                if (i%20!=0) continue;
+                if ((advance-game.Ticks)%Production.TicksPerSecond!=0) continue;
                 foreach (var team in game.Teams(-1))
                     if (team.Role==Role.Line && !team.Safe && team.Leader.Mobile)
                         closest=Mathf.Min(closest,Vector2.Distance(team.Position,alder));
-                if (i==advance-20 && closest>=48)
+                if (game.Ticks==advance && closest>=48)
                 {
                     var operations=game.Resident.Operations;
                     float leg=0;
@@ -2256,7 +2256,9 @@ namespace Siltline.Editor
                     Require(resumed && game.Resident.Secured==3 && closest<leg &&
                         operations[^1].Objective==alder && !operations[^1].Failed,
                         $"No attack beyond the third checkpoint by {game.Seconds:F0}s, nearest Line {closest:F1} m");
-                    limit+=Mathf.CeilToInt(leg/Profile.Roster[(int)Role.Guard].Speed/Skirmish.Step);
+                    // A probe sends the smaller group ahead before the Line moves.
+                    // Allow one attack from its actual start, including that probe.
+                    limit=operations[^1].Start+Commander.AdvanceTicks;
                 }
                 if (closest>=48) continue;
                 Require(resumed && game.Resident.Secured==3,"Skipped local response, regrouping or checkpoint progression");

@@ -12,10 +12,10 @@ namespace Siltline.Editor
         internal static string Pacing()
         {
             var results=new StringBuilder();
-            var rules=new MatchRules(BattleMode.Holdout,minutes:5);
-            foreach (District district in Enum.GetValues(typeof(District)))
+            foreach (Faction rival in Enum.GetValues(typeof(Faction)))
             {
-                var game=new Skirmish(Vale.Load(district),rules,17);
+                var rules=new MatchRules(BattleMode.Holdout,minutes:5,thornFaction:rival);
+                var game=new Skirmish(Vale.Load(),rules,17);
                 int first=-1;
                 while (game.Winner==0 && game.EvacuationRun==1 && first<0)
                 {
@@ -25,8 +25,8 @@ namespace Siltline.Editor
                             first=game.Ticks;
                 }
                 if (first<0 || game.Resident.Operations.Count==0)
-                    throw new InvalidOperationException($"{district} first pickup went unopposed at West Wells");
-                results.Append($" {district} first attackers entered West Wells at {first*Skirmish.Step:F1}s.");
+                    throw new InvalidOperationException($"{rival} first pickup went unopposed at West Wells");
+                results.Append($" {rival} first attackers entered West Wells at {first*Skirmish.Step:F1}s.");
             }
             return results.ToString();
         }

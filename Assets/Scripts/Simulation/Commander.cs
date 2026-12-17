@@ -191,6 +191,7 @@ namespace Siltline
         int escort=-1;
         readonly List<Group> escorted=new(4);
         const int MemberLimit=24;
+        internal const int AdvanceTicks=270*Production.TicksPerSecond;
         readonly Dictionary<int,int> avoidBuildings=new();
         // Site indices are stable. Positive keys are reported bases, negative
         // keys our own sites (both one-based); zero is a public map visit.
@@ -2568,7 +2569,7 @@ namespace Siltline
                 if (guard!=null && arrived<0) arrived=tick;
             }
             bool timedOut=arrived<0
-                ? tick-launched>(flank>=0 ? 7200 : 5400) || (!diversion.HasValue && tick-progressAt>=1400)
+                ? tick-launched>(flank>=0 ? 7200 : AdvanceTicks) || (!diversion.HasValue && tick-progressAt>=1400)
                 : objectiveKey!=0 && (tick-arrived>=2400 || distance>22 && tick-progressAt>=1400);
             if (left*10 < strength*6 || timedOut)
             {
