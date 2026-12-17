@@ -1778,6 +1778,11 @@ namespace Siltline
             // A ground burst sits on the excavated surface. Clear the rounding of bed plus cut.
             if (building==null && charge==BlastCharge.Mortar) origin.y+=.01f;
             var sourceRoom=building is { CanAdapt:true, Collapsed:false } && building.Contains(origin.Ground()) ? building : null;
+            // A built gun position can share a sight cell with a burst just outside its face.
+            if (sourceRoom==null)
+                foreach (var work in Map.ShotCandidates(at,at))
+                    if (work.Model is "Bunker" or "MGNest" && !work.Collapsed && work.Contains(at,.1f))
+                    { sourceRoom=work; break; }
             // Both sides' vehicles and wrecks can screen a burst, regardless of the intended target.
             var reach=Vector2.one*charge.PressureRadius;
             var hulls=ShotHulls(at-reach,at+reach);
@@ -1808,7 +1813,7 @@ namespace Siltline
                 var away=d2>.000001f ? delta.normalized : -p.Facing;
                 if (!human)
                 {
-                    if (!CrossesHull(p.Position.World(body),p)) BlastVehicle(charge,origin,side,p,d,body);
+                    if (!CrossesHull(p.Position.World(body),p)) BlastVehicle(charge,origin,side,p,d,body,sourceRoom);
                     continue;
                 }
                 BlastPerson(charge,at,side,p,d,away,OpenToBlast(p,room,body));
@@ -1852,11 +1857,14 @@ namespace Siltline
                 }
                 if (CrossesHull(end)) return false;
                 if (room!=null && room==building) return true;
-                // Only exempt a footprint from the terrain trace after testing the actual walls.
-                if (sourceRoom!=null && ShotPath.Crosses(Map,sourceRoom,origin,end)) return false;
-                return Map.ClearViewAt(origin.Ground(),origin.y,end.Ground(),end.y,from:sourceRoom,into:room);
+                return BlastLine(origin,end,sourceRoom,room);
             }
         }
+
+        // Only exempt a footprint from the terrain trace after testing the actual walls.
+        bool BlastLine(Vector3 origin,Vector3 end,Structure source,Structure room=null) =>
+            (source==null || source==room || !ShotPath.Crosses(Map,source,origin,end)) &&
+            Map.ClearViewAt(origin.Ground(),origin.y,end.Ground(),end.y,from:source,into:room);
 
         void BlastPerson(BlastCharge charge,Vector2 at,int side,Person p,float distance,Vector2 away,
             bool clear=true,bool direct=false,bool head=false)
@@ -1901,13 +1909,13 @@ namespace Siltline
                 p.KnockDown(Map,away,impulse*charge.Scale*.62f*Mathf.Sqrt(exposure),Ticks);
         }
 
-        void BlastVehicle(BlastCharge charge,Vector3 origin,int side,Person p,float distance,float body)
+        void BlastVehicle(BlastCharge charge,Vector3 origin,int side,Person p,float distance,float body,Structure source)
         {
             bool armored=Profile.Armored(p.Team.Role);
             if (charge==BlastCharge.Autocannon && armored) return;
             float range=charge==BlastCharge.Grenade || charge==BlastCharge.Autocannon ? charge.FragmentRadius :
                 armored ? 2.5f : 8;
-            if (distance>=range || !Map.ClearViewAt(origin.Ground(),origin.y,p.Position,body)) return;
+            if (distance>=range || !BlastLine(origin,p.Position.World(body),source)) return;
             if (charge==BlastCharge.Grenade)
             {
                 if (armored || Roll()<(distance<2 ? .96f : .68f)) p.Wound(false,Ticks,Of(side));

@@ -1521,9 +1521,14 @@ namespace Siltline.Editor
             {
                 var game=new Skirmish(flat);
                 var map=game.Map;
-                var house=bunker ? new Structure(game.Structures.Count,"Bunker",null,new Vector2(210,211),31,4,
-                    map.Routes,map.Yard) : game.Structures[0];
-                if (bunker) map.Structures.Add(house);
+                var house=game.Structures[0];
+                if (bunker)
+                {
+                    // The front wall and the ground just beyond it occupy the same sight cell.
+                    var site=new Vector2(210.5f,211.4f);
+                    game.Complete(new Assignment { Type=Works.Bunker,Side=-1,Start=site,End=site });
+                    house=game.Structures[^1];
+                }
                 var squad=game.StageCheck(-1,Role.Line,house.Door).People;
                 var guard=squad[bunker ? 1 : 0];
                 if (bunker) Check(house.Reserve(squad[0],map)==0,"missing side slit");
@@ -1541,8 +1546,11 @@ namespace Siltline.Editor
                     (stop.At(Grenade.Flight/2).Ground()-Vector2.Lerp(from,low,.5f)).sqrMagnitude<.00001f &&
                     stop.At(Grenade.Flight)==stop.Landing && stop.At(stop.Explosion)==stop.Landing,
                     house.Model+" moved the arc or passed a grenade through solid cover");
+                var outside=squad[2];
+                outside.Previous=outside.Position=stop.Landing.Ground()+face*1.1f;
                 game.Blast(stop,room);
                 Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"a low burst reached through the sill");
+                Check(!outside.Mobile || outside.DiveUntil>game.Ticks,"the same wall shielded the exposed side");
 
                 var high=guard.Aperture-face*(bunker ? 2.8f : 2.1f);
                 var open=game.GrenadeFlight(thrower,guard,high,out room);
