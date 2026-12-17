@@ -842,7 +842,7 @@ def materials(folder):
         # Keep short blades and stones legible after mip filtering at command scale.
         color=color**contrast*(1+np.clip(-normal[:,:,0]*.72+normal[:,:,1]*.36,-.52,.52))[:,:,None]
         color/=np.sqrt((color**2).mean(axis=(0,1)))
-        image(color*136).resize((512,512),Image.Resampling.LANCZOS).save(OUT/f"{tile}.png")
+        image(color*136).resize((512,512),Image.Resampling.LANCZOS).save(hud.FIELD/f"{tile}.png")
 
 
 def saturate(a):
@@ -1268,11 +1268,11 @@ def bake():
         return slope/slope.std()
     glint=ripple(29,107)*(.74+.46*patch(5))+.32*patch(12)
     curl=ripple(21,63).T
-    image(np.stack([124+glint*26,137+curl*17,142+curl*34],axis=2)).save(OUT/"Grit.png")
+    image(np.stack([124+glint*26,137+curl*17,142+curl*34],axis=2)).save(hud.FIELD/"Grit.png")
     y,x = np.mgrid[-1:1:512j,-1:1:512j]
     alpha=.91-np.hypot(x,y)+patch(5)*.27+patch(12)*.16+patch(28)*.11+patch(64)*.06
     alpha*=np.clip((.97-np.hypot(x,y))*5,0,1)
-    image(255*np.sqrt(np.clip(alpha,0,1))).save(OUT/"Vapour.png")
+    image(255*np.sqrt(np.clip(alpha,0,1))).save(hud.FIELD/"Vapour.png")
 
 
 if __name__=="__main__":
