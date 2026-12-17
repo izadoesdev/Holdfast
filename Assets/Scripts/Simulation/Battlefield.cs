@@ -946,7 +946,7 @@ namespace Siltline
         }
 
         // Room floors stay level across a slope. Callers supply the floor and storey.
-        float SightBase(Vector2 point,Structure room) =>
+        internal float SightBase(Vector2 point,Structure room) =>
             room is { CanAdapt:true } ? Natural(room.Center) : Elevation(point);
 
         // Trace from the lower end so terrain and haze agree on the return view.

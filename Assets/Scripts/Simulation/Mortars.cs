@@ -500,8 +500,7 @@ namespace Siltline
                 if (!b.Collapsed && b.Contains(at))
                 {
                     building=b;
-                    float ground=b.CanAdapt ? Map.Natural(b.Center) : Map.Elevation(at);
-                    return at.World(ground+b.Floor+b.Overhead);
+                    return at.World(Map.SightBase(at,b)+b.Floor+b.Overhead);
                 }
             building=null;
             return at.World(Map.Elevation(at));

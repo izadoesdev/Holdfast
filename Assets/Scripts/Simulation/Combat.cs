@@ -1358,7 +1358,7 @@ namespace Siltline
             at=Map.Size.Clamp(at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(.8f+Roll()*3.8f));
             var building=enemy.Inside && enemy.Building.Contains(at) ? enemy.Building : null;
             p.Team.NextAreaEvent=Ticks+400+KeyDelay(p);
-            var landing=at.World(Map.Elevation(at)+(building!=null ? enemy.FloorHeight : 0)+.12f);
+            var landing=at.World(Map.SightBase(at,building)+(building!=null ? enemy.FloorHeight : 0)+.12f);
             var round=new Grenade(Point(p),landing,p.Team.Side,Ticks);
             var other=Picture(-round.Side);
             bool spotted=other!=null && Visible(p);
@@ -1411,6 +1411,7 @@ namespace Siltline
             var at=impact.Ground();
             // Trace from the incoming side of the surface. Keep range and push at the contact.
             var origin=building!=null && muzzle.HasValue ? Vector3.MoveTowards(impact,muzzle.Value,.1f) : impact;
+            var sourceRoom=building is { CanAdapt:true, Collapsed:false } && building.Contains(origin.Ground()) ? building : null;
             float reach2=charge.PressureRadius*charge.PressureRadius;
             var area=Nearby(at,charge.PressureRadius);
             for (int y=area.yMin;y<area.yMax;y++)
@@ -1422,9 +1423,9 @@ namespace Siltline
                 float d2=delta.sqrMagnitude;
                 if (d2>=reach2) continue;
                 var room=p.Inside ? p.Building : null;
-                float floor=(room is { CanAdapt:true } ? Map.Natural(room.Center) : Map.Elevation(p.Position))+p.FloorHeight;
+                float floor=Map.SightBase(p.Position,room)+p.FloorHeight;
                 bool human=p.Team.Stats.Human;
-                float body=floor+(!human ? 1.5f : p.Stance==Stance.Prone ? .37f : .8f);
+                float body=floor+(!human ? 1.5f : p.Stance==Stance.Prone ? .37f : p.AtPost && !p.Ducked ? 1.02f : .8f);
                 float dy=impact.y-body;
                 if (d2+dy*dy>=reach2) continue;
                 float d=Mathf.Sqrt(d2+dy*dy);
@@ -1433,19 +1434,31 @@ namespace Siltline
                     BlastVehicle(charge,origin,side,p,d,body);
                     continue;
                 }
-                bool clear=room==null ? Map.ClearViewAt(origin.Ground(),origin.y,p.Position,body) :
-                    room==building && OpenToBlast(charge,p,impact.y-floor);
+                bool clear=OpenToBlast(p,room,body);
                 BlastPerson(charge,at,side,p,d,d2>.000001f ? delta.normalized : -p.Facing,clear);
             }
-        }
 
-        static bool OpenToBlast(BlastCharge charge,Person p,float height)
-        {
-            // A plunging round can break into the top room. The deck below it still shields the next.
-            if (charge==BlastCharge.Mortar)
-                return !p.Building.TwoStorey || p.Lift>=(p.Building.HasTerrace ? Structure.RoofLevel : Structure.Upstairs);
-            if (charge==BlastCharge.Grenade) return Mathf.Abs(height-.12f)<=FloorTolerance;
-            return p.AtPost && height>=0 && height<Structure.Upstairs;
+            bool OpenToBlast(Person p,Structure room,float body)
+            {
+                if (struck?.Driver?.BlocksStep(at,p.Position)==true) return false;
+                var end=p.Position.World(body);
+                if (room!=null)
+                {
+                    // A bomb can break into the top room. The deck below still shields the next.
+                    if (room==building && charge==BlastCharge.Mortar)
+                    {
+                        if (room.TwoStorey && p.Lift<(room.HasTerrace ? Structure.RoofLevel : Structure.Upstairs)) return false;
+                        return !room.CanAdapt || !ShotPath.Crosses(Map,room,at.World(body),end);
+                    }
+                    if (room!=building && room.Model!="Outpost" &&
+                        (!room.CanAdapt || !p.AtPost || p.Ducked || !room.Faces(p.Post,at))) return false;
+                    if (room.CanAdapt && ShotPath.Crosses(Map,room,origin,end)) return false;
+                    if (room==building) return true;
+                }
+                // Only exempt a footprint from the terrain trace after testing the actual walls.
+                if (sourceRoom!=null && ShotPath.Crosses(Map,sourceRoom,origin,end)) return false;
+                return Map.ClearViewAt(origin.Ground(),origin.y,p.Position,body,from:sourceRoom,into:room);
+            }
         }
 
         void BlastPerson(BlastCharge charge,Vector2 at,int side,Person p,float distance,Vector2 away,

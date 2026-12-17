@@ -32,6 +32,8 @@ namespace Siltline.Editor
             ShellImpacts(flat,start);
             ShellSurfaces(flat);
             ShellCover(flat,start);
+            ShellWindow(flat);
+            HullBlast(flat,start);
             BlastRecovery(flat,start);
             Priorities(flat,start);
             OpenGround(flat,start);
@@ -760,6 +762,61 @@ namespace Siltline.Editor
                 "trench failed to screen fragments or erased pressure");
             game.Detonate(at,1);
             Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"bomb on the trench floor was screened by its own bank");
+        }
+
+        static void ShellWindow(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            var house=game.Structures[0];
+            var guard=game.StageCheck(-1,Role.Line,house.Door).Leader;
+            guard.Position=guard.Previous=house.Door;
+            Check(guard.Hold(game.Map,house,1),"window guard could not reserve a place");
+            for (int t=1;t<=400 && !guard.AtPost;t++) guard.Step(game.Map,t);
+            Check(guard.AtPost,"window guard did not arrive");
+            var face=house.Facing(guard.Post);
+            var port=house.Port(guard.Post);
+            float floor=game.Map.Natural(house.Center)+guard.FloorHeight;
+            var muzzle=(port+face*12).World(floor+1.3f);
+            var sill=new Shot(muzzle,port.World(floor+.35f),1,0,false,true,Weapon.Cannon,Strike.Wall,wallId:house.Id,blastRound:true);
+            game.Impact(sill,guard,house,false);
+            Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"fragments passed through the sill");
+            var other=house.ToLocal(guard.Position);
+            other.x=-other.x;
+            var across=house.ToWorld(other).World(floor+1.3f);
+            var partition=new Shot(across+Vector3.up,across,1,0,false,true,Weapon.Cannon,Strike.Wall,wallId:house.Id,blastRound:true);
+            game.Impact(partition,guard,house,false);
+            Check(guard.Injuries==0 && guard.DiveUntil==0,"fragments crossed an intact partition on the same floor");
+            var outside=(port+face*.65f).World(floor+1.3f);
+            var exposed=new Shot(muzzle,outside,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
+            game.Impact(exposed,guard,null,false);
+            Check(guard.Injuries==1,"the open window shielded its exposed guard");
+        }
+
+        static void HullBlast(Vale flat,Vector2 at)
+        {
+            foreach (var role in new[]{Role.Tank,Role.Hauler})
+            {
+                var game=new Skirmish(flat);
+                game.StageEncounter(0);
+                var hull=game.StageCheck(-1,role,at).Leader;
+                hull.Facing=Vector2.right;
+                hull.NextRound=int.MaxValue;
+                var squad=game.StageCheck(1,Role.Line,at-Vector2.right*12).People;
+                foreach (var p in squad) p.NextRound=int.MaxValue;
+                game.Tick();
+                float half=Routes.WreckSize(role).y;
+                var face=hull.Position+Vector2.up*half;
+                var near=squad[0];
+                var behind=squad[1];
+                near.Previous=near.Position=face+Vector2.up;
+                behind.Previous=behind.Position=hull.Position-Vector2.up*(half+1);
+                var point=face.World(game.Map.Elevation(face)+1.4f);
+                var hit=new Shot(point+Vector3.forward*18,point,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,blastRound:true);
+                game.Impact(hit,hull,null,false);
+                Check(hull.Injuries==(role==Role.Tank ? 2 : 1) && hull.DamageTick==game.Ticks &&
+                    hull.ImpactWeapon==Weapon.Cannon && near.InjuryTick==game.Ticks &&
+                    behind.Injuries==0 && behind.Strain<near.Strain,role+" lost the hull reaction or exposed the wrong side");
+            }
         }
 
         static void BlastRecovery(Vale flat,Vector2 at)
