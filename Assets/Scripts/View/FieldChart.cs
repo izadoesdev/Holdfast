@@ -180,7 +180,7 @@ namespace Siltline
             var north=chart.min+new Vector2(11,11);
             if (!ExpandedMap) Dot(north,17,Fade(ink,.84f));
             Icon(24,north.x-6,north.y-6,12,white);
-            reserved.Clear();
+            ClearReservations();
             var inside=new Rect(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
             if (ExpandedMap && layer!=MapLayer.Field)
             {
@@ -560,10 +560,51 @@ namespace Siltline
 
         // The map reuses the label reservations before tooltips are drawn.
         readonly List<Rect> fieldPanels=new(8);
-        bool Clear(Rect r,bool panelsOnly=false)
+        readonly Dictionary<(int x,int y),int> reservedCells=new(128);
+        readonly List<(Rect box,int next)> reservedEntries=new(256);
+        int indexedRects;
+
+        void ClearReservations()
         {
-            var obstacles=panelsOnly ? fieldPanels : reserved;
-            for(int i=0;i<obstacles.Count;i++) if (obstacles[i].Overlaps(r)) return false;
+            reserved.Clear();
+            reservedCells.Clear();
+            reservedEntries.Clear();
+            indexedRects=0;
+        }
+
+        bool Clear(Rect box,bool panelsOnly=false)
+        {
+            if (panelsOnly || reserved.Count<=24)
+            {
+                var obstacles=panelsOnly ? fieldPanels : reserved;
+                for (int i=0;i<obstacles.Count;i++) if (obstacles[i].Overlaps(box)) return false;
+                return true;
+            }
+
+            // Markers append during placement. Index only new reservations.
+            const int cell=80;
+            while (indexedRects<reserved.Count)
+            {
+                var r=reserved[indexedRects++];
+                for (int y=(int)r.y/cell;y<=(int)r.yMax/cell;y++)
+                for (int x=(int)r.x/cell;x<=(int)r.xMax/cell;x++)
+                {
+                    reservedCells.TryGetValue((x,y),out int head);
+                    reservedEntries.Add((r,head));
+                    reservedCells[(x,y)]=reservedEntries.Count;
+                }
+            }
+            for (int y=(int)box.y/cell;y<=(int)box.yMax/cell;y++)
+            for (int x=(int)box.x/cell;x<=(int)box.xMax/cell;x++)
+            {
+                if (!reservedCells.TryGetValue((x,y),out int head)) continue;
+                while (head!=0)
+                {
+                    var entry=reservedEntries[head-1];
+                    if (entry.box.Overlaps(box)) return false;
+                    head=entry.next;
+                }
+            }
             return true;
         }
 
@@ -1031,7 +1072,6 @@ namespace Siltline
                 houseBox=MeasureHouse(convert);
                 fieldPanels.Add(houseBox);
             }
-            reserved.Clear();
             reserved.AddRange(fieldPanels);
         }
 

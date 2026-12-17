@@ -494,6 +494,7 @@ namespace Siltline
             bool pointerOnPanel=hover.action!=Action.Ground && !fieldLabel;
             hits.Clear();
             fieldPanels.Clear();
+            ClearReservations();
             fieldHits=0;
             chart=default;
             Inset = 0;

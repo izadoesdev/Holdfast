@@ -80,6 +80,25 @@ namespace Siltline
     {
         internal bool HasContactMark(int key) => hits.Any(hit=>hit.action==Action.AirContact && hit.id==key);
 
+        internal void CheckLabelClearance()
+        {
+            var drawn=reserved.ToArray();
+            foreach (int y in new[]{78,238})
+            {
+                ClearReservations();
+                for (int i=0;i<26;i++)
+                {
+                    var box=new Rect(i*80-2,y,12,12);
+                    reserved.Add(box);
+                    if (Clear(new Rect(box.x+11,y+11,12,12)) || !Clear(new Rect(box.xMax,y,12,12)))
+                        throw new InvalidOperationException("Label collision changed across a cell boundary");
+                }
+            }
+            if (!Clear(new Rect(78,78,12,12))) throw new InvalidOperationException("Stale reservation after switching maps");
+            ClearReservations();
+            reserved.AddRange(drawn);
+        }
+
         internal Camera StillOverlay => isActiveAndEnabled && canvas && canvas.isActiveAndEnabled &&
             !canvasRenderer.cull && sheetMesh && sheetMesh.vertexCount>0 ? canvas.worldCamera : null;
 
@@ -6702,6 +6721,7 @@ namespace Siltline
         {
             var game=field.Game;
             var hud=FindAnyObjectByType<FieldHud>();
+            hud.CheckLabelClearance();
             var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
             mouse.MakeCurrent();
             var rest=new Vector2(1110,14);

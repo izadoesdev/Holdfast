@@ -547,7 +547,7 @@ namespace Siltline
         void SupplyChart()
         {
             SupplyTerrain();
-            reserved.Clear();
+            ClearReservations();
             var bounds=Grow(NetworkBounds,-19);
             if (play.View?.RevealEnemies==true)
             {
@@ -614,41 +614,6 @@ namespace Siltline
             if (draggingTruck) DrawTruckDrag();
         }
 
-        // Small networks use the HUD's normal rectangle checks. Index the
-        // same reservations by neighbourhood once a district gets crowded.
-        readonly Dictionary<(int x,int y),int> stockCells=new(128);
-        readonly List<(Rect box,int next)> stockEntries=new(256);
-        int indexedStock;
-
-        bool SupplyClear(Rect box)
-        {
-            if (reserved.Count<=24) return Clear(box);
-            const int cell=80;
-            while (indexedStock<reserved.Count)
-            {
-                var r=reserved[indexedStock++];
-                for (int y=(int)r.y/cell;y<=(int)r.yMax/cell;y++)
-                for (int x=(int)r.x/cell;x<=(int)r.xMax/cell;x++)
-                {
-                    stockCells.TryGetValue((x,y),out int head);
-                    stockEntries.Add((r,head));
-                    stockCells[(x,y)]=stockEntries.Count;
-                }
-            }
-            for (int y=(int)box.y/cell;y<=(int)box.yMax/cell;y++)
-            for (int x=(int)box.x/cell;x<=(int)box.xMax/cell;x++)
-            {
-                if (!stockCells.TryGetValue((x,y),out int head)) continue;
-                while (head!=0)
-                {
-                    var entry=stockEntries[head-1];
-                    if (entry.box.Overlaps(box)) return false;
-                    head=entry.next;
-                }
-            }
-            return true;
-        }
-
         void AddSupplyMark(SupplyPoint point,Rect bounds,SupplyPoint hover)
         {
             if (point.Group is { ReportedAt:<0 } || !SupplyAnchor(point,bounds,out var at)) return;
@@ -702,9 +667,7 @@ namespace Siltline
                 for (int i=0;i<markCount;i++)
                     if (supplyMarks[i].Pin.Contains(mouse)) { hover=supplyMarks[i].Point; break; }
 
-            markCount=indexedStock=0;
-            stockCells.Clear();
-            stockEntries.Clear();
+            markCount=0;
             stockLabels.Clear();
             parkedTrucks.Clear();
             foreach (var point in stops) if (point.Site!=null) AddSupplyMark(point,bounds,hover);
@@ -807,7 +770,7 @@ namespace Siltline
                 Mathf.Clamp(b.y-31,bounds.y,bounds.yMax-62),width,62);
             var edge=panel.position;
             bool vertical=b.x<=bounds.x+1 || b.x>=bounds.xMax-1;
-            for (int i=0;!SupplyClear(Grow(panel,4));i++)
+            for (int i=0;!Clear(Grow(panel,4));i++)
             {
                 if (i>=6) return;
                 int step=(1+i/2)*(i%2==0?1:-1);
@@ -868,7 +831,7 @@ namespace Siltline
                 // Opening a stack creates more pins. Keep the expanded
                 // label under the pointer instead of parking a pin on it.
                 if (slot>0 && hoveredTag.width>0 && Grow(box,7).Overlaps(hoveredTag)) continue;
-                if (!SupplyClear(Grow(box,7))) continue;
+                if (!Clear(Grow(box,7))) continue;
                 mark.Pin=box;
                 reserved.Add(box);
                 if (slot>0)
@@ -965,7 +928,7 @@ namespace Siltline
                 box.y=Mathf.Clamp(box.y,bounds.y,bounds.yMax-height);
                 if (i<0 && !Grow(box,4).Contains(mouse)) continue;
                 var test=Grow(box,6);
-                if (!SupplyClear(test)) continue;
+                if (!Clear(test)) continue;
                 if (i>=0 && i<18)
                 {
                     bool crosses=false;
