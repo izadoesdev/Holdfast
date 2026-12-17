@@ -97,6 +97,7 @@ namespace Siltline.Editor
             PitCapacity(vale,field);
             TownRelief(vale,field,Faction.Union,Role.Line);
             TownRelief(vale,field,Faction.FreeTowns,Role.Scout);
+            GuardHandover(vale,field);
             IsolatedGuard(vale,field);
             IncomingFire(field);
             OccupiedHouse(vale,field);
@@ -817,6 +818,96 @@ namespace Siltline.Editor
             Require(ai.Orders.Exists(d=>d.Group==guard.Id && !town.Contains(d.Point)) &&
                 !ai.Orders.Exists(d=>d.Group==relief.Id && !town.Contains(d.Point)),
                 "A distant supply truck blocked the handover or both guards left");
+        }
+
+        static void GuardHandover(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
+            var desk=new CommandPost();
+            var team=Register(desk,field,Role.Line,town.Center,1);
+            var guard=desk.Units[team.Id];
+            var lost=team.Leader;
+            lost.Health=Condition.Dead;
+            var medic=new Section(0,-1,Role.Medic,"Recovery",lost.Position,-1,field,900).Leader;
+            medic.Assist(field,lost,lost.Position);
+            for (int i=2;i<=100 && !lost.Recovered;i++) medic.Step(field,i);
+            int tick=101;
+            void Report(Section s) => desk.Receive(new RollCall(s,tick),tick);
+            var edge=town.Center+Vector2.right*Town.Radius;
+            foreach (var p in team.People)
+            {
+                if (p!=lost) p.Position=p==team.Leader ? edge-Vector2.right : edge+Vector2.right*p.Slot;
+                team.LocalReports[p.Slot]=new PersonReport(p,tick);
+            }
+            Report(team);
+            int expiry=tick+CommandPost.Expiry;
+            var away=new Structure(0,"Bunker","Away",edge+Vector2.right*30,0,3,new Routes(),town.Center);
+            var force=new Force(-1,vale.home,"Test",0);
+            force.Sites[0].Ammo=100;
+            var ai=new Commander(force,vale.relays,new[]{away},towns:new[]{town});
+            tick+=Skirmish.ReplacementTicks;
+            var late=new RollCall(team,tick);
+            var recruit=new Person("Recruit",team,edge+Vector2.right,1_000_000,lost.Slot);
+            team.AdmitRecruit(recruit,tick);
+            for (int i=0;i<2*Production.TicksPerSecond;i++) team.ReviewHandover(++tick,true);
+            Require(guard.Reports[0].Recovered && guard.Dead==1 && !ai.CanSpare(guard,desk,tick,away),
+                "An unreported replacement released the acting guard");
+            Report(team);
+            desk.Receive(late,++tick);
+            Require(guard.LeaderSlot==0 && guard.Reports[0].Key==recruit.Key && guard.Dead==0 &&
+                guard.Fallen.Count==1 && !ai.CanSpare(guard,desk,tick,away),
+                "A handover across the flag lost the remaining defender or counted the casualty twice");
+
+            tick=expiry;
+            Report(team);
+            Require(ai.CanSpare(guard,desk,tick,away),"A fresh leader packet renewed an expired guard report");
+
+            team.Reserve=0;
+            foreach (var p in team.People)
+            {
+                p.Ammo=0;
+                team.LocalReports[p.Slot]=new PersonReport(p,tick);
+            }
+            ++tick;
+            Report(team);
+            var relief=Register(desk,field,Role.Line,town.Center+Vector2.up*10,++tick);
+            var incoming=desk.Units[relief.Id];
+            foreach (var p in relief.People) p.Health=Condition.Unable;
+            ++tick;
+            Report(relief);
+            ai.Think(desk,tick,false);
+            Require(guard.EmptyAmmo && incoming.Ready && ai.Orders.Count==0,
+                "Old member reports made a downed relief section count as an arrival");
+
+            // The section reaches the flag, but its arrival is still in the radio queue.
+            foreach (var p in relief.People) p.Health=Condition.Fit;
+            relief.Leader.Position=town.Center;
+            relief.LastOrder=relief.LastReceived=++incoming.Issued;
+            incoming.ApplyOrder(new OrderDetails { Kind=Intent.Move,OrderedAt=++tick },town.Center);
+            relief.Accepted=incoming.Details;
+            relief.Destination=town.Center;
+            relief.Respond("Arrived",OrderReply.Acknowledged);
+            var arrived=new RollCall(relief,++tick);
+            ++incoming.Issued;
+            incoming.ApplyOrder(new OrderDetails { Kind=Intent.Move,Purpose=MovePurpose.Direct,OrderedAt=++tick },vale.home);
+            desk.Receive(arrived,++tick);
+            ai.Think(desk,tick,false);
+            Require(incoming.Pending && incoming.Destination==vale.home && ai.Orders.Count==0,
+                "A delayed arrival released the guard or displaced a pending player move");
+            relief.LastOrder=relief.LastReceived=incoming.Issued;
+            relief.Accepted=incoming.Details;
+            relief.Destination=vale.home;
+            relief.Leader.Duty=Duty.Moving;
+            ++tick;
+            Report(relief);
+            ai.Think(desk,tick,false);
+            Require(!incoming.Pending && incoming.EnRoute && incoming.Destination==vale.home && ai.Orders.Count==0,
+                "A departing player squad counted as relief or lost its move");
+            Register(desk,field,Role.Line,town.Center,++tick);
+            ai.Think(desk,tick,false);
+            Require(ai.Orders.Exists(d=>d.Group==guard.Id && !town.Contains(d.Point)) &&
+                !ai.Orders.Exists(d=>d.Group==incoming.Id),"An independent relief section failed to free only the guard");
         }
 
         static void IsolatedGuard(Vale vale,Battlefield field)
