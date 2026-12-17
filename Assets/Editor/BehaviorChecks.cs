@@ -832,17 +832,27 @@ namespace Siltline.Editor
                 patient.Position==at && !patient.Walking,"discharge resumed the march under pressure");
             int release=patient.RestUntil;
             team.LastOrder=team.MarchOrder=team.TrenchOrder=3;
+            // The roll call missed this casualty. All the posts are taken.
+            patient.MarchGoal=default;
+            Check(release>114 && patient.Accept(map,at,3) && patient.Goal==at && patient.Duty==Duty.Resting,
+                "missing a trench post ended recovery");
+            patient.Suppress(at+Vector2.right*20,.2f,114);
+            patient.Step(map,114);
+            Check(patient.RestUntil>release && patient.Position==at && patient.Stance==Stance.Prone,
+                "fresh fire failed to keep the unassigned patient low");
+            release=patient.RestUntil;
+            team.LastOrder=team.MarchOrder=team.TrenchOrder=4;
             patient.MarchGoal=goal=corner+Vector2.left*3.5f;
-            Check(release>114 && patient.Accept(map,goal,3) && patient.Goal==goal &&
+            Check(patient.Accept(map,goal,4) && patient.Goal==goal &&
                 patient.Duty==Duty.Resting && !patient.Walking,"a later post cut short recovery");
-            int next=114;
+            int next=115;
             for (;next<=220 && !patient.Walking;next++)
             {
                 if (next==release) team.OrderedStance=Stance.Prone;
                 patient.See(new Sighting(90,next,"Contact",at+Vector2.right*20,Vector2.left,Role.Line));
                 patient.Step(map,next);
                 if (next<release) Check(patient.Position==at && !patient.Walking && patient.Stance==Stance.Prone,
-                    "a changed post lifted the patient before the helper's pressure cleared");
+                    "a changed post lifted the patient before incoming fire eased");
             }
             Check(patient.FollowingTrench && patient.Destination==goal && patient.Stance==Stance.Prone,
                 "recovery lost the trench order or stood up to resume it");
@@ -1292,6 +1302,23 @@ namespace Siltline.Editor
                 game.Tick();
                 Check(helper.Stance==Stance.Prone && patient.Stance==Stance.Prone,
                     "crowding cancelled the helper's prone order after release");
+
+                int release=patient.RestUntil;
+                var group=game.Groups[patient.Team.Id];
+                game.Stop(group);
+                while (patient.LastOrder<group.Issued && game.Ticks<release && game.Winner==0) game.Tick();
+                Check(patient.Team.Holding && patient.LastOrder==group.Issued && game.Ticks<release &&
+                    patient.Duty==Duty.Resting && !patient.Walking && patient.Stance==Stance.Prone,
+                    "hold lifted a recovering soldier");
+                // Leave room for the helper after the order reaches the patient.
+                patient.Position+=Vector2.left*.5f;
+                for (int tick=game.Ticks+1;tick<=release;tick++)
+                {
+                    patient.See(new Sighting(90,tick,"Contact",spot+Vector2.left*20,Vector2.right,Role.Line));
+                    game.Tick();
+                }
+                Check(patient.Duty==Duty.Waiting && !patient.Walking && patient.Goal==patient.Previous,
+                    "sightings prolonged recovery or the patient walked back into the helper");
             }
         }
 

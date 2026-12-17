@@ -253,9 +253,9 @@ namespace Siltline
             Goal = at;
             if (Relocate(at)) return true;
             if (!Mobile || patient!=null) return true;
-            // Keep the latest post through treatment and any remaining pressure after discharge.
+            // Changing or cancelling the destination doesn't end treatment or recovery.
             if (Helper!=null && (Duty==Duty.Resting || Helper.tending) ||
-                Duty==Duty.Resting && needsInjuryRest && TrenchDuty)
+                Duty==Duty.Resting && needsInjuryRest && (TrenchDuty || HoldHere))
             {
                 StopAidRoute();
                 Duty=Duty.Resting;
@@ -602,6 +602,8 @@ namespace Siltline
         }
 
         internal bool HasTeamOrder => LastOrder==Team.LastOrder;
+        // A trench order without a free post stops this member at delivery, just like Hold.
+        bool HoldHere => HasTeamOrder && (Team.Holding || Team.TrenchOrder==LastOrder && MarchGoal==default);
         internal bool HoldingStation => LastOrder>0 && HasTeamOrder && Team.MarchOrder!=LastOrder;
         const float AidReachSquared=2.38f;
         internal static bool InAidReach(Battlefield map,Vector2 helper,Vector2 casualty) =>
@@ -982,8 +984,8 @@ namespace Siltline
 
         void RestAfterInjury(int tick)
         {
-            // A sighting alone mustn't delay the march once pressure lifts.
-            if (OnMarch) interruptedOrder=LastOrder;
+            // A sighting alone mustn't keep a soldier resting after pressure lifts.
+            if (OnMarch || HoldHere) interruptedOrder=LastOrder;
             RestUntil=Mathf.Max(RestUntil,pressureUntil);
             if (Helper!=null || tick>=0 && (tick<RestUntil || UnderFire(tick))) Stance=Stance.Prone;
         }
@@ -1257,6 +1259,8 @@ namespace Siltline
                 Fatigue < (Health == Condition.Injured ? .48f : .62f) &&
                 (Building != null || Team.Party >= 0 || Strain < RestThreshold*.55f))
             {
+                // Separation or a carry can move the patient after Hold arrived.
+                if (needsInjuryRest && HoldHere) Goal=Position;
                 needsInjuryRest=false;
                 committedUntil = tick + 100 + Key%41;
                 nextCover = Mathf.Max(nextCover,committedUntil);

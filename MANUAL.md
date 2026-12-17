@@ -127,8 +127,9 @@ and then head for the latest post. Moving between separate
 trenches can take troops across open ground. To leave a trench,
 start the move on open ground. To enter an ordinary house, select
 infantry, click the house and choose **Reinforce**.
-Press **X** to hold position and clear queued work. A new order releases
-the unit. [More about units](README.md#watching-the-units).
+Press **X** to hold position and clear queued work. This cancels the
+move without interrupting recovery. A new order releases the unit.
+[More about units](README.md#watching-the-units).
 
 ## Building and digging
 
