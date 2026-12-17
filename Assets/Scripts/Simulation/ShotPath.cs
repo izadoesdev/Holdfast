@@ -445,27 +445,28 @@ namespace Siltline
         {
             var h=b.Half;
             float end=acrossX ? h.y : h.x, wall=acrossX ? h.x : h.y;
+            float startOfRoof=b.Model=="Inn" ? -h.y-1.112f : -span;
+            var ridgeSpan=new Vector2(startOfRoof,span);
+            if (b.Damaged && torn!=0)
+            {
+                if (b.Model=="Inn") ridgeSpan.x=torn;
+                else ridgeSpan.y=torn;
+            }
             Vector3 P(float across,float y,float along) =>
                 acrossX ? new Vector3(across,y,along) : new Vector3(along,y,across);
             for (int side=-1;side<=1;side+=2)
             {
                 bool lost=b.Damaged && side==(acrossX ? 1 : -1);
-                float front=b.Model=="Inn" ? -h.y-1.112f : -span;
-                float back=span;
+                float front=lost ? ridgeSpan.x : startOfRoof, back=lost ? ridgeSpan.y : span;
                 // The parish roofs lose individual courses, starting below the ridge.
                 int courses=!lost ? 1 : b.Model switch { "Bakery"=>9, "Lodge" or "Chapel"=>8, _=>1 };
                 for (int i=0;i<courses;i++)
                 {
-                    if (lost)
-                    {
-                        if (courses==8) front=i<2 ? -span : -1.68f+.286f*i+.21f*Mathf.Sin(i*17);
-                        else if (courses==9) back=i<3 ? span : 1.37f-i*.144f+.18f*Mathf.Cos(i*3);
-                        else if (b.Model=="Inn") front=torn;
-                        else back=torn;
-                    }
+                    if (courses==8 && i>=2) front=-1.68f+.286f*i+.21f*Mathf.Sin(i*17);
+                    if (courses==9 && i>=3) back=1.37f-i*.144f+.18f*Mathf.Cos(i*3);
                     float u=i/(float)courses,v=(i+1)/(float)courses;
                     float x=side*run*u,y=Mathf.Lerp(ridge,lip,u),x1=side*run*v,y1=Mathf.Lerp(ridge,lip,v);
-                    if (Panel(b,P(x,y,front),P(x1,y1,front),P(x1,y1,back),P(x,y,back))) return;
+                    if (Panel(b,P(x,y,front),P(x1,y1,front),P(x1,y1,back),P(x,y,back),i==0 ? ridgeSpan : default)) return;
                 }
                 for (int sign=-1;sign<=1;sign+=2)
                 {
@@ -572,7 +573,7 @@ namespace Siltline
 
         // Intersect a convex face in model space. A rising shot can miss
         // the near end of a slope and still strike it on the way down.
-        bool Panel(Structure b,Vector3 a,Vector3 c,Vector3 d,Vector3 e)
+        bool Panel(Structure b,Vector3 a,Vector3 c,Vector3 d,Vector3 e,Vector2 ridgeSpan=default)
         {
             var n=Vector3.Cross(c-a,d-a).normalized;
             float k=Bend.x!=0 || Bend.z!=0 ? -Acceleration : 0;
@@ -610,11 +611,28 @@ namespace Siltline
                     return area < -margin && area*area > margin*margin*edge.sqrMagnitude;
                 }
                 if (Outside(a,c) || Outside(c,d) || Outside(d,e) || Outside(e,a)) continue;
+                float incidence=rise-2*t*curve;
+                if (ridgeSpan.x<ridgeSpan.y)
+                {
+                    int across=a.z==e.z ? 2 : 0;
+                    float along=p[2-across];
+                    bool shared=along>=ridgeSpan.x && along<=ridgeSpan.y;
+                    // Neither slope extends past the joint. A parallel shot has
+                    // no crossing-time error, even one float off the seam.
+                    bool tie=Mathf.Abs(p[across])<=Mathf.Abs(delta[across])*.000001f;
+                    if (shared && !tie && p[across]*c[across]<0) continue;
+                    if (shared && tie && !anyHit && delta[across]*c[across]>0)
+                    {
+                        // Keep a crest contact from either face with the incoming slope's normal.
+                        n[across]=-n[across];
+                        incidence=Vector3.Dot(delta+bend*(1-2*t),n);
+                    }
+                }
                 Time=t;
                 Contact=null;
                 Wall=b;
                 if (anyHit) return true;
-                Normal=(b.ToWorld(n.Ground())-b.Center).World(n.y).normalized*-Mathf.Sign(rise-2*t*curve);
+                Normal=(b.ToWorld(n.Ground())-b.Center).World(n.y).normalized*-Mathf.Sign(incidence);
                 return false;
             }
             return false;

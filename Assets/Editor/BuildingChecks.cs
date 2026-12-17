@@ -968,6 +968,52 @@ namespace Siltline.Editor
             Require(repaired.Wall==house && Mathf.Abs(repaired.Point.y-edge.Point.y)<.001f &&
                 Vector3.Dot(repaired.Normal,edge.Normal)>.999f && Drop(.951f,-3).Wall==house,
                 "repair failed to restore the upper slope");
+            Ridge(map);
+        }
+
+        static void Ridge(Battlefield map)
+        {
+            var barn=map.Structures.Find(b=>b.Center==new Vector2(367,804));
+            Require(barn is { Model:"Barn", Yaw:0 },"missing Red Salt barn");
+            float peak=map.Natural(barn.Center)+5.085f;
+            Vector3 P(float x,float z,float y) => barn.ToWorld(new Vector2(x,z)).World(peak+y);
+            ShotPath Strike(Vector3 from,Vector3 to)
+            {
+                var hit=ShotPath.First(map,from,to,true);
+                var resumed=ShotPath.Remaining(map,from,to,true,hit.Time*.75f,0);
+                Require(hit.Wall==barn && hit.Normal.y>.9f && resumed.Wall==barn &&
+                    resumed.Point.Equals(hit.Point) && resumed.Normal.Equals(hit.Normal) && resumed.Bend.Equals(hit.Bend),
+                    "continuing a rocket changed the ridge contact");
+                Require(ShotPath.Remaining(map,from,to,true,hit.Time+.0001f,0).Passed,
+                    "the far pitch caught a rocket past the ridge");
+                return hit;
+            }
+
+            foreach (int side in new[]{-1,1})
+            {
+                // One representable step on either side of the 8.35 m ridge.
+                float z=side/16384f;
+                var hit=Strike(P(-2,z,1),P(2,z,-1));
+                Require(hit.Point.y<peak && side*hit.Normal.z>.4f,"the opposite roof pitch took the hit");
+                // At t=.5 the accelerating shot has covered 41% of the horizontal run.
+                var from=P(0,side*41/64f,1.29375f);
+                var to=P(0,-side*59/64f,-2.45625f);
+                var tie=Strike(from,to);
+                Require(Mathf.Abs(tie.Time-.5f)<.00001f && Mathf.Abs(tie.Point.y-peak)<.00001f &&
+                    side*tie.Normal.z>.4f,"a rocket slipped between the pitches or changed sides");
+                var graze=Strike(P(0,side*41/16f,-.375f),P(0,-side*59/16f,-.375f));
+                Require(Mathf.Abs(graze.Time-.5f)<.00001f && side*graze.Normal.z>.4f,
+                    "grazing the crest produced an underside hit");
+                var near=Strike(from-Vector3.up*.0001f,to-Vector3.up*.0001f);
+                Require(near.Time<.5f && side*near.Normal.z>.4f,"the far slope stole the near ridge hit");
+            }
+            barn.Integrity=.49f;
+            var start=P(1.7f,-.001f,1);
+            var end=P(2.7f,-.001f,-1);
+            Require(ShotPath.First(map,start,end,true).Passed && ShotPath.Remaining(map,start,end,true,.4f,0).Passed,
+                "the surviving pitch covered the torn gap");
+            barn.Integrity=1;
+            Require(Strike(start,end).Normal.z<-.4f,"repair did not restore the near pitch");
         }
 
         static void Station(Site post,Faction faction)
