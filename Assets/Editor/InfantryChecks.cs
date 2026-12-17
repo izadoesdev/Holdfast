@@ -1176,6 +1176,44 @@ namespace Siltline.Editor
                 Check(Drawn(figure) && animation["Prone"].weight>.99f &&
                     Vector2.Dot((head.position-hip.position).Ground(),prone.Facing)>0,
                     "returning from overview reversed a settled fall");
+
+                // A friendly pickup can start after both rigs have left the close view.
+                var friend=prone.Team.People[1];
+                var section=game.Groups[friend.Team.Id];
+                var medic=people.Find(p=>p.Team.Side>0 && p.Team.Role==Role.Medic);
+                var pickup=center+Vector2.down*6;
+                friend.Position=friend.Previous=pickup;
+                friend.Health=Condition.Unable;
+                medic.Position=medic.Previous=pickup+Vector2.right;
+                Frame(pickup);
+                var passenger=BodyAt(view.Member(section,friend.Slot));
+                var porter=BodyAt(view.Member(game.Groups[medic.Team.Id],medic.Slot));
+                var seatBone=Array.Find(passenger.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
+                var supportBone=Array.Find(porter.GetComponentsInChildren<Transform>(),t=>t.name=="Passenger");
+                lens.orthographicSize=50;
+                Frame(pickup,.6f);
+                Check(!Drawn(passenger) && !Drawn(porter),"idle rigs stayed active in overview");
+                Carry(friend,medic,pickup,medic.Position);
+                Frame(pickup,.29f);
+                float lifting=seatBone.position.y;
+                Frame(pickup,.29f);
+                var shoulder=seatBone.position;
+                Check(Drawn(passenger) && Drawn(porter) && lifting<shoulder.y &&
+                    (shoulder-supportBone.position).sqrMagnitude<.10f && supportBone.localScale.sqrMagnitude<.001f,
+                    "overview skipped the lift or lost the patient");
+                lens.orthographicSize=21;
+                Frame(pickup,0);
+                Check((seatBone.position-shoulder).sqrMagnitude<.000004f,"paused zoom moved the passenger");
+                lens.orthographicSize=50;
+                medic.Dragging=true;
+                Frame(pickup,.48f);
+                Check(Drawn(passenger) && Drawn(porter) && seatBone.position.y<lifting,
+                    "overview lost the patient while lowering into a drag");
+                Check(medic.Accept(game.Map,medic.Position,medic.LastOrder+1) && friend.Helper==null,
+                    "halt did not release the overview pair");
+                Frame(pickup,0);
+                Check(!Drawn(passenger) && !Drawn(porter) && view.Member(section,friend.Slot).Ground()==pickup,
+                    "release left an active rig or a marker on the helper");
             }
             finally
             {

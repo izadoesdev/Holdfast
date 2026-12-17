@@ -164,11 +164,11 @@ namespace Siltline
                 return Travel(f,markerStart,centre,f.DisplayPoint).Ground().World(f.DisplayPoint.y);
             }
 
-            public void Sample(Figure f,bool lift,float phase,float dt)
+            public void Sample(Figure f,bool lift,float phase,float dt,bool returning)
             {
                 // A paused camera cut keeps the pose. After unseen travel
                 // the old shoulder can be metres from the current landing.
-                bool continuous=(f.Placed && !f.CarryHidden) || (phase==f.PosedPhase && f.InTransfer);
+                bool continuous=returning || (f.Placed && !f.CarryHidden) || (phase==f.PosedPhase && f.InTransfer);
                 if (!continuous) this=default;
                 else if (lift!=f.Shouldered)
                 {
@@ -176,7 +176,8 @@ namespace Siltline
                     // its chord so reversing at a fixed weight adds it once.
                     markerStart=Marker(f);
                     startWeight=Weight;
-                    start=(supported || f.Hit.Fallen) && f.Fall.Landing is { } landing ?
+                    // A visible overview sample is newer than the sleeping rig's last landing.
+                    start=!returning && (supported || f.Hit.Fallen) && f.Fall.Landing is { } landing ?
                         landing-Arc : f.DisplayPoint+Vector3.up*(.165f*f.Stature);
                 }
                 float goal=lift ? 1 : 0;

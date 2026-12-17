@@ -1417,7 +1417,9 @@ namespace Siltline
                     Count(pose);
                     Vector3 coordinate=Sample(f,pose);
                     bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);
-                    bool draw=inFrame && !overview;
+                    // The overview mesh has no passenger joint. Keep both far skins through set-down.
+                    bool draw=inFrame && (!overview || pose.Pose is Duty.Carrying or Duty.Evacuated ||
+                        f.InTransfer || f.Carry!=null);
                     // As with contacts, prepare at most one unseen rig per pass.
                     // Anyone in view gets their full rig before this frame's pose.
                     if (f.Renderers==null && (draw || !prepared))
@@ -1429,7 +1431,7 @@ namespace Siltline
                     if (g.Stats.Human && (pose.InjuryTick>=0 || f.Wound.Active)) ObserveWound(f,pose,draw);
                     if (!draw)
                     {
-                        if (inFrame && !pose.Shouldered)
+                        if (inFrame)
                         {
                             // One batch for all bodies. Pack wearers occupy the prefix
                             // so the bag draw can reuse the very same transforms.
@@ -1643,7 +1645,7 @@ namespace Siltline
             {
                 f.Helping=!fallen && pose.Pose is Duty.Assisting or Duty.Carrying;
                 if (pose.Shouldered || f.InTransfer)
-                    f.Load.Sample(f,pose.Shouldered,phase,dt);
+                    f.Load.Sample(f,pose.Shouldered,phase,dt,returning);
                 var style=BearingStyle.For(role,f.Person,pose.Temper);
                 ObserveFall(f,pose,fallen,dt,returning);
                 React(f,role,pose,fallen,phase,dt);
