@@ -797,7 +797,9 @@ namespace Siltline.Editor
                 Require(guard.Pending && other.Issued==0 && game.NeedsCrew(second),"pending transfer counted as relief");
                 AwaitReply();
                 Require(guard.EnRoute && town.Contains(guard.Position) && !town.Contains(guard.Destination) &&
-                    other.Issued==0 && game.NeedsCrew(second),"a guard already leaving counted as relief");
+                    other.Issued==0 && game.NeedsCrew(second),
+                    $"Guard {guard.Reply} at {guard.Position-town.Center} to {guard.Destination-town.Center}, "+
+                    $"moving {guard.EnRoute}, relief order {other.Issued} to {other.Target}, second {game.CrewStatus(second)}");
                 game.Stop(guard);
                 AwaitReply();
                 Require(guard.Holding && guard.Target<0 && other.Issued==0 && game.NeedsCrew(first),

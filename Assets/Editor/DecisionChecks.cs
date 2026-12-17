@@ -2020,9 +2020,11 @@ namespace Siltline.Editor
             ai.Placed(true);
             var site=new Site { Side=-1,Type=Works.ForwardBase,Position=retry.Point };
             force.Sites.Add(site);
+            // A foot squad stays in the budget even before its six recruits arrive.
+            force.Supplies=force.UnitCost(Role.Line)+Skirmish.Price(Works.Outpost);
             var post=Plan();
-            Require(post.Type==Works.Outpost && Vector2.Distance(post.Point,site.Position)<20,
-                "The completed forward base did not anchor its outpost");
+            Require(post.Kind==Directive.Build && post.Type==Works.Outpost && Vector2.Distance(post.Point,site.Position)<20,
+                $"Expected an outpost by {site.Position}, got {post.Kind} {post.Type} at {post.Point}");
             ai.Placed(true);
             force.Sites.Add(new Site { Side=-1,Type=Works.Outpost,Position=post.Point });
             site.Lost=true;
