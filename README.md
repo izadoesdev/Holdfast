@@ -642,36 +642,34 @@ the team to its target. **Find target** centers the camera there. The card
 distinguishes your orders from automatic reports. Hold (X) cancels the
 assignment and pauses automatic orders until you move or pick a new target.
 
-A three-person team costs 160 supplies at the selected FOB.
+A three-person team costs 160 supplies at the selected FOB. A full crew
+needs 30 seconds to set up after moving. From West Wells it can cover Salt
+Market, about 433 m away. A shell takes about 12 seconds to fly that far,
+plus time for the radio order and for the crew to turn the tube.
 
-- It must halt and lay the tube first, about 30 seconds for a full crew.
-- Each round leaves the tube at the lowest of five charges that reaches,
-  between 45 and 85 degrees, and flies for 10 to 20 seconds.
-- Rounds land a few metres apart across the line of fire and about three times
-  that along it, more at longer range.
-- Each round uses 8 of a crew member's ammunition, about 18 rounds a crew.
-  The team restocks like any other unit.
+Use **Option/Alt + right-click** on open ground to order fire directly.
+The crew keeps aiming at the point you chose even if the enemy moves.
+Pick a position you expect them to hold. Each team carries 18 rounds
+and can restock like any other unit.
 
-A team fires on its own at the freshest group of enemies the command post has
-heard of in range, never within 45 m of our own people. With Option/Alt +
-right-click it fires where it is told. Either way the mission goes by radio and
-follows the real procedure:
-- The first round carries the error of the target's location, tens of metres.
-- Whoever on that side can see the burst calls a correction ("Drop 50, left
-  20"), and the team fires again.
-- Once a round lands within 50 m of the target, six follow for effect at the
-  burst rate of 30 a minute.
-- An observer who sees the target but not the burst calls a large correction
-  back toward it. With nobody watching, after two lost rounds the team fires
-  for effect where the data says.
+- The crew fires one ranging round. Any friendly soldier who sees the
+  burst can correct the aim. A spotted hit within 20 m starts the volley.
+  A wider miss can require another ranging round.
+- If nobody sees the burst, the crew proceeds with your order after the
+  first round. Six more shots follow about 2.5 to 3 seconds apart. The
+  spread grows with distance, especially along the line of fire.
+- Without a direct order, crews choose recent reports of enemy groups.
+  They skip targets within 45 m of friendly troops and cancel after two
+  ranging rounds with neither the target nor the burst in sight.
+  Direct orders bypass that friendly distance check.
 
-Those close to a round hear it in its last second and most throw themselves
-flat, and their unit calls "Incoming". Fragments thin out with the square of
-the distance: at 12 m about two in five people standing in the open are hit,
-and far fewer lying flat. A trench stops all but a near-direct hit, and walls
-stop them all unless the round comes through the roof. Everyone within 55 m
-is shaken. A sharp whistle dives in pitch and grows louder as the round
-arrives. The burst throws up earth and smoke with a low ring of dust.
+Troops near the impact hear the shell coming. Their unit calls "Incoming"
+and most throw themselves flat. At 12 m about two in five people standing
+in the open are hit, and far fewer lying flat. Trenches and walls provide
+cover, but a shell can land in a trench or come through a roof. The blast
+can shake troops up to 55 m away. A sharp whistle drops in pitch and
+grows louder as the round arrives. The burst throws up earth and smoke
+with a low ring of dust.
 
 Each person has a route, condition and local observations. Medics carry
 casualties to the nearest reachable clinic or FOB entrance. If the way

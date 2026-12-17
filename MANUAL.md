@@ -387,8 +387,12 @@ A red frame on a unit means contact.
 
 Select a team and open the district map with **M** to see its reach.
 
-- **Mortars** cover 70–750 m. Inside the red ring is too close. If the
-  outer limit falls beyond the map, everything outside the ring is in range.
+- **Mortars** cover 70–750 m. Inside the red ring is too close. A full
+  crew takes 30 seconds to set up after moving. From West Wells you can
+  cover Salt Market. Use **Pick target** to choose a position on the field
+  or map. The crew fires a ranging round and follows with six shots at
+  the same position, even if the enemy moves. Friendly troops who see
+  the burst help correct the aim. You can order fire without an observer.
 - **Marksmen** have a dashed ring at 190 m.
   A report can appear beyond the ring or behind cover.
 - **Drones** (**Survey crew** for Free Towns) survey a 144 m radius around
