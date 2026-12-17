@@ -531,7 +531,10 @@ namespace Siltline
                 Selection();
                 if (Station!=null) StationPanel();
                 if (play.Following)
-                    Tag(play.FollowLabel,new Vector2(ObjectiveCenter,TrafficTop-17),amber,15);
+                {
+                    var name=PersonName(play.First.Reports[play.SelectedPerson]);
+                    Tag(Join("Following ",name,"   /   Esc or W A S D to stop"),new Vector2(ObjectiveCenter,TrafficTop-17),amber,15);
+                }
             }
             FieldBar();
             TrainingCard();

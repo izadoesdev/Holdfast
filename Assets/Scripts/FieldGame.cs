@@ -65,9 +65,9 @@ namespace Siltline
         public bool Fast => MatchSpeed>1;
         public bool Minimal { get; private set; }
         public int SelectedPerson { get; private set; } = -1;
+        int selectedPersonKey;
         // The camera rides along with the selected person (I); any steering ends it.
         public bool Following => following && SelectedPerson >= 0 && First != null;
-        public string FollowLabel { get; private set; }
         public bool Muted => tones.mute;
         public bool Modal => Menu != Panel.Field || Game.Winner != 0;
         public string Message { get; private set; }
@@ -1047,7 +1047,9 @@ namespace Siltline
                 }
             if (House!=null && (House.Collapsed || Modal || Minimal || Mode!=Tool.Select || First==null && !House.CanAdapt))
                 House=null;
-            if (First == null || SelectedPerson >= First.Reports.Length) SelectedPerson = -1;
+            // A replacement takes the slot, but the old member's local view lasts until the new roll call.
+            if (SelectedPerson>=0 && (First==null || SelectedPerson>=First.Reports.Length ||
+                First.Reports[SelectedPerson].Key!=selectedPersonKey)) SelectedPerson=-1;
             Picture.Clear();
             if (SelectedPerson < 0)
             {
@@ -2147,12 +2149,12 @@ namespace Siltline
                     var person=First.Reports[id];
                     if (action==Action.Inspect && !person.CanFollow) break;
                     BeginNavigation(id);
+                    selectedPersonKey=person.Key;
                     // A vacancy can already have a new occupant before the next report.
                     if (action==Action.Person) Rig.Look(person.CanFollow ? Game.FriendlyMotion(First,id,1).Position : person.Position);
                     else
                     {
                         following = true;
-                        FollowLabel = $"Following {person.Grade} {person.Name}   /   Esc or W A S D to stop";
                         Rig.Inspect(person.Position,First.Stats.Human);
                     }
                     break;

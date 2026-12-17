@@ -195,6 +195,41 @@ namespace Siltline
                     field.Act(Action.Back);
                 }
             }
+
+            // A volunteer fills the second slot in a Town guard section. The
+            // replacement arrives at the base before the desk learns their name.
+            var guard=game.StageCheck(1,Role.Guard,game.Company.Yard+new Vector2(10,-7));
+            var group=game.OwnGroups[guard.Id];
+            var volunteer=guard.People[1];
+            field.Rig.Frame(volunteer.Position,7);
+            field.Act(Action.Group,guard.Id);
+            field.Act(Action.ToggleUnit);
+            field.Act(Action.Inspect,1);
+            yield return null;
+            Require(field.Following && field.SelectedPerson==1 && group.Stats.Member(1).Family==Role.Line
+                ? null : "Could not follow the volunteer in the Town guard");
+            Save(lens,target,"FreeVolunteerCard");
+
+            volunteer.ResolveInjury(game.Map,true,0);
+            var medic=game.StageCheck(1,Role.Medic,volunteer.Position).Leader;
+            medic.Assist(game.Map,volunteer,volunteer.Position,game.Ticks);
+            int deadline=game.Ticks+Skirmish.ReplacementTicks+20*Production.TicksPerSecond;
+            while (guard.People[1]==volunteer && game.Ticks<deadline && game.Winner==0) game.Tick();
+            yield return null;
+            Require(guard.People[1]!=volunteer ? null : $"No replacement at the base, recovered={volunteer.Recovered}");
+            Require(group.Reports[1].Key==volunteer.Key && !field.Following && field.SelectedPerson==1
+                ? null : "Lost the member card before the replacement report");
+            while (group.Reports[1].Key==volunteer.Key && game.Ticks<deadline && game.Winner==0) game.Tick();
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            Require(group.Reports[1].Key==guard.People[1].Key ? null : "Replacement never reported in");
+            Require(field.First==group && field.SelectedPerson<0 && hud.HasPanelControl(Action.Person,1)
+                ? null : "Replacement inherited the old card or lost the squad row");
+            field.Rig.Center(group.Reports[1].Position);
+            field.Act(Action.Person,1);
+            yield return null;
+            Require(field.SelectedPerson==1 && !field.Following ? null : "Could not inspect the new volunteer");
+            Save(lens,target,"FreeReplacementCard");
         }
 
         // Stage through the normal roster and presentation path. Only the clock
