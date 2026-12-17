@@ -610,7 +610,12 @@ namespace Siltline
 
         void Follow(RoadUser other,Vector2 delta,float along,Routes roads,int tick)
         {
-            if (!Moving || along<=0 || along>(other.Wreck ? MeetingRange : 15)) return;
+            if (!Moving || along<=0) return;
+            // Start a long truck's turn one radius before the following zone.
+            // Waiting until braking leaves too little road to clear a parked cab.
+            const float following=15;
+            bool lookAhead=along>following && !other.Wreck;
+            if (lookAhead && (other.Moving || Chassis!=Role.Hauler || along>following+WheelSteer.TruckRadius)) return;
             var side=Vector2.Perpendicular(Forward);
             float across=Mathf.Abs(Vector2.Dot(delta,side));
             // A parked lorry at an angle projects its overhang into the lane,
@@ -628,19 +633,20 @@ namespace Siltline
             // both bodies, including the overhang of an angled vehicle.
             float reach=obstacle.x*alignment+obstacle.y*slant;
             float room=self.x+reach+.5f;
-            if (other.Wreck)
+            if (other.Wreck || lookAhead)
             {
-                // Use the full meeting distance to steer around a fixed hull.
-                // Ignore a wreck beyond this bend or the ordered stopping point.
-                if (along>Vector2.Dot(Target-At,Forward)+room && !Crosses(other)) return;
+                // Ignore an obstruction beyond the bend or ordered stop.
+                if ((lookAhead || along>Vector2.Dot(Target-At,Forward)+room) && !Crosses(other)) return;
                 if (along>room && map!=null &&
                     !map.ClearViewAt(At,EyeAt(map),other.At,other.EyeAt(map))) return;
             }
-            Brake(along,Mathf.Max(6.8f,room));
-            if (Pace<.05f) Behind=other;
-            // Held ten seconds behind a vehicle that isn't going anywhere: ask
-            // it to pull over, as a driver would.
-            if (!other.Moving && !other.Wreck && Still>=200 && tick>=other.askedAt+100) { other.askedAt=tick; other.vehicle?.MakeWay(Forward,tick); }
+            if (!lookAhead)
+            {
+                Brake(along,Mathf.Max(6.8f,room));
+                if (Pace<.05f) Behind=other;
+                // After ten seconds held behind a parked vehicle, ask it to pull over.
+                if (!other.Moving && !other.Wreck && Still>=200 && tick>=other.askedAt+100) { other.askedAt=tick; other.vehicle?.MakeWay(Forward,tick); }
+            }
             // Intent to move is not motion. A driver stuck in a queue may
             // be just as much of an obstacle as a parked one, and so is one
             // creeping along at work (a dozer cutting a trench down the road)
