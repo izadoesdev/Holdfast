@@ -965,11 +965,13 @@ namespace Siltline.Editor
             {
                 var desk=new CommandPost();
                 var roads=new Routes();
-                var left=new Structure(0,"Farm","Left",town.Center+new Vector2(-8,-9),180,3.7f,roads,town.Center);
-                var right=new Structure(1,"Farm","Right",town.Center+new Vector2(8,-9),180,3.7f,roads,town.Center);
-                var target=new Structure(2,"Farm","Window",town.Center+Vector2.up*11,0,3.7f,roads,town.Center);
-                var reserve=new Structure(3,"Farm","Reserve",town.Center+Vector2.left*14,0,3.7f,roads,town.Center);
-                var houses=blocked ? new[]{left,right,target,reserve} : new[]{left,right,target};
+                var offset=blocked ? Vector2.left*14 : new Vector2(-5,3);
+                var reserve=new Structure(0,"Farm","Reserve",town.Center+offset,0,3.7f,roads,town.Center)
+                    { Integrity=blocked ? 1 : 0 };
+                var left=new Structure(1,"Farm","Left",town.Center+new Vector2(-8,-9),180,3.7f,roads,town.Center);
+                var right=new Structure(2,"Farm","Right",town.Center+new Vector2(8,-9),180,3.7f,roads,town.Center);
+                var target=new Structure(3,"Farm","Window",town.Center+Vector2.up*11,0,3.7f,roads,town.Center);
+                var houses=new[]{reserve,left,right,target};
                 var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,houses,towns:new[]{town,far});
                 Register(desk,field,Role.Line,town.Center,321);
                 Register(desk,field,Role.Line,town.Center,321);
@@ -1035,9 +1037,16 @@ namespace Siltline.Editor
                 }
                 else
                 {
-                    var remote=new Structure(3,"Bunker","Away",far.Center,0,3,roads,far.Center);
+                    var remote=new Structure(4,"Bunker","Away",far.Center,0,3,roads,far.Center);
                     Require(!ai.CanSpare(guard,desk,641,remote),"An assault counted as relief before reaching the door");
                     guard.Position=houses[guard.Garrison].Post(8);
+                }
+                if (!blocked)
+                {
+                    // A nearer house comes first in the survey, but the original shelter is still safe.
+                    reserve.Integrity=1;
+                    Require((reserve.Door-town.Center).sqrMagnitude<(shelter.Door-town.Center).sqrMagnitude,
+                        "Missing closer alternate shelter");
                 }
                 ai.Think(desk,661,false);
                 if (blocked && vehicle)

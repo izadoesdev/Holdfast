@@ -313,11 +313,17 @@ namespace Siltline
             return true;
         }
 
-        bool CanEnter(Group g,Structure b,Town town)
+        bool CanEnter(Group g,Structure b,Town town,ref (bool checkedStart,Vector2? start) route)
         {
             if (!TownPost(town,b) || Blocked(g,b) || ArmourCovers(b.Door)) return false;
             if (map==null) return true;
-            return map.Routes.Nearest(Departure(g),Travel.Foot,out var start,4) && map.Routes.Reachable(start,b.Door,Travel.Foot);
+            // Every candidate in this search shares the same departure, even when blocked.
+            if (!route.checkedStart)
+            {
+                route.checkedStart=true;
+                if (map.Routes.Nearest(Departure(g),Travel.Foot,out var start,4)) route.start=start;
+            }
+            return route.start is Vector2 at && map.Routes.Reachable(at,b.Door,Travel.Foot);
         }
 
         bool Watches(int index,Vector2 from,Group unit,Stance? reported=null)
@@ -455,7 +461,8 @@ namespace Siltline
                 g.Posted && !ReportedTask(g,out _)) return false;
             var town=towns[index];
             var (approach,house,_,live)=townReports[index];
-            if (live && house.CanAdapt && CanTask(g,now,200,false) && CanEnter(g,house,town) && KeepCover(index) &&
+            (bool checkedStart,Vector2? start) route=default;
+            if (live && house.CanAdapt && CanTask(g,now,200,false) && CanEnter(g,house,town,ref route) && KeepCover(index) &&
                 Task(g,new Direction(g.Id,house.Door,"Contest "+house.Name,house.Id),now,200,response:true))
             {
                 townEntries[index]=(g,g.Garrison,g.Position);
@@ -491,15 +498,21 @@ namespace Siltline
             var town=towns[index];
             Structure best=null;
             var rank=(int.MaxValue,int.MaxValue,float.PositiveInfinity);
+            (bool checkedStart,Vector2? start) route=default;
             foreach (var b in townBuildings[index])
             {
                 bool pit=b.CrewWork && b.BuiltBy==own.Side;
                 if (!pit && (pitOnly || b.BuiltBy!=0 || !Structure.Enterable(b.Model))) continue;
                 if (returnTo.HasValue && (b.Id==g.Target || b.Capacity<g.Present)) continue;
-                if (!CanEnter(g,b,town) || Hostile(b,desk,now) || !returnTo.HasValue && !Watches(index,b)) continue;
-                if (b.Id==returnTo) return b;
                 var score=(CrewOverflow(g,b),pit ? 0 : 1,(b.Door-town.Center).sqrMagnitude);
-                if (score.CompareTo(rank)>=0) continue;
+                if (b.Id!=returnTo && score.CompareTo(rank)>=0) continue;
+                if (!CanEnter(g,b,town,ref route))
+                {
+                    if (route.checkedStart && !route.start.HasValue) return null;
+                    continue;
+                }
+                if (Hostile(b,desk,now) || !returnTo.HasValue && !Watches(index,b)) continue;
+                if (b.Id==returnTo) return b;
                 best=b;
                 rank=score;
             }
