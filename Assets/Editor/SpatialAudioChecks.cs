@@ -112,6 +112,25 @@ namespace Siltline.Editor
             finally { UnityEngine.Object.DestroyImmediate(host); }
         }
 
+        static void InterceptedPass(Battlefield map)
+        {
+            var from=new Vector3(24,.2f,70);
+            var aim=from+Vector3.right*50;
+            var shot=new Shot(from,aim,1,20,false,true,Weapon.Launcher,Strike.Ground);
+            var wall=new Structure(0,"Ruin","Rubble",from.Ground()+Vector2.right*25,0,4,map.Routes);
+            var path=ShotPath.First(map,from,aim,true,new(){wall});
+            var listener=from.Ground()+Vector2.right*40;
+            Check(!FieldAudio.Crossing(shot,22,from,listener,out var previous,out _,out _) && path.Wall==wall,
+                "flyby ran ahead of the rocket");
+            var hit=new Shot(shot,path,Strike.Wall,-1,2,shot.Fraction(2),false);
+            Check(!FieldAudio.Crossing(hit,hit.LandingTick,previous,listener,out _,out _,out _) &&
+                FieldAudio.Crossing(shot,shot.LandingTick,previous,listener,out _,out _,out _),
+                "downrange pass ignored an interception or failed to return on a clear lane");
+            var near=FieldEffects.RocketPoint(shot,.35f);
+            Check(FieldAudio.Crossing(hit,hit.LandingTick,previous,near.Ground(),out var tip,out _,out float y) &&
+                tip==hit.Impact && Mathf.Abs(y-near.y)<.001f,"late flyby lost the confirmed arc or swept past the wall");
+        }
+
         static void ListenerResume()
         {
             bool paused=AudioListener.pause;
@@ -232,13 +251,23 @@ namespace Siltline.Editor
                 Check(audio.PlayingSounds.Single(Distant).Pan<0 && audio.Scheduled==scheduled,
                     "delayed report arrived on the old side or repeated after a move");
 
+                game.AdvancePoseClock();
+                Move(middle); // Drain the marksman landing before counting the next launch.
                 var across=rig.SoundRight*25;
                 game.AudioCheckShot((middle-across).World(1),(middle+across).World(1),Weapon.Launcher);
                 var flight=game.Shots[^1];
-                while (game.Ticks<flight.LandingTick-1) game.AdvancePoseClock();
+                int requested=audio.Requested;
+                game.AdvancePoseClock();
+                Move(middle);
+                Check(audio.Requested==requested+1,"launcher scheduled a pass on its predicted path");
+                while (game.Ticks<flight.LandingTick-2) game.AdvancePoseClock();
                 Move(middle);
                 Check(audio.PlayingSounds.Any(v=>v.Sound.Clip.name.StartsWith("Trail",StringComparison.Ordinal)),
                     "a late frame waited a second time for the already visible crossing");
+                requested=audio.Requested;
+                game.AdvancePoseClock();
+                Move(middle+rig.SoundRight*18);
+                Check(audio.Requested==requested,"moving ahead of a passing rocket repeated its trail");
 
                 var radio=host.GetComponentsInChildren<AudioSource>().Single(s=>!s.GetComponent<BattleBus>());
                 AudioClip Dispatch()
@@ -647,6 +676,7 @@ namespace Siltline.Editor
             VehicleMotors(map);
             var ear=new FieldAcoustics();
             var at=new Vector2(24,70);
+            InterceptedPass(map);
             var source=(at+Vector2.right*4).World(1.38f);
             ear.Listen(map,at,Vector2.right,7,false);
             var right=ear.Trace(source,true);

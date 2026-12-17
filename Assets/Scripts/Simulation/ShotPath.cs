@@ -25,7 +25,11 @@ namespace Siltline
         internal static Vector3 At(Vector3 from,Vector3 to,Vector3 bend,float t) =>
             Vector3.LerpUnclamped(from,to,t)+bend*(t*(1-t));
 
-        static float Clock(float u) => 2*u/(.64f+Mathf.Sqrt(.64f*.64f+1.44f*u));
+        internal static float Clock(float u,float acceleration=.36f)
+        {
+            float initial=1-acceleration;
+            return 2*u/(initial+Mathf.Sqrt(initial*initial+4*acceleration*u));
+        }
 
         void Trim(Vector3 from,float t)
         {

@@ -61,6 +61,9 @@ namespace Siltline
         readonly Dictionary<Vector2,(float? elevation,bool incoming,float gain,float pan,float through,float cutoff)>
             direct=new(128);
         readonly Dictionary<int,Heard> warnings=new();
+        // Contact can change in place and whole ticks expire together. Only a
+        // witnessed round that has yet to pass carries its last tip forward.
+        Dictionary<(int tick,int ordinal),Vector3> flying=new(), nextFlying=new();
         readonly List<Bed> beds=new();
         internal int Requested { get; private set; }
         internal int Scheduled { get; private set; }
@@ -332,7 +335,6 @@ namespace Siltline
             bool visible=Visible(shot,view);
             var weapon = visible ? shot.Weapon : Weapon.Rifle;
             string report = Report(shot,game.Of(shot.Side).Faction,view);
-            bool heavy=visible && shot.Travelling;
             Vector2 closest = end;
             Vector2 path=default;
             float along=1, separation=1;
@@ -341,14 +343,15 @@ namespace Siltline
                 var source=view != null ? view.LaunchPoint(shot) : shot.Muzzle;
                 var start=source.Ground();
                 Hear(rig,start,report,Strength(weapon),elevation:source.y);
+                if (shot.Travelling) return;
                 path=end-start;
                 if (path.sqrMagnitude==0) return;
                 along = Mathf.Clamp01(Vector2.Dot(rig.SoundFocus-start,path)/path.sqrMagnitude);
-                if (along==0 && weapon!=Weapon.Launcher) return; // no passing segment behind the source
+                if (along==0) return; // no passing segment behind the source
                 closest = start+along*path;
                 // Right beside the shooter the pass would otherwise mask
                 // the attack at the very same screen position.
-                if (!heavy) separation=Mathf.Lerp(.2f,1,Mathf.Clamp01((closest-start).sqrMagnitude/25));
+                separation=Mathf.Lerp(.2f,1,Mathf.Clamp01((closest-start).sqrMagnitude/25));
             }
             else
             {
@@ -360,16 +363,47 @@ namespace Siltline
             // Choose the moving layer from the public cue. An unseen source
             // still has only the ordinary anonymous snap at its landing.
             bool sniper=report=="Sniper";
-            float width=heavy ? 28 : sniper ? 21 : 14;
-            float near=PassGain(rig,closest,width);
-            bool trail = weapon == Weapon.Launcher;
-            float onset = trail ? .045f : heavy ? .038f : sniper ? .065f : .023f;
+            float near=PassGain(rig,closest,sniper ? 21 : 14);
+            float onset=sniper ? .065f : .023f;
             // A frame can already contain several ticks of flight. Only the
             // visible segment has a crossing before its public landing.
             float crossing=visible ? shot.Tick+Mathf.Min(along,.78f)*shot.FlightTicks : shot.LandingTick;
             float delay=Mathf.Max(0,(crossing-tick)*Skirmish.Step/speed-onset);
-            Hear(rig,closest,trail ? "Trail" : heavy ? "Rush" : sniper ? "SniperPass" : "Snap",
-                near*separation*(trail ? .55f : heavy ? .67f : sniper ? .76f : .46f),Pass,delay,path,along);
+            Hear(rig,closest,sniper ? "SniperPass" : "Snap",near*separation*(sniper ? .76f : .46f),Pass,delay,path,along);
+        }
+
+        internal static bool Crossing(in Shot shot,int now,Vector3 previous,Vector2 focus,
+            out Vector3 tip,out float along,out float height)
+        {
+            float t=shot.Fraction(now-shot.Tick);
+            tip=FieldEffects.RocketPoint(shot,t);
+            var path=(tip-shot.Muzzle).Ground();
+            height=along=0;
+            if (path.sqrMagnitude==0) return false;
+            along=Vector2.Dot(focus-shot.Muzzle.Ground(),path)/path.sqrMagnitude;
+            if (along<=0 || along>1 || Vector2.Dot(focus-previous.Ground(),path)<=0) return false;
+            // The swept arc is a shortened copy with its own acceleration.
+            float k=-Vector2.Dot(shot.Bend.Ground(),path)*t*t/path.sqrMagnitude;
+            height=FieldEffects.RocketPoint(shot,t*ShotPath.Clock(along,k)).y;
+            return true;
+        }
+
+        void Flyby(FieldCamera rig,in Shot shot,int now,int ordinal,bool launch)
+        {
+            var key=(shot.Tick,ordinal);
+            var previous=shot.Muzzle;
+            if ((!launch && !flying.TryGetValue(key,out previous)) || !Visible(shot,view)) return;
+            var from=view!=null ? view.LaunchPoint(shot) : shot.Muzzle;
+            var flight=new Shot(shot,from,shot.Impact);
+            if (Crossing(flight,now,launch ? from : previous,rig.SoundFocus,out var tip,out float along,out float height))
+            {
+                var path=(tip-from).Ground();
+                var closest=from.Ground()+along*path;
+                bool trail=shot.Weapon==Weapon.Launcher;
+                Hear(rig,closest,trail ? "Trail" : "Rush",PassGain(rig,closest,28)*(trail ? .55f : .67f),
+                    Pass,segment:path,along:along,elevation:height);
+            }
+            else if (now<shot.LandingTick) nextFlying[key]=tip;
         }
 
         static float PassGain(FieldCamera rig,Vector2 point,float width) =>
@@ -505,12 +539,21 @@ namespace Siltline
             {
                 var events=new FieldEffects.FrameEvents(heardTo,landedTo,now,tick);
                 var shots = game.Shots;
+                int ordinal=0;
                 for (int i = shots.Count-1; i >= 0; --i)
                 {
                     var shot = shots[i];
                     if (shot.Tick+Shot.MaxFlight <= heardTo) break;
-                    if (events.Launch(shot.Tick)) Fired(rig,shot,speed,tick);
+                    ordinal=i+1<shots.Count && shots[i+1].Tick==shot.Tick ? ordinal+1 : 0;
+                    bool launch=events.Launch(shot.Tick);
+                    if (launch) Fired(rig,shot,speed,tick);
+                    if (now>heardTo && shot.Travelling) Flyby(rig,shot,now,ordinal,launch);
                     if (events.Impact(shot)) Landed(rig,shot);
+                }
+                if (now>heardTo)
+                {
+                    (flying,nextFlying)=(nextFlying,flying);
+                    nextFlying.Clear();
                 }
             }
             // Subtract whole ticks first to keep sub-frame precision late in a match.
@@ -581,6 +624,7 @@ namespace Siltline
                 skipped=true;
                 foreach (var p in playing) mixer.StopVoice(p.Voice);
                 warnings.Clear();
+                flying.Clear();
                 foreach (var bed in beds) if (bed.Key!=int.MinValue) Park(bed);
                 foreach (var fire in fires) StopLayer(fire);
                 mixer.ResetMix();
