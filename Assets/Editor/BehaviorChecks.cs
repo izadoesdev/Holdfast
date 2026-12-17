@@ -879,8 +879,12 @@ namespace Siltline.Editor
             Sight(P(-5,-2.65f,6.45f),P(5,-2.65f,6.45f),true);
             Sight(P(0,-8),P(0,-2.5f),false);
             Check(SameShot(map,P(-25,0),P(9,0)).Wall==house,"missing first house before construction");
+            // A reverse query over the same cells must leave the live traversal intact.
+            foreach (var room in map.ShotCandidates(P(-25,0).Ground(),P(9,0).Ground()))
+                if (room==house) Check(SameShot(map,P(9,0),P(-25,0)).Wall==house,"reverse trace lost the house");
             var barn=new Structure(map.Structures.Count,"Barn","Barn",house.ToWorld(new Vector2(-14,-.8f)),37,5,map.Routes);
             map.Structures.Add(barn);
+            Check(SameShot(map,P(-25,0),P(9,0)).Wall==barn,"the cached rectangle missed new construction");
             bool Stops(Vector3 a,Vector3 b) => ShotPath.Crosses(map,house,a,b);
             Check(!Stops(P(-5,-2.65f,6.45f),P(5,-2.65f,6.45f)) &&
                 Stops(P(-5,0,6.45f),P(5,0,6.45f)),"a gable lost its peak or blocked beside the roof");

@@ -453,6 +453,7 @@ namespace Siltline
         readonly List<Vale.Prop>[] growth;
         readonly List<Structure>[] shotCells;
         readonly List<Structure> shotCandidates=new();
+        (int x0,int z0,int x1,int z1,int count) shotBounds;
         int indexedStructures;
         float shotReach;
         internal readonly List<(Vale.Prop prop,int tick,int side,Vector2 direction)> Cleared = new();
@@ -734,10 +735,14 @@ namespace Siltline
             if (indexedStructures!=Structures.Count) IndexShotCells();
             int x0=ShotColumn(Mathf.Min(a.x,b.x)-shotReach), x1=ShotColumn(Mathf.Max(a.x,b.x)+shotReach);
             int z0=ShotRow(Mathf.Min(a.y,b.y)-shotReach), z1=ShotRow(Mathf.Max(a.y,b.y)+shotReach);
+            // Reuse membership only. Every trace still samples the live damage state.
+            var bounds=(x0,z0,x1,z1,indexedStructures);
+            if (shotBounds==bounds) return shotCandidates;
             shotCandidates.Clear();
             for (int z=z0;z<=z1;z++)
             for (int x=x0;x<=x1;x++)
                 if (shotCells[z*GrowthColumns+x] is { } rooms) shotCandidates.AddRange(rooms);
+            shotBounds=bounds;
             return shotCandidates;
         }
 
