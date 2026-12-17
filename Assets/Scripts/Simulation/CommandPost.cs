@@ -145,13 +145,14 @@ namespace Siltline
         // the radio's delay: coming under fire, being pinned down, reaching
         // where it was sent. Each fight is told once, and a unit says at most
         // one such line every eight seconds.
-        readonly HashSet<int> announcedPins=new();
+        // A missing entry means no call yet, true means the pin was announced.
+        readonly Dictionary<int,bool> fireCalls=new();
         void Chatter(Group g, in RollCall report, int now,bool announce)
         {
             if (report.Safe || report.Present==0)
             {
                 g.PinnedDown=g.UnderFire=false;
-                announcedPins.Remove(g.Id);
+                fireCalls.Remove(g.Id);
                 return;
             }
             float worst = 0;
@@ -168,27 +169,18 @@ namespace Siltline
             // A member can reach shelter and lose strain between radio samples.
             // Preserve the report of incoming fire, not just the residual strain.
             if (incoming || worst>=.08f) g.LastFireReport=now;
-            else if (!g.RecentFire(now))
-            {
-                g.UnderFire=false;
-                announcedPins.Remove(g.Id);
-            }
             // Acknowledgements and radio cooldowns silence the caption only.
             bool pinnedDown=present>0 && pinned*2>=present;
-            ReviewPending|=g.PinnedDown!=pinnedDown;
+            bool underFire=incoming || worst>=.3f || g.UnderFire && g.RecentFire(now);
+            ReviewPending|=g.PinnedDown!=pinnedDown || g.UnderFire!=underFire;
             g.PinnedDown=pinnedDown;
-            if (pinnedDown) g.UnderFire=true;
+            g.UnderFire=underFire;
+            if (!underFire) fireCalls.Remove(g.Id);
             if (!announce) return;
-            if (pinnedDown && !announcedPins.Contains(g.Id) &&
-                Caption(g,now,"Pinned down",true,160,report.AtPoint,report.At))
+            if (underFire && (!fireCalls.TryGetValue(g.Id,out bool calledPin) || pinnedDown && !calledPin) &&
+                Caption(g,now,pinnedDown ? "Pinned down" : "Taking fire",true,160,report.AtPoint,report.At))
             {
-                announcedPins.Add(g.Id);
-                return;
-            }
-            if (!g.UnderFire && (incoming || worst >= .3f) &&
-                Caption(g,now,"Taking fire",true,160,report.AtPoint,report.At))
-            {
-                g.UnderFire = true;
+                fireCalls[g.Id]=pinnedDown;
                 return;
             }
             if (report.Entry.Active)

@@ -90,6 +90,7 @@ namespace Siltline.Editor
             TownPosts(vale,field);
             TownRelief(vale,field);
             IsolatedGuard(vale,field);
+            IncomingFire(field);
             OccupiedHouse(vale,field);
             HouseCover(vale,field);
             VacatedHouse(vale,field);
@@ -467,6 +468,40 @@ namespace Siltline.Editor
             Require(!guard.PinnedDown && !guard.LowAmmo && Pins()==1 &&
                 ai.Orders.Exists(d=>d.Group==team.Id && d.Point==town.Center),
                 "A resupplied section failed to return to the empty flag");
+        }
+
+        static void IncomingFire(Battlefield field)
+        {
+            var desk=new CommandPost();
+            var team=Register(desk,field,Role.Line,new Town(field,2).Center,1);
+            var guard=desk.Units[team.Id];
+            team.LastOrder=team.LastReceived=++guard.Issued;
+            void Report(int tick,float strain)
+            {
+                foreach (var member in team.People)
+                {
+                    member.Strain=strain;
+                    team.LocalReports[member.Slot]=new PersonReport(member,tick);
+                }
+                desk.Receive(new RollCall(team,tick),tick);
+            }
+            int Calls(string line) => desk.Log.FindAll(d=>d.Text==guard.Call+" / "+line).Count;
+            team.Leader.Suppress(field.Yard,.1f,2);
+            desk.Receive(new RollCall(team,2),2);
+            Require(Skirmish.Contested(desk,guard,2) && !guard.PinnedDown && Calls("Taking fire")==0,
+                "A radio acknowledgement exposed the supply driver to an unpinned hit");
+            Report(102,.4f);
+            Require(guard.UnderFire && Calls("Taking fire")==0,"A suppressed caption hid incoming fire");
+            Report(162,.4f);
+            Report(322,.4f);
+            Report(342,.8f);
+            Report(502,.8f);
+            Require(guard.PinnedDown && Calls("Taking fire")==1 && Calls("Pinned down")==1,
+                "A single fight lost or repeated the fire and pin calls");
+            Report(662,0);
+            Require(!guard.PinnedDown && !Skirmish.Contested(desk,guard,662),"The resupply route never reopened");
+            Report(682,.4f);
+            Require(Calls("Taking fire")==2,"A later fight inherited the previous call");
         }
 
         static void OccupiedHouse(Vale vale,Battlefield field)
