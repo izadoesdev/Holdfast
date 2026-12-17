@@ -2095,7 +2095,8 @@ namespace Siltline.Editor
             var town=new Town(field,2);
             var desk=new CommandPost();
             var team=Register(desk,field,Role.Line,vale.home,1);
-            var house=new Structure(0,"Farm","House",town.BlockCenter(2)+Vector2.down*10,0,3.7f,new Routes(),town.Center);
+            var house=new Structure(0,"Farm","House",town.BlockCenter(2)+new Vector2(8,-10),0,3.7f,new Routes(),town.Center);
+            Require(town.BlockAt(house.Door)==2 && town.BlockAt(house.Center)==2,"Cover must stay on the guard’s street");
             var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{house},towns:new[]{town});
             ai.Think(desk,1,false);
             var g=desk.Units[0];
@@ -2117,7 +2118,8 @@ namespace Siltline.Editor
             g.ReportedAt=521;
             ai.Think(desk,521,false);
             Require(g.EnRoute && ai.Orders.Count==1 && ai.Orders[0].Building==house.Id,
-                "A blocked approach inside the flag kept the last guard out of an available house");
+                $"Blocked guard at {g.Position} in block {town.BlockAt(g.Position)} missed cover {house.Door}, " +
+                $"orders={ai.Orders.Count}, destination={g.Destination}, serial={g.Acknowledged}, held={g.Reply}");
         }
 
         static void TownReports(Vale vale,Battlefield field)

@@ -288,6 +288,8 @@ namespace Siltline.Editor
             if (!reversed || truck.State!=Freight.Unloading || (truck.Position-bay).sqrMagnitude>.01f ||
                 Vector2.Angle(truck.Facing,-inbound)>6 || swing>5)
                 throw new InvalidOperationException($"Reverse arrival {truck.Position} facing {truck.Facing} with {swing:F1}° cab swing");
+            // This truck leaves the fixture before a normal unloading release.
+            map.Routes.LeaveBay(truck);
         }
 
         static void FreightTurn(Battlefield map,Vector2 start,Vector2 goal)

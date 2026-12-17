@@ -89,12 +89,25 @@ namespace Siltline.Editor
             var map=game.Map;
             Require(game.Towns.Count==5,map.Layout.Name+" town count");
             var path=new List<Vector2>();
-            float Distance(Vector2 at,Town town)
+            // Time to first claim depends on the second squad reaching a
+            // different block. No squad is sent to the junction any more.
+            float Approach(IReadOnlyList<Group> squads,Town town)
             {
-                Require(map.Routes.Plan(at,town.Center,Travel.Foot,path),"unreachable "+town.Name);
-                float length=0;
-                foreach (var p in path) { length+=Vector2.Distance(at,p); at=p; }
-                return length;
+                float longest=0;
+                int assigned=0;
+                for (int i=0;i<2;i++)
+                {
+                    var group=squads[i];
+                    int block=town.Approach(group,assigned,false);
+                    var at=group.Position;
+                    Require((assigned & (1<<block))==0 && map.Routes.Plan(at,town.BlockCenter(block),Travel.Foot,path),
+                        $"unreachable or repeated {town.Name} / {town.BlockName(block)} for {group.Call}");
+                    assigned|=1<<block;
+                    float length=0;
+                    foreach (var p in path) { length+=Vector2.Distance(at,p); at=p; }
+                    longest=Mathf.Max(longest,length);
+                }
+                return longest;
             }
             string summary="";
             float west=0,east=0;
@@ -113,7 +126,7 @@ namespace Siltline.Editor
                 foreach (var other in game.Towns)
                     Require(other==town || other.Name!=town.Name && Vector2.Distance(other.Center,town.Center)>80,
                         "duplicate or crowded: "+town.Name);
-                float a=Distance(map.Yard,town),b=Distance(map.Opposite,town);
+                float a=Approach(game.Groups,town),b=Approach(game.ResidentDesk.Units,town);
                 west+=a; east+=b;
                 fromWest.Add(a);
                 fromEast.Add(b);
