@@ -2679,7 +2679,7 @@ namespace Siltline
         {
             float best = float.PositiveInfinity;
             float minimum = hud.Scale * 17;
-            int height = Screen.height;
+            int height = Rig.Lens.pixelHeight;
             Group nearest = null;
             for (int i = 0; i < View.VisibleGroups; ++i)
             {

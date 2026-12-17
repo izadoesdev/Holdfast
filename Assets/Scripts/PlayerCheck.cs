@@ -1705,6 +1705,7 @@ namespace Siltline
                 Save(lens,target,"SupplyReroute");
                 yield return Click(mouse,hud.ControlCenter(Action.QuickSupply));
                 Require(game.SupplyFor(hauler)?.Target==sniper ? null : "Failed to resupply moving group");
+                yield return ResizeSurvey(field,hud,mouse);
                 var compactMap=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
                 CaptureTarget(lens,compactMap);
                 for (int i=0;i<5;i++) yield return null;
@@ -5575,6 +5576,8 @@ namespace Siltline
             yield return PressKey(UnityEngine.InputSystem.Key.Escape);
             yield return PressKey(UnityEngine.InputSystem.Key.Escape);
             feed("Return to air view");
+            yield return ResizeSurvey(field,hud,mouse);
+            feed("Return from resized air options");
             Save(lens,target,"AirInfrared");
             yield return CompactStation(lens,"AirInfraredCompact",Action.AirStrike,truck.Key,585,338);
             for (int i=0;i<5;i++) yield return Click(mouse,hud.ControlCenter(Action.AirZoom,80));
@@ -7937,6 +7940,60 @@ namespace Siltline
                 Require(field.Selection.Contains(game.Groups[visible.Id]) && field.Selection.Contains(hidden)!=open ?
                     null : "Double-click ignored drawer occlusion or recovery");
             }
+        }
+
+        static IEnumerator ResizeSurvey(FieldGame field,FieldHud hud,UnityEngine.InputSystem.Mouse mouse)
+        {
+            var lens=field.Rig.Lens;
+            var original=lens.targetTexture;
+            var compact=new RenderTexture(844,390,24,RenderTextureFormat.ARGB32);
+            var scale=field.Prefs.HudScale;
+            int previous=scale.Selected;
+            var keys=UnityEngine.InputSystem.Keyboard.current;
+            bool air=field.InAir;
+            var control=air ? Action.AirStrike : Action.Map;
+            int id=air ? field.AirSelection : 0;
+            try
+            {
+                field.Act(Action.Menu);
+                field.Act(Action.Options);
+                Point(mouse,lens.pixelRect.center,middle:true);
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.D));
+                yield return null;
+                scale.Choose(air ? 0 : scale.Labels.Length-1);
+                field.Act(Action.Back);
+                yield return null;
+                CaptureTarget(lens,compact);
+                field.Act(Action.Back);
+                Point(mouse,lens.pixelRect.center,middle:true);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Require(!field.Modal && (air ? field.InAir : hud.SupplyOpen) && hud.HasPanelControl(control,id) ?
+                    null : "Lost the resized survey control");
+                if (!air)
+                {
+                    var center=hud.ControlCenter(Action.Map);
+                    Require(Vector2.Distance(center,lens.WorldToScreenPoint(hud.ToMap(center).World(0)))<.01f ?
+                        null : "Supply picked a different point on the first resized frame");
+                }
+                var resized=SteadyField(field);
+                Point(mouse,lens.pixelRect.center+Vector2.right*50,middle:true);
+                yield return null;
+                resized("Held drag and pan after closing resized options");
+            }
+            finally
+            {
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                Point(mouse,Vector2.zero);
+                scale.Choose(previous);
+                CaptureTarget(lens,original);
+                compact.Release();
+                Destroy(compact);
+            }
+            Require(!hud.HasPanelControl(control,id) ? null : "Compact survey control still active before redraw");
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            Require(hud.HasPanelControl(control,id) ? null : "Survey control did not recover after redraw");
         }
 
         static IEnumerator CompactStation(Camera lens,string name,Action action,int id,int width=844,int height=390)

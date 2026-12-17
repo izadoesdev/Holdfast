@@ -145,6 +145,7 @@ namespace Siltline
 
         internal bool HasPanelControl(Action action,int id)
         {
+            if (!LayoutCurrent) return false;
             for (int i=fieldHits;i<hits.Count;i++)
                 if (hits[i].action==action && hits[i].id==id) return true;
             return false;
@@ -455,13 +456,13 @@ namespace Siltline
         }
 
         float? BattleScale => play.Modal ? null : play.Prefs.HudScale.Factor;
-        (Vector2 size,float? scale,Rect viewport,Panel menu) drawnAt;
-        (Vector2,float?,Rect,Panel) LayoutKey => (rectTransform.rect.size,BattleScale,play.Rig?.Lens.pixelRect ?? default,play.Menu);
+        (Vector2 size,float? scale,Rect viewport,Panel menu,bool air,bool supply) drawnAt;
+        (Vector2,float?,Rect,Panel,bool,bool) LayoutKey =>
+            (rectTransform.rect.size,BattleScale,play.Rig?.Lens.pixelRect ?? default,play.Menu,play.InAir,SupplyOpen);
         internal bool LayoutCurrent => drawnAt.viewport.width>=2 && drawnAt.viewport.height>=2 && drawnAt==LayoutKey;
 
-        void MeasureScreen(float? battleScale)
+        void MeasureScreen(Vector2 resolution,float? battleScale)
         {
-            Vector2 resolution=rectTransform.rect.size;
             float nominal = Mathf.Min(resolution.x/1420f,resolution.y/828f);
             float compact = Mathf.Min(resolution.x/1170f,resolution.y/676f);
             Scale = Mathf.Max(.1f,Mathf.Max(nominal,Mathf.Min(compact,.93f)));
@@ -484,7 +485,7 @@ namespace Siltline
             chart=default;
             Inset = 0;
             if (play.Game==null && play.Menu!=Panel.Loading) return;
-            MeasureScreen(BattleScale);
+            MeasureScreen(drawnAt.size,drawnAt.scale);
             if (w<=0 || h<=0) return;
             if (play.Minimal && !play.Modal) { if (play.Aiming) MoveArrow(); return; }
             if (!play.Modal) RefreshPanel();
