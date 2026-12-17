@@ -2884,9 +2884,9 @@ namespace Siltline
                 clip.SampleAnimation(f.Animation.gameObject,0);
                 Rotations=new Quaternion[bones.Length];
                 Rotations[0]=Quaternion.Inverse(f.Body.rotation)*bones[0].rotation;
-                for (int i=1;i<bones.Length;i++) Rotations[i]=bones[i].localRotation;
-                var prop=bones[bones.Length-1];
-                Prop=prop.localPosition;
+                for (int i=1;i<bones.Length-1;i++) Rotations[i]=bones[i].localRotation;
+                var prop=bones[^1];
+                prop.GetLocalPositionAndRotation(out Prop,out Rotations[^1]);
                 Side=Mathf.Sign(Vector3.Dot(bones[9].position-bones[5].position,f.Body.right));
                 LeftGrip=GripPoint(prop,bones[7]);
             }
@@ -3105,17 +3105,17 @@ namespace Siltline
                     folded=Passenger.localScale;
                     Passenger.localScale=Vector3.one*.0001f;
                 }
-                shifted=f.Feet.Shift.sqrMagnitude>0 || f.Hit.Fallen || f.Hit.Contact>0 || f.Contact.Low;
+                bool move=!f.Feet.Shift.Equals(Vector3.zero);
+                shifted=move || f.Hit.Fallen || f.Hit.Contact>0 || f.Contact.Low;
                 if (shifted)
                 {
                     var hips=Bones[0].parent;
-                    pelvis=hips.localPosition;
-                    pelvisTurn=hips.localRotation;
-                    hips.position+=f.Feet.Shift;
+                    hips.GetLocalPositionAndRotation(out pelvis,out pelvisTurn);
+                    if (move) hips.position+=f.Feet.Shift;
                 }
-                var prop=Bones[Bones.Length-1];
-                if (saved==Bones.Length) position=prop.localPosition;
-                for (int i=0;i<saved;i++) before[i]=Bones[i].localRotation;
+                var prop=Bones[^1];
+                for (int i=0,end=Mathf.Min(saved,Bones.Length-1);i<end;i++) before[i]=Bones[i].localRotation;
+                if (saved==Bones.Length) prop.GetLocalPositionAndRotation(out position,out before[^1]);
                 // PortLift already fades with Rise, including a lookout with no target.
                 var shift=f.RaisedPort ? Vector3.up*f.PortLift : Vector3.zero;
                 float weight=1;
@@ -3129,9 +3129,11 @@ namespace Siltline
                     {
                         var target=Quaternion.Slerp(Tall.Rotations[i],Flat.Rotations[i],f.Flat);
                         if (i==0) target=Quaternion.Inverse(Bones[i].parent.rotation)*direction*target;
-                        Bones[i].localRotation=Quaternion.Slerp(before[i],target,w);
+                        var turn=Quaternion.Slerp(before[i],target,w);
+                        if (i==Bones.Length-1)
+                            prop.SetLocalPositionAndRotation(Vector3.Lerp(position,Vector3.Lerp(Tall.Prop,Flat.Prop,f.Flat),w),turn);
+                        else Bones[i].localRotation=turn;
                     }
-                    prop.localPosition=Vector3.Lerp(position,Vector3.Lerp(Tall.Prop,Flat.Prop,f.Flat),w);
                     // Give a held focus a distinct silhouette at both skin
                     // levels. Fold from the waist and lead with the neck.
                     // Preserve the authored chest frame and both arm chains.
@@ -3181,18 +3183,19 @@ namespace Siltline
             // few millimetres, preserving both glove contacts exactly.
             void SettleArms(Figure f,Transform prop)
             {
-                leftBase=Bones[4].localPosition;
-                rightBase=Bones[8].localPosition;
+                Bones[4].GetLocalPositionAndRotation(out leftBase,out var leftTurn);
+                Bones[8].GetLocalPositionAndRotation(out rightBase,out var rightTurn);
+                prop.GetLocalPositionAndRotation(out var held,out var propTurn);
                 var pivot=(leftBase+rightBase)*.5f;
                 var frame=Quaternion.Inverse(Bones[1].rotation)*f.Body.rotation;
                 var swing=f.MotionDetail.ArmSwing;
                 var tilt=frame*Quaternion.Euler(swing.x,swing.y,0)*Quaternion.Inverse(frame);
-                Swing(Bones[4],leftBase);
-                Swing(Bones[8],rightBase);
-                Swing(prop,prop.localPosition);
+                Swing(Bones[4],leftBase,leftTurn);
+                Swing(Bones[8],rightBase,rightTurn);
+                Swing(prop,held,propTurn);
 
-                void Swing(Transform bone,Vector3 at) =>
-                    bone.SetLocalPositionAndRotation(pivot+tilt*(at-pivot),tilt*bone.localRotation);
+                void Swing(Transform bone,Vector3 at,Quaternion turn) =>
+                    bone.SetLocalPositionAndRotation(pivot+tilt*(at-pivot),tilt*turn);
             }
 
             public Vector3 Mouth(Figure f) => Bones[3].position+
@@ -3245,13 +3248,13 @@ namespace Siltline
             {
                 if (saved==0 || !Bones[0]) return;
                 if (shifted) Bones[0].parent.SetLocalPositionAndRotation(pelvis,pelvisTurn);
-                for (int i=0;i<saved;i++) Bones[i].localRotation=before[i];
-                if (swinging)
+                for (int i=0,end=Mathf.Min(saved,Bones.Length-1);i<end;i++)
                 {
-                    Bones[4].localPosition=leftBase;
-                    Bones[8].localPosition=rightBase;
+                    if (swinging && (i==4 || i==8))
+                        Bones[i].SetLocalPositionAndRotation(i==4 ? leftBase : rightBase,before[i]);
+                    else Bones[i].localRotation=before[i];
                 }
-                if (saved==Bones.Length) Bones[Bones.Length-1].localPosition=position;
+                if (saved==Bones.Length) Bones[^1].SetLocalPositionAndRotation(position,before[^1]);
                 if (masked) Passenger.localScale=folded;
                 ArmRest=default;
                 saved=0;

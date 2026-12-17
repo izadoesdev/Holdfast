@@ -299,7 +299,7 @@ namespace Siltline
             public LandingSurface Surface => ground;
             // Hips, upper rig, two legs, then the four joints only the fall
             // edits after animation. Save those separately from the gait pass.
-            const int Extras=20;
+            const int PropLink=13, Extras=20;
             readonly Transform[] links=new Transform[Extras+4];
             readonly Quaternion[] pose=new Quaternion[Extras+4];
             readonly Quaternion[] before=new Quaternion[4];
@@ -764,9 +764,10 @@ namespace Siltline
             // last observed limbs without following an unobserved carrier.
             public void Remember(Figure f)
             {
-                for (int i=0;i<links.Length;i++) if (links[i]) pose[i]=links[i].localRotation;
-                pelvis=links[0].localPosition;
-                prop=links[13].localPosition;
+                links[0].GetLocalPositionAndRotation(out pelvis,out pose[0]);
+                for (int i=1;i<links.Length;i++)
+                    if (i==PropLink) links[i].GetLocalPositionAndRotation(out prop,out pose[i]);
+                    else if (links[i]) pose[i]=links[i].localRotation;
                 saved=f.InTransfer ? Support.Lift : f.Hit.Carried ? Support.Drag : Support.Ground;
             }
 
@@ -805,10 +806,23 @@ namespace Siltline
 
             void Recall(float weight)
             {
-                for (int i=0;i<links.Length;i++)
-                    if (links[i]) links[i].localRotation=weight==1 ? pose[i] : Quaternion.Slerp(links[i].localRotation,pose[i],weight);
-                links[0].localPosition=weight==1 ? pelvis : Vector3.Lerp(links[0].localPosition,pelvis,weight);
-                links[13].localPosition=weight==1 ? prop : Vector3.Lerp(links[13].localPosition,prop,weight);
+                RecallPair(0,pelvis);
+                for (int i=1;i<links.Length;i++)
+                    if (i==PropLink) RecallPair(i,prop);
+                    else if (links[i])
+                        links[i].localRotation=weight==1 ? pose[i] : Quaternion.Slerp(links[i].localRotation,pose[i],weight);
+
+                void RecallPair(int i,Vector3 point)
+                {
+                    var turn=pose[i];
+                    if (weight!=1)
+                    {
+                        links[i].GetLocalPositionAndRotation(out var at,out var rotation);
+                        point=Vector3.Lerp(at,point,weight);
+                        turn=Quaternion.Slerp(rotation,turn,weight);
+                    }
+                    links[i].SetLocalPositionAndRotation(point,turn);
+                }
             }
 
             // Keep the length of a bone while placing its end at a given
