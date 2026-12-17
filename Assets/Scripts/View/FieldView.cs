@@ -80,6 +80,7 @@ namespace Siltline
             public Transform Body;
             public Renderer[] Parts;
             public bool? Valid;
+            public (Vector2 at,Quaternion turn,float stretch,int cuts) Placement;
         }
         readonly Dictionary<string,Preview> ghosts = new Dictionary<string,Preview>();
         readonly Dictionary<string,List<Preview>> ghostLines=new();
@@ -2468,6 +2469,22 @@ namespace Siltline
         // where it can't; lines show their segments along the dragged path.
         public void Ghost(Blueprint plan,Vector2 at,List<Vector2> path,float yaw,bool valid)
         {
+            void PlacePreview(Preview preview,Vector2 point,Quaternion turn,bool activate,float stretch=0)
+            {
+                if (activate) preview.Body.gameObject.SetActive(true);
+                // Only an outpost seats its children on the excavated surface.
+                bool post=plan.Type==Works.Outpost;
+                var placement=(point,turn,stretch,post ? game.Map.Cuts.Count : 0);
+                if (activate || !preview.Placement.Equals(placement))
+                {
+                    preview.Body.SetPositionAndRotation(point.World(game.Map.Natural(point)+.03f),turn);
+                    if (plan.Line) preview.Body.localScale=new Vector3(1,1,stretch);
+                    if (post) SeatPost(preview.Body,.03f);
+                    preview.Placement=placement;
+                }
+                Tint(preview,valid);
+            }
+
             bool show = plan != null && plan.Type != Works.Trench;
             if (ghost != null && (!show || plan.Line || ghost.Model != plan.Model))
             {
@@ -2483,6 +2500,7 @@ namespace Siltline
                     TrimLine(0);
                     ghostLine=pieces;
                 }
+                float unit=Segment(plan.Type);
                 int index = 0;
                 for (int i = 1; i < path.Count && index < 40; ++i)
                 {
@@ -2490,7 +2508,8 @@ namespace Siltline
                     var b = path[i];
                     float leg = (b-a).magnitude;
                     if (leg < .3f) continue;
-                    int count = Mathf.Max(1,Mathf.RoundToInt(leg/Segment(plan.Type)));
+                    int count = Mathf.Max(1,Mathf.RoundToInt(leg/unit));
+                    float stretch=leg/count/unit;
                     var along = (b-a)/leg;
                     var turn = Quaternion.LookRotation(along.World(0));
                     for (int k = 0; k < count && index < 40; ++k, ++index)
@@ -2498,18 +2517,18 @@ namespace Siltline
                         if (index >= ghostLine.Count) ghostLine.Add(Translucent(plan.Model));
                         var piece = ghostLine[index];
                         var p = a+along*((k+.5f)*leg/count);
-                        if (index >= activePieces) piece.Body.gameObject.SetActive(true);
-                        piece.Body.SetPositionAndRotation(p.World(game.Map.Natural(p)+.03f),turn);
-                        piece.Body.localScale = new Vector3(1,1,leg/count/Segment(plan.Type));
-                        Tint(piece,valid);
+                        PlacePreview(piece,p,turn,index>=activePieces,stretch);
                     }
                 }
                 TrimLine(index);
+                Debug.Assert(index==0 || ghostLine[index-1].Body.gameObject.activeSelf &&
+                    ghostLine[index-1].Body.localScale.z==ghostLine[index-1].Placement.stretch);
                 return;
             }
-            TrimLine(0);
+            if (activePieces>0) TrimLine(0);
             if (!show || plan.Line) return;
-            if (ghost == null)
+            bool entering=ghost==null;
+            if (entering)
             {
                 if (!ghosts.TryGetValue(plan.Model,out ghost))
                 {
@@ -2517,11 +2536,9 @@ namespace Siltline
                     foreach (var r in ghost.Parts) if (Stage(r.name)) r.enabled = false;
                     ghosts.Add(plan.Model,ghost);
                 }
-                ghost.Body.gameObject.SetActive(true);
             }
-            ghost.Body.SetPositionAndRotation(at.World(game.Map.Natural(at)+.03f),Quaternion.Euler(0,yaw,0));
-            if (plan.Type==Works.Outpost) SeatPost(ghost.Body,.03f);
-            Tint(ghost,valid);
+            PlacePreview(ghost,at,Quaternion.Euler(0,yaw,0),entering);
+            Debug.Assert(ghost.Body.gameObject.activeSelf && ghost.Body.position.Ground()==at);
         }
 
         void TrimLine(int count)
