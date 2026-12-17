@@ -88,6 +88,7 @@ namespace Siltline.Editor
             TownReports(vale,field);
             TownArrival(vale,field);
             TownPosts(vale,field);
+            PitCapacity(vale,field);
             TownRelief(vale,field);
             IsolatedGuard(vale,field);
             IncomingFire(field);
@@ -390,6 +391,37 @@ namespace Siltline.Editor
             ai.Think(desk,1201,false);
             Require(ai.Orders.Count==1 && ai.Orders[0].Building==house.Id,
                 "A stalled entry held the guard after an alternative reopened");
+        }
+
+        static void PitCapacity(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
+            var desk=new CommandPost();
+            var roads=new Routes();
+            var house=new Structure(0,"Farm","House",town.Center+Vector2.left*10,0,3.7f,roads,town.Center);
+            var pit=new Structure(1,"MGNest","Pit",town.Center+Vector2.right*10,0,2,roads,town.Center) { BuiltBy=-1 };
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{house,pit},towns:new[]{town});
+            Register(desk,field,Role.Line,town.Center,1);
+            var rifle=desk.Units[0];
+            ai.Think(desk,1,false);
+            Require(ai.Orders.Exists(d=>d.Group==rifle.Id && d.Building==house.Id),"Half the squad was posted outside a gun pit");
+            ReportPost(rifle,house,1);
+            rifle.Held=rifle.Present;
+            ai.Think(desk,301,false);
+            Require(ai.Orders.Count==0,"A finished pit displaced a fully sheltered guard");
+            var small=Register(desk,field,Role.Sniper,town.Center,321);
+            ai.Think(desk,321,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Group==small.Id && ai.Orders[0].Building==pit.Id,
+                "A smaller available crew did not take the pit");
+            house.Integrity=0;
+            var fresh=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{house,pit},towns:new[]{town});
+            rifle.ApplyOrder(default,town.Center);
+            rifle.Garrison=-1;
+            rifle.Held=0;
+            fresh.Think(desk,341,false);
+            Require(fresh.Orders.Exists(d=>d.Group==small.Id && d.Building==pit.Id),
+                "Roster order beat crew fit at the only usable emplacement");
         }
 
         static void TownRelief(Vale vale,Battlefield field)

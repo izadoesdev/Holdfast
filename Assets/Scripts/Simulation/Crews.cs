@@ -192,6 +192,8 @@ namespace Siltline
             var desk = Desk(side);
             Section best = null;
             float top = float.PositiveInfinity;
+            var planner=automatic ? Planner(Of(side)) : null;
+            int overflow=int.MaxValue;
             foreach (var g in desk.Units)
             {
                 // A mission can start or finish between reports. Both the team
@@ -207,10 +209,12 @@ namespace Siltline
                     if (automatic) continue;
                     d += 40;
                 }
-                if (d>=top) continue;
+                int outside=planner!=null && Rules.Towns ? Commander.CrewOverflow(g,b) : 0;
+                if (outside>overflow || outside==overflow && d>=top) continue;
                 if (automatic && (d>CrewReach || s.PendingAssignment.HasValue ||
                     g.OrderedAt>0 && Ticks-g.OrderedAt<1200 ||
-                    Planner(Of(side))?.CanSpare(g,desk,Ticks,b)==false)) continue;
+                    planner?.CanSpare(g,desk,Ticks,b)==false)) continue;
+                overflow=outside;
                 top = d;
                 best = s;
             }

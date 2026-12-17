@@ -410,6 +410,8 @@ namespace Siltline
             !g.Entry.Active && g.ReportedAt-g.OrderedAt>=300 && (!g.EnRoute || g.Reply==OrderReply.HeldUp) &&
             ReportedTask(g,out _);
 
+        internal static int CrewOverflow(Group g,Structure post) => Mathf.Max(0,g.Present-post.Capacity);
+
         Structure TownShelter(Group g,int index,bool pitOnly=false,int? returnTo=null)
         {
             var town=towns[index];
@@ -422,7 +424,7 @@ namespace Siltline
                 if (returnTo.HasValue && (b.Id==g.Target || b.Capacity<g.Present)) continue;
                 if (!CanEnter(g,b,town) || Hostile(b,desk,now) || !returnTo.HasValue && !Watches(index,b)) continue;
                 if (b.Id==returnTo) return b;
-                var score=(pit ? 0 : 1,-Mathf.Min(g.Present,b.Capacity),(b.Door-town.Center).sqrMagnitude);
+                var score=(CrewOverflow(g,b),pit ? 0 : 1,(b.Door-town.Center).sqrMagnitude);
                 if (score.CompareTo(rank)>=0) continue;
                 best=b;
                 rank=score;
@@ -444,13 +446,14 @@ namespace Siltline
             bool posted=g.Posted && !stalled;
             if (posted)
             {
-                if (reserve || !ReportedTask(g,out _) || g.Garrison<0 || g.Garrison>=buildings.Count ||
+                if (reserve && contact || !ReportedTask(g,out _) || g.Garrison<0 || g.Garrison>=buildings.Count ||
                     buildings[g.Garrison].CrewWork) return;
                 if (contact ? !townReports[index].live || Watches(index,buildings[g.Garrison]) :
                     !town.SecureFor(own.Side)) return;
             }
             if (!WaitingForCover(g,town).HasValue && TownShelter(g,index,pitOnly:posted && !contact) is Structure best)
             {
+                if (posted && CrewOverflow(g,best)>CrewOverflow(g,buildings[g.Garrison])) return;
                 var order=new Direction(g.Id,best.Door,best.CrewWork ? "Man "+best.Name : "Hold town",best.Id);
                 // A member still there does not cancel the rest of the squad's blocked trip.
                 if (stalled && g.Garrison==best.Id) QueueTask(g,order,now);
@@ -512,7 +515,7 @@ namespace Siltline
                 if (entering==null) townEntries[i]=default;
                 else available.Remove(entering);
                 Group guard=null,checking=null;
-                var best=(int.MaxValue,int.MaxValue,int.MaxValue);
+                var best=(int.MaxValue,int.MaxValue,int.MaxValue,int.MaxValue);
                 for (int j=0;j<available.Count;++j)
                 {
                     var g=available[j];
@@ -535,7 +538,9 @@ namespace Siltline
                     bool spare=approach.HasValue && g.EnRoute || g.Role==Role.AntiArmor && reported>=0 && reported!=i;
                     // Don't swap the guard and reserve as they spread out.
                     bool covering=house!=null && !respondingHere && CoveringHouse(g,i);
-                    var rank=(g.PinnedDown ? 3 : respondingHere ? 2 : covering ? 0 : 1,keep ? 0 : spare ? 2 : 1,g.Id);
+                    int overflow=quiet && !approach.HasValue && !g.Posted && !g.EnRoute &&
+                        TownShelter(g,i,pitOnly:true) is Structure pit ? CrewOverflow(g,pit) : 0;
+                    var rank=(g.PinnedDown ? 3 : respondingHere ? 2 : covering ? 0 : 1,keep ? 0 : spare ? 2 : 1,overflow,g.Id);
                     if (rank.CompareTo(best)>=0) continue;
                     guard=g;
                     best=rank;
