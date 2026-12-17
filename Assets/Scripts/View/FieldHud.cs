@@ -42,7 +42,7 @@ namespace Siltline
         Texture2D sheet;
         Material printMaterial;
         float[][] widths;
-        readonly List<(Rect rect,Action action,int id,int memberKey)> hits = new(96);
+        readonly List<(Rect rect,Action action,int id,int displayedKey)> hits = new(96);
         Group drawnUnit;
         public override Texture mainTexture => sheet;
         public float Scale { get; private set; } = 1;
@@ -210,10 +210,12 @@ namespace Siltline
             fieldLabel=best>=0 && best<fieldHits;
             if (best<0) return (Action.Ground,0);
             var hit=hits[best];
-            // A guest can receive a replacement between drawing the card and taking input.
-            // Recheck even a cached hit and keep stale clicks off the ground underneath.
+            // A guest can receive a road change or a replacement before input.
+            // A cached hit must still match what was shown.
+            if (hit.action==Action.Route && ((uint)hit.id>=Game.Sites.Count ||
+                (int)Game.Sites[hit.id].Priority!=hit.displayedKey)) return (Action.Block,0);
             if (hit.action is Action.Person or Action.Inspect &&
-                (drawnUnit!=play.First || play.Selection.Count!=1 || !play.ShowsMember(hit.id,hit.memberKey)))
+                (drawnUnit!=play.First || play.Selection.Count!=1 || !play.ShowsMember(hit.id,hit.displayedKey)))
                 return (Action.Block,0);
             return (hit.action,hit.id);
         }
@@ -239,7 +241,8 @@ namespace Siltline
 
         bool Hitbox(Rect r,Action action,string text = null,int id = 0)
         {
-            int key=action is Action.Person or Action.Inspect ? drawnUnit.Reports[id].Key : 0;
+            int key=action is Action.Person or Action.Inspect ? drawnUnit.Reports[id].Key :
+                action==Action.Route ? (int)Game.Sites[id].Priority : 0;
             hits.Add((r,action,id,key));
             if (hover!=(action,id) || !r.Contains(mouse)) return false;
             hint = text;
@@ -613,12 +616,12 @@ namespace Siltline
             }
             else
             {
-                if (Dispatches || play.Prefs.Radio.Enabled) Traffic();
+                if (play.Mode!=Tool.Build && (Dispatches || play.Prefs.Radio.Enabled)) Traffic();
                 cardStart=hits.Count;
                 Selection();
                 cardEnd=hits.Count;
                 if (Station!=null) StationPanel();
-                if (play.Following)
+                if (play.Following && play.Mode!=Tool.Build)
                 {
                     var name=PersonName(play.First.Reports[play.SelectedPerson]);
                     Tag(Join("Following ",name,"   /   Esc or W A S D to stop"),new Vector2(ObjectiveCenter,TrafficTop-17),amber,15);
@@ -652,7 +655,7 @@ namespace Siltline
             {
                 var work=play.HoveredWork;
                 hint=Join(work.Label,"  /  ",WorkLabel(work),
-                    "  /  Shift-right-click to queue help  /  Delete cancels");
+                    "  /  Delete cancels");
             }
             if (hint==null && play.Prefs.Hints.Enabled && !pointerOnPanel && !play.Dragging && !play.Aiming &&
                 play.Hovered is Group squad && (uint)play.HoveredMember<squad.Reports.Length)

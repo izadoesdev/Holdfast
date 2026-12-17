@@ -15,7 +15,7 @@ namespace Siltline
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
-        Reinforce, Fortify, HelpWork, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
+        Reinforce, Fortify, UndoPoint, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, SendSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Outpost, OccupyTrench, AimMission, FindDrone,
@@ -23,7 +23,7 @@ namespace Siltline
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanPreset, LanTeams, LanFaction, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         TrenchShape, Support, RefundOnly,
-        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo
+        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -33,7 +33,6 @@ namespace Siltline
         internal MatchWatch Diagnostics { get; private set; }
         internal DesktopUpdate Updates { get; private set; }
         internal DesktopInstall Installer { get; private set; }
-        District soloMap;
         MatchRules soloRules;
         bool sentRequest;
         ILanOrder targetRequest;
@@ -124,8 +123,12 @@ namespace Siltline
         internal Vector2 HousePointer { get; private set; }
         internal bool DiggingIn { get; private set; }
         public Structure Conversion { get; private set; }
-        // The crew that would take the work under the cursor.
-        public Group Builder { get; private set; }
+        internal bool RepeatBuild { get; private set; }
+        internal bool FitNearby { get; private set; }
+        ILanOrder buildRequest;
+        bool repeatAfterReply;
+        Vector2? chainEnd;
+        internal bool BuildPending => buildRequest?.State==LanOrderState.Pending;
         // Gun pits and bunkers (and outposts, built as bunkers) face +z.
         public int Front => Plan.Model is "MGNest" or "Bunker" or "Outpost" ? 1 : -1;
         // The path being drawn for a line of work, and the job under the cursor.
@@ -136,9 +139,9 @@ namespace Siltline
         internal readonly List<Vector2> AccessRoute = new(12);
         internal int AccessLength { get; private set; }
         internal bool FreePlacement => Mode==Tool.Build && !Plan.Line && !CommandHeld && Keyboard.current?.vKey.isPressed==true;
-        Vector2? trenchStart;
+        readonly List<Vector2> corners=new(8);
         internal TrenchShape Shape { get; private set; }
-        internal bool Linking => trenchStart.HasValue;
+        internal bool Linking => corners.Count>0;
         internal TrenchEnd From, To;
         internal bool Fitted => Mode==Tool.Build && !Plan.Line && Conversion==null &&
             (BuildPoint-(Dragging ? DigFrom : WorldMouse)).sqrMagnitude>.01f;
@@ -183,13 +186,10 @@ namespace Siltline
         internal static bool? FocusOverride;
         VideoSettings video;
         Camera lens;
-        internal static readonly int DistrictCount=System.Enum.GetValues(typeof(District)).Length;
-        readonly Vale[] layouts=new Vale[DistrictCount];
-        District district;
-        internal District SelectedDistrict => district;
+        District district=District.RedSalt;
+        Vale layout;
+        internal Vale SelectedLayout => layout ??= Vale.Load(Vale.Normalize(district));
         internal int NextRival { get; private set; }
-        internal Vale SelectedLayout => layouts[(int)district] ??= Vale.Load(district);
-        void SelectDistrict(int id) => district=(uint)id<DistrictCount ? (District)id : District.Alder;
         static bool ValidDifficulty(int id) => (uint)id<=(uint)Difficulty.Veteran;
         IEnumerator<string> loading;
         internal int LoadStage { get; private set; }
@@ -280,7 +280,6 @@ namespace Siltline
             Lan.Feedback+=Notify;
             Lan.MovesResolved+=(message,all)=> { Notify(message,!all); OrderSound(all); };
             Training=new Training(this);
-            ReadDistrict();
             // Direct-to-field fixtures predate the menu and exercise base conquest.
             bool fixture=SavedOptions.Check && !SavedOptions.Flag("-check-menus") &&
                 !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-towns") && !SavedOptions.Flag("-check-snow") &&
@@ -319,12 +318,6 @@ namespace Siltline
             var clip = AudioClip.Create("Radio", samples.Length, 1, rate, false);
             clip.SetData(samples, 0);
             return clip;
-        }
-
-        void ReadDistrict()
-        {
-            var legacy=SavedOptions.Read("SnowMap",0)==1 ? District.Frostmill : District.Alder;
-            SelectDistrict(SavedOptions.Read("District",(int)legacy));
         }
 
         void Load(MatchRules rules,Panel destination,bool train=false)
@@ -410,7 +403,7 @@ namespace Siltline
             SetPhase(0);
             Hovered = null;
             HoveredStructure = Conversion = House = null;
-            DiggingIn=false;
+            ResetBuild();
             HoveredWork = null;
             TrenchNeeded=0;
             TrenchPlaces.Clear();
@@ -534,11 +527,7 @@ namespace Siltline
             {
                 // An open lobby keeps its guests and the settings they saw.
                 if (Lan.Stage==LanStage.Idle) Lan.Browse();
-                else
-                {
-                    district=Lan.Map;
-                    Setup=Lan.Rules;
-                }
+                else Setup=Lan.Rules;
                 hud.MenuFocus=0;
             }
             if (Menu == Panel.Field) Cancel();
@@ -552,7 +541,6 @@ namespace Siltline
 
         void EndLan()
         {
-            district=soloMap;
             Setup=soloRules;
             Lan.Dispose();
             if (AtTitle) SetRoot(Panel.Main);
@@ -610,7 +598,6 @@ namespace Siltline
             AimHeading=default;
             Dragging = draggingMap = false;
             hud?.CancelTruckDrag();
-            trenchStart=null;
             pressedUnit = -1;
             lastClicked = null;
         }
@@ -880,7 +867,8 @@ namespace Siltline
             var before=Menu;
             int beforeLan=Lan.MenuRevision;
             var beforeAir=(InAir,Mode==Tool.AirStation);
-            bool picking=Mode==Tool.ForceTarget;
+            var previousMode=Mode;
+            bool waitingForBuild=BuildPending;
             bool wasPaused=Paused;
             int beforeNetwork=Game.Ticks;
             int beforeSelection=selectionRevision;
@@ -894,6 +882,14 @@ namespace Siltline
                 // A reply can replace the entire view before input. Discard
                 // presses aimed at the old controls on this frame.
                 if (InAir || airRequest!=null || Mode==Tool.AirStation) SyncAir();
+            }
+            if (buildRequest!=null && !BuildPending)
+            {
+                var state=buildRequest.State;
+                buildRequest=null;
+                if (state==LanOrderState.Applied) FinishPlacement(repeatAfterReply,chainEnd);
+                else if (state!=LanOrderState.Cleared) PriorityMessage=true;
+                if (state!=LanOrderState.Cleared) OrderSound(state==LanOrderState.Applied);
             }
             if (targetRequest!=null && !TargetPending)
             {
@@ -924,7 +920,7 @@ namespace Siltline
             bool acceptInput = !arriving && Menu==before && focused && !focusTransition &&
                 (Root!=Panel.Field || Game.Winner==0) &&
                 (before!=Panel.Lan || beforeLan==Lan.MenuRevision) &&
-                picking==(Mode==Tool.ForceTarget) && beforeAir==(InAir,Mode==Tool.AirStation) && beforeSelection==selectionRevision;
+                previousMode==Mode && waitingForBuild==BuildPending && beforeAir==(InAir,Mode==Tool.AirStation) && beforeSelection==selectionRevision;
             // Acknowledge the last focused layout before Back can close it.
             if (acceptInput && Menu==Panel.WhatsNew && Updates.NewsPending && hud.HasPanelControl(Action.NewsTopic,0))
                 Updates.MarkNewsSeen();
@@ -1033,7 +1029,7 @@ namespace Siltline
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
             var display=(InAir,Minimal);
-            var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,Mode,Linking,House,First);
+            var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,Mode,corners.Count,House,First);
             int drawnSelection=selectionRevision;
             var inspection=(SelectedPerson,Following);
             bool pauseRequested=false;
@@ -1055,7 +1051,7 @@ namespace Siltline
                 mouse!=null && mouse.leftButton.wasPressedThisFrame && !mouse.rightButton.wasPressedThisFrame;
             bool sameControls=!interrupt && (!overPanel || drawnSelection==selectionRevision) &&
                 (!unitCard || inspection==(SelectedPerson,Following)) &&
-                controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,Mode,Linking,House,First);
+                controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,Mode,corners.Count,House,First);
             if (acceptInput && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
                 display==(InAir,Minimal) && (sameControls || fixedPress))
             {
@@ -1093,9 +1089,6 @@ namespace Siltline
             else if (Construction==Works.Trench ? !OverHud : Dragging) PreviewLine();
             else Invalid=OverHud ? null : Game.BuildError(Construction) ?? Game.GroundAt(Construction,WorldMouse);
             if (Mode==Tool.Build || searchIndex!=0) SuggestPlot();
-            Builder = Mode==Tool.Build && !OverHud ?
-                BestBuilder(Plan) ?? Game.Worker(Construction,PreviewRoute?[0] ?? BuildPoint) : null;
-
             // Focus, menus and guest acknowledgements never stop the LAN clock.
             // Bound a host catch-up frame to eight ticks at 4x, like a guest.
             bool stopped=Paused || (Lan.Active ? Game.Winner!=0 : !focused || Modal);
@@ -1139,7 +1132,7 @@ namespace Siltline
             Timings.Add(Timings.Part.Simulation,SimulationMs);
             RefreshSelection();
             if (Hovered?.Riding!=null) Hovered=null;
-            if (House!=null && (House.Collapsed || Modal || Minimal || Mode!=Tool.Select || First==null && !House.CanAdapt))
+            if (House!=null && (House.Collapsed || Modal || Minimal || Mode!=Tool.Select))
                 House=null;
             // A replacement takes the slot, but the old member's local view lasts until the new roll call.
             if (!InspectionCurrent) SelectedPerson=-1;
@@ -1348,7 +1341,7 @@ namespace Siltline
 
         void OrderSupply(Site site,Group group,Group selected=null)
         {
-            bool manage=selected==null && Game.Serving(site,group)!=null;
+            bool manage=selected==null && (!hud.DisplayedDispatch || Game.Serving(site,group)!=null);
             if (!manage)
             {
                 var receipt=Order(new(Request.Deliver,selected){Site=site,Target=group});
@@ -1477,8 +1470,13 @@ namespace Siltline
             }
             if (Linking && k.backspaceKey.wasPressedThisFrame)
             {
-                // Drop the anchor and any held bend without leaving the tool.
-                ReleasePointer();
+                Act(Action.UndoPoint);
+                return;
+            }
+            if (Mode==Tool.Build && Construction==Works.Trench && Shape==TrenchShape.Drawn &&
+                !DiggingIn && !Dragging && !BuildPending && !OverHud && k.vKey.wasPressedThisFrame)
+            {
+                if (!Linking || corners[^1]!=WorldMouse) corners.Add(WorldMouse);
                 return;
             }
             if (k.f1Key.wasPressedThisFrame) { Act(Action.Guide); return; }
@@ -1514,16 +1512,16 @@ namespace Siltline
                 if (plainTab) Act(Action.All);
                 plainTab=false;
             }
-            if (k.pKey.wasPressedThisFrame)
+            if (!hud.SupplyOpen && k.pKey.wasPressedThisFrame)
             {
                 Act(k.shiftKey.isPressed ? Action.FireAtWill : Action.ForceTarget);
                 return;
             }
-            if (k.slashKey.wasPressedThisFrame) { Act(Action.HoldFire); return; }
+            if (!hud.SupplyOpen && k.slashKey.wasPressedThisFrame) { Act(Action.HoldFire); return; }
             if (k.fKey.wasPressedThisFrame) Act(Action.Frame);
-            if (Mode==Tool.Select)
+            if (Mode==Tool.Select && !hud.SupplyOpen)
             {
-                if (drawers.Unload && !hud.SupplyOpen) Act(Action.Unload);
+                if (drawers.Unload) Act(Action.Unload);
                 if (k.cKey.wasPressedThisFrame) Act(Action.Regroup);
                 if (k.jKey.wasPressedThisFrame) Act(Action.LocateStray);
                 if (k.vKey.wasPressedThisFrame && !hud.ExpandedMap && !Dragging)
@@ -1539,7 +1537,7 @@ namespace Siltline
             if (k.tKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Trench);
             if (k.bKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.ForwardBase);
             if (k.hKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Clinic);
-            if (k.gKey.wasPressedThisFrame) Act(Action.Rally);
+            if (!hud.SupplyOpen && k.gKey.wasPressedThisFrame) Act(Action.Rally);
             if (k.oKey.wasPressedThisFrame) Act(Action.Enemy,NextRival);
             if (Mode == Tool.Build && !Plan.Line)
             {
@@ -1553,7 +1551,7 @@ namespace Siltline
             if (drawers.Chart) Act(Action.Chart);
             if (drawers.Build) Act(Action.Build);
             if (drawers.Traffic) Act(Action.Traffic);
-            if (k.iKey.wasPressedThisFrame && First != null && InspectionCurrent)
+            if (Mode!=Tool.Build && k.iKey.wasPressedThisFrame && First != null && InspectionCurrent)
             {
                 bool inspected=!Following && SelectedPerson>=0 && First.Reports[SelectedPerson].CanFollow;
                 Act(Action.Inspect,inspected ? SelectedPerson : First.FollowSlot(Following ? SelectedPerson : -1));
@@ -1628,13 +1626,14 @@ namespace Siltline
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
             // A sidebar destination replaces the popup on the first click.
             if (House!=null && click && !order && hit.action is Action.Menu or Action.Back or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
-                Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab)
+                Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab or Action.Town or Action.TownLabel or Action.LocateBase or
+                Action.Group or Action.Unit or Action.Person or Action.Inspect or Action.Care or Action.Outpost or Action.Base or Action.Structure)
                 House=null;
             if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
             {
                 if (order) { House=null; return; }
                 if (hit.action==Action.Block && hud.OnHouse(Pointer)) return;
-                if (hit.action is Action.Reinforce or Action.Fortify or Action.HelpWork or Action.Adapt or Action.DismissHouse)
+                if (hud.OnHouse(Pointer) && hit.action is (Action.Reinforce or Action.Fortify or Action.Man or Action.Route or Action.Adapt or Action.DismissHouse))
                     Act(hit.action,hit.value);
                 else House=null;
                 return;
@@ -1649,12 +1648,13 @@ namespace Siltline
                     if (ticket!=0) Act(Action.CancelProduction,ticket);
                     return;
                 }
-                if (hit.action is Action.Tab or Action.Blueprint) return;
+                // Supply uses its own destinations. Inspection must never move the hidden field selection.
+                if (hud.SupplyOpen || hud.HitUnitCard || hit.action is Action.Tab or Action.Blueprint) return;
                 bool shift = k != null && k.shiftKey.isPressed;
                 bool fortify = k != null && k.altKey.isPressed;
                 if (fortify && HoveredStructure==null && (hit.action == Action.Map || !OverHud) &&
                     FireMission(hit.action == Action.Map ? hud.ToMap(Pointer) : WorldMouse)) return;
-                if (!shift && !fortify && Selection.Count==1 && Game.CanHaul(First) && !hud.SupplyOpen)
+                if (!shift && !fortify && Selection.Count==1 && Game.CanHaul(First))
                 {
                     var group=hit.action is Action.Group or Action.Unit ? Game.OwnGroups[hit.value] : Hovered;
                     var site=hit.action is Action.Base or Action.Outpost or Action.Route ?
@@ -1670,7 +1670,7 @@ namespace Siltline
                     Result(sent==0 ? error : null,status,priority:true);
                     return;
                 }
-                if (!shift && !fortify && !OverHud && !hud.SupplyOpen && CanAim() &&
+                if (!shift && !fortify && !OverHud && CanAim() &&
                     hud.EnemyUnderPointer(out _) is VisibleEnemy target)
                 {
                     ForceTarget(target);
@@ -1685,16 +1685,10 @@ namespace Siltline
                     Issue((targetGroup.Riding ?? targetGroup).Position,shift);
                 }
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value),shift);
-                else if (hit.action == Action.Outpost) Occupy(Game.Sites[hit.value].Host,fortify);
-                else if (HoveredStructure != null && (fortify || !shift || HoveredWork == null || First == null))
-                    Occupy(HoveredStructure,fortify,infantryOnly:SelectedBuilder!=null);
-                else if (HoveredWork != null && First != null)
-                {
-                    // Builders join a planned job; with Shift after what they are doing.
-                    bool sent = Order(new(Request.Help,flag:shift){Ticket=HoveredWork.Ticket,Teams=Selection}).Ok;
-                    Result(sent ? null : "Nobody selected can build that",$"Helping build the {HoveredWork.Plan.Name.ToLowerInvariant()}");
-                    if (sent) Mark(HoveredWork.Focus);
-                }
+                else if (hit.action is Action.Outpost or Action.Care && Game.Sites[hit.value].Host is Structure host)
+                    Occupy(host,fortify,infantryOnly:HasInfantry);
+                else if (HoveredStructure!=null)
+                    Occupy(HoveredStructure,fortify,infantryOnly:HasInfantry);
                 else if (!OverHud && mouse.rightButton.wasPressedThisFrame && First!=null && (Hovered==null || TrenchNeeded>0))
                 {
                     Aiming=true;
@@ -1755,7 +1749,7 @@ namespace Siltline
                 }
                 else if (hit.action==Action.Pause) pauseRequested=true;
                 else if (OverHud && !unit) Act(hit.action, hit.value);
-                else if (!Modal)
+                else if (!Modal && !BuildPending)
                 {
                     pressedUnit = unit ? hit.value : -1;
                     boxStarted=false;
@@ -1764,10 +1758,9 @@ namespace Siltline
                     DigFrom = WorldMouse;
                     rotatingSite=false;
                     Path.Clear();
-                    Path.Add(trenchStart ?? WorldMouse);
+                    Path.Add(WorldMouse);
                 }
             }
-            // A line of work follows the cursor: a point every couple of metres.
             if (Dragging && Mode==Tool.Build && !OverHud && Plan.Line) TraceLine();
             if (Dragging && Mode==Tool.Build && !OverHud && !Plan.Line && (Pointer-DragStart).sqrMagnitude>144)
             {
@@ -1812,7 +1805,7 @@ namespace Siltline
                 else if (!shift && HoveredStructure?.Service is { Type: Works.Outpost, Lost: false } post && post.Side==Game.Viewer &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
                     Act(Action.Outpost,Game.Sites.IndexOf(post));
-                else if (!shift && !Minimal && HoveredStructure!=null && (SelectedBuilder!=null || HoveredStructure.CanAdapt && HoveredStructure.Service==null) &&
+                else if (!shift && !Minimal && HoveredStructure is { Collapsed:false } &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id)) OpenHouse(HoveredStructure);
                 else if (Hovered != null) Click(Hovered, shift);
                 else if (HoveredStructure != null && SelectGarrison(HoveredStructure,shift)) { }
@@ -1836,72 +1829,58 @@ namespace Siltline
             }
             else
             {
-                // The selected builders take the job (after their current one with
-                // Shift); with none selected the nearest idle crew picks it up.
-                bool shift = k != null && k.shiftKey.isPressed;
                 if (Construction==Works.Trench && !DiggingIn && !Linking && LineClick)
                 {
-                    trenchStart=DigFrom;
+                    corners.Add(DigFrom);
                     return;
                 }
-                var path = Plan.Line ? Drawn(releasing:true) : null;
-                var at = Plan.Line ? path[0] : BuildPoint;
-                int crews = 0;
-                string builder=null;
-                foreach (var g in Selection)
-                    if (Game.CanOrder(g) && Plan.CanBuild(g.Role))
+                bool shift=k!=null && k.shiftKey.isPressed;
+                bool repeat=RepeatBuild || shift;
+                bool chain=repeat && Construction==Works.Trench && !DiggingIn && (Linking || shift);
+                var path=Plan.Line ? Drawn(releasing:true) : null;
+                var at=Plan.Line ? path[0] : BuildPoint;
+                if (!Plan.Line && Conversion==null) PreviewSite();
+                bool connect=AccessLength>0 && !Plan.Line && Conversion==null;
+                var receipt=Conversion!=null
+                    ? Order(new(Request.Convert,value:(int)Construction){House=Conversion})
+                    : Order(new(Request.Commission,value:(int)Construction)
                     {
-                        builder=g.Call;
-                        ++crews;
+                        Point=at,Yaw=BuildYaw,Connect=connect,Path=connect ? AccessRoute : path,Watch=Watch,Shape=Shape
+                    });
+                if (receipt.Pending)
+                {
+                    buildRequest=Lan.LastSubmission;
+                    repeatAfterReply=repeat;
+                    chainEnd=null;
+                    if (chain)
+                    {
+                        Game.PlanLine(Game.Own,Construction,path,out _,out _,out var end,trenchPreview,shape:Shape);
+                        chainEnd=end.Point;
                     }
-                if (DiggingIn && crews==0)
-                {
-                    Cancel();
-                    Result("Select infantry or an excavator to dig",null);
+                    Notify(FieldHud.WaitingForHost);
                     return;
                 }
-                if (Conversion!=null)
-                {
-                    string problem=Order(new(Request.Convert,value:(int)Construction,flag:shift){House=Conversion,Teams=Selection}).Error;
-                    Result(problem,$"{Conversion.Name} / {Plan.Service} planned");
-                    if (problem==null && !shift) Cancel();
-                    return;
-                }
-                bool ring=Construction==Works.Outpost;
-                if (!Plan.Line) PreviewSite();
-                bool connect=AccessLength>0 && !Plan.Line;
-                var receipt=Order(new(Request.Commission,value:(int)Construction,flag:shift)
-                {
-                    Teams=Selection,Point=at,Yaw=BuildYaw,Connect=connect,
-                    Path=connect ? AccessRoute : path,Watch=Watch,Shape=Shape
-                });
-                string error=receipt.Error;
-                bool linked=receipt.Linked;
-                if (receipt.Pending && Linking && shift && Plan.Line) trenchStart=path[path.Count-1];
-                if (error==null && Plan.Line && !receipt.Pending)
-                {
-                    var jobs=Game.WorksInProgress;
-                    var placed=jobs[jobs.Count-1];
-                    at=placed.Start;
-                    if (Linking && shift) trenchStart=placed.End;
-                }
-                Result(hud.PlacementReason(error),(crews > 0 ? (crews == 1 ? builder : crews+" units")+(shift ? " will build" : " to build") :
-                    "Planned: the next free crew builds")+$" the {Plan.Name.ToLowerInvariant()} at {Game.Map.Size.Grid(at)}"+
-                    (linked ? $"  /  {AccessLength} m access trench queued" : "")+
-                    (ring ? "  /  "+Skirmish.WatchSummary(Watch,Game.Own.Faction) : ""));
-                if (error == null)
-                {
-                    Mark(at);
-                    // Shift keeps the tool for another of the same.
-                    if (!shift) Cancel();
-                }
+                if (!receipt.Ok) { Result(hud.PlacementReason(receipt.Error),null,priority:true); return; }
+                var placed=Game.WorksInProgress[Game.WorksInProgress.Count-(receipt.Linked?2:1)];
+                Mark(placed.Start);
+                Result(null,$"{placed.Label} started at {Game.Map.Size.Grid(placed.Start)}"+
+                    (receipt.Linked ? $"  /  {AccessLength} m access trench" : connect ? "  /  Access blocked, dig manually" : "")+
+                    (Construction==Works.Outpost ? "  /  "+Skirmish.WatchSummary(Watch,Game.Own.Faction) : ""));
+                FinishPlacement(repeat,chain ? placed.End : null);
             }
+        }
+
+        void FinishPlacement(bool repeat,Vector2? end)
+        {
+            if (!repeat) { Cancel(); return; }
+            corners.Clear();
+            if (end.HasValue) corners.Add(end.Value);
         }
 
         void PreviewSite()
         {
             AccessLength=0;
-            Invalid=Game.CheckWork(Construction,BuildPoint,BuildPoint,First,BuildYaw);
+            Invalid=Game.CheckWork(Construction,BuildPoint,BuildPoint,yaw:BuildYaw);
             if (Invalid==null && !OverHud && !FreePlacement && !From.Attached &&
                 Construction is Works.Outpost or Works.ForwardBase)
                 AccessLength=Game.PreviewAccess(Construction,BuildPoint,BuildYaw,AccessRoute,out From,out To);
@@ -1921,9 +1900,10 @@ namespace Siltline
             if (placing && !OverHud)
             {
                 settledAt=Game.Settle(Construction,raw,camera,held,FreePlacement || Dragging && rotatingSite,out settledYaw,out From);
-                if (!FreePlacement && !(Dragging && rotatingSite) && !CommandHeld && Keyboard.current?.cKey.isPressed==true && NearbyPlot is Vector2 plot &&
+                if (!FreePlacement && !(Dragging && rotatingSite) && (FitNearby || !CommandHeld && Keyboard.current?.cKey.isPressed==true) && NearbyPlot is Vector2 plot &&
                     (raw-searchCenter).sqrMagnitude<=4 && Mathf.Abs(Mathf.DeltaAngle(searchYaw,BuildYaw))<.1f &&
-                    Game.CheckWork(Construction,plot,plot,First,BuildYaw)==null)
+                    Game.CheckWork(Construction,settledAt,settledAt,yaw:BuildYaw)!=null &&
+                    Game.CheckWork(Construction,plot,plot,yaw:BuildYaw)==null)
                 {
                     settledAt=plot;
                     UsingPlot=true;
@@ -1968,14 +1948,11 @@ namespace Siltline
 
         void TraceLine()
         {
-            if (Linking && Path.Count==1)
-            {
-                // A second click ends the link. Dragging from that click instead
-                // makes it a bend, preserving the anchor from the last order.
-                if (LineClick || (WorldMouse-DigFrom).sqrMagnitude<=SampleStep*SampleStep) return;
-                if ((DigFrom-Path[0]).sqrMagnitude>SampleStep*SampleStep) Path.Add(DigFrom);
-            }
-            if ((WorldMouse-Path[Path.Count-1]).sqrMagnitude>SampleStep*SampleStep) Path.Add(WorldMouse);
+            if (LineClick) return;
+            // Keep every distinct freehand sample. Generated patterns need only their centre line.
+            if (Construction==Works.Trench && Shape==TrenchShape.Drawn ?
+                WorldMouse!=Path[^1] : (WorldMouse-Path[^1]).sqrMagnitude>SampleStep*SampleStep)
+                Path.Add(WorldMouse);
         }
 
         void PreviewLine()
@@ -1995,19 +1972,20 @@ namespace Siltline
             Invalid=Linking && PreviewLength==0 ? null : Game.BuildError(Construction) ?? problem;
         }
 
-        // Only the active stroke contributes samples. A rejected or Shift-queued
-        // stroke leaves the next preview at its anchor.
+        // Pinned corners survive a rejected stroke. Only an accepted order advances the start.
         public List<Vector2> Drawn(bool releasing=false)
         {
             bool trace=Dragging || releasing;
             if (DiggingIn && (!trace || Path.Count<=1 && (WorldMouse-DigFrom).sqrMagnitude<SampleStep*SampleStep))
                 return DigPath(WorldMouse,Rig.Right,drawing);
             drawing.Clear();
-            if (trace) drawing.AddRange(Path);
-            else drawing.Add(trenchStart ?? WorldMouse);
-            if (drawing.Count<2 || (WorldMouse-drawing[drawing.Count-1]).sqrMagnitude>.0001f) drawing.Add(WorldMouse);
-            // Smooth pen jitter without moving either landing or cutting sharp corners.
-            if (Construction==Works.Trench && Shape!=TrenchShape.Drawn && drawing.Count>2)
+            drawing.AddRange(corners);
+            if (trace && (!Linking || !LineClick))
+                for (int i=0;i<Path.Count;i++)
+                    if (drawing.Count==0 || Path[i]!=drawing[^1]) drawing.Add(Path[i]);
+            if (drawing.Count==0 || WorldMouse!=drawing[^1]) drawing.Add(WorldMouse);
+            if (drawing.Count==1) drawing.Add(WorldMouse);
+            if (Construction==Works.Trench && Shape==TrenchShape.Zigzag && drawing.Count>2)
                 for (int i=1;i<drawing.Count-1;i++)
                     drawing[i]+=Vector2.ClampMagnitude((drawing[i-1]+drawing[i+1]-2*drawing[i])*.2f,.35f);
             return drawing;
@@ -2033,15 +2011,22 @@ namespace Siltline
         {
             targetRequest=null;
             House=null;
-            DiggingIn=false;
-            Shape=TrenchShape.Zigzag;
+            ResetBuild();
+            ReleasePointer();
+            Mode = Tool.Select;
+            hud.Fold();
+        }
+
+        void ResetBuild()
+        {
+            corners.Clear();
+            buildRequest=null;
+            RepeatBuild=FitNearby=DiggingIn=false;
+            Shape=TrenchShape.Drawn;
             AccessLength=0;
             NearbyPlot=null;
             searchIndex=0;
             Conversion=null;
-            ReleasePointer();
-            Mode = Tool.Select;
-            hud.Fold();
         }
 
         void BeginTool(Tool tool)
@@ -2056,18 +2041,16 @@ namespace Siltline
         void BeginBuild(Works type)
         {
             if (Mode == Tool.Build && Construction == type) { Cancel(); return; }
-            string error = Game.BuildError(type,First);
+            string error = Game.BuildError(type);
             if (error != null && !Blueprint.Of(type).Adaptable) { Result(error,null); return; }
+            if (following) BeginNavigation();
             Cancel();
             hud.ShowBlueprint(type);
             Construction = type;
             Watch=PostRoster.Empty;
             Mode = Tool.Build;
             held = null;
-            Notify(type==Works.Trench ? "Click two points or drag   /   Aim at a building or trench to join   /   Shift chains clicks" :
-                type is Works.Outpost or Works.ForwardBase ? "Click to build with nearby trench access   /   Hold V to place alone" :
-                Blueprint.Of(type).Line ? "Drag to draw the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Shift queues it" :
-                "Click to place the "+Blueprint.Of(type).Name.ToLowerInvariant()+"  /  Q and E turn it  /  Shift queues it");
+            Message=null;
         }
 
         void Train(int id)
@@ -2100,7 +2083,6 @@ namespace Siltline
             if (Training.Current==Training.Count) return;
             if (AtTitle)
             {
-                ReadDistrict();
                 Load(Setup.With(mode:BattleMode.TownControl,rival:Difficulty.Easy,versus:false),Panel.Field,train:true);
                 return;
             }
@@ -2258,7 +2240,7 @@ namespace Siltline
                     hud.PinLayer((MapLayer)id);
                     break;
                 case Action.FindGround:
-                    if (Mode!=Tool.Build) break;
+                    if (Mode!=Tool.Build || Plan.Line) break;
                     var near=Game.NearestArea(Plan,Rig.Focus);
                     var ground=Game.FindSite(Game.Own,Construction,near.center,BuildYaw)
                         ?? Game.FindSite(Game.Own,Construction,Game.Own.Depot.Position,BuildYaw);
@@ -2268,7 +2250,7 @@ namespace Siltline
                         Mark(ground.Value);
                         Notify("Open ground marked  /  Click to place");
                     }
-                    else Result("No clear ground nearby. Move a unit or try another base.",null);
+                    else Result("No clear ground nearby. Move a unit or try another base.",null,priority:true);
                     break;
                 case Action.MapLayer:
                     var selectedSite=hud.Station;
@@ -2321,8 +2303,7 @@ namespace Siltline
                             else Rig.Center(picked.Position);
                         }
                         Choose(picked, additive);
-                        DiggingIn=false;
-                        Mode = Tool.Select;
+                        if (Mode!=Tool.Select) Cancel();
                     }
                     break;
                 case Action.Unit:
@@ -2333,6 +2314,7 @@ namespace Siltline
                     if (First==null || (uint)id>=First.Reports.Length) break;
                     var person=First.Reports[id];
                     if (action==Action.Inspect && !person.CanFollow) break;
+                    if (Mode!=Tool.Select) Cancel();
                     BeginNavigation(id);
                     selectedPersonKey=person.Key;
                     var memberPoint=View.LocateMember(First,id);
@@ -2354,13 +2336,22 @@ namespace Siltline
                     break;
                 case Action.CycleBase: Order(new(Request.NextBase)); break;
                 case Action.Man:
-                    if (id>=0 && id<Game.Structures.Count)
-                        Result(Order(new(Request.Man){House=Game.Structures[id]}).Error,"Crew ordered to "+Game.Structures[id].Name);
+                    if (House!=null && House.Id==id)
+                    {
+                        var gun=House;
+                        House=null;
+                        Result(Order(new(Request.Man){House=gun}).Error,"Crew ordered to "+gun.Name);
+                    }
                     break;
                 case Action.Route:
-                    Order(new(Request.Priority,value:id));
                     if (id>0 && id<Game.Sites.Count)
-                        Notify($"Supply road to {Game.Sites[id].Name}: {Game.Sites[id].Priority.ToString().ToLowerInvariant()}");
+                    {
+                        House=null;
+                        var road=Game.Sites[id];
+                        bool pauseRoad=road.Priority!=Urgency.Paused;
+                        Result(Order(new(Request.Priority,value:id,flag:pauseRoad)).Error,
+                            $"Supply road to {road.Name} {(pauseRoad ? "paused" : "resumed")}");
+                    }
                     break;
                 case Action.AimMission:
                     if (Selection.Count==1 && Game.CanOrder(First) && First.Role==Role.Mortar) BeginTool(Tool.AimMission);
@@ -2412,28 +2403,26 @@ namespace Siltline
                     break;
                 case Action.Adapt:
                     if (House==null) break;
-                    string issue=Order(new(Request.Convert,value:id){House=House,Teams=Selection}).Error;
+                    string issue=Order(new(Request.Convert,value:id){House=House}).Error;
                     Result(issue,$"{House.Name} / {Blueprint.Of((Works)id).Service} planned");
                     if (issue==null) House=null;
                     break;
                 case Action.Reinforce:
                 case Action.Fortify:
-                case Action.HelpWork:
                     var house=House;
-                    House=null;
-                    if (house==null || house.Collapsed) break;
-                    if (action==Action.HelpWork)
+                    if (house==null && action==Action.Fortify)
                     {
-                        var work=HouseWork(house);
-                        bool joined=work!=null && Order(new(Request.Help){Ticket=work.Ticket,Teams=Selection}).Ok;
-                        if (joined) Mark(work.Focus);
-                        Result(joined?null:"No work available to join","Helping at "+house.Name);
+                        var site=hud.Clinic ?? hud.Outpost;
+                        if (site==null || site.Lost || site.Host?.Id!=id) break;
+                        house=site.Host;
                     }
-                    else Occupy(house,action==Action.Fortify,infantryOnly:true);
+                    if (house==null || house.Collapsed) break;
+                    House=null;
+                    Occupy(house,action==Action.Fortify,infantryOnly:true);
                     break;
                 case Action.Structure:
                     var held = Game.Structures[id];
-                    if (!Minimal && (SelectedBuilder!=null || held.CanAdapt && held.Service==null) && Keyboard.current?.shiftKey.isPressed!=true)
+                    if (!Minimal && !held.Collapsed && Keyboard.current?.shiftKey.isPressed!=true)
                     {
                         OpenHouse(held);
                         break;
@@ -2528,7 +2517,6 @@ namespace Siltline
                     break;
                 case Action.Lan:
                     if (Menu!=Panel.Main || !LanLink.Supported) break;
-                    soloMap=district;
                     soloRules=Setup;
                     Lan.Browse();
                     Push(Panel.Lan);
@@ -2586,7 +2574,6 @@ namespace Siltline
                 case Action.LanKick: if (Lan.Hosting && id>0) Lan.Kick(id); break;
                 case Action.LanSettings:
                     if (!Lan.Hosting || !Lan.Lobby) break;
-                    district=Lan.Map;
                     Setup=Lan.Rules;
                     Push(Panel.Setup);
                     break;
@@ -2602,7 +2589,6 @@ namespace Siltline
                 case Action.Duration: Setup=Setup.With(minutes:id); break;
                 case Action.TownGoal: Setup=Setup.With(townTarget:id); break;
                 case Action.Stock: Setup=Setup.With(supplies:id); break;
-                case Action.District: SelectDistrict(id); break;
                 case Action.Deploy:
                     if (Lan.Hosting)
                     {
@@ -2612,7 +2598,6 @@ namespace Siltline
                         else Lan.Configure(district,Setup);
                         break;
                     }
-                    SavedOptions.Write("District",(int)district);
                     SavedOptions.Write("BattleMode",(int)Setup.Mode);
                     SavedOptions.Write("BattleMinutes",Setup.Minutes);
                     SavedOptions.Write("TownTarget",Setup.TownTarget);
@@ -2620,7 +2605,7 @@ namespace Siltline
                     SavedOptions.Write("RivalCommand",(int)Setup.Rival);
                     SavedOptions.Write("AlderFaction",(int)Setup.AlderFaction);
                     SavedOptions.Save();
-                    if (Game.Ticks == 0 && Game.Rules.Equals(Setup) && Game.Map.Layout.Id==district)
+                    if (Game.Winner==0 && Game.Ticks==0 && Game.Rules.Equals(Setup) && Game.Map.Layout.Id==district)
                     {
                         Rig.EndTitleShot();
                         SetRoot(Panel.Field);
@@ -2677,13 +2662,28 @@ namespace Siltline
                     var model=Profile.Orders[id];
                     var role=model.Family;
                     if (!Game.Own.Offers(model)) break;
-                    var buy=BattleOrder.Recruit(model,hud.Station);
+                    var muster=hud.Station ?? (hud.Keys ? hud.DisplayedMuster : null) ?? Game.Own.Depot;
+                    var buy=BattleOrder.Recruit(model,muster);
                     var post=buy.Site;
                     string route=post!=null ? $"{post.Parent?.Name} to {post.Name}" : Game.DepotName;
                     Result(Order(buy).Error,$"{Game.Own.UnitName(model)} / {route} / {Skirmish.Duration(role)}s");
                     break;
+                case Action.UndoPoint:
+                    if (Linking && !BuildPending)
+                    {
+                        ReleasePointer();
+                        corners.RemoveAt(corners.Count-1);
+                        Message=null;
+                    }
+                    break;
+                case Action.RepeatBuild:
+                    if (Mode==Tool.Build && !BuildPending) RepeatBuild=!RepeatBuild;
+                    break;
+                case Action.FitNearby:
+                    if (Mode==Tool.Build && !Plan.Line && !BuildPending) FitNearby=!FitNearby;
+                    break;
                 case Action.TrenchShape:
-                    if (Mode==Tool.Build && Construction==Works.Trench && !DiggingIn && !Dragging &&
+                    if (Mode==Tool.Build && Construction==Works.Trench && !Dragging && !BuildPending &&
                         (uint)id<=(uint)TrenchShape.Straight)
                     {
                         Shape=(TrenchShape)id;
@@ -2729,7 +2729,8 @@ namespace Siltline
                     Selection.Clear();
                     SelectedPerson = -1;
                     foreach (var g in Game.OwnGroups)
-                        if (Game.CanOrder(g) && !g.Busy) Selection.Add(g);
+                        if (Game.CanOrder(g) && !g.Busy && !g.Posted && !g.Reserved) Selection.Add(g);
+                    if (First==null) Notify("No mobile units free  /  Select one to change its orders");
                     break;
                 case Action.Frame:
                     BeginNavigation();
@@ -2740,7 +2741,6 @@ namespace Siltline
                 case Action.Restart: if (!Lan.Active) Push(Panel.Confirm); break;
                 case Action.Confirm:
                     if (Lan.Active) { EndLan(); break; }
-                    district=Game.Map.Layout.Id;
                     Load(Game.Rules,Panel.Field,train:Training.Active);
                     break;
                 case Action.Back: Back(); break;
@@ -2790,7 +2790,7 @@ namespace Siltline
                 }
             }
             if (found==null) { Notify("No separated members found"); return; }
-            Choose(found,false);
+            Choose(found,false,inspect:true);
             Act(Action.Person,member);
             Notify($"{found.Call} / {found.Reports[member].Name} / {Mathf.Sqrt(farthest):0} m from squad");
         }
@@ -2825,7 +2825,7 @@ namespace Siltline
             if (revision!=selectionRevision) ValidateOrderTool();
         }
 
-        void Choose(Group g, bool additive)
+        void Choose(Group g, bool additive, bool inspect=false)
         {
             ++selectionRevision;
             if (Aiming) ReleasePointer();
@@ -2835,6 +2835,7 @@ namespace Siltline
             if (!additive) Selection.Clear();
             if (g == null || g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) return;
             if (!Selection.Remove(g)) Selection.Add(g);
+            if (!additive && !inspect) Training.Picked(g);
             SelectSound();
         }
 
@@ -3019,16 +3020,7 @@ namespace Siltline
             return any;
         }
 
-        internal Group SelectedBuilder => BestBuilder(Blueprint.Of(Works.Fortify));
-
-        Group BestBuilder(Blueprint plan)
-        {
-            Group best=null;
-            foreach (var g in Selection)
-                if (Game.CanOrder(g) && plan.CanBuild(g.Role) &&
-                    (best==null || plan.Rate(g.Role)>plan.Rate(best.Role))) best=g;
-            return best;
-        }
+        internal bool HasInfantry => Selection.Exists(g=>g.Stats.Human && Game.CanOrder(g));
 
         internal Assignment HouseWork(Structure house)
         {
@@ -3038,7 +3030,7 @@ namespace Siltline
 
         void OpenHouse(Structure house)
         {
-            if (hud.Station!=null) hud.Fold();
+            if (hud.DetailsOpen) hud.Fold();
             House=house;
             HousePointer=Pointer;
             ReleasePointer();
@@ -3076,16 +3068,14 @@ namespace Siltline
             Result(null,$"Occupy trench  /  {TrenchNeeded} infantry"+(run ? "  /  Run" : ""));
         }
 
-        // Only an explicit fortify order spends supplies or singles out a crew.
+        // Only an explicit fortify order spends supplies.
         public void Occupy(Structure b, bool fortify = false, bool infantryOnly = false)
         {
             if (fortify)
             {
-                var crew = SelectedBuilder;
-                if (crew == null) { Notify("Select available infantry to fortify "+b.Name); return; }
-                string error = Order(new(Request.Fortify,crew){House=b,Teams=Selection}).Error;
-                if (error == null) Mark(b.Door);
-                Result(error,$"{crew.Call} fortifying {b.Name}  /  {Structure.Price} supplies");
+                string error=Order(new(Request.Fortify){House=b}).Error;
+                if (error==null) Mark(b.Door);
+                Result(error,$"{(b.Damaged ? "Repair and fortify" : "Fortify")} {b.Name}  /  {Structure.Price} supplies");
                 return;
             }
             if (First == null) { Notify(b.Name+" / Select infantry to hold it"); return; }
@@ -3098,7 +3088,7 @@ namespace Siltline
                 {
                     ++holding;
                     unit ??= g.Call;
-                    if (g.Stats.Human) people += g.Reports.Length;
+                    if (g.Stats.Human) people += g.Present;
                 }
             }
             if (holding > 0) Mark(b.Door);
@@ -3153,6 +3143,7 @@ namespace Siltline
             if (First == null) { Notify("Select a group first"); return; }
             destination = Game.Map.Size.Clamp(destination);
             int sent = 0, runners = 0;
+            bool infantrySent=false;
             LanSession.MoveBatch moves=null;
             string failure=null;
             for (int i = 0; i < Selection.Count; ++i)
@@ -3161,10 +3152,14 @@ namespace Siltline
                 if (!receipt.Ok) { failure??=receipt.Error; continue; }
                 if (receipt.Pending) Lan.TrackMove(ref moves,Selection.Count);
                 ++sent;
-                if (run && Selection[i].Stats.Human) ++runners;
+                if (Selection[i].Stats.Human)
+                {
+                    infantrySent=true;
+                    if (run) ++runners;
+                }
             }
-            if (sent > 0) Mark(destination);
-            bool needsFoot=flag && VehiclesOnly;
+            if (sent > 0) { Mark(destination); Training.Moved(); }
+            bool needsFoot=flag && !infantrySent;
             if (moves!=null)
             {
                 moves.Error=failure;
@@ -3172,8 +3167,8 @@ namespace Siltline
                 return;
             }
             if (sent < Selection.Count) Notify(sent==0 ?
-                (Lan.Guest ? failure : "No valid ground here / choose a bank or bridge") :
-                $"{sent} of {Selection.Count} moves confirmed  /  Check the route");
+                (Lan.Guest ? failure : "No clear route / choose open ground") :
+                $"{sent} of {Selection.Count} moves confirmed  /  "+(needsFoot?"Send infantry to hold the flag":"Check the route"),needsFoot);
             else
             {
                 string detail=needsFoot ? "  /  Only infantry can hold flags" :

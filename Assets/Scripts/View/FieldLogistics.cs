@@ -276,7 +276,7 @@ namespace Siltline
                         Centre(Panel("Upright",.047f,.77f,.053f),new Vector3(side*.26f,.473f,1.18f),Quaternion.Euler(14,0,0));
                 }
 
-                worker=view.Create(Profile.Roster[(int)Role.Engineer],team,0).Body;
+                worker=view.Create(Profile.Roster[(int)Role.Line],team,0).Body;
                 worker.name="Lift attendant";
                 worker.SetParent(cart,false);
                 var animation=worker.GetComponentInChildren<Animation>();

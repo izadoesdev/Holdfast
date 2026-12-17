@@ -30,36 +30,7 @@ namespace Siltline
 
         string ChartTitle => play.SelectedPerson>=0?"LOCAL VIEW":Upper(Game.Map.Layout.Name);
 
-        static Rect SurveyArt(District district) => district switch
-        {
-            District.Frostmill => new Rect(1040,2732,560,448),
-            District.DryHollow => new Rect(1612,2732,430,216),
-            District.WhiteBasin => new Rect(1612,2960,430,216),
-            District.RedSalt => new Rect(1696,832,340,272),
-            _ => new Rect(1040,640,640,512)
-        };
-
-        void Survey(Rect box,Vale layout,Color32? paperTint=null)
-        {
-            Paint(box,paperTint??white,SurveyArt(layout.Id));
-            if (layout.Id!=District.Frostmill) return;
-            float sx=box.width/layout.Size.Width,sy=box.height/layout.Size.Height;
-            foreach (var street in Vale.Streets)
-                Block(box.x+street.x*sx,box.yMax-street.yMax*sy,street.width*sx,street.height*sy,Fade(ink,.74f));
-            float track=box.yMax-Vale.Train.y*sy;
-            var last=new Vector2(box.x,box.yMax-Vale.Railway(0).z*sy);
-            for (int x=10;x<=layout.Size.Width;x+=10)
-            {
-                var point=new Vector2(box.x+x*sx,box.yMax-Vale.Railway(x).z*sy);
-                Stroke(last,point,box.width>500?2:1,Fade(ink,.84f));
-                last=point;
-            }
-            Block(box.x+(Vale.Train.x-9)*sx,track-2*sy,18*sx,4*sy,new Color32(142,51,36,255));
-            float cable=box.yMax-Vale.LowerLift.y*sy;
-            Block(box.x+Vale.LowerLift.x*sx,cable,(Vale.UpperLift.x-Vale.LowerLift.x)*sx,1,ink);
-            Block(box.x+(Vale.LowerLift.x-3.5f)*sx,cable-4*sy,7*sx,8*sy,ink);
-            Block(box.x+(Vale.UpperLift.x-3.5f)*sx,cable-4*sy,7*sx,8*sy,ink);
-        }
+        static readonly Rect SurveyArt=new(1040,640,640,512);
 
         // Keep the briefing's blank survey and all overprinted symbols clear.
         void SightOverlay(Rect box) => Paint(box,white,new Rect(-4*sheetWidth,0,sheetWidth,SheetHeight));
@@ -143,7 +114,7 @@ namespace Siltline
             var uv=Rect.PointToNormalized(chart,chart.Contains(mouse) ? mouse : MapPoint(play.Rig.Focus));
             int column=Mathf.Min((int)(uv.x*columns.Length),columns.Length-1);
             int row=Mathf.Min((int)(uv.y*rows),rows-1);
-            var line=Game.Map.Layout.Winter ? Fade(ink,.18f) : Fade(paper,.11f);
+            var line=Fade(paper,.11f);
             float pixel=1/Scale;
             Shade(new Rect(chart.x,chart.y,chart.width,36),ground,Fade(ground,0),true);
             Shade(new Rect(chart.x,chart.y,36,chart.height),ground,Fade(ground,0));
@@ -189,7 +160,7 @@ namespace Siltline
             else if (companyHidden) Paint(Grow(chart,3),Fade(ink,.82f));
             // Register after fieldHits so the map wins over counters below it.
             Hitbox(chart,Action.Map);
-            Survey(chart,Game.Map.Layout,chartPaper);
+            Paint(chart,chartPaper,SurveyArt);
             SightOverlay(chart);
             if (ExpandedMap ? layer==MapLayer.Control : FieldLayer==MapLayer.Control || TerritoryOpacity>0)
                 ControlOverlay();
@@ -274,7 +245,7 @@ namespace Siltline
             }
             foreach(var job in Game.WorksInProgress)
             {
-                if(job.Line) MapPath(job.Path,ExpandedMap?2.6f:1.3f,amber);
+                if(job.Line) MapPath(job.Path,ExpandedMap?2.6f:1.3f,amber,job.Type==Works.Trench?job.Dug:0);
                 else Dot(MapPoint(job.Start),ExpandedMap?9:6,amber,true);
             }
             if (Game.Inbound.OnMap) Vehicle(MapPoint(Game.Inbound.Position),null);
@@ -416,15 +387,20 @@ namespace Siltline
             Dot(center,4,tint);
         }
 
-        void MapPath(List<Vector2> path,float width,Color32 tint)
+        void MapPath(List<Vector2> path,float width,Color32 tint,float skip=0)
         {
-            if (path.Count<2) return;
-            var last=MapPoint(path[0]);
-            for(int i=1;i<path.Count;i++)
+            for (int i=1;i<path.Count;i++)
             {
-                var next=MapPoint(path[i]);
-                Stroke(last,next,width,tint);
-                last=next;
+                var a=path[i-1];
+                var b=path[i];
+                if (skip>0)
+                {
+                    float length=Vector2.Distance(a,b);
+                    if (skip>=length) { skip-=length; continue; }
+                    a=Vector2.Lerp(a,b,skip/length);
+                    skip=0;
+                }
+                Stroke(MapPoint(a),MapPoint(b),width,tint);
             }
         }
 
@@ -479,14 +455,9 @@ namespace Siltline
 
         string WorkLabel(Assignment job)
         {
-            int workers=job.WorkingAt(Game.Ticks);
-            string progress=Percent(Mathf.Min(.99f,job.Progress));
-            if (job.ResumeAt>Game.Ticks) return Join("Sheltering / ",progress);
-            if (workers>0) return Join(progress,Phrase(" / {0} working",workers));
-            bool assigned=Game.Claimed(job,helpers:true,queued:false);
-            if (!assigned && Game.Claimed(job,helpers:true))
-                return job.Progress>0 ? Join("Queued / ",progress) : "Queued";
-            return job.Progress>0 ? Join("Waiting / ",progress) : assigned ? "Crew on the way" : "Waiting for builders";
+            var progress=Percent(Mathf.Min(.99f,job.Progress));
+            if (job.Contested) return Join("Contested  /  ",progress);
+            return job.Stalled ? Join("Work paused  /  ",progress) : progress;
         }
 
         // A bright cab gives the heading; a hollow bed marks an empty return.
@@ -934,7 +905,7 @@ namespace Siltline
             if (host is HostLine line && action==Action.Enemy)
             {
                 target.height=20;
-                over=LabelHit(new Rect(r.x,target.yMax,r.width,r.height-target.height),line.Action,line.Id);
+                over=LabelHit(new Rect(r.x,target.yMax,r.width,r.height-target.height),Action.Structure,line.Id);
                 if (over) hint=StructureHint(Game.Structures[line.Id]);
             }
             over|=LabelHit(target,action,id);
@@ -946,16 +917,9 @@ namespace Siltline
                     Join(" / ",info) : " / Request teams");
             }
             else if (over && action==Action.PlanWatch) hint="Change the teams requested for this outpost";
-            else if (over && action==Action.Man) hint="Click to request an available crew";
             else if (over && action==Action.Care) hint=CareInfo(Game.Sites[id]);
             else if (over && action==Action.SupplySite) hint=StockReport(Game.Sites[id]);
             else if (over && action==Action.SupplyUnit) hint=UnitStores(Game.OwnGroups[id]);
-            else if (over && action==Action.Route)
-            {
-                var site=Game.Sites[id];
-                string next=site.Priority==Urgency.Paused ? "resume deliveries" : "pause deliveries";
-                hint=Join(site.Name,"  /  ",StockReport(site),Join("  /  Click to ",next));
-            }
             else if (over && action==Action.Unit && FieldLayer==MapLayer.Supply && StockLimit(Game.OwnGroups[id])>0)
                 hint=UnitStores(Game.OwnGroups[id]);
             else if (over && action==Action.Unit) hint=Join(OrderInfo(Game.OwnGroups[id]),"  /  Double-click: all of this kind on screen");
@@ -976,7 +940,7 @@ namespace Siltline
             Text(title,r.x+25+offset,r.y+12,size,white,Type.Heavy,max:r.width-29-offset);
             if (status==null) return;
             bool compact=rows is { Length:>1 } && r.height==ReportHeight;
-            if (compact && over && action is Action.Route or Action.Care or Action.Man)
+            if (compact && over && action is Action.Structure or Action.Care)
                 hint=hint==null ? status : Join(status,"  /  ",hint);
             int count=compact ? 1 : (rows?.Length??1);
             for (int i=0;i<count;i++)
@@ -1068,7 +1032,6 @@ namespace Siltline
             public int Id;
             public string Status;
             public Color32 Tint;
-            public Action Action;
         }
 
         bool OwnService(Site site) => site!=null && site.Side==Game.Viewer && !site.Lost;
@@ -1089,7 +1052,6 @@ namespace Siltline
             line.Id=b.Id;
             line.Status=crew ?? StructureStatus(b,known);
             line.Tint=crew!=null||known.entry.Active?amber:known.side>0?friendlyMark:known.side<0?accent:quiet;
-            line.Action=crew!=null && Game.NeedsCrew(b)?Action.Man:Action.Structure;
             return true;
         }
 
@@ -1203,7 +1165,7 @@ namespace Siltline
                     status=line.Status;
                     if (action==Action.Block || alpha<LabelHitAlpha)
                     {
-                        action=line.Action;
+                        action=Action.Structure;
                         id=line.Id;
                     }
                     alpha=Mathf.Max(alpha,near);
@@ -1224,7 +1186,7 @@ namespace Siltline
                     var action=site.Lost ? Action.Block : type switch
                     {
                         Works.ForwardBase=>Action.Base, Works.Outpost=>Action.Outpost,
-                        Works.Depot=>Action.Route, Works.Clinic=>Action.Care, _=>Action.Block
+                        Works.Clinic=>Action.Care, _=>Action.Block
                     };
                     if (action==Action.Care && status==null)
                     {
@@ -1297,7 +1259,7 @@ namespace Siltline
                     if (!StructureLabel(b,out var top,out var line)) continue;
                     var namedSite=b.Service is Site site && play.View.ShowsSite(site) ? site : null;
                     int icon=namedSite!=null ? Glyph(namedSite.Type) : 30;
-                    Marker(top,namedSite?.Name ?? b.Name,line.Status,icon,line.Tint,line.Action,b.Id,bounds,StructureKey|b.Id,alpha:near,buildingReport:true);
+                    Marker(top,namedSite?.Name ?? b.Name,line.Status,icon,line.Tint,Action.Structure,b.Id,bounds,StructureKey|b.Id,alpha:near,buildingReport:true);
                 }
             foreach(var job in Game.WorksInProgress)
             {
@@ -1490,12 +1452,12 @@ namespace Siltline
 
         string StructureHint(Structure b)
         {
-            string act=play.First==null ? "Select infantry for orders" :
-                play.SelectedBuilder!=null ? "Right-click to enter / Click for orders" : "Right-click to move to door";
+            string act=play.First==null ? "Click for building orders" :
+                play.HasInfantry ? "Right-click to enter / Click for orders" : "Right-click to move to door / Click for orders";
             if (play.HoveredWork?.Building==b)
-                act=Join(WorkLabel(play.HoveredWork)," / Shift-RMB help / Del cancel");
-            else if (play.SelectedBuilder!=null && (b.Fortification<Structure.Fortified || b.Damaged))
-                act=Join(act," / Alt-RMB ",b.Damaged?"repair":"fortify",Phrase(" ({0} supplies)",Structure.Price));
+                act=Join(WorkLabel(play.HoveredWork)," / Del cancels");
+            else if (b.Fortification<Structure.Fortified || b.Damaged)
+                act=Join(act," / Alt-right-click to ",b.Damaged?"repair":"fortify",Phrase(" ({0} supplies)",Structure.Price));
             string floor=!b.TwoStorey || b.Collapsed ? "" :
                 play.View.LookingDownstairs(b) ? " / Ground · V upstairs" :
                 play.View.LookingAtRoof(b) ? " / Rooftop · V downstairs" :
@@ -1528,7 +1490,7 @@ namespace Siltline
         {
             const float width=290, gap=8;
             var cursor=ToHud(play.HousePointer);
-            float height=convert?176+48*conversions.Length:168;
+            float height=convert ? 176+48*conversions.Length : HouseService(play.House) ? 221 : 168;
             // Use the opening click, never the moving pointer. Try either side
             // of it, then the open lanes beside and above the selection.
             for (int i=0;i<4;i++)
@@ -1542,6 +1504,9 @@ namespace Siltline
             return new Rect(gap,BarHeight+gap,width,card.y-BarHeight-2*gap);
         }
 
+        bool HouseService(Structure b) => b.BuiltBy==Game.Viewer && Game.NeedsCrew(b) ||
+            OwnService(b.Service) && b.Service.Type==Works.Depot;
+
         void HouseOrders(Structure b,Assignment job,bool convert)
         {
             var box=houseBox;
@@ -1550,24 +1515,31 @@ namespace Siltline
             Text(b.Name,x,y+19,18,white,Type.Heavy,max:226);
             ToolIcon(new Rect(box.xMax-36,y+5,28,26),15,Action.DismissHouse,"Close   Esc");
             Text(StructureStatus(b,Known(b)),x,y+41,14,quiet,max:266);
-            var crew=play.SelectedBuilder;
-            string error=crew==null ? "Select available infantry" : job==null ? Game.FortifyError(b,crew) : null;
-            void Row(float top,string title,string note,Action action,bool enabled)
+            string error=job==null ? Game.FortifyError(b) : null;
+            void Row(float top,string title,string note,Action action,bool enabled,int id=0)
             {
                 var rect=new Rect(x,top,266,47);
-                bool hot=Hitbox(rect,enabled?action:Action.Block);
+                bool hot=Hitbox(rect,enabled?action:Action.Block,id:id);
                 Paint(rect,hot && enabled?raised:slate);
                 Text(title,x+10,top+14,16,enabled?paper:quiet,Type.Heavy,max:246);
                 Text(note,x+10,top+33,13,enabled?ice:quiet,max:246);
             }
-            Row(y+54,"Reinforce","Send selected infantry inside",Action.Reinforce,crew!=null);
+            bool infantry=play.HasInfantry;
+            Row(y+54,"Send inside",infantry?"Send selected infantry inside":"Select infantry first",Action.Reinforce,infantry);
             if (job!=null)
             {
-                Row(y+107,"Join work",Join(job.Label,"  /  ",WorkLabel(job)),Action.HelpWork,crew!=null);
+                Row(y+107,job.Label,Join(WorkLabel(job),"  /  Delete to cancel"),Action.Block,false);
                 Block(x,y+152,266*job.Progress,2,calm);
             }
             else Row(y+107,b.Damaged?"Repair and fortify":"Fortify",
-                error ?? Phrase("{0} supplies",Structure.Price),Action.Fortify,error==null);
+                error ?? Join(Phrase("{0} supplies",Structure.Price),"  ·  ",BuildTime(Works.Fortify,0,b.Center)),Action.Fortify,error==null);
+            if (!convert && HouseService(b))
+            {
+                if (b.Service is { Type:Works.Depot } depot)
+                    Row(y+160,depot.Priority==Urgency.Paused ? "Resume road":"Pause road",StockReport(depot),
+                        Action.Route,true,Game.Sites.IndexOf(depot));
+                else Row(y+160,"Request crew","Send an available squad to staff this gun",Action.Man,true,b.Id);
+            }
             if (!convert) return;
             float pitch=(box.height-176)/conversions.Length;
             for (int i=0;i<conversions.Length;++i)
@@ -1576,9 +1548,9 @@ namespace Siltline
                 var plan=Blueprint.Of(type);
                 var r=new Rect(x,y+164+i*pitch,266,pitch-3);
                 string problem=Game.AdaptError(b,type);
-                bool hot=Hitbox(r,Action.Adapt,problem??plan.Description,(int)type);
+                bool hot=Hitbox(r,problem==null?Action.Adapt:Action.Block,problem??plan.Description,(int)type);
                 Paint(r,hot?raised:slate);
-                Text(Join("Fit ",plan.Service),x+9,r.y+13,15,paper,Type.Heavy,max:143);
+                Text(Join("Adapt · ",plan.Service),x+9,r.y+13,15,paper,Type.Heavy,max:143);
                 Text(Phrase("{0} supplies + 1",plan.ConversionCost),r.xMax-25,r.y+13,13,problem==null?amber:accent,align:Align.Right);
                 Icon(12,r.xMax-22,r.y+5,15,ice);
                 string use=type switch
@@ -1684,17 +1656,19 @@ namespace Siltline
             return plan.Staff==0 ? price : Join(price,"  ·  ",PeopleCount(plan.Staff));
         }
 
-        string PlacementCrew(int length)
+        readonly Assignment conversionQuote=new();
+        string BuildTime(Works type,float length,Vector2 at,Structure conversion=null)
         {
-            bool trench=play.Construction==Works.Trench;
-            var crew=play.Builder;
-            if (crew==null) return trench ? "Waiting for crew" : "Next free crew builds";
-            // Estimate one crew's travel and work, excluding its queue. Round as it walks.
-            int eta=Game.BuildSeconds(play.Construction,length,crew,play.PreviewRoute?[0] ?? play.BuildPoint);
-            if (eta<0 || play.Plan.Line && length==0) return trench ? null : Join(crew.Call," builds");
-            eta=eta<60 ? (eta+4)/5*5 : (eta+29)/30*30;
-            string time=eta<60 ? Phrase("{0} s",eta) : Phrase(eta%60==0 ? "{0} min" : "{0}.5 min",eta/60);
-            return trench ? Join("~",time," with 1 crew") : Join(crew.Call," builds in ~",time);
+            int seconds=Game.BuildSeconds(type,length,null,at);
+            if (conversion!=null)
+            {
+                // A conversion uses only part of the work of a new building.
+                conversionQuote.Type=type;
+                conversionQuote.Building=conversion;
+                seconds=Mathf.CeilToInt(seconds*conversionQuote.Total/conversionQuote.Plan.Work);
+                conversionQuote.Building=null;
+            }
+            return Phrase("~{0} s",seconds);
         }
 
         bool PlacementBlocked => !play.OverHud && play.Invalid!=null && !(play.Linking && play.PreviewLength==0);
@@ -1723,15 +1697,15 @@ namespace Siltline
             {
                 string reason=PlacementReason(play.Invalid);
                 if (play.NearbyPlot is Vector2 plot)
-                    return (reason,Phrase("Hold C to snap to open ground {0} m away, then click to build",
+                    return (reason,Phrase("Fit nearby or hold C for open ground {0} m away",
                         Mathf.CeilToInt(Vector2.Distance(plot,play.BuildPoint))));
                 if (play.Conversion!=null) return (reason,"Choose another house or build on open ground");
-                if (play.Linking) return (reason,"Pick another endpoint  ·  Backspace clears the start");
+                if (play.Linking) return (reason,"Move the end or undo a point with Backspace");
                 if (plan.Line && plan.Cost>0 && Skirmish.Price(plan.Type,length)>Game.Supplies)
                     return (reason,Phrase("Current supplies cover up to {0} m",(int)Game.Supplies/plan.Cost));
                 if (plan.Line && length>0) return (reason,"Adjust the endpoint or choose another starting point");
                 if (plan.Adaptable) return (reason,"Find open ground inside a base ring or convert a house");
-                return (reason,plan.NeedsBase ? "Build inside a base ring  ·  Find open ground in the sidebar" :
+                return (reason,plan.NeedsBase ? "Build inside a base ring  ·  Try Find open ground" :
                     Phrase("Build near a base or within {0} m of a unit",(int)Skirmish.PresenceReach));
             }
 
@@ -1739,24 +1713,24 @@ namespace Siltline
             if (plan.Line)
             {
                 if (plan.Type!=Works.Trench)
-                    return (play.Dragging ? "Release to build" : "Drag to draw a line","Hold Shift to queue the order");
-                string action=play.DiggingIn ? "Click to dig in or drag a trench" : play.Linking ? "Click the next point" :
-                    "Click two points or drag";
+                    return (play.Dragging ? "Release to build" : "Drag to draw a line","Hold Shift to draw another line");
+                string action=play.DiggingIn ? "Click to dig in or drag a trench" : play.Linking ? "Click to finish or drag from here" :
+                    "Drag a trench or click both ends";
                 if (length>0 && play.Dragging) action="Release to dig";
-                if (!play.OverHud && (play.From.Attached || play.To.Attached))
-                    action=Join(action,"  ·  ",length>0 ? Join(Label(play.From)," → ",Label(play.To)) : Label(play.From));
-                return (action,play.Linking ? "Shift chains trenches  ·  Backspace clears the start" :
-                    "Join a trench, outpost or FOB");
+                string lineHelp=play.Shape==TrenchShape.Drawn && !play.DiggingIn ?
+                    (play.Linking ? "V pins another point  ·  Backspace undoes one" : "V pins a point  ·  Shift chains ends") :
+                    "Join a trench, outpost or forward base";
+                return (action,lineHelp);
             }
 
             if (play.Conversion!=null)
                 return (Join(play.Dragging ? "Release to convert " : "Click to convert ",play.Conversion.Name," to ",plan.Service),
-                    "Hold Shift to queue and keep placing");
+                    "Hold Shift to keep placing");
             string build=play.OverHud ? "Choose a site on the field" : play.Dragging ? "Release to build" : "Click to build";
             if (play.UsingPlot) build=Join(build,"  ·  Fits here");
             if (play.AccessLength>0)
                 return (Join(build,Phrase("  ·  {0} m trench to ",play.AccessLength),Label(play.To)),"Hold V for the building only");
-            if (play.UsingPlot) return (build,"Release C to return  ·  Hold V for free placement");
+            if (play.UsingPlot) return (build,play.FitNearby ? "Hold V for free placement" : "Release C to return");
             if (play.From.Attached) return (Join(build,"  ·  Connects to ",Label(play.From)),"Hold V for free placement");
             string help=play.Fitted ? "Hold V for free placement" : plan.Adaptable && !play.Dragging ? ConversionPrice(plan) :
                 "Drag to face  ·  Hold Q/E to turn  ·  R turns 90°";
@@ -1793,62 +1767,101 @@ namespace Siltline
             DirectionArrow(a,(b-a).normalized,amber,68);
         }
 
-        static readonly (TrenchShape shape,string name,Vector2[] line)[] trenchShapes =
+        float PlacementY(out Rect strip)
         {
-            (TrenchShape.Zigzag,"ZIGZAG",new Vector2[] {
-                new(-32,6),new(-20,-7),new(-7,6),new(6,-7),new(19,6),new(32,-7) }),
-            (TrenchShape.Bays,"BAYS",new Vector2[] {
-                new(-32,6),new(-24,6),new(-24,-6),new(-8,-6),new(-8,6),
-                new(8,6),new(8,-6),new(24,-6),new(24,6),new(32,6) }),
-            (TrenchShape.Drawn,"AS DRAWN",new Vector2[] {
-                new(-32,1),new(-27,-5),new(-21,-7),new(-10,-3),new(0,-2),
-                new(6,0),new(13,6),new(19,7),new(26,4),new(32,-1) }),
-            (TrenchShape.Straight,"STRAIGHT",new Vector2[] { new(-32,0),new(32,0) })
-        };
-        const int ShapeWidth=96, ShapeHeight=56;
-
-        float PlacementY(out Rect palette)
-        {
-            palette=default;
+            strip=default;
             if (play.Mode!=Tool.Build) return card.width>0 ? card.y-26 : h-40;
-            float bottom=h-(play.Prefs.Stats.Enabled ? 36 : 12);
-            if (play.Construction==Works.Trench && !play.DiggingIn)
-            {
-                // Share the bottom edge with the selection. Wrap before shrinking the targets.
-                float right=w-Side-12;
-                int rows=right-card.xMax>=trenchShapes.Length*ShapeWidth ? 1 : 2;
-                float width=trenchShapes.Length*ShapeWidth/rows;
-                palette=new Rect(right-width,bottom-rows*ShapeHeight,width,rows*ShapeHeight);
-                bottom=palette.y-8;
-            }
-            if (card.width>0) bottom=Mathf.Min(bottom,card.y-4);
-            return bottom-38;
+            float width=Mathf.Min(1020,w-Side-24);
+            strip=new Rect((w-Side-width)*.5f,h-(play.Prefs.Stats.Enabled ? 94 : 70),width,58);
+            return strip.y;
         }
 
-        void TrenchPalette(Rect box)
+        void BuildStrip(Rect box,int length)
         {
-            // A stroke begun on the ground keeps the pointer all the way to release.
-            if (play.Dragging && Grow(box,8).Contains(mouse)) opacity=.3f;
             TopPlate(box);
-            int columns=(int)box.width/ShapeWidth;
-            for (int i=0;i<trenchShapes.Length;i++)
+            Hitbox(box,Action.Block);
+            float right=box.xMax-6;
+            void Button(string name,Action command,float width,string tip,bool active=false,int id=0)
             {
-                var (shape,name,line)=trenchShapes[i];
-                var cell=new Rect(box.x+i%columns*ShapeWidth,box.y+i/columns*ShapeHeight,ShapeWidth,ShapeHeight);
-                bool hot=!play.Dragging && Hitbox(cell,Action.TrenchShape,id:(int)shape);
-                if (hot) Paint(Grow(cell,-3),Fade(paper,.10f));
-                bool active=play.Shape==shape;
-                var tint=active ? amber : hot ? white : ice;
-                var origin=new Vector2(cell.center.x,cell.y+17);
-                for (int j=1;j<line.Length;j++)
-                {
-                    Stroke(origin+line[j-1],origin+line[j],3,tint);
-                    if (j>1) Dot(origin+line[j-1],3,tint);
-                }
-                Text(name,cell.center.x,cell.y+39,16,tint,Type.Heavy,Align.Center,.4f,cell.width-8);
-                if (active) Block(cell.center.x-32,cell.yMax-3,64,3,amber);
+                var cell=new Rect(right-width,box.y+7,width,44);
+                bool hot=Hitbox(cell,command,tip,id);
+                ControlFace(cell,hot,active);
+                Text(name,cell.center.x,cell.center.y,16,active?ground:hot?white:paper,Type.Heavy,Align.Center,max:width-8);
+                right-=width+4;
             }
-            opacity=1;
+            Button("Cancel  Esc",Action.Back,106,play.BuildPending ? "Leave placement. The order has already been sent." : "Esc or right-click cancels placement");
+            if (!play.BuildPending)
+            {
+                Button("Repeat",Action.RepeatBuild,82,"Keep placing after each order or hold Shift",play.RepeatBuild);
+                if (play.Construction==Works.Trench && !play.DiggingIn)
+                {
+                    if (play.Linking) Button("Undo point",Action.UndoPoint,106,"Remove the last unbuilt point   Backspace");
+                    void Shape(TrenchShape shape,string name,string tip) =>
+                        Button(name,Action.TrenchShape,92,tip,play.Shape==shape,(int)shape);
+                    Shape(TrenchShape.Zigzag,"Zigzag","Bend the line along your route");
+                    Shape(TrenchShape.Straight,"Straight","Join the first and last point directly");
+                    Shape(TrenchShape.Drawn,"As drawn","Trace your stroke or pin corners with V");
+                }
+                else if (!play.Plan.Line)
+                {
+                    Button("Fit nearby",Action.FitNearby,106,"Use the green site when blocked or hold C",play.FitNearby);
+                    if (!PlanningWatch) Button("Find open ground",Action.FindGround,154,"Show a clear site near a base");
+                }
+            }
+            var (action,help)=PlacementGuide(length);
+            if (play.BuildPending) (action,help)=(WaitingForHost,"Your order has been sent");
+            else if (!play.Dragging && !PlacementBlocked && play.PriorityMessage && play.Message!=null)
+                help=play.Message;
+            Text(action,box.x+14,box.y+18,17,PlacementBlocked?accent:white,Type.Heavy,max:right-box.x-20);
+            Text(help,box.x+14,box.y+40,15,ice,max:right-box.x-20);
+        }
+
+        void BuildCursor(float bottom,int length,Color32 color)
+        {
+            var plan=play.Plan;
+            string title=plan.Name;
+            if (plan.Type==Works.Trench)
+            {
+                string shape=play.Shape switch { TrenchShape.Straight=>"Straight", TrenchShape.Zigzag=>"Zigzag", _=>"As drawn" };
+                string link=play.From.Attached && play.To.Attached ? "Joins both ends" :
+                    (play.From.Attached || play.To.Attached) ? Join("Joins ",play.From.Name ?? play.To.Name) : "No link";
+                title=Join("Trench  ·  ",shape,"  ·  ",link);
+            }
+            else if (play.Conversion!=null) title=Join("Adapt · ",plan.Service);
+            else if (!plan.Line)
+            {
+                int bearing=Mathf.RoundToInt(Mathf.Repeat(play.BuildYaw+(play.Front<0 ? 180 : 0),360))%360;
+                title=Join(title,Phrase("  ·  Facing {0}°",bearing));
+                if (play.From.Attached || play.AccessLength>0) title=Join(title,"  ·  Linked");
+                else if (plan.Type is Works.ForwardBase or Works.Outpost) title=Join(title,"  ·  No link");
+            }
+            if (length>0) title=Join(title,Phrase("  ·  {0} m",length));
+            string price=PlacementPrice(length);
+            if (!plan.Line || length>0)
+            {
+                var at=play.PreviewRoute is { Count:>0 } route ? route[0] : play.Conversion?.Center ?? play.BuildPoint;
+                string eta=BuildTime(plan.Type,length,at,play.Conversion);
+                if (play.AccessLength>0) eta=Join(eta,Phrase("  ·  Trench ~{0} s",Game.DirectBuildSeconds(Works.Trench,play.AccessLength)));
+                price=Join(price,"  ·  ",eta);
+            }
+            string reason=PlacementBlocked ? PlacementReason(play.Invalid) : null;
+            float width=Mathf.Max(Length(title,16,Type.Heavy),Length(price,15));
+            if (reason!=null) width=Mathf.Max(width,Length(reason,15,Type.Heavy));
+            width=Mathf.Clamp(width+26,174,430);
+            float height=reason==null ? 53 : 75;
+            float x=mouse.x+28;
+            if (x+width>w-Side-8) x=mouse.x-width-28;
+            float y=mouse.y+24;
+            if (y+height>bottom-8) y=mouse.y-height-24;
+            float top=x+width>w-DockWidth ? DrawerTop : BarHeight;
+            if (ShowsTraining && (play.Training.Active || play.Training.Finished) && x<TrainingBounds.xMax)
+                top=Mathf.Max(top,TrainingBounds.yMax);
+            var pill=new Rect(Mathf.Max(8,x),Mathf.Clamp(y,top+6,bottom-height-6),width,height);
+            TopPlate(pill);
+            Block(pill.x,pill.y,3,pill.height,color);
+            Text(title,pill.x+12,pill.y+16,16,white,Type.Heavy,max:width-20);
+            Text(price,pill.x+12,pill.y+37,15,ice,max:width-20);
+            if (reason!=null) Text(reason,pill.x+12,pill.y+58,15,accent,Type.Heavy,max:width-20);
         }
 
         static readonly Vector2[] demoOffsets={ new(-6,14),new(3,14),new(-15,7),new(-16,0),new(-9,18),new(2,18) };
@@ -1934,7 +1947,6 @@ namespace Siltline
                 Tag(Join(problem ?? "Place rally marker","    [Esc]"),new Vector2((w-Side)*.5f,row),problem==null ? amber : paper,16);
                 return;
             }
-            if (palette.width>0) TrenchPalette(palette);
             var plan=play.Plan;
             int length=play.OverHud ? 0 : play.PreviewLength;
             bool invalid=PlacementBlocked;
@@ -1976,29 +1988,10 @@ namespace Siltline
                     }
                 }
             }
-            // Keep the quote and both instructions anchored as the preview changes.
-            float width=Mathf.Min(840,w-Side-24);
-            var box=new Rect((w-Side-width)*.5f,row-16,width,54);
-            if (palette.width>0 && play.Training.LearningBuild && !play.Dragging && !play.Linking)
-                TrenchDemo(box.y);
-            float left=box.x+14, middle=box.x+236, right=box.xMax-14;
-            var (action,help)=PlacementGuide(length);
-            string crew=invalid || play.OverHud || play.Conversion!=null || play.AccessLength>0 ? null : PlacementCrew(length);
-            float crewWidth=crew==null ? 0 : Mathf.Min(200,Length(crew,15,Type.Heavy))+12;
-            // The strip passes clicks through to the field. Keep the ground visible under the pointer.
-            if (box.Contains(mouse)) opacity=.55f;
-            TopPlate(box);
-            opacity=1;
-            Block(middle-13,box.y+8,1,box.height-16,steel);
-            bool offField=play.OverHud && play.Dragging;
-            string label=length>0 ? Join(plan.Name,Phrase("  ·  {0} m",length)) :
-                plan.Adaptable && !offField ? Join(plan.Name,QuoteConversion?" · Conversion":" · New build") : plan.Name;
-            Text(label,left,row,17,white,Type.Heavy,max:196);
-            if (!offField) Text(PlacementPrice(length),left,row+22,15,amber,Type.Heavy,max:196);
-            Text(action,middle,row,16,invalid ? accent : play.OverHud ? paper : color,Type.Heavy,max:right-middle-crewWidth);
-            Text(help,middle,row+22,15,paper,max:right-middle-100);
-            Text(crew,right,row,15,ice,Type.Heavy,Align.Right,max:200);
-            Text("Esc cancels",right,row+22,15,quiet,align:Align.Right);
+            if (plan.Type==Works.Trench && play.Training.LearningBuild && !play.Dragging && !play.Linking)
+                TrenchDemo(palette.y);
+            BuildStrip(palette,length);
+            if (!play.OverHud && !play.BuildPending) BuildCursor(palette.y,length,color);
         }
     }
 }

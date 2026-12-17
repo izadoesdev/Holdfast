@@ -197,6 +197,8 @@ namespace Siltline
             Input();
             yield return null;
             Frame(Panel.Setup);
+            Check(field.SelectedLayout.Id==District.RedSalt && !hud.HasPanelControl(Action.District,0),
+                "setup offered a different battlefield");
             var chosen=read==0 ? Faction.FreeTowns : Faction.Union;
             Input(click:Action.ChooseFaction,id:(int)chosen);
             yield return null;
@@ -228,6 +230,7 @@ namespace Siltline
             for (int battle=0;battle<3;battle++)
             {
                 Check(field.Game.Rules.FreeTowns==(read==0),"faction lost on deploy or restart");
+                Check(field.Game.Map.Layout.Id==District.RedSalt,"wrong district on deploy or restart");
                 PlayerCheck.CheckOpeningRoster(field.Game);
                 var focus=field.Rig.Focus;
                 Input(Key.D);
@@ -306,6 +309,14 @@ namespace Siltline
                     Input(click:Action.Confirm,right:true);
                     yield return null;
                     Frame(Panel.Report);
+                    Input();
+                    yield return null;
+                    Input(click:Action.Setup);
+                    yield return null;
+                    Frame(Panel.Setup);
+                    Input(Key.Escape);
+                    yield return null;
+                    Frame(Panel.Report);
                     phase="restart";
                     Input(Key.NumpadEnter);
                     yield return null;
@@ -371,7 +382,7 @@ namespace Siltline
             yield return FieldClick(Action.Support);
             steady("Support");
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Hauler) &&
-                hud.HasPanelControl(Action.Buy,(int)Role.Workshop) &&
+                !hud.HasPanelControl(Action.Buy,(int)Role.Workshop) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.Ambulance) &&
                 hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId)==free &&
                 hud.HasPanelControl(Action.AirView,0),"wrong faction choices in Support");
@@ -383,17 +394,66 @@ namespace Siltline
             steady("Support refocus");
             yield return FieldClick(Action.Recruit);
             yield return FieldClick(Action.Tab,3);
-            Check(hud.HasPanelControl(Action.Buy,(int)Role.Warden) && hud.HasPanelControl(Action.Buy,(int)Role.Mole) &&
+            Check(hud.HasPanelControl(Action.Buy,(int)Role.Warden) && !hud.HasPanelControl(Action.Buy,(int)Role.Mole) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.Tank) && hud.HasPanelControl(Action.Buy,(int)Role.IFV) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.AFV),"wrong faction choices in Vehicles");
             yield return FieldClick(Action.Tab,2);
-            Check(hud.HasPanelControl(Action.Buy,(int)Role.Scout)==free && !hud.HasPanelControl(Action.Buy,(int)Role.Specialist) &&
+            Check(!hud.HasPanelControl(Action.Buy,(int)Role.Engineer) &&
+                !hud.HasPanelControl(Action.Buy,(int)Role.Scout) && !hud.HasPanelControl(Action.Buy,(int)Role.Specialist) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.Mortar) && hud.HasPanelControl(Action.Buy,(int)Role.Sniper) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.AntiArmor),"wrong faction choices in Infantry");
-            Check(hud.HasPanelControl(Action.Buy,(int)Role.Drone) && hud.Keys,"missing survey or drone crew");
+            Check(hud.HasPanelControl(Action.Buy,(int)Role.Drone) && hud.Keys,"missing drone crew");
             steady("Infantry orders");
             yield return FieldClick(Action.Recruit);
             steady("Close district orders");
+            int jobs=game.WorksInProgress.Count;
+            Input(Key.T);
+            yield return null;
+            Input();
+            yield return null;
+            Check(field.First==null && field.Mode==Tool.Build && field.Shape==TrenchShape.Drawn &&
+                !hud.Keys && !hud.HasPanelControl(Action.Blueprint,(int)Works.Trench) &&
+                hud.HasPanelControl(Action.TrenchShape,(int)TrenchShape.Drawn) &&
+                hud.HasPanelControl(Action.TrenchShape,(int)TrenchShape.Straight) &&
+                hud.HasPanelControl(Action.TrenchShape,(int)TrenchShape.Zigzag),"trench tools need a selection or cover the field");
+            Input(Key.V);
+            yield return null;
+            var start=field.WorldMouse;
+            Input();
+            yield return null;
+            Check(field.Linking,"pinning a trench start failed");
+            InputSystem.QueueStateEvent(keyboard,new KeyboardState(Key.V));
+            InputSystem.QueueStateEvent(mouse,new MouseState{position=new Vector2(542,398)});
+            yield return null;
+            var corner=field.WorldMouse;
+            Input();
+            yield return null;
+            var draft=field.Drawn();
+            Check(draft.Count==3 && draft[0]==start && draft[1]==corner,"As drawn lost a pinned bend");
+            Input(Key.Backspace);
+            yield return null;
+            Input();
+            yield return null;
+            Check(field.Linking && field.Drawn().Count==2,"Backspace discarded the whole draft");
+            yield return FieldClick(Action.UndoPoint);
+            Check(!field.Linking,"undo did not release the trench start");
+            yield return FieldClick(Action.RepeatBuild);
+            Check(field.RepeatBuild,"repeat ignored");
+            Input(Key.Escape);
+            yield return null;
+            Input(Key.Z);
+            yield return null;
+            Input(Key.Digit3);
+            yield return null;
+            Input();
+            yield return null;
+            Check(field.Mode==Tool.Build && field.Construction==Works.Bunkhouse && !field.RepeatBuild,
+                "bunkhouse shortcut or repeat reset failed");
+            yield return FieldClick(Action.FitNearby);
+            Check(field.FitNearby,"nearby placement unavailable");
+            yield return FieldClick(Action.Back);
+            Check(field.Mode==Tool.Select && !field.FitNearby && game.WorksInProgress.Count==jobs,
+                "preview controls issued work or stayed armed");
             Check(hud.OpenPanel==Action.Ground && field.Paused && game.Ticks==paused,
                 "district orders left a drawer open or advanced paused time");
         }
@@ -410,8 +470,10 @@ namespace Siltline
             yield return null;
             Check(field.Paused,"clock running");
             int tick=game.Ticks;
+            Check(hud.HasPanelControl(Action.SupplyGroup,unit.Id),"no supply shortcut on the selected squad");
             yield return FieldClick(Action.Person);
-            Check(field.SelectedPerson==0 && field.First==unit && !field.Following,"could not inspect the first squad member");
+            Check(field.SelectedPerson==0 && field.First==unit && !field.Following && unit.Issued==order,
+                "first portrait failed to inspect safely");
             rig.Frame(game.Towns[2].Center,78);
             var origin=rig.Focus;
             Input(Key.L);
@@ -441,6 +503,16 @@ namespace Siltline
             while (hud.OverChart(empty) && hud.Hit(empty,out _).action!=Action.Map) empty.x+=16;
             Check(hud.SupplyOpen && hud.Hit(empty,out _).action==Action.Map,"no empty Supply ground");
             var ground=hud.ToMap(empty);
+            InputSystem.QueueStateEvent(mouse,new MouseState{position=empty}.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+            yield return null;
+            InputSystem.QueueStateEvent(mouse,new MouseState{position=empty});
+            yield return null;
+            Input(Key.C);
+            yield return null;
+            Input();
+            yield return null;
+            Check(hud.SupplyOpen && !field.Aiming && unit.Issued==order && field.SelectedPerson==0,
+                "Supply right-click or regroup ordered the hidden selection");
             yield return PlayerCheck.Drag(mouse,empty,empty+Vector2.right*3);
             Check((hud.ToMap(empty)-ground).sqrMagnitude<.0001f && field.CanReturn && field.SelectedPerson==0,
                 "a short Supply click changed the survey, alert or inspection");
@@ -511,7 +583,14 @@ namespace Siltline
                 for (int i=0;i<42;i++) rig.Steer(.05f,new CameraInput{Spin=spin});
             }
             Turn(-1);
-            var center=game.Towns[2].Center+rig.North*Town.Radius;
+            var center=game.Towns[2].Center;
+            float across=0,depth=0;
+            foreach (var flag in game.Towns)
+            {
+                var offset=flag.Center-center;
+                across=Mathf.Max(across,Mathf.Abs(Vector2.Dot(offset,rig.Right))+Town.Radius);
+                depth=Mathf.Max(depth,Mathf.Abs(Vector2.Dot(offset,rig.North))+Town.Radius);
+            }
             IEnumerator FieldView(RenderTexture target,string name,Action panel)
             {
                 for (int i=0;i<4;i++) yield return null;
@@ -535,7 +614,8 @@ namespace Siltline
             {
                 PlayerCheck.CaptureTarget(lens,target);
                 // Frame the five flags once, with room for Recruit on the right.
-                rig.Frame(center+rig.Right*100,Mathf.Max(350,760f*target.height/target.width));
+                float width=Mathf.Max(3.6f*across,2.9f*depth*target.width/target.height);
+                rig.Frame(center+rig.Right*(width*.15f),width*target.height/target.width);
                 yield return FieldView(target,"TownTerritory"+suffix,Action.Ground);
                 var steady=PlayerCheck.SteadyField(field);
                 yield return Tap(click:Action.Recruit);
@@ -709,20 +789,30 @@ namespace Siltline
             var squad=game.Groups[infantryId];
             Input();
             yield return null;
-            Input(Key.LeftShift,Action.Group,1);
+            Input(Key.LeftShift,Action.Group,2);
             yield return null;
             Frame(Panel.Field);
-            Check(field.Selection.Count==2 && !game.Groups[1].Stats.Human,"mixed selection missing");
+            Check(field.Selection.Count==2 && !game.Groups[2].Stats.Human,"mixed selection missing");
             Input();
             yield return null;
-            Input(click:Action.ToggleUnit);
+            Check(!hud.UnitDetails && hud.HasPanelControl(Action.Posture,(int)Stance.Prone) &&
+                hud.HasPanelControl(Action.Suppress,0) && hud.HasPanelControl(Action.DigIn,0),
+                "common actions hidden behind details");
+            int previous=squad.Issued;
+            Input(Key.LeftShift,Action.Group,2);
+            yield return null;
+            Check(field.First==squad && field.Selection.Count==1 && squad.Issued==previous,"removing a unit issued an order");
+            Input();
+            yield return null;
+            Input(Key.LeftShift,Action.Group,2);
             yield return null;
             Input();
             yield return null;
+            Check(field.Selection.Count==2 && squad.Issued==previous,"restoring the mixed selection failed");
             Input(click:Action.Posture,id:(int)Stance.Prone);
             yield return null;
             Frame(Panel.Field);
-            Check(game.Posture(squad)==Stance.Prone && game.Posture(game.Groups[1])==null,"mixed stance");
+            Check(game.Posture(squad)==Stance.Prone && game.Posture(game.Groups[2])==null,"mixed stance");
             for (int i=0;i<2;i++)
             {
                 Input();
@@ -757,13 +847,6 @@ namespace Siltline
             Frame(Panel.Field);
             Input();
             yield return null;
-            if (!hud.HasPanelControl(Action.Posture,-1))
-            {
-                Input(click:Action.ToggleUnit);
-                yield return null;
-                Input();
-                yield return null;
-            }
             Input(click:Action.Posture,id:-1);
             yield return null;
             Frame(Panel.Field);
@@ -776,7 +859,7 @@ namespace Siltline
             {
                 var p=lens.WorldToScreenPoint(b.Center.World(game.Map.Natural(b.Center)+.3f));
                 if (b.Collapsed || p.z<=0 || !lens.pixelRect.Contains(p) || hud.Hit(p,out _).action!=Action.Ground) continue;
-                if (b.Service!=null || field.StructureUnder(p)!=b) continue;
+                if (b.Service!=null || field.StructureUnder(p)!=b || game.FortifyError(b)!=null) continue;
                 // Release the Auto button before starting a new click on the roof.
                 InputSystem.QueueStateEvent(mouse,new MouseState{position=p});
                 yield return null;
@@ -941,7 +1024,7 @@ namespace Siltline
             yield return null;
             Input();
             yield return null;
-            Input(Key.LeftShift,Action.Group,1);
+            Input(Key.LeftShift,Action.Group,2);
             yield return null;
             Input();
             for (int i=0;i<36;i++) yield return null;
@@ -1047,12 +1130,12 @@ namespace Siltline
             }
 
             phase="vehicle flag order";
-            var excavator=game.Groups[1];
-            int issued=excavator.Issued;
-            Input(Key.Digit2);
+            var truck=game.Groups[2];
+            int issued=truck.Issued;
+            Input(Key.Digit3);
             yield return null;
-            Check(field.Selection.Count==1 && field.First==excavator && excavator.Call=="Excavator 01",
-                "shortcut 2 did not select the single starting excavator");
+            Check(field.Selection.Count==1 && field.First==truck && truck.Role==Role.Hauler,
+                "shortcut 3 did not select the starting truck");
             Input();
             yield return null;
             Input(click:Action.ToggleScore);
@@ -1062,7 +1145,7 @@ namespace Siltline
             Input(click:Action.Town,right:true);
             yield return null;
             Frame(Panel.Field);
-            Check(excavator.Issued>issued && excavator.Pending && excavator.Destination==game.Towns[0].Center &&
+            Check(truck.Issued>issued && truck.Pending && truck.Destination==game.Towns[0].Center &&
                 field.PriorityMessage && field.Message.Contains("infantry"),"vehicle flag order or guidance missing");
             PlayerCheck.Save(lens,lens.targetTexture,"TownVehicle");
 
