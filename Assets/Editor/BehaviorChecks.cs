@@ -791,6 +791,12 @@ namespace Siltline.Editor
             var rear=game.StageShot(flanker,guard);
             Check(rear.Strike==Strike.Wall && !rear.Hit && rear.WallId==wall.Id &&
                 rear.WallNormal.z>.99f,"a barrel at the rear wall skipped past the facade");
+            flanker.Position=wall.Port(guard.Post)+wall.Facing(guard.Post)*.7f;
+            flanker.Stance=Stance.Prone;
+            var raised=game.StageShot(flanker,guard);
+            Check(raised.Muzzle.y>map.Elevation(flanker.Position)+Skirmish.BodyHeight(map,flanker) &&
+                !ShotPath.Crosses(map,wall,raised.Muzzle,outgoing.Muzzle),
+                "raising the rifle into the occupied window lost a clear angle over the sill");
         }
 
         static void FlightTiming(Vale flat,Vector2 at)

@@ -1293,8 +1293,8 @@ namespace Siltline
             var aim=(end-origin).normalized;
             p.ShotFacing=aim;
             float span=(end-origin).magnitude;
-            // A protruding barrel cannot start the shot beyond a nearby corner.
-            var muzzle=p.AtPost ? start : start+aim.World(0)*Mathf.Min(span*.35f,heavy ? 2 : .68f);
+            // Advance along the sight line so a raised barrel clears the same sill.
+            var muzzle=p.AtPost ? start : start+Vector3.ClampMagnitude((impact-start)*.35f,heavy ? 2 : .68f);
             var path=p.AtPost ? default : ShotPath.First(Map,start,muzzle);
             bool head=hit && enemy.DirectHitCue(Ticks,ref impact);
             if (hit && !enemy.Team.Stats.Human && (heavy || launcher)) impact=HullPoint(enemy,muzzle,impact);
