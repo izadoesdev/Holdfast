@@ -848,6 +848,55 @@ namespace Siltline.Editor
             Check(source.PendingArmorDamage==0,"staged flights left a damage debt");
 
             ChangingCover(flat,at);
+            LauncherImpacts(flat,at);
+        }
+
+        static void LauncherImpacts(Vale flat,Vector2 at)
+        {
+            foreach (var profile in Profile.Orders)
+            {
+                if (profile.Human || Profile.Armored(profile.Family)) continue;
+                var game=new Skirmish(flat);
+                game.StageEncounter(0);
+                var crew=game.StageCheck(1,Role.AntiArmor,at);
+                foreach (var p in crew.People) p.NextRound=int.MaxValue;
+                var vehicle=game.StageCheck(-1,profile,at+Vector2.right*38).Leader;
+                Shot shot=default;
+                for (int i=0;i<64 && !shot.Hit;i++) shot=game.StageShot(crew.Leader,vehicle);
+                Check(shot.Weapon==Weapon.Launcher && shot.Strike==Strike.Armor && vehicle.LethalHitPending &&
+                    vehicle.PendingArmorDamage==shot.ArmorDamage,profile.Name+" missing launcher reservation");
+                while (game.Ticks<shot.LandingTick-1) game.Tick();
+                Check(vehicle.Mobile && vehicle.Injuries==0,profile.Name+" lost before contact");
+                game.Tick();
+                Check(vehicle.Health==Condition.Dead && vehicle.PendingArmorDamage==0 &&
+                    vehicle.DamageTick==shot.LandingTick && vehicle.ImpactWeapon==Weapon.Launcher,
+                    profile.Name+" failed to resolve a launcher hit");
+                var state=game.StateHash();
+                game.Impact(shot,vehicle,null,false);
+                Check(game.StateHash()==state,profile.Name+" wreck consumed an injury roll or a second loss");
+            }
+
+            foreach (bool scrapped in new[]{false,true})
+            {
+                var game=new Skirmish(flat);
+                game.StageEncounter(0);
+                var bus=game.StageCheck(1,Profile.FieldBus,at+Vector2.right*38).Leader;
+                var shot=game.StageHullHit(bus,Weapon.Launcher,Vector2.left);
+                while (game.Ticks<shot.LandingTick-1) game.Tick();
+                if (scrapped)
+                {
+                    bus.Wound(false,game.Ticks);
+                    bus.Scrapped=true;
+                }
+                else bus.Position+=Vector2.up*9;
+                int damage=bus.DamageTick;
+                game.Tick();
+                var miss=game.Shots[0];
+                Check(!miss.Hit && miss.Strike==Strike.Ground && miss.Impact.x>shot.Impact.x &&
+                    miss.StruckVehicle<0 && bus.PendingArmorDamage==0,"departed bus retained a launcher hit");
+                while (game.Ticks<miss.LandingTick) game.Tick();
+                Check(bus.DamageTick==damage && bus.PendingArmorDamage==0,"rocket damaged a moved or scrapped bus");
+            }
         }
 
         static void ChangingCover(Vale flat,Vector2 at)

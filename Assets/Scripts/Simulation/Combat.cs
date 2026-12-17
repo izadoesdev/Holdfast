@@ -1486,10 +1486,10 @@ namespace Siltline
             if (hit && !enemy.Team.Isolated)
             {
                 bool hull=!enemy.Team.Stats.Human && enemy.Mobile;
-                if (Profile.Armored(enemy.Team.Role))
+                if (Profile.Armored(enemy.Team.Role) || shot.Weapon==Weapon.Launcher && shot.Strike==Strike.Armor)
                 {
-                    // One impact, one report and one possible loss credit. Every
-                    // armored profile can survive a first hit at full strength.
+                    // Spend the reserved damage even on a soft launcher target.
+                    // Wound caps it at durability and ignores a second hit on a wreck.
                     enemy.Wound(false,Ticks,Of(shot.Side),shot.ArmorDamage);
                 }
                 else if (charge==BlastCharge.Tank && enemy.Team.Stats.Human)
