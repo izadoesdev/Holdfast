@@ -179,19 +179,24 @@ namespace Siltline
             TrimSlots();
             wideness = play.Rig.Wideness;
             memberMarks.Clear();
+            var units = Units;
             int count = play.View.VisibleGroups;
-            if (tracks.Length < count)
+            if (tracks.Length < units.Count)
             {
-                int size = Mathf.NextPowerOfTwo(count);
+                int size = Mathf.NextPowerOfTwo(units.Count);
                 System.Array.Resize(ref tracks,size);
                 System.Array.Resize(ref sums,size);
                 System.Array.Resize(ref shown,size);
                 System.Array.Resize(ref parent,size);
             }
+            // The chart can include new roster entries before their models arrive.
+            // Rebuild on every canvas pass, even a second pass in the same frame.
+            for (int id=0;id<units.Count;id++) tracks[id].Picked=false;
+            foreach (var g in play.Selection)
+                if ((uint)g.Id<(uint)units.Count && units[g.Id]==g) tracks[g.Id].Picked=true;
             float perMetre = h/Mathf.Max(1,play.Rig.Span);
             float settle = 1-Mathf.Exp(-14*frameDt);
             float up = 1-Mathf.Exp(-4*frameDt), down = 1-Mathf.Exp(-2*frameDt);
-            var units = Units;
             shownCount = 0;
             for (int id = 0; id < count; ++id)
             {
@@ -201,7 +206,6 @@ namespace Siltline
                 t.Previous = t.Rect.width==0 ? -1 : t.Cluster;
                 t.Cluster = -1;
                 if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) { t.Known = t.Shown = false; continue; }
-                t.Picked = play.Selection.Contains(g);
                 var centre = Centre(g,ref t);
                 bool fresh = !t.Known || (t.World-centre).sqrMagnitude > 64;
                 t.World = fresh ? centre : Vector3.Lerp(t.World,centre,settle);
@@ -692,6 +696,7 @@ namespace Siltline
         internal Vector2 UnitCentre(int id) => tracks[id].Raw*Scale;
         internal Vector2 CounterPlace(int id) => (tracks[id].Anchor+tracks[id].Target)*Scale;
         internal int CounterHops(int id) => tracks[id].Hops;
+        internal bool CounterPicked(int id) => tracks[id].Picked;
         internal bool CounterGliding(int id) => tracks[id].Offset != tracks[id].Target;
         internal int Counted
         {

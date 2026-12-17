@@ -266,7 +266,7 @@ namespace Siltline
             foreach(var g in Units)
             {
                 if(g.Safe || g.ReportedAt<0 || g.Archived(Game.Ticks)) continue;
-                bool picked=play.Selection.Contains(g);
+                bool picked=CounterPicked(g.Id);
                 Vector2 p=MapPoint(g.Position);
                 if(g.ActiveOrder && (picked || ExpandedMap))
                 {
@@ -346,13 +346,13 @@ namespace Siltline
             }
             foreach(var g in Units)
                 if(!g.Safe && !g.Archived(Game.Ticks) && g.ActiveOrder && g.Course.Count>0)
-                    Destination(MapPoint(g.Course[g.Course.Count-1]),g,chart);
+                    Destination(MapPoint(g.Course[g.Course.Count-1]),g,chart,CounterPicked(g.Id));
             foreach(var g in Units)
             {
                 if(g.Safe || g.ReportedAt<0 || g.Archived(Game.Ticks)) continue;
                 var p=MapPoint(g.Position);
                 var activity=Activity(g);
-                Marker(p,g.Call,activity=="Idle"?null:activity,Insignia(g.Role),play.Selection.Contains(g)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
+                Marker(p,g.Call,activity=="Idle"?null:activity,Insignia(g.Role),CounterPicked(g.Id)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
             }
             PaintLabels();
         }
@@ -610,9 +610,9 @@ namespace Siltline
 
         // Match the destination to the same numbered unit in the roster. A
         // grid square alone is ambiguous when several units share a sector.
-        void Destination(Vector2 point,Group g,Rect bounds)
+        void Destination(Vector2 point,Group g,Rect bounds,bool picked)
         {
-            var tint=g.Pending ? amber : play.Selection.Contains(g) ? white : calm;
+            var tint=g.Pending ? amber : picked ? white : calm;
             for (int i=0;i<=8;i++)
             {
                 float angle=i*Mathf.PI/4;
@@ -642,10 +642,10 @@ namespace Siltline
         internal bool CanMark(Group g) => !g.Safe && g.ReportedAt>=0 && g.Id<play.View.VisibleGroups;
         internal bool ShowWideOrder(Group g) => play.Hovered==g || g.Pending || Game.Ticks-g.OrderedAt<60;
 
-        void WideOrder(Group g,Rect bounds)
+        void WideOrder(Group g,Rect bounds,bool picked)
         {
             if (!FieldMarks.HasRoute(g)) return;
-            bool focused=play.Selection.Contains(g) || play.Hovered==g;
+            bool focused=picked || play.Hovered==g;
             var tint=g.Pending?amber:focused?white:calm;
             Place(play.View.Anchor(g),out var a);
             var field=FieldArea;
@@ -672,7 +672,7 @@ namespace Siltline
                 }
                 a=b;
             }
-            if (visible && OnField(a)) Destination(a,g,bounds);
+            if (visible && OnField(a)) Destination(a,g,bounds,picked);
         }
 
         // A label keeps the place it had last frame while that place is clear
@@ -752,7 +752,7 @@ namespace Siltline
             float length=Mathf.Clamp(Mathf.Max(Length(title,size,Type.Heavy)+33,report+16)+offset,minimum,MarkerWidth);
             // Keep quiet units and sites identifiable without a repeated nameplate.
             if (!onChart && !tall && FieldLayer==MapLayer.Field &&
-                (action==Action.Unit && !play.Selection.Contains(Game.OwnGroups[id]) ||
+                (action==Action.Unit && !CounterPicked(id) ||
                  action is Action.Base or Action.Research or Action.Care or Action.Outpost))
                 length=BadgeWidth;
             float height=tall?ReportHeight:24;
@@ -1121,9 +1121,9 @@ namespace Siltline
                 for(int k=0;k<shownCount;k++)
                 {
                     var g=Game.OwnGroups[shown[k]];
-                    bool selected=play.Selection.Contains(g);
-                    if (selected != (pass==0)) continue;
                     ref var track=ref tracks[g.Id];
+                    bool selected=track.Picked;
+                    if (selected != (pass==0)) continue;
                     var p=track.Label;
                     if(!track.LabelVisible || !OnField(p)) continue;
                     var color=selected && !g.Pending && g.Wounded==0?white:UnitTint(g);
@@ -1145,9 +1145,9 @@ namespace Siltline
                 opacity=wide;
                 foreach (var g in Units)
                 {
-                    if (CanMark(g) && !play.Selection.Contains(g) && ShowWideOrder(g)) WideOrder(g,bounds);
+                    if (CanMark(g) && !CounterPicked(g.Id) && ShowWideOrder(g)) WideOrder(g,bounds,false);
                 }
-                foreach (var g in play.Selection) WideOrder(g,bounds);
+                foreach (var g in play.Selection) WideOrder(g,bounds,true);
                 opacity=1;
             }
             float district=Mathf.Max(wide,Mathf.InverseLerp(41,37,play.Rig.Span));
@@ -1267,7 +1267,7 @@ namespace Siltline
             foreach (var g in Units)
             {
                 if(g.ReportedAt<0 || g.Safe || g.Id>=play.View.VisibleGroups) continue;
-                if (near>.01f && g.ActiveOrder && g.Course.Count>0 && play.Selection.Contains(g))
+                if (near>.01f && g.ActiveOrder && g.Course.Count>0 && CounterPicked(g.Id))
                 {
                     var p=g.Course[g.Course.Count-1];
                     if(Project(p.World(Game.Map.Elevation(p)),out var flag))

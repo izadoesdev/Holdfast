@@ -7075,6 +7075,21 @@ namespace Siltline
             Debug.Log($"ZOOM box around the counters picked all {orderable} units");
             Save(lens,target,"ZoomGroup");
 
+            // Change the second unit without advancing a frame or changing the count.
+            var vehicle=game.Groups.First(g=>g.Role==Role.Warden);
+            field.Selection.Clear();
+            field.Selection.Add(first);
+            field.Selection.Add(vehicle);
+            hud.SetVerticesDirty();
+            Canvas.ForceUpdateCanvases();
+            Require(hud.CounterPicked(first.Id) && hud.CounterPicked(vehicle.Id) && !hud.CounterPicked(second.Id)
+                ? null : "Counters kept the whole box selection");
+            field.Selection[1]=second;
+            hud.SetVerticesDirty();
+            Canvas.ForceUpdateCanvases();
+            Require(hud.CounterPicked(first.Id) && !hud.CounterPicked(vehicle.Id) && hud.CounterPicked(second.Id)
+                ? null : "Second redraw kept the vehicle selected");
+
             // The enemy comes into view; reports age once it is out of sight.
             for (int i=0;i<20*120 && game.Headquarters.Contacts.Count<2;i++) game.Tick();
             Debug.Log($"ZOOM {game.Headquarters.Contacts.Count} enemy reports at {game.Seconds:F0} s");
