@@ -138,13 +138,11 @@ namespace Siltline
             {
                 Verify(!victoryReplay || players==2,"victory replay needs two players");
                 int last=players-1,minutes=victoryReplay ? 5 : 10;
-                var district=players==2 ? District.DryHollow : players==3 ? District.WhiteBasin : District.Alder;
                 var mode=players==2 ? BattleMode.Conquest : players==3 ? BattleMode.Breakthrough : BattleMode.TownControl;
                 if (victoryReplay) mode=BattleMode.Holdout;
                 if (host)
                 {
                     field.Act(Action.LanHost);
-                    field.Act(Action.District,0);
                     field.Act(Action.ChangeMode,(int)BattleMode.TownControl);
                     field.Act(Action.Duration,5);
                     field.Act(Action.Deploy);
@@ -159,7 +157,6 @@ namespace Siltline
                     int revision=lan.Revision;
                     field.Act(Action.LanSettings);
                     field.Act(Action.ChooseFaction,(int)Faction.Frontier);
-                    field.Act(Action.District,(int)district);
                     field.Act(Action.ChangeMode,(int)mode);
                     field.Act(Action.Duration,minutes);
                     field.Act(Action.Deploy);
@@ -198,7 +195,7 @@ namespace Siltline
                     match.Own.Faction!=match.Foe.Faction,"factions lost in transit");
                 foreach (var unit in match.OwnGroups) Verify(unit.Side==lan.LocalSide,"another side in own groups");
                 Verify(match.Rules.Mode==mode && match.Rules.Minutes==minutes && match.Rules.Equals(lan.Rules) &&
-                    match.Map.Layout.Id==district && lan.Map==district,"settings differed");
+                    match.Map.Layout.Id==District.RedSalt && lan.Map==match.Map.Layout.Id,"settings differed");
                 Verify(!lan.Paused,"LAN inherited a local starting pause");
                 if (host) field.Act(Action.Speed,4);
                 else Capture("Seat"+seat+"Field");
@@ -300,7 +297,6 @@ namespace Siltline
                     hud.NavigateMenu(0);
                     Verify(field.Menu==Panel.Setup,"could not configure host");
                     field.Act(Action.ChooseFaction,(int)(direct ? Faction.FreeTowns : Faction.Union));
-                    field.Act(Action.District,direct?1:0);
                     field.Act(Action.ChangeMode,(int)(direct?BattleMode.Holdout:BattleMode.TownControl));
                     field.Act(Action.Duration,5);
                     field.Act(Action.Deploy);
@@ -343,7 +339,7 @@ namespace Siltline
 
                 yield return Until(()=>lan.Active && field.Menu==Panel.Field,"start");
                 var game=field.Game;
-                Verify(game.Map.Layout.Winter==direct && game.Rules.Towns!=direct && game.Rules.Minutes==5 && game.Own.FreeTowns==direct,
+                Verify(game.Map.Layout.Id==District.RedSalt && lan.Map==game.Map.Layout.Id && game.Rules.Towns!=direct && game.Rules.Minutes==5 && game.Own.FreeTowns==direct,
                     "setup did not match the host");
                 Verify(!lan.Paused,"LAN inherited a local starting pause");
                 if (host) field.Act(Action.Speed,4);

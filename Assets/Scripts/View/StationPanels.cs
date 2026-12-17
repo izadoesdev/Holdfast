@@ -42,10 +42,7 @@ namespace Siltline
             new Rect(0,0,stationPanel.x,h);
 
         const int StationTop=144, StationFoot=48;
-        static readonly Role[] baseVehicles={ Role.Hauler, Role.Mole, Role.Workshop };
-        Role[] stationVehicles;
-        int StationRows => Outpost!=null ? Skirmish.WatchRoles.Length :
-            stationVehicles.Length+(Station==Game.Sites[0]?1:0);
+        int StationRows => Outpost!=null ? Skirmish.WatchRoles.Length : Station==Game.Sites[0] ? 2 : 1;
 
         void MeasureStation()
         {
@@ -98,11 +95,8 @@ namespace Siltline
             }
             else
             {
-                foreach (var role in stationVehicles)
-                {
-                    StationVehicle(row,role);
-                    row.y+=pitch;
-                }
+                StationVehicle(row,Role.Hauler);
+                row.y+=pitch;
                 if (Station==Game.Sites[0]) StationVehicle(row,Role.Hauler,true);
             }
             var foot=new Rect(x-9,r.yMax-StationFoot+3,right-x+18,38);
@@ -147,6 +141,14 @@ namespace Siltline
             return stop.Missing==0 ? ("Stocked",calm) : ("Waiting",amber);
         }
 
+        void FortifyButton(Rect rect,Structure b)
+        {
+            string error=Game.FortifyError(b);
+            string label=Join(b.Damaged?"Repair and fortify":"Fortify",Phrase("  ·  {0} supplies",Structure.Price));
+            StationButton(rect,label,error==null?Action.Fortify:Action.Block,b.Id,error==null?ice:quiet,
+                error ?? BuildTime(Works.Fortify,0,b.Center));
+        }
+
         void StationReport(SupplyPoint stop,float x,float right,float y)
         {
             void Line(string label,string value,float offset)
@@ -185,8 +187,9 @@ namespace Siltline
             {
                 int inside=Known(Station.Host).held, free=Game.PostVacancies(Game.Own,Station);
                 int reserved=Station.Host.Capacity-free-inside;
-                Line("SEATS",Join(Phrase("{0} inside",inside),reserved>0?Phrase(" · {0} reserved",reserved):null,
-                    Phrase(" · {0} free",free)),118);
+                FortifyButton(new Rect(x,y+104,179,28),Station.Host);
+                Text(Join(Phrase("{0} inside",inside),reserved>0?Phrase(" · {0} reserved",reserved):null,
+                    Phrase(" · {0} free",free)),right,y+118,14,paper,align:Align.Right,max:right-x-188);
             }
             else if (Game.Own.Depot!=Station)
             {
@@ -457,7 +460,9 @@ namespace Siltline
                 Join(ward.Team==null?null:"Replacement · ",OrderCost(quote.price,quote.staff)," · 1 slot");
             Text(price,x+4,y+239,14,!ward.Requested && quote.result.Shortage?accent:paper,Type.Heavy,max:r.width-8);
             Text("Move wounded here. Medics carry those who can't walk.",x+4,y+260,14,quiet,max:r.width-8);
-            Text("Losses trigger a new order. Manual orders end cover.",x+4,y+279,14,quiet,max:r.width-8);
+            if (Clinic.Host!=null)
+                FortifyButton(new Rect(x,y+266,r.width,26),Clinic.Host);
+            else Text("Losses trigger a new order. Manual orders end cover.",x+4,y+279,14,quiet,max:r.width-8);
             wounded.Clear();
             foreach (var g in Units)
             {

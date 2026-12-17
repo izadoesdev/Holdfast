@@ -122,7 +122,7 @@ namespace Siltline
         void DistrictChart(Rect box,Vale layout,MatchRules rules)
         {
             bool setup=play.Menu==Panel.Setup;
-            Survey(box,layout);
+            Paint(box,white,SurveyArt);
             if (setup)
             {
                 for (int n=1;n<8;n++)
@@ -226,7 +226,7 @@ namespace Siltline
                 bool solo=action==Action.Setup;
                 Icon(solo?10:27,x+16,y+22,36,focused?ground:amber);
                 Text(label,x+69,y+27,26,color,Type.Heavy);
-                Text(solo?"Choose a district and face the AI":"Host or join a LAN game for 2–4 players",
+                Text(solo?"Choose your faction and face the AI":"Host or join a LAN game for 2–4 players",
                     x+69,y+55,17,focused?ink:ice,max:box.width-112);
                 if (focused) Code("ENTER",box.xMax-57,y+27,ground,13,Align.Right);
                 return;
@@ -253,37 +253,18 @@ namespace Siltline
                 box.xMax-50,box.center.y,focused?ground:quiet,13,Align.Right);
         }
 
-        static string Season(District district) => district switch
-        {
-            District.Frostmill => "FIRST SNOW",
-            District.DryHollow => "DRY SEASON",
-            District.WhiteBasin => "DEEP SNOW",
-            District.RedSalt => "HIGH DESERT",
-            _ => "LOW WATER"
-        };
-
-        static string DistrictDetail(District district) => district switch
-        {
-            District.Frostmill => "Snow   /   Reservoirs, rail yards and ridge passes",
-            District.DryHollow => "Summer   /   Open ridges and scattered farms",
-            District.WhiteBasin => "Snow   /   Broad shelves around a low basin",
-            District.RedSalt => "Desert   /   Five towns, salt flats and dune passes",
-            _ => "Summer   /   Orchards, river farms and freight roads"
-        };
+        const string Season="HIGH DESERT";
 
         string Objective(MatchRules rules,Vale layout)
         {
-            if (rules.Towns && layout.OpenCountry) return Phrase("Hold flags to score {0} points.",rules.TownTarget);
             if (rules.Deadline==0 || BriefingSide==1) return rules.Objective;
             return DefendsBase(rules.Mode,BriefingSide) ? "Hold FOB Thorn until time runs out." : "Take FOB Alder before time runs out.";
         }
 
-        static string ControlPoint(Vale layout) => layout.OpenCountry?"flag":"town";
-
         string ObjectiveDetail(MatchRules rules,Vale layout)
         {
             if (rules.Towns)
-                return Join("Each uncontested ",ControlPoint(layout)," scores 1/s. Hold three for ",Join(Minutes(rules.TownTarget/3),"."));
+                return Join("Each uncontested town scores 1/s. Hold three for ",Minutes(rules.TownTarget/3),".");
             if (rules.Mode==BattleMode.Conquest)
                 return rules.TeamCount>2 ? "Rival armies contest each other at a base. Use O to cycle their yards." :
                     "You can retake a lost base while you still hold another.";
@@ -301,7 +282,7 @@ namespace Siltline
             float x=w*.065f,mid=h*.5f;
             float size=Mathf.Min(w*.46f,h*.91f);
             var map=new Rect(w-x-size,mid-size*.4f,size,size*.8f);
-            Paint(map,paper,SurveyArt(play.SelectedDistrict));
+            Paint(map,paper,SurveyArt);
             for (int i=1;i<8;i++)
                 Block(map.x+map.width*i/8,map.y,1,map.height,Fade(ink,.27f));
             for (int i=1;i<6;i++)
@@ -317,7 +298,7 @@ namespace Siltline
             }
             float width=map.x-x-52;
             Wordmark(x,mid-156,46);
-            Text(Vale.Title(play.SelectedDistrict),x-3,mid-66,62,white,Type.Heavy,max:width);
+            Text(Vale.Title(District.RedSalt),x-3,mid-66,62,white,Type.Heavy,max:width);
             Text(play.LoadingStep,x,mid+6,24,paper,max:width);
             float pitch=width/4;
             for (int i=0;i<4;i++)
@@ -329,9 +310,9 @@ namespace Siltline
             Code(Phrase("STAGE {0} / 4",play.LoadStage+1),x,mid+92,quiet,14);
             // Training and rematches can differ from Setup. The old match survives until the roads are mapped.
             string context=play.Lan.NeedsBuild ? YourArmy(play.Lan.Rules) :
-                play.LoadStage<2 ? Season(play.SelectedDistrict) : MatchRules.Title(Game.Rules.Mode);
+                play.LoadStage<2 ? Season : MatchRules.Title(Game.Rules.Mode);
             Text(context,x+width,mid+92,18,ice,Type.Heavy,Align.Right,max:width-pitch);
-            Text(DistrictDetail(play.SelectedDistrict),x,mid+148,20,paper,max:width);
+            Text("Five towns, salt flats and dune passes",x,mid+148,20,paper,max:width);
         }
 
         string UpdateAmount(long received,long size) => Join(UpdateSize(received)," of ",UpdateSize(size));
@@ -396,7 +377,7 @@ namespace Siltline
             // The landscape, position and weather belong to the live title camera.
             Icon(28,right-Mathf.Min(220,Length(layout.Name,32,Type.Heavy))-44,floor-34,32,calm);
             Text(layout.Name,right,floor-18,32,white,Type.Heavy,Align.Right,max:220);
-            Code(Season(layout.Id),right,floor+15,amber,16,Align.Right);
+            Code(Season,right,floor+15,amber,16,Align.Right);
             var prefs=play.Prefs;
             if (prefs.ShareMatches && play.Recording)
             {
@@ -439,7 +420,7 @@ namespace Siltline
             Border(map,steel);
             float left=map.xMax+18;
             Text(layout.Name,left,plate.y+38,27,white,Type.Heavy,max:212);
-            Text(Season(layout.Id),left,plate.y+68,17,quiet,Type.Heavy,max:212);
+            Text(Season,left,plate.y+68,17,quiet,Type.Heavy,max:212);
             Block(left,plate.y+88,210,1,steel);
             Icon(23,left,plate.y+103,20,amber);
             Code(Join(Clock(),"   /   2027"),left+28,plate.y+113,amber,15);
@@ -467,19 +448,19 @@ namespace Siltline
                 "Up to four players can share armies or fight independently.",
                 "The host picks each faction. AI runs unclaimed armies.",
                 "Use F5 to scan again or paste the host's address."),
-            ("Training",29,Picture(Role.Engineer),"Learn in a battle",
+            ("Training",29,Picture(Role.Line),"Learn in a battle",
                 "Learn to play guides you to your first flag.",
                 "Follow the gold marks. You give every order.",
                 "Use F1 → Training to practise steps you skipped."),
-            ("Snow",28,Picture(Role.Mole),"Tracks across the snow",
-                "Look closely at the ground on Frostmill and White Basin.",
-                "Boots kick up powder. Tyres press ridges into the snow.",
-                "Soot follows the broken edges of the displaced snow."),
+            ("Building",Glyph(Works.Trench),Art(Works.Trench).picture,"Draw your trench",
+                "Press T and drag on the ground. Release to dig.",
+                "As drawn follows your stroke. Choose Straight or Zigzag to change it.",
+                "Click a building to repair, fortify or adapt it."),
             ("Recruiting",Insignia(Role.Line),Picture(Role.Line),"Choose your first orders",
                 "Your faction's full roster is available from the start.",
                 "Units cost more. Check supplies and people on each card.",
                 "Hover over Delivery to see what the next convoy brings."),
-            ("Updates",46,Picture(Role.Workshop),"Smaller downloads",
+            ("Updates",46,Art(Works.Relay).picture,"Smaller downloads",
                 "The game reuses matching data from your installed copy.",
                 "It chooses the download with the fewest bytes left.",
                 "Choose Install and restart when you're ready."),
@@ -495,9 +476,8 @@ namespace Siltline
         {
             if ((uint)index>=news.Length || index==NewsIndex) return;
             NewsIndex=index;
-            // The bus shares its slot with the motor pool on the standard sheet.
             int picture=news[index].picture;
-            UsePortraits(picture==Picture(Profile.FieldBus) || Game.Own.FreeTowns && picture!=Picture(Role.Workshop));
+            UsePortraits(picture==Picture(Profile.FieldBus) || Game.Own.FreeTowns);
         }
 
         internal void MoveNews(int step) => SelectNews((NewsIndex+step+news.Length)%news.Length);
@@ -795,7 +775,7 @@ namespace Siltline
             var rules=lan.Rules;
             float x=r.x,y=r.y;
             var map=new Rect(x,y+79,94,75);
-            Paint(map,paper,SurveyArt(lan.Map));
+            Paint(map,paper,SurveyArt);
             Border(map,steel);
             Text(LanSummary(lan),x+112,y+90,20,paper,max:r.width-112);
             if (lan.Hosting)
@@ -1043,7 +1023,7 @@ namespace Siltline
             {
                 Faction.Union => ("Stocked posts speed up","building. Each depot","adds a unit slot."),
                 Faction.Frontier => ("Park a loaded truck","off road for first aid","and radio coverage."),
-                _ => ("Rebels recruit","Volunteers, Rangers","and Survey crews.")
+                _ => ("Carry squads in the","command bus. Park it","to relay orders.")
             };
             Text(first,box.x+10,box.y+44,16,copy,max:box.width-20);
             Text(second,box.x+10,box.y+63,16,copy,max:box.width-20);
@@ -1068,7 +1048,7 @@ namespace Siltline
             Block(x+575,y+20,1,560,steel);
             HoldfastMark(x,y+27,46);
             Text(play.Lan.Lobby?"Game settings":play.Lan.Hosting?"Host game":"New battle",x+58,y+27,42,white,Type.Heavy);
-            Code(Season(layout.Id),x+545,y+29,amber,15,Align.Right);
+            Code(Season,x+545,y+29,amber,15,Align.Right);
             Block(x,y+59,546,1,steel);
             Text(play.Lan.Hosting?"Faction at FOB Alder":"Your faction",x,y+80,19,paper,Type.Heavy);
             if (play.Lan.Hosting)
@@ -1085,17 +1065,12 @@ namespace Siltline
             Border(preview,steel);
             Text(layout.Name,map.x,map.y-27,27,white,Type.Heavy);
             Code(Join(Number(layout.Size.Width)," x ",Number(layout.Size.Height)," m"),map.xMax,map.y-27,quiet,14,Align.Right);
-            for (int i=0;i<FieldGame.DistrictCount;i++)
-            {
-                var id=(District)i;
-                var slot=i<4 ? new Rect(map.x+215*(i%2),y+428+38*(i/2),209,34) :
-                    new Rect(map.x,y+504,map.width,34);
-                Option(slot,Vale.Title(id),Action.District,layout.Id==id,i);
-            }
-            Text(DistrictDetail(layout.Id),map.x,y+553,18,paper,max:map.width);
-            Text(layout.OpenCountry ? Phrase("Your main FOB adds {0} unit slots.",Force.OpenSlots) :
-                Phrase("Build a bunkhouse for {0} more unit slots.",Blueprint.Of(Works.Bunkhouse).Slots),
-                map.x,y+576,18,quiet,max:map.width);
+            Block(map.x,y+447,map.width,1,steel);
+            Text("First orders",map.x,y+474,21,white,Type.Heavy);
+            Text("Click a squad. Right-click the ground to move.",map.x,y+505,18,paper,max:map.width);
+            Text(rules.Towns ? "Right-click a town name to send infantry to its flag." :
+                "Right-click a building to send infantry inside.",map.x,y+532,18,paper,max:map.width);
+            Text("M opens the map. Home returns to your base.",map.x,y+567,17,quiet,max:map.width);
             for (int i=0;i<setupModes.Length;i++)
             {
                 var mode=setupModes[i];
@@ -1329,8 +1304,9 @@ namespace Siltline
                 Button(new Rect(r.center.x-128,r.yMax-76,256,46),"Main menu    [Enter]",Action.Main,true);
                 return;
             }
-            Button(new Rect(r.center.x-230,r.yMax-76,214,46),"Main menu",Action.Main);
-            Button(new Rect(r.center.x+16,r.yMax-76,214,46),"Rematch    [Enter]",Action.Confirm,true);
+            Button(new Rect(r.center.x-337,r.yMax-76,204,46),"Main menu",Action.Main);
+            Button(new Rect(r.center.x-119,r.yMax-76,204,46),"New battle",Action.Setup);
+            Button(new Rect(r.center.x+99,r.yMax-76,238,46),"Rematch    [Enter]",Action.Confirm,true);
         }
 
         // Endings are named from FOB Alder's side; a LAN player on Thorn reads them from theirs.
@@ -1380,44 +1356,47 @@ namespace Siltline
                 ("Shift+Drag","Add units in a box"),
                 ("Double-click","Same role in view"),
                 ("1-9","Select unit if no card numbers"),
-                ("Tab","Select all available units"),
-                ("F / I","Focus / follow soldier, then cycle"),
-                ("J / C","Find stray / regroup infantry"),
+                ("Tab","Select mobile units free of duties"),
+                ("F / I","Return to squad / follow a soldier"),
+                ("J / C","Locate stray / regroup infantry"),
             }),
             ("Give orders",new[] {
-                ("Right-click","Move, board, occupy, help or target"),
+                ("Right-click","Move, board, enter cover or target"),
                 ("Shift+U","Stop and unload passengers"),
                 ("Right-drag","Set arrival direction"),
-                ("P then left-click","Force target on a visible enemy"),
+                ("P then Click","Force target on a visible enemy"),
                 ("/","Toggle hold fire"),
                 ("Shift+P","Clear target and fire at will"),
                 ("Ctrl+Click","Right-click if enabled"),
                 ("Cmd+Click","Order on Mac if enabled"),
-                ("Shift+Right-click","Run or queue help"),
-                ("Alt+Right-click","Fortify / fire mission"),
-                ("X","Hold / clear work queue"),
+                ("Shift+Right-click","Run to a destination"),
+                ("Alt+Right-click","Fortify / mortar mission"),
+                ("X","Hold position"),
                 ("G","Set or clear rally point"),
             }),
-            ("Houses and work sites",new[] {
+            ("Buildings and work",new[] {
+                ("Click","Send inside, fortify or adapt"),
                 ("V","View the other floor"),
                 ("Delete / Backspace","Cancel job at pointer"),
             }),
 
             ("Build and recruit",new[] {
                 ("Z","Build / cycle Base and Defence"),
-                ("Z then 3","Bunkhouse for more unit slots"),
+                ("Z then 3","Bunkhouse for two more slots"),
                 ("R","Recruit / cycle tabs / close"),
                 ("1-9 / 0","Choose a card by its number"),
                 ("Right-click","Cancel matching recruit order"),
-                ("T","Trench by two clicks or drag"),
+                ("T","Drag a trench or click both ends"),
                 ("B / H","Forward base / medbay"),
             }),
             ("During placement",new[] {
                 ("Q / E / Drag","Turn a building"),
                 ("R","Turn a building 90 degrees"),
-                ("C","Hold for suggested site"),
-                ("V","Hold to place alone"),
-                ("Shift","Queue and keep placing"),
+                ("C","Use the suggested clear site"),
+                ("V","Hold for free building placement"),
+                ("V / Backspace","As drawn, pin / undo a point"),
+                ("Shift","Repeat / chain trench ends"),
+                ("Esc / Right-click","Cancel placement"),
             }),
             ("Menus",new[] {
                 ("Esc","Cancel, back or open Menu"),
@@ -1426,6 +1405,7 @@ namespace Siltline
                 ("Enter","Select, deploy or rematch"),
                 ("Num Enter","Same as Enter in menus"),
                 ("Right-click","Back in menus"),
+                ("F5","Scan again for LAN games"),
                 ("N","What's new in Updates"),
             }),
         };
@@ -1474,9 +1454,10 @@ namespace Siltline
             var map=new Rect(x,y+47,width,width*.8f);
             DistrictChart(map,layout,rules);
             Border(map,steel);
+            Text("Salt Market is at the centre of Red Salt.",x,y+392,18,ice,max:width);
             Text(Objective(rules,layout),x,y+427,22,white,Type.Heavy,max:width);
             Text(ObjectiveDetail(rules,layout),x,y+456,18,paper,max:width);
-            Text(rules.Towns ? Join("Hold a neutral ",ControlPoint(layout)," with infantry for ",Phrase("{0}s.",Town.Seconds)) :
+            Text(rules.Towns ? Phrase("Hold a neutral flag with infantry for {0}s.",Town.Seconds) :
                 Phrase("Infantry take an undefended base in {0} seconds.",Site.CaptureSeconds),x,y+481,18,paper,max:width);
 
             float left=x+width+46,span=box.xMax-left;
@@ -1490,20 +1471,20 @@ namespace Siltline
                 if (extra!=null) Text(extra,left,top+56,18,paper,max:span);
                 top+=extra==null?56:78;
             }
-            Tip("Look around","Use WASD to pan, scroll to zoom, Q/E to turn. Home and O show bases.");
-            Tip("Select units","Click a unit or drag a box. Shift-click to add or remove a unit.");
-            Tip("Move",rules.Towns ? Join("Right-click ground or a ",ControlPoint(layout)," name on the map. Send infantry to claim it.") :
-                "Right-click ground or a base on the map. Send infantry to take it.");
-            Tip("Build and recruit","Z opens Build. R opens Recruit. Click a card or press its number.",
-                "Cards show costs. Hover over Delivery to see the next load.");
-            Tip("Pause and speed",play.Lan.Active ? "Space calls a majority vote. Only the host can resume or set speed directly." :
-                "Space pauses or resumes. Give orders while paused. [ and ] change speed.");
+            Tip("Look around","Pan with WASD, zoom with the wheel and turn with Q/E. Home shows your base.");
+            Tip("Give an order","Click a squad or drag a box. Right-click to move. Portraits only inspect.",
+                rules.Towns ? "Click a flag by the score to look. Right-click to send infantry." :
+                "Right-click an enemy base to send infantry. Keep yours defended.");
+            Tip("Supplies and recruits","Supplies opens the supply map. Delivery shows your main base.",
+                "People opens Recruit. Slots opens Units when the roster is on.");
+            Tip("Build","Press Z, choose a card and click a green site. Check the cost and time.",
+                "Click a building to repair, fortify or adapt it. No unit selection needed.");
+            Tip("Draw a trench","Press T and drag. As drawn follows your hand. Try Straight or Zigzag.",
+                "V pins a point in As drawn. Undo point removes it. Release on green.");
             Tip("Map and radio","M opens Map. L opens Radio. N visits urgent reports. Shift+N returns.");
-            Tip("Menus and help",play.Lan.Active ? "Esc cancels or opens Menu. F1 opens this guide. Neither stops play." :
-                "Esc cancels or opens Menu. F1 toggles this guide. F2 restores the HUD.");
-            Tip(play.Lan.Active?YourArmy(rules):"LAN for up to 4 players on desktop",
-                "Share an army, split teams or play free-for-all. AI runs unclaimed armies.",
-                "Choose 3–4 armies in Town Control or Conquest. Each army has its own view.");
+            Tip("Clock and menus",play.Lan.Active ? "Space calls a vote. The host can resume or change speed directly." :
+                "Space pauses or resumes. Give orders while paused. [ and ] set speed.",
+                "Esc cancels or opens Menu. F1 opens this guide. F2 restores the HUD.");
         }
 
         void Guide(Rect r)

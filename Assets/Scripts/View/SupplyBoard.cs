@@ -134,8 +134,13 @@ namespace Siltline
             return stock<0?quiet:AmmoShort(g) || Group.LowSupply(stock,capacity)?accent:g.Role==Role.Hauler?amber:ice;
         }
 
+        // The visible station or unit card owns one shortcut. A Route or Trucks
+        // click still inspects if a truck becomes available before the click.
+        internal bool DisplayedDispatch { get; private set; }
+
         (string label,string help) TruckAction(Site site,Group group)
         {
+            DisplayedDispatch=false;
             string total=group?.Stats.Human==true?" Carried + shared stores.":
                 group!=null && group.Stats.Cargo>0?" Shows cargo.":group!=null?" Shows rounds.":null;
             if (site?.Priority==Urgency.Paused) return ("Road paused","Open Supply to resume road deliveries.");
@@ -148,6 +153,7 @@ namespace Siltline
             if (source==null) return ("Trucks",Join("A friendly FOB or depot is needed for pickup.",total));
             var driver=Game.SupplyTruck(source,site,group);
             if (driver==null) return ("Trucks",Join("No free truck. Open Supply to choose another route.",total));
+            DisplayedDispatch=true;
             if (Shipment(site,group,source,driver).wait is string wait)
                 return ("Assign",Join(driver.Call," · ",wait,total));
             string task=site==null?" to follow this group.":Join(" to keep ",site.Name," stocked.");

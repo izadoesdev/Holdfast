@@ -50,7 +50,7 @@ namespace Siltline
             (Unit.Supply!=null || Kind!=Request.Detach && Unit.Issued==Value);
 
         // Commission creates a job, so it has no ticket yet. Its second
-        // integer carries the stroke choice. Zero keeps the original path.
+        // integer carries the stroke choice without changing packet layout.
         internal TrenchShape Shape
         {
             readonly get => (TrenchShape)Ticket;
@@ -64,6 +64,7 @@ namespace Siltline
             Unit=unit;
             Value=value;
             Flag=flag;
+            if (kind==Request.Commission) Shape=TrenchShape.Drawn;
             if (TracksTruck)
             {
                 Ticket=unit.SupplyTicket;
@@ -95,7 +96,7 @@ namespace Siltline
             var force=game.Of(side);
             var result=new Receipt();
             Assignment work=null;
-            if (Kind is Request.Watch or Request.CancelWork or Request.Help)
+            if (Kind is Request.Watch or Request.CancelWork)
             {
                 work=force.WorkByTicket(Ticket);
                 if (work==null) return new Receipt { Error=Stale };
@@ -133,13 +134,13 @@ namespace Siltline
                         return new Receipt { Error=reason };
                     int first=force.Works.Count;
                     result.Error=Connect
-                        ? game.PlaceConnected(type,Point,Yaw,Teams,Flag,Path,out result.Linked,side)
-                        : game.Commission(type,Point,Path,Yaw,Teams,Flag,side,Shape);
+                        ? game.PlaceConnected(type,Point,Yaw,null,false,Path,out result.Linked,side)
+                        : game.Commission(type,Point,Path,Yaw,null,false,side,Shape);
                     if (result.Ok && type==Works.Outpost) game.SetWatch(force.Works[first],Watch);
                     break;
-                case Request.Convert: result.Error=game.Adapt(House,(Works)Value,Teams,Flag,side); break;
-                case Request.Fortify: result.Error=game.Fortify(House,Unit,Teams,side); break;
-                case Request.Help: accepted=game.Help(work,Teams,Flag); break;
+                case Request.Convert: result.Error=game.Adapt(House,(Works)Value,side:side); break;
+                case Request.Fortify: result.Error=game.Fortify(House,side:side); break;
+                case Request.Help: return new Receipt { Error=Stale };
                 case Request.CancelWork: game.Cancel(work); break;
                 // A teammate may have changed other teams on this ticket in transit.
                 case Request.Watch: result.Error=game.SetWatch(work,work.Watch.With(Watch,Flag)); break;
@@ -165,7 +166,11 @@ namespace Siltline
                     if (index==queue.Count || game.Winner!=0) result.Error=Stale;
                     else game.CancelProduction(index,side);
                     break;
-                case Request.Priority: game.CyclePriority(Value,side); break;
+                case Request.Priority:
+                    if (Value<=0 || Value>=force.Sites.Count || force.Sites[Value].Lost || !force.Sites[Value].Node)
+                        result.Error=Stale;
+                    else game.SetPriority(force.Sites[Value],Flag ? Urgency.Paused : Urgency.Normal);
+                    break;
                 case Request.Deliver: result.Error=game.SendTruck(Site,Target,Unit,out result.Line); break;
                 case Request.Assign:
                     if (Site?.Priority==Urgency.Paused || Unit?.Supply==null && !game.AvailableTruck(Unit,selected:true) ||
@@ -300,14 +305,17 @@ namespace Siltline
                 case Request.Posture: return Unit!=null && Value>=-1 && Value<=(int)Stance.Prone;
                 case Request.Board: return Unit?.Stats.Human==true && Target?.Stats.Seats>0 && Teams.Count==0;
                 case Request.Unload: return Unit?.Stats.Seats>0 && Target==null && Teams.Count==0;
-                case Request.Garrison: case Request.Fortify: return House!=null && Unit!=null;
+                case Request.Garrison: return House!=null && Unit!=null;
+                case Request.Fortify: return House!=null;
+                case Request.Help: return false;
                 case Request.Man: return House!=null;
                 case Request.Occupy: return Path!=null && Teams.Count>0;
                 case Request.Convert: return House!=null && (uint)Value<Blueprint.Catalog.Length && Blueprint.Of((Works)Value).Adaptable;
                 case Request.Commission:
                     if ((uint)Value>=Blueprint.Catalog.Length) return false;
                     var plan=Blueprint.Of((Works)Value);
-                    if ((uint)Shape>(plan.Type==Works.Trench ? (uint)TrenchShape.Straight : 0u)) return false;
+                    if (plan.Type==Works.Trench ? (uint)Shape>(uint)TrenchShape.Straight :
+                        Shape is not (TrenchShape.Drawn or TrenchShape.Zigzag)) return false;
                     return plan.Placeable && (Connect ? !plan.Line && Path?.Count>=2 :
                         plan.Line ? Path?.Count>=2 : Path==null);
                 case Request.PostTeam: return Site!=null && Skirmish.IsWatchRole((Role)Value);

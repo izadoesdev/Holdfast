@@ -136,7 +136,7 @@ namespace Siltline
             private set { status=value; blockedHost=null; }
         }
         internal string Summary { get; private set; }="";
-        internal District Map { get; private set; }
+        internal District Map { get; private set; } = District.RedSalt;
         internal MatchRules Rules { get; private set; }
         internal int Seed { get; private set; }
         internal bool Paused { get; private set; }
@@ -442,9 +442,9 @@ namespace Siltline
 
         void Setup(District map,MatchRules rules)
         {
-            Map=map;
+            Map=Vale.Normalize(map);
             Rules=rules;
-            Summary=Vale.Title(map)+" / "+MatchRules.Title(rules.Mode)+" / "+(Versus ? rules.TeamCount+" teams" : rules.Rival.ToString());
+            Summary=Vale.Title(Map)+" / "+MatchRules.Title(rules.Mode)+" / "+(Versus ? rules.TeamCount+" teams" : rules.Rival.ToString());
         }
 
         int EmptyTeams(int count)
@@ -459,7 +459,7 @@ namespace Siltline
         {
             if (!Hosting || !Lobby) return;
             rules=rules.Armies(rules.TeamCount,EmptyTeams(rules.TeamCount));
-            if (!moved && Revision!=0 && Map==map && Rules.Equals(rules)) return;
+            if (!moved && Revision!=0 && Map==Vale.Normalize(map) && Rules.Equals(rules)) return;
             Setup(map,rules);
             Roster(true);
         }
@@ -550,7 +550,8 @@ namespace Siltline
                 count,ai,ReadFaction(),ReadFaction(),ReadFaction());
             Check((uint)map<DistrictCount && mode<=BattleMode.TownControl && difficulty<=Difficulty.Veteran &&
                 minutes>=5 && minutes<=30 && supplies>=100 && supplies<=300 && rules.TownTarget==target);
-            return (map,rules);
+            // Validate the legacy district byte before resolving the sole playable map.
+            return (Vale.Normalize(map),rules);
         }
 
         void Roster(bool changed=false)
