@@ -52,12 +52,13 @@ namespace Siltline
             public CloudVertex(Vector3 point,Color tint,Vector4 uv) { Position=point; Tint=tint; UV=uv; }
         }
 
-        readonly List<TintVertex> sparks=new(8192),contactPoints=new(8192);
+        const int WorkingQuads=2048;
+        readonly List<TintVertex> sparks=new(WorkingQuads*4),contactPoints=new(WorkingQuads*4);
         readonly List<(Vector3 origin,bool ruin,Structure house)> vents = new();
         readonly CollapseSlots collapses=new();
         internal int Sprites => (vertices.Count+sparks.Count)/4;
-        readonly List<CloudVertex> vertices=new(8192);
-        readonly List<ushort> faces=new(12288);
+        readonly List<CloudVertex> vertices=new(WorkingQuads*4);
+        readonly List<ushort> faces=new();
         const int PuffCount = 16;
         readonly Vector3[] puffRight = new Vector3[PuffCount], puffUp = new Vector3[PuffCount];
         readonly Vector3[] rim = new Vector3[9];
@@ -141,6 +142,10 @@ namespace Siltline
             clouds = Layer("Chimneys",parent,smoke);
             fire = Layer("Gunfire",parent,dust);
             contacts=Layer("Contact shade",parent,dust);
+            // Prime the three dynamic meshes with empty draw ranges during load.
+            Upload(clouds,vertices,faces);
+            Upload(fire,sparks,faces);
+            Upload(contacts,contactPoints,faces);
             // Footprints keep one colour, so a print updates only its four positions.
             for (int i=0; i<Count*4; ++i) trackTint[i] = new Color32(24,21,19,(byte)(i%4<2 ? 76 : 47));
             Ring(tracks,imprints,trackTint);
@@ -1111,18 +1116,15 @@ namespace Siltline
         // but draw and bound only the live prefix, even on the first quiet frame.
         internal static void Upload<T>(Mesh mesh,List<T> points,List<ushort> indices) where T:struct
         {
-            int count=points.Count;
-            if (count==0)
+            int count=points.Count,capacity=mesh.vertexCount;
+            if (capacity==0 || count>capacity)
             {
-                if (mesh.vertexCount!=0 && mesh.GetIndexCount(0)!=0)
-                    mesh.SetSubMesh(0,new SubMeshDescriptor(0,0),MeshUpdateFlags.DontRecalculateBounds);
-                return;
-            }
-            if (count>mesh.vertexCount)
-            {
-                int size=(count+511)&~511;
+                // Leave 0xffff unused and always reserve whole quads.
+                int size=Mathf.Min(ushort.MaxValue & ~3,Mathf.NextPowerOfTwo(Mathf.Max(WorkingQuads*4,count)));
+                if (count>size) throw new System.ArgumentOutOfRangeException(nameof(points));
                 mesh.SetVertexBufferParams(size,typeof(T)==typeof(CloudVertex) ? CloudLayout : FlatLayout);
                 int length=size/4*6;
+                if (indices.Capacity<length) indices.Capacity=length;
                 while (indices.Count<length)
                 {
                     int k=indices.Count/6*4;
@@ -1132,6 +1134,12 @@ namespace Siltline
                 mesh.SetIndexBufferParams(length,IndexFormat.UInt16);
                 mesh.SetIndexBufferData(indices,0,0,length,MeshUpdateFlags.DontRecalculateBounds);
                 mesh.subMeshCount=1;
+            }
+            if (count==0)
+            {
+                if (capacity==0 || mesh.GetIndexCount(0)!=0)
+                    mesh.SetSubMesh(0,new SubMeshDescriptor(0,0),MeshUpdateFlags.DontRecalculateBounds);
+                return;
             }
             mesh.SetVertexBufferData(points,0,0,count,0,MeshUpdateFlags.DontRecalculateBounds);
             mesh.SetSubMesh(0,new SubMeshDescriptor(0,count/4*6));
@@ -1227,8 +1235,8 @@ namespace Siltline
                 }
             }
         }
-        Billow[] billows=new Billow[256];
-        Depth[] smokeOrder=new Depth[256], smokeScratch=new Depth[256];
+        Billow[] billows=new Billow[WorkingQuads];
+        Depth[] smokeOrder=new Depth[WorkingQuads], smokeScratch=new Depth[WorkingQuads];
         readonly int[] smokeOffsets=new int[256];
         int smokeCount;
         Vector3 smokeForward;

@@ -19,25 +19,29 @@ namespace Siltline.Editor
             {
                 var indices=new List<ushort>();
                 var points=new List<FieldEffects.TintVertex>();
+                var clouds=new List<FieldEffects.CloudVertex>();
                 var glow=new Color(3,.2f,.1f,.75f);
+                FieldEffects.Upload(mesh,points,indices);
+                FieldEffects.Upload(smoke,clouds,indices);
+                Check(mesh.vertexCount==8192 && smoke.vertexCount==8192 &&
+                    mesh.GetIndexCount(0)==0 && smoke.GetIndexCount(0)==0,"effect layers drew their reserve on load");
                 // Grow across a buffer boundary, shrink to one quad, clear,
                 // then repopulate on the opposite side of the field.
-                int peak=0;
-                foreach (int count in new[]{0,4,512,516,4,0,0,8})
+                foreach (int count in new[]{0,4,512,516,8192,8196,12288,32772,60000,4,0,0,8})
                 {
                     points.Clear();
                     for (int i=0;i<count;i++)
                         points.Add(new(new Vector3(i%2,(i>>1)%2,count),glow));
+                    int capacity=mesh.vertexCount;
                     FieldEffects.Upload(mesh,points,indices);
-                    peak=Math.Max(peak,count);
-                    Check(mesh.vertexCount>=peak && (peak==0 || mesh.GetIndexCount(0)==count/4*6),
-                        "wrong active draw range or buffer shrank after a burst");
+                    Check((count<=capacity ? mesh.vertexCount==capacity : mesh.vertexCount>=Math.Min(capacity*2,60000)) &&
+                        mesh.vertexCount<=ushort.MaxValue && mesh.indexFormat==UnityEngine.Rendering.IndexFormat.UInt16 &&
+                        mesh.GetIndexCount(0)==count/4*6,"wrong effect buffer growth, index format or active draw range");
                     if (count==0) continue;
                     var tris=mesh.triangles;
                     Check(tris[^1]==count-1 && mesh.colors[count-1]==glow && mesh.bounds.center==new Vector3(.5f,.5f,count)
                         && mesh.bounds.size==new Vector3(1,1,0),"stale sprite bounds, tint or topology");
                 }
-                var clouds=new List<FieldEffects.CloudVertex>();
                 foreach (var point in points) clouds.Add(new(point.Position,glow,new Vector4(1,0,4,.25f)));
                 FieldEffects.Upload(smoke,clouds,indices);
                 var uv=new List<Vector4>();
@@ -130,7 +134,7 @@ namespace Siltline.Editor
         {
             // Compare every emitted quad's place in the draw against a
             // back-to-front reference, reusing buffers across camera turns.
-            var order=new FieldEffects.Depth[1536];
+            var order=new FieldEffects.Depth[2049];
             var scratch=new FieldEffects.Depth[order.Length];
             var offsets=new int[256];
             var distances=new float[order.Length];
@@ -140,7 +144,7 @@ namespace Siltline.Editor
                 int depth=distances[b].CompareTo(distances[a]);
                 return depth!=0 ? depth : a-b;
             });
-            foreach (int count in new[]{1389,1,255,256,513,0,1389})
+            foreach (int count in new[]{1389,1,255,256,2048,2049,513,0,1389})
             foreach (float sign in new[]{1f,-1f})
             {
                 for (int i=0;i<count;i++)
