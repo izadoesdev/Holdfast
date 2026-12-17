@@ -2386,18 +2386,11 @@ namespace Siltline
             for (int i=1;i<=rim.Length;i++)
             {
                 var next=Edge(i%rim.Length);
-                var inner=NextScar(default);
-                scarAt[inner]=scarAt[inner+1]=centre;
-                scarAt[inner+2]=previous.soil;
-                scarAt[inner+3]=next.soil;
+                var inner=NextScar(default,centre,centre,previous.soil,next.soil);
                 scarTint[inner]=scarTint[inner+1]=ScorchCore;
                 scarTint[inner+2]=previous.tint;
                 scarTint[inner+3]=next.tint;
-                var outer=NextScar(default);
-                scarAt[outer]=previous.soil;
-                scarAt[outer+1]=previous.tip;
-                scarAt[outer+2]=next.tip;
-                scarAt[outer+3]=next.soil;
+                var outer=NextScar(default,previous.soil,previous.tip,next.tip,next.soil);
                 scarTint[outer]=previous.tint;
                 scarTint[outer+1]=scarTint[outer+2]=new Color32(Soot.r,Soot.g,Soot.b,0);
                 scarTint[outer+3]=next.tint;
@@ -2418,7 +2411,8 @@ namespace Siltline
             }
         }
 
-        internal static Vector3 GroundPoint(Battlefield map,Vector2 at) => at.World(map.ImpactFloor(at)+.05f);
+        internal static Vector3 GroundPoint(Battlefield map,Vector2 at) => GroundPoint(map,at,map.CutWeight(at));
+        static Vector3 GroundPoint(Battlefield map,Vector2 at,float cut) => at.World(map.ImpactFloor(at,cut)+.05f);
 
         // Do not extrapolate past a miss. Reserve room for the entire irregular
         // rim (up to 1.25 times the nominal radius) on the same piece of wall.
@@ -2466,15 +2460,16 @@ namespace Siltline
             clear.a=0;
             for (int k=0; k<sides; ++k)
             {
-                int n=NextScar(stamp);
-                scarAt[n]=center; scarAt[n+1]=center; scarAt[n+2]=rim[k]; scarAt[n+3]=rim[(k+1)%sides];
+                int n=NextScar(stamp,center,center,rim[k],rim[(k+1)%sides]);
                 scarTint[n]=core; scarTint[n+1]=core; scarTint[n+2]=clear; scarTint[n+3]=clear;
             }
         }
 
-        int NextScar(WallStamp stamp)
+        int NextScar(WallStamp stamp,Vector3 a,Vector3 b,Vector3 c,Vector3 d)
         {
             int n=scarCursor*4;
+            scarAt[n]=a; scarAt[n+1]=b; scarAt[n+2]=c; scarAt[n+3]=d;
+            scarBlocks[scarCursor/ScarBlock.Size].Write(scarAt,n,stamp.Owner==0);
             wallStamps[scarCursor]=stamp;
             scarCursor=(scarCursor+1)%ScarCount;
             if (scarPending<ScarCount) ++scarPending;

@@ -21,6 +21,51 @@ namespace Siltline
         int wrapNext,trackCuts,trackRevision;
         float trackTime,nextWeather,trackLight;
         bool wrappersChanged,hasPaths;
+        readonly ScarBlock[] scarBlocks=new ScarBlock[ScarCount/ScarBlock.Size];
+
+        internal struct ScarBlock
+        {
+            internal const int Size=16;
+            Vector2 low,high,nextLow,nextHigh;
+            bool occupied,writing;
+
+            internal void Write(Vector3[] points,int start,bool ground)
+            {
+                if (ground)
+                {
+                    if (!writing) nextLow=nextHigh=points[start].Ground();
+                    writing=true;
+                    for (int i=start;i<start+4;i++)
+                    {
+                        var at=points[i].Ground();
+                        nextLow=Vector2.Min(nextLow,at);
+                        nextHigh=Vector2.Max(nextHigh,at);
+                    }
+                }
+                // The old suffix stays live until the ring replaces its last slot.
+                if ((start+4)%(Size*4)!=0) return;
+                low=nextLow; high=nextHigh;
+                occupied=writing;
+                writing=false;
+            }
+
+            internal readonly bool Near(Battlefield field,int first)
+            {
+                if (!occupied && !writing) return false;
+                var pad=Vector2.one*Landscape.CutReach;
+                for (int i=first;i<field.Cuts.Count;i++)
+                {
+                    var (a,b)=field.Cuts[i];
+                    var min=Vector2.Min(a,b)-pad;
+                    var max=Vector2.Max(a,b)+pad;
+                    if (occupied && Overlap(low,high) || writing && Overlap(nextLow,nextHigh)) return true;
+
+                    bool Overlap(Vector2 lo,Vector2 hi) =>
+                        lo.x<=max.x && lo.y<=max.y && hi.x>=min.x && hi.y>=min.y;
+                }
+                return false;
+            }
+        }
 
         internal struct Patch
         {
@@ -222,25 +267,31 @@ namespace Siltline
 
         // A new trench can pass under just the outer edge of an old impact.
         // Retire only the pieces whose backing actually moved.
-        internal static bool Displaced(Battlefield field,Vector3[] points,int start)
+        internal static bool Displaced(Battlefield field,Vector3[] points,int start,bool reset=false)
         {
             for (int i=start;i<start+4;i++)
             {
                 var p=points[i];
                 var at=p.Ground();
-                if (field.CutWeight(at)>.13f && Mathf.Abs(p.y-GroundPoint(field,at).y)>.01f) return true;
+                float cut=field.CutWeight(at);
+                if ((reset || cut>.13f) && Mathf.Abs(p.y-GroundPoint(field,at,cut).y)>.01f) return true;
             }
             return false;
         }
 
-        void ExcavateScars()
+        void ExcavateScars(bool reset)
         {
-            for (int i=0;i<ScarCount;i++)
+            for (int block=0;block<scarBlocks.Length;block++)
             {
-                int n=i*4;
-                if (scarTint[n].a==0 || wallStamps[i].Owner!=0 || !Displaced(map,scarAt,n)) continue;
-                System.Array.Clear(scarTint,n,4);
-                ScarRange(scarTints,n,4);
+                if (!reset && !scarBlocks[block].Near(map,trackCuts)) continue;
+                int start=block*ScarBlock.Size;
+                for (int i=start;i<start+ScarBlock.Size;i++)
+                {
+                    int n=i*4;
+                    if (scarTint[n].a==0 || wallStamps[i].Owner!=0 || !Displaced(map,scarAt,n,reset)) continue;
+                    System.Array.Clear(scarTint,n,4);
+                    ScarRange(scarTints,n,4);
+                }
             }
         }
 
@@ -254,10 +305,11 @@ namespace Siltline
                 trackLight=Landscape.DaylightFactor;
                 if (hasPaths) WeatherPaths(time,rebuilt);
             }
+            bool reset=time<trackTime || trackCuts>map.Cuts.Count;
+            if (reset || trackCuts!=map.Cuts.Count) ExcavateScars(reset);
             trackTime=time;
             if (rebuilt)
             {
-                if (trackCuts!=map.Cuts.Count) ExcavateScars();
                 trackCuts=map.Cuts.Count;
                 trackRevision=map.Routes.Revision;
                 for (int i=0;i<wraps.Length;i++)

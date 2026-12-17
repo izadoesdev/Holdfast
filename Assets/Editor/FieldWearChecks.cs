@@ -143,14 +143,31 @@ namespace Siltline.Editor
             Check(digger.Bucket.Mud>0 && digger.First.Grade==0 && digger.Second.Grade==0,
                 "bucket missed the wet cut or transferred mud to stationary tracks");
 
-            var edgeOfCut=dry+Vector2.right*3;
+            var edgeOfCut=dry+Vector2.right*4;
             var scar=new[] { dry,dry+Vector2.up,edgeOfCut,dry+Vector2.down };
             var points=Array.ConvertAll(scar,point=>FieldEffects.GroundPoint(map,point));
+            int first=map.Cuts.Count;
+            var block=new FieldEffects.ScarBlock();
+            var ring=new Vector3[FieldEffects.ScarBlock.Size*4];
+            int last=ring.Length-4;
+            Array.Copy(points,0,ring,last,4);
+            block.Write(ring,last,true);
+            var far=dry-Vector2.up*16;
+            map.Excavate(far+Vector2.right,far-Vector2.right);
+            Check(!block.Near(map,first),"a distant trench woke the impact block");
             Check(!FieldEffects.Displaced(map,points,0),"new impact lost its ground");
             map.Excavate(edgeOfCut-Vector2.up,edgeOfCut+Vector2.up);
-            Check(FieldEffects.Displaced(map,points,0),"old impact floated over a fresh trench");
+            Check(block.Near(map,first) && FieldEffects.Displaced(map,points,0),"old impact floated over a fresh trench");
+            for (int i=0;i<4;i++) ring[i]=FieldEffects.GroundPoint(map,far);
+            block.Write(ring,0,true);
+            Check(block.Near(map,first+1),"a wrapped impact lost the older end of its block");
+            for (int i=4;i<=last;i+=4) block.Write(ring,i,false);
+            Check(block.Near(map,first) && !block.Near(map,first+1),"a wall retained the overwritten ground footprint");
             points[2]=FieldEffects.GroundPoint(map,edgeOfCut);
-            Check(!FieldEffects.Displaced(map,points,0),"new mark on the trench floor lost its backing");
+            Check(!FieldEffects.Displaced(map,points,0) && !FieldEffects.Displaced(map,points,0,true),
+                "new mark on the trench floor lost its backing");
+            points[3].y+=Battlefield.BoardLevel;
+            Check(FieldEffects.Displaced(map,points,0,true),"a reset left a mark under restored terrain");
             RainPlayback(map);
         }
     }
