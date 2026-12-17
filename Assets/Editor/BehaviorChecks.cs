@@ -1966,9 +1966,20 @@ namespace Siltline.Editor
             line[0].Position=at+Vector2.up*4.35f;
             line[1].Position=at-Vector2.up*4.55f;
             Grenade Land(Vector3 p) => new(p,p,1,game.Ticks-Grenade.Flight);
-            game.Scatter(Land(at.World(game.Map.Elevation(at)+.12f)),null);
+            var round=Land(at.World(game.Map.Elevation(at)+.12f));
+            game.Map.AddSmoke(round.Landing+Vector3.forward*2,-60);
+            game.Map.AdvanceSmoke(game.Ticks);
+            game.Scatter(round,null);
+            Check(!new Look(line[0],game.Ticks,true).Sees(game.Map,at,.12f) &&
+                line[0].DiveUntil==0 && line[0].FlinchTick<0,"a soldier dived at a grenade hidden by smoke");
+            game.Map.AdvanceSmoke(SmokeCloud.Lifetime);
+            game.Scatter(round,null);
             Check(line[0].DiveUntil>game.Ticks && line[1].DiveUntil==0 && line[1].FlinchTick<0,
                 "grenade warning missed the outer fragment band or reached past it");
+            game.Map.AddSmoke(round.Landing+Vector3.forward*2,-60);
+            game.Map.AdvanceSmoke(game.Ticks);
+            game.Blast(round,null);
+            Check(line[0].Strain>0,"smoke stopped blast pressure");
 
             foreach (bool roof in new[]{false,true})
             {

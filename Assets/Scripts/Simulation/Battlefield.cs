@@ -1039,7 +1039,12 @@ namespace Siltline
             if (Smoke.Count==0) return true;
             var eye=a.World(SightBase(a,from)+aHeight);
             var point=b.World(SightBase(b,into)+bHeight);
-            if (ReverseSight(a,eye.y,b,point.y)) (eye,point)=(point,eye);
+            return ClearSmoke(eye,point);
+        }
+
+        internal bool ClearSmoke(Vector3 eye,Vector3 point)
+        {
+            if (ReverseSight(eye.Ground(),eye.y,point.Ground(),point.y)) (eye,point)=(point,eye);
             const float obscured=1.55f;
             var line=point-eye;
             float length=line.magnitude;

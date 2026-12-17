@@ -1977,6 +1977,9 @@ namespace Siltline
                 if (warningUntil is int until)
                 {
                     if (!human || !OpenToBlast(p,room,body)) continue;
+                    // Smoke hides the warning without stopping fragments or pressure.
+                    if (Map.Smoke.Count>0 && !Map.ClearSmoke(p.AtPost ? DirectPoint(p) :
+                        p.Position.World(floor+p.Team.Stats.Eye),impact)) continue;
                     if (room!=null) p.DuckForGrenade(Ticks,until);
                     else p.Dive(Map,at,Ticks,this);
                     continue;
