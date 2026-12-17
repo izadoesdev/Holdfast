@@ -487,18 +487,21 @@ namespace Siltline
 
             void Transfer(in Motion pose,float dt,bool placed,float collapse)
             {
+                float previousCover=Cover;
                 float target=pose.Loaded && !pose.Transferring ? 1 : 0;
                 if (pose.Dead) Cover*=1-collapse;
                 else if (Lift is { Active:true }) Cover=Lift.Stop.Pose.Cover;
                 else Cover=placed ? Mathf.MoveTowards(Cover,target,dt*coverRate) : target;
                 // Gather the canvas behind the cab. The end roller keeps
                 // its round section, even with the sheet fully retracted.
-                float slack=4*Cover*(1-Cover);
-                Canopy.localScale=new Vector3(1,1+.032f*slack,Mathf.SmoothStep(.065f,1,Cover));
-                Canopy.localRotation=Quaternion.Euler(-1.1f*slack,0,0);
-                var roller=Canopy.localPosition+Canopy.localRotation*Vector3.Scale(bowTravel,Canopy.localScale);
-                bow.localPosition=roller;
-                bow.localRotation=Quaternion.Euler((1-Cover)*720,0,0);
+                if (!placed || Cover!=previousCover)
+                {
+                    float slack=4*Cover*(1-Cover);
+                    Canopy.localScale=new Vector3(1,1+.032f*slack,Mathf.SmoothStep(.065f,1,Cover));
+                    Canopy.localRotation=Quaternion.Euler(-1.1f*slack,0,0);
+                    bow.localPosition=Canopy.localPosition+Canopy.localRotation*Vector3.Scale(bowTravel,Canopy.localScale);
+                    bow.localRotation=Quaternion.Euler((1-Cover)*720,0,0);
+                }
 
                 // The lift owns its own skids and landing sounds. On a plain
                 // bed keep the last stack until the roller clears its centre.
@@ -506,7 +509,7 @@ namespace Siltline
                 float load=pose.Loaded ? 1 : 0;
                 if (!placed || Lift!=null) CargoBlend=load;
                 else if (pose.Dead) CargoBlend*=1-collapse;
-                else if (pose.Loaded || roller.z<=Cargo.localPosition.z)
+                else if (pose.Loaded || CargoBlend>0 && bow.localPosition.z<=Cargo.localPosition.z)
                     CargoBlend=Mathf.MoveTowards(CargoBlend,load,dt*2*coverRate);
                 // A reversal back to the same load is not a second landing.
                 if (!placed || Lift!=null || pose.Dead) freightAboard=pose.Loaded;
@@ -518,6 +521,7 @@ namespace Siltline
 
             public void Deploy(Role role,in Motion pose,float dt,float impact,bool placed,Battlefield map)
             {
+                float previousImpact=Sunk;
                 float collapse=Mathf.InverseLerp(Sunk,1,impact);
                 Sunk=impact;
                 if (mast)
@@ -562,14 +566,15 @@ namespace Siltline
                 Latched=placed && dt>0 && !pose.Dead && (Gate || LeftDoor) &&
                     (previous<.87f && Work>=.87f || previous>.075f && Work<=.075f);
                 const float stepDown=.27f;
-                if (Gate)
+                bool hingesChanged=!placed || impact!=previousImpact || Work!=previous;
+                if (hingesChanged && Gate)
                 {
                     float open=role==Role.Workshop || Lift!=null ? 90 : role==Role.Hauler ? 104 : 88;
                     float travel=role==Role.IFV && LeftDoor ? Work/stepDown : Work;
                     Gate.localRotation=Quaternion.Euler(Mathf.Lerp(open*Hinge(travel),59,impact),0,0);
                 }
                 if (Cargo) Transfer(pose,dt,placed,collapse);
-                if (LeftDoor)
+                if (hingesChanged && LeftDoor)
                 {
                     float hand=Mathf.Sign(LeftDoor.localPosition.x);
                     if (role==Role.Workshop)

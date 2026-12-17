@@ -431,8 +431,12 @@ namespace Siltline.Editor
                     model.Model+" roller left over empty bed");
             }
             var held=moving.localRotation;
+            if (rig.Gate) rig.Gate.hasChanged=false;
+            if (rig.Canopy) rig.Canopy.hasChanged=false;
             rig.Deploy(role,work,0,0,true,map);
             Require(Quaternion.Angle(held,moving.localRotation)<.1f,$"{moving.name} moved on pause");
+            Require((!rig.Gate || !rig.Gate.hasChanged) && (!rig.Canopy || !rig.Canopy.hasChanged),
+                asset+" rewrote a stationary gate or canvas on pause");
             unit.Duty=Duty.Moving;
             unit.Team.Reserve=1;
             for (int i=0;i<60;++i) rig.Deploy(role,new Motion(unit,1,2),1f/30,0,true,map);
