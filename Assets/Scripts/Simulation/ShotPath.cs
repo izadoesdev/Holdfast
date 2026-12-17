@@ -259,6 +259,36 @@ namespace Siltline
                     case "Farm": case "Mill": Gable(b,false,eaves,7.135f,3.13f,5.74f,h.x+.31f,.95f); break;
                     case "Barn": Gable(b,false,eaves,5.085f,3.61f,3.4f,4.175f,1.6f); break;
                     case "Hangar": Gable(b,true,eaves,5.54f,4.4f,3.78f,6.635f,1.9f); break;
+                    // Art/parish.py and highstreet.py use both ridge directions.
+                    case "Chapel": case "Lodge":
+                        float over=b.Model=="Lodge" ? .548f : .26f;
+                        float rise=b.Model=="Lodge" ? 2.964f : 2.57f;
+                        Gable(b,true,eaves,eaves+rise+.09f,h.x+over,eaves+.09f-over*rise/h.x,h.y+over,0);
+                        break;
+                    case "Bakery": Gable(b,false,eaves,4.703f,h.y+.296f,eaves-.088f,h.x+.27f,0); break;
+                    case "Inn": Gable(b,true,eaves,8.5f,h.x+.33f,eaves+.1f,h.y+.318f,-.221f); break;
+                    case "TownHall": Hip(b,Span(h.x+.243f,h.y+.29f),eaves+.122f,Span(2.46f,.71f),7.005f,b.Damaged); break;
+                    case "Drapers": Hip(b,Span(h.x+.24f,h.y+.25f),eaves+.102f,Span(h.x-.514f,h.y-.504f),7.402f,b.Damaged); break;
+                    case "Schoolhouse":
+                        var edge=h+Vector2.one*.34f;
+                        if (!b.Damaged) Hip(b,Span(edge.x,edge.y),eaves-.047f,Span(1.4f,.036f),5);
+                        else
+                        {
+                            Hip(b,Rect.MinMaxRect(-edge.x,0,edge.x,edge.y),eaves-.047f,Rect.MinMaxRect(-1.4f,0,1.4f,.06f),5);
+                            Hip(b,Rect.MinMaxRect(-edge.x,-edge.y,.22f,0),eaves-.047f,Rect.MinMaxRect(-1.4f,-.06f,.62f,0),5);
+                        }
+                        break;
+                    case "Creamery":
+                        var half=h+Vector2.one*.19f;
+                        if (!b.Damaged) Hip(b,Span(half.x,half.y),eaves,Span(half.x-.71f,half.y-.47f),eaves+.43f);
+                        else
+                        {
+                            Hip(b,Rect.MinMaxRect(-half.x,-half.y,0,half.y),eaves,
+                                Rect.MinMaxRect(.71f-half.x,.47f-half.y,0,half.y-.47f),eaves+.43f);
+                            Hip(b,Rect.MinMaxRect(0,-.23f,half.x,half.y),eaves,
+                                Rect.MinMaxRect(0,.24f,half.x-.71f,half.y-.47f),eaves+.43f);
+                        }
+                        break;
                     default: Box(b,-h.x,eaves,-h.y,h.x,roof,h.y); break;
                 }
                 return;
@@ -300,16 +330,49 @@ namespace Siltline
                 acrossX ? new Vector3(across,y,along) : new Vector3(along,y,across);
             for (int side=-1;side<=1;side+=2)
             {
-                float limit=b.Damaged && side==(acrossX ? 1 : -1) ? torn : span;
-                Panel(b,P(0,ridge,-span),P(side*run,lip,-span),P(side*run,lip,limit),P(0,ridge,limit));
+                bool lost=b.Damaged && side==(acrossX ? 1 : -1);
+                float front=b.Model=="Inn" ? -h.y-1.112f : -span;
+                float back=span;
+                // The parish roofs lose individual courses, starting below the ridge.
+                int courses=!lost ? 1 : b.Model switch { "Bakery"=>9, "Lodge" or "Chapel"=>8, _=>1 };
+                for (int i=0;i<courses;i++)
+                {
+                    if (lost)
+                    {
+                        if (courses==8) front=i<2 ? -span : -1.68f+.286f*i+.21f*Mathf.Sin(i*17);
+                        else if (courses==9) back=i<3 ? span : 1.37f-i*.144f+.18f*Mathf.Cos(i*3);
+                        else if (b.Model=="Inn") front=torn;
+                        else back=torn;
+                    }
+                    float u=i/(float)courses,v=(i+1)/(float)courses;
+                    float x=side*run*u,y=Mathf.Lerp(ridge,lip,u),x1=side*run*v,y1=Mathf.Lerp(ridge,lip,v);
+                    Panel(b,P(x,y,front),P(x1,y1,front),P(x1,y1,back),P(x,y,back));
+                }
                 for (int sign=-1;sign<=1;sign+=2)
                 {
-                    float z=sign*end;
-                    if (z>limit) continue;
+                    float z=b.Model=="Inn" ? sign<0 ? -end-1.013f : end+.219f : sign*end;
+                    if (z<front || z>back) continue;
                     float head=Mathf.Max(eaves,Mathf.Lerp(ridge,lip,wall/run));
                     Panel(b,P(0,eaves,z),P(0,ridge,z),P(side*wall,head,z),P(side*wall,eaves,z));
                 }
             }
+        }
+
+        static Rect Span(float x,float z) => Rect.MinMaxRect(-x,-z,x,z);
+
+        void Hip(Structure b,Rect edge,float bottom,Rect crown,float top,bool torn=false)
+        {
+            Box(b,crown.xMin,top-.12f,crown.yMin,crown.xMax,top,crown.yMax);
+            for (int side=0;side<=1;side++)
+            {
+                // The front and right skins meet at the lost corner.
+                float end=torn && side==0 ? .61f : 1;
+                float begin=torn && side==1 ? .4f : 0;
+                Panel(b,Low(0,side),Low(end,side),High(end,side),High(0,side));
+                Panel(b,Low(side,begin),Low(side,1),High(side,1),High(side,begin));
+            }
+            Vector3 Low(float x,float z) => new(edge.x+x*edge.width,bottom,edge.y+z*edge.height);
+            Vector3 High(float x,float z) => new(crown.x+x*crown.width,top,crown.y+z*crown.height);
         }
 
         // Intersect a convex roof face in model space. A rising shot can miss

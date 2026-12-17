@@ -953,9 +953,34 @@ namespace Siltline.Editor
 
         static void RoofOpening(Vale flat)
         {
+            var map=new Battlefield(flat);
+            foreach (var (model,x,z) in new[]{
+                ("Inn",3.48f,-3.81f),("Chapel",2.5f,-2.5f),("Lodge",2.1f,-2.2f),("Bakery",2.05f,-1.95f),
+                ("Drapers",3f,-2.68f),("TownHall",3.2f,-2.86f),("Schoolhouse",2.5f,-2.75f),("Creamery",1.7f,-1.65f)})
+            {
+                int id=map.Structures.Count;
+                var b=new Structure(id,model,model,new Vector2(45+id*16,48),113,4,map.Routes);
+                map.Structures.Add(b);
+                var point=b.ToWorld(new Vector2(x,z));
+                var start=point.World(b.Plan.top+4);
+                var end=point.World(b.Plan.top+.04f);
+                var hit=SameShot(map,start,end);
+                var toss=ShotPath.Toss(map,start,end,Vector3.up*14);
+                Check(hit.Wall==b && hit.Normal.y>0 && toss.Wall==b && (hit.Point-toss.Point).magnitude<.001f,
+                    "descending shot and throw disagreed at the rotated roof edge on "+model);
+                if (model=="Inn")
+                {
+                    var outside=b.ToWorld(new Vector2(x+.4f,z));
+                    Check(!b.Contains(point) && !SameShot(map,outside.World(start.y),outside.World(end.y)).Blocked,
+                        "overhanging eave stopped shots beyond the gallery");
+                }
+                b.Integrity=.42f;
+                Check(!SameShot(map,start,end).Blocked,"roof sealed the torn corner on "+model);
+                b.Integrity=1;
+                Check(SameShot(map,start,end).Point.Equals(hit.Point),"repair did not restore the roof on "+model);
+            }
             foreach (var model in new[]{"PostOffice","Farm"})
             {
-                var map=new Battlefield(flat);
                 var room=new Structure(3,model,model,new Vector2(45,48),113,4,map.Routes);
                 Check(room.HasTerrace,"expected a residential or commercial terrace");
                 float deck=room.Floor+Structure.RoofLevel;
