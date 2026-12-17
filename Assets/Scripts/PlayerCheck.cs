@@ -636,7 +636,171 @@ namespace Siltline
                 for (int i=0;i<25;i++) yield return null;
                 startingPhase=field.Phase;
             }
+
+            // Forward each yield so Unity sees the same frames and exceptions unwind the runner.
             if (checkUpdates)
+            {
+                foreach (var step in CheckUpdates()) yield return step;
+                Application.Quit();
+                yield break;
+            }
+            if (Flag("-check-free"))
+            {
+                yield return FreeTownsChecks(field,hud,lens,target);
+                Passed("Headless check passed: Free Towns support, convoy, town income and replacements");
+                Application.Quit();
+                yield break;
+            }
+            if (Flag("-check-lan"))
+            {
+                var session=CheckLan(field,hud,lens,target,Flag("-lan-host"));
+                while (session.MoveNext())
+                {
+                    if (field.Lan.Stage!=LanStage.Idle)
+                        Require(!field.Training.Available && !field.Training.Active ? null : "Training enabled during LAN");
+                    yield return session.Current;
+                }
+                Passed("Headless check passed: LAN");
+                Application.Quit();
+                yield break;
+            }
+            if (Flag("-check-snow"))
+            {
+                yield return Snow(hud,lens,target);
+                yield break;
+            }
+            if (Flag("-check-menus"))
+            {
+                foreach (var step in CheckMenus()) yield return step;
+                Passed("Headless check passed: menus");
+                Application.Quit();
+                yield break;
+            }
+            var game=field.Game;
+            CheckOpening(field);
+            if (game.Count!=game.Groups.Count || game.Personnel!=0 || game.Groups.Any(g=>g.Issued!=0))
+                throw new Exception("Incorrect starting force or an unsolicited order");
+
+            bool Dispatched(Group unit) => unit.Issued>0 && !unit.Pending && unit.EnRoute &&
+                game.Sections(unit.Side)[unit.Id].Leader.Walking;
+
+            IEnumerator FirstLeg(Group unit,UnityEngine.InputSystem.Mouse mouse,string shot)
+            {
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Require(Dispatched(unit) && unit.Course.Count>0 && unit.CourseRevision==game.Map.Routes.Revision
+                    ? null : $"No moving course for {unit.Call} / {unit.Activity}, ack {unit.Acknowledged}/{unit.Issued}, "+
+                        $"points {unit.Course.Count}, revision {unit.CourseRevision}/{game.Map.Routes.Revision}");
+                var from=field.View.Anchor(unit).Ground();
+                var ahead=Vector2.MoveTowards(from,unit.Course[0],10);
+                field.Rig.Frame((from+ahead)*.5f,24);
+                for (int i=0;i<4;i++) yield return null;
+                bool Visible(Vector2 p) => hud.FieldViewport.Contains(lens.WorldToViewportPoint(p.World(game.Map.Elevation(p))));
+                Require(!field.Selection.Contains(unit) && field.Hovered!=unit && from!=ahead &&
+                    Visible(unit.Position) && Visible(from) && Visible(ahead)
+                    ? null : $"Cannot see the unfocused first leg for {unit.Call}");
+                Save(lens,target,shot);
+            }
+
+            bool units=Flag("-check-units"), fleet=Flag("-check-fleet");
+            bool rivalArt=units && Flag("-rival-units") || fleet && Flag("-rival-fleet");
+            Save(lens,target,units && rivalArt ? "LowWaterRival" : "LowWater");
+            if (Flag("-check-poses"))
+                yield return Poses(field,hud,lens,target);
+            else if (Flag("-check-terrain"))
+            {
+                field.View.CheckGround();
+                TerrainPace(game.Map.Layout);
+                yield return Poses(field,hud,lens,target,trench:true);
+                field.View.CheckGround();
+                yield return Casualties(field,hud,lens,target,hillside:true);
+            }
+            else if (Flag("-check-casualties"))
+                yield return Casualties(field,hud,lens,target);
+            else if (units || fleet)
+                yield return ModelChecks(field,hud,lens,target,fleet,rivalArt);
+            else if (Flag("-check-session"))
+                yield return PlaySession(field,hud,lens,target);
+            else if (Flag("-check-engineers"))
+                foreach (var step in CheckEngineers()) yield return step;
+            else if (Flag("-check-contacts"))
+                foreach (var step in CheckContacts()) yield return step;
+            else if (Flag("-check-adapt"))
+                foreach (var step in CheckAdaptation()) yield return step;
+            else if (Flag("-check-dispatch"))
+                foreach (var step in CheckDispatch()) yield return step;
+            else if (Flag("-check-service"))
+                foreach (var step in CheckService()) yield return step;
+            else if (Flag("-check-buildings"))
+                yield return Buildings(field,lens,target);
+            else if (Flag("-check-houses"))
+                yield return Houses(field,lens,target);
+            else if (Flag("-check-base"))
+                yield return Base(field,lens,target);
+            else if (Flag("-check-placement"))
+                yield return Placing(field,lens,target);
+            else if (Flag("-check-wreck"))
+                yield return WitnessedWreck(field,lens,target);
+            else if (Flag("-check-fire"))
+                yield return Firefight(field,lens,target);
+            else if (Flag("-check-enemy"))
+                yield return Enemy(field,lens,target);
+            else if (Flag("-check-flank"))
+                yield return Flank(field,lens,target);
+            else if (Flag("-check-rival"))
+                yield return Value("-observe-match") is string mode ? ObserveMatch(field,lens,target,mode) : Rival(field);
+            else if (Flag("-check-convoy"))
+            {
+                if (Flag("-wreck-lane")) yield return Detour(field,lens,target);
+                else
+                {
+                    yield return Departure(field,lens,target);
+                    yield return Convoy(field,lens,target);
+                }
+            }
+            else if (Flag("-check-drone"))
+                foreach (var step in CheckDrone()) yield return step;
+            else if (Flag("-check-mixed"))
+                yield return Mixed(field,lens,target);
+            else if (Flag("-check-docks"))
+                yield return DockReview(field,lens,target);
+            else if (Flag("-check-depot"))
+                yield return Depot(field,lens,target);
+            else if (Flag("-check-mortar"))
+                yield return Mortar(field,hud,lens,target);
+            else if (Flag("-check-daylight"))
+                yield return Daylight(field,lens,target);
+            else if (Flag("-check-radio"))
+                yield return RadioExchange(field,lens,target);
+            else if (Flag("-check-distant"))
+                yield return Distant(field,lens,target);
+            else if (Flag("-check-soak"))
+                yield return Soak(field,lens,target);
+            else if (Flag("-check-destruction"))
+                yield return Destruction(field,lens);
+            else if (redSaltLoad || Flag("-check-load"))
+                yield return Load(field,lens,target);
+            else if (Flag("-check-closeup"))
+                yield return CloseUp(field,lens,target);
+            else if (Flag("-check-motion"))
+                yield return Crossing(field,target);
+            else if (Flag("-check-trench"))
+                yield return TrenchWatch(field,hud,lens,target);
+            else if (Flag("-check-squad"))
+                yield return Squad(field,lens,target);
+            else if (Flag("-check-zoom"))
+                yield return Zoom(field,lens,target);
+            else if (Flag("-check-camera"))
+                yield return CameraBreak(field,hud,lens,target);
+            else if (Flag("-check-overview"))
+                foreach (var step in CheckOverview()) yield return step;
+            CaptureTarget(lens,null);
+            target.Release();
+            Destroy(target);
+            Passed("Headless check passed");
+            if (current==null) Application.Quit();
+
+            IEnumerable CheckUpdates()
             {
                 var check=field.Updates;
                 Require(field.Menu==Panel.Main && check.NewsPending ? null : "Background launch consumed the notes");
@@ -679,35 +843,9 @@ namespace Siltline
                 Directory.Delete(folder,true);
                 string source=Flag("-update-metadata") ? "saved release" : "public";
                 Passed($"Headless check passed: verified {source} v{check.Version}, {check.Size} bytes, staged and cancelled");
-                Application.Quit();
-                yield break;
             }
-            if (Flag("-check-free"))
-            {
-                yield return FreeTownsChecks(field,hud,lens,target);
-                Passed("Headless check passed: Free Towns support, convoy, town income and replacements");
-                Application.Quit();
-                yield break;
-            }
-            if (Flag("-check-lan"))
-            {
-                var session=CheckLan(field,hud,lens,target,Flag("-lan-host"));
-                while (session.MoveNext())
-                {
-                    if (field.Lan.Stage!=LanStage.Idle)
-                        Require(!field.Training.Available && !field.Training.Active ? null : "Training enabled during LAN");
-                    yield return session.Current;
-                }
-                Passed("Headless check passed: LAN");
-                Application.Quit();
-                yield break;
-            }
-            if (Flag("-check-snow"))
-            {
-                yield return Snow(hud,lens,target);
-                yield break;
-            }
-            if (Flag("-check-menus"))
+
+            IEnumerable CheckMenus()
             {
                 Save(lens,target,"MainMenu");
                 var titlePosition=lens.transform.position;
@@ -768,6 +906,27 @@ namespace Siltline
                 yield return PressKey(UnityEngine.InputSystem.Key.F1);
                 Require(field.Menu==Panel.Main ? null : "F1 did not close the guide");
                 yield return CheckTraining(field,hud,lens,target);
+                foreach (var step in CheckSettings(mouse)) yield return step;
+                foreach (var step in CheckBattleMenus(mouse)) yield return step;
+                foreach (var mode in new[]{BattleMode.Holdout,BattleMode.Breakthrough})
+                {
+                    field.Restart(new MatchRules(mode,1));
+                    for (int i=0;i<1200;i++) field.Game.Tick();
+                    yield return null;
+                    yield return null;
+                    Require(field.Menu==Panel.Report ? null : "Missing report");
+                    Save(lens,target,mode==BattleMode.Holdout?"Victory":"Defeat");
+                    field.Act(Action.Confirm);
+                    yield return null;
+                    if (field.Menu==Panel.Loading) Save(lens,target,"Loading");
+                    while (field.Menu==Panel.Loading) yield return null;
+                    Require(field.Menu==Panel.Field && field.Game.Rules.Mode==mode && field.Game.Ticks==0 ? null : "Rematch");
+                    CheckOpening(field);
+                }
+            }
+
+            IEnumerable CheckSettings(UnityEngine.InputSystem.Mouse mouse)
+            {
                 Canvas.ForceUpdateCanvases();
                 yield return Click(mouse,hud.ControlCenter(Action.SettingsPage,field.Prefs.DiagnosticsPage));
                 Require(field.Menu==Panel.Options && field.Prefs.Page==field.Prefs.DiagnosticsPage &&
@@ -868,6 +1027,10 @@ namespace Siltline
                 field.Act(Action.SetPreference,Array.IndexOf(prefs.Rows,prefs.StartPaused)*10+1);
                 yield return Click(mouse,hud.ControlCenter(Action.Back));
                 Require(field.Menu==Panel.Main?null:"Settings did not return to the main menu");
+            }
+
+            IEnumerable CheckBattleMenus(UnityEngine.InputSystem.Mouse mouse)
+            {
                 field.Act(Action.Setup);
                 yield return null;
                 Save(lens,target,"BattleSetup");
@@ -1043,71 +1206,9 @@ namespace Siltline
                 Require(field.Menu==Panel.Field && hud.ExpandedMap && field.Paused?null:"Lost map or manual pause");
                 field.Act(Action.Chart);
                 field.Act(Action.Pause);
-                foreach (var mode in new[]{BattleMode.Holdout,BattleMode.Breakthrough})
-                {
-                    field.Restart(new MatchRules(mode,1));
-                    for (int i=0;i<1200;i++) field.Game.Tick();
-                    yield return null;
-                    yield return null;
-                    Require(field.Menu==Panel.Report ? null : "Missing report");
-                    Save(lens,target,mode==BattleMode.Holdout?"Victory":"Defeat");
-                    field.Act(Action.Confirm);
-                    yield return null;
-                    if (field.Menu==Panel.Loading) Save(lens,target,"Loading");
-                    while (field.Menu==Panel.Loading) yield return null;
-                    Require(field.Menu==Panel.Field && field.Game.Rules.Mode==mode && field.Game.Ticks==0 ? null : "Rematch");
-                    CheckOpening(field);
-                }
-                Passed("Headless check passed: menus");
-                Application.Quit();
-                yield break;
-            }
-            var game=field.Game;
-            CheckOpening(field);
-            if (game.Count!=game.Groups.Count || game.Personnel!=0 || game.Groups.Any(g=>g.Issued!=0))
-                throw new Exception("Incorrect starting force or an unsolicited order");
-
-            bool Dispatched(Group unit) => unit.Issued>0 && !unit.Pending && unit.EnRoute &&
-                game.Sections(unit.Side)[unit.Id].Leader.Walking;
-
-            IEnumerator FirstLeg(Group unit,UnityEngine.InputSystem.Mouse mouse,string shot)
-            {
-                Point(mouse,new Vector2(8,24));
-                yield return null;
-                Require(Dispatched(unit) && unit.Course.Count>0 && unit.CourseRevision==game.Map.Routes.Revision
-                    ? null : $"No moving course for {unit.Call} / {unit.Activity}, ack {unit.Acknowledged}/{unit.Issued}, "+
-                        $"points {unit.Course.Count}, revision {unit.CourseRevision}/{game.Map.Routes.Revision}");
-                var from=field.View.Anchor(unit).Ground();
-                var ahead=Vector2.MoveTowards(from,unit.Course[0],10);
-                field.Rig.Frame((from+ahead)*.5f,24);
-                for (int i=0;i<4;i++) yield return null;
-                bool Visible(Vector2 p) => hud.FieldViewport.Contains(lens.WorldToViewportPoint(p.World(game.Map.Elevation(p))));
-                Require(!field.Selection.Contains(unit) && field.Hovered!=unit && from!=ahead &&
-                    Visible(unit.Position) && Visible(from) && Visible(ahead)
-                    ? null : $"Cannot see the unfocused first leg for {unit.Call}");
-                Save(lens,target,shot);
             }
 
-            bool units=Flag("-check-units"), fleet=Flag("-check-fleet");
-            bool rivalArt=units && Flag("-rival-units") || fleet && Flag("-rival-fleet");
-            Save(lens,target,units && rivalArt ? "LowWaterRival" : "LowWater");
-            if (Flag("-check-poses"))
-                yield return Poses(field,hud,lens,target);
-            else if (Flag("-check-terrain"))
-            {
-                field.View.CheckGround();
-                TerrainPace(game.Map.Layout);
-                yield return Poses(field,hud,lens,target,trench:true);
-                field.View.CheckGround();
-                yield return Casualties(field,hud,lens,target,hillside:true);
-            }
-            else if (Flag("-check-casualties"))
-                yield return Casualties(field,hud,lens,target);
-            else if (units || fleet)
-                yield return ModelChecks(field,hud,lens,target,fleet,rivalArt);
-            else if (Flag("-check-session"))
-                yield return PlaySession(field,hud,lens,target);
-            else if (Flag("-check-engineers"))
+            IEnumerable CheckEngineers()
             {
                 var crew=game.Groups[0];
                 Structure house=null;
@@ -1156,7 +1257,8 @@ namespace Siltline
                 Require(house.Fortification==1 && house.Inside==4?null:"Interrupted job never resumed");
                 Debug.Log("Engineers: free hold, explicit work, sheltered pause and completion passed");
             }
-            else if (Flag("-check-contacts"))
+
+            IEnumerable CheckContacts()
             {
                 if (!field.Paused) field.Act(Action.Pause);
                 var friend=game.Groups[0].Position;
@@ -1194,7 +1296,8 @@ namespace Siltline
                 Debug.Log("Last-pose check passed: brief loss, return, gradual fade and expiry");
                 yield return FogOfWar(field,hud,lens,target);
             }
-            else if (Flag("-check-adapt"))
+
+            IEnumerable CheckAdaptation()
             {
                 while (game.Inbound.Deliveries==0) game.Tick();
                 Structure house=null;
@@ -1310,13 +1413,9 @@ namespace Siltline
                     Save(lens,target,type.ToString());
                 }
             }
-            else if (Flag("-check-dispatch"))
+
+            IEnumerable CheckRecruitment(UnityEngine.InputSystem.Mouse mouse,Force f)
             {
-                var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
-                mouse.MakeCurrent();
-                var f=game.Company;
-                f.Supplies=1000;
-                f.Personnel=60;
                 bool resume=!field.Paused;
                 if (resume) field.Act(Action.Pause);
                 Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "Missing room for dispatch");
@@ -1436,7 +1535,10 @@ namespace Siltline
                 yield return null;
                 Save(lens,target,"InfantryOrders");
                 yield return CheckBuildOrders(target,"Orders");
-                var starter=game.Groups[game.OpeningCount-1];
+            }
+
+            IEnumerable CheckTruckOrders(UnityEngine.InputSystem.Mouse mouse,Force f,Group starter)
+            {
                 Require(game.AvailableTruck(starter) ? null : "No free starting truck");
                 field.Act(Action.Group,0);
                 for (int i=0;i<3;i++) yield return null;
@@ -1524,25 +1626,10 @@ namespace Siltline
                 field.Act(Action.CancelProduction,waiting.Ticket);
                 Require(f.Queue.Count==2 && f.Queue[1]==replacement && f.Supplies==reservedSupplies &&
                     f.Personnel==reservedPeople ? null : "A stale cancel button refunded the replacement order");
-                int firstArrival=f.Count;
-                foreach (var role in new[]{Role.Sniper,Role.Hauler})
-                {
-                    int before=f.Count;
-                    for (int i=0;i<1200 && f.Count==before;i++) game.Tick();
-                    Require(f.Count==before+1 ? null : "No arrival for "+role);
-                    var team=game.Sections(1)[before];
-                    var start=team.Position;
-                    Require(team.Role==role && start.x<8 && team.Leader.Walking ? null : "Missed edge for "+role);
-                    for (int i=0;i<70;i++) game.Tick();
-                    Require(team.Position.x>start.x+2 ? null : "No entry movement for "+role);
-                    field.Rig.Inspect(team.Position,false);
-                    for (int i=0;i<45;i++) yield return null;
-                    Save(lens,target,role==Role.Sniper?"MarchIn":"DriveIn");
-                }
-                // No recruitment click. The watch must order its own infantry and
-                // keep the sniper pair available for a manual posting.
-                if (!field.Paused) field.Act(Action.Pause);
-                var post=game.Prebuild(Works.Outpost);
+            }
+
+            IEnumerable CheckOutpost(UnityEngine.InputSystem.Mouse mouse,Force f,Site post)
+            {
                 int infantry=f.Count;
                 field.Rig.Inspect(post.Position,false);
                 for (int i=0;i<45;i++) yield return null;
@@ -1591,6 +1678,40 @@ namespace Siltline
                 foreach (var role in new[]{Role.Mortar,Role.Medic})
                     yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)role));
                 Require(f.Queue.Count==0 ? null : "Turning off the watch left a purchase in the queue");
+            }
+
+            Vector2 Overhead(Vector2 p) => lens.WorldToScreenPoint(p.World(0));
+
+            IEnumerable CheckDispatch()
+            {
+                var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                mouse.MakeCurrent();
+                var f=game.Company;
+                f.Supplies=1000;
+                f.Personnel=60;
+                foreach (var step in CheckRecruitment(mouse,f)) yield return step;
+                var starter=game.Groups[game.OpeningCount-1];
+                foreach (var step in CheckTruckOrders(mouse,f,starter)) yield return step;
+                int firstArrival=f.Count;
+                foreach (var role in new[]{Role.Sniper,Role.Hauler})
+                {
+                    int before=f.Count;
+                    for (int i=0;i<1200 && f.Count==before;i++) game.Tick();
+                    Require(f.Count==before+1 ? null : "No arrival for "+role);
+                    var team=game.Sections(1)[before];
+                    var start=team.Position;
+                    Require(team.Role==role && start.x<8 && team.Leader.Walking ? null : "Missed edge for "+role);
+                    for (int i=0;i<70;i++) game.Tick();
+                    Require(team.Position.x>start.x+2 ? null : "No entry movement for "+role);
+                    field.Rig.Inspect(team.Position,false);
+                    for (int i=0;i<45;i++) yield return null;
+                    Save(lens,target,role==Role.Sniper?"MarchIn":"DriveIn");
+                }
+                // No recruitment click. The watch must order its own infantry and
+                // keep the sniper pair available for a manual posting.
+                if (!field.Paused) field.Act(Action.Pause);
+                var post=game.Prebuild(Works.Outpost);
+                foreach (var step in CheckOutpost(mouse,f,post)) yield return step;
                 var sniper=game.Groups[firstArrival];
                 var hauler=game.Groups[firstArrival+1];
                 yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Control));
@@ -1620,7 +1741,6 @@ namespace Siltline
                 yield return null;
                 Require(Vector2.Distance(hud.ToMap(center),hud.ToMap(sample))>extent ? null : "Fresh wheel missed Supply");
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyZoom,0));
-                Vector2 Overhead(Vector2 p) => lens.WorldToScreenPoint(p.World(0));
                 Require(Vector2.Distance(hud.ToMap(Overhead(post.Position)),post.Position)<.05f?
                     null:"Supply map and field positions disagree");
                 var mapKeys=UnityEngine.InputSystem.Keyboard.current;
@@ -1734,6 +1854,19 @@ namespace Siltline
                 returnFromSupply("Exit Supply while resizing with a held pan key");
                 UnityEngine.InputSystem.InputSystem.QueueStateEvent(mapKeys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
                 yield return null;
+
+                foreach (var step in CheckPostDelivery(mouse,f,post,sniper,hauler,starter)) yield return step;
+                foreach (var step in CheckSupplyFleet(mouse,f,post,sniper,hauler,center)) yield return step;
+                Require(game.ResidentLog==null ? null : "Enemy dispatches exposed during play");
+                game.DeclareWinner(1);
+                for (int i=0;i<4;++i) yield return null;
+                Require(field.Menu==Panel.Report && game.ResidentLog!=null ? null : "Missing after-action report");
+                Save(lens,target,"DispatchReport");
+            }
+
+            IEnumerable CheckPostDelivery(UnityEngine.InputSystem.Mouse mouse,Force f,Site post,
+                Group sniper,Group hauler,Group starter)
+            {
                 yield return Click(mouse,hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post)));
                 yield return Click(mouse,hud.ControlCenter(Action.SupplyPost,f.Sites.IndexOf(post)));
                 var trip=game.SupplyFor(hauler);
@@ -1776,7 +1909,11 @@ namespace Siltline
                 Point(mouse,point);
                 yield return null;
                 Require(sniper.Issued>issued && sniper.Target==post.Host.Id ? null : "Right-click did not send the selected team to the post");
+            }
 
+            IEnumerable CheckSupplyFleet(UnityEngine.InputSystem.Mouse mouse,Force f,Site post,
+                Group sniper,Group hauler,Vector2 center)
+            {
                 // A forward base contributes an automatic truck independently of the player fleet.
                 var forward=game.Prebuild(Works.ForwardBase);
                 Require(forward?.Run!=null?null:"No automatic supply truck at forward base");
@@ -1909,13 +2046,9 @@ namespace Siltline
                 yield return PressKey(UnityEngine.InputSystem.Key.X);
                 Require(!hud.ExpandedMap && sniper.Issued==teamIssued+1 && sniper.Order==Intent.Hold && secondTruck.Issued==truckIssued+1
                     ? null : "Field Hold did not recover after closing Supply");
-                Require(game.ResidentLog==null ? null : "Enemy dispatches exposed during play");
-                game.DeclareWinner(1);
-                for (int i=0;i<4;++i) yield return null;
-                Require(field.Menu==Panel.Report && game.ResidentLog!=null ? null : "Missing after-action report");
-                Save(lens,target,"DispatchReport");
             }
-            else if (Flag("-check-service"))
+
+            IEnumerable CheckService()
             {
                 game.Company.Supplies=1000;
                 game.Company.Personnel=60;
@@ -1950,34 +2083,8 @@ namespace Siltline
                 Save(lens,target,"Specialists");
                 yield return SiteOrders(field,hud,lens,target,input);
             }
-            else if (Flag("-check-buildings"))
-                yield return Buildings(field,lens,target);
-            else if (Flag("-check-houses"))
-                yield return Houses(field,lens,target);
-            else if (Flag("-check-base"))
-                yield return Base(field,lens,target);
-            else if (Flag("-check-placement"))
-                yield return Placing(field,lens,target);
-            else if (Flag("-check-wreck"))
-                yield return WitnessedWreck(field,lens,target);
-            else if (Flag("-check-fire"))
-                yield return Firefight(field,lens,target);
-            else if (Flag("-check-enemy"))
-                yield return Enemy(field,lens,target);
-            else if (Flag("-check-flank"))
-                yield return Flank(field,lens,target);
-            else if (Flag("-check-rival"))
-                yield return Value("-observe-match") is string mode ? ObserveMatch(field,lens,target,mode) : Rival(field);
-            else if (Flag("-check-convoy"))
-            {
-                if (Flag("-wreck-lane")) yield return Detour(field,lens,target);
-                else
-                {
-                    yield return Departure(field,lens,target);
-                    yield return Convoy(field,lens,target);
-                }
-            }
-            else if (Flag("-check-drone"))
+
+            IEnumerable CheckDrone()
             {
                 var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
                 // Keep the report and aircraft still while we compare the same
@@ -2195,39 +2302,8 @@ namespace Siltline
                 yield return CompactSupport(hud,lens,target,Action.ToggleUnit,"ArmorCompact");
                 yield return AirReview(field,hud,lens,target,mouse);
             }
-            else if (Flag("-check-mixed"))
-                yield return Mixed(field,lens,target);
-            else if (Flag("-check-docks"))
-                yield return DockReview(field,lens,target);
-            else if (Flag("-check-depot"))
-                yield return Depot(field,lens,target);
-            else if (Flag("-check-mortar"))
-                yield return Mortar(field,hud,lens,target);
-            else if (Flag("-check-daylight"))
-                yield return Daylight(field,lens,target);
-            else if (Flag("-check-radio"))
-                yield return RadioExchange(field,lens,target);
-            else if (Flag("-check-distant"))
-                yield return Distant(field,lens,target);
-            else if (Flag("-check-soak"))
-                yield return Soak(field,lens,target);
-            else if (Flag("-check-destruction"))
-                yield return Destruction(field,lens);
-            else if (redSaltLoad || Flag("-check-load"))
-                yield return Load(field,lens,target);
-            else if (Flag("-check-closeup"))
-                yield return CloseUp(field,lens,target);
-            else if (Flag("-check-motion"))
-                yield return Crossing(field,target);
-            else if (Flag("-check-trench"))
-                yield return TrenchWatch(field,hud,lens,target);
-            else if (Flag("-check-squad"))
-                yield return Squad(field,lens,target);
-            else if (Flag("-check-zoom"))
-                yield return Zoom(field,lens,target);
-            else if (Flag("-check-camera"))
-                yield return CameraBreak(field,hud,lens,target);
-            else if (Flag("-check-overview"))
+
+            IEnumerable CheckOverview()
             {
                 while (game.Inbound.Deliveries<5) game.Tick();
                 game.Prebuild(Works.Bunkhouse);
@@ -2254,11 +2330,6 @@ namespace Siltline
                 Save(lens,target,"FullHUD");
                 yield return CompactRoster(field,hud,lens,target);
             }
-            CaptureTarget(lens,null);
-            target.Release();
-            Destroy(target);
-            Passed("Headless check passed");
-            if (current==null) Application.Quit();
         }
 
         static IEnumerator Sample(string view,int units)
