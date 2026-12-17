@@ -1326,7 +1326,8 @@ namespace Siltline
 
             public void Sample(Figure f,in Motion pose,BearingStyle style,float phase,float dt,float detail)
             {
-                Operator?.Present(!f.Hit.Fallen && !f.Helping && (pose.Aiming || f.ReachWeight>0));
+                // A posted operator keeps the rifle through a scan or a duck. Scouting resumes outside.
+                Operator?.Present(!f.Hit.Fallen && !f.Helping && (f.WindowBlend || pose.Aiming || f.ReachWeight>0));
                 if (f.Feet.Frozen && f.RejoinOffset==Vector2.zero) f.Contact.PalmAnchor=f.Feet.PausedPalm;
                 bool propped=!f.Hit.Fallen && Propped(f.ClipName);
                 planted=0;

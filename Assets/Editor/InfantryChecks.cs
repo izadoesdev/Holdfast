@@ -1522,13 +1522,17 @@ namespace Siltline.Editor
                     else game.Map.Structures.Add(new Structure(game.Structures.Count,model,model,
                         location,0,4,game.Map.Routes,game.Map.Yard));
                     var room=game.Map.Structures[^1];
-                    var sentries=model=="MGNest" ? new[]{(2117,false),(2340,true),(2494,false)} :
-                        model=="Outpost" ? new[]{(2494,false),(2117,false)} :
-                        new[]{(2117,false),(2494,false)};
-                    foreach (var (key,launcher) in sentries)
+                    var sentries=model switch
+                    {
+                        "MGNest" => new[]{(2117,Role.Line),(2340,Role.AntiArmor),(2494,Role.Line)},
+                        "Outpost" => new[]{(2494,Role.Line),(2117,Role.Line),(1740,Role.Drone)},
+                        _ => new[]{(2117,Role.Line),(2494,Role.Line)}
+                    };
+                    foreach (var (key,role) in sentries)
                     {
                         if (room.CanAdapt) room.Fortification=0;
-                        var unit=launcher ? game.StageCheck(1,Role.AntiArmor,room.Door) : watch;
+                        bool launcher=role==Role.AntiArmor;
+                        var unit=role==Role.Line ? watch : game.StageCheck(1,role,room.Door);
                         var reports=game.Groups[unit.Id];
                         var guard=unit.People[0]=new Person("Lookout",unit,room.Door,key,0);
                         Check(guard.Hold(game.Map,room,1),"window order refused");
@@ -1556,10 +1560,20 @@ namespace Siltline.Editor
                         var partsAtPost=lookout.GetComponentsInChildren<Transform>();
                         var rifle=Array.Find(partsAtPost,t=>t.name=="Prop");
                         var glove=Array.Find(partsAtPost,t=>t.name=="HandL");
+                        var controller=rifle.Find("Controller");
+                        var weapon=Array.Find(partsAtPost,t=>t.name=="Operator kit")?.GetComponent<SkinnedMeshRenderer>();
                         var feet=lookout.position;
-                        float Muzzle() => FieldView.PropTip(guard.MemberRole,rifle).y-feet.y;
+                        float Muzzle() => FieldView.PropTip(role==Role.Drone ? Role.Line : role,rifle).y-feet.y;
+                        void Equipped(bool armed)
+                        {
+                            if (role!=Role.Drone) return;
+                            Check(weapon && controller && weapon.enabled==armed && !weapon.forceRenderingOff &&
+                                (armed ? controller.localScale.x<.01f : controller.localScale==Vector3.one),
+                                "operator rifle and controller failed to swap");
+                        }
                         void Watching()
                         {
+                            Equipped(true);
                             Check(guard.Exposed && guard.Target==null && lookout.position==feet &&
                                 Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f,
                                 $"lookout {key} lost the notch without a target at {Muzzle():F3} m");
@@ -1573,6 +1587,7 @@ namespace Siltline.Editor
                         var grip=FieldView.GripPoint(rifle,glove);
                         void Aligned()
                         {
+                            Equipped(true);
                             Check(Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f && lookout.position==feet &&
                                 (FieldView.GripPoint(rifle,glove)-grip).sqrMagnitude<1e-5f,
                                 $"{model} lookout {key} lost the slit, feet or grip at {Muzzle():F3} m");
@@ -1616,12 +1631,26 @@ namespace Siltline.Editor
                             guard.Cover(game.Ticks);
                             for (int frame=0;frame<12;frame++) Frame(room.Center,.05f);
                             Watching();
+                            if (role==Role.Drone)
+                            {
+                                var beforeZoom=FieldView.GripPoint(rifle,glove);
+                                lens.orthographicSize=50;
+                                Frame(room.Center,0);
+                                Check(weapon.forceRenderingOff,"operator rifle doubled at overview");
+                                lens.orthographicSize=8;
+                                Frame(room.Center,0);
+                                Watching();
+                                Check((FieldView.GripPoint(rifle,glove)-beforeZoom).sqrMagnitude<1e-5f,
+                                    "operator lost the foregrip on returning to the raised watch");
+                            }
                         }
                         guard.Ducked=true;
                         for (int frame=0;frame<16;frame++) Frame(room.Center,.05f);
+                        Equipped(true);
                         Check(Muzzle()<room.PortHeight(guard.Post)-.08f,"duck left a rifle in the slit");
                         guard.Ducked=false;
                         for (int frame=0;frame<16;frame++) Frame(room.Center,.05f);
+                        Equipped(true);
                         Check(Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f &&
                             Vector3.Distance(lookout.position,feet)<.16f,"failed to return to the opening");
                         if (model=="MGNest")
@@ -1637,6 +1666,11 @@ namespace Siltline.Editor
                             Check(guard.Health==Condition.Unable && room.Holders[0]==guard,"wound released an occupied post");
                         }
                         guard.Eject(game.Map);
+                        if (role==Role.Drone)
+                        {
+                            Frame(guard.Position);
+                            Equipped(false);
+                        }
                         Frame(farm.Center);
                     }
                 }
