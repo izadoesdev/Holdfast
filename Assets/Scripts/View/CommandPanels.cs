@@ -58,6 +58,10 @@ namespace Siltline
             ShowPanel(tab<2 ? Action.Build : tab==SupportTab ? Action.Support : Action.Recruit);
         }
 
+        Rect Drawer => new(w-DockWidth,DrawerTop,DockWidth,h-DrawerTop);
+        internal bool OverDrawer(Vector2 pointer) => Drawer.Contains(ToHud(pointer));
+        internal bool OverRadio(Vector2 pointer) => RadioBounds(out _).Contains(ToHud(pointer));
+
         internal void SetCollapsed(bool fold)
         {
             Fold();
@@ -564,8 +568,8 @@ namespace Siltline
 
         void Sidebar()
         {
-            float x=w-DockWidth;
-            var panel=new Rect(x,DrawerTop,DockWidth,h-DrawerTop);
+            var panel=Drawer;
+            float x=panel.x;
             Shade(new Rect(x-10,panel.y,10,panel.height),Fade(ink,0),shadow);
             PanelPlate(panel,ground);
             var body=new Rect(x+12,panel.y+6,DockWidth-24,panel.height-16);
@@ -2242,10 +2246,15 @@ namespace Siltline
                 while (radioFirst<reports.Count && reports[radioFirst].item.Serial>radioAnchor) ++radioFirst;
                 if (radioFirst==reports.Count) { radioFirst=0; radioAnchor=0; }
             }
+            radioBox=RadioBounds(out radioRows);
+        }
+
+        Rect RadioBounds(out int rows)
+        {
             const float width=516;
             float bottom=(card.xMax>w-width?card.y:h)-48;
-            radioRows=Mathf.Clamp(Mathf.FloorToInt((bottom-DrawerTop-84)/RadioPitch),1,10);
-            radioBox=new Rect(w-width,DrawerTop,width,84+radioRows*RadioPitch);
+            rows=Mathf.Clamp(Mathf.FloorToInt((bottom-DrawerTop-84)/RadioPitch),1,10);
+            return new Rect(w-width,DrawerTop,width,84+rows*RadioPitch);
         }
 
         // Live and final logs group only identical observations. Keep the

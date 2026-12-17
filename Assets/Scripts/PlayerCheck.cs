@@ -7575,8 +7575,39 @@ namespace Siltline
             Need(dead==0,$"{dead} of {steps} deliberate trackpad steps over the field did not zoom");
             Need(tailZoomed<=6+13,$"a momentum tail zoomed on {tailZoomed} of {tailSteps} frames");
             yield return Calm("trackpad stream with a momentum tail");
-            hud.SetCollapsed(false);
+            // Deliver the shortcut, drag movement and wheel notch together, before
+            // the canvas has had a frame to put the new panel under the pointer.
+            var side=new Vector2(lens.pixelWidth-30,lens.pixelHeight*.68f);
+            foreach (var (key,page) in new[] {
+                (UnityEngine.InputSystem.Key.R,Action.Recruit),(UnityEngine.InputSystem.Key.Z,Action.Build),
+                (UnityEngine.InputSystem.Key.L,Action.Traffic),(UnityEngine.InputSystem.Key.U,Action.Research),
+                (UnityEngine.InputSystem.Key.M,Action.Chart) })
+            {
+                var at=page is Action.Research or Action.Chart ? spot : side;
+                Need(hud.Hit(at,out bool label).action==Action.Ground || label,$"{key} started over a panel");
+                Mouse(spot,middleButton:true);
+                yield return null;
+                Need(field.Rig.Grabbing,$"could not grab the field before {key}");
+                var focus=field.Rig.Focus;
+                before=field.Rig.Span;
+                Keys(key);
+                Mouse(at,1,middleButton:true);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Need(hud.OpenPanel==page && hud.Hit(at,out label).action!=Action.Ground && !label &&
+                    !field.Rig.Grabbing && field.Rig.Focus==focus && field.Rig.Span==before &&
+                    field.Rig.Wheel==WheelKind.Swallowed,$"{key} let a drag or wheel through the opening panel");
+                Keys();
+                Mouse(spot);
+                hud.Fold();
+                yield return null;
+            }
+            Keys(UnityEngine.InputSystem.Key.Z);
+            Mouse(spot,1);
             yield return null;
+            Need(hud.OpenPanel==Action.Build && field.Rig.AppliedWheel!=0,"build shortcut blocked zoom beside the drawer");
+            Keys();
+            Mouse(spot);
             yield return null;
             var panel=new Vector2(lens.pixelWidth-30,lens.pixelHeight*.5f);
             Need(hud.Hit(panel,out _).action!=Action.Ground,"no panel at the sidebar point");

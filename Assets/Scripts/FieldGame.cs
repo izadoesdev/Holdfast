@@ -949,6 +949,9 @@ namespace Siltline
             bool overPanel=OverHud && !fieldLabel;
             // While placing a building, Q and E turn it instead of the camera.
             Rig.SpinLocked = Mode == Tool.Build && !Plan.Line;
+            bool readKeys=acceptInput && keyboard!=null && (wasModal || !CommandHeld);
+            var drawers=readKeys && !wasModal && !InAir ?
+                new DrawerKeys(keyboard,Rig.SpinLocked,Game.Own.FreeTowns) : default;
             // While riding along with someone, the wheel zooms on them, not on the cursor.
             Rig.ZoomOnFocus = Following || Prefs.Anchor.Enabled;
             // Give the menu its opening frame, including a drag or wheel sample
@@ -960,10 +963,16 @@ namespace Siltline
                 // Field steering already caps stalls at 50 ms. A second cap
                 // at 33 ms slowed down the controls whenever frames ran long.
                 float navigationTime=hud.SupplyOpen ? Mathf.Min(dt,1f/30) : dt;
+                // Hits still describe the previous draw. Let the camera classify a
+                // covered scroll as panel input without moving the field underneath.
+                bool covered=drawers.Chart || drawers.Research ||
+                    (drawers.Recruit || drawers.Build || drawers.Aid) && hud.OverDrawer(Pointer) ||
+                    drawers.Traffic && hud.OverRadio(Pointer);
+                if (covered && Rig.Grabbing) Rig.CancelNavigation();
                 bool blockPointer=hud.SupplyOpen ?
                     draggingMap || hit.action is not (Action.Map or Action.SupplySite or Action.SupplyUnit) || !hud.OverChart(Pointer) :
                     overPanel;
-                var navigation=Rig.Update(navigationTime,blockPointer,draggingMap || Dragging || Aiming,hud.SupplyOpen || InAir);
+                var navigation=Rig.Update(navigationTime,covered || blockPointer,draggingMap || Dragging || Aiming,hud.SupplyOpen || InAir);
                 if (InAir) SteerAir(navigation,navigationTime,overPanel);
                 if (hud.SupplyOpen && !draggingMap) hud.SteerSupply(navigation,navigationTime);
                 if (Rig.Steered && draggingMap) ReleasePointer();
@@ -991,7 +1000,7 @@ namespace Siltline
             }
             var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First);
             bool pauseRequested=false;
-            if (acceptInput && keyboard!=null && (wasModal || !CommandHeld)) KeyboardOrders(keyboard,ref pauseRequested);
+            if (readKeys) KeyboardOrders(keyboard,drawers,ref pauseRequested);
             Settle();
             if ((Mode==Tool.Occupy && First==null) || (Mode==Tool.ForceTarget && !CanAim())) Cancel();
             if (Mode==Tool.AimMission && (Selection.Count!=1 || First.Role!=Role.Mortar || !Game.CanOrder(First) || SelectedPerson>=0)) Cancel();
@@ -1264,7 +1273,25 @@ namespace Siltline
             hud.SuggestDelivery(site,group);
         }
 
-        void KeyboardOrders(Keyboard k, ref bool pauseRequested)
+        // Read once before steering, dispatch in the usual order around number keys.
+        readonly struct DrawerKeys
+        {
+            public readonly bool Rotate,Recruit,Chart,Research,Aid,Build,Traffic;
+
+            public DrawerKeys(Keyboard k,bool placing,bool freeTowns)
+            {
+                bool r=k.rKey.wasPressedThisFrame;
+                Rotate=r && placing;
+                Recruit=r && !placing;
+                Chart=k.mKey.wasPressedThisFrame;
+                Research=k.uKey.wasPressedThisFrame;
+                Aid=freeTowns && k.kKey.wasPressedThisFrame;
+                Build=k.zKey.wasPressedThisFrame;
+                Traffic=k.lKey.wasPressedThisFrame;
+            }
+        }
+
+        void KeyboardOrders(Keyboard k,DrawerKeys drawers,ref bool pauseRequested)
         {
             if (Modal)
             {
@@ -1364,11 +1391,8 @@ namespace Siltline
                 if (Minimal) hud.Fold();
                 return;
             }
-            if (k.rKey.wasPressedThisFrame)
-            {
-                if (Mode==Tool.Build && !Plan.Line) held=BuildYaw+90;
-                else Act(Action.Recruit);
-            }
+            if (drawers.Rotate) held=BuildYaw+90;
+            else if (drawers.Recruit) Act(Action.Recruit);
             // With the build or recruit keys up (Z or R), numbers pick sidebar
             // cards; otherwise they pick units from the roster.
             for (int i = 0; i < 9; ++i)
@@ -1428,11 +1452,11 @@ namespace Siltline
                 Order(new(Request.CancelWork){Ticket=HoveredWork.Ticket});
             if (k.homeKey.wasPressedThisFrame) Act(Action.LocateBase);
             if (k.backquoteKey.wasPressedThisFrame) Act(Action.Overview);
-            if (k.mKey.wasPressedThisFrame) Act(Action.Chart);
-            if (k.uKey.wasPressedThisFrame) Act(Action.Research);
-            if (k.kKey.wasPressedThisFrame && Game.Own.FreeTowns) Act(Action.Aid);
-            if (k.zKey.wasPressedThisFrame) Act(Action.Build);
-            if (k.lKey.wasPressedThisFrame) Act(Action.Traffic);
+            if (drawers.Chart) Act(Action.Chart);
+            if (drawers.Research) Act(Action.Research);
+            if (drawers.Aid) Act(Action.Aid);
+            if (drawers.Build) Act(Action.Build);
+            if (drawers.Traffic) Act(Action.Traffic);
             if (k.iKey.wasPressedThisFrame && First != null) Act(Action.Inspect,First.FollowSlot(Following ? SelectedPerson : -1));
         }
 
