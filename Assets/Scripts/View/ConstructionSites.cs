@@ -180,9 +180,13 @@ namespace Siltline
                 for (int s=-1;s<=1;s+=2)
                 {
                     float a=x+s*width*.5f, b=z+depth*(.5f-i/3f);
-                    int set=41+i*3+lag;
+                    int set=Staked-1+i*3+lag;
                     Block(21+i*4+lag,Tile.Concrete,a,.038f,b,.32f,.24f,.32f);
-                    Block(set,Tile.Alloy,a,eave*.5f,b,.108f,eave,.108f,Frame);
+                    // Set the lower sleeves before the stakes come out. Raise
+                    // one upright at a time, then tie the pair at the ridge.
+                    float joint=eave*.43f;
+                    Block(set-6,Tile.Alloy,a,joint*.5f,b,.122f,joint,.122f,Frame);
+                    Block(set+(s+1)/2,Tile.Alloy,a,(joint+eave)*.5f,b,.108f,eave-joint,.108f,Frame);
                     Beam(set+2,Tile.Alloy,new(a,eave,b),new(x,ridge,b),.113f,.126f,Frame);
                 }
             }
@@ -313,6 +317,15 @@ namespace Siltline
                         Beam(44+i+j*14,Tile.Bag,a+lift,Point(i+1)+lift,.26f,.43f);
                     }
                 }
+                // Leave the entry open and fit the mount inside the rising
+                // parapet. Match the final nest's local +Z firing axis.
+                var pivot=new Vector3(0,.998f,.229f);
+                Beam(68,Tile.Alloy,new(-.597f,.06f,-.338f),pivot,.12f,.12f);
+                Beam(70,Tile.Alloy,new(.597f,.06f,-.338f),pivot,.12f,.12f);
+                Beam(72,Tile.Alloy,new(0,.06f,.938f),pivot,.12f,.12f);
+                Block(77,Tile.Alloy,0,1.086f,.229f,.22f,.284f,.22f);
+                Block(84,Tile.Steel,0,1.296f,.257f,.211f,.253f,.83f);
+                Block(91,Tile.Steel,0,1.295f,1.2f,.096f,.096f,1.15f);
                 static Vector3 Point(int i) => new Vector3(Mathf.Sin((i-4)*.599f),0,Mathf.Cos((i-4)*.599f))*1.491f;
             }
 

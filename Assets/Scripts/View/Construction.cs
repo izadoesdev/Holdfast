@@ -20,8 +20,7 @@ namespace Siltline
             part.GetComponent<MeshRenderer>().sharedMaterial=kit.Paint;
         }
 
-        // Trenches have their own live terrain mesh. Leave a failed conversion
-        // bare even if the crew hasn't yet arrived to cancel it.
+        // Trenches have their own terrain mesh. Hide failed conversions immediately.
         internal static bool ShowWork(Assignment work,bool revealEnemies=false,int viewer=1) =>
             (work.Side==viewer || revealEnemies) && work.Type!=Works.Trench && work.Building?.Collapsed!=true &&
             (work.Type!=Works.Fortify || work.Building!=null) && (!work.Conversion || work.Building.Stage<3);
@@ -54,7 +53,7 @@ namespace Siltline
         // space. Never change the root scale chosen by Make (including compounds).
         internal sealed partial class ConstructionKit
         {
-            const int Frame=56, Clad=96;
+            const int Staked=42, Frame=56, Clad=96;
             // Art/machines.py: VehicleWorks, eight swatches across.
             enum Tile
             {
@@ -92,7 +91,7 @@ namespace Siltline
                         {
                             if (!part.transform.IsChildOf(body)) continue;
                             var name=part.name;
-                            if (name.EndsWith("_Site")) original.Add((part,0,42));
+                            if (name.EndsWith("_Site")) original.Add((part,0,Staked));
                             else if (name.EndsWith("_Frame")) original.Add((part,Frame,Clad));
                             else original.Add((part,name.EndsWith("_Detail") ? 99 : Clad,101));
                         }

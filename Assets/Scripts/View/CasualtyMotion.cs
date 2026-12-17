@@ -368,7 +368,6 @@ namespace Siltline
                     Role.Scout=>(.299f,new Vector3(.095f,.134f,.288f),.044f),
                     Role.Medic=>(.445f,new Vector3(.127f,.253f,.438f),.044f),
                     Role.Guard=>(.422f,new Vector3(.139f,.238f,.408f),.068f),
-                    Role.Engineer=>(.429f,new Vector3(.195f,.243f,.364f),.051f),
                     Role.AntiArmor=>(.412f,new Vector3(.293f,.276f,.399f),.087f),
                     Role.Specialist=>(.411f,new Vector3(.158f,.283f,.405f),.057f),
                     Role.Sniper=>(.353f,new Vector3(.12f,.174f,.341f),.048f),
@@ -380,7 +379,7 @@ namespace Siltline
                     pack=.172f;
                     packRim=new Vector3(.153f,.142f,.155f);
                 }
-                else if (role is Role.Line or Role.Scout or Role.Medic or Role.Engineer)
+                else if (role is Role.Line or Role.Scout or Role.Medic)
                 {
                     // The soft pack morph scales vertically about the webbing
                     // 15.4 cm below Chest, not about the centre of the bag.

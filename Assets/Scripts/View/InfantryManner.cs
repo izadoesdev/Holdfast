@@ -91,7 +91,7 @@ namespace Siltline
                     {
                         Role.Medic=>Habit.CheckBack,
                         Role.Scout or Role.Sniper=>Habit.Survey,
-                        Role.Engineer or Role.Specialist or Role.Guard=>Habit.Hitch,
+                        Role.Specialist or Role.Guard=>Habit.Hitch,
                         _=>Signature(pose.Temper)
                     };
                 return pick<.84f ? Signature(pose.Temper) : Habit.Survey;

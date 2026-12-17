@@ -20,7 +20,6 @@ namespace Siltline
             {
                 Role.Line       => new Vector3(0,.074f,-.658f),
                 Role.Scout      => new Vector3(0,.074f,-.518f),
-                Role.Engineer   => new Vector3(0,.074f,-.566f),
                 Role.Guard      => new Vector3(0,.074f,-.734f),
                 Role.Medic      => new Vector3(0,.065f,-.4525f),
                 Role.AntiArmor  => new Vector3(0,.074f,-.710f),
@@ -275,11 +274,11 @@ namespace Siltline
             if (pose.Digging) return "Dig";
             if (pose.HandWork) return "Work";
             if (pose.BuildingWork || pose.Indoors)
-                return role is Role.Engineer or Role.Specialist || seed>.63f ? "Build" : "Work";
+                return role is Role.Specialist || seed>.63f ? "Build" : "Work";
             // Loose tasks without a visible assignment use the role's usual gesture.
             return role switch
             {
-                Role.Engineer or Role.Specialist => "Build",
+                Role.Specialist => "Build",
                 Role.Line or Role.Guard => "Dig",
                 _ => "Work"
             };
@@ -1145,7 +1144,6 @@ namespace Siltline
             {
                 Role.Scout      => new BearingStyle(.08f,29,  3,3.2f),
                 Role.Medic      => new BearingStyle(.37f,21,-15,3.9f),
-                Role.Engineer   => new BearingStyle(.65f,13,-12,5.2f),
                 Role.Guard      => new BearingStyle(.86f,15,  1,6.1f),
                 Role.AntiArmor  => new BearingStyle(1,   11, -3,5.5f),
                 Role.Sniper     => new BearingStyle(.29f, 9,  2,7.8f),

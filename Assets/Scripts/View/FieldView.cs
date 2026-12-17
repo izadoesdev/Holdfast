@@ -92,6 +92,7 @@ namespace Siltline
         readonly Dictionary<string,List<Preview>> ghostLines=new();
         List<Preview> ghostLine;
         Preview ghost;
+        readonly List<bool> validSegments=new(64);
         Mesh postPreview;
         int activePieces;
         int fences;
@@ -558,7 +559,7 @@ namespace Siltline
             return t;
         }
 
-        // The preview and the crew's first courses mark out four open arcs.
+        // The preview and the first courses mark out four open arcs.
         // On completion the earthworks mesh takes over the rim and the cut.
         internal static Transform Outpost(Transform parent,System.Func<string,Transform> spawn)
         {
@@ -690,17 +691,17 @@ namespace Siltline
 
         // Bed the level deck at the uphill side of the island. Its skids
         // extend into the ground while the four arcs follow the local slope.
-        void SeatPost(Transform post,float lift=0)
+        void SeatPost(Transform post)
         {
             var center=post.position.Ground();
             float height=Trenchworks.StationBase(game.Map,center,post.forward.Ground());
-            post.position=center.World(height+lift);
+            post.position=center.World(height);
             for (int i=0;i<post.childCount;i++)
             {
                 var part=post.GetChild(i);
                 var p=part.position.Ground();
                 if (p==center) continue;
-                part.position=p.World(game.Map.Elevation(p)+lift);
+                part.position=p.World(game.Map.DugHeight(p));
             }
         }
 
@@ -919,8 +920,8 @@ namespace Siltline
         public static float Radius(Group group) => group.Role switch
         {
             Role.Tank => 4.5f, Role.IFV => 3.6f,
-            Role.Mole => 3.9f, Role.Hauler => 4.3f,
-            Role.Warden or Role.AFV or Role.Ambulance or Role.Workshop => 3.3f, _ => .67f
+            Role.Hauler => 4.3f,
+            Role.Warden or Role.AFV or Role.Ambulance => 3.3f, _ => .67f
         };
 
         Building Raise(Structure data)
@@ -1404,9 +1405,8 @@ namespace Siltline
             var p=camera.WorldToViewportPoint(at);
             if (Profile.Roster[(int)role].Human)
                 return p.x>-.16f && p.x<1.16f && p.y>-.4f && p.y<1.25f;
-            // A vehicle nose or boom can still fill the view after its anchor leaves the screen.
-            float radius=role==Role.Mole ? 7.4f : 5.5f;
-            float extent=radius/(2*camera.orthographicSize);
+            // A vehicle nose can still fill the view after its anchor leaves the screen.
+            float extent=5.5f/(2*camera.orthographicSize);
             float x=Mathf.Max(.16f,extent/camera.aspect);
             return p.x>-x && p.x<1+x && p.y>-Mathf.Max(.4f,extent) && p.y<1+Mathf.Max(.25f,extent);
         }
@@ -1499,7 +1499,6 @@ namespace Siltline
                         BindMember(f,g,i,1);
                         prepared=true;
                     }
-                    ObserveSnow(f,pose,draw,dt);
                     if (g.Stats.Human && (pose.InjuryTick>=0 || f.Wound.Active)) ObserveWound(f,pose,draw);
                     if (!draw)
                     {
@@ -2031,7 +2030,7 @@ namespace Siltline
         }
 
         // Bounds are authored in bind space. Resolve each moving joint before
-        // the clone builds its turret, loader or excavator hierarchy.
+        // the clone builds its turret or loader hierarchy.
         static (Bounds Box,int Joint)[] BindPlates(Transform body,string asset)
         {
             var plates=new List<(Bounds,int)>(8);
@@ -2346,7 +2345,6 @@ namespace Siltline
                     prepared=true;
                 }
                 ContactWear(f,enemy);
-                if (f!=null) ObserveSnow(f,enemy.Motion,draw,dt);
                 if (f!=null && f.Vehicle==null) ObserveWound(f,enemy.Motion,draw);
                 if (!draw)
                 {
@@ -2696,6 +2694,18 @@ namespace Siltline
 
         static float Segment(Works type) => type == Works.Sandbags ? 2 : 4;
 
+        // Fit each model between the same two ground contacts in the ghost,
+        // the growing wall and its permanent replacement.
+        (Vector3 at,Quaternion turn,float stretch) SegmentPose(Vector2 center,Vector2 along,float length,float unit)
+        {
+            var half=along*(length*.5f);
+            var a=center-half;
+            var b=center+half;
+            var start=a.World(game.Map.RootHeight(a));
+            var end=b.World(game.Map.RootHeight(b));
+            return ((start+end)*.5f,Quaternion.LookRotation(end-start),(end-start).magnitude/unit);
+        }
+
         // Keep the start of the live section planted as the head moves. Only
         // the last section and any newly reached ones need placement.
         void LayPath(Assignment work,Project project)
@@ -2720,8 +2730,9 @@ namespace Siltline
                     if (index+k==into.Count) into.Add(Make(work.Plan.Model,PaintSide(work.Side),out _,scenery:true));
                     var piece=into[index+k];
                     var at=a+along*(k*span+laid*.5f);
-                    piece.SetPositionAndRotation(at.World(game.Map.Natural(at)),Quaternion.LookRotation(along.World(0)));
-                    piece.localScale=new Vector3(1,1,laid/unit);
+                    var pose=SegmentPose(at,along,laid,unit);
+                    piece.SetPositionAndRotation(pose.at,pose.turn);
+                    piece.localScale=new Vector3(1,1,pose.stretch);
                 }
                 index+=count;
                 remaining-=leg;
@@ -2735,14 +2746,15 @@ namespace Siltline
             float length = (b-a).magnitude;
             int count = Mathf.Max(1,Mathf.RoundToInt(length/Segment(type)));
             int shown = Mathf.FloorToInt(count*share+.001f);
-            var along = (b-a)/Mathf.Max(.01f,length);
-            var turn = Quaternion.LookRotation(along.World(0));
+            if (length<.001f) return;
+            var along = (b-a)/length;
             for (int i = into.Count; i < shown; ++i)
             {
                 var at = a+along*((i+.5f)*length/count);
                 var piece = Make(plan.Model,side,out _,scenery:true);
-                piece.SetPositionAndRotation(at.World(game.Map.Natural(at)),turn);
-                piece.localScale = new Vector3(1,1,length/count/Segment(type));
+                var pose=SegmentPose(at,along,length/count,Segment(type));
+                piece.SetPositionAndRotation(pose.at,pose.turn);
+                piece.localScale = new Vector3(1,1,pose.stretch);
                 into.Add(piece);
             }
         }
@@ -2803,12 +2815,19 @@ namespace Siltline
             project.Main.Show(progress);
         }
 
-        // The blueprint under the cursor: translucent green where it can go, red
-        // where it can't; lines show their segments along the dragged path.
+        // Ghost runs before the marks. Both read the same resolved segment verdicts.
+        internal bool LegValid(int leg,bool valid) => valid || leg>0 && leg<=validSegments.Count && validSegments[leg-1];
+
         public void Ghost(Blueprint plan,Vector2 at,List<Vector2> path,float yaw,bool valid)
         {
-            void PlacePreview(Preview preview,Vector2 point,Quaternion turn,bool activate,float stretch=0)
+            validSegments.Clear();
+            if (!valid && plan is { Line:true } && path is { Count:>1 } && game.BuildError(plan.Type)==null &&
+                game.InspectLine(plan.Type,path,validSegments)==null)
+                validSegments.Clear(); // An order-wide refusal still blocks the entire line.
+
+            void PlacePreview(Preview preview,Vector3 position,Quaternion turn,bool activate,bool allowed,float stretch=0)
             {
+                var point=position.Ground();
                 if (activate) preview.Body.gameObject.SetActive(true);
                 // Only an outpost seats its children on the excavated surface.
                 bool post=plan.Type==Works.Outpost;
@@ -2816,17 +2835,20 @@ namespace Siltline
                 // Hiding keeps the pose. A new preview's zero quaternion never matches a rotation.
                 if (!preview.Placement.Equals(placement))
                 {
-                    preview.Body.SetPositionAndRotation(point.World(game.Map.Natural(point)+.03f),turn);
+                    preview.Body.SetPositionAndRotation(position,turn);
                     if (plan.Line) preview.Body.localScale=new Vector3(1,1,stretch);
-                    if (post) SeatPost(preview.Body,.03f);
+                    if (post) SeatPost(preview.Body);
                     preview.Placement=placement;
                 }
-                Tint(preview,valid);
+                Tint(preview,allowed);
                 Debug.Assert(!activate || preview.Body.position.Ground()==point &&
-                    preview.Body.forward==turn*Vector3.forward && preview.Valid==valid);
+                    preview.Body.forward==turn*Vector3.forward && preview.Valid==allowed);
             }
 
-            bool show = plan != null && plan.Type != Works.Trench;
+            // The ground stroke still shows a refused district-length drag.
+            // Avoid instantiating a model for every metre of an impossible wall.
+            bool show=plan!=null && plan.Type!=Works.Trench &&
+                (!plan.Line || valid || levels.Detail || validSegments.Contains(true));
             if (ghost != null && (!show || plan.Line || ghost.Model != plan.Model))
             {
                 ghost.Body.gameObject.SetActive(false);
@@ -2843,22 +2865,22 @@ namespace Siltline
                 }
                 float unit=Segment(plan.Type);
                 int index = 0;
-                for (int i = 1; i < path.Count && index < 40; ++i)
+                for (int i = 1; i < path.Count; ++i)
                 {
                     var a = path[i-1];
                     var b = path[i];
                     float leg = (b-a).magnitude;
-                    if (leg < .3f) continue;
+                    if (leg < .001f) continue;
                     int count = Mathf.Max(1,Mathf.RoundToInt(leg/unit));
-                    float stretch=leg/count/unit;
                     var along = (b-a)/leg;
-                    var turn = Quaternion.LookRotation(along.World(0));
-                    for (int k = 0; k < count && index < 40; ++k, ++index)
+                    bool allowed=LegValid(i,valid);
+                    for (int k = 0; k < count; ++k, ++index)
                     {
                         if (index >= ghostLine.Count) ghostLine.Add(Translucent(plan.Model));
                         var piece = ghostLine[index];
                         var p = a+along*((k+.5f)*leg/count);
-                        PlacePreview(piece,p,turn,index>=activePieces,stretch);
+                        var pose=SegmentPose(p,along,leg/count,unit);
+                        PlacePreview(piece,pose.at,pose.turn,index>=activePieces,allowed,pose.stretch);
                     }
                 }
                 TrimLine(index);
@@ -2878,7 +2900,7 @@ namespace Siltline
                     ghosts.Add(plan.Model,ghost);
                 }
             }
-            PlacePreview(ghost,at,Quaternion.Euler(0,yaw,0),entering);
+            PlacePreview(ghost,at.World(game.Map.Natural(at)),Quaternion.Euler(0,yaw,0),entering,valid);
             Debug.Assert(ghost.Body.gameObject.activeSelf && ghost.Body.position.Ground()==at);
         }
 
@@ -2892,7 +2914,7 @@ namespace Siltline
         {
             if (preview.Valid == valid) return;
             preview.Valid=valid;
-            ghostTint.SetColor("_BaseColor",valid ? new Color(.55f,1,.62f,.42f) : new Color(1,.38f,.3f,.42f));
+            ghostTint.SetColor("_BaseColor",valid ? new Color(.32f,.99f,.72f,.51f) : new Color(1,.29f,.19f,.51f));
             ghostTint.SetTexture(WearMap,Texture2D.whiteTexture);
             ghostTint.SetTexture(WearNormal,Texture2D.normalTexture);
             foreach (var r in preview.Parts) r.SetPropertyBlock(ghostTint);
@@ -3424,7 +3446,6 @@ namespace Siltline
             bool current=owner && owner.View==this;
             if (current) owner.RenderDepartures();
             effects.DrawContacts();
-            land.Snow?.Flush();
             Foley?.Flush();
             if (current) owner.FinishFrame(lateStart);
         }
