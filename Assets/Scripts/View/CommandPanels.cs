@@ -2232,14 +2232,16 @@ namespace Siltline
                 ArmyScores(score,details,hot);
                 for (int i=0;i<Game.Towns.Count;i++)
                 {
-                    var p=new Vector2(mid+(i-(Game.Towns.Count-1)*.5f)*24,21);
+                    var town=Game.Towns[i];
+                    var p=new Vector2(mid+(i-(Game.Towns.Count-1)*.5f)*24,20);
                     var cell=new Rect(p.x-12,p.y-12,24,24);
                     if (play.Mode==Tool.Select && Hitbox(cell,Action.Town,id:i))
                     {
-                        hint=TownHint(Game.Towns[i]);
+                        hint=TownHint(town);
                         Paint(cell,Fade(amber,.12f));
                     }
                     TownDiamond(i,p,10);
+                    if (town.Claim!=0) TownProgress(town,p.x-10,31,20,2);
                 }
             }
             else
