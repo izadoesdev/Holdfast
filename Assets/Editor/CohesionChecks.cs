@@ -664,8 +664,8 @@ namespace Siltline.Editor
 
             // Two exits from the corner, one per block. Each can bypass the
             // other, but shutting both in one edit must isolate the corner.
-            start=new Vector2(3.5f,3.5f);
-            goal=new Vector2(11.5f,3.5f);
+            start=new Vector2(1.5f,3.5f);
+            goal=new Vector2(13.5f,3.5f);
             var low=new Vector2(7.5f,3.5f);
             var high=low+Vector2.up*8;
             for (int x=0;x<8;x++) clear.Block(new Vector2(x+.5f,15.5f),0,Travel.Foot|Travel.Wheel);
@@ -674,6 +674,9 @@ namespace Siltline.Editor
             foreach (var mode in new[]{Travel.Foot,Travel.Wheel})
             {
                 Check(clear.Reachable(start,goal,mode),"corner exits blocked");
+                clear.NewTick();
+                Check(clear.Around(start,goal,low,Vector2.right,mode,path,pedestrian:true) && path.Count>1 &&
+                    clear.OpenSegment(start,goal,mode),"temporary detour lost a gate or left it blocked");
                 clear.Scenery(low,0,mode,false);
                 Check(!clear.OpenSegment(start,goal,mode) && clear.Reachable(start,goal,mode),"lost the second exit");
                 clear.Scenery(low,0,mode,true);
@@ -684,6 +687,10 @@ namespace Siltline.Editor
                     "two closed exits kept each other reachable");
                 clear.Scenery(high,0,mode,true);
                 Check(clear.Reachable(start,goal,mode) && clear.Plan(start,goal,mode,path),"reopened exit stayed cut off");
+                clear.NewTick();
+                int searches=clear.Searches;
+                Check(!clear.Around(start,goal,high,Vector2.right,mode,path,pedestrian:true) && path.Count==0 &&
+                    clear.Searches==searches && clear.Reachable(start,goal,mode),"last exit misclassified or left blocked");
             }
         }
 

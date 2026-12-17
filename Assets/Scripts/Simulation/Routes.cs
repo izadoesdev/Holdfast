@@ -476,11 +476,11 @@ namespace Siltline
 
         enum Connection { Closed, Local, Grid }
 
-        Connection Connect(Vector2 a,Vector2 b,Travel mode,Pieces layer,out int first,out int last,List<Vector2> path=null)
+        Connection Connect(Vector2 a,Vector2 b,Travel mode,Pieces layer,out int first,out int last,List<Vector2> path=null,bool flood=false)
         {
             Span<int> starts=stackalloc int[9], ends=stackalloc int[9];
             int n=Anchors(a,mode,starts), m=Anchors(b,mode,ends);
-            if (layer.Connected(starts.Slice(0,n),ends.Slice(0,m),temporary.Count!=0,out first,out last))
+            if (layer.Connected(starts.Slice(0,n),ends.Slice(0,m),flood,out first,out last))
                 return Connection.Grid;
             return mode==Travel.Foot && FootPassage(a,b,path) ? Connection.Local : Connection.Closed;
         }
@@ -838,7 +838,7 @@ namespace Siltline
                 // Only the changed blocks need splitting again. Their original
                 // cells give the same piece indices, so the original labels are
                 // exact, even for a failed search. Keep the same work budget.
-                if (touched) layer.Refresh(relabel:false);
+                if (touched) layer.Rebuild(checkAreas:false);
                 if (temporary.Count != 0) spent += 2*(Blocks/8);
                 temporary.Clear();
             }
@@ -980,11 +980,12 @@ namespace Siltline
             if (!work.Paused)
             {
                 if (Cruise(start,end,mode,avoidTrench:true)) return FinishLocal();
-                // A temporary footprint is used for just this pair. Rebuild
-                // its pieces, but don't relabel every island in the district.
-                bool detour=temporary.Count!=0;
-                layer.Refresh(relabel:!detour);
-                var connection=Connect(start,end,mode,layer,out first,out target,path);
+                // A reservation lasts one search. If it may split an area, flood
+                // just this pair without overwriting the permanent labels.
+                bool flood=false;
+                if (temporary.Count==0) layer.Refresh();
+                else flood=!layer.Rebuild(checkAreas:true);
+                var connection=Connect(start,end,mode,layer,out first,out target,path,flood);
                 if (connection==Connection.Local) return FinishLocal();
                 if (connection==Connection.Closed)
                 {
@@ -1322,12 +1323,16 @@ namespace Siltline
             internal bool Open(int cell) => part[cell] != 0;
             internal int Area(int cell) => part[cell] == 0 ? 0 : area[Node(cell)];
 
-            internal void Refresh(bool relabel=true)
+            internal void Refresh()
             {
-                if (dirty.Count == 0) return;
+                if (!Rebuild(checkAreas:true)) Label();
+            }
+
+            internal bool Rebuild(bool checkAreas)
+            {
+                if (dirty.Count == 0) return true;
                 // Only compare labels if the graph still has the same nodes.
-                // Temporary reservations never use or update permanent labels.
-                bool keepLabels=relabel;
+                bool keepLabels=checkAreas;
                 foreach (int b in dirty)
                 {
                     int before=parts[b];
@@ -1352,7 +1357,7 @@ namespace Siltline
                     marked[b] = false;
                 }
                 dirty.Clear();
-                if (relabel && !keepLabels) Label();
+                return keepLabels;
             }
 
             void Split(int b)
@@ -1496,16 +1501,15 @@ namespace Siltline
 
             bool Visited(int node) => (visited[node/Parts] & (1 << (node%Parts)))!=0;
 
-            internal bool Connected(ReadOnlySpan<int> starts,ReadOnlySpan<int> ends,bool detour,out int first,out int last)
+            internal bool Connected(ReadOnlySpan<int> starts,ReadOnlySpan<int> ends,bool flood,out int first,out int last)
             {
                 first=last=-1;
                 if (ends.IsEmpty) return false;
-                if (detour) System.Array.Clear(visited,0,visited.Length);
+                if (flood) System.Array.Clear(visited,0,visited.Length);
                 foreach (int start in starts)
                 {
-                    // Temporary obstacles invalidate area labels. A failed
-                    // flood already checked every anchor in that component.
-                    if (detour)
+                    // A failed flood already checked every anchor in that component.
+                    if (flood)
                     {
                         int node=Node(start);
                         if (Visited(node)) continue;
@@ -1513,7 +1517,7 @@ namespace Siltline
                     }
                     foreach (int end in ends)
                     {
-                        if (detour ? !Visited(Node(end)) : Area(start)!=Area(end)) continue;
+                        if (flood ? !Visited(Node(end)) : Area(start)!=Area(end)) continue;
                         first=start;
                         last=end;
                         return true;
