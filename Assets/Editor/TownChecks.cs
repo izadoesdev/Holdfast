@@ -268,7 +268,7 @@ namespace Siltline.Editor
             Require(held>0 && totals.Count(fronts,0)[1]==held && totals.Count(fronts,0)[2]>0,
                 "reopening the control panel kept the previous observer's fade");
 
-            var flags=new List<FieldHud.ControlFlag>{new(0,0,20,false,false),new(end,1,20,true,true)};
+            var flags=new List<FieldHud.ControlFlag>{new(0,0,20),new FieldHud.ControlFlag(end,1,20).For(-1,true,1)};
             Require(history.Apply(fronts,flags:flags,flagsChanged:true) &&
                 FieldHud.Zone(fronts[0].r,fronts[0].g)==0 && FieldHud.Zone(fronts[end].b,fronts[end].a)==3,
                 "a flag change missed a neutral or contested cell without new reports");
@@ -278,7 +278,7 @@ namespace Siltline.Editor
             history.Survey(cost,ref reports);
             Require(!history.Apply(fronts,flags:flags),
                 "a weaker report requested an upload of the unchanged field");
-            flags[0]=new FieldHud.ControlFlag(0,0,20,true,false);
+            flags[0]=flags[0].For(1,false,1);
             Require(history.Apply(fronts,flags:flags,flagsChanged:true) && fronts[0].r==160 &&
                 FieldHud.Zone(fronts[0].b,fronts[0].a)==1 && fronts[end].g==180,
                 "recapture lost the underlying claim or changed an unrelated flag");
@@ -297,6 +297,10 @@ namespace Siltline.Editor
             history.Apply(fronts,switched:true,flags:flags);
             Require(fronts[0].r==155 && fronts[0].b==155,
                 "a new observer with identical reports kept the previous observer's stronger claim");
+            flags[0]=flags[0].For(1,false,-1);
+            history.Apply(fronts,switched:true,flags:flags);
+            Require(FieldHud.Zone(fronts[0].r,fronts[0].g)==2 && FieldHud.Zone(fronts[0].b,fronts[0].a)==2,
+                "changing sides kept the previous viewer's flag colours");
         }
 
         static void Flags(Skirmish game)

@@ -236,6 +236,7 @@ namespace Siltline
             gridNames.Clear();
             Across=map.Width/Cell;
             Down=map.Height/Cell;
+            MapFlags();
             if (!territory || territory.width!=Across || territory.height!=Down)
             {
                 if (territory) Destroy(territory);
@@ -313,7 +314,7 @@ namespace Siltline
             internal readonly int Cell, Order;
             readonly int depth;
             readonly bool own, foe;
-            internal ControlFlag(int cell,int order,int depth,bool own,bool foe)
+            internal ControlFlag(int cell,int order,int depth,bool own=false,bool foe=false)
             {
                 Cell=cell;
                 Order=order;
@@ -322,13 +323,16 @@ namespace Siltline
                 this.foe=foe;
             }
 
+            internal ControlFlag For(int owner,bool contested,int viewer) =>
+                new(Cell,Order,depth,contested || owner==viewer,contested || owner==-viewer);
+
             byte Limit(byte value,bool held) => (byte)(held ? Mathf.Max(value,BorderLevel+depth) :
                 Mathf.Min(value,BorderLevel-1-depth));
             internal Color32 Limit(Color32 s) => new(Limit(s.r,own),Limit(s.g,foe),Limit(s.b,own),Limit(s.a,foe));
         }
 
         readonly List<ControlFlag> publicFlags=new();
-        void RefreshFlags()
+        void MapFlags()
         {
             publicFlags.Clear();
             if (!Game.Rules.Towns) return;
@@ -336,15 +340,13 @@ namespace Siltline
             for (int i=0;i<Game.Towns.Count;i++)
             {
                 var town=Game.Towns[i];
-                bool own=town.Contested || town.Owner==Game.Viewer;
-                bool foe=town.Contested || town.Owner==-Game.Viewer;
                 for (int y=Mathf.Max(0,(int)(town.Center.y-reach)/Cell);y<=Mathf.Min(Down-1,(int)(town.Center.y+reach)/Cell);y++)
                 for (int x=Mathf.Max(0,(int)(town.Center.x-reach)/Cell);x<=Mathf.Min(Across-1,(int)(town.Center.x+reach)/Cell);x++)
                 {
                     float distance=(new Vector2((x+.5f)*Cell,(y+.5f)*Cell)-town.Center).magnitude;
                     if (distance>reach) continue;
                     int depth=Mathf.FloorToInt(2*(Town.Radius-distance));
-                    publicFlags.Add(new ControlFlag(y*Across+x,i,depth,own,foe));
+                    publicFlags.Add(new ControlFlag(y*Across+x,i,depth));
                 }
             }
             publicFlags.Sort((a,b)=>a.Cell==b.Cell ? a.Order.CompareTo(b.Order) : a.Cell.CompareTo(b.Cell));
@@ -435,7 +437,13 @@ namespace Siltline
 
             var active=local ? localControl : commandControl;
             if (!SurveyGround(active,switched || flagsChanged)) return;
-            if (reset || flagsChanged) RefreshFlags();
+            if (reset || flagsChanged)
+                for (int i=0;i<publicFlags.Count;i++)
+                {
+                    var flag=publicFlags[i];
+                    var town=Game.Towns[flag.Order];
+                    publicFlags[i]=flag.For(town.Owner,town.Contested,Game.Viewer);
+                }
             bool changed=active.Apply(fronts,FrontBlend(Game.Ticks),switched,publicFlags,flagsChanged);
             frontStart=switched ? Game.Ticks-SurveyTicks : Game.Ticks;
             if (!changed) return;
