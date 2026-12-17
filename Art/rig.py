@@ -10,7 +10,7 @@ from math import acos, cos, degrees, pi, radians, sin, sqrt
 import bpy
 from mathutils import Euler, Matrix, Quaternion, Vector
 
-from mesh import MODELS, ROOT, Part, blender
+from mesh import AUTHORING_ONLY, MODELS, ROOT, Part, blender
 from people import DIGITS, FIELD_KIT, PASSENGER_GRIP, SIDES
 from uniform import paint_uniform
 import wardrobe
@@ -892,11 +892,12 @@ def export_character(model,material):
         key_motion(rig,rest,model.name)
     bpy.context.view_layer.objects.active = rig
     bpy.context.view_layer.update()
-    bpy.ops.export_scene.fbx(filepath=str(MODELS/f"{model.name}.fbx"),use_selection=True,
-        axis_forward="-Z",axis_up="Y",apply_scale_options="FBX_SCALE_ALL",
-        object_types={"MESH","ARMATURE"},add_leaf_bones=False,use_triangles=True,use_mesh_modifiers=False,
-        bake_anim=animated,bake_anim_use_all_actions=False,bake_anim_use_nla_strips=False,
-        bake_anim_force_startend_keying=True,bake_anim_simplify_factor=.1,path_mode="RELATIVE")
+    if model.name not in AUTHORING_ONLY:
+        bpy.ops.export_scene.fbx(filepath=str(MODELS/f"{model.name}.fbx"),use_selection=True,
+            axis_forward="-Z",axis_up="Y",apply_scale_options="FBX_SCALE_ALL",
+            object_types={"MESH","ARMATURE"},add_leaf_bones=False,use_triangles=True,use_mesh_modifiers=False,
+            bake_anim=animated,bake_anim_use_all_actions=False,bake_anim_use_nla_strips=False,
+            bake_anim_force_startend_keying=True,bake_anim_simplify_factor=.1,path_mode="RELATIVE")
     # In a full bake also use the shared action for the editable .blend.
     if not animated:
         source = bpy.data.objects.get(model.name.removeprefix("Rival").removeprefix("Free")+"_Rig")

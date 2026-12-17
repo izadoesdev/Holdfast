@@ -10,7 +10,7 @@ import numpy as np
 from mathutils import Vector
 from PIL import Image
 
-from mesh import KIT, MODELS, RESOURCES, ROOT, paint
+from mesh import AUTHORING_ONLY, KIT, MODELS, RESOURCES, ROOT, paint
 from rig import export_character, key_motion, make_skin
 from uniform import UNIFORM, paint_uniform
 from wardrobe import FACES
@@ -427,7 +427,8 @@ def bake():
     for path,image in sheets.items():
         hud.save(image,path)
     suffix = "; Siltline.blend unchanged" if chosen is not None else ""
-    print(f"Exported {len(groups)} models under {ROOT/'Assets'}{suffix}.")
+    exported = sum(group.name not in AUTHORING_ONLY for group in groups)
+    print(f"Exported {exported} models under {ROOT/'Assets'}{suffix}.")
 
 
 def save_library(scene, groups, name="Siltline", columns=8, pitch=20):
