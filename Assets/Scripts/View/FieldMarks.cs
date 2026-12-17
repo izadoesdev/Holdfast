@@ -13,7 +13,9 @@ namespace Siltline
         readonly List<Color> colors = new List<Color>(6000);
         readonly List<int> indices = new List<int>(9000);
         readonly List<((Vector2,float,float,int,int,int) shape,int start,int end)> rings=new(64);
+        readonly List<((Vector2,Vector2,float,int,int) shape,int start)> dashes=new(64);
         int ringCount, previousRings;
+        int dashCount, previousDashes;
         readonly Mesh mesh;
         readonly Material material;
         // The Orders shader takes linear vertex colours. Convert the HUD's
@@ -52,7 +54,7 @@ namespace Siltline
         void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color, bool fill=false)
         {
             // One dark edge against snow, one light edge against soil, using
-            // the same four vertices even when replaying a cached ring.
+            // the same four vertices even when replaying a cached mark.
             var edge=fill ? color : ink;
             color.a *= fade;
             edge.a=color.a;
@@ -68,11 +70,31 @@ namespace Siltline
             Quad(Lift(a-edge), Lift(a+edge), Lift(b+edge), Lift(b-edge), color, fill);
         }
 
+        // Like FieldView.Sample, reuse terrain only at identical points
+        // between excavations. Colour and contact fade are always current.
+        void Replay(int start,int end,Color color)
+        {
+            for (int i=start;i<end;i+=4)
+                Quad(previous[i],previous[i+1],previous[i+2],previous[i+3],color);
+        }
+
         void Dashes(Vector2 a, Vector2 b, float width, Color color)
         {
             Vector2 d = b-a;
             int n = Mathf.CeilToInt(d.magnitude / Mathf.Max(.95f, play.Rig.Span*.042f));
-            for (int i = 0; i < n; i++) Band(a + d*(i/(float)n), a + d*((i+.63f)/n), width, color);
+            if (n<=0) return;
+            var shape=(a,b,width,n,field.Cuts.Count);
+            int start=points.Count;
+            if (dashCount<previousDashes && dashes[dashCount].shape.Equals(shape))
+            {
+                int first=dashes[dashCount].start;
+                Replay(first,first+4*n,color);
+            }
+            else
+                for (int i = 0; i < n; i++) Band(a + d*(i/(float)n), a + d*((i+.63f)/n), width, color);
+            Debug.Assert(points.Count-start==4*n);
+            if (dashCount==dashes.Count) dashes.Add(default);
+            dashes[dashCount++]=(shape,start);
         }
 
         static readonly Vector2[] nearRing=Circle(32), farRing=Circle(20), wideRing=Circle(72);
@@ -91,15 +113,12 @@ namespace Siltline
         void Ring(Vector2 center, float radius, float width, Color color, int gap = 0)
         {
             var directions=radius > 12 ? wideRing : play.Rig.Span < 18 ? nearRing : farRing;
-            // Like FieldView.Sample, reuse terrain only at identical points
-            // between excavations. Colour and contact fade are always current.
             var shape=(center,radius,width,gap,directions.Length,field.Cuts.Count);
             int start=points.Count;
             if (ringCount<previousRings && rings[ringCount].shape.Equals(shape))
             {
                 var saved=rings[ringCount];
-                for (int i=saved.start;i<saved.end;i+=4)
-                    Quad(previous[i],previous[i+1],previous[i+2],previous[i+3],color);
+                Replay(saved.start,saved.end,color);
             }
             else
             {
@@ -361,12 +380,13 @@ namespace Siltline
         {
             (points,previous)=(previous,points);
             previousRings=ringCount;
-            ringCount=0;
+            previousDashes=dashCount;
+            ringCount=dashCount=0;
             points.Clear();
             colors.Clear();
             play.Display.GroundControl();
             if (play.Minimal || play.InAir) { Clear(); return; }
-            // Iterate the concrete lists so per-frame enumerators stay unboxed.
+            // The expanded map reads off-screen orders and the supply drawer reads truck courses.
             var units=play.Game.OwnDesk.Units;
             foreach (var g in units) play.Game.UpdateCourse(g);
             if (play.Display.SupplyOpen) { Clear(); return; }
