@@ -98,6 +98,7 @@ namespace Siltline.Editor
             TownRegroup(vale,field);
             VacatedHouse(vale,field);
             TownEngineering(vale,field);
+            BaseGuns(vale);
             ForwardWorks(vale,field);
             LostBuilders(vale);
             ObjectiveArrival(vale,field,false);
@@ -910,6 +911,33 @@ namespace Siltline.Editor
             desk.Units[2].Busy=false;
             ai.Think(desk,1401,reviewField:false);
             Require(ai.Fortifying==first,"A blocked plot never reopened");
+        }
+
+        static void BaseGuns(Vale vale)
+        {
+            foreach (int side in new[]{1,-1})
+            {
+                var home=side>0 ? vale.home : vale.Size.Mirror(vale.home);
+                var own=new Force(side,home,"Test",0,size:vale.Size) { Supplies=500, Personnel=30 };
+                foreach (var type in new[]{Works.Research,Works.ForwardBase,Works.Clinic})
+                    own.Sites.Add(new Site { Side=side,Type=type,Position=home });
+                var ai=new Commander(own,vale.relays);
+                var desk=new CommandPost();
+                foreach (var type in new[]{Works.Outpost,Works.Trench,Works.MGNest,Works.Bunker})
+                {
+                    ai.Think(desk,13*60*Production.TicksPerSecond,reviewField:false);
+                    var order=ai.Orders.Find(d=>d.Kind is Directive.Build or Directive.Line);
+                    Require(order.Type==type && (order.Kind is Directive.Build or Directive.Line),"Base construction order missing");
+                    if (type is Works.MGNest or Works.Bunker)
+                    {
+                        var plan=Blueprint.Of(type);
+                        var gun=new Structure(0,plan.Model,plan.Name,order.Point,order.Yaw,plan.Radius,new Routes(),home);
+                        int slit=type==Works.Bunker ? 1 : 0;
+                        Require(gun.Faces(slit,own.Size.Mirror(home)) && !gun.Faces(slit,home),"Base gun faced its own yard");
+                    }
+                    ai.Placed(true);
+                }
+            }
         }
 
         static void ForwardWorks(Vale vale,Battlefield field)

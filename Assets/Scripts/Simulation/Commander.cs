@@ -481,7 +481,7 @@ namespace Siltline
             home = own.Yard;
             ahead = (own.Size.Center-home).normalized;
             side = Vector2.Perpendicular(ahead);
-            // Buildings face the company: their front (-z) looks along `ahead`.
+            // Service entrances face forward along the model's -z axis.
             facing = Mathf.Atan2(-ahead.x,-ahead.y)*Mathf.Rad2Deg;
             // A scout's round: the relays, then the ground either side of the
             // company's main FOB where it would put a forward base, then back
@@ -1099,6 +1099,20 @@ namespace Siltline
             return best;
         }
 
+        Direction BuildOrder(Works type,Vector2 at)
+        {
+            // Only directional guns fire along +z, opposite the service entrance.
+            float yaw=facing;
+            if (type is Works.MGNest or Works.Bunker)
+            {
+                var toward=own.Size.Mirror(home)-at;
+                if (toward.sqrMagnitude<1) toward=ahead;
+                yaw=Mathf.Atan2(toward.x,toward.y)*Mathf.Rad2Deg;
+            }
+            else if (fortifying>=0 && type==Works.Outpost) yaw+=180;
+            return Direction.Build(type,at,yaw);
+        }
+
         // A gun pit at a quiet flag we hold, the most exposed first, on the
         // side facing the other yard, where the flag's guard can man it.
         // Only public flags and our own reports decide where.
@@ -1134,8 +1148,7 @@ namespace Siltline
             var center=towns[choice].Center;
             var toward=(enemy-center).sqrMagnitude>1 ? (enemy-center).normalized : ahead;
             fortifying=choice;
-            // The emplacement's firing slit faces +z. Its door faces the guard.
-            Orders.Add(Direction.Build(Works.MGNest,center+toward*7,Mathf.Atan2(toward.x,toward.y)*Mathf.Rad2Deg));
+            Orders.Add(BuildOrder(Works.MGNest,center+toward*7));
             return true;
         }
 
@@ -1275,7 +1288,7 @@ namespace Siltline
             if (needsPost && tick>=buildRetry && room && own.Supplies>=Blueprint.Of(PostType).Cost)
             {
                 placingPost=true;
-                Orders.Add(Direction.Build(PostType,objective+side*7,facing));
+                Orders.Add(BuildOrder(PostType,objective+side*7));
             }
             else if (retry && casualties>=3 && own.Works.Count==0 && !Ready(Works.Clinic) && own.Supplies>=Blueprint.Of(Works.Clinic).Cost &&
                 own.Personnel>=Blueprint.Of(Works.Clinic).Staff+(own.OpenCountry ? Profile.Roster[(int)Role.Line].Personnel : 0))
@@ -1295,7 +1308,7 @@ namespace Siltline
                 fortifying=flag;
                 if (Blueprint.Of(next.Type).Line)
                     Orders.Add(Direction.Line(next.Type,new List<Vector2>{ at-side*next.Span*.5f, at+side*next.Span*.5f }));
-                else Orders.Add(Direction.Build(next.Type,at,flag>=0 && next.Type==Works.Outpost ? facing+180 : facing));
+                else Orders.Add(BuildOrder(next.Type,at));
             }
             // Reserve staff and supplies for this tick's build first. Compare
             // affordable offers only, counting queued as well as active units.
