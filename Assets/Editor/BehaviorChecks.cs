@@ -59,6 +59,7 @@ namespace Siltline.Editor
             GrenadeWarnings(flat,start);
             GrenadeWitness(flat,start);
             CoincidentThrows(flat,start);
+            CoincidentFalls(flat,start);
             InterruptedThrow(flat);
             CommittedShell(flat);
             HullBlast(flat,start);
@@ -2739,6 +2740,80 @@ namespace Siltline.Editor
                 game.Grenades[0].Release==tick+1 && game.Grenades[1].Release==release &&
                 game.AllGrenades[0].Release==tick+1 && game.AllGrenades[1].Release==release,
                 "a hidden casualty retimed the observer's record or interrupted the other throw");
+        }
+
+        static void CoincidentFalls(Vale flat,Vector2 start)
+        {
+            foreach (bool known in new[]{false,true})
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                var map=game.Map;
+                // An unrelated throw expires from all three lists just before the collapse correction.
+                var old=game.StageCheck(1,Role.Line,start).Leader;
+                var target=game.StageCheck(-1,Role.Line,start+Vector2.right*12).Leader;
+                game.LaunchGrenade(old,target,start+Vector2.right*10);
+                old.Team.Isolated=target.Team.Isolated=true;
+                var all=game.AllGrenades;
+                var own=game.Grenades;
+                game.Viewer=-1;
+                var seen=game.Grenades;
+                Check(seen.Count==1 && seen[0].Side==1,"missing earlier witnessed grenade");
+                int launch=all[0].Explosion+Grenade.RetentionTicks-Grenade.Flight;
+                for (int i=0;i<launch;i++) game.Tick();
+
+                var nest=new Structure(game.Structures.Count,"MGNest",null,new Vector2(210,211),0,5,map.Routes,map.Yard);
+                map.Structures.Add(nest);
+                var guard=game.StageCheck(-1,Role.Line,nest.Door).Leader;
+                guard.Previous=guard.Position=nest.Door;
+                Check(guard.Hold(map,nest,1),"missing nest guard");
+                for (int i=1;!guard.AtPost && i<=400;i++) guard.Step(map,i);
+                Check(guard.AtPost,"guard did not reach the nest");
+                foreach (var team in game.Teams(-1)) team.Isolated=true;
+                // The open rear gives a witness outside the warning radius a view of both landings.
+                var witness=game.StageCheck(-1,Role.Scout,nest.Center-Vector2.up*7);
+                var from=nest.Center-Vector2.up*16;
+                var first=game.StageCheck(1,Role.Line,from).Leader;
+                var other=game.StageCheck(1,Role.Line,from).Leader;
+                first.Previous=first.Position=other.Previous=other.Position=from;
+                var at=nest.Center-Vector2.up*.6f;
+                witness.Isolated=!known;
+                game.LaunchGrenade(first,guard,at);
+                witness.Isolated=true;
+                game.LaunchGrenade(other,guard,at);
+                Check(seen.Count==(known ? 2 : 1) && all.Count==3 && all[1].Landing.Equals(all[2].Landing),
+                    "missing coincident throws into the nest");
+                int release=all[2].Release;
+                foreach (var p in game.People) p.NextRound=int.MaxValue;
+                for (int i=1;i<Grenade.Flight;i++)
+                {
+                    game.Tick();
+                    if (i==1) first.ResolveInjury(map,true,0,game.Ticks);
+                    if (i==3) other.ResolveInjury(map,true,0,game.Ticks);
+                }
+                witness.Isolated=false;
+                game.Tick();
+                Check(seen.Count==3 && own.Count==3 && all.Count==3 && !seen[1].LostSupport && !seen[2].LostSupport &&
+                    all[1].Release==launch+1 && all[2].Release==launch+3,
+                    "missing landing witnesses or interrupted the wrong throw");
+                var landing=all[1].Landing;
+                nest.Integrity=.002f;
+                nest.PendingDamage=.004f;
+                game.Tick();
+                Check(nest.Collapsed && seen.Count==2 && own.Count==2 && all.Count==2 &&
+                    seen[0].LostSupport && seen[1].LostSupport && own[0].LostSupport && own[1].LostSupport &&
+                    all[0].LostSupport && all[1].LostSupport,"rubble reused a landing record after expiry");
+                Check(seen[0].Landing==landing && seen[1].Landing==landing && Anonymous(seen[1]) &&
+                    (known ? seen[0].ThrowerKey==first.Key && seen[0].Release==launch : Anonymous(seen[0])) &&
+                    own[0].ThrowerKey==first.Key && own[1].ThrowerKey==other.Key &&
+                    own[0].Release==launch+1 && own[1].Release==launch+3 &&
+                    all[0].Release==own[0].Release && all[1].Release==own[1].Release,
+                    "collapse disclosed a thrower or retimed an interrupted release");
+                for (int i=Grenade.Flight+2;i<=Grenade.Fuse+1;i++) game.Tick();
+                Check(seen.Count==2 && own.Count==2 && all.Count==2 && game.UnseenBursts==0,
+                    "collapse published a burst twice");
+
+                bool Anonymous(Grenade g) => g.Side==0 && g.ThrowerKey==-1 && g.From==landing && g.Release==release;
+            }
         }
 
         static void InterruptedThrow(Vale flat)

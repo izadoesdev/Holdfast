@@ -149,6 +149,7 @@ namespace Siltline
     public readonly struct Grenade
     {
         public const int Flight=20, Fuse=30;
+        internal const int RetentionTicks=50;
         internal const float Radius=.06f;
         internal static readonly Vector3 Arc=Vector3.up*14;
         public readonly Vector3 From, Landing;
@@ -157,6 +158,7 @@ namespace Siltline
         readonly Vector3 aim;
         readonly float contact,descent,ledge;
         readonly int dropTick;
+        internal bool LostSupport => dropTick!=0;
         public int Explosion => Tick+Fuse;
 
         internal Grenade(Vector3 from,Vector3 landing,int side,int tick,Vector3? aim=null,float contact=1,int throwerKey=-1)
@@ -198,7 +200,7 @@ namespace Siltline
         public Vector3 At(float tick)
         {
             var rest=Landing;
-            if (dropTick!=0)
+            if (LostSupport)
             {
                 if (tick>=dropTick) return Landing.Ground().World(Mathf.Max(Landing.y,FallHeight(tick)));
                 rest.y=ledge;
@@ -1470,7 +1472,7 @@ namespace Siltline
         void ExpireGrenades(List<Grenade> records)
         {
             for (int i=records.Count-1;i>=0;--i)
-                if (Ticks-records[i].Explosion>50) records.RemoveAt(i);
+                if (Ticks-records[i].Explosion>Grenade.RetentionTicks) records.RemoveAt(i);
         }
 
         void CombatStep()
@@ -1613,10 +1615,10 @@ namespace Siltline
                 for (int j=records.Count-1;j>=0;j--)
                 {
                     var seen=records[j];
-                    if (seen.Tick!=round.Tick) continue;
+                    if (seen.Tick!=round.Tick || seen.LostSupport) continue;
                     if (seen.Side==round.Side && seen.ThrowerKey==round.ThrowerKey) { match=j; break; }
-                    // Prefer the actor on coincident throws. Only a landing-only witness lacks that key.
-                    if (seen.Side==0 && stop.HasValue && records==Picture(-round.Side)?.Grenades &&
+                    // Anonymous landings publish in reverse order. Rubble can leave their positions identical.
+                    if (match<0 && seen.Side==0 && stop.HasValue && records==Picture(-round.Side)?.Grenades &&
                         seen.Landing.Equals(round.Landing)) match=j;
                 }
                 if (match<0) return;
