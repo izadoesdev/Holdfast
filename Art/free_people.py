@@ -1,6 +1,6 @@
 """Free Towns volunteers in patched work coats and municipal surplus."""
 from mesh import UV_INSET, rotation
-from people import LIVERY, garment, panel, trooper
+from people import LIVERY, garment, headwear, panel, trooper
 from uniform import UNIFORM
 from wardrobe import FACES, option
 
@@ -190,26 +190,9 @@ class Volunteer(Workwear):
         kit.box(chest,(.084,1.257,front-.048),(.139,.022,.012),self.fabric,.004)
 
     def hat(self, h, kit, role):
-        with option(h,"Face",(0,4,10)):
-            # A ribbed watch cap with a doubled cuff and a collapsed crown.
-            garment(h,[(0,1.658,-.013,.108,.132),(0,1.709,-.014,.111,.133),
-                       (0,1.765,-.007,.109,.123),(.021,1.814,.021,.094,.092),
-                       (.054,1.839,.043,.049,.053),(.076,1.845,.048,.022,.026)],
-                    "scarf",12,.005,kit)
-            garment(h,[(0,1.651,-.012,.107,.134),(0,1.666,-.012,.12,.143),
-                       (0,1.719,-.012,.118,.142),(0,1.724,-.012,.111,.133)],
-                    "elastic",12,.003,kit)
-        with option(h,"Face",(1,6,7)):
-            # A low cloth cap pulled forward over a worn leather peak.
-            h.bulb((0,1.669,-.157),(.103,.012,.091),"leather",kit.n(12),5,rotation(-7))
-            garment(h,[(0,1.656,-.014,.108,.131),(-.009,1.683,-.048,.136,.177),
-                       (-.012,1.726,-.019,.127,.148),(0,1.762,.006,.087,.094),
-                       (.008,1.77,.017,.047,.056)],"roll",12,.004,kit)
-        with option(h,"Face",(2,3,8)):
-            garment(h,[(0,1.65,-.014,.174,.193),(0,1.66,-.014,.178,.197),
-                       (0,1.697,-.014,.122,.142)],"canvas",14,.004,kit)
-            garment(h,[(0,1.675,-.014,.119,.14),(0,1.699,-.014,.127,.15),
-                       (0,1.743,-.012,.108,.127),(0,1.788,-.008,.093,.106)],"canvas",12,.003,kit)
+        for name,wearers in (("Watch cap",(0,4,10)), ("Flat cap",(1,6,7)), ("Sun hat",(2,3,8))):
+            with option(h,"Face",wearers):
+                headwear(h,kit,name)
         with option(h,"Face",(5,9,11)):
             # Expose the hairline, keeping the jaw and glasses on the shared face.
             garment(h,[(0,1.651,-.019,.09,.114),(0,1.69,-.015,.101,.127),

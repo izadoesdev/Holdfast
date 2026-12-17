@@ -2,7 +2,7 @@
 from math import cos, pi, radians, sin
 from random import Random
 
-from mesh import Model, rotation
+from mesh import Model, authored, rotation
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 from uniform import UNIFORM
@@ -629,6 +629,11 @@ def weather_gear(h,role,kit):
             h.block((-.14,1.708,.02),(.01,.022,.105),"strap",rot=rotation(-6))
 
 
+def headwear(h,kit,name):
+    part = authored("Headwear", name if kit.fine else name+"_LOD1")
+    h.fit(part,h.pivot,(1,1,1))
+
+
 def headgear(m,role,kit):
     neck = m.joint("Neck",(0,1.462,0))
     garment(neck,[(0,1.414,0,.099,.096),(0,1.466,-.006,.093,.084),
@@ -691,25 +696,39 @@ def headgear(m,role,kit):
     if kit.rival:
         dome=[(1.662,.146,.158),(1.681,.135,.15),(1.727,.124,.144),
               (1.765,.104,.124),(1.79,.072,.098),(1.803,.041,.054),(1.808,.018,.026)]
+    helmet = "Frontier" if kit.rival else "Union"
     for styles,color in (((0,2,5,8,9,11),cover),
                          ((1,3,4,6,7,10),"dust" if role=="Medic" else "leaf" if cover!="smock" else "lid")):
         with option(h,"Face",styles):
             first = len(h.faces)
-            shell(dome,color)
+            if role=="Line":
+                start = len(h.uvs)
+                headwear(h,kit,helmet)
+                # The two covers share the same shell and differ only in cloth.
+                if color!=cover:
+                    u0,v0 = UNIFORM.tiles[cover]
+                    u1,v1 = UNIFORM.tiles[color]
+                    h.uvs[start:] = [(u+(u1-u0)/UNIFORM.columns,v+(v0-v1)/UNIFORM.rows)
+                                     for u,v in h.uvs[start:]]
+            else:
+                shell(dome,color)
             if kit.fine and 0 in styles:
                 surface = BVHTree.FromPolygons(h.verts,h.faces[first:])
-    if kit.rival:
+    if role=="Line":
+        headwear(h,kit,helmet+" trim")
+    elif kit.rival:
         shell([(1.65,.149,.163),(1.657,.157,.169),(1.665,.155,.166),(1.678,.139,.153)],"web")
         shell([(1.682,.14,.156),(1.721,.13,.15)],"tape")
         shell([(1.723,.129,.15),(1.735,.125,.146)],"elastic")
+    else:
+        shell([(1.666,.118,.15),(1.674,.124,.154),(1.685,.122,.151)],"elastic")
+        shell([(1.687,.125,.153),(1.725,.124,.15)],"binding" if kit.workwear else "tape")
+    if kit.rival:
         for s in (-1,1):
             h.pipe((s*.116,1.718,-.023),(s*.132,1.718,-.023),.012,"web",.01,"steel",n=kit.n(6))
             if kit.fine:
                 for z in (-.078,.062):
                     h.bar((s*.116,1.657,z),(s*.107,1.725,z),.022,.023,"strap",.004)
-    else:
-        shell([(1.666,.118,.15),(1.674,.124,.154),(1.685,.122,.151)],"elastic")
-        shell([(1.687,.125,.153),(1.725,.124,.15)],"binding" if kit.workwear else "tape")
     crown(h,role)
     if kit.fine:
         for s in (-1,1):
