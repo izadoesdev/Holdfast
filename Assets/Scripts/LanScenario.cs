@@ -138,8 +138,13 @@ namespace Siltline
                 Verify(AllSeated() && lan.HandoverTick<0 && lan.Speed==4 && field.Game==match,"lost seat during stall");
                 Verify(host || lan.PendingTicks==0 && lan.Confirmed==at,"guest still behind at recovery checkpoint");
                 uint hash=match.LanFingerprint();
-                // All three guests must see the same pause before the majority resumes.
-                if (!host) field.Act(Action.Pause);
+                // Field readback can block a guest while the uncapped 4x host runs ahead.
+                // All three guest votes are needed, so finish each capture before voting.
+                if (!host)
+                {
+                    Capture("Seat"+seat+"Field");
+                    field.Act(Action.Pause);
+                }
                 yield return Until(()=>!lan.Paused && lan.Confirmed>=at+40,"confirmed hashes after recovery");
                 Debug.Log($"LAN {role} confirmed recovery tick {at}, hash {hash:X8}");
             }
@@ -276,7 +281,7 @@ namespace Siltline
                     match.Map.Layout.Id==District.RedSalt && lan.Map==match.Map.Layout.Id,"settings differed");
                 Verify(!lan.Paused,"LAN inherited a local starting pause");
                 if (host) field.Act(Action.Speed,4);
-                else Capture("Seat"+seat+"Field");
+                else if (players!=4) Capture("Seat"+seat+"Field");
                 bool command=host || side<0;
                 var home=OpeningLine(match,1);
                 var rival=versus ? OpeningLine(match,-1) : null;
