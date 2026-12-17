@@ -1284,6 +1284,10 @@ namespace Siltline.Editor
             var seat=nest.ToWorld(Vector2.up*.6f);
             Check(game.ShellLanding(seat,out var open).y==map.Natural(nest.Center) && open==nest,
                 "an open gun position caught a round above its level deck");
+            var nestFront=nest.ToWorld(Vector2.up*1.18f);
+            var bags=game.ShellLanding(nestFront,out var works,launch:true);
+            Check(works==nest && bags.y>map.Natural(nest.Center)+1 && game.Detonate(nestFront,1)==bags && nest.PendingDamage>0,
+                "the nest rim sank to the deck or lost the impact");
             bunker.Integrity=0;
             bunker.PendingDamage=0;
             Check(game.Detonate(at,1).y<roof.Point.y && bunker.PendingDamage==0,
@@ -1302,8 +1306,14 @@ namespace Siltline.Editor
             var center=at+Vector2.right*9;
             var near=center-Vector2.right*.25f;
             var far=center+Vector2.right*.25f;
-            Check(map.ClearSight(at,1.59f,far,.12f),"an open grenade sight line was blocked");
+            Check(map.ClearSight(at,1.59f,far,.12f) && float.IsNegativeInfinity(map.WallTop(center)) &&
+                float.IsNegativeInfinity(map.WallTop(Vector2.left)),"an empty cell reported overhead cover");
             map.Fence(Works.Sandbags,center-Vector2.up*4,center+Vector2.up*4);
+            float ceiling=map.WallTop(center);
+            Check(ceiling>Battlefield.BagHeight &&
+                ShotPath.First(map,center.World(ceiling),center.World(.1f)).Ground &&
+                ShotPath.First(map,near.World(ceiling),near.World(.1f)).Passed,
+                "the vertical query missed sandbags or filled their whole cell");
             Check(map.ClearSight(at,1.59f,near,.12f) && map.ClearSight(near,.12f,at,1.59f) &&
                 !map.ClearSight(at,1.59f,far,.12f) && !map.ClearSight(far,.12f,at,1.59f),
                 "the sandbag sight cell hid a grenade on the near side or exposed the far side");
@@ -1872,6 +1882,15 @@ namespace Siltline.Editor
             var step=game.ShellLanding(terrace.ToWorld(new Vector2(-.26f,.85f)),out var stairs);
             Check(stairs==terrace && step.y<deck.y-.55f && step.y>deck.y-Structure.Upstairs,
                 "mortar sealed the open hatch or fell through the flight of stairs");
+
+            var ruin=new Structure(game.Structures.Count,"Ruin","Rubble",new Vector2(25.5f,157.5f),113,4,game.Map.Routes);
+            game.Map.Structures.Add(ruin);
+            var brick=ruin.ToWorld(new Vector2(-2.78f,2.4f));
+            var bare=ruin.ToWorld(new Vector2(2,0));
+            var parapet=game.ShellLanding(brick,out var wall,launch:true);
+            Check(wall==ruin && parapet.y>game.Map.Natural(ruin.Center)+3 && game.Detonate(brick,1)==parapet &&
+                game.ShellLanding(bare,out var floor).y==game.Map.Elevation(bare) && floor==ruin,
+                "overhead burst missed the high brick or filled the open ruin");
         }
 
         static void ShellCover(Vale flat,Vector2 at)
@@ -1907,7 +1926,12 @@ namespace Siltline.Editor
             game=new Skirmish(flat);
             var line=game.StageCheck(-1,Role.Line,at).People;
             var bags=at+Vector2.right;
+            var before=game.ShellLanding(bags,out _,launch:true);
             game.Map.Fence(Works.Sandbags,bags-Vector2.up*5,bags+Vector2.up*5);
+            var edge=bags+Vector2.right*(Battlefield.BagHalfWidth+.05f);
+            Check(Mathf.Abs(game.ShellLanding(bags,out var wallHit).y-before.y-Battlefield.BagHeight)<.001f &&
+                wallHit==null && game.ShellLanding(edge,out _).y==game.Map.Elevation(edge),
+                "new sandbags buried an incoming round or caught it beyond the face");
             near=line[0];
             behind=line[1];
             near.Previous=near.Position=at;

@@ -1158,6 +1158,14 @@ namespace Siltline
         internal bool ClearWalls(Vector3 a,Vector3 b) =>
             ClearCells(a.Ground(),a.y,b.Ground(),b.y,null,null,SightLayer.Walls);
 
+        // A ceiling for vertical traces. Only the narrow phase decides contact.
+        internal float WallTop(Vector2 at)
+        {
+            if (!Size.Inside(at)) return float.NegativeInfinity;
+            ref readonly var cell=ref sight[(int)at.y*Width+(int)at.x];
+            return cell.Walls!=null ? cell.Top : float.NegativeInfinity;
+        }
+
         bool ClearCells(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into,SightLayer layer=SightLayer.All)
         {
             if (ReverseSight(a,start,b,end))

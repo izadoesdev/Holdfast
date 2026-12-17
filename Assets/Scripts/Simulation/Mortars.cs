@@ -552,20 +552,19 @@ namespace Siltline
 
         Vector3 ShellLanding(Vector2 at,out Structure building,out Person hull,bool launch=false)
         {
-            // The bunker height includes its flue. Use the surveyed slab for contact.
-            static bool Solid(Structure b) => b.CanAdapt || b.Overhead>0;
             // Keep the chosen ground point. A surviving pitch can project beyond
             // the wall, or leave a hole over the room before the whole roof goes.
             var nearby=Map.ShotCandidates(at,at);
-            float ground=Map.Elevation(at), top=ground;
+            float ground=Map.Elevation(at), top=Mathf.Max(ground,Map.WallTop(at));
             building=null;
             hull=null;
             foreach (var b in nearby)
             {
                 if ((at-b.Center).sqrMagnitude>ShotPath.PoseRadiusSquared(b)) continue;
-                if (b.Collapsed || Solid(b)) top=Mathf.Max(top,Map.Natural(b.Center)+b.Height+1);
-                // Open gun positions and trench rings have no solid roof.
-                else if ((building==null || b.Id<building.Id) && b.Contains(at)) building=b;
+                top=Mathf.Max(top,Map.Natural(b.Center)+b.Height+1);
+                // A nest or ruin can catch a shell on its rim but leave the deck open.
+                if (!b.Collapsed && !b.CanAdapt && b.Overhead==0 &&
+                    (building==null || b.Id<building.Id) && b.Contains(at)) building=b;
             }
             // A passing vehicle can catch the descending round. Never aim the
             // visible launch at a chassis that may be hidden or long gone.
@@ -574,15 +573,11 @@ namespace Siltline
             if (top>ground)
             {
                 var hit=ShotPath.Toss(Map,at.World(top),at.World(ground),default,nearby,hulls);
-                if (hit.Hull || hit.Wall is { Collapsed:true })
+                // Laid sandbags report a ground contact above the terrain endpoint.
+                if (hit.Hull || hit.Wall!=null || hit.Ground && hit.Point.y>ground+.001f)
                 {
-                    building=null;
+                    building=hit.Wall is { Collapsed:false } ? hit.Wall : null;
                     hull=hit.Contact;
-                    return hit.Point;
-                }
-                if (hit.Wall is { } surface && Solid(surface))
-                {
-                    building=surface;
                     return hit.Point;
                 }
             }
