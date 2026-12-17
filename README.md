@@ -9,7 +9,8 @@ between FOB Alder and FOB Thorn. Choose the objective before deploying.
 
 Start with **Learn to play** on the title screen or open the [player manual](MANUAL.md).
 
-On the development Mac, Play opens `Builds/Local/Holdfast.app`.
+On the development Mac, **Play Holdfast** opens `Builds/Local/Holdfast.app`.
+**Play Siltline** still opens the earlier game.
 To play from source, open the project in Unity **6000.7.0f1**, load
 `Assets/Scenes/LowWater.unity` and press Play. The scene generates the field
 at runtime. The imported art is included; you don't need Blender to play.
@@ -934,7 +935,7 @@ Paths outside `Builds/` and releases opt into reuse with `--reuse`. To test an
 IL2CPP release directly and avoid switching backends, run
 
 ```sh
-app="$PWD/Builds/Detail/Siltline.app"
+app="$PWD/Builds/Detail/Holdfast.app"
 python3 Tools/siltline.py build --release --out "$app" --check all --reuse --scenarios smoke,research
 ```
 

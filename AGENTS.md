@@ -1,21 +1,21 @@
-# Working on Siltline
+# Working on Holdfast
 
 Several agent sessions work on this game at once. Integrate only the work in scope for the current release.
 
 ## Direction
 
-Siltline is a hyperrealistic warfare RTS. Keep scale, weight, motion, sight, sound and environmental reactions consistent across the game. Prefer effects that follow the visible action and its surroundings over canned spectacle. Preserve legibility at gameplay zoom.
+Holdfast is a hyperrealistic warfare RTS. Keep scale, weight, motion, sight, sound and environmental reactions consistent across the game. Prefer effects that follow the visible action and its surroundings over canned spectacle. Preserve legibility at gameplay zoom.
 
 Before adding a player ability, place it in the existing progression and economy. Compare its cost with other choices, play through the opening from both sides, and check how it interacts with research, counterplay, visibility, destroyed units and the field controls.
 
 ## One integrator
 
-- The 1.1.0 release includes Union, Frontier and Free Towns (Rebels). Verify all three together before packaging.
-- The lead integrates on `integrate/playability-101` and owns publication of the verified 1.1.0 release. Every other session hands its work to the lead.
+- Verify Union, Frontier and Free Towns (Rebels) together before packaging.
+- The lead integrates on `integrate/playability-101`. Keep Holdfast local until the user explicitly authorizes a public release. Every other session hands its work to the lead.
 - The shared checkout at `/Users/iza/.t3/scratch/2026-12-12-i-wanna-create-a-rts-ec8c30e2/Siltline` belongs to the lead. It is what T3's Play and Build buttons use. Don't edit, commit, stash or reset there.
 - Start each task in your own T3 worktree. Use the lead's integration commit for dependent work.
 
-Give each independent item its own top-level Siltline thread and T3 worktree as soon as it is clear. Reuse its dedicated owner for follow-ups. Give independent experiments, including new art tools, their own thread through visual review. Keep account setup and API keys with the lead. Keep one verification team for combined builds, player scenarios, captures and performance checks in its own worktree.
+Give each independent item its own top-level Holdfast thread and T3 worktree as soon as it is clear. Reuse its dedicated owner for follow-ups. Give independent experiments, including new art tools, their own thread through visual review. Keep account setup and API keys with the lead. Only the verification team runs Unity, combined builds, player scenarios, captures and performance checks in its dedicated worktree at `/Users/iza/.t3/worktrees/Siltline/t3-play-player-qa-0ee3ac8712c0dd53`.
 
 Use OpenAI Codex exclusively for Astra, including council seats. In T3 use `providerInstanceId: "codex"`, `model: "gpt-6.3-astra"`, `options: { reasoningEffort: "ultra" }`. Never route Astra via Grok Build or Cursor. If OpenAI is unavailable, report the blocker without switching providers. GPT-6.3 Astra owns design and implementation. Use Codex for coordination, verification and standards reviews, even when a skill names Opus. Use Opus or Fable only on the user's explicit request. Gemini 4 Neon may independently challenge findings through its read-only council route.
 
@@ -27,12 +27,12 @@ During iteration use source and diff review. Run a narrow functional check only 
 
 Consolidate the evidence, rejected alternatives and outstanding risks in one final handoff per category. Flag blockers and ownership conflicts as soon as they appear.
 
-The integrator checks both the Siltline project and its parent workspace for stopped or waiting assignments, including child threads. Compare each handoff with current source. Resume useful unfinished work with one owner, or record the specific dependency and owner. Archive finished assignments and superseded attempts after confirming the replacement. Never count a stopped attempt as verification. Keep active, blocked and partially verified work open. Preserve branches and evidence. Resolve handoff recommendations against current source, archive completed threads and remove their clean worktrees. Preserve outstanding edits before removing a checkout. Keep the shared verification worktree available.
+The integrator checks both the Holdfast project and its parent workspace for stopped or waiting assignments, including child threads. Compare each handoff with current source. Resume useful unfinished work with one owner, or record the specific dependency and owner. Archive only completed assignments the user asked to close. Keep active, blocked and partially verified work open. Preserve worktrees, branches and evidence. Never count a stopped attempt as verification.
 
 ## Handing work over
 
 1. Commit finished work on your branch with a message that says what changed for the player. Never leave it uncommitted.
-2. Rebase onto the latest `main` and keep both sides' intent when resolving conflicts.
+2. Base fixes on the exact local integration commit assigned by the lead. Make `--fixup` commits on the dedicated branch.
 3. State what was and wasn't tested. Use the delegated result when it reaches the lead automatically, otherwise use `t3_thread_send`.
 4. The lead integrates the changes as they arrive and sends the combined revision to the sole verification team at the end. Share one player across scenarios. Rerun only failures and affected checks after fixes.
 
@@ -65,7 +65,7 @@ New shaders, materials or keyword combinations compile on first use and can stal
 
 ## The player uses this Mac
 
-- Never run Unity, a build or a player while a Siltline window is the frontmost app. `Tools/stage.py` waits for that. It also starts a guard that moves Unity work to background priority whenever the game is in front.
+- Never run Unity, a build or a player while a Holdfast or Siltline window is the frontmost app. `Tools/stage.py` waits for that. It also starts a guard that moves Unity work to background priority whenever the game is in front.
 - Headless runs use `-batchmode` and their own `-logFile`, under `nice -n 12`.
 - Never open a game window while the user is at the Mac: a window takes focus from whatever they're doing. Windowed scenarios (`bench`, `hitch`) wait in `siltline.py` until there has been no input for 5 minutes. Don't launch players without `-batchmode` any other way.
-- Never touch `~/Library/Logs/Siltline`, the game's window prefs (`game.siltline.vale`), or a Siltline process you did not start.
+- Never touch `~/Library/Logs/Holdfast`, `~/Library/Logs/Siltline`, the game's window prefs (`game.siltline.vale`), or a Holdfast or Siltline process you did not start.
