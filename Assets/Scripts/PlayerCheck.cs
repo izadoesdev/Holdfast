@@ -7331,12 +7331,13 @@ namespace Siltline
             Save(lens,target,"ZoomDistrict");
             Destroy(pixels);
 
+            // Save drew the two-squad card. Let the single squad draw between key down and key up.
+            if (hud.UnitDetails) field.Act(Action.ToggleUnit);
+            yield return PressKey(NumberKey(first));
+            Require(field.Selection.Count==1 && field.First==first ? null : "Number key did not select the squad for inspection");
+
             // A name on the card looks once and leaves the camera free; I rides
             // along, the wheel then zooms on that person, and panning ends it.
-            field.Selection.Clear();
-            field.Selection.Add(first);
-            if (hud.UnitDetails) field.Act(Action.ToggleUnit);
-            yield return null;
             int issued=first.Issued;
             var member=hud.ControlCenter(Action.Person,2);
             Point(mouse,member);
