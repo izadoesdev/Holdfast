@@ -215,7 +215,7 @@ namespace Siltline
                 if(muster)
                 {
                     bool hot=Hitbox(badge,Action.Base,null,i);
-                    if (hot) hint=Join(site.Name,"  /  ",StockReport(site),"  /  Click to muster here");
+                    if (hot) hint=Join(site.Name,"  /  ",StockReport(site),"  /  Locate and inspect base");
                 }
                 else if (!site.Lost && site.Type==Works.Outpost)
                     Hitbox(badge,Action.Outpost,"Manage automatic outpost teams",i);
@@ -907,8 +907,7 @@ namespace Siltline
                 if (over) hint=StructureHint(Game.Structures[line.Id]);
             }
             over|=LabelHit(target,action,id);
-            if (over && action==Action.Base) hint=Join(StockReport(Game.Sites[id]),"  /  Open orders and muster here",
-                Game.HasRally?"  /  Clears rally point":null);
+            if (over && action==Action.Base) hint=Join(StockReport(Game.Sites[id]),"  /  Inspect base and orders");
             else if (over && action==Action.Outpost)
             {
                 var post=Game.Sites[id];
@@ -1451,11 +1450,11 @@ namespace Siltline
         string StructureHint(Structure b)
         {
             string act=play.First==null ? "Select infantry for orders" :
-                play.SelectedBuilder!=null ? "Click or right-click for house orders" : "Right-click to move to door";
+                play.SelectedBuilder!=null ? "Right-click to enter / Click for orders" : "Right-click to move to door";
             if (play.HoveredWork?.Building==b)
                 act=Join(WorkLabel(play.HoveredWork)," / Shift-RMB help / Del cancel");
             else if (play.SelectedBuilder!=null && (b.Fortification<Structure.Fortified || b.Damaged))
-                act=Join("Click for orders / Alt-RMB ",b.Damaged?"repair":"fortify",Phrase(" ({0} supplies)",Structure.Price));
+                act=Join(act," / Alt-RMB ",b.Damaged?"repair":"fortify",Phrase(" ({0} supplies)",Structure.Price));
             string floor=!b.TwoStorey || b.Collapsed ? "" :
                 play.View.LookingDownstairs(b) ? " / Ground · V upstairs" :
                 play.View.LookingAtRoof(b) ? " / Rooftop · V downstairs" :

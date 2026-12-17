@@ -257,7 +257,8 @@ six walk in from the edge of the map and gather near your starting FOB.
 
 ## Building and recruiting
 
-Choose a FOB, then order infantry, ground vehicles or support units. Each FOB
+Inspect a FOB and choose **Muster here** to switch where new recruits arrive.
+Changing bases clears the rally point. Each FOB
 handles four orders in sequence and works independently. **Scheduling**
 raises that limit to five. A forward FOB adds three unit slots, or four
 with **Base annex**, and sends teams out from its own perimeter. **G** sets
@@ -774,7 +775,8 @@ is waiting for a reply. Hover to read a name and activity.
 
 ### Contested entrances
 
-Select infantry, click an ordinary building and choose **Reinforce**.
+Right-click an ordinary building with infantry selected to send them inside.
+Left-click for **Reinforce**, construction and repair options.
 The first person through the door claims the building. If the other side
 arrives, one occupant walks back through the rooms to meet them. An amber
 **!** marks the contest. Zoom in to see the balance above the doorway.

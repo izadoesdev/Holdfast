@@ -191,7 +191,7 @@ namespace Siltline
             else if (Game.Own.Depot!=Station)
             {
                 if (StationPending) Line("MUSTER",Game.DepotName,118);
-                else TextLink(new Rect(x,y+103,right-x,30),"Muster here",Action.Base,stop.Id,amber,
+                else TextLink(new Rect(x,y+103,right-x,30),"Muster here",Action.Muster,stop.Id,amber,
                     Join("Currently at ",Game.DepotName,". Select this FOB and clear the rally point."));
             }
             else if (home)

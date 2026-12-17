@@ -24,7 +24,7 @@ namespace Siltline
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         TrenchShape, Support, Aid, AidSelect, BookAid, LocateAid, RefundOnly,
-        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill
+        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -1591,10 +1591,7 @@ namespace Siltline
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value),shift);
                 else if (hit.action == Action.Outpost) Occupy(Game.Sites[hit.value].Host,fortify);
                 else if (HoveredStructure != null && (fortify || !shift || HoveredWork == null || First == null))
-                {
-                    if (fortify || First==null || Minimal || SelectedBuilder==null) Occupy(HoveredStructure,fortify);
-                    else OpenHouse(HoveredStructure);
-                }
+                    Occupy(HoveredStructure,fortify,infantryOnly:SelectedBuilder!=null);
                 else if (HoveredWork != null && First != null)
                 {
                     // Builders join a planned job; with Shift after what they are doing.
@@ -2135,21 +2132,22 @@ namespace Siltline
                 {
                     if ((uint)id>=Game.Sites.Count) break;
                     var site=Game.Sites[id];
-                    bool muster=action==Action.Base;
-                    if (site.Type!=(muster?Works.ForwardBase:Works.Outpost) || !Game.CanSupplyTo(site)) break;
-                    // Map badges still navigate. Field selections stay under the cursor.
-                    bool locate=muster && (hud.ExpandedMap || hud.OverChart(Pointer));
-                    if (!locate)
-                    {
-                        Cancel();
-                        BeginNavigation();
-                        hud.Station=site;
-                    }
-                    else if (hud.DetailsOpen) hud.Fold();
-                    if (!muster) break;
+                    bool forward=action==Action.Base;
+                    if (site.Type!=(forward?Works.ForwardBase:Works.Outpost) || !Game.CanSupplyTo(site)) break;
+                    bool locate=forward && (hud.ExpandedMap || hud.OverChart(Pointer));
+                    Cancel();
+                    BeginNavigation();
+                    if (locate) Rig.Frame(site.Position);
+                    hud.Station=site;
+                    break;
+                }
+                case Action.Muster:
+                {
+                    if (hud.StationPending) { Notify(FieldHud.WaitingForHost); break; }
+                    if (!hud.StationAvailable || (uint)id>=Game.Sites.Count || Game.Sites[id]!=hud.Station ||
+                        hud.Station.Type!=Works.ForwardBase || Game.Own.Depot==hud.Station) break;
                     var receipt=Order(new(Request.Base,value:id));
-                    Notify(receipt.Error ?? "Muster at "+site.Name);
-                    if (locate) goto case Action.LocateBase;
+                    Notify(receipt.Error ?? "Muster at "+hud.Station.Name);
                     break;
                 }
                 case Action.Tab:

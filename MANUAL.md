@@ -159,7 +159,7 @@ soldier's trench post under fire, they stay low until the pressure eases
 and then head for the latest post. Moving between separate
 trenches can take troops across open ground. To leave a trench,
 start the move on open ground. To enter an ordinary house, select
-infantry, click the house and choose **Reinforce**.
+infantry and right-click the house. Left-click it for building options.
 Press **X** to hold position and clear queued work. This cancels the
 move without interrupting recovery. A new order releases the unit.
 [More about units](README.md#watching-the-units).
@@ -273,8 +273,9 @@ reported stores and deliveries. Each order shows the supplies and
 people it needs. Hover over the row for details.
 Press **Esc** to close the panel.
 
-At a **FOB**, opening the panel sets the muster point there and clears
-your rally point. Click a vehicle to order it. Right-click its row to
+Inspecting a **FOB** leaves your rally point and orders alone. Choose
+**Muster here** to switch bases and clear the rally point. Click a vehicle
+to order it. Right-click its row to
 cancel the last matching order at that base. At your main FOB, a
 **Convoy truck** shortens the interval between supply deliveries.
 
@@ -491,7 +492,7 @@ cards. **Num** means the numeric keypad.
 | F / I | Selection | Focus the selection or follow the inspected soldier. Repeat I to cycle. |
 | J / C | Selection | Locate a separated member or regroup infantry. |
 | X | Selection | Hold position and clear queued work. |
-| Right-click | Ground or work site | Move, occupy a trench or help at a work site. |
+| Right-click | Ground, house or work site | Move, enter cover or help at a work site. |
 | Right-click | Visible enemy | Force selected units to target that soldier or vehicle. |
 | P, then left-click | Armed units | Pick a visible enemy. Esc cancels the picker. |
 | / | Armed units | Toggle hold fire without stopping movement. |

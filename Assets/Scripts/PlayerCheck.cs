@@ -1144,10 +1144,8 @@ namespace Siltline
                 }
                 float before=game.Supplies;
                 yield return HouseOrder(false);
-                Require(field.House==house && hud.HasPanelControl(Action.Reinforce,0) &&
-                    game.WorksInProgress.Count==0 && game.Supplies==before ? null : "Crew order did not open the house options for free");
-                yield return Click(mouse,hud.ControlCenter(Action.Reinforce));
-                Require(crew.Target==house.Id && game.WorksInProgress.Count==0 && game.Supplies==before?null:"Reinforcing a house was not a free hold");
+                Require(field.House==null && crew.Target==house.Id && game.WorksInProgress.Count==0 && game.Supplies==before
+                    ? null : "Right-click did not send the crew directly into free cover");
                 for (int i=0;i<950 && house.Inside<4;i++) game.Tick();
                 for (int i=0;i<150;i++) game.Tick();
                 Require(house.Inside==4?null:"Crew failed to enter");
@@ -8141,9 +8139,19 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 for (int i=0;i<8;i++) yield return null;
                 var steady=SteadyField(field);
-                yield return Click(mouse,hud.ControlCenter(Action.Base,f.Sites.IndexOf(site)));
-                Require(hud.OpenPanel==Action.Base && hud.Station==site && f.Depot==site && hud.Inset==0 ?
-                    null : $"Opening {site.Name} gave {hud.OpenPanel}, muster {f.Depot.Name}, inset {hud.Inset}");
+                int id=f.Sites.IndexOf(site);
+                var depot=f.Depot;
+                var rally=game.OpenField(Vector2.right,district:true);
+                Require(game.SetRally(rally) ? null : "Could not set an arrival point");
+                yield return Click(mouse,hud.ControlCenter(Action.Base,id));
+                Require(hud.OpenPanel==Action.Base && hud.Station==site && f.Depot==depot &&
+                    game.HasRally && game.Rally==rally && hud.Inset==0 ? null : "Base inspection changed deployment");
+                if (site!=depot)
+                {
+                    yield return Click(mouse,hud.ControlCenter(Action.Muster,id));
+                    Require(f.Depot==site && !game.HasRally ? null : "Explicit muster did not switch the base and clear rally");
+                }
+                else game.ClearRally();
                 steady(site.Name);
                 var row=hud.ControlCenter(Action.Buy,truck);
                 Require((row.x<lens.pixelWidth*.5f)==left && !hud.Exposed(new Vector3(row.x,row.y,1)) ?

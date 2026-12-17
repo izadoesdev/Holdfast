@@ -816,12 +816,16 @@ namespace Siltline
             {
                 var p=lens.WorldToScreenPoint(b.Center.World(game.Map.Natural(b.Center)+.3f));
                 if (b.Collapsed || p.z<=0 || !lens.pixelRect.Contains(p) || hud.Hit(p,out _).action!=Action.Ground) continue;
-                InputSystem.QueueStateEvent(mouse,new MouseState{position=p}.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+                if (b.Service!=null || field.StructureUnder(p)!=b) continue;
+                InputSystem.QueueStateEvent(mouse,new MouseState{position=p}.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left));
+                yield return null;
+                InputSystem.QueueStateEvent(mouse,new MouseState{position=p});
                 break;
             }
             yield return null;
             Frame(Panel.Field);
-            Check(field.House!=null,"house order menu missing");
+            Check(field.House!=null && hud.HasPanelControl(Action.Reinforce,0) && !squad.Pending,
+                "left-click missed house options or issued an order");
             Input();
             yield return null;
             var house=field.House;
