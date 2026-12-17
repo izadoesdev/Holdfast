@@ -264,7 +264,7 @@ namespace Siltline
 
         // Keep the rest of the formation clear as well as the reported leader.
         const float FireClearance=Skirmish.DangerClose+8;
-        bool CrossesFire(Vector2 from,Vector2 to,out Vector2 danger)
+        bool CrossesFire(Vector2 from,Vector2 to,out Vector2 danger,bool nearest=true)
         {
             danger=default;
             float closest=float.PositiveInfinity;
@@ -285,8 +285,9 @@ namespace Siltline
                     if (map.Routes.OpenSegment(Vector2.MoveTowards(pass,from,reach),
                         Vector2.MoveTowards(pass,to,reach),Travel.Foot)) continue;
                 }
-                closest=d;
                 danger=point;
+                if (!nearest) return true;
+                closest=d;
             }
             return closest<float.PositiveInfinity;
         }
@@ -302,7 +303,7 @@ namespace Siltline
             {
                 var dir=Turn(back,((i+1)/2)*(i%2==0 ? 45 : -45));
                 var at=own.Size.Clamp(danger+dir*FireReach);
-                if (map!=null && !Ground(at,start,out at) || CrossesFire(from,at,out _) || ArmourCovers(at)) continue;
+                if (map!=null && !Ground(at,start,out at) || CrossesFire(from,at,out _,nearest:false) || ArmourCovers(at)) continue;
                 return at;
             }
             return from;
@@ -344,7 +345,7 @@ namespace Siltline
                 float angle=i==0 ? 0 : (i<=2 ? 45 : 75)*(i%2==0 ? 1 : -1);
                 var at=own.Size.Clamp(town.Center+Turn(back,angle)*(wide ? WideReach : 12));
                 if (map!=null && !Ground(at,start,out at) || failed.HasValue && SameGoal(at,failed.Value) ||
-                    CrossesFire(from,at,out _) ||
+                    CrossesFire(from,at,out _,nearest:false) ||
                     (wide ? ArmourCovers(at) : !OpenStation(town,at,null))) continue;
                 var mid=Vector2.Lerp(from,at,.5f);
                 float score=-(Danger(at)+Danger(mid))*25-Mathf.Abs(angle)*.12f;

@@ -597,8 +597,10 @@ namespace Siltline
                 {
                     if (towns.Count>0 && g.Ready && g.OnMission && g.Role==Role.Mortar)
                     {
-                        mortarWarnings.Add(g.MissionTarget);
-                        if (g.MissionAim!=g.MissionTarget) mortarWarnings.Add(g.MissionAim);
+                        // Share identical points for this decision only. Each crew expires independently.
+                        if (!mortarWarnings.Contains(g.MissionTarget)) mortarWarnings.Add(g.MissionTarget);
+                        if (g.MissionAim!=g.MissionTarget && !mortarWarnings.Contains(g.MissionAim))
+                            mortarWarnings.Add(g.MissionAim);
                     }
                     if (g.Ready && g.Garrison>=0) Claim(g,g.Garrison);
                     if (g.Ready && g.Target>=0 && (g.Pending || g.EnRoute || towns.Count>0 && g.Order==Intent.Garrison && !StalledEntry(g)))

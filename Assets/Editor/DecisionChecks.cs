@@ -435,6 +435,7 @@ namespace Siltline.Editor
             ai.Think(desk,1,false);
             Require(ai.Orders.Exists(d=>d.Group==g.Id && d.Point==town.Center),"No incoming section on a clear flag");
             ReportMove(g,1,town.Center);
+            var far=Register(desk,field,Role.Mortar,vale.home,2);
             var mortar=Register(desk,field,Role.Mortar,vale.home,2);
             var target=town.Center+Vector2.right*100;
             var aim=town.Center-Vector2.up*65;
@@ -442,6 +443,9 @@ namespace Siltline.Editor
             var warning=new RollCall(mortar,3);
             ai.Think(desk,4,false);
             Require(!ai.Orders.Exists(d=>d.Group==g.Id),"A hidden correction changed the approach");
+            // Both warnings cross the march. Only staging behind the nearer aim allows progress.
+            far.Mission=new FireMission { Target=town.Center };
+            desk.Receive(new RollCall(far,5),5);
             desk.Receive(warning,5);
             ai.Think(desk,5,false);
             var stop=ai.Orders.Find(d=>d.Group==g.Id);
@@ -452,6 +456,8 @@ namespace Siltline.Editor
             ReportMove(g,5,stop.Point);
             g.Position=stop.Point;
             g.EnRoute=false;
+            far.Mission=null;
+            desk.Receive(new RollCall(far,6),6);
             mortar.Mission=null;
             ai.Think(desk,205,false);
             Require(!ai.Orders.Exists(d=>d.Group==g.Id),"Relief moved before the ceasefire reached the desk");
@@ -514,13 +520,18 @@ namespace Siltline.Editor
             Require(!ai.Orders.Exists(d=>d.Group==g.Id),"A hidden correction reopened the detour");
             Correct(204,target);
             Approach(205);
+            var second=Register(desk,field,Role.Mortar,vale.home,205);
+            second.Mission=new FireMission { Target=target, Offset=aim-target };
+            desk.Receive(new RollCall(second,206),206);
             int expires=205+CommandPost.Expiry;
             Review(expires-1);
             Require(!ai.Orders.Exists(d=>d.Group==g.Id),"The gate warning expired early");
             Review(expires);
-            Approach(expires+1);
-            ReportMove(g,expires+1,from+Vector2.right*32);
-            Correct(expires+202,target);
+            Require(!ai.Orders.Exists(d=>d.Group==g.Id),"One expired report cleared another crew's identical aim");
+            Review(expires+1);
+            Approach(expires+2);
+            ReportMove(g,expires+2,from+Vector2.right*32);
+            Correct(expires+203,target);
             Require(g.EnRoute && !ai.Orders.Exists(d=>d.Group==g.Id),"A reopened detour displaced a newer player run");
         }
 
