@@ -782,8 +782,10 @@ namespace Siltline
                 float best=float.MaxValue;
                 for(int attempt=0;attempt<52;attempt++)
                 {
+                    int penalty=attempt*2;
+                    if (penalty>=best) break;
                     var candidate=Candidate(attempt,point,length,height,rise,bounds);
-                    float cost=(candidate.center-now).magnitude+attempt*2;
+                    float cost=(candidate.center-now).magnitude+penalty;
                     // A margin, so the new place is not lost again a moment later.
                     if (cost<best && Clear(Grow(candidate,action==Action.Unit?22:12))) { best=cost; chosen=attempt; }
                 }
