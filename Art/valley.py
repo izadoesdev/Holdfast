@@ -449,7 +449,7 @@ class Plant(Cards,Model):
 
     def export(self,material):
         grove_sheet()
-        if self.name=="Brush" and reviewed_brush(self.parts):
+        if reviewed_plant(self):
             group = bpy.data.collections.new(self.name)
             bpy.context.scene.collection.children.link(group)
             for part in self.parts:
@@ -518,7 +518,7 @@ def crown(model,tile,radius,base,variant=""):
     h=max(v[1] for v in source.verts)
     m=Foliage(name+"_LOD2",(0,0,0),GROVE)
     model.parts.append(m)
-    m.pipe((0,-.35,0),(.1,h*.9,0),.21,"birch" if tile=="gold" else "bark",.055,n=4)
+    m.pipe((0,-.35,0),(.1,h*.9,0),.21,"bark",.055,n=4)
     rnd=Random(name)
     needle=tile in ("fir","spruce")
     layers=7 if needle else 11
@@ -684,21 +684,27 @@ def aspen(k):
                 if j%2==0:
                     m.frond(base,top,(-.27*dz,.51,.27*dx),tint)
     m=Plant("Aspen"+str(k),build)
-    crown(m,"gold" if k else "aspen",2.41 if k else 3.03,3.63 if k else 3.29)
-    for name in (("Copper",) if k else ("Willow","Blossom")):
-        alternative(m,name,lambda part,fine: broadleaf(part,fine,name))
     if k:
-        crown(m,"bronze",3.18,5.13,"Copper")
+        gold, copper = distant_cards(m, "_LOD2", "_Copper_LOD2")
+        m.parts.append(gold)
+        alternative(m,"Copper",lambda part,fine: broadleaf(part,fine,"Copper"))
+        m.parts.append(copper)
     else:
+        crown(m,"aspen",3.03,3.29)
+        for name in ("Willow","Blossom"):
+            alternative(m,name,lambda part,fine: broadleaf(part,fine,name))
         crown(m,"drape",3.93,1.56,"Willow")
         crown(m,"orchard",3.18,3.39,"Blossom")
     return m
 
 
-BRUSH_LIBRARY = ROOT/"Art"/"Brush.blend"
+REVIEWED_PLANTS = {
+    "Brush": (ROOT/"Art"/"Brush.blend", "faad5eb26aad27baef1e5c6daa2373a25e8b9197169e7fe3d013f2a3cb18d873"),
+    "Aspen1": (ROOT/"Art"/"Aspen.blend", "82510624c3eada05d8eb0afc70ea3a0fe102b6caafa2e55e27e2fae277d77695"),
+}
 
 
-class BrushCards(Foliage):
+class AuthoredCards(Foliage):
     """Keep the two sides separate. The closed-mesh loader welds coincident points."""
     def __init__(self, obj):
         super().__init__(obj.name, (0,0,0), GROVE)
@@ -722,36 +728,40 @@ class BrushCards(Foliage):
         return obj
 
 
-def distant_brush():
-    names = ("Brush_LOD1", "Brush_Briar_LOD1")
-    with bpy.data.libraries.load(str(BRUSH_LIBRARY), link=True) as (available, source):
+def distant_cards(model, *suffixes):
+    library, _ = REVIEWED_PLANTS[model.name]
+    names = [model.name+suffix for suffix in suffixes]
+    with bpy.data.libraries.load(str(library), link=True) as (available, source):
         missing = set(names).difference(available.objects)
         if missing:
-            raise ValueError(f"{BRUSH_LIBRARY}: missing {sorted(missing)}")
-        source.objects = list(names)
+            raise ValueError(f"{library}: missing {sorted(missing)}")
+        source.objects = names
     try:
         for obj in source.objects:
             bpy.context.scene.collection.objects.link(obj)
         graph = bpy.context.evaluated_depsgraph_get()
-        return [BrushCards(obj.evaluated_get(graph)) for obj in source.objects]
+        return [AuthoredCards(obj.evaluated_get(graph)) for obj in source.objects]
     finally:
         bpy.data.libraries.remove(source.objects[0].library)
 
 
-def reviewed_brush(parts):
+def reviewed_plant(model):
     """Preserve the approved custom normals only while the entire bake is unchanged."""
-    target = MODELS/"Brush.fbx"
+    if model.name not in REVIEWED_PLANTS:
+        return False
+    library, expected = REVIEWED_PLANTS[model.name]
+    target = MODELS/f"{model.name}.fbx"
     if not target.is_file():
         return False
-    digest = sha256(BRUSH_LIBRARY.read_bytes())
-    for p in parts:
+    digest = sha256(library.read_bytes())
+    for p in model.parts:
         if not isinstance(p, Cards):
             return False
         data = (p.name, p.atlas.name, p.pivot, p.verts, p.faces, p.uvs, p.smooth,
                 sorted(p.cards), sorted(p.bowed), getattr(p,"normals",()))
         digest.update(json.dumps(data, default=list, allow_nan=False).encode())
     digest.update(target.read_bytes())
-    return digest.hexdigest()=="faad5eb26aad27baef1e5c6daa2373a25e8b9197169e7fe3d013f2a3cb18d873"
+    return digest.hexdigest()==expected
 
 
 def brush():
@@ -791,7 +801,7 @@ def brush():
     build(m)
     flowering=Foliage("Brush_Briar",(0,0,0),GROVE)
     briar(flowering)
-    far,far_briar=distant_brush()
+    far,far_briar = distant_cards(m, "_LOD1", "_Briar_LOD1")
     m.parts.extend((far,flowering,far_briar))
     return m
 
