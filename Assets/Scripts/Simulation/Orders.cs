@@ -1045,12 +1045,16 @@ namespace Siltline
             if (!Of(job.Side).Works.Contains(job)) return false;
             bool sent = false;
             foreach (var g in builders)
-            {
-                if (g.Side!=job.Side || !Orderable(g) || !job.Plan.CanBuild(g.Role) || (g.Role == Role.Mole && (job.Building!=null || job.Plan.Rate(Role.Mole,job.Progress) <= 0))) continue;
-                Assign(Team(g),job,queue);
-                sent = true;
-            }
+                if (g.Side==job.Side && Orderable(g)) sent|=Help(job,Team(g),queue);
             return sent;
+        }
+
+        bool Help(Assignment job,Section crew,bool queue)
+        {
+            if (!job.Plan.CanBuild(crew.Role) || crew.Role==Role.Mole &&
+                (job.Building!=null || job.Plan.Rate(Role.Mole,job.Progress)<=0)) return false;
+            Assign(crew,job,queue);
+            return true;
         }
 
         // The planned job under a point, for helping or cancelling it.
@@ -1382,6 +1386,12 @@ namespace Siltline
                     if (d < nearest) { nearest = d; best = s; }
                 }
                 if (best != null) Send(best,job);
+                else if (!claimed && Planner(f)?.SpareBuilder(desk,Ticks,focus) is Group spare)
+                {
+                    var helper=teams[spare.Id];
+                    if (Available(helper) && helper.Queue.Count==0 && !helper.Deferred(job,Ticks))
+                        Help(job,helper,false);
+                }
             }
         }
 

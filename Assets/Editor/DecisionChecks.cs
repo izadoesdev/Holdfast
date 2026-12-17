@@ -98,6 +98,7 @@ namespace Siltline.Editor
             VacatedHouse(vale,field);
             TownEngineering(vale,field);
             ForwardWorks(vale,field);
+            LostBuilders(vale);
             ObjectiveArrival(vale,field,false);
             ObjectiveArrival(vale,field,true);
             ObjectiveCosts(vale,field);
@@ -924,6 +925,37 @@ namespace Siltline.Editor
             var replacement=Plan();
             Require(replacement.Type==Works.ForwardBase && town.Contains(replacement.Point),
                 "The lost forward base was never restored at the recovered town");
+        }
+
+        static void LostBuilders(Vale vale)
+        {
+            var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl));
+            var force=game.Rival;
+            var desk=game.ResidentDesk;
+            var town=game.Towns[2];
+            for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
+            force.Supplies=400;
+            force.Personnel=20;
+            force.Sites.Add(new Site { Type=Works.ForwardBase,Side=-1,Position=town.Center,Lost=true });
+            force.Count=force.Slots;
+            var crew=game.Teams(-1).Find(s=>s.Role==Role.Engineer);
+            var rifle=desk.Units.Find(g=>g.Role==Role.Line);
+            foreach (var p in crew.People) p.Health=Condition.Dead;
+            crew.Wiped=true;
+            desk.Receive(new RollCall(crew,1),1);
+            foreach (var g in desk.Units)
+                if (g.Role==Role.Mole) g.ApplyOrder(new OrderDetails { Kind=Intent.Hold },g.Position);
+            var start=rifle.Position;
+            rifle.Position=town.Center;
+            Require(game.Resident.SpareBuilder(desk,1,force.Yard)==null,"The only flag guard left to rebuild");
+            rifle.Position=start;
+            --force.Count;
+            Require(game.Resident.SpareBuilder(desk,1,force.Yard)==null,"A spare rifle section replaced a recruitable engineer");
+            ++force.Count;
+            var site=game.FindSite(force,Works.ForwardBase,force.Yard,0,20);
+            Require(site.HasValue && game.BuildLinked(force,Works.ForwardBase,site.Value,0).Success &&
+                rifle.PendingWork?.Type==Works.ForwardBase && rifle.Order==Intent.Work,
+                "Losing a forward base and the last engineer at capacity left the replacement unstaffed");
         }
 
         static void TownArrival(Vale vale,Battlefield field)

@@ -1071,6 +1071,31 @@ namespace Siltline
             return false;
         }
 
+        // Automatic dispatch normally leaves rifle sections alone. If a lost
+        // base also took the last crew slot, they can build its replacement.
+        internal Group SpareBuilder(CommandPost reports,int tick,Vector2 point)
+        {
+            if (towns.Count==0) return null;
+            foreach (var job in own.Queue)
+                if (job.Role is Role.Engineer or Role.Specialist) return null;
+            if (own.Count+own.Reserved<own.Slots && ReinforcementBase()>=0 && own.CanRecruit(Role.Engineer) &&
+                own.Personnel>=Profile.Roster[(int)Role.Engineer].Personnel && own.Supplies>=own.UnitCost(Role.Engineer)) return null;
+            Group best=null;
+            float nearest=float.PositiveInfinity;
+            foreach (var g in reports.Units)
+            {
+                if (g.Role is Role.Engineer or Role.Specialist && g.Ready && g.Party<0) return null;
+                if (g.Role is not (Role.Line or Role.Guard) || g.Pending || g.EnRoute || g.Entry.Active ||
+                    !CanRelieve(g,tick) || NeedsRest(g) || g.UnderFire || g.Contact || g.RecentFire(tick) ||
+                    g.Posted && !ReportedTask(g,out _) || UnrelievedTown(g,reports,tick)>=0) continue;
+                float distance=(g.Position-point).sqrMagnitude;
+                if (distance>=nearest) continue;
+                best=g;
+                nearest=distance;
+            }
+            return best;
+        }
+
         // A gun pit at a quiet flag we hold, the most exposed first, on the
         // side facing the other yard, where the flag's guard can man it.
         // Only public flags and our own reports decide where.
@@ -1083,7 +1108,7 @@ namespace Siltline
                 if (g.Role is Role.Engineer or Role.Specialist && g.Ready && g.Party<0 && !g.Busy &&
                     g.ReportedAt>=0 && now-g.ReportedAt<CommandPost.Expiry && g.AvailableForWork(now) && !Engaged(g,now))
                 { builder=true; break; }
-            if (!builder) return false;
+            if (!builder && SpareBuilder(desk,now,home)==null) return false;
             var enemy=own.Size.Mirror(home);
             int choice=-1;
             float best=float.PositiveInfinity;
@@ -1122,7 +1147,8 @@ namespace Siltline
         // replacement buildings. Never count a queued building as operational.
         bool ExpandServices(float minutes,bool full,bool hasArmour)
         {
-            if (now<nextExpansion || own.Works.Count!=0 || roster[(int)Role.Engineer]==0) return false;
+            if (now<nextExpansion || own.Works.Count!=0 ||
+                roster[(int)Role.Engineer]==0 && SpareBuilder(desk,now,home)==null) return false;
             Works type;
             var anchor=home;
             if (full && own.Slots<20) type=Works.Bunkhouse;
