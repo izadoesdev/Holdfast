@@ -29,8 +29,8 @@ namespace Siltline
         readonly List<(Vector2 a,Vector2 b)>[] walls;
         static int GridMask(Travel mode) => mode==Travel.Foot ? (int)mode|WallCenter : (int)mode;
         readonly ushort[] trunks, obstacles;
-        readonly Frontier immediate;
-        Frontier foot;
+        Frontier immediate, foot;
+        Frontier Immediate => immediate ??= new Frontier(this);
         readonly int[] modeRevision = { 0, 0 };
         // Foot and wheel ground in blocks (see Pieces): which areas connect, and
         // the way round obstacles that steers a long search.
@@ -55,7 +55,6 @@ namespace Siltline
             walls=new List<(Vector2,Vector2)>[Blocks];
             trunks=new ushort[count];
             obstacles=new ushort[count];
-            immediate=new Frontier(this);
             layers=new[] { new Pieces(this,GridMask(Travel.Foot)), new Pieces(this,(int)Travel.Wheel) };
         }
         // Grid cells a tick may expand on optional replanning (a route someone is
@@ -71,7 +70,12 @@ namespace Siltline
         internal int WalkSlice { get; private set; } = FootBudget;
         internal int FootSpent { get; private set; }
         readonly Queue<(Person walker,int request,Battlefield map)> waiting = new();
-        internal void PrepareFoot() => foot ??= new Frontier(this);
+        // Warm both searches on the live field. A reachability-only map needs neither.
+        internal void PrepareFoot()
+        {
+            _=Immediate;
+            foot ??= new Frontier(this);
+        }
 
         public void NewTick(int tick=0,int participants=0)
         {
@@ -586,7 +590,7 @@ namespace Siltline
                     path.AddRange(leg.path);
                     return true;
                 }
-            if (PlanExact(from,to,Travel.Wheel,path,immediate,false)!=true) return false;
+            if (PlanExact(from,to,Travel.Wheel,path,Immediate,false)!=true) return false;
             var saved=yardLegs[nextYardLeg].path ?? new List<Vector2>(path.Count);
             saved.Clear();
             saved.AddRange(path);
@@ -798,7 +802,7 @@ namespace Siltline
                 // once and a way round them is steered like any other route.
                 touched=temporary.Count>0;
                 foreach (int cell in temporary) layer.Touch(cell);
-                if (PlanExact(start,goal,mode,result,immediate,mode==Travel.Foot)!=true) return false;
+                if (PlanExact(start,goal,mode,result,Immediate,mode==Travel.Foot)!=true) return false;
                 // Search can leave the last cell centre just before the exact
                 // stop. Only bypass it if the approach is clear on this grid.
                 int bend=result.Count-2;
@@ -912,7 +916,7 @@ namespace Siltline
         public bool Plan(Vector2 from, Vector2 to, Travel mode, List<Vector2> path, bool exact=false)
         {
             var end=to;
-            if (exact || Nearest(to,mode,out end)) return PlanExact(from,end,mode,path,immediate,false)==true;
+            if (exact || Nearest(to,mode,out end)) return PlanExact(from,end,mode,path,Immediate,false)==true;
             path.Clear();
             return false;
         }
@@ -922,7 +926,7 @@ namespace Siltline
         bool FootSpare => waiting.Count==0 && FootSpent<WalkSlice;
         internal bool TryFootDetour(Vector2 from,Vector2 to,List<Vector2> path)
         {
-            if (FootSpare) return PlanExact(from,to,Travel.Foot,path,immediate,true)==true;
+            if (FootSpare) return PlanExact(from,to,Travel.Foot,path,Immediate,true)==true;
             path.Clear();
             return false;
         }
