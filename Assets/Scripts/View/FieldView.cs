@@ -1896,7 +1896,7 @@ namespace Siltline
                 f=groups[id][slot];
             }
             else if (!sightings.TryGetValue(id,out f)) return tip;
-            else if (f.SeenAt!=Time.frameCount) return tip=RecordedLaunch(shot,f.Vehicle,f.Departures);
+            else if (f.SeenAt!=Time.frameCount || f.SeenPass!=wearPass) return tip=RecordedLaunch(shot,f.Vehicle,f.Departures);
             if (f==null || slot<0) return tip;
             var samples=f.Departures ??= new (int,Vector3)[Shot.RetentionTicks+1];
             ref var saved=ref samples[shot.Tick%samples.Length];

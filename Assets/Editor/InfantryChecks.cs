@@ -1071,12 +1071,25 @@ namespace Siltline.Editor
                 helper.Position=helper.Previous=center+Vector2.right;
                 Frame(center);
                 Check(OnHelper(helper),"returning helper did not restore the carried patient");
+                // All three displays share Unity's frame number. The hidden pass must
+                // neither read the old rifle tip nor reserve its slot for another shot.
+                var observedShot=new Shot(default,default,-1,game.Ticks,false,true,Weapon.Rifle,
+                    Strike.Ground,squad[1].Key,slot:squad[1].Slot);
+                var wrappedShot=new Shot(default,default,-1,game.Ticks+Shot.RetentionTicks+1,false,true,
+                    Weapon.Rifle,Strike.Ground,squad[1].Key,slot:squad[1].Slot);
+                var observedTip=view.LaunchPoint(observedShot);
+                Check(observedTip!=observedShot.Muzzle,"missing revealed rifle tip");
                 view.RevealEnemies=false;
                 Frame(center);
                 Check(!Drawn(carried),"direct sight reused a helper from reveal");
+                Check(!view.InSight.Contains(squad[1].Key) && view.LaunchPoint(observedShot)==observedShot.Muzzle &&
+                    view.LaunchPoint(wrappedShot)==wrappedShot.Muzzle,"same-frame sight loss exposed a rifle tip");
                 view.RevealEnemies=true;
                 Frame(center);
                 Check(OnHelper(helper),"returning to reveal lost the carried patient");
+                Check(view.LaunchPoint(observedShot,null,out var seenTip)==observedTip &&
+                    seenTip!=observedShot.Muzzle && view.LaunchPoint(wrappedShot)==seenTip,
+                    "reacquired rifle lost its original departure or reused a hidden sample");
 
                 // The patient is still tracked while the helper is out of sight.
                 // A halt there must land at the new point, never the old shoulder.
