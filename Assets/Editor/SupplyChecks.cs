@@ -890,13 +890,15 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
-            var (_,post)=Network(game,f,PostRoster.Empty);
+            var (_,post)=Network(game,f,PostRoster.Empty,beyondFob:true);
             var roads=game.Map.Routes;
             // Approach from the opposite side of the outpost to the home yard.
-            var park=post.Position+Vector2.right*36;
-            Require(roads.Cruise(park,post.Position+Vector2.right*10,avoidTrench:true),"outpost approach is obstructed");
+            var outward=Vector2.right*Mathf.Sign(post.Position.x-f.Yard.x);
+            var open=post.Position+outward*10;
+            var park=post.Position+outward*36;
+            Require(roads.Cruise(park,open,avoidTrench:true),$"Blocked outpost approach from {park} to {open}");
             var carrier=game.StageCheck(1,Role.Hauler,park);
-            carrier.Leader.Facing=Vector2.left;
+            carrier.Leader.Facing=-outward;
             carrier.Reserve=carrier.Capacity;
             var truck=game.Groups[carrier.Id];
             var bays=new List<Vector2>();
@@ -906,7 +908,7 @@ namespace Siltline.Editor
             Require(game.AssignSupply(truck,f.Sites[0],post)==null,"supply order refused");
             var line=game.SupplyFor(truck);
             for (int t=0;t<400 && line.Bay==null;t++) game.Tick();
-            Require(line.Bay==post.Position+Vector2.right*10 && roads.BayTaken(line.Bay.Value,null),
+            Require(line.Bay==open && roads.BayTaken(line.Bay.Value,null),
                 $"truck missed the open face of the outpost from {park}: {line.Bay} / {line.Status}");
             var chosen=line.Bay.Value;
 
@@ -947,17 +949,20 @@ namespace Siltline.Editor
 
         internal static (Site fob,Site post) Network(Skirmish game,Force f) => Network(game,f,PostRoster.Infantry);
 
-        static (Site fob,Site post) Network(Skirmish game,Force f,PostRoster watch,Vector2? near=null)
+        static (Site fob,Site post) Network(Skirmish game,Force f,PostRoster watch,bool beyondFob=false)
         {
             var fob=game.Prebuild(f,Works.ForwardBase);
-            // A forward post, clear of the yard's loading road.
+            Require(fob!=null,"no room for a forward base");
+            // The closest supply base depends on which side of the yard has room for the FOB.
+            var near=beyondFob ? f.Yard+(fob.Position-f.Yard).normalized*50 : f.Yard+new Vector2(f.Side*50,8);
             float yaw=f.Side>0 ? 0 : 180;
-            var spot=game.FindSite(f,Works.Outpost,near ?? f.Yard+new Vector2(f.Side*50,8),yaw,4);
+            var spot=game.FindSite(f,Works.Outpost,near,yaw,4);
             Require(spot.HasValue,"no room for an outpost");
             game.Complete(new Assignment { Type=Works.Outpost, Side=f.Side, Start=spot.Value, End=spot.Value, Yaw=yaw, Watch=watch });
             var post=f.Sites[f.Sites.Count-1];
-            Require(fob!=null && post!=null && post.Type==Works.Outpost && post.Host!=null,"no room for a FOB and an outpost");
+            Require(post!=null && post.Type==Works.Outpost && post.Host!=null,"no room for an outpost");
             Require(post.Parent!=null && fob.Parent==f.Sites[0],"sites not linked to the main FOB");
+            if (beyondFob) Require(post.Parent==fob,$"Post at {post.Position} linked to {post.Parent.Position} instead of FOB at {fob.Position}");
             return (fob,post);
         }
 
@@ -1597,8 +1602,7 @@ namespace Siltline.Editor
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
             // The radio order follows the exit walk. The main FOB starts that walk at the map edge.
-            var (fob,post)=Network(game,f,PostRoster.Infantry,f.Yard+Vector2.down*50);
-            Require(post.Parent==fob,"recovery watch needs a forward dispatch base");
+            var (fob,post)=Network(game,f,PostRoster.Infantry,beyondFob:true);
             game.SetPriority(fob,Urgency.Paused); // Keep delivery credits out of the refund balance.
             f.Supplies=600;
             f.Personnel=30;
