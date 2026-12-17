@@ -1520,6 +1520,7 @@ namespace Siltline.Editor
                         location,0,4,game.Map.Routes,game.Map.Yard));
                     var room=game.Map.Structures[^1];
                     var sentries=model=="MGNest" ? new[]{(2117,false),(2340,true),(2494,false)} :
+                        model=="Outpost" ? new[]{(2494,false),(2117,false)} :
                         new[]{(2117,false),(2494,false)};
                     foreach (var (key,launcher) in sentries)
                     {
@@ -1529,22 +1530,44 @@ namespace Siltline.Editor
                         var guard=unit.People[0]=new Person("Lookout",unit,room.Door,key,0);
                         Check(guard.Hold(game.Map,room,1),"window order refused");
                         for (int tick=1;tick<=200 && !guard.AtPost;tick++) guard.Step(game.Map,tick);
-                        Check(guard.AtPost && guard.Post==0,"missing lookout");
+                        Check(guard.AtPost && guard.Post==0 && room.Holders[0]==guard,"missing lookout");
                         guard.Previous=guard.Position;
                         guard.Facing=room.Facing(guard.Post);
                         var contact=launcher ? game.StageCheck(-1,Role.IFV,room.Center+guard.Facing*20).Leader : target;
                         contact.Position=guard.Aperture+guard.Facing*20;
-                        guard.Acquire(contact,game.Ticks);
+                        if (model=="Outpost")
+                        {
+                            contact.Facing=-guard.Facing;
+                            contact.Stance=Stance.Stand;
+                            Check(Mathf.Abs(game.Map.Natural(guard.Position)-game.Map.Natural(contact.Position))>.2f &&
+                                new Look(guard,game.Ticks).Sees(game.Map,contact) &&
+                                new Look(contact,game.Ticks).Sees(game.Map,guard),"sloping ring notch blocked sight");
+                            guard.See(contact,game.Ticks);
+                            guard.Cover(game.Ticks);
+                        }
+                        else guard.Acquire(contact,game.Ticks);
                         reports.People[0]=new PersonReport(guard,game.Ticks);
                         Frame(room.Center);
                         var lookout=BodyAt(view.Member(reports,0));
-                        Check(lookout && Drawn(lookout),"aiming lookout hidden");
+                        Check(lookout && Drawn(lookout),"lookout hidden");
                         var partsAtPost=lookout.GetComponentsInChildren<Transform>();
                         var rifle=Array.Find(partsAtPost,t=>t.name=="Prop");
                         var glove=Array.Find(partsAtPost,t=>t.name=="HandL");
-                        var grip=FieldView.GripPoint(rifle,glove);
                         var feet=lookout.position;
                         float Muzzle() => FieldView.PropTip(guard.MemberRole,rifle).y-feet.y;
+                        void Watching()
+                        {
+                            Check(guard.Exposed && guard.Target==null && lookout.position==feet &&
+                                Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f,
+                                $"lookout {key} lost the notch without a target at {Muzzle():F3} m");
+                        }
+                        if (model=="Outpost")
+                        {
+                            Watching();
+                            guard.Acquire(contact,game.Ticks);
+                            for (int frame=0;frame<12;frame++) Frame(room.Center,.05f);
+                        }
+                        var grip=FieldView.GripPoint(rifle,glove);
                         void Aligned()
                         {
                             Check(Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f && lookout.position==feet &&
@@ -1567,8 +1590,10 @@ namespace Siltline.Editor
                         {
                             var origin=room.PortOrigin(guard.Post);
                             float deck=game.Map.Natural(origin)+LandingSurface.Boards;
+                            var muzzle=game.StageShot(guard,contact).Muzzle;
                             Check(game.Map.CutWeight(origin)>=Battlefield.TrenchFloor &&
-                                Mathf.Abs(feet.y-deck)<.01f && Mathf.Abs(game.Map.SightBase(origin,room)-deck)<.01f,
+                                Mathf.Abs(feet.y-deck)<.01f && Mathf.Abs(game.Map.SightBase(origin,room)-deck)<.01f &&
+                                muzzle.Ground()==origin && Mathf.Abs(muzzle.y-(feet.y+Muzzle()))<.08f,
                                 "guard or rifle missed the ring boards");
                         }
                         else if (room.CrewWork)
@@ -1582,6 +1607,13 @@ namespace Siltline.Editor
                                 $"{model} flash missed the crew's firing point");
                         }
                         guard.FireUntil=0;
+                        if (model=="Outpost")
+                        {
+                            guard.DropContact(game.Ticks);
+                            guard.Cover(game.Ticks);
+                            for (int frame=0;frame<12;frame++) Frame(room.Center,.05f);
+                            Watching();
+                        }
                         guard.Ducked=true;
                         for (int frame=0;frame<16;frame++) Frame(room.Center,.05f);
                         Check(Muzzle()<room.PortHeight(guard.Post)-.08f,"duck left a rifle in the slit");
@@ -1594,6 +1626,12 @@ namespace Siltline.Editor
                             Check(lookout.position.Ground()==room.Post(0) && guard.Gunner!=launcher,
                                 "crew change or duck moved the centre operator");
                             Aligned();
+                        }
+                        if (model=="Outpost" && key==2494)
+                        {
+                            guard.ResolveInjury(game.Map,true,1,game.Ticks,Vector2.right);
+                            Frame(room.Center);
+                            Check(guard.Health==Condition.Unable && room.Holders[0]==guard,"wound released an occupied post");
                         }
                         guard.Eject(game.Map);
                         Frame(farm.Center);
@@ -1709,7 +1747,12 @@ namespace Siltline.Editor
             var start=new Vector2(25.5f,139.5f);
             var goal=start+Vector2.up*78;
             Footwork(new Battlefield(flat),start);
+            // Give the rotated outpost and its approach a continuous grade.
+            for (int z=334;z<=386;z++)
+            for (int x=184;x<=236;x++)
+                flat.levels[z*(flat.Size.Width+1)+x]=3*(x-210)+4*(z-360);
             FirstView(flat,start+Vector2.right*25);
+            Array.Clear(flat.levels,0,flat.levels.Length);
             SmokeBreaks(flat,start);
             Kit(flat,start);
             Injuries(flat,start);

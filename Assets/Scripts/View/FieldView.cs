@@ -403,7 +403,8 @@ namespace Siltline
             public LiveContact Contact;
             public ActionBeat Action;
             public Carriage MotionDetail;
-            public bool Gesturing => ReachWeight>0 || Hit.Active || MotionDetail.Detail>0 || Helping || Carry!=null;
+            public bool RaisedPort => WindowBlend && PortLift>.001f;
+            public bool Gesturing => ReachWeight>0 || RaisedPort || Hit.Active || MotionDetail.Detail>0 || Helping || Carry!=null;
             public Individual Person;
             public Footwork Feet;
             public DistantMotion Distant;
@@ -3088,7 +3089,7 @@ namespace Siltline
                 // Ordinary breathing and attention touch only spine through
                 // head. A gesture or a fall owns the whole upper chain.
                 swinging=f.MotionDetail.ArmSwing.sqrMagnitude>.0025f;
-                saved=f.ReachWeight>0 || f.SmokeWeight>0 || f.Hit.Active || f.Contact.Arms || f.Helping ||
+                saved=f.ReachWeight>0 || f.RaisedPort || f.SmokeWeight>0 || f.Hit.Active || f.Contact.Arms || f.Helping ||
                     f.MotionDetail.Support>0 || f.MotionDetail.Tow>0 || swinging ? Bones.Length : 4;
                 // The imported take includes a generic passenger. Keep its
                 // moving anchor, but never draw a second person, even on fade.
@@ -3109,6 +3110,9 @@ namespace Siltline
                 var prop=Bones[Bones.Length-1];
                 if (saved==Bones.Length) position=prop.localPosition;
                 for (int i=0;i<saved;i++) before[i]=Bones[i].localRotation;
+                // PortLift already fades with Rise, including a lookout with no target.
+                var shift=f.RaisedPort ? Vector3.up*f.PortLift : Vector3.zero;
+                float weight=1;
                 if (Tall!=null && f.ReachWeight>0)
                 {
                     float w=Mathf.SmoothStep(0,1,f.ReachWeight);
@@ -3147,18 +3151,15 @@ namespace Siltline
                         Hold(f,5,prop.TransformPoint(Tall.LeftGrip));
                         Hold(f,9,prop.position);
                     }
-                    if (f.WindowBlend)
+                    // Keep a personal launcher beside the mounted grips, opposite the feed box.
+                    if (f.WindowBlend && f.MountSide!=Vector3.zero)
                     {
-                        var shift=Vector3.up*f.PortLift;
-                        // Keep a personal launcher beside the mounted grips, opposite the feed box.
-                        if (f.MountSide!=Vector3.zero)
-                        {
-                            float across=Vector3.Dot(prop.position-f.DisplayPoint,f.MountSide);
-                            shift+=f.MountSide*(Mathf.Clamp(.23f-across,0,.35f)*f.Rise);
-                        }
-                        if (shift!=Vector3.zero) SupportArms(f,Bones,ElbowCentre(Bones)+shift,w,grounded:false);
+                        float across=Vector3.Dot(prop.position-f.DisplayPoint,f.MountSide);
+                        shift+=f.MountSide*(Mathf.Clamp(.23f-across,0,.35f)*f.Rise);
+                        weight=w;
                     }
                 }
+                if (Tall!=null && shift!=Vector3.zero) SupportArms(f,Bones,ElbowCentre(Bones)+shift,weight,grounded:false);
                 if (f.MotionDetail.Detail>0) f.MotionDetail.Apply(f,Bones);
                 if (swinging) SettleArms(f,prop);
                 if (f.SmokeWeight>0)
