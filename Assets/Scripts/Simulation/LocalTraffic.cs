@@ -55,15 +55,15 @@ namespace Siltline
         internal void BuildPairs(List<RoadUser> traffic)
         {
             // A 25 m query can just span four 24 m cells on either axis.
-            Reset(traffic.Count,16);
+            Reset(Mathf.Max(0,traffic.Count-1),16);
             for (int i=traffic.Count-1;i>=0;i--)
             {
                 var driver=traffic[i];
                 driver.TrafficIndex=i;
-                // Only larger indices are present yet: save the start of
-                // this driver's row so each pair is visited exactly once.
+                // Each row sees only later drivers. Driver zero still needs
+                // its row, but no earlier row can look it up.
                 driver.PairHead=First(driver.At);
-                Insert(i,driver.At,RoadUser.MeetingRange);
+                if (i>0) Insert(i,driver.At,RoadUser.MeetingRange);
             }
         }
 
