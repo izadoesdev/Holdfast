@@ -3944,6 +3944,7 @@ namespace Siltline
                     Require(game.WitnessedLoss(truck.Key,game.Ticks)?null:"Visible loss was not recorded");
                 }
                 if (frame<=6) return;
+                if (frame==7) Require(!AudioListener.pause ? null : "Wreck listener did not resume");
                 foreach (var voice in field.Sounds.PlayingSounds)
                 {
                     if (voice.Gain<=0) continue;
@@ -3953,7 +3954,8 @@ namespace Siltline
                 fire|=field.View.Burning.Count>0;
                 if (frame==11) Save(lens,target,"WreckFlash");
             }
-            yield return Recording("Wreck",90,0,lens,target,Observe);
+            // Resume takes effect next Update. Let the paused listener finish before advancing the loss tick.
+            yield return Recording("Wreck",90,0,lens,target,Observe,afterPose:true);
             Save(lens,target,"WreckAfter");
             float alpha=field.View.DisplayedAlpha(truck.Key,out _);
             Debug.Log($"Witnessed wreck: hull {alpha}, fire {fire}, boom {boom}, metal {metal}");
@@ -6563,7 +6565,7 @@ namespace Siltline
         // name.wav next to the app, and a picture every `every` frames
         // (name000.jpg...; 1 films it). `each` runs once a frame.
         static IEnumerator Recording(string name,int frames,int every,Camera lens,RenderTexture target,
-            System.Action each=null,DetailFilm film=null)
+            System.Action each=null,DetailFilm film=null,bool afterPose=false)
         {
             int channels=AudioSettings.speakerMode==AudioSpeakerMode.Mono ? 1 : 2;
             var sound=new System.Collections.Generic.List<float>(AudioSettings.outputSampleRate*channels*(frames/30+1));
@@ -6576,7 +6578,7 @@ namespace Siltline
                 {
                     yield return null;
                     if (film!=null) yield return film.Record(everyFrame:true);
-                    else if (every>0) yield return posed;
+                    else if (every>0 || afterPose) yield return posed;
                     each?.Invoke();
                     if (hearing)
                     {
