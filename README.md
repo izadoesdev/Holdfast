@@ -477,18 +477,19 @@ Windows installer needs `makensis` and `7zz` (Homebrew packages `makensis`
 and `sevenzip`). It extracts into a new folder without administrator access.
 Keep the original ZIP names for games that already check for updates.
 
-For the Mac release, keep the same output folder on retries. Start with a clean
-checkout and a GitHub draft targeting its full commit SHA. After verifying
-all three factions, run the second command to prepare the draft.
+For a Mac patch, start with a clean checkout and a GitHub draft targeting
+its full commit SHA. In the verification checkout, run one command.
 
 ```sh
-SILTLINE_PRIORITY=1 python3 Tools/siltline.py build --platform mac --release --reuse
-python3 Tools/release_mac.py --previous Builds/Release120Final/Siltline-mac.zip
+python3 Tools/release_mac.py
 ```
 
-The ZIP uploads while the disk image and patch are built. Reruns skip
-matching uploads. A mismatched asset stops the release. The draft stays
-unpublished for the final installer and update checks.
+The runner finds the last published Mac ZIP by checksum or downloads it
+once. It builds a signed universal app and checks Union, Frontier and Free
+Towns. The ZIP uploads while the disk image and patch are built. Retrying
+the same commit reuses verified outputs under `Builds/Release-<short SHA>`
+and skips matching uploads. A mismatched asset stops the release. Check
+the installer and upgrade before publishing the draft.
 
 For repeat releases, use `--reuse` on both steps from the first run.
 

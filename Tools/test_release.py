@@ -402,6 +402,25 @@ class Release(unittest.TestCase):
             self.assertEqual({item.name: small.extractfile(item).read() for item in small if item.isfile()},
                              {"Siltline/"+name: full.read(name) for name in full.namelist()})
 
+    def test_mac_patch_finds_only_the_published_base(self):
+        archive = self.outputs/"Siltline-mac.zip"
+        old = archive.parent.parent/"Earlier"/archive.name
+        for path in (old, archive):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"published")
+        live = {"tagName": "v1.2.1", "assets": [{"name": old.name, "size": 9,
+                "state": "uploaded", "digest": "sha256:"+tool.digest(old)}]}
+        self.assertEqual(release_mac.previous_zip(live, archive), old)
+        old.write_bytes(b"corrupted")
+        # The destination ZIP is never a base, even if it still holds the old bytes.
+        def download(args, **kwargs):
+            (Path(args[args.index("--dir")+1])/old.name).write_bytes(old.read_bytes())
+
+        with patch.object(subprocess, "run", side_effect=download), self.assertRaises(tool.Failure):
+            release_mac.previous_zip(live, archive)
+        self.assertEqual(archive.read_bytes(), b"published")
+        self.assertEqual(old.read_bytes(), b"corrupted")
+
     def test_draft_refuses_a_same_size_replacement(self):
         self.outputs.mkdir(parents=True)
         dmg = self.outputs/"Holdfast-Mac.dmg"
