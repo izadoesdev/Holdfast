@@ -265,6 +265,11 @@ namespace Siltline
             int gun=OpenPit(g,i);
             if (gun>=0) return gun;
             var town=towns[i];
+            // Returning survivors relieve a fit squad in its own block. They
+            // cannot free it by taking a third, empty street.
+            if (lightDuty.Contains(g.Id) && QuietPost(i) && townGuards[i] is Group guard &&
+                !guard.Posted && !lightDuty.Contains(guard.Id))
+                return OnPost(guard,town,now);
             int choice=-1;
             var best=(int.MaxValue,float.PositiveInfinity);
             for (int b=0;b<Town.BlockCount;b++)
@@ -1086,7 +1091,8 @@ namespace Siltline
                 }
                 // Finish a pair before opening another front. A third block
                 // breaks a 2-2 split or replaces one tied up in a firefight.
-                int priority=support || relief ? 0 : NeedsThird(i) ? 1 : townPosts[i]==1 ? 2 : 3;
+                int priority=support || relief ? 0 : NeedsThird(i) ? 1 : townPosts[i]==1 ? 2 :
+                    QuietPost(i) && !danger && !lightDuty.Contains(g.Id) ? 4 : 3;
                 var rank=(priority,cost);
                 if (rank.CompareTo(best)>=0) continue;
                 best=rank;

@@ -1901,6 +1901,10 @@ namespace Siltline
                 var stage=approaches[axis.Count%approaches.Count];
                 if (approaches.Count==1 && axis.Count>0)
                     stage+=Vector2.Perpendicular((stage-objective).normalized)*10;
+                // A section still out by the old stop can approach the
+                // replacement directly, without first marching back to base.
+                if (checkpoint && (g.Position-objective).sqrMagnitude<(stage-objective).sqrMagnitude)
+                    stage=g.Position;
                 axis[g.Id]=stage;
                 if (!rally.HasValue) Task(g,new Direction(g.Id,Around(g,stage),"Form up"),now,0);
             }
@@ -2412,6 +2416,17 @@ namespace Siltline
                     holder=swap;
                 }
             }
+            // A failed checkpoint can leave the first section far from home.
+            // Keep a squad that is actually at the yard before sending the next pair.
+            if (canStart && stopRetries>0 && !danger.HasValue && defender!=null && !AtHome(defender.Position))
+                for (int i=0;i<available.Count;i++)
+                {
+                    var g=available[i];
+                    if (!AtHome(g.Position) || g.EnRoute && !AtHome(g.Destination)) continue;
+                    available[i]=defender;
+                    defender=g;
+                    break;
+                }
             // Routine staffing can wait for a quiet report. A section briefly
             // stationary in a fight is not idle. Urgent recalls and recovery
             // are handled above and player orders never pass through here.
