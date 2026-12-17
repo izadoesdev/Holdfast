@@ -1316,14 +1316,13 @@ namespace Siltline
                 }
                 return;
             }
-            foreach (var b in Buildings)
+            foreach (var c in play.Picture.Values)
             {
-                ref var report=ref garrisons[b.Id];
-                if (b.Collapsed || report.side>0) continue;
-                foreach (var c in play.Picture.Values)
+                int age=Game.Ticks-c.At;
+                foreach (var b in Game.Map.ShotCandidates(c.Position,c.Position))
                 {
-                    int age=Game.Ticks-c.At;
-                    if (report.side<0 && age>=report.age) continue;
+                    ref var report=ref garrisons[b.Id];
+                    if (b.Collapsed || report.side>0 || report.side<0 && age>=report.age) continue;
                     if (b.Contains(c.Position,.5f)) report=(-1,0,age,report.entry);
                 }
             }

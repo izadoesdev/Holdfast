@@ -74,6 +74,12 @@ namespace Siltline.Editor
                 foreach (District district in Enum.GetValues(typeof(District)))
                 {
                     var field=district==District.Alder ? map : new Battlefield(Vale.Load(district));
+                    foreach (var building in field.Structures)
+                    {
+                        var corner=building.ToWorld(building.Half+Vector2.one*.49f);
+                        Require(building.Contains(corner,.5f) && field.ShotCandidates(corner,corner).Contains(building),
+                            $"{district} lost a garrison report by the corner of {building.Name}");
+                    }
                     var rig=new FieldCamera(lens,field);
                     var home=field.Layout.home;
                     var enemy=field.Size.Mirror(home);
