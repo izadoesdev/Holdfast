@@ -52,9 +52,12 @@ namespace Siltline.Editor
             Require(roof>=0,"missing terrace");
             var approach=house.Port(roof)+house.Facing(roof)*20;
             house.Integrity=.2f;
-            Require(!house.Faces(roof,approach),"sight from a lost roof");
+            Require(!house.Faces(roof,approach) && house.Overhead==Structure.RoofLevel,
+                "unsafe terrace admitted a lookout or exposed the upper floor");
             house.Integrity=1;
             Require(house.Faces(roof,approach),"repaired roof stayed blind");
+            house.Integrity=0;
+            Require(!house.RoofAccess && house.Overhead==0,"rubble kept its terrace");
         }
 
         static Structure Raise(Skirmish game,Works type,Vector2 near)

@@ -21,6 +21,10 @@ namespace Siltline
         internal bool HasPorch => CanAdapt && Floor>.3f;
         public bool HasTerrace => TwoStorey && (Plan?.terrace ?? Variant>=3);
         public bool RoofAccess => HasTerrace && Stage<3;
+        // A damaged terrace may still shelter the floor below after access closes.
+        internal bool RoofRemains => !Collapsed && (Stage<3 || HasTerrace);
+        internal float Overhead => Collapsed || Model=="Ruin" ? 0 :
+            CanAdapt && !RoofRemains ? (TwoStorey ? Upstairs : 0) : HasTerrace ? RoofLevel : WallHeight-Floor;
         public float DoorHalfWidth => Model switch
         {
             "Farm"=>.55f, "Mill"=>.65f, "Barn"=>1.1f, "Hangar"=>1.3f, _=>Plan?.sliding==true ? 1.1f : .6f
