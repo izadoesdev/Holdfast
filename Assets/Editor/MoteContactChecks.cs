@@ -212,6 +212,15 @@ namespace Siltline.Editor
             earth.Column(2*Skirmish.Step,out float push,out _);
             var jet=earth.Jet(fan,push,false);
             var side=earth.Jet(fan,push,true);
+            var plume=jet-at;
+            var axis=plume.normalized;
+            var across=Vector3.Cross(axis,Vector3.right).normalized;
+            var broad=FieldEffects.SprayEdge(plume,across,.2f);
+            var end=FieldEffects.SprayEdge(plume,axis,.2f);
+            var tilt=FieldEffects.SprayEdge(plume,(axis+.01f*across).normalized,.2f);
+            Check(end.magnitude<.0001f && tilt.magnitude>end.magnitude && tilt.magnitude<.03f &&
+                broad.magnitude>.17f && Mathf.Abs(Vector3.Dot(plume,broad))<.0001f,
+                "a foreshortened jet drew a wide sliver or lost its side profile");
             Check(jet.y>early.y && jet.y<high.y && side.y<jet.y &&
                 (side-at).Ground().sqrMagnitude>(jet-at).Ground().sqrMagnitude &&
                 FieldEffects.Wave.Spray(2*Skirmish.Step)>0 && FieldEffects.Wave.Spray(9*Skirmish.Step)==0,
