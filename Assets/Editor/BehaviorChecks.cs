@@ -598,6 +598,42 @@ namespace Siltline.Editor
             Check(squad.Leader!=launcher && squad.Leader.TargetScore(target,42*42,game.Ticks)==float.MaxValue,
                 "changing leaders created a spare launcher");
 
+            foreach (var role in new[]{Role.IFV,Role.Hauler,Role.Mole,Role.Workshop,Role.Ambulance})
+            {
+                game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                squad=game.StageCheck(1,Role.AntiArmor,at);
+                launcher=squad.People[0];
+                // Leave the soft vehicle alive until the launcher has fired.
+                squad.People[1].NextRound=squad.People[2].NextRound=int.MaxValue;
+                target=game.StageCheck(-1,role,at+Vector2.right*(role==Role.IFV ? 42 : 16)).Leader;
+                target.NextRound=int.MaxValue;
+                if (role==Role.IFV)
+                {
+                    var truck=game.StageCheck(-1,Role.Hauler,at+new Vector2(16,6)).Leader;
+                    target.Team.Isolated=true;
+                    for (int i=0;i<8;i++) game.Tick();
+                    Check(launcher.Target==truck,"hidden IFV displaced a visible truck");
+                    target.Team.Isolated=false;
+                    launcher.NextCheck=game.Ticks+1;
+                }
+                int ammo=launcher.Ammo;
+                bool fired=false;
+                for (int i=0;i<60 && !fired;i++)
+                {
+                    game.Tick();
+                    foreach (var shot in game.Shots)
+                    {
+                        if (shot.Tick!=game.Ticks || shot.Side!=1 || shot.Shooter!=squad.Id || shot.Slot!=launcher.Slot) continue;
+                        var pose=new Motion(launcher,1,game.Ticks);
+                        Check(launcher.Target==target && shot.Weapon==Weapon.Launcher && pose.Firing &&
+                            pose.Stance==Stance.Crouch && pose.Speed<.22f && launcher.Ammo==ammo-1,
+                            $"launcher fired at the wrong vehicle or before settling against {role}");
+                        fired=true;
+                    }
+                }
+                Check(fired && launcher.ThrowUntil==0,$"no automatic rocket against {role}");
+            }
+
             game=new Skirmish(flat);
             squad=game.StageCheck(1,Role.AntiArmor,at);
             var escort=game.StageCheck(-1,Role.Line,at+Vector2.right*28);

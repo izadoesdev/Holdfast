@@ -234,7 +234,7 @@ namespace Siltline
         }
 
         internal static (Role role,Vector2 facing)? LaunchAt(Person watcher,Profile stats,Vector2 facing) =>
-            watcher.Launcher && stats!=null && Profile.Armored(stats.Family) ? (stats.Family,facing) : null;
+            watcher.Launcher && stats is { Human:false } ? (stats.Family,facing) : null;
 
         // How far off someone can be picked out, as a share of the sight radius.
         float Conspicuous(Person p)
@@ -556,7 +556,7 @@ namespace Siltline
             (Duty==Duty.Moving && tick<alarmUntil && Vector2.Dot(Goal-Position,danger-Position)<0));
 
         internal bool CanThrow(int tick,float distanceSquared) =>
-            !Team.SuppressionOrdered && Grenades>0 && !Pinned && tick>=NextThrow && tick>=Team.NextAreaEvent &&
+            !Team.SuppressionOrdered && Grenades>0 && !Launcher && !Pinned && tick>=NextThrow && tick>=Team.NextAreaEvent &&
             distanceSquared>=8*8 && distanceSquared<=24*24;
 
         internal bool NeedsGrenade(Person enemy) => Profile.Armored(enemy.Team.Role) &&
@@ -582,7 +582,7 @@ namespace Siltline
         bool CanEngage(Person enemy,float distanceSquared,int tick,float rangeSquared)
         {
             if (rangeSquared==0 || distanceSquared>rangeSquared) return false;
-            if (Launcher) return Profile.Armored(enemy.Team.Role);
+            if (Launcher) return !enemy.Team.Stats.Human && enemy.Team.Side!=Team.Side;
             if (Team.SuppressionOrdered) return enemy.Team.Stats.Human;
             if (NeedsGrenade(enemy)) return CanThrow(tick,distanceSquared);
             // Scouts watch and report at long range until drawn into a fight.
@@ -616,7 +616,8 @@ namespace Siltline
                 else if (p.Threatens(this,tick)) rank=0;
                 return rank*(rangeSquared+1)+distance;
             }
-            if (Launcher) return distance;
+            // A truck is a fallback even if we were already tracking it.
+            if (Launcher) return Profile.Armored(p.Team.Role) ? distance : rangeSquared+1+distance;
             // Prefer an existing contact and spread the section's attention.
             // Engage the escort before the evacuees it is bringing home.
             float priority=p.Team.Party>=0 ? 6 : p.Team.Role==Role.Medic ? 2 : 1;
