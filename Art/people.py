@@ -677,11 +677,7 @@ def headgear(m,role,kit):
         h.tube([(.119,1.589,-.036),(.111,1.565,-.107),(.07,1.546,-.155),(.05,1.544,-.161)],.0035,"carbon")
         h.bulb((.039,1.544,-.161),(.016,.008,.009),"grille",7,4)
     if role=="Sniper" and not kit.rival:
-        garment(h,[(0,1.66,-.009,.12,.137),(0,1.677,-.017,.195,.214),
-                   (0,1.69,-.016,.19,.208),(0,1.711,-.012,.126,.143),
-                   (0,1.797,-.009,.113,.123),(0,1.809,-.009,.081,.097)],"leaf",12,.003,kit)
-        garment(h,[(0,1.71,-.012,.132,.149),(0,1.745,-.011,.128,.143)],
-                "leather" if kit.workwear else "tape",kit.n(12))
+        headwear(h,kit,"Boonie",("tape","leather") if kit.workwear else None)
         panel(h,(0,1.81,-.011),.092,.092,role,rotation(90,45))
         return
     # Shape the nape and raised brow independently. The shell, binding and
@@ -707,7 +703,7 @@ def headgear(m,role,kit):
         dome=[(1.662,.146,.158),(1.681,.135,.15),(1.727,.124,.144),
               (1.765,.104,.124),(1.79,.072,.098),(1.803,.041,.054),(1.808,.018,.026)]
     helmet = "Frontier" if kit.rival else "Union"
-    fitted = m.name in ("Line","Guard","Scout")
+    fitted = m.name in ("Line","Guard","Scout","Sniper")
     for styles,color in (((0,2,5,8,9,11),cover),
                          ((1,3,4,6,7,10),"dust" if role=="Medic" else "leaf" if cover!="smock" else "lid")):
         with option(h,"Face",styles):
