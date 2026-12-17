@@ -48,6 +48,12 @@ namespace Siltline.Editor
             var routes=new Routes();
             var nest=new Structure(1,"MGNest","Gun",new Vector2(64,72),37,2,routes);
             var barrel=Quaternion.Euler(0,nest.Yaw,0)*Vector3.forward;
+            float grips=-.188f*Blueprint.Of(Works.MGNest).Scale;
+            float operatorZ=nest.ToLocal(nest.Post(0)).y;
+            Require(operatorZ>nest.ToLocal(nest.Doorway).y && grips-operatorZ is >.3f and <.5f &&
+                nest.Step(0,nest.Steps(0)-1)==nest.Post(0) && !nest.Faces(0,nest.Center) &&
+                Mathf.Abs(nest.ToLocal(nest.PortOrigin(0)).y-1.32f)<.001f,
+                "operator missed the rear grips or moved the guarded opening");
             Require((nest.NestMuzzle-nest.Center-barrel.Ground()*(1.85f*Blueprint.Of(Works.MGNest).Scale)).sqrMagnitude<1e-8f &&
                 nest.Contains(nest.PortOrigin(0)) && !nest.Contains(nest.NestMuzzle),
                 "rotated nest lost the barrel tip or moved sight outside the parapet");

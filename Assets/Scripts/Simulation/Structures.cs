@@ -45,7 +45,7 @@ namespace Siltline
         readonly Vector2[] covers;
         // Height of an upper floor above its ground floor.
         public const float Upstairs = 2.79f, RoofLevel = 2*Upstairs, GalleryRise = .9f;
-        readonly Vector2 half;
+        readonly Vector2 half,gunRest;
         readonly float cos, sin;
         internal readonly Person[] Holders;
         readonly byte[] sides;
@@ -142,6 +142,7 @@ namespace Siltline
 
         // All three crew positions serve the one fixed barrel in Art/works.py.
         internal Vector2 NestMuzzle => ToWorld(new Vector2(0,1.85f*Blueprint.Of(Works.MGNest).Scale));
+        Vector2 WatchPoint(int post) => post==0 && Model=="MGNest" ? gunRest : posts[post];
 
         bool DoorPost(int post) => sides[post]==0 && !HasPorch && Storey(post)==0 &&
             Mathf.Abs(ToLocal(posts[post]).x)<DoorHalfWidth;
@@ -178,7 +179,7 @@ namespace Siltline
         {
             if (!HasPort(post) || !Available(post)) return false;
             var normal=facings[post];
-            if (!CanAdapt && Model!="Bunker") return Vector2.Dot(point-posts[post],normal)>0;
+            if (!CanAdapt && Model!="Bunker") return Vector2.Dot(point-WatchPoint(post),normal)>0;
             var delta=point-Port(post);
             float outwards=Vector2.Dot(delta,normal);
             if (outwards<0) return false;
@@ -191,7 +192,7 @@ namespace Siltline
         // Where someone at a post looks out: just beyond the wall at the window,
         // or over the low rubble of a ruin.
         public Vector2 Window(int i) => !HasPort(i) ? posts[i] :
-            posts[i]+facings[i]*(Model == "Ruin" ? 1.6f : Model == "MGNest" ? .6f : 1.05f);
+            WatchPoint(i)+facings[i]*(Model == "Ruin" ? 1.6f : Model == "MGNest" ? .6f : 1.05f);
 
         public static bool Enterable(string model) =>
             model == "Farm" || model == "Mill" || model == "Barn" || model == "Hangar" || model == "Ruin" || Architecture.Find(model)!=null;
@@ -238,6 +239,12 @@ namespace Siltline
                 facings[i] = (FromModel(layout[i].at+layout[i].facing)-posts[i]).normalized;
                 var n=layout[i].facing;
                 sides[i]=(byte)(n.y<0 ? 0 : n.y>0 ? 1 : n.x<0 ? 2 : 3);
+            }
+            if (model=="MGNest")
+            {
+                // Keep sight over the front rest. The operator stands .41 m behind the grips.
+                gunRest=posts[0];
+                posts[0]=FromModel(new Vector2(0,-.7f*Blueprint.Of(Works.MGNest).Scale));
             }
             Holders = new Person[posts.Length];
             BreakOrigin=Corner(id%4);
