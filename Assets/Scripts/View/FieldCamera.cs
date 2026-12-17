@@ -285,6 +285,14 @@ namespace Siltline
             if (!AirCenter.HasValue) QuarantineInput();
             AirCenter=null;
             applied=default;
+            RefitField();
+        }
+
+        // A wider window can reduce the maximum span while steering is suspended.
+        internal void RefitField()
+        {
+            if (!gliding && Lens.aspect!=lastAspect && Lens.pixelWidth>=2 && Lens.pixelHeight>=2)
+                Span=spanGoal=Mathf.Min(Span,Farthest(Bearing));
             Apply();
         }
 

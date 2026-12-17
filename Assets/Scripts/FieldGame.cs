@@ -958,6 +958,7 @@ namespace Siltline
                 steering = Rig.Steered || draggingMap;
                 if (Rig.Steered) following = false;
             }
+            else if (Root==Panel.Field && !InAir && !hud.SupplyOpen) Rig.RefitField();
             WorldMouse = currentLayout ? Rig.Intersect(Pointer) : Rig.Focus;
             bool selecting = !wasModal && !InAir && Mode == Tool.Select;
             Hovered = !selecting ? null :

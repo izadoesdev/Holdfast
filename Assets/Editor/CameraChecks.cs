@@ -484,6 +484,22 @@ namespace Siltline.Editor
             rig.Lens.aspect=aspect;
             rig.Steer(Dt,default);
             Require(rig.Span==wide,"overview did not refit after widening the window");
+            foreach (bool survey in new[]{false,true})
+            {
+                rig.Lens.aspect=1.2f;
+                rig.Frame(Middle,float.MaxValue);
+                rig.Halt();
+                if (survey) rig.SurveyShot(Middle,64);
+                rig.Lens.aspect=aspect;
+                if (survey) rig.EndSurveyShot(); else rig.RefitField();
+                Require(rig.Span==wide && rig.Lens.orthographicSize==wide*.5f,
+                    "resuming after resize showed the old zoom limit for one frame");
+                Still(rig);
+            }
+            rig.SurveyShot(Middle,64);
+            rig.Look(Middle+Vector2.right*6);
+            rig.EndSurveyShot();
+            Require(rig.Gliding,"leaving the map cancelled Locate");
             rig.Center(Middle,true);
             Require(rig.Focus==Middle && rig.Span==span,"minimap failed to center immediately");
             Still(rig);
