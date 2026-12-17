@@ -280,7 +280,7 @@ namespace Siltline
         internal volatile bool MuteReturns;
         float limiter=1;
         internal volatile bool Suspended;
-        internal volatile int Rendered;
+        internal volatile int Rendered, Finished;
 
         internal static Sound Decode(AudioClip clip)
         {
@@ -430,6 +430,7 @@ namespace Siltline
                 {
                     channel.Active=null;
                     v.Playing=false; // publish only after the final read
+                    ++Finished;
                 }
             }
             returns?.Mix(data,channels);

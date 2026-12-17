@@ -31,6 +31,7 @@ namespace Siltline
         public Vector2 Focus { get; private set; }
         public float Span { get; private set; }
         public bool Silent { get; private set; }=true;
+        internal bool Detailed => !Silent && detail>0;
         public bool Cut { get; private set; }
         public bool WallsChanged { get; private set; }
         public bool Holding(Battlefield field,float phase,int tick) =>
@@ -54,7 +55,7 @@ namespace Siltline
             detail=Mathf.InverseLerp(92,32,span);
             count=0;
             house=null;
-            if (Silent || detail<=0) { WallsChanged|=previous>0; return; }
+            if (!Detailed) { WallsChanged|=previous>0; return; }
             height=map.Elevation(focus)+1.38f;
 
             // Public scenery and our finished work only. Never consult an
