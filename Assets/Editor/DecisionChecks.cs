@@ -671,16 +671,25 @@ namespace Siltline.Editor
             Require(Commander.ReportedWatch(crew,house,upper,tick) && !Commander.ReportedWatch(crew,house,0,tick) &&
                 !Commander.ReportedWatch(crew,house,upper,tick+CommandPost.Expiry),
                 "The friendly upstairs report covered both floors or survived expiry");
+            desk.ReviewPending=false;
+            ++tick;
+            desk.Receive(new RollCall(team,tick),tick);
+            Require(!desk.ReviewPending,"An unchanged post triggered another review");
 
+            RollCall Downstairs(int order)
+            {
+                int limit=tick+400;
+                while (member.Inside && tick<limit) member.Step(field,++tick);
+                Require(!member.Inside,"Lookout never left the previous post");
+                house.Holders[0]=member;
+                Require(member.Hold(field,house,order),"Lookout could not return downstairs");
+                while (!member.AtPost && tick<limit) member.Step(field,++tick);
+                Require(member.AtPost && member.Post==0 && member.Position==upstairs.AtPoint,
+                    "Lookout did not reach the matching ground floor window");
+                return new RollCall(team,tick);
+            }
             member.LeaveRoom(field);
-            while (member.Inside && tick<801) member.Step(field,++tick);
-            Require(!member.Inside,"Lookout never left the upper floor");
-            house.Holders[0]=member;
-            Require(member.Hold(field,house,2),"Lookout could not return downstairs");
-            while (!member.AtPost && tick<1201) member.Step(field,++tick);
-            var downstairs=new RollCall(team,tick);
-            Require(member.AtPost && member.Post==0 && downstairs.AtPoint==upstairs.AtPoint,
-                "Lookout did not reach the matching ground floor window");
+            var downstairs=Downstairs(2);
 
             var target=new Structure(1,"Farm","South",town.Center-Vector2.up*11,180,3.7f,roads,town.Center);
             var ai=new Commander(new Force(-1,field.Yard,"Test",0),field.Layout.relays,new[]{house,target},towns:new[]{town});
@@ -695,7 +704,9 @@ namespace Siltline.Editor
             // Damage closes the lower opening while the change of floor is still in transit.
             house.BreakOrigin=house.ToWorld(new Vector2(-.8f,-.6f));
             house.Integrity=.7f;
+            Commander.TownDamage(house,tick+1,ai,null);
             Require(!house.Available(0) && house.Available(upper),"Damage did not separate the two openings");
+            member.LosePost(field,tick+1);
             ai.Think(desk,tick+1,false);
             Require(!ai.Orders.Exists(d=>d.Group==entry.Id),"A hidden change of floor recalled the assault");
             desk.ReviewPending=false;
@@ -704,13 +715,37 @@ namespace Siltline.Editor
             Require(desk.ReviewPending && !Commander.ReportedWatch(crew,house,upper,tick+3),
                 "A delivered change of floor failed to trigger review or an old report restored cover");
             ai.Think(desk,tick+3,false);
-            Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Kind==Directive.Move && town.Contains(d.Point)),
+            var recall=ai.Orders.Find(d=>d.Group==entry.Id);
+            Require(recall.Kind==Directive.Move && town.Contains(recall.Point),
                 "An entry continued under a lost window because the other floor was still open");
+            ReportMove(entry,tick+3,recall.Point);
+            entry.Position=entry.Destination;
+            entry.EnRoute=false;
+
+            int retry=tick+303;
+            tick+=3;
+            house.Integrity=1;
+            var returned=Downstairs(3);
+            Require(!Commander.ReportedWatch(crew,house,0,tick),"Repair revived the evicted guard's old report");
+            desk.Receive(returned,tick+1);
+            retry=Mathf.Max(retry,tick+1);
+            desk.Receive(new Sighting(502,retry,"South",target.Post(0),Vector2.up,Role.Line),retry);
+            ai.Think(desk,retry,false);
+            Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==target.Id),
+                "A fresh report from the repaired window failed to restore cover");
+            entry.Acknowledged=++entry.Issued;
+            entry.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=retry,Building=target.Id },target.Door);
+            entry.EnRoute=true;
             desk.ReviewPending=false;
-            desk.Receive(new RollCall(team,tick+4),tick+4);
-            Require(!desk.ReviewPending,"An unchanged post triggered another review");
+            house.Integrity=.7f;
+            Commander.TownDamage(house,retry+1,null,ai);
+            Require(desk.ReviewPending,"Public loss of the covering post did not trigger review");
+            ai.Think(desk,retry+1,false);
+            Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Kind==Directive.Move && town.Contains(d.Point)),
+                "An acknowledged entry continued after the window closed without a new roll call");
             house.Integrity=.25f;
-            Require(Commander.ReportedWindow(house,witnessed)==upper,"Damage relocated a remembered contact downstairs");
+            Require(!house.Available(upper) && Commander.ReportedWindow(house,witnessed)==upper,
+                "Damage relocated a remembered contact downstairs");
         }
 
         static void HouseCover(Vale vale,Battlefield field)

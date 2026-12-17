@@ -712,6 +712,17 @@ namespace Siltline.Editor
             house.BreakOrigin=peer.BreakOrigin=original;
             Require(Synced() && a.StateHash()==b.StateHash(),"restoring reports and masonry did not restore agreement");
 
+            // Repaired windows look identical but admit different radio reports.
+            house.Integrity=peer.Integrity=.2f;
+            Commander.TownDamage(house,8,null,null);
+            Commander.TownDamage(peer,9,null,null);
+            house.Integrity=peer.Integrity=1;
+            Require(!Synced() && a.StateHash()!=b.StateHash(),"missed a different window loss before repair");
+            house.Integrity=.2f;
+            Commander.TownDamage(house,9,null,null);
+            house.Integrity=1;
+            Require(Synced() && a.StateHash()==b.StateHash(),"matching window histories diverged");
+
             var goal=a.Towns[0].Center;
             var squad=a.Groups[2];
             var move=new BattleOrder(Request.Move,squad){ Point=goal, Heading=Vector2.left };

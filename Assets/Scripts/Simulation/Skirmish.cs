@@ -954,6 +954,9 @@ namespace Siltline
             {
                 Real(b.Integrity); Real(b.PendingDamage); Mix(b.Inside); Mix(b.Fortification);
                 Real(b.BreakOrigin.x); Real(b.BreakOrigin.y);
+                Mix(b.PostLostAt?.Length ?? 0);
+                if (b.PostLostAt!=null)
+                    foreach (int lost in b.PostLostAt) Mix(lost);
             }
             foreach (var p in people)
             {

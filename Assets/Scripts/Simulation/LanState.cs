@@ -143,6 +143,9 @@ namespace Siltline
                 h.Add(b.Integrity); h.Add(b.PendingDamage); h.Add(b.BreakOrigin); h.Add(b.DoorFreeAt);
                 // Rounding can hide a change of floor plan or which side of a doorway broke.
                 h.Add(b.Stage);
+                h.Add(b.PostLostAt?.Length ?? 0);
+                if (b.PostLostAt!=null)
+                    foreach (int lost in b.PostLostAt) h.Add(lost);
                 if (b.CanAdapt) h.Add(b.DoorRemains);
                 if (!Crewed(b)) continue;
                 // A HUD query can materialize the default crew record.

@@ -72,6 +72,7 @@ namespace Siltline
         public float Integrity { get; internal set; } = 1;
         internal float PendingDamage;
         internal int LastStage;
+        internal int[] PostLostAt;
         public int Stage => Collapsed ? 4 : Integrity<.25f ? 3 : Integrity<.5f ? 2 : Integrity<.75f ? 1 : 0;
         internal bool Rubble;
         public bool Collapsed => Integrity <= 0;
@@ -880,10 +881,12 @@ namespace Siltline
                 b.PendingDamage-=change;
                 b.Integrity=Mathf.Max(0,b.Integrity-change);
                 if (b.Integrity<.00001f) b.Integrity=0;
+                bool damaged=b.Stage>b.LastStage;
+                if (damaged) TownDamage(b);
                 if (b.Collapsed) Collapse(b);
                 else
                 {
-                    if (b.Stage>b.LastStage)
+                    if (damaged)
                     {
                         CancelInvalidWork(b);
                         for (int i=0;i<b.Holders.Length;i++)

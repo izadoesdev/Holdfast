@@ -3,6 +3,14 @@ using UnityEngine;
 
 namespace Siltline
 {
+    public sealed partial class Skirmish
+    {
+        void TownDamage(Structure b)
+        {
+            if (Rules.Towns) Commander.TownDamage(b,Ticks,residentActive ? resident : null,companyAI);
+        }
+    }
+
     public sealed partial class Commander
     {
         readonly IReadOnlyList<Town> towns;
@@ -143,6 +151,29 @@ namespace Siltline
         bool NeedsSecondSection(int index) => townGuards[index]!=null && townPosts[index]==1 &&
             (Challenged(towns[index]) || townGuards[index].PinnedDown || townReports[index].approach.HasValue);
 
+        // Repair restores the opening. Evicted guards still have to report back.
+        internal static void TownDamage(Structure b,int tick,Commander resident,Commander company)
+        {
+            for (int i=0;i<b.Holders.Length;++i)
+            {
+                if (b.Available(i)) continue;
+                b.PostLostAt??=new int[b.Holders.Length];
+                b.PostLostAt[i]=tick;
+            }
+            resident?.ReviewEntry(b.Id);
+            company?.ReviewEntry(b.Id);
+        }
+
+        void ReviewEntry(int building)
+        {
+            for (int i=0;i<townEntries.Length;i++)
+                if (ApproachingHouse(i) is Group entry && (entry.Target==building || townGuards[i]?.Garrison==building))
+                    desk.ReviewPending=true;
+        }
+
+        static bool CurrentPost(Structure room,int window,int observed) =>
+            room.Available(window) && (room.PostLostAt==null || room.PostLostAt[window]==0 || observed>room.PostLostAt[window]);
+
         // A roll call may overtake a map marker. Fuse by observation time so
         // late packets can't put someone back in a house they already left.
         void ReadTownReports()
@@ -207,7 +238,7 @@ namespace Siltline
                 }
                 var outside=house.Port(window)+house.Facing(window)*9;
                 townReports[i]=(Vector2.MoveTowards(center,outside,CheckpointRadius),house,window,
-                    desk.IsContact(latest.Value,now));
+                    desk.IsContact(latest.Value,now) && CurrentPost(house,window,latest.Value.At));
             }
         }
 
@@ -325,12 +356,13 @@ namespace Siltline
                 if (!p.CanReport || p.Pinned || p.EnRoute || p.Building>=0 && p.Building!=room.Id) continue;
                 if (p.Post<0 && slot==crew.LeaderSlot)
                 {
-                    if (crew.Garrison==room.Id && crew.Position==point && tick-crew.ReportedAt is >=0 and <CommandPost.Expiry)
+                    if (crew.Garrison==room.Id && crew.Position==point && tick-crew.ReportedAt is >=0 and <CommandPost.Expiry &&
+                        CurrentPost(room,window,crew.ReportedAt))
                         return true;
                     continue;
                 }
                 if (p.Building==room.Id && p.Position==point && (p.Post<0 || p.Post==window) &&
-                    tick-p.At is >=0 and <CommandPost.Expiry) return true;
+                    tick-p.At is >=0 and <CommandPost.Expiry && CurrentPost(room,window,p.At)) return true;
             }
             return false;
         }
