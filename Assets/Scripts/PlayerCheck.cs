@@ -80,6 +80,23 @@ namespace Siltline
     {
         internal bool HasContactMark(int key) => hits.Any(hit=>hit.action==Action.AirContact && hit.id==key);
 
+        internal void CheckCounterSeparation()
+        {
+            for (int a=0;a<shownCount;a++)
+            for (int b=a+1;b<shownCount;b++)
+            {
+                int i=shown[a],j=shown[b];
+                if (parent[i]==parent[j]) continue;
+                ref var p=ref tracks[i];
+                ref var q=ref tracks[j];
+                if (clusterGrace>0 && p.Previous>=0 && p.Previous==q.Previous)
+                    throw new InvalidOperationException($"Zoom split counters {i} and {j} during pullback");
+                var gap=(p.Anchor+p.Target)-(q.Anchor+q.Target);
+                if (Mathf.Abs(gap.x)<counterHitSize.x && Mathf.Abs(gap.y)<CounterHeight)
+                    throw new InvalidOperationException($"Counter grids overlap at {i} and {j}");
+            }
+        }
+
         internal void CheckLabelClearance()
         {
             var drawn=reserved.ToArray();
@@ -6824,6 +6841,7 @@ namespace Siltline
                 {
                     Point(mouse,centre,n<120 && n%8==0 ? -1 : 0);
                     yield return null;
+                    hud.CheckCounterSeparation();
                     for (int id=0;id<game.Groups.Count;id++)
                     {
                         bool tracked=hud.CounterTracked(id), gliding=hud.CounterGliding(id);

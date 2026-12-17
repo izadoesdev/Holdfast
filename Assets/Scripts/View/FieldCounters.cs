@@ -39,6 +39,7 @@ namespace Siltline
             public Vector2 Last;       // Target last frame
             public Rect Rect;          // counter drawn this frame
             public int Cluster, Previous, Slot, LastSlot, Hops;
+            public int PairHead;
             public float Hold;         // seconds this counter's cluster stays as it is after a change
             public bool Known, Shown, Picked, PlateVisible;
         }
@@ -47,6 +48,8 @@ namespace Siltline
         struct ClusterSum { public Vector2 Centre; public int Size, Next, Columns, Rows; }
         ClusterSum[] sums = new ClusterSum[64];
         int[] shown = new int[64], parent = new int[64];
+        int[] counterColumns=new int[32];
+        (int id,int next)[] counterPairs=new (int,int)[3*64+1];
         Skirmish trackedGame;
         int trackedFrame = -1;
         int shownCount;
@@ -254,6 +257,30 @@ namespace Siltline
             return true;
         }
 
+        // Like RoadGrid, insert backwards so each row sees only later roster ids, in order.
+        void IndexCounterPairs(float reach,bool placed)
+        {
+            int span=Mathf.CeilToInt(reach);
+            int columns=Mathf.Max(1,Mathf.CeilToInt(w/span));
+            if (counterColumns.Length<columns) counterColumns=new int[Mathf.NextPowerOfTwo(columns)];
+            else System.Array.Clear(counterColumns,0,columns);
+            if (counterPairs.Length<=3*shownCount) counterPairs=new (int,int)[3*shown.Length+1];
+            int used=0;
+            for (int k=shownCount-1;k>=0;k--)
+            {
+                int id=shown[k];
+                ref var t=ref tracks[id];
+                float x=t.Anchor.x+(placed?t.Target.x:0);
+                int column=Mathf.Clamp((int)x/span,0,columns-1);
+                t.PairHead=counterColumns[column];
+                for (int c=Mathf.Max(0,column-1);c<=column+1 && c<columns;c++)
+                {
+                    counterPairs[++used]=(id,counterColumns[c]);
+                    counterColumns[c]=used;
+                }
+            }
+        }
+
         // Counters that would touch join one cluster; a pair that was together
         // last frame stays together until clearly apart, so a cluster never
         // flickers between layouts. Each cluster is a grid in roster order.
@@ -269,12 +296,17 @@ namespace Siltline
             else if (zoomingIn) clusterGrace=0;
             else clusterGrace=Mathf.Max(0,clusterGrace-frameDt);
             lastSpan=span;
+            bool heldPair=false;
             for (int k = 0; k < shownCount; ++k)
             {
                 int id=shown[k];
                 parent[id]=id;
                 ref var t = ref tracks[id];
                 t.Hold = zoomingIn ? 0 : Mathf.Max(0,t.Hold-frameDt);
+                if (t.Previous<0) continue;
+                // Record a visible member even if the previous root has left the screen.
+                if (clusterGrace>0) sums[t.Previous].Next=id;
+                else if (t.Hold>0) heldPair=true;
             }
             // At map scale the clickable plates are wider than their artwork.
             // Reserve the pick halo as a group approaches, so a convoy joins
@@ -285,28 +317,30 @@ namespace Siltline
             float clusterHeight=clusterGrace>0 ? counterHitSize.y : CounterHeight;
             const float approach=10;
             float halo=approach*(clusterGrace>0 ? 1 : wideness);
-            const float previousMargin=10;
+            const float previousMargin=10, previousPad=14;
             float maxReach=clusterWidth+3+(halo+previousMargin+(clusterGrace>0 ? approach : 0));
+            float heldReach=clusterWidth*3;
+            IndexCounterPairs(heldPair ? heldReach : clusterWidth+(previousPad+halo),false);
             for (int a = 0; a < shownCount; ++a)
-            for (int b = a+1; b < shownCount; ++b)
             {
-                int i = shown[a], j = shown[b];
-                // Equal parents already belong to the same grid, even mid-merge.
-                if (parent[i]==parent[j]) continue;
+                int i=shown[a];
                 ref var p = ref tracks[i];
-                ref var q = ref tracks[j];
-                bool together=p.Previous>=0 && p.Previous==q.Previous;
-                if (together && clusterGrace>0) { Join(i,j); continue; }
-                // A cluster that has just changed keeps its members while they
-                // stay within reach, and takes in a newcomer only once their
-                // plates would really overlap.
-                bool settling=clusterGrace<=0 && (p.Hold>0 || q.Hold>0);
-                bool holding=together && settling;
-                float pad = (together ? 14 : 3)+(settling ? 0 : halo);
-                float reachX = holding ? clusterWidth*3 : clusterWidth+pad;
-                float reachY = holding ? CounterHeight*3 : clusterHeight+pad;
-                if (Mathf.Abs(p.Anchor.x-q.Anchor.x)<reachX && Mathf.Abs(p.Anchor.y-q.Anchor.y)<reachY)
-                    Join(i,j);
+                // During pullback a previous grid stays together even across distant columns.
+                if (clusterGrace>0 && p.Previous>=0) Join(i,sums[p.Previous].Next);
+                for (int link=p.PairHead;link!=0;link=counterPairs[link].next)
+                {
+                    int j=counterPairs[link].id;
+                    if (parent[i]==parent[j]) continue;
+                    ref var q = ref tracks[j];
+                    bool together=p.Previous>=0 && p.Previous==q.Previous;
+                    bool settling=clusterGrace<=0 && (p.Hold>0 || q.Hold>0);
+                    bool holding=together && settling;
+                    float pad = (together ? previousPad : 3)+(settling ? 0 : halo);
+                    float reachX = holding ? heldReach : clusterWidth+pad;
+                    float reachY = holding ? CounterHeight*3 : clusterHeight+pad;
+                    if (Mathf.Abs(p.Anchor.x-q.Anchor.x)<reachX && Mathf.Abs(p.Anchor.y-q.Anchor.y)<reachY)
+                        Join(i,j);
+                }
             }
             // A grown cluster can cover a neighbour: merge and lay out again.
             for (int round = 0; round < shownCount; ++round)
@@ -326,14 +360,15 @@ namespace Siltline
                 for (int k = 0; k < shownCount; ++k) Arrange(shown[k]);
                 if (sums[shown[0]].Size==shownCount) break;
                 bool merged = false;
+                IndexCounterPairs(maxReach,true);
                 for (int a = 0; a < shownCount; ++a)
                 {
                     int i = shown[a];
                     ref var p = ref tracks[i];
                     var r = p.Target+p.Anchor;
-                    for (int b = a+1; b < shownCount; ++b)
+                    for (int link=p.PairHead;link!=0;link=counterPairs[link].next)
                     {
-                        int j = shown[b];
+                        int j=counterPairs[link].id;
                         if (parent[i]==parent[j]) continue;
                         ref var q = ref tracks[j];
                         // Rule out distant columns before walking either tree.
