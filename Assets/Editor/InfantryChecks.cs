@@ -37,32 +37,35 @@ namespace Siltline.Editor
             Check(count==looks.Length,"not every wardrobe combination can lead with either foot");
         }
 
-        // Measure the imported, posed end face. Include the rival mesh swap
+        // Measure the imported, posed end face. Include both uniform swaps
         // and both levels without requiring CPU-readable models in the player.
         static void PropSockets()
         {
             foreach (var model in Profile.Roster)
+            foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
             {
-                if (!model.Human) continue;
+                if (!model.Human || faction==Faction.FreeTowns && !Profile.DistrictRole(model.Family)) continue;
                 var body=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+model.Model));
                 var baked=new Mesh();
                 try
                 {
                     var rig=body.GetComponentInChildren<Animation>();
                     var prop=Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name=="Prop");
-                    var rival=FieldView.LoadUniform(model.RivalModel);
+                    var outfit=FieldView.LoadUniform(model.SkinFor(faction));
                     var skins=body.GetComponentsInChildren<SkinnedMeshRenderer>();
                     FieldView.OperatorKit equipment=null;
                     if (model.Family==Role.Drone)
                     {
                         var renderers=body.GetComponentsInChildren<Renderer>();
-                        equipment=new FieldView.OperatorKit(ref renderers,Resources.Load<GameObject>("Field/Models/Line"));
+                        var rifle=Profile.Roster[(int)Role.Line].SkinFor(faction);
+                        equipment=new FieldView.OperatorKit(ref renderers,Resources.Load<GameObject>("Field/Models/"+rifle));
+                        Check(equipment.Held.sharedMesh==FieldView.LoadUniform(rifle).far,rifle+" operator weapon mismatch");
                         Check(!equipment.Armed && renderers[^1]==equipment.Held,"operator starts with controller");
                     }
                     body.transform.SetPositionAndRotation(new Vector3(-3,1,12),Quaternion.Euler(9,73,-4));
                     foreach (var skin in skins)
-                    foreach (var mesh in new[]{skin.sharedMesh,skin.name.EndsWith("_LOD1") ? rival.far : rival.near})
                     {
+                        var mesh=skin.name.EndsWith("_LOD1") ? outfit.far : outfit.near;
                         skin.sharedMesh=mesh;
                         var clip=rig.GetClip(model.Family==Role.AntiArmor ? "KneelAim" : "Aim");
                         clip.SampleAnimation(rig.gameObject,.13f);

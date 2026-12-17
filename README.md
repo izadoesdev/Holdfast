@@ -27,6 +27,10 @@ AT team, Survey crew and Rangers. Research **Heavy infantry** and
 **Anti-armor** for AT teams to counter enemy tanks. **Aerial scouting**
 opens the Recon branch and unlocks Survey crews.
 
+Look for the single amber tie on the right arm. The Free Towns wear
+knitted masks under a mix of hoods, caps and cloth wraps. The Rescue
+crew keeps a white medical patch and the Survey crew carries a controller.
+
 **Vehicles** offers the utility pickup and excavator. **Support** offers
 the supply truck, convoy upgrade and command bus.
 
@@ -1122,10 +1126,43 @@ fleet with `Art/bake.py --only machines,rival_machines,free_machines,free_aid`. 
 free_machines family includes district buildings. The bake validates each assembly
 before replacing its FBX. After import, run the Art, Vehicles, Roster and LAN checks.
 
-Edit helmets and caps in `Art/Headwear.blend` in Edit Mode. Each pair of
-rows shows close and `_LOD1` meshes with origins at the Head joint. Keep
-the vertex order, Paint UVs and names intact. Both helmet covers share
-one shell and the Free Towns field caps switch with the wearer's face.
+### Infantry art
+
+Edit the meshes in Blender's Edit Mode. The bake reads local coordinates,
+so you can rearrange objects in the library without moving the equipment in play.
+Keep the object names, `Paint` UVs and matching `_LOD1` pieces.
+
+* [Armory](Art/Armory.blend) groups weapons and controllers by faction.
+  Each origin sits on the right glove's Prop joint. Keep the muzzle at
+  the role's socket in both meshes. The bake checks the end face and
+  ground clearance. Drone operators switch to their faction's Line rifle.
+* [Resistance](Art/Resistance.blend) holds the Free Towns masks, hoods,
+  caps, wraps, scarves and webbing. Head pieces pivot at Head. Torso
+  pieces use the standing figure's coordinates. Change role combinations
+  in [Workwear](Art/free_people.py). [Headwear](Art/Headwear.blend)
+  holds the regular helmets and caps.
+
+Run `.art-env/bin/python Art/bake.py --only people,rival_people,free_people`
+to rebuild the skins, portraits and rosters. Check Art, Infantry and Livery
+after import. The animated Union rig drives both alternative sets of skins.
+The distant crowd shares one silhouette.
+
+The equipment combines visual references to fit the shared poses.
+The Union profiles draw on the [M4A1](https://cpeground.army.mil/Equipment/Equipment-Portfolio/PM-SL-Portfolio/M4A1-Carbine/)
+and [M110](https://cpeground.army.mil/Equipment/Equipment-Portfolio/PM-SL-Portfolio/M110-Semi-Automatic-Sniper-System/).
+For Frontier, compare the [Type 56](https://collection.awm.gov.au/C1190648),
+[PKM](https://www.awm.gov.au/collection/C1018175) and
+[RPG-7](https://www.awm.gov.au/collection/C1190636).
+Free Towns silhouettes borrow the wood furniture of the
+[SKS](https://www.awm.gov.au/collection/C1190635) and the top magazine of the
+[Bren](https://collection.awm.gov.au/C236000). The
+[knitted mask](https://www.awm.gov.au/collection/C2702661) and
+[canvas chest rig](https://www.awm.gov.au/collection/C153520) informed the
+cloth coverage and toggle closures. The markings are fictional.
+The [screen controller](https://enterprise.dji.com/mavic-3-enterprise/faq)
+is common to all three factions. Combat values stay in the simulation.
+
+### Rebuilding the artwork
 
 Ground textures are CC0 from Poly Haven; see the
 [texture credits](Assets/StreamingAssets/Texture%20credits.txt).

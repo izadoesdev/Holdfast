@@ -872,7 +872,7 @@ namespace Siltline
             {
                 if (faction==Faction.FreeTowns || unit.RivalUniformFor(faction))
                 {
-                    var outfit=faction==Faction.FreeTowns ? Uniform(unit.FreeModel) : RivalUniform(unit);
+                    var outfit=Uniform(unit.SkinFor(faction));
                     foreach (var part in parts)
                         if (part is SkinnedMeshRenderer skin)
                             skin.sharedMesh=part.gameObject.layer==FarLayer ? outfit.far : outfit.near;
@@ -885,7 +885,7 @@ namespace Siltline
                 f.Animation.Stop();
                 f.Blend=new PoseBlend();
                 f.Fall=new FallDynamics();
-                if (unit.Family==Role.Drone) EquipOperator(f);
+                if (unit.Family==Role.Drone) EquipOperator(f,faction);
                 FitUniform(f,default);
             }
             else

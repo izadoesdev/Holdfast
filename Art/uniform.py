@@ -85,10 +85,10 @@ def insignia(key):
 
 
 FREE = {
-    "cloth":"394e60", "sleeve":"536e81", "smock":"606742", "leaf":"4c553b",
-    "canvas":"867552", "lid":"76735c", "bag":"696349", "pad":"373e40",
-    "web":"494939", "pocket":"635c46", "flap":"867e5f", "strap":"765638",
-    "tape":"da9627", "binding":"985c17", "scarf":"484643", "roll":"455969",
+    "cloth":"303b44", "sleeve":"495055", "smock":"575737", "leaf":"4c553b",
+    "canvas":"7d684e", "lid":"76735c", "bag":"615744", "pad":"292c2c",
+    "web":"35372b", "pocket":"635c46", "flap":"867e5f", "strap":"765638",
+    "leather":"583e2b", "boot":"604730", "tape":"da9627", "binding":"985c17", "scarf":"514637", "roll":"343531",
     **{role:"aa6c1b" for role in ROLES if role!="Medic"},
 }
 

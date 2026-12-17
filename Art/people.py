@@ -38,7 +38,6 @@ class Kit:
         self.rival = rival
         self.workwear = workwear
         self.volunteer = workwear is not None and workwear.role=="Line"
-        self.work_hat = workwear is not None and workwear.work_hat
 
     def n(self, count):
         return count+round(count*.5) if self.fine else count
@@ -230,14 +229,15 @@ def trousers(thigh,shin,pad,x,s,kit):
         bands = ()
     rows = [(.179,.003,.063,.071),*calf,*knee,*upper]
     trouser = [(x,y,z,w,d) for y,z,w,d in rows]
-    for tile,cut in (("cloth",(0,2,5)),("leaf",(1,3,4))):
+    cloth = kit.workwear.trousers if kit.workwear else "cloth"
+    for tile,cut in ((cloth,(0,2,5)),("leaf",(1,3,4))):
         with option(thigh,"Dress",cut):
             garment(thigh,trouser,tile,rings,.006,bands=bands)
         if kit.workwear:
             # A double knee follows the original pad joint through a kneel.
             # One leg has been mended with a different scrap of cloth.
             patch = "sleeve" if s<0 else "canvas"
-            repair_side = -1 if tile=="cloth" else 1
+            repair_side = -1 if 0 in cut else 1
             with option(pad,"Dress",cut):
                 garment(pad,[(x,.435,-.057,.056,.027),(x,.49,-.077,.071,.04),
                              (x,.535,-.079,.073,.045),(x,.607,-.061,.064,.034)],
@@ -296,10 +296,11 @@ def legs(m,side,s,kit):
 
 
 def boot(foot,x,kit):
+    upper_tile = "pad" if kit.workwear and kit.workwear.role in ("Guard","Scout","Drone","Medic") else "boot"
     if not kit.fine:
         garment(foot,[(x,y,z,w,d) for y,z,w,d in (
             (.022,-.053,.064,.135),(.033,-.055,.069,.14),(.073,-.054,.069,.139),
-            (.101,-.025,.064,.107),(.146,.004,.058,.078),(.226,.006,.065,.077))],"boot",8)
+            (.101,-.025,.064,.107),(.146,.004,.058,.078),(.226,.006,.065,.077))],upper_tile,8)
         foot.block((x,.018,-.05),(.14,.036,.268),"sole",.04)
         foot.block((x,.128,-.085),(.087,.089,.018),"molle",rot=rotation(28))
         foot.block((x,.183,-.056),(.114,.026,.054),"web")
@@ -324,10 +325,10 @@ def boot(foot,x,kit):
     foot.sweep(sole,"sole",wrap=True)
     start = len(foot.faces)
     leather = {(j,i):"leather" for j in (0,1,2,8) for i in range(10)}
-    foot.sweep(upper,"boot",top="leather",side=leather,wrap=True)
+    foot.sweep(upper,upper_tile,top="leather",side=leather,wrap=True)
     foot.smooth.extend(range(start+1,len(foot.faces)-1))
     garment(foot,[(x,.108,.002,.052,.073),(x,.146,.004,.058,.078),
-                  (x,.226,.006,.065,.077)],"boot",kit.n(8))
+                  (x,.226,.006,.065,.077)],upper_tile,kit.n(8))
     for sign in (-1,1):
         for z,w in ((-.166,.052),(-.14,.066),(-.108,.069),(-.076,.068),(-.045,.06),(.026,.058),(.066,.059)):
             foot.block((x+sign*.49*w,.008,z),(w*.9,.016,.019),"tread",.004,rotation(0,sign*16))
@@ -377,7 +378,7 @@ def arms(m,side,s,role,kit):
         blouse=[blouse[i] for i in (0,1,4,6,8,10,12)]
     rings=11 if kit.fine else 7
     with option(sleeve,"Dress",(0,3)):
-        garment(sleeve,blouse,LIVERY[role][1],rings,.005)
+        garment(sleeve,blouse,kit.workwear.fabric if kit.workwear else LIVERY[role][1],rings,.005)
     with option(sleeve,"Dress",(1,5)):
         garment(sleeve,blouse,"leaf" if role!="Scout" else "sleeve",rings,.004)
     with option(sleeve,"Dress",(2,4)):
@@ -466,45 +467,7 @@ def glove(m,hand,side,s,kit):
                             (u,y-.036,middle,.013,width),(u,y+.005,middle,.014,width)],"glove",5)
 
 
-def face(h,role,kit):
-    skin = {"Scout":"umber","Medic":"ochre","Engineer":"shade",
-            "Specialist":"shade","Guard":"ochre","Mortar":"umber"}.get(role,"face")
-    masked_scout = role=="Scout" and not kit.workwear
-    mask = masked_scout or role in ("AntiArmor","Sniper")
-    visor = role in ("Guard","Specialist")
-    goggles = masked_scout or role in ("Engineer","AntiArmor","Mortar")
-    # Only the catalogue portrait follows the old role defaults. Shared
-    # expression, complexion and eyewear islands are modelled just once.
-    cover = "beard" if kit.volunteer else "wrap" if mask else ""
-    eyewear = "glasses" if kit.work_hat else "visor"
-    looks = ((skin,cover,"visor" if visor else "shades" if goggles else ""),
-             ("umber","beard",""), ("ochre","",""), ("shade","tash","shades"),
-             ("face","wrap",""), ("shade","",eyewear), ("ochre","beard",""),
-             ("umber","","glasses"), ("shade","shemagh","shades"), ("face","grey",""),
-             ("ochre","","glasses"), ("umber","","shades"))
-    assert len(looks)==len(FACES)
-    def who(column,*values):
-        return [i for i,look in enumerate(looks) if look[column] in values]
-    jaw = .066 if role in ("Guard","Line","Engineer","Mortar") else .061
-    # Chin, jaw, nasolabial plane, cheekbones, eye sockets and brow ridge.
-    rows = [(1.504,-.067,.04,.052),(1.519,-.05,jaw,.082),
-            (1.545,-.043,.073,.092),(1.571,-.037,.078,.101),
-            (1.599,-.031,.087,.11),(1.619,-.029,.086,.104),
-            (1.639,-.028,.087,.111),(1.675,-.021,.09,.108),(1.735,-.016,.085,.094)]
-    if not kit.fine:
-        rows=[rows[i] for i in (0,3,6,8)]
-    for tone in ("face","shade","ochre","umber"):
-        with option(h,"Face",who(0,tone)):
-            h.cloth([(0,y,z,w,d) for y,z,w,d in rows],tone,24 if kit.fine else 7)
-            if kit.work_hat:
-                for s in (-1,1):
-                    h.bulb((s*.085,1.597,-.012),(.016,.032,.019),tone,kit.n(6),4)
-        if not kit.fine:
-            continue
-        with option(h,"Face",[i for i in who(0,tone) if looks[i][1] not in ("wrap","shemagh")]):
-            h.cloth([(0,1.571,-.132,.012,.009),(0,1.578,-.144,.018,.016),
-                     (0,1.586,-.146,.016,.021),(0,1.594,-.145,.011,.018),
-                     (0,1.62,-.132,.009,.011),(0,1.635,-.128,.01,.01)],tone,10)
+def facial_hair(h,kit,who):
     with option(h,"Face",who(1,"beard")):
         h.cloth([(0,1.486,-.074,.038,.051),(0,1.502,-.061,.069,.08),
                  (0,1.524,-.05,.077,.097),(0,1.543,-.039,.079,.105)],"brow",14 if kit.fine else 6)
@@ -529,6 +492,47 @@ def face(h,role,kit):
                         (s*.025,1.548,-.13)],[.0027,.003,.002,.0008],"lip",5)
                 h.pipe((0,1.548,-.14),(s*.024,1.547,-.131),.0013,"brow",.0008,n=5)
             h.bulb((0,1.545,-.135),(.021,.004,.0045),"lip",10,4)
+
+
+def face(h,role,kit):
+    skin = {"Scout":"umber","Medic":"ochre","Engineer":"shade",
+            "Specialist":"shade","Guard":"ochre","Mortar":"umber"}.get(role,"face")
+    masked_scout = role=="Scout" and not kit.workwear
+    mask = masked_scout or role in ("AntiArmor","Sniper")
+    visor = role in ("Guard","Specialist")
+    goggles = masked_scout or role in ("Engineer","AntiArmor","Mortar")
+    # Only the catalogue portrait follows the old role defaults. Shared
+    # expression, complexion and eyewear islands are modelled just once.
+    cover = "wrap" if mask else ""
+    looks = ((skin,cover,"visor" if visor else "shades" if goggles else ""),
+             ("umber","beard",""), ("ochre","",""), ("shade","tash","shades"),
+             ("face","wrap",""), ("shade","","visor"), ("ochre","beard",""),
+             ("umber","","glasses"), ("shade","shemagh","shades"), ("face","grey",""),
+             ("ochre","","glasses"), ("umber","","shades"))
+    if kit.workwear:
+        looks = tuple((tone,"","") for tone,_,_ in looks)
+    assert len(looks)==len(FACES)
+    def who(column,*values):
+        return [i for i,look in enumerate(looks) if look[column] in values]
+    jaw = .066 if role in ("Guard","Line","Engineer","Mortar") else .061
+    # Chin, jaw, nasolabial plane, cheekbones, eye sockets and brow ridge.
+    rows = [(1.504,-.067,.04,.052),(1.519,-.05,jaw,.082),
+            (1.545,-.043,.073,.092),(1.571,-.037,.078,.101),
+            (1.599,-.031,.087,.11),(1.619,-.029,.086,.104),
+            (1.639,-.028,.087,.111),(1.675,-.021,.09,.108),(1.735,-.016,.085,.094)]
+    if not kit.fine:
+        rows=[rows[i] for i in (0,3,6,8)]
+    for tone in ("face","shade","ochre","umber"):
+        with option(h,"Face",who(0,tone)):
+            h.cloth([(0,y,z,w,d) for y,z,w,d in rows],tone,24 if kit.fine else 7)
+        if not kit.fine or kit.workwear:
+            continue
+        with option(h,"Face",[i for i in who(0,tone) if looks[i][1] not in ("wrap","shemagh")]):
+            h.cloth([(0,1.571,-.132,.012,.009),(0,1.578,-.144,.018,.016),
+                     (0,1.586,-.146,.016,.021),(0,1.594,-.145,.011,.018),
+                     (0,1.62,-.132,.009,.011),(0,1.635,-.128,.01,.01)],tone,10)
+    if not kit.workwear:
+        facial_hair(h,kit,who)
     for s in (-1,1):
         with option(h,"Face",who(2,"")):
             if not kit.fine:
@@ -547,6 +551,8 @@ def face(h,role,kit):
             h.pipe((s*.039,1.641,-.13),(s*.058,1.636,-.112),.0039,"brow",.001,n=5)
     # Only the anatomy follows the jaw, nose and crown controls.
     h.anatomy_end = len(h.verts)
+    if kit.workwear:
+        return
     for scarf,color in (("wrap","smock" if role=="Scout" else "scarf"),("shemagh","dust")):
         with option(h,"Face",who(1,scarf)):
             folds=[(0,1.484,-.039,.087,.099),(0,1.511,-.044,.101,.11),
@@ -657,12 +663,8 @@ def headgear(m,role,kit):
                           (0,1.495,-.016,.104,.108),(0,1.511,-.011,.094,.091)],color,14 if kit.fine else 7,.004)
     h = m.joint("Head",(0,1.531,-.012))
     face(h,role,kit)
-    if kit.work_hat:
-        # Hair at the nape and temples is exposed below the work caps.
-        garment(h,[(0,1.543,.042,.058,.045),(0,1.59,.037,.087,.063),
-                   (0,1.645,.012,.096,.092),(0,1.686,.004,.093,.091)],"brow",10,.003,kit)
-        with alternatives(h,"Face"):
-            kit.workwear.hat(h,kit,role)
+    if kit.workwear:
+        kit.workwear.hat(h,kit)
         return
     weather_gear(h,role,kit)
     for s in (-1,1):
@@ -680,7 +682,7 @@ def headgear(m,role,kit):
         h.tube([(.119,1.589,-.036),(.111,1.565,-.107),(.07,1.546,-.155),(.05,1.544,-.161)],.0035,"carbon")
         h.bulb((.039,1.544,-.161),(.016,.008,.009),"grille",7,4)
     if role=="Sniper" and not kit.rival:
-        headwear(h,kit,"Boonie",("tape","leather") if kit.workwear else None)
+        headwear(h,kit,"Boonie")
         panel(h,(0,1.81,-.011),.092,.092,role,rotation(90,45))
         return
     cover = {"Medic":"linen","Engineer":"shell","Guard":"pad",
@@ -695,7 +697,7 @@ def headgear(m,role,kit):
             headwear(h,kit,helmet,("lid",color))
             if kit.fine and 0 in styles:
                 surface = BVHTree.FromPolygons(h.verts,h.faces[first:])
-    headwear(h,kit,helmet+" trim",("tape","binding") if kit.workwear else None)
+    headwear(h,kit,helmet+" trim")
     if kit.rival:
         for s in (-1,1):
             h.pipe((s*.116,1.718,-.023),(s*.132,1.718,-.023),.012,"web",.01,"steel",n=kit.n(6))
@@ -767,7 +769,7 @@ def stowage(chest,role,kit,width,top,z):
     # the depth of the narrow centre lid and cant the bottle with its side.
     if role=="AntiArmor":
         length,coil,fold = .29,(-.029,z-.073),(.031,z+.045)
-        x,d,lean = .312,z,.04
+        x,d,lean = .316,z,.038
     else:
         length = .516 if role=="Guard" else max(.36,width+.075)
         coil,fold = (-.105,center),(.086,center)
@@ -893,6 +895,12 @@ def fitted_vest(chest,role,kit):
         x = (i-1.5)*.078
         top = 1.244-.009*((i+len(role))%3)
         kit.box(chest,(x,top-.071,front),(.074,.15,.066),"pocket",.012)
+        if role=="Line" and i in (1,2):
+            # The two centre sleeves are open with a pull tab over each magazine.
+            chest.block((x,top+.016,front),(.058,.04,.043),"carbon",.005)
+            chest.block((x,top+.034,front),(.065,.011,.048),"metal")
+            chest.bar((x,top-.038,front-.034),(x,top+.042,front-.012),.018,.009,"web")
+            continue
         kit.box(chest,(x,top-.028,front-.031),(.068,.05,.017),"flap",.006)
         chest.block((x,top-.058,front-.044),(.019,.049,.008),"web")
         if kit.fine:
@@ -1029,7 +1037,7 @@ def vest(chest,role,kit):
         field_harness(chest,kit)
     else:
         fitted_vest(chest,role,kit)
-    if not kit.volunteer:
+    if not kit.workwear or role=="Medic":
         panel(chest,(.047,1.343,-.182 if kit.fine or kit.rival else -.161),.074,.057,role)
     if not kit.workwear or kit.workwear.role in ("Medic","Drone"):
         kit.box(chest,(-.123,1.344,-.186),(.055,.075,.041),"radio",.008,rotation(-9,0,12))
@@ -1037,25 +1045,48 @@ def vest(chest,role,kit):
             panel(chest,(-.123,1.344,-.208),.035,.046,"grille",rotation(-9,0,12),"buckle")
             chest.tube([(-.123,1.377,-.19),(-.13,1.43,-.16),(-.14,1.47,-.12),(-.16,1.48,-.07)],.005,"carbon")
     if role=="Guard":
+        # The gunner carries broad belt bags. Leave the tabs and lid visible
+        # beside the weapon even when the shoulder roll is absent.
         for s in (-1,1):
-            kit.box(chest,(s*.197,1.153,-.051),(.111,.208,.154),"pocket",.02)
+            x=s*.197
+            kit.box(chest,(x,1.147,-.051),(.111,.196,.154),"pocket",.02)
+            kit.box(chest,(x,1.223,-.051),(.119,.067,.163),"flap",.012)
+            chest.block((x,1.172,-.132),(.032,.11,.011),"leather" if kit.workwear else "web")
+            chest.block((x,1.155,-.14),(.042,.027,.009),"buckle")
+            if kit.fine:
+                chest.block((x,1.151,-.146),(.026,.009,.005),"brass")
+                for z in (-.106,-.007):
+                    chest.block((s*.252,1.145,z),(.011,.162,.022),"strap")
     omit(chest,vest_start,3)
     with option(chest,"Load",(3,)):
-        if not kit.volunteer:
+        if not kit.workwear or role=="Medic":
             panel(chest,(.04,1.337,-.137),.065,.049,role,rotation(0,-7),"web")
         chest.block((0,1.236,-.13),(.016,.158,.012),"seam")
 
 
 def case_pack(chest,kit):
-    # The centre case carries the yoke. Keep the space above it clear
-    # between the two canted side cases for the optional rolls.
+    # The two sealed carriers splay out beside the bedroll. The padded
+    # collar and recessed end cap are visible from above at both distances.
     width,depth,top,z = .36,.22,1.52,.275
     kit.box(chest,(0,top-.2,z),(width,.4,depth),"bag",.04)
     back = z+depth*.5
+    casing = "canvas" if kit.rival or kit.workwear else "shell"
+    rim = "leather" if kit.workwear else "carbon"
+    rings = 12 if kit.fine else 8
     for s in (-1,1):
         kit.box(chest,(s*.115,1.32,back+.007),(.038,.39,.012),"web",.004)
-        kit.box(chest,(s*.218,1.33,.276),(.151,.447,.247),"metal",.037,rotation(0,0,-s*10))
-        kit.box(chest,(s*.24,1.464,.276),(.156,.062,.254),"wood",.01,rotation(0,0,-s*10))
+        foot = Vector((s*.186,1.106,z))
+        lid = Vector((s*.254,1.605,z))
+        chest.pipe(foot,foot.lerp(lid,.956),.079,casing,n=rings)
+        chest.pipe(foot.lerp(lid,.86),foot.lerp(lid,.92),.084,"trim",n=rings)
+        chest.lathe(foot.lerp(lid,.91),lid,
+                    [(0,.09),(.76,.09),(1,.077),(1,.06),(.86,.053)],rim,rings,top="steel",smooth=False)
+        for t in (.13,.63):
+            chest.pipe(foot.lerp(lid,t-.038),foot.lerp(lid,t+.038),.084,"web",n=rings)
+            if kit.fine:
+                p = foot.lerp(lid,t)
+                chest.bar((s*.117,p.y,back+.006),(p.x,p.y,z+.08),.032,.012,"strap")
+                chest.block((s*.128,p.y,back+.008),(.026,.044,.014),"buckle")
     kit.box(chest,(0,1.42,back+.02),(.28,.05,.014),"tape",.004)
     return width,top,z,back
 
@@ -1129,17 +1160,26 @@ def backpack(chest,role,kit):
             chest.pipe((-.147,1.385,.198),(-.217,1.874 if role=="Scout" else 1.713,.254),.007,"carbon",.004,n=5)
     if role=="Medic":
         with mounted(chest,(0,1.28,back)):
+            kit.box(chest,(0,1.28,back+.04),(.182,.182,.038),"linen",.01)
             panel(chest,(0,1.28,back+.06),.175,.175,role,rotation(0,180),"linen")
         with mounted(chest,(0,top,z)):
+            kit.box(chest,(0,top+.006,z),(.163,.034,.163),"linen",.01)
             panel(chest,(0,top+.024,z),.154,.154,role,rotation(90),"linen")
         for s in (-1,1):
             with mounted(chest,(s*width*.5,1.261,z)):
-                kit.box(chest,(s*.21,1.261,z),(.101,.235,.171),"pocket",.03)
+                kit.box(chest,(s*.21,1.261,z),(.101,.235,.171),"linen",.03)
+                kit.box(chest,(s*.21,1.36,z),(.112,.05,.18),"flap",.012)
+                panel(chest,(s*.262,1.244,z),.102,.102,role,rotation(0,-s*90),"linen")
     if role=="Engineer":
-        if kit.fine:
-            with mounted(chest,(-.1,1.29,back)):
-                chest.lathe((-.1,1.08,back+.03),(-.1,1.5,back+.03),[(0,.012),(1,.012)],"wood",8)
-                chest.rounded((-.1,1.49,back+.03),(.2,.03,.03),"metal",.01,rotation(0,0,6))
+        # Lash the pick to the outside of the pack. At the old depth the
+        # handle disappeared into the outer pocket and the far skin lost it.
+        with mounted(chest,(-.115,1.29,back)):
+            d = back+.068
+            chest.pipe((-.115,1.091,d),(-.115,1.517,d),.018,"wood",n=kit.n(6))
+            chest.lathe((-.256,1.462,d),(-.045,1.509,d),
+                        [(0,.006),(.44,.022),(.66,.034),(.83,.027),(1,.027)],"metal",kit.n(6),top="steel")
+            for y in (1.178,1.333):
+                chest.block((-.115,y,back+.057),(.055,.031,.067),"strap",.008)
         with mounted(chest,(.155,1.176,back)):
             kit.box(chest,(.155,1.176,back+.023),(.178,.222,.154),"leather",.03)
             if kit.fine:
@@ -1219,6 +1259,7 @@ def carrier(m,role,kit):
         shirt_straps(m,kit,shirt,anchor)
     outerwear(chest,role,kit)
     if kit.workwear:
+        kit.workwear.scarf(chest,kit)
         return chest
     # The padded yoke and its company tape stay on when the bag comes off.
     for s in (-1,1):
@@ -1289,102 +1330,31 @@ def mortar_cases(chest,kit,width,z):
             chest.bar((x-s*.03,1.17,z+.037),(s*width*.5,1.17,z+.02),.022,.01,"strap")
 
 
-# Silhouette extent, half width at rest, and worn paint. The two mesh
-# resolutions and the ground pose all use the same outer envelope.
+# Distance from the Prop joint to the tip and clearance for a slung or
+# dropped item. The same local socket serves all three uniforms and both skins.
 FIELD_KIT = {
-    "Drone":(.255,.05,"carbon"),
-    "Line":(.654,.047,"radio"), "Scout":(.514,.044,"leaf"),
-    "Medic":(.453,.044,"web"), "Engineer":(.562,.051,"shell"),
-    "Guard":(.73,.068,"metal"), "AntiArmor":(.706,.087,"radio"),
-    "Sniper":(.838,.048,"smock"), "Specialist":(.591,.057,"metal"),
-    "Mortar":(.612,.047,"radio")
+    "Drone":(.2725,.092), "Line":(.658,.047), "Scout":(.518,.044),
+    "Medic":(.4525,.044), "Engineer":(.566,.051), "Guard":(.734,.068),
+    "AntiArmor":(.710,.087), "Sniper":(.842,.048), "Specialist":(.595,.057),
+    "Mortar":(.616,.047)
 }
 
 
 def field_prop(p,role,kit):
-    """Solid costume props, with broad value breaks readable at field zoom.
-    Keep the company colour on the person and the two glove centres fixed."""
-    if role=="Drone":
-        kit.box(p,(0,.057,-.133),(.177,.065,.29),"carbon",.013)
-        p.block((0,.093,-.133),(.15,.009,.18),"grille")
-        for side in (-1,1):
-            p.block((0,.02,-.133+side*.133),(.093,.095,.052),"grip",.01)
-        return
-    end,r,paint=FIELD_KIT[role]
-    heavy=role in ("AntiArmor","Guard")
-    # Tapered, chamfered profiles along the local forward axis. The last
-    # coordinate of a section is its height above the glove.
-    def shape(sections,tile):
-        p.hull([(z,w,h,min(w,h)*.21,0,y) for z,w,h,y in sections],
-               tile,rot=rotation(-90))
-
-    shape([(-.199,.051,.105,.031),(-.165,.06,.097,.037),
-           (-.098,.057,.066,.048),(-.018,.043,.043,.061)],paint)
-    kit.box(p,(0,.031,.203),(.061,.122,.023),"carbon",.009,rotation(-6))
-    shape([(-.059,.044,.052,.061),(-.026,.069,.085,.066),
-           (.158,.069,.085,.066),(.217,.051,.064,.072),(.313,.046,.049,.068)],"carbon")
-    kit.box(p,(0,-.017,.007),(.044,.119,.047),"grip",.009,rotation(11))
-    width=min(.102,r*1.67)
-    depth=.101 if heavy else .074
-    shape([(.063,width*.67,.045,.022),(.079,width,depth,.003),
-           (.163,width,depth+.044,-.018),(.18,width*.8,.054,.014)],paint)
-    kit.box(p,(0,-.056,-.134),(width+.004,.072,.091),"carbon",.009,rotation(-12))
-    kit.box(p,(0,.044,-.262),(.058,.056,.135),"grip",.013)
-    accent="web" if role in ("Scout","Sniper","Medic") else "metal"
-    kit.box(p,(0,.104,-.078),(.054,.023,.211),accent,.006)
-
-    if role=="Medic":
-        # Compact profile; the medical patches belong on the uniform.
-        shape([(.289,.047,.045,.066),(.308,.069,.072,.063),
-               (.357,.069,.072,.063),(.39,.044,.045,.067)],paint)
-        kit.box(p,(0,.065,-.386),(.041,.042,end-.32),"carbon",.008)
-        kit.box(p,(0,.065,-.347),(.074,.079,.021),"strap",.005)
-        kit.box(p,(0,.126,-.031),(.048,.037,.064),"carbon",.008)
-    else:
-        tip=end-(.079 if heavy else .215 if role=="Sniper" else .126)
-        h=.118 if heavy else .065
-        w=r*1.83 if heavy else .062
-        shape([(.292,.053,.046,.067),(.327,w,h,.071),
-               (tip-.024,w,h,.071),(tip,w*.81,h*.8,.073)],paint)
-        shape([(tip-.014,w*.68,h*.7,.074),(tip+.017,w*.47,h*.43,.074),
-               (end-.042,w*.38,h*.373,.074),(end,w*.41,h*.41,.074)],"carbon")
-        kit.box(p,(0,.074,-end+.019),(w*.61,h*.54,.046),"metal",.007)
-        if heavy:
-            for z in (.354,tip-.067):
-                kit.box(p,(0,.071,-z),(r*2,h+.014,.034),"carbon",.009)
-            kit.box(p,(0,.137,-.415),(.075,.035,.164),"radio",.01)
-        elif role in ("Scout","Sniper"):
-            for i in range(3 if role=="Sniper" else 1):
-                kit.box(p,(0,.07,-.35-i*.084),(.068,.075,.052),
-                        "scarf" if i%2 else "smock",.008,rotation(-8))
-        elif role=="Mortar":
-            # The crew's short carbine: a stubby fore grip under the handguard.
-            kit.box(p,(0,.012,-.4),(.032,.074,.036),"carbon",.008,rotation(8))
-        if role in ("Sniper","Specialist","Guard"):
-            kit.box(p,(0,.139,-.08),(.067,.065,.17 if role=="Sniper" else .092),"carbon",.014)
-            kit.box(p,(0,.151,-.07),(.077,.025,.044),accent,.006)
-        else:
-            kit.box(p,(0,.126,-.031),(.048,.037,.064),"carbon",.008)
-        if kit.fine:
-            for s in (-1,1):
-                # Short runs of fluting catch the raking light and break up the flats.
-                for i in range(int((tip-.35)/.026)):
-                    p.block((s*w*.5,.078,-.34-i*.026),(.004,h*.36,.011),"carbon",rot=rotation(14))
-                if role=="Specialist":
-                    p.block((s*(w*.5+.002),.063,-.431),(.005,.011,.107),"brass")
-    if kit.fine:
-        for s in (-1,1):
-            p.rounded((s*.035,.071,-.079),(.007,.048,.157),paint,.003)
-            p.block((s*.039,.078,-.095),(.003,.017,.082),"carbon")
-            for z in (-.018,-.143):
-                p.pipe((s*.037,.07,z),(s*.042,.07,z),.005,"steel",n=6)
-            for j in range(3):
-                p.block((s*(width*.5+.001),-.009,-.101-j*.022),(.005,.05,.007),"buckle",rot=rotation(-10))
-            # Small chipped stencil and cloth binding, not a coloured end cap.
-            p.block((s*.039,.058,-.045),(.003,.007,.028),"edge")
-        p.rounded((0,.04,.151),(.063,.097,.027),"elastic",.006,rotation(-8))
-        for j in range(6):
-            p.block((0,.116,-.085-j*.014),(.046,.006,.007),"buckle")
+    prefix = "Free" if kit.workwear else "Rival" if kit.rival else ""
+    name = prefix+role+("" if kit.fine else "_LOD1")
+    item = authored("Armory",name)
+    depth,clearance = FIELD_KIT[role]
+    if max(abs(x) for x,y,z in item.verts)>clearance+.004:
+        raise ValueError(f"{name}: prop extends through the ground when dropped")
+    if role!="Drone":
+        front = min(z for x,y,z in item.verts)
+        cap = [v for v in item.verts if v[2]<front+.0001]
+        center = Vector([(min(axis)+max(axis))*.5 for axis in zip(*cap)])
+        socket = Vector((0,.065 if role=="Medic" else .074,-depth))
+        if len(cap)<4 or (center-socket).length>=.001:
+            raise ValueError(f"{name}: front face {center} misses the firing socket {socket}")
+    p.fit(item,p.pivot,(1,1,1))
 
 
 # Place the gloves on the outside of the passenger's sleeve and the
@@ -1435,7 +1405,7 @@ def passenger(m,kit):
 
 
 def props(m,role,kit):
-    # Decorative game silhouettes. Their local origin is the right glove.
+    # The Prop bone follows the right glove.
     field_prop(m.joint("Prop",(0,0,0)),role,kit)
     spade = m.joint("Spade",(0,0,0))
     if kit.fine:
@@ -1498,7 +1468,15 @@ def distant_person():
     m.pipe((0,1.434,-.116),(0,1.712,-.116),.12,"scarf",n=6)
     m.pipe((0,1.637,-.116),(0,1.735,-.116),.157,"tape",n=8)
     m.pipe((0,1.735,-.116),(0,1.806,-.116),.157,"lid",.103,n=8)
-    m.bar((.186,1.324,-.121),(-.269,1.003,-.703),.07,.087,"carbon")
+    # Keep a single instanced body. At overview scale preserve the stock,
+    # magazine and fore-end around the same diagonal and front face.
+    shoulder,tip = Vector((.186,1.324,-.121)),Vector((-.269,1.003,-.703))
+    m.bar(shoulder,tip,.043,.047,"carbon")
+    m.bar(shoulder,shoulder.lerp(tip,.22),.067,.118,"strap")
+    m.bar(shoulder.lerp(tip,.2),shoulder.lerp(tip,.66),.074,.092,"carbon")
+    m.bar(shoulder.lerp(tip,.59),shoulder.lerp(tip,.75),.064,.081,"metal")
+    mag = shoulder.lerp(tip,.44)
+    m.bar(mag,mag+Vector((-.002,-.153,.041)),.058,.079,"metal")
     return m
 
 

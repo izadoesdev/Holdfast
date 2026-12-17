@@ -47,7 +47,8 @@ namespace Siltline
             _ => Name
         };
         // Infantry share a rig and swap uniforms. Vehicles use a complete faction model.
-        internal string ModelFor(Faction faction) => Human ? Model : faction switch
+        internal string ModelFor(Faction faction) => Human ? Model : SkinFor(faction);
+        internal string SkinFor(Faction faction) => faction switch
         {
             Faction.Frontier => RivalModel,
             Faction.FreeTowns => FreeModel,

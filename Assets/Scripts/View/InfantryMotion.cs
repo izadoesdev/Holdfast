@@ -12,7 +12,7 @@ namespace Siltline
         static float MotionPhase(int key) => SampleKey(key,0x6a09e667u,0x3e353f7du);
 
         // End-face centres on the FBX Prop bone, shared by both skin levels
-        // and both uniforms. The bone follows the glove, not the root facing.
+        // and all three uniforms. The bone follows the glove through the pose.
         // InfantryChecks compares these sockets against posed mesh vertices.
         internal static Vector3 PropTip(Role model,Transform prop)
         {
@@ -61,8 +61,8 @@ namespace Siltline
             return true;
         }
 
-        void EquipOperator(Figure f) =>
-            f.MotionDetail.Operator=new OperatorKit(ref f.Renderers,Prefab(Profile.Roster[(int)Role.Line].Model));
+        void EquipOperator(Figure f,Faction faction) =>
+            f.MotionDetail.Operator=new OperatorKit(ref f.Renderers,Prefab(Profile.Roster[(int)Role.Line].SkinFor(faction)));
 
         // The controller and the Line prop each have a rigid, disjoint set
         // of triangles on the same joint. Keep the operator's own skins and
