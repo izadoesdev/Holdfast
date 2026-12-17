@@ -61,14 +61,15 @@ and a loaded supply truck. Free Towns calls its squads **Volunteers**.
 4. **Recruit.** Click **People** to open **Recruit**, choose **Infantry** and press **1**. If you need people, let the first truck arrive. The step counts when the squad enters the queue.
 5. **Draw a trench.** Press **T** and drag a short line on clear ground near home. Release on green. Your squad can keep moving while the trench takes shape.
 6. **Check the radio.** Press **L**. Choose **Show** to visit a report with a location.
-7. **Hold the flag.** Keep infantry in the circle for 20 seconds without an enemy there. A contested flag stops scoring. Try another flag or send your second squad.
+7. **Control a town.** Send your second squad to **West Wells** too. It takes a different block. Keep at least two fit members of each squad there for 20 seconds. A fight on one street leaves the other blocks in play.
 
 **Space** pauses for orders. Press it again for movement, deliveries, work
 and capture. **Esc** cancels the current tool. You can finish steps early.
-If a move goes elsewhere, send infantry to any neutral flag for the last step.
+If the first squad went elsewhere, send both squads to the same town.
 
 **F1 → Training** shows your progress. You can train in any solo battle.
-In a base mode the last step is to take an enemy base. **Resume training**
+In Holdout the last step is your first delivery, in Breakthrough it is opening
+a route, and in Conquest it is taking the rival headquarters. **Resume training**
 returns to the current lesson. From the title it starts a fresh battle.
 
 On the field, choose **Skip step** or **End training**. Close the map with
@@ -77,24 +78,41 @@ keeps the steps you finished. **Replay training** resets the checklist.
 
 ## Objectives and modes
 
-Click any of the five flags by the score to look there. Right-click with
-infantry selected to send them. Open the score for the full standings.
+In **Town Control**, click a town beside the score to look there. Select two
+infantry squads and right-click the town to send them down different streets.
+Open the score for standings. The map shows where each block ends.
 
-- **Town Control** — Choose **Point goal** in **New battle**. The default is 4,500 points. Each of the five flags earns one point per second while you hold it uncontested. Reach the goal with a lead to win. A tie plays on.
-- **Conquest** — Take every enemy FOB while keeping at least one of yours. There is no time limit.
-- **Holdout** — Defend FOB Alder until time runs out. If you play as Thorn, take it before the deadline.
-- **Breakthrough** — Take FOB Thorn before the deadline. If you play as Thorn, defend it until time runs out.
+A squad holds one block with at least two fit members on foot. A house or
+trench counts. Hold a neutral block for **20 seconds**. Enemy blocks take
+20 seconds to neutralize first. A contested block stops paying. Empty blocks
+can keep paying for **45 seconds**.
 
-In both timed modes, either side can win early by taking every enemy FOB.
-You play as Alder in solo and co-op. In versus, check your assigned FOB in the lobby.
+Lead the town with at least **two of its four blocks** to earn one point
+per second. A 2–1 lead pays even during a fight on the fourth street.
+At 2–2, send another squad to contest a rival block. Reach the point goal
+with a lead to win. The default is 4,500. A tie plays on.
 
-One person able to move on foot can claim a neutral flag. A rival flag
-takes 20 seconds to clear first. Both sides in the circle stop capture and
-scoring. An empty flag goes neutral after 45 seconds. The two main bases
-stay open throughout Town Control. In the other modes, infantry take an
-empty enemy base in 20 seconds. Defenders can slow or reverse capture.
+**Conquest** ends when only one army still has command. Send infantry to
+the enemy headquarters. An undefended yard takes 20 seconds to seize.
+Recruitment stalls during the raid. Keep a second FOB and you have 90 seconds
+to retake headquarters if it falls. Lose every FOB and that chance ends.
 
-See [base capture](README.md#solo-play) and [flag scoring](README.md#town-control).
+**Holdout** has three pickup windows. Escort a supply truck to West Wells,
+stop inside the town with a guard on foot and wait for the radio pickup.
+Use a truck without riders or a delivery assignment. Stop within 20 m of
+Alder to drop off the group. Deliver **two groups** before time runs out.
+Thorn can intercept the truck on either leg. A truck already carrying a
+group can finish a trip after its pickup window closes.
+
+**Breakthrough** starts with three Alder squads near Salt Market. Leave one
+to take a block there or in Quarry or Kilns. Get two squads into the eastern
+streets of East Gate on foot while that route is open. Each needs at least
+two fit members across at the same time. Thorn can cut the route behind them
+or hold the gate until time runs out.
+
+The starting headquarters are protected outside Conquest. In solo and co-op
+you command Alder. In versus, check your assigned army in the lobby.
+See [base capture](README.md#solo-play) and [block scoring](README.md#town-control).
 
 ### Finding your way across Red Salt
 
@@ -108,8 +126,8 @@ The market sits at the centre of the map, on the northwest corner of **E4**.
 To bypass it, follow the northern road through **Quarry (C2)** or the
 southern road through **Kilns (F5)**.
 
-In Town Control, select infantry and right-click a town name to send them
-to its flag.
+Right-click a town name to spread your squads across its blocks. Right-click
+a spot on the ground for a precise destination.
 
 ## Camera
 
@@ -287,8 +305,8 @@ and minimap. The colors stay visible at the widest zoom. Reported ground
 stays claimed when a unit leaves. If both sides leave a contested area,
 the last uncontested owner keeps it. **Map → Control** shows the same estimate. Mint
 marks friendly ground, coral marks enemy ground and amber marks contested
-ground. Neutral ground stays clear. Inside each capture circle, the flag
-decides control.
+ground. Neutral ground stays clear. Inside a town, each block shows its own
+control status.
 
 Field overlays appear only in select mode. Use **Keep control visible**
 to pin the colors. Pinning **Supply** replaces them with supply routes.
@@ -487,7 +505,7 @@ For **1v1v1v1**, connect four computers, choose **Free-for-all** and check that 
 6. Check the **Control** column. AI runs every army with no players. For two friends against two independent AI opponents, choose three armies and put both players on Alder. For 2v1vAI, move one of three players to Thorn and leave Birch empty.
 7. Guests press **Ready**. Changes to the roster or settings can clear readiness. Once everyone is ready, the host selects **Start battle**.
 
-**Town Control** awards each army its own points. A tie for first at the target plays on until one army leads. In **Conquest** the last army with a base wins. **Holdout** and **Breakthrough** use two armies. Adding a third switches those modes to Town Control.
+**Town Control** awards each army its own points. A tie for first at the target plays on until one army leads. In **Conquest** the last army in command wins. **Holdout** and **Breakthrough** use two armies. Adding a third switches those modes to Town Control.
 
 For guests, the move marker appears immediately. The confirmation tone waits
 for the host. A group move gets one result showing how many orders were
@@ -535,7 +553,7 @@ cards. **Num** means the numeric keypad.
 | Q / E | Camera | Rotate the view. |
 | Home / O | Camera | Home shows your starting base. O cycles through rival starting bases. |
 | Backtick | Camera | Show the whole district, north up. |
-| Click / Right-click | Flag by the score | Look at the flag or send the selection. |
+| Click / Right-click | Flag by the score | Look there or send squads to separate blocks. |
 | Click | Supplies / People / Slots / Delivery | Open supply map, Recruit, enabled roster or main base view. |
 | Click / Drag | Map | Center the view or move it across the map. |
 | Click / Drag | Field | Select one unit or draw a selection box. |

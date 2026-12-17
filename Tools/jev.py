@@ -22,11 +22,12 @@ import time
 MODEL = "jev-latest"
 HOST = "api.typesafe.ai"
 CHECKS = {"stock": "JevStock", "live": "Jev", "replay": "JevReplay"}
-RULES = ("Siltline Town Control is a five-flag points game. A lead at or above the goal wins. "
-         "Ties play on. The forecast accounts for empty flags expiring. "
-         "Each scoring flag earns its owner one point per second. Contested and idle flags "
-         "earn zero. We play as 'us'. Pick one flag to favour for the next 180 game seconds "
-         "or leave the normal game AI in control. A preference does not guarantee ownership.")
+RULES = ("Holdfast Town Control has five towns, each with four blocks. A squad holds one block "
+         "with at least two fit members on foot. Each town pays one point per second to the army "
+         "leading with at least two blocks. A contested block does not count. A 2-2 split pays nobody. "
+         "The forecast accounts for empty blocks expiring. A lead at or above the goal wins. Ties play on. "
+         "We play as 'us'. Pick one town to favour for the next 180 game seconds or leave the normal "
+         "game AI in control. A preference does not guarantee ownership.")
 MOTIVES = {"gain": "Increase our points per second.",
            "keep": "Preserve our current points per second.",
            "slow": "Reduce the other player's points per second.",

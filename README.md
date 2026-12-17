@@ -11,7 +11,7 @@ Choose the objective before deploying. [VISION.md](VISION.md) describes the wide
 
 For Windows or a LAN group mixing Mac and Windows, use [1.2.0 on all computers](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0). Extract the ZIP and open **Siltline.app** or **Siltline.exe**. The guide below describes the local overhaul, which is newer than these public builds.
 
-Choose **Learn to play** to lead your first squad to a flag in a guided solo battle.
+Choose **Learn to play** to take your first town with two squads in a guided solo battle.
 **F1 → Training** lets you resume or retry skipped steps. See [Your first battle](MANUAL.md#your-first-battle).
 
 On the development Mac, **Play Holdfast** opens `Builds/Local/Holdfast.app`.
@@ -26,8 +26,8 @@ Choose **Single player → Free Towns** in any mode. Solo play remembers your
 choice. In LAN the host can give any army the Free Towns rebels, including AI armies.
 
 Start with two squads of Volunteers and a loaded Branik flatbed.
-In Town Control, send one squad to West Wells and the other towards Salt
-Market. The first delivery brings enough people for another squad.
+In Town Control, send both squads to West Wells. They take separate streets.
+The first delivery brings enough people for another squad.
 
 Use **Recruit** for the usual infantry and vehicles, including mortars,
 marksmen, tanks and IFVs. The Dorna utility pickup fills the carrier slot.
@@ -97,21 +97,24 @@ Use the market buildings for cover or take the outer roads through
 Set starting supplies for both sides (100, 200 or 300)
 and, for timed modes, choose 5, 10, 15, 20 or 30 minutes. Choose **Deploy** or press **Enter** to start.
 
-- **Town Control** (default) — Hold flags and reach the [point goal](#town-control) with a lead. The default is 4,500 points. There is no time limit.
-- **Conquest:** Take every enemy FOB. There is no deadline.
-- **Holdout:** Keep FOB Alder until time expires, or take all enemy FOBs early.
-  Losing Alder ends the battle even if you hold other bases.
-- **Breakthrough:** Take FOB Thorn by the deadline, regardless of other enemy bases.
+- **Town Control** (default) — Take [neighbourhoods](#town-control) across five towns. Each town where you lead with at least two blocks earns one point per second. Reach the goal with a lead to win.
+- **Conquest** — Seize the opposing headquarters and protect yours. Another FOB gives its owner 90 seconds to retake headquarters. Losing the last FOB cuts that time short. The last army in command wins. There is no deadline.
+- **Holdout** — Evacuate two groups from West Wells. One group is available in each third of the match. Stop a regular supply truck with no passengers or delivery assignment inside Wells. Keep a fit infantry guard on foot and stationary there. When the radio confirms pickup, drive back and stop within 20 m of FOB Alder. A loaded truck can cross into the next window. If it is lost, get another one there before the current pickup closes. Thorn wins when two deliveries are no longer possible.
+- **Breakthrough** — Start near Salt Market. Take a block in Quarry, Salt Market or Kilns and keep it open. Get two squads on foot into East Gate’s eastern streets, around the coaching inn and clock hall. At least two fit soldiers from each squad must be there together while the route is open. Thorn can defend East Gate or cut the route. The deadline favours Thorn.
 
-Infantry take an unopposed FOB in 20 seconds. With defenders present,
-you need at least twice as many people in the yard. At exactly two to one
-it takes a minute. A larger majority takes less time. Bringing back enough
-defenders reverses progress. The same rules apply when retaking a base.
-Other sites still require uncontested control. Town flags keep their own rules.
+For either timed mission, click the objective to see the destinations. Left-click
+a name to look there or right-click it to send the selected units. Only Conquest
+allows an attack to take a starting headquarters.
 
-In the three base modes, losing all your FOBs is a defeat. Captures resolve before the clock;
-a simultaneous loss of your required base takes priority. The result screen
-shows why the battle ended, losses and both radio logs. **Rematch** (**Enter**) repeats the setup. **New battle** returns to setup.
+To raid another base, select infantry and right-click the enemy yard. A raid
+halts recruitment there while capture progresses. An unopposed FOB falls in
+20 seconds. With defenders present, attackers need at least twice as many
+people in the yard. Exactly two to one takes a minute. More attackers take
+less time. Bring defenders back to reverse the capture and resume training.
+A lost site refunds its queued orders. Other sites require uncontested control.
+
+The result screen shows why the battle ended, losses and both radio logs.
+**Rematch** (**Enter**) repeats the setup. **New battle** returns to setup.
 
 **Esc** opens the pause menu. If a tool, panel or selection is active, Esc
 cancels it first. **Menu** at the top right opens the pause menu
@@ -156,33 +159,27 @@ Choose 2,400, 3,600, 4,500 or 5,400 under **New battle → Point goal**. Holding
 without interruption takes 13:20, 20:00, 25:00 or 30:00 respectively, plus the time
 to reach and capture them. The point goal is saved separately from time limits.
 
-The five flags beside the score are controls. Click one to look there.
-To send troops, select infantry and right-click a flag. The same orders
-work on town names on the map (**M**). The circle marks the 20 m boundary.
-Open the score to check each flag and the forecast.
+Select both starting squads and right-click **West Wells** beside the score
+or on the map (**M**). Each heads for a different block. Click the name with
+the left mouse button to look there. For a specific position, give an order
+directly on a street, in a house or along a trench.
 
-The forecast above the flags shows who would win and how soon if the
-current scoring rates hold. It accounts for empty flags expiring. It
-updates as control changes and makes no assumptions about incoming units.
-Each flag counts down the current step, including neutralizing a rival
-flag before capturing it. An unopposed takeover of one of your flags
-raises an alert as soon as you stop earning points there.
+- Each town has four blocks. A squad counts in the block where it has the most
+  fit soldiers on foot, with at least two needed there. Troops in buildings
+  and trenches count. Passengers, vehicles and casualties do not.
+- Hold a neutral block alone for 20 seconds to take it. An enemy block takes
+  20 seconds to neutralize first. More squads on the same street cannot speed
+  this up. An abandoned claim recedes one second at a time.
+- A fight freezes only that block and takes it out of scoring. Hold at least
+  two scoring blocks and more than any other army to earn one point per
+  second from the town. A 2–1 lead still pays while the fourth block is
+  contested. At 2–2 nobody scores. Send a third squad to break the tie.
+- An empty block can keep paying for 45 seconds. Open the score to see which
+  streets need relief. The forecast accounts for those expiries. It cannot
+  predict the next attack or relief column.
 
-- One mobile person on foot inside the circle is enough, including inside a
-  house. Vehicles, incapacitated people and evacuees don't count. More people
-  don't speed up capture.
-- Hold a neutral town alone for 20 seconds. To take a rival town, first spend
-  20 seconds neutralizing it, then 20 capturing it. When both sides are
-  present, **Contested** freezes progress and stops scoring. An unfinished
-  claim recedes one second per second when abandoned or pushed back.
-- Each town pays one point per second starting the second after capture.
-  An empty town scores for 45 more seconds before going neutral. Watch the
-  amber countdown and send infantry back to renew it. An enemy in the circle
-  stops scoring immediately. Both sides score together. If both reach the
-  goal in the same second, the higher score wins; a tie plays on until
-  someone leads.
-- The two original FOBs always stay open for recruits. Other buildings can
-  still fall, but only points win the match. Rematch resets all flags and points.
+Points start the second after capture. All armies score together. A tie at
+the goal plays on until one army leads. Rematch clears all claims and points.
 
 ### Difficulty and settings
 
@@ -341,8 +338,8 @@ stays clear.
 
 The estimate uses known bases, towns held by either side and the last
 30 seconds of unit reports. Claims remain when a unit moves away. Live opposing reports contest the ground, and the last uncontested owner keeps it if both sides withdraw. Control extends farther along roads. Steep slopes
-and trees limit its reach. Inside a
-capture circle, the flag takes precedence, even when neutral. The overlay
+and trees limit its reach. Inside town blocks,
+the public block status takes precedence, even on neutral streets. The overlay
 has no effect on building placement, visibility or scoring.
 
 Select **Control** or **Supply** below the minimap or press **M** and use
@@ -514,14 +511,12 @@ while paused and keep your selection and orders intact.
 The resident commander groups important reports and reacts after the
 [difficulty setting's delay](#difficulty-and-settings). It plans spending
 and production every five seconds on all difficulties. The
-commander in Town Control assigns squads to towns, leaves guards and responds
-to challenges using the same public flags and its own reports. When the flags
-stay quiet, it can request another squad through the regular queue. If everyone
-is still tied to a scoring town, one squad can move on to a new objective.
-The radio log calls out towns reclaimed after going neutral and scoring that
-resumes after a sustained contest. In base modes
-it expands through checkpoints and builds posts. Both sides
-use the same construction, recruitment and delivery rules.
+commander in Town Control sends guards to different blocks, moves a third
+squad to break ties and waits for relief before leaving a defended street.
+It sees the same public block status as you and relies on reports for enemy
+positions. In Holdout it can intercept the evacuation truck. In Breakthrough
+it can contest a route or defend the crossing. All armies use the same
+construction, recruitment and delivery rules.
 
 When the resident commander attacks with two groups, it fights by fire and
 flank: one group goes to ground where it can see the objective, at rifle range,
