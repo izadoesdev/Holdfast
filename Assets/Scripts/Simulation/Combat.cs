@@ -1356,15 +1356,20 @@ namespace Siltline
             for (int i=live.Count-1;i>=0;--i)
             {
                 var (round,building,spotted)=live[i];
-                if (Ticks==round.Tick+Grenade.Flight) Scatter(round,building);
-                if (Ticks<round.Explosion) continue;
+                bool landed=Ticks==round.Tick+Grenade.Flight;
+                if (!landed && Ticks<round.Explosion) continue;
                 var other=Picture(-round.Side);
                 if (!spotted && other!=null)
                 {
-                    if (SeenBlast(round.Landing+Vector3.up,-round.Side,building))
+                    // Check the object before its witnesses duck. Never replay an unseen throw.
+                    if (SeenBlast(landed ? round.Landing : round.Landing+Vector3.up,-round.Side,building))
+                    {
                         other.Grenades.Add(new Grenade(round.Landing,round.Landing,0,round.Tick));
-                    else ++other.UnseenBursts;
+                        if (landed) live[i]=(round,building,true);
+                    }
+                    else if (!landed) ++other.UnseenBursts;
                 }
+                if (landed) { Scatter(round,building); continue; }
                 Blast(round,building);
                 live.RemoveAt(i);
             }
@@ -1714,7 +1719,7 @@ namespace Siltline
             if (!felt && !hit && reached) enemy.Suppress(from,pressure*.5f,Ticks);
         }
 
-        bool TryThrow(Person p,Person enemy)
+        internal bool TryThrow(Person p,Person enemy)
         {
             var at=enemy.Aperture;
             p.NextThrow=Ticks+80+KeyDelay(p);
@@ -1785,7 +1790,19 @@ namespace Siltline
             foreach (var team in Teams(side))
                 if (!team.Isolated && !team.Safe)
                     foreach (var p in team.People)
-                        if (p.Mobile && new Look(p,Ticks,true).Sees(Map,at,height,building)) return true;
+                    {
+                        if (!p.Mobile) continue;
+                        // A guard can see the room behind their port. The floor and partitions still count.
+                        if (building!=null && p.Inside && p.Building==building)
+                        {
+                            float eye=p.FloorHeight+team.Stats.Eye;
+                            if (!p.Ducked && Map.ClearSight(p.Position,eye,at,height+building.Floor,building,building) &&
+                                !ShotPath.Crosses(Map,building,p.Position.World(Map.SightBase(p.Position,building)+eye),point))
+                                return true;
+                        }
+                        else if (new Look(p,Ticks,true).Sees(Map,at,height,building) &&
+                            (building==null || !ShotPath.Crosses(Map,building,DirectPoint(p),point))) return true;
+                    }
             return false;
         }
 

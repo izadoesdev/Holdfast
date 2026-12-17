@@ -48,6 +48,7 @@ namespace Siltline.Editor
             GrenadeCover(flat);
             GrenadeHull(flat,start);
             GrenadeWarnings(flat,start);
+            GrenadeWitness(flat,start);
             CommittedShell(flat);
             HullBlast(flat,start);
             MortarHull(flat,start);
@@ -1902,8 +1903,10 @@ namespace Siltline.Editor
                 var doorway=house.Doorway;
                 var outside=doorway+(doorway-house.Center).normalized*1.65f;
                 var first=Land(doorway.World(floor+.12f));
+                Check(game.SeenBlast(first.Landing,-1,house),"the doorway guard could not see the grenade at their feet");
                 game.Scatter(first,house);
-                Check(guard.Ducked && guard.GrenadeCoverUntil==first.Explosion+1,"missed the first doorway warning");
+                Check(guard.Ducked && guard.GrenadeCoverUntil==first.Explosion+1 &&
+                    !game.SeenBlast(first.Landing,-1,house),"missed the first warning or saw through the closed door");
                 game.Tick();
                 var second=Land(outside.World(map.Elevation(outside)+.12f));
                 game.Scatter(second,null);
@@ -1914,6 +1917,46 @@ namespace Siltline.Editor
                 guard.Cover(second.Explosion);
                 Check(guard.Ducked && guard.GrenadeCoverUntil==second.Explosion+1 && guard.DiveUntil==0,
                     "the first fuse ended cover after a second throw through the breach");
+            }
+        }
+
+        static void GrenadeWitness(Vale flat,Vector2 at)
+        {
+            foreach (int side in new[]{1,-1})
+            foreach (int seen in new[]{0,Grenade.Flight,Grenade.Fuse,-1})
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                foreach (var team in game.Teams(-side)) team.Isolated=true;
+                var thrower=game.StageCheck(side,Role.Line,at).Leader;
+                var guard=game.StageCheck(-side,Role.Line,at+Vector2.right*18).Leader;
+                foreach (var p in thrower.Team.People) p.NextRound=int.MaxValue;
+                foreach (var p in guard.Team.People) p.NextRound=int.MaxValue;
+                guard.Team.Isolated=seen!=0;
+                guard.Sheltered=true;
+                game.Viewer=side;
+                Check(game.TryThrow(thrower,guard) && game.Grenades.Count==1,"missing committed throw");
+                var round=game.Grenades[0];
+                game.Viewer=-side;
+                for (int t=1;t<=Grenade.Fuse;t++)
+                {
+                    if (t==seen) guard.Team.Isolated=false;
+                    if (t==Grenade.Flight)
+                        guard.Goal=guard.Position=guard.Previous=round.Landing.Ground()+Vector2.up;
+                    game.Tick();
+                    bool visible=seen>=0 && t>=seen;
+                    Check(game.Grenades.Count==(visible ? 1 : 0) &&
+                        game.UnseenBursts==(seen<0 && t==Grenade.Fuse ? 1 : 0),
+                        "grenade leaked, disappeared or reported the burst twice");
+                    if (t==Grenade.Flight && seen==t)
+                        Check(guard.DiveUntil>game.Ticks || guard.FlinchTick==game.Ticks,
+                            "witness did not react at landing");
+                }
+                if (seen<0) continue;
+                var viewed=game.Grenades[0];
+                Check(viewed.Explosion==round.Explosion && viewed.Landing==round.Landing &&
+                    (seen==0 ? viewed.Side==side && viewed.From==round.From :
+                        viewed.Side==0 && viewed.From==round.Landing && viewed.At(round.Tick)==round.Landing),
+                    "seeing the landing exposed the thrower or restarted the fuse");
             }
         }
 
