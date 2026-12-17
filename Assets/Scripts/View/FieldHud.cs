@@ -9,6 +9,7 @@ namespace Siltline
     public sealed partial class FieldHud : Graphic
     {
         [System.Serializable] sealed class Metrics { public float[] book, heavy, numbers; }
+        // Mono uses Barlow’s tabular figures so the changing digits stay aligned.
         enum Type { Book, Heavy, Mono }
         enum Align { Left, Center, Right }
 
@@ -59,20 +60,20 @@ namespace Siltline
         // Multiplies the alpha of everything drawn while it is below one, so a
         // whole group of marks can fade in or out together.
         float opacity = 1;
-        readonly Color32 ground = new(26,24,21,255);
-        internal static readonly Color32 ink = new(32,30,27,246);
-        readonly Color32 paper = new(242,237,227,255);
-        internal static readonly Color32 white = new(255,252,245,255);
-        internal static readonly Color32 friendlyMark = new(239,229,202,255);
-        readonly Color32 quiet = new(193,187,176,255);
-        readonly Color32 slate = new(48,45,40,255);
-        readonly Color32 raised = new(77,72,64,255);
-        readonly Color32 steel = new(221,214,198,47);
-        internal static readonly Color32 amber = new(244,210,144,255);
-        readonly Color32 ice = new(230,225,213,255);
-        internal static readonly Color32 accent = new(251,149,119,255);
-        readonly Color32 calm = new(204,211,183,255);
-        readonly Color32 shadow = new(12,10,8,104);
+        readonly Color32 ground = new(8,27,33,255);
+        internal static readonly Color32 ink = new(13,37,45,246);
+        readonly Color32 paper = new(248,235,211,255);
+        internal static readonly Color32 white = new(255,248,233,255);
+        internal static readonly Color32 friendlyMark = new(253,233,193,255);
+        readonly Color32 quiet = new(174,197,198,255);
+        readonly Color32 slate = new(23,53,64,255);
+        readonly Color32 raised = new(36,66,76,255);
+        readonly Color32 steel = new(145,203,205,62);
+        internal static readonly Color32 amber = new(255,146,63,255);
+        readonly Color32 ice = new(198,228,223,255);
+        internal static readonly Color32 accent = new(255,131,136,255);
+        readonly Color32 calm = new(98,225,205,255);
+        readonly Color32 shadow = new(1,10,13,122);
 
         public static FieldHud Create(FieldGame game)
         {
@@ -479,7 +480,7 @@ namespace Siltline
             {
                 // A local loss of focus never stops the shared LAN clock.
                 Inset = 0;
-                Paint(new Rect(0,0,w,h),new Color32(5,10,15,150));
+                Paint(new Rect(0,0,w,h),Fade(ground,.59f));
                 var card=new Rect(w/2-211,h/2-70,422,140);
                 PanelPlate(card,ink);
                 Block(card.x,card.y,card.width,3,amber);
@@ -521,7 +522,7 @@ namespace Siltline
             else if (ExpandedMap)
             {
                 var backdrop=new Rect(0,0,w-Side,h);
-                if (!SupplyOpen) Paint(backdrop,new Color32(11,15,14,161));
+                if (!SupplyOpen) Paint(backdrop,Fade(ground,.63f));
                 Hitbox(backdrop,Action.Chart);
                 MeasureChart();
             }

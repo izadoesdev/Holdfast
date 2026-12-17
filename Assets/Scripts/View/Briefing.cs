@@ -13,27 +13,17 @@ namespace Siltline
                 max:box.width-(emphasis?50:13));
         }
 
-        // The same slanted tail on every primary menu action. Keep the
-        // entire shape, including both stripes, inside its click target.
+        // The battlements identify the focused action even without color.
         void ActionBand(Rect box,bool hot)
         {
-            var fill=hot?white:amber;
-            float cut=box.height/3;
-            float tip=box.xMax-21;
-            Quad(box.min,new Vector2(tip,box.y),new Vector2(tip-cut,box.yMax),new Vector2(box.x,box.yMax),fill,default);
-            for (int i=0;i<2;i++)
-            {
-                tip+=10;
-                Quad(new Vector2(tip-6,box.y),new Vector2(tip,box.y),new Vector2(tip-cut,box.yMax),
-                    new Vector2(tip-cut-6,box.yMax),Fade(fill,1-i*.45f),default);
-            }
+            Paint(box,hot?white:amber);
+            float y=box.center.y;
+            Block(box.xMax-32,y,19,6,ground);
+            for (int i=0;i<3;i++) Block(box.xMax-32+i*7,y-6,5,6,ground);
         }
 
-        // Feather the field into the type, leaving the river visible on the right.
-        void Wash(Rect box,byte left,byte right)
-        {
-            Shade(box,new Color32(11,18,19,left),new Color32(11,18,19,right));
-        }
+        void Wash(Rect box,byte left,byte right) =>
+            Shade(box,Fade(ground,left/255f),Fade(ground,right/255f));
 
         void Modal()
         {
@@ -79,17 +69,17 @@ namespace Siltline
             else Guide(r);
         }
 
-        // Raking morning light, with a few motes drifting across the bright bank.
+        // Low sunlight and drifting motes over the title camera.
         // These live entirely in the HUD: no random state or simulation time.
         void Morning()
         {
             float t=play.MenuTime;
             int k=vertexCount;
-            Block(0,0,w,h,new Color32(255,197,105,0));
-            tints[k+1]=new Color32(255,204,130,126);
+            Block(0,0,w,h,Fade(amber,0));
+            tints[k+1]=Fade(amber,.38f);
             k=vertexCount;
-            Block(0,0,w,h,new Color32(7,19,24,0));
-            tints[k+2]=tints[k+3]=new Color32(7,19,24,203);
+            Block(0,0,w,h,Fade(ground,0));
+            tints[k+2]=tints[k+3]=Fade(ground,.8f);
             for (int i=0;i<58;i++)
             {
                 float depth=Mathf.Repeat(i*.618f,1);
@@ -98,43 +88,25 @@ namespace Siltline
                 float glow=Mathf.Sin(v*Mathf.PI)*(.55f+.35f*Mathf.Sin(i*3+t));
                 var p=new Vector2(w*u,h*v);
                 Dot(p,4+depth*7,Fade(amber,.12f*glow));
-                Dot(p,1+depth*2.7f,Fade(new Color32(255,224,155,255),glow));
+                Dot(p,1+depth*2.7f,Fade(paper,glow));
             }
         }
 
-        // Draw the logotype on a 100-unit grid so the broad strokes and cut
-        // corners stay sharp even when the title fills a large display.
-        float LogoScale => Mathf.Min(.85f,w*.35f/543);
-        void Wordmark(float x,float y)
+        const string GameName = "Holdfast";
+
+        // Art/hud.py packs the twin towers, sunset and shield beside the type.
+        void HoldfastMark(float x,float cy,float size)
         {
-            float s=LogoScale;
-            Vector2 P(float a,float b) => new Vector2(x+a*s,y+b*s);
-            void Bar(float a,float b,float width,float height) => Block(x+a*s,y+b*s,width*s,height*s,paper);
-            void Band(float a,float b,float c,float d,float top,float bottom) =>
-                Quad(P(a,top),P(b,top),P(d,bottom),P(c,bottom),paper,default);
-            // S
-            Band(13,70,0,70,0,19);
-            Bar(0,19,23,21);
-            Band(0,58,13,71,40,59);
-            Bar(48,59,23,22);
-            Band(0,71,0,58,81,100);
-            // I L T L I
-            Bar(82,0,23,100);
-            Bar(117,0,23,100);
-            Bar(140,81,40,19);
-            Bar(164,0,75,19);
-            Bar(190,19,23,81);
-            Bar(249,0,23,100);
-            Bar(272,81,40,19);
-            Bar(322,0,23,100);
-            // N E
-            Bar(357,0,21,100);
-            Quad(P(378,0),P(414,53),P(414,100),P(378,47),paper,default);
-            Bar(414,0,21,100);
-            Bar(447,0,23,100);
-            Band(470,523,470,515,0,19);
-            Bar(470,40,36,19);
-            Band(470,515,470,507,81,100);
+            var box=new Rect(x-size*.07f,cy-size*.5f,size,size);
+            Paint(box,white,new Rect(1860,132,56,56));
+            Paint(box,amber,new Rect(1924,132,56,56));
+            Paint(box,calm,new Rect(1988,132,56,56));
+        }
+
+        void Wordmark(float x,float cy,float size)
+        {
+            HoldfastMark(x,cy,size*1.2f);
+            Text(Upper(GameName),x+size*1.32f,cy,size,white,Type.Heavy,spacing:size*.014f);
         }
 
         // The battle behind setup still has its old viewer. LocalSide defaults to Alder without a seat.
@@ -272,17 +244,6 @@ namespace Siltline
                 box.xMax-50,box.center.y,focused?ground:quiet,13,Align.Right);
         }
 
-        void RiverMark(float x,float y)
-        {
-            for (int i=0;i<3;i++)
-            {
-                float v=y+13+i*8;
-                Stroke(new Vector2(x,v),new Vector2(x+18,v),4,amber);
-                Stroke(new Vector2(x+17,v),new Vector2(x+30,v-8),4,amber);
-                Stroke(new Vector2(x+29,v-8),new Vector2(x+47,v-8),4,amber);
-            }
-        }
-
         static string Season(District district) => district switch
         {
             District.Frostmill => "FIRST SNOW",
@@ -332,7 +293,7 @@ namespace Siltline
             float x=w*.065f,mid=h*.5f;
             float size=Mathf.Min(w*.46f,h*.91f);
             var map=new Rect(w-x-size,mid-size*.4f,size,size*.8f);
-            Paint(map,new Color32(217,209,176,255),SurveyArt(play.SelectedDistrict));
+            Paint(map,paper,SurveyArt(play.SelectedDistrict));
             for (int i=1;i<8;i++)
                 Block(map.x+map.width*i/8,map.y,1,map.height,Fade(ink,.27f));
             for (int i=1;i<6;i++)
@@ -343,12 +304,11 @@ namespace Siltline
                 float sweep=Mathf.PingPong(Time.unscaledTime*.29f,1);
                 float edge=map.x+sweep*map.width;
                 float trail=Mathf.Min(edge-map.x,52);
-                Shade(new Rect(edge-trail,map.y,trail,map.height),Fade(amber,0),Fade(amber,.19f));
-                Block(edge,map.y,1,map.height,amber);
+                Shade(new Rect(edge-trail,map.y,trail,map.height),Fade(calm,0),Fade(calm,.19f));
+                Block(edge,map.y,1,map.height,calm);
             }
             float width=map.x-x-52;
-            RiverMark(x,mid-164);
-            Code("SILTLINE",x+64,mid-148,amber,18);
+            Wordmark(x,mid-156,46);
             Text(Vale.Title(play.SelectedDistrict),x-3,mid-66,62,white,Type.Heavy,max:width);
             Text(play.LoadingStep,x,mid+6,24,paper,max:width);
             float pitch=width/4;
@@ -356,7 +316,7 @@ namespace Siltline
             {
                 bool current=i==play.LoadStage;
                 float pulse=play.MenuMotion && current ? .74f+.25f*Mathf.Sin(Time.unscaledTime*4) : 1;
-                Block(x+i*pitch,mid+54,pitch-7,5,current?Fade(white,pulse):i<play.LoadStage?amber:steel);
+                Block(x+i*pitch,mid+54,pitch-7,5,current?Fade(amber,pulse):i<play.LoadStage?calm:steel);
             }
             Code(Phrase("STAGE {0} / 4",play.LoadStage+1),x,mid+92,quiet,14);
             // Training and rematches can differ from Setup. The old match survives until the roads are mapped.
@@ -392,7 +352,7 @@ namespace Siltline
             PanelPlate(box,ink);
             float x=box.x+20;
             Block(box.x,top,4,158,amber);
-            Text(Join("Siltline ",check.Version),x,top+32,26,white,Type.Heavy,max:344);
+            Text(Join(GameName+" ",check.Version),x,top+32,26,white,Type.Heavy,max:344);
             string status=UpdateStatus(check,notice:true) ?? Join("Update available  ·  ",UpdateSize(check.Size));
             Text(status,x,top+68,19,paper,max:344);
             Button(new Rect(x,top+98,212,42),"View update",Action.Updates,true);
@@ -412,7 +372,7 @@ namespace Siltline
             var link=new Rect(right-392,h-statsSpace-linkHeight,392,linkHeight);
             float floor=link.y-36;
             Shade(new Rect(0,floor-114,w,h-floor+114),Fade(ground,0),Fade(ground,.86f),true);
-            Wordmark(x,top);
+            Wordmark(x,top+44,81);
             float y=top+masthead;
             for (int i=0;i<MenuCount;i++)
             {
@@ -426,7 +386,7 @@ namespace Siltline
                 y+=Row(item);
             }
             // The landscape, position and weather belong to the live title camera.
-            RiverMark(right-284,floor-26);
+            Icon(28,right-Mathf.Min(220,Length(layout.Name,32,Type.Heavy))-44,floor-34,32,calm);
             Text(layout.Name,right,floor-18,32,white,Type.Heavy,Align.Right,max:220);
             Code(Season(layout.Id),right,floor+15,amber,16,Align.Right);
             var prefs=play.Prefs;
@@ -445,7 +405,7 @@ namespace Siltline
             if (play.Menu==Panel.Main) { TitlePage(); return; }
             var layout=Game.Map.Layout;
             float x=w*.072f,y=(h-526)*.5f;
-            RiverMark(x,y);
+            HoldfastMark(x,y+17,48);
             Text(Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
             Text(play.Lan.Active?(play.Lan.Versus?"LAN VERSUS":"LAN CO-OP"):"PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
             string notice=play.Paused?"Paused for every player.":"The battle continues while this menu is open.";
@@ -475,12 +435,13 @@ namespace Siltline
             Code(Join(Clock(),"   /   2027"),left+28,plate.y+113,amber,15);
         }
 
+        static readonly FieldSize redSalt = new(District.RedSalt);
         static readonly (string topic,int icon,int picture,string title,string first,string second,string third)[] news =
         {
-            ("Highlights",30,Art(Works.Bunkhouse).picture,"Changes in this version",
-                "Control stays on the map when your units move away.",
-                "Base orders show each vehicle's job and crew cost.",
-                "Local multiplayer can rescan for games and reconnect."),
+            ("Highlights",28,Art(Works.Outpost).picture,GameName+" 1.2.0",
+                GameName+" is the game's new name. Look for the fortress icon.",
+                $"Red Salt adds a {redSalt.Width} × {redSalt.Height} m desert district.",
+                "Choose Town Control to fight for its five towns."),
             ("Supply",Insignia(Role.Hauler),Picture(Role.Hauler),"Send a truck",
                 "Open Map, then Supply. Select Send beside a shortage.",
                 "Trucks choose where to load and wait clear of fighting.",
@@ -534,7 +495,7 @@ namespace Siltline
             var page=new Rect((w-width)/2,(h-474)/2,width,474);
             float x=page.x,y=page.y,footer=page.yMax-52;
             PanelPlate(new Rect(x-32,y-28,width+64,page.height+56),ink);
-            RiverMark(x,y+4);
+            HoldfastMark(x,y+23,48);
             Text(notes?"What's new":"Updates",x+66,y+23,44,white,Type.Heavy);
             Code(Join("INSTALLED   v",play.Updates.Installed),x+width,y+24,quiet,16,Align.Right);
             Block(x,y+70,width,1,steel);
@@ -603,15 +564,15 @@ namespace Siltline
             {
                 DesktopUpdate.Phase.Checking => "Checking for updates",
                 DesktopUpdate.Phase.Current => "You're up to date",
-                DesktopUpdate.Phase.Available => Join("Siltline ",check.Version," is available"),
-                DesktopUpdate.Phase.Downloading => Join("Downloading Siltline ",check.Version),
-                DesktopUpdate.Phase.Ready => Join("Siltline ",check.Version," is ready to install"),
+                DesktopUpdate.Phase.Available => Join(GameName+" ",check.Version," is available"),
+                DesktopUpdate.Phase.Downloading => Join("Downloading "+GameName+" ",check.Version),
+                DesktopUpdate.Phase.Ready => Join(GameName+" ",check.Version," is ready to install"),
                 DesktopUpdate.Phase.Failed => "Update unavailable",
                 _ => SavedOptions.Check ? "Updates are off in test mode" : "In-game updates unavailable"
             };
             Text(status,x,y+112,30,white,Type.Heavy,max:transfer?page.width-110:page.width);
             if (transfer) Code(Phrase("{0}%",percent),page.xMax,y+112,amber,24,Align.Right);
-            string note=installer.Restarting ? "Siltline will reopen automatically." :
+            string note=installer.Restarting ? GameName+" will reopen automatically." :
                 installer.Busy ? "Your game stays open while the update is prepared." :
                 ready ? "The game will close and reopen. Your previous version is kept as a backup." :
                 transfer ? UpdateAmount(received,check.Size) :
@@ -775,7 +736,8 @@ namespace Siltline
             string title=browse ? "Local multiplayer" : failed ? "Connection failed" :
                 lobby ? lan.Hosting ? "Your lobby" : "Game lobby" :
                 lan.Stage==LanStage.Connecting ? "Connecting to host" : "Joining battle";
-            Text(title,x,y+24,42,white,Type.Heavy);
+            HoldfastMark(x,y+24,46);
+            Text(title,x+58,y+24,42,white,Type.Heavy);
             if (lobby)
             {
                 string address=lan.Hosting?lan.LocalAddress:lan.Address;
@@ -1040,7 +1002,8 @@ namespace Siltline
             var layout=play.SelectedLayout;
             PanelPlate(new Rect(x-28,y-16,1090,632),ink);
             Block(x+575,y+20,1,560,steel);
-            Text(play.Lan.Hosting?"Host game":"New battle",x,y+27,42,white,Type.Heavy);
+            HoldfastMark(x,y+27,46);
+            Text(play.Lan.Hosting?"Host game":"New battle",x+58,y+27,42,white,Type.Heavy);
             Code(Season(layout.Id),x+545,y+29,amber,15,Align.Right);
             Block(x,y+59,546,1,steel);
             Text(play.Lan.Hosting?"Faction at FOB Alder":"Your faction",x,y+80,19,paper,Type.Heavy);
@@ -1118,7 +1081,8 @@ namespace Siltline
             float x=r.x+rail+34, controls=x+label, span=r.xMax-controls;
             float top=y+70,railPitch=rowsHeight/prefs.Pages.Length;
             string category=prefs.Pages[prefs.Page].name;
-            Text("Settings",r.x,y+23,40,white,Type.Heavy);
+            HoldfastMark(r.x,y+23,40);
+            Text("Settings",r.x+50,y+23,40,white,Type.Heavy,max:rail-50);
             Text(category,x,y+23,30,white,Type.Heavy);
             Code(prefs.Page==0?$"{Screen.width} x {Screen.height}   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz":"SAVED AUTOMATICALLY",r.xMax-rail,y+25,quiet,14,Align.Right);
             Block(x-17,top,1,rowsHeight-gap,steel);
@@ -1472,7 +1436,8 @@ namespace Siltline
         {
             float x=r.x,y=r.y;
             int page=play.GuidePage;
-            Text("Field guide",x,y+23,40,white,Type.Heavy,max:190);
+            HoldfastMark(x,y+23,40);
+            Text("Field guide",x+50,y+23,40,white,Type.Heavy,max:145);
             Option(new Rect(x+210,y,158,46),"Essentials",Action.GuidePage,page==0,0);
             Option(new Rect(x+374,y,158,46),"Controls",Action.GuidePage,page==1,1);
             Option(new Rect(x+538,y,158,46),"Training",Action.GuidePage,page==2,2);

@@ -30,6 +30,7 @@ AID_INDEX = FIELD/"AidPortraits.txt"
 AID_WORKS = {"FreeBarracks","FreeMotorPool","FreeWatchtower"}
 PORTRAIT_SIZE = (384,384)
 SIZE = (2048,4096)
+CREST_X = SIZE[0]-3*64
 CLEAR = (255,255,255,0)
 
 # Two rows in Role order, one of busts in InfantryIndex order, then CommandPanels.Art(Works).
@@ -196,6 +197,31 @@ def icons():
         yield f"icon {i}", (x,top+y), cell
 
 
+def holdfast_crest(glyphs, hud):
+    # Three tintable silhouettes in the unused end of the third lettering row.
+    colors = {key:tuple(map(int,rgba.split(",")[:3])) for key,rgba in
+              re.findall(r"\bColor32\s+(\w+)\s*=\s*new\(([\d,\s]+)\)",hud)}
+    icon = Image.new("RGB",(1024,1024),colors["ground"])
+    keep,sun,base = (Image.new("L",icon.size) for _ in range(3))
+    # Mirrored bastions, joined by the crossbar of the H.
+    def pair(mask,points):
+        draw = ImageDraw.Draw(mask)
+        draw.polygon(points,255)
+        draw.polygon([(icon.width-1-x,y) for x,y in points],255)
+    pair(keep,[(231,130),(292,130),(292,203),(347,203),(347,130),(408,130),(408,720),(231,632)])
+    pair(sun,[(102,331),(187,289),(187,610),(102,568)])
+    ImageDraw.Draw(keep).rectangle((408,370,615,511),255)
+    ImageDraw.Draw(sun).ellipse((443,175,580,312),255)
+    ImageDraw.Draw(base).polygon([(102,620),(512,823),(921,620),(921,714),(512,917),(102,714)],255)
+    for i,(mask,color) in enumerate([(keep,"white"),(sun,"amber"),(base,"calm")]):
+        icon.paste(colors[color],mask=mask)
+        x = CREST_X+64*i
+        glyphs.paste("white",(x,128,x+64,192),mask.resize((64,64),Image.Resampling.LANCZOS))
+    data = io.BytesIO()
+    icon.save(data,format="PNG")
+    return data.getvalue()
+
+
 def lettering(folder):
     from fontTools.ttLib import TTFont
     import numpy as np
@@ -211,18 +237,22 @@ def lettering(folder):
     stride = int(step[1])
     columns = SIZE[0]//stride
     chars = "".join(map(chr,range(32,127)))+extra[1]
-    if len(set(chars)) != len(chars) or len(chars) > columns*3:
-        raise SystemExit("Duplicate glyph or lettering exceeds three rows per face")
+    if len(set(chars)) != len(chars) or (len(chars)-columns*2)*stride > CREST_X:
+        raise SystemExit("Duplicate glyph or lettering overlaps Holdfast crest")
     glyphs = Image.new("RGBA",(SIZE[0],marks.TOP),CLEAR)
+    icon = holdfast_crest(glyphs,hud)
     draw = ImageDraw.Draw(glyphs)
     metrics = {}
-    notices = {}
-    for n,(face,name,weight) in enumerate([("book","ibm-plex-sans",400),
-                                          ("heavy","ibm-plex-sans",600),
-                                          ("numbers","ibm-plex-mono",500)]):
-        source = folder/name
-        notices[name] = (source/"LICENSE").read_text(encoding="utf8")
+    name = "barlow-semi-condensed"
+    source = folder/name
+    for n,(face,weight) in enumerate([("book",500),("heavy",800),("numbers",600)]):
         font = TTFont(source/"files"/f"{name}-latin-{weight}-normal.woff2")
+        if face=="numbers":
+            # Barlow's tabular figures, including on Pillow builds without text shaping.
+            digits = {ord(c):font.getBestCmap()[ord(c)]+".tf" for c in "0123456789"}
+            for table in font["cmap"].tables:
+                if table.isUnicode():
+                    table.cmap.update(digits)
         missing = set(chars)-{"→"}-set(map(chr,font.getBestCmap()))
         if missing:
             raise SystemExit(f"{face} missing {missing}")
@@ -235,8 +265,7 @@ def lettering(folder):
         for i,char in enumerate(chars):
             x,y = (i%columns)*stride,(n*3+i//columns)*64
             if char == "→":
-                # Neither Latin subset has an arrow. Match the minus stroke and
-                # axis, keeping the mono advance on the numbers face.
+                # Draw the missing arrow at the height of the minus sign.
                 advance = family.getlength("−") if face=="numbers" else 34.0
                 stroke = 5 if face == "heavy" else 4
                 tip = x+5+advance-3
@@ -249,6 +278,8 @@ def lettering(folder):
             if advance+10 > stride:
                 raise SystemExit(f"{face} {char} exceeds the glyph stride")
             metrics[face].append(round(advance,3))
+    if len(set(metrics["numbers"][chars.index("0"):chars.index("9")+1])) != 1:
+        raise SystemExit("Clock digits require equal advances")
 
     # Keep distance to the letter edge, rather than baking a particular screen
     # resolution's antialiasing. The rest of the texture remains ordinary RGBA.
@@ -259,7 +290,8 @@ def lettering(folder):
     glyphs.putalpha(Image.fromarray(np.clip(127.5+distance*(255/12),0,255).astype("uint8")))
     return glyphs, {
         FIELD/"Widths.json": json.dumps(metrics,indent=1).encode(),
-        ROOT/"Assets"/"StreamingAssets"/"Typeface licenses.txt": "\n\n".join(notices.values()).encode(),
+        ROOT/"Assets"/"StreamingAssets"/"Typeface licenses.txt": (source/"LICENSE").read_bytes(),
+        EDITOR/"Holdfast.png": icon,
     }
 
 
@@ -340,9 +372,9 @@ def main(argv=None, *, rendered=None, sheets=None):
     parser.add_argument("--portraits",nargs="*",action="extend",metavar="NAME",
                         help="Editor file stems or Free Towns aid previews, e.g. --free-towns --portraits FreeHauler FreeTug")
     parser.add_argument("--muster",action="store_true")
-    parser.add_argument("--fonts",action="store_true")
+    parser.add_argument("--fonts",action="store_true",help="Refresh type, Holdfast crest and app icon")
     parser.add_argument("--font-root",type=Path,default=FONTS,help="Path to @fontsource")
-    parser.add_argument("--sheet-only",action="store_true",help="Leave widths and licenses alone")
+    parser.add_argument("--sheet-only",action="store_true",help="Leave widths, licenses and app icon alone")
     parser.add_argument("--verify",action="store_true",help="Report drift without writing any files")
     args = parser.parse_args(argv)
     # A bake packs its freshly rendered inputs before replacing the previous set.
