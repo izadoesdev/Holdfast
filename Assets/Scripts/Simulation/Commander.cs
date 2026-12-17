@@ -1161,9 +1161,8 @@ namespace Siltline
             return Direction.Build(type,at,yaw);
         }
 
-        // A gun pit at a quiet flag we hold, the most exposed first, on the
-        // side facing the other yard, where the flag's guard can man it.
-        // Only public flags and our own reports decide where.
+        // Prefer a smaller crew that can leave its house without putting
+        // riflemen outdoors. Among equal crews fortify the most exposed flag.
         bool TownWorks(Role? reserve)
         {
             int cost=Blueprint.Of(Works.MGNest).Cost;
@@ -1176,20 +1175,20 @@ namespace Siltline
             if (!builder && SpareBuilder(desk,now,home)==null) return false;
             var enemy=own.Size.Mirror(home);
             int choice=-1;
-            float best=float.PositiveInfinity;
+            var best=(int.MaxValue,float.PositiveInfinity);
             for (int i=0;i<towns.Count;i++)
             {
                 var town=towns[i];
                 if (now<fortifyAfter[i] || !town.SecureFor(own.Side) || townReports[i].approach.HasValue ||
                     townPressure[i]>0 || ArmourCovers(town.Center) || Fortified(i)) continue;
                 float exposure=(town.Center-enemy).sqrMagnitude;
-                if (exposure>=best) continue;
                 foreach (var g in desk.Units)
                 {
-                    if (!TownSection(g.Role) || g.Pending || !CanRelieve(g,now) || NeedsRest(g) || !OnPost(g,town)) continue;
-                    best=exposure;
+                    var rank=(g.Present,exposure);
+                    if (rank.CompareTo(best)>=0 || !TownSection(g.Role) || g.Pending || !CanRelieve(g,now) ||
+                        NeedsRest(g) || !OnPost(g,town) || g.Posted && !ReportedTask(g,out _)) continue;
+                    best=rank;
                     choice=i;
-                    break;
                 }
             }
             if (choice<0) return false;

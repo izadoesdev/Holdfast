@@ -1011,7 +1011,24 @@ namespace Siltline
                 best=cost;
                 choice=i;
             }
+            // A spare section reinforcing a quiet flag can crew an empty pit
+            // elsewhere. Keep capture, relief and reported threats ahead of it.
+            if (support || failed>=0 || choice<0 || !QuietPost(choice) ||
+                g.Garrison>=0 && (g.Garrison>=buildings.Count || buildings[g.Garrison].CrewWork)) return choice;
+            float nearest=float.PositiveInfinity;
+            for (int i=0;i<towns.Count;i++)
+            {
+                if (!QuietPost(i)) continue;
+                float distance=(g.Position-towns[i].Center).sqrMagnitude;
+                if (distance>=nearest || TownShelter(g,i,pitOnly:true) is not { Model:"MGNest" } pit ||
+                    CrewOverflow(g,pit)>0) continue;
+                nearest=distance;
+                choice=i;
+            }
             return choice;
+
+            bool QuietPost(int i) => townPosts[i]==1 && townGuards[i]!=null && !NeedsSecondSection(i) &&
+                towns[i].SecureFor(own.Side);
         }
     }
 }

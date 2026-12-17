@@ -765,6 +765,29 @@ namespace Siltline.Editor
             fresh.Think(desk,341,false);
             Require(fresh.Orders.Exists(d=>d.Group==small.Id && d.Building==pit.Id),
                 "Roster order beat crew fit at the only usable emplacement");
+
+            // The gun is at the farther of two guarded flags. The local rifles fit only in the house.
+            var near=new Town(field,4);
+            for (int i=0;i<Town.Seconds;i++) near.Advance(false,true);
+            house.Integrity=1;
+            desk=new CommandPost();
+            Register(desk,field,Role.Line,town.Center,1);
+            Register(desk,field,Role.Line,near.Center,1);
+            var crew=Register(desk,field,Role.Sniper,Vector2.MoveTowards(near.Center,town.Center,40),1);
+            var spare=desk.Units[crew.Id];
+            var two=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{house,pit},towns:new[]{near,town});
+            two.Think(desk,1,false);
+            Require(two.Orders.Exists(d=>d.Group==0 && d.Building==house.Id) &&
+                two.Orders.Exists(d=>d.Group==crew.Id && d.Point==town.Center),
+                "A spare crew reinforced the nearer quiet flag and left the distant gun empty");
+            ReportPost(desk.Units[0],house,1);
+            ReportMove(spare,1,town.Center);
+            spare.Position=town.Center;
+            spare.EnRoute=false;
+            spare.ReportedAt=301;
+            two.Think(desk,301,false);
+            Require(two.Orders.Count==1 && two.Orders[0].Group==crew.Id && two.Orders[0].Building==pit.Id,
+                "The arriving crew failed to take the empty gun alongside a sheltered guard");
         }
 
         static void TownRelief(Vale vale,Battlefield field,Faction faction,Role role)
@@ -1775,6 +1798,11 @@ namespace Siltline.Editor
             desk.Units[2].Busy=false;
             ai.Think(desk,1401,reviewField:false);
             Require(ai.Fortifying==first,"A blocked plot never reopened");
+            var staffed=first==flags[0] ? flags[1] : flags[0];
+            force.Supplies=500;
+            Register(desk,field,Role.AntiArmor,staffed.Center,1501);
+            ai.Think(desk,1501,reviewField:false);
+            Require(ai.Fortifying==staffed,"The gun pit went to a full rifle section ahead of a crew that fits");
         }
 
         static void BaseGuns(Vale vale)
