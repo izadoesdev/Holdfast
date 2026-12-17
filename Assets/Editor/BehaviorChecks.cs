@@ -1985,6 +1985,23 @@ namespace Siltline.Editor
                 Check(guard.AtPost && house.IsRoof(guard.Post)==roof,"grenade lookout missed its floor");
                 var face=house.Facing(guard.Post);
                 float floor=map.Natural(house.Center)+guard.FloorHeight;
+                if (roof)
+                {
+                    var from=house.ToWorld(new Vector2(-.26f,-12));
+                    var thrower=game.StageCheck(1,Role.Line,from).Leader;
+                    thrower.Previous=thrower.Position=from;
+                    var hatch=house.ToWorld(new Vector2(-.26f,.85f));
+                    var solid=house.ToWorld(new Vector2(.26f,.85f));
+                    var down=game.GrenadeFlight(thrower,guard,hatch,out var room);
+                    var deck=game.GrenadeFlight(thrower,guard,solid,out var top);
+                    var tread=game.ShellLanding(hatch,out _);
+                    var falling=down.At(down.Tick+Grenade.Flight-.5f);
+                    Check(room==house && top==house && down.Landing.Ground()==hatch && deck.Landing.Ground()==solid &&
+                        Mathf.Abs(down.Landing.y-tread.y-.06f)<.001f && deck.Landing.y>floor &&
+                        falling.Ground()==hatch && falling.y>down.Landing.y && falling.y<floor &&
+                        down.At(down.Explosion)==down.Landing,
+                        "a grenade hovered over the hatch, snapped to a tread or fell through the intact deck");
+                }
                 var visible=roof ? Land((guard.Position-face).World(floor+.12f)) :
                     Land((house.Port(guard.Post)+face*.65f).World(floor+house.PortHeight(guard.Post)));
                 game.Scatter(visible,roof ? house : null);

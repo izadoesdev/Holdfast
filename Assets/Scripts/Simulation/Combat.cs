@@ -136,7 +136,7 @@ namespace Siltline
         public readonly int Side, Tick;
         internal readonly int Release;
         readonly Vector3 aim;
-        readonly float contact;
+        readonly float contact,descent;
         public int Explosion => Tick+Fuse;
 
         internal Grenade(Vector3 from,Vector3 landing,int side,int tick,Vector3? aim=null,float contact=1)
@@ -146,6 +146,8 @@ namespace Siltline
             Release=tick+Flight*2/5;
             this.aim=aim ?? landing;
             this.contact=contact;
+            // A clear arc can end over a hatch. Continue down at its arrival speed within the same flight.
+            descent=contact==1 ? Mathf.Max(0,this.aim.y-landing.y)/Mathf.Max(1,Arc.y+from.y-this.aim.y) : 0;
         }
 
         internal Grenade(in Grenade round,int release)
@@ -158,6 +160,8 @@ namespace Siltline
         {
             float t=Mathf.Clamp01((tick-Tick)/Flight);
             if (t>=1 || Side==0) return Landing;
+            t*=1+descent;
+            if (t>=1) return Vector3.Lerp(aim,Landing,(t-1)/descent);
             if (t<contact) return ShotPath.At(From,aim,Arc,t);
             // A wall stops forward travel. Show the drop onto the nearest ledge or ground.
             float fall=(t-contact)/(1-contact);
@@ -1858,14 +1862,16 @@ namespace Siltline
             building=path.Hull ? null : path.Wall ?? room;
             const float radius=.06f;
             var landing=path.Point+path.Normal*radius;
-            if (path.Normal!=default && path.Normal.y<=0)
+            bool aboveFloor=path.Passed && room is { CanAdapt:true } && enemy.Lift>0;
+            if (aboveFloor || path.Normal!=default && path.Normal.y<=0)
             {
                 var below=landing.Ground();
-                var ground=below.World(Map.Elevation(below)+radius);
+                float floor=aboveFloor ? Map.Natural(room.Center)+room.Floor : Map.Elevation(below);
+                var ground=below.World(floor+radius);
                 if (ground.y<landing.y)
                 {
                     var drop=ShotPath.Toss(Map,landing,ground,default,hulls:hulls);
-                    if (drop.Hull) building=null;
+                    building=drop.Hull ? null : drop.Wall ?? building;
                     landing=drop.Point+drop.Normal*radius;
                 }
             }
