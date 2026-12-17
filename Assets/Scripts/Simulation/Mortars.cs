@@ -528,6 +528,8 @@ namespace Siltline
 
         Vector3 ShellLanding(Vector2 at,out Structure building,out Person hull,bool launch=false)
         {
+            // The bunker height includes its flue. Use the surveyed slab for contact.
+            static bool Solid(Structure b) => b.CanAdapt || b.Overhead>0;
             // Keep the chosen ground point. A surviving pitch can project beyond
             // the wall, or leave a hole over the room before the whole roof goes.
             var nearby=Map.ShotCandidates(at,at);
@@ -537,7 +539,7 @@ namespace Siltline
             foreach (var b in nearby)
             {
                 if ((at-b.Center).sqrMagnitude>ShotPath.PoseRadiusSquared(b)) continue;
-                if (b.CanAdapt || b.Collapsed) top=Mathf.Max(top,Map.Natural(b.Center)+b.Height+1);
+                if (b.Collapsed || Solid(b)) top=Mathf.Max(top,Map.Natural(b.Center)+b.Height+1);
                 // Open gun positions and trench rings have no solid roof.
                 else if ((building==null || b.Id<building.Id) && b.Contains(at)) building=b;
             }
@@ -554,14 +556,14 @@ namespace Siltline
                     hull=hit.Contact;
                     return hit.Point;
                 }
-                if (hit.Wall is { CanAdapt:true } surface)
+                if (hit.Wall is { } surface && Solid(surface))
                 {
                     building=surface;
                     return hit.Point;
                 }
             }
             if (building==null) return at.World(ground);
-            return at.World(Map.SightBase(at,building)+building.Floor+building.Overhead);
+            return at.World(Map.SightBase(at,building)+building.Floor);
         }
 
         static bool AutomaticContact(in Sighting c) =>

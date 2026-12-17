@@ -1154,6 +1154,19 @@ namespace Siltline.Editor
             Check(rocket.Weapon==Weapon.Launcher && rocket.Muzzle==Eye(nest,2) && rocket.Bend!=default &&
                 FieldView.Departure(rocket,tip,ref flash)==rocket.Muzzle && flash==rocket.Muzzle,
                 "the side launcher or its flash moved to the shared gun");
+
+            var at=bunker.ToWorld(Vector2.up);
+            var roof=ShotPath.First(map,at.World(map.Natural(at)+5),at.World(map.Elevation(at)));
+            Check(roof.Wall==bunker && game.ShellLanding(at,out var surface,launch:true)==roof.Point && surface==bunker &&
+                game.Detonate(at,1)==roof.Point && bunker.PendingDamage>0,
+                "bunker burst followed the flue or slope instead of the roof");
+            var seat=nest.ToWorld(Vector2.up*.6f);
+            Check(game.ShellLanding(seat,out var open).y==map.Natural(nest.Center) && open==nest,
+                "an open gun position caught a round above its level deck");
+            bunker.Integrity=0;
+            bunker.PendingDamage=0;
+            Check(game.Detonate(at,1).y<roof.Point.y && bunker.PendingDamage==0,
+                "the next burst hit a collapsed bunker roof");
         }
 
         static void LowCover(Vale flat,Vector2 at)
