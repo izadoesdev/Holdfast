@@ -21,8 +21,8 @@ half3 FlashLight(float3 world,half3 normal)
         half facing=saturate(dot(normal,delta)*rsqrt(d2));
         light+=falloff*falloff*(.6h+4.5h*facing);
     }
-    // The nearest plaster and sand blanch first, leaving amber spill farther out.
-    return min(light,5.0h)*lerp(half3(1,.43,.1),half3(1,.75,.42),saturate(light*.24h));
+    // Keep bright sand amber when the red channel reaches the display limit.
+    return min(light,5.0h)*lerp(half3(1,.36,.1),half3(1,.55,.4),saturate(light*.24h));
 }
 TEXTURE2D(_LampSpill);
 float4 _Vale; // playable width, height, ground atlas span and border in metres
