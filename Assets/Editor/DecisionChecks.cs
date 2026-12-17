@@ -1588,13 +1588,16 @@ namespace Siltline.Editor
                     }
                     BlockReturn(661,reserve);
                     desk.Units[2].ReportedAt=961;
-                    ai.Think(desk,961,false);
+                    // The blocked approach and the other guard's claim expire independently.
+                    int opens=guard.ReportedAt+CommandPost.Expiry;
+                    ai.Think(desk,opens,false);
                     Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==guard.Garrison),
                         "Members still in the old shelter masked a blocked return after a different post opened");
-                    BlockReturn(961,houses[guard.Garrison]);
-                    ReportMove(desk.Units[2],981,far.Center);
-                    desk.Receive(new Sighting(501,1261,"Window",target.Post(0),Vector2.down,Role.Line),1261);
-                    ai.Think(desk,1261,false);
+                    BlockReturn(opens,houses[guard.Garrison]);
+                    ReportMove(desk.Units[2],opens+20,far.Center);
+                    int retry=entry.ReportedAt;
+                    desk.Receive(new Sighting(501,retry,"Window",target.Post(0),Vector2.down,Role.Line),retry);
+                    ai.Think(desk,retry,false);
                     Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==shelter.Id),
                         "A trailing member prevented the section from returning when the original shelter reopened");
                     continue;
