@@ -415,7 +415,7 @@ namespace Siltline
                 Add(p.ThreatenedKey); Add(p.ThreatUntil); Add(p.PendingArmorDamage);
                 Contact(p.Seen); Contact(p.Heard);
                 Add(p.NextCheck); Add(p.NextBroadcast); Add(p.Sheltered); Add(p.InTrench); Add(p.Ducked); Add(p.Exposed); Add(p.GrenadeCoverUntil);
-                Add(p.FireUntil); Add(p.ThrowUntil); Add(p.DiveUntil); Add(p.NextThrow); Add(p.NextRound); Add(p.Burst);
+                Add(p.FireUntil); Add(p.MortarFireUntil); Add(p.ThrowUntil); Add(p.DiveUntil); Add(p.NextThrow); Add(p.NextRound); Add(p.Burst);
                 if (tick<p.DiveUntil) Add(p.DiveGoal);
                 Add(p.Ammo); Add(p.BlastAmmo); Add(p.Grenades); Add((int)p.Kit.Issued); Add(p.Kit.Spent); Add(p.LastSuppression); Add(p.SuppressiveBurst);
                 Add((int)p.Posting); Add((int)p.Errand); Add(p.ErrandStock); Add(p.ErrandAt); Add(p.Carry);

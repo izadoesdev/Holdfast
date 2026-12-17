@@ -259,7 +259,8 @@ namespace Siltline
             if (p.Sheltered) share*=.72f;
             if (p.Velocity.sqrMagnitude>.25f) share=Mathf.Min(1,share*1.25f);
             // The flash and the report give a firer away.
-            if (p.FireUntil>0 && tick<p.FireUntil+40) share=Mathf.Max(share,.9f);
+            int fired=Mathf.Max(p.FireUntil,p.MortarFireUntil);
+            if (fired>0 && tick<fired+40) share=Mathf.Max(share,.9f);
             return overall ? Mathf.Lerp(share,1,.6f) : share;
         }
 

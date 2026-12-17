@@ -53,6 +53,7 @@ namespace Siltline
         // Kneeling at a laid mortar: the gunner at the sight, the assistant at
         // the muzzle, the ammunition bearer behind with the rounds.
         internal bool Serving => Team.Role==Role.Mortar && Team.LaidAt>=0 && !Walking;
+        internal int MortarFireUntil;
     }
 
     internal sealed partial class Section
@@ -278,9 +279,13 @@ namespace Siltline
         {
             if (s.Safe || s.Isolated || s.Party>=0) return;
             Person gunner=null;
-            int crew=0;
+            int crew=0, tubeUntil=0;
             foreach (var p in s.People)
+            {
+                // The tube finishes its recoil even if the gunner goes down.
+                tubeUntil=Mathf.Max(tubeUntil,p.MortarFireUntil);
                 if (p.Mobile) { ++crew; gunner??=p; }
+            }
             if (gunner==null) { s.Mission=null; s.LaidAt=-1; return; }
             bool marching=false;
             // A walk to a station at the tube is not a march.
@@ -307,7 +312,7 @@ namespace Siltline
             bool spotted=Picture(-s.Side)!=null && Visible(gunner);
             bool shown=s.Side>0 || spotted;
             bool residentShown=thornView!=null && (s.Side<0 || spotted);
-            Emplacement Pose() => new Emplacement(s.Baseplate,s.Lay,s.Side,gunner.FireUntil,laid);
+            Emplacement Pose() => new Emplacement(s.Baseplate,s.Lay,s.Side,tubeUntil,laid);
             void RefreshPose()
             {
                 AllEmplacements[^1]=Pose();
@@ -376,7 +381,7 @@ namespace Siltline
             var landing=Map.Size.Clamp(aim+bearing*along+Vector2.Perpendicular(bearing)*across);
             Ballistics((landing-s.Baseplate).magnitude,out _,out _,out float seconds);
             int flight=Mathf.Max(20,Mathf.RoundToInt(seconds/Step));
-            gunner.FireUntil=Ticks+Person.FireGestureTicks;
+            tubeUntil=gunner.MortarFireUntil=Ticks+Person.FireGestureTicks;
             RefreshPose();
             var muzzle=AllEmplacements[^1].Muzzle(Map);
             var round=new Shell(muzzle,ShellLanding(landing,out _),s.Side,Ticks,flight,
@@ -385,7 +390,6 @@ namespace Siltline
             thornView?.Shells.Add(new Shell(muzzle,round.Landing,s.Side,Ticks,flight,
                 residentShown,false,!mission.Effect,nextAudioId));
             inbound.Add((shells.Count-1,s,mission));
-            gunner.ShotFacing=bearing;
             if (!mission.Effect)
             {
                 mission.Spotting=round.Explosion;

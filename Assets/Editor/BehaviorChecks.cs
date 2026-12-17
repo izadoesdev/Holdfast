@@ -381,6 +381,30 @@ namespace Siltline.Editor
             var group=game.ResidentDesk.Units[team.Id];
             Check(game.Shells.Count>0 && group.OnMission && !group.Pending,
                 $"automatic mission interrupted: {group.Task} {group.Feedback}, active={group.OnMission}, setup={team.LaidAt}, at {team.Position}");
+
+            var gunner=Array.Find(team.People,p=>p.Mobile);
+            Emplacement Tube() => game.AllEmplacements.Find(e=>e.Position==team.Baseplate);
+            int fired=Tube().Fired;
+            Check(Tube().Laid && fired==game.Shells[0].Tick+Person.FireGestureTicks &&
+                !new Motion(gunner,1,game.Ticks).Firing,"tube launch fired a rifle or lost recoil");
+
+            var observer=game.StageCheck(1,Role.Line,gunner.Position+Vector2.up*10).Leader;
+            observer.Facing=Vector2.down;
+            observer.Position=gunner.Position+Vector2.up*(observer.Sight*.85f);
+            gunner.Stance=Stance.Crouch;
+            gunner.Velocity=Vector2.zero;
+            Check(new Look(observer,fired+39).Sees(game.Map,gunner) && !new Look(observer,fired+40).Sees(game.Map,gunner),
+                "mortar report failed to expose the gunner briefly");
+            observer.Position=observer.Previous=gunner.Position+Vector2.up*10;
+            foreach (var p in observer.Team.People) p.NextRound=int.MaxValue;
+            foreach (var p in team.People) if (p!=gunner) p.NextRound=int.MaxValue;
+            team.DirectFire(game.Ticks,new Sighting(observer,game.Ticks,gunner.ReportName));
+            for (int i=0;i<24 && gunner.FireUntil==0;i++) game.Tick();
+            Check(new Motion(gunner,1,game.Ticks).Firing && Tube().Fired==fired && game.Shells.Count==1,
+                "direct fire triggered another tube kick or lost the rifle gesture");
+            gunner.Health=Condition.Unable;
+            game.Tick();
+            Check(Tube().Fired==fired,"switching gunners changed the tube launch time");
         }
 
         static void MortarReports(Skirmish game,Section crew,Section spare)
