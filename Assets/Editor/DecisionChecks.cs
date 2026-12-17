@@ -106,6 +106,7 @@ namespace Siltline.Editor
             RetryWithReserves();
             ServiceRounds(vale,field);
             ReportedLoads(vale,field);
+            StagedDelivery(vale,field);
             ServiceBudget(vale,field);
             ServiceBudget(vale,field,new[]{new Town(field,2),new Town(field,3),new Town(field,4)});
             Coverage(vale,field);
@@ -1387,6 +1388,48 @@ namespace Siltline.Editor
             ai.Think(desk,803,false);
             Require(ai.Orders.Exists(d=>d.Group==truck.Id && (d.Point-carrier.Position).sqrMagnitude is >=36 and <100) &&
                 !ai.Orders.Exists(d=>d.Group==carrier.Id),"Delivery missed the empty carrier or sent it away");
+        }
+
+        static void StagedDelivery(Vale vale,Battlefield field)
+        {
+            var home=vale.home;
+            foreach (bool stalled in new[]{false,true})
+            {
+                var own=new Force(-1,home,"Test",0);
+                own.Depot.Ammo=200;
+                var desk=new CommandPost();
+                var ai=new Commander(own,vale.relays);
+                var fight=home+(own.Size.Center-home).normalized*180;
+                var tank=Register(desk,field,Role.Tank,fight,1);
+                var truck=Register(desk,field,Role.Hauler,home,1,reserve:100);
+                tank.Leader.Ammo=0;
+                void Review(int tick)
+                {
+                    desk.Receive(new RollCall(tank,tick),tick);
+                    desk.Receive(new RollCall(truck,tick),tick);
+                    desk.Receive(new Sighting(501,tick,"Contact",fight,Vector2.left,Role.Line),tick);
+                    ai.Think(desk,tick,false);
+                }
+                Review(2);
+                var stop=ai.Orders.Find(d=>d.Group==truck.Id);
+                Require(stop.Group==truck.Id && Vector2.Distance(stop.Point,tank.Position)>own.TruckReach &&
+                    !ai.Orders.Exists(d=>d.Group==tank.Id),"An empty tank left before the driver staged");
+                truck.Leader.Position=stop.Point;
+                Review(202);
+                var meet=ai.Orders.Find(d=>d.Group==tank.Id);
+                Require(ai.Orders.Exists(d=>d.Group==tank.Id) && Vector2.Distance(meet.Point,truck.Position)<=own.TruckReach &&
+                    !ai.Orders.Exists(d=>d.Group==truck.Id),"The tank waited beyond the parked truck's transfer range");
+                if (!stalled)
+                {
+                    tank.Leader.Position=meet.Point;
+                    Review(402);
+                    Require(!ai.Orders.Exists(d=>d.Group==truck.Id || d.Group==tank.Id),"The rendezvous moved during transfer");
+                    tank.Leader.Ammo=tank.Stats.PersonalStores;
+                }
+                Review(1102);
+                Require(ai.Orders.Exists(d=>d.Group==tank.Id && Vector2.Distance(d.Point,home)<own.ResupplyReach &&
+                    d.Reason=="Recover and resupply")==stalled,"Truck arrival masked a failed transfer or a refill");
+            }
         }
 
         static void ServiceBudget(Vale vale,Battlefield field,Town[] towns=null)

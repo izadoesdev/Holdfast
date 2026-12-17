@@ -148,10 +148,11 @@ namespace Siltline
             public Request Job;
             public Vector2 FailedAt;
             public int Retry, Progress, Issued=-1;
-            public float Distance;
+            public int TransferAt=-1, Rounds, FailedTeam=-1;
+            public float Distance, Gap;
             public bool Active;
             public bool Matches(Request request) => Active && Job.Kind==request.Kind &&
-                (request.Team>=0 && request.Team==Job.Team || (Job.At-request.At).sqrMagnitude<10*10);
+                (request.Team>=0 && request.Team==Job.Team || request.Kind!=Service.Freight && (Job.At-request.At).sqrMagnitude<10*10);
         }
         readonly Dictionary<int,Run> runs=new();
         readonly Dictionary<int,(Vector2 point,int until)> coverage=new();
@@ -159,7 +160,8 @@ namespace Siltline
         readonly List<Request> requests=new();
         static readonly System.Comparison<Request> byPriority=CompareRequests;
         readonly List<Group> responders=new();
-        readonly HashSet<int> assigned=new(), supplied=new();
+        readonly HashSet<int> assigned=new();
+        readonly Dictionary<int,Group> supplied=new();
         int nextService, fieldPatients, fieldShortages, nextExpansion, workSince=-1;
         bool expandingServices;
         readonly int[] fortifyAfter;
@@ -729,17 +731,34 @@ namespace Siltline
                 {
                     assigned.Add(g.Id);
                     if (!g.Pending) run.Active=false;
-                    else if (run.Active && run.Job.Kind==Service.Freight) supplied.Add(run.Job.Team);
+                    else if (run.Active && run.Job.Kind==Service.Freight) supplied[run.Job.Team]=g;
                     continue;
                 }
                 if (run.Active)
                 {
                     float distance=Vector2.Distance(g.Position,run.Job.At);
                     if (distance<run.Distance-4 || distance<=10) { run.Progress=now; run.Distance=distance; }
-                    if (distance>10 && (now-run.Progress>=900 || run.Issued>=0 && g.OrderedAt==run.Issued &&
-                        g.ReportedAt>=g.OrderedAt && FailedMove(g).HasValue))
+                    bool stalled=distance>10 && (now-run.Progress>=900 || run.Issued>=0 && g.OrderedAt==run.Issued &&
+                        g.ReportedAt>=g.OrderedAt && FailedMove(g).HasValue);
+                    if (run.Job.Kind==Service.Freight && distance<=10 && !g.EnRoute &&
+                        desk.Units[run.Job.Team] is Group target && Profile.Armored(target.Role))
+                    {
+                        // Arrival buys time to meet. Only closing the gap or receiving rounds buys more.
+                        float gap=Vector2.Distance(target.Position,g.Position);
+                        int rounds=target.Reports[0].Ammo;
+                        if (run.TransferAt<0 || gap<run.Gap-4 || rounds>run.Rounds)
+                        {
+                            run.TransferAt=now;
+                            run.Gap=gap;
+                            run.Rounds=rounds;
+                        }
+                        stalled=now-run.TransferAt>=900;
+                    }
+                    else run.TransferAt=-1;
+                    if (stalled)
                     {
                         run.FailedAt=run.Job.At;
+                        run.FailedTeam=run.Job.Kind==Service.Freight ? run.Job.Team : -1;
                         run.Retry=now+1000;
                         run.Active=false;
                     }
@@ -775,7 +794,7 @@ namespace Siltline
                     {
                         if (run.Matches(request))
                         {
-                            if (request.Kind==Service.Freight) supplied.Add(request.Team);
+                            if (request.Kind==Service.Freight) supplied[request.Team]=g;
                             chosen=null;
                             break;
                         }
@@ -789,7 +808,8 @@ namespace Siltline
                         Service.Recovery=>g.Role==Role.Medic,
                         _=>g.Role is Role.Ambulance or Role.Medic
                     };
-                    if (!fits || g.Id==request.Team || run.Retry>now && (run.FailedAt-request.At).sqrMagnitude<16*16) continue;
+                    if (!fits || g.Id==request.Team || run.Retry>now && (request.Kind==Service.Freight &&
+                        run.FailedTeam==request.Team || (run.FailedAt-request.At).sqrMagnitude<16*16)) continue;
                     bool same=run.Matches(request);
                     if (!same && lastTask.TryGetValue(g.Id,out var last) && now-last.tick<200) continue;
                     float score=Vector2.Distance(g.Position,request.At)-(same?40:0)-(g.Role==Role.Ambulance?15:0)
@@ -801,7 +821,7 @@ namespace Siltline
                 if (chosen==null) continue;
                 assigned.Add(chosen.Id);
                 Serve(chosen,runs[chosen.Id],request);
-                if (request.Kind==Service.Freight) supplied.Add(request.Team);
+                if (request.Kind==Service.Freight) supplied[request.Team]=chosen;
             }
             foreach (var g in responders)
             {
@@ -824,6 +844,9 @@ namespace Siltline
 
         void Serve(Group g,Run run,Request request)
         {
+            // A moving recipient must not push its parked driver farther down the road.
+            if (request.Kind==Service.Freight && run.Active && run.TransferAt>=0 && run.Job.Team==request.Team &&
+                desk.Units[request.Team].EmptyAmmo && !Skirmish.Contested(desk,g,now)) return;
             bool standoff=request.Kind==Service.Freight && request.At!=desk.Units[request.Team].Position;
             if (standoff && map!=null && !map.Routes.Reachable(g.Position,request.At,Travel.Wheel))
             {
@@ -833,6 +856,7 @@ namespace Siltline
             bool same=run.Matches(request);
             if (!same)
             {
+                run.TransferAt=-1;
                 run.Progress=now;
                 run.Distance=Vector2.Distance(g.Position,request.At);
                 run.Issued=-1;
@@ -849,26 +873,7 @@ namespace Siltline
             var goal=request.At;
             // Keep the recipient as the progress reference, but park clear
             // of the patient or vehicle and inside service range.
-            if (park)
-            {
-                var approach=(g.Position-goal).normalized;
-                if (approach==Vector2.zero) approach=ahead;
-                goal+=approach*8;
-                if (map!=null)
-                {
-                    for (int i=0;i<4;i++)
-                    {
-                        var candidate=request.At+approach*8;
-                        if (map.Routes.NearestReachable(g.Position,candidate,Travel.Wheel,out var open,2) &&
-                            (open-request.At).sqrMagnitude is >=36 and <100)
-                        {
-                            goal=open;
-                            break;
-                        }
-                        approach=Vector2.Perpendicular(approach);
-                    }
-                }
-            }
+            if (park) ParkBeside(g,request.At,out goal);
             if (request.Kind==Service.Workshop) goal+=(g.Position-goal).normalized*9;
             if (request.Kind==Service.Relay) goal+=(home-goal).normalized*9;
             string reason=request.Kind switch
@@ -880,7 +885,30 @@ namespace Siltline
                 Service.Standby=>"Staff service point",
                 _=>g.Role==Role.Medic?"Recover casualties":"Provide field care"
             };
-            if (Task(g,new Direction(g.Id,Around(g,goal),reason),now,200)) run.Issued=now;
+            if (Task(g,new Direction(g.Id,Around(g,goal),reason),now,200))
+            {
+                run.Issued=now;
+                run.TransferAt=-1;
+            }
+        }
+
+        bool ParkBeside(Group g,Vector2 point,out Vector2 goal)
+        {
+            var approach=(g.Position-point).normalized;
+            if (approach==Vector2.zero) approach=ahead;
+            goal=point+approach*8;
+            if (map==null) return true;
+            for (int i=0;i<4;i++)
+            {
+                if (map.Routes.NearestReachable(g.Position,point+approach*8,Travel.Wheel,out var at,2) &&
+                    (at-point).sqrMagnitude is >=36 and <100)
+                {
+                    goal=at;
+                    return true;
+                }
+                approach=Vector2.Perpendicular(approach);
+            }
+            return false;
         }
 
         float Danger(Vector2 p)
@@ -1337,7 +1365,9 @@ namespace Siltline
         Vector2? RecoveryPoint(Group g,bool stock,bool lastGuard)
         {
             Vector2 start=default;
-            if (lastGuard && map!=null && !map.Routes.Nearest(Departure(g),Travel.Foot,out start,4)) return null;
+            bool checkRoute=map!=null && (lastGuard || stock && Profile.Armored(g.Role));
+            var mode=g.Stats.Human ? Travel.Foot : Travel.Wheel;
+            if (checkRoute && !map.Routes.Nearest(Departure(g),mode,out start,4)) return null;
             Vector2? chosen=null;
             float nearest=float.MaxValue;
             foreach (var site in own.Sites)
@@ -1347,17 +1377,17 @@ namespace Siltline
                 if (stock ? !HasStores(site,g.Stats.RoundCost) :
                     site.Type!=Works.ForwardBase && !clinic) continue;
                 var at=ApproachSite(site);
-                if (lastGuard && map!=null)
+                if (checkRoute)
                 {
                     int reach=stock ? own.ResupplyReach : own.CareReach(site);
-                    if (!map.Routes.NearestReachable(start,at,Travel.Foot,out at,5) ||
+                    if (!map.Routes.NearestReachable(start,at,mode,out at,5) ||
                         (at-site.Position).sqrMagnitude>=reach*reach) continue;
                 }
                 if (g.Dead>0 && site.Type==Works.ForwardBase) return at;
                 float score=(site.Position-g.Position).sqrMagnitude*(clinic?.6f:1);
                 if (score<nearest) { nearest=score; chosen=at; }
             }
-            if (chosen.HasValue || lastGuard) return chosen;
+            if (chosen.HasValue || lastGuard || checkRoute) return chosen;
             return ApproachSite(own.Depot);
 
             Vector2 ApproachSite(Site site)
@@ -2145,7 +2175,7 @@ namespace Siltline
                 if (g.Role==Role.Medic && OnDuty(g)) continue;
                 bool casualties=NeedsRest(g);
                 bool low=g.LowAmmo;
-                bool delivery=low && supplied.Contains(g.Id);
+                bool delivery=supplied.TryGetValue(g.Id,out var driver) && low;
                 int reliefPost=(casualties || low) && !recovering.ContainsKey(g.Id) ? UnrelievedTown(g,reports,tick) : -1;
                 bool lastGuard=reliefPost>=0;
                 if (lastGuard)
@@ -2176,8 +2206,23 @@ namespace Siltline
                     // Stay at the reported rendezvous while the delivery is active.
                     if (!casualties && delivery)
                     {
-                        if (g.EnRoute) Task(g,new Direction(g.Id,g.Position,"Wait for stores"),tick,100,true);
-                        continue;
+                        if (!Profile.Armored(g.Role) || runs[driver.Id].TransferAt<0 || driver.Pending || driver.EnRoute)
+                        {
+                            if (g.EnRoute) Task(g,new Direction(g.Id,g.Position,"Wait for stores"),tick,100,true);
+                            continue;
+                        }
+                        int reach=driver.Role==Role.IFV ? own.IfvReach : own.TruckReach;
+                        if ((g.Position-driver.Position).sqrMagnitude<=reach*reach)
+                        {
+                            if (g.EnRoute && (g.Destination-driver.Position).sqrMagnitude>reach*reach)
+                                Task(g,new Direction(g.Id,g.Position,"Wait for stores"),tick,100,true);
+                            continue;
+                        }
+                        if (!FailedMove(g).HasValue && ParkBeside(g,driver.Position,out var meet))
+                        {
+                            Task(g,new Direction(g.Id,meet,"Meet supply truck"),tick,100,true);
+                            continue;
+                        }
                     }
                     if (RecoveryPoint(g,low,lastGuard) is not Vector2 at) continue;
                     bool returning=recovering.ContainsKey(g.Id);
