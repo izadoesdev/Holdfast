@@ -1873,6 +1873,9 @@ namespace Siltline
                 if (f.Shown && f.Placed && !f.Down && !HeldContact(f)) into.Add((f.Marker,f.Opacity));
         }
 
+        // Several Display passes can share a Unity frame, even while a lost contact is still drawn.
+        bool CurrentPose(Figure f) => f.SeenAt==Time.frameCount && f.SeenPass==wearPass;
+
         // The rig is authoritative for presentation only. Never follow a
         // missing contact, even while its last known figure is fading out.
         internal Vector3 LaunchPoint(in Shot shot) => LaunchPoint(shot,ShotRig(shot),out _,sampleTip:false);
@@ -1896,7 +1899,7 @@ namespace Siltline
                 f=groups[id][slot];
             }
             else if (!sightings.TryGetValue(id,out f)) return tip;
-            else if (f.SeenAt!=Time.frameCount || f.SeenPass!=wearPass) return tip=RecordedLaunch(shot,f.Vehicle,f.Departures);
+            else if (!CurrentPose(f)) return tip=RecordedLaunch(shot,f.Vehicle,f.Departures);
             if (f==null || slot<0) return tip;
             var samples=f.Departures ??= new (int,Vector3)[Shot.RetentionTicks+1];
             ref var saved=ref samples[shot.Tick%samples.Length];
@@ -1972,7 +1975,7 @@ namespace Siltline
                 if (id>=groups.Count || groups[id].Length==0) return null;
                 f=groups[id][0];
             }
-            else if (!sightings.TryGetValue(id,out f) || f.SeenAt!=Time.frameCount) return null;
+            else if (!sightings.TryGetValue(id,out f) || !CurrentPose(f)) return null;
             if (!f.Shown || f.Vehicle==null) return null;
             HullSurface(f.Vehicle,shot,from,out at,out normal);
             return f.Vehicle;

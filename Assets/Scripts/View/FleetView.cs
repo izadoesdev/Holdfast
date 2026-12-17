@@ -745,14 +745,14 @@ namespace Siltline
 
         internal VehicleRig ShotRig(in Shot shot)
         {
-            if (shot.Vehicle<0 || !shot.Seen && !RevealEnemies) return null;
+            if (shot.Vehicle<0 || !ShowsLaunch(shot)) return null;
             Figure f;
             if (shot.Side==game.Viewer)
             {
                 if (shot.Vehicle>=groups.Count) return null;
                 f=groups[shot.Vehicle][0];
             }
-            else if (!sightings.TryGetValue(shot.Vehicle,out f) || f.SeenAt!=Time.frameCount) return null;
+            else if (!sightings.TryGetValue(shot.Vehicle,out f) || !CurrentPose(f)) return null;
             var rig=f.Vehicle;
             // At high speed several rounds can cross in a single frame.
             // The pose only carries the last one. Give the others the same

@@ -1769,6 +1769,39 @@ namespace Siltline.Editor
                         Frame(farm.Center);
                     }
                 }
+
+                // Advance sight samples without advancing Unity's frame or the fade clock.
+                var tank=people.Find(p=>p.Team.Side<0 && p.Team.Role==Role.Tank);
+                tank.Team.Isolated=false;
+                view.RevealEnemies=false;
+                game.AdvancePoseClock();
+                Frame(tank.Position,0);
+                var armor=tank.Position.World(1);
+                var source=armor+Vector3.forward*20;
+                Shot Cannon(int tick) => new Shot(armor,source,-1,tick,false,true,Weapon.Cannon,Strike.Ground,tank.Key);
+                var outgoing=Cannon(game.Ticks);
+                var incoming=new Shot(source,armor,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,
+                    struckVehicle:tank.Key,path:new ShotPath { Contact=tank,Normal=Vector3.forward });
+                var tankRig=view.ShotRig(outgoing);
+                var tankTip=view.LaunchPoint(outgoing);
+                Check(tankRig!=null && tankTip!=outgoing.Muzzle &&
+                    view.HullContact(incoming,source,out var hitPoint,out var tankNormal)==tankRig &&
+                    hitPoint==incoming.Impact && tankNormal==incoming.ImpactNormal,"missing observed tank or shifted impact");
+
+                tank.NextLook=game.Ticks+2;
+                game.AdvancePoseClock();
+                Frame(tank.Position,0);
+                var later=Cannon(game.Ticks);
+                Check(!view.InSight.Contains(tank.Key) && view.DisplayedAlpha(tank.Key,out _)>0 &&
+                    view.ShotRig(outgoing)==null && view.LaunchPoint(outgoing)==tankTip &&
+                    view.LaunchPoint(later)==later.Muzzle && !tankRig.HasLaunch(later.Tick) &&
+                    view.HullContact(incoming,source,out hitPoint,out _)==null && hitPoint==incoming.Impact,
+                    "held tank supplied a live pose or lost a witnessed flight");
+
+                game.AdvancePoseClock();
+                Frame(tank.Position,0);
+                Check(view.ShotRig(outgoing)==tankRig && view.LaunchPoint(outgoing)==tankTip &&
+                    view.HullContact(incoming,source,out _,out _)==tankRig,"tank did not return on the next sight pass");
             }
             finally
             {
