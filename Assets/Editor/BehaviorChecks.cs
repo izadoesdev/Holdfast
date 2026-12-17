@@ -868,6 +868,8 @@ namespace Siltline.Editor
                 game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
                 squad=game.StageCheck(1,Role.AntiArmor,at);
                 launcher=squad.People[0];
+                // The IFV reveal can put the launch on a supply tick, refilling the rocket before inspection.
+                squad.Reserve=0;
                 // Leave the soft vehicle alive until the launcher has fired.
                 squad.People[1].NextRound=squad.People[2].NextRound=int.MaxValue;
                 target=game.StageCheck(-1,role,at+Vector2.right*(role==Role.IFV ? 42 : 16)).Leader;
