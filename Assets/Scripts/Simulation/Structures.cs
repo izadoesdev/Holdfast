@@ -718,10 +718,10 @@ namespace Siltline
                 return false;
             }
 
-            // Keep a useful angle. An escort can report armor without covering
+            // Keep a useful angle. An escort can report a vehicle without covering
             // it with a rocket, and sight can extend beyond launcher range.
             bool InRange(Person watcher,int i) => (point-Window(i)).sqrMagnitude<=watcher.RangeSquared;
-            bool needsLauncher=p.Launcher && p.Ammo>0 && stats!=null && Profile.Armored(stats.Family);
+            bool needsLauncher=p.Ammo>0 && Look.LaunchAt(p,stats,facing).HasValue;
             bool watching=Covers(p,p.Post);
             if (watching && (!needsLauncher || InRange(p,p.Post))) return -1;
             int changing=0, covering=0, sameSide=0;

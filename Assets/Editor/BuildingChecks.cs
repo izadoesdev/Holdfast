@@ -21,6 +21,7 @@ namespace Siltline.Editor
             SteepAngles();
             LauncherWatch();
             WindowLaunch();
+            MarkedTransport();
             ContactWatch(1);
             ContactWatch(-1);
             StairOrders();
@@ -267,6 +268,49 @@ namespace Siltline.Editor
                 fired|=shot.Side==p.Team.Side && shot.Tick==game.Ticks && shot.Weapon==Weapon.Launcher;
             Require(fired && p.AtPost && p.Target==ifv && p.Ammo==0 && p.FireUntil>game.Ticks && game.Ticks-loaded>=12,
                 "window launcher skipped the kneel or failed to fire after resupply");
+        }
+
+        static void MarkedTransport()
+        {
+            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
+            var crew=game.StageCheck(1,Role.AntiArmor,house.Door).People;
+            var p=crew[0];
+            var escort=crew[2];
+            // Isolate the designation from radio reports and escort fire.
+            foreach (var member in crew)
+                if (member!=p) member.NextBroadcast=member.NextRound=int.MaxValue;
+            foreach (var member in new[]{escort,p})
+            {
+                member.Position=member.Previous=house.Door;
+                Require(member.Hold(game.Map,house,1),"transport watch refused");
+            }
+            for (int i=0;i<400 && (!p.AtPost || !escort.AtPost);i++) game.Tick();
+            Require(p.AtPost && escort.AtPost,"missing transport watch");
+            int post=p.Post;
+            Person Mark(int distance)
+            {
+                var at=house.Port(escort.Post)+house.Facing(escort.Post)*distance;
+                var truck=game.StageCheck(-1,Role.Hauler,at).Leader;
+                game.Tick();
+                Require(new Look(escort,game.Ticks).Sees(game.Map,truck) && !house.Faces(post,truck.Position) &&
+                    game.FocusVehicle(game.Groups[p.Team.Id],truck.Key)==null,"missing escort designation");
+                return truck;
+            }
+            Mark(100);
+            for (int i=0;i<22;i++) game.Tick();
+            Require(p.AtPost && p.Post==post && p.Target==null,"left the watch for an out-of-range truck");
+            var near=Mark(65);
+            for (int i=0;i<22 && p.AtPost;i++) game.Tick();
+            Require(p.Relief>=0 && house.Faces(p.Relief,near.Position) && house.Holders[p.Relief]==null &&
+                house.Holders[post]==p && p.Target==null && !p.CanShoot,"marked truck missed a free window or granted a lock");
+            near.Team.Isolated=true;
+            for (int i=0;i<320 && !p.AtPost;i++) game.Tick();
+            Require(p.AtPost && p.Post!=post && house.Holders[p.Post]==p && p.Target==null && p.FireUntil==0,
+                "lost the new window or fired on a hidden truck");
+            near.Team.Isolated=false;
+            for (int i=0;i<60 && p.FireUntil==0;i++) game.Tick();
+            Require(p.Target==near && p.FireUntil>game.Ticks,"failed to acquire the returning truck from the new window");
         }
 
         static void ContactWatch(int side)
