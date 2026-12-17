@@ -1768,7 +1768,13 @@ namespace Siltline
                 }
                 if (pose.ActionFacing.sqrMagnitude>.5f) f.ActionFacing=pose.ActionFacing;
                 else if (f.ReachWeight<=0 || !f.Placed) f.ActionFacing=forward;
-                if (pose.Throwing || pose.Speed<.22f) forward=f.ActionFacing;
+                if (pose.Throwing || pose.Speed<.22f)
+                {
+                    forward=f.ActionFacing;
+                    // After ejection the overview may still be turning when the first shot is paused.
+                    if (returning && pose.Firing && !pose.Indoors && f.ClipName!=null && float.IsNegativeInfinity(f.PosedPhase))
+                        returning=false;
+                }
             }
             if (human)
             {

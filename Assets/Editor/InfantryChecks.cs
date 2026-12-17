@@ -1863,7 +1863,44 @@ namespace Siltline.Editor
                                 Mathf.Abs(rifle.forward.y-recoil)>.02f,"second watch lost its own shot");
                             guard.FireUntil=game.Ticks+Person.FireGestureTicks-1;
                         }
+                        bool exitThrow=model=="PostOffice" && role==Role.Line;
+                        if (exitThrow)
+                        {
+                            guard.ShotFacing=guard.Facing;
+                            guard.ThrowUntil=game.Ticks+Grenade.Flight-6;
+                            Frame(room.Center,.15f);
+                            Check(lookout.GetComponentInChildren<Animation>()["Throw"].weight>.99f,"missing window windup");
+                            lens.orthographicSize=50;
+                        }
                         guard.Eject(game.Map,game.Ticks);
+                        if (exitThrow)
+                        {
+                            // Show the interrupted windup's next sample only in overview.
+                            guard.ThrowUntil=game.Ticks;
+                            Frame(guard.Position,0);
+                            var afterExit=game.FriendlyMotion(reports,0,1);
+                            Check(!Drawn(lookout) && !afterExit.Indoors && !afterExit.Throwing,"thrower stayed at the window");
+                            bool shoot=key==2117;
+                            var sight=shoot ? Vector2.Perpendicular(afterExit.DisplayFacing) : afterExit.DisplayFacing;
+                            contact.Position=guard.Position+sight*16;
+                            guard.Acquire(contact,game.Ticks);
+                            if (shoot) game.StageShot(guard,contact);
+                            Frame(guard.Position,.01f);
+                            lens.orthographicSize=8;
+                            Frame(guard.Position,0);
+                            var trigger=Array.Find(partsAtPost,t=>t.name=="HandR");
+                            var shown=game.FriendlyMotion(reports,0,1);
+                            Check(Drawn(lookout) && shown.Aiming && shown.Firing==shoot &&
+                                !lookout.GetComponentInChildren<Animation>()["Throw"].enabled &&
+                                Vector2.Dot(-rifle.forward.Ground(),sight)>.98f &&
+                                FieldView.GripPoint(rifle,trigger).sqrMagnitude<1e-5f &&
+                                (FieldView.GripPoint(rifle,glove)-grip).sqrMagnitude<1e-5f,
+                                "paused return kept the throw, old bearing or open grip");
+                            float pitch=rifle.forward.y;
+                            Frame(guard.Position,.05f);
+                            float change=Mathf.Abs(rifle.forward.y-pitch);
+                            Check(shoot ? change>.02f : change<.01f,"ejected guard lost or invented recoil");
+                        }
                         if (role==Role.Drone)
                         {
                             var dropSpot=guard.Position;
