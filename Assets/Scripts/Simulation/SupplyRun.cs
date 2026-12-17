@@ -22,7 +22,7 @@ namespace Siltline
         public int Cargo;
         internal bool InboundCargo => Cargo>0 && !TurnedBack &&
             (State is Freight.Outbound or Freight.Unloading || State==Freight.Loading && Decided);
-        internal bool PendingLoad => State==Freight.Loading && !Decided;
+        internal bool PendingLoad => State==Freight.Loading && !Decided && !TurnedBack && Source is { Lost:false };
         internal float Payload => Mathf.Clamp01((float)Cargo/Skirmish.Load);
         float speed;
         WheelSteer wheels;

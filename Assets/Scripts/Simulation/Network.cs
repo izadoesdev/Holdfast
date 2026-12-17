@@ -194,12 +194,16 @@ namespace Siltline
                         line.Blocked || truck.Wiped || truck.Safe || to.Priority==Urgency.Paused) continue;
                     Count(to,truck.Reserve);
                 }
+            // SupplyTrucks parks every automatic road while the main yard is lost.
+            if (f.Sites[0].Lost) return load;
             foreach (var other in f.Sites)
             {
                 var run=other.Run;
                 if (run?.Destination is not Site to || run==except || run.TurnedBack || other.Lost ||
                     run.Wrecked || run.State==Freight.Blocked || run.Idle) continue;
-                Count(to,run.Cargo>0 || unloading || run.Decided ? run.Cargo : f.RoadLoad);
+                // Only an empty truck heading to or waiting at a pickup can still load.
+                bool pickup=run.PendingLoad || run.State==Freight.Homebound && run.Source is { Lost:false };
+                Count(to,!unloading && pickup && run.Cargo==0 ? f.RoadLoad : run.Cargo);
             }
             return load;
 

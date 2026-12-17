@@ -896,7 +896,18 @@ namespace Siltline.Editor
             float opening=game.Supplies;
             float FreightIncome() => game.Supplies-opening-game.Inbound.Deliveries*game.Company.DeliveryStores;
             fob.Target=0;
-            Advance(game,90);
+            for (int t=0;t<DeliverySchedule.First*Production.TicksPerSecond && fob.Run.State!=Freight.Outbound;t++) game.Tick();
+            Require(fob.Run.State==Freight.Outbound && fob.Run.Cargo==0,"No empty opening trip");
+            var driver=game.Sections(1)[2];
+            driver.Reserve=0;
+            fob.Target=Skirmish.Load;
+            Require(game.AssignSupply(game.Groups[2],game.Sites[0],fob)==null,"Could not assign relief to the opening road");
+            game.Distribute(game.Company);
+            Require(driver.Supply.Wait==SupplyWait.NoStores,"Empty opening trip counted as incoming stock");
+            game.CancelSupply(game.Groups[2]);
+            driver.Reserve=driver.Capacity;
+            fob.Target=0;
+            for (int t=game.Ticks;t<90*Production.TicksPerSecond;t++) game.Tick();
             Require(fob.Run.Linked && fob.Run.Idle && FreightIncome()==0,
                 "Opening an empty supply road must establish the link without earning supplies");
             fob.Target=29;
@@ -967,6 +978,10 @@ namespace Siltline.Editor
                 "Simultaneous dispatch ignored a field load or reserved the half load twice");
             pair.CancelSupply(truck);
             pair.SetPriority(second,Urgency.Paused);
+            Require(second.Run.PendingLoad,"No empty truck awaiting reassignment");
+            yard.Lost=true;
+            Require(!second.Run.PendingLoad,"A captured pickup still reserved the next load");
+            yard.Lost=false;
             pair.Tick();
             Require(first.Run.Destination==first && first.Run.Cargo==first.Target &&
                 second.Run.Cargo==0 && yard.Ammo==2*Skirmish.Load-first.Target,
@@ -975,10 +990,26 @@ namespace Siltline.Editor
             Require(pair.CanSupplyTo(pair.Sites.IndexOf(second)) && !pair.CanSupplyTo(new Site { Type=Works.ForwardBase }),
                 "A paused supply stop disappeared or an unregistered base accepted a delivery");
 
+            // A lost yard freezes a loaded road truck, but an assigned field truck can still work.
+            for (int t=0;t<300 && first.Run.State!=Freight.Outbound;t++) pair.Tick();
+            Require(first.Run.State==Freight.Outbound && first.Run.Cargo==first.Target,"No loaded road to interrupt");
+            pair.Sections(1)[truck.Id].Reserve=0;
+            yard.Lost=true;
+            Require(pair.AssignSupply(truck,second,first)==null,"Could not assign relief from a surviving base");
+            pair.Distribute(pair.Company);
+            Require(pair.SupplyFor(truck).Wait==SupplyWait.NoStores && pair.IncomingRoad(first,out int parked)==null && parked==0,
+                "Parked road freight blocked relief");
+            yard.Lost=false;
+            pair.Distribute(pair.Company);
+            Require(pair.SupplyFor(truck).Wait==SupplyWait.Inbound && pair.IncomingRoad(first,out int resumed)==first.Run &&
+                resumed==first.Target && first.Run.Cargo==resumed,
+                "Reopened road lost its load or let a field truck reserve it again");
+            pair.CancelSupply(truck);
+
             // Set up the last second of each claim and inspect the link on the ownership tick.
             int stopIndex=pair.Sites.IndexOf(post);
             var source=post.Parent;
-            for (int i=pair.Ticks;i<Production.TicksPerSecond-1;i++) pair.Tick();
+            for (int i=pair.Ticks%Production.TicksPerSecond;i<Production.TicksPerSecond-1;i++) pair.Tick();
             var raiders=pair.StageCheck(-1,Role.Line,post.Position);
             post.Capture=1-1f/Site.CaptureSeconds;
             pair.Tick();
@@ -1036,6 +1067,8 @@ namespace Siltline.Editor
             Require(run.AtHome && run.Home!=run.Base && run.Position==departure && run.Cargo==load &&
                 run.TurnedBack && run.Bay==null && run.Road.Count==0,
                 "Aborted departure planned a trip back to the occupied pickup or lost its load");
+            Require(!run.PendingLoad && !run.InboundCargo,
+                "Returning cargo hid a replacement delivery on the arrival tick");
 
             // The pickup falls between parking and handing the load back.
             pickup.Capture=1;
