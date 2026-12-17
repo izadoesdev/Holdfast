@@ -1866,7 +1866,7 @@ namespace Siltline
                 var room=buildings[f.LastRoom];
                 if (room.Data.Model=="MGNest")
                 {
-                    point=room.Body.TransformPoint(0,room.Data.PortHeight(f.LastPost),1.85f);
+                    point=room.Data.NestMuzzle.World(room.Body.position.y+room.Data.PortHeight(f.LastPost));
                     return true;
                 }
                 if (room.Data.Model=="Bunker" && room.Data.HasPort(f.LastPost))

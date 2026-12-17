@@ -46,6 +46,11 @@ namespace Siltline.Editor
         static void Openings()
         {
             var routes=new Routes();
+            var nest=new Structure(1,"MGNest","Gun",new Vector2(64,72),37,2,routes);
+            var barrel=Quaternion.Euler(0,nest.Yaw,0)*Vector3.forward;
+            Require((nest.NestMuzzle-nest.Center-barrel.Ground()*(1.85f*Blueprint.Of(Works.MGNest).Scale)).sqrMagnitude<1e-8f &&
+                nest.Contains(nest.PortOrigin(0)) && !nest.Contains(nest.NestMuzzle),
+                "rotated nest lost the barrel tip or moved sight outside the parapet");
             var house=new Structure(0,"PostOffice","Watch",new Vector2(40,40),31,4,routes);
             var approachPoint=Structure.RearDoor(house.Center,house.Yaw,house.Radius);
             var anchor=new Vector2(20,20);

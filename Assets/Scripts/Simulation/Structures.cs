@@ -139,6 +139,9 @@ namespace Siltline
         internal Vector2 PortOrigin(int post) =>
             CanAdapt ? Port(post)-facings[post]*PortSetback : Port(post);
 
+        // All three crew positions serve the one fixed barrel in Art/works.py.
+        internal Vector2 NestMuzzle => ToWorld(new Vector2(0,1.85f*Blueprint.Of(Works.MGNest).Scale));
+
         bool DoorPost(int post) => sides[post]==0 && !HasPorch && Storey(post)==0 &&
             Mathf.Abs(ToLocal(posts[post]).x)<DoorHalfWidth;
 
