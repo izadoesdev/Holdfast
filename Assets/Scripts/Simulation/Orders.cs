@@ -83,7 +83,7 @@ namespace Siltline
             {
                 var enemy=ContactByKey(GroundContacts(selection[0].Side),id);
                 if (enemy==null || !enemy.Mobile || enemy.Team.Isolated) return "Enemy no longer in sight";
-                target=new Sighting(id,Ticks,"Fire order",enemy.Position,enemy.Facing,enemy.Team.Stats);
+                target=new Sighting(enemy,Ticks,"Fire order");
             }
             foreach (var g in selection)
             {

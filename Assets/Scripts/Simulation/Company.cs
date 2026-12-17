@@ -421,6 +421,8 @@ namespace Siltline
         }
 
         public readonly int Key, At;
+        // A ground position alone cannot distinguish vertically stacked windows.
+        public readonly int Post;
         public readonly string Source;
         public readonly Vector2 Position, Facing;
         public Role Shape => Stats.Family;
@@ -430,8 +432,12 @@ namespace Siltline
         public Sighting(int key, int at, string source, Vector2 position, Vector2 facing, Role shape)
             : this(key,at,source,position,facing,Profile.Roster[(int)shape]) {}
 
-        internal Sighting(int key, int at, string source, Vector2 position, Vector2 facing, Profile stats)
+        internal Sighting(Person subject,int at,string source)
+            : this(subject.Key,at,source,subject.Position,subject.Facing,subject.Team.Stats,subject.AtPost ? subject.Post : -1) {}
+
+        internal Sighting(int key, int at, string source, Vector2 position, Vector2 facing, Profile stats,int post=-1)
         {
+            Post = post;
             Key = key;
             At = at;
             Source = source;

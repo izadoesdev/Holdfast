@@ -2053,7 +2053,7 @@ namespace Siltline
                     visible.Add(enemy);
                     if (p.Helper is { } helper) revealedHelpers.Add(p.Key,helper.Key);
                     if (p.Mobile)
-                        picture[p.Key]=new Sighting(p.Key,game.Ticks,"Live view",enemy.Motion.Position,enemy.Motion.Facing,team.Stats);
+                        picture[p.Key]=new Sighting(p.Key,game.Ticks,"Live view",enemy.Motion.Position,enemy.Motion.Facing,team.Stats,enemy.Motion.Post);
                 }
             }
         }

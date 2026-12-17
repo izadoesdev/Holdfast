@@ -695,7 +695,7 @@ namespace Siltline
         }
 
         internal void See(Person other,int tick) =>
-            See(new Sighting(other.Key,tick,ReportName,other.Position,other.Facing,other.Team.Stats));
+            See(new Sighting(other,tick,ReportName));
 
         internal void Track(Battlefield map,int tick)
         {
@@ -1179,7 +1179,7 @@ namespace Siltline
                 if (team.ForcedTarget is not Sighting target) continue;
                 var seen=ContactByKey(picture.Contacts,target.Key);
                 if (seen!=null && seen.Mobile)
-                    team.ForcedTarget=new Sighting(target.Key,Ticks,target.Source,seen.Position,seen.Facing,seen.Team.Stats);
+                    team.ForcedTarget=new Sighting(seen,Ticks,target.Source);
                 else if (seen!=null || !Sighting.Recent(target.At,-1,Ticks))
                     team.DirectFire(Ticks);
             }

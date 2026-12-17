@@ -103,7 +103,7 @@ namespace Siltline
             if (found!=null) ReportDrone(found);
 
             void ReportDrone(Person contact) => radio.ReportDrone(s,
-                new Sighting(contact.Key,Ticks,s.Call,contact.Position,contact.Facing,contact.Team.Stats),Supported(s));
+                new Sighting(contact,Ticks,s.Call),Supported(s));
         }
 
         internal bool DroneSees(Section s,Person p) =>
