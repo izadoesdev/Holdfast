@@ -95,7 +95,7 @@ namespace Siltline
                 Point=aim, Bend=rocket ? Arc(travel) : default };
             if (checkTarget)
             {
-                if (target.Team.Stats.Human) path.CheckBody(map,target,from,aim);
+                if (target.Team.Stats.Human) path.CheckBody(map,target,from,aim,game?.Ticks ?? -1);
                 else path.CheckHull(map,target,from,aim);
             }
             var a=At(from,aim,path.Bend,after);
@@ -174,15 +174,16 @@ namespace Siltline
             return Surface(map,from,to,lo,mid,a,m) || Surface(map,from,to,mid,hi,m,b);
         }
 
-        void CheckBody(Battlefield map,Person p,Vector3 from,Vector3 aim)
+        void CheckBody(Battlefield map,Person p,Vector3 from,Vector3 aim,int tick)
         {
             // ResolveBodies uses the same shoulder spacing and prone reach.
             const float radius=Skirmish.BodyGap*.5f;
             const float prone=(Skirmish.ProneRear+Skirmish.ProneFront)*.5f;
             bool low=p.Stance==Stance.Prone;
             var center=low ? p.Position-p.Facing*(prone-Skirmish.ProneFront) : p.Position;
-            float top=Skirmish.BodyHeight(map,p)+(low ? .15f : .32f);
-            if (OrientedBox(from,aim,center,p.Facing,map.Elevation(p.Position),low ? prone : radius,radius,top))
+            float lift=map.BoardLift(p.Position);
+            float top=Skirmish.BodyHeight(map,p,tick)-lift+(low ? .15f : .32f);
+            if (OrientedBox(from,aim,center,p.Facing,map.Elevation(p.Position)+lift,low ? prone : radius,radius,top))
                 Contact=p;
         }
 

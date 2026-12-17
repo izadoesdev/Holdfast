@@ -1624,11 +1624,9 @@ namespace Siltline
                 f.Hit=default;
             }
             var point=pose.Position+offset;
-            var at=f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
-            if (pose.Building>=0 && game.Structures[pose.Building] is { FixedDeck:true } room)
-                at.y=game.Map.Natural(room.Center)+room.Floor+pose.Storey;
-            else at.y+=pose.Lift;
-            return at;
+            if (pose.Building>=0)
+                return point.World(game.Map.SightBase(point,game.Structures[pose.Building])+pose.Lift+pose.Storey);
+            return f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
         }
 
         static bool PlaceAtPost(Figure f,in Motion pose,Structure building,bool fallen,bool continuous,
@@ -3752,7 +3750,7 @@ namespace Siltline
             float gaitSpeed=f.Feet.Drive.Gait;
             bool moving = f.Speed > .22f;
             bool trench = !pose.Indoors && f.SampleWeight>1.09f;
-            bool peeking=Peeking(pose,trench,moving);
+            bool peeking=Skirmish.Peeking(pose,trench,moving);
             f.Peek=Mathf.MoveTowards(f.Peek,peeking?1:0,dt*(peeking?6:4));
             bool continuous=returning || f.Placed && (point-f.Point).sqrMagnitude<MaxStepSquared;
             float travel=VerticalTravel(continuous,dt,f.Speed);

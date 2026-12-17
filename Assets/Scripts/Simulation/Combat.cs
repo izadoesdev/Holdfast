@@ -275,7 +275,7 @@ namespace Siltline
             if (following) share=Mathf.Lerp(share,1,.75f)+ReleaseMargin;
             var launch=!overall && window!=null ? LaunchAt(observer,p.Team.Stats,p.Facing) : null;
             float height=window!=null && !p.Inside ?
-                Skirmish.BodyHeight(map,p) : p.Team.Stats.Eye+p.Lift;
+                Skirmish.BodyHeight(map,p,tick) : p.Team.Stats.Eye+p.Lift;
             return Spot(map,point,height,p.Inside ? p.Building : null,share,tracking,p.Post,launch,out blocked);
         }
 
@@ -326,7 +326,7 @@ namespace Siltline
             if (window!=null) return Trace(map,window,observer.Post,point,height,into,post,launch,0,out blocked,
                 !overall && observer.MountedNest!=null);
             if (into!=null && post>=0)
-                return Through(map,into,post,Eye,Skirmish.BodyHeight(map,observer));
+                return Through(map,into,post,Eye,Skirmish.BodyHeight(map,observer,tick));
             return map.ClearSight(Eye,observer.Team.Stats.Eye,point,height+(into?.Floor ?? 0),null,into);
         }
 
@@ -1496,11 +1496,24 @@ namespace Siltline
 
         // A report can locate a target without retaining a live person.
         internal static float BodyHeight(Battlefield map,Vector2 at,bool human,Stance stance) =>
-            TorsoHeight(human,stance)+(map!=null && map.CutWeight(at)>1.09f ? .42f : 0);
+            TorsoHeight(human,stance)+(human && map!=null ? map.BoardLift(at) : 0);
 
-        internal static float BodyHeight(Battlefield map,Person p) => p.Inside
-            ? p.FloorHeight+(p.Team.Stats.Human && p.Ducked ? .62f : TorsoHeight(p.Team.Stats.Human,p.Stance))
-            : BodyHeight(map,p.Aperture,p.Team.Stats.Human,p.Stance);
+        internal static bool Peeking(in Motion pose,bool trench,bool moving) =>
+            trench && (pose.Exposed || pose.Aiming) && pose.Stance!=Stance.Prone && !moving && !pose.Low;
+
+        internal static float BodyHeight(Battlefield map,Person p,int tick=-1)
+        {
+            bool human=p.Team.Stats.Human;
+            if (p.Inside) return p.FloorHeight+(human && p.Ducked ? .62f : TorsoHeight(human,p.Stance));
+            var stance=p.Stance;
+            if (human && tick>=0 && stance==Stance.Crouch && map!=null &&
+                (tick<p.FireUntil || tick<p.LookUntil || p.Vigil>=Vigil.Watching) && map.CutWeight(p.Position)>1.09f)
+            {
+                var pose=new Motion(p,0,tick);
+                if (Peeking(pose,true,pose.Speed>.22f)) stance=Stance.Stand;
+            }
+            return BodyHeight(map,p.Aperture,human,stance);
+        }
 
         void UpdateThrows()
         {
@@ -1541,7 +1554,7 @@ namespace Siltline
         Vector3 Point(Person p)
         {
             var at=p.Aperture;
-            return at.World(Map.SightBase(at,p.Inside ? p.Building : null)+BodyHeight(Map,p));
+            return at.World(Map.SightBase(at,p.Inside ? p.Building : null)+BodyHeight(Map,p,Ticks));
         }
 
         // Single shots have a higher chance than each round in a three-shot burst.

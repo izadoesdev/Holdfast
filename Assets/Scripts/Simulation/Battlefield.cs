@@ -1034,7 +1034,8 @@ namespace Siltline
 
         // Room floors stay level across a slope. Callers supply the floor and storey.
         internal float SightBase(Vector2 point,Structure room) =>
-            room is { FixedDeck:true } ? Natural(room.Center) : Elevation(point);
+            room is { FixedDeck:true } ? Natural(room.Center) :
+            Elevation(point)+(room?.Model=="Outpost" ? BoardLift(point) : 0);
 
         // Trace from the lower end so terrain and haze agree on the return view.
         static bool ReverseSight(Vector2 a,float start,Vector2 b,float end) =>
@@ -1379,6 +1380,8 @@ namespace Siltline
         }
 
         internal const float TrenchFloor=1.523f;
+        internal const float BoardLevel=-1.134f;
+        internal float BoardLift(Vector2 point) => Mathf.Max(0,BoardLevel-Deformation(CutWeight(point)));
         const float CutRadius=2.2f;
         // The brush rounds the end of a cut. The timber cap is at the
         // endpoint, one floor radius before that rounded surface runs out.

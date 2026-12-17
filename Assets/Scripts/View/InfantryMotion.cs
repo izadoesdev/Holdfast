@@ -531,8 +531,6 @@ namespace Siltline
         // The drag take walks backwards along the sampled path.
         static Vector2 BodyFacing(in Motion pose) => pose.Dragging ? -pose.Facing : pose.DisplayFacing;
         static bool Fallen(in Motion pose) => pose.Dead || pose.Health==Condition.Unable || pose.Pose==Duty.Evacuated;
-        static bool Peeking(in Motion pose,bool trench,bool moving) =>
-            trench && (pose.Exposed || pose.Aiming) && pose.Stance!=Stance.Prone && !moving && !pose.Low;
         static float VerticalTravel(bool continuous,float dt,float speed) =>
             continuous ? dt*(2.1f+speed*.68f) : float.PositiveInfinity;
 
@@ -630,7 +628,7 @@ namespace Siltline
             var forward=BodyFacing(pose);
             if (pose.ActionFacing.sqrMagnitude>.5f && (pose.Throwing || pose.Aiming && pose.Speed<.22f))
                 forward=pose.ActionFacing;
-            bool peeking=Peeking(pose,!pose.Indoors && f.SampleWeight>1.09f,pose.Speed>.22f);
+            bool peeking=Skirmish.Peeking(pose,!pose.Indoors && f.SampleWeight>1.09f,pose.Speed>.22f);
             bool resting=pose.Speed<=.22f && !pose.Aiming && (pose.Vigil==Vigil.Resting || pose.Health==Condition.Exhausted ||
                 pose.Pose is Duty.Resting or Duty.Recovering or Duty.SeekingShelter);
             float level=low ? 1 : window ? KneeDepth*(1-f.Standing) : peeking ? 0 :

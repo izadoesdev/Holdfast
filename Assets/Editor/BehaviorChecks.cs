@@ -1338,6 +1338,22 @@ namespace Siltline.Editor
             Check(lip.Ground && lip.Point.x>at.x && lip.Point.x<at.x+2 &&
                 Mathf.Abs(lip.Point.y-map.Elevation(lip.Point.Ground()))<.01f,"a round skipped the trench bank");
 
+            rifle.Previous=rifle.Position=at;
+            rifle.Facing=Vector2.up;
+            rifle.Stance=Stance.Crouch;
+            rifle.LookUntil=rifle.FireUntil=0;
+            float Height() => map.Elevation(at)+Skirmish.BodyHeight(map,rifle,game.Ticks);
+            bool Clips() => ShotPath.Remaining(map,(at-Vector2.up).World(.29f),(at+Vector2.up).World(.29f),
+                false,0,0,game,target:rifle,checkTarget:true).Contact==rifle;
+            Check(Mathf.Abs(Height()-Battlefield.BoardLevel-1.02f)<.001f && !Clips() &&
+                map.BoardLift(at+Vector2.right)==0,"duckboards raised a resting rifle or the bank");
+            rifle.FireUntil=game.Ticks+2;
+            Check(Mathf.Abs(Height()-Battlefield.BoardLevel-1.38f)<.001f && Clips(),
+                "the raised trench watch did not meet the arriving round");
+            rifle.Stance=Stance.Prone;
+            Check(Mathf.Abs(Height()-Battlefield.BoardLevel-.37f)<.001f && !Clips(),
+                "the prior firing gesture held a prone rifle above the boards");
+
             var joint=at+new Vector2(42,14);
             var axis=new Vector2(.6f,.8f);
             var across=Vector2.Perpendicular(axis);

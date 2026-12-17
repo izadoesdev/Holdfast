@@ -162,7 +162,7 @@ namespace Siltline.Editor
         static void RuinWatch()
         {
             var (map,_)=WatchHouse();
-            var ruin=new Structure(map.Structures.Count,"Ruin","Corner",new Vector2(250,211),113,4,map.Routes);
+            var ruin=new Structure(map.Structures.Count,"Ruin","Corner",new Vector2(250,211),113,4,map.Routes,map.Yard);
             map.Structures.Add(ruin);
             map.Silhouette(ruin);
             var corner=ruin.ToWorld(new Vector2(-4,4));
@@ -178,6 +178,33 @@ namespace Siltline.Editor
                     !ShotPath.Crosses(map,ruin,clear.World(height),at.World(height)),
                     $"ruin post {i} cannot exchange fire over the broken wall");
             }
+
+            // At the left return the ray crosses at 1.38 m crouching, 1.42 m raised.
+            var crew=new Section(0,1,Role.Line,"Rubble",ruin.Door,-1,map,10).People;
+            for (int i=0;i<=2;i++)
+            {
+                crew[i].Position=crew[i].Previous=ruin.Door;
+                Require(crew[i].Hold(map,ruin,1),"ruin reservation refused");
+            }
+            var guard=crew[2];
+            int tick=0;
+            while (++tick<200 && !guard.AtPost) guard.Step(map,tick);
+            Require(guard.AtPost && guard.Post==2,"missing left return guard");
+            var axis=ruin.Facing(guard.Post);
+            var trench=guard.Position+axis*5.7f;
+            var along=Vector2.Perpendicular(axis)*3;
+            map.Excavate(trench-along,trench+along);
+            var visitor=new Section(1,-1,Role.Line,"Visitor",trench,-1,map,30).Leader;
+            visitor.Position=visitor.Previous=trench;
+            visitor.Facing=-axis;
+            visitor.Stance=Stance.Crouch;
+            void Sight(bool clear) => Require(new Look(guard,tick).Sees(map,visitor)==clear &&
+                new Look(visitor,tick).Sees(map,guard)==clear,"trench exposure differed across the broken wall");
+            Sight(false);
+            visitor.FireUntil=tick+2;
+            Sight(true);
+            tick=visitor.FireUntil;
+            Sight(false);
         }
 
         static void SteepAngles()

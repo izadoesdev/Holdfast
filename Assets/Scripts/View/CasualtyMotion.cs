@@ -9,7 +9,7 @@ namespace Siltline
     {
         const int Side=11;
         // Two runners and the top of the slats in Trenchworks.
-        public const float Boards=-1.134f;
+        public const float Boards=Battlefield.BoardLevel;
         readonly float[] heights=new float[Side*Side];
         Battlefield field;
         Vector2 start,centre;

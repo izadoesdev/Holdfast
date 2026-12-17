@@ -1557,8 +1557,10 @@ namespace Siltline.Editor
                         if (model=="Outpost")
                         {
                             var origin=room.PortOrigin(guard.Post);
+                            float deck=game.Map.Natural(origin)+LandingSurface.Boards;
                             Check(game.Map.CutWeight(origin)>=Battlefield.TrenchFloor &&
-                                Mathf.Abs(feet.y-game.Map.Elevation(origin))<.01f,"guard aimed from the ring bank");
+                                Mathf.Abs(feet.y-deck)<.01f && Mathf.Abs(game.Map.SightBase(origin,room)-deck)<.01f,
+                                "guard or rifle missed the ring boards");
                         }
                         else if (room.CrewWork)
                         {
