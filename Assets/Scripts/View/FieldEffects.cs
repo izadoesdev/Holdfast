@@ -2644,7 +2644,7 @@ namespace Siltline
                 var hot=Tracer(shot.Side);
                 if (age<flight)
                 {
-                    float t=age/flight;
+                    float t=shot.Fraction(tick-shot.Tick);
                     if (rocket)
                     {
                         var path=new Shot(shot,from,to);
@@ -2654,7 +2654,7 @@ namespace Siltline
                     }
                     else
                     {
-                        float travel=length*t*(cannon || auto ? 1+.13f*(1-t) : 1);
+                        float travel=length*t;
                         var head=from+along*travel;
                         float tail=cannon ? 3.9f : auto ? 3.1f : gun ? 3.6f : marksman ? 4 : 2.6f;
                         float width=stroke*(cannon ? 3.2f : auto ? 2.45f : gun ? 1.9f : 1.5f);

@@ -56,6 +56,8 @@ namespace Siltline
         internal readonly int WallId;
         internal readonly Vector3 WallNormal, Bend;
         internal readonly bool Anchored;
+        internal readonly int Restart;
+        internal readonly float Progress;
 
         internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int shooter=-1,bool sniper=false,int wallId=-1,bool blastRound=false,int struckVehicle=-1,int slot=-1,ShotPath? path=null)
         {
@@ -66,16 +68,46 @@ namespace Siltline
             Sniper=sniper; BlastRound=blastRound;
             WallId=wallId;
             WallNormal=path?.Normal ?? default;
-            Anchored=path?.Anchored ?? false;
+            // A simulated chassis contact is already on the incoming face.
+            // Pose-only replays can still provide the centre for the rig to resolve.
+            Anchored=path.HasValue && (path.Value.Anchored || strike==Strike.Armor);
+            Restart=0;
+            Progress=0;
             Bend=path?.Bend ?? (weapon==Weapon.Launcher ? ShotPath.Arc(impact-muzzle) : default);
-            float span=Vector3.Distance(muzzle,impact);
-            FlightTicks=weapon switch
-            {
-                Weapon.Launcher => Mathf.Clamp(Mathf.RoundToInt(4+span*.15f),5,MaxFlight),
-                Weapon.Cannon => Mathf.Clamp(Mathf.RoundToInt(2+span*.075f),3,9),
-                Weapon.Autocannon => Mathf.Clamp(Mathf.RoundToInt(2+span*.036f),2,5),
-                _ => Mathf.Clamp(Mathf.RoundToInt(1+span*.03f),1,3)
-            };
+            FlightTicks=Duration(weapon,Vector3.Distance(muzzle,impact));
+        }
+
+        static int Duration(Weapon weapon,float span) => weapon switch
+        {
+            Weapon.Launcher => Mathf.Clamp(Mathf.RoundToInt(4+span*.15f),5,MaxFlight),
+            Weapon.Cannon => Mathf.Clamp(Mathf.RoundToInt(2+span*.075f),3,9),
+            Weapon.Autocannon => Mathf.Clamp(Mathf.RoundToInt(2+span*.036f),2,5),
+            _ => Mathf.Clamp(Mathf.RoundToInt(1+span*.03f),1,3)
+        };
+
+        internal float Fraction(float elapsed)
+        {
+            float t=Mathf.Clamp01((elapsed-Restart)/(FlightTicks-Restart));
+            if (Weapon is Weapon.Cannon or Weapon.Autocannon) t*=1+.13f*(1-t);
+            return Mathf.Lerp(Progress,1,t);
+        }
+
+        // Change the contact, never the launch. Carry the distance already
+        // flown into the new clock so the tracer cannot jump backwards.
+        internal Shot(in Shot source,in ShotPath path,Strike strike,int vehicle,int elapsed,float after)
+        {
+            this=source;
+            Impact=path.Point;
+            Bend=path.Bend;
+            Anchored=true;
+            Strike=strike;
+            Hit=strike is Strike.Armor or Strike.Person;
+            StruckVehicle=vehicle;
+            WallId=path.Wall?.Id ?? -1;
+            WallNormal=path.Normal;
+            Restart=elapsed;
+            Progress=path.Time>0 ? Mathf.Clamp01(after/path.Time) : 0;
+            FlightTicks=path.Time<=after ? elapsed+1 : Mathf.Max(elapsed+1,Duration(Weapon,Vector3.Distance(Muzzle,Impact)));
         }
 
         // Moving the ends onto the rendered meshes must not change flight time.
@@ -359,12 +391,12 @@ namespace Siltline
             Team.Role is Role.Scout or Role.Sniper ? 170 : NormalSight;
         // The longest shot each will take. Hits fall off steeply with distance
         // (see Shoot), so fire beyond close range mostly keeps heads down.
-        internal const float AntiArmorRange=75, SniperRange=190;
+        internal const float AntiArmorRange=75, SniperRange=190, ArmorRange=110;
         public float Range => MemberRole switch
         {
             Role.Line => 80, Role.Scout => 95, Role.Guard => 100,
             Role.Sniper => SniperRange, Role.Specialist => 70,
-            Role.Warden or Role.Tank or Role.IFV or Role.AFV => 110,
+            Role.Warden or Role.Tank or Role.IFV or Role.AFV => ArmorRange,
             Role.AntiArmor => AntiArmorRange,
             // Support crews carry rifles to defend themselves close in.
             Role.Medic or Role.Engineer or Role.Mortar or Role.Drone => 40, _ => 0
@@ -960,7 +992,18 @@ namespace Siltline
         readonly BattlePicture alderView=new(), thornView;
         BattlePicture Picture(int side) => side>0 ? alderView : thornView;
         List<Shot> shots => alderView.Shots;
-        readonly List<(Shot shot,Person target,Structure wall,bool head)> travelling=new(32);
+        struct Flight
+        {
+            internal Shot shot;
+            internal Person target;
+            internal Structure wall, window;
+            internal bool head;
+            internal int index;
+            internal Vector3 aim;
+            internal Strike intended;
+            internal float time, range;
+        }
+        readonly List<Flight> travelling=new(32);
         readonly List<(Grenade round,Structure building,bool spotted)> live=new List<(Grenade,Structure,bool)>(32);
         public IReadOnlyList<Shot> Shots => Picture(Viewer).Shots;
         public IReadOnlyList<Grenade> Grenades => Picture(Viewer).Grenades;
@@ -1148,7 +1191,9 @@ namespace Siltline
             for (int i=travelling.Count-1;i>=0;--i)
             {
                 var round=travelling[i];
-                if (Ticks<round.shot.LandingTick) continue;
+                round.index-=expired;
+                if (Ticks>round.shot.Tick) AdvanceFlight(ref round);
+                if (Ticks<round.shot.LandingTick) { travelling[i]=round; continue; }
                 travelling.RemoveAt(i);
                 round.target.PendingArmorDamage-=round.shot.ArmorDamage;
                 Impact(round.shot,round.target,round.wall,round.head);
@@ -1349,16 +1394,19 @@ namespace Siltline
                 // A miss through an opening keeps going until the next solid.
                 if (atWindow) impact=muzzle+(impact-muzzle).normalized*p.Range;
             }
+            var intended=hit ? (enemy.Team.Stats.Human ? Strike.Person : Strike.Armor) :
+                atWindow ? Strike.Pass : Strike.Ground;
+            var destination=impact;
             if (path.Wall!=null) muzzle=start;
-            else path=ShotPath.First(Map,muzzle,impact,launcher);
+            path=ShotPath.First(Map,muzzle,impact,launcher);
             bool pass=atWindow && !hit && path.Passed(Map,muzzle);
             impact=path.Point;
-            if (path.Wall!=null) hit=head=false;
+            if (path.Wall!=null) hit=false;
             var role=p.Team.Role;
             var weapon=heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
                 launcher ? Weapon.Launcher :
                 guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
-            var strike=hit ? (enemy.Team.Stats.Human ? Strike.Person : Strike.Armor) :
+            var strike=hit ? intended :
                 path.Wall!=null ? Strike.Wall : pass ? Strike.Pass : Strike.Ground;
             bool vehicle=strike==Strike.Armor && (heavy || launcher);
             Shot ForSide(int side) => new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side==side || Visible(p),
@@ -1372,16 +1420,52 @@ namespace Siltline
             var wall=path.Wall ?? (hit && atWindow ? enemy.Building : null);
             if (heavy || launcher)
             {
-                QueueFlight(shot,enemy,wall,head);
+                QueueFlight(shot,enemy,wall,head,destination,intended,path.Time,p.Range,atWindow ? enemy.Building : null);
                 enemy.NoticeFire(Map,p,Ticks);
             }
             else Impact(shot,enemy,wall,head,suppressing);
         }
 
-        void QueueFlight(in Shot shot,Person target,Structure wall,bool head)
+        void QueueFlight(in Shot shot,Person target,Structure wall,bool head,Vector3 aim,Strike intended,
+            float time,float range,Structure window=null)
         {
-            travelling.Add((shot,target,wall,head));
+            travelling.Add(new Flight { shot=shot,target=target,wall=wall,head=head,index=shots.Count-1,
+                aim=aim,intended=intended,time=time,range=range,window=window });
             target.PendingArmorDamage+=shot.ArmorDamage;
+        }
+
+        void AdvanceFlight(ref Flight round)
+        {
+            var shot=round.shot;
+            var target=round.target;
+            int elapsed=Ticks-shot.Tick-1;
+            float after=round.time*shot.Fraction(elapsed);
+            // A wreck still has a face. If the aim point is now empty, test
+            // the rest of the original line, never turn towards the vehicle.
+            bool armor=round.intended==Strike.Armor;
+            bool hull=armor && target.HullPresent(Ticks);
+            bool lost=armor ? !hull || after>1 || !ShotPath.Crosses(Map,target,round.aim,round.aim,out _) :
+                round.intended==Strike.Person && round.window!=null &&
+                (after>1 || !target.AtPost || target.Building!=round.window ||
+                    (round.window.PortOrigin(target.Post)-round.aim.Ground()).sqrMagnitude>.0001f);
+            var path=ShotPath.Remaining(Map,shot.Muzzle,round.aim,shot.Weapon==Weapon.Launcher,after,
+                lost ? round.range : 0,lost && hull ? target : null);
+            bool pass=(lost || round.intended==Strike.Pass) && path.Passed(Map,shot.Muzzle);
+            var strike=path.Wall!=null ? Strike.Wall : path.Hull ? Strike.Armor : pass ? Strike.Pass :
+                lost || round.intended==Strike.Pass ? Strike.Ground : round.intended;
+            if (strike==shot.Strike && shot.WallId==(path.Wall?.Id ?? -1) && shot.WallNormal==path.Normal &&
+                (shot.Impact-path.Point).sqrMagnitude<.000001f) return;
+
+            // Both views retain their launch visibility and their own vehicle handles.
+            int Vehicle(int side) => strike!=Strike.Armor ? -1 : target.Team.Side==side ? target.Team.Id : target.Key;
+            int index=round.index;
+            var next=new Shot(shot,path,strike,Vehicle(1),elapsed,after);
+            shots[index]=next;
+            if (thornView!=null) thornView.Shots[index]=new Shot(thornView.Shots[index],path,strike,Vehicle(-1),elapsed,after);
+            target.PendingArmorDamage+=next.ArmorDamage-shot.ArmorDamage;
+            round.shot=next;
+            round.time=path.Time;
+            round.wall=path.Wall ?? (strike==Strike.Person ? round.window : null);
         }
 
         internal void Impact(in Shot shot,Person enemy,Structure wall,bool head,bool suppressing=false)
@@ -1422,7 +1506,7 @@ namespace Siltline
             {
                 // Skip only a confirmed hit. A miss affects the intended
                 // target just like anybody else at that distance.
-                Explode(charge,impact,shot.Side,wall,hit ? enemy : null,shot.Muzzle);
+                Explode(charge,impact,shot.Side,wall,hit ? enemy : null,shot.Muzzle,screen:enemy);
                 return;
             }
             float pressure=suppressing ? .29f : heavy ? .47f : guard ? .21f : .116f;

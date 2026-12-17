@@ -846,6 +846,57 @@ namespace Siltline.Editor
             Check(source.PendingArmorDamage==slow.ArmorDamage,"first impact spent both reservations");
             while (game.Ticks<slow.LandingTick) game.Tick();
             Check(source.PendingArmorDamage==0,"staged flights left a damage debt");
+
+            ChangingCover(flat,at);
+        }
+
+        static void ChangingCover(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var tank=game.StageCheck(-1,Role.Tank,at+Vector2.up*54).Leader;
+            tank.NextRound=int.MaxValue;
+            tank.Position=at+Vector2.up*54;
+            tank.Facing=Vector2.down;
+            var muzzle=at.World(2.1f);
+            var aim=Skirmish.HullPoint(tank,muzzle,tank.Position.World(2.1f));
+            var rocket=new Shot(muzzle,aim,1,game.Ticks,true,true,Weapon.Launcher,Strike.Armor,struckVehicle:tank.Key);
+            game.StageFlight(rocket,tank);
+            game.Tick();
+            var map=game.Map;
+            Structure AddWall(float offset)
+            {
+                var room=new Structure(map.Structures.Count,"Farm","House",at+Vector2.right+Vector2.up*offset,0,4,map.Routes);
+                map.Structures.Add(room);
+                return room;
+            }
+            var first=AddWall(22);
+            var second=AddWall(65);
+            game.Tick();
+            var blocked=game.Shots[0];
+            Check(blocked.WallId==first.Id && blocked.Strike==Strike.Wall && !blocked.Hit &&
+                tank.PendingArmorDamage==0,"new masonry did not cancel the approaching hull hit");
+            var tip=FieldEffects.RocketPoint(blocked,blocked.Fraction(game.Ticks));
+            first.Integrity=0;
+            game.Tick();
+            var clear=game.Shots[0];
+            Check(clear.Strike==Strike.Armor && clear.StruckVehicle==tank.Key && clear.WallId<0 &&
+                tank.PendingArmorDamage==rocket.ArmorDamage &&
+                (FieldEffects.RocketPoint(clear,clear.Fraction(game.Ticks-1))-tip).sqrMagnitude<.00001f,
+                "collapse lost the original rocket trajectory or reserved the hit twice");
+            game.Viewer=-1;
+            Check(game.Shots[0].StruckVehicle==tank.Team.Id,"defender received an enemy vehicle handle");
+            tank.Position+=Vector2.right*10;
+            tank.Previous=tank.Position;
+            game.Tick();
+            var final=game.Shots[0];
+            Check(final.Strike==Strike.Wall && final.WallId==second.Id && final.StruckVehicle<0 && !final.Hit &&
+                final.WallNormal.z<-.99f && tank.PendingArmorDamage==0,"vacated hull stopped the continuing rocket");
+            game.Viewer=1;
+            Check(game.Shots[0].Impact==final.Impact && game.Shots[0].LandingTick==final.LandingTick &&
+                game.Shots[0].WallId==second.Id,"viewers saw different landings");
+            while (game.Ticks<final.LandingTick) game.Tick();
+            Check(first.PendingDamage==0 && tank.Injuries==0 && tank.PendingArmorDamage==0 &&
+                (second.BreakOrigin-final.Impact.Ground()).sqrMagnitude<.00001f,"impact missed the second house");
         }
 
         static void ShellImpacts(Vale flat,Vector2 at)

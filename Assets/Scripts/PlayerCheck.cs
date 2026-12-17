@@ -8482,7 +8482,9 @@ namespace Siltline
         internal void StageFlight(in Shot shot,Person receiver)
         {
             shots.Add(shot);
-            QueueFlight(shot,receiver,null,false);
+            thornView?.Shots.Add(shot);
+            QueueFlight(shot,receiver,null,false,shot.Impact,shot.Strike,1,
+                shot.Weapon==Weapon.Launcher ? Person.AntiArmorRange : Person.ArmorRange);
         }
 
         internal void AudioCheckPair(Vector2 at)
