@@ -65,19 +65,25 @@ namespace Siltline
         // Keep the launch curve. Only the part ahead of the round can hit a
         // rebuilt wall. A vacated aim point can be passed on that same curve.
         internal static ShotPath Remaining(Battlefield map,Vector3 from,Vector3 aim,bool rocket,
-            float after,float range,Person target=null)
+            float after,float range,Skirmish game=null,Person shooter=null,Person target=null,bool checkTarget=false)
         {
             var travel=aim-from;
             float end=Mathf.Max(1,range/Mathf.Max(.01f,travel.magnitude));
             var path=new ShotPath { after=after, Time=rocket ? Clock(end) : end,
                 Point=aim, Bend=rocket ? Arc(travel) : default };
-            if (target!=null)
+            if (checkTarget)
             {
                 if (target.Team.Stats.Human) path.CheckBody(map,target,from,aim);
                 else path.CheckHull(map,target,from,aim);
             }
             var a=At(from,aim,path.Bend,after);
             var b=At(from,aim,path.Bend,path.Time);
+            // The accuracy roll already decided a miss on the intended target.
+            // Other chassis can physically intercept either a hit or a miss.
+            if (game!=null)
+                foreach (var vehicle in game.ShotHulls(a.Ground(),b.Ground()))
+                    if (vehicle!=shooter && vehicle!=target) path.CheckHull(map,vehicle,from,aim);
+            if (path.Hull) b=At(from,aim,path.Bend,path.Time);
             path.Find(map,from,aim,map.ShotCandidates(a.Ground(),b.Ground()),a,b);
             return path;
         }

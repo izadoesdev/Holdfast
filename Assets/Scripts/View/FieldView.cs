@@ -1854,7 +1854,7 @@ namespace Siltline
             int id=shot.StruckVehicle;
             if (id<0) return null;
             Figure f;
-            if (shot.Side!=game.Viewer)
+            if (shot.StruckSide==game.Viewer)
             {
                 if (id>=groups.Count || groups[id].Length==0) return null;
                 f=groups[id][0];

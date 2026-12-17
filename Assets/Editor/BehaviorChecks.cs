@@ -984,6 +984,7 @@ namespace Siltline.Editor
                         Mathf.Abs(wall.ToLocal(shot.Impact.Ground()).y+wall.Half.y)<.001f &&
                         shot.ImpactNormal.z<-.99f && tank.PendingArmorDamage==0,"interception reserved a hull hit");
                 }
+                vehicle.Position+=Vector2.right*12;
             }
             var guard=game.StageCheck(-1,Role.Guard,wall.Door+Vector2.down*12).Leader;
             Check(guard.Hold(map,wall,1),"guard could not enter");
@@ -1053,6 +1054,7 @@ namespace Siltline.Editor
             CommittedFire(flat,at);
             DivingTarget(flat,at);
             NearbyVehicles(flat,at);
+            InterveningHull(flat,at);
             LauncherImpacts(flat,at);
         }
 
@@ -1071,6 +1073,51 @@ namespace Siltline.Editor
             Check(game.ShotHulls(corner,at).Contains(edge),"fresh wreck vanished from the reverse query");
             edge.Scrapped=true;
             Check(!game.ShotHulls(at,corner).Contains(edge),"scrapped wreck stayed solid within a tick");
+        }
+
+        static void InterveningHull(Vale flat,Vector2 at)
+        {
+            foreach (bool wreck in new[]{false,true})
+            foreach (bool clear in new[]{false,true})
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                game.StageEncounter(0);
+                var gun=game.StageCheck(1,Role.Tank,at).Leader;
+                var tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*42).Leader;
+                var truck=game.StageCheck(1,Role.Hauler,at+Vector2.right*20).Leader;
+                gun.NextRound=tank.NextRound=truck.NextRound=int.MaxValue;
+                gun.Previous=gun.Position=at;
+                truck.Previous=truck.Position=at+Vector2.right*20;
+                tank.Previous=tank.Position=at+Vector2.right*42;
+                var from=(at+Vector2.right*2).World(2.1f);
+                var aim=Skirmish.HullPoint(tank,from,tank.Position.World(2.1f));
+                if (wreck) truck.Wound(false,game.Ticks);
+                var rocket=ShotPath.Remaining(game.Map,from,aim,true,0,0,game,gun,tank);
+                Check(!rocket.Hull,"a rocket clearing the intervening truck hit its chassis");
+                var shot=new Shot(from,aim,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,
+                    shooter:gun.Team.Id,struckVehicle:tank.Key);
+                game.StageFlight(shot,tank);
+                game.Tick();
+                var stopped=game.Shots[0];
+                Check(stopped.StruckSide==1 && stopped.StruckVehicle==truck.Team.Id && stopped.ImpactNormal==Vector3.left &&
+                    stopped.LandingTick<shot.LandingTick && tank.PendingArmorDamage==0 &&
+                    truck.PendingArmorDamage==shot.ArmorDamage,"interception failed to transfer the hit to the incoming face");
+                game.Viewer=-1;
+                Check(game.Shots[0].StruckVehicle==truck.Key,"defender mistook the intervening truck for a friendly unit");
+                if (clear)
+                {
+                    if (wreck) truck.Scrapped=true;
+                    else truck.Position+=Vector2.up*8;
+                    game.Tick();
+                    Check(truck.PendingArmorDamage==0 && tank.PendingArmorDamage==shot.ArmorDamage &&
+                        game.Shots[0].LandingTick==shot.LandingTick && game.Shots[0].StruckVehicle==tank.Team.Id,
+                        "departing truck did not reopen the original line");
+                }
+                while (game.Ticks<game.Shots[0].LandingTick) game.Tick();
+                Check(tank.PendingArmorDamage==0 && truck.PendingArmorDamage==0 &&
+                    tank.Injuries==(clear ? shot.ArmorDamage : 0) && truck.DamageTick==(wreck ? 0 : clear ? -1 : game.Ticks),
+                    "intervening truck lost, duplicated or redirected the final damage");
+            }
         }
 
         static void DivingTarget(Vale flat,Vector2 at)
