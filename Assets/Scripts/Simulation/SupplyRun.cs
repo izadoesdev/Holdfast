@@ -87,6 +87,9 @@ namespace Siltline
         bool waitingForBay;
         readonly List<Vector2> route = new List<Vector2>();
         bool Docking => outbound && Destination!=null && route.Count!=0 && Bay==route[route.Count-1];
+        // A straight road can target the turn-in point all the way from the pickup.
+        bool AtTurn => Docking && (cursor+1==route.Count || cursor+2==route.Count &&
+            (Position-route[cursor]).sqrMagnitude<=4*WheelSteer.TruckRadius*WheelSteer.TruckRadius);
         bool outbound = true, deliveredSinceLoss;
         int cursor, revision = -1;
         RoadUser blockingWreck;
@@ -282,12 +285,12 @@ namespace Siltline
         internal static bool BayRoute(Routes roads,Vector2 from,Site site,Vector2 bay,List<Vector2> path)
         {
             if (site==null) return roads.YardRoute(from,bay,path);
-            if (!Approach(roads,site,bay,out var turn) || !roads.YardRoute(from,turn,path)) return false;
+            if (!Approach(roads,from,site,bay,out var turn) || !roads.YardRoute(from,turn,path)) return false;
             path.Add(bay);
             return true;
         }
 
-        static bool Approach(Routes roads,Site site,Vector2 bay,out Vector2 turn)
+        static bool Approach(Routes roads,Vector2 from,Site site,Vector2 bay,out Vector2 turn)
         {
             var local=Footprint.ToLocal(bay,site.Position,site.Yaw);
             var axis=Mathf.Abs(local.x)>Mathf.Abs(local.y) ? Vector2.right*Mathf.Sign(local.x) : Vector2.up*Mathf.Sign(local.y);
@@ -301,7 +304,15 @@ namespace Siltline
                 float sign=i%2==0 ? 1 : -1;
                 var axisOut=i<=0 ? outward : (outward+Vector2.Perpendicular(outward)*(sign*(i<=2 ? .75f : 1.5f))).normalized;
                 turn=bay+axisOut*(i<0 ? ApproachDistance+WheelSteer.TruckRadius : ApproachDistance);
-                if (roads.Cruise(turn,bay,avoidTrench:true)) return true;
+                if (!roads.Cruise(turn,bay,avoidTrench:true)) continue;
+                // Pull out wider if a parked cab cuts across the drive into an otherwise open bay.
+                if (!roads.ParkedClear(from,turn,Travel.Wheel))
+                {
+                    var wide=turn+axisOut*ApproachDistance;
+                    if (roads.ParkedClear(from,wide,Travel.Wheel) && roads.ParkedClear(wide,turn,Travel.Wheel) &&
+                        roads.Cruise(from,wide,avoidTrench:true) && roads.Cruise(wide,turn,avoidTrench:true)) turn=wide;
+                }
+                return true;
             }
             turn=default;
             return false;
@@ -319,7 +330,7 @@ namespace Siltline
             {
                 var bay=bays[slot];
                 var turn=bay;
-                if (!roads.Free(bay,Travel.Wheel) || site!=null && !Approach(roads,site,bay,out turn)) continue;
+                if (!roads.Free(bay,Travel.Wheel) || site!=null && !Approach(roads,from,site,bay,out turn)) continue;
                 if (roads.BayTaken(bay,owner,driver) || !roads.ParkedClear(bay,turn,Travel.Wheel,driver))
                 {
                     busy=true;
@@ -342,7 +353,8 @@ namespace Siltline
                 cost+=Vector2.Distance(turn,bay);
                 // A narrow lane can take a straight truck but leave no room to swing the cab into reverse.
                 var side=Vector2.Perpendicular((turn-bay).normalized)*RoadUser.HalfWidth;
-                if (!roads.OpenSegment(turn+side,bay+side,Travel.Wheel,true) ||
+                if (!roads.ParkedClear(from,path[0],Travel.Wheel,driver) ||
+                    !roads.OpenSegment(turn+side,bay+side,Travel.Wheel,true) ||
                     !roads.OpenSegment(turn-side,bay-side,Travel.Wheel,true)) cost+=2*WheelSteer.TruckRadius;
                 if (cost>=best) continue;
                 best=cost;
@@ -492,13 +504,20 @@ namespace Siltline
                 bool wreckAhead=Driver.Behind is { Wreck:true };
                 // A parked vehicle can block the turn-in point while the
                 // unloading pad itself stays empty. Try another approach.
-                bool blockedTurn=Docking && cursor+2>=route.Count && Driver.Behind is { Moving:false };
-                bool stopped=Driver.Still>=retryAfter && Driver.Still%retryAfter==0 &&
-                    (wreckAhead ? rebays<2 : blockedTurn || map.Routes.BayTaken(claimed,this,Driver) || Docking && LaneClear);
+                bool retry=Driver.Still>=retryAfter && Driver.Still%retryAfter==0;
+                bool blockedTurn=false;
+                if (retry && Docking && route.Count>=2 && Driver.Behind is { Moving:false } parked)
+                {
+                    blockedTurn=AtTurn || parked.BlocksStep(claimed,route[route.Count-2],RoadUser.HalfWidth);
+                    // Refit a blocked departure without spending a docking retry.
+                    if (!blockedTurn && cursor+2==route.Count) revision=-1;
+                }
+                bool stopped=retry &&
+                    (wreckAhead ? rebays<2 : blockedTurn || map.Routes.BayTaken(claimed,this,Driver) || AtTurn && LaneClear);
                 // A truck can keep moving back and forth without reaching the turn-in point.
                 // Once it starts the reverse manoeuvre, let it finish.
-                bool circling=Docking && cursor+2==route.Count && LaneClear && Bays.Count>1 && rebays<2 && progressBay==claimed &&
-                    delayed>=retryAfter && delayed%retryAfter==0;
+                bool circling=delayed>=retryAfter && delayed%retryAfter==0 && progressBay==claimed &&
+                    AtTurn && cursor+2==route.Count && LaneClear && Bays.Count>1 && rebays<2;
                 if (outbound && State==Freight.Outbound && (Position-claimed).sqrMagnitude<30*30 && (stopped || circling))
                 {
                     exhausted=rebays>=2;
@@ -624,7 +643,7 @@ namespace Siltline
                 }
                 if (result==WheelSteer.Result.Blocked)
                 {
-                    if (docking && cursor+2>=route.Count && Bays.Count>1 && rebays<2) RetryBay(LegEnd);
+                    if (AtTurn && Bays.Count>1 && rebays<2) RetryBay(LegEnd);
                     else revision=-1;
                 }
                 if (result!=WheelSteer.Result.Rolled) return 0;

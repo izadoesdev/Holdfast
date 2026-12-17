@@ -705,6 +705,17 @@ namespace Siltline.Editor
             roads.Traffic.Add(parked.Driver);
             Require(!roads.BayTaken(near,null) && Dispatch().Bay==side,"Truck tried to turn through a parked vehicle");
             roads.Traffic.Remove(parked.Driver);
+            // A parked truck blocks the diagonal out of the yard but leaves the receiving lane open.
+            var pickup=near+new Vector2(-14,16);
+            var turn=near-Vector2.right*SupplyRun.ApproachDistance;
+            var cab=pickup+new Vector2(5,-7);
+            parked.Driver.Begin(cab,Vector2.up,false,cab,0);
+            roads.Traffic.Add(parked.Driver);
+            var wide=Dispatch(pickup);
+            Require(!roads.ParkedClear(pickup,turn,Travel.Wheel) && roads.ParkedClear(near,turn,Travel.Wheel) &&
+                wide.Bay==near && wide.Road.Count==3 && roads.ParkedClear(pickup,wide.Road[1],Travel.Wheel) &&
+                roads.ParkedClear(near,wide.Road[1],Travel.Wheel),"Truck drove into a parked cab leaving the yard");
+            roads.Traffic.Remove(parked.Driver);
             // Both stops stay open. Only the road to the closer one gets worse.
             var cross=near-Vector2.right*16;
             roads.Scenery(cross,3,Travel.Wheel,false);
@@ -1012,7 +1023,8 @@ namespace Siltline.Editor
             for (int i=0;i<90*Production.TicksPerSecond;i++)
             {
                 game.Tick();
-                if (i%200==0) trace+=$" [{i/20}s {run.State} {run.Position} next {run.RoadTarget} bay {run.Bay} cargo {run.Cargo} {run.Reason}]";
+                if (i%200==0) trace+=$" [{i/20}s {run.State} {run.Position} facing {run.Facing} next {run.RoadTarget} bay {run.Bay} "+
+                    $"still {run.Driver.Still} behind {run.Driver.Behind?.At} walker {run.Driver.HeldBy?.Position} cargo {run.Cargo} {run.Reason}]";
                 if (deliveredAt<0 && fob.Ammo>0) deliveredAt=game.Ticks;
                 if (!heard && fob.Reported>0)
                 {
