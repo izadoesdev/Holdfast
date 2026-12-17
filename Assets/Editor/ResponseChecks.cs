@@ -109,6 +109,13 @@ namespace Siltline.Editor
             var crest=town-Vector2.up*40;
             map.Excavate(crest-Vector2.right*8,crest+Vector2.right*8);
             float eye=Profile.Roster[(int)Role.Line].Eye;
+            // The stacked bank blocks the watch until the firing bays open.
+            CheckSight(map,crest,town,eye,false);
+            for (int x=-6;x<=6;x+=2)
+            {
+                var bay=crest+Vector2.right*x;
+                map.Excavate(bay,bay+Vector2.up);
+            }
             CheckSight(map,crest,town,eye,true);
             CheckSight(map,crest-Vector2.right*6,town,eye,true);
             CheckSight(map,crest+Vector2.right*6,town,eye,false);
@@ -200,9 +207,9 @@ namespace Siltline.Editor
             map.BlockSite(new Vector2(86.5f,120.5f),.2f);
             CheckSight(map,start,end,.8f,false);
 
-            // The narrow top of the spoil sits between regular samples.
-            map.Excavate(new Vector2(172,200),new Vector2(188,200));
+            // Look over the unbagged end to isolate the narrow crest of the spoil.
             var floor=new Vector2(180,200);
+            map.Excavate(floor-Vector2.up*8,floor);
             CheckSight(map,floor,floor+Vector2.up*40,1.4f,false);
             CheckSight(map,floor,floor+Vector2.up*40,1.45f,true);
 
