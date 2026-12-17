@@ -1571,16 +1571,20 @@ namespace Siltline
                 pose.Pose==Duty.Holding && !pose.Throwing && !pose.Diving;
             if (window)
             {
-                // Keep the feet behind the sill. A short hold absorbs flicker
-                // between consecutive samples, then ease back into the idle pose.
-                if (f.LastRoom!=pose.Building || f.LastPost!=pose.Post)
+                // A first sighting can be paused. Ease in only on a visible approach.
+                bool raised=!pose.Ducked && (pose.Exposed || pose.Aiming);
+                if (!continuous || f.LastRoom!=pose.Building || f.LastPost!=pose.Post)
                 {
-                    f.Rise=f.RiseVelocity=0;
+                    f.Rise=!continuous && raised ? 1 : 0;
+                    f.RiseVelocity=0;
                     f.HoldUntil=phase;
                 }
-                if (pose.Exposed && !pose.Ducked) f.HoldUntil=phase+.26f+f.Phase*.13f;
-                bool up=!pose.Ducked && (pose.Exposed || phase<f.HoldUntil);
+                if (raised) f.HoldUntil=phase+.26f+f.Phase*.13f;
+                else if (pose.Ducked) f.HoldUntil=phase;
+                bool up=phase<f.HoldUntil;
                 if (dt>0) f.Rise=Mathf.SmoothDamp(f.Rise,up?1:0,ref f.RiseVelocity,up?.19f:.24f,2.8f,Mathf.Min(dt,.05f));
+                // Window boards narrow the opening, but leave the terrace parapet unchanged.
+                f.Standing=(building.Fortification>0 && !building.IsRoof(pose.Post) ? .22f : .46f)*f.Rise;
                 var post=building.Post(pose.Post);
                 // Turn with the observer, but keep the feet behind the same sill.
                 var rest=post-building.Facing(pose.Post)*.34f;
@@ -1659,7 +1663,7 @@ namespace Siltline
                 React(f,role,pose,fallen,phase,dt);
                 if (fallen) f.Feet=default;
                 else f.Feet.Face(f,pose,forward,style,phase,dt,returning);
-                Walk(f,pose,f.Bearing,phase,dt,signal,point,height,building,window,style,role,returning);
+                Walk(f,pose,f.Bearing,phase,dt,signal,point,height,window,style,role,returning);
                 AdvanceStride(f,pose,dt);
                 bool carrying=f.ClipName=="Carry";
                 if (carrying) f.Carry=f.Clip;
@@ -2062,8 +2066,9 @@ namespace Siltline
                 if (wrecked && f.Vehicle.WreckTick<0)
                     f.Vehicle.DiscoveredWreck=!game.WitnessedLoss(enemy.Key,enemy.Motion.DamageTick);
                 Show(f,true);
-                // A held shoulder is only a snapshot. The patient may have been set down out of sight.
-                if ((f.InTransfer || enemy.Motion.Shouldered) && f.SeenPass!=wearPass-1 &&
+                // A held pose cannot tell us about a set-down or a change of window out of sight.
+                bool changedPost=f.LastPost!=enemy.Motion.Post || f.LastPost>=0 && f.LastRoom!=enemy.Motion.Building;
+                if ((f.InTransfer || enemy.Motion.Shouldered || changedPost) && f.SeenPass!=wearPass-1 &&
                     (f.Point!=point || phase>f.PosedPhase+dt)) f.Placed=false;
                 if (changed || !f.Placed) f.RejoinOffset=Vector2.zero;
                 else if (f.Missing>0 && f.Animation)
@@ -3393,7 +3398,7 @@ namespace Siltline
         static float StrideRate(Figure f,float gait) => Mathf.Clamp(f.Feet.Drive.Speed/(gait*f.Stature),0,1.85f);
 
         void Walk(Figure f,in Motion pose,Quaternion heading,float phase,float dt,bool signal,
-            Vector2 point,float height,Structure building,bool window,BearingStyle style,Role role,bool returning)
+            Vector2 point,float height,bool window,BearingStyle style,Role role,bool returning)
         {
             var duty=pose.Pose;
             var health=pose.Health;
@@ -3432,7 +3437,7 @@ namespace Siltline
                 return;
             }
             if (f.Hit.Contact>0) f.Hit.Contact=f.Placed ? Mathf.MoveTowards(f.Hit.Contact,0,dt/.74f) : 0;
-            if (window && duty!=Duty.Working)
+            if (window)
             {
                 // Blend compatible poses rather than repeatedly restarting a
                 // full-body stand/crouch transition around a binary threshold.
@@ -3452,7 +3457,6 @@ namespace Siltline
                     f.ClipName="Crouch";
                     f.Blend.Begin(f,f.Flat>.01f ? .63f : .24f);
                 }
-                f.Standing=(building.Fortification>0?.22f:.46f)*f.Rise;
                 f.Pace=.55f+f.Phase*.14f;
                 return;
             }

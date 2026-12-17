@@ -630,8 +630,10 @@ namespace Siltline
             bool peeking=Peeking(pose,!pose.Indoors && f.SampleWeight>1.09f,pose.Speed>.22f);
             bool resting=pose.Speed<=.22f && !pose.Aiming && (pose.Vigil==Vigil.Resting || pose.Health==Condition.Exhausted ||
                 pose.Pose is Duty.Resting or Duty.Recovering or Duty.SeekingShelter);
-            float level=low ? 1 : window ? KneeDepth*(1-f.Rise) : peeking ? 0 :
+            float level=low ? 1 : window ? KneeDepth*(1-f.Standing) : peeking ? 0 :
                 pose.Low || pose.Indoors || pose.Stance==Stance.Crouch || resting || pose.Pose==Duty.Working ? KneeDepth : 0;
+            // The post already blends its height, including across a paused zoom.
+            if (window) last.Level=level;
             float sway=low ? 0 : Mathf.InverseLerp(.12f,1.36f,pose.Speed);
             if (!continuous)
             {
