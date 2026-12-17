@@ -379,6 +379,7 @@ namespace Siltline
                         battle.Move(battle.Groups[foot.Id],crossing+new Vector2(-3,17),true) ?
                         null : "Salt Market approaches blocked");
                     Time.captureFramerate=30;
+                    market.StartSound();
                     for (int i=0;i<240;i++)
                     {
                         float t=Mathf.SmoothStep(0,1,i/239f);
@@ -4041,9 +4042,7 @@ namespace Siltline
                     if (record)
                     {
                         movie.Write();
-                        using var buffer=new NativeArray<float>(AudioRenderer.GetSampleCountForCaptureFrame()*2,Allocator.Temp);
-                        AudioRenderer.Render(buffer);
-                        samples.AddRange(buffer);
+                        CaptureAudioFrame(samples,2);
                     }
                     if (game.Winner!=0)
                     {
@@ -4134,10 +4133,7 @@ namespace Siltline
             int shots=0, unseen=0, phase=-1, frames=0, saved=0, startTick=game.Ticks, counted=game.Ticks;
             void Hear()
             {
-                if (!recording) return;
-                using var buffer=new NativeArray<float>(AudioRenderer.GetSampleCountForCaptureFrame()*channels,Allocator.Temp);
-                AudioRenderer.Render(buffer);
-                sound.AddRange(buffer);
+                if (recording) CaptureAudioFrame(sound,channels);
             }
             // The field's own work each frame (figures, effects, labels), against its 4 ms budget.
             var view=new System.Collections.Generic.List<double>(6000);
@@ -4188,6 +4184,13 @@ namespace Siltline
             }
             Debug.Log($"FLANK recorded {frames/60f:F0} s ({(game.Ticks-startTick)*Skirmish.Step:F0} s of battle), {shots} shots ({unseen} from out of sight), "+
                 $"audio {(recording ? $"{sound.Count/channels/(float)AudioSettings.outputSampleRate:F1} s, {channels} ch, peak {peak:F2}" : "unavailable")}, {saved} frames");
+        }
+
+        static void CaptureAudioFrame(System.Collections.Generic.List<float> samples,int channels)
+        {
+            using var buffer=new NativeArray<float>(AudioRenderer.GetSampleCountForCaptureFrame()*channels,Allocator.Temp);
+            AudioRenderer.Render(buffer);
+            samples.AddRange(buffer);
         }
 
         static void Wave(string path,System.Collections.Generic.List<float> samples,int rate,int channels)
@@ -4671,6 +4674,7 @@ namespace Siltline
             Require(hud.Hit(start,out _).action==Action.Ground && hud.Hit(corner,out _).action==Action.Ground &&
                 hud.Hit(end,out _).action==Action.Ground ? null : $"Trench gesture outside field: {start} / {corner} / {end}");
             using var stroke=DetailFilm.Open(lens,target,"TrenchStroke");
+            stroke?.StartSound();
             IEnumerator HoldStroke(int frames)
             {
                 if (stroke==null) yield break;
@@ -5124,12 +5128,7 @@ namespace Siltline
                 if (filming && filmed<ClipFrames)
                 {
                     if (filmed==0) { Time.captureFramerate=30; hearing=AudioRenderer.Start(); }
-                    if (hearing)
-                    {
-                        using var buffer=new NativeArray<float>(AudioRenderer.GetSampleCountForCaptureFrame()*channels,Allocator.Temp);
-                        AudioRenderer.Render(buffer);
-                        sound.AddRange(buffer);
-                    }
+                    if (hearing) CaptureAudioFrame(sound,channels);
                     Save(lens,target,$"Clip{filmed:000}",true);
                     if (close)
                     {
@@ -5510,6 +5509,7 @@ namespace Siltline
             {
                 Time.captureFramerate=30;
                 yield return SettleSurvey(field);
+                film.StartSound();
             }
             for (int i=0;i<(film==null ? 12 : 15);i++)
             {
@@ -6559,12 +6559,7 @@ namespace Siltline
                     if (film!=null) yield return film.Record(everyFrame:true);
                     else if (every>0 || afterPose) yield return posed;
                     each?.Invoke();
-                    if (hearing)
-                    {
-                        using var buffer=new NativeArray<float>(AudioRenderer.GetSampleCountForCaptureFrame()*channels,Allocator.Temp);
-                        AudioRenderer.Render(buffer);
-                        sound.AddRange(buffer);
-                    }
+                    if (hearing) CaptureAudioFrame(sound,channels);
                     if (every>0 && i%every==0) Save(lens,target,$"{name}{i/every:000}",true);
                 }
             }

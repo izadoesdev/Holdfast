@@ -17,6 +17,7 @@ namespace Siltline
             readonly RenderTexture buffer;
             readonly Texture2D pixels;
             readonly FileStream output;
+            System.Collections.Generic.List<float> stereo;
             int samples;
 
             public static DetailFilm Open(Camera lens,RenderTexture target,string name) =>
@@ -42,6 +43,12 @@ namespace Siltline
             // An end-of-frame re-render would lose the one-frame instanced scenery.
             public void Still(string name) => SavePixels(pixels,name);
 
+            public void StartSound()
+            {
+                if (AudioSettings.speakerMode==AudioSpeakerMode.Stereo && AudioRenderer.Start())
+                    stereo=new System.Collections.Generic.List<float>();
+            }
+
             public void Frame(Vector3 center,float size)
             {
                 if (samples++%2!=0) return;
@@ -64,6 +71,8 @@ namespace Siltline
             public WaitForEndOfFrame Record(bool everyFrame=false)
             {
                 Require(pendingFilm==null ? null : "Previous film frame missed LateUpdate");
+                // Audio follows the source frames, including frames skipped for 60 to 30 fps.
+                if (stereo!=null) CaptureAudioFrame(stereo,2);
                 if (everyFrame || samples++%2==0) pendingFilm=this;
                 return posed;
             }
@@ -82,8 +91,11 @@ namespace Siltline
 
             public void Dispose()
             {
+                var path=output.Name;
+                if (stereo!=null) AudioRenderer.Stop();
                 output.Dispose();
                 Destroy(pixels);
+                if (stereo!=null) Wave(Path.ChangeExtension(path,".wav"),stereo,AudioSettings.outputSampleRate,2);
             }
         }
 
