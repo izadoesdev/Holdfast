@@ -9,8 +9,9 @@ namespace Siltline
     {
         internal Structure Wall;
         internal Vector3 Normal, Point, Bend;
-        internal bool Anchored;
-        float time;
+        internal bool Anchored, Hull;
+        internal float Time;
+        float after;
         Vector3 start, delta;
 
         internal static Vector3 Arc(Vector3 travel) =>
@@ -18,6 +19,8 @@ namespace Siltline
 
         internal static Vector3 At(Vector3 from,Vector3 to,Vector3 bend,float t) =>
             Vector3.LerpUnclamped(from,to,t)+bend*(t*(1-t));
+
+        static float Clock(float u) => 2*u/(.64f+Mathf.Sqrt(.64f*.64f+1.44f*u));
 
         void Trim(Vector3 from,float t)
         {
@@ -29,7 +32,7 @@ namespace Siltline
 
         internal static bool Crosses(Battlefield map,Structure building,Vector3 start,Vector3 end,bool rocket=false)
         {
-            var path=new ShotPath { time=1, Bend=rocket ? Arc(end-start) : default };
+            var path=new ShotPath { Time=1, Bend=rocket ? Arc(end-start) : default };
             path.Trace(map,building,start,end);
             return path.Wall!=null;
         }
@@ -41,35 +44,58 @@ namespace Siltline
 
         internal static ShotPath First(Battlefield map,Vector3 from,Vector3 to,bool rocket,List<Structure> candidates)
         {
-            var path=new ShotPath { time=1, Point=to, Bend=rocket ? Arc(to-from) : default };
-            var a=from.Ground();
-            var d=to.Ground()-a;
+            var path=new ShotPath { Time=1, Point=to, Bend=rocket ? Arc(to-from) : default };
+            path.Find(map,from,to,candidates,from,to);
+            return path;
+        }
+
+        // Keep the launch curve. Only the part ahead of the round can hit a
+        // rebuilt wall. A vacated aim point can be passed on that same curve.
+        internal static ShotPath Remaining(Battlefield map,Vector3 from,Vector3 aim,bool rocket,
+            float after,float range,Person hull=null)
+        {
+            var travel=aim-from;
+            float end=Mathf.Max(1,range/Mathf.Max(.01f,travel.magnitude));
+            var path=new ShotPath { after=after, Time=rocket ? Clock(end) : end,
+                Point=aim, Bend=rocket ? Arc(travel) : default };
+            if (hull!=null) path.CheckHull(map,hull,from,aim);
+            var a=At(from,aim,path.Bend,after);
+            var b=At(from,aim,path.Bend,path.Time);
+            path.Find(map,from,aim,map.ShotCandidates(a.Ground(),b.Ground()),a,b);
+            return path;
+        }
+
+        void Find(Battlefield map,Vector3 from,Vector3 to,List<Structure> candidates,Vector3 begin,Vector3 end)
+        {
+            var a=begin.Ground();
+            var d=end.Ground()-a;
             float inverse=1/Mathf.Max(d.sqrMagnitude,.000001f);
             foreach (var b in candidates)
             {
                 var off=b.Center-a;
                 var near=off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse);
                 // A posed barrel or moving hull can shift a clear line into a corner.
-                if (near.sqrMagnitude<PoseRadiusSquared(b)) path.Anchored=true;
+                if (near.sqrMagnitude<PoseRadiusSquared(b)) Anchored=true;
                 if (near.sqrMagnitude>(b.Half+Vector2.one*.1f).sqrMagnitude) continue;
-                path.Trace(map,b,from,to);
+                Trace(map,b,from,to);
             }
-            if (path.Wall!=null) path.Trim(from,path.time);
-            return path;
+            if (Wall!=null || Time!=1) Trim(from,Time);
         }
 
         // A miss at a window can emerge over open ground, or leave the map
         // without landing. Only follow it as far as the first wall.
         internal bool Passed(Battlefield map,Vector3 from)
         {
-            float span=(Point-from).Ground().magnitude+Bend.Ground().magnitude;
+            float begin=Time>0 ? after/Time : 0;
+            float span=((Point-from).Ground().magnitude+Bend.Ground().magnitude)*(1-begin);
             int steps=Mathf.Max(1,Mathf.CeilToInt(span*2));
+            float lo=begin;
             for (int i=1;i<=steps;i++)
             {
-                var p=At(from,Point,Bend,(float)i/steps);
+                float hi=Mathf.Lerp(begin,1,(float)i/steps);
+                var p=At(from,Point,Bend,hi);
                 bool outside=!map.Size.Inside(p.Ground());
-                if (!outside && p.y>map.Elevation(p.Ground())) continue;
-                float lo=(i-1f)/steps, hi=(float)i/steps;
+                if (!outside && p.y>map.Elevation(p.Ground())) { lo=hi; continue; }
                 for (int n=0;n<7;n++)
                 {
                     float t=(lo+hi)*.5f;
@@ -79,11 +105,30 @@ namespace Siltline
                     else { hi=t; outside=offMap; }
                 }
                 Trim(from,lo);
+                Time*=lo;
+                Hull=false;
                 Wall=null;
                 Normal=default;
                 return outside;
             }
-            return Wall==null;
+            return Wall==null && !Hull;
+        }
+
+        void CheckHull(Battlefield map,Person vehicle,Vector3 from,Vector3 aim)
+        {
+            var axis=vehicle.Facing;
+            var across=Vector2.Perpendicular(axis);
+            var center=vehicle.Position;
+            float ground=map.SightBase(center,null);
+            Vector3 Local(Vector3 p) => new(Vector2.Dot(p.Ground()-center,axis),p.y-ground,
+                Vector2.Dot(p.Ground()-center,across));
+            var half=Routes.WreckSize(vehicle.Team.Role);
+            start=Local(from);
+            delta=Local(aim)-start;
+            float top=Mathf.Max(vehicle.Team.Stats.Eye,Skirmish.BodyHeight(map,vehicle));
+            if (!Intersects(-half.x,0,-half.y,half.x,top,half.y,out float enter,out _)) return;
+            Hull=true;
+            Time=enter;
         }
 
         void Trace(Battlefield map,Structure b,Vector3 from,Vector3 to)
@@ -159,21 +204,26 @@ namespace Siltline
             return enter<=leave;
         }
 
-        void Box(Structure b,float x0,float y0,float z0,float x1,float y1,float z1)
+        bool Intersects(float x0,float y0,float z0,float x1,float y1,float z1,out float enter,out int face)
         {
-            float enter=0, leave=1;
-            int face=-1;
+            enter=after;
+            float leave=Mathf.Max(1,Time);
+            if (Bend!=default)
+            {
+                enter*=.64f+.36f*enter;
+                leave*=.64f+.36f*leave;
+            }
+            face=-1;
             if (!Clip(start.x,delta.x,x0,x1,0,ref enter,ref leave,ref face) ||
-                !Clip(start.z,delta.z,z0,z1,2,ref enter,ref leave,ref face)) return;
+                !Clip(start.z,delta.z,z0,z1,2,ref enter,ref leave,ref face)) return false;
             if (Bend==default)
             {
-                if (!Clip(start.y,delta.y,y0,y1,1,ref enter,ref leave,ref face)) return;
+                if (!Clip(start.y,delta.y,y0,y1,1,ref enter,ref leave,ref face)) return false;
             }
             else
             {
                 // Horizontal progress is t*(.64+.36*t). Solve for the time
                 // inside this footprint, then check both sides of the apex.
-                static float Clock(float u) => 2*u/(.64f+Mathf.Sqrt(.64f*.64f+1.44f*u));
                 enter=Clock(enter);
                 leave=Clock(leave);
                 float rise=delta.y+Bend.y;
@@ -182,17 +232,24 @@ namespace Siltline
                 {
                     float gap=(height<y0 ? y0 : y1)-start.y;
                     float disc=rise*rise-4*Bend.y*gap;
-                    if (disc<0) return;
+                    if (disc<0) return false;
                     float root=Mathf.Sqrt(disc)*(height<y0 ? 1 : -1);
                     float t=Mathf.Abs(rise+root)>Mathf.Abs(rise-root) ? 2*gap/(rise+root) : (rise-root)/(2*Bend.y);
-                    if (!(t>=enter && t<=leave)) return;
+                    if (!(t>=enter && t<=leave)) return false;
                     enter=t;
                     face=1;
                 }
             }
+            return enter<=Time && leave>after;
+        }
+
+        void Box(Structure b,float x0,float y0,float z0,float x1,float y1,float z1)
+        {
+            if (!Intersects(x0,y0,z0,x1,y1,z1,out float enter,out int face)) return;
             // Equal-time contacts keep original map order across cell boundaries.
-            if (enter>time || leave<=0 || enter==time && Wall!=null && Wall.Id<=b.Id) return;
-            time=enter;
+            if (enter==Time && Wall!=null && Wall.Id<=b.Id) return;
+            Time=enter;
+            Hull=false;
             Wall=b;
             if (face<0) Normal=-(b.ToWorld(delta.Ground())-b.Center).World(delta.y).normalized;
             else if (face==1) Normal=Vector3.down*Mathf.Sign(delta.y+Bend.y*(1-2*enter));

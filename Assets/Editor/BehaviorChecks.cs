@@ -697,7 +697,12 @@ namespace Siltline.Editor
             house.Integrity=0;
             Check(SameShot(map,P(1,-8),P(1,8)).Wall==null && SameShot(map,P(1,-8,1),P(1,8,1)).Wall==house,
                 "collapse left a tall wall or lost rubble");
+            var cleared=ShotPath.Remaining(map,P(9,0,2.2f),P(-25,0,2.2f),true,.1f,0);
+            Check(cleared.Wall==barn,"rocket stopped at a collapsed house");
             house.Integrity=1;
+            var past=ShotPath.Remaining(map,P(9,0,2.2f),P(-25,0,2.2f),true,.55f,0);
+            Check(past.Wall==barn && past.Point.Equals(cleared.Point) && past.Bend.Equals(cleared.Bend),
+                "repaired wall behind a rocket changed its remaining arc");
             Check(Stops(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f)),"repair did not restore plaster");
             var arcStart=P(-14,-20,4);
             var arcEnd=P(-14,20,4);
