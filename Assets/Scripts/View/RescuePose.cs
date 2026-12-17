@@ -264,16 +264,13 @@ namespace Siltline
                 f.Right.Save();
                 Hang(f.Right,across,trail-rear*.12f,w);
                 Hang(f.Left,across,trail+rear*.14f,w);
-                if (w<1)
-                {
-                    // Midway through the handoff, the arc of a bent limb
-                    // may cut underneath both otherwise grounded endpoints.
-                    var surface=f.Fall.Surface;
-                    Clear(surface,bones[5],bones[6],Palm(bones,5),null,.075f*scale,scale);
-                    Clear(surface,bones[9],bones[10],Palm(bones,9),null,.075f*scale,scale);
-                    Clear(surface,f.Left.hip,f.Left.knee,f.Left.boot.position,f.Left,.11f*scale,scale);
-                    Clear(surface,f.Right.hip,f.Right.knee,f.Right.boot.position,f.Right,.11f*scale,scale);
-                }
+                // A handoff can cross a bank at full lift. Check the hanging
+                // limbs against the same surface through the whole exchange.
+                var surface=f.Fall.Surface;
+                Clear(surface,bones[5],bones[6],Palm(bones,5),null,.075f*scale,scale);
+                Clear(surface,bones[9],bones[10],Palm(bones,9),null,.075f*scale,scale);
+                Clear(surface,f.Left.hip,f.Left.knee,f.Left.boot.position,f.Left,.11f*scale,scale);
+                Clear(surface,f.Right.hip,f.Right.knee,f.Right.boot.position,f.Right,.11f*scale,scale);
                 if (helper!=null)
                 {
                     var arms=helper.Upper.Bones;

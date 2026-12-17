@@ -1009,6 +1009,49 @@ namespace Siltline
             {
                 Debug.Log($"TERRAIN minimum wall clearance {wall:F3} m");
                 Require(game.Map.CutWeight(body.position.Ground())>1.5f && wall>.1f ? null : "Outside trench or too close to wall");
+                // Hold the helpers at their pickup points for the close shot.
+                // The second takes over on the bank without a grounded frame.
+                var first=team.People[1];
+                var relief=team.People[2];
+                first.Previous=first.Position=actor.Position-axis*.8f;
+                relief.Previous=relief.Position=actor.Position+Vector2.up*.95f;
+                first.PreviousFacing=first.Facing=axis;
+                relief.PreviousFacing=relief.Facing=Vector2.down;
+                var hips=bones.Single(t=>t.name=="Hips");
+                var floor=body.position;
+                var bank=new LandingSurface();
+                bank.Sample(game.Map,floor,false,game.Map.CutWeight(actor.Position));
+                actor.Wound(true,game.Ticks);
+                void Lift(Person helper)
+                {
+                    helper.Assist(game.Map,actor,center+axis*4,game.Ticks);
+                    helper.Step(game.Map,game.Ticks);
+                    Require(helper.Passenger==actor && !helper.Dragging ? null : "Trench pickup lost its helper");
+                }
+                void Halt(Person helper) => Require(helper.Accept(game.Map,helper.Position,helper.LastOrder+1) &&
+                    actor.Helper==null ? null : "Trench helper did not release the patient");
+                for (int frame=0;frame<156;frame++)
+                {
+                    if (frame%samples==0) game.AdvancePoseClock();
+                    if (frame==36) Lift(first);
+                    if (frame==78) { Halt(first); Lift(relief); }
+                    if (frame==120) Halt(relief);
+                    Display((frame%samples+1f)/samples);
+                    yield return null;
+                    film?.Frame(floor+Vector3.up,1.85f);
+                    if (frame is >=77 and <120)
+                    {
+                        Require(field.View.ShowsRescue(actor,frame<78 ? first : relief) && hips.position.y>floor.y+1
+                            ? null : $"Trench handoff lost shoulder support at frame {frame}");
+                        foreach (var limb in joints)
+                            Require(limb.position.y>=bank.Floor(limb.position) ? null :
+                                $"Trench handoff buried {limb.name} at frame {frame}");
+                    }
+                    if (frame is 77 or 94 or 119 or 155)
+                        Save(lens,target,frame switch { 77=>"TrenchPickup",94=>"TrenchHandoff",119=>"TrenchRelief",_=>"TrenchLanding" });
+                }
+                Require(hips.position.y<floor.y+.5f && field.View.Member(group,actor.Slot).Ground()==actor.Position
+                    ? null : "Trench handoff missed the landing");
                 yield break;
             }
 
