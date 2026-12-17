@@ -780,18 +780,21 @@ namespace Siltline
                 QueueLabel(box);
                 return true;
             }
-            bool again=slot.Frame==labelFrame;
             int chosen=-1;
             // Stay while the place is clear; a small overlap at the edge is tolerated.
             var current=Candidate(slot.Index,point,length,height,rise,bounds);
-            // A window can cover an existing slot without displacing it.
-            if (!fresh && !onChart && !Clear(current,panelsOnly:true))
+            // Keep moving labels in place behind panels. A visible flag needs
+            // a clickable name even when a radio report covers its old slot.
+            bool covered=!fresh && !onChart && !Clear(current,panelsOnly:true);
+            if (covered && action!=Action.TownLabel)
             {
                 slot.Frame=labelFrame;
                 slot.Drawn=false;
                 slots[key]=slot;
                 return false;
             }
+            fresh|=covered;
+            bool again=!fresh && slot.Frame==labelFrame;
             bool clear=!fresh && Clear(Grow(current,-6));
             if (clear || fresh) slot.Obstructed=0;
             else if (!again) slot.Obstructed+=frameDt;
