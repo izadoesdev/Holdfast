@@ -892,7 +892,7 @@ namespace Siltline
             }
         }
 
-        internal const float BodyGap=.69f;
+        internal const float BodyGap=.69f, ProneRear=1.12f, ProneFront=.56f;
 
         // Resolve body overlap after motion, including dives and units that
         // have stopped steering. The broad phase uses the same 3 m cells.
@@ -902,8 +902,8 @@ namespace Siltline
             {
                 if (!a.Team.Stats.Human || a.Inside || !a.Mobile || a.Team.Isolated || a.Helper!=null) continue;
                 bool low=a.Stance==Stance.Prone;
-                if (low && (!Map.Routes.OpenSegment(a.Position,a.Position-a.Facing*1.12f,Travel.Foot) ||
-                    !Map.Routes.OpenSegment(a.Position,a.Position+a.Facing*.56f,Travel.Foot))) a.Stance=Stance.Crouch;
+                if (low && (!Map.Routes.OpenSegment(a.Position,a.Position-a.Facing*ProneRear,Travel.Foot) ||
+                    !Map.Routes.OpenSegment(a.Position,a.Position+a.Facing*ProneFront,Travel.Foot))) a.Stance=Stance.Crouch;
                 int key=(1+(int)a.Previous.y/3)*CellWidth+1+(int)a.Previous.x/3;
                 for (int row=-CellWidth;row<=CellWidth;row+=CellWidth)
                 for (int x=-1;x<=1;x++)

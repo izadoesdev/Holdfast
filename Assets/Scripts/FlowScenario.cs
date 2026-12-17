@@ -1128,6 +1128,8 @@ namespace Siltline
             var rifles=game.StageCheck(1,Role.Line,clear-axis*6);
             var unarmed=game.StageCheck(1,Role.Hauler,clear-axis*14);
             var soldier=game.StageCheck(-1,Role.Sniper,clear+axis*2).Leader;
+            soldier.Team.OrderedStance=Stance.Prone;
+            soldier.Stance=Stance.Prone;
             game.Tick();
             field.Selection.Clear();
             field.Selection.Add(game.Groups[rifles.Id]);
@@ -1135,8 +1137,14 @@ namespace Siltline
             field.Rig.Frame(soldier.Position,24);
             Input();
             yield return null;
-            Check(field.View.DisplayedAlpha(soldier.Key,out var foot)>0,"missing visible infantry target");
-            Vector2 chest=lens.WorldToScreenPoint(foot+Vector3.up*.9f);
+            Check(field.View.TargetBounds(soldier.Key,out var targetFrame,out var targetBox) &&
+                targetBox.size.y<1 && targetBox.max.z>.8f,"missing prone infantry target");
+            var aimCenter=targetFrame.TransformPoint(targetBox.center);
+            Vector2 chest=lens.WorldToScreenPoint(aimCenter);
+            Point(lens.WorldToScreenPoint(targetFrame.TransformPoint(new Vector3(0,.2f,.8f))));
+            yield return null;
+            Check(hud.EnemyUnderPointer(out var pickedAt)?.Key==soldier.Key && (pickedAt-aimCenter).sqrMagnitude<.0001f,
+                "clicking a prone soldier's legs missed or moved the reticle off the body");
             int truckOrder=game.Groups[unarmed.Id].Issued;
             Point(chest,true);
             yield return null;

@@ -1895,46 +1895,27 @@ namespace Siltline
             return hull.center+d;
         }
 
-        // A direct hit beats a generous pick radius. For crowded distant
-        // contacts, choose the closest screen centre within that radius.
-        internal VisibleEnemy? EnemyUnder(Ray ray,float minimum)
+        // The pointer and both live reticles use the same local box. The pose
+        // can still be lowering or rising after the simulation changes stance.
+        internal bool TargetBounds(int key,out Transform body,out Bounds bounds)
         {
-            VisibleEnemy? pick=null;
-            float best=float.PositiveInfinity, nearest=minimum*minimum;
-            foreach (var e in visible)
+            body=null;
+            bounds=default;
+            if (!InSight.Contains(key) || !sightings.TryGetValue(key,out var f) ||
+                !f.Shown || f.Down || f.Opacity<=0 || f.CarryHidden) return false;
+            body=f.Body;
+            if (f.Vehicle!=null) bounds=f.Vehicle.Hull;
+            else
             {
-                if (e.Motion.Health is Condition.Dead or Condition.Unable ||
-                    !InSight.Contains(e.Key) || !sightings.TryGetValue(e.Key,out var f) ||
-                    !f.Shown || f.Opacity<=0 || f.CarryHidden) continue;
-                Ray local=ray;
-                Bounds bounds;
-                if (e.Stats.Human)
-                {
-                    float height=e.Motion.Stance switch { Stance.Prone=>.55f, Stance.Crouch=>1.23f, _=>1.8f };
-                    bounds=new Bounds(f.DisplayPoint+Vector3.up*(height*.5f),new Vector3(.74f,height,.74f));
-                }
-                else
-                {
-                    if (f.Vehicle==null) continue;
-                    var body=f.Body;
-                    local=new Ray(body.InverseTransformPoint(ray.origin),body.InverseTransformDirection(ray.direction));
-                    bounds=f.Vehicle.Hull;
-                }
-                if (bounds.IntersectRay(local,out float distance))
-                {
-                    if (distance>=best) continue;
-                    best=distance;
-                }
-                else
-                {
-                    if (best<float.PositiveInfinity) continue;
-                    float gap=Vector3.Cross(bounds.center-local.origin,local.direction).sqrMagnitude;
-                    if (gap>=nearest) continue;
-                    nearest=gap;
-                }
-                pick=e;
+                float crouch=f.WindowBlend ? 1-f.Standing :
+                    (LevelTake(f.ClipName) ? f.Depth : Depth(f.ClipName))/KneeDepth;
+                float height=Mathf.Lerp(Mathf.Lerp(1.8f,1.23f,crouch),.55f,f.Flat);
+                // The rig faces -Z. A prone body extends further behind the hip.
+                float front=Mathf.Lerp(.37f,Skirmish.ProneFront,f.Flat);
+                float rear=Mathf.Lerp(.37f,Skirmish.ProneRear,f.Flat);
+                bounds.SetMinMax(new Vector3(-.37f,0,-front),new Vector3(.37f,height,rear));
             }
-            return pick;
+            return true;
         }
 
         internal float DisplayedAlpha(int key,out Vector3 point)

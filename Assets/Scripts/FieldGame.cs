@@ -1505,7 +1505,7 @@ namespace Siltline
                     if (Game.CanSupplyTo(site) && site!=Game.Sites[0]) { OrderSupply(site,null,First); return; }
                 }
                 if (!shift && !fortify && !OverHud && !hud.SupplyOpen && CanAim() &&
-                    EnemyUnderPointer() is VisibleEnemy target)
+                    hud.EnemyUnderPointer(out _) is VisibleEnemy target)
                 {
                     ForceTarget(target);
                     return;
@@ -1545,7 +1545,7 @@ namespace Siltline
             {
                 if (Mode==Tool.ForceTarget && !OverHud)
                 {
-                    if (EnemyUnderPointer() is VisibleEnemy enemy) ForceTarget(enemy);
+                    if (hud.EnemyUnderPointer(out _) is VisibleEnemy enemy) ForceTarget(enemy);
                     else Result("Click a visible enemy",null,priority:true);
                     return;
                 }
@@ -2706,13 +2706,6 @@ namespace Siltline
             foreach (var g in Selection)
                 if (Game.CanDirectFire(g)) return true;
             return false;
-        }
-
-        internal VisibleEnemy? EnemyUnderPointer()
-        {
-            var lens=Rig.Lens;
-            if (OverHud || lens.pixelHeight<=0) return null;
-            return View.EnemyUnder(lens.ScreenPointToRay(Pointer),9*hud.Scale*Rig.Span/lens.pixelHeight);
         }
 
         void ForceTarget(VisibleEnemy enemy)

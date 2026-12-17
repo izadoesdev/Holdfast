@@ -278,15 +278,52 @@ namespace Siltline
                 !close ? "Out of range" : !ready ? "Pinned" : "Awaiting aim";
         }
 
+        // An exposed piece of a chassis is clickable. A near miss can only
+        // snap to a centre the player can see, never through an adjacent panel.
+        internal VisibleEnemy? EnemyUnderPointer(out Vector3 center)
+        {
+            center=default;
+            var lens=play.Rig.Lens;
+            if (play.OverHud || !lens.pixelRect.Contains(play.Pointer)) return null;
+            var ray=lens.ScreenPointToRay(play.Pointer);
+            float radius=9*Scale*play.Rig.Span/lens.pixelHeight;
+            var enemies=play.View.EnemyPoses;
+            VisibleEnemy? pick=null;
+            float best=float.PositiveInfinity, nearest=radius*radius;
+            for (int i=0;i<enemies.Count;i++)
+            {
+                var enemy=enemies[i];
+                if (!play.View.TargetBounds(enemy.Key,out var body,out var box)) continue;
+                var local=new Ray(body.InverseTransformPoint(ray.origin),body.InverseTransformDirection(ray.direction));
+                var at=body.TransformPoint(box.center);
+                if (box.IntersectRay(local,out float distance))
+                {
+                    distance*=body.localScale.y;
+                    if (distance>=best) continue;
+                    best=distance;
+                }
+                else
+                {
+                    if (best<float.PositiveInfinity) continue;
+                    float gap=Vector3.Cross(at-ray.origin,ray.direction).sqrMagnitude;
+                    if (gap>=nearest || !Project(at,out _)) continue;
+                    nearest=gap;
+                }
+                center=at;
+                pick=enemy;
+            }
+            return pick;
+        }
+
         string TargetPreview()
         {
-            if (play.EnemyUnderPointer() is not VisibleEnemy enemy)
+            if (EnemyUnderPointer(out var at) is not VisibleEnemy enemy)
             {
                 if (!play.OverHud && OnField(mouse)) TargetMark(mouse,white,22);
                 return "Click a visible enemy   /   Esc to cancel";
             }
-            if (play.View.DisplayedAlpha(enemy.Key,out var at)>0 && Project(at+Vector3.up,out var spot))
-                TargetMark(spot,amber,32);
+            if (Project(at,out var spot)) TargetMark(spot,amber,32);
+            else if (OnField(mouse)) TargetMark(mouse,amber,32);
             var name=enemy.Stats.NameFor(Game.Foe.Faction);
             if (play.Selection.Count!=1) return Join("Force target  /  ",name);
             string distance=Metres(Vector2.Distance(play.First.Position,enemy.Motion.Position));
@@ -305,9 +342,14 @@ namespace Siltline
             }
             else
             {
-                var at=target.Position.World(Game.Map.Elevation(target.Position));
-                if (seen && play.View.DisplayedAlpha(target.Key,out var current)>0) at=current;
-                if (!Project(at+Vector3.up,out point)) return;
+                Vector3 at;
+                if (seen)
+                {
+                    if (!play.View.TargetBounds(target.Key,out var body,out var box)) return;
+                    at=body.TransformPoint(box.center);
+                }
+                else at=target.Position.World(Game.Map.Elevation(target.Position)+1);
+                if (!Project(at,out point)) return;
             }
             TargetMark(point,seen ? amber : quiet,map && !ExpandedMap ? 16 : 32);
         }
