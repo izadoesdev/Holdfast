@@ -2341,7 +2341,7 @@ namespace Siltline
         {
             int id=shot.WallId;
             at=shot.Impact;
-            normal=shot.WallNormal;
+            normal=shot.ImpactNormal;
             if ((uint)id>=(uint)field.WallCount || Mathf.Abs(normal.y)>.01f) return false;
             float clearance=normal==Vector3.zero ? field.WallSupport(id,shot.Muzzle,shot.Impact,out at,out normal) :
                 field.WallClearance(id,at,normal);

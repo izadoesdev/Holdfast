@@ -1842,6 +1842,12 @@ namespace Siltline
             }
             else if (!sightings.TryGetValue(id,out f) || f.SeenAt!=Time.frameCount) return null;
             if (!f.Shown || f.Vehicle==null) return null;
+            // The rig can turn between contact and the next rendered frame.
+            if (shot.ImpactNormal!=Vector3.zero)
+            {
+                normal=shot.ImpactNormal;
+                return f.Vehicle;
+            }
             var body=f.Body;
             var hull=f.Vehicle.Hull;
             // The stationary mesh can include aerials well above the deck.

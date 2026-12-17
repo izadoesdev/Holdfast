@@ -838,7 +838,7 @@ namespace Siltline.Editor
                     var shot=game.StageShot(vehicle,tank);
                     Check(shot.Strike==Strike.Wall && shot.WallId==wall.Id && !shot.Hit && shot.StruckVehicle<0 &&
                         Mathf.Abs(wall.ToLocal(shot.Impact.Ground()).y+wall.Half.y)<.001f &&
-                        shot.WallNormal.z<-.99f && tank.PendingArmorDamage==0,"interception reserved a hull hit");
+                        shot.ImpactNormal.z<-.99f && tank.PendingArmorDamage==0,"interception reserved a hull hit");
                 }
             }
             var guard=game.StageCheck(-1,Role.Guard,wall.Door+Vector2.down*12).Leader;
@@ -853,7 +853,7 @@ namespace Siltline.Editor
             flanker.Position=wall.ToWorld(new Vector2(0,wall.Half.y+.35f));
             var rear=game.StageShot(flanker,guard);
             Check(rear.Strike==Strike.Wall && !rear.Hit && rear.WallId==wall.Id &&
-                rear.WallNormal.z>.99f,"a barrel at the rear wall skipped past the facade");
+                rear.ImpactNormal.z>.99f,"a barrel at the rear wall skipped past the facade");
             flanker.Position=wall.Port(guard.Post)+wall.Facing(guard.Post)*.7f;
             flanker.Stance=Stance.Prone;
             var raised=game.StageShot(flanker,guard);
@@ -905,6 +905,7 @@ namespace Siltline.Editor
             Check(source.PendingArmorDamage==0,"staged flights left a damage debt");
 
             ChangingCover(flat,at);
+            TurningHull(flat,at);
             LauncherImpacts(flat,at);
         }
 
@@ -961,6 +962,52 @@ namespace Siltline.Editor
             }
         }
 
+        static void TurningHull(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var map=game.Map;
+            var farm=new Structure(map.Structures.Count,"Farm","House",at,0,4,map.Routes);
+            map.Structures.Add(farm);
+            // This lane crosses the door, misses the stairs and exits a rear breach.
+            Vector2 Lane(float z) => farm.ToWorld(new Vector2(.2f,z));
+            var tank=game.StageCheck(-1,Role.Tank,Lane(19)).Leader;
+            tank.NextRound=int.MaxValue;
+            tank.Position=Lane(19);
+            tank.Facing=new Vector2(.43f,-.903f).normalized;
+            var muzzle=Lane(-27).World(1.9f);
+            var aim=Skirmish.HullPoint(tank,muzzle,tank.Position.World(1.9f));
+            var shot=new Shot(muzzle,aim,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,struckVehicle:tank.Key);
+            game.StageFlight(shot,tank);
+            game.Tick();
+            var blocked=game.Shots[0];
+            Check(blocked.WallId==farm.Id && tank.PendingArmorDamage==0,"closed farm did not protect the hull");
+            while (game.Ticks<blocked.LandingTick-1) game.Tick();
+            farm.Integrity=.49f;
+            game.Tick();
+            var inbound=game.Shots[0];
+            Check(inbound.Strike==Strike.Armor && inbound.LandingTick==game.Ticks+1 &&
+                tank.PendingArmorDamage==shot.ArmorDamage && tank.Injuries==0,"breach did not restore one pending hit");
+
+            // Reversing while turning leaves the original ray on the front plate.
+            // A new line to the hull centre would enter the side instead.
+            tank.Facing=new Vector2(.46f,-.888f).normalized;
+            tank.Position-=tank.Facing*.22f;
+            game.Tick();
+            var landed=game.Shots[0];
+            var offset=landed.Impact.Ground()-tank.Position;
+            Check(landed.LandingTick==inbound.LandingTick && tank.DamageTick==landed.LandingTick &&
+                tank.PendingArmorDamage==0 && tank.Injuries==shot.ArmorDamage && farm.PendingDamage==0,
+                "reversing hull delayed, lost or doubled the hit");
+            Check(landed.Anchored && landed.WallId<0 && landed.StruckVehicle==tank.Key &&
+                Mathf.Abs(landed.Impact.x-muzzle.x)<.001f && landed.Impact.z>aim.z &&
+                Mathf.Abs(Vector2.Dot(offset,tank.Facing)-Routes.WreckSize(Role.Tank).x)<.001f &&
+                landed.ImpactNormal==tank.Facing.World(0),"turning hull steered the shell or changed the struck face");
+            game.Viewer=-1;
+            var other=game.Shots[0];
+            Check(other.StruckVehicle==tank.Team.Id && other.Impact==landed.Impact &&
+                other.ImpactNormal==landed.ImpactNormal,"defender received a different hull strike");
+        }
+
         static void ChangingCover(Vale flat,Vector2 at)
         {
             var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
@@ -1001,7 +1048,7 @@ namespace Siltline.Editor
             game.Tick();
             var final=game.Shots[0];
             Check(final.Strike==Strike.Wall && final.WallId==second.Id && final.StruckVehicle<0 && !final.Hit &&
-                final.WallNormal.z<-.99f && tank.PendingArmorDamage==0,"vacated hull stopped the continuing rocket");
+                final.ImpactNormal.z<-.99f && tank.PendingArmorDamage==0,"vacated hull stopped the continuing rocket");
             game.Viewer=1;
             Check(game.Shots[0].Impact==final.Impact && game.Shots[0].LandingTick==final.LandingTick &&
                 game.Shots[0].WallId==second.Id,"viewers saw different landings");

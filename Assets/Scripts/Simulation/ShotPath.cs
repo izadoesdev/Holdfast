@@ -134,9 +134,12 @@ namespace Siltline
             start=Local(from);
             delta=Local(aim)-start;
             float top=Mathf.Max(vehicle.Team.Stats.Eye,Skirmish.BodyHeight(map,vehicle));
-            if (!Intersects(-half.x,0,-half.y,half.x,top,half.y,out float enter,out _)) return;
+            if (!Intersects(-half.x,0,-half.y,half.x,top,half.y,out float enter,out int face)) return;
             Hull=true;
             Time=enter;
+            if (face<0) Normal=-(aim-from+Bend*(1-2*enter)).normalized;
+            else if (face==1) Normal=VerticalNormal(enter);
+            else Normal=(face==0 ? axis : across).World(0)*-Mathf.Sign(delta[face]);
         }
 
         void Trace(Battlefield map,Structure b,Vector3 from,Vector3 to)
@@ -251,6 +254,8 @@ namespace Siltline
             return enter<=Time && leave>after;
         }
 
+        Vector3 VerticalNormal(float t) => Vector3.down*Mathf.Sign(delta.y+Bend.y*(1-2*t));
+
         void Box(Structure b,float x0,float y0,float z0,float x1,float y1,float z1)
         {
             if (!Intersects(x0,y0,z0,x1,y1,z1,out float enter,out int face)) return;
@@ -260,7 +265,7 @@ namespace Siltline
             Hull=false;
             Wall=b;
             if (face<0) Normal=-(b.ToWorld(delta.Ground())-b.Center).World(delta.y).normalized;
-            else if (face==1) Normal=Vector3.down*Mathf.Sign(delta.y+Bend.y*(1-2*enter));
+            else if (face==1) Normal=VerticalNormal(enter);
             else
             {
                 var axis=face==0 ? Vector2.right : Vector2.up;

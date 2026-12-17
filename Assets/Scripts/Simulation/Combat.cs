@@ -55,7 +55,7 @@ namespace Siltline
         internal int Vehicle => Slot<0 ? Shooter : -1;
         // The scenery index keeps wall effects on the intended facade.
         internal readonly int WallId;
-        internal readonly Vector3 WallNormal, Bend;
+        internal readonly Vector3 ImpactNormal, Bend;
         internal readonly bool Anchored;
         internal readonly int Restart;
         internal readonly float Progress;
@@ -68,7 +68,7 @@ namespace Siltline
             Slot=slot;
             Sniper=sniper; BlastRound=blastRound;
             WallId=wallId;
-            WallNormal=path?.Normal ?? default;
+            ImpactNormal=path?.Normal ?? default;
             // A simulated chassis contact is already on the incoming face.
             // Pose-only replays can still provide the centre for the rig to resolve.
             Anchored=path.HasValue && (path.Value.Anchored || strike==Strike.Armor);
@@ -106,7 +106,8 @@ namespace Siltline
             Hit=strike is Strike.Armor or Strike.Person;
             StruckVehicle=vehicle;
             WallId=path.Wall?.Id ?? -1;
-            WallNormal=path.Normal;
+            ImpactNormal=path.Normal;
+            if (source.Strike==strike && source.Impact.Equals(Impact)) return;
             Restart=elapsed;
             Progress=path.Time>0 ? Mathf.Clamp01(after/path.Time) : 0;
             // A vehicle moving under the same incoming round adjusts the
@@ -1468,8 +1469,10 @@ namespace Siltline
             bool pass=through && path.Passed(Map,shot.Muzzle);
             var strike=path.Wall!=null ? Strike.Wall : path.Hull ? Strike.Armor : pass ? Strike.Pass :
                 through ? Strike.Ground : round.intended;
-            if (strike==shot.Strike && shot.WallId==(path.Wall?.Id ?? -1) && shot.WallNormal==path.Normal &&
-                (shot.Impact-path.Point).sqrMagnitude<.000001f) return;
+            // Ignore sub-millimetre jitter in flight, then publish the exact face.
+            if (strike==shot.Strike && shot.WallId==(path.Wall?.Id ?? -1) &&
+                (Ticks<shot.LandingTick ? (shot.Impact-path.Point).sqrMagnitude<.000001f :
+                    shot.Impact.Equals(path.Point) && shot.ImpactNormal==path.Normal)) return;
 
             // Both views retain their launch visibility and their own vehicle handles.
             int Vehicle(int side) => strike!=Strike.Armor ? -1 : target.Team.Side==side ? target.Team.Id : target.Key;
