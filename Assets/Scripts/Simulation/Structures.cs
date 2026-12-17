@@ -648,50 +648,96 @@ namespace Siltline
             }
         }
 
-        // Only one person changes windows at a time. When a report comes in,
-        // check the view from a spare window before leaving the current side.
-        internal int Round(Person p,Battlefield map,int tick,Vector2? report)
+        // A report names a place, never a live occupant. If that place was a
+        // window, test the matching openings on the public plan, not its holders.
+        internal int Response(Person p,Battlefield map,(Vector2 point,float eye) report)
         {
-            if (Contested || tick<nextRelief || (!report.HasValue && tick<nextRound) || Service!=null || Collapsed) return -1;
+            if (Contested || Service!=null || Collapsed) return -1;
+            var (point,eye)=report;
+            var into=map.StructureAt(point,0);
+            bool Covers(int i)
+            {
+                var start=Port(i);
+                float height=p.Team.Stats.Eye+Floor+Storey(i);
+                float reach=Look.Reach(p,this,Storey(i));
+                var at=Window(i);
+                if (into==null || into.Collapsed)
+                    return Faces(i,point) && Look.InReach((point-at).sqrMagnitude,reach) &&
+                        map.ClearSight(start,height,point,eye,this);
+                for (int j=0;j<into.posts.Length;j++)
+                    if (into.Post(j)==point && Faces(i,into.Port(j)) && into.Faces(j,start) &&
+                        Look.InReach((into.Window(j)-at).sqrMagnitude,reach,into,j) &&
+                        map.ClearSight(start,height,into.Port(j),eye+into.Floor+into.Storey(j),this,into)) return true;
+                return false;
+            }
+
+            // Keep a useful angle. A blocked window does not count as cover
+            // just because someone else is watching from the same wall.
+            if (Covers(p.Post)) return -1;
+            int changing=0, covering=0, sameSide=0;
+            for (int i=0;i<Holders.Length;i++)
+            {
+                var other=Holders[i];
+                if (other==null || other==p || !other.Mobile) continue;
+                if (other.Relief>=0) changing|=1<<other.Relief;
+                if (!other.Inside) continue;
+                if (p.Inside && !other.AtPost) return -1;
+                if (other.Pinned || other.Meeting || other.Relief>=0) continue;
+                if (sides[i]==sides[p.Post]) ++sameSide;
+                if (Covers(i) && ++covering>=2) return -1;
+            }
+
+            int best=-1;
+            float score=float.MinValue;
+            for (int i=0;i<Holders.Length;i++)
+            {
+                if (Holders[i]!=null || (changing & (1<<i))!=0 || !Available(i)) continue;
+                if (covering>0 && sameSide==0 && sides[i]!=sides[p.Post]) continue;
+                float value=Vector2.Dot(facings[i],(point-Port(i)).normalized);
+                if (Level(i)==Level(p.Post)) value+=.25f;
+                if (value<=score || !Covers(i)) continue;
+                score=value;
+                best=i;
+            }
+            return best;
+        }
+
+        // Quiet patrols keep the other approaches watched and never trade a
+        // clear outlook for a blocked one.
+        int Patrol(Person p,Battlefield map,int tick)
+        {
+            if (tick<nextRound) return -1;
             System.Span<int> watching=stackalloc int[4];
             watching.Clear();
             for (int i=0;i<Holders.Length;i++)
             {
                 var other=Holders[i];
                 if (other==null || !other.Mobile || !other.Inside) continue;
-                if (!other.AtPost) return -1;
-                if (!report.HasValue && (other.Target!=null || other.UnderFire(tick) || other.HasNews(tick))) return -1;
+                if (!other.AtPost || other.Target!=null || other.UnderFire(tick) || other.HasNews(tick)) return -1;
                 if (!other.Pinned && other.Duty==Duty.Holding) ++watching[sides[i]];
             }
+            Survey(map);
             int current=sides[p.Post], best=-1;
-            float score=float.MinValue;
             for (int i=0;i<Holders.Length;i++)
             {
                 int side=sides[i], count=watching[side];
                 if (Holders[i]!=null || side==current || !Available(i)) continue;
-                if (report is Vector2 point)
-                {
-                    // Keep a single watcher in place unless the reported side
-                    // is completely blind. Never pull the whole room across.
-                    if (count>=2 || count>0 && watching[current]<=1) continue;
-                    var eye=Window(i);
-                    float facing=Vector2.Dot(facings[i],(point-eye).normalized);
-                    if (facing<.2f) continue;
-                    float value=facing-count+(Level(i)==Level(p.Post) ? .25f : 0);
-                    if (value<=score || !map.ClearView(eye,p.Team.Stats.Eye+Floor+Storey(i),point,1.6f,this)) continue;
-                    score=value;
-                }
-                else
-                {
-                    if (count>watching[current] || watching[current]==1 && count!=0) continue;
-                    if (best>=0 && (count>watching[sides[best]] ||
-                        count==watching[sides[best]] && lastWatch[side]>=lastWatch[sides[best]])) continue;
-                }
+                if ((clearPosts & (1<<p.Post))!=0 && (clearPosts & (1<<i))==0) continue;
+                if (count>watching[current] || watching[current]==1 && count!=0) continue;
+                if (best>=0 && (count>watching[sides[best]] ||
+                    count==watching[sides[best]] && lastWatch[side]>=lastWatch[sides[best]])) continue;
                 best=i;
             }
+            return best;
+        }
+
+        internal int Round(Person p,Battlefield map,int tick,(Vector2 point,float eye)? report)
+        {
+            if (Contested || tick<nextRelief || Service!=null || Collapsed) return -1;
+            int best=report.HasValue ? Response(p,map,report.Value) : Patrol(p,map,tick);
             if (best>=0)
             {
-                lastWatch[current]=tick;
+                lastWatch[sides[p.Post]]=tick;
                 nextRelief=tick+50;
                 nextRound=tick+200;
             }
@@ -1171,6 +1217,14 @@ namespace Siltline
             Goal=Building.Door;
             if (tick<Building.DoorFreeAt) return;
             Building.DoorFreeAt=tick+9;
+            // The approach can outlast the report. Choose again here, while
+            // all windows still share the same entrance and the claim is ours.
+            if (Building.CanAdapt && Team.Work==null && PostedAt==null && WatchReport(tick) is { } report)
+            {
+                int better=Building.Response(this,map,report);
+                if (better>=0) ChangePost(better);
+            }
+            DropContact(tick);
             Inside = true;
             exiting = false;
             nextWatch=tick+240+Key%97;
@@ -1178,6 +1232,13 @@ namespace Siltline
             reached = -1;
             Way(0);
             Duty = Duty.Moving;
+        }
+
+        void ChangePost(int other)
+        {
+            Building.Release(this,Post);
+            Post=other;
+            Building.Holders[Post]=this;
         }
 
         // Retrace the authored room path to the last common waypoint. Keep
@@ -1203,15 +1264,24 @@ namespace Siltline
             }
         }
 
+        (Vector2 point,float eye)? WatchReport(int tick)
+        {
+            if (Seen is Sighting direct && tick-direct.At<ContactMemory)
+                return (direct.Position,direct.Stats.Eye);
+            if (tick<pressureUntil && !Building.Contains(danger)) return (danger,1.6f);
+            if (RecentReport(tick) is Sighting report) return (report.Position,report.Stats.Eye);
+            return null;
+        }
+
         void Watch(Battlefield map,int tick)
         {
             var outward=Building.Facing(Post);
-            var eye=Building.Window(Post);
             // Confirmed tracking takes priority over a later radio call. A report
             // only supplies its recorded position, never a live actor in fog.
-            Vector2? report=tick<pressureUntil ? danger : RecentReport(tick)?.Position;
+            var report=WatchReport(tick);
             Vector2 toward=Target!=null && tick<LookUntil ? LookFacing :
-                report.HasValue ? report.Value-eye : Vector2.zero;
+                report.HasValue && Building.Faces(Post,report.Value.point) ?
+                    report.Value.point-ContactPoint(report.Value.point) : Vector2.zero;
             bool ahead=Vector2.Dot(toward,outward)>0;
             int period=120+Key%41;
             float phase=(tick+Key*37)%period;
@@ -1220,7 +1290,7 @@ namespace Siltline
             float angle=Vector2.SignedAngle(outward,Facing);
             Facing=Rotate(outward,Mathf.MoveTowardsAngle(angle,turn,ahead ? 9 : 5));
             if (Health!=Condition.Fit || PostedAt!=null || Team.Work!=null || Target!=null ||
-                Pinned || Strain>=.3f || ahead) return;
+                Ducked || Strain>=.3f || tick<FireUntil || tick<ThrowUntil) return;
             if (report.HasValue)
             {
                 if (tick<nextResponse) return;
@@ -1262,16 +1332,12 @@ namespace Siltline
                 if (hall.Count > 0) return;
                 if (relief>=0)
                 {
-                    if (Building.Holders[relief]==null && Building.Available(relief) && !Pinned)
-                    {
-                        Building.Release(this,Post);
-                        Post=relief;
-                        Building.Holders[Post]=this;
-                    }
+                    if (Building.Holders[relief]==null && Building.Available(relief) && !Building.Contested && !Pinned)
+                        ChangePost(relief);
                     relief=-1;
                     Way(reached+1);
                     nextWatch=tick+300+Key%97;
-                    nextResponse=tick+100;
+                    nextResponse=tick+14+Key%7;
                     return;
                 }
                 if (exiting)
@@ -1279,6 +1345,7 @@ namespace Siltline
                     FinishExit(map,tick,displaced);
                     return;
                 }
+                if (!Meeting) NextCheck=tick+1;
             }
             Velocity = Vector2.zero;
             if (Meeting)

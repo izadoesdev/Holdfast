@@ -141,11 +141,19 @@ namespace Siltline
             this.overall=overall;
             window=p.Inside ? p.Building : null;
             Eye=p.Aperture;
-            Radius=p.Sight;
-            if (window!=null)
-                Radius+=(window.CanAdapt ? 20+4*p.Lift : 8+2.4f*window.Floor)+4*window.Fortification;
-            if (p.Spotter) Radius+=22;
+            Radius=Reach(p,window,p.Lift);
         }
+
+        internal static float Reach(Person p,Structure window,float lift)
+        {
+            float radius=p.Sight;
+            if (window!=null)
+                radius+=(window.CanAdapt ? 20+4*lift : 8+2.4f*window.Floor)+4*window.Fortification;
+            return p.Spotter ? radius+22 : radius;
+        }
+
+        internal static bool InReach(float distanceSquared,float reach,Structure into=null,int post=-1) =>
+            distanceSquared<=reach*reach*(into==null ? 1 : into.IsRoof(post) ? .72f : .38f);
 
         internal bool TryWitness(Battlefield map,Person enemy,Person prior,Vector2 point,ref float? exposure)
         {
@@ -196,8 +204,7 @@ namespace Siltline
             if (observer.Ducked && (overall || !tracking || observer.Pinned)) return false;
             var delta=point-Eye;
             float d=delta.sqrMagnitude, reach=Radius*share;
-            if (d>reach*reach) return false;
-            if (into!=null && d>reach*reach*(into.IsRoof(post) ? .72f : .38f)) return false;
+            if (!InReach(d,reach,into,post)) return false;
             // Foot travel and attention can diverge while sidestepping or backing
             // away. Only a known contact can use the last observed bearing.
             if (!overall && window==null && !Profile.Armored(observer.Team.Role) && d>CloseSquared &&
@@ -338,7 +345,8 @@ namespace Siltline
 
         internal bool ReadyToFire(int tick)
         {
-            if (!CanShoot || Ducked)
+            if (!CanShoot || Ducked || Target.Ducked ||
+                Inside && Building.CanAdapt && (tick>=LookUntil || Vector2.Dot(Facing,LookFacing)<.95f))
             {
                 steadyTicks=0;
                 return false;

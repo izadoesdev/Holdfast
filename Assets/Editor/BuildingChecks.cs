@@ -18,6 +18,8 @@ namespace Siltline.Editor
             var report=new List<string>();
             report.Add(Footprints());
             Openings();
+            ContactWatch(1);
+            ContactWatch(-1);
             report.Add(PostRing());
             report.Add(Placeable());
             report.Add(Reasons());
@@ -58,6 +60,81 @@ namespace Siltline.Editor
             Require(house.Faces(roof,approach),"repaired roof stayed blind");
             house.Integrity=0;
             Require(!house.RoofAccess && house.Overhead==0,"rubble kept its terrace");
+        }
+
+        static void ContactWatch(int side)
+        {
+            var flat=Vale.Load();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            flat.props=new[]{ new Vale.Prop { model="PostOffice",x=210,z=211,size=1,radius=4 } };
+            var map=new Battlefield(flat);
+            var house=map.Structures.Find(b=>b.Model=="PostOffice");
+            var p=new Section(0,side,Role.Line,"Watch",house.Door,-1,map,10).Leader;
+            var point=house.Center+Vector2.right*(side*30);
+            var enemy=new Section(1,-side,Role.Line,"Approach",point,-1,map,30).Leader;
+            p.Position=p.Previous=house.Door;
+            enemy.Position=enemy.Previous=point;
+            p.Facing=(point-p.Position).normalized;
+            int tick=100;
+            void Step()
+            {
+                p.Previous=p.Position;
+                p.Step(map,++tick);
+                p.Cover(tick);
+                p.Track(map,tick);
+            }
+            Sighting Report(int at) => new Sighting(enemy.Key,at,"Approach",point,-p.Facing,Role.Line);
+            Require(p.Hold(map,house,1),"contact entry refused");
+            int initial=p.Post;
+            Require(!house.Faces(initial,point) && new Look(p,tick).Sees(map,enemy),"missing outside engagement");
+            p.Acquire(enemy,tick);
+            p.See(Report(tick));
+            for (int i=0;i<20 && !p.Inside;i++) Step();
+            Require(p.Inside && house.Holders[initial]==null && house.Holders[p.Post]==p &&
+                house.Faces(p.Post,point) && p.Target==null && p.HasNews(tick),"lost contact or retained a lock at entry");
+            int chosen=p.Post;
+            enemy.Position=house.Center-Vector2.right*(side*30);
+            for (int i=0;i<220 && !p.AtPost;i++)
+            {
+                Require(!p.CanShoot && !new Look(p,tick).Sees(map,enemy),"tracked a hidden target in the hall");
+                Step();
+            }
+            Require(p.AtPost && p.Post==chosen && !new Look(p,tick).Sees(map,enemy),"followed a live actor in fog");
+            enemy.Position=point;
+            bool ready=false;
+            for (int i=0;i<45 && !ready;i++)
+            {
+                Step();
+                if (!new Look(p,tick).Sees(map,enemy)) continue;
+                p.Acquire(enemy,tick);
+                p.See(Report(tick));
+                ready=p.ReadyToFire(tick);
+            }
+            Require(ready && Vector2.Dot(p.Facing,p.LookFacing)>.94f,"failed to face and reacquire from cover");
+
+            var normal=house.Facing(chosen);
+            map.BlockSite(Vector2.Lerp(house.Port(chosen),point,.2f),.3f,12);
+            Step();
+            Require(p.Target==null && !p.ReadyToFire(tick),"fired through a newly blocked angle");
+            bool walked=false;
+            for (int i=0;i<300 && (p.Post==chosen || !p.AtPost);i++)
+            {
+                p.Hear(Report(tick));
+                Step();
+                if (p.AtPost) continue;
+                walked=true;
+                Require(!p.CanShoot && house.Holders[p.Post]==p,"shot in transit or lost the claim");
+            }
+            for (int i=0;i<24 && p.Ducked;i++) Step();
+            Require(walked && p.AtPost && p.Post!=chosen && house.Facing(p.Post)==normal &&
+                new Look(p,tick).Sees(map,enemy),"failed to recover at another sash on the same wall");
+            int recovered=p.Post;
+            for (int i=0;i<45;i++) { p.Hear(Report(tick)); Step(); }
+            Require(p.AtPost && p.Post==recovered && p.Target==null,"radio alone fired or moved a useful sentry");
+            for (int i=0;i<90;i++) Step();
+            p.Hear(new Sighting(enemy.Key,tick-85,"Delayed",house.Door,-normal,Role.Line));
+            for (int i=0;i<24;i++) Step();
+            Require(!p.HasNews(tick) && p.AtPost && p.Post==recovered,"late relay renewed an expired contact");
         }
 
         static Structure Raise(Skirmish game,Works type,Vector2 near)
