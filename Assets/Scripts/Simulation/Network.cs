@@ -330,8 +330,8 @@ namespace Siltline
             bool Friendly(Site site) => site!=null && !site.Lost && site.Side==f.Side;
 
             if (Ticks%20==(f.Side>0 ? 5 : 15)) Link(f);
-            // The tick after new works change the ground, the first route search
-            // renumbers the map's areas; let the builders' tick have it alone.
+            // Defer the first route search after construction changes the ground
+            // because it renumbers the map's connected areas.
             int ground=Map.Routes.RevisionOf(Travel.Wheel);
             int own=MatchRules.IndexOf(f.Side);
             bool settle=ground!=wheelSeen[own] && waited[own]<10;
@@ -343,8 +343,7 @@ namespace Siltline
                 var site=f.Sites[i];
                 var run=site.Run;
                 if (run==null || site.Lost || yard.Lost || run.DamageTick==Ticks) continue;
-                // A truck that came with works finished this tick starts on the
-                // next: the builders' tick is busy enough.
+                // Dispatch the first truck one tick after the site opens.
                 if (run.Seen<0) { run.Seen=Ticks; continue; }
                 // Construction closes a pad immediately. Give parked traffic
                 // a chance to clear before moving the loading reservation.
@@ -502,7 +501,7 @@ namespace Siltline
         public bool RadioCut(Site post) => post.Type==Works.Outpost && !RadioUp(Of(post.Side),post);
 
         public static readonly Role[] WatchRoles =
-            { Role.Line, Role.Guard, Role.Mortar, Role.Medic, Role.Sniper, Role.AntiArmor, Role.Engineer };
+            { Role.Line, Role.Guard, Role.Mortar, Role.Medic, Role.Sniper, Role.AntiArmor };
 
         internal static bool IsWatchRole(Role role) => System.Array.IndexOf(WatchRoles,role)>=0;
 

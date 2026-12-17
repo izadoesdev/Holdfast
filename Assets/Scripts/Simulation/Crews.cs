@@ -201,14 +201,8 @@ namespace Siltline
                 if (!g.Ready || g.ReportedAt<0 || g.ActiveOrder || g.Reserved || g.Party>=0 || !g.Stats.Human ||
                     g.Posted || g.Role==Role.Medic || g.FlightState!=DroneState.Grounded || g.OnMission) continue;
                 var s = Teams(side)[g.Id];
-                if (s.InboundOrder || s.Work!=null || s.Mission!=null || s.Queue.Count>0 || !CanServe(s)) continue;
+                if (s.InboundOrder || s.Mission!=null || !CanServe(s)) continue;
                 float d = Vector2.Distance(g.Position,b.Door);
-                // Builders only on an explicit order, so construction carries on.
-                if (g.Role is Role.Engineer or Role.Specialist)
-                {
-                    if (automatic) continue;
-                    d += 40;
-                }
                 int outside=planner!=null && Rules.Towns ? Commander.CrewOverflow(g,b) : 0;
                 if (outside>overflow || outside==overflow && d>=top) continue;
                 if (automatic && (d>CrewReach || s.PendingAssignment.HasValue ||

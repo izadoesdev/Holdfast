@@ -152,7 +152,7 @@ namespace Siltline.Editor
             foreach (var side in new[]{game.Company,game.Rival})
             {
                 var teams=game.Sections(side.Side);
-                Require(teams.Count==3 && teams[0].Role==Role.Engineer && teams[1].Role==Role.Mole &&
+                Require(teams.Count==3 && teams[0].Role==Role.Line && teams[1].Role==Role.Line &&
                     teams[2].Role==Role.Hauler && teams[2].Reserve==teams[2].Capacity && teams[2].Reserve>0,
                     "Missing opening truck or changed opening shortcuts");
                 Require(side.Count==teams.Count && side.Supplies==game.Rules.Supplies && side.Personnel==0 &&
@@ -634,18 +634,18 @@ namespace Siltline.Editor
             Require(run.Bay.HasValue && run.Road.Count>=3,"No scheduled approach to block");
             var first=run.Bay.Value;
             var turn=run.Road[run.Road.Count-2];
-            var parked=game.StageCheck(1,Role.Mole,turn);
-            var excavator=parked.Leader;
-            excavator.Position=excavator.Previous=turn;
+            var parked=game.StageCheck(1,Role.Hauler,turn);
+            var parkedDriver=parked.Leader;
+            parkedDriver.Position=parkedDriver.Previous=turn;
             game.Stop(game.Groups[parked.Id]);
             bool blocked=false;
             for (int t=0;t<90*20 && run.State==Freight.Outbound;t++)
             {
                 game.Tick();
-                if (run.Driver.Behind==excavator.Driver && run.Driver.Still>0) blocked=true;
+                if (run.Driver.Behind==parkedDriver.Driver && run.Driver.Still>0) blocked=true;
                 Require(run.Driver.Still<30*20,"Waited out the trip at an occupied turn");
             }
-            Require(blocked && parked.Holding && (excavator.Position-turn).sqrMagnitude<1 &&
+            Require(blocked && parked.Holding && (parkedDriver.Position-turn).sqrMagnitude<1 &&
                 run.State==Freight.Unloading && run.Bay.HasValue && run.Bay!=first,
                 $"Blocked turn at {turn}, held {blocked}, first bay {first}, now {run.State} at {run.Position} for {run.Bay}");
         }
@@ -1452,7 +1452,7 @@ namespace Siltline.Editor
             var housing=game.Prebuild(Works.Bunkhouse);
             Require(post!=null && housing!=null,"missing outpost or housing");
             int spare=f.Slots-f.Count-1;
-            for (int i=0;i<spare;++i) game.StageCheck(1,Role.Engineer,f.Yard+new Vector2(30,8*i));
+            for (int i=0;i<spare;++i) game.StageCheck(1,Role.Line,f.Yard+new Vector2(30,8*i));
             f.Supplies=600;
             f.Personnel=30;
             string empty=game.CrewStatus(post.Host);

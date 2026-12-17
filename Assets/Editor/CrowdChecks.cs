@@ -56,7 +56,7 @@ namespace Siltline.Editor
             var site=Center+Vector2.right*39.5f;
             var run=new SupplyRun(game.Map,site,Center+new Vector2(-33,12));
             game.Sites.Add(new Site { Name="Crowd check",Type=Works.ForwardBase,Position=site,Run=run });
-            var group=game.StageCheck(1,Role.Scout,Center+Vector2.up*15);
+            var group=game.StageCheck(1,Role.Line,Center+Vector2.up*15);
             var body=group.People[0];
             body.Position=body.Previous=Center;
             body.Health=Condition.Dead;

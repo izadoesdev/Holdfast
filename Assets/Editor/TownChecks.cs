@@ -15,18 +15,13 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl),17);
             BehaviorChecks.ShotCandidates(game.Map);
-            if (layout.Id==Siltline.District.RedSalt)
-            {
-                var map=game.Map;
-                Require(map.Width==1280 && map.Height==1024 && !layout.HasRiver && !layout.Winter &&
-                    !game.Company.OpenCountry && !game.Rival.OpenCountry,"wrong desert survey or opening services");
-                foreach (var side in new[]{game.Company,game.Rival})
-                {
-                    Require(map.Routes.Nearest(side.Yard,Travel.Wheel,out var gate),"no road out of camp");
-                    foreach (var town in game.Towns)
-                        Require(map.Routes.Reachable(gate,town.Center,Travel.Wheel),"no vehicle route to "+town.Name);
-                }
-            }
+            Require(game.Map.Width==1280 && game.Map.Height==1024 && layout.Id==Siltline.District.RedSalt &&
+                !game.Company.OpenCountry && !game.Rival.OpenCountry,"wrong desert survey or opening services");
+            Opening(game);
+            Opening(new Skirmish(layout,new MatchRules(BattleMode.Conquest,teamCount:3)));
+            Opening(new Skirmish(layout,new MatchRules(BattleMode.TownControl,teamCount:4)));
+            Opening(new Skirmish(layout,new MatchRules(BattleMode.Holdout,alderFaction:Faction.FreeTowns)));
+            Opening(new Skirmish(layout,new MatchRules(BattleMode.Breakthrough,alderFaction:Faction.Frontier)));
             var routes=Routes(game);
             // Planning alone never puts the vehicles at the far base in the walkers' grid.
             game.Tick();
@@ -42,82 +37,27 @@ namespace Siltline.Editor
             return routes;
         }
 
-        internal static string OpenDistrict(Siltline.District id,bool winter)
+        static void Opening(Skirmish game)
         {
-            var layout=Vale.Load(id);
-            Require(layout.Id==id && layout.OpenCountry && layout.Winter==winter && !layout.HasRiver,
-                id+" loaded the wrong survey");
-            var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl),17);
             var map=game.Map;
-            Require(map.Structures.Count<=6,id+" too many buildings: "+map.Structures.Count);
-            // Same two 120 m views on both surveys. The saddle interrupts the
-            // first in Dry Hollow, the basin rim interrupts the second in snow.
-            Require(map.ClearView(new Vector2(260,250),1.5f,new Vector2(380,250),1.5f)==winter &&
-                map.ClearView(new Vector2(430,150),1.5f,new Vector2(550,150),1.5f)!=winter,
-                id+" lost the open view or the intervening ridge");
-            string routes=Routes(game);
-            foreach (var side in new[]{ game.Company,game.Rival })
+            foreach (var f in game.Armies)
             {
-                Require(side.Sites.Count==1 && side.OpenCountry && side.Slots==10 && side.Personnel==0 &&
-                    side.Offers(Role.Guard),id+" opening on side "+side.Side);
-                Require(map.Routes.Nearest(side.Yard,Travel.Wheel,out var gate),id+" motor exit");
-                foreach (var town in game.Towns)
-                    Require(map.Routes.Reachable(gate,town.Center,Travel.Wheel),"no vehicle access to "+town.Name);
-            }
-            int ours=game.Sections(1).Count, theirs=game.Sections(-1).Count;
-            for (int i=1;i<=(DeliverySchedule.First+DeliverySchedule.Period)*Production.TicksPerSecond;++i)
-            {
-                int blue=game.Sections(1).Count, red=game.Sections(-1).Count;
-                game.Tick();
-                if (i==DeliverySchedule.First*Production.TicksPerSecond)
+                var teams=game.Sections(f.Side);
+                Require(teams.Count==3 && teams[0].Role==Role.Line && teams[1].Role==Role.Line &&
+                    teams[2].Role==Role.Hauler && teams[2].Reserve==teams[2].Capacity && teams[2].Reserve>0,
+                    $"wrong opening company for {f.Faction} at {f.Yard}");
+                foreach (var team in teams)
                 {
-                    float stores=game.Company.Supplies;
-                    Require(game.Enqueue(Role.Guard)==null && game.Company.Supplies==stores-game.Company.UnitCost(Role.Guard),
-                        id+" first delivery could not fund gunners");
-                    game.CancelProduction(0);
-                    Require(game.Enqueue(Role.Line)==null && game.Personnel==0 &&
-                        game.Company.Supplies==stores-game.Company.UnitCost(Role.Line),id+" first squad staffing or refund");
+                    Require(f.Offers(team.Stats) && !f.Inbound.Reserved(team.Position,2) &&
+                        map.Routes.Free(team.Position,team.Stats.Travel),"blocked starting position "+team.Position);
+                    foreach (var other in teams)
+                        if (other.Id<team.Id) Require(Vector2.Distance(team.Position,other.Position)>4,
+                            "overlapping starting positions at "+f.Yard);
                 }
-                if (game.Sections(1).Count>blue) CheckEntry(game.Company,blue);
-                if (game.Sections(-1).Count>red) CheckEntry(game.Rival,red);
+                foreach (var town in game.Towns)
+                    Require(map.Routes.Reachable(teams[2].Position,town.Center,Travel.Wheel),
+                        $"no vehicle route from {f.Yard} to {town.Name}");
             }
-            void CheckEntry(Force side,int index)
-            {
-                var unit=game.Sections(side.Side)[index].Leader;
-                bool south=side.Yard.y<map.Size.Height/2;
-                Require((south ? unit.Position.y<8 : unit.Position.y>map.Size.Height-8) &&
-                    !side.Inbound.Reserved(unit.Position,1) && unit.Walking &&
-                    (south ? unit.Goal.y>unit.Position.y : unit.Goal.y<unit.Position.y),
-                    $"{id} wrong reinforcement lane at {unit.Position} on side {side.Side}");
-            }
-            Require(game.Sections(1).Count>ours && game.Sections(-1).Count>theirs,
-                id+" reinforcements never reached the map");
-            Require(game.Personnel==DeliverySchedule.Recruits,id+" unexpected recruits after the second delivery");
-
-            // Let the rival play without player intervention. It should be
-            // able to occupy flags and advance in Conquest on the initial FOB.
-            while (game.Seconds<240 && game.Winner==0 && game.RivalScore==0) game.Tick();
-            Require(game.RivalScore>0 && game.Rival.Bases==1,id+" rival waited for a forward base to score");
-            var advance=new Skirmish(layout);
-            while (advance.Seconds<360 && advance.Winner==0 && advance.Resident.Attacks==0) advance.Tick();
-            Require(advance.Resident.Attacks>0 && advance.Rival.Bases==1,
-                $"{id} construction stalled advance after {advance.Resident.Secured} stops");
-
-            // Town Control protects both yards. In Conquest a second FOB keeps
-            // the match running while the main yard is lost.
-            var conquest=new Skirmish(layout);
-            var company=conquest.Company;
-            Require(conquest.Prebuild(Works.ForwardBase)!=null,id+" backup FOB");
-            conquest.Tick();
-            int slots=company.Slots;
-            company.Sites[0].Lost=true;
-            conquest.Tick();
-            Require(company.Slots==slots-company.Sites[0].Plan.Slots-Blueprint.Of(Works.Bunkhouse).Slots,
-                id+" main FOB capacity survived capture");
-            company.Sites[0].Lost=false;
-            conquest.Tick();
-            Require(company.Slots==slots,id+" retaking the main FOB did not restore capacity");
-            return routes+$" {map.Structures.Count} buildings, rival scored at {game.Seconds:F0}s and advanced at {advance.Seconds:F0}s";
         }
 
         static string Yards(Skirmish game)
@@ -244,7 +184,7 @@ namespace Siltline.Editor
             reports.Add((end,-180));
             history.Survey(cost,ref reports);
             Require(history.Strength[0]==(0,0) && history.Strength[end]==(0,180),
-                "a new district inherited control or spread it over water");
+                "a new district inherited control or spread it through a blocked column");
             var fronts=new Color32[cost.Length];
             history.Apply(fronts);
             reports.Clear();
@@ -254,7 +194,7 @@ namespace Siltline.Editor
             history.Survey(cost,ref reports);
             history.Apply(fronts,.5f);
             Require(fronts[end].g==180 && fronts[end].a==90 && fronts[0].r==160 && fronts[0].b==0,
-                "a report beyond the river interrupted a fading frontier");
+                "a report behind an obstruction interrupted a fading frontier");
             var totals=new FieldHud.ControlTotals();
             Require(totals.Count(fronts,0)[0]==fronts.Length && totals.Count(fronts,.5f)[2]>0 &&
                 totals.Count(fronts,.5f)[1]==0 && totals.Count(fronts,1)[1]>0,
@@ -302,7 +242,7 @@ namespace Siltline.Editor
             Require(FieldHud.Zone(fronts[0].r,fronts[0].g)==2 && FieldHud.Zone(fronts[0].b,fronts[0].a)==2,
                 "changing sides kept the previous viewer's flag colours");
 
-            // The first row must keep fading when the only new report is across a horizontal river.
+            // The first row must keep fading when the only new report is across a blocked row.
             history.ResetDistrict();
             Array.Fill(cost,(byte)255,width*(height/2),width);
             var hidden=new Color32[cost.Length];
@@ -323,7 +263,7 @@ namespace Siltline.Editor
         {
             var flag=new Town(game.Map,0);
             var p=game.Sections(1)[0].Leader;
-            var vehicle=game.Sections(-1)[1].Leader;
+            var vehicle=game.Sections(-1)[2].Leader;
             p.Position=vehicle.Position=flag.Center;
             var sample=new List<Person>{p,vehicle};
             p.Health=Condition.Unable;
@@ -629,7 +569,9 @@ namespace Siltline.Editor
 
         static void GuardStaffing()
         {
-            var layout=Vale.Load(Siltline.District.DryHollow);
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            Array.Clear(layout.levels,0,layout.levels.Length);
             Check(BattleMode.TownControl);
             Check(BattleMode.TownControl,local:true);
             Check(BattleMode.Conquest);
@@ -886,13 +828,13 @@ namespace Siltline.Editor
             Require(game.Rules.FreeTowns && f.FreeTowns && game.Rival.Faction==Faction.Union &&
                 !game.Rival.FreeTowns,"Free Towns roster crossed to Thorn");
             Require(game.OpeningCount==alder.OpeningCount && game.Rival.Count==alder.Rival.Count &&
-                f.Serials[(int)Role.Line]==1 && f.Serials[(int)Role.Warden]==0,"Free Towns opening");
+                f.Serials[(int)Role.Line]==2 && f.Serials[(int)Role.Warden]==0,"Free Towns opening");
             foreach (var unit in game.Sections(1))
                 Require(f.Offers(unit.Stats) && unit.Role==alder.Sections(1)[unit.Id].Role,
                     "different starting role at "+unit.Id);
-            Require(f.Offers(Role.Scout) && !f.Offers(Role.Specialist) && !alder.Company.Offers(Role.Scout) &&
+            Require(!f.Offers(Role.Scout) && !f.Offers(Role.Specialist) && !alder.Company.Offers(Role.Scout) &&
                 !game.Rival.Offers(Role.Scout),"district roster leaked across sides");
-            // Measure both outside Union workshop range at the same walking distance.
+            // Compare base rates outside stocked Union posts.
             int BuildTime(Group crew) => game.BuildSeconds(Works.Clinic,0,crew,crew.Position+Vector2.up*48);
             int normal=BuildTime(game.ResidentDesk.Units[0]);
             Require(normal>0 && BuildTime(game.Groups[0])==normal,"opening build time differs");
@@ -932,15 +874,15 @@ namespace Siltline.Editor
             var game=new Skirmish(vale,rules,17);
             FreeTowns(vale,game);
             var replay=new Skirmish(vale,rules,17);
-            string summary=Routes(game)+"; "+Routes(new Skirmish(Vale.Load(true),rules,17));
+            string summary=Routes(game);
             Require(game.Towns.Count==5 && game.Rules.Deadline==0,"setup");
             SettledTowns(game);
             TownTrips(game);
             GuardStaffing();
             Handover(game);
             while (game.Seconds<DeliverySchedule.First+DeliverySchedule.Period) { game.Tick(); replay.Tick(); }
-            Require(game.Rival.Serials[(int)Role.Line]==2,"first truck failed to put a second squad in the field");
-            while (game.Seconds<100) { game.Tick(); replay.Tick(); }
+            Require(game.Rival.Count>game.OpeningCount,"first truck failed to bring reinforcements");
+            while (game.Seconds<150 && game.RivalScore==0) { game.Tick(); replay.Tick(); }
             Require(game.StateHash()==replay.StateHash() && game.RivalScore>0,"opening stalled or diverged");
             ReportResponse(replay);
             Territory();
@@ -1016,10 +958,10 @@ namespace Siltline.Editor
             var player=new Skirmish(vale,new MatchRules(BattleMode.TownControl,townTarget:Town.Short));
             var first=player.Towns[0];
             Require(player.CompanyScore==0 && player.RivalScore==0 && first.Owner==0,"fresh match");
-            var infantry=player.Groups[2];
-            Require(player.Groups.Count==4 && player.Groups[3].Role==Role.Hauler &&
+            var infantry=player.Groups[0];
+            Require(player.Groups.Count==3 && player.Groups[2].Role==Role.Hauler &&
                 infantry.Role==Role.Line && player.Move(infantry,first.Center),"opening order");
-            while (player.CompanyScore==0 && player.Ticks<2400) player.Tick();
+            while (player.CompanyScore==0 && player.Ticks<150*Production.TicksPerSecond) player.Tick();
             int score=player.CompanyScore;
             Require(score>0 && first.Owner==1,"company never reached first town");
             player.StageTownContest();

@@ -139,7 +139,7 @@ namespace Siltline
         public readonly bool OpenCountry;
         internal readonly FieldSize Size;
         public bool FreeTowns => Faction==Faction.FreeTowns;
-        internal bool Offers(Role role) => role==Role.Scout ? FreeTowns : !Profile.Retired(role);
+        internal bool Offers(Role role) => (uint)role<Profile.Roster.Length && !Profile.Retired(role);
         internal bool Offers(Profile model) => model==Profile.FieldBus ? FreeTowns : Offers(model.Family);
         internal string UnitName(Profile unit) => unit.OrderName(Faction);
         public readonly DeliverySchedule Inbound;
@@ -204,7 +204,6 @@ namespace Siltline
         internal int TruckReach => 15;
         internal int IfvReach => 15;
         internal int WorkshopPercent => 35;
-        internal float WorkshopRate => 1+WorkshopPercent/100f;
         internal int MedbayReach => 16;
         internal int CareReach(Site site) => site==Sites[0] ? 19 : MedbayReach;
         internal int RelayReach => 65;
@@ -393,9 +392,8 @@ namespace Siltline
             string name=f.FreeTowns || !profile.Human ? f.UnitName(profile) : role switch
             {
                 Role.Drone=>"Drone", Role.AntiArmor=>"AT",
-                Role.Engineer=>union?"Crew":"Sappers",
-                Role.Line=>union?"Squad":"Rifles", Role.Scout=>union?"Scout":"Pathfinders",
-                Role.Sniper=>"Sniper", Role.Specialist=>"Specialists", Role.Mortar=>"Mortar",
+                Role.Line=>union?"Squad":"Rifles",
+                Role.Sniper=>"Sniper", Role.Mortar=>"Mortar",
                 Role.Medic=>union?"Medic":"Aid", Role.Guard=>"Gunners",
                 _=>throw new System.ArgumentOutOfRangeException(nameof(role))
             };
@@ -438,8 +436,9 @@ namespace Siltline
             for (int i=0;i<220;i++)
             {
                 float angle=i*2.39996f+.45f;
-                at=origin+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(11+i*.16f);
-                if (!Map.ClearPlot(at,radius) || f.Inbound.Reserved(at,radius)) continue;
+                at=origin+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(System.Math.Sign(f.Side)*(11+i*.16f));
+                if (!Map.ClearPlot(at,radius) || f.Inbound.Reserved(at,radius) || !Map.Routes.Free(at,profile.Travel)) continue;
+                if (profile.Human && !Map.Routes.Reachable(at,Map.Apron(f.Side),Travel.Foot)) continue;
                 bool available=true;
                 foreach (var team in Teams(f.Side))
                 {
@@ -478,7 +477,7 @@ namespace Siltline
                 // middle: test that first, not a whole footprint at each.
                 if (!Map.Size.Inside(p,edge) || !Map.Routes.Free(p,Travel.Foot) || Map.Shore(p) < 1.48f) continue;
                 // Automatic siting favors open plots. A player's explicit plan
-                // can instead ask the crew to clear a wooded footprint.
+                // can clear a wooded footprint when work starts.
                 if (Placement(f,type,p,yaw,clearGrowth:false)!=null) continue;
                 if (defend!=null && type==Works.MGNest)
                 {
@@ -487,7 +486,7 @@ namespace Siltline
                 }
                 if (probe!=null)
                 {
-                    // Don't push a crew onto the exit when the building
+                    // Don't push a unit onto the exit when the building
                     // becomes solid. BlockRect measures from cell centres.
                     var plan=probe.Source.Plan;
                     bool obstructs=false;
@@ -646,8 +645,12 @@ namespace Siltline
         void DamageFreight(Vector2 at)
         {
             foreach (var f in sides)
+            {
+                foreach (var job in f.Works)
+                    if (job.Away(at,job.Dug)<6) job.ResumeAt=Ticks+4*Production.TicksPerSecond;
                 foreach (var post in f.Sites)
                     if (post.Type==Works.Outpost && !post.Lost && DistanceSquared(at,post.Position)<10*10) Jam(post,45);
+            }
             foreach (var f in sides)
             foreach (var site in f.Sites)
             {

@@ -25,19 +25,19 @@ namespace Siltline.Editor
             Require(p.Recovered && p.Health==Condition.Dead && p.Helper==null,"Recovery fixture failed");
         }
 
-        static int EngineerShare(Force f) =>
-            Mathf.CeilToInt((float)f.UnitCost(Role.Engineer)/Profile.Roster[(int)Role.Engineer].Members);
+        static int LineShare(Force f) =>
+            Mathf.CeilToInt((float)f.UnitCost(Role.Line)/Profile.Roster[(int)Role.Line].Members);
 
         static void Relief()
         {
-            var game=new Skirmish(Vale.Load(District.DryHollow));
+            var game=new Skirmish(Vale.Load());
             var f=game.Company;
-            var team=game.StageCheck(1,Role.Engineer,f.Yard+Vector2.right*22);
+            var team=game.StageCheck(1,Role.Line,f.Yard+Vector2.right*22);
             var lost=team.People[1];
             lost.Health=Condition.Dead;
             Recover(game,lost);
             f.Personnel=1;
-            f.Supplies=EngineerShare(f);
+            f.Supplies=LineShare(f);
             Advance(game,60);
             Require(team.ReplacementDue==0,"Ordinary replacement started beyond the assembly area");
 
@@ -85,7 +85,7 @@ namespace Siltline.Editor
             lost.Health=Condition.Dead;
             Recover(game,lost);
             game.Company.Personnel=1;
-            game.Company.Supplies=EngineerShare(game.Company);
+            game.Company.Supplies=LineShare(game.Company);
             Advance(game,80);
             Require(team.ReplacementDue>game.Ticks,"Missing command replacement");
             var acting=team.Leader;
@@ -114,13 +114,13 @@ namespace Siltline.Editor
             lost.Health=Condition.Dead;
             Recover(game,lost);
             game.Company.Personnel=1;
-            game.Company.Supplies=EngineerShare(game.Company);
+            game.Company.Supplies=LineShare(game.Company);
             Advance(game,80);
             Require(team.ReplacementDue>game.Ticks,"Missing muster");
             Advance(game,team.ReplacementDue-game.Ticks-1);
             // Keep the visitor outside the team's close glance and defer its
             // next full scan for one tick. Only the desk report differs.
-            var visitor=game.StageCheck(-1,Role.Scout,game.Company.Yard+Vector2.up*29).Leader;
+            var visitor=game.StageCheck(-1,Role.Line,game.Company.Yard+Vector2.up*29).Leader;
             foreach (var person in game.People) person.NextCheck=game.Ticks+2;
             if (reported)
                 game.Headquarters.Receive(new Sighting(visitor.Key,game.Ticks,"Watch",visitor.Position,visitor.Facing,visitor.Team.Stats),game.Ticks);
@@ -138,7 +138,7 @@ namespace Siltline.Editor
             var first=team.People[2];
             var second=team.People[1];
             game.Company.Personnel=1;
-            game.Company.Supplies=EngineerShare(game.Company);
+            game.Company.Supplies=LineShare(game.Company);
             first.Health=Condition.Dead;
             Recover(game,first);
             Advance(game,80);
@@ -185,7 +185,7 @@ namespace Siltline.Editor
             {
                 var f=forces[i];
                 f.Personnel=2;
-                f.Supplies=2*EngineerShare(f);
+                f.Supplies=2*LineShare(f);
                 var p=lost[i]=game.Sections(f.Side)[0].People[1];
                 p.Experience=63;
                 p.Injuries=2;
@@ -196,7 +196,7 @@ namespace Siltline.Editor
             foreach (var f in forces)
             {
                 var s=game.Sections(f.Side)[0];
-                Require(s.ReplacementDue>game.Ticks && f.Supplies==2*EngineerShare(f) && f.Personnel==2,"No progress or charged early");
+                Require(s.ReplacementDue>game.Ticks && f.Supplies==2*LineShare(f) && f.Personnel==2,"No progress or charged early");
             }
             Advance(game,210); // Before first inbound truck.
             for (int i=0;i<2;++i)
@@ -209,14 +209,14 @@ namespace Siltline.Editor
                 var next=s.People[1];
                 Require(next!=old && next.Key!=old.Key && next.Name!=old.Name && next.Experience==0 &&
                     next.Health==Condition.Fit && old.Health==Condition.Dead,"Reused a dead identity");
-                Require(game.People.Count==count && game.People[old.Key]==next && s.People.Length==4 &&
-                    g.People[1].Key==next.Key && g.Present==4 && g.Dead==0,"World or radio roster out of sync");
+                Require(game.People.Count==count && game.People[old.Key]==next && s.People.Length==6 &&
+                    g.People[1].Key==next.Key && g.Present==6 && g.Dead==0,"World or radio roster out of sync");
                 Require(desk.Fatalities==1 && g.Fallen.Count==1 && g.Fallen[0].Name==old.Name &&
                     g.Fallen[0].Experience==63 && g.Fallen[0].Injuries==2 && g.Fallen[0].Recovered,"Lost service record");
-                Require(f.Supplies==EngineerShare(f) && f.Personnel==1 && s.LastOrder==0 && f.Count==game.OpeningCount,"Wrong debit or forced order");
+                Require(f.Supplies==LineShare(f) && f.Personnel==1 && s.LastOrder==0 && f.Count==game.OpeningCount,"Wrong debit or forced order");
             }
             Advance(game,240);
-            int balance=EngineerShare(game.Company)+DeliverySchedule.Stores;
+            int balance=LineShare(game.Company)+DeliverySchedule.Stores;
             Require(game.Supplies==balance && game.Personnel==1+DeliverySchedule.FirstRecruits,
                 "Full section charged twice");
             var replacement=game.Sections(1)[0].People[1];
@@ -231,7 +231,7 @@ namespace Siltline.Editor
             var casualty=team.People[0];
             casualty.Health=Condition.Dead;
             Recover(blocked,casualty);
-            int share=EngineerShare(blocked.Company);
+            int share=LineShare(blocked.Company);
             blocked.Company.Supplies=share;
             Advance(blocked,70);
             Require(team.ReplacementDue==0,"No personnel");
@@ -255,7 +255,7 @@ namespace Siltline.Editor
             Require(team.ReplacementDue==0 && blocked.Supplies==share && blocked.Personnel==1,"Field replacement");
             foreach (var member in team.People) member.Health=Condition.Dead;
             Advance(blocked,260);
-            Require(team.Wiped && blocked.Groups[0].Dead==4 && blocked.Headquarters.Fatalities==4 &&
+            Require(team.Wiped && blocked.Groups[0].Dead==6 && blocked.Headquarters.Fatalities==6 &&
                 team.People[0]==casualty,"Wiped section revived");
             Relief();
             CommandHandover();

@@ -44,7 +44,7 @@ namespace Siltline.Editor
             foreach (var model in Profile.Roster)
             foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
             {
-                if (!model.Human) continue;
+                if (Profile.Retired(model.Family) || !model.Human) continue;
                 var body=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+model.Model));
                 var baked=new Mesh();
                 try
@@ -143,7 +143,7 @@ namespace Siltline.Editor
                 var kit=PersonalKit.Issue(Role.Line,key,key%6,6);
                 ++loads[(int)kit.Load];
                 Check(PersonalKit.Issue(Role.Medic,key,key%3,3).Load!=FieldLoad.NoPack &&
-                    PersonalKit.Issue(Role.Engineer,key,key%4,4).Load!=FieldLoad.NoPack,
+                    PersonalKit.Issue(Role.Mortar,key,key%3,3).Load!=FieldLoad.NoPack,
                     "missing a role bag");
             }
             Check(loads[0]>1700 && loads[1]>loads[2] && loads[2]>loads[3] && loads[3]>0,
@@ -341,7 +341,7 @@ namespace Siltline.Editor
                     "sloping contact lost the thickness of a joint");
             }
 
-            var body=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/Engineer"));
+            var body=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/Line"));
             try
             {
                 var joints=body.GetComponentsInChildren<Transform>(true);
@@ -363,7 +363,7 @@ namespace Siltline.Editor
                         CheckPatch(at,false);
                     }
                     body.transform.position=at.World(map.Elevation(at));
-                    var sample=FieldView.PreviewFall(body,Role.Engineer,map,prone);
+                    var sample=FieldView.PreviewFall(body,Role.Line,map,prone);
                     sample(0);
                     var startingHeight=hips.position.y;
                     var a=shoulder.localRotation;
@@ -952,7 +952,7 @@ namespace Siltline.Editor
                 var farm=new Structure(game.Structures.Count,"Farm","Orchard",new Vector2(210,211),0,3.6f,
                     game.Map.Routes,game.Map.Yard);
                 game.Map.Structures.Add(farm);
-                var residents=game.StageCheck(1,Role.Scout,farm.Door);
+                var residents=game.StageCheck(1,Role.Sniper,farm.Door);
                 var upstairs=residents.Leader;
                 Check(upstairs.Hold(game.Map,farm,1) && farm.IsRoof(upstairs.Post),"could not enter the terrace");
                 for (int tick=1;tick<=20*Production.TicksPerSecond && !upstairs.AtPost;++tick)
@@ -2144,36 +2144,6 @@ namespace Siltline.Editor
                 "Ordinary injury inherited blast damage");
         }
 
-        static void SnowTracks()
-        {
-            var map=new Battlefield(Vale.Load(District.WhiteBasin));
-            using var snow=new SnowSurface(map);
-            // A belt crosses a patch seam. Compression, lip and stain must
-            // survive another pass in the other direction and a pause.
-            for (int y=32;y<FieldSize.Standard.Height-32;y+=7)
-            {
-                var at=new Vector2(Landscape.Size*3,y);
-                if (map.OnRoad(at) || map.Shore(at)<3 || !map.ClearPlot(at,2) ||
-                    !snow.Stamp(SnowMark.Track,at,Vector2.right,.62f,1.4f)) continue;
-                var a=snow.Sample(at-Vector2.right*.032f);
-                var b=snow.Sample(at+Vector2.right*.032f);
-                Check(a.x>.4f && b.x>.4f && snow.Sample(at+Vector2.up*.39f).y>0,"snow seam or bank missing");
-                snow.Stamp(SnowMark.Blood,at,Vector2.right,.56f,.71f);
-                snow.Stamp(SnowMark.Wheel,at,Vector2.left,.4f,1.1f);
-                var pass=snow.Sample(at);
-                Check(pass.z>.8f && pass.x>=b.x && snow.Sample(at+Vector2.up)==Vector3.zero,
-                    "traffic erased blood or moved undisturbed snow");
-                var foot=at+Vector2.up;
-                Check(FieldView.Tread(map,foot,false)==FoleyTone.Snow &&
-                    snow.Stamp(SnowMark.Boot,foot,Vector2.up,.16f,.33f) && snow.Sample(foot).x>0,
-                    "boot contact failed to compress fresh snow");
-                map.Excavate(at-Vector2.right*4,at+Vector2.right*4);
-                Check(!snow.Stamp(SnowMark.Body,at,Vector2.up,.45f,1),"a body pressed snow through trench boards");
-                return;
-            }
-            Check(false,"no open snow across a patch seam");
-        }
-
         public static void Run()
         {
             Individuals();
@@ -2197,7 +2167,6 @@ namespace Siltline.Editor
             SmokeBreaks(flat,start);
             Kit(flat,start);
             Injuries(flat,start);
-            SnowTracks();
 
             (float distance,float fatigue) Travel(bool run)
             {
@@ -2240,7 +2209,7 @@ namespace Siltline.Editor
                     for (int i=0;i<90;i++) game.Tick();
                     Check(team.LastOrder==group.Issued && team.RunOrder<0 &&
                         Array.TrueForAll(team.People,p=>!p.Running),"run outlived order");
-                    var vehicle=game.Groups[1];
+                    var vehicle=game.Groups[2];
                     Check(game.Move(vehicle,goal,true) && vehicle.Task=="Move","vehicle inherited infantry pace");
                 }
                 else GroundContacts(game.Map,start);

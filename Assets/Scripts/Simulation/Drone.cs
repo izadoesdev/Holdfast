@@ -14,7 +14,7 @@ namespace Siltline
         internal Vector2 DronePoint, PreviousDronePoint;
         internal bool CanScout(int tick)
         {
-            if (Isolated || Safe || Wiped || Work!=null || Garrison!=null || Queue.Count!=0 || !Leader.Mobile)
+            if (Isolated || Safe || Wiped || Garrison!=null || !Leader.Mobile)
                 return false;
             bool hasOperator=false;
             foreach (var p in People)

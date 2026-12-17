@@ -44,7 +44,7 @@ namespace Siltline.Editor
             TrenchArrival();
             Yard(false);
             Yard(true);
-            foreach (var role in new[]{ Role.AFV,Role.Hauler,Role.Mole }) Crossings(role);
+            foreach (var role in new[]{ Role.AFV,Role.Hauler,Role.Tank }) Crossings(role);
         }
 
         // Compare against the original full scan, including both sides of
@@ -270,7 +270,7 @@ namespace Siltline.Editor
                 !nav.Plan(slot,partial,Travel.Foot,path) || path[path.Count-1]!=partial)
                 throw new InvalidOperationException("A walker with no nearby grid centre lost the exit");
 
-            var walker=game.StageCheck(1,Role.Scout,start).Leader;
+            var walker=game.StageCheck(1,Role.Line,start).Leader;
             walker.Position=walker.Previous=start;
             if (!walker.Accept(map,goal,1) || walker.Short) throw new InvalidOperationException("Gate order shortened");
             for (int tick=1;tick<=300 && walker.Walking;tick++)
@@ -363,7 +363,7 @@ namespace Siltline.Editor
         {
             var game=OpenRoad();
             var nav=game.Map.Routes;
-            var walker=game.StageCheck(1,Role.Engineer,Center+Vector2.up*20).Leader;
+            var walker=game.StageCheck(1,Role.Line,Center+Vector2.up*20).Leader;
             var driver=new SupplyRun(Center).Driver;
             nav.Traffic.Add(driver);
             // Two points share a cell at the nose of a parked hauler.
@@ -421,7 +421,7 @@ namespace Siltline.Editor
             // Both ends look open, but changing ends every stride traps them.
             var game=OpenRoad();
             var nav=game.Map.Routes;
-            var walker=game.StageCheck(1,Role.Engineer,Center+Vector2.up*20).Leader;
+            var walker=game.StageCheck(1,Role.Line,Center+Vector2.up*20).Leader;
             var driver=new RoadUser(game.StageCheck(1,Role.Warden,Center).Leader,null);
             var at=Center+new Vector2(-.386f,.309f);
             nav.Traffic.Add(driver);
@@ -450,7 +450,7 @@ namespace Siltline.Editor
         {
             var game=OpenRoad();
             var nav=game.Map.Routes;
-            var crew=game.StageCheck(1,Role.Engineer,Center+Vector2.up*20).People;
+            var crew=game.StageCheck(1,Role.Line,Center+Vector2.up*20).People;
             var driver=new SupplyRun(Center).Driver;
             var goal=Center+Vector2.right*25;
             driver.Begin(Center,Vector2.right,true,goal,1);
@@ -537,7 +537,7 @@ namespace Siltline.Editor
         {
             var game=OpenRoad();
             var nav=game.Map.Routes;
-            var walker=game.StageCheck(1,Role.Engineer,Center+Vector2.up*20).Leader;
+            var walker=game.StageCheck(1,Role.Line,Center+Vector2.up*20).Leader;
             walker.Position=walker.Previous=Center;
             var a=new SupplyRun(Center).Driver;
             var b=new SupplyRun(Center).Driver;

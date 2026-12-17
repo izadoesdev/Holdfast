@@ -204,8 +204,8 @@ namespace Siltline.Editor
         static void Gestures(Vale flat,Vector2 at)
         {
             var map=new Battlefield(flat);
-            var subject=new Section(0,-1,Role.Scout,"Subject",at,-1,map,0).Leader;
-            foreach (var role in new[]{ Role.Scout,Role.Tank })
+            var subject=new Section(0,-1,Role.Line,"Subject",at,-1,map,0).Leader;
+            foreach (var role in new[]{ Role.Line,Role.Tank })
             {
                 var actor=new Section(1,1,role,"Observer",at,-1,map,20).Leader;
                 subject.Position=actor.Position+Vector2.right*6;
@@ -291,7 +291,7 @@ namespace Siltline.Editor
             var game=new Skirmish(flat);
             var actor=game.StageCheck(1,Role.Guard,at).Leader;
             var hidden=game.StageCheck(-1,Role.Line,at+Vector2.right*20);
-            var visible=game.StageCheck(-1,Role.Scout,at+Vector2.up*37);
+            var visible=game.StageCheck(-1,Role.Line,at+Vector2.up*37);
             game.StageCheck(-1,Role.Tank,at+Vector2.right*24);
             game.StageCheck(-1,Role.IFV,at+new Vector2(19,36));
             game.Map.BlockSite(at+Vector2.right*10,5,8);
@@ -864,7 +864,7 @@ namespace Siltline.Editor
             Check(squad.Leader!=launcher && squad.Leader.TargetScore(target,42*42,game.Ticks)==float.MaxValue,
                 "changing leaders created a spare launcher");
 
-            foreach (var role in new[]{Role.IFV,Role.Hauler,Role.Mole,Role.Workshop,Role.Ambulance})
+            foreach (var role in new[]{Role.IFV,Role.Hauler,Role.Ambulance})
             {
                 game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
                 squad=game.StageCheck(1,Role.AntiArmor,at);
@@ -932,12 +932,6 @@ namespace Siltline.Editor
 
         internal static void ShotCandidates(Battlefield map)
         {
-            foreach (var row in map.Layout.bridges)
-            {
-                var span=new Vector2(map.Layout.middle[row],row);
-                var bank=span+Vector2.right*45;
-                SameShot(map,span.World(map.Natural(span)+1),bank.World(map.Natural(bank)+1));
-            }
             foreach (var b in map.Structures)
             {
                 var start=b.ToWorld(new Vector2(-28,-19));
@@ -1088,13 +1082,8 @@ namespace Siltline.Editor
             Check(FieldView.RecordedLaunch(full,null,history)==start,"rocket took another round's departure");
             Check((FieldEffects.RocketPoint(full,.25f)-FieldEffects.RocketPoint(cut,.5f)).magnitude<.01f,
                 "rocket regained lift after clipping");
-            // Flattening the valley leaves the bridge deck above the riverbed.
             ShotPath Descend(Vector3 origin) => ShotPath.First(map,origin,origin+Vector3.right*40-Vector3.up*2,true);
-            var bridge=Descend(start);
             var landing=Descend(start+Vector3.forward*5);
-            Check(bridge.Ground && bridge.Time<landing.Time && bridge.Point.y>0 && bridge.Point.y<Battlefield.DeckHeight &&
-                !map.Bridge(bridge.Point.Ground()-Vector2.right*.01f) && map.Bridge(bridge.Point.Ground()+Vector2.right*.01f),
-                "descending rocket missed the raised bridge edge");
             Check(!landing.Passed && landing.Ground && Mathf.Abs(landing.Point.y)<.01f &&
                 landing.Point.x>start.x+30,"missed rocket landed before descending");
 
@@ -1766,8 +1755,6 @@ namespace Siltline.Editor
 
         static void InterveningHull(Vale flat,Vector2 at)
         {
-            // Flattening Alder leaves its river. Keep the entire lane on the west bank
-            // so the first movement tick cannot push the target off the firing line.
             at-=Vector2.right*14;
             foreach (bool wreck in new[]{false,true})
             foreach (bool clear in new[]{false,true})
@@ -1902,7 +1889,7 @@ namespace Siltline.Editor
         {
             foreach (var profile in Profile.Orders)
             {
-                if (profile.Human || Profile.Armored(profile.Family)) continue;
+                if (Profile.Retired(profile.Family) || profile.Human || Profile.Armored(profile.Family)) continue;
                 var game=new Skirmish(flat);
                 game.StageEncounter(0);
                 var crew=game.StageCheck(1,Role.AntiArmor,at);
@@ -2508,7 +2495,7 @@ namespace Siltline.Editor
                 var house=new Structure(game.Structures.Count,"PostOffice",null,new Vector2(210,211),31,5,
                     map.Routes,map.Yard);
                 map.Structures.Add(house);
-                var guard=game.StageCheck(-1,Role.Scout,house.Door).Leader;
+                var guard=game.StageCheck(-1,Role.Sniper,house.Door).Leader;
                 guard.Previous=guard.Position=house.Door;
                 Check(guard.Hold(map,house,1),"missing terrace lookout");
                 for (int i=1;!guard.AtPost && i<=400;i++) guard.Step(map,i);
@@ -2635,7 +2622,7 @@ namespace Siltline.Editor
                 var house=roof ? new Structure(game.Structures.Count,"PostOffice",null,new Vector2(210,211),31,5,
                     map.Routes,map.Yard) : game.Structures[0];
                 if (roof) map.Structures.Add(house);
-                var guard=game.StageCheck(-1,roof ? Role.Scout : Role.Line,house.Door).Leader;
+                var guard=game.StageCheck(-1,roof ? Role.Sniper : Role.Line,house.Door).Leader;
                 guard.Previous=guard.Position=house.Door;
                 Check(guard.Hold(map,house,1),"missing grenade lookout");
                 int tick=0;
@@ -2808,7 +2795,7 @@ namespace Siltline.Editor
                 Check(guard.AtPost,"guard did not reach the nest");
                 foreach (var team in game.Teams(-1)) team.Isolated=true;
                 // The open rear gives a witness outside the warning radius a view of both landings.
-                var witness=game.StageCheck(-1,Role.Scout,nest.Center-Vector2.up*7);
+                var witness=game.StageCheck(-1,Role.Line,nest.Center-Vector2.up*7);
                 var from=nest.Center-Vector2.up*16;
                 var first=game.StageCheck(1,Role.Line,from).Leader;
                 var other=game.StageCheck(1,Role.Line,from).Leader;
@@ -3737,8 +3724,8 @@ namespace Siltline.Editor
             var squad=game.StageCheck(1,Role.Line,at);
             foreach (var p in squad.People) StartLeg(game.Map,p,p.Position);
             var watcher=squad.People[1];
-            var contact=game.StageCheck(-1,Role.Scout,at+Vector2.up*30).Leader;
-            watcher.See(new Sighting(contact.Key,0,"Scout",contact.Position,Vector2.down,Role.Scout));
+            var contact=game.StageCheck(-1,Role.Line,at+Vector2.up*30).Leader;
+            watcher.See(new Sighting(contact.Key,0,"Scout",contact.Position,Vector2.down,Role.Line));
             watcher.Acquire(contact,0);
             game.Tick();
             Check(squad.Overwatch && squad.Bound==watcher.Slot%2,"lost the only observer on handover");
@@ -3790,7 +3777,7 @@ namespace Siltline.Editor
             Check(!a.Walking && a.Position==at,"did not leave cover on command");
             for (int t=316;t<=340;t++)
             {
-                a.See(new Sighting(66,t,"Scout",contact,Vector2.left,Role.Scout));
+                a.See(new Sighting(66,t,"Scout",contact,Vector2.left,Role.Line));
                 a.Step(map,t);
                 Check(a.Position==at && !a.Walking,"a sighting moved a stationary post");
             }
@@ -3889,7 +3876,7 @@ namespace Siltline.Editor
         static void Rendezvous(Vale flat,Vector2 at)
         {
             var map=new Battlefield(flat);
-            var patient=new Section(0,1,Role.Scout,"Walker",at,-1,map,30).Leader;
+            var patient=new Section(0,1,Role.Line,"Walker",at,-1,map,30).Leader;
             var medic=new Section(1,1,Role.Medic,"Support",at-Vector2.up*3,-1,map,40).Leader;
             StartLeg(map,patient,at);
             patient.Health=Condition.Injured;
@@ -3926,7 +3913,7 @@ namespace Siltline.Editor
                 game.StageEncounter(0);
                 var at=game.Company.Yard+new Vector2(9,-12);
                 var team=helperFirst ? game.StageCheck(1,Role.Line,at+Vector2.right*6) : null;
-                var patient=game.StageCheck(1,Role.Scout,at).Leader;
+                var patient=game.StageCheck(1,Role.Line,at).Leader;
                 team??=game.StageCheck(1,Role.Line,at+Vector2.right*6);
                 var helper=Array.Find(team.People,p=>p.Kit.Carried==Special.Dressing);
                 helper.Position=helper.Goal=at+Vector2.right;
@@ -4132,7 +4119,7 @@ namespace Siltline.Editor
                 // A long detour occupies the search queue. The medic needs only
                 // the short trip around the end of the same wall.
                 nav.Wall(at+new Vector2(5,-240),at+new Vector2(5,1));
-                var walker=game.StageCheck(1,Role.Scout,at-Vector2.up*120).Leader;
+                var walker=game.StageCheck(1,Role.Line,at-Vector2.up*120).Leader;
                 Check(walker.Accept(game.Map,walker.Position+Vector2.right*10,walker.LastOrder),"detour refused");
 
                 var team=game.StageCheck(1,Role.Medic,at);

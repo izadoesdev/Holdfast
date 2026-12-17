@@ -193,7 +193,7 @@ namespace Siltline
             if (range<MortarMinimum) return tooClose;
             if (range>MortarMaximum) return "Out of range";
             var s=Team(g);
-            if (s.Garrison!=null && !InRing(s) || s.Work!=null) return "Leave the building or the work first";
+            if (s.Garrison!=null && !InRing(s)) return "Leave the building first";
             return null;
         }
 
@@ -331,7 +331,7 @@ namespace Siltline
             foreach (var p in s.People)
                 marching|=p.Mobile && p.Walking && p.Duty!=Duty.SeekingShelter &&
                     (s.LaidAt<0 || (p.Destination-s.Baseplate).sqrMagnitude>16);
-            if (marching || s.Garrison!=null && !InRing(s) || s.Work!=null)
+            if (marching || s.Garrison!=null && !InRing(s))
             {
                 // March order: the tube comes off the baseplate and the mission ends.
                 s.LaidAt=-1;

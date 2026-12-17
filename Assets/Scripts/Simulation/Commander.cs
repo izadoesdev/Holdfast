@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    public enum Directive { Move, Garrison, Build, Line, Recruit, ExpandFleet, Base }
+    public enum Directive { Move, Garrison, Build, Line, Recruit, ExpandFleet, Base, Refit }
 
     // How the resident commander went about an operation: an advance to one
     // of its own checkpoints, or against an enemy objective by a direct
@@ -68,6 +68,8 @@ namespace Siltline
 
         public static Direction Build(Works type, Vector2 near, float yaw) =>
             new Direction(Directive.Build,type,default,near,yaw,null,"Build "+Blueprint.Of(type).Name.ToLowerInvariant());
+        internal static Direction Refit(Works type,Structure house) =>
+            new Direction(Directive.Refit,type,default,house.Center,0,null,Blueprint.Of(type).Name,house.Id);
         public static Direction Line(Works type, List<Vector2> path) =>
             new Direction(Directive.Line,type,default,path[0],0,path,"Lay "+Blueprint.Of(type).Name.ToLowerInvariant());
         public static Direction Recruit(Role role) => new Direction(Directive.Recruit,default,role,default,0,null,"Recruit");
@@ -98,7 +100,7 @@ namespace Siltline
         }
 
         static Step OpeningTrench => new(Works.Trench,36,0,.7f,0,18);
-        // Open ground needs no building programme. Crews can dig for free
+        // Open ground needs no building programme. Dig for free
         // while the first recruits deploy, then respond to actual shortages.
         static readonly Step[] openProgram = { OpeningTrench };
         static readonly Step[] baseProgram =
@@ -124,7 +126,7 @@ namespace Siltline
         readonly HashSet<int> assault = new HashSet<int>();
         readonly Dictionary<int,int> recovering=new();
         readonly HashSet<int> lightDuty=new();
-        enum Service { Freight, Reload, Aid, Recovery, Workshop, Relay, Standby }
+        enum Service { Freight, Reload, Aid, Recovery, Relay, Standby }
         readonly struct Request
         {
             public readonly Service Kind;
@@ -157,7 +159,7 @@ namespace Siltline
         readonly List<Group> responders=new();
         readonly HashSet<int> assigned=new();
         readonly Dictionary<int,Group> supplied=new();
-        int nextService, fieldPatients, fieldShortages, nextExpansion, workSince=-1;
+        int nextService, fieldPatients, fieldShortages, nextExpansion;
         bool expandingServices;
         readonly int[] fortifyAfter;
         int fortifying=-1;
@@ -644,7 +646,7 @@ namespace Siltline
                     if (role==g.Role || g.Ready) ++roster[(int)role];
                 }
                 if (g.Ready && !g.Busy && g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry &&
-                    (g.Role is Role.Hauler or Role.Workshop or Role.Ambulance or Role.Medic ||
+                    (g.Role is Role.Hauler or Role.Ambulance or Role.Medic ||
                      (g.Role is Role.IFV or Role.AFV) && g.Id!=escort))
                     responders.Add(g);
                 if (g.ReportedAt<0 || tick-g.ReportedAt>=240) continue;
@@ -825,9 +827,6 @@ namespace Siltline
                 var dir=best>1?(g.Position-source.Position).normalized:ahead;
                 Serve(g,run,new Request(Service.Reload,source.Position+dir*(source.Plan.Yard+4),120));
             }
-            foreach (var w in own.Works)
-                if (w.Total-w.Done>=12)
-                    requests.Add(new Request(Service.Workshop,w.Start,w.Workers>0?80:60));
             if (requests.Count>1) requests.Sort(byPriority);
             foreach (var request in requests)
             {
@@ -849,7 +848,6 @@ namespace Siltline
                     bool fits=request.Kind switch
                     {
                         Service.Freight=>g.Stats.Cargo>0,
-                        Service.Workshop=>g.Role==Role.Workshop,
                         Service.Relay=>g.Role==Role.AFV,
                         Service.Recovery=>g.Role==Role.Medic,
                         _=>g.Role is Role.Ambulance or Role.Medic
@@ -873,7 +871,7 @@ namespace Siltline
             {
                 if (assigned.Contains(g.Id)) continue;
                 var run=runs[g.Id];
-                if (secured==0 || g.Role==Role.Workshop || Profile.Armored(g.Role)) { run.Active=false; continue; }
+                if (secured==0 || Profile.Armored(g.Role)) { run.Active=false; continue; }
                 var at=Frontier-ahead*12+side*(g.Role==Role.Hauler?8:g.Role==Role.Medic?-8:0);
                 if (run.Retry<=now || (at-run.FailedAt).sqrMagnitude>=16*16)
                     Serve(g,run,new Request(Service.Standby,at,0));
@@ -920,11 +918,9 @@ namespace Siltline
             // Keep the recipient as the progress reference, but park clear
             // of the patient or vehicle and inside service range.
             if (park) ParkBeside(g,request.At,out goal);
-            if (request.Kind==Service.Workshop) goal+=(g.Position-goal).normalized*9;
             if (request.Kind==Service.Relay) goal+=(home-goal).normalized*9;
             string reason=request.Kind switch
             {
-                Service.Workshop=>"Assist construction",
                 Service.Freight=>"Deliver stores",
                 Service.Reload=>"Collect stores",
                 Service.Relay=>"Extend service link",
@@ -1003,7 +999,7 @@ namespace Siltline
             return choice;
         }
 
-        // A completed outpost lets builders return after the marching
+        // A completed outpost retains coverage after the marching
         // sections have moved on. Keep the new FOB within trench-link reach.
         Vector2 ForwardSite()
         {
@@ -1026,7 +1022,7 @@ namespace Siltline
             at=own.Sites[0].Lost ? own.Depot.Position : home;
             next=default;
             // Town works can be lost after the programme moves on. Only a
-            // completed site advances these steps, never a crew booking.
+            // completed site advances these steps, never a booking.
             for (int i=program==townProgram ? 0 : step;i<program.Length;i++)
             {
                 next=program[i];
@@ -1056,29 +1052,38 @@ namespace Siltline
             return false;
         }
 
-        // Automatic dispatch normally leaves rifle sections alone. If a lost
-        // base also took the last crew slot, they can build its replacement.
-        internal Group SpareBuilder(CommandPost reports,int tick,Vector2 point)
+        // Only act on a recent report from our garrison. Reserve the next
+        // combat purchase before spending on a repair or a local service.
+        bool Refit(Role? reserve,int casualties,bool full)
         {
-            if (towns.Count==0) return null;
-            foreach (var job in own.Queue)
-                if (job.Role is Role.Engineer or Role.Specialist) return null;
-            if (own.Count+own.Reserved<own.Slots && ReinforcementBase()>=0 && own.Offers(Role.Engineer) &&
-                own.Personnel>=Profile.Roster[(int)Role.Engineer].Personnel && own.Supplies>=own.UnitCost(Role.Engineer)) return null;
-            Group best=null;
-            float nearest=float.PositiveInfinity;
-            foreach (var g in reports.Units)
+            if (own.Works.Count!=0 || now<nextExpansion) return false;
+            float cash=own.Supplies-(reserve is Role role ? own.UnitCost(role) : 0);
+            int staff=own.Personnel-(reserve is Role need ? Profile.Roster[(int)need].Personnel : 0);
+            foreach (var g in desk.Units)
             {
-                if (g.Role is Role.Engineer or Role.Specialist && g.Ready && g.Party<0) return null;
-                if (g.Role is not (Role.Line or Role.Guard) || g.Pending || g.EnRoute || g.Entry.Active ||
-                    !CanRelieve(g,tick) || NeedsRest(g) || g.UnderFire || g.Contact || g.RecentFire(tick) ||
-                    g.Posted && !ReportedTask(g,out _) || UnrelievedTown(g,reports,tick)>=0) continue;
-                float distance=(g.Position-point).sqrMagnitude;
-                if (distance>=nearest) continue;
-                best=g;
-                nearest=distance;
+                if (!g.Ready || g.Garrison<0 || g.Garrison>=buildings.Count || g.Entry.Active ||
+                    g.ReportedAt<0 || now-g.ReportedAt>=CommandPost.Expiry || Engaged(g,now)) continue;
+                var house=buildings[g.Garrison];
+                if (house.Collapsed || house.BuiltBy!=0 && house.BuiltBy!=own.Side) continue;
+                Works type;
+                if (house.Stage>0) type=Works.Fortify;
+                else if (house.CanAdapt && house.Service==null && staff>0)
+                {
+                    if (casualties>0 && !Ready(Works.Clinic)) type=Works.Clinic;
+                    else if (full && own.Slots<20) type=Works.Bunkhouse;
+                    else if (fieldShortages>0 && !Ready(Works.Depot)) type=Works.Depot;
+                    else if (!Ready(Works.Relay) && !AtHome(house.Center)) type=Works.Relay;
+                    else continue;
+                }
+                else continue;
+                var plan=Blueprint.Of(type);
+                if (cash<(plan.Adaptable ? plan.ConversionCost : plan.Cost) ||
+                    FailedSite(type) is Vector2 failed && (house.Center-failed).sqrMagnitude<1) continue;
+                expandingServices=true;
+                Orders.Add(Direction.Refit(type,house));
+                return true;
             }
-            return best;
+            return false;
         }
 
         Direction BuildOrder(Works type,Vector2 at)
@@ -1101,12 +1106,6 @@ namespace Siltline
         {
             int cost=Blueprint.Of(Works.MGNest).Cost;
             if (own.Works.Count!=0 || own.Supplies<cost+(reserve is Role role ? own.UnitCost(role) : 0)) return false;
-            bool builder=false;
-            foreach (var g in desk.Units)
-                if (g.Role is Role.Engineer or Role.Specialist && g.Ready && g.Party<0 && !g.Busy &&
-                    g.ReportedAt>=0 && now-g.ReportedAt<CommandPost.Expiry && g.AvailableForWork(now) && !Engaged(g,now))
-                { builder=true; break; }
-            if (!builder && SpareBuilder(desk,now,home)==null) return false;
             var enemy=own.Size.Mirror(home);
             int choice=-1;
             var best=(int.MaxValue,float.PositiveInfinity);
@@ -1144,8 +1143,7 @@ namespace Siltline
         // replacement buildings. Never count a queued building as operational.
         bool ExpandServices(float minutes,bool full,bool hasArmour)
         {
-            if (now<nextExpansion || own.Works.Count!=0 ||
-                roster[(int)Role.Engineer]==0 && SpareBuilder(desk,now,home)==null) return false;
+            if (now<nextExpansion || own.Works.Count!=0) return false;
             Works type;
             var anchor=home;
             if (full && own.Slots<20) type=Works.Bunkhouse;
@@ -1170,7 +1168,7 @@ namespace Siltline
             bool expanding=false;
             foreach (var job in own.Queue)
                 if (job.Fleet) expanding=true; else ++roster[(int)job.Role];
-            int line=roster[(int)Role.Line], guard=roster[(int)Role.Guard], crews=roster[(int)Role.Engineer];
+            int line=roster[(int)Role.Line], guard=roster[(int)Role.Guard];
             int medic=roster[(int)Role.Medic], atTeams=roster[(int)Role.AntiArmor];
             bool full=own.Count+own.Reserved>=own.Slots;
             int depot=ReinforcementBase();
@@ -1180,12 +1178,9 @@ namespace Siltline
             // Save across deliveries. If the main yard is lost, use the remaining stock.
             bool Eligible(Role role) => own.Offers(role) && tick>=purchaseAfter[(int)role] &&
                 (!own.Sites[0].Lost || own.Personnel>=Profile.Roster[(int)role].Personnel && own.Supplies>=own.UnitCost(role));
-            if (own.Works.Count==0) workSince=-1;
-            else if (workSince<0) workSince=tick;
-            bool backlogWork=own.Works.Count>=2 || workSince>=0 && tick-workSince>=900;
             // Field a carrier before saving for heavier armour.
             Role? vehicle=null;
-            if (towns.Count==0 && canOrder && line>=2 && crews>0 && guard>0)
+            if (towns.Count==0 && canOrder && line>=2 && guard>0)
             {
                 foreach (var role in vehicleMix)
                 {
@@ -1209,11 +1204,10 @@ namespace Siltline
             {
                 if (fieldShortages>0) Need(Role.Hauler);
                 if (fieldPatients>0 && medic>0) Need(Role.Ambulance);
-                if (lateSupport && backlogWork) Need(Role.Workshop);
             }
             bool townMatch=towns.Count>0;
-            int posts=line+guard+atTeams+roster[(int)Role.Sniper]+roster[(int)Role.Scout];
-            if (canOrder && crews>0)
+            int posts=line+guard+atTeams+roster[(int)Role.Sniper];
+            if (canOrder)
             {
                 if (sawArmor>0) Need(Role.AntiArmor);
                 // The first truck staffs a full squad. Preserve the next loads
@@ -1223,11 +1217,7 @@ namespace Siltline
                 Need(Role.Guard);
                 if (townMatch)
                 {
-                    if (posts<=towns.Count)
-                    {
-                        Need(Role.Scout);
-                        Need(Role.Line,line+1);
-                    }
+                    if (posts<=towns.Count) Need(Role.Line,line+1);
                     Need(Role.AFV);
                     if (fieldPatients>0) Need(Role.Medic);
                     if (sawArmor>0) Need(Role.Tank);
@@ -1263,13 +1253,14 @@ namespace Siltline
             int budget=due ? Mathf.Max(Skirmish.Price(next.Type,next.Span*1.3f),Mathf.CeilToInt(next.Supplies)) : 0;
             // Keep digging and building defences with surplus stores while recruits arrive.
             bool build=due && room && !needsPost && (reserve is not Role unit || next.Type==Works.Trench ||
-                next.Type==Works.ForwardBase && sawArmor==0 && crews>0 ||
+                next.Type==Works.ForwardBase && sawArmor==0 ||
                 Blueprint.Of(next.Type).Staff==0 && own.Supplies>=budget+own.UnitCost(unit));
             if (needsPost && tick>=buildRetry && room && own.Supplies>=Blueprint.Of(PostType).Cost)
             {
                 placingPost=true;
                 Orders.Add(BuildOrder(PostType,objective+side*7));
             }
+            else if (room && !build && !needsPost && Refit(reserve,casualties,full)) { }
             else if (retry && casualties>=3 && own.Works.Count==0 && !Ready(Works.Clinic) && own.Supplies>=Blueprint.Of(Works.Clinic).Cost &&
                 own.Personnel>=Blueprint.Of(Works.Clinic).Staff+(own.OpenCountry ? Profile.Roster[(int)Role.Line].Personnel : 0))
             {
@@ -1282,7 +1273,6 @@ namespace Siltline
             // A gun pit costs no recruits. Keep the next unit's full price
             // aside even when its personnel are still on the next truck.
             else if (townMatch && !build && tick>=retryConstruction && TownWorks(reserve)) { }
-            // One new job at a time, so the crews aren't spread thin.
             else if (build && own.Supplies>=budget && own.Personnel>=Blueprint.Of(next.Type).Staff)
             {
                 fortifying=flag;
@@ -1296,16 +1286,17 @@ namespace Siltline
             foreach (var order in Orders)
             {
                 var plan=Blueprint.Of(order.Type);
-                cash-=Skirmish.Price(order.Type,plan.Line ? Vector2.Distance(order.Path[0],order.Path[1])*1.3f : 0);
-                staff-=plan.Staff;
+                bool converting=order.Kind==Directive.Refit && plan.Adaptable;
+                cash-=converting ? plan.ConversionCost : Skirmish.Price(order.Type,plan.Line ? Vector2.Distance(order.Path[0],order.Path[1])*1.3f : 0);
+                staff-=converting ? 1 : plan.Staff;
             }
             if (needsPost && !placingPost) cash-=Blueprint.Of(PostType).Cost;
-            else if (build && (townMatch || line>=2) && crews>0 && Orders.Count==0)
+            else if (build && (townMatch || line>=2) && Orders.Count==0)
             {
                 cash-=budget;
                 staff-=Blueprint.Of(next.Type).Staff;
             }
-            if (!saveForUnit && !expanding && crews>0 && casualties<2 && shortages==0 &&
+            if (!saveForUnit && !expanding && casualties<2 && shortages==0 &&
                 own.QueueDepth(own.Sites[0])<Production.QueueLimit &&
                 tick>=purchaseAfter[(int)Role.Hauler] && !own.Sites[0].Lost && !own.Inbound.FleetFull &&
                 minutes>=5*own.Inbound.Fleet && staff>=Profile.Roster[(int)Role.Line].Personnel &&
@@ -1324,10 +1315,6 @@ namespace Siltline
                 best=score;
                 recruit=role;
             }
-            if (crews==0) Offer(Role.Engineer,150);
-            else if (minutes>=6 && backlogWork && crews<2 && hasArmour && vehicle is not Role.Warden)
-                Offer(Role.Engineer,122);
-            if (!own.OpenCountry && roster[(int)Role.Mole]==0 && own.Works.Exists(w=>w.Type==Works.Trench)) Offer(Role.Mole,130);
             if (casualties>=2 && medic<1) Offer(Role.Medic,135);
             if (fieldPatients>=3 && medic==1) Offer(Role.Medic,128);
             if (atTeams<Mathf.Min(2,(sawArmor+1)/2)) Offer(Role.AntiArmor,townMatch?145:125-18*atTeams);
@@ -1339,8 +1326,6 @@ namespace Siltline
             if (shortages>0 && roster[(int)Role.Hauler]==0) Offer(Role.Hauler,100);
             if (guard==1 && minutes>=8 && (!townMatch || posts<=towns.Count)) Offer(Role.Guard,78);
             if (line>=2 && medic==0 && (casualties>0 || hasArmour)) Offer(Role.Medic,68+Mathf.Min(30,casualties*4));
-            // A second crew needs a backlog. A timer alone used to consume a scarce slot.
-            if (!own.OpenCountry && crews<2 && backlogWork && minutes>5) Offer(Role.Engineer,46);
             if (recruit.HasValue)
             {
                 if (Profile.Armored(recruit.Value) && now<retryArmourExit && own.Sites[depot]==blockedArmourExit)
@@ -2193,9 +2178,7 @@ namespace Siltline
                     if (g.Purpose==MovePurpose.DefendBase) { ++pendingDefenders; pendingMembers+=g.Present; }
                     continue;
                 }
-                // Leave standby workers to Dispatch; a move would revoke their
-                // availability for the next construction order.
-                if (g.Role is Role.Mole or Role.Engineer or Role.Specialist or Role.Hauler or Role.Workshop or Role.Ambulance) continue;
+                if (g.Role is Role.Hauler or Role.Ambulance || Profile.Retired(g.Role)) continue;
                 if (g.Role==Role.Medic && OnDuty(g)) continue;
                 bool casualties=NeedsRest(g);
                 bool low=g.LowAmmo;
@@ -2428,7 +2411,7 @@ namespace Siltline
                     foreach (var group in reports.Units)
                     {
                         if (!group.Ready || group.Party>=0 || !group.Stats.Human ||
-                            group.Role is Role.Medic or Role.Engineer || group.ReportedAt<0 ||
+                            group.Role==Role.Medic || group.ReportedAt<0 ||
                             tick-group.ReportedAt>=CommandPost.Expiry || recovering.ContainsKey(group.Id)) continue;
                         float d=(vehicle.Position-group.Position).sqrMagnitude;
                         if (d>=distanceSquared) continue;
@@ -2678,8 +2661,7 @@ namespace Siltline
                 Task(g,new Direction(g.Id,point,"Consolidate"),tick,400);
             }
             // Give a quiet checkpoint at least 20 seconds to settle.
-            // Leave builders to finish the post after a minute, even on
-            // the first leg, where they may still be walking from home.
+            // A blocked fortification must not hold the advance indefinitely.
             if (guard!=null && waiting==0 && tick-arrived>=400 &&
                 (CheckpointReady() || tick-arrived>=1200) && !approach.HasValue && Recent(reports,objective,tick)==0)
             {

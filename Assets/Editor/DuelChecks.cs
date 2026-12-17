@@ -219,7 +219,7 @@ namespace Siltline.Editor
                         if (!team.Stats.Human || team.Party>=0 || team.Wiped || team.Safe) continue;
                         while (trips.Count<=j) trips.Add(new Trip { Target=-1,Previous=-1,Pressed=-1000 });
                         var trip=trips[j];
-                        bool fighter=team.Role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper or Role.Scout;
+                        bool fighter=team.Role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper;
                         if (fighter)
                             foreach (var p in team.People)
                                 if (p.Mobile && p.UnderFire(now)) { trip.Pressed=now; break; }
@@ -383,7 +383,7 @@ namespace Siltline.Editor
             string suite=Environment.GetEnvironmentVariable("SILTLINE_JEV_BATCH");
             var modeSetting=Setting("MODE",BattleMode.TownControl);
             var levelSetting=Setting("LEVEL",Difficulty.Veteran);
-            if (suite==null || suite=="0") return Play(root,guided,replay,Setting("MAP",District.Alder),
+            if (suite==null || suite=="0") return Play(root,guided,replay,Setting("MAP",District.RedSalt),
                 modeSetting,levelSetting,out _);
             var modes=suite switch
             {
@@ -396,8 +396,8 @@ namespace Siltline.Editor
             int count=0, wins=0, unfinished=0;
             foreach (var mode in modes)
             foreach (var level in levels)
-            foreach (District map in Enum.GetValues(typeof(District)))
             {
+                const District map=District.RedSalt;
                 var folder=Path.Combine(root,$"{mode}-{level}-{map}");
                 string line=Play(folder,guided,replay,map,mode,level,out int winner);
                 Debug.Log("JEV result "+line);
@@ -436,7 +436,7 @@ namespace Siltline.Editor
             if (guided && mode!=BattleMode.TownControl)
                 throw new InvalidOperationException("Jev guidance requires Town Control");
             int offset=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_SEED_OFFSET")??"0");
-            int seed=checked(new[]{17,43,89,137}[(int)map]+offset);
+            int seed=checked(17+offset);
             int supplies=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_SUPPLIES")??"100");
             if (supplies is not (100 or 200 or 300)) throw new InvalidOperationException("Invalid starting supplies");
             int target=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_TARGET")??Town.Short.ToString());

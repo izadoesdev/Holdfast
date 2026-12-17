@@ -61,7 +61,7 @@ namespace Siltline.Editor
         {
             var sill=new FieldView.StepRun(room,room.Doorway,0,0,0);
             var edge=room.Doorway-sill.Along*sill.Distance;
-            var yard=map.Layout.Winter ? FoleyTone.Snow : FoleyTone.Turf;
+            var yard=FoleyTone.Turf;
             sill.Floor(0,out bool firstStep);
             Check(firstStep,room.Model+" treated the leading edge as yard");
 
@@ -189,11 +189,9 @@ namespace Siltline.Editor
             House(map.Structures[1]);
             Doorway(map,map.Structures[0]);
             Doorway(map,map.Structures[2]);
-            int bridge=layout.bridges[0];
             var trench=map.Structures[0].Door;
             map.Excavate(trench-Vector2.right,trench+Vector2.right);
-            Check(FieldView.Tread(map,new Vector2(layout.middle[bridge],bridge),false)==FoleyTone.Boards &&
-                FieldView.Tread(map,trench,false)==FoleyTone.Boards,"bridge or trench lost its boards");
+            Check(FieldView.Tread(map,trench,false)==FoleyTone.Boards,"trench lost its boards");
             var terrace=new Structure(map.Structures.Count,"Mill","Terrace",new Vector2(210,211),32,3.6f,map.Routes);
             var mid=terrace.ToWorld(new Vector2(-.26f,.875f));
             var lower=new FieldView.StepRun(terrace,mid,Structure.Upstairs*.5f,0,0);

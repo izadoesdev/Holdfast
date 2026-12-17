@@ -57,8 +57,7 @@ namespace Siltline.Editor
             if (game.Resident.Orders.Exists(d=>d.Kind!=Directive.Move && d.Kind!=Directive.Garrison))
                 throw new InvalidOperationException("Urgent review retained spending orders");
 
-            // The opening builders have no movement orders. Give the desk
-            // a responder and observe its acknowledgement through the radio.
+            // Give the desk a fresh responder and observe the radio acknowledgement.
             game.Rival.Personnel+=Profile.Roster[(int)Role.Line].Personnel;
             game.Rival.Supplies+=game.Rival.UnitCost(Role.Line);
             string error=game.Deploy(game.Rival,Role.Line,out var team);
@@ -91,10 +90,12 @@ namespace Siltline.Editor
 
         static void RidgeContacts()
         {
-            var layout=Vale.Load(District.WhiteBasin);
+            var layout=Vale.Load();
             layout.props=Array.Empty<Vale.Prop>();
             Array.Clear(layout.levels,0,layout.levels.Length);
-            // A four-metre crest slopes down to West Spur.
+            // Keep the opening patrol out of sight of the test ridge.
+            layout.home=new Vector2(500,80);
+            // A four-metre crest slopes down to the flag.
             for (int z=76;z<=156;z++)
             for (int x=98;x<=118;x++)
                 layout.levels[z*(FieldSize.Standard.Width+1)+x]=10*(40-Math.Abs(z-116));
@@ -105,7 +106,7 @@ namespace Siltline.Editor
             layout.levels[221*(FieldSize.Standard.Width+1)+60]=400;
             var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl,versus:true));
             var map=game.Map;
-            var town=game.Towns[1].Center;
+            var town=new Vector2(110,156);
             var crest=town-Vector2.up*40;
             map.Excavate(crest-Vector2.right*8,crest+Vector2.right*8);
             float eye=Profile.Roster[(int)Role.Line].Eye;
@@ -403,39 +404,17 @@ namespace Siltline.Editor
             {
                 f.Personnel=1;
                 var type=f==winner ? Works.Relay : Works.Clinic;
-                if (game.Adapt(house,type,new[]{game.Desk(f.Side).Units[0]},side:f.Side) is string error)
+                game.StageCheck(f.Side,Role.Hauler,house.Center+Vector2.right*(20*f.Side));
+                if (game.Adapt(house,type,side:f.Side) is string error)
                     throw new InvalidOperationException(error);
             }
 
-            // Deliver both orders, then put the leaders at opposite walls. Neither
-            // enters the house, so occupancy alone cannot settle the two claims.
-            while (game.Ticks<Production.TicksPerSecond &&
-                (game.Groups[0].Pending || game.ResidentDesk.Units[0].Pending))
-                game.Tick();
-            foreach (var f in forces)
-            {
-                var crew=game.Teams(f.Side)[0];
-                if (crew.Work!=f.Works[0]) throw new InvalidOperationException("Conversion order never arrived");
-                crew.Leader.Position=house.ToWorld(Vector2.up*(f.Side*crew.Work.Reach));
-                crew.Leader.EndApproach(game.Map);
-            }
             game.Tick();
             var opening=winner.Works[0];
             var cancelled=loser.Works[0];
             if (house.Side!=0 || opening.Done<=0 || cancelled.Done<=0)
-                throw new InvalidOperationException("Both crews must be working outside the neutral house");
+                throw new InvalidOperationException("Both sides must have a claim on the neutral house");
 
-            // A second crew is still on the radio. A third queued this job
-            // behind an unrelated order after a failed approach.
-            var pending=desk.Units[game.StageCheck(loser.Side,Role.Line,loser.Yard).Id];
-            var reserve=game.StageCheck(loser.Side,Role.Engineer,loser.Yard);
-            var queued=desk.Units[reserve.Id];
-            reserve.RetryAt=new() { [cancelled]=game.Ticks+60*Production.TicksPerSecond };
-            if (!game.Help(cancelled,new[]{pending},false) || pending.PendingWork!=cancelled ||
-                game.Fortify(game.Structures[1],queued,side:loser.Side)!=null ||
-                !game.Help(cancelled,new[]{queued},true) || !reserve.Queue.Contains(cancelled))
-                throw new InvalidOperationException("Could not stage pending and queued conversion orders");
-            var fortification=queued.PendingWork;
             opening.Done=opening.Total-Skirmish.Step*.5f;
             cancelled.Done=cancelled.Total*.5f;
             float supplies=loser.Supplies+cancelled.CancellationRefund;
@@ -448,13 +427,8 @@ namespace Siltline.Editor
             if (site==null || site.Side!=first || site.Type!=opening.Type || site.Host!=house || site.Seen ||
                 !winner.Sites.Contains(site) || winner.Works.Contains(opening) || loser.Works.Contains(cancelled))
                 throw new InvalidOperationException($"Side {first} did not win sole use of the house");
-            if (loser.Supplies!=supplies || loser.Personnel!=personnel || notices!=1 ||
-                fortification==null || queued.PendingWork!=fortification)
-                throw new InvalidOperationException("Conversion refund or the unrelated assignment was lost");
-            foreach (var crew in game.Teams(loser.Side))
-                if (crew.Work==cancelled || desk.Units[crew.Id].PendingWork==cancelled || crew.Queue.Contains(cancelled) ||
-                    crew.RetryAt?.ContainsKey(cancelled)==true || Array.Exists(crew.People,p=>p.Duty==Duty.Working))
-                    throw new InvalidOperationException("A losing crew kept the cancelled conversion");
+            if (loser.Supplies!=supplies || loser.Personnel!=personnel || notices!=1)
+                throw new InvalidOperationException("Conversion refund or cancellation notice was lost");
 
             game.Viewer=first;
             string Blockage() => game.PlanLine(loser,Works.Wire,new(){house.Center,house.Door},out _,out _,out _);
@@ -465,16 +439,8 @@ namespace Siltline.Editor
 
             game.Cancel(cancelled);
             var late=new BattleOrder(Request.CancelWork) { Side=loser.Side, Ticket=cancelled.Ticket };
-            if (late.Apply(game).Ok || !loser.Works.Contains(fortification))
-                throw new InvalidOperationException("A late cancellation took the next job in the list");
-            int finished=game.Ticks;
-            while (game.Ticks<DeliverySchedule.First*Production.TicksPerSecond &&
-                (pending.Pending || desk.Units[0].ReportedAt<finished)) game.Tick();
-            if (pending.Pending || pending.Reply!=OrderReply.Refused || desk.Units[0].Busy ||
-                desk.Units[0].ReportedAt<finished || house.Service!=site || site.Host!=house ||
-                winner.Sites.FindAll(s=>s.Host==house).Count!=1 || loser.Sites.Exists(s=>s.Host==house) ||
-                loser.Supplies!=supplies || loser.Personnel!=personnel || notices!=1)
-                throw new InvalidOperationException("Late work or a repeat cancellation changed the conversion result");
+            if (late.Apply(game).Ok || loser.Supplies!=supplies || loser.Personnel!=personnel || notices!=1)
+                throw new InvalidOperationException("A repeat cancellation changed the conversion result");
             bool NamesService(string text) => text?.Contains(site.Plan.Service,StringComparison.OrdinalIgnoreCase)==true;
             if (site.Seen || NamesService(notice) || desk.Log.Exists(d=>NamesService(d.Text)) ||
                 desk.Units.Exists(g=>NamesService(g.Feedback)))
@@ -535,10 +501,11 @@ namespace Siltline.Editor
             crew.People[3].Duty=Duty.Carrying;
             Report(1);
             crew.Leader.Duty=Duty.Waiting;
-            if (Estimate()!=-1) throw new InvalidOperationException("Estimated work without a reported builder");
+            int nominal=game.DirectBuildSeconds(Works.Bunker);
+            if (Estimate()!=nominal) throw new InvalidOperationException("A casualty changed the work estimate");
             Report(2);
-            if (Estimate()!=Blueprint.Of(Works.Bunker).Work || group.SpareReports.Count!=1)
-                throw new InvalidOperationException("The preview missed a returning engineer or retained a radio packet");
+            if (game.BuildSeconds(Works.Bunker,0,null,group.Position)!=Estimate() || group.SpareReports.Count!=1)
+                throw new InvalidOperationException("Preview required a selection or retained a radio packet");
         }
     }
 }

@@ -147,9 +147,9 @@ namespace Siltline
     {
         public static int Duration(Role role) => role switch
         {
-            Role.Medic => 9, Role.Engineer or Role.Scout => 12,
-            Role.Line or Role.Ambulance => 16, Role.Workshop or Role.Mortar => 20,
-            Role.Guard => 21, Role.Sniper => 34, Role.Specialist => 22,
+            Role.Medic => 9,
+            Role.Line or Role.Ambulance => 16, Role.Mortar => 20,
+            Role.Guard => 21, Role.Sniper => 34,
             Role.Warden => 32,
             Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };
@@ -222,7 +222,7 @@ namespace Siltline
                 Cost=order.cost, Staff=order.staff, DispatchSeconds=fleet ? Production.ConvoySeconds : Duration(role) };
             // Landlocked districts bring reinforcements in alongside the freight lane.
             // Use the fixed approach even when the truck is on its return leg.
-            if (order.source==f.Sites[0]) item.MainApproach=!Map.Layout.HasRiver || System.Math.Abs(f.Side)>1 ? f.Inbound.Approach : Vector2.right*System.Math.Sign(f.Side);
+            if (order.source==f.Sites[0]) item.MainApproach=f.Inbound.Approach;
             item.Left=item.DurationTicks;
             f.Supplies-=item.Cost;
             f.Personnel-=item.Staff;
@@ -439,16 +439,13 @@ namespace Siltline
 
         internal static bool ServiceOpen(Site site) => !site.Lost && site.Capture<=0 && site.Host?.Collapsed!=true;
 
-        internal bool WorkshopAt(int side,Vector2 at)
+        static float WorkRate(Force f,Blueprint plan,Vector2 at)
         {
-            var f=Of(side);
-            if (f.Faction==Faction.Union)
-            {
-                int reach=f.ResupplyReach;
+            if (plan.Type!=Works.Trench && f.Faction==Faction.Union)
                 foreach (var site in f.Sites)
-                    if (site.Side==side && StockInReach(site,at,reach) && ServiceOpen(site)) return true;
-            }
-            return Parked(side,Role.Workshop,at);
+                    if (site.Side==f.Side && StockInReach(site,at,f.ResupplyReach) && ServiceOpen(site))
+                        return plan.DirectRate*(1+f.WorkshopPercent/100f);
+            return plan.DirectRate;
         }
 
         internal bool FieldStation(Section truck)

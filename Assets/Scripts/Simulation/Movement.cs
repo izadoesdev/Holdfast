@@ -23,7 +23,6 @@ namespace Siltline
         internal readonly Vector2 ImpactDirection;
         internal readonly Weapon ImpactWeapon;
         internal readonly bool Digging, BuildingWork, HandWork, Helping, Shouldered, BeingDragged;
-        internal readonly Vector2? BucketOffset;
         public readonly float Speed, Turn, Effort, Lift;
         public readonly Duty Pose;
         public readonly Condition Health;
@@ -56,8 +55,6 @@ namespace Siltline
             Rack=actor.Rack;
             Pose = actor.Duty;
             BusDeployed=actor.BusDeployed;
-            BucketOffset = Pose == Duty.Working && actor.Team.Role == Role.Mole &&
-                actor.Team.Work is { Type: Works.Trench } trench ? trench.Along(trench.Metres)-Position : null;
             Health = actor.Health;
             InjuryTick = actor.InjuryTick;
             HeadImpact = actor.HeadImpact;
@@ -1733,7 +1730,7 @@ namespace Siltline
             // another vehicle blocks the perpendicular step.
             bool held=!walking && driver.Moving && driver.Parked && driver.Speed<.05f &&
                 driver.Side==Team.Side && along>0 && Mathf.Abs(side)<1.55f;
-            // A builder can finish in a notch beside a new wall. When
+            // A unit can end up beside a new wall. When
             // there is still space ahead of the bumper, step diagonally
             // out of the recess before the driver closes that gap.
             bool recess=!walking && driver.Moving && driver.Side==Team.Side &&

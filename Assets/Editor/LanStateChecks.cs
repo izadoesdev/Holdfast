@@ -105,7 +105,7 @@ namespace Siltline.Editor
                 game.StageCheck(1,Role.Hauler,park);
                 game.StageCheck(1,Role.Line,park-Vector2.up*18);
                 game.StageCheck(1,Role.Line,park+Vector2.up*18);
-                game.StageCheck(1,Role.Engineer,park+Vector2.left*15);
+                game.StageCheck(1,Role.Medic,park+Vector2.left*15);
             }
             var teams=a.Sections(1);
             int id=teams.Count-4;
@@ -478,8 +478,8 @@ namespace Siltline.Editor
             foreach (var force in a.Armies)
                 Require(yards.Add(force.Yard) && force.Sites[0].Position==force.Yard &&
                     a.Desk(force.Side).KnownBases.Count==3,"independent starting yards and rival reports");
-            var unit=a.OwnGroups[2];
-            Require(yards.Count==4 && a.CanOrder(unit) && !a.CanOrder(a.Desk(-2).Units[2]) &&
+            var unit=a.OwnGroups[0];
+            Require(yards.Count==4 && a.CanOrder(unit) && !a.CanOrder(a.Desk(-2).Units[0]) &&
                 a.Own.FreeTowns && b.Own.FreeTowns,"mirrored factions shared control");
             try
             {
@@ -507,9 +507,9 @@ namespace Siltline.Editor
             var rules=new MatchRules(BattleMode.TownControl,supplies:300,versus:true);
             var a=new Skirmish(vale,rules,17) { Viewer=-1 };
             var b=new Skirmish(vale,rules,17);
-            var blue=a.Groups[2];
-            var red=a.OwnGroups[2];
-            var truck=a.OwnGroups[3];
+            var blue=a.Groups[0];
+            var red=a.OwnGroups[0];
+            var truck=a.OwnGroups[2];
             var home=a.Sites[0];
             var goal=a.Towns[0].Center;
             bool Synced() => a.LanFingerprint()==b.LanFingerprint();
@@ -528,7 +528,7 @@ namespace Siltline.Editor
                 throw new InvalidOperationException($"LAN accepted invalid side or reference in {order.Kind}");
             }
             Require(Synced() && a.Own==a.Rival && home==a.Rival.Sites[0] && a.Foe==a.Company &&
-                a.OwnDesk==a.ResidentDesk && red==a.ResidentDesk.Units[2] && a.CanOrder(red) && !a.CanOrder(blue),
+                a.OwnDesk==a.ResidentDesk && red==a.ResidentDesk.Units[0] && a.CanOrder(red) && !a.CanOrder(blue),
                 "opposite views did not share one simulation");
             Reject(new(Request.Hold,blue) { Side=-1 });
             Reject(new(Request.Hold,red));
@@ -542,38 +542,38 @@ namespace Siltline.Editor
             Require(!new BattleOrder(Request.Hold,blue) { Side=-1 }.Apply(a).Ok && Synced(),
                 "local cross-side order was applied");
 
-            var engineer=a.OwnGroups[0];
-            // Leave the truck parked. Clearing the site would require a radio stop on detach.
             var plot=a.FindSite(a.Rival,Works.Outpost,truck.Position,180,16);
             Require(plot.HasValue,"missing outpost plot");
             var build=new BattleOrder(Request.Commission,value:(int)Works.Outpost)
-                { Side=-1, Point=plot.Value, Yaw=180, Teams=new(){engineer} };
+                { Side=-1, Point=plot.Value, Yaw=180 };
             Send(build);
             int job=a.Rival.Works[0].Ticket;
             var watch=new BattleOrder(Request.Watch,flag:true) { Side=-1, Ticket=job, Watch=PostRoster.Infantry };
-            var help=new BattleOrder(Request.Help) { Side=-1, Ticket=job, Teams=new(){engineer} };
             var cancel=new BattleOrder(Request.CancelWork) { Side=-1, Ticket=job };
             Send(watch);
             var clear=new BattleOrder(Request.Watch) { Side=-1, Ticket=job, Watch=a.Rival.Works[0].Watch };
             Send(new(Request.Watch,flag:true) { Side=-1, Ticket=job, Watch=PostRoster.Empty.With(Role.Medic,true) });
             Send(watch);
-            // Each request fits with infantry alone. Together they need 13 seats.
-            var engineers=new BattleOrder(Request.Watch,flag:true) { Side=-1, Ticket=job, Watch=PostRoster.Empty.With(Role.Engineer,true) };
-            Send(engineers,false);
+            // Each request fits with infantry alone. Together they need 14 seats.
+            var guards=new BattleOrder(Request.Watch,flag:true) { Side=-1, Ticket=job, Watch=PostRoster.Empty.With(Role.Guard,true) };
+            Send(guards,false);
             var both=a.Rival.Works[0].Watch;
             Require(both.Slots==2 && both.Has(Role.Line) && both.Has(Role.Medic),"one outpost edit erased another");
             Send(clear);
             var remaining=a.Rival.Works[0].Watch;
             Require(remaining.Slots==1 && remaining.Has(Role.Medic),"late clear removed a teammate's new request");
-            Send(engineers);
-            Send(help);
+            Send(guards);
             Send(cancel);
             Send(build);
             Send(watch,false);
-            Send(help,false);
             Send(cancel,false);
             Require(a.Company.Works.Count==0 && a.Rival.Works.Count==1 && a.Rival.Works[0].Watch.Slots==0,
                 "late construction order changed the replacement or the other force");
+            Send(new(Request.CancelWork) { Side=-1, Ticket=a.Rival.Works[0].Ticket });
+
+            foreach (var game in new[]{a,b}) game.StageCheck(-1,Role.Line,game.Structures[0].Door);
+            Send(new(Request.Fortify) { Side=-1, House=a.Structures[0] });
+            Require(a.Rival.Works[0].Building==a.Structures[0] && red.Issued==0,"fortification redirected a squad");
             Send(new(Request.CancelWork) { Side=-1, Ticket=a.Rival.Works[0].Ticket });
 
             Send(new(Request.Move,blue) { Side=0, Point=goal });
@@ -599,7 +599,7 @@ namespace Siltline.Editor
 
             // Even the same truck and destination can be a new assignment on a paused tick.
             var detach=new BattleOrder(Request.Detach,truck) { Side=-1 };
-            var reroute=new BattleOrder(Request.Deliver,truck) { Side=-1, Target=engineer };
+            var reroute=new BattleOrder(Request.Deliver,truck) { Side=-1, Target=a.OwnGroups[1] };
             Send(detach);
             Require(a.AvailableTruck(truck,selected:true),"detached truck still busy before the paused reassignment");
             Send(dispatch,false);
@@ -796,7 +796,7 @@ namespace Siltline.Editor
             Require(Synced() && a.StateHash()==b.StateHash(),"matching window histories diverged");
 
             var goal=a.Towns[0].Center;
-            var squad=a.Groups[2];
+            var squad=a.Groups[0];
             var move=new BattleOrder(Request.Move,squad){ Point=goal, Heading=Vector2.left };
             Require(move.Apply(a).Ok && !Synced(),"missed an order still on the radio");
             var copy=Transfer(a,b,move);
@@ -817,13 +817,22 @@ namespace Siltline.Editor
             }
             catch (InvalidDataException) { }
 
-            var start=vale.home+new Vector2(9,-2);
+            var start=vale.home+new Vector2(12,14);
             var dig=new BattleOrder(Request.Commission,value:(int)Works.Trench)
             {
-                Point=start, Path=new(){start,start+Vector2.right*7}, Teams=new(){a.Groups[1]}
+                Point=start, Shape=TrenchShape.Drawn, Path=new(){start,start+Vector2.right*3.25f,start+new Vector2(3.25f,5)}
             };
             var wire=Transfer(a,b,dig);
             Require(dig.Apply(a).Ok && wire.Apply(b).Ok && Synced(),"construction order changed in transit");
+            var cut=a.Company.Works[0];
+            cut.ResumeAt++;
+            Require(!Synced(),"missed a construction interruption");
+            cut.ResumeAt--;
+            Require(Synced() && cut.Path.Count==3,"trench corner changed in transit");
+            var bend=cut.Path[1];
+            cut.Path[1]=bend+Vector2.right*.001f;
+            Require(a.LanFingerprint()!=b.LanFingerprint(),"rounded away a change to the ordered stroke");
+            cut.Path[1]=bend;
             foreach (var game in new[]{a,b}) game.StageCheck(-1,Role.Line,goal+Vector2.right*8);
             // Only one peer draws routes, checks placement and samples visibility.
             var visible=new List<VisibleEnemy>();
