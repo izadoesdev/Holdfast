@@ -1747,7 +1747,7 @@ namespace Siltline
             if (spotted) other.Grenades.Add(round);
             --p.Grenades;
             p.ShotFacing=(at-p.Aperture).normalized;
-            p.ThrowUntil=Ticks+20;
+            p.ThrowUntil=Ticks+Grenade.Flight;
             p.NextThrow=Ticks+260+p.Key%65;
             p.NextRound=Ticks+26;
             p.Burst=0;

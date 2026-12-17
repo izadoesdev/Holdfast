@@ -2733,8 +2733,8 @@ namespace Siltline
             }
             var grenades=view.GrenadePoses;
             for (int i=0;i<grenades.Count;i++)
-                if (!view.AirFeed || game.AirSeesPoint(grenades[i].At(tick)))
-                    Explosion(camera,grenades[i],tick,right*scale,up*scale);
+                if (GrenadePoint(grenades[i],tick,out var point) && (!view.AirFeed || game.AirSeesPoint(point)))
+                    Explosion(camera,grenades[i],point,tick,right*scale,up*scale);
             for (int i=0;i<game.Shells.Count;++i)
             {
                 var shell=game.Shells[i];
@@ -2817,17 +2817,28 @@ namespace Siltline
             Puff(core,right*size*1.12f,up*size*.94f,new Color(7,4.4f,1.83f,fade));
         }
 
-        void Explosion(Camera camera,Grenade round,float tick,Vector3 right,Vector3 up)
+        internal static float ThrowPhase(float tick,int until) =>
+            Mathf.Clamp01((tick-(until-Grenade.Flight))/Grenade.Flight);
+
+        internal static bool GrenadePoint(Grenade round,float tick,out Vector3 point)
+        {
+            // Art/rig.py finishes raising the hand at 40% of Throw. Keep the committed landing tick.
+            const float release=.4f;
+            float phase=ThrowPhase(tick,round.Tick+Grenade.Flight);
+            point=round.At(round.Tick+Mathf.InverseLerp(release,1,phase)*Grenade.Flight);
+            return round.Side==0 || phase>=release;
+        }
+
+        void Explosion(Camera camera,Grenade round,Vector3 center,float tick,Vector3 right,Vector3 up)
         {
             float age=(tick-round.Explosion)*Skirmish.Step;
             if (age>=FlashLife) return;
-            var center=round.At(tick);
             if (age<0)
             {
                 // At command zoom keep the familiar gold marker. In close
                 // views show the tumbling object with a much shorter glint.
                 float marker=Mathf.InverseLerp(4,14,camera.orthographicSize);
-                var trail=round.At(tick-Mathf.Lerp(.55f,2,marker));
+                GrenadePoint(round,tick-Mathf.Lerp(.55f,2,marker),out var trail);
                 var rim=new Color(1.7f,.99f,.28f,.25f+.75f*marker);
                 Streak(trail,center,smokeForward,.014f+.034f*marker,Color.clear,rim);
                 if (marker>0) Quad(center-right*.16f,center+up*.16f,center+right*.16f,center-up*.16f,rim,rim);

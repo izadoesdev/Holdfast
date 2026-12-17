@@ -1936,6 +1936,15 @@ namespace Siltline.Editor
                 game.Viewer=side;
                 Check(game.TryThrow(thrower,guard) && game.Grenades.Count==1,"missing committed throw");
                 var round=game.Grenades[0];
+                float release=round.Tick+.4f*Grenade.Flight;
+                var pose=new Motion(thrower,0,game.Ticks);
+                Check(pose.Throwing && FieldEffects.ThrowPhase(release,pose.ActionUntil)==.4f &&
+                    !FieldEffects.GrenadePoint(round,release-.25f,out _) &&
+                    FieldEffects.GrenadePoint(round,release,out var start) && start==round.From &&
+                    FieldEffects.GrenadePoint(round,(release+pose.ActionUntil)*.5f,out var mid) &&
+                    (mid-round.At(round.Tick+Grenade.Flight*.5f)).sqrMagnitude<.00001f &&
+                    FieldEffects.GrenadePoint(round,pose.ActionUntil,out var end) && end==round.Landing,
+                    "grenade left before the raised hand or missed its arc and landing after a frame skip");
                 game.Viewer=-side;
                 for (int t=1;t<=Grenade.Fuse;t++)
                 {
@@ -1955,7 +1964,8 @@ namespace Siltline.Editor
                 var viewed=game.Grenades[0];
                 Check(viewed.Explosion==round.Explosion && viewed.Landing==round.Landing &&
                     (seen==0 ? viewed.Side==side && viewed.From==round.From :
-                        viewed.Side==0 && viewed.From==round.Landing && viewed.At(round.Tick)==round.Landing),
+                        viewed.Side==0 && viewed.From==round.Landing &&
+                        FieldEffects.GrenadePoint(viewed,round.Tick,out var still) && still==round.Landing),
                     "seeing the landing exposed the thrower or restarted the fuse");
             }
         }

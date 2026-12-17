@@ -3779,7 +3779,7 @@ namespace Siltline
             float pace = 1.01f+f.Phase*.17f-style.Load*.23f+style.Drive*.092f;
             if (duty == Duty.Carrying) take = pose.Dragging ? "Drag" : "Carry";
             else if (pose.Diving) { take="Dive"; pace=1.25f; }
-            else if (pose.Throwing) { take="Throw"; pace=1.1f; }
+            else if (pose.Throwing) take="Throw";
             else if (phase < f.VaultUntil) { take = "Vault"; pace = 1; }
             else if (moving)
             {
@@ -3872,6 +3872,11 @@ namespace Siltline
                 f.ClipName = take;
                 f.Blend.Begin(f,duration);
                 state.normalizedTime = start;
+            }
+            if (take=="Throw")
+            {
+                state.normalizedTime=FieldEffects.ThrowPhase(game.Ticks+tickFraction,pose.ActionUntil);
+                pace=0;
             }
             float gait=GaitSpeed(take);
             f.Pace=gait>0 ? f.Feet.Cadence(f,StrideRate(f,gait)) : pace;
