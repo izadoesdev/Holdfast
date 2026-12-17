@@ -193,10 +193,10 @@ namespace Siltline
         }
         ControlHistory commandControl,localControl;
         List<(int cell,int strength)> seeds=new(256);
-        readonly int[] totals=new int[4];
+        readonly ControlTotals controlTotals=new();
         bool territoryDirty;
         int lastControlTick,frontStart;
-        float zoomControl,totalsBlend;
+        float zoomControl;
         float FrontBlend(float tick) => Mathf.SmoothStep(0,1,(tick-frontStart)/SurveyTicks);
         static readonly string[] zones={"Unclaimed","Friendly","Enemy","Contested"};
         internal static readonly Color32 territoryFriendly=new(129,229,172,255), territoryEnemy=new(255,144,120,255);
@@ -227,7 +227,7 @@ namespace Siltline
                 localControl=new ControlHistory(Across,Down);
             }
             else System.Array.Clear(fronts,0,fronts.Length);
-            totalsBlend=-1;
+            controlTotals.Invalidate();
             Shader.SetGlobalFloat(territoryWeight,0);
             if (!territory)
             {
@@ -390,7 +390,7 @@ namespace Siltline
             if (Game.Rules.Towns)
                 for (int i=0;i<Game.Towns.Count;i++) Flag(Game.Towns[i]);
             frontStart=switched ? Game.Ticks-SurveyTicks : Game.Ticks;
-            totalsBlend=-1;
+            controlTotals.Invalidate();
             territoryDirty=true;
         }
 
@@ -477,17 +477,41 @@ namespace Siltline
                 }
         }
 
+        // A linear fade can cross a side's threshold only if the two ends disagree.
+        internal sealed class ControlTotals
+        {
+            readonly int[] settled=new int[4], totals=new int[4];
+            readonly List<Color32> changing=new();
+            float last=-1;
+
+            internal void Invalidate() => last=-1;
+
+            internal int[] Count(Color32[] fronts,float blend)
+            {
+                if (blend==last) return totals;
+                if (last<0)
+                {
+                    System.Array.Clear(settled,0,settled.Length);
+                    changing.Clear();
+                    foreach (var s in fronts)
+                    {
+                        int zone=Zone(s.r,s.g);
+                        if (Zone(s.b,s.a)==zone) settled[zone]++;
+                        else changing.Add(s);
+                    }
+                }
+                settled.CopyTo(totals,0);
+                foreach (var s in changing) totals[Zone(Mathf.Lerp(s.b,s.r,blend),Mathf.Lerp(s.a,s.g,blend))]++;
+                last=blend;
+                return totals;
+            }
+        }
+
         void LayerPanel(Rect r)
         {
             if (layer==MapLayer.Supply) { RoutePanel(r); return; }
             // Only this panel needs area shares. It can open on a cached field while paused.
-            float blend=FrontBlend(play.AirTick);
-            if (totalsBlend!=blend)
-            {
-                System.Array.Clear(totals,0,totals.Length);
-                foreach (var s in fronts) totals[Zone(Mathf.Lerp(s.b,s.r,blend),Mathf.Lerp(s.a,s.g,blend))]++;
-                totalsBlend=blend;
-            }
+            var totals=controlTotals.Count(fronts,FrontBlend(play.AirTick));
             bool controlRevealed=control.revealed;
             Text("Map control",r.x+4,r.y+21,24,white,Type.Heavy);
             Text(controlRevealed?"Live enemy positions and friendly reports":"Reported control holds until contested",r.x+4,r.y+47,16,quiet);

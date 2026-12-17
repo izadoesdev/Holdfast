@@ -255,10 +255,18 @@ namespace Siltline.Editor
             history.Apply(fronts,.5f);
             Require(fronts[end].g==180 && fronts[end].a==90 && fronts[0].r==160 && fronts[0].b==0,
                 "a report beyond the river interrupted a fading frontier");
+            var totals=new FieldHud.ControlTotals();
+            Require(totals.Count(fronts,0)[0]==fronts.Length && totals.Count(fronts,.5f)[2]>0 &&
+                totals.Count(fronts,.5f)[1]==0 && totals.Count(fronts,1)[1]>0,
+                "map shares missed a threshold crossing during the interrupted fade");
             history.Apply();
             history.Apply(fronts,switched:true);
             Require(fronts[end].a==180 && fronts[0].b==160,
                 "returning from a local view skipped unchanged command claims");
+            totals.Invalidate();
+            int held=totals.Count(fronts,1)[1];
+            Require(held>0 && totals.Count(fronts,0)[1]==held && totals.Count(fronts,0)[2]>0,
+                "reopening the control panel kept the previous observer's fade");
         }
 
         static void Flags(Skirmish game)
