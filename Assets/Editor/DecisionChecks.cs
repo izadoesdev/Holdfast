@@ -764,19 +764,30 @@ namespace Siltline.Editor
             var town=new Town(field,2);
             var desk=new CommandPost();
             Register(desk,field,Role.Line,vale.home,1);
-            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,towns:new[]{town});
+            var house=new Structure(0,"Farm","House",town.Center+Vector2.down*10,0,3.7f,new Routes(),town.Center);
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{house},towns:new[]{town});
             ai.Think(desk,1,false);
             var g=desk.Units[0];
             ReportMove(g,1,ai.Orders[0].Point);
             g.Position=town.Center;
             g.EnRoute=false;
             Register(desk,field,Role.Line,town.Center,201);
-            desk.Units[1].Garrison=0;
+            desk.Units[1].Garrison=house.Id;
             var at=town.Center+Vector2.right*6;
             desk.Receive(new Sighting(501,201,"Street",at,Vector2.left,Role.Line),201);
             ai.Think(desk,201,false);
             Require(ai.Orders.Exists(d=>d.Group==g.Id && d.Point==at),
                 "A routine arrival was counted as a response to a new report");
+            ReportMove(g,201,at);
+            desk.Units[1].Safe=true;
+            g.ReportedAt=501;
+            ai.Think(desk,501,false);
+            Require(ai.Orders.Count==0,"Interrupted a section still moving inside the flag");
+            g.Reply=OrderReply.HeldUp;
+            g.ReportedAt=521;
+            ai.Think(desk,521,false);
+            Require(g.EnRoute && ai.Orders.Count==1 && ai.Orders[0].Building==house.Id,
+                "A blocked approach inside the flag kept the last guard out of an available house");
         }
 
         static void TownReports(Vale vale,Battlefield field)

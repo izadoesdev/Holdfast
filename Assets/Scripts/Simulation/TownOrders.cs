@@ -298,8 +298,9 @@ namespace Siltline
         void HoldTown(Group g,int index)
         {
             bool stalled=StalledEntry(g);
-            if (g.EnRoute && !stalled || g.Entry.Active || g.PinnedDown || OnDuty(g) || !CanTask(g,now,300,false) ||
-                (townReports[index].house==null ? Engaged(g,now) : g.RecentFire(now))) return;
+            var blocked=FailedMove(g);
+            if (g.EnRoute && !stalled && !blocked.HasValue || g.Entry.Active || g.PinnedDown || OnDuty(g) ||
+                !CanTask(g,now,300,false) || (townReports[index].house==null ? Engaged(g,now) : g.RecentFire(now))) return;
             var town=towns[index];
             bool reserve=g!=townGuards[index];
             bool contact=townReports[index].approach.HasValue;
@@ -338,7 +339,6 @@ namespace Siltline
             var toward=reserve ? -front : front;
             var guard=townGuards[index];
             var anchor=guard.Posted || guard.EnRoute ? guard.Destination : guard.Position;
-            var blocked=FailedMove(g);
             Vector2? station=null;
             float top=float.NegativeInfinity;
             for (int i=0;i<8;i++)
