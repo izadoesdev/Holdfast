@@ -658,9 +658,13 @@ namespace Siltline.Editor
             Check(!Stops(P(1.947f,-10),P(1.947f,-2.5f)) && !Stops(P(1.947f,-2.5f),P(1.947f,-10)) &&
                 Stops(P(1.947f,-10,.99f),P(1.947f,-2.5f,.99f)),"window or sill blocked the wrong ray");
             bool Through(float y) => !Stops(P(1.947f,-10,y),P(1.947f,-2.25f,y));
-            Check(Through(1.43f),"bare sash stopped a low shot");
+            var street=P(1.947f,-10).Ground();
+            float standing=Skirmish.BodyHeight(null,street,true,Stance.Stand);
+            Check(Through(standing) &&
+                !Through(Skirmish.BodyHeight(map,street,true,Stance.Crouch)) &&
+                Through(Skirmish.BodyHeight(map,street,false,Stance.Crouch)),"reported heights missed the bare sill");
             house.Fortification=1;
-            Check(!Through(1.43f) && Through(1.8f),"sandbags missed the sill or sealed the window");
+            Check(!Through(standing) && Through(1.8f),"sandbags missed the sill or sealed the window");
             house.Fortification=Structure.Fortified;
             Check(!Through(1.8f) && Through(1.64f),"window boards missed the firing slit");
             house.Fortification=0;

@@ -1159,14 +1159,16 @@ namespace Siltline
             if (thornView!=null) SampleContacts(thornView,-1,record:true);
         }
 
-        internal static float BodyHeight(Battlefield map,Person p)
-        {
-            float height=!p.Team.Stats.Human ? 2.1f : p.Inside && p.Ducked ? .62f : p.Stance==Stance.Prone ? .37f :
-                p.Stance==Stance.Crouch ? 1.02f : 1.38f;
-            if (p.Inside) height+=p.FloorHeight;
-            else if (map.CutWeight(p.Aperture)>1.09f) height+=.42f;
-            return height;
-        }
+        static float TorsoHeight(bool human,Stance stance) =>
+            !human ? 2.1f : stance==Stance.Prone ? .37f : stance==Stance.Crouch ? 1.02f : 1.38f;
+
+        // A report can locate a target without retaining a live person.
+        internal static float BodyHeight(Battlefield map,Vector2 at,bool human,Stance stance) =>
+            TorsoHeight(human,stance)+(map!=null && map.CutWeight(at)>1.09f ? .42f : 0);
+
+        internal static float BodyHeight(Battlefield map,Person p) => p.Inside
+            ? p.FloorHeight+(p.Team.Stats.Human && p.Ducked ? .62f : TorsoHeight(p.Team.Stats.Human,p.Stance))
+            : BodyHeight(map,p.Aperture,p.Team.Stats.Human,p.Stance);
 
         Vector3 Point(Person p)
         {
