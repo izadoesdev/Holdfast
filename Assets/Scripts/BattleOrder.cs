@@ -69,9 +69,9 @@ namespace Siltline
             }
         }
 
-        internal static BattleOrder Recruit(Profile unit,Site station)
+        internal static BattleOrder Recruit(Profile unit,Site station,bool supplyMap=false)
         {
-            var order=new BattleOrder(Request.Recruit,value:unit.OrderId);
+            var order=new BattleOrder(Request.Recruit,value:unit.OrderId,flag:supplyMap);
             if (station?.Type==Works.ForwardBase) order.Source=station;
             else order.Site=station;
             return order;
@@ -141,14 +141,17 @@ namespace Siltline
                 case Request.Recruit:
                     // A teammate can change muster while the station purchase is in flight.
                     if (Source!=null && (Site!=null || Source.Lost || Source!=force.Depot)) result.Error=Stale;
-                    else if ((uint)Value>=Profile.Orders.Length) result.Error=Stale;
+                    else if ((uint)Value>=Profile.Orders.Length || Flag && !game.NeedsFieldTruck(force)) result.Error=Stale;
                     else result.Error=game.OrderUnit(force,Profile.Orders[Value],false,Site);
                     break;
                 case Request.Fleet: result.Error=game.OrderUnit(force,Role.Hauler,true); break;
                 case Request.Refund:
+                    // Earlier jobs can leave the queue while a cancellation travels.
                     var queue=force.Queue;
-                    if ((uint)Value>=queue.Count || queue[Value].Ticket!=Ticket) result.Error=Stale;
-                    else game.CancelProduction(Value,side);
+                    int index=0;
+                    while (index<queue.Count && queue[index].Ticket!=Ticket) index++;
+                    if (index==queue.Count || game.Winner!=0) result.Error=Stale;
+                    else game.CancelProduction(index,side);
                     break;
                 case Request.Priority: game.CyclePriority(Value,side); break;
                 case Request.Deliver: result.Error=game.SendTruck(Site,Target,Unit,out result.Line); break;

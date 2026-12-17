@@ -1193,16 +1193,6 @@ namespace Siltline
             return result;
         }
 
-        internal Receipt RefundTicket(int ticket)
-        {
-            // The queue can advance between drawing a button and handling its click.
-            var queue=Game.Own.Queue;
-            for (int i=0;i<queue.Count;i++)
-                if (queue[i].Ticket==ticket)
-                    return Order(new BattleOrder(Request.Refund,value:i) { Ticket=ticket });
-            return new Receipt { Error=BattleOrder.Stale };
-        }
-
         void OrderSupply(Site site,Group group,Group selected=null)
         {
             bool manage=selected==null && Game.Serving(site,group)!=null;
@@ -2441,7 +2431,7 @@ namespace Siltline
 #endif
                     break;
                 case Action.CancelProduction:
-                    Result(RefundTicket(id).Error,"Order cancelled / resources refunded");
+                    Result(Order(new(Request.Refund){Ticket=id}).Error,"Order cancelled / resources refunded");
                     break;
                 case Action.Fleet:
                     Result(Order(new(Request.Fleet)).Error,$"Convoy truck ordered / {Game.Own.ConvoySeconds}s at {Game.Sites[0].Name}");

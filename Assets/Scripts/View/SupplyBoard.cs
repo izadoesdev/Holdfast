@@ -84,7 +84,7 @@ namespace Siltline
         Site truckBase;
         string truckWait,truckPrice;
         BattleOrder? TruckPurchase => truckOrder==null && truckBase!=null && truckWait==null ?
-            BattleOrder.Recruit(Profile.Roster[(int)Role.Hauler],truckBase) : null;
+            BattleOrder.Recruit(Profile.Roster[(int)Role.Hauler],truckBase,supplyMap:true) : null;
         internal bool SupplyOpen => ExpandedMap && layer==MapLayer.Supply && !play.Minimal && !play.Modal;
         SupplyLine Operating => editing==null?Game.SupplyFor(truck):null;
         Site Pickup
@@ -307,7 +307,7 @@ namespace Siltline
             int soonest=-1;
             foreach (var job in Game.Own.Queue)
             {
-                if (job.Fleet || job.Stats!=Profile.Roster[(int)Role.Hauler]) continue;
+                if (!job.FieldTruck) continue;
                 var (seconds,blocked)=Game.Own.DispatchEstimate(job);
                 if (truckOrder!=null && (seconds<0 || soonest>=0 && seconds>=soonest)) continue;
                 truckOrder=job;
@@ -541,8 +541,13 @@ namespace Siltline
                 case Action.SupplyStep: routeStep=id; routePage=0; return;
                 case Action.SupplyOrder:
                     if (TruckOrderPending) return;
-                    if (TruckPurchase is BattleOrder purchase) SupplyAccepted(Request.Recruit,play.Order(purchase));
-                    else if (truckOrder!=null && SupplyAccepted(Request.Refund,play.RefundTicket(truckOrder.Ticket)))
+                    if (id==0)
+                    {
+                        if (TruckPurchase is BattleOrder purchase) SupplyAccepted(Request.Recruit,play.Order(purchase));
+                        else routeNotice=truckOrder==null && truckWait!=null ? truckWait : BattleOrder.Stale;
+                    }
+                    else if (truckOrder?.Ticket!=id) routeNotice=BattleOrder.Stale;
+                    else if (SupplyAccepted(Request.Refund,play.Order(new(Request.Refund){Ticket=id})))
                         routeNotice=Join("Refunded · ",OrderCost(truckOrder.Cost,truckOrder.Staff));
                     return;
                 case Action.CancelSupply:
@@ -819,7 +824,7 @@ namespace Siltline
             float progress=blocked ? truckOrder.RefundIn(Game.Ticks)/(float)Production.RefundSeconds : truckOrder.Progress;
             Block(r.x+4,r.yMax-5,(row.width-14)*progress,3,blocked?accent:amber);
             string help=RefundHint(truckOrder,truckOrder.Waiting);
-            StationButton(new Rect(r.xMax-width,r.y,width,r.height),"Cancel order",Action.SupplyOrder,0,accent,help);
+            StationButton(new Rect(r.xMax-width,r.y,width,r.height),"Cancel order",Action.SupplyOrder,truckOrder.Ticket,accent,help);
         }
 
         void RoutePanel(Rect r)

@@ -55,6 +55,7 @@ namespace Siltline
         internal bool NeedsSlot;
         internal string BlockReason => BlockedSince<0 ? null : NeedsSlot ? "No unit slots" : "FOB exit blocked";
         public bool Fleet, Waiting;
+        internal bool FieldTruck => !Fleet && Stats==Profile.Roster[(int)Role.Hauler];
         public int Seconds => (Left+TicksPerSecond-1)/TicksPerSecond;
         internal int DispatchSeconds=ConvoySeconds;
         internal int DurationTicks => TicksPerSecond*DispatchSeconds;
@@ -161,6 +162,17 @@ namespace Siltline
         // Supply quotes the same pickup, price and staff that production will reserve.
         internal string FieldTruckQuote(out (Site source,bool waiting,int cost,int staff) order) =>
             CheckRecruit(Own,Role.Hauler,false,null,out order).Error;
+
+        // The supply map offers a truck only until one is free or on order.
+        // Recruit and Support can still deliberately order several.
+        internal bool NeedsFieldTruck(Force force)
+        {
+            foreach (var job in force.Queue)
+                if (job.FieldTruck) return false;
+            foreach (var unit in Desk(force.Side).Units)
+                if (AvailableTruck(unit)) return false;
+            return true;
+        }
 
         internal OrderCheck CheckRecruit(Force f,Role role,bool fleet,Site post,
             out (Site source,bool waiting,int cost,int staff) order)

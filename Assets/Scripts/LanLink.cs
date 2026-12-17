@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Earlier peers can replace a newer delivery and omit its ticket from sync.
-        internal const uint Protocol = 0x534C0013;
+        // Earlier peers cancel by queue position and can double-order a map truck.
+        internal const uint Protocol = 0x534C0014;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

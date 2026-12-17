@@ -292,6 +292,10 @@ namespace Siltline.Editor
             Require(host.LanFingerprint()==before,"stale purchase changed the queue, ticket or resources");
             Balance(0);
 
+            // A newly free truck closes the map offer. Explicit purchases remain valid.
+            Require(host.AvailableTruck(host.Groups[2]),"opening field truck unavailable");
+            Commit(Transfer(guest,host,BattleOrder.Recruit(truck,guest.Company.Depot,supplyMap:true)),BattleOrder.Stale);
+            Balance(0);
             Commit(general);
             Balance(1);
             int first=f.Queue[0].Ticket;
@@ -301,9 +305,20 @@ namespace Siltline.Editor
             Commit(new(Request.Base,value:0));
             Require(f.Queue[0].Source==f.Sites[0] && f.Queue[1].Source==forward && !f.Queue[1].Waiting,
                 "retry used the other base's queue");
-            Commit(new(Request.Refund,value:1){Ticket=f.Queue[1].Ticket});
+            Commit(new(Request.Refund){Ticket=f.Queue[1].Ticket});
             Balance(1);
             Require(f.Queue[0].Ticket==first,"refund took the other base's truck");
+
+            Commit(new(Request.Base,value:id));
+            Commit(delayed);
+            Balance(2);
+            var following=Transfer(guest,host,new BattleOrder(Request.Refund){Ticket=guest.Company.Queue[1].Ticket});
+            Commit(new(Request.Refund){Ticket=first});
+            Balance(1);
+            Require(f.Queue[0].Ticket==following.Ticket,"cancelling the first truck took the second");
+            Commit(following);
+            Commit(following,BattleOrder.Stale);
+            Balance(0);
         }
 
         static void DelayedRefund(Skirmish game)

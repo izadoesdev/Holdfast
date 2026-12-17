@@ -1393,8 +1393,15 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"SupplyQueued");
-                yield return Click(mouse,hud.ControlCenter(Action.SupplyOrder));
+                int truckTicket=f.Queue[0].Ticket;
+                hud.RouteAction(Action.SupplyOrder,0);
+                Require(f.Queue.Count==1 && f.Queue[0].Ticket==truckTicket?null:"Old Order truck click cancelled a purchase");
+                yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.SupplyOrder,truckTicket));
                 Require(f.Queue.Count==0 && f.Supplies==beforeTruck && f.Personnel==beforeStaff?null:"Supply truck refund failed");
+                Require(hud.HasPanelControl(Action.SupplyOrder,0)?null:"Supply did not reopen the truck offer");
+                hud.RouteAction(Action.SupplyOrder,truckTicket);
+                Require(f.Queue.Count==0 && f.Supplies==beforeTruck && f.Personnel==beforeStaff?null:"Old Cancel click ordered a truck");
                 yield return Click(mouse,hud.ControlCenter(Action.SupplySite,0));
                 Point(mouse,new Vector2(8,24));
                 yield return null;

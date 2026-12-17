@@ -148,8 +148,12 @@ namespace Siltline.Editor
             Require(purchase.Value.Apply(game).Error==BattleOrder.Stale && f.Queue.Count==1 &&
                 f.Supplies==supplies && f.Personnel==staff,"stale quote spent funds at a different base");
             game.SetBase(0);
+            var duplicate=LanStateChecks.Transfer(game,game,purchase.Value);
             Require(purchase.Value.Apply(game).Ok && f.Queue[1].Waiting,"could not queue the truck at its original base");
             var queued=f.Queue[1];
+            Require(duplicate.Apply(game).Error==BattleOrder.Stale && f.Queue.Count==2 && f.Queue[1]==queued &&
+                f.Supplies==supplies-queued.Cost && f.Personnel==staff-queued.Staff,
+                "a second supply map click bought another truck");
             game.SetBase(f.Sites.IndexOf(forward));
             Require(game.Enqueue(Role.Hauler)==null && hud.CheckTruckOrder().order==f.Queue[2],
                 "a queued truck hid the earlier dispatch from the other base");
