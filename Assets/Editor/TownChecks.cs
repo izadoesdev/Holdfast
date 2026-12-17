@@ -267,6 +267,24 @@ namespace Siltline.Editor
             int held=totals.Count(fronts,1)[1];
             Require(held>0 && totals.Count(fronts,0)[1]==held && totals.Count(fronts,0)[2]>0,
                 "reopening the control panel kept the previous observer's fade");
+
+            var flags=new List<FieldHud.ControlFlag>{new(0,0,20,false,false),new(end,1,20,true,true)};
+            Require(history.Apply(fronts,flags:flags,flagsChanged:true) &&
+                FieldHud.Zone(fronts[0].r,fronts[0].g)==0 && FieldHud.Zone(fronts[end].b,fronts[end].a)==3,
+                "a flag change missed a neutral or contested cell without new reports");
+            reports.Clear();
+            reports.Add((0,155));
+            reports.Add((end,-180));
+            history.Survey(cost,ref reports);
+            Require(!history.Apply(fronts,flags:flags),
+                "a weaker report requested an upload of the unchanged field");
+            flags[0]=new FieldHud.ControlFlag(0,0,20,true,false);
+            Require(history.Apply(fronts,flags:flags,flagsChanged:true) && fronts[0].r==160 &&
+                FieldHud.Zone(fronts[0].b,fronts[0].a)==1 && fronts[end].g==180,
+                "recapture lost the underlying claim or changed an unrelated flag");
+            Require(history.Apply(fronts,switched:true,flags:flags) && fronts[0].b==160 &&
+                !history.Apply(fronts,switched:true,flags:flags),
+                "observer switch retained an old fade or re-uploaded identical pixels");
         }
 
         static void Flags(Skirmish game)

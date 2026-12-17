@@ -172,23 +172,36 @@ namespace Siltline
 
             // Unchanged reports keep the same claim. A frontier can still be
             // partway through its fade when a different part of the map changes.
-            internal void Apply(Color32[] fronts=null,float blend=1,bool switched=false,bool flagsChanged=false)
+            internal bool Apply(Color32[] fronts=null,float blend=1,bool switched=false,
+                List<ControlFlag> flags=null,bool flagsChanged=false)
             {
+                if (flagsChanged && flags!=null)
+                    foreach (var flag in flags) refresh[RunAt(flag.Cell)]=true;
+                bool changed=false;
+                int next=0, count=flags?.Count??0;
                 for (int run=0;run<refresh.Length;run++)
                 {
-                    if (!refresh[run] && !switched && !flagsChanged) continue;
+                    if (!refresh[run] && !switched) continue;
                     refresh[run]=false;
                     int row=run/runs*across, first=row+run%runs*Run;
                     int end=Mathf.Min(first+Run,row+across);
+                    while (next<count && flags[next].Cell<first) ++next;
                     for (int i=first;i<end;i++)
                     {
                         var (own,foe)=HoldGround(ref claims[i],Strength[i].own,Strength[i].foe);
                         if (fronts==null) continue;
                         ref var f=ref fronts[i];
-                        f=NextFront(f,own,foe,blend,switched);
+                        var value=NextFront(f,own,foe,blend,switched);
+                        while (next<count && flags[next].Cell==i) value=flags[next++].Limit(value);
+                        if (f.r!=value.r || f.g!=value.g || f.b!=value.b || f.a!=value.a)
+                        {
+                            f=value;
+                            changed=true;
+                        }
                         if (f.r!=f.b || f.g!=f.a) refresh[run]=true;
                     }
                 }
+                return changed;
             }
         }
         ControlHistory commandControl,localControl;
@@ -227,6 +240,7 @@ namespace Siltline
                 localControl=new ControlHistory(Across,Down);
             }
             else System.Array.Clear(fronts,0,fronts.Length);
+            territoryDirty=true;
             controlTotals.Invalidate();
             Shader.SetGlobalFloat(territoryWeight,0);
             if (!territory)
@@ -282,25 +296,47 @@ namespace Siltline
             return true;
         }
 
-        // Inside a public flag its result wins, including a neutral flag.
-        // Preserve a signed distance right through the capture boundary.
-        void Flag(Town town)
+        // Clamp both ends of a fade before deciding whether the visible field changed.
+        internal readonly struct ControlFlag
         {
-            bool own=town.Contested || town.Owner==Game.Viewer;
-            bool foe=town.Contested || town.Owner==-Game.Viewer;
-            const int reach=Town.Radius+Cell;
-            for (int y=Mathf.Max(0,(int)(town.Center.y-reach)/Cell);y<=Mathf.Min(Down-1,(int)(town.Center.y+reach)/Cell);y++)
-            for (int x=Mathf.Max(0,(int)(town.Center.x-reach)/Cell);x<=Mathf.Min(Across-1,(int)(town.Center.x+reach)/Cell);x++)
+            internal readonly int Cell, Order;
+            readonly int depth;
+            readonly bool own, foe;
+            internal ControlFlag(int cell,int order,int depth,bool own,bool foe)
             {
-                float distance=(new Vector2((x+.5f)*Cell,(y+.5f)*Cell)-town.Center).magnitude;
-                if (distance>reach) continue;
-                int depth=Mathf.FloorToInt(2*(Town.Radius-distance));
-                ref var s=ref fronts[y*Across+x];
-                byte Limit(byte value,bool held) => (byte)(held ? Mathf.Max(value,BorderLevel+depth) :
-                    Mathf.Min(value,BorderLevel-1-depth));
-                s.r=Limit(s.r,own); s.g=Limit(s.g,foe);
-                s.b=Limit(s.b,own); s.a=Limit(s.a,foe);
+                Cell=cell;
+                Order=order;
+                this.depth=depth;
+                this.own=own;
+                this.foe=foe;
             }
+
+            byte Limit(byte value,bool held) => (byte)(held ? Mathf.Max(value,BorderLevel+depth) :
+                Mathf.Min(value,BorderLevel-1-depth));
+            internal Color32 Limit(Color32 s) => new(Limit(s.r,own),Limit(s.g,foe),Limit(s.b,own),Limit(s.a,foe));
+        }
+
+        readonly List<ControlFlag> publicFlags=new();
+        void RefreshFlags()
+        {
+            publicFlags.Clear();
+            if (!Game.Rules.Towns) return;
+            const int reach=Town.Radius+Cell;
+            for (int i=0;i<Game.Towns.Count;i++)
+            {
+                var town=Game.Towns[i];
+                bool own=town.Contested || town.Owner==Game.Viewer;
+                bool foe=town.Contested || town.Owner==-Game.Viewer;
+                for (int y=Mathf.Max(0,(int)(town.Center.y-reach)/Cell);y<=Mathf.Min(Down-1,(int)(town.Center.y+reach)/Cell);y++)
+                for (int x=Mathf.Max(0,(int)(town.Center.x-reach)/Cell);x<=Mathf.Min(Across-1,(int)(town.Center.x+reach)/Cell);x++)
+                {
+                    float distance=(new Vector2((x+.5f)*Cell,(y+.5f)*Cell)-town.Center).magnitude;
+                    if (distance>reach) continue;
+                    int depth=Mathf.FloorToInt(2*(Town.Radius-distance));
+                    publicFlags.Add(new ControlFlag(y*Across+x,i,depth,own,foe));
+                }
+            }
+            publicFlags.Sort((a,b)=>a.Cell==b.Cell ? a.Order.CompareTo(b.Order) : a.Cell.CompareTo(b.Cell));
         }
 
         // Only a live overlap is contested. Keep the last uncontested field,
@@ -381,15 +417,15 @@ namespace Siltline
             // Reports keep arriving at headquarters while the player follows a person or turns fog off.
             bool local=observer.HasValue || revealed;
             if (reset) commandControl.Reset();
-            if (switched) localControl.Reset();
+            if (local && switched) localControl.Reset();
             if (local && SurveyGround(commandControl,reset)) commandControl.Apply();
 
             var active=local ? localControl : commandControl;
             if (!SurveyGround(active,switched || flagsChanged)) return;
-            active.Apply(fronts,FrontBlend(Game.Ticks),switched,flagsChanged);
-            if (Game.Rules.Towns)
-                for (int i=0;i<Game.Towns.Count;i++) Flag(Game.Towns[i]);
+            if (reset || flagsChanged) RefreshFlags();
+            bool changed=active.Apply(fronts,FrontBlend(Game.Ticks),switched,publicFlags,flagsChanged);
             frontStart=switched ? Game.Ticks-SurveyTicks : Game.Ticks;
+            if (!changed) return;
             controlTotals.Invalidate();
             territoryDirty=true;
         }
@@ -418,7 +454,7 @@ namespace Siltline
                     if (town.Owner!=0 && !town.Contested)
                         Presence(town.Center,Town.Radius+Skirmish.PresenceReach,town.Owner==Game.Viewer);
                 }
-            if (!force && SameSeeds(history.Seeds)) return false;
+            if (SameSeeds(history.Seeds)) return force;
             history.Survey(crossingCost,ref seeds);
             return true;
         }
