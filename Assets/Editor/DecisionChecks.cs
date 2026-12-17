@@ -610,9 +610,8 @@ namespace Siltline.Editor
                 var left=new Structure(0,"Farm","Left",town.Center+new Vector2(-8,-9),180,3.7f,roads,town.Center);
                 var right=new Structure(1,"Farm","Right",town.Center+new Vector2(8,-9),180,3.7f,roads,town.Center);
                 var target=new Structure(2,"Farm","Window",town.Center+Vector2.up*11,0,3.7f,roads,town.Center);
-                var houses=blocked && vehicle ? new[]{left,right,target,
-                    new Structure(3,"Farm","Reserve",town.Center+Vector2.left*14,0,3.7f,roads,town.Center)} :
-                    new[]{left,right,target};
+                var reserve=new Structure(3,"Farm","Reserve",town.Center+Vector2.left*14,0,3.7f,roads,town.Center);
+                var houses=blocked ? new[]{left,right,target,reserve} : new[]{left,right,target};
                 var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,houses,towns:new[]{town,far});
                 Register(desk,field,Role.Line,town.Center,1);
                 Register(desk,field,Role.Line,town.Center,1);
@@ -674,6 +673,7 @@ namespace Siltline.Editor
                 {
                     ReportMove(guard,641,far.Center);
                     shelter.Integrity=0;
+                    reserve.Integrity=.2f;
                 }
                 else
                 {
@@ -684,23 +684,34 @@ namespace Siltline.Editor
                 ai.Think(desk,661,false);
                 if (blocked && vehicle)
                 {
-                    var alternate=houses[3];
-                    Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==alternate.Id),
+                    Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==reserve.Id),
                         "A departing squad's old report overrode another squad's claim on its shelter");
-                    entry.Acknowledged=++entry.Issued;
-                    entry.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=661,Building=alternate.Id },alternate.Door);
-                    entry.EnRoute=true;
-                    entry.Reply=OrderReply.HeldUp;
-                    entry.ReportedAt=desk.Units[2].ReportedAt=961;
+                    void BlockReturn(int tick,Structure post)
+                    {
+                        entry.Acknowledged=++entry.Issued;
+                        entry.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=tick,Building=post.Id },post.Door);
+                        entry.EnRoute=true;
+                        entry.Reply=OrderReply.HeldUp;
+                        entry.ReportedAt=tick+300;
+                    }
+                    BlockReturn(661,reserve);
+                    desk.Units[2].ReportedAt=961;
                     ai.Think(desk,961,false);
                     Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==guard.Garrison),
                         "Members still in the old shelter masked a blocked return after a different post opened");
+                    BlockReturn(961,houses[guard.Garrison]);
+                    ReportMove(desk.Units[2],981,far.Center);
+                    desk.Receive(new Sighting(501,1261,"Window",target.Post(0),Vector2.down,Role.Line),1261);
+                    ai.Think(desk,1261,false);
+                    Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==shelter.Id),
+                        "A trailing member prevented the section from returning when the original shelter reopened");
                     continue;
                 }
                 if (blocked)
                 {
-                    Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Kind==Directive.Move && town.Contains(d.Point) &&
-                        !target.Contains(d.Point)),"Lost both cover and shelter without falling back inside the flag");
+                    Require(reserve.Capacity<entry.Present && ai.Orders.Exists(d=>d.Group==entry.Id && d.Kind==Directive.Move &&
+                        town.Contains(d.Point) && !target.Contains(d.Point) && !reserve.Contains(d.Point)),
+                        "A retreat with too few surviving posts failed to find open ground inside the flag");
                     continue;
                 }
                 Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==shelter.Id),

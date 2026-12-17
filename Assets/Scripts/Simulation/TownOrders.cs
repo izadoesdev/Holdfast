@@ -167,16 +167,27 @@ namespace Siltline
             return (-1,default);
         }
 
+        bool OpenStation(Town town,Vector2 point,Vector2 failed)
+        {
+            if (!town.Contains(point) || SameGoal(point,failed) || ArmourCovers(point)) return false;
+            // The planning map predates new works. Only exclude known footprints.
+            foreach (var b in buildings)
+                if ((b.BuiltBy==0 || b.BuiltBy==own.Side || b.Service?.Seen==true) &&
+                    !b.Collapsed && b.Contains(point)) return false;
+            return true;
+        }
+
         Vector2? RetryStation(Group g,Town town,Vector2 failed)
         {
             // Try the near side first, then turn around the flag on each failure.
             var step=(failed==town.Center ? g.Position-town.Center :
                 Vector2.Perpendicular(failed-town.Center)).normalized*12;
-            for (int i=0;i<4;++i,step=Vector2.Perpendicular(step))
+            if (step==Vector2.zero) step=Vector2.up*12;
+            for (int i=0;i<8;++i)
             {
-                var point=town.Center+step;
+                var point=town.Center+Turn(step,i*45);
                 if (map!=null && !map.Routes.NearestReachable(Departure(g),point,Travel.Foot,out point,5)) continue;
-                if (town.Contains(point) && !AtOrHeadingTo(g,point) && !SameGoal(point,failed) && !ArmourCovers(point)) return point;
+                if (!AtOrHeadingTo(g,point) && OpenStation(town,point,failed)) return point;
             }
             return null;
         }
@@ -300,7 +311,7 @@ namespace Siltline
             }
             var door=buildings[g.Target].Door;
             if (shelter>=0 || map!=null && !map.Routes.NearestReachable(Departure(g),from,Travel.Foot,out from,4) ||
-                !town.Contains(from) || SameGoal(from,door) || ArmourCovers(from))
+                !OpenStation(town,from,door))
                 from=RetryStation(g,town,door) ?? Departure(g);
             QueueTask(g,new Direction(g.Id,from,"Break off entry"),now);
         }
@@ -384,7 +395,10 @@ namespace Siltline
             }
             if (TownShelter(g,index,pitOnly:posted && !contact) is Structure best)
             {
-                Task(g,new Direction(g.Id,best.Door,best.CrewWork ? "Man "+best.Name : "Hold town",best.Id),now,300);
+                var order=new Direction(g.Id,best.Door,best.CrewWork ? "Man "+best.Name : "Hold town",best.Id);
+                // A member still there does not cancel the rest of the squad's blocked trip.
+                if (stalled && g.Garrison==best.Id) QueueTask(g,order,now);
+                else Task(g,order,now,300);
                 return;
             }
             if (posted || map==null || !stalled && !contact && !town.SecureFor(own.Side) ||
