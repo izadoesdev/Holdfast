@@ -2934,7 +2934,8 @@ namespace Siltline.Editor
                         $"Expected checkpoint {i+1} before the base retry");
                     Review(rules.ReviewInterval,followOrders:true); // Form up.
                     Review(rules.ReviewInterval,followOrders:true); // Arrive.
-                    Review(400,followOrders:true); // Hold the uncontested stop.
+                    // This command-only exercise never builds the planned outpost.
+                    Review(1200,followOrders:true); // Hold the unfortified stop for the full minute.
                 }
                 int first=ops.Count-1;
                 Require(ai.Secured==3 && ops[first].Key>0 && ops[first].Groups==2 && ops[first].End<0,

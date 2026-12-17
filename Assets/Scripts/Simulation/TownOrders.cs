@@ -29,7 +29,7 @@ namespace Siltline
         readonly Dictionary<int,int> reliefSince=new();
         readonly Dictionary<Works,(Vector2 at,int until)> failedPlots=new();
         readonly (Vector2? approach,Structure house,int window,bool live)[] townReports;
-        // Use the first secure town as the next base, with an outpost at its edge.
+        // Establish a forward base by a secure town beyond the rear, then add an outpost.
         static readonly Step[] townProgram =
         {
             OpeningTrench,
@@ -64,7 +64,7 @@ namespace Siltline
                     Site anchor=null;
                     foreach (var site in own.Sites)
                         if (site!=own.Sites[0] && site.Type==Works.ForwardBase && !site.Lost && site.Capture==0 &&
-                            (site.Position-town.Center).sqrMagnitude<=Skirmish.PresenceReach*Skirmish.PresenceReach)
+                            (site.Position-town.Center).sqrMagnitude<=Town.SearchRadius*Town.SearchRadius)
                         { anchor=site; break; }
                     if (anchor==null) continue;
                     point=anchor.Position;

@@ -462,7 +462,9 @@ namespace Siltline
         {
             var blueprint=Blueprint.Of(type);
             float edge=blueprint.Radius+1;
-            float radius=type==Works.MGNest ? Town.SearchRadius-edge : type==Works.Outpost ? Town.SearchRadius : PresenceReach;
+            // The centre may be fully built up. Search the occupied streets and
+            // their approaches. Placement still requires actual friendly presence.
+            float radius=type==Works.MGNest ? Town.SearchRadius-edge : Town.SearchRadius;
             float limit=defend==null ? float.PositiveInfinity : radius+Vector2.Distance(near,defend.Center);
             // Automatic siting leaves a usable vehicle exit at a new FOB.
             var probe=type==Works.ForwardBase ?

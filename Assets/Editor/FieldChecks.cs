@@ -528,6 +528,24 @@ namespace Siltline.Editor
             Require(pass.Ticks==rush.Deadline && pass.RouteOpen && pass.Result==Ending.ThornTaken,
                 $"last-second crossing {pass.Ticks}, {pass.AcrossGate} squads, {pass.Result}");
 
+            // The short battle must be winnable using the opening platoon and
+            // the same street destinations as a right-click on each objective.
+            var push=new Skirmish(vale,new MatchRules(BattleMode.Breakthrough,5,versus:true));
+            foreach (var team in push.Sections(-1)) team.Safe=true;
+            int assigned=0;
+            foreach (var unit in push.Groups)
+            {
+                if (!unit.Stats.Human) continue;
+                var town=unit.Id==0 ? push.Towns[1] : push.EastGate;
+                int block=town.Approach(unit,assigned,push.IsGate(town));
+                if (push.IsGate(town)) assigned|=1<<block;
+                Require(push.Move(unit,town.BlockCenter(block),run:true),"Opening route refused at "+town.Name);
+            }
+            while (push.Winner==0 && push.Ticks<push.Rules.Deadline) push.Tick();
+            Require(push.Result==Ending.ThornTaken && push.AcrossGate==2 && push.RouteOpen,
+                $"Short crossing at {push.Seconds:F1}s, route {push.RouteOpen}, through {push.AcrossGate}, "+
+                $"platoon at {push.Groups[0].Position}, {push.Groups[1].Position}, {push.Groups[3].Position}");
+
             var campaign=new Skirmish(vale,new MatchRules(BattleMode.Conquest,versus:true));
             var us=campaign.Company;
             var main=us.Sites[0];
@@ -557,7 +575,7 @@ namespace Siltline.Editor
             Require(us.InCommand(until+40),"a second siege inherited the old deadline");
             us.Sites[1].Lost=true;
             Require(!us.InCommand(until+60),"last forward base fell but grace remained");
-            return "lost and retaken headquarters, missed pickups, unguarded gate and last-second crossing";
+            return $"lost and retaken headquarters, missed pickups, last-second crossing and short march in {push.Seconds:F1}s";
         }
 
         // The camera moves only when steered, zooms a fixed step per notch about
