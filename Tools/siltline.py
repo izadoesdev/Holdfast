@@ -1727,8 +1727,14 @@ def run_scenario(player, name, options):
     log = LOGS/f"scenario-{name}.log"
     args = SCENARIOS.get(name) or WINDOWED[name]
     clock = time.monotonic()
+    profile = None
     def launch(path, extra, **kwargs):
         command = [player, *args, "-logFile", str(path), *options.extra, *extra, *PRIORITY]
+        if profile and "-lan-seat" in extra:
+            # Unity truncates a capture on launch. Only the host keeps the requested name.
+            seat = extra[extra.index("-lan-seat")+1]
+            command[command.index("-profiler-log-file")+1] = str(
+                profile.with_name(f"{profile.stem}-guest{seat}{profile.suffix}"))
         code, text = run_logged(command, path, options.timeout, SCENARIO_LINES, reserved=name=="lan", **kwargs)
         return code == 0 and scenario_complete(name, text, options.extra)
 
@@ -1739,6 +1745,12 @@ def run_scenario(player, name, options):
                 raise Failure("updates needs the published Mac ZIP in SILTLINE_RELEASE_FOLDER")
             ok = launch(log, ["-update-archive", str(fixture)])
         elif name == "lan":
+            if "-profiler-log-file" in options.extra:
+                i = options.extra.index("-profiler-log-file")+1
+                if (i == len(options.extra) or options.extra[i].startswith("-") or
+                        not Path(options.extra[i]).name or options.extra.count("-profiler-log-file") != 1):
+                    raise Failure("LAN profiling needs one -profiler-log-file path")
+                profile = Path(options.extra[i])
             ok = run_lan(log, options.extra, launch)
         elif name == "flow":
             with tempfile.TemporaryDirectory() as folder:

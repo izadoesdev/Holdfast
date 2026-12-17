@@ -590,18 +590,25 @@ class StageTests(unittest.TestCase):
         from threading import Barrier
         joined = Barrier(4, timeout=5)
         paths = set()
+        profiles = {}
 
         def launch(command, path, *args, reserved=False, cancel=None):
             self.assertTrue(reserved)
             seat = command[command.index("-lan-seat")+1] if "-lan-guest" in command else "host"
             paths.add((seat, path))
+            if "-profiler-log-file" in command:
+                profiles[seat] = command[command.index("-profiler-log-file")+1]
+                self.assertEqual(command[command.index("-profiler-capture-frame-count")+1], "120")
             joined.wait()
             return (1, "") if seat == "2" else (0, "Headless check passed")
 
         with patch.object(tool, "executable", return_value="player"), patch.dict(os.environ, SILTLINE_UNITY_SLOTS="3"), \
              patch.object(tool, "scenario_support", return_value=([], True)), patch.object(tool,"run_logged",side_effect=launch):
             command = ["scenario", "lan", "--", "-lan-players"]
-            self.assertEqual(tool.main(command+["4"]), 1)
+            profile = ["-profiler-log-file", "my captures/battle.v1.raw", "-profiler-capture-frame-count", "120"]
+            self.assertEqual(tool.main(command+["4", *profile]), 1)
+            self.assertEqual(profiles, {"host": profile[1], **{
+                str(i): f"my captures/battle.v1-guest{i}.raw" for i in range(1, 4)}})
             self.assertEqual({s for s, _ in paths}, {"host","1","2","3"})
             self.assertEqual(len({p for _, p in paths}), 4)
             paths.clear()
@@ -611,6 +618,8 @@ class StageTests(unittest.TestCase):
             paths.clear()
             for extra in ([], ["1"], ["5"], ["bad"]):
                 self.assertEqual(tool.main(command+extra), 1)
+            for extra in (profile[:1], profile[:1]+profile[2:], profile+profile):
+                self.assertEqual(tool.main(command+["2", *extra]), 1)
             self.assertFalse(paths)
 
     def test_lan_recovery_requires_matching_state_at_the_same_tick(self):
