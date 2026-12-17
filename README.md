@@ -645,8 +645,9 @@ plus time for the radio order and for the crew to turn the tube.
 
 Use **Option/Alt + right-click** on open ground to order fire directly.
 The crew keeps aiming at the point you chose even if the enemy moves.
-Pick a position you expect them to hold. Each team carries 18 rounds
-and can restock like any other unit.
+Pick a position you expect them to hold. The card shows how many rounds
+the crew has ready, up to 18. The team draws from its shared reserve
+between shots and can restock at a depot or supply truck.
 
 - The crew fires one ranging round. Any friendly soldier who sees the
   burst can correct the aim. A spotted hit within 20 m starts the volley.

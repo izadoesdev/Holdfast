@@ -107,7 +107,7 @@ namespace Siltline
     {
         internal const float MortarMinimum=70, MortarMaximum=750, MortarAccuracy=20, DangerClose=45;
         const float StationRadiusSquared=4*4;
-        // Moving costs a fresh setup. A full team carries 18 rounds.
+        // Moving costs a fresh setup. A full team has 18 rounds ready before reserve refills.
         internal const int LayTicks=600, EffectRounds=6, EffectInterval=48, RoundCost=8;
         List<Shell> shells => alderView.Shells;
         int nextAudioId;
