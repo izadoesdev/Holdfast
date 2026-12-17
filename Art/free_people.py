@@ -96,14 +96,6 @@ class Workwear:
                     shoulder,rings,.004)
 
     def hat(self, h, kit, role):
-        # Survey crews share the Rangers' face sheet, including the hat.
-        def crown(rows, tile):
-            garment(h,rows,tile,12,.002 if role=="Scout" else 0,kit)
-            band = [(x,y,z,w+.006,d+.006) for x,y,z,w,d in rows[1:3]]
-            garment(h,band,"strap" if role=="Scout" else "binding",kit.n(12))
-            x,y,z,_,_ = rows[-1]
-            panel(h,(x,y-.003,z),.096,.092,role,rotation(90))
-
         if role=="Medic":
             with option(h,"Face",range(len(FACES))):
                 # Close-fitting rescue helmet with a rubber lip and a brow cross.
@@ -122,29 +114,14 @@ class Workwear:
                     h.hull([(1.762,.028,.178,.01,s*.065,-.012),
                             (1.806,.022,.12,.009,s*.065,-.012),
                             (1.818,.016,.093,.007,s*.065,-.012)],"trim")
-        elif role=="Scout":
+        else:
+            # Drone operators share the Scout uniform, including both field hats.
             with option(h,"Face",(0,2,5,7,9,11)):
                 headwear(h,kit,"Survey peak")
                 panel(h,(0,1.781,-.009),.096,.092,role,rotation(90))
             with option(h,"Face",(1,3,4,6,8,10)):
                 headwear(h,kit,"Survey brim")
                 panel(h,(0,1.802,0),.096,.092,role,rotation(90))
-        else:
-            with option(h,"Face",(0,2,5,7,9,11)):
-                # Short peak for the raised hand, with a sun flap behind the ears.
-                garment(h,[(0,1.521,.093,.104,.039),(0,1.605,.073,.117,.06),
-                           (0,1.687,.053,.109,.077)],"dust",12,.004,kit)
-                h.bulb((0,1.684,-.149),(.109,.011,.073),"roll",kit.n(12),5,rotation(-5))
-                crown([(0,1.661,-.012,.113,.134),(0,1.689,-.013,.12,.143),
-                       (0,1.731,-.013,.117,.138),(0,1.766,-.015,.106,.124),
-                       (0,1.784,-.009,.081,.092)],"sleeve")
-            with option(h,"Face",(1,3,4,6,8,10)):
-                # A broad, level sun brim under a pinched canvas crown.
-                garment(h,[(0,1.671,-.012,.178,.194),(0,1.682,-.012,.183,.199),
-                           (0,1.691,-.012,.118,.14)],"roll",kit.n(14))
-                crown([(0,1.682,-.012,.116,.14),(0,1.695,-.012,.122,.145),
-                       (0,1.734,-.01,.111,.134),(0,1.792,-.006,.089,.117),
-                       (0,1.805,0,.078,.105)],"roll")
 
 
 class Volunteer(Workwear):

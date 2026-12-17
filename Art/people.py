@@ -633,15 +633,18 @@ def headwear(h,kit,name,replace=None):
     part = authored("Headwear", name if kit.fine else name+"_LOD1")
     start = len(h.uvs)
     h.fit(part,h.pivot,(1,1,1))
-    if replace:
+    if replace and replace[0]!=replace[1]:
         # Move only the selected cloth swatch. Leave elastic and webbing in place.
         old,new = replace
         x,y = UNIFORM.tiles[old]
         tx,ty = UNIFORM.tiles[new]
+        found = False
         for i in range(start,len(h.uvs)):
             u,v = h.uvs[i]
             if int(u*UNIFORM.columns)==x and int((1-v)*UNIFORM.rows)==y:
                 h.uvs[i] = u+(tx-x)/UNIFORM.columns,v+(y-ty)/UNIFORM.rows
+                found = True
+        assert found, (name,old,"missing Paint swatch")
 
 
 def headgear(m,role,kit):
@@ -680,51 +683,19 @@ def headgear(m,role,kit):
         headwear(h,kit,"Boonie",("tape","leather") if kit.workwear else None)
         panel(h,(0,1.81,-.011),.092,.092,role,rotation(90,45))
         return
-    # Shape the nape and raised brow independently. The shell, binding and
-    # recognition stripe follow the same curved hem at both resolutions.
-    def shell(rows,tile):
-        n=kit.n(12)
-        start=len(h.verts)
-        h.cloth([(0,y,-.014,w,d) for y,w,d in rows],tile,n)
-        for j in range(start,len(h.verts)):
-            x,y,z=h.verts[j]
-            height=max(0,min(1,(1.765-y)/.095))
-            drop=.027+.27*z
-            if kit.rival:
-                # The rolled rim flares above the ear cups and drops at
-                # the nape. Keep the brow clear of the goggles and lamp.
-                drop=.021+.16*z+.021*(x/.14)**2
-            h.verts[j]=(x,y-height*drop,z)
     cover = {"Medic":"linen","Engineer":"shell","Guard":"pad",
              "Specialist":"canvas","AntiArmor":"smock"}.get(role,"lid")
-    dome=[(1.671,.116,.147),(1.704,.121,.149),(1.745,.115,.141),
-          (1.778,.094,.117),(1.801,.057,.08),(1.808,.025,.037)]
-    if kit.rival:
-        dome=[(1.662,.146,.158),(1.681,.135,.15),(1.727,.124,.144),
-              (1.765,.104,.124),(1.79,.072,.098),(1.803,.041,.054),(1.808,.018,.026)]
     helmet = "Frontier" if kit.rival else "Union"
     if kit.rival and role in ("Engineer","Specialist"):
         helmet = "Comms"  # Leave the raised glove room to reach the earpiece.
-    fitted = m.name in LIVERY
     for styles,color in (((0,2,5,8,9,11),cover),
                          ((1,3,4,6,7,10),"dust" if role=="Medic" else "leaf" if cover!="smock" else "lid")):
         with option(h,"Face",styles):
             first = len(h.faces)
-            if fitted:
-                headwear(h,kit,helmet,("lid",color))
-            else:
-                shell(dome,color)
+            headwear(h,kit,helmet,("lid",color))
             if kit.fine and 0 in styles:
                 surface = BVHTree.FromPolygons(h.verts,h.faces[first:])
-    if fitted:
-        headwear(h,kit,helmet+" trim",("tape","binding") if kit.workwear else None)
-    elif kit.rival:
-        shell([(1.65,.149,.163),(1.657,.157,.169),(1.665,.155,.166),(1.678,.139,.153)],"web")
-        shell([(1.682,.14,.156),(1.721,.13,.15)],"tape")
-        shell([(1.723,.129,.15),(1.735,.125,.146)],"elastic")
-    else:
-        shell([(1.666,.118,.15),(1.674,.124,.154),(1.685,.122,.151)],"elastic")
-        shell([(1.687,.125,.153),(1.725,.124,.15)],"binding" if kit.workwear else "tape")
+    headwear(h,kit,helmet+" trim",("tape","binding") if kit.workwear else None)
     if kit.rival:
         for s in (-1,1):
             h.pipe((s*.116,1.718,-.023),(s*.132,1.718,-.023),.012,"web",.01,"steel",n=kit.n(6))
