@@ -1,6 +1,7 @@
-"""Check the two player references against live input bindings, without Unity."""
+"""Compare guide controls and web map data with the game, without Unity."""
 from pathlib import Path
 import re
+import struct
 import unittest
 
 
@@ -17,7 +18,7 @@ def display_name(name):
         "leftmeta": "Cmd", "rightmeta": "Cmd", "backquote": "Backtick",
         "leftshift": "Shift", "rightshift": "Shift", "equals": "=", "minus": "-",
         "numpadplus": "Num+", "numpadminus": "Num-", "numpadenter": "Num Enter",
-        "numpadperiod": "Num .",
+        "numpadperiod": "Num .", "slash": "/",
     }
     return aliases.get(name, name.capitalize())
 
@@ -72,9 +73,9 @@ def documented_keys(inputs, *, gestures_only=False):
         "Num 0-9": tuple(f"Num {i}" for i in range(10)),
         "Arrows": ("Up Arrow", "Down Arrow", "Left Arrow", "Right Arrow"),
     }
-    gestures = {"Click", "Drag", "Double-click", "Middle-drag", "Right-click", "Right-drag", "Wheel"}
+    gestures = {"Click", "left-click", "Drag", "Double-click", "Middle-drag", "Right-click", "Right-drag", "Wheel"}
     for label in inputs:
-        for option in label.split(" / "):
+        for option in re.split(r" / |,? then ", label):
             # Split Shift+N, but keep the plus in Num+.
             chord = re.split(r"\+(?=.)", option)
             if gestures_only and gestures.isdisjoint(chord):
@@ -90,6 +91,26 @@ def controls_section(path):
 
 
 class GuideTests(unittest.TestCase):
+    def test_web_map(self):
+        source = (SCRIPTS / "Simulation/Town.cs").read_text()
+        survey = re.search(r"\bRedSalt\s*=\s*\{([^}]+)\}", source)
+        points = re.findall(r'\("([^"]+)",\s*new(?: Vector2)?\((\d+),\s*(\d+)\)\)',
+                            survey[1] if survey else source)
+        guide = (ROOT / "Site/guide.ts").read_text()
+        markers = re.findall(r'\["([^"]+)",\s*(\d+),\s*(\d+)\]', guide)
+        self.assertTrue(points)
+        self.assertEqual(points, markers)
+        # The overlay uses world metres on the north-up map, one metre per pixel.
+        with (ROOT / "Art/RedSalt.png").open("rb") as image:
+            size = struct.unpack(">II", image.read(24)[16:])
+        dimensions = re.search(r"width: (\d+), height: (\d+)", guide)
+        self.assertEqual(size, tuple(map(int, dimensions.groups())))
+
+    def test_web_shortcuts(self):
+        inputs = re.findall(r"<kbd>([^<]+)</kbd>", (ROOT / "Site/guide.ts").read_text())
+        self.assertTrue(inputs)
+        self.assertFalse(documented_keys(inputs) - bound_keys(("Update",)))
+
     def test_field_guide(self):
         source = (SCRIPTS / "View/Briefing.cs").read_text()
         table = source.split("[] controls =", 1)[1].split("};", 1)[0]

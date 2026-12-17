@@ -1,6 +1,7 @@
 # Holdfast
 
-An original RTS set in the Alder valley, surrounding uplands and Red Salt desert in 2027.
+An original RTS set on **Red Salt** in 2027. Roads from the salt flats
+meet at **Salt Market** in the centre of the map.
 Play solo or with up to four players in desktop LAN co-op, teams or free-for-all.
 Choose the objective before deploying. [VISION.md](VISION.md) describes the wider game.
 
@@ -8,7 +9,7 @@ Choose the objective before deploying. [VISION.md](VISION.md) describes the wide
 
 [Download Holdfast 1.2.1 for Mac](https://github.com/izadoesdev/Siltline/releases/download/v1.2.1/Holdfast-Mac.dmg) for Apple silicon or Intel. Open the disk image and drag **Holdfast** to Applications. The app is ad hoc signed and has no Apple notarization. On Mac 1.2.0, use **Updates** on the title screen.
 
-For Windows or a LAN group mixing Mac and Windows, use [1.2.0 on all computers](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0). Extract the ZIP and open **Siltline.app** or **Siltline.exe**. The controls below describe 1.2.1.
+For Windows or a LAN group mixing Mac and Windows, use [1.2.0 on all computers](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0). Extract the ZIP and open **Siltline.app** or **Siltline.exe**. The guide below describes the local overhaul, which is newer than these public builds.
 
 Choose **Learn to play** to lead your first squad to a flag in a guided solo battle.
 **F1 → Training** lets you resume or retry skipped steps. See [Your first battle](MANUAL.md#your-first-battle).
@@ -24,19 +25,16 @@ at runtime. The imported art is included; you don't need Blender to play.
 Choose **Single player → Free Towns** in any mode. Solo play remembers your
 choice. In LAN the host can give any army the Free Towns rebels, including AI armies.
 
-Start with Road workers, a Dorel excavator and a Branik flatbed. In Town
-Control you also start with Volunteers. Hold a flag with infantry to score.
-Supplies and personnel arrive on the regular convoy schedule. The first
-delivery brings enough people for a second squad in Town Control.
+Start with two squads of Volunteers and a loaded Branik flatbed.
+In Town Control, send one squad to West Wells and the other towards Salt
+Market. The first delivery brings enough people for another squad.
 
 Use **Recruit** for the usual infantry and vehicles, including mortars,
 marksmen, tanks and IFVs. The Dorna utility pickup fills the carrier slot.
-The Free Towns also offer two units of their own.
 
-- **Rangers** are a fast three-person patrol. Find them under **Infantry**.
-- **Branik Command** is a bus with 18 passenger seats and 90 stores. Order
-  it under **Support**. Park it to relay messages within 50 m. Use **Hold**
-  to keep it available for passengers when other trucks are making deliveries.
+**Branik Command** is a bus with 18 passenger seats and 90 stores. Order
+it under **Support**. Park it to relay messages within 50 m. Use **Hold**
+to keep it available for passengers when other trucks are making deliveries.
 
 Look for a single amber tie on the right arm. Rescue crews wear a white
 medical patch and Survey crews carry a controller.
@@ -86,32 +84,18 @@ the Updates menu need one manual upgrade from the
 
 ### Solo play
 
-Choose **Single player** to pick a district. Four measure 640 × 512 metres.
-Red Salt covers four times that area. Both starting bases
-have a 60 metre building radius. Leave the short supply road to the nearest
-map edge open for deliveries. Every battle and rematch opens over FOB Alder
-with the camera facing FOB Thorn.
+Choose **Single player** to set up a battle on [Red Salt](Art/RedSalt.png).
+The map measures 1,280 × 1,024 metres. You start at FOB Alder in the
+southwest facing FOB Thorn. Leave the short road to the map edge open
+for deliveries.
 
-- **Alder Reach** starts in the northwest. Six crossings link the west bank
-  to orchards, farmland and the eastern mill. The rival starts in the southeast.
-- **Frostmill** starts in the southwest. Four road bridges cross the reservoir
-  narrows. The railway runs through Station and the freight yards. Its viaduct
-  carries rail only. The rival starts in the northeast.
-- **Dry Hollow** starts in the southwest. Oblique ridges divide the grassland,
-  with a saddle in the middle and four enterable buildings across the district.
-- **White Basin** starts on the north rim. Two passes and an outer road connect
-  the snowy shelves around a low central bowl. Only two buildings are enterable.
-- **Red Salt** measures 1,280 × 1,024 metres. West Wells and East Gate flank
-  the salt flats. The outer roads lead to Quarry and Kilns. Several routes
-  converge at Salt Market, the central objective in Town Control.
-
-Dry Hollow and White Basin are open districts. All five flags stand outside
-buildings. The contours on the chart show where the ground rises and dips.
-Both main FOBs provide two extra unit slots from the start (ten in total).
-Losing the main FOB removes those slots until you retake it.
+The main road runs through **West Wells**, **Salt Market** and **East Gate**.
+Use the market buildings for cover or take the outer roads through
+**Quarry** in the north and **Kilns** in the south.
+[Find all five towns on the map](MANUAL.md#finding-your-way-across-red-salt).
 
 Set starting supplies for both sides (100, 200 or 300)
-and, for timed modes, choose 5, 10, 15, 20 or 30 minutes. **Deploy** starts the clock.
+and, for timed modes, choose 5, 10, 15, 20 or 30 minutes. Choose **Deploy** or press **Enter** to start.
 
 - **Town Control** (default) — Hold flags and reach the [point goal](#town-control) with a lead. The default is 4,500 points. There is no time limit.
 - **Conquest:** Take every enemy FOB. There is no deadline.
@@ -127,7 +111,7 @@ Other sites still require uncontested control. Town flags keep their own rules.
 
 In the three base modes, losing all your FOBs is a defeat. Captures resolve before the clock;
 a simultaneous loss of your required base takes priority. The result screen
-shows why the battle ended, losses and both radio logs. Rematch repeats the setup.
+shows why the battle ended, losses and both radio logs. **Rematch** (**Enter**) repeats the setup. **New battle** returns to setup.
 
 **Esc** opens the pause menu. If a tool, panel or selection is active, Esc
 cancels it first. **Menu** at the top right opens the pause menu
@@ -147,7 +131,9 @@ Use the numbers shown on the cards. While placing a building, **R** turns it
 90 degrees. Press **Esc** to cancel placement before opening Recruit.
 Select a squad to see its soldiers. Hover for a report or click any portrait
 to inspect that person. Press **I** to follow them or **F** to frame the squad.
-Click the unit name to expand its orders and supplies.
+Click a unit in a mixed selection to pick it alone. **Tab** selects mobile
+units without posted or reserved duties. Use the squad card for stance,
+suppression, regrouping, locating a soldier, digging in or occupying cover.
 
 In solo play, **Space** or **Pause** stops the clock for orders. In LAN it
 calls a vote. Choose **0.5×,
@@ -170,12 +156,10 @@ Choose 2,400, 3,600, 4,500 or 5,400 under **New battle → Point goal**. Holding
 without interruption takes 13:20, 20:00, 25:00 or 30:00 respectively, plus the time
 to reach and capture them. The point goal is saved separately from time limits.
 
-Both sides start with an extra six-person infantry squad. Each district has five flags,
-including a central flag about the same walk from either base.
-Open **Towns** or **Flags** beside the score, or press **M** for the map.
-Click a name to look at it. Select a squad and right-click the name to send
-it there. The circle on the ground shows the 20 m boundary. Check the flag
-label for **Yours**, **Rival** or **Neutral**.
+The five flags beside the score are controls. Click one to look there.
+To send troops, select infantry and right-click a flag. The same orders
+work on town names on the map (**M**). The circle marks the 20 m boundary.
+Open the score to check each flag and the forecast.
 
 The forecast above the flags shows who would win and how soon if the
 current scoring rates hold. It accounts for empty flags expiring. It
@@ -204,8 +188,7 @@ raises an alert as soon as you stop earning points there.
 
 Choose **Easy**, **Regular** or **Veteran** under **Difficulty** in New battle.
 The rival reviews its field plan every 10, 7.5 or 5 seconds and takes 2, 1 or 0
-seconds to respond to reports. Both sides start with one excavator on every
-difficulty. Radio reports, purchasing cadence, deliveries, prices and dispatch
+seconds to respond to reports. Radio reports, purchasing cadence, deliveries, prices and dispatch
 times stay the same.
 
 - **Video:** window mode, output resolution, refresh rate, frame cap or VSync,
@@ -228,20 +211,22 @@ times stay the same.
 - **Settings → Gameplay → Fog of war** is on by default. In solo play, turn it off
   at the title or during a match to see enemy units and bases live on the field and map.
   With fog on, cooler shading shows where you lack a clear view of open ground.
-  Finding a new enemy site still requires a scout within 80 m and a delivered report.
+  Finding a new enemy site still requires a sighting within 80 m and a delivered report.
   The setting saves locally. Both sides keep their normal sight, targeting and radio reports.
 
-**Start with one FOB, four engineers, one excavator and one loaded supply truck.** Town Control also
-starts you with one six-person infantry squad. By default you have 100
-supplies and no unassigned personnel. A separate convoy unloads 15 seconds in, then every 45 seconds.
-The first delivery brings six people, enough for one rifle squad.
-Staffing a bunkhouse leaves four available. Each later truck brings three people.
-New units, building staff and casualty replacements draw from that same pool.
-Each truck also brings 90 supplies and up to 360 ammo. Deliveries never dispatch troops automatically.
+### Starting company
 
-**Recruit infantry** — After the first delivery, press **R** then **1** on
-the Infantry tab. The squad costs 100 supplies and 6 people. After 16 seconds the
-six walk in from the edge of the map and gather near your starting FOB.
+Every army starts with a main base, two six-person infantry squads and
+one loaded supply truck. By default you have 100 supplies and no free people.
+The first delivery arrives after 15 seconds with six people, enough for a
+squad. Later deliveries bring three people every 45 seconds. Each load
+also brings 90 supplies and up to 360 ammo. Units, building staff and
+replacements draw from the same pool.
+
+Click **People** to recruit, **Supplies** for the supply map, **Slots** to
+open Units when the roster is enabled, or **Delivery** to see your main base.
+On the Infantry tab, press **1** to recruit a squad for 100 supplies and
+six people. After 16 seconds the squad walks in from the map edge.
 
 ## Building and recruiting
 
@@ -253,10 +238,10 @@ a rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
 Each vehicle card orders one model. Click the card or press its number key.
-**Vehicles** lists the tank, infantry support vehicle, radio relay,
-carrier or utility pickup, and excavator. **Infantry support**
+**Vehicles** lists the tank, infantry support vehicle, radio relay and
+carrier or utility pickup. **Infantry support**
 carries 120 stores and **Radio relay** speeds messages within 35 m.
-Open **Support** beside **Recruit** for supply trucks, ambulances, workshops
+Open **Support** beside **Recruit** for supply trucks, ambulances
 and convoy trucks. A supply truck carries 360 stores. Use the separate convoy
 card for scheduled deliveries. All three factions can dispatch a Reaper
 Drone for 450 supplies.
@@ -274,24 +259,36 @@ Losing the dispatch FOB or destination outpost refunds
 unfinished orders. If an exit is blocked or housing runs out, the FOB tries
 again for 30 seconds before refunding the order.
 
-**Base** offers a forward base, an outpost, a bunkhouse and a medbay.
-**Defence** has four lines
-you can draw on the ground. Trenches take only work time. Sandbags, wire
-and tank traps cost supplies per metre. Click a house to fit a medbay, depot, radio station or
-bunkhouse for one person and half the usual supplies, rounded up.
-A bunkhouse adds two unit slots.
+**Build on the field.** Press **Z**, choose a card and click a green site.
+No unit needs to be selected. **Base** offers a forward base, outpost,
+bunkhouse and medbay. A bunkhouse adds two unit slots. **Defence** offers
+trenches, sandbags, wire and tank traps. Only trenches cost no supplies.
+The other lines cost supplies by the metre.
+
+**Press T and drag** to draw a trench. **As drawn** follows your path.
+**Straight** joins the endpoints and **Zigzag** adds bends. Check the time
+and the whole line before releasing on green. To click a path, pick the
+start, pin bends with **V** in **As drawn**, then click the end. **Undo point**
+or **Backspace** removes one point. **Repeat** or **Shift** keeps placing.
+**Cancel**, **Esc** or right-click leaves the tool. [Drawing and occupying trenches](MANUAL.md#building-and-digging).
+
+**Click a building** to repair and fortify it for 35 supplies or fit a
+medbay, depot, radio station or bunkhouse for one staff member and half
+the normal supplies, rounded up. Work takes time. Reports of nearby enemies
+can block placement, so secure the area first. Union works 35% faster
+within 20 m of a stocked, uncontested base, depot or outpost. Trenches
+share a digging speed of 2 m per second across active cuts for every faction.
 
 Green marks a valid order. Red shows what is blocking it. For a building,
-look for a second, green outline nearby. Hold **C** to preview that site and
-click while holding **C** to use it. Release **C** to return to the cursor.
+use **C** for the suggested clear site or switch on **Fit nearby**.
+Drag to face it or use **Q** and **E** to turn.
 **Find open ground** moves the camera without spending supplies.
 
 The small map shows construction limits while you build. A bunkhouse or medbay
 needs a base area. The main FOB reaches 60 m, another FOB 50 m, a depot or
 outpost 28 m. Other work also fits within 30 m of a friendly unit. Nearby
 FOBs and outposts connect to trenches where the ground allows. Hold **V**
-to place the building alone. Press **T** and click two points or drag to
-extend a trench.
+to place the building alone.
 
 An **outpost** has twelve seats in a trench ring. It starts empty.
 Right-click the finished outpost with a team selected to send it there.
@@ -339,7 +336,7 @@ stays clear.
 
 The estimate uses known bases, towns held by either side and the last
 30 seconds of unit reports. Claims remain when a unit moves away. Live opposing reports contest the ground, and the last uncontested owner keeps it if both sides withdraw. Control extends farther along roads. Steep slopes
-and trees limit its reach, and rivers block it except at bridges. Inside a
+and trees limit its reach. Inside a
 capture circle, the flag takes precedence, even when neutral. The overlay
 has no effect on building placement, visibility or scoring.
 
@@ -353,7 +350,7 @@ control with supply routes. Choose **Unpin control** to restore automatic
 zoom behavior. Use **Remove field overlay** to unpin supply routes.
 
 Choose **Send truck** on a unit or outpost to start a repeating delivery.
-**Freight 01** starts with 360 stores. A free truck and pickup are chosen
+Your supply truck starts with 360 stores. A free truck and pickup are chosen
 automatically. Click **Route** to inspect the trip. To send a specific truck,
 select it and right-click a friendly team or supply destination on the field.
 This replaces its current assignment. Trucks on Hold stay out of automatic picks.
@@ -363,7 +360,9 @@ reserve, using the latest reports. The small bar on each soldier shows their
 own share. The team draws from its reserve every half second when within reach.
 Supplies on a truck stay separate until it parks and transfers them.
 
-**Supply** opens on the most urgent shortage without a truck. Click
+**Supply** ignores field orders on right-click. Depot labels let you inspect
+stock without changing deliveries. The map opens on the most urgent
+shortage without a truck. Click
 **Send** to start deliveries. The driver chooses where to load on each
 trip and parks at a delivery bay to transfer stores. If the destination
 is contested, the driver waits farther back. A team can walk back to
@@ -397,17 +396,13 @@ first deliveries brings it to 370, enough for a tank.
 
 | Unit | Supplies | People |
 |---|---:|---:|
-| Engineers / Road workers | 70 | 4 |
-| Rangers (Free Towns) | 75 | 3 |
 | Medics / Rescue crew | 80 | 3 |
 | Infantry / Volunteers | 100 | 6 |
 | Supply truck or Free Towns command bus | 105 | 2 |
-| Excavator | 125 | 1 |
 | Gunners / Town guard | 135 | 5 |
 | Drones / Survey crew | 135 | 2 |
 | Ambulance | 135 | 3 |
 | AT team | 140 | 3 |
-| Workshop | 145 | 2 |
 | Mortars | 160 | 3 |
 | Carrier / Utility pickup | 175 | 2 |
 | Marksmen | 185 | 2 |
@@ -419,39 +414,20 @@ Each extra convoy truck costs three people. The second truck costs 150
 supplies, the third 225 and the fourth 300. These trucks shorten the
 interval between deliveries and use no field unit slots.
 
-## Automatic construction
+## Holding position
 
-Idle engineers handle both field defences and base buildings. Excavators take trenches
-or help level sites. Dispatch checks queued work first and revisits availability
-once a second while work remains. After a move, an idle crew can take automatic
-work once 45 seconds have passed since the order. **Hold** lasts until you
-give that crew another order. Other available crews can still take the plan.
-Crews posted inside a building stay there after work until you reassign them.
-
-**Hold (X)** clears queued work and ends a truck's assigned route. A stationary drone team continues
-its local patrol. The roster shows **Holding** once the team confirms the
-order and settles. Hover the team for its last reply.
+**Hold (X)** stops a unit and ends a truck's assigned route. A stationary
+drone team continues its local patrol. The roster shows **Holding** once
+the team confirms the order and settles. Hover over the team for its last reply.
 
 New orders travel by radio. A team keeps doing its current job until the
 replacement arrives. An older order still in transit cannot start after
 you replace it. If a replacement falls through before the team accepts it,
 the map shows the previous order and route again.
 
-Shift-right-click a plan to queue it once. Cancelling the first plan
-keeps the next job in line, even while the first order is still on the
-radio. Press **X** to clear the whole queue and hold the crew in place.
-
-If a crew can't reach a site, it reports the problem and leaves the plan
-open for another crew. Automatic dispatch waits a minute before sending
-the same crew back to that site. Each site has its own timer. You can
-reassign or queue that crew sooner. If an excavator can't follow a trench,
-another crew can finish the remaining stretch.
-
 Passing traffic and new construction plans leave units on **Hold** in place.
 If the ground under a unit becomes impassable, it moves to the nearest
 open spot. Teams crossing a planned site keep their destination.
-If work finishes or you cancel it, crews still on the way stop and
-can take their next assignment.
 
 A team waiting to retry a blocked route shows **Held up** and keeps
 its route on the map. Pausing or detaching a truck stops these retries.
@@ -459,7 +435,7 @@ A truck that has to park short of its destination reports the remaining distance
 
 ## Controls
 
-See the [player manual for all controls](MANUAL.md#controls), or press **F1** and choose **Controls**.
+See the [player manual for all controls](MANUAL.md#controls), or press **F1** and choose **Controls**. There is also a shortcut in **Settings → Controls**.
 
 ## Platform releases
 
@@ -617,9 +593,8 @@ sounds into one stereo stream, measuring the combined peaks against a
 −6 dBFS ceiling instead of cutting off quieter sounds to make room.
 
 Each visible vehicle runs an engine loop with track clatter or tyre noise, whose pitch and
-level follow their speed. A digging excavator adds its hydraulics, and a
-tank or IFV watching for targets
-traverses its turret now and then. Engines recede with distance.
+level follow their speed. A tank or IFV watching for targets traverses its
+turret now and then. Engines recede with distance.
 Buildings that fall rumble, burning wrecks crackle, and a short squelch
 marks a burst of radio messages.
 
@@ -641,14 +616,13 @@ with a backblast, a motor glow and a smoke trail. Armour that is hit sparks,
 flashes and glows where it was struck; its own damage smoke and a burning
 wreck follow. Heavy rounds into a building blow out brick and plaster.
 
-Where a round lands it kicks up soil, clods and drifting dust, chips plaster off walls, sparks off bridges and armour, and
+Where a round lands it kicks up soil, clods and drifting dust, chips plaster off walls, sparks off armour, and
 sometimes glances off as a ricochet. It leaves a pock in the ground or a hole
 in the wall, which stays until the building falls. Grenades and tank rounds
 push a ring of dust along the ground, throw soil and burning fragments, light
 the ground, leave a scorch and hanging smoke, and jolt a close view. Loose
 earth, masonry and vehicle fragments can hit a bank on the way up or drop
-into a trench. Rubber rebounds farther than heavy sheet metal. Damp soil
-softens the bounce, and pieces disappear at the water surface.
+into a trench. Rubber rebounds farther than heavy sheet metal.
 
 ### Mortars
 
@@ -692,8 +666,7 @@ the distance: at 12 m about two in five people standing in the open are hit,
 and far fewer lying flat. A trench stops all but a near-direct hit, and walls
 stop them all unless the round comes through the roof. Everyone within 55 m
 is shaken. A sharp whistle dives in pitch and grows louder as the round
-arrives. The burst throws up earth and smoke, with a low ring of powder
-and scattered clumps of snow on winter ground.
+arrives. The burst throws up earth and smoke with a low ring of dust.
 
 Each person has a route, condition and local observations. Medics carry
 casualties to the nearest reachable clinic or FOB entrance. If the way
@@ -722,7 +695,8 @@ is waiting for a reply. Hover to read a name and activity.
 ### Contested entrances
 
 Right-click an ordinary building with infantry selected to send them inside.
-Left-click for **Reinforce**, construction and repair options.
+Left-click for **Send inside**, **Fortify**, **Repair and fortify** or **Adapt**.
+An empty gun needs an explicit team request.
 The first person through the door claims the building. If the other side
 arrives, one occupant walks back through the rooms to meet them. An amber
 **!** marks the contest. Zoom in to see the balance above the doorway.
@@ -756,7 +730,7 @@ face and headgear, clothing cut, pack, height and movement style. The
 inspection card shows their face, even after you zoom away and come back.
 Hover a name or press **I** to see the kit in their last report. Most
 people wear the full set. Some leave the rucksack, belt or vest behind.
-Medics, engineers and other specialists keep the bags their work requires.
+Medics and other specialists keep the bags their work requires.
 Replacements bring their own gear.
 
 Each new foot unit has one smoke grenade. Soldiers use it on their own
@@ -776,13 +750,6 @@ comes to rest and along a drag. A fatal blast can separate a forearm or
 lower leg. The loose part falls and comes to rest independently. Anyone
 who can still receive aid keeps all four limbs.
 
-On Frostmill and White Basin, boots crunch through the crust. Knees,
-crawling soldiers and falling bodies press into the snow and throw up
-powder. Tyres and tracks leave distinct grooves with raised edges. Old
-prints and bloodstains stay on the ground when you move the camera away.
-Bootprints and tracks continue to form at overview zoom and off camera.
-A new battle starts with fresh snow.
-
 At Medium particle quality and above, nearby smoke and dust have depth.
 Orbit the camera to see the eddies from the other side. Roofs and terrain
 hide the smoke behind them. Low quality and distant views use sprites.
@@ -794,7 +761,7 @@ Those approaching the road wait for passing traffic or take an open shoulder.
 Walkers slide along vehicle sides when a diagonal step would cut through a
 corner. Both groups keep their move orders.
 
-All three factions share eight vehicle roles. The Free Towns can also
+All three factions share six vehicle roles. The Free Towns can also
 use a command bus for transport, supplies and radio coverage.
 When you play as Union, your four-wheel carrier has an open ring.
 The rival carrier has a long bonnet and a spare wheel
@@ -803,15 +770,9 @@ as it turns and brakes. Your tank has broad skirts over its tracks. The
 rival tank has a rounded turret and six exposed wheels on each side.
 
 Your IFV lowers a rear ramp to share supplies. The rival IFV lowers a
-step and opens two doors. Excavators fold at the elbow and three pairs of
-hydraulic parts follow the joints. The rival excavator has a straight
-boom and the cab sits on the opposite side.
-
-Your supply truck rolls back its canvas. The rival truck retracts a
-cargo net. Both ambulances carry a pulse mark and lower a step for
-loading. Your workshop has a crane and a fold-down workbench on its open
-flatbed. The rival workshop has a short roof crane and its side panels
-fold into benches.
+step and opens two doors. Your supply truck rolls back its canvas. The
+rival truck retracts a cargo net. Both ambulances carry a pulse mark and
+lower a step for loading.
 
 The unit card shows the last **reported** hull condition. Destroyed units
 release their slots immediately. Wrecks can block roads and delivery bays

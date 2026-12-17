@@ -1,17 +1,22 @@
 # Holdfast player manual
 
-In solo play you start at **FOB Alder** and your rival starts at
-**FOB Thorn**. Click the objective at the top to see what
-counts toward a win. Press **F1** for the Field guide or jump to the
-[controls](#controls).
+All battles take place on **Red Salt**. In solo play you start at **FOB Alder**
+in the southwest, across **Salt Market** from **FOB Thorn**. Press **F1** for
+the Field guide or jump to the [controls](#controls).
 
 ## Starting out
 
-**Local Mac build** — Open **Holdfast.app**, choose **Single player**, then select **Red Salt** below the four original districts. Choose **Town Control** for the five town flags. Everyone in a LAN match needs the same build.
+Open **Holdfast.app** and choose **Learn to play** for a guided solo battle.
+**Single player** lets you set your faction, mode, supplies and difficulty.
+Choose **Deploy** or press **Enter**. After a battle, **Enter** starts a
+rematch. **New battle** opens setup. **Local multiplayer** supports up to
+four desktop players on the same build.
+
+This guide describes the local overhaul. The public versions below predate it.
 
 **Mac 1.2.1** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Siltline/releases/download/v1.2.1/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. On an existing Mac installation, choose **Updates** from the title screen.
 
-**Windows and mixed-platform LAN** — Use [1.2.0](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0) on every computer. Extract the ZIP and open **Siltline.exe** on Windows or **Siltline.app** on Mac. The new gameplay and LAN options in this guide require 1.2.1.
+**Windows and mixed-platform LAN** — Use [1.2.0](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0) on every computer. Extract the ZIP and open **Siltline.exe** on Windows or **Siltline.app** on Mac.
 
 For browser play, follow the [web instructions](Tools/Web-README.md).
 
@@ -24,10 +29,7 @@ Some updates also reuse installed files. If the installer reports a folder or di
 problem, fix it and choose **Install and restart** again. If the installed
 data has changed, choose **Download** for the full game.
 
-On the title screen, choose **Learn to play** for a guided solo battle.
-Choose **Single player** to pick your faction, district, mode, supplies and difficulty
-yourself. **Deploy** starts the match. **Local multiplayer** offers co-op, teams and free-for-all for
-up to 4 desktop players. **What's new** opens the release notes.
+Choose **What's new** on the title screen to read the installed release notes.
 
 ## Factions
 
@@ -37,47 +39,46 @@ In LAN, the host chooses each army’s faction independently.
 On the map and scoreboard, two upright bars mark Union, chevrons mark
 Frontier and three horizontal bars mark Free Towns.
 
-- **Union** builders work faster near stocked, uncontested bases, depots and
-  outposts. This gives the same benefit as a workshop. Parking a workshop there
-  adds no further bonus. Convert a house to a depot for an extra unit slot.
+- **Union** builds 35% faster within 20 m of a stocked, uncontested base,
+  depot or outpost. Trenches take the same time for everyone. Adapting a
+  building into a supply depot gives Union an extra unit slot.
 - **Frontier** trucks provide first aid and radio coverage while parked off road
   with supplies and no delivery assignment. Detach a truck from its route to set up.
   Moving it or running out of supplies ends both services. An ambulance treats
   patients faster.
 - **Free Towns (Rebels)** use the same opening, deliveries and town capture rules.
-  Their infantry are called Volunteers. Recruit Rangers for a small patrol or
-  a command bus to carry up to three full squads. Tanks, mortars and air
-  support are available through the usual orders.
+  Their infantry are called Volunteers. A command bus can carry three full
+  squads. Tanks, mortars and air support use the usual orders.
 
 ## Your first battle
 
-Training starts a Town Control battle on Easy from the title screen.
-Press **Space** to pause while you look around or give orders. Press it
-again so teams can move and deliveries can arrive.
+**Learn to play** starts Town Control on Easy. You have two six-person squads
+and a loaded supply truck. Free Towns calls its squads **Volunteers**.
 
-1. **Find your bearings.** Pan with **WASD** and zoom with the wheel or **+ / −**. The card checks off each control as you use it. **Home** returns to base.
-2. **Pick a squad.** Use **Find squad** to move the camera. Click the badge marked in gold, or choose a unit in **Units**.
-3. **Send infantry to a flag.** Open **Map** with **M**. Right-click the suggested flag's name to send the squad. **View flag** just moves the camera. Press **M** again to close the map.
-4. **Recruit while they march.** Press **R** for **Recruit → Infantry**, then **1**. If you're short of people or supplies, check the next delivery on the card and let the clock run. The step counts when the order enters the queue.
-5. **Dig a trench.** Press **T** near the base. Follow the gold example when it appears, or drag your own line across clear ground. Release on green. Digging takes time but costs no supplies.
-6. **Check the radio.** Press **L** to read the squad's reply. Choose **Show** to visit a report with a location, or press **L** again to close the log.
-7. **Hold the flag.** Follow the squad's progress on the card. Keep infantry alone in the circle for 20 seconds to take a neutral flag. Each uncontested flag earns a point per second.
+1. **Look around.** Pan with **WASD** and zoom with the wheel or **+ / −**. **Home** returns to base.
+2. **Pick a squad.** Click a squad badge. **Find squad** brings one into view without selecting it.
+3. **Move.** Right-click the **West Wells** flag beside the score. A left-click only moves the camera. You can also right-click a town name on the map (**M**).
+4. **Recruit.** Click **People** to open **Recruit**, choose **Infantry** and press **1**. If you need people, let the first truck arrive. The step counts when the squad enters the queue.
+5. **Draw a trench.** Press **T** and drag a short line on clear ground near home. Release on green. Your squad can keep moving while the trench takes shape.
+6. **Check the radio.** Press **L**. Choose **Show** to visit a report with a location.
+7. **Hold the flag.** Keep infantry in the circle for 20 seconds without an enemy there. A contested flag stops scoring. Try another flag or send your second squad.
 
-Finish the checklist and keep playing for the win. **F1 → Training** shows
-your progress and lets you start training in an existing solo battle.
-During an active lesson, **Resume training** keeps your map or selected
-building tool open. If several units are already selected, click one to
-complete the selection step.
-Use **Skip step** or **End training** on the card in the field.
-In a base mode the final step is to take an enemy base.
-**Resume training** on the title screen starts a fresh battle at your next
-step. Once you reach the end, **F1 → Training → Retry skipped** keeps
-your completed steps. **Replay training** starts the checklist over.
+**Space** pauses for orders. Press it again for movement, deliveries, work
+and capture. **Esc** cancels the current tool. You can finish steps early.
+If a move goes elsewhere, send infantry to any neutral flag for the last step.
+
+**F1 → Training** shows your progress. You can train in any solo battle.
+In a base mode the last step is to take an enemy base. **Resume training**
+returns to the current lesson. From the title it starts a fresh battle.
+
+On the field, choose **Skip step** or **End training**. Close the map with
+**M** to see both. After the last step, **Retry skipped** in **F1 → Training**
+keeps the steps you finished. **Replay training** resets the checklist.
 
 ## Objectives and modes
 
-Open **Towns**, **Flags** or **Bases** beside the score. Click a flag name
-to look there. Right-click it with a unit selected to send the unit there.
+Click any of the five flags by the score to look there. Right-click with
+infantry selected to send them. Open the score for the full standings.
 
 - **Town Control** — Choose **Point goal** in **New battle**. The default is 4,500 points. Each of the five flags earns one point per second while you hold it uncontested. Reach the goal with a lead to win. A tie plays on.
 - **Conquest** — Take every enemy FOB while keeping at least one of yours. There is no time limit.
@@ -93,17 +94,13 @@ scoring. An empty flag goes neutral after 45 seconds. The two main bases
 stay open throughout Town Control. In the other modes, infantry take an
 empty enemy base in 20 seconds. Defenders can slow or reverse capture.
 
-**Alder Reach** has a river and orchards. **Frostmill** has reservoirs
-and rail yards. **Dry Hollow** and **White Basin** are open districts
-with few buildings. See [districts and base rules](README.md#solo-play)
-and [flag scoring](README.md#town-control).
+See [base capture](README.md#solo-play) and [flag scoring](README.md#town-control).
 
 ### Finding your way across Red Salt
 
 [Red Salt](Art/RedSalt.png) spans 1,280 × 1,024 metres. Press **M** and
 move the pointer over the map. The highlighted letter and number give
-your grid reference. Each column covers 160 metres here, twice the width
-on the other four maps. Use the 50 m scale to judge shorter distances.
+your grid reference. Each column covers 160 metres. Use the 50 m scale to judge shorter distances.
 
 From FOB Alder in the southwest, follow the main road through
 **West Wells (B5)** and **Salt Market** to **East Gate (G2)** near FOB Thorn.
@@ -133,7 +130,14 @@ and **F** centers on your selection.
 
 Click a unit or drag a box around several. **Shift** lets you change the
 selection. Double-click a unit on the field to select its visible peers.
+Click a unit in a mixed selection to pick it alone. **Tab** selects mobile
+units without assigned duties, leaving posted and reserved teams in place.
 Click empty ground to clear the selection.
+
+On the squad card, **Locate** (**J**) finds a separated soldier and
+**Regroup** (**C**) brings the squad together. Choose **Stand**, **Crouch**
+or **Prone** for a stance, or **Auto** to let each soldier decide.
+**Suppress** and the fire orders are on the selection.
 
 Right-click the ground or map to move. To choose the direction on arrival,
 hold the right button at the destination on the field, drag in the desired
@@ -161,7 +165,7 @@ and then head for the latest post. Moving between separate
 trenches can take troops across open ground. To leave a trench,
 start the move on open ground. To enter an ordinary house, select
 infantry and right-click the house. Left-click it for building options.
-Press **X** to hold position and clear queued work. This cancels the
+Press **X** to hold position. This cancels the
 move without interrupting recovery. A new order releases the unit.
 [More about units](README.md#watching-the-units).
 
@@ -179,9 +183,9 @@ order for a squad cancels its reservation.
 | Supply truck | 12 |
 | Infantry support vehicle | 8 |
 | Carrier, utility pickup or radio relay | 6 |
-| Ambulance or workshop | 4 |
+| Ambulance | 4 |
 
-Tanks and excavators carry only their crews. End a supply route before
+Tanks have no passenger seats. End a supply route before
 loading a truck. Wait for **Aboard** before driving away. Click a passenger
 squad in the roster to select its vehicle. Passengers cannot fire, spot
 enemies or capture ground from inside.
@@ -193,57 +197,67 @@ try to get out under suppression.
 
 ## Building and digging
 
-Press **Z** for **Build → Base**. Press it again for **Defence**.
-The tabs under the small map show buildings and defences. Hover over a
-card for its requirements. Choose a card and point at the field. The
-bottom strip shows the total cost. Green means you can place the order.
-If the preview is red, read the reason. **Find open ground** moves the
-camera to a possible site. Click to commit.
+**Build directly on the field.** You can build, dig, repair and adapt
+with nothing selected. Press **Z**, choose a card and point at
+the ground. Check the cost, time and facing. Click when the outline is green.
+For a red outline, read the reason and move the plan. **Find open ground**
+moves the camera without placing anything. Leave the delivery road clear.
 
-Press **T** and choose a trench shape. **Zigzag** adds irregular bends.
-**Bays** adds a rectangular offset for each full 8 m of the line.
-**As drawn** follows your drag. **Straight** uses just the two ends.
-The extra distance around bends counts toward the 90 m limit and digging time.
+Drag to set a building’s facing, turn with **Q** or **E**, or press **R** for
+a quarter turn. Hold **V** for free placement. Use **C** for the suggested
+clear site or turn on **Fit nearby**.
 
-Click the two ends or drag a line. For a bend, click the start, then
-press at the bend and drag to the end. You can switch shapes after
-picking the start.
-The two edges show the width of the cut. A short dotted line to a
-highlighted opening shows where the trench will join it. Hold **Shift**
-as you place the second point to keep drawing from that end.
-Press **Backspace** to pick a new start without leaving the trench tool.
-Your selection and any queued work stay in place.
+**Draw a trench.** Press **T** and drag. **As drawn** follows your hand,
+**Straight** joins the ends and **Zigzag** adds bends. Check the joins and
+the whole line before you release. If a section is red, shorten the line
+or try clearer ground. Bends count toward the 90 m limit and take longer
+to dig. Trenches cost time but no supplies.
 
-**Dig in** on the unit card also lets you click once for a short trench.
-Selected builders take the job. With none selected, an available crew
-can pick up a plan. Right-click a job with a crew selected to help.
-Hold **Shift** to queue work behind the current job. The dashed plan
-recedes as the crew digs. With infantry selected, point at the finished
-cut to see where each soldier can stand. Right-click to take those places.
+You can also click the start and end. In **As drawn**, the default,
+press **V** to pin a bend at the pointer before placing the trench.
+**Backspace** or **Undo point** removes one point. Hold **Shift** or use
+**Repeat** to keep placing. With clicks, the last end becomes the next start.
+**Cancel**, **Esc** or right-click leaves the tool. To cancel work already
+placed, leave the tool, point at the unfinished work and press **Delete**
+or **Backspace**.
 
-To cancel a plan, leave placement with **Esc**, point at the unfinished
-job and press **Delete** or **Backspace**. [How crews take work](README.md#automatic-construction).
+A single trench advances at 2 m per second. Simultaneous cuts share that
+pace. **Dig in** on the squad card lets you click once for a short trench.
+For a finished trench, use **Occupy** or right-click it with infantry selected.
+
+**Repair, fortify or adapt.** Click a building and choose **Fortify** or
+**Repair and fortify** for 35 supplies. **Alt+right-click** gives the same
+order directly. Choose **Adapt** to fit an eligible building
+with a medbay, depot, radio station or bunkhouse for one staff member and
+half the supply cost, rounded up. **Send inside** or right-click with infantry
+to occupy it. For an empty gun, request a team from its panel.
+
+Costs come from your reserves. Work takes time. Place a bunkhouse or medbay
+inside a base area. You can dig near friendly units too. A nearby enemy
+report can block placement. Move the plan back or secure the area first.
+[Where you can build](README.md#building-and-recruiting).
 
 ## Recruiting
 
-Open **Recruit** for **Infantry** or **Vehicles**. Open **Support** beside
-it for supply and convoy trucks. The number on each card works whether
-you navigated with the mouse or keyboard.
-All three factions can order ambulances and workshops. Free Towns also
-have a command bus.
-Every unit your faction can field is available from the start. Hover over a card for its price and crew, then click to order. Each base has a row below the cards.
+Press **R** for **Recruit**. Click a card or press its number on the open
+tab. Hover to check the price and people needed.
+
+| Number | Infantry | Vehicles | Support |
+|---|---|---|---|
+| 1 | Infantry / Volunteers | Tank | Supply truck |
+| 2 | Medics / Rescue crew | Infantry support | Ambulance |
+| 3 | Gunners / Town guard | Radio relay | Convoy truck |
+| 4 | AT team | Carrier / Utility pickup | Command bus (Free Towns) |
+| 5 | Mortars | | |
+| 6 | Marksmen | | |
+| 7 | Drones / Survey crew | | |
+
 Field units reserve supplies, people and a unit slot immediately. Convoy
 trucks use supplies and people but leave unit slots free.
 
-The first card on the **Infantry** tab is **Volunteers** for Free Towns
-and **Infantry** for Union and Frontier. The first standard delivery brings
-the six people this squad needs.
-The squad costs 100 supplies and takes 16 seconds to
-dispatch, plus travel time.
-
-For the Free Towns, look for Rescue crews, Road workers, Town guards and
-Survey crews in the usual infantry slots. The Dorna utility pickup fills
-the carrier slot. See the [Free Towns roster](README.md#free-towns).
+A squad costs 100 supplies and six people. Dispatch takes 16 seconds
+plus travel time. Free Towns uses the second name where two are listed.
+See the [Free Towns roster](README.md#free-towns).
 
 Right-click a recruit card to cancel the last matching manual order.
 Cancel automatic staffing at the outpost or medbay that requested it. Press **G**
@@ -281,6 +295,9 @@ Choose **Unpin control** to let the colors fade in and out with zoom.
 
 ## Supply
 
+Click **Supplies** for the supply map, **People** to recruit, **Slots** for
+the unit roster when enabled or **Delivery** to find your main base.
+
 Click a friendly **FOB** or **outpost** name in the field to see its
 reported stores and deliveries. Each order shows the supplies and
 people it needs. Hover over the row for details.
@@ -296,7 +313,9 @@ At an **outpost**, click a team to request it. The post will order
 replacements at full cost until you cancel the request. **Find** shows
 you where the team is. Choose **Supply** to see the site on the map.
 
-Open **Map → Supply**. The first row shows the most urgent request
+Open **Map → Supply**. Right-clicks here issue no field orders. Click a
+depot label to inspect it without changing deliveries.
+The first row shows the most urgent request
 without a truck. Choose **Send** to dispatch an available truck. Select
 **Trucks** to see what each vehicle carries, where it is going and why
 it stopped. Select a truck to see its current route.
@@ -363,8 +382,6 @@ Cover can still hide a unit in a bright area or block a shot.
 While an enemy is in sight, its marker follows it. When sight breaks,
 the marker returns to the last radio report and ages into a question mark.
 A red frame on a unit means contact.
-Click the unit name to expand orders and supplies. **Auto** on a squad's stance
-controls lets people choose a stance again.
 
 Select a team and open the district map with **M** to see its reach.
 
@@ -417,7 +434,7 @@ to friendly units, the strike stops. Observation continues until departure.
 
 Open **Settings** on the title screen or through **Menu** in battle.
 Hover over a row for help. Changes save locally. Reset affects the current
-category.
+category. **Settings → Controls** also links to the Field guide shortcuts.
 
 - **Interface** adjusts battle HUD size, tooltips, radio popups and the unit roster.
 - **Camera** changes movement speed, zoom direction and zoom target. **Controls** adjusts double-click timing, box selection and Ctrl or Cmd click.
@@ -457,7 +474,7 @@ Off leaves existing files in place. Start with
 For **1v1v1v1**, connect four computers, choose **Free-for-all** and check that each player has a different army. Each army has its own base, supplies, orders and scouting reports.
 
 1. Use the same desktop build on 2–4 computers on the local network. Training is solo only.
-2. The host opens **Local multiplayer → Set up game**, chooses the district, rules and AI difficulty, then selects **Host game**.
+2. The host opens **Local multiplayer → Set up game**, chooses the rules and AI difficulty, then selects **Host game**.
 3. Guests open **Local multiplayer** and select the game. **Scan again** (F5) refreshes the list. For a direct connection, the host can **Copy address** for guests to paste or type before choosing **Join**.
 4. Pick **Co-op** to command one army together, **Split teams** to alternate players between two armies, or **Free-for-all** for a separate army per player. For a custom match choose **2**, **3** or **4** under **Armies**. Click your team name to switch. The host can move any player.
 5. The host clicks each faction to cycle through **Union**, **Frontier** and **Free Towns (Rebels)**. Multiple armies can play the same faction. Follow the army names on the score bar and map to tell them apart.
@@ -512,18 +529,20 @@ cards. **Num** means the numeric keypad.
 | Q / E | Camera | Rotate the view. |
 | Home / O | Camera | Home shows your starting base. O cycles through rival starting bases. |
 | Backtick | Camera | Show the whole district, north up. |
+| Click / Right-click | Flag by the score | Look at the flag or send the selection. |
+| Click | Supplies / People / Slots / Delivery | Open supply map, Recruit, enabled roster or main base view. |
 | Click / Drag | Map | Center the view or move it across the map. |
 | Click / Drag | Field | Select one unit or draw a selection box. |
 | Shift+Click / Shift+Drag | Field | Toggle a unit or add a box of units. |
 | Double-click | Field | Select visible units of the same role. |
 | 1-9 | Field | Select the unit with that number when order cards have no numbers. |
-| Tab | Field | Select all available units. |
-| F / I | Selection | Focus the selection or follow the inspected soldier. Repeat I to cycle. |
+| Tab | Field | Select mobile units without posted or reserved duties. |
+| F / I | Selection | Return to the squad or follow the inspected soldier. Repeat I to cycle. |
 | J / C | Selection | Locate a separated member or regroup infantry. |
-| X | Selection | Hold position and clear queued work. |
-| Right-click | Ground, house or work site | Move, enter cover or help at a work site. |
+| X | Selection | Hold position. |
+| Right-click | Ground or house | Move or enter cover. |
 | Right-click | Visible enemy | Force selected units to target that soldier or vehicle. |
-| P, then left-click | Armed units | Pick a visible enemy. Esc cancels the picker. |
+| P then Click | Armed units | Pick a visible enemy. Esc cancels the picker. |
 | / | Armed units | Toggle hold fire without stopping movement. |
 | Shift+P | Armed units | Clear the fire order and return to automatic fire. |
 | Right-click | One supply truck selected | Choose a friendly team or site to keep it supplied. |
@@ -532,8 +551,8 @@ cards. **Num** means the numeric keypad.
 | Right-drag | Open ground or trench | Set the direction on arrival. |
 | Ctrl+Click / Cmd+Click | Field | Give a right-click order if enabled in Controls. |
 | Shift+Right-click | Ground or map | Run to the destination. |
-| Shift+Right-click | Work site | Queue help after the current job. |
 | Alt+Right-click | Selection | Fortify a house or give a fire mission to selected mortar teams on open ground. |
+| Click | Building | Inspect, send inside, repair, fortify or adapt. |
 | V | House | Switch floors in a two-storey building under the pointer or occupied by the selection. |
 | G | Field | Set a rally point with a click, or clear the current point. |
 | Z | Build | Open Base, advance to Defence, then close. |
@@ -541,13 +560,15 @@ cards. **Num** means the numeric keypad.
 | 1-9 / 0 | Build, Recruit or Support | Choose a card by its displayed number. Use 0 only if a card shows 0. |
 | Right-click | Recruit card | Cancel the last matching order. |
 | B / H | Build | Place a forward base or medbay. |
-| T | Build | Start a trench. Click two points or drag. |
-| Backspace | Choosing the next trench point | Clear the start and keep drawing. |
+| T | Build | Drag a trench or click both ends. Release on green. |
+| V | As drawn | Pin a point at the pointer before placing the trench. |
+| Backspace | Drawing a trench | Undo one point. |
+| Esc / Right-click | Placement | Cancel the preview. |
 | Q / E / Drag | Placing a building | Hold a key to rotate or drag to set the direction. |
 | R | Placing a building | Turn 90 degrees. |
-| C | Placement preview | Hold to use the suggested green site. |
-| V | Placement preview | Hold to place without trench connections. |
-| Shift | Placing work | Queue the job and keep placing. |
+| C | Placement preview | Use the suggested clear site. |
+| V | Placement preview | Hold for free building placement. |
+| Shift | Placing work | Repeat the plan. Clicked trench ends chain together. |
 | Delete / Backspace | Outside placement | Cancel unfinished work under the pointer. |
 | Y | Field | Choose a station for the Reaper Drone or reopen its view. |
 | WASD / Arrows / Wheel / = / - | Reaper Drone | Pan with keys and zoom with the wheel or zoom keys. |

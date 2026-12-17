@@ -111,7 +111,7 @@ namespace Siltline
             Step.Select => "Pick a squad",
             Step.Move => "Give a move order",
             Step.Recruit => "Recruit a squad",
-            Step.Build => "Dig a trench",
+            Step.Build => "Draw a trench",
             Step.Reports => "Check the radio",
             Step.Capture => Towns ? "Hold a flag" : "Take a base",
             _ => null
@@ -120,12 +120,12 @@ namespace Siltline
         internal string Detail(int step) => (Step)step switch
         {
             Step.Look => "Pan with WASD. Zoom with the wheel or + / −.",
-            Step.Select => "Click a friendly badge or a name in Units.",
-            Step.Move => Towns ? "Open Map with M. Right-click a flag name." : "Right-click open ground near your squad.",
-            Step.Recruit => "Press R for Infantry, then 1 to queue a squad.",
-            Step.Build => "Press T. Drag a short line near your base.",
-            Step.Reports => "Press L. Use Show to locate a report.",
-            Step.Capture => Towns ? "Keep infantry alone in the circle for 20s." :
+            Step.Select => "Click a squad badge or its name in Units.",
+            Step.Move => Towns ? "Right-click a flag beside the score." : "Right-click open ground near your squad.",
+            Step.Recruit => "Open Recruit → Infantry. Press 1 for a squad.",
+            Step.Build => "Press T and drag near your base. Release on green.",
+            Step.Reports => "Press L to open Radio.",
+            Step.Capture => Towns ? $"Hold a neutral flag with infantry for {Town.Seconds}s." :
                 "Send infantry to an enemy base and hold it.",
             _ => null
         };
@@ -133,8 +133,8 @@ namespace Siltline
         internal string Progress(int step)
         {
             if (step!=Current || !Active) return null;
-            if (play.Display.ExpandedMap && Lesson is not (Step.Move or Step.Capture))
-                return "Press M to close the map after resuming.";
+            if (play.Display.ExpandedMap && Lesson==Step.Look)
+                return "Press M to return to the field.";
             if (play.Mode!=Tool.Select && Lesson is Step.Select or Step.Move or Step.Capture)
                 return "Press Esc to cancel the current tool.";
             return Lesson switch
@@ -143,8 +143,8 @@ namespace Siltline
                 Step.Select => play.First==null ? "Infantry can take and hold ground." : "Change your selection to continue.",
                 Step.Move => HasUnit ? "The dotted line shows your order." : "Select an available unit first.",
                 Step.Recruit => play.Display.RecruitProgress(),
-                Step.Build => play.Mode==Tool.Build ? "Release on green to send the crew." :
-                    "Trenches give cover and cost no supplies.",
+                Step.Build => play.Mode==Tool.Build && play.Construction==Works.Trench ?
+                    "Drag on clear ground. Esc cancels." : "No selection or supplies needed.",
                 Step.Reports => "Show takes you to the reported location.",
                 Step.Capture => play.Paused ? "Space resumes the battle." : "Only infantry can capture ground.",
                 _ => null
@@ -156,7 +156,7 @@ namespace Siltline
             get
             {
                 foreach (var unit in play.Selection)
-                    if (play.Game.CanOrder(unit) && (Lesson!=Step.Capture || unit.Stats.Human)) return true;
+                    if (play.Game.CanOrder(unit) && (Lesson==Step.Move || unit.Stats.Human)) return true;
                 return false;
             }
         }
@@ -168,6 +168,11 @@ namespace Siltline
             foreach (var unit in play.Game.OwnDesk.Units)
             {
                 if (!unit.Stats.Human || unit.ReportedAt<0 || !play.Game.CanOrder(unit)) continue;
+                if (Lesson==Step.Select && play.Selection.Count==1 && unit==play.First)
+                {
+                    available??=unit;
+                    continue;
+                }
                 if (unit.Role==Role.Line && !unit.Busy) return unit;
                 if (available==null || available.Busy && !unit.Busy) available=unit;
             }
@@ -176,6 +181,9 @@ namespace Siltline
 
         // Follow a player's actual destination before suggesting an unclaimed flag.
         // Only public capture state and friendly order receipts are visible here.
+        internal bool Claiming(Town town) =>
+            Lesson==Step.Capture && town.Claimant==play.Game.Viewer && !town.Receding && !town.Contested;
+
         internal (int index,Group moving) Flag()
         {
             var game=play.Game;
@@ -188,7 +196,7 @@ namespace Siltline
                 if (town.Owner==game.Viewer) continue;
                 if (Lesson==Step.Capture)
                 {
-                    if (town.Claimant==game.Viewer && !town.Receding) return (i,null);
+                    if (Claiming(town)) return (i,null);
                     if (moving!=null) continue;
                     foreach (var unit in game.OwnDesk.Units)
                         if (unit.Stats.Human && game.CanOrder(unit) && unit.Order==Intent.Move &&
@@ -200,7 +208,8 @@ namespace Siltline
                         }
                 }
                 if (moving!=null) continue;
-                if (best<0 || town.Owner==0 && towns[best].Owner!=0) best=i;
+                if (best<0 || !town.Contested && towns[best].Contested ||
+                    town.Contested==towns[best].Contested && town.Owner==0 && towns[best].Owner!=0) best=i;
             }
             return (best,moving);
         }
@@ -210,8 +219,12 @@ namespace Siltline
         Vector2 focus;
         readonly HashSet<Group> preselected=new();
 
-        // Removal by the field is not a selection made by the player.
-        internal void SelectionPruned(Group group) => preselected.Remove(group);
+        // Boarding replaces the selected passengers with their transport.
+        internal void SelectionPruned(Group group)
+        {
+            if (preselected.Remove(group) && group.Riding is Group vehicle && play.Game.CanOrder(vehicle))
+                preselected.Add(vehicle);
+        }
 
         bool HoldsObjective()
         {
@@ -239,7 +252,7 @@ namespace Siltline
             if (!Complete((int)Step.Select))
             {
                 if (play.First==null) preselected.Clear();
-                else if (!preselected.SetEquals(play.Selection)) FinishStep(Step.Select);
+                else if (!preselected.SetEquals(play.Selection) && HasUnit) FinishStep(Step.Select);
             }
             if (Lesson==Step.Look)
             {
@@ -257,15 +270,18 @@ namespace Siltline
             if (Active) FinishStep(Step.Reports);
         }
 
+        // Regroup also issues Move requests. Only a destination chosen by the player counts.
+        internal void Moved()
+        {
+            if (Active) FinishStep(Step.Move);
+        }
+
         internal void Accepted(in BattleOrder order)
         {
             switch (order.Kind)
             {
-                case Request.Move when order.Unit.Order==Intent.Move && play.Selection.Contains(order.Unit):
-                    FinishStep(Step.Move);
-                    break;
-                case Request.Recruit: FinishStep(Step.Recruit); break;
-                case Request.Commission or Request.Convert or Request.Fortify: FinishStep(Step.Build); break;
+                case Request.Recruit when order.Value==(int)Role.Line: FinishStep(Step.Recruit); break;
+                case Request.Commission when order.Value==(int)Works.Trench: FinishStep(Step.Build); break;
             }
         }
     }

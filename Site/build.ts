@@ -5,13 +5,15 @@ import { stripTypeScriptTypes } from "node:module"
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { demonstrations, intelligence } from "./ai.ts"
-import { districts, guide, modes, pitch, systems, examples, groups, related, type Chapter, type SystemId } from "./guide.ts"
+import { redSalt, mapImage, guide, modes, pitch, systems, examples, groups, related, type Chapter, type SystemId } from "./guide.ts"
 
 const out = join(import.meta.dirname, "../Builds/Site")
 mkdirSync(out, { recursive: true })
 for (const file of ["brand", "media", "site.css"]) {
   cpSync(join(import.meta.dirname, file), join(out, file), { recursive: true })
 }
+
+cpSync(join(import.meta.dirname, "../Art/RedSalt.png"), join(out, mapImage))
 
 const client = readFileSync(join(import.meta.dirname, "site.ts"), "utf8")
 writeFileSync(join(out, "site.js"), stripTypeScriptTypes(client))
@@ -41,14 +43,12 @@ function icon(name: keyof typeof symbols) {
 
 const paths = [
   ["/", "Overview"], ["/#ai", "Game AI"], ["/guide/", guide.title], ["/game-modes/", modes.title],
-  ["/systems/", "Systems"], ["/districts/", "Districts"],
+  ["/systems/", "Systems"], ["/districts/", redSalt.name],
 ]
 const logo = `<a class="logo" href="/" aria-label="Siltline home"><img src="/brand/insignia.svg" width="38" height="41" alt=""><img src="/brand/wordmark.svg" width="119" height="23" alt="Siltline"></a>`
 const brandLink = '<a href="/brand/">Brand kit</a>'
 const close = `<button class="close" aria-label="Close">${icon("close")}</button>`
-const sceneSizes = (id: string, format: string) =>
-  `/media/scenes/${id}-1440.${format} 1440w, /media/scenes/${id}-2560.${format} 2560w`
-const first = districts[0]
+const mapPicture = `<picture><img src="${mapImage}" width="${redSalt.width}" height="${redSalt.height}" alt="${redSalt.landscape}"></picture>`
 const stripTags = (value: string) => value.replace(/<[^>]*>/g, "")
 
 function render(url: string, title: string, summary: string, body: string) {
@@ -73,7 +73,7 @@ function render(url: string, title: string, summary: string, body: string) {
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="/brand/insignia.svg">
   <link rel="apple-touch-icon" href="/brand/icon-180.png">
-  ${home ? `<link rel="preload" as="image" type="image/avif" imagesrcset="${sceneSizes(first.id,"avif")}" imagesizes="100vw" fetchpriority="high">` : ""}
+  ${home ? `<link rel="preload" as="image" href="${mapImage}" fetchpriority="high">` : ""}
   <link rel="preload" as="font" type="font/woff2" crossorigin href="/media/barlow-700.woff2">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="/media/barlow-500.woff2">
   <link rel="stylesheet" href="${stylesheet}">
@@ -102,34 +102,24 @@ function render(url: string, title: string, summary: string, body: string) {
   writeFileSync(target, html)
 }
 
-function picture(id: string, alt: string, priority = false) {
-  return `<picture style="--preview:url(/media/scenes/${id}-thumb.webp)">
-    <source type="image/avif" srcset="${sceneSizes(id,"avif")}" sizes="100vw">
-    <img src="/media/scenes/${id}-1440.webp" srcset="${sceneSizes(id,"webp")}" sizes="100vw"
-      width="2560" height="1440" alt="${alt}" fetchpriority="${priority ? "high" : "low"}">
-  </picture>`
-}
-
-function film(trailers: boolean) {
-  const films = (trailers ? [
-    { file: "first-light", title: "First Light", description: "At dawn a tank passes a scout. A squad runs down the road. A soldier dives as the ground erupts behind him. A medic carries a teammate out of the field." },
+function film() {
+  const films = [
+    { file: "first-light", title: "First Light", description: "At dawn a tank passes a soldier. A squad runs down the road. A soldier dives as the ground erupts behind him. A medic carries a teammate out of the field." },
     { file: "cinematic", title: "Gameplay trailer", description: "A soldier falls in a firefight. Another pauses for a cigarette. Shells hit the road, leaving blood in the dirt. A medic carries a wounded soldier away as tanks exchange fire." },
-  ] : [
-    { file: "gameplay", title: "Gameplay", description: "Silent gameplay footage. Squads cross a bridge, a truck unloads and an excavator digs before the view pulls back to the whole district." },
-  ]).map(({ file, ...details }) => ({
+  ].map(({ file, ...details }) => ({
     ...details,
     src: asset(`media/${file}.mp4`),
     poster: asset(`media/${file}.webp`),
-    captions: trailers ? asset(`media/${file}.vtt`) : "",
+    captions: asset(`media/${file}.vtt`),
   }))
   const [first] = films
-  return `<button id="watch" aria-haspopup="dialog"><span class="play"></span>${trailers ? "Watch trailer" : "Watch gameplay"}</button>
-    <dialog aria-label="Siltline ${trailers ? "trailers" : "gameplay"}">${close}
-      ${trailers ? `<div class="films" role="group" aria-label="Choose a film">
+  return `<button id="watch" aria-haspopup="dialog"><span class="play"></span>Watch trailer</button>
+    <dialog aria-label="Siltline trailers">${close}
+      <div class="films" role="group" aria-label="Choose a film">
         ${films.map((film, i) => `<button aria-pressed="${i === 0}" data-film="${film.src}" data-poster="${film.poster}" data-captions="${film.captions}" data-description="${film.description}">${film.title}</button>`).join("")}
-      </div>` : ""}
+      </div>
       <video controls playsinline preload="none" poster="${first.poster}" src="${first.src}" aria-label="${first.title}" aria-describedby="film">
-        ${first.captions ? `<track kind="captions" srclang="en" label="English" src="${first.captions}">` : ""}
+        <track kind="captions" srclang="en" label="English" src="${first.captions}">
       </video>
       <p id="film" class="sr">${first.description}</p>
       <p class="fallback" hidden>Video couldn’t load. <a href="/systems/">Explore the systems</a></p>
@@ -138,35 +128,26 @@ function film(trailers: boolean) {
 render("/", "Siltline", pitch, `
   <div class="hero">
   <div class="landscapes" aria-hidden="true">
-    ${districts.map((d, i) => `<div class="scene${i === 0 ? " current" : ""}">${picture(d.id, "", i === 0)}</div>`).join("")}
+    <div class="scene current">${mapPicture}</div>
     <div class="weather"></div>
   </div>
   <section class="intro">
     <h1><img src="/brand/wordmark.svg" width="523" height="100" alt="Siltline"></h1>
     <p>${pitch}</p>
-    <div class="actions"><a class="band" href="#ai"><span>See the AI in action</span><span>See the AI</span>${icon("down")}</a>${film(true)}</div>
+    <div class="actions"><a class="band" href="#ai"><span>See the AI in action</span><span>See the AI</span>${icon("down")}</a>${film()}</div>
   </section>
   <div class="atlas">
-    <div role="group" aria-label="Choose district artwork" class="viewer">
-      <button data-step="-1" aria-label="Previous district">${icon("left")}</button>
-      ${districts.map((d,i) => `<button data-view="${d.id}" aria-label="${d.name}" aria-pressed="${i === 0}" title="${d.name}">
-        <img src="/media/scenes/${d.id}-thumb.webp" width="112" height="63" alt=""><span>${d.name}</span>
-      </button>`).join("")}
-      <button data-step="1" aria-label="Next district">${icon("right")}</button>
-    </div>
-    <div aria-live="polite" aria-atomic="true">
-    ${districts.map((d,i) => `<a class="location" href="/districts/#${d.id}" ${i ? "hidden" : ""}>
-      <span>${d.name}<small>${d.season} <b>/</b> 2027</small></span>${icon("map")}
-    </a>`).join("")}
-    </div>
+    <a class="location" href="/districts/#${redSalt.id}">
+      <span>${redSalt.name}<small>${redSalt.season} <b>/</b> 2027</small></span>${icon("map")}
+    </a>
   </div>
   </div>
   ${intelligence}
   <section class="closing">
-    ${picture("hollow", "",false)}
+    ${mapPicture}
     <div>
       <h2>Give your first order</h2>
-      <p>In Town Control, hold towns to earn points. The first side to 4,500 wins.</p>
+      <p>In Town Control, hold towns to earn points. Reach 4,500 with a lead to win at the default goal.</p>
       <div class="actions">
         <a class="band" href="/guide/">Try the first minute ${icon("next")}</a>
         <a href="/game-modes/">All game modes</a>
@@ -180,10 +161,15 @@ function fieldImage(chapter: Chapter) {
   </picture>`
 }
 
+function zoom(image: string, label: string) {
+  return `<button class="zoom" aria-label="Enlarge ${label}">${image}${icon("expand")}</button>
+    <dialog aria-label="${label}">${close}<div class="detail">${image}</div></dialog>`
+}
+
 function entry(id: SystemId) {
-  const chapter = systems.find(s => s.id === id)!
+  const chapter: Chapter = systems.find(s => s.id === id)!
   return `<a href="/systems/${id}/">
-    <img width="120" height="75" src="/media/field/${id}-thumb.webp" alt="">
+    ${chapter.scene ? `<img width="120" height="75" src="/media/field/${id}-thumb.webp" alt="">` : ""}
     <span><strong>${chapter.title}</strong><small>${stripTags(chapter.intro)}</small></span>${icon("right")}
   </a>`
 }
@@ -199,9 +185,9 @@ function pager(path: string, label: string, next: string, nextLabel: string) {
     <a class="band" href="${next}">${nextLabel} ${icon("next")}</a></nav>`
 }
 
-const towns: [string, number, number][] = [
-  ["Ferry",75,164], ["Bellmarket",105,274], ["Crossroads",215,171], ["Granary",322,78], ["East Mill",346,183],
-]
+const { width, height, towns } = redSalt
+const { home } = JSON.parse(readFileSync(join(import.meta.dirname, "../Assets/Resources/Field/RedSalt.json"), "utf8"))
+const [firstTown, firstX, firstY] = towns[0]
 const steps = ["Choose a town", "First delivery", "Next delivery"]
 render("/guide/", guide.title, guide.intro, `
   <article class="lesson">
@@ -210,9 +196,11 @@ render("/guide/", guide.title, guide.intro, `
     <div class="exercise">
       <div class="board">
         <div class="map">
-          <img src="/media/scenes/alder-map.webp" alt="Alder Reach. Your base is in the northwest, across the district from the rival base." width="426" height="340">
-          <svg viewBox="0 0 426 340" aria-hidden="true"><line x1="103" y1="48" x2="75" y2="164"/></svg>
-          ${towns.map(([name,x,y],i) => `<button style="left:${100*x/426}%;top:${100*y/340}%" data-town="${name}" data-x="${x}" data-y="${y}" aria-label="${name}" aria-pressed="${i===0}"></button>`).join("")}
+          ${mapPicture}
+          <svg viewBox="0 0 ${width} ${height}" aria-hidden="true">
+            <line x1="${home.x}" y1="${height-home.y}" x2="${firstX}" y2="${height-firstY}" vector-effect="non-scaling-stroke"/>
+          </svg>
+          ${towns.map(([name,x,y],i) => `<button style="left:${100*x/width}%;top:${100*(height-y)/height}%" data-town="${name}" data-x="${x}" data-y="${height-y}" aria-label="${name}" title="${name}" aria-pressed="${i===0}"></button>`).join("")}
         </div>
         <div class="allocation" hidden>
           ${fieldImage(systems.find(s=>s.id==="logistics")!)}
@@ -227,12 +215,12 @@ render("/guide/", guide.title, guide.intro, `
         <ol>${steps.map((step,i)=>`<li${i ? "" : ' aria-current="step"'}>${step}</li>`).join("")}</ol>
         <div class="stage">
           <h2>Claim your first town</h2>
-          <p>Choose one of the five towns on the map. Your scouts need 20 seconds there without a rival to claim its flag.</p>
-          <button class="band" data-action="send"><span>Send scouts to Ferry</span>${icon("next")}</button>
+          <p>Choose one of the five towns on the map. Keep infantry alone in the circle for 20 seconds to claim a neutral flag.</p>
+          <button class="band" data-action="send"><span>Send infantry to ${firstTown}</span>${icon("next")}</button>
         </div>
         <div class="stage" hidden>
           <h2>Spend your first delivery</h2>
-          <p>Your scouts have orders to reach <strong class="target"></strong>. Your first truck brings 90 supplies and six people. Who gets them?</p>
+          <p>Your squad has orders to reach <strong class="target"></strong>. Your first truck brings 90 supplies and six people. Who gets them?</p>
           <div class="orders">
             <button data-action="squad">Recruit a squad<small>100 supplies · 6 people</small></button>
             <button data-action="bunkhouse">Build a bunkhouse<small>90 supplies · 2 people</small></button>
@@ -257,8 +245,8 @@ render("/guide/", guide.title, guide.intro, `
       </div>
     </div>
   </article>
-  <section class="basics"><div><h2>How to play</h2>${film(false)}</div>
-    <div class="start"><div class="notes">${notes(guide)}</div>${fieldImage(guide)}</div></section>
+  <section class="basics"><div><h2>How to play</h2></div>
+    <div class="start"><div class="notes">${notes(guide)}</div>${mapPicture}</div></section>
   ${pager("/", "Overview", "/game-modes/", "How to win")}`)
 
 function spread(chapter: Chapter, extra: string, footer: string) {
@@ -273,8 +261,7 @@ function spread(chapter: Chapter, extra: string, footer: string) {
         <div class="notes">${notes(chapter)}</div>
       </div>
       <div class="illustration">
-        <button class="zoom" aria-label="Enlarge gameplay image">${fieldImage(chapter)}${icon("expand")}</button>
-        <dialog aria-label="${chapter.title} gameplay">${close}<div class="detail">${fieldImage(chapter)}</div></dialog>
+        ${chapter.scene ? zoom(fieldImage(chapter), chapter.title + " gameplay") : ""}
         ${extra}
       </div>
     </article>${footer}`)
@@ -341,24 +328,25 @@ render("/systems/", "Systems", systemsIntro, `
       ${groups.map(([title],i)=>`<a href="#topic-${i}">${title}</a>`).join("")}
     </nav>
     ${groups.map(([title, ids],i)=>`<div id="topic-${i}">${links(title,ids)}</div>`).join("")}
-  </div>${pager("/guide/", "How to play", "/districts/", "Explore districts")}`)
+  </div>${pager("/guide/", "How to play", "/districts/", redSalt.name)}`)
 
-const districtIntro = "Each district has a different layout, with terrain that shapes how people and vehicles move through it."
-render("/districts/", "Districts", districtIntro, `
-  <div class="directory"><h1>Districts</h1>
-    <nav class="regions" aria-label="Choose district">${districts.map(d=>`<a href="#${d.id}">${d.name}</a>`).join("")}</nav>
-    ${districts.map((d,i)=>`<section class="region" id="${d.id}">
-      ${picture(d.id,d.landscape,i===0)}
-      <div><h2>${d.name}</h2><p>${d.description}</p>
-      <p>${i < 2 ? "Start with eight unit slots." : "Start with ten unit slots."}</p></div>
-      <img src="/media/scenes/${d.id}-map.webp" width="426" height="340" alt="${d.name} command map with the five flags and both starting bases">
-    </section>`).join("")}
-  </div>`)
+render("/districts/", redSalt.name, redSalt.description, `
+  <article class="spread" id="${redSalt.id}">
+    <div class="chapter">
+      <h1>${redSalt.name}</h1>
+      <p class="lead">${redSalt.description}</p>
+      <div class="notes">
+        <section><h2>Starting bases</h2><p>In solo play you start at FOB Alder in the southwest. FOB Thorn is in the northeast.</p></section>
+        <section><h2>Five flags</h2><p>Click a flag beside the score to look there. Right-click with infantry selected to send them. Each uncontested town earns one point per second.</p></section>
+      </div>
+    </div>
+    <div class="illustration">${zoom(mapPicture, "Red Salt map")}</div>
+  </article>${pager("/systems/", "All systems", "/guide/", "Your first minute")}`)
 
 render("/brand/", "Brand kit", "Siltline logos, colors and cover artwork.", `
   <div class="directory brand">
     <h1>Brand kit</h1>
-    <img class="banner" src="/brand/cover.jpg" width="1200" height="630" alt="Siltline over Alder Reach at dawn">
+    <img class="banner" src="/brand/cover.jpg" width="1200" height="630" alt="Siltline cover artwork at dawn">
     <div class="swatches">${["#FFBE58","#F7F3E7","#85CEEA","#25323A","#0F181D"].map(color => `<span style="--sample:${color}">${color}</span>`).join("")}</div>
     <div class="downloads"><a class="band" href="/brand/siltline.zip" download>Download brand kit ${icon("download")}</a>
       <span>Barlow Semi Condensed · Medium / Bold</span></div>

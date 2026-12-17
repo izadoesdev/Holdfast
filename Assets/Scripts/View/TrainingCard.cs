@@ -5,18 +5,13 @@ namespace Siltline
 {
     public sealed partial class FieldHud
     {
-        internal string OpeningTip => Game.Rules.Towns ? Game.Map.Layout.OpenCountry ?
-            "Select infantry, then right-click a flag." : "Select infantry, then right-click a town." :
+        internal string OpeningTip => Game.Rules.Towns ?
+            "Select infantry. Right-click a flag beside the score." :
             "Select a squad and right-click to move.";
 
-        internal bool ShowsTraining => !play.Minimal && !play.Modal && !play.Away && play.House==null && !SupplyOpen;
+        internal bool ShowsTraining => !play.Minimal && !play.Modal && !play.Away && !play.InAir && play.House==null && !SupplyOpen;
 
-        internal string RecruitDetail()
-        {
-            var unit=Profile.Orders[(int)Role.Line];
-            var quote=RecruitQuote(unit);
-            return Join(Game.Own.UnitName(unit)," · ",OrderCost(quote.price,quote.staff)," · 1 slot");
-        }
+        bool InfantryOpen => OpenPanel==Action.Recruit && Tab==2;
 
         internal string RecruitProgress()
         {
@@ -31,10 +26,11 @@ namespace Siltline
                 return Join(check.Error," · ",arrival);
             }
             if (!check.Success) return check.Error;
-            if (play.Mode==Tool.Build) return "Press Esc to cancel placement.";
+            if (play.Mode==Tool.Build) return "Esc cancels placement. R opens Recruit.";
+            if (ExpandedMap) return "Press R to switch to Recruit.";
             if (OpenPanel==Action.Support) return "Click Recruit for Infantry.";
-            if (OpenPanel!=Action.Recruit) return "Press R for Recruit · Infantry.";
-            if (Cards[0].Id!=(int)Role.Line) return "Choose Infantry under the map.";
+            if (OpenPanel!=Action.Recruit) return "Click People or press R to recruit.";
+            if (!InfantryOpen) return "Choose the Infantry tab.";
             string name=Game.Own.UnitName(unit);
             string order=Join("Press 1 to queue ",name);
             return Game.Personnel==quote.staff ? Join(order," · Uses all people") : order;
@@ -79,26 +75,25 @@ namespace Siltline
             var status=training.Progress(training.Current);
             if (play.Mode!=Tool.Select && lesson is Lesson.Select or Lesson.Move or Lesson.Capture)
                 return ("Return to unit orders.",status,"Cancel tool",Action.Back,0);
-            if (ExpandedMap && lesson is not (Lesson.Move or Lesson.Capture))
-                return (training.Title(training.Current),"Press M to return to the field.","Close map",Action.Chart,0);
+            if (ExpandedMap && lesson==Lesson.Look)
+                return (training.Title(training.Current),status,"Close map",Action.Chart,0);
 
             switch (lesson)
             {
                 case Lesson.Look:
-                    string goal=Game.Rules.Towns ? "Lead your infantry to a flag." : "Lead your infantry to a rival base.";
                     return (training.Panned ? "Scroll over the field or press + / −." :
-                        training.Zoomed ? "Hold W, A, S or D to pan." : goal,
+                        training.Zoomed ? "Hold W, A, S or D to pan." : "Pan and zoom over Red Salt.",
                         play.Paused ? "Give orders now. Space restarts the clock." : "Pause at any time to plan your orders.",
                         clock,Action.Pause,0);
                 case Lesson.Recruit:
-                    var quote=RecruitQuote(Profile.Orders[(int)Role.Line]);
-                    bool infantry=OpenPanel==Action.Recruit && Tab==2;
-                    if (quote.result.Shortage && play.Paused)
+                    var unit=Profile.Orders[(int)Role.Line];
+                    var quote=RecruitQuote(unit);
+                    if (play.Paused && (quote.result.Shortage || quote.depth>=Production.QueueLimit))
                     {
                         GuideMark(Action.Pause);
-                        return ("Resume to let the delivery arrive.",status,clock,Action.Pause,0);
+                        return ("Resume for deliveries and recruits.",status,clock,Action.Pause,0);
                     }
-                    if (!infantry)
+                    if (!InfantryOpen)
                     {
                         bool open=OpenPanel==Action.Recruit;
                         if (open) GuideMark(Action.Tab,2);
@@ -107,22 +102,27 @@ namespace Siltline
                             status,"Open infantry",Action.Tab,2);
                     }
                     if (quote.result.Success) GuideMark(Action.Buy,(int)Role.Line);
-                    return (RecruitDetail(),status,clock,Action.Pause,0);
+                    return (Join(Game.Own.UnitName(unit)," · ",OrderCost(quote.price,quote.staff)," · 1 slot"),
+                        status,clock,Action.Pause,0);
                 case Lesson.Build:
                     if (play.Mode==Tool.Build && play.Construction==Works.Trench)
                     {
-                        bool drawing=play.Dragging || play.Linking;
-                        string action=play.Linking ? "Click the far end of the trench." : play.Dragging ?
-                            "Draw a short line across open ground." : "Drag on clear ground near your base.";
-                        string cue=drawing && play.Invalid!=null ? play.Invalid : play.Linking ?
-                            "Backspace clears the first point." : drawing ? status : "Follow the example or choose your own line.";
-                        return (action,cue,"Find base",Action.LocateBase,0);
+                        if (play.DiggingIn && !play.Dragging)
+                            return ("Click once for a short trench.","Choose clear ground. Esc cancels.","Find base",Action.LocateBase,0);
+                        if (play.Dragging && play.OverHud)
+                            return ("Drag back onto the field.","Release on green.","Find base",Action.LocateBase,0);
+                        if ((play.Dragging || play.Linking) && !play.OverHud && play.Invalid!=null)
+                            return ("Adjust the line or press Esc.",PlacementReason(play.Invalid),"Find base",Action.LocateBase,0);
+                        if (play.Linking && !play.Dragging)
+                            return ("Click the end on green.","Backspace undoes a point. Esc cancels.","Find base",Action.LocateBase,0);
+                        return (play.Dragging ? "Release on green to start digging." : "Drag on clear ground near your base.",
+                            play.Shape==TrenchShape.Drawn ? "As drawn follows your drag. V pins a point." :
+                            "Choose As drawn to follow your drag.","Find base",Action.LocateBase,0);
                     }
                     if (OpenPanel!=Action.Build) GuideMark(Action.Build);
                     else if (Tab!=1) GuideMark(Action.Tab,1);
                     else GuideMark(Action.Blueprint,(int)Works.Trench);
-                    return ("Press T or choose Build → Defence → Trench.",
-                        "A trench gives infantry cover for no supplies.","Plan trench   T",Action.Trench,0);
+                    return ("Press T to draw a trench.",status,"Draw trench   T",Action.Trench,0);
                 case Lesson.Reports:
                     GuideMark(Action.Traffic);
                     return ("Open Radio to check your orders.",status,"Open radio   L",Action.Traffic,0);
@@ -147,18 +147,19 @@ namespace Siltline
                 if (index>=0)
                 {
                     var town=Game.Towns[index];
-                    bool claiming=take && town.Claimant==Game.Viewer && !town.Receding;
+                    bool claiming=training.Claiming(town);
                     if (claiming || moving!=null || !choose)
                     {
-                        bool marked=GuideMark(Action.TownLabel,index);
+                        bool marked=GuideMark(Action.Town,index) || GuideMark(Action.TownLabel,index);
                         string task=claiming ? Join("Hold ",town.Name," with infantry.") :
                             moving!=null ? Join(moving.Call," → ",town.Name) :
-                            marked || ExpandedMap ? Join("Right-click ",town.Name," to move there.") : Join("Open Map to find ",town.Name,".");
+                            marked || ExpandedMap ? Join("Right-click the ",town.Name," flag.") : Join("Open Map to find ",town.Name,".");
                         string tip=town.Contested ? "Contested. Reinforce or try a free flag." :
                             claiming ? Join(TownState(town),"   ·   Keep infantry inside the circle.") :
                             moving!=null ? moving.Pending ? "Order sent. Wait for the radio reply." : "En route. Keep infantry there on arrival." :
-                            town.Owner!=0 ? "Clear the rival flag, then hold it for 20s." : "Hold the circle for 20s to earn 1 point/s.";
-                        if (play.Paused && (claiming || moving!=null))
+                            town.Owner!=0 ? Phrase("{0}s to clear, then as long to capture.",Town.Seconds) :
+                            Phrase("Hold for {0}s to earn 1 point/s.",Town.Seconds);
+                        if (play.Paused && take)
                         {
                             GuideMark(Action.Pause);
                             return (task,"Press Space to let the battle continue.","Resume   Space",Action.Pause,0);
@@ -176,15 +177,27 @@ namespace Siltline
             {
                 var squad=training.SuggestedSquad();
                 if (squad==null)
-                    return ("Recruit infantry to take ground.","Look for a squad with people available.","Open infantry",Action.Tab,2);
+                {
+                    foreach (var order in Game.Own.Queue)
+                    {
+                        if (!order.Stats.Human || order.Outpost!=null || order.Request!=null) continue;
+                        var (seconds,blocked)=Game.Own.DispatchEstimate(order);
+                        return ("Infantry already on order.",blocked ?? Join("Dispatch in ",Minutes(seconds)),
+                            play.Paused ? "Resume   Space" : "Find base",play.Paused ? Action.Pause : Action.LocateBase,0);
+                    }
+                    return InfantryOpen || play.Paused ?
+                        ("Recruit or unload infantry.",RecruitProgress(),play.Paused ? "Resume   Space" : "Pause   Space",Action.Pause,0) :
+                        ("Recruit or unload infantry.","Shift+U unloads a selected transport.","Open infantry",Action.Tab,2);
+                }
                 if (lesson==Lesson.Select && play.First==squad && play.Selection.Count==1)
-                    return ("Click empty ground, then pick a unit.",status,"Find squad",Action.Training,Training.FindSquad);
+                    return ExpandedMap ? ("Return to the field.","Press M to close the map.","Close map",Action.Chart,0) :
+                        ("Click empty ground, then pick the squad.",status,"Find squad",Action.Training,Training.FindSquad);
                 bool marked=GuideMark(ExpandedMap ? Action.Group : Action.Unit,squad.Id);
                 string tip=take && play.VehiclesOnly ? "Only infantry can hold the objective." :
                     marked ? "Click the gold-marked badge to select." : "Find squad brings its badge into view.";
                 return (Join("Select ",squad.Call,"."),tip,"Find squad",Action.Training,Training.FindSquad);
             }
-            return ("Right-click the rival base with infantry.",play.Paused ? status : "Hold it without opposition for 20 seconds.",
+            return ("Right-click the rival base with infantry.",play.Paused ? status : Phrase("Hold it unopposed for {0}s.",Site.CaptureSeconds),
                 "Find rival base",Action.Training,Training.ViewObjective);
         }
 
@@ -250,7 +263,7 @@ namespace Siltline
             bool done=training.Current==training.Count;
             float x=box.x,y=box.y;
             string summary=!training.Available ? Training.SoloOnly : play.AtTitle ?
-                "Start a solo Town Control battle against an Easy rival." : "Train in this battle under its current rules.";
+                "Start Town Control on Red Salt against an Easy rival." : "Train in this battle under its current rules.";
             Text(summary,x,y+15,20,paper,Type.Heavy,max:box.width-190);
             Code(Join(Pair(training.Completed,training.Count),"   STEPS"),box.xMax,y+15,amber,15,Align.Right);
 
