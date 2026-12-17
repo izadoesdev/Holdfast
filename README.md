@@ -7,11 +7,13 @@ between FOB Alder and FOB Thorn. Choose the objective before deploying.
 
 ## Play
 
-Get the [latest desktop downloads](https://github.com/izadoesdev/Siltline/releases/latest).
-On Mac, open **Holdfast-Mac.dmg** and drag **Holdfast** to Applications.
-On Windows, run **Holdfast-Windows.exe** and choose a new folder.
-Open **Holdfast.exe** in that folder to play again.
+Get the [latest public desktop downloads](https://github.com/izadoesdev/Siltline/releases/latest).
+For 1.2.0, extract the ZIP for your platform and open **Siltline.app** or **Siltline.exe**.
 Existing players can select **Updates** from the title screen.
+
+The local 1.2.1 build has branded installers. On Mac, open **Holdfast-Mac.dmg**
+and drag **Holdfast** to Applications. On Windows, run **Holdfast-Windows.exe**
+and choose a new folder. Open **Holdfast.exe** in that folder to play again.
 
 Choose **Learn to play** to lead your first squad to a flag in a guided solo battle.
 **F1 → Training** lets you resume or retry skipped steps. See [Your first battle](MANUAL.md#your-first-battle).
