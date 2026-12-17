@@ -197,7 +197,8 @@ namespace Siltline
             {
                 ref var t = ref tracks[id];
                 var g = units[id];
-                t.Previous = t.Cluster;
+                // Zero is a real cluster root. Only inherit a grid from a prior plate.
+                t.Previous = t.Rect.width==0 ? -1 : t.Cluster;
                 t.Cluster = -1;
                 if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) { t.Known = t.Shown = false; continue; }
                 t.Picked = play.Selection.Contains(g);
