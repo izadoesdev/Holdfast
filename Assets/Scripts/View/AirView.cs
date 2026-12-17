@@ -172,10 +172,10 @@ namespace Siltline
             return (right*pixels.x+north*(pixels.y/-lens.transform.forward.y))/Mathf.Max(1,lens.pixelHeight);
         }
 
-        void SteerAir(CameraInput input,float dt)
+        void SteerAir(CameraInput input,float dt,bool overPanel)
         {
             var middle=Mouse.current?.middleButton;
-            if (airDragging && (middle==null || !middle.isPressed || input.Pan!=Vector2.zero)) airDragging=false;
+            if (airDragging && (overPanel || middle==null || !middle.isPressed || input.Pan!=Vector2.zero)) airDragging=false;
             if (middle!=null && middle.wasPressedThisFrame && input.Grab)
             {
                 StopAirMotion();

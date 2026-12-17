@@ -5509,6 +5509,14 @@ namespace Siltline
             var startPoint=lens.pixelRect.center+Vector2.left*(lens.pixelHeight*.18f);
             var before=rig.SoundFocus;
             var endPoint=startPoint+Vector2.right*(lens.pixelHeight*.13f);
+            var feed=SteadyField(field);
+            Point(mouse,startPoint,middle:true);
+            yield return null;
+            Point(mouse,hud.ControlCenter(Action.Menu),1,middle:true);
+            yield return null;
+            feed("Air drag over menu");
+            Point(mouse,startPoint);
+            yield return null;
             Point(mouse,startPoint,middle:true);
             yield return null;
             Point(mouse,endPoint,middle:true);
@@ -5542,14 +5550,18 @@ namespace Siltline
             var overlay=hud.canvas.worldCamera;
             Require(post.cameraStack.Contains(overlay) && !overlay.GetUniversalAdditionalCameraData().renderPostProcessing &&
                 (lens.cullingMask & overlay.cullingMask)==0 ? null : "Infrared also grades the HUD");
+            feed=SteadyField(field);
             field.Act(Action.Menu);
             field.Act(Action.Options);
             field.Act(Action.SettingsPage,Array.FindIndex(field.Prefs.Pages,p=>p.rows.Contains(field.Prefs.Post)));
             int setting=Array.IndexOf(field.Prefs.Rows,field.Prefs.Post)*10;
             field.Act(Action.SetPreference,setting);
             Require(!field.Prefs.Post.Enabled && post.renderPostProcessing ? null : "Options disabled the feed profile");
+            yield return null;
+            feed("Air options");
             yield return PressKey(UnityEngine.InputSystem.Key.Escape);
             yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+            feed("Return to air view");
             Save(lens,target,"AirInfrared");
             yield return CompactStation(lens,"AirInfraredCompact",Action.AirStrike,truck.Key,585,338);
             for (int i=0;i<5;i++) yield return Click(mouse,hud.ControlCenter(Action.AirZoom,80));
@@ -7507,9 +7519,11 @@ namespace Siltline
             spot=Centre();
             Mouse(spot,0,false,true);
             yield return null;
+            var beforeDragMenu=SteadyField(field);
             Mouse(spot+new Vector2(20,0),0,false,true);
             Keys(UnityEngine.InputSystem.Key.F1);
             yield return Frames(2);
+            beforeDragMenu("Guide opened mid-drag");
             Need(field.Modal && !field.Live && !field.Rig.Grabbing,"the guide opened over a live drag");
             centred=field.Rig.Focus;
             for (int i=0;i<10;i++) { Mouse(spot+new Vector2(40+i*8,0),.4f,false,true); yield return null; }
@@ -7631,8 +7645,10 @@ namespace Siltline
             Mouse(spot,0,false,true);
             yield return null;
             Mouse(spot+new Vector2(30,0),0,false,true);
+            var beforeReport=SteadyField(field);
             game.DeclareWinner(1);
             yield return Frames(3);
+            beforeReport("Victory report while steering");
             Need(field.Modal && !field.Live && !field.Rig.Grabbing,"the end of the battle left a gesture live");
             Keys(pan,UnityEngine.InputSystem.Key.Enter);
             yield return Frames(2);

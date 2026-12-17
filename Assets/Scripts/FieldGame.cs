@@ -884,6 +884,7 @@ namespace Siltline
                 UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = interval;
             // The pointer and keys still belong to the previous screen on a LAN transition.
             bool acceptInput = !arriving && Menu==before && focused && !focusTransition &&
+                (Root!=Panel.Field || Game.Winner==0) &&
                 (before!=Panel.Lan || beforeLan==Lan.MenuRevision) &&
                 beforeAir==(InAir,Mode==Tool.AirStation);
             // Acknowledge the last focused layout before Back can close it.
@@ -933,23 +934,28 @@ namespace Siltline
                 fieldLabel=false;
             }
             OverHud = hit.action != Action.Ground;
+            bool overPanel=OverHud && !fieldLabel;
             // While placing a building, Q and E turn it instead of the camera.
             Rig.SpinLocked = Mode == Tool.Build && !Plan.Line;
             // While riding along with someone, the wheel zooms on them, not on the cursor.
             Rig.ZoomOnFocus = Following || Prefs.Anchor.Enabled;
-            if (Live)
+            // Give the menu its opening frame, including a drag or wheel sample
+            // delivered with the shortcut, before steering can consume it.
+            bool interrupt=keyboard!=null && !CommandHeld &&
+                (keyboard.f1Key.wasPressedThisFrame || keyboard.escapeKey.wasPressedThisFrame);
+            if (Live && !interrupt)
             {
                 // Field steering already caps stalls at 50 ms. A second cap
                 // at 33 ms slowed down the controls whenever frames ran long.
                 float navigationTime=hud.SupplyOpen ? Mathf.Min(dt,1f/30) : dt;
-                var navigation=Rig.Update(navigationTime,OverHud && !fieldLabel,draggingMap || Dragging || Aiming,hud.SupplyOpen || InAir);
-                if (InAir) SteerAir(navigation,navigationTime);
+                var navigation=Rig.Update(navigationTime,overPanel,draggingMap || Dragging || Aiming,hud.SupplyOpen || InAir);
+                if (InAir) SteerAir(navigation,navigationTime,overPanel);
                 if (hud.SupplyOpen && !draggingMap) hud.SteerSupply(navigation,navigationTime);
                 if (Rig.Steered && draggingMap) ReleasePointer();
                 steering = Rig.Steered || draggingMap;
                 if (Rig.Steered) following = false;
             }
-            WorldMouse = Rig.Intersect(Pointer);
+            WorldMouse = currentLayout ? Rig.Intersect(Pointer) : Rig.Focus;
             bool selecting = !wasModal && !InAir && Mode == Tool.Select;
             Hovered = !selecting ? null :
                 fieldLabel && hit.action == Action.Unit ? Game.OwnGroups[hit.value] : OverHud ? null : Pick(Pointer);
@@ -983,7 +989,7 @@ namespace Siltline
                 trenchSelection.Clear();
             }
             // Ignore clicks meant for the previous panel or a discarded trench start.
-            if (acceptInput && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
+            if (acceptInput && !interrupt && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
                 controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First))
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
             // Let Back cancel before claiming a helper that became ready this frame.
@@ -1087,7 +1093,7 @@ namespace Siltline
                 if (following && !person.CanFollow) BeginNavigation(SelectedPerson,keepMap:true);
                 if (!InAir && following && Live && First.Id < View.VisibleGroups) Rig.Follow(View.Member(First,SelectedPerson).Ground());
             }
-            Rig.Watch(Time.unscaledDeltaTime, Live && !InAir, OverHud && !fieldLabel);
+            Rig.Watch(Time.unscaledDeltaTime, Live && !InAir, overPanel);
             Rig.Settle(Time.deltaTime);
             OpenRoofs.Clear();
             if (House!=null) OpenRoofs.Add(House.Id);

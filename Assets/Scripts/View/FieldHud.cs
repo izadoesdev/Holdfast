@@ -456,8 +456,9 @@ namespace Siltline
         }
 
         float? BattleScale => play.Modal ? null : play.Prefs.HudScale.Factor;
-        (Vector2 size,float? scale) drawnAt;
-        internal bool LayoutCurrent => drawnAt==(rectTransform.rect.size,BattleScale);
+        (Vector2 size,float? scale,Rect viewport,Panel menu) drawnAt;
+        (Vector2,float?,Rect,Panel) LayoutKey => (rectTransform.rect.size,BattleScale,play.Rig?.Lens.pixelRect ?? default,play.Menu);
+        internal bool LayoutCurrent => drawnAt.viewport.width>=2 && drawnAt.viewport.height>=2 && drawnAt==LayoutKey;
 
         void MeasureScreen(float? battleScale)
         {
@@ -476,7 +477,7 @@ namespace Siltline
             // Resolve against the same complete layout and scale that received input.
             hover=Hit(play.Pointer,out bool fieldLabel);
             if (!LayoutCurrent) hover=(Action.Ground,0);
-            drawnAt=(rectTransform.rect.size,BattleScale);
+            drawnAt=LayoutKey;
             pointerOnPanel=hover.action!=Action.Ground && !fieldLabel;
             hits.Clear();
             fieldHits=0;
