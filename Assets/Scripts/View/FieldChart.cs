@@ -1678,7 +1678,8 @@ namespace Siltline
             }
             else if (!buildCheck.Success)
                 return (buildCheck.Error,!buildCheck.Shortage ? "Choose another blueprint" :
-                    play.Paused ? "Space resumes deliveries" : DeliveryTiming.hold ?? Phrase("Next delivery in {0}s",Game.Inbound.Remaining));
+                    play.Paused ? (play.Lan.Guest ? "Space calls a vote to resume" : "Space resumes deliveries") :
+                    DeliveryTiming.hold ?? Phrase("Next delivery in {0}s",Game.Inbound.Remaining));
             if (PlacementBlocked)
             {
                 string reason=PlacementReason(play.Invalid);

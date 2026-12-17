@@ -408,7 +408,8 @@ namespace Siltline
             HoldfastMark(x,y+17,48);
             Text(Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
             Text(play.Lan.Active?(play.Lan.Versus?"LAN VERSUS":"LAN CO-OP"):"PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
-            string notice=play.Paused?"Paused for every player.":"The battle continues while this menu is open.";
+            string notice=play.Lan.VoteId!=0 ? Join(VoteQuestion,play.Lan.MyVote==0 ? "   Return to the field to vote." : "   Vote recorded") :
+                play.Paused?"Paused for every player.":"The battle continues while this menu is open.";
             Text(play.Lan.Active?notice:Objective(Game.Rules,layout),x,y+180,22,paper,max:w*.51f);
             float top=y+222;
             for (int i=0;i<MenuCount;i++)
@@ -1309,7 +1310,7 @@ namespace Siltline
                 ("Shift+N","Return to your previous view"),
             }),
             ("Battle clock",new[] {
-                ("Space","Pause or resume for all players"),
+                ("Space","Pause or resume / vote in LAN"),
                 ("[ / ]","Slow down / speed up"),
                 (".","1x / saved fast speed"),
             }),
@@ -1436,7 +1437,7 @@ namespace Siltline
                 "Right-click ground or a base on the map. Send infantry to take it.");
             Tip("Build and recruit","Z opens Build. R opens Recruit. Click a card or press its number.",
                 "Cards show costs. Hover over Delivery to see the next load.");
-            Tip("Pause and speed",play.Lan.Active ? "Space pauses or resumes for all players. [ and ] change the shared speed." :
+            Tip("Pause and speed",play.Lan.Active ? "Space calls a majority vote. Only the host can resume or set speed directly." :
                 "Space pauses or resumes. Give orders while paused. [ and ] change speed.");
             Tip("Map and radio","M opens Map. L opens Radio. N visits urgent reports. Shift+N returns.");
             Tip("Menus and help",play.Lan.Active ? "Esc cancels or opens Menu. F1 opens this guide. Neither stops play." :

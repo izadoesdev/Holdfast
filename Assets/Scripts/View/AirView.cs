@@ -560,7 +560,7 @@ namespace Siltline
             float mid=w*.5f;
             var lens=new Rect(14,h*.5f-166,131,332);
             var clock=new Rect(0,0,348,116);
-            var channel=new Rect(mid-201,0,402,76);
+            var channel=new Rect(mid-201,0,402,76+VoteSpace);
             var timer=new Rect(w-298,0,298,100);
             var bottom=new Rect(0,h-102,w,102);
             bool Covered(Rect area) => clock.Overlaps(area) || channel.Overlaps(area) ||
@@ -621,6 +621,7 @@ namespace Siltline
             Hitbox(bottom,Action.Block);
             AirReadouts(air,lens);
             AirFooter(air,pick,name,hovered,available);
+            VoteStrip(mid,76);
         }
 
         void AirFooter(in Sortie air,int pick,string name,string hovered,int available)
@@ -630,15 +631,21 @@ namespace Siltline
             if (Hitbox(pause,Action.Pause))
             {
                 Paint(pause,raised);
-                AirText("[SPACE]",66,y-54,18,phosphor,Align.Center);
+                if (play.Lan.Active) AirText(Upper(PauseHint),18,y-54,18,phosphor,max:268);
+                else AirText("[SPACE]",66,y-54,18,phosphor,Align.Center);
             }
             var clock=play.Paused ? brass : paper;
             Icon(play.Paused ? 13 : 14,21,y-10,20,clock);
             Text(play.Paused ? "Resume" : "Pause",48,y,20,clock,Type.Heavy);
             int step=play.SpeedStep;
-            if (step>0) AirKey(new Rect(127,y-24,46,48),"−",Action.Speed,FieldGame.SpeedChoice(step-1),size:26);
+            void SpeedKey(Rect key,string label,int next)
+            {
+                if (AirKey(key,label,Action.Speed,FieldGame.SpeedChoice(next),size:26) && play.Lan.Active)
+                    AirText(Upper(SpeedHint(next)),18,y-54,18,phosphor,max:268);
+            }
+            if (step>0) SpeedKey(new Rect(127,y-24,46,48),"−",step-1);
             AirText(step==0 ? "0.5×" : Phrase("{0}×",step),201,y,20,phosphor,Align.Center);
-            if (step<FieldGame.MaxSpeed) AirKey(new Rect(231,y-24,48,48),"+",Action.Speed,FieldGame.SpeedChoice(step+1),size:26);
+            if (step<FieldGame.MaxSpeed) SpeedKey(new Rect(231,y-24,48,48),"+",step+1);
             if (AirKey(new Rect(w-341,y-24,94,48),"Recall",Action.RecallAir))
                 AirText("END FLIGHT  /  NO REFUND",w-338,y-54,18,amber);
             AirKey(new Rect(w-241,y-24,82,48),"Menu",Action.Menu);

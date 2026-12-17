@@ -75,11 +75,21 @@ namespace Siltline
                 // Hold the shared clock through the trip to Main. Once admitted, the
                 // guest needs multiple 32-entry batches even at 256 ticks per frame.
                 // The host has just three 4x frames left to play.
-                yield return Until(()=>match.Winner!=0 || match.Ticks>=deadline-12 && (host || lan.Paused),
+                // Give the proposal time to cross the network before the host accepts.
+                yield return Until(()=>match.Winner!=0 || match.Ticks>=deadline-(host ? 12 : 120),
                     "pause before victory",180);
+                if (host)
+                {
+                    Verify(lan.VoteId!=0 && !lan.Paused,"missing guest proposal before victory");
+                    field.Act(Action.VoteYes,lan.VoteId);
+                }
+                else
+                {
+                    field.Act(Action.Pause);
+                    yield return Until(()=>lan.Paused || match.Winner!=0,"vote before victory");
+                }
                 int pausedAt=match.Ticks;
-                Verify(match.Winner==0 && lan.Speed==4,"missed the pause before victory");
-                if (host) field.Act(Action.Pause);
+                Verify(match.Winner==0 && pausedAt>=deadline-12 && lan.Speed==4,"missed the pause before victory");
                 // Both sides have this same frozen tick before the returning guest gives up the seat.
                 Verify(lan.Paused && !field.Rig.Gliding && field.Rig.Span>=300 && !field.View.RevealEnemies &&
                     hud.TerritoryOpacity==1 && hud.GroundOpacity==hud.TerritoryOpacity,"district control at maximum zoom");
@@ -186,11 +196,8 @@ namespace Siltline
                 foreach (var unit in match.OwnGroups) Verify(unit.Side==lan.LocalSide,"another side in own groups");
                 Verify(match.Rules.Mode==mode && match.Rules.Minutes==minutes && match.Rules.Equals(lan.Rules) &&
                     match.Map.Layout.Id==district && lan.Map==district,"settings differed");
-                if (host)
-                {
-                    if (lan.Paused) field.Act(Action.Pause);
-                    field.Act(Action.Speed,4);
-                }
+                Verify(!lan.Paused,"LAN inherited a local starting pause");
+                if (host) field.Act(Action.Speed,4);
                 else Capture("Seat"+seat+"Field");
                 bool command=host || side<0;
                 if (command)
@@ -335,11 +342,8 @@ namespace Siltline
                 var game=field.Game;
                 Verify(game.Map.Layout.Winter==direct && game.Rules.Towns!=direct && game.Rules.Minutes==5 && game.Own.FreeTowns==direct,
                     "setup did not match the host");
-                if (host)
-                {
-                    if (lan.Paused) field.Act(Action.Pause);
-                    field.Act(Action.Speed,4);
-                }
+                Verify(!lan.Paused,"LAN inherited a local starting pause");
+                if (host) field.Act(Action.Speed,4);
                 if (direct)
                 {
                     // The guest books a train after the opening truck has set out.
@@ -376,14 +380,25 @@ namespace Siltline
                 yield return Until(()=>!game.Company.HasRally,"guest cleared the shared rally");
                 Verify(field.Selection.Count==(host?0:1),"selection leaked between players");
                 if (!host) field.Act(Action.Pause);
-                yield return Until(()=>field.Paused,"guest pause");
+                else
+                {
+                    yield return Until(()=>lan.VoteId!=0 || field.Paused,"guest pause request");
+                    Verify(!field.Paused && lan.VoteYes==1 && lan.VoteNeeded==2,"guest stopped the clock alone");
+                    Canvas.ForceUpdateCanvases();
+                    int vote=lan.VoteId;
+                    Verify(hud.HasPanelControl(Action.VoteNo,vote),"missing No button");
+                    yield return Click(Mouse.current ?? InputSystem.AddDevice<Mouse>(),hud.ControlCenter(Action.VoteYes,vote));
+                }
+                yield return Until(()=>field.Paused && lan.VoteId==0,"agreed pause");
                 int pausedAt=game.Ticks;
                 for (int i=0;i<6;i++) yield return null;
                 Verify(game.Ticks==pausedAt,"battle advanced during shared pause");
                 Capture(role+"Field");
                 if (host)
                 {
-                    // The guest holds the clock until it has inspected its own view.
+                    yield return Until(()=>lan.VoteId!=0 || !field.Paused,"guest resume request");
+                    Verify(field.Paused && game.Ticks==pausedAt,"guest resumed alone");
+                    field.Act(Action.VoteYes,lan.VoteId);
                     var camera=SteadyField(field);
                     field.Act(Action.Menu);
                     yield return null;

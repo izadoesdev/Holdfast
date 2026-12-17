@@ -542,11 +542,16 @@ namespace Siltline
             if (play.Game==null && play.Menu!=Panel.Loading) return;
             MeasureScreen(drawnAt.size,drawnAt.scale);
             if (w<=0 || h<=0) return;
-            if (play.Minimal && !play.Modal) { if (play.Aiming) MoveArrow(); return; }
-            if (!play.Modal) RefreshPanel();
-            Inset = play.Modal ? 0 : Side/w;
             mouse = ToHud(play.Pointer);
             hint = null;
+            if (play.Minimal && !play.Modal)
+            {
+                if (play.Aiming) MoveArrow();
+                if (!play.Away) VoteStrip(w*.5f,8);
+                return;
+            }
+            if (!play.Modal) RefreshPanel();
+            Inset = play.Modal ? 0 : Side/w;
             if (play.Menu==Panel.Loading)
             {
                 LoadingPage();
@@ -634,6 +639,7 @@ namespace Siltline
                     Tag(play.Message,new Vector2((w-Side)*.5f,bottom-22),paper,16);
                 }
                 if (hint!=null && play.Prefs.Hints.Enabled) Tooltip(hint);
+                VoteStrip((w-Side)*.5f,SupplyOpen ? SurveyTop+6 : 0);
                 Performance();
                 return;
             }
@@ -673,11 +679,41 @@ namespace Siltline
             else if (play.Message!=null && play.PriorityMessage) Toast(play.Message);
             else if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);
             else if (play.Message != null) Toast(play.Message);
-            else if (play.Paused) Toast(play.Lan.Active?"Paused for everyone   /   Space to resume":"Paused   /   Space to resume");
+            else if (play.Paused) Toast(play.Lan.Guest ? Join("Paused for everyone   /   ",PauseHint) :
+                play.Lan.Active ? "Paused for everyone   /   Space to resume" : "Paused   /   Space to resume");
             else if (play.Lan.Behind) Toast("Waiting for the other player");
             else if (companyHidden && Station==null && play.Prefs.Tips.Enabled && !play.Training.Active &&
                 play.First==null && Game.Seconds<12 && !Dispatches) Toast(OpeningTip);
+            VoteStrip(ObjectiveCenter,objectiveBounds.yMax);
             Performance();
+        }
+
+        string VoteQuestion => play.Lan.VotingOnPause ? (play.Paused ? "Resume battle?" : "Pause battle?") :
+            Join("Set speed to ",SpeedLabel((int)play.Lan.ProposedRate),"?");
+
+        const int VoteHeight=38;
+        float VoteSpace => play.Lan.VoteId>0 ? VoteHeight+6 : 0;
+
+        void VoteStrip(float center,float top)
+        {
+            var lan=play.Lan;
+            int id=lan.VoteId;
+            if (id<=0) return;
+            var r=new Rect(center-201,top,402,VoteHeight);
+            PanelPlate(r,ink);
+            Block(r.x,top,3,r.height,amber);
+            Text(VoteQuestion,r.x+12,top+11,16,white,Type.Heavy,max:178);
+            Text(Phrase("{0}s left",lan.VoteSeconds),r.x+258,top+11,14,amber,align:Align.Right);
+            string tally=Join(Number(lan.VoteYes)," yes   ·   ",Phrase("{0} to pass",lan.VoteNeeded));
+            string detail=Join(lan.VoteProposer,"   ·   ",tally);
+            Text(Length(detail,14)<=246 ? detail : tally,r.x+12,top+28,14,ice);
+            if (lan.MyVote==0)
+            {
+                StationButton(new Rect(r.xMax-132,top+3,61,32),"Yes",Action.VoteYes,id,calm);
+                StationButton(new Rect(r.xMax-66,top+3,61,32),"No",Action.VoteNo,id,accent);
+            }
+            else Text(lan.MyVote>0 ? "Voted yes" : "Voted no",r.xMax-68,r.center.y,15,
+                lan.MyVote>0 ? calm : accent,Type.Heavy,Align.Center);
         }
 
         void Performance()

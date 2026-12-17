@@ -80,6 +80,8 @@ booked vehicle without changing the order.
 Open **Local multiplayer** on the same desktop version on each computer. Games appear automatically on the local network. Press **F5** to rescan, or use **Copy address** in the host lobby and **Paste** on a guest computer.
 The host assigns up to four players to FOB Alder or FOB Thorn. Play on one
 side against the AI or split into opposing sides for versus.
+A majority must agree to pause. Guests also need a majority to resume or
+change speed. The host can resume or set the speed directly.
 See the [player manual](MANUAL.md#lan-co-op-and-versus) for hosting, joining,
 choosing sides and reconnecting.
 
@@ -178,7 +180,8 @@ Select a squad to see its soldiers. Hover for a report or click any portrait
 to inspect that person. Press **I** to follow them or **F** to frame the squad.
 Click the unit name to expand its orders and supplies.
 
-**Space** or the **Pause** button stops the clock for orders. Choose **0.5×,
+In solo play, **Space** or **Pause** stops the clock for orders. In LAN it
+calls a vote. Choose **0.5×,
 1×, 2×, 3× or 4×** beside the clock, or press **[** to slow down
 and **]** to speed up. While paused, the underline marks the speed you'll
 resume at. Period returns to 1× or, from 1×, uses the saved fast

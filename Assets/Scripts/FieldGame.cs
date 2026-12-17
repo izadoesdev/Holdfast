@@ -23,7 +23,7 @@ namespace Siltline
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         TrenchShape, Support, Aid, AidSelect, BookAid, LocateAid, RefundOnly,
-        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload
+        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -57,10 +57,12 @@ namespace Siltline
         internal Preferences Prefs { get; private set; }
         public bool MenuMotion => Prefs.Motion.Enabled;
         public float MenuTime { get; private set; }
-        public bool Paused { get; private set; }
+        bool soloPaused;
+        float soloSpeed=1;
+        public bool Paused => Lan.Active ? Lan.Paused : soloPaused;
         // Action ids 1..4 retain their literal speeds; zero is the shortcut.
         internal const int HalfSpeed=-1, MaxSpeed=4;
-        public float MatchSpeed { get; private set; } = 1;
+        public float MatchSpeed => Lan.Active ? Lan.Speed : soloSpeed;
         // Half speed is the first stop on the control, before 1x through 4x.
         internal int SpeedStep => (int)MatchSpeed;
         internal static int SpeedChoice(int step) => step==0 ? HalfSpeed : step;
@@ -394,8 +396,8 @@ namespace Siltline
             SetRoot(destination);
             Mode = Tool.Select;
             targetRequest=null;
-            MatchSpeed=1;
-            Paused = following = false;
+            soloSpeed=1;
+            soloPaused=following=false;
             Minimal = false;
             SelectedPerson = -1;
             MenuTime = remainder = Pulse = toastTime = 0;
@@ -489,8 +491,8 @@ namespace Siltline
         void BeginBattle()
         {
             Diagnostics.BeginMatch(Game,Voices);
-            Paused=Lan.Active ? Lan.Paused : Prefs.StartPaused.Enabled;
-            if (Lan.Active) Notify(!Lan.Versus ? "LAN co-op / Every player commands this company" :
+            if (!Lan.Active) soloPaused=Prefs.StartPaused.Enabled;
+            else Notify(!Lan.Versus ? "LAN co-op / Every player commands this company" :
                 Lan.LocalSide>0 ? "LAN versus / You command FOB Alder" : "LAN versus / You command FOB Thorn");
             tones.PlayOneShot(confirm,Prefs.Results.Factor);
         }
@@ -564,15 +566,10 @@ namespace Siltline
                 return;
             }
             if (Lan.Stage==LanStage.Failed && Menu!=Panel.Lan) SetRoot(Panel.Lan);
-            if (Lan.Active)
+            if (Lan.Active && Menu==Panel.Lan)
             {
-                if (Menu==Panel.Lan)
-                {
-                    SetRoot(Panel.Field);
-                    BeginBattle();
-                }
-                Paused=Lan.Paused;
-                MatchSpeed=Lan.Speed;
+                SetRoot(Panel.Field);
+                BeginBattle();
             }
             else if (stage!=Lan.Stage) hud.MenuFocus=0;
         }
@@ -875,6 +872,7 @@ namespace Siltline
             int beforeLan=Lan.MenuRevision;
             var beforeAir=(InAir,Mode==Tool.AirStation);
             bool picking=Mode==Tool.ForceTarget;
+            bool wasPaused=Paused;
             int beforeNetwork=Game.Ticks;
             int beforeSelection=selectionRevision;
             if (Lan.Stage!=LanStage.Idle)
@@ -901,7 +899,7 @@ namespace Siltline
             if (focused != hadFocus)
             {
                 hadFocus = focused;
-                if (!focused && !Modal && !Lan.Active && Prefs.FocusPause.Enabled) Paused=true;
+                if (!focused && !Modal && !Lan.Active && Prefs.FocusPause.Enabled) soloPaused=true;
                 BeginFocusTransition();
                 if (recording) Debug.Log($"Siltline focus: {(focused ? "back" : "lost")} at {Time.realtimeSinceStartup:F1} s");
             }
@@ -1066,7 +1064,7 @@ namespace Siltline
                 else if (Updates.NewsPending) Act(Action.WhatsNew);
             }
             // Space and a click on the same displayed button mean one toggle.
-            if (pauseRequested) Act(Action.Pause);
+            if (pauseRequested && wasPaused==Paused) Act(Action.Pause);
             // Recorded before the loading screen returns early, so a long frame
             // while the field is being prepared is caught too.
             if (recording) Recorder.Record(Rig, focused, Live, Following, Modal, resumed, arriving);
@@ -1590,6 +1588,13 @@ namespace Siltline
 
         void MouseOrders(Mouse mouse, (Action action, int value) hit, bool fieldLabel, ref bool pauseRequested)
         {
+            if (hit.action is (Action.VoteYes or Action.VoteNo) && mouse.leftButton.wasPressedThisFrame)
+            {
+                ReleasePointer();
+                pauseRequested=false;
+                if (!mouse.rightButton.wasPressedThisFrame) Act(hit.action,hit.value);
+                return;
+            }
             if (Aiming) { AimMove(mouse); return; }
             if (Modal)
             {
@@ -2464,8 +2469,12 @@ namespace Siltline
                     Rig.Frame(Game.Foe.Sites[id].Position);
                     break;
                 case Action.Pause:
-                    if (Lan.Active) Lan.Clock(!Lan.Paused,Lan.Speed);
-                    if (!Lan.Guest) Paused=!Paused;
+                    if (Lan.Active) Lan.TogglePause();
+                    else soloPaused=!soloPaused;
+                    break;
+                case Action.VoteYes:
+                case Action.VoteNo:
+                    Lan.Answer(id,action==Action.VoteYes);
                     break;
                 case Action.Sound: ChangePreference(Prefs.Mute,Muted?0:1); break;
                 case Action.SettingsPage:
@@ -2483,11 +2492,10 @@ namespace Siltline
                 case Action.SetPreference: ChangePreference(Prefs.Rows[id/10],id%10); break;
                 case Action.Defaults: ChangePreference(null,-1); break;
                 case Action.Speed:
-                    // Zero is the saved fast-forward shortcut; explicit HUD
-                    // choices are local to this match, including while paused.
+                    // The shortcut uses the local preference to choose a rate for this match.
                     float speed=id==HalfSpeed ? .5f : id==0 ? (MatchSpeed==1 ? Prefs.Fast.Value : 1) : Mathf.Clamp(id,1,MaxSpeed);
-                    if (Lan.Active) Lan.Clock(Lan.Paused,speed);
-                    if (!Lan.Guest) MatchSpeed=speed;
+                    if (Lan.Active) Lan.ChangeSpeed(speed);
+                    else soloSpeed=speed;
                     break;
                 case Action.Guide: Push(Panel.Guide); break;
                 case Action.GuidePage: if ((uint)id<3) GuidePage=id; break;
@@ -2572,7 +2580,7 @@ namespace Siltline
                 case Action.LanChoose:
                     if (Menu==Panel.Lan) Lan.JoinOffer(hud.DisplayedLanHost(id));
                     break;
-                case Action.LanStart: Lan.Start(Prefs.StartPaused.Enabled); break;
+                case Action.LanStart: Lan.Start(); break;
                 case Action.LanSide:
                     if ((uint)id>=Lan.Seats.Count || !Lan.Seats[id].Connected) break;
                     if (Lan.Hosting) Lan.SetSide(id,-Lan.Seats[id].Side);

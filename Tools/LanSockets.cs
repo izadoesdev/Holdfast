@@ -146,9 +146,9 @@ namespace Siltline
                 if (reject) throw new InvalidOperationException($"Accepted {type} in {Stage} at revision {revision}");
             }
 
-            // The previous local player has the same version but different combat rules.
+            // The previous local player could set the clock directly.
             peers.Add(peer);
-            Begin(Packet.Hello).Write(0x534C0020u);
+            Begin(Packet.Hello).Write(0x534C0027u);
             writer.Write(Version);
             writer.Write("Guest");
             writer.Write(Guid.Empty.ToByteArray());
@@ -166,7 +166,7 @@ namespace Siltline
             peer=first;
             Edit(Packet.Ready,Revision,1);
             int start=Revision;
-            Start(false);
+            Start();
             Edit(Packet.Ready,start,0);
             Edit(Packet.Side,start,1);
             Edit(Packet.Ready,start-1,0);
@@ -188,8 +188,41 @@ namespace Siltline
             Check(Active && match.Computer==0);
             Edit(Packet.Side,start,1,reject:true);
 
+            // A forged clock frame cannot substitute for a proposal.
+            Begin(Packet.Clock).Write(true);
+            writer.Write(4f);
+            try { Deliver(); throw new InvalidOperationException("Guest set the clock"); }
+            catch (InvalidDataException) { }
+            TogglePause();
+            Check(!Paused && VoteNeeded==2 && VoteYes==1);
+            int expired=VoteId;
+            voteEnds=Now-1;
+            Edit(Packet.Vote,expired,1);
+            Check(!Paused && VoteId==0);
+            TogglePause();
+            Edit(Packet.Vote,expired,1);
+            Check(!Paused && VoteId!=0 && VoteYes==1);
+            ChangeSpeed(2);
+            Check(!Paused && VotingOnPause && VoteYes==1);
+            Edit(Packet.Vote,VoteId,1);
+            Check(Paused && VoteId==0 && Speed==2);
+            TogglePause();
+            Check(!Paused && VoteId==0);
+            Begin(Packet.Propose).Write(clockRevision);
+            writer.Write(0f);
+            var simultaneous=Payload.ToArray();
+            TogglePause();
+            var request=Read(simultaneous);
+            FromGuest(peer,(Packet)request.ReadByte(),request);
+            Check(Paused && VoteId==0);
+            TogglePause();
+            ChangeSpeed(1);
+            Check(!Paused && Speed==1);
+            TogglePause();
+            Check(VoteId!=0 && !Paused);
             var token=tickets[1];
             Drop(teammate);
+            Check(!Paused && VoteId==0);
             string oneDeparture=Status;
             Check(match.Computer==0 && HandoverTick<0);
             Drop(peer);
@@ -262,8 +295,7 @@ namespace Siltline
                 foreach (var entry in host.history) Deliver(entry.data);
                 host.Begin(Packet.Play).Write(host.game.Ticks);
                 host.writer.Write(host.game.LanFingerprint());
-                host.writer.Write(false);
-                host.writer.Write(1f);
+                host.WriteClock(Ballot.None);
                 Deliver();
                 Advance(0);
             }
@@ -438,7 +470,7 @@ namespace Siltline
             guest.Poll();
             guest.SetReady(true);
             Poll();
-            Start(false);
+            Start();
             Loaded(new Skirmish(this));
             guest.Poll();
             guest.Loaded(new Skirmish(guest));
@@ -469,7 +501,7 @@ namespace Siltline
             game.Tick();
             Publish();
             guest.Poll();
-            guest.Clock(false,1); // The host may lose its reply before draining the Ack.
+            guest.TogglePause(); // The host may lose its reply before draining the Ack.
             guest.Advance(Skirmish.Step);
             guest.Dispose();
             var returning=loaded ? ConnectLocal(guest) : null;
@@ -516,7 +548,7 @@ namespace Siltline
             Check(last.tick==game.Ticks && (Packet)last.data[0]==Packet.Frame);
             // A second packet in the very same read as Caught must not revive gameplay.
             guest.Inject(-1,42);
-            guest.Begin(Packet.Clock).Write(true);
+            guest.Begin(Packet.Propose).Write(guest.clockRevision);
             guest.writer.Write(4f);
             Check(guest.link.Send(guest.Payload));
             ReceiveVictory(guest,peer);
@@ -533,7 +565,7 @@ namespace Siltline
             var peer=StartLocal(guest);
             Check(guest.Submit(new BattleOrder { Value=1 }).Pending);
             var late=guest.LastSubmission;
-            guest.Clock(true,4);
+            guest.TogglePause();
             // Fill the stream with valid packets until the winning frame must queue.
             for (int i=0;i<4096 && peer.Link.Writable;i++) Roster();
             Check(peer.Link.Connected && !peer.Link.Writable);
@@ -546,7 +578,8 @@ namespace Siltline
             ReceiveVictory(guest,peer);
             Check(peer.Link.BytesSent>sent &&
                 guest.game.LanFingerprint()==final && late.State==LanOrderState.Cleared && guest.LastSubmission==null);
-            Clock(true,4);
+            TogglePause();
+            ChangeSpeed(4);
             Check(Submit(default).Error=="Battle over" && !Paused && Speed==1 && game.LanFingerprint()==final);
         }
 
@@ -704,16 +737,41 @@ namespace Siltline
             int revision=Host.Revision;
             players[3].SetReady(true); // A response already in flight for the old settings.
             Host.Configure(District.Frostmill,new MatchRules(BattleMode.TownControl,10,200,Difficulty.Regular,Town.Short,alderFaction:Faction.Frontier));
-            Host.Start(false);
+            Host.Start();
             Require(!Host.NeedsBuild && Host.Revision==revision+1 && Host.StartBlocker!=null,"blocked start");
             Until(()=>players.All(p=>p.Revision==Host.Revision && p.Seats.Skip(1).All(s=>!s.Ready)),"reset guests");
             Require(players.All(p=>p.Rules.AlderFaction==Faction.Frontier),"faction propagation");
             Require(players.All(p=>p.Map==Host.Map && p.Rules.Equals(Host.Rules)),"settings");
             Ready();
-            Host.Start(true);
-            Until(()=>players.All(p=>p.Active && p.Paused),"start");
-            players[2].Clock(false,4);
-            Until(()=>players.All(p=>!p.Paused && p.Speed==4),"shared clock");
+            Host.Start();
+            Until(()=>players.All(p=>p.Active && !p.Paused),"start");
+            Host.TogglePause();
+            Until(()=>players.All(p=>p.VoteId!=0 && p.VoteNeeded==3 && !p.Paused),"host pause needs a majority");
+            int vote=Host.VoteId;
+            players[1].Answer(vote,true);
+            players[1].Answer(vote,true);
+            players[2].Answer(vote,false);
+            Until(()=>players.All(p=>p.VoteYes==2) && players[2].MyVote==-1,"duplicate answer or premature pause");
+            players[3].Answer(vote,false);
+            Until(()=>players.All(p=>p.VoteId==0 && !p.Paused),"split vote keeps playing");
+
+            players[2].TogglePause();
+            Until(()=>players.All(p=>p.VoteId!=0 && p.VoteYes==1),"guest proposal");
+            players[1].Answer(Host.VoteId,true);
+            players[3].Answer(Host.VoteId,true);
+            Until(()=>players.All(p=>p.Paused && p.VoteId==0),"guest majority pause");
+            players[2].ChangeSpeed(.5f);
+            Until(()=>players.All(p=>p.VoteId!=0 && p.Paused && p.Speed==1),"guest speed requires consent");
+            players[1].Answer(Host.VoteId,true);
+            Host.Answer(Host.VoteId,true);
+            Until(()=>players.All(p=>p.Paused && p.Speed==.5f && p.VoteId==0),"speed vote kept pause");
+            Host.TogglePause();
+            Until(()=>players.All(p=>!p.Paused && p.Speed==.5f),"host resume");
+            players[2].ChangeSpeed(2);
+            Until(()=>players.All(p=>p.VoteId!=0),"pending speed");
+            players[1].Answer(Host.VoteId,true);
+            Host.ChangeSpeed(4);
+            Until(()=>players.All(p=>!p.Paused && p.Speed==4 && p.VoteId==0),"host speed override");
             Until(()=>Index()>=0 && browser.Offer(Index()).Battle,"battle advertisement",Browse);
             browser.JoinOffer(Index());
             Require(browser.Stage==LanStage.Browse && browser.Discovering,"spectator joined without a return ticket");

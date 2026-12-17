@@ -172,7 +172,7 @@ namespace Siltline
             Notices=Numbers("NoticeSeconds","Order messages","How long a confirmation or error stays on screen.",3," s",2,3,5,8),
             Clock=Toggle("BattleClock","Elapsed timer","Show time played beside the objective. Timed modes always show their countdown.",false),
 
-            StartPaused=Toggle("StartPaused","Start paused","Pause new battles and rematches until Space. In LAN the host chooses for everyone.",false),
+            StartPaused=Toggle("StartPaused","Start paused","Pause new solo battles and rematches until Space. LAN battles start running.",false),
             FocusPause=Toggle("FocusPause","Pause on focus loss","Pause solo battles when switching away. Press Space to resume. LAN play continues.",false),
             Fast=Numbers("FastFactor","Fast forward","Press period (.) to toggle between 1x and this speed.",4,"x",2,3,4),
             DoubleClick=Numbers("DoubleClickMs","Double-click window","Select all visible units of the same kind by clicking twice within this interval.",400," ms",250,400,550,700),

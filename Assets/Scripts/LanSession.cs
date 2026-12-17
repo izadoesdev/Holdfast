@@ -27,8 +27,9 @@ namespace Siltline
         enum Packet : byte
         {
             Hello, Setup, Roster, Ready, Side, Start, Loaded, Play, Frame, Ack, Ask, Commit,
-            Refused, Handover, Clock, Ping, Pong, Disconnect, Sync, Caught
+            Refused, Handover, Clock, Ping, Pong, Disconnect, Sync, Caught, Propose, Vote
         }
+        enum Ballot : byte { None, Open, Passed, Rejected, Expired, Cancelled }
         enum Reason : byte { Full, Started, Removed, Invalid, Version, Map, Timeout }
 
         sealed class Submission : ILanOrder
@@ -208,6 +209,8 @@ namespace Siltline
             game=null;
             Hosting=Guest=greeted=Paused=CanRetry=false;
             Speed=1;
+            clockRevision=0;
+            FinishVote(Ballot.None);
             Summary="";
             Rules=default;
             credit=0;
@@ -584,14 +587,12 @@ namespace Siltline
             if (notice!=null) Feedback?.Invoke(notice);
         }
 
-        internal void Start(bool paused)
+        internal void Start()
         {
             if (!Hosting || StartBlocker!=null) return;
-            Paused=paused;
             Set(LanStage.Loading,"Preparing the field");
             link.Advertise(new LanOffer(seats[0].Name,0,true));
             Begin(Packet.Start).Write(Revision);
-            writer.Write(paused);
             Broadcast();
         }
 
@@ -627,24 +628,167 @@ namespace Siltline
 
         static bool ValidSpeed(float speed) => speed is .5f or 1f or 2f or 3f or 4f;
 
-        (bool,float) ReadClock(BinaryReader r)
+        const int VoteDuration=20;
+        int clockRevision, proposer, yesVotes, noVotes;
+        double voteEnds;
+        // Zero requests a pause toggle. A positive rate changes only speed.
+        internal float ProposedRate { get; private set; }
+        internal bool VotingOnPause => VoteId!=0 && ProposedRate==0;
+        internal int VoteId => voteEnds!=0 && Active && !Finished ? clockRevision : 0;
+        internal string VoteProposer => seats[proposer].Name;
+        internal int VoteSeconds => Math.Max(0,(int)Math.Ceiling(voteEnds-Now));
+        internal int VoteYes => Tally(yesVotes);
+        internal int VoteNeeded => Count(playing:true)/2+1;
+        internal int MyVote => (yesVotes & (1<<LocalSeat))!=0 ? 1 : (noVotes & (1<<LocalSeat))!=0 ? -1 : 0;
+
+        static int Tally(int mask)
         {
-            bool paused=Bit(r);
-            float speed=r.ReadSingle();
-            Check(ValidSpeed(speed));
-            End();
-            return (paused,speed);
+            int n=0;
+            while (mask!=0) { mask&=mask-1; n++; }
+            return n;
         }
 
-        internal void Clock(bool pause,float speed)
+        internal void TogglePause() => RequestClock(0);
+        internal void ChangeSpeed(float rate)
         {
-            if (!Active || Finished || !ValidSpeed(speed)) return;
+            if (ValidSpeed(rate)) RequestClock(rate);
+        }
+
+        void RequestClock(float rate)
+        {
+            if (!Active || Finished || rate==Speed) return;
+            if (Hosting && (rate!=0 || Paused))
+            {
+                ApplyChange(rate);
+                // Setting the speed does not decide a vote to pause, or vice versa.
+                if (VoteId==0) SendClock(Ballot.None);
+                else if (VotingOnPause!=(rate==0)) SendClock(Ballot.Open);
+                else SendClock(rate==ProposedRate ? Ballot.None : Ballot.Cancelled);
+            }
+            else if (VoteId!=0)
+            {
+                if (rate==ProposedRate) Answer(VoteId,true);
+                else Feedback?.Invoke("Finish the current vote first");
+            }
+            else if (Hosting) Propose(LocalSeat,rate);
+            else
+            {
+                Begin(Packet.Propose).Write(clockRevision);
+                writer.Write(rate);
+                link.Send(Payload);
+            }
+        }
+
+        void ApplyChange(float rate)
+        {
+            if (rate==0) Paused=!Paused;
+            else Speed=rate;
+        }
+
+        void Propose(int seat,float rate)
+        {
+            if (VoteId!=0 || rate==Speed) return;
+            proposer=seat;
+            ProposedRate=rate;
+            yesVotes=noVotes=0;
+            voteEnds=Now+VoteDuration;
+            ++clockRevision;
+            Cast(seat,true);
+        }
+
+        internal void Answer(int id,bool yes)
+        {
+            if (id<=0 || id!=VoteId || MyVote!=0) return;
+            if (Hosting) Cast(LocalSeat,yes);
+            else
+            {
+                Begin(Packet.Vote).Write(id);
+                writer.Write(yes);
+                link.Send(Payload);
+            }
+        }
+
+        void Cast(int seat,bool yes)
+        {
+            if (Now>=voteEnds) { SendClock(Ballot.Expired); return; }
+            int bit=1<<seat;
+            if (((yesVotes|noVotes)&bit)!=0) return;
+            if (yes) yesVotes|=bit;
+            else noVotes|=bit;
+            if (VoteYes>=VoteNeeded)
+            {
+                ApplyChange(ProposedRate);
+                SendClock(Ballot.Passed);
+            }
+            else if (Count(playing:true)-Tally(noVotes)<VoteNeeded) SendClock(Ballot.Rejected);
+            else SendClock(Ballot.Open);
+        }
+
+        void FinishVote(Ballot result)
+        {
+            voteEnds=0;
+            yesVotes=noVotes=0;
+            if (result==Ballot.None) return;
+            Feedback?.Invoke(result switch
+            {
+                Ballot.Passed => "Vote passed",
+                Ballot.Rejected => "Vote did not pass",
+                Ballot.Expired => "Vote timed out",
+                _ => "Vote cancelled"
+            });
+        }
+
+        // Only the host sends clock snapshots. Advance the revision on resolution
+        // so a request already in flight cannot start a second vote or undo a change.
+        void SendClock(Ballot result)
+        {
+            if (result!=Ballot.Open)
+            {
+                ++clockRevision;
+                FinishVote(result);
+            }
             Publish();
-            var w=Begin(Packet.Clock);
-            if (Hosting) { Paused=pause; Speed=speed; w.Write(game.Ticks); }
-            w.Write(pause); w.Write(speed);
-            if (Hosting) Broadcast();
-            else link.Send(Payload);
+            Begin(Packet.Clock).Write(game.Ticks);
+            WriteClock(result);
+            Broadcast();
+        }
+
+        void WriteClock(Ballot result)
+        {
+            writer.Write(Paused);
+            writer.Write(Speed);
+            writer.Write(clockRevision);
+            writer.Write((byte)result);
+            if (result!=Ballot.Open) return;
+            writer.Write((byte)proposer);
+            writer.Write(ProposedRate);
+            writer.Write((byte)yesVotes);
+            writer.Write((byte)noVotes);
+            writer.Write((float)Math.Max(0,voteEnds-Now));
+        }
+
+        void ReadClock(BinaryReader r)
+        {
+            Paused=Bit(r);
+            Speed=r.ReadSingle();
+            int revision=r.ReadInt32();
+            var result=(Ballot)r.ReadByte();
+            Check(ValidSpeed(Speed) && revision>=clockRevision && result<=Ballot.Cancelled);
+            clockRevision=revision;
+            if (result==Ballot.Open)
+            {
+                proposer=r.ReadByte();
+                ProposedRate=r.ReadSingle();
+                yesVotes=r.ReadByte();
+                noVotes=r.ReadByte();
+                float remaining=r.ReadSingle();
+                Check(revision>0 && proposer<MaxPlayers && (ProposedRate==0 || ValidSpeed(ProposedRate)) &&
+                    ProposedRate!=Speed && remaining>=0 && remaining<=VoteDuration &&
+                    (yesVotes|noVotes)<(1<<MaxPlayers) && (yesVotes&noVotes)==0 && (yesVotes&(1<<proposer))!=0);
+                voteEnds=Now+remaining;
+            }
+            End();
+            if (result!=Ballot.Open) FinishVote(result);
         }
 
         internal Receipt Submit(BattleOrder order)
@@ -772,8 +916,10 @@ namespace Siltline
             if (!p.Checksum.HasValue || game.Ticks-p.Ack>MaxPlayLag || p.Cursor!=history.Count) return;
             // Anchor any last fraction of a second before joining live traffic.
             Publish();
+            if (VoteId!=0) SendClock(Ballot.Cancelled);
             Begin(Packet.Play).Write(game.Ticks);
-            writer.Write(game.LanFingerprint()); writer.Write(Paused); writer.Write(Speed);
+            writer.Write(game.LanFingerprint());
+            WriteClock(Ballot.None);
             if (!p.Link.Send(Payload)) { Drop(p); return; }
             p.Rejoining=p.FinalSync=false;
             seats[p.Seat].Ready=true;
@@ -815,6 +961,7 @@ namespace Siltline
             if (Lobby) seats[i]=default;
             else seats[i].Connected=seats[i].Ready=false;
             if (Finished) return;
+            if (seat.Ready && VoteId!=0) SendClock(Ballot.Cancelled);
             if (Lobby && Versus!=(Count(-1)>0)) Configure(Map,Rules);
             else Roster();
             string notice=reason==Reason.Removed ? seat.Name+" was removed" :
@@ -850,6 +997,7 @@ namespace Siltline
             // A returning guest's Hello can arrive alongside the previous connection's final Ack.
             if (Hosting)
             {
+                if (VoteId!=0 && Now>=voteEnds) SendClock(Ballot.Expired);
                 PollPeers(seated:true);
                 PollPeers(seated:false);
             }
@@ -1018,9 +1166,21 @@ namespace Siltline
                     p.Ack=ack;
                     p.Stalled=0;
                     return;
-                case Packet.Clock when Active && !p.Rejoining:
-                    var (paused,speed)=ReadClock(r);
-                    Clock(paused,speed);
+                case Packet.Propose when Active && !p.Rejoining:
+                    int basis=r.ReadInt32();
+                    float rate=r.ReadSingle();
+                    End();
+                    Check(basis>=0 && basis<=clockRevision && (rate==0 || ValidSpeed(rate)));
+                    if (basis==clockRevision) Propose(i,rate);
+                    // Matching requests can cross before either player sees the ballot.
+                    else if (VoteId!=0 && basis==VoteId-1 && rate==ProposedRate) Cast(i,true);
+                    return;
+                case Packet.Vote when Active && !p.Rejoining:
+                    int id=r.ReadInt32();
+                    bool yes=Bit(r);
+                    End();
+                    Check(id>0 && id<=clockRevision);
+                    if (id==VoteId) Cast(i,yes);
                     return;
                 case Packet.Ask when Active && !p.Rejoining:
                     var order=BattleOrder.Read(r,game);
@@ -1074,7 +1234,6 @@ namespace Siltline
                     return;
                 case Packet.Start when Stage==LanStage.Ready && StartBlocker==null:
                     Check(r.ReadInt32()==Revision);
-                    Paused=Bit(r);
                     End();
                     Set(LanStage.Loading,"Preparing the field");
                     return;
@@ -1147,7 +1306,7 @@ namespace Siltline
                     }
                     return;
                 case Packet.Clock:
-                    (Paused,Speed)=ReadClock(r);
+                    ReadClock(r);
                     return;
                 case Packet.Handover:
                     int side=Side(r);
@@ -1170,7 +1329,7 @@ namespace Siltline
                     return;
                 case Packet.Play:
                     if (r.ReadUInt32()!=game.LanFingerprint()) { Fail("Battle replay fell out of sync"); return; }
-                    (Paused,Speed)=ReadClock(r);
+                    ReadClock(r);
                     rejoining=false;
                     confirmed=game.Ticks;
                     Set(LanStage.Playing,"Reconnected");

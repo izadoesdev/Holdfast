@@ -480,11 +480,32 @@ namespace Siltline
                 Game.Sites[0].Lost ? "Retake the main FOB to resume deliveries" : hold ?? load);
         }
 
+        string PauseHint => !play.Lan.Active ? (play.Paused ? "Resume   Space" : "Pause   Space") :
+            play.Paused && play.Lan.Hosting ? "Space resumes for everyone" :
+            play.Lan.VotingOnPause ? (play.Lan.MyVote==0 ? "Space votes yes" : "Vote recorded") :
+            play.Lan.VoteId!=0 ? "Finish the speed vote first" :
+            play.Paused ? "Space starts a vote to resume" : "Space starts a vote to pause";
+
+        string SpeedLabel(int step) => step==0 ? "0.5x" : Phrase("{0}x",step);
+
+        string SpeedHint(int step)
+        {
+            string rate=SpeedLabel(step);
+            if (play.Lan.Guest)
+            {
+                if (step==play.SpeedStep) return Join("Current speed   ",rate);
+                if (play.Lan.VoteId==0) return Join("Call a vote for ",rate,play.Paused ? " on resume" : "");
+                if (play.Lan.VotingOnPause || (int)play.Lan.ProposedRate!=step) return "Finish the current vote first";
+                return play.Lan.MyVote==0 ? Join("Vote yes for ",rate) : "Vote recorded";
+            }
+            return Join(play.Paused ? "Set resume speed to " : "Play at ",rate);
+        }
+
         void Playback(Rect bar)
         {
             bool paused=play.Paused;
             var pause=new Rect(bar.x,bar.y,90,bar.height);
-            bool hot=Hitbox(pause,Action.Pause,play.Lan.Active?"Space pauses or resumes for everyone":paused?"Resume   Space":"Pause   Space");
+            bool hot=Hitbox(pause,Action.Pause,PauseHint);
             TopPlate(new Rect(pause.x,pause.y+4,pause.width-2,pause.height-8),hot);
             var tint=paused?amber:white;
             Icon(paused?13:14,pause.x+6,pause.center.y-9,18,tint);
@@ -495,12 +516,12 @@ namespace Siltline
             for (int step=0;step<=FieldGame.MaxSpeed;step++)
             {
                 var cell=new Rect(track.x+step*pitch,track.y,pitch,track.height);
-                string rate=step==0?"0.5x":Phrase("{0}x",step);
+                string rate=SpeedLabel(step);
                 bool active=step==play.SpeedStep;
                 bool over=Hitbox(cell,Action.Speed,null,FieldGame.SpeedChoice(step));
                 if (over)
-                    hint=Join(paused?"Set resume speed to ":"Play at ",rate,"   /   [ ] change speed",
-                        Phrase("   /   Period toggles 1x and {0}x",play.Prefs.Fast.Value));
+                    hint=Join(SpeedHint(step),play.Lan.Guest ? "   /   [ ] propose speed" : "   /   [ ] change speed",
+                        Phrase(play.Lan.Guest ? "   /   Period proposes 1x or {0}x" : "   /   Period toggles 1x and {0}x",play.Prefs.Fast.Value));
                 if (over) Block(cell.x+1,cell.y+6,pitch-2,cell.height-12,Fade(paper,.12f));
                 if (active) Block(cell.x+6,cell.yMax-6,pitch-12,2,amber);
                 Text(rate,cell.center.x,cell.center.y,15,active?amber:over?white:ice,
@@ -1038,7 +1059,7 @@ namespace Siltline
         readonly List<Group> rosterUnits=new();
         // Keep the follow caption below the town progress bars and above incoming messages.
         float FollowSpace => play.Following ? 32 : 0;
-        float TrafficTop => objectiveBounds.yMax+FollowSpace;
+        float TrafficTop => objectiveBounds.yMax+VoteSpace+FollowSpace;
         bool PersonCard => play.SelectedPerson>=0 && play.Selection.Count==1 && play.First.Stats.Human;
         bool ShortCard => !PersonCard && detailGroup==null;
         const float MemberHeight=46;

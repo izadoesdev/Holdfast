@@ -480,8 +480,19 @@ changes, give guests joining directly the new address.
 
 Teammates share orders, supplies and personnel. Each player has a separate
 camera, selection and panels. Opening the guide or menu leaves the clock
-alone. Back on the field, press **Space** to pause or resume for all players.
-Everyone shares the same speed. When you leave a local menu, field sounds resume at the current point in the battle.
+alone. When you leave a local menu, field sounds resume at the current point
+in the battle. LAN battles start running even if you use **Start paused** in solo play.
+
+Press **Space** or **Pause** to propose a pause. Guests can also propose
+resuming with **Space** or changing speed with the clock controls, **[**,
+**]** or the **period key**. The host can resume or set the speed immediately.
+Changing speed while paused sets the speed for when play resumes.
+
+Choose **Yes** or **No** on the field within 20 seconds. The player who
+called the vote counts as **Yes**. Both players must agree in a two-player
+game. With three players, two must agree. With four, three must agree.
+Both teams vote together. If someone leaves or finishes reconnecting during
+a vote, start a fresh vote with the new group.
 
 A disconnected guest can choose **Reconnect** to try the same host again or **Find other games** to return to the list. If the host
 leaves, the battle ends. See [network details](README.md#lan-co-op-and-versus).
@@ -549,9 +560,9 @@ cards. **Num** means the numeric keypad.
 | Esc / Y | Reaper Drone | Return to the field without recalling the drone. |
 | M / L | Field | Open or close Map or Radio. |
 | N / Shift+N | Field | Visit the next urgent report or return to the original view. |
-| Space | Field | Pause or resume for all players. |
-| [ / ] | Field | Step down or up through 0.5×, 1×, 2×, 3× and 4×. |
-| . | Field | Return to 1× or switch from 1× to the saved fast speed. |
+| Space | Field | Pause or resume. In LAN, call a vote. The host can resume directly. |
+| [ / ] | Field | Step through 0.5×, 1×, 2×, 3× and 4×. LAN guests propose a vote. |
+| . | Field | Switch between 1× and your saved fast speed. LAN guests propose a vote. |
 | Esc | Field | Cancel the current action, close panels, clear selection, then open Menu. |
 | F1 / F2 | Field | Open the Field guide or hide and restore the HUD. |
 | F1 | Title or pause menu | Open the Field guide. Press again in the guide to go back. |
