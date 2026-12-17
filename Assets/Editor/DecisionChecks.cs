@@ -1836,6 +1836,30 @@ namespace Siltline.Editor
             Require(false,$"Expansion stalled after distraction (offset {warmup}): {game.Resident.Secured} stops, nearest Line {closest:F1} m");
         }
 
+        static void PlotClearance(Skirmish game,Vector2 at)
+        {
+            var force=game.Company;
+            // Only the padded corners of these two bunkers touch.
+            var site=new Site { Type=Works.Bunker,Position=at+new Vector2(4.7f,4.7f),Yaw=90,Name="East" };
+            var planned=new Assignment { Type=site.Type,Start=site.Position,Yaw=site.Yaw };
+            force.Sites.Add(site);
+            force.Works.Add(planned);
+            var reports=game.Headquarters.Contacts;
+            reports[-1]=new Sighting(-1,game.Ticks-1200,"Scout",at+Vector2.right*7,Vector2.left,Role.Line);
+            reports[-2]=new Sighting(-2,game.Ticks,"Scout",at+Vector2.up*3,Vector2.down,Role.Line);
+            string Check() => game.Placement(force,Works.Bunker,at,0);
+            Require(Check()==Skirmish.NearEnemy && game.NearestThreat(force,at,150,out var threat) && threat==reports[-2].Position,
+                "The footprint hid a threat or the gun turned toward the first report");
+            reports.Remove(-2);
+            Require(Check()==Skirmish.NearEnemy,"A minute-old report expired early");
+            reports.Remove(-1);
+            Require(Check()=="Blocked by East","Missed an existing rotated corner or named the planned work first");
+            site.Lost=true;
+            Require(Check()=="Blocked by planned bunker","Missed a planned corner after the site was lost");
+            force.Sites.Remove(site);
+            force.Works.Remove(planned);
+        }
+
         static void Engineering(Vale vale,Battlefield field)
         {
             var game=new Skirmish(vale);
@@ -1843,6 +1867,7 @@ namespace Siltline.Editor
             var spot=game.FindSite(game.Company,Works.Bunker,engineer.Position,0,10);
             Require(spot.HasValue,"Missing engineer job site");
             var at=spot.Value;
+            PlotClearance(game,at);
             Require(game.Worker(Works.Bunker,at)==engineer && game.Worker(Works.Bunker,at,engineer)==engineer &&
                 game.Worker(Works.Research,at)==engineer && game.Worker(Works.Trench,game.Groups[1].Position)==game.Groups[1],
                 "Engineering, excavation or selected builder priority");

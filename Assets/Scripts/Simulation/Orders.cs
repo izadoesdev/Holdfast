@@ -746,8 +746,11 @@ namespace Siltline
 
         static bool InRect(Vector2 p, Vector2 at, float yaw, float width, float depth, float gap)
         {
+            float hw=width*.5f+gap, hd=depth*.5f+gap;
+            float reach=hw+hd;
+            if (DistanceSquared(p,at)>reach*reach) return false;
             var local = Footprint.ToLocal(p,at,yaw);
-            return Mathf.Abs(local.x) <= width*.5f+gap && Mathf.Abs(local.y) <= depth*.5f+gap;
+            return Mathf.Abs(local.x)<=hw && Mathf.Abs(local.y)<=hd;
         }
 
         // Base areas: research and service buildings go up near a forward base
@@ -779,7 +782,7 @@ namespace Siltline
         }
 
         // The nearest enemy this side's headquarters has heard of in the last minute.
-        internal bool NearestThreat(Force f, Vector2 p, float within, out Vector2 threat)
+        internal bool NearestThreat(Force f, Vector2 p, float within, out Vector2 threat,bool nearest=true)
         {
             threat = p;
             float best = within*within;
@@ -789,7 +792,13 @@ namespace Siltline
                 var c = pair.Value;
                 if (Ticks-c.At > 1200) continue;
                 float d = DistanceSquared(c.Position,p);
-                if (d < best) { best = d; threat = c.Position; found = true; }
+                if (d < best)
+                {
+                    threat=c.Position;
+                    if (!nearest) return true;
+                    best=d;
+                    found=true;
+                }
             }
             return found;
         }
@@ -825,7 +834,7 @@ namespace Siltline
         internal string AreaError(Force f, Blueprint plan, Vector2 p)
         {
             if (plan.NeedsBase ? !InBaseArea(f,p) : !Present(f,p)) return OutsideArea;
-            if (NearestThreat(f,p,plan.Defence ? DefenceStandoff : BuildingStandoff,out _)) return NearEnemy;
+            if (NearestThreat(f,p,plan.Defence ? DefenceStandoff : BuildingStandoff,out _,nearest:false)) return NearEnemy;
             return null;
         }
 
@@ -870,13 +879,22 @@ namespace Siltline
         internal string Placement(Force f, Works type, Vector2 at, float yaw,bool clearGrowth=true)
         {
             var plan = Blueprint.Of(type);
-            if (!Map.Size.Inside(at,plan.Radius+1)) return "Too close to the edge";
+            float radius=plan.Radius;
+            if (!Map.Size.Inside(at,radius+1)) return "Too close to the edge";
             string error = AreaError(f,plan,at);
             if (error != null) return error;
+            bool Overlaps(Vector2 center,float angle,Blueprint other)
+            {
+                const float gap=1.2f;
+                // Both rectangles grow on both axes. Bound their corners before rotating either.
+                float reach=radius+(other.Width+other.Depth)*.5f+2*gap;
+                return DistanceSquared(at,center)<=reach*reach &&
+                    Footprint.Overlap(at,yaw,plan.Width,plan.Depth,center,angle,other.Width,other.Depth,gap);
+            }
             // Explain the overlapping site before its blocked terrain cells.
             foreach (var side in sides)
                 foreach (var site in side.Sites)
-                    if (!site.Lost && Footprint.Overlap(at,yaw,plan.Width,plan.Depth,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,1.2f))
+                    if (!site.Lost && Overlaps(site.Position,site.Yaw,site.Plan))
                         return "Blocked by "+(KnownSiteName(site,f.Side) ?? "another building");
             float hw = plan.Width*.5f+.4f, hd = plan.Depth*.5f+.4f;
             var right=Footprint.ToWorld(Vector2.right,Vector2.zero,yaw);
@@ -902,11 +920,11 @@ namespace Siltline
             if (high-low > Steepness(plan)) return "Too steep";
             foreach (var job in f.Works)
             {
-                if (!job.Line && Footprint.Overlap(at,yaw,plan.Width,plan.Depth,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,1.2f))
+                if (!job.Line && Overlaps(job.Start,job.Yaw,job.Plan))
                     return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
                 if (!job.Line) continue;
                 float pad=job.Plan.Width*.5f;
-                float reach=job.Length+plan.Radius+pad*2;
+                float reach=job.Length+radius+pad*2;
                 if ((job.Start-at).sqrMagnitude>reach*reach) continue;
                 // Test each full segment in footprint space, including its final
                 // fraction of a metre. Don't walk the whole path for each sample.
