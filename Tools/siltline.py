@@ -1308,7 +1308,7 @@ def write_archive(platform, files, archive):
 
 def resource_blocks(source):
     # Anchor on nearby low nibbles so an insertion only shifts the surrounding blocks.
-    # Avoid zero padding. The lower and upper bounds keep the index and reads bounded.
+    # Match the edge of zero padding in Unity data, never the padding alone.
     low = bytes(i & 15 for i in range(256))
     carry = b""
     while True:
@@ -1318,7 +1318,7 @@ def resource_blocks(source):
         start = 0
         while start < len(data) and (not chunk or start+(256 << 10) <= len(data)):
             limit = min(len(data), start+(256 << 10))
-            end = keys.find(b"\x03\x09", start+1024, limit)
+            end = keys.find(b"\x00\x09", start+512, limit)
             end = limit if end == -1 else end+2
             yield data[start:end]
             start = end
@@ -1331,10 +1331,15 @@ def resource_update(old, new, item, out):
     name = item.filename
     prior = old.getinfo(name)
     if (prior.file_size, prior.CRC) == (item.file_size, item.CRC):
-        sha = digest(zipfile.Path(new, name))
-        if digest(zipfile.Path(old, name)) == sha:
-            out.writestr(name+".reuse", sha)
-            return True
+        checksum = hashlib.sha256()
+        with new.open(item) as source, old.open(prior) as base:
+            for block in iter(lambda: source.read(1 << 20), b""):
+                if base.read(len(block)) != block:
+                    break
+                checksum.update(block)
+            else:
+                out.writestr(name+".reuse", checksum.hexdigest())
+                return True
     if item.file_size < 256 << 10:
         return False
 
@@ -1423,13 +1428,17 @@ def compact_update(platform, previous, archive, hashes=digest, reuse=False):
 
         def write(pending):
             smaller = False
-            with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as out:
+            with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED, compresslevel=7) as out:
                 for item in new.infolist():
                     if item.filename in resources and resource_update(old, new, item, out):
                         smaller = True
                         continue
-                    # Keep Unix modes, including the executable bit on the Mac.
-                    with new.open(item) as source, out.open(copy(item), "w") as dest_file:
+                    # A copied ZipInfo keeps Unix modes but bypasses the archive's compression settings.
+                    entry = copy(item)
+                    if entry.file_size:
+                        entry.compress_type = out.compression
+                        entry._compresslevel = out.compresslevel  # Also works before Python 3.13.
+                    with new.open(item) as source, out.open(entry, "w") as dest_file:
                         shutil.copyfileobj(source, dest_file, 1024*1024)
             if not smaller or pending.stat().st_size >= archive.stat().st_size:
                 return False

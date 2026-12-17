@@ -432,6 +432,46 @@ class Release(unittest.TestCase):
             z.writestr(data, b"different")
         self.assertIsNone(package(), "a different base with the same version reused a stale patch")
 
+    def test_compact_update_rebuilds_shifted_and_repeated_blocks(self):
+        import struct
+        import zlib
+
+        self.outputs.mkdir(parents=True)
+        old = self.outputs/"old.zip"
+        data = "Siltline_Data/resources.assets"
+        rng = random.Random(42)
+        base = rng.randbytes(3 << 20)
+        added = b"".join(rng.randbytes(64)+bytes(960) for _ in range(1024))
+        target = b"shift"+base+added+added
+        exe = zipfile.ZipInfo("Siltline.exe")
+        exe.external_attr = 0o100755 << 16
+        for path, version, payload in ((old, "2.3.3", base), (self.archive, "2.3.4", target)):
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("Siltline_Data/StreamingAssets/version.txt", version)
+                z.writestr(data, payload)
+                # Equal length and CRC-32 must not authorize reuse.
+                z.writestr(data+".resS", b"plumless" if path == old else b"buckeroo")
+                if path == self.archive:
+                    z.writestr(exe, added)
+
+        with zipfile.ZipFile(tool.compact_update("windows", old, self.archive)) as update:
+            pieces = update.read(data+".pieces")
+            plan = update.read(data+".blocks")
+            self.assertEqual(int.from_bytes(plan[:8], "little"), len(target))
+            rebuilt = bytearray()
+            for kind, offset, length in struct.iter_unpack("<BQI", plan[8:]):
+                self.assertTrue(0 < length <= 1 << 20)
+                rebuilt.extend((base, pieces)[kind][offset:offset+length])
+            self.assertEqual(rebuilt, target)
+            self.assertEqual(update.read(data+".reuse").decode(), hashlib.sha256(target).hexdigest())
+            self.assertLess(len(pieces), len(added)*3//2)
+            self.assertEqual(update.read(data+".resS"), b"buckeroo")
+            self.assertEqual(update.read(exe.filename), added)
+            self.assertEqual(update.getinfo(exe.filename).external_attr, exe.external_attr)
+            for name, content in ((exe.filename, added), (data+".pieces", pieces)):
+                fast = zlib.compressobj(1, wbits=-15)
+                self.assertLess(update.getinfo(name).compress_size, len(fast.compress(content)+fast.flush()))
+
     def test_windows_package_requires_complete_installable_payload(self):
         self.build()
         self.package()
