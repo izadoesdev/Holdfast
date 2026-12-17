@@ -1589,7 +1589,8 @@ namespace Siltline.Editor
                 pull.y=0;
                 Check(Vector3.Distance(rigL.arm.position,graspL+pull)<ArmSpan(rigL.elbow,graspL) &&
                     Vector3.Distance(rigR.arm.position,graspR+pull)>ArmSpan(rigR.elbow,graspR),"expected one arm beyond reach");
-                Check(!FieldView.FoldWeapon(carbine,rigL,rigR,(graspL+graspR)*.5f+pull,Quaternion.identity,1) &&
+                var barrelAtSash=Vector3.ProjectOnPlane(-carbine.forward,Vector3.up);
+                Check(!FieldView.FoldWeapon(carbine,rigL,rigR,holdL,(graspL+graspR)*.5f+pull,barrelAtSash,1) &&
                     BothGrips() && (SashTip()-lowTip).sqrMagnitude<1e-6f,"one failed reach moved the other hand");
                 sentry.Ducked=false;
                 sentry.Exposed=true;
@@ -1621,6 +1622,7 @@ namespace Siltline.Editor
                     var room=game.Map.Structures[^1];
                     var sentries=model switch
                     {
+                        "PostOffice" => new[]{(2117,Role.Line),(2494,Role.Line),(2117,Role.Guard)},
                         "MGNest" => new[]{(2117,Role.Line),(2340,Role.AntiArmor),(2494,Role.Line)},
                         "Outpost" => new[]{(2494,Role.Line),(2117,Role.Line),(1740,Role.Drone)},
                         _ => new[]{(2117,Role.Line),(2494,Role.Line)}
@@ -1746,6 +1748,66 @@ namespace Siltline.Editor
                         for (int frame=0;frame<16;frame++) Frame(room.Center,.05f);
                         Equipped(true);
                         Check(Muzzle()<room.PortHeight(guard.Post)-.08f,"duck left a rifle in the slit");
+                        if (role==Role.Guard)
+                        {
+                            var trigger=Array.Find(partsAtPost,t=>t.name=="HandR");
+                            var toss=lookout.GetComponentInChildren<Animation>()["Throw"];
+                            bool GripsBack() => FieldView.GripPoint(rifle,trigger).sqrMagnitude<1e-5f &&
+                                (FieldView.GripPoint(rifle,glove)-grip).sqrMagnitude<1e-5f;
+                            var tucked=rifle.localRotation;
+                            guard.Ducked=false;
+                            guard.ShotFacing=guard.Facing;
+                            guard.ThrowUntil=game.Ticks+Grenade.Flight;
+                            Frame(room.Center,0);
+                            Check(Quaternion.Angle(rifle.localRotation,tucked)<.2f,"paused throw unfolded the outgoing crouch");
+
+                            // Go to overview just before release, with the gun in the left hand.
+                            guard.ThrowUntil-=6;
+                            Frame(room.Center,.2f);
+                            var chest=rifle.parent;
+                            var freeHand=chest.InverseTransformPoint(trigger.position);
+                            var carriedGun=rifle.localRotation;
+                            Check(toss.weight>.99f && FieldView.GripPoint(rifle,glove).sqrMagnitude<.0025f &&
+                                FieldView.GripPoint(rifle,trigger).sqrMagnitude>.04f,"throw kept both hands on the gun");
+                            lens.orthographicSize=50;
+                            guard.ThrowUntil--;
+                            Frame(room.Center,0);
+                            Check(!Drawn(lookout),"overview retained the throwing rig");
+                            guard.DuckForGrenade(game.Ticks,game.Ticks+10);
+                            int lastFlinch=guard.FlinchTick;
+                            guard.FlinchTick=game.Ticks-3;
+                            lens.orthographicSize=8;
+                            Frame(room.Center,0);
+                            Check(Drawn(lookout) && guard.Ducked && toss.weight>.99f &&
+                                Quaternion.Angle(rifle.localRotation,carriedGun)<.2f &&
+                                (chest.InverseTransformPoint(trigger.position)-freeHand).sqrMagnitude<1e-6f,
+                                "interrupted throw turned the free hand with the gun");
+                            for (int frame=0;frame<6;frame++) Frame(room.Center,.05f);
+                            var braced=chest.rotation;
+                            Frame(room.Center,0);
+                            Check(!toss.enabled && GripsBack() && Quaternion.Angle(braced,chest.rotation)<.2f &&
+                                Mathf.Abs(Vector3.Dot(rifle.forward,guard.Facing.World(0)))<.01f,
+                                "flinch failed to restore both grips behind the sill");
+                            guard.FlinchTick=lastFlinch;
+                            guard.Cover(game.Ticks+11);
+
+                            // Advance the observed action faster than the view's return blend.
+                            guard.Ducked=false;
+                            guard.ThrowUntil=game.Ticks+Person.FireGestureTicks;
+                            Frame(room.Center,.2f);
+                            guard.DuckForGrenade(game.Ticks,game.Ticks);
+                            Frame(room.Center,.05f);
+                            Check(toss.weight>.5f,"expected an outgoing throw");
+                            guard.Cover(game.Ticks+1);
+                            guard.Acquire(contact,game.Ticks);
+                            var volley=game.StageShot(guard,contact);
+                            Frame(room.Center,0);
+                            Check(volley.Weapon==Weapon.Machinegun && !toss.enabled && GripsBack() &&
+                                Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f,"new shot kept the throw pose");
+                            float pitch=rifle.forward.y;
+                            Frame(room.Center,.05f);
+                            Check(GripsBack() && Mathf.Abs(rifle.forward.y-pitch)>.02f,"return shot lost recoil or grip");
+                        }
                         guard.Ducked=false;
                         for (int frame=0;frame<16;frame++) Frame(room.Center,.05f);
                         Equipped(true);

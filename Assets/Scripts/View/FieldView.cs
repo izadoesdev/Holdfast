@@ -1747,6 +1747,14 @@ namespace Siltline
             bool returning=!f.Placed && f.Distant.Follows(wearPass,phase,dt,pose.Position);
             var forward=BodyFacing(pose);
             var building=pose.Building>=0 ? game.Structures[pose.Building] : null;
+            // A new shot can overtake the throw's return blend between visible frames.
+            bool returnShot=pose.Firing && pose.Post>=0 && f.Blend.HasClip("Throw");
+            if (returnShot)
+            {
+                f.Rise=1;
+                f.RiseVelocity=0;
+                f.ActionUntil=0;
+            }
             bool window=PlaceAtPost(f,pose,building,fallen,f.Placed || returning,phase,dt,ref point);
             if (human && pose.ActionUntil!=0 && pose.Pose is not (Duty.Carrying or Duty.Assisting))
             {
@@ -1773,6 +1781,7 @@ namespace Siltline
                 if (fallen) f.Feet=default;
                 else f.Feet.Face(f,pose,forward,style,phase,dt,returning);
                 Walk(f,pose,f.Bearing,phase,dt,signal,point,height,window,style,role,returning);
+                if (returnShot) f.Blend.Finish();
                 AdvanceStride(f,pose,dt);
                 bool carrying=f.ClipName=="Carry";
                 if (carrying) f.Carry=f.Clip;
@@ -1789,10 +1798,12 @@ namespace Siltline
                 float release=fallen ? 8 : 5;
                 float attention=reach ? Mathf.InverseLerp(-1.18f,.05f,Vector3.Dot(f.Bearing*Vector3.back,f.ActionFacing.World(0))) : 0;
                 f.ReachWeight=f.Helping || fallen || pose.Pose==Duty.Working || pose.Diving || LevelTake(f.ClipName) ? 0 :
-                    f.Placed ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
-                // A quick return shot can finish the reach before the knees straighten.
-                f.TuckWeight=window && building.CanAdapt && !building.IsRoof(pose.Post) && !pose.Firing ?
-                    Mathf.SmoothStep(1,0,Mathf.InverseLerp(.66f,.96f,Mathf.Max(f.Rise,f.ReachWeight))) : 0;
+                    f.Placed && !returnShot ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
+                // Throw starts with the outgoing crouch still visible, even on pause.
+                bool leavingLow=pose.Throwing && pose.Post>=0 && f.Low is { enabled:true };
+                float rise=leavingLow ? 1-f.Low.weight : f.Rise;
+                f.TuckWeight=(window || leavingLow) && building.CanAdapt && !building.IsRoof(pose.Post) && !pose.Firing ?
+                    Mathf.SmoothStep(1,0,Mathf.InverseLerp(.66f,.96f,Mathf.Max(rise,f.ReachWeight))) : 0;
                 if (f.TuckWeight>0) f.TuckNormal=building.Facing(pose.Post).World(0);
                 f.Pulse=Mathf.MoveTowards(f.Pulse,0,dt*(role==Role.AntiArmor ? 3.6f : 5));
                 f.Contact.Sample(f,game.Map,contactBlend,building);
@@ -2898,10 +2909,17 @@ namespace Siltline
 
         // Move both glove contacts with the prop. A failed second reach must undo the first.
         internal static bool FoldWeapon(Transform prop,(Transform arm,Transform elbow,Transform hand) left,
-            (Transform arm,Transform elbow,Transform hand) right,Vector3 goal,Quaternion turn,float weight)
+            (Transform arm,Transform elbow,Transform hand) right,Vector3 leftGrip,Vector3 goal,Vector3 along,float weight)
         {
             var l=Reach.Glove(left.elbow,left.hand);
             var r=Reach.Glove(right.elbow,right.hand);
+            // An interrupted throw carries the gun in one hand until both grips return.
+            var local=prop.worldToLocalMatrix;
+            float gap=Mathf.Max((local.MultiplyPoint3x4(l)-leftGrip).sqrMagnitude,local.MultiplyPoint3x4(r).sqrMagnitude);
+            weight*=GripContact(gap);
+            if (weight<=0) return false;
+            var barrel=Vector3.ProjectOnPlane(-prop.forward,Vector3.up);
+            var turn=Quaternion.AngleAxis(Vector3.SignedAngle(barrel,along,Vector3.up)*weight,Vector3.up);
             var pivot=(l+r)*.5f;
             goal.y=pivot.y;
             goal=Vector3.Lerp(pivot,goal,weight);
@@ -3267,10 +3285,8 @@ namespace Siltline
                 var prop=Bones[^1];
                 var normal=f.TuckNormal;
                 var along=Vector3.Cross(Vector3.up,normal)*Tall.Side;
-                var barrel=Vector3.ProjectOnPlane(-prop.forward,Vector3.up);
-                var turn=Quaternion.AngleAxis(Vector3.SignedAngle(barrel,along,Vector3.up)*f.TuckWeight,Vector3.up);
                 var goal=f.DisplayPoint+normal*(.24f*f.Stature);
-                FoldWeapon(prop,(Bones[5],Bones[6],Bones[7]),(Bones[9],Bones[10],Bones[11]),goal,turn,f.TuckWeight);
+                FoldWeapon(prop,(Bones[5],Bones[6],Bones[7]),(Bones[9],Bones[10],Bones[11]),Tall.LeftGrip,goal,along,f.TuckWeight);
             }
 
             public Vector3 Mouth(Figure f) => Bones[3].position+
@@ -3691,9 +3707,17 @@ namespace Siltline
             float elapsed,duration;
             bool settled;
 
+            public void Finish() => duration=0;
+
+            public bool HasClip(string name)
+            {
+                foreach (var source in active) if (source.Name==name) return true;
+                return false;
+            }
+
             void Include(AnimationState state,string name)
             {
-                foreach (var source in active) if (source.Name==name) return;
+                if (HasClip(name)) return;
                 state.enabled=true;
                 state.speed=0;
                 state.weight=0;
