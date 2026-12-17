@@ -87,6 +87,9 @@ def sheet(folder, output, title, width, columns, rows, *, overview=False):
         for j, name in enumerate(files):
             path, caption = (folder / (name + ".png"), "") if isinstance(name, str) else name
             x = left + j*(width+gap)
+            if path is None:
+                label((x+width//2, y+height//2), caption, PAPER, font(26), anchor="mm")
+                continue
             with Image.open(path) as source:
                 if overview:
                     # Keep the gameplay LOD. Enlarge its actual central pixels, never re-render closer.
@@ -101,7 +104,7 @@ def sheet(folder, output, title, width, columns, rows, *, overview=False):
 
 
 def watch_frames(path):
-    """DetailFilm writes consecutive JPEGs. Each row describes exactly one late pose."""
+    """Each available moment consumes one JPEG from DetailFilm."""
     with path.with_suffix(".tsv").open() as stream:
         rows = list(csv.reader(stream, delimiter="\t"))
     if len(rows) < 2 or rows.pop() != ["Complete"]:
@@ -111,6 +114,11 @@ def watch_frames(path):
     for take, tick, label, state, *details in rows:
         if len(details) != 7 or not re.fullmatch(r"[A-Za-z0-9 ]+", take):
             raise ValueError(f"Invalid infantry watch row: {path} / {take}")
+        if state == "Unavailable":
+            if tick or details != [take] + [""]*6:
+                raise ValueError(f"Unexpected pose data for unavailable role: {path} / {take}")
+            yield (take, label), (None, state), (tick, state, *details)
+            continue
         end = data.find(b"\xff\xd9", start)
         if end < 0 or not data.startswith(b"\xff\xd8", start):
             raise ValueError(f"Missing frame: {path} / {take} / {label}")
@@ -140,11 +148,18 @@ def infantry_watch(folder, selected):
                 for take, frames in groupby(zip(*streams, strict=True), key=lambda row: row[0][0][0]):
                     output = Path(tmp)/f"Watch-{chapter}-{take.replace(' ', '-')}-{view}.jpg"
                     rows = []
+                    unavailable = None
                     for row in frames:
                         marks, images, details = zip(*row)
                         if len(set(marks)) != 1:
                             raise ValueError(f"Unmatched watch frames: {marks}")
-                        sequence.append(marks[0])
+                        missing = tuple(f for f, (frame, _) in zip(factions, images, strict=True) if frame is None)
+                        if missing and (chapter != "roles" or missing != ("FreeTowns",)):
+                            raise ValueError(f"Unexpected unavailable scene: {chapter} / {take} / {missing}")
+                        if unavailable is not None and unavailable != missing:
+                            raise ValueError(f"Partial scene: {chapter} / {take} / {view}")
+                        unavailable = missing
+                        sequence.append((marks[0], missing))
                         rows.append((marks[0][1], images))
                         for faction, detail in zip(factions, details, strict=True):
                             matrix.append((chapter, *marks[0], faction, view, *detail, output.name))

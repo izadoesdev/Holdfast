@@ -1570,10 +1570,8 @@ namespace Siltline
                         t==25 ? Works.Sandbags : Works.Bunker,Start=engineer.Position };
                 },new[]{(12,"Dig"),(23,"Trench"),(39,"Sandbags"),(59,"Build"),(71,"Work"),(91,"Stop")});
 
-                // Show the two extra Free Towns recruits beside the closest
-                // available duties in the other armies. Keep the actual role in the index.
                 var patrol=Actor(Plot(),game.Company.Offers(Role.Scout) ? Role.Scout : Role.Line);
-                var builder=Actor(patrol.Position+axis*2,game.Company.Offers(Role.Specialist) ? Role.Specialist : Role.Engineer);
+                var builder=Actor(patrol.Position+axis*2,Role.Engineer);
                 patrol.Facing=patrol.PreviousFacing=north;
                 yield return Take("Patrol and field defences",patrol,t=>
                 {
@@ -1593,8 +1591,20 @@ namespace Siltline
                     live:true);
                 pair.Team.Safe=true;
 
+                bool Available(Role role,(int tick,string label)[] frames)
+                {
+                    if (game.Company.Offers(role)) return true;
+                    // Preserve the comparison slots without staging a substitute or recording pixels.
+                    foreach (var frame in frames)
+                        index.WriteLine($"{role}\t\t{frame.label}\tUnavailable\t{role}\t\t\t\t\t\t");
+                    return false;
+                }
+
+                var weaponFrames=new[]{(9,"Ready"),(21,"Aim"),(33,"Brace"),(36,"Shot"),(46,"Burst"),
+                    (55,"Recovery"),(61,"Hold fire"),(71,"Flinch"),(91,"Pinned")};
                 foreach (var role in new[]{Role.Line,Role.Guard,Role.Sniper,Role.AntiArmor,Role.Drone})
                 {
+                    if (!Available(role,weaponFrames)) continue;
                     var p=Actor(Plot(),role);
                     bool launcher=p.Launcher;
                     var enemy=Actor(p.Position+axis*10,launcher ? Role.Warden : Role.Line,-1);
@@ -1627,18 +1637,20 @@ namespace Siltline
                         }
                         if (t==58) p.Team.DirectFire(game.Ticks,hold:true);
                         if (t==69) p.Suppress(enemy.Position,1.5f,game.Ticks);
-                    },new[]{(9,"Ready"),(21,"Aim"),(33,"Brace"),(36,"Shot"),(46,"Burst"),(55,"Recovery"),(61,"Hold fire"),
-                        (71,"Flinch"),(91,"Pinned")},live:true);
+                    },weaponFrames,live:true);
                     Debug.Log($"INFANTRY {role} spent {ammo-p.Ammo}, next round {p.NextRound-start}, suppression {p.LastSuppression-start}");
                     Require(p.Ammo<ammo && (role!=Role.Guard || p.LastSuppression>=start)
                         ? null : role+" did not fire");
                     enemy.Team.Safe=true;
                 }
 
+                const int launch=37;
+                var mortarFrames=new[]{(3,"Set up"),(19,"Baseplate"),(25,"Laid"),(launch,"Launch"),(launch+1,"Recoil"),
+                    (44,"Settled"),(76,"Pack")};
+                if (!Available(Role.Mortar,mortarFrames)) yield break;
                 var s=game.StageCheck(1,Role.Mortar,Plot());
                 s.HoldFire=true;
                 var crew=s.Leader;
-                const int launch=37;
                 yield return Take("Mortar",crew,t=>
                 {
                     if (t==5)
@@ -1655,8 +1667,7 @@ namespace Siltline
                         Require(game.Emplacements.Any(e=>e.Side==s.Side && e.Position==s.Baseplate && e.Laid &&
                             e.Fired-Person.FireGestureTicks==game.Ticks-1) ? null : "Missing tube recoil");
                     if (t==58) crew.Accept(map,crew.Position+axis*8,1);
-                },new[]{(3,"Set up"),(19,"Baseplate"),(25,"Laid"),(launch,"Launch"),(launch+1,"Recoil"),
-                    (44,"Settled"),(76,"Pack")},live:true,span:8,firstSample:true);
+                },mortarFrames,live:true,span:8,firstSample:true);
             }
 
             IEnumerator Surrender()
