@@ -2090,8 +2090,9 @@ namespace Siltline.Editor
                     "lost contact changed the last witnessed pose");
                 Observe(true);
                 Frame(spot,0);
-                Check(view.InSight.Contains(shooter.Key) && Mathf.Abs(gun.forward.y-level)<.01f,
-                    "reacquired rifle stayed at peak recoil");
+                Check(view.InSight.Contains(shooter.Key),"rifleman did not reappear");
+                Check(Mathf.Abs(gun.forward.y-level)<.01f,
+                    $"reacquired rifle {shooter.Key} missed its resting pitch, forward.y {level:F5} to {gun.forward.y:F5}");
                 Observe(false);
                 witness.Position=witness.Previous=spot+Vector2.up*16;
                 Check(!game.StageShot(shooter,witness).Seen,"hidden round had a witness");
@@ -2099,10 +2100,13 @@ namespace Siltline.Editor
                 Frame(spot,.05f);
                 Observe(true);
                 lens.orthographicSize=8;
-                Frame(spot,0);
-                Frame(spot,.05f);
-                Check(view.InSight.Contains(shooter.Key) && Mathf.Abs(gun.forward.y-level)<.01f &&
-                    Vector2.Dot(-gun.forward.Ground(),shooter.Facing)>.98f,"hidden round gave away recoil or bearing");
+                foreach (float dt in new[]{0f,.05f})
+                {
+                    Frame(spot,dt);
+                    Check(view.InSight.Contains(shooter.Key) && Mathf.Abs(gun.forward.y-level)<.01f &&
+                        Vector2.Dot(-gun.forward.Ground(),shooter.Facing)>.98f,
+                        $"hidden round gave away recoil or bearing at {dt:F2} s, forward {gun.forward:F5}");
+                }
                 Observe(true);
                 Check(game.StageShot(shooter,witness).Seen,"fresh return fire went unobserved");
                 Frame(spot,0);
