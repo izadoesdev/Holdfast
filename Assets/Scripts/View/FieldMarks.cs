@@ -14,6 +14,7 @@ namespace Siltline
         readonly List<int> indices = new List<int>(9000);
         readonly List<((Vector2,float,float,int,int,int) shape,int start,int end)> rings=new(64);
         readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start)> lines=new(64);
+        ((Blueprint,Vector2,float,int) shape,int start,int end) footprint, previousFootprint;
         int ringCount, previousRings;
         int lineCount, previousLines;
         int retained;
@@ -203,9 +204,21 @@ namespace Siltline
             }
             if (plan.Type==Works.Clinic) Ring(play.BuildPoint,play.Game.Own.MedbayReach,stroke*2,ivory,6);
             var wash=play.Invalid==null ? sage : risk;
+            wash.a=plan.Type==Works.Outpost ? .48f : .43f;
+            var shape=(plan,play.BuildPoint,play.BuildYaw,field.Cuts.Count);
+            int start=VertexCount;
+            if (previousFootprint.shape.Equals(shape))
+                Replay(previousFootprint.start,previousFootprint.end,wash,fill:true);
+            else FillGround(plan,wash);
+            footprint=(shape,start,VertexCount);
+            Debug.Assert(VertexCount-start==4*(plan.Type==Works.Outpost ? Skirmish.PostRingSides :
+                Mathf.CeilToInt(plan.Width)*Mathf.CeilToInt(plan.Depth)));
+        }
+
+        void FillGround(Blueprint plan,Color wash)
+        {
             if (plan.Type==Works.Outpost)
             {
-                wash.a=.48f;
                 float half=Blueprint.Of(Works.Trench).Width/3;
                 Vector3 Edge(int i,float offset)
                 {
@@ -216,13 +229,25 @@ namespace Siltline
                     Quad(Edge(i,-half),Edge(i,half),Edge(i+1,half),Edge(i+1,-half),wash,fill:true);
                 return;
             }
-            wash.a=.43f;
             int nx=Mathf.CeilToInt(plan.Width), nz=Mathf.CeilToInt(plan.Depth);
+            if (nx==0 || nz==0) return;
             Vector3 Sample(int x,int z) => Lift(Footprint.ToWorld(new Vector2(
                 (x/(float)nx-.5f)*plan.Width,(z/(float)nz-.5f)*plan.Depth),play.BuildPoint,play.BuildYaw));
+            // Adjacent quads share the same terrain samples even while the cursor moves.
+            System.Span<Vector3> row=stackalloc Vector3[nx+1];
+            for (int x=0;x<=nx;x++) row[x]=Sample(x,0);
             for (int z=0;z<nz;z++)
-            for (int x=0;x<nx;x++)
-                Quad(Sample(x,z),Sample(x+1,z),Sample(x+1,z+1),Sample(x,z+1),wash,fill:true);
+            {
+                var left=Sample(0,z+1);
+                for (int x=0;x<nx;x++)
+                {
+                    var right=Sample(x+1,z+1);
+                    Quad(row[x],row[x+1],right,left,wash,fill:true);
+                    row[x]=left;
+                    left=right;
+                }
+                row[nx]=left;
+            }
         }
 
         void Path(System.Collections.Generic.List<Vector2> path, float width, Color color, bool band)
@@ -430,6 +455,8 @@ namespace Siltline
         public void Render()
         {
             (points,previous)=(previous,points);
+            previousFootprint=footprint;
+            footprint=default;
             previousRings=ringCount;
             previousLines=lineCount;
             ringCount=lineCount=retained=0;
