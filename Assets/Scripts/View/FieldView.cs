@@ -2964,7 +2964,8 @@ namespace Siltline
             var lowerL=left.elbow.localRotation;
             var upperR=right.arm.localRotation;
             var lowerR=right.elbow.localRotation;
-            if (!Fold(left,l) || !Fold(right,r))
+            prop.GetPositionAndRotation(out var at,out var rotation);
+            if (!Fold(left,l,prop.TransformPoint(leftGrip)) || !Fold(right,r,at))
             {
                 left.arm.localRotation=upperL;
                 left.elbow.localRotation=lowerL;
@@ -2972,13 +2973,13 @@ namespace Siltline
                 right.elbow.localRotation=lowerR;
                 return false;
             }
-            prop.GetPositionAndRotation(out var at,out var rotation);
             prop.SetPositionAndRotation(goal+turn*(at-pivot),turn*rotation);
             return true;
 
-            bool Fold((Transform arm,Transform elbow,Transform hand) side,Vector3 grip)
+            bool Fold((Transform arm,Transform elbow,Transform hand) side,Vector3 grip,Vector3 socket)
             {
-                var target=goal+turn*(grip-pivot);
+                // Close gaps in the sampled crouch on the same grips used for aiming.
+                var target=goal+turn*(Vector3.Lerp(grip,socket,weight)-pivot);
                 return FitChain(side.arm,side.elbow,grip,target) &&
                     (Reach.Glove(side.elbow,side.hand)-target).sqrMagnitude<1e-6f;
             }

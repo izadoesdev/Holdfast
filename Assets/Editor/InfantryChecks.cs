@@ -1629,7 +1629,9 @@ namespace Siltline.Editor
                 Check(watchPose.Exposed && !watchPose.Aiming && !watchPose.Firing,"sash watch required a target or shot");
                 Check(Mathf.Abs(SashTip().y-deckY-farm.PortHeight(sash))<.08f,
                     $"watch muzzle at {SashTip().y-deckY:F3} m missed the {farm.PortHeight(sash):F3} m sash");
-                Check(BothGrips(),"failed to raise both hands to the sash");
+                Check(BothGrips(),$"failed to raise both hands to the sash for {sentry.MemberRole} {sentry.Key} "+
+                    $"at scale {windowRig.localScale.x:F4}, left {holdL:F5} to {FieldView.GripPoint(carbine,handL):F5}, "+
+                    $"right {holdR:F5} to {FieldView.GripPoint(carbine,handR):F5}");
                 target.Position=sentry.Aperture+sentry.Facing*20;
                 sentry.Acquire(target,game.Ticks);
                 Frame(farm.Center,.25f);
