@@ -649,7 +649,7 @@ namespace Siltline
             // too once this driver has been held ten seconds behind it: a queue
             // behind a yield that never clears would otherwise never move.
             if (other.Moving && (Still<40 || Still<200 && (!other.Parked || other.Waiting || other.YieldingTo!=null)) ||
-                YieldingTo!=null || Waiting || tick<retry || !roads.Spare) return;
+                YieldingTo!=null || Waiting || tick<retry || !roads.Spare || !roads.DetourSpare) return;
             retry=tick+40;
             if (vehicle!=null) vehicle.PassVehicle(roads,other.At,other.Facing,tick);
             else truck.PassVehicle(roads,other.At,other.Facing);
@@ -2485,6 +2485,9 @@ namespace Siltline
             // A new body still stops the driver immediately, but don't
             // replace a successful bypass mid-pivot every two seconds.
             if (!Walking || pendingFoot || !nav.Spare || (tick<detourAt && (!pedestrian || detourFound))) return;
+            // Another driver can use the one detour search without exhausting
+            // the normal planning budget. Don't spend our retry on that tick.
+            if (Tracked && !pedestrian && !nav.DetourSpare) return;
             if (Team.Stats.Human && Battlefield.DistanceToLine(center,Position,steps[cursor])>3.25f) return;
             detourAt=tick+40;
             bypass ??= new(12);
@@ -2494,9 +2497,25 @@ namespace Siltline
                 ? Driver.DetourStart(nav,center,pedestrian,TurnRadius) : Position;
             bool docking=Docking;
             if (docking && cursor+1>=steps.Count) return;
-            if (nav.Around(approach,steps[steps.Count-(docking ? 2 : 1)],center,axis,Team.Stats.Travel,bypass,pedestrian,Driver))
+            int rejoin=steps.Count-(docking ? 2 : 1);
+            if (Tracked && !pedestrian && !Backing && Driver is { Still:>=40, Behind:{ Parked:true } } &&
+                Velocity.sqrMagnitude<.0025f && Vector2.Dot(center-Position,Facing)>0)
             {
-                if (docking) bypass.Add(steps[steps.Count-1]);
+                // A stopped tank may have no room to swing its nose. Plan
+                // from a clear reverse stroke and rejoin beyond the blockage.
+                var back=Driver.DetourStart(nav,center,false,Driver.HalfLength);
+                if (back!=Position && nav.WreckClear(Driver,back,Facing) && nav.ParkedClear(Position,back,Travel.Wheel,Driver))
+                    approach=back;
+                for (int i=cursor;i<rejoin;i++)
+                {
+                    if (Vector2.Dot(steps[i]-center,Facing)<10) continue;
+                    rejoin=i;
+                    break;
+                }
+            }
+            if (nav.Around(approach,steps[rejoin],center,axis,Team.Stats.Travel,bypass,pedestrian,Driver))
+            {
+                for (int i=rejoin+1;i<steps.Count;i++) bypass.Add(steps[i]);
                 if (approach!=Position) bypass.Insert(0,approach);
                 // A temporary obstruction on a bridge shouldn't send a walker
                 // to the next crossing, or turn a driver back into a file
@@ -2511,6 +2530,7 @@ namespace Siltline
                 }
                 detourFound=true;
                 detourCenter=center;
+                if (Tracked && approach!=Position) reversePoint=approach;
                 steps.Clear();
                 steps.AddRange(bypass);
                 cursor=0;
@@ -2572,6 +2592,7 @@ namespace Siltline
             {
                 if (next==reversePoint && Vector2.Dot(next-Position,Facing)<0)
                 {
+                    if (Driver.Target!=next) { Velocity=Vector2.zero; return; }
                     float remaining=Vector2.Dot(Position-next,Facing);
                     float limitBack=Routes.StopSpeed(remaining,ServiceBrake,VehicleLibrary.TrackReverseSpeed*Headway);
                     float reverseSpeed=RoadUser.ChangeSpeed(current,limitBack,VehicleLibrary.TrackThrust,ServiceBrake);

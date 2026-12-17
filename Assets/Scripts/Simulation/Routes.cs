@@ -64,6 +64,7 @@ namespace Siltline
         // on a big map the guide is a third of a long search.
         public const int Budget = 4000;
         public bool Spare => spent < Budget;
+        internal bool DetourSpare => spent<Blocks/4;
         // One in-flight search, not a map-sized heap per walker. Previews and
         // vehicles can use the immediate frontier while this one is suspended.
         internal const int FootBudget = 960;
@@ -789,7 +790,7 @@ namespace Siltline
         {
             result.Clear();
             // Don't pay for several speculative detours in one tick.
-            if (spent>=Blocks/4 || mode==Travel.Foot && !FootSpare) return false;
+            if (!DetourSpare || mode==Travel.Foot && !FootSpare) return false;
             if (!Reachable(start,goal,mode)) return false;
             byte mask=(byte)mode;
             int first=Cell(start),last=Cell(goal);
