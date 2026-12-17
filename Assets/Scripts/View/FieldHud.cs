@@ -425,6 +425,18 @@ namespace Siltline
 
         internal double BuildMs;
 
+        (Skirmish game,int ticks,int viewer,float phase,bool paused,bool away,int focus,Vector2 pointer,string stats)? drawnPause;
+        (Skirmish,int,int,float,bool,bool,int,Vector2,string)? PauseKey =>
+            play && play.Menu==Panel.Pause && play.Lan.Stage==LanStage.Idle ?
+                (Game,Game.Ticks,Game.Viewer,play.Phase,play.Paused,play.Away,MenuFocus,play.Pointer,
+                    play.Prefs.Stats.Enabled ? play.Performance : null) : null;
+
+        internal void RequestDraw()
+        {
+            if (drawnPause is { } shown && PauseKey is { } current && shown.Equals(current) && LayoutCurrent) return;
+            SetVerticesDirty();
+        }
+
         protected override void UpdateGeometry()
         {
             long started = Timings.Cpu;
@@ -450,6 +462,9 @@ namespace Siltline
             }
             else if (vertexCount>0) sheetMesh.RecalculateBounds();
             canvasRenderer.SetMesh(sheetMesh);
+            // The first draw after a layout change suppresses hover until its hits exist.
+            drawnPause=PauseKey;
+            if (drawnPause.HasValue && hover!=Hit(play.Pointer,out _)) drawnPause=null;
             BuildMs = FieldGame.Elapsed(ref started);
             Timings.Add(Timings.Part.Hud,BuildMs);
             Timings.Add(Timings.Part.View,BuildMs);

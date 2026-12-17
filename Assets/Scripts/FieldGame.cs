@@ -1158,7 +1158,7 @@ namespace Siltline
             marks.Render();
             MarksMs=Elapsed(ref started);
             Timings.Add(Timings.Part.Marks,MarksMs);
-            hud.SetVerticesDirty();
+            hud.RequestDraw();
 #if UNITY_WEBGL && !UNITY_EDITOR
             // Input on a frame that changed screens belonged to the old panel.
             webInputPanel=acceptInput ? before : null;

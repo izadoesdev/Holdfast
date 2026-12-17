@@ -924,6 +924,27 @@ namespace Siltline
                 steady("Pause");
                 int tick=field.Game.Ticks;
                 Save(lens,target,"Pause");
+                Point(mouse,Vector2.zero);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                bool dirty=false;
+                void Redraw() => dirty=true;
+                hud.RegisterDirtyVerticesCallback(Redraw);
+                try
+                {
+                    string stats=field.Performance;
+                    yield return null;
+                    Require((!dirty || stats!=field.Performance) && hud.HasPanelControl(Action.Options,0) ?
+                        null : "Unchanged solo pause rebuilt or lost its buttons");
+                    dirty=false;
+                    yield return PressKey(UnityEngine.InputSystem.Key.DownArrow);
+                    Require(dirty && hud.FocusedMenuAction==Action.Options ? null : "Pause focus did not redraw");
+                    dirty=false;
+                    Point(mouse,hud.ControlCenter(Action.Options));
+                    yield return null;
+                    Require(dirty ? null : "Pause hover did not redraw");
+                }
+                finally { hud.UnregisterDirtyVerticesCallback(Redraw); }
                 yield return Click(mouse,hud.ControlCenter(Action.Options));
                 Require(field.Menu==Panel.Options?null:"Settings should open from pause");
                 steady("Settings");
