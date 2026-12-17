@@ -2,12 +2,14 @@
 from functools import lru_cache
 from math import cos, sin, pi, radians
 
+import bpy
+import bmesh
 import numpy as np
 from mathutils import Vector
 from mathutils.geometry import normal
 from PIL import Image, ImageDraw
 
-from mesh import Atlas, Model, MODELS, UV_INSET, UV_SPAN, circle, paint, rotation
+from mesh import Atlas, Model, MODELS, ROOT, UV_INSET, UV_SPAN, circle, paint, rotation
 
 SIDES = (-1, 1)
 # Keep every livery on the axle centres and half-track in WheelSteer.cs.
@@ -536,44 +538,53 @@ def debris(m, width, depth):
         part.bar((x,.09,z-.95),(x+side*.38,.27,z-.38),.085,.104,"steel")
 
 
+@lru_cache
+def wheel_mesh(casing, centre):
+    """Evaluate the editable radial arrays once. Join the bead to the rim before mirroring."""
+    with bpy.data.libraries.load(str(ROOT/"Art"/"RunningGear.blend"), link=True) as (_, source):
+        source.collections = ["Running gear"]
+    gear, = source.collections
+    if gear is None:
+        raise ValueError("Missing Running gear collection")
+    mesh = bmesh.new()
+    try:
+        bpy.context.scene.collection.children.link(gear)
+        graph = bpy.context.evaluated_depsgraph_get()
+        for name in (casing, centre):
+            mesh.from_mesh(gear.objects[name].evaluated_get(graph).data)
+        bmesh.ops.remove_doubles(mesh, verts=mesh.verts[:], dist=.00001)
+        mesh.verts.index_update()
+        uv = mesh.loops.layers.uv["Paint"]
+        if not mesh.faces or any(not e.is_contiguous for e in mesh.edges) or mesh.calc_volume(signed=True)<=0:
+            raise ValueError(f"{casing}/{centre}: open seam or reversed wheel")
+        # Blender +X points outboard. The master has a .60 m radius and .46 m section.
+        verts = [(v.co.x/.46, v.co.z/.60, -v.co.y/.60) for v in mesh.verts]
+        if abs(max(y*y+z*z for _,y,z in verts)-1)>.0001:
+            raise ValueError(f"{casing}: tread does not match the rolling radius")
+        faces = [(tuple(v.index for v in f.verts), tuple(tuple(l[uv].uv) for l in f.loops)) for f in mesh.faces]
+        return verts, faces, [i for i,f in enumerate(mesh.faces) if f.smooth]
+    finally:
+        mesh.free()
+        bpy.data.libraries.remove(gear.library)
+
+
 def wheels(m, stations, track, radius, width, compact=False, dished=False):
-    segments = 16 if compact else 24
-    # The relay has a single full-width lug instead of paired chevrons.
-    lugs = (0,) if compact else SIDES
+    centre = "Utility" if m.name.startswith("Free") else "Patrol"
+    if compact:
+        centre = "Drive"
+    if dished:
+        centre = "Pressed"
+    verts, faces, smooth = wheel_mesh("Relay" if compact else "Field", centre)
     for s in SIDES:
         for i, z in enumerate(stations):
             x = s*track
             p = m.joint(f"Wheel{int(s>0)}{i}", (x,radius,z))
-            # Rounded shoulders, recessed painted wheel face, chunky alternating lugs.
-            layers = []
-            for u,r in ((-.5,.83),(-.4,.96),(.38,.96),(.49,.84),(.52,.74),
-                        (.51,.62),(.54,.60),(.54,.56),(.43,.49)):
-                layers.append([Vector((x+s*width*u,radius+radius*r*b,z+radius*r*a*s))
-                               for a,b in circle(segments)])
-            p.sweep(layers, "tire", "hub", {(j,k):tile for j,tile in
-                    enumerate(("tire","coal","tire","rim","tire","alloy","steel","armor")) for k in range(segments)},
-                    wrap=True)
-            p.smooth.extend(range(1,1+5*segments))
-            # The hub and fasteners sit on the recessed dish, not in mid-air.
-            p.pipe((x+s*width*.41,radius,z),(x+s*width*.49,radius,z),radius*.37,"rim",cap="armor",n=16)
-            p.pipe((x+s*width*.45,radius,z),(x+s*width*.57,radius,z),radius*.18,"armor",cap="steel",n=10)
-            for j in range(segments):
-                # Staggered chevrons straddle the tread, with the outer lug
-                # dipping onto the shoulder. Rotate in the tyre's own frame.
-                for side in lugs:
-                    turn = j*360/segments+side*1.6
-                    a = radians(turn)
-                    p.block((x+width*.226*side,radius+radius*.95*cos(a),z+radius*.95*sin(a)),
-                            (width*(.94 if compact else .47),radius*.09,radius*3.48/segments),"tire",
-                            rot=rotation(turn) @ rotation(0,side*24,-side*3))
-            if dished:
-                # Deep pressed dish with a projecting centre cap on the resident fleet.
-                p.lathe((x+s*width*.478,radius,z),(x+s*width*.637,radius,z),
-                        [(0,radius*.51),(.49,radius*.456),(.61,radius*.312),
-                         (.88,radius*.287),(1,radius*.219)],"armor",segments,top="rim")
-            for u,v in circle(6 if compact else 8):
-                q = (x+s*width*(.58 if dished else .485),radius+u*radius*.3,z+v*radius*.3)
-                p.pipe(q,(q[0]+s*.03,q[1],q[2]),radius*.035,"steel",n=6)
+            p.verts = [(x+s*width*u, radius+radius*v, z+radius*w) for u,v,w in verts]
+            # Mirror the winding with the tyre so both chevrons roll forward.
+            for ids, uv in faces:
+                p.faces.append(ids[::s])
+                p.uvs.extend(uv[::s])
+            p.smooth = smooth
             m.pipe((0,radius,z),(x,radius,z),.145,"coal",n=8)
 
 
