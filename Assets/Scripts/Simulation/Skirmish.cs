@@ -222,16 +222,18 @@ namespace Siltline
             Person other = null, casualty = null, target = null;
             Person armor=null;
             float nearestArmor=Person.ArmorRadius*Person.ArmorRadius;
-            // Seed the search with a confirmed contact. Only a better choice
-            // or a nearer vehicle then needs another visibility check.
-            var current=observer.Target;
-            if (current!=null && current.Mobile && !current.Team.Isolated)
+            // Reuse a hit or miss only within this scan. An ineligible target
+            // still needs consideration for a report or armor warning.
+            Person tested=null;
+            float rangeSquared=observer.RangeSquared;
+            if (observer.Target is Person current && current.Mobile && !current.Team.Isolated)
             {
                 float d=DistanceSquared(look.Eye,current.Aperture);
                 if (local && d<=Look.CloseSquared) return;
-                float score=observer.TargetScore(current,d,Ticks);
+                float score=observer.TargetScore(current,d,Ticks,rangeSquared);
                 if (local) bestTarget=score;
-                else if (score<float.MaxValue && look.Sees(Map,current))
+                else if (score<float.MaxValue) tested=current;
+                if (tested!=null && look.Sees(Map,current))
                 {
                     target=current;
                     bestTarget=score;
@@ -244,7 +246,6 @@ namespace Siltline
             }
             // Match the small margin used to retain a recently seen contact.
             float search=local ? Look.Close : observer.Seen is Sighting recent && Ticks-recent.At<Person.ContactMemory ? look.Radius*(1+Look.ReleaseMargin) : look.Radius;
-            float range=observer.Range, rangeSquared=range*range;
             bool human=s.Stats.Human;
             var area = Nearby(look.Eye,search);
             int relevant=Opponents(s.Side);
@@ -269,13 +270,12 @@ namespace Siltline
                     casualty=p;
                     continue;
                 }
-                if (!p.Mobile || p==target) continue;
+                if (!p.Mobile || p==tested) continue;
                 float d=DistanceSquared(look.Eye,p.Aperture);
                 if (d>search*search) continue;
                 bool nearerArmor=human && d<nearestArmor && Profile.Armored(p.Team.Role);
                 bool nearerReport=!local && target==null && d<nearestReport;
-                if (!nearerArmor && !nearerReport && d>rangeSquared) continue;
-                float score=d>rangeSquared ? float.MaxValue : observer.TargetScore(p,d,Ticks);
+                float score=d>rangeSquared ? float.MaxValue : observer.TargetScore(p,d,Ticks,rangeSquared);
                 if (score>=bestTarget && !nearerReport && !nearerArmor) continue;
                 if (!look.Sees(Map,p)) continue;
                 if (nearerArmor)

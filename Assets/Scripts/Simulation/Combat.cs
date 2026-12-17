@@ -145,27 +145,34 @@ namespace Siltline
             if (p.Spotter) Radius+=22;
         }
 
-        internal bool TryWitness(Battlefield map,Person enemy,Person prior)
+        internal bool TryWitness(Battlefield map,Person enemy,Person prior,Vector2 point,ref float? exposure)
         {
-            if (observer==prior || !Sees(map,enemy)) return false;
+            if (observer==prior) return false;
+            exposure??=Conspicuous(enemy);
+            if (!Sees(map,enemy,point,exposure,retainWitness:false)) return false;
             enemy.Witness=observer;
             return true;
         }
 
-        public bool Sees(Battlefield map,Person p,bool retainWitness=true)
+        public bool Sees(Battlefield map,Person p,bool retainWitness=true) =>
+            Sees(map,p,p.Aperture,null,retainWitness);
+
+        // No sight into the hallway. A brief duck can preserve a lock on
+        // the same opening, but cannot expose anyone new to the camera.
+        internal static bool Hidden(Person p,bool tracking=false) => p.Inside && !p.AtPost
+            ? !p.CrossingDoor || p.Building.Contains(p.Position) : p.Ducked && !tracking;
+
+        bool Sees(Battlefield map,Person p,Vector2 point,float? exposure,bool retainWitness)
         {
             bool engaged=p==observer.Target, tracking=engaged && tick<observer.LookUntil;
-            // No sight into the hallway. A brief duck can preserve a lock on
-            // the same opening, but cannot expose anyone new to the camera.
-            if (p.Inside && !p.AtPost)
-                return p.CrossingDoor && !p.Building.Contains(p.Position) && Sees(map,p.Position,p.Team.Stats.Eye);
-            if (p.Ducked && (overall || !tracking)) return false;
+            if (!exposure.HasValue && Hidden(p,!overall && tracking)) return false;
+            if (p.Inside && !p.AtPost) return Sees(map,point,p.Team.Stats.Eye);
             bool following=overall ? retainWitness && observer==p.Witness : tracking ||
                 observer.Seen is Sighting last && last.Key==p.Key && tick-last.At<Person.ContactMemory &&
                 (last.Position-p.Position).sqrMagnitude<64;
-            float share=engaged ? 1 : Conspicuous(p);
+            float share=engaged ? 1 : exposure ?? Conspicuous(p);
             if (following) share=Mathf.Lerp(share,1,.75f)+ReleaseMargin;
-            return Sees(map,p.Aperture,p.Team.Stats.Eye+p.Lift,p.Inside ? p.Building : null,
+            return Sees(map,point,p.Team.Stats.Eye+p.Lift,p.Inside ? p.Building : null,
                 share,tracking,p.Post);
         }
 
@@ -289,6 +296,10 @@ namespace Siltline
             // Support crews carry rifles to defend themselves close in.
             Role.Medic or Role.Engineer or Role.Mortar or Role.Drone => 40, _ => 0
         }+(Gunner ? 14 : 0);
+        internal float RangeSquared
+        {
+            get { float range=Range; return range*range; }
+        }
         internal bool WatchingPost => AtPost && Duty is Duty.Holding or Duty.Working;
         internal bool Launcher => MemberRole==Role.AntiArmor && !Gunner;
         public bool CanShoot => Target!=null && Mobile && !Team.Isolated && patient==null &&
@@ -448,7 +459,7 @@ namespace Siltline
 
         internal void NoticeFire(Battlefield map,Person shooter,int tick)
         {
-            if (!Profile.Armored(Team.Role) || !CanEngage(shooter,(shooter.Aperture-Aperture).sqrMagnitude,tick) ||
+            if (!Profile.Armored(Team.Role) || !CanEngage(shooter,(shooter.Aperture-Aperture).sqrMagnitude,tick,RangeSquared) ||
                 !new Look(this,tick).Sees(map,shooter)) return;
             // Coalesce repeated shots only while already answering a threat.
             if (Target!=shooter && (!shooter.Threatens(this,tick) || Target?.Threatens(this,tick)!=true))
@@ -459,10 +470,9 @@ namespace Siltline
             shooter.ThreatUntil=tick+ThreatMemory;
         }
 
-        bool CanEngage(Person enemy,float distanceSquared,int tick)
+        bool CanEngage(Person enemy,float distanceSquared,int tick,float rangeSquared)
         {
-            float range=Range;
-            if (range==0 || distanceSquared>range*range) return false;
+            if (rangeSquared==0 || distanceSquared>rangeSquared) return false;
             if (Launcher) return Profile.Armored(enemy.Team.Role);
             if (Team.SuppressionOrdered) return enemy.Team.Stats.Human;
             if (NeedsGrenade(enemy)) return CanThrow(tick,distanceSquared);
@@ -470,9 +480,12 @@ namespace Siltline
             return Team.Role!=Role.Scout || distanceSquared<=45*45 || Strain>=.1f || enemy==Target;
         }
 
-        internal float TargetScore(Person p,float distanceSquared,int tick)
+        internal float TargetScore(Person p,float distanceSquared,int tick) =>
+            TargetScore(p,distanceSquared,tick,RangeSquared);
+
+        internal float TargetScore(Person p,float distanceSquared,int tick,float rangeSquared)
         {
-            if (!CanEngage(p,distanceSquared,tick)) return float.MaxValue;
+            if (!CanEngage(p,distanceSquared,tick,rangeSquared)) return float.MaxValue;
             float distance=distanceSquared*(p==Target ? .68f : 1);
             if (Profile.Armored(Team.Role))
             {
@@ -492,7 +505,7 @@ namespace Siltline
                 // a tank keeps its duel with a tank over a pestering IFV unless
                 // the IFV is the nearer of the two.
                 else if (p.Threatens(this,tick)) rank=0;
-                return rank*(Range*Range+1)+distance;
+                return rank*(rangeSquared+1)+distance;
             }
             if (Launcher) return distance;
             // Prefer an existing contact and spread the section's attention.
@@ -560,7 +573,7 @@ namespace Siltline
             if (!Mobile || Target==null) return;
             float d=(Target.Aperture-Aperture).sqrMagnitude;
             if (!Target.Mobile || Target.Team.Safe || Target.Team.Isolated ||
-                !CanEngage(Target,d,tick) || !new Look(this,tick).Sees(map,Target))
+                !CanEngage(Target,d,tick,RangeSquared) || !new Look(this,tick).Sees(map,Target))
                 DropContact(tick);
             else Acquire(Target,tick);
         }
@@ -962,6 +975,10 @@ namespace Siltline
             int side=-enemy.Team.Side;
             foreach (var drone in Picture(side).Drones)
                 if (DroneSees(drone,enemy)) return true;
+            // All remaining ground witnesses see the same posture at this instant.
+            if (Look.Hidden(enemy)) return false;
+            float? exposure=null;
+            var point=enemy.Aperture;
             // Only the camera's uninterrupted sweep can share observers.
             // Events between moves still need a fresh look at that instant.
             if (batch==null || batch.Count==0)
@@ -974,17 +991,16 @@ namespace Siltline
                         if (!p.Mobile) continue;
                         var look=new Look(p,Ticks,true);
                         if (batch!=null) batch.Add(look);
-                        else if (look.TryWitness(Map,enemy,prior)) return true;
+                        else if (look.TryWitness(Map,enemy,prior,point,ref exposure)) return true;
                     }
                 }
             }
             if (batch!=null)
             {
                 // Only the prior witness can retain sight beyond its radius.
-                var point=enemy.Aperture;
                 foreach (var look in batch)
                     if (DistanceSquared(look.Eye,point)<=look.Radius*look.Radius &&
-                        look.TryWitness(Map,enemy,prior)) return true;
+                        look.TryWitness(Map,enemy,prior,point,ref exposure)) return true;
             }
             return false;
         }

@@ -221,6 +221,22 @@ namespace Siltline.Editor
             actor.Track(game.Map,24);
             Check(actor.Target==null && actor.NextCheck==25,"kept tracking through cover");
 
+            // A section cooldown can end a rifleman's grenade opportunity
+            // while the vehicle is still in plain view.
+            var patrol=new Skirmish(flat);
+            var rifle=patrol.StageCheck(1,Role.Line,at).Leader;
+            var tank=patrol.StageCheck(-1,Role.Tank,at+Vector2.right*16).Leader;
+            rifle.NextRound=tank.NextRound=int.MaxValue;
+            rifle.Acquire(tank,0);
+            rifle.NextThrow=rifle.NextCheck=0;
+            rifle.Team.NextAreaEvent=2;
+            patrol.Tick();
+            Check(rifle.Target==null && rifle.Seen?.Key==tank.Key && rifle.ArmorAlert(patrol.Ticks),
+                "losing a grenade opportunity also lost the vehicle report");
+            rifle.NextCheck=0;
+            patrol.Tick();
+            Check(rifle.Target==tank,"did not reacquire armor after the section cooldown");
+
             var close=new Skirmish(flat);
             var friends=close.StageCheck(1,Role.Line,at);
             var guests=close.StageCheck(-1,Role.Line,at+Vector2.right);
