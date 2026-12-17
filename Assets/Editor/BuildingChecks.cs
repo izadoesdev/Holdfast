@@ -119,7 +119,7 @@ namespace Siltline.Editor
             guard.Track(map,++tick);
             Require(guard.Target==null && !new Look(visitor,tick,true).Sees(map,guard) &&
                 !Look.Through(map,house,guard.Post,near,1.59f,planning:.5f),"looked through the parapet");
-            int better=house.Response(guard,map,(near,1.59f,false));
+            int better=house.Response(guard,map,(near,visitor.Team.Stats));
             Require(better>=0 && house.Storey(better)==0 && Look.Through(map,house,better,near,1.59f),
                 "missed a lower angle below the parapet");
 
@@ -136,6 +136,10 @@ namespace Siltline.Editor
                 Look.Through(map,house,lower,far,1.59f,planning:.5f),"smoke confused personal and planning sight");
             map.AdvanceSmoke(tick+SmokeCloud.Lifetime);
             Require(Look.Through(map,house,lower,far,1.59f),"cleared smoke left the slot blind");
+            var planning=new Battlefield(map.Layout);
+            Require(Look.Through(planning,house,lower,far,1.59f,planning:1.5f) &&
+                !Look.Through(planning,house,lower,near,.37f,planning:1.5f),
+                "public map hid a matching opening or ignored the boards");
         }
 
         static void ContactWatch(int side)
@@ -172,7 +176,16 @@ namespace Siltline.Editor
                 Step();
             }
             Require(p.AtPost && p.Post==chosen && !new Look(p,tick).Sees(map,enemy),"followed a live actor in fog");
+            house.Fortification=Structure.Fortified;
+            enemy.Position=house.Port(chosen)+house.Facing(chosen)*2;
+            enemy.Stance=Stance.Prone;
+            Require(!new Look(p,tick,true).Sees(map,enemy) && !new Look(enemy,tick,true).Sees(map,p),
+                "camera revealed a prone contact through the boards");
+            enemy.Stance=Stance.Stand;
             enemy.Position=point;
+            Require(new Look(p,tick,true).Sees(map,enemy) && new Look(enemy,tick,true).Sees(map,p),
+                "camera missed the open slit after the contact returned");
+            house.Fortification=0;
             bool ready=false;
             for (int i=0;i<45 && !ready;i++)
             {

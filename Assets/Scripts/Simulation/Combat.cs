@@ -188,7 +188,7 @@ namespace Siltline
             float share=engaged ? 1 : exposure ?? Conspicuous(p);
             if (following) share=Mathf.Lerp(share,1,.75f)+ReleaseMargin;
             bool rocket=!overall && window!=null && observer.Launcher && Profile.Armored(p.Team.Role);
-            float height=!overall && window!=null && !p.Inside ?
+            float height=window!=null && !p.Inside ?
                 Skirmish.BodyHeight(map,p) : p.Team.Stats.Eye+p.Lift;
             return Sees(map,point,height,p.Inside ? p.Building : null,share,tracking,p.Post,rocket);
         }
@@ -221,7 +221,7 @@ namespace Siltline
             if (into!=null && post<0 && Vector2.Dot(point-into.Center,delta)>=0) return false;
             if (window!=null) return Through(map,window,observer.Post,point,height,into,post,rocket);
             if (into!=null && post>=0)
-                return Through(map,into,post,Eye,overall ? observer.Team.Stats.Eye : Skirmish.BodyHeight(map,observer));
+                return Through(map,into,post,Eye,Skirmish.BodyHeight(map,observer));
             return map.ClearSight(Eye,observer.Team.Stats.Eye,point,height+(into?.Floor ?? 0),null,into);
         }
 
@@ -243,7 +243,7 @@ namespace Siltline
             if (map==null) return planning>0;
             float eye=room.Floor+room.Storey(post)+room.PortHeight(post);
             height+=into?.Floor ?? 0;
-            bool clear=planning>0 ? map.ClearView(start,eye,point,height,planning,room,into) :
+            bool clear=planning>0 ? map.ClearView(start,eye,point,height,planning,OnMap(room),OnMap(into)) :
                 map.ClearSight(start,eye,point,height,room,into);
             if (!clear) return false;
             if (!room.CanAdapt && !(opening && into.CanAdapt)) return true;
@@ -251,6 +251,15 @@ namespace Siltline
             var b=point.World(map.SightBase(point,into)+height);
             return (!room.CanAdapt || !ShotPath.Crosses(map,room,a,b,rocket)) &&
                 (!opening || !into.CanAdapt || !ShotPath.Crosses(map,into,a,b));
+
+            // The commander's public map has its own wall references. Only
+            // the terrain exemptions use those, not the current board cuts.
+            Structure OnMap(Structure b)
+            {
+                if (b==null || (uint)b.Id>=(uint)map.Structures.Count) return b;
+                var twin=map.Structures[b.Id];
+                return twin==b || twin.Center==b.Center && twin.Model==b.Model && twin.Yaw==b.Yaw ? twin : b;
+            }
         }
     }
 
