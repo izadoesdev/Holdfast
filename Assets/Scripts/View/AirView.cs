@@ -18,6 +18,7 @@ namespace Siltline
         internal bool AirPending => airRequest?.State==LanOrderState.Pending;
         internal float AirSpan { get; private set; }
         internal float AirTick => Game.Ticks+remainder/Skirmish.Step;
+        internal float AirProgress => Mathf.Clamp01((AirTick-Game.Own.Air.Arrival)/Sortie.Duration);
         const float AirClose=18, AirWide=88, StationSpan=68;
         internal float AirMagnification => AirWide/AirSpan;
         internal float AirZoomFraction => Mathf.InverseLerp(AirWide,AirClose,AirSpan);
@@ -163,18 +164,25 @@ namespace Siltline
             airAnchor=anchor;
         }
 
-        // Project a screen displacement onto the inclined ground plane. The
-        // wheel keeps its original gesture anchor through the momentum tail.
-        Vector2 AirShift(Vector2 pixels)
+        // One circuit per station. Counter-rotate the picture to hold the field bearing.
+        internal static Quaternion AirRotation(float bearing,float progress)
         {
-            var lens=Rig.Lens;
-            var right=lens.transform.right.Ground();
-            var north=new Vector2(-right.y,right.x);
-            return (right*pixels.x+north*(pixels.y/-lens.transform.forward.y))/Mathf.Max(1,lens.pixelHeight);
+            float orbit=360*progress;
+            return Quaternion.Euler(78,bearing+orbit,orbit);
+        }
+
+        // Both screen axes tilt during the orbit. Slide along the sightline to ground level.
+        internal static Vector2 AirShift(Camera lens,Vector2 pixels)
+        {
+            var rotation=lens.transform.rotation;
+            var delta=rotation*(Vector3)pixels;
+            var forward=rotation*Vector3.forward;
+            return (delta-forward*(delta.y/forward.y)).Ground()/Mathf.Max(1,lens.pixelHeight);
         }
 
         void SteerAir(CameraInput input,float dt,bool overPanel)
         {
+            var lens=Rig.Lens;
             var middle=Mouse.current?.middleButton;
             if (airDragging && (overPanel || middle==null || !middle.isPressed || input.Pan!=Vector2.zero)) airDragging=false;
             if (middle!=null && middle.wasPressedThisFrame && input.Grab)
@@ -185,14 +193,14 @@ namespace Siltline
             }
             if (airDragging)
             {
-                airOffset+=AirShift(airDragStart-input.Pointer)*AirSpan;
+                airOffset+=AirShift(lens,airDragStart-input.Pointer)*AirSpan;
                 airDragStart=input.Pointer;
             }
             else if (input.Wheel!=0 || input.KeyZoom!=0)
             {
                 float zoom=.18f*Mathf.Clamp(input.Wheel,-3,3)+2.4f*dt*input.KeyZoom;
                 var anchor=input.Wheel!=0 && !Prefs.Anchor.Enabled ?
-                    AirShift((input.WheelAt ?? input.Pointer)-Rig.Lens.pixelRect.center) : default;
+                    AirShift(lens,(input.WheelAt ?? input.Pointer)-lens.pixelRect.center) : default;
                 ZoomAir(Mathf.Exp(-zoom*Rig.ZoomSpeed),anchor);
             }
             float blend=MenuMotion ? 1-Mathf.Exp(-21*dt) : 1;
@@ -204,7 +212,7 @@ namespace Siltline
             {
                 centering=false;
                 float speed=AirSpan*.68f*Rig.PanSpeed*(input.Fast ? Rig.ShiftBoost : 1);
-                airOffset+=AirShift(input.Pan).normalized*(dt*speed);
+                airOffset+=AirShift(lens,input.Pan).normalized*(dt*speed);
             }
             else if (centering)
             {
@@ -212,17 +220,14 @@ namespace Siltline
                 if (airOffset.sqrMagnitude<.0001f) { airOffset=default; centering=false; }
             }
             var station=Game.Own.Air.Station;
-            airOffset=Game.Map.Size.Clamp(station+Vector2.ClampMagnitude(airOffset,Skirmish.DroneRadius))-station;
+            airOffset=Game.Map.Size.Clamp(station+Vector2.ClampMagnitude(airOffset,VehicleLibrary.DroneRadius))-station;
         }
 
         void AirShot()
         {
             var air=Game.Own.Air;
-            float time=(Sortie.Duration-air.End+AirTick)*Skirmish.Step;
-            float angle=MenuMotion ? time*.095f : 0;
-            float yaw=Rig.Bearing+Mathf.Sin(angle)*9;
             var center=Game.Map.Size.Clamp(air.Station+airOffset);
-            var rotation=Quaternion.Euler(78+Mathf.Sin(angle*1.47f)*2,yaw,0);
+            var rotation=AirRotation(Rig.Bearing,MenuMotion ? AirProgress : 0);
             float response=MenuMotion && !Paused ?
                 Mathf.SmoothStep(-.66f,0,(Time.unscaledTime-irisOpened)/.32f) : 0;
             float age=(AirTick-air.Impact)*Skirmish.Step;
@@ -295,7 +300,8 @@ namespace Siltline
             // of the order. No trajectory or camera state enters simulation.
             float left=(air.Impact-tick)*Skirmish.Step;
             if (left>1) return;
-            var sweep=up*32-right*24-forward*18;
+            var rise=Vector3.ProjectOnPlane(Vector3.up,forward).normalized;
+            var sweep=rise*32-Vector3.Cross(rise,forward)*24-forward*18;
             var head=point+sweep*(left*(1.4f-.4f*left));
             float width=Mathf.Max(pixel*1.35f,.052f);
             var tail=head+sweep*.38f;
@@ -369,7 +375,7 @@ namespace Siltline
             bool hot=Hitbox(link,Action.AirView,help);
             Shade(r,hot ? raised : slate,new Color32(20,23,23,255),true);
             float artHeight=r.height-35;
-            SupportArt(new Vector2(r.xMax-68,r.y+artHeight*.52f),Mathf.Min(1,artHeight/66),locked);
+            ReaperArt(new Vector2(r.xMax-68,r.y+artHeight*.52f),Mathf.Min(1,artHeight/66),locked);
             float left=r.x+12;
             bool compact=r.height<88;
             float titleY=r.y+(compact?15:18);
@@ -394,30 +400,35 @@ namespace Siltline
             }
         }
 
-        // A banked glider for the order tile, in the colours of the other
-        // vehicle portraits. Keep it on the same HUD mesh as their atlas.
-        void SupportArt(Vector2 center,float scale,bool locked)
+        // MQ-9A planform, 66 ft across by 36 ft long. Broaden the nose at card scale.
+        void ReaperArt(Vector2 center,float scale,bool locked)
         {
             var light=locked ? quiet : paper;
             var metal=locked ? new Color32(135,131,121,255) : new Color32(186,176,152,255);
             var shade=new Color32(97,96,87,255);
             var trim=locked ? shade : new Color32(72,112,130,255);
+            Vector2 P(float x,float y,float lift=0) =>
+                center+new Vector2(x*.90f-y*.41f,y*.76f+x*.34f-lift)*scale;
+            // The pusher sits behind the raised tail surfaces.
+            Stroke(P(-10,33),P(10,33),1.8f*scale,metal);
+            Dot(P(0,33),5*scale,shade);
             for (int side=-1;side<=1;side+=2)
             {
-                Vector2 P(float x,float y) => center+new Vector2(side*x*.90f-y*.46f,y*.79f+side*x*.34f)*scale;
+                Vector2 Wing(float x,float y,float lift=0) => P(side*x,y,lift);
                 var face=side>0 ? light : metal;
-                Quad(P(2,-12),P(65,1),P(61,9),P(3,6),face,default);
-                Quad(P(3,5),P(61,8),P(55,11),P(2,10),shade,default);
-                Quad(P(3,-12),P(65,1),P(54,1),P(3,-8),light,default);
-                Quad(P(48,-2),P(54,-1),P(52,8),P(46,8),trim,default);
-                Quad(P(62,0),P(66,1),P(63,9),P(60,10),amber,default);
-                Quad(P(1,17),P(20,28),P(18,32),P(0,27),face,default);
-                Quad(P(1,25),P(18,31),P(9,32),P(0,30),shade,default);
-                Quad(P(0,-35),P(5,-30),P(8,-9),P(0,1),face,default);
-                Quad(P(0,-1),P(8,-10),P(3,27),P(0,34),side>0 ? metal : shade,default);
-                Quad(P(0,-26),P(4,-22),P(4,-15),P(0,-12),trim,default);
+                Quad(Wing(2,-7),Wing(66,-3),Wing(66,3),Wing(2,6),face,default);
+                Quad(Wing(3,3),Wing(61,1),Wing(61,3),Wing(3,6),shade,default);
+                Quad(Wing(3,-7),Wing(61,-3),Wing(61,-2),Wing(3,-5),light,default);
+                Quad(Wing(48,-4),Wing(53,-4),Wing(53,2),Wing(48,2),trim,default);
+                Quad(Wing(63,-3),Wing(66,-3),Wing(66,3),Wing(63,3),locked ? metal : amber,default);
+                Quad(Wing(1,17),Wing(20,24,7),Wing(20,29,7),Wing(1,29),face,default);
+                Stroke(Wing(2,28),Wing(20,28,7),1.8f*scale,shade);
+                Quad(Wing(0,-36),Wing(5,-32),Wing(5,-13),Wing(0,-9),face,default);
+                Quad(Wing(0,-10),Wing(5,-15),Wing(3,30),Wing(0,36),side>0 ? metal : shade,default);
             }
-            Stroke(center+new Vector2(3,-6)*scale,center+new Vector2(-12,21)*scale,2*scale,light);
+            Stroke(P(1,-27),P(1,19),1.6f*scale,light);
+            Dot(P(-4,-28),7*scale,shade);
+            Dot(P(-4,-29),4*scale,trim);
         }
 
         // Etch the readouts directly into the picture. The dark keyline
@@ -495,7 +506,7 @@ namespace Siltline
             bool low=remaining<=10*Production.TicksPerSecond;
             var tone=low ? ember : brass;
             var pivot=new Vector2(w-64,58);
-            float share=Mathf.Clamp01((air.End-play.AirTick)/Sortie.Duration);
+            float share=1-play.AirProgress;
             Dot(pivot,65,Fade(backing,.68f));
             const int segments=30;
             for (int i=0;i<segments;i++)

@@ -246,7 +246,7 @@ namespace Siltline.Editor
                 if (model==Profile.FieldBus) { yield return model.FreeModel; yield break; }
                 yield return model.Model;
                 yield return model.RivalModel;
-                if (model.Family is Role.Ambulance or Role.Workshop or Role.Hauler) yield return model.FreeModel;
+                if (Profile.DistrictRole(model.Family)) yield return model.FreeModel;
             }
 
             foreach (var model in Profile.Orders)
@@ -271,7 +271,12 @@ namespace Siltline.Editor
                         Deployment(map,model,v,copy.transform,asset);
                     Departures(v,role,asset);
                     if (role==Role.Tank && asset==model.RivalModel) PlateMarks(v,asset);
-                    if (role==Role.Warden) Require(v.Wheels.Length==4,asset+" must have two axles");
+                    int zones=role==Role.Mole ? 8 : v.Turret || v.Cargo ? 5 : 4;
+                    Require(v.Plates.Length==zones && v.Plates.All(p=>p.Box.size.sqrMagnitude>0 && p.Part),
+                        asset+" missing impact volumes");
+                    Require(v.Spec.Tracked==(v.LeftRun!=null) && Mathf.Abs(v.Spec.HalfTrack-v.Track)<.002f,
+                        asset+" running gear differs from simulation");
+                    if (role==Role.Warden) Require(v.Wheels.Length==(asset==model.FreeModel ? 8 : 4),asset+" missing axle");
                     if (role==Role.AFV)
                     {
                         var mast=copy.transform.Find(asset+"_Mast");
@@ -290,7 +295,7 @@ namespace Siltline.Editor
                     if (v.Hubs.Length>0)
                     {
                         int stations=v.Axles.Length/2;
-                        Require(stations*(v.LeftRun==null ? 1 : 2)==v.Hubs.Length && v.LeftBelt && v.RightBelt,
+                        Require(stations*2==v.Hubs.Length && v.LeftBelt && v.RightBelt,
                             $"{role}: disconnected track supports");
                         if (role is Role.Tank or Role.IFV)
                         {
@@ -301,13 +306,13 @@ namespace Siltline.Editor
                         }
                         FieldView.RollTracks(v,0,.04f);
                         float arc=.04f*v.Track;
-                        Require(Mathf.Abs(v.Run.x-((v.LeftRun?.Length ?? v.Pitch)-arc))<.0001f && Mathf.Abs(v.Run.y-arc)<.0001f &&
+                        Require(Mathf.Abs(v.Run.x-(v.LeftRun.Length-arc))<.0001f && Mathf.Abs(v.Run.y-arc)<.0001f &&
                             Mathf.DeltaAngle(0,v.Roll.x)>0 && Mathf.DeltaAngle(0,v.Roll.y)<0,
                             $"{role}: track pivot did not counter-rotate");
-                        if (v.Plates!=null) TrackTravel(v,asset,stations);
+                        TrackTravel(v,asset,stations);
                         continue;
                     }
-                    var axles=AxleLayout.For(model);
+                    var axles=v.Spec.Axles;
                     Require(Mathf.Abs(v.RearCentre-axles.Rear)<.002f && Mathf.Abs(v.Track-axles.HalfTrack)<.002f &&
                         Mathf.Abs(v.RearCentre-v.Front-axles.Wheelbase)<.002f,
                         $"{asset}: simulation axle spacing differs from the wheel pivots");
@@ -749,7 +754,7 @@ namespace Siltline.Editor
                     game.Tick();
                     if (i>=12) Require(unit.Target==armor,role+" dropped rear armor for closer infantry");
                     float arc=Vector2.Angle(unit.PreviousTurret,unit.TurretFacing);
-                    Require(arc<=(role==Role.Tank ? 2.11f : 6.31f),role+" turret snapped");
+                    Require(arc<=unit.Team.Vehicle.Gun.Traverse*Skirmish.Step+.01f,role+" turret snapped");
                     if (unit.FireUntil!=game.Ticks+Person.FireGestureTicks) continue;
                     Require(Vector2.Angle(unit.TurretFacing,armor.Position-unit.Position)<.1f,role+" fired off axis");
                     turned|=Vector2.Angle(facing,unit.Facing)>.1f;

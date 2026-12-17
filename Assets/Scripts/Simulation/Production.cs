@@ -124,8 +124,7 @@ namespace Siltline
         {
             if (role==Role.Mortar) return 48;
             if (role==Role.AntiArmor) return 8;
-            if (role==Role.Tank) return 24;
-            if (Profile.Armored(role)) return 180;
+            if (Profile.Armored(role)) return VehicleLibrary.For(Profile.Roster[(int)role],Faction.Union).Gun.Capacity;
             var (count,pause)=Cadence(role,role==Role.Guard,false);
             float period=pause+(PauseVariation-1)*.5f+(count-1)*BurstInterval;
             const int sustainedSeconds=180;
@@ -192,12 +191,6 @@ namespace Siltline
                 string error=f.ResearchError(role);
                 if (error!=null) return new OrderCheck(error);
                 if (post!=null && PostError(f,role,post) is string reason) return new OrderCheck(reason);
-                if (f.FreeTowns && role==Role.Tank)
-                {
-                    if (f.Serials[(int)role]>0) return new OrderCheck("District tank already issued");
-                    foreach (var job in f.Queue)
-                        if (job.Role==role) return new OrderCheck("District tank already reserved");
-                }
             }
 
             var source=f.ProductionSite(out int depth,fleet,post);

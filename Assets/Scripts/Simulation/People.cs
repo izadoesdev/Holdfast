@@ -1311,6 +1311,8 @@ namespace Siltline
         public readonly PersonReport[] LocalReports;
         public readonly string Call;
         public readonly Profile Stats;
+        internal readonly VehicleSpec Vehicle;
+        internal float Speed => Vehicle?.Speed ?? Stats.Speed;
         public Vector2 Destination;
         // The way the last move order pointed, for keeping station on the march
         // and facing on arrival; zero for work and holds.
@@ -1509,12 +1511,13 @@ namespace Siltline
             : this(id,side,Profile.Roster[(int)role],call,at,party,map,firstKey) {}
 
         internal Section(int id, int side, Profile stats, string call, Vector2 at, int party,
-                         Battlefield map, int firstKey, Production order=null)
+                         Battlefield map, int firstKey, Production order=null, Faction faction=Faction.Union)
         {
             Id = id;
             Side = side;
             Role = stats.Family;
             Stats = stats;
+            if (!stats.Human) Vehicle=VehicleLibrary.For(stats,faction);
             Call = call;
             Party = party;
             Isolated = party >= 0;

@@ -278,7 +278,7 @@ namespace Siltline
             {
                 var g=game.OwnGroups[team.Id];
                 if (game.DronePose(g,fraction,out var point) && InView(camera,point))
-                    Drone(point,tick*Skirmish.Step,pixel,right,up,toward,team,g.Scouting,fraction);
+                    Drone(point,pixel,right,up,toward,team,g.Scouting,fraction);
             }
             Spawn(camera,game,tick,field);
             // Birds, washing, seeds, clearing dust and the vehicles' wakes,
@@ -1282,48 +1282,75 @@ namespace Siltline
             }
         }
 
-        void Drone(Vector3 center,float time,float pixel,Vector3 right,Vector3 up,Vector3 toward,
+        void Drone(Vector3 center,float pixel,Vector3 right,Vector3 up,Vector3 toward,
             Section team,bool scouting,float fraction)
         {
             var shell=new Color(.045f,.054f,.058f);
             var rim=new Color(.34f,.39f,.4f);
             var lamp=scouting ? new Color(.32f,.89f,1) : new Color(1,.54f,.12f);
-            float size=Mathf.Clamp(pixel*9,1,2.4f);
-            center+=Vector3.up*(.09f*Mathf.Sin(time*3+team.Id));
+            float rotorSpeed=Skirmish.DroneRotorSpeed(Mathf.Lerp(team.PreviousFlight,team.Flight,fraction));
+            var lean=Vector2.Lerp(team.PreviousDroneLean,team.DroneLean,fraction)*(rotorSpeed/VehicleLibrary.DroneRotorHz);
             float yaw=Mathf.LerpAngle(team.PreviousDroneYaw,team.DroneYaw,fraction);
-            var heading=Quaternion.Euler(6,yaw,team.Bank);
+            var heading=Quaternion.FromToRotation(Vector3.up,lean.World(1))*Quaternion.AngleAxis(yaw,Vector3.up);
+            float size=Mathf.Clamp(pixel*18,1,4.8f);
             var across=heading*Vector3.right*size;
             var ahead=heading*Vector3.forward*size;
-            var x=right*(.17f*size);
-            var y=up*(.11f*size);
             if (pixel>.125f)
             {
                 // At overview zoom individual blades are smaller than a pixel.
-                Streak(center-across*.46f,center+across*.46f,toward,.12f*size,shell,shell);
-                Streak(center-ahead*.38f,center+ahead*.38f,toward,.13f*size,shell,lamp);
+                Streak(center-across*.23f,center+across*.23f,toward,.06f*size,shell,shell);
+                Streak(center-ahead*.19f,center+ahead*.19f,toward,.065f*size,shell,lamp);
+                var x=right*(.085f*size);
+                var y=up*(.055f*size);
                 Quad(center-x,center+y,center+x,center-y,rim,shell);
                 return;
             }
-            var blur=new Color(.16f,.19f,.2f,.42f);
-            var a=across*.185f;
-            var b=ahead*.185f;
-            float spin=time*41+team.Id;
-            var bladeX=a*Mathf.Cos(spin);
-            var bladeZ=b*Mathf.Sin(spin);
+            var normal=heading*Vector3.up;
+            float arm=VehicleLibrary.DroneMotorDiagonal*.5f;
+            float span=VehicleLibrary.DroneUnfoldedWidth*.5f-VehicleLibrary.DroneMotorRadius;
+            float reach=Mathf.Sqrt(arm*arm-span*span);
+            var a=across*(VehicleLibrary.DroneRotorDiameter*.5f);
+            var b=ahead*(VehicleLibrary.DroneRotorDiameter*.5f);
+            // Two blades fill a disc in a 1/30 s exposure. Solid blades would strobe in flight.
+            float blur=Mathf.SmoothStep(0,1,rotorSpeed*2/30);
+            var disc=new Color(.16f,.19f,.2f,.12f*blur);
+            var root=new Color(.08f,.09f,.1f,.48f*blur);
+            float spin=Mathf.Lerp(team.PreviousRotorTurns,team.RotorTurns,fraction)*(2*Mathf.PI)+team.Id;
             for (int i=0;i<4;i++)
             {
-                var hub=center+across*(i<2 ? .31f : -.31f)+ahead*(i%2==0 ? .27f : -.27f);
-                Streak(hub,center,toward,.048f*size,shell,shell);
-                Quad(hub-a,hub+b,hub+a,hub-b,blur,blur);
-                var blade=i==0 || i==3 ? bladeX+bladeZ : bladeX-bladeZ;
-                Streak(hub-blade,hub+blade,toward,.024f*size,rim,shell);
+                var fore=i%2==0 ? ahead : -ahead;
+                var motor=center+(i<2 ? across : -across)*span+fore*reach;
+                var hub=motor+normal*(.04f*size);
+                Streak(motor,center+fore*.056f,toward,.017f*size,shell,rim);
+                Streak(motor,hub,toward,VehicleLibrary.DroneMotorRadius*size,shell,rim);
+                for (int j=0;j<4;j++)
+                {
+                    Quad(hub,hub+a,hub+(a+b)*.7071f,hub+b,root,disc,disc,disc);
+                    (a,b)=(b,-a);
+                }
+                if (blur>=1) continue;
+                float angle=(i==0 || i==3 ? spin : -spin)+i*1.17f;
+                var blade=a*Mathf.Cos(angle)+b*Mathf.Sin(angle);
+                var chord=Vector3.Cross(normal,blade)*.07f;
+                var tint=new Color(.11f,.13f,.14f,1-blur);
+                Quad(hub-blade-chord,hub-blade+chord,hub+blade+chord,hub+blade-chord,tint,tint);
             }
-            var nose=center+ahead*.24f;
-            var tail=center-ahead*.19f;
-            var side=across*.115f;
-            Quad(tail-side,tail+side,nose+side*.68f,nose-side*.68f,shell,rim);
-            Quad(center-x,center+y,center+x,center-y,rim,shell);
-            Streak(nose-y,nose,toward,.062f*size,lamp,lamp);
+            // Use the folded envelope for the centre body.
+            var nose=center+ahead*(VehicleLibrary.DroneFoldedLength*.5f);
+            var tail=center-ahead*(VehicleLibrary.DroneFoldedLength*.5f);
+            var side=across*(VehicleLibrary.DroneFoldedWidth*.5f);
+            var crown=normal*(.034f*size);
+            var flank=Vector3.Dot(across,toward)<0 ? side : -side;
+            bool front=Vector3.Dot(ahead,toward)<0;
+            var end=front ? nose : tail;
+            var width=front ? side*.72f : side;
+            Quad(end-width-crown,end+width-crown,end+width+crown,end-width+crown,shell,shell);
+            Quad(tail+flank-crown,nose+flank*.72f-crown,nose+flank*.72f+crown,tail+flank+crown,shell,shell);
+            Quad(tail-side+crown,tail+side+crown,nose+side*.72f+crown,nose-side*.72f+crown,shell,rim);
+            if (front) Streak(nose,nose-crown*1.45f,toward,.028f*size,rim,shell);
+            var beacon=nose+crown;
+            float radius=Mathf.Max(pixel,.014f*size);
+            Quad(beacon-right*radius,beacon+up*radius,beacon+right*radius,beacon-up*radius,lamp,lamp);
         }
 
         // a and b take the first colour, c and d the second: a streak fades to its tail.

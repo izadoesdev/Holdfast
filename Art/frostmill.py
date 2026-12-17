@@ -14,8 +14,7 @@ HOME = (200,74)
 BASES = (HOME,(W-HOME[0],H-HOME[1]))
 SITES = [(234,173),(293,256),(411,330)]
 BRIDGES = [82,205,314,436]
-# Straight narrows for the decks, with open water between them. The timber
-# lighter passes the quay at 154 and under the railway at 174.
+# Straight narrows for the decks, with open water between them.
 bank = PchipInterpolator(
     [0,35,73,90,127,151,160,174,197,213,245,279,306,322,351,395,428,444,484,512],
     [103,91,86,86,52,68,68,67,85,85,120,173,190,190,246,274,308,308,294,273])

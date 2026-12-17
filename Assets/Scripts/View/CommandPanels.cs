@@ -31,8 +31,11 @@ namespace Siltline
             detailGroup=null;
             discipline=null;
             disciplines.Clear();
-            aidIndex=0;
+            AidSelection=DistrictAid.Bus;
             DisplayedAid=default;
+            for (int tab=2;tab<tabs.Length;tab++)
+                recruitCards[tab]=System.Array.FindAll(tabs[tab].cards,c=>Game.Own.Offers(Profile.Orders[c.Id]));
+            stationVehicles=System.Array.FindAll(baseVehicles,Game.Own.Offers);
             UsePortraits(Game.Own.FreeTowns);
             award=lastEarned=0;
         }
@@ -40,7 +43,7 @@ namespace Siltline
         internal void ShowPanel(Action action)
         {
             if (action==Action.Aid && (Game.Own.BookedAid ?? Game.Own.NextAid) is DistrictAid service)
-                aidIndex=service.Id;
+                AidSelection=service;
             if (action==Action.Research)
             {
                 ResearchOpen=true;
@@ -89,11 +92,11 @@ namespace Siltline
                 new(Works.Trench),new(Works.Sandbags),new(Works.Wire),new(Works.TankTraps) }),
             ("Infantry","Infantry and support teams",new Choice[] {
                 new(Role.Line),new(Role.Medic),new(Role.Engineer),new(Role.Guard),
-                new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Drone) }),
+                new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Drone),new(Role.Scout) }),
             ("Vehicles","Ground vehicles",new Choice[] {
                 new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole) }),
             ("Support","Support vehicles, convoys and Reaper Drone",new Choice[] {
-                new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet) })
+                new(Role.Hauler),new(Role.Ambulance),new(Role.Workshop),new(Role.Hauler,Action.Fleet),new(Profile.FieldBus) })
         };
         bool OffersReaper => Game.Own.Offers(Tech.Reaper);
         bool TurnsBuilding => play.Mode==Tool.Build && !play.Plan.Line;
@@ -108,15 +111,12 @@ namespace Siltline
             });
         }
         static readonly Choice[] fieldBase=System.Array.FindAll(tabs[0].cards,c=>c.Id!=(int)Works.Research);
-        static readonly Choice[] volunteers=new List<Choice>(tabs[2].cards)
-            {new(Role.Scout),new(Role.Specialist)}.ToArray();
-        static readonly Choice[] districtSupport=new List<Choice>(tabs[SupportTab].cards) {new(Profile.FieldBus)}.ToArray();
+        readonly Choice[][] recruitCards=new Choice[tabs.Length][];
         Choice[] Cards => Tab switch
         {
             0 when Game.Own.OpenCountry => fieldBase,
-            2 when Game.Own.FreeTowns => volunteers,
-            SupportTab when Game.Own.Offers(Profile.FieldBus) => districtSupport,
-            _ => tabs[Tab].cards
+            0 or 1 => tabs[Tab].cards,
+            _ => recruitCards[Tab]
         };
         internal void ShowBlueprint(Works type,bool numbered)
         {
@@ -736,7 +736,7 @@ namespace Siltline
             }
         }
 
-        // One full row per model or blueprint. Even the ten-team roster fits in two columns.
+        // One full row per model or blueprint, with infantry in two columns.
         internal readonly struct OrderGrid
         {
             readonly Rect area;
@@ -933,16 +933,10 @@ namespace Siltline
             var role=unit.Family;
             var f=Game.Own;
             string name=fleet?"Convoy truck":f.UnitName(unit);
-            if (f.FreeTowns && role==Role.Tank && f.Serials[(int)role]>0)
-            {
-                if (over && play.Prefs.Hints.Enabled) OrderHelp(name,"One per battle",UnitDescription(unit),Game.RecruitError(role),null,true);
-                Card(c,Picture(unit),name,"Max",0,default,over,false,index,"Already issued",blocked:true);
-                return;
-            }
             queued.TryGetValue((unit,fleet),out var entry);
             var last=entry.last;
             var (check,source,depth,price,staff,complete,next,unlock)=RecruitQuote(unit,full,fleet,last!=null);
-            bool reserved=last!=null && (fleet || f.FreeTowns && role==Role.Tank);
+            bool reserved=last!=null && fleet;
             int seconds=fleet?f.ConvoySeconds:f.DispatchSeconds(role);
             bool locked=next!=null;
             bool blocked=!check.Success && !locked && !reserved && !complete;
@@ -1356,8 +1350,8 @@ namespace Siltline
                 Role.Medic => free ? "Rescue medic" : "Medic",
                 Role.Engineer => free ? "Road worker" : "Engineer",
                 Role.Guard => free ? "Town guard" : "Gunner",
-                Role.Sniper => free ? "Warden" : "Marksman",
-                Role.Specialist => free ? "Civil engineer" : "Specialist",
+                Role.Sniper => "Marksman",
+                Role.Specialist => "Specialist",
                 Role.Drone => free ? "Surveyor" : "Drone operator",
                 Role.Mortar => "Mortar crew", Role.AntiArmor => "Launcher",
                 _ => member.NameFor(Game.Own.Faction)

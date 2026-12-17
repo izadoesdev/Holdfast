@@ -161,7 +161,7 @@ namespace Siltline
             var teams = Teams(side);
             var desk = Desk(side);
             if (Map.Routes.Nearest(at,stats.Travel,out var open,8)) at = open;
-            var team = new Section(teams.Count,side,stats,call,at,party,Map,people.Count,order);
+            var team = new Section(teams.Count,side,stats,call,at,party,Map,people.Count,order,f.Faction);
             team.Company=f;
             team.Radio = f.NetworkTier;
             int xp=f.RecruitExperience(team.Role);

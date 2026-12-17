@@ -80,7 +80,7 @@ namespace Siltline
         internal sealed class VehicleLayout
         {
             public readonly Bounds Hull;
-            public readonly (Bounds Box,bool Traverses)[] Plates;
+            public readonly (Bounds Box,int Joint)[] Plates;
             public readonly Vector3 Tip;
             public readonly int[] Wheels,Hubs;
             public readonly int Shoes;
@@ -102,7 +102,8 @@ namespace Siltline
                 }
                 Wheels=wheels.ToArray();
                 Hubs=hubs.ToArray();
-                if (Wheels.Length>0) WheelTrack=Mathf.Abs(body.GetChild(Wheels[0]).localPosition.x);
+                if (Wheels.Length>0 || Hubs.Length>0)
+                    WheelTrack=Mathf.Abs(body.GetChild(Wheels.Length>0 ? Wheels[0] : Hubs[0]).localPosition.x);
                 var extent=new Bounds(Vector3.zero,Vector3.zero);
                 var hull=default(Bounds);
                 bool found=false;
@@ -172,7 +173,7 @@ namespace Siltline
             public readonly float Radius, Track, Pitch, Front, Rear;
             public readonly Bounds Hull;
             public readonly Transform Body;
-            public readonly (Bounds Box,bool Traverses)[] Plates;
+            public readonly (Bounds Box,Transform Part)[] Plates;
             public Transform ContactPart;
             public int ContactTick=-1;
             public Vector3 ContactMark, ContactFace;
@@ -192,7 +193,7 @@ namespace Siltline
             public readonly FieldEffects.ExhaustPath Exhaust=new();
             // Negative and positive local X respectively. The model faces -Z.
             public Vector2 Roll, EndRoll, Run;
-            public bool TracksDirty, ShowingNegativeSide;
+            public bool TracksDirty;
             public SnowTrail LeftTrail, RightTrail;
             const float deployRate=1.3f, coverRate=1.72f;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover, CargoBlend;
@@ -208,8 +209,7 @@ namespace Siltline
             public bool Settled;
             public Color Tint=Color.white;
 
-            internal static float BeltGauge(string model) =>
-                model switch { "Mole"=>1.127f, "IFV"=>1.255f, "Tank"=>1.49f, _=>0 };
+            public readonly VehicleSpec Spec;
 
             public VehicleRig(Transform body,string model,string asset,VehicleLayout layout=null,int livery=1)
             {
@@ -217,7 +217,13 @@ namespace Siltline
                 Livery=livery;
                 layout??=new VehicleLayout(body,asset);
                 Hull=layout.Hull;
-                Plates=layout.Plates;
+                Spec=VehicleLibrary.For(asset);
+                Plates=new (Bounds,Transform)[layout.Plates.Length];
+                for (int i=0;i<Plates.Length;i++)
+                {
+                    var (box,joint)=layout.Plates[i];
+                    Plates[i]=(box,joint<0 ? body : body.GetChild(joint));
+                }
                 tip=layout.Tip;
                 // Resolve sibling indices on the clone before reparenting.
                 Transform[] Bind(int[] indices)
@@ -234,17 +240,13 @@ namespace Siltline
                 bool rival=asset.StartsWith("Rival",System.StringComparison.Ordinal);
                 bool free=asset.StartsWith("Free",System.StringComparison.Ordinal);
                 if (model=="Ambulance")
-                    RoofLight=free ? new Vector3(.556f,2.57f,-.979f) : new Vector3(.619f,rival ? 2.775f : 3.11f,-1.352f);
+                    RoofLight=new Vector3(.619f,rival ? 2.775f : 3.11f,-1.352f);
                 else if (model=="Workshop")
-                    RoofLight=free ? new Vector3(.853f,2.696f,-1.491f) :
-                        rival ? new Vector3(0,2.714f,-1.437f) : new Vector3(0,2.87f,-1.251f);
+                    RoofLight=rival ? new Vector3(0,2.714f,-1.437f) : new Vector3(0,2.87f,-1.251f);
                 TailLight=model switch
                 {
                     "Hauler" or "FieldBus"=>new Vector3(.95f,1,4.29f),
-                    "Warden" when free=>new Vector3(1,1.48f,4.01f),
-                    "AFV" when free=>new Vector3(.805f,1.32f,2.57f),
-                    "IFV" when free=>new Vector3(1.115f,1.94f,3.31f),
-                    "Ambulance" when free=>new Vector3(.91f,.98f,2.84f),
+                    "Warden" when free=>new Vector3(1,1.48f,3.86f),
                     "Workshop"=>new Vector3(.91f,.98f,rival ? 2.82f : 2.84f),
                     "IFV" when rival=>new Vector3(1.191f,1.327f,2.903f),
                     "IFV"=>new Vector3(1.115f,1.94f,2.79f),
@@ -258,21 +260,9 @@ namespace Siltline
                 // flashes the same red pair it uses for braking.
                 LoadingLight=model!="IFV" ? TailLight : rival
                     ? new Vector3(1.307f,1.327f,2.877f) : new Vector3(1.29f,1.94f,TailLight.z);
-                // Presentation tuning: longitudinal and lateral compliance,
-                // spring rate relative to the empty truck, tread half-width.
-                (PitchGain,RollGain,RideRate,PrintWidth)=model switch
-                {
-                    "Ambulance"=>(1.04f,1.12f,.94f,.1715f),
-                    "Workshop"=>(.92f,.97f,.88f,.1985f),
-                    "AFV"=>(.77f,.72f,1.08f,.222f),
-                    "Warden"=>(.86f,.78f,1.14f,.231f),
-                    "Tank"=>(.32f,.28f,.78f,.42f),
-                    "IFV"=>(.46f,.41f,.91f,.342f),
-                    "Mole"=>(.26f,.23f,1.21f,.394f),
-                    _=>(1f,1f,1f,.2185f)
-                };
+                (PitchGain,RollGain,RideRate,PrintWidth)=Spec.Ride;
                 var spec=body.Find(asset+"_TrackSpec");
-                Axles=new Vector3[Wheels.Length>0 ? Wheels.Length : spec ? Hubs.Length : 2*Hubs.Length];
+                Axles=new Vector3[Wheels.Length>0 ? Wheels.Length : Hubs.Length];
                 if (Wheels.Length>0)
                 {
                     Tyres=new Tyre[Wheels.Length];
@@ -280,7 +270,7 @@ namespace Siltline
                     Radius=Mathf.Clamp(Axles[0].y,.4f,.8f);
                     Track=layout.WheelTrack;
                 }
-                else if (spec)
+                else if (Hubs.Length>0)
                 {
                     var dimensions=spec.localPosition;
                     Pitch=Mathf.Abs(dimensions.x);
@@ -290,25 +280,6 @@ namespace Siltline
                     var a=new TrackRun(body,asset,"L",Hubs.Length/2,layout.Shoes+1,Pitch,dimensions.z);
                     var b=new TrackRun(body,asset,"R",Hubs.Length/2,layout.Shoes+1,Pitch,dimensions.z);
                     (LeftRun,RightRun)=body.Find(asset+"_BeltL_Detail").localPosition.x<0 ? (a,b) : (b,a);
-                }
-                else if (Hubs.Length>0)
-                {
-                    Track=BeltGauge(model);
-                    Pitch=model=="Mole" ? .231f : .28f;
-                    Radius=model switch
-                    {
-                        "Tank"=>.411f,
-                        "IFV"=>free ? .411f : rival ? .377f : .525f,
-                        _=>.289f
-                    };
-                    // Each hub mesh spans the hull. The ground under its
-                    // two shoes is independent, not a reading down the keel.
-                    for (int i=0;i<Hubs.Length;i++)
-                    {
-                        float z=Hubs[i].localPosition.z;
-                        Axles[2*i]=new Vector3(-Track,0,z);
-                        Axles[2*i+1]=new Vector3(Track,0,z);
-                    }
                 }
                 if (Axles.Length>0)
                 {
@@ -427,7 +398,7 @@ namespace Siltline
                 // A new cut can be on the opposite side without a duty change.
                 // Keep the linkage together during a half-turn over one stroke.
                 float sweep=Quaternion.Angle(Cab.localRotation,target);
-                float limit=180*deployRate*dt;
+                float limit=Spec.Slew*dt;
                 if (dt>0 && sweep*travel>limit) travel=limit/sweep;
                 Cab.localRotation=Quaternion.Slerp(Cab.localRotation,target,travel);
                 Boom.localRotation=Quaternion.Slerp(Boom.localRotation,Quaternion.AngleAxis(raise,Vector3.right),travel);
@@ -756,8 +727,8 @@ namespace Siltline
             v.Yaw=Mathf.Atan2(-local.x,-local.z)*Mathf.Rad2Deg;
             float lift=pose.Aiming ? Mathf.Asin(Mathf.Clamp(local.y,-1,1))*Mathf.Rad2Deg :
                 2.2f+1.35f*Mathf.Sin(phase*.71f+f.Phase*9);
-            bool heavyTurret=role==Role.Tank;
-            v.Elevation=f.Placed ? Mathf.MoveTowards(v.Elevation,lift,dt*26) : lift;
+            var gun=v.Spec.Gun;
+            v.Elevation=f.Placed ? Mathf.MoveTowards(v.Elevation,lift,dt*gun.Elevation) : lift;
             v.Turret.localRotation=Quaternion.Euler(0,v.Yaw,0);
             v.Cradle.localRotation=Quaternion.Euler(v.Elevation,0,0);
             float stroke=0;
@@ -766,9 +737,8 @@ namespace Siltline
             {
                 tick=pose.ActionUntil-Person.FireGestureTicks;
                 float elapsed=(game.Ticks-tick+tickFraction)*Skirmish.Step;
-                float t=Mathf.Clamp01(elapsed/(heavyTurret ? .56f : .24f));
-                float travel=heavyTurret ? .49f : role==Role.IFV ? .26f : .145f;
-                stroke=travel*Mathf.SmoothStep(0,1,t/.09f)*(1-Mathf.SmoothStep(0,1,(t-.09f)/.91f));
+                float t=Mathf.Clamp01(elapsed/gun.RecoverySeconds);
+                stroke=gun.Recoil*Mathf.SmoothStep(0,1,t/.09f)*(1-Mathf.SmoothStep(0,1,(t-.09f)/.91f));
             }
             v.Recoil(tick,stroke);
         }
@@ -1051,9 +1021,8 @@ namespace Siltline
             float arc=turn*v.Track;
             var run=new Vector2(travel-arc,travel+arc);
             v.Roll=Wrap(v.Roll-run*(Mathf.Rad2Deg/v.Radius),360);
-            v.Run=Wrap(v.Run+run,v.LeftRun?.Length ?? v.Pitch);
-            if (v.LeftRun!=null || v.Cab)
-                v.EndRoll=Wrap(v.EndRoll-run*(Mathf.Rad2Deg/(v.LeftRun?.Radius ?? .472f)),360);
+            v.Run=Wrap(v.Run+run,v.LeftRun.Length);
+            v.EndRoll=Wrap(v.EndRoll-run*(Mathf.Rad2Deg/v.LeftRun.Radius),360);
             v.TracksDirty=true;
 
             static Vector2 Wrap(Vector2 value,float length) =>
@@ -1108,38 +1077,12 @@ namespace Siltline
 
         void DrawTracks(VehicleRig v)
         {
-            if (v.Hubs.Length==0 || detailForward==Vector3.zero) return;
-            if (v.LeftRun!=null)
-            {
-                if (!v.TracksDirty) return;
-                v.LeftRun.Seat(game.Map,v.Body);
-                v.RightRun.Seat(game.Map,v.Body);
-                v.LeftRun.Draw(v.Run.x,v.Roll.x,v.EndRoll.x);
-                v.RightRun.Draw(v.Run.y,v.Roll.y,v.EndRoll.y);
-                v.TracksDirty=false;
-                return;
-            }
-            // Shared axle meshes show the near side, even on a paused camera turn.
-            bool minus=Vector3.Dot(v.Body.right,detailForward)>0;
-            if (!v.TracksDirty && v.ShowingNegativeSide==minus) return;
-            v.ShowingNegativeSide=minus;
-            var wheel=Quaternion.Euler(minus ? v.Roll.x : v.Roll.y,0,0);
-            var end=v.Cab ? Quaternion.Euler(minus ? v.EndRoll.x : v.EndRoll.y,0,0) : wheel;
-            foreach (var hub in v.Hubs)
-                hub.localRotation=v.Cab && Mathf.Abs(hub.localPosition.z)>v.Rear-.1f ? end : wheel;
-            if (!v.TracksDirty) return;
+            if (v.LeftRun==null || detailForward==Vector3.zero || !v.TracksDirty) return;
+            v.LeftRun.Seat(game.Map,v.Body);
+            v.RightRun.Seat(game.Map,v.Body);
+            v.LeftRun.Draw(v.Run.x,v.Roll.x,v.EndRoll.x);
+            v.RightRun.Draw(v.Run.y,v.Roll.y,v.EndRoll.y);
             v.TracksDirty=false;
-            Slide(v.LeftBelt);
-            Slide(v.RightBelt);
-
-            void Slide(Transform belt)
-            {
-                var point=belt.localPosition;
-                // Both detail belts are authored at zero travel.
-                float run=point.x<0 ? v.Run.x : v.Run.y;
-                point.z=run>v.Pitch*.5f ? run-v.Pitch : run;
-                belt.localPosition=point;
-            }
         }
     }
 }

@@ -127,13 +127,10 @@ namespace Siltline
         static readonly int PowderWeight = Shader.PropertyToID("_PowderWeight");
         static readonly int ContactWeight = Shader.PropertyToID("_ContactWeight");
         static readonly Vector4 cutBlend=new(.045f,.46f,0,0);
-        static readonly int NorthWake = Shader.PropertyToID("_NorthWake");
-        static readonly int SouthWake = Shader.PropertyToID("_SouthWake");
         static readonly int OuterRipple = Shader.PropertyToID("_OuterRipple");
         static readonly int InnerRipple = Shader.PropertyToID("_InnerRipple");
         readonly List<(Transform rotor,Quaternion bearing)> mills = new List<(Transform,Quaternion)>();
         readonly Transform outerSwan, innerSwan;
-        readonly Transform northBoat, southBoat;
         readonly Mesh channel;
         int renderedCuts, renderedClearings;
         Texture2D clearedCrowns;
@@ -179,7 +176,7 @@ namespace Siltline
         {
             public readonly Mesh Mesh, Far, Crown;
             public readonly Material Material;
-            public readonly bool Grass, Tree, Brush, Floating;
+            public readonly bool Grass, Tree, Brush;
             public bool InRange(float detail) => (!Grass || detail<=GrassLimit) && (!Brush || detail<=BrushLimit);
             public Matrix4x4[] Visible;
             public bool Dirty;
@@ -197,7 +194,6 @@ namespace Siltline
                 Tree=Battlefield.Tree(p.model);
                 Brush=p.model=="Brush";
                 Grass=p.model=="Tuft";
-                Floating=species=="Skiff";
                 Mesh=shape.sharedMesh;
                 Far=Grass ? null : Shape(p.model,suffix+"_LOD1")?.sharedMesh;
                 Crown=Tree ? Shape(p.model,suffix+"_LOD2")?.sharedMesh : null;
@@ -287,10 +283,6 @@ namespace Siltline
             }
             if (map.Layout.Id==District.Frostmill || System.Array.Exists(field.Layout.props,p=>p.model=="Landing"))
             {
-                var boat=Shape("Landing","_Launch");
-                var finish=boat.GetComponent<MeshRenderer>().sharedMaterial;
-                northBoat=MeshObject(boat.sharedMesh,finish,"North river launch",root);
-                southBoat=MeshObject(boat.sharedMesh,finish,"South river launch",root);
                 var swan=Shape("Landmark","_Swan");
                 var feathers=swan.GetComponent<MeshRenderer>().sharedMaterial;
                 outerSwan=MeshObject(swan.sharedMesh,feathers,"Alder swan",root);
@@ -1099,26 +1091,6 @@ namespace Siltline
             crownsChanged=false;
         }
 
-        // Each launch stays in one reach. Smooth the turns at the ends of the
-        // run and derive the bow and wake from the same local channel tangent.
-        void Sail(Transform boat,int wake,float time,float center,float radius,float angle)
-        {
-            float c=Mathf.Cos(angle),s=Mathf.Sin(angle);
-            float z=center+radius*s;
-            var bank=field.Layout.middle;
-            int row=(int)z;
-            float drift=field.Layout.LaunchDrift(z);
-            float x=Mathf.Lerp(bank[row],bank[row+1],z-row)+drift*c;
-            float slope=Mathf.Lerp(bank[row+1]-bank[row-1],bank[row+2]-bank[row],z-row)*.5f;
-            if (field.Layout.Id==District.Frostmill)
-                slope+=c*(field.Layout.LaunchDrift(z+.5f)-field.Layout.LaunchDrift(z-.5f));
-            var heading=new Vector3(slope*radius*c-drift*s,0,radius*c).normalized;
-            boat.SetPositionAndRotation(new Vector3(x,.038f*Mathf.Sin(time*2.45f+z),z),
-                Quaternion.LookRotation(heading)*Quaternion.Euler(1.15f*Mathf.Sin(time*2),0,2.15f*Mathf.Sin(time*1.72f+z)));
-            float strength=Mathf.SmoothStep(.09f,1,Mathf.Abs(c));
-            water.SetVector(wake,new Vector4(x,z,heading.x*strength,heading.z*strength));
-        }
-
         // Nested paths keep the pair apart even as they round the bend.
         void Swim(Transform bird,int ripple,float angle,float radius)
         {
@@ -1274,7 +1246,7 @@ namespace Siltline
                     continue;
                 }
                 var mesh = kind.Far && detail >= FarPlants ? kind.Far : kind.Mesh;
-                if (!kind.Grass && !kind.Brush && !kind.Floating)
+                if (!kind.Grass && !kind.Brush)
                 {
                     Graphics.RenderMeshInstanced(settings, mesh, 0, kind.Visible, total);
                     continue;
@@ -1304,28 +1276,19 @@ namespace Siltline
                         pose.m10*=brushScale; pose.m11*=brushScale; pose.m12*=brushScale;
                         pose.m20*=brushScale; pose.m21*=brushScale; pose.m22*=brushScale;
                     }
-                    if (kind.Floating)
+                    float gust=Gust(phase,pose.m03,pose.m23);
+                    pose.m01+=pose.m11*flex*gust;
+                    pose.m21+=pose.m11*flex*.36f*gust;
+                    if (gusts.Count!=0)
                     {
-                        float wave=phase*2.11f+pose.m23;
-                        pose.m13=.045f*Mathf.Sin(wave);
-                        pose*=Matrix4x4.Rotate(Quaternion.Euler(Mathf.Sin(wave*.7f),0,2.6f*Mathf.Cos(wave)));
-                    }
-                    else
-                    {
-                        float gust=Gust(phase,pose.m03,pose.m23);
-                        pose.m01+=pose.m11*flex*gust;
-                        pose.m21+=pose.m11*flex*.36f*gust;
-                        if (gusts.Count!=0)
-                        {
-                            var root=new Vector2(pose.m03,pose.m23);
-                            Vector2 bend=default;
-                            foreach (var pulse in gusts)
-                                bend+=Deflection(root-pulse.point,(tick-pulse.born)*Skirmish.Step,pulse.radius);
-                            bend=Vector2.ClampMagnitude(bend,1)*(kind.Grass ? .88f : .23f);
-                            pose.m01+=pose.m11*bend.x;
-                            pose.m21+=pose.m11*bend.y;
-                            pose.m11*=1-.55f*bend.sqrMagnitude;
-                        }
+                        var root=new Vector2(pose.m03,pose.m23);
+                        Vector2 bend=default;
+                        foreach (var pulse in gusts)
+                            bend+=Deflection(root-pulse.point,(tick-pulse.born)*Skirmish.Step,pulse.radius);
+                        bend=Vector2.ClampMagnitude(bend,1)*(kind.Grass ? .88f : .23f);
+                        pose.m01+=pose.m11*bend.x;
+                        pose.m21+=pose.m11*bend.y;
+                        pose.m11*=1-.55f*bend.sqrMagnitude;
                     }
                     windBatch[count++]=pose;
                     if (count==windBatch.Length)
@@ -1369,12 +1332,10 @@ namespace Siltline
                 float offset=mill.rotor.position.x;
                 mill.rotor.rotation=mill.bearing*Quaternion.Euler(0,0,phase*25+offset+4*Mathf.Sin(phase+offset));
             }
-            if (northBoat)
+            if (outerSwan)
             {
                 Swim(outerSwan,OuterRipple,phase*.097f,8.6f);
                 Swim(innerSwan,InnerRipple,phase*.097f-.14f,4.8f);
-                Sail(northBoat,NorthWake,phase,150,30,phase*.062f);
-                Sail(southBoat,SouthWake,phase,75,21,phase*.078f+2.65f);
             }
         }
 

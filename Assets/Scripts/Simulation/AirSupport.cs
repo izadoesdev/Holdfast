@@ -8,10 +8,10 @@ namespace Siltline
     internal struct Sortie
     {
         internal const string Name="Reaper Drone";
-        internal const int Price=4*DeliverySchedule.Stores, Seconds=90, Duration=Seconds*Production.TicksPerSecond;
-        internal const int TravelSeconds=30, Travel=TravelSeconds*Production.TicksPerSecond;
-        internal const int RefitSeconds=120, Refit=RefitSeconds*Production.TicksPerSecond;
-        internal const int Delay=3*Production.TicksPerSecond;
+        internal const int Price=VehicleLibrary.ReaperPrice, Seconds=VehicleLibrary.ReaperStationSeconds, Duration=Seconds*Production.TicksPerSecond;
+        internal const int TravelSeconds=VehicleLibrary.ReaperTravelSeconds, Travel=TravelSeconds*Production.TicksPerSecond;
+        internal const int RefitSeconds=VehicleLibrary.ReaperRefitSeconds, Refit=RefitSeconds*Production.TicksPerSecond;
+        internal const int Delay=VehicleLibrary.ReaperStrikeSeconds*Production.TicksPerSecond;
         internal int Ticket, End, Contact, Impact, ReadyAt;
         internal Vector2 Station;
         internal AirStrike Strike;

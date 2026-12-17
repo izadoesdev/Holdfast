@@ -485,7 +485,8 @@ namespace Siltline
             if ((uint)index>=news.Length || index==NewsIndex) return;
             NewsIndex=index;
             // The bus shares its slot with the motor pool on the standard sheet.
-            UsePortraits(Game.Own.FreeTowns || news[index].picture==Picture(Profile.FieldBus));
+            int picture=news[index].picture;
+            UsePortraits(picture==Picture(Profile.FieldBus) || Game.Own.FreeTowns && picture!=Picture(Role.Workshop));
         }
 
         internal void MoveNews(int step) => SelectNews((NewsIndex+step+news.Length)%news.Length);
@@ -994,7 +995,7 @@ namespace Siltline
                 Faction.Union => ("Stocked posts speed up","building. Each depot","adds a unit slot."),
                 Faction.Frontier => ("Park a loaded truck","off road for first aid","and radio coverage."),
                 _ when play.Setup.Towns => ("Rebels start with extra","volunteers and a pickup.","Ring bells to recruit."),
-                _ => ("Rebels get a pickup,","faster conversions and","one tank per battle.")
+                _ => ("Rebels get a pickup","and faster conversions.","AT teams fight tanks.")
             };
             Text(first,box.x+10,box.y+44,16,copy,max:box.width-20);
             Text(second,box.x+10,box.y+63,16,copy,max:box.width-20);

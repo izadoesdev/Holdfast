@@ -289,16 +289,44 @@ namespace Siltline.Editor
             Require(game.Prebuild(Works.Research)!=null,"Missing district lab");
             foreach (var node in ResearchNode.Tree) f.ResearchPoints+=node.Cost;
             int points=f.ResearchPoints;
-            Require(game.PlanResearch(Tech.Reaper)!=null && f.ActiveStudy==null && f.PlannedStudies.Count==0 &&
-                f.ResearchPoints==points,"Restricted study queued its prerequisites or spent points");
+            foreach (var tech in new[]{Tech.Reaper,Tech.Snipers,Tech.Rangers,Tech.Patrol,Tech.Mortars,Tech.Tanks,
+                Tech.AFV,Tech.IFV,Tech.FieldStores,Tech.Ambulances,Tech.Transport,Tech.Workshops,Tech.ToolCarts,Tech.PowerTools})
+                Require(game.PlanResearch(tech)!=null && game.Research(tech)!=null && f.ActiveStudy==null &&
+                    f.PlannedStudies.Count==0 && f.ResearchPoints==points,"District spent points or queued "+tech);
+            var plan=f.StudyPlan(Tech.Sweep);
+            Require(game.PlanResearch(Tech.Sweep)==null && f.ActiveStudy?.Id==Tech.Drones &&
+                game.PlanResearch(Tech.Fieldcraft)==null && f.PlannedStudies.Count==2 &&
+                game.PrioritizeStudy(Tech.Fieldcraft)==null && game.RemoveStudy(Tech.Fieldcraft)==null,
+                "Survey crew training lost its shared prerequisite");
+            for (int i=0;i<plan.Work*Production.TicksPerSecond;i++) f.AdvanceResearch();
+            Require(f.Learned(Tech.Sweep) && f.CanRecruit(Role.Drone) && !f.Learned(Tech.Snipers) &&
+                f.ActiveStudy==null && f.PlannedStudies.Count==0,"District drone path disagreed with forecast");
             Require(game.SetAutoResearch(true)==null,"District Auto did not start");
             for (int i=0;i<ResearchNode.Tree.Length && f.ActiveStudy!=null;i++)
                 for (int left=f.StudyTicksLeft;left>0;left--) f.AdvanceResearch();
-            Require(f.ResearchComplete && f.CompletedStudies==ResearchNode.Tree.Length-1 &&
-                !f.AutoResearch && f.ActiveStudy==null && game.SetAutoResearch(true)!=null,
+            Require(f.ResearchComplete && !f.AutoResearch && f.ActiveStudy==null && game.SetAutoResearch(true)!=null,
                 "District Auto did not finish the available studies");
-            Require(f.CanRecruit(Role.Drone) && f.Learned(Tech.Sweep) && !f.Learned(Tech.Reaper) &&
-                game.Research(Tech.Reaper)!=null,"District research granted a flight or lost Survey crew");
+            Require(f.Learned(Tech.Fieldcraft) && f.Learned(Tech.MobileRelay) && f.Learned(Tech.CrewTraining) &&
+                f.Learned(Tech.Replacements) && f.Learned(Tech.Prefab) && f.Learned(Tech.Dispensary) &&
+                !f.Learned(Tech.Reaper),"District research dropped shared upgrades or granted a flight");
+            f.Personnel=30;
+            f.Supplies=500;
+            foreach (var model in Profile.Orders)
+            {
+                bool excluded=model.Family is Role.Mortar or Role.Specialist or Role.Sniper or Role.Tank or
+                    Role.IFV or Role.AFV or Role.Ambulance or Role.Workshop;
+                if (excluded)
+                {
+                    uint before=game.LanFingerprint();
+                    Require(!f.CanRecruit(model.Family) && game.Enqueue(model)!=null && game.LanFingerprint()==before,
+                        "Restricted district order accepted or charged for "+model.Name);
+                }
+                else
+                {
+                    Require(game.Enqueue(model)==null && f.Queue[0].Stats==model,"Missing district order "+model.Name);
+                    game.CancelProduction(0);
+                }
+            }
         }
 
         static void CounterOpening(Vale vale)

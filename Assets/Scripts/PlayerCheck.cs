@@ -307,11 +307,21 @@ namespace Siltline
             var enemy=(game.Rival.Sites[0].Position-game.Company.Sites[0].Position).normalized;
             Require(Vector2.Dot(heading,enemy)>.99999f ? null :
                 $"{game.Map.Layout.Name} opening camera faces {heading}, expected {enemy}");
+            CheckOpeningRoster(game);
+        }
+
+        internal static void CheckOpeningRoster(Skirmish game)
+        {
             foreach (int side in new[]{1,-1})
             {
                 var units=game.Sections(side);
-                Require(units.Count==(game.Rules.Towns ? 4 : 3) && units[^1].Role==Role.Hauler && units[0].Role==Role.Engineer &&
-                    units[1].Role==Role.Mole && (!game.Rules.Towns || units[2].Role==Role.Line)
+                bool free=game.Of(side).FreeTowns;
+                int truck=game.Rules.Towns ? 3 : 2;
+                int count=truck+1;
+                if (free) count+=game.Rules.Towns ? 2 : 1;
+                Require(units.Count==count && units[truck].Role==Role.Hauler && units[0].Role==Role.Engineer &&
+                    units[1].Role==Role.Mole && (!game.Rules.Towns || units[2].Role==Role.Line) &&
+                    (!free || units[^1].Role==Role.Warden && (!game.Rules.Towns || units[^2].Role==Role.Line))
                     ? null : $"Incorrect starting roster on {game.Map.Layout.Name} for side {side}");
             }
         }
@@ -416,14 +426,9 @@ namespace Siltline
                 {
                     for (int x=75;x<=80;x++)
                         Require(district.Bed(new Vector2(x,row))<Vale.WharfDeck-.05f ? null : "Snow intersects pier");
-                    // Leave room for the bow on the bend into the harbor.
-                    if (Mathf.Abs(row-Vale.Quay.y)<=5)
-                        Require(district.Layout.middle[row]+district.Layout.LaunchDrift(row)+1.6f<Vale.Quay.x-Vale.CraneReach-1.5f
-                            ? null : "Launch route intersects mooring");
                 }
                 field.Rig.Center(Vale.Quay);
                 var cargo=GameObject.Find("Quay cargo").transform;
-                var lighter=GameObject.Find("Timber lighter").transform;
                 var cable=GameObject.Find("Quay cable").transform;
                 var carA=GameObject.Find("Ridge car 1").transform;
                 var carB=GameObject.Find("Ridge car 2").transform;
@@ -432,11 +437,10 @@ namespace Siltline
                 field.Act(Action.Pause);
                 yield return null;
                 var frozen=cargo.position;
-                var moored=lighter.position;
                 var heldA=carA.position;
                 var heldB=carB.position;
                 for (int i=0;i<10;i++) yield return null;
-                Require(field.Paused && frozen==cargo.position && moored==lighter.position ? null : "Quay moved on pause");
+                Require(field.Paused && frozen==cargo.position ? null : "Quay moved on pause");
                 Require(heldA==carA.position && heldB==carB.position ? null : "Ridge lift moved on pause");
                 field.Act(Action.Pause);
                 field.Act(Action.Speed);
@@ -447,7 +451,7 @@ namespace Siltline
                     var load=cargo.position;
                     Require((load.Ground()-Vale.Quay).magnitude>4.3f &&
                         (load.Ground()-cable.position.Ground()).sqrMagnitude<.001f &&
-                        load.y>lighter.position.y+.65f ? null : "Detached or submerged cargo");
+                        load.y>=Vale.WharfDeck-.001f ? null : "Detached cargo or load below deck");
                     if (!raised && load.y>3.8f && load.x>74)
                     {
                         raised=true;
@@ -684,7 +688,7 @@ namespace Siltline
             if (Flag("-check-free"))
             {
                 yield return FreeTownsChecks(field,hud,lens,target);
-                Passed("Headless check passed: district support, volunteer call and four delivery routes");
+                Passed("Headless check passed: district support, volunteer call, road and rail deliveries");
                 Application.Quit();
                 yield break;
             }
@@ -1413,7 +1417,7 @@ namespace Siltline
                 {
                     foreach (var root in f.StudyOptions)
                     {
-                        if (root.Requires!=null) continue;
+                        if (f.Prerequisite(root)!=null) continue;
                         yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)root.Id));
                         foreach (var item in ResearchNode.Tree)
                         {
@@ -2147,7 +2151,7 @@ namespace Siltline
                 Require(hud.SupportPoint(group)==team.LastDroneReport?.Position ? null : "Drone report moved");
                 Point(mouse,new Vector2(780,380));
                 for (int i=0;i<45;i++) yield return null;
-                Require(field.Rig.Span>Skirmish.DroneRadius && game.DronePose(group,1,out air) &&
+                Require(field.Rig.Span>VehicleLibrary.DroneRadius && game.DronePose(group,1,out air) &&
                     Vector2.Distance(air.Ground(),field.Rig.Focus)<30 ? null : "Find drone lost the patrol");
                 Save(lens,target,"DronePatrol");
                 var cameraHome=lens.transform.position;
@@ -2157,7 +2161,7 @@ namespace Siltline
                 Save(lens,target,"DroneFlight");
                 lens.orthographicSize=span;
                 lens.transform.position=cameraHome;
-                yield return Reach(group,air.Ground(),Skirmish.DroneRadius);
+                yield return Reach(group,air.Ground(),VehicleLibrary.DroneRadius);
                 Require(game.Move(group,game.Map.Yard) ? null : "Drone team refused movement");
                 for (int i=0;i<60 && group.Scouting;i++) yield return null;
                 Require(!group.Scouting ? null : "Drone kept scouting after recall");
@@ -2509,7 +2513,7 @@ namespace Siltline
             yield return Leg("river",150,() => rig.Frame(river));
             yield return Leg("home",120,() => rig.Frame(home));
             // The rest of the district, close up: one look at each kind of
-            // scenery, crop and building (glasshouses, mills, launches, the new
+            // scenery, crop and building (glasshouses, mills, landings, the new
             // villages), near enough for shadows, so each is drawn once.
             var kinds=new System.Collections.Generic.HashSet<string>();
             foreach (var prop in game.Map.Layout.props)
@@ -5796,7 +5800,7 @@ namespace Siltline
             yield return PressKey(UnityEngine.InputSystem.Key.Enter);
             Require(field.AirSelection==truck.Key && !hud.HasPanelControl(Action.AirStrike,truck.Key) &&
                 game.Own.Air.Strike==AirStrike.Ready ? null : "Enter accepted an off-screen contact");
-            truck.Previous=truck.Position=station+Vector2.right*(Skirmish.DroneRadius+10);
+            truck.Previous=truck.Position=station+Vector2.right*(VehicleLibrary.DroneRadius+10);
             yield return null;
             Require(field.AirSelection<0 && field.View.DisplayedAlpha(truck.Key,out _)==0 ?
                 null : "Lost contact lingered while paused");

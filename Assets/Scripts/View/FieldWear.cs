@@ -155,12 +155,7 @@ namespace Siltline
                     return;
                 }
 
-                // Direct sight can precede the first camera visit and rig binding.
-                if (track==0)
-                {
-                    track=AxleLayout.For(profile).HalfTrack;
-                    if (track==0) track=VehicleRig.BeltGauge(profile.Model);
-                }
+                if (track==0) track=VehicleLibrary.For(profile,Faction.Union).HalfTrack;
                 var side=Vector2.Perpendicular(pose.Facing)*track;
                 var turn=Vector2.Perpendicular(pose.Facing-facing)*track;
                 facing=pose.Facing;
@@ -254,8 +249,6 @@ namespace Siltline
                 else if (rig.LeftRun!=null && (joint.name.Contains("_Roll") || joint.name.Contains("_Arm") ||
                     joint.name.Contains("_Drive") || joint.name.Contains("_Idler") || joint.name.Contains("_Belt") ||
                     joint.name.Contains("_Pad"))) parts[i]=joint.localPosition.x<0 ? WearPart.Left : WearPart.Right;
-                else if (joint==rig.LeftBelt) parts[i]=WearPart.Left;
-                else if (joint==rig.RightBelt) parts[i]=WearPart.Right;
                 else if (System.Array.IndexOf(rig.Hubs,joint)>=0) parts[i]=WearPart.Axle;
                 else if (joint==rig.Bucket) parts[i]=WearPart.Bucket;
                 else if (joint==rig.Cargo) parts[i]=WearPart.Cargo;

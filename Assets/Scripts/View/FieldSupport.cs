@@ -11,7 +11,7 @@ namespace Siltline
         string Metres(float distance) => Phrase("{0} m",Mathf.RoundToInt(distance));
         static readonly string missionReach=$"{Skirmish.MortarMinimum:0}–{Skirmish.MortarMaximum:0} m";
         static readonly string mortarOuter=$"{Skirmish.MortarMaximum:0} m";
-        static readonly string droneView=$"{Skirmish.DroneRadius:0} m";
+        static readonly string droneView=$"{VehicleLibrary.DroneRadius:0} m";
         static readonly string DroneReach=$"{droneView} radius";
         const string DistrictReach="In range outside the red ring";
 
@@ -196,7 +196,7 @@ namespace Siltline
             if (!map) Project(aircraft,out air);
             if (g.Scouting)
             {
-                var arc=SupportRing(bounds,map,aircraft.Ground(),Skirmish.DroneRadius,ice);
+                var arc=SupportRing(bounds,map,aircraft.Ground(),VehicleLibrary.DroneRadius,ice);
                 RangeCaption(bounds,map,arc,"View ",droneView,droneView,ice);
             }
             if (g.FlightState!=DroneState.Recalling)

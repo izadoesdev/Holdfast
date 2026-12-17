@@ -245,56 +245,6 @@ def warehouse():
     return m
 
 
-def dock():
-    m = Model("FreeDock")
-    for x in (-5, -2, 2, 5):
-        for z in (-4.5, 0, 4.5):
-            m.pipe((x, 0, z), (x, 1.21, z), .29, "log", cap="wood")
-        m.block((x, .62, 0), (.36, .37, 10), "log")
-    for i in range(22):
-        m.block((0, .9, (i-10.5)*.45), (10.6, .25, .438), "wood" if i%4 else "plank")
-    # Pivoting timber derrick with a suspended crate.
-    m.pipe((2, 1, 1), (2, 7, 1), .28, "log")
-    m.bar((2, 1.6, 1), (2, 6, -4.3), .31, .33, "yellow")
-    m.tube([(2, 1, 4.4), (2, 7, 1), (2, 6, -4.3), (2, 3, -4.3)], .058, "coal")
-    for s in (-1, 1):
-        m.bar((2, 3, -4.3), (2+s*.72, 2.46, -4.3), .08, .08, "rope")
-        m.bar((2, 4.7, 1), (2+s*2.3, 1, 1), .19, .2, "log")
-    m.block((2, 1.85, -4.3), (1.5, 1.27, 1.27), "crate", .05)
-    m.block((-2.63, 2.5, 2.25), (4.3, 3, 3.5), "plank", front="vent")
-    gable(m, -2.63, 2.25, 4.3, 3.5, 4, .92, "rust")
-    sign(m, -3.84, 3.18, .5)
-    return m
-
-
-def airstrip():
-    m = Model("FreeAirstrip")
-    m.block((0, .06, -5), (21, .12, 9), "crete", .4)
-    for x in (-7, 7):
-        m.block((x, .127, -6.6), (.13, .02, 5.5), "yellow")
-    # Barrel vault, sliding door leaves pulled back from the dark opening.
-    m.block((-2, 1.85, 2), (16, 3.7, 12), "steel", front="night")
-    for i in range(12):
-        a, b = pi*i/12, pi*(i+1)/12
-        x0, x1 = -2+8*cos(a), -2+8*cos(b)
-        y0, y1 = 3.7+4*sin(a), 3.7+4*sin(b)
-        m.bar((x0, y0, 2), (x1, y1, 2), .22, 12.5, "zinc" if i%5 else "roof")
-        for z in (-4.12, 8.12):
-            m.bar((x0, y0, z), (x1, y1, z), .34, .34, "alloy")
-    # Close the vault with a half-ellipse swept down the length of the hangar.
-    m.sweep([[(-2+8*cos(i*pi/12), 3.7+4*sin(i*pi/12), z) for i in range(13)]
-             for z in (8, -4)], "steel", "glass")
-    for x in (-8.3, 4.3):
-        m.block((x, 1.9, -4.14), (3.4, 3.64, .21), "olive")
-        for i in range(-2, 3):
-            m.block((x+i*.65, 1.9, -4.27), (.08, 3.61, .09), "steel")
-    m.block((-2, 3.72, -4.21), (16.4, .28, .34), "rust")
-    hut(m, 8.2, 1.5, 4, 6)
-    m.block((8.2, 4.06, 1.5), (3.75, 1.78, 3.9), "glass", .28)
-    m.block((8.2, 5, 1.5), (4.26, .21, 4.45), "roof")
-    return m
-
-
 def weather_station():
     m = Model("FreeWeatherStation")
     hut(m, -1.7, 1)
@@ -361,6 +311,6 @@ def generator_shed():
 
 def models():
     for build in (sawmill, factory, cooperative, scrapyard, construction_yard, rail_depot,
-                  substation, pumping_station, fuel_station, warehouse, dock, airstrip,
+                  substation, pumping_station, fuel_station, warehouse,
                   weather_station, farmhouse, generator_shed):
         yield build()

@@ -343,7 +343,7 @@ namespace Siltline
                 if (direct)
                 {
                     // The guest books a train after the opening truck has set out.
-                    var train=Array.Find(DistrictAid.All,a=>a.Model=="Passenger");
+                    var train=DistrictAid.Passenger;
                     yield return Until(()=>game.Inbound.BookingDelivery==2,"first dispatch");
                     if (!host) Require(field.Order(new BattleOrder(Request.BookAid,value:train.Id){Ticket=2}).Error);
                     yield return Until(()=>game.Company.BookedAid==train,"shared aid booking");

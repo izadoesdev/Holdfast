@@ -281,10 +281,27 @@ namespace Siltline.Editor
             var game=new Skirmish(Vale.Load());
             var team=game.StageCheck(1,Role.Drone,game.Map.Layout.home+Vector2.right*25);
             var group=game.Groups[team.Id];
+            float height=VehicleLibrary.DroneReleaseHeight;
+            void CheckTransfer(bool rising)
+            {
+                Require(game.DronePose(group,1,out var pose),"Drone vanished during transfer");
+                float next=pose.y-game.Map.Elevation(pose.Ground());
+                float rise=rising ? next-height : height-next;
+                Require(rise>=-.001f && rise<=6*Skirmish.Step+.001f,"Drone reversed or jumped vertically");
+                height=next;
+            }
             game.Tick();
             Require(group.Activity=="Launching" && !group.Scouting,"Scouted before takeoff");
-            for (int i=1;i<80;i++) game.Tick();
-            Require(group.Activity=="Scouting","Idle team did not launch");
+            float firstTurns=team.RotorTurns-team.PreviousRotorTurns;
+            for (int i=1;i<80;i++)
+            {
+                CheckTransfer(true);
+                game.Tick();
+            }
+            float cruiseTurns=team.RotorTurns-team.PreviousRotorTurns;
+            Require(group.Activity=="Scouting" && Mathf.Abs(height-VehicleLibrary.DroneHeight)<.001f,
+                "Idle team did not reach the survey height");
+            Require(firstTurns>0 && firstTurns<cruiseTurns && cruiseTurns>1,"Rotors did not spin up");
             var corner=new Vector2(2,2);
             var previous=game.DroneLoop(corner,0);
             for (int i=1;i<=64;i++)
@@ -321,13 +338,17 @@ namespace Siltline.Editor
             Require(group.FlightState==DroneState.Recalling && game.DronePose(group,0,out var previousPose) &&
                 (previousPose-start).sqrMagnitude<.001f,"Recall jumped between frames");
             Require(!group.Scouting && !game.DroneSees(team,visitor.Leader),"Drone kept scouting after recall");
-            bool moved=false;
+            bool moved=false, landed=false;
             for (int i=0;i<600 && !group.Scouting;i++)
             {
+                if (group.FlightState==DroneState.Recalling) CheckTransfer(false);
                 game.Tick();
+                if (team.Flight==0 && team.PreviousFlight>0)
+                    landed=Mathf.Abs(height-VehicleLibrary.DroneReleaseHeight)<.05f && !game.DronePose(group,1,out _) &&
+                        team.RotorTurns-team.PreviousRotorTurns<cruiseTurns;
                 moved |= team.Leader.Walking;
             }
-            Require(moved && group.Scouting,"Team failed to move and resume scouting");
+            Require(landed && moved && group.Scouting,"Team failed to land, move and resume scouting");
 
             var first=CheckDroneRange();
             var second=CheckDroneRange();
@@ -345,14 +366,15 @@ namespace Siltline.Editor
             for (int i=0;i<80;i++) game.Tick();
             game.AdvancePoseClock(); // Refresh the spatial index without moving the drone.
             var point=team.DronePoint;
-            float reach=Skirmish.DroneRadius-.5f;
+            Require(Vector2.Dot(team.DroneLean,team.Position-point)>0,"Drone banked away from its orbit");
+            float reach=VehicleLibrary.DroneRadius-.5f;
             Require(reach>96,"Drone edge still inside the old scouting radius");
             var people=game.StageCheck(-1,Role.Medic,point).People;
             var edge=people[0];
             var outside=people[1];
             var hidden=people[2];
             edge.Position=point+Vector2.up*reach;
-            outside.Position=point+Vector2.up*(Skirmish.DroneRadius+.5f);
+            outside.Position=point+Vector2.up*(VehicleLibrary.DroneRadius+.5f);
             hidden.Position=point+Vector2.left*reach;
             foreach (var p in people)
                 Require(game.Map.Routes.Free(p.Position,Travel.Foot),"Drone range fixture needs open ground");
@@ -462,16 +484,17 @@ namespace Siltline.Editor
 
                 var district=new Skirmish(vale,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Faction.FreeTowns));
                 match.SetValue(field,district);
-                var pair=Profile.Roster[(int)Role.Sniper];
-                var warden=hud.MemberJob(pair.Member(0));
-                var volunteer=hud.MemberJob(pair.Member(1));
+                var team=Profile.Roster[(int)Role.AntiArmor];
+                var guard=hud.MemberJob(team.Member(1));
+                var volunteer=hud.MemberJob(team.Member(2));
                 foreach (var side in new[]{1,-1,1})
                 {
                     district.Viewer=side;
-                    string first=hud.MemberJob(pair.Member(0)),second=hud.MemberJob(pair.Member(1));
-                    string offer=hud.UnitDescription(pair);
-                    Require(first!=second && offer.Contains(first) && offer.Contains(second) &&
-                        (first==warden)==district.Own.FreeTowns && (second==volunteer)==district.Own.FreeTowns,
+                    string first=hud.MemberJob(team.Member(1)),second=hud.MemberJob(team.Member(2));
+                    string offer=hud.UnitDescription(team);
+                    Require(first!=second && offer.Contains(first,StringComparison.OrdinalIgnoreCase) &&
+                        offer.Contains(second,StringComparison.OrdinalIgnoreCase) &&
+                        (first==guard)==district.Own.FreeTowns && (second==volunteer)==district.Own.FreeTowns,
                         "Mixed squad offer and individual roles disagreed after changing seats");
                 }
             }
@@ -985,7 +1008,8 @@ namespace Siltline.Editor
         {
             // The shortest drawer leaves 228 units between tabs and production.
             foreach (var (count,infantry,plans,flight) in new[] { (3,false,true,false), (4,false,true,false),
-                (8,true,false,false), (10,true,false,false), (5,false,false,false), (4,false,false,true) })
+                (8,true,false,false), (7,true,false,false), (5,false,false,false), (4,false,false,true),
+                (2,false,false,false), (3,false,false,false) })
             foreach (float height in new[]{228f,266f,423f,662f})
             foreach (float scale in new[]{.5f,.58f,.75f,1f,1.4f})
             {

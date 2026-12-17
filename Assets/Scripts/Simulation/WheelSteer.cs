@@ -3,18 +3,13 @@ using UnityEngine;
 namespace Siltline
 {
     // Metres from the model origin to its front axle and fixed bogie.
-    // Art/machines.py places the wheel pivots. VehicleChecks verifies both
-    // liveries against those transforms without loading meshes in simulation.
-    internal readonly struct AxleLayout
+    // The art check verifies the baked wheel pivots against the simulation.
+    public readonly struct AxleLayout
     {
-        internal readonly float Rear, Wheelbase, HalfTrack, Radius, MaxRack;
-        internal static readonly AxleLayout Truck=new(2.736f,(1.556f+3.019f)*.5f,1.035f);
-        static readonly AxleLayout carrier=new(1.7f,1.58f,1.069f);
-        static readonly AxleLayout van=new(1.505f,1.468f,.924f);
-        static readonly AxleLayout workshop=new(1.99f,1.85f,.987f);
-        static readonly AxleLayout relay=new(1.68f,(.48f+1.79f)*.5f,1.052f);
+        public readonly float Rear, Wheelbase, HalfTrack, Radius, MaxRack;
+        internal static AxleLayout Truck => VehicleLibrary.Truck;
 
-        AxleLayout(float front,float rear,float halfTrack)
+        internal AxleLayout(float front,float rear,float halfTrack)
         {
             Rear=rear;
             Wheelbase=front+rear;
@@ -25,29 +20,21 @@ namespace Siltline
             MaxRack=Mathf.Atan(Wheelbase/Radius)*Mathf.Rad2Deg;
         }
 
-        internal static AxleLayout For(Profile model) => model.Family switch
-        {
-            Role.Hauler=>Truck,
-            Role.Warden=>carrier,
-            Role.AFV=>relay,
-            Role.Ambulance=>van,
-            Role.Workshop=>workshop,
-            _=>default
-        };
+        internal static AxleLayout For(Profile model) => model.Human ? default :
+            VehicleLibrary.For(model,Faction.Union).Axles;
     }
 
     // Wheeled vehicles share one motor. Speed is unsigned, the gear determines
     // travel, and the steering rack can only change heading as the tyres roll.
     internal struct WheelSteer
     {
-        const float Acceleration=2.25f, CornerAcceleration=2.6f;
+        const float Acceleration=VehicleLibrary.WheelThrust, CornerAcceleration=VehicleLibrary.CornerAcceleration;
         // More freight slows the launch and extends the planned stop.
         // The emergency brake and the speed governor are independent.
         static float Thrust(RoadUser driver) => driver?.TruckLoad is float load
-            ? 2.55f/(1+.35f*load) : Acceleration;
+            ? VehicleLibrary.TruckAcceleration(load) : Acceleration;
 
-        internal static float TruckBrake(float load) => 3.25f/(1+.12f*load);
-        internal const float RackRate=117;
+        internal const float RackRate=VehicleLibrary.RackRate;
         internal float Rack { get; private set; }
         internal static float TruckRadius => AxleLayout.Truck.Radius;
         internal enum Result { Rolled, Held, Blocked }
@@ -268,7 +255,7 @@ namespace Siltline
                 }
             }
             if (shift) limit=0;
-            float nextSpeed=RoadUser.ChangeSpeed(speed,limit,Thrust(driver),pace<.6f ? 8.5f : shift ? 2*brake : brake);
+            float nextSpeed=RoadUser.ChangeSpeed(speed,limit,Thrust(driver),pace<.6f ? VehicleLibrary.EmergencyBrake : shift ? 2*brake : brake);
             speed=driver!=null ? driver.CheckSpeed(speed,nextSpeed,brake) : nextSpeed;
             // Brake in the old gear. Traffic can check the other end only
             // after it sees the new gear on the next tick.

@@ -117,7 +117,8 @@ namespace Siltline.Editor
             Delivery();
             AmbulanceArrival();
             Engineering(vale,field);
-            ResearchPriorities(vale,field);
+            ResearchPriorities(vale,field,Faction.Frontier);
+            ResearchPriorities(vale,field,Faction.FreeTowns);
             Reinforcements(vale,field);
             NormalProgression(vale);
             HoldoutAssault(vale);
@@ -1370,9 +1371,9 @@ namespace Siltline.Editor
                 "Engineering should upgrade the existing crew without a duplicate role");
         }
 
-        static void ResearchPriorities(Vale vale,Battlefield field)
+        static void ResearchPriorities(Vale vale,Battlefield field,Faction faction)
         {
-            var own=new Force(-1,vale.home,"Test",0) { Supplies=300, Personnel=20 };
+            var own=new Force(-1,vale.home,"Test",0,faction:faction) { Supplies=300, Personnel=20 };
             own.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
             var desk=new CommandPost();
             Register(desk,field,Role.Engineer,vale.home,1);
@@ -1404,6 +1405,17 @@ namespace Siltline.Editor
             ai.Think(desk,1);
             Require(Wants(Role.AntiArmor),"Researched team was never ordered");
             LauncherLoss(own,vale,field);
+
+            if (own.FreeTowns)
+            {
+                Skirmish.StudyForCheck(own,Role.Warden);
+                own.ResearchPoints=ResearchNode.For(Tech.Drones).Cost;
+                ai.Think(desk,1);
+                Require(ai.Orders.Exists(d=>d.Kind==Directive.Study && d.Tech==Tech.Drones) &&
+                    !ai.Orders.Exists(d=>d.Kind==Directive.Recruit && !own.Offers(d.Role)),
+                    "District commander waited for unavailable armor instead of researching survey crews");
+                return;
+            }
 
             // Continued sightings should keep the commander saving for the
             // armor path. Only its working lab earns points from here on.

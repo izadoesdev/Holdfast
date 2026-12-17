@@ -1701,7 +1701,7 @@ namespace Siltline
             else if (driver==null || along<=0 || Delayed || along>=5+Mathf.Max(2,closing)*2.4f) return;
 
             float stride=Mathf.Abs(Vector2.Dot(Velocity,Vector2.Perpendicular(sample.Axis)));
-            float pace=Team.Stats.Speed*PersonalPace;
+            float pace=Team.Speed*PersonalPace;
             if (Health==Condition.Injured) pace*=.48f;
             if (Duty==Duty.Carrying) pace*=.53f;
             float speed=Mathf.Max(.65f*pace*Mathf.Abs(lateral),stride);
@@ -1855,7 +1855,7 @@ namespace Siltline
             Facing=Rotate(Facing,Mathf.Clamp(Vector2.SignedAngle(Facing,direction),-9,9));
             // Replans often mean the direct way is already jammed.
             if (!startingOrder) return;
-            float speed=Mathf.Min(1,Team.Stats.Speed)*Headway;
+            float speed=Mathf.Min(1,Team.Speed)*Headway;
             Velocity=Vector2.MoveTowards(Velocity,direction*speed,9*Skirmish.Step);
             var step=Vector2.MoveTowards(Position,footEnd,Velocity.magnitude*Skirmish.Step);
             if ((step-footStart).sqrMagnitude>1 || OutsideHull(step,nav)!=step ||
@@ -2293,7 +2293,7 @@ namespace Siltline
                     tick<alarmUntil && (Team.Overwatch && CanBound || Duty==Duty.SeekingShelter));
             }
             float run=RunEffort;
-            float speed = (Team.Stats.Speed+RunBonus*run)*PersonalPace*(1-Fatigue*.3f);
+            float speed = (Team.Speed+RunBonus*run)*PersonalPace*(1-Fatigue*.3f);
             if (Team.OrderedStance==Stance && CanSetPosture)
                 speed *= Stance==Stance.Prone ? .27f : Stance==Stance.Crouch ? .63f : 1;
             else if (Stance==Stance.Prone && tick<lowUntil && !Pinned)
@@ -2542,12 +2542,12 @@ namespace Siltline
         Vector2? reversePoint;
         internal bool Backing => wheels.Reversing || reversePoint.HasValue && Walking && steps[cursor]==reversePoint;
         internal bool Aligning => Team.Stats.Travel==Travel.Wheel && !Walking && !Tracked && face!=Vector2.zero;
-        AxleLayout Axles => AxleLayout.For(Team.Stats);
-        float TurnRadius => Tracked ? 4.6f : Axles.Radius;
+        AxleLayout Axles => Team.Vehicle.Axles;
+        float TurnRadius => Tracked ? VehicleLibrary.TrackDetourRadius : Axles.Radius;
         internal float Rack => wheels.Rack;
-        bool Tracked => Team.Role is Role.Mole or Role.Tank or Role.IFV;
+        bool Tracked => Team.Vehicle?.Tracked==true;
         internal float Payload => Team.Role==Role.Hauler ? Mathf.Clamp01((float)Team.Reserve/Team.Capacity) : 0;
-        float ServiceBrake => Tracked ? 2.35f : Team.Role==Role.Hauler ? WheelSteer.TruckBrake(Payload) : 3.25f;
+        float ServiceBrake => Tracked ? VehicleLibrary.TrackBrake : Team.Role==Role.Hauler ? VehicleLibrary.TruckBrake(Payload) : VehicleLibrary.WheelBrake;
 
         internal Vector2 BrakePoint(Routes nav)
         {
@@ -2573,8 +2573,8 @@ namespace Siltline
                 if (next==reversePoint && Vector2.Dot(next-Position,Facing)<0)
                 {
                     float remaining=Vector2.Dot(Position-next,Facing);
-                    float limitBack=Routes.StopSpeed(remaining,ServiceBrake,1.8f*Headway);
-                    float reverseSpeed=RoadUser.ChangeSpeed(current,limitBack,1.55f,ServiceBrake);
+                    float limitBack=Routes.StopSpeed(remaining,ServiceBrake,VehicleLibrary.TrackReverseSpeed*Headway);
+                    float reverseSpeed=RoadUser.ChangeSpeed(current,limitBack,VehicleLibrary.TrackThrust,ServiceBrake);
                     float reverse=Headway>0 ? Mathf.Min(remaining,reverseSpeed*Skirmish.Step) : 0;
                     var back=Position-Facing*reverse;
                     if (nav.OpenSegment(Position,back,Travel.Wheel) && nav.WreckStep(Driver,Position,Facing,back,Facing))
@@ -2652,10 +2652,10 @@ namespace Siltline
             float bend = Vector2.SignedAngle(Facing,next-Position);
             float steeringLimit=speed*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,56,Mathf.Abs(bend))));
             limit=Mathf.Min(limit,Mathf.Min(steeringLimit,speed*Headway));
-            float decel=Headway<.6f?8.5f:braking;
-            float nextSpeed=RoadUser.ChangeSpeed(current,limit,1.55f,decel);
+            float decel=Headway<.6f ? VehicleLibrary.EmergencyBrake : braking;
+            float nextSpeed=RoadUser.ChangeSpeed(current,limit,VehicleLibrary.TrackThrust,decel);
             current=Driver!=null ? Driver.CheckSpeed(current,nextSpeed,braking) : nextSpeed;
-            float rate = Mathf.Lerp(48,23,current/6);
+            float rate = Mathf.Lerp(Team.Vehicle.PivotRate,Team.Vehicle.MovingTurnRate,current/Team.Speed);
             // Brake along the current track before pivoting for a new order.
             float turn = Mathf.Abs(bend)>60 && current>.3f ? 0 : Mathf.Clamp(bend,-rate*Skirmish.Step,rate*Skirmish.Step);
             var heading=Rotate(Facing,turn);

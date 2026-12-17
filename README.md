@@ -21,10 +21,14 @@ Choose **Single player → Free Towns** in any mode. Solo play remembers your
 choice. In LAN play the host picks the faction for FOB Alder. If Alder is
 Free Towns, FOB Thorn fields Union.
 
-The Free Towns start with an extra Dorna pickup. Rangers and civil engineers
-join the Infantry tab. Building conversions get a 25% work rate bonus.
-The district can issue one Vardan Titan per battle. Cancelling the order
-before it arrives releases the reservation.
+The Free Towns start with an extra Dorna pickup and convert buildings 25% faster.
+**Infantry** offers Volunteers, Rescue crew, Road workers, Town guard,
+AT team, Survey crew and Rangers. Research **Heavy infantry** and
+**Anti-armor** for AT teams to counter enemy tanks. **Aerial scouting**
+opens the Recon branch and unlocks Survey crews.
+
+**Vehicles** offers the utility pickup and excavator. **Support** offers
+the supply truck, convoy upgrade and command bus.
 
 Order a **Command bus** (Branik Command) from **Support**. It carries 90 stores and
 speeds up messages within 50 m when parked. The mast folds while driving
@@ -41,28 +45,24 @@ per battle.
 
 ### Mutual aid
 
-As the Free Towns, press **K** and pick a load under **More people** or
-**More supplies**. Each extra person takes the place of 20 supplies.
-The plus and minus signs compare each choice with **Standard**. If you
-already booked +60 supplies, switching to +20 gives you 40 fewer supplies
-and two more people. Compare **Booked** with **If booked** before confirming.
+As the Free Towns, press **K** to change one scheduled delivery. Choose
+**More people** for 4 extra people and 80 fewer supplies, or **More supplies**
+for 60 extra supplies and 3 fewer people. Compare the totals with **Standard**
+before you book. Without a booking the regular truck brings the standard load.
 
-You can book the numbered delivery right away. To pick a different vehicle
-first, use the route tabs and arrows under **Vehicle**. Switching routes
-keeps the load and arrival time. Return to a route to see your last vehicle
-for that load. **Show** brings back the booked vehicle without changing it.
+On every map a district bus carries the extra people by road and a logging
+truck carries the extra supplies. In Frostmill, select **Rail** for a passenger
+coach or freight wagon. A shunter pulls the car and a truck covers the last
+leg to the yard. Switching routes keeps the load and arrival time.
 
-Change or cancel a booking until dispatch. If a load is already on the way,
-the desk shows the next available delivery number. Each booking lasts one trip.
-Your partner in LAN co-op sees the same booking and can change it.
-If they change it first, review the new load in **Aid** before trying again.
+Change or cancel a booking until dispatch. Once a delivery is on the way,
+**Aid** shows the next delivery you can book. Select **Locate** to see the
+incoming vehicle on the map. Hover over a vehicle preview to see its
+building, crew and kit. Field units still come from **Recruit**.
 
-All five maps have road and air service. Alder Reach and Frostmill have
-river routes. Frostmill also has rail service. Road vehicles come to the yard
-in place of the regular truck. For the other routes, a truck handles the
-last leg. Select **Locate** in Aid when a service is on the map to see it
-arrive. The issuing building, crew and kit identify the district service.
-You control the shipment through Aid. Field units still come from Recruit.
+In LAN co-op, your partner can change the same booking. If they change it
+first, review the new load before trying again. **Show** returns to the
+booked vehicle without changing the order.
 
 ### LAN co-op and versus
 
@@ -264,13 +264,13 @@ a rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
 Each vehicle card orders one model. Click the card or press its number key.
-**Vehicles** lists the tank, infantry support vehicle, radio relay,
-carrier (utility pickup for Free Towns) and excavator. **Infantry support**
+For Union and Frontier, **Vehicles** lists the tank, infantry support vehicle,
+radio relay, carrier and excavator. **Infantry support**
 carries 120 stores and **Radio relay** speeds messages within 35 m.
 Open **Support** beside **Recruit** for supply trucks, ambulances, workshops
 and convoy trucks. The **Support** tab under **Recruit** opens
 the same panel. A supply truck carries 360 stores. Use the separate convoy
-card for scheduled deliveries. Free Towns can also order a Command bus.
+card for scheduled deliveries. [Free Towns](#free-towns) have a smaller roster.
 Union and Frontier have a Reaper Drone card that opens Recon research until
 they unlock flights.
 
@@ -400,9 +400,10 @@ separately at the main FOB.
 
 ## Research
 
-Press **U** to browse **ten branches** with 90 studies for Free Towns
+Press **U** to browse **ten branches** with 77 studies for Free Towns
 and 91 for Union and Frontier. Start with infantry,
-medics, engineers, excavators and supply trucks. Choose a locked unit
+medics, engineers, excavators and supply trucks. Free Towns can also recruit
+Rangers and order a command bus without research. Choose a locked unit
 to highlight its next study. With the lab idle, the tree shows the remaining
 RP, study time and expected wait if you earn no more combat rewards.
 
@@ -419,7 +420,7 @@ Frostmill and Red Salt, choose **Build research lab** inside a base area. It cos
 vehicle destroyed earns **3 RP**, even before you have a lab. A working lab
 earns **1 RP every 75 seconds** while you play, including during research.
 
-The rival starts with zero RP and the same five basic unit types available.
+The rival starts with zero RP and five basic unit types available.
 It has to earn its own points, hold a lab and finish every prerequisite.
 The post-match report shows each side’s completed studies and RP earned
 and spent. The rival’s progress stays hidden during the match.
@@ -435,7 +436,8 @@ clocks until you retake it or build another. Completed studies last all match.
 and Anti-armor takes 40. With RP banked, both finish in the same 75 seconds
 as Carriers. Auto research now puts Anti-armor third.
 
-**Heavy tanks take five studies and 21 RP.** Follow Carriers (3 RP), Relay vehicles
+**Union and Frontier can unlock heavy tanks in five studies for 21 RP.**
+Follow Carriers (3 RP), Relay vehicles
 (3), Tracked IFVs (4), Heavy haul (4) and Heavy armor (7). With the points banked,
 these take 9 minutes 35 seconds. With lab income alone, starting each study
 as soon as you can, carriers unlock after 5 minutes and tanks after 29 minutes
@@ -444,12 +446,12 @@ at a FOB and allow time for dispatch and travel.
 
 | Branch | First study | What you can work toward |
 |---|---|---|
-| Infantry | Heavy infantry | Mortars, faster recruiting, extra unit slots and less fatigue |
-| Armor | Carriers | Heavy tanks, lower vehicle costs and shorter dispatch times |
-| Recon | Snipers | Drone teams, quicker survey reports, marksman training and the Reaper Drone for Union and Frontier |
-| Engineering | Field engineering | Workshops, faster digging and faster base construction |
+| Infantry | Heavy infantry | AT teams, faster recruiting, extra unit slots and less fatigue. Union and Frontier also get mortars. |
+| Armor | Carriers | Lower vehicle costs, faster dispatch and longer relay range. Union and Frontier also get relay vehicles, IFVs and tanks. |
+| Recon | Aerial scouting for Free Towns, Snipers for Union and Frontier | Drone teams and quicker reports. Union and Frontier also get marksmen and the Reaper Drone. |
+| Engineering | Field engineering | Faster digging and base construction. Union and Frontier also get workshops. |
 | Logistics | Dispatch | More supplies, volunteers, bigger shipments and cheaper convoys |
-| Medical | Triage | Ambulances, faster treatment and replacements |
+| Medical | Triage | Faster treatment and replacements. Union and Frontier also get ambulances. |
 | Personnel | Rest rotations | Better rest, training and lower recruiting costs |
 | Signals | Signals | Wider radio coverage, faster orders and stock reports |
 | Fieldworks | Bagging crews | Faster fortification, building conversions and site preparation |
@@ -701,8 +703,9 @@ softens the bounce, and pieces disappear at the water surface.
 
 ### Mortars
 
-Select the team to see its range, activity and remaining rounds. **Show
-range** opens the district map. The red dashes mark the 70 m area that's
+Union and Frontier can recruit mortars. Select the team to see its range,
+activity and remaining rounds. **Show range** opens the district map.
+The red dashes mark the 70 m area that's
 too close. The gold arc marks the 750 m outer limit. When that limit
 extends beyond every corner, the map says that everything outside the red
 ring is in range. **Pick target** accepts a
@@ -798,8 +801,8 @@ records the surrender. Survivors leave play without counting as deaths.
 ### Individual soldiers
 
 Select a squad and press **I** to follow an individual. **J** finds the
-member farthest from the group; **C** regroups around its main body. The
-eight infantry roles have distinct kit, near and far models, and animations
+member farthest from the group; **C** regroups around its main body. Infantry
+roles have distinct kit, near and far models, and animations
 for movement, work, injury and aid. Within a role, each recruit keeps a
 face and headgear, clothing cut, pack, height and movement style. The
 inspection card shows their face, even after you zoom away and come back.
@@ -843,8 +846,9 @@ Those approaching the road wait for passing traffic or take an open shoulder.
 Walkers slide along vehicle sides when a diagonal step would cut through a
 corner. Both groups keep their move orders.
 
-Each side has eight vehicle models, one per role. Your four-wheel carrier
-has an open ring. The rival carrier has a long bonnet and a spare wheel
+Free Towns have four field vehicles. Union and Frontier each have eight.
+When you play as Union, your four-wheel carrier has an open ring.
+The rival carrier has a long bonnet and a spare wheel
 on its side. Your six-wheel relay carries a high aerial array that flexes
 as it turns and brakes. Your tank has broad skirts over its tracks. The
 rival tank has a rounded turret and six exposed wheels on each side.
@@ -945,7 +949,7 @@ adds both macOS Game Mode keys to `Info.plist`, then ad-hoc signs the bundle
 and runs `codesign --verify --strict`. This is a local build, not a notarized
 release. Keep logs and provenance files outside the signed bundle.
 
-For Free Towns, the `free` and `flow` scenarios cover four delivery routes,
+For Free Towns, the `free` and `flow` scenarios cover road and rail deliveries,
 the volunteer call and faction selection. Run `scenario --app "$app" lan -- -lan-loopback`
 for local co-op and a guest booking on this Mac.
 
@@ -1023,6 +1027,70 @@ a value from 0 to 1.
 
 See [PlayerCheck.cs](Assets/Scripts/PlayerCheck.cs) for the other scenarios.
 
+## Vehicle library
+
+[VehicleLibrary.cs](Assets/Scripts/Simulation/VehicleLibrary.cs) owns field vehicle settings, weapon
+handling, sound profiles, delivery geometry and the two drone profiles. `VehicleLibrary.Field`
+lists the 20 field models. Use `For(profile, faction)` for a field unit, `Deliveries` for the
+four load choices, each load's `Traction` for the vehicle that moves it, and
+`Reference(model)` for any of the 27 model keys below. Reference
+speeds are in km/h. The game uses metres, seconds, degrees and 20 simulation ticks per
+second. A missing reference value means the source did not resolve it for that variant.
+
+Union and Frontier keep matched performance within each role. The Union tank, IFV and
+carrier supply the shared traverse rates. The relay station uses a game setting.
+The three excavators use their own upper swing speeds. Chassis turn rate, maximum
+road speed and turret slew describe different motions. Steering uses the game model’s
+wheelbase and half-track to calculate the radius at the centre of the fixed axles.
+A radius over mirrors, tyres or bumpers uses a different point on the vehicle.
+`TruckAcceleration(load)` and `TruckBrake(load)` take a payload fraction from 0
+to 1. The same load curves apply to roster trucks and automatic supply runs.
+
+The battlefield compresses travel and engagement distances. Gun accuracy is a balance
+coefficient that varies with motion, range, target, pressure and crew experience.
+Rangefinder precision and stabilization error cannot establish a hit probability.
+Unarmed vehicles have no gun settings. Engine loops are synthesized. Pitch and load
+follow the machine, track noise follows the belts, and the turret motor follows movement
+relative to the hull. The district bus and logging truck use their own wheel positions.
+At Frostmill the shunter supplies traction for either rail load. The sound follows the
+cab and the wheel noise stops during unloading. Published sound levels below use
+different measurement conditions.
+
+### Vehicle references
+
+These are analogues for original machines. Numbers refer to the variant in the linked
+source. A limit, test result or related chassis is identified where it matters.
+
+| Model key | Sources | Published figures and applicability |
+| --- | --- | --- |
+| `Tank` | [M1A1 Abrams](https://international.gdls.com/english/products/ABRAMS/M1A1.pdf#page=2) · [USMC](https://www.marines.mil/Portals/1/Publications/MCWP%203-12%20Marine%20Corps%20Tank%20Employment.pdf#page=120) · [AFV Database](https://www.afvdatabase.com/usa/m1abrams.html) · [Driving report](https://www.caranddriver.com/features/a15138577/m1a1-abrams-main-battle-tank-feature/) | 41.5 mph governed, 30 cross-country, 25 reverse. The 1,500 hp turbine has a high compressor note over the running gear. Secondary data puts turret travel at 40°/s. The rangefinder’s ±10 m figure describes distance measurement. |
+| `RivalTank` | [T-72M1 Jaguar](https://bumar.gliwice.pl/en/strefa-militarna/o/czolg-t-72m1-jaguar) · [Armour Museum](https://www.saarmourmuseum.com/t-72-mi-main-battle-tank-poland) · [2E28M manual](https://www.military-references.com/wp-content/uploads/books/tanks/ussr/t-72/Т-72_Стабилизаторы_2Э28М_Техническое_описание_1979.pdf#page=8) · [Measured sound](https://publications.drdo.gov.in/ojs/index.php/dlsj/article/download/12911/6259#page=3) | 60 km/h on road and 40 in the field. The 574 kW V12 and gearbox have seven forward gears and one reverse. The stabilizer specifies at least 18°/s rapid traverse and 6°/s horizontal and 3.5°/s vertical fine aiming maxima. Idle measurements show strong 50–250 Hz energy. |
+| `IFV` | [YPR-765 PRI](https://www.orbat85.nl/documents/Armamentaria%2043%20YPR-765.pdf) · [Turret](https://www.army-guide.com/eng/product1033.html) · [Australian Army](https://date.army.gov.au/equipment/ypr-765-ifv) | Five wheel stations and a front drive. 60 km/h, about 500 km road endurance, 6V-53T two-stroke diesel with a blower. The secondary source lists 60°/s on both axes. The 25 mm system’s listed effective range is 1,500–2,000 m. |
+| `RivalIFV` | [BMP-2 manual](https://military-references.com/wp-content/uploads/books/ifv/ussr/bmp-2/Боевая_машина_пехоты_БМП-2_Техническое_описание_и_инструкция_по_эксплуатации_Часть_1_1987.pdf#page=18) · [BVP-2](https://www.army.cz/assets/files/9368/Katalog_kolov__a_p_sov__techniky.pdf#page=188) · [Pass-by](https://freesound.org/people/JoniHeinonen/sounds/161881/) | 65 km/h on road, 10.6 in reverse. Centre radii of 7.063 m in planetary steering and 1.275 m with one track braked. The 2E36-1 semi-automatic limits are 30°/s horizontal and 35°/s vertical. Sight settings extend to 2 or 4 km by ammunition. The V6 and the tracks are distinct sound sources. |
+| `Warden` | [M1151A1 B1](https://www.amgeneral.com/wp-content/uploads/2019/12/M1151.pdf) · [Procurement limits](https://govtribe.com/file/government-file/atpd-2099e-high-mobility-multipurpose-wheeled-vehicle-hmmwv-dot-pdf) · [ITDS](https://www.npcrobotics.com/bpmtu-to-itds-military-vehicle-turret-system/) · [M2 reference](https://asc.army.mil/docs/wsh2/2020-2021-wsh.pdf#page=345) | 113 km/h, 6.5 L turbo V8 and four-speed automatic. The specification requires 0–30 mph in at most 9.4 s and a curb radius up to 7.62 m. The optional powered ring reaches 8 rpm. The M2’s 1,829 m effective range applies to the gun. |
+| `RivalWarden` | [ASN-233115](https://roe.ru/pdfs/pdf_1970.pdf) · [Engine manual](https://www.dizkom.ru/assets/files/techdocs/ymz5347.pdf) · [BRShM demonstrator](https://www.ato.ru/files/in_text_pictures/showobserver/army/2016/Show-Observer-Army-2016-2.pdf#page=24) | 110 km/h sustained on the stock chassis, 1,000 km cruising range. The 4.43 L turbo four produces 158 kW at 2,600 rpm. The demonstrator carries a different mount. No reliable measured slew rate for this fit. |
+| `AFV` | [Type 82 CCV](https://www.mod.go.jp/gsdf/neae/6d/equipment_detail_03.htm) · [JGSDF](https://sec.mod.go.jp/gsdf/neae/neafar/img3/20250807_soubihintenzi.pdf#page=1) · [Steering reference](https://www.army-guide.com/eng/product949.html) · [M2 family](https://cpeground.army.mil/Equipment/Equipment-Portfolio/PM-SL-Portfolio/M2-M2A1-50-Caliber-Machine-Gun/) | 100 km/h, 13.6 t and a 305 PS four-stroke V10 at 2,700 rpm. The secondary 8.4 m radius has no stated reference point. The model retains its front steering axle and a tandem rear bogie. |
+| `RivalAFV` | [DURO IIIP](https://www.gdels.com/en/products/wheeled-vehicles/duro) · [GDELS shelter sheet](https://warwheels.net/images/Duro3ProtectedVehicleBrochureGDELS.pdf) | 100 km/h in high range, 55 in low, 600 km endurance. Wall-to-wall diameter 18 ± 0.5 m. Permanent 6×6 with a 180 kW Cummins six and five-speed automatic. The dish and powered pod are fictional. |
+| `Hauler` | [M1085A1 Long Cargo](https://generalstaff.org/CDA/Veh/FMTV/FMTV_M1085.pdf) · [US Army dimensions](https://api.army.mil/e2/c/downloads/2025/08/28/938ee3d2/tb-55-46-1-2023.pdf) · [CTIS limits](https://trucks5ton.tpub.com/TM-9-2320-392-10-1/TM-9-2320-392-10-10358.htm) | 58 mph governed at gross weight. Payload 4,536 kg, 35° front steering, turning diameters 21.5 m curb and 23.3 m wall. The Cat C7 is rated at 330 hp at 2,400 rpm with a seven-speed automatic. |
+| `RivalHauler` | [URAL-4320-50911-40](https://shop.uralaz.ru/upload/iblock/177/gbi0hzkra33fxegptx403q43t7harkm0.pdf#page=11) · [YaMZ engine](https://www.dizkom.ru/assets/files/techdocs/ymz236ne2.pdf#page=10) | 85 km/h on KAMA-1260 tyres, 75 on the alternative fit. Outer front tyre radius up to 13 m. Loaded stop from 60 km/h within 36.7 m. The 11.15 L turbo V6 idles at 650–700 rpm and drives a five-speed box. |
+| `Ambulance` | [Unimog U 1300 L KrKw](https://www.bundeswehr.de/de/ausruestung-technik-bundeswehr/landsysteme-bundeswehr/lkw-2t-gl-unimog) · [Variant 4 manual](https://www.radtkenet.de/app/download/33354208/2320_057_12_LKW_2t_tmil_gl_Unimog_U1300L.pdf#page=236) | 80 km/h road, 19.3 km/h fastest reverse. The wheel-path diameter is 12.89 m. Portal axles, 8 forward gears, 4 reverse, 5.636 L diesel six at 700 rpm idle. Four lying or six seated patients. |
+| `RivalAmbulance` | [AS-1 ambulance](https://www.kolesa.ru/article/avtomobili-iz-zony-riska-nezametnye-sanitarnye-mashiny-sovetskikh-vooruzhennykh-sil) · [GAZ-63 handbook](https://ru.djvu.online/file/xuRdXN1K1Q9eh) · [Engine](https://voentex.ru/storage/library-files/October2022/1948_%D0%90%D0%B2%D1%82%D0%BE%D0%BC%D0%BE%D0%B1%D0%B8%D0%BB%D1%8C_%D0%93%D0%90%D0%97-63_%D0%A0%D1%83%D0%BA%D0%BE%D0%B2%D0%BE%D0%B4%D1%81%D1%82%D0%B2%D0%BE%20%281%29_1667238033.pdf#page=4) · [Brake test](https://gaz63.ru/myfiles/doki/katalog3.pdf#page=8) | Chassis proxy with a separate treatment box. 65 km/h loaded, 8.5 m outer wheel radius, brake acceptance within 8 m from 30 km/h on dry level ground. The 3.48 L petrol six idles at 400–450 rpm. |
+| `Workshop` | [GAZ-33081 Sadko](https://gaz66avto.ru/data/documents/Rukovodstvo-po-ekspluatacii-GAZ-33081.pdf#page=12) · [Workshop body](https://www.ast-nn.ru/products/peredvizhnye-masterskie/peredvizhnaya-masterskaya-parm) · [Road test](https://www.gruzovikpress.ru/article/3984-polnoprivodniy-gruzovik-gaz-33081-sadko-iz-nijnego-novgoroda/) | 85–90 km/h laden and 11 m outer tyre radius. A separate 6,735 kg test truck reached 60 km/h in 25.8 s. The 4.75 L turbo four develops 413 N·m at 1,300–1,600 rpm. The game keeps an open bed. |
+| `RivalWorkshop` | [GAZ-66 workshop](https://ilmatorjuntamuseo.fi/ilmatorjuntamuseo/kokoelman_helmet/gaz66/) · [GAZ-66-11 manual](https://ivms.mil.gov.ua/wp-content/uploads/2023/01/avtomobil-gaz-66-ta-jogo-modyfikacziyi.pdf#page=8) | The museum workshop is a 66-04. The related 66-11 chassis specifies at least 90 km/h, 9.5 m outside front wheel radius and a loaded 25 m stop from 50 km/h. Carbureted 4.25 L V8, 575–625 rpm idle. |
+| `Mole` | [Cat 320 07H](https://s7d2.scene7.com/is/content/Caterpillar/CM20240927-2b818-9de9c) · [C4.4 engine](https://emc.cat.com/n/api/pubdirect?media_string_id=MSS-IND-18395606-) | 5.7 km/h, 22.6 t, upper swing 11.25 rpm, 9.86 m ground reach and 6.72 m dig depth. The 128.5 kW diesel drives two hydraulic pumps. Outside sound power 99 dB(A), in-cab pressure 70 dB(A). |
+| `RivalMole` | [Hitachi ZX210LC-7](https://www.hitachicm.com/content/dam/hitachicm/gb/en/images/products/medium-excavators/zx210lc-7/ZX210-7-ZX225US-7-Brochure.pdf#page=24) · [Manufacturer](https://www.hitachicm.com/eu/en/machinery/excavators/medium-excavators/product.zx210lc-7%20zx210lcn-7/) | 3.5 and 5.5 km/h, independent hydraulic track motors, 11.4 rpm swing, 9.75 m ground reach and 6.67 m dig depth with the 2.91 m arm. 5.193 L Isuzu four, 128.4 kW, 70 dB(A) cab pressure. |
+| `FreeWarden` | [Tatra 813 Kolos](https://www.muzeumtatra.cz/objekty-a-expozice/muzeum-nakladnich-automobilu-tatra/tatra-813) · [T930-3 operator](https://hasici.varnsdorf.cz/technika/cas-32-t813/) · [Sound report](https://www.stavebni-technika.cz/clanky/drtikolka-z-filmu-tatra-813-kolos-byl-armadni-klenot-vychodniho-bloku) | Approximately 80 km/h, 21 m minimum turning diameter. Two steering axles, wide singles and hub reductions. The air-cooled 17.64 L diesel V12 is rated at 184 kW. The powered weapon is a game addition. |
+| `FreeHauler` | [KAMAZ-43118 AMC](https://kamaz.cz/en/catalogue/kamaz/kamaz-6x6-43118-flatbed) · [Cummins](https://www.cummins.com/en-eu/engines/products/isb67) · [Chassis limits](https://uzst.ru/poleznaya-informaciya/rukovodstvo-po-ekspluatacii-avtomobilej-kamaz/ekspluatacionnye-parametry) | 90 km/h limited, 21.6 t laden. The 6.7 L diesel six drives a nine-speed gearbox. The importer lists 83 dB(A) stationary at 1,725 rpm and 81.8 dB(A) pass-by. Family limits allow 35 s to 60 km/h and 36.7 m to stop from that speed. |
+| `FreeMole` | [JCB JS220 LC](https://jcbcea.com.au/wp-content/uploads/2025/01/JS220-Australian-Spec-Brochure-1.pdf#page=14) · [Operating data](https://jcbcea.com.au/wp-content/uploads/2025/01/JS220-Australian-Spec-Brochure-1.pdf#page=6) | 2.3, 3.3 and 5.6 km/h, 12.9 rpm upper swing, 9.65 m ground reach and 6.70 m depth. The 4.8 L diesel drives two 224 L/min pumps. Listed sound levels are 72 dB(A) inside and 103 outside. |
+| `FreeFieldBus` | [Vicinity B30A test 1504](https://www.altoonabustest.psu.edu/bus-details.aspx?BN=1504) · [Cummins ISB](https://www.cummins.com/en-na/engines/products/isb67-2013?v=301) | The fitted bus reached 30 mph in a mean 15.41 s at seated load and stopped from 30 mph in 19.96 m dry at gross load. Stationary sound with accessories on rose from 65.7 to 77.8 dBA. The test did not establish maximum speed. The folding command mast is bespoke. |
+| `FreeDistrictBus` | [PAZ-4234-04](https://bus.ru/upload/iblock/9bc/1_4234_04ve.pdf#page=7) · [Body manual](https://bus.ru/upload/iblock/755/5_4234_04e.pdf#page=23) | 95 km/h on the 20-inch wheel fit, 9.3 m outer front wheel radius and 10 m over mirrors. The four-cylinder turbo diesel delivers 583 N·m at 1,300–1,600 rpm. Five-speed manual, air drums and engine retarder. |
+| `FreeLogger` | [KAMAZ-65117 chassis](https://www.kamazindustrialservice.com/wp-content/uploads/2017/07/ENG-Kamaz-Trucks-and-Buses-minimal-size.pdf#page=36) · [Operator manual](https://avtoalfa.com/netcat_files/3387/7498/tehnicheskoe_rukovodstvo_kamaz_43253_43255_53229_55111_65115_65116_65117_6540.pdf#page=19) | V8 fit, 100 km/h solo, up to 45 s to 60 km/h loaded, brake limit 36.7 m from 60 km/h, 10.7 m outer bumper radius. Twin-turbo 11.76 L V8, nine-speed manual and equalising rear leaf springs. |
+| `FreeShunter` | [TGM4B manufacturer](https://www.tikrf.org/wp-content/uploads/2015/05/Production-of-JSC-Sinara-Transport-Machines.pdf#page=7) · [Technical sheet](https://www.teplovoz-tgm.ru/publ/tekhnicheskaja_kharakteristika_na_tgm_4_4a_4b/1-1-0-4) · [Powertrain](https://eltroll2.ru/zd/teplovoz/TGM4B_M2.php) | 80 t, 599 kW diesel-hydraulic, 32 km/h shunting and 65 on line. Minimum curve 40 m. Two powered bogies. The engine, cooling fan and compressor belong to the locomotive. |
+| `FreePassenger` | [Saxon BCC 716](https://www.schwarzbachbahn.de/fahrzeuge%20k427.htm) · [Preservation society](https://www.traditionsbahn-radebeul.de/vereinszeitung.html?file=tl_files%2Ftraditionsbahn%2Fvereinsarbeit%2Fvereinszeitung%2FHeft+37+%E2%80%93+Sommer+2001.pdf#page=12) · [Railway](https://dresden.vvo-online.de/de/freizeit/historische-fahrzeuge/loessnitzgrundbahn-194.cshtml) | Two bogies, 7.10 m between pivots, 1.30 m axle spacing, 10.60 m over buffers. The railway’s 25 km/h limit is a route reference. No verified coach maximum or independent propulsion. |
+| `FreeFreight` | [DB Roos-t 645](https://gueterwagenkatalog.dbcargo.com/catalogue/by-wagon-category/r-bogie-flat-wagons-with-4-wheelsets/Roos-t-645-9120878) · [Drawing](https://gueterwagenkatalog.dbcargo.com/resource/blob/9120874/34ec55ccf6f4c9afdbe889a3dda3aaa1/Roos-t645_sketch-data.png) · [Rail noise](https://railroads.dot.gov/sites/fra.dot.gov/files/fra_net/15235/Control_Wheel_Rail_Noise_Vibration.pdf#page=22) | 100 km/h limit, 75 m minimum curve, 25 t mean tare. Four wheelsets and a load-sensitive pneumatic brake. The short game wagon keeps the coupling spacing of the district line. |
+| `ScoutDrone` | [Mavic 3 Enterprise](https://enterprise.dji.com/mavic-3-enterprise/specs) · [Propeller chart](https://support.dji.com/help/content?customId=en-us03400006559&documentType=artical&lang=en&paperDocType=paper&re=US&spaceId=34) · [Acoustic proxy](https://www.mdpi.com/2076-3417/16/19/9527) | 15 m/s in normal mode, 30° normal pitch limit, 200°/s maximum yaw, 380.1 mm motor diagonal, 238.8 mm propellers. The rotor estimate of 86.5 rev/s comes from a two-blade 173 Hz pass frequency on the related 3M. |
+| `Reaper` | [MQ-9A Block 5](https://www.ga-asi.com/images/products/aircraft_systems/pdf/2509_MQ-9A-BLK-5_E.pdf#page=2) · [USAF general MQ-9](https://www.25atkw.af.mil/Fact-Sheets/Article/4232320/mq-9-reaper-fact-sheet/) · [NASA drawing](https://ntrs.nasa.gov/api/citations/20110008311/downloads/20110008311.pdf#page=21) | The Block 5 sheet specifies 66 ft span, 36 ft length, 240 KTAS maximum and 26 h endurance with a TPE331-10 turboprop. The general USAF sheet gives approximately 200 kt cruise and 1,000 nmi range. The HUD orbit follows the sortie clock. |
+
 ## Regenerate artwork
 
 `Art/Siltline.blend` opens on the intact models from the last full bake.
@@ -1031,23 +1099,25 @@ Timeline markers name the infantry motions. The Python sources and exported
 FBXs may be newer. A full bake replaces the Blender file, exported models
 and textures. Preserve hand edits separately.
 
-Edit the Frontier Grom in `Art/Grom.blend`. The fleet bake reads the Grom
-collection and leaves that file alone. Keep each moving part at its own
-origin, with local X along the axle. Edit a linked shoe in Edit Mode to
-change the other shoes. The collection holds the shoe pitch, rolling radius,
-suspension stroke in metres and drive tooth count. Reveal the five hidden
-cubes to edit the hull, turret, engine and track impact zones. These locate
-visible scars. The simulation owns hits and damage. Rebuild with
-`Art/bake.py --only RivalTank --skip-portraits` and check Vehicles after import.
+Edit the field and delivery vehicles in `Art/Vehicles/<model>.blend`. The Frontier
+Grom keeps its original `Art/Grom.blend` and collection name. The Python bake reads
+these masters and never writes them. Each collection is flat. Apply scale and bind
+rotation, use metres, point the vehicle along Blender +Y and use local X for axles.
+Keep the Paint UV layer, joint names and joint origins. Each hidden Hit cube supplies
+the two corners of a part-local impact volume at export. A mark follows the turret,
+cab, linkage or cargo that carried the plate. The simulation resolves hits and damage
+independently of the artwork and camera.
 
-Edit tyres and wheel centres in `Art/RunningGear.blend`. The Field casings
-share mesh data. Edit one sector in Edit Mode and leave the radial arrays
-live. The axle is local X, with a 0.60 m rolling radius and a 0.46 m section.
-Keep the rim seam, object names and Paint UV map intact. The bake joins
-the selected casing and centre at each chassis pivot and leaves this source alone.
-For turret hatches use `Art/Hatch.blend`. Edit the lid and visor on `Lid`
-and the close-up grip and hinge on `Fittings`. Both origins sit on the
-turret roof, with Blender +Y pointing forward. The master radius is 0.438 m.
+Tracked machines store shoe pitch, rolling radius, suspension stroke and tooth count
+on the collection. Edit a linked shoe in Edit Mode to change the run. Each side has
+its own drive, idler, arms and rollers. Keep a complete `Running_LOD1` for distant views.
+The civilian gallery still uses the tyre templates in `Art/RunningGear.blend`.
+
+Bake a single model with `Art/bake.py --only RivalTank --skip-portraits`. Rebuild the
+fleet with `Art/bake.py --only machines,rival_machines,free_machines,free_aid`. The
+free_machines family includes district buildings. The bake validates each assembly
+before replacing its FBX. After import, run the Art, Vehicles, Roster and LAN checks.
+
 Edit helmets and caps in `Art/Headwear.blend` in Edit Mode. Each pair of
 rows shows close and `_LOD1` meshes with origins at the Head joint. Keep
 the vertex order, Paint UVs and names intact. Both helmet covers share
@@ -1095,11 +1165,13 @@ A full `Art/hud.py` run rebuilds the sheet, including lettering. Add
 `--sheet-only` to leave widths and licenses alone. After updating the sheet, use
 **Holdfast → Refresh field materials** in Unity.
 
-Rebuild the aid fleet with `Art/bake.py --only free_aid --skip-portraits`.
+Rebuild the four aid vehicles and the shunter with
+`Art/bake.py --only free_aid --skip-portraits`.
 `Art/bake.py --free-towns` packs the separate `Art/FreeTowns.blend` collection
 and renders previews under `Builds/FreeTowns/`. Run
 `Art/hud.py --free-towns --aid` after those previews to repack the aid
-portraits and index. The manifest identifies the crew, partner and kit for each trip.
+portraits. `AidPortraits.txt` pairs each vehicle, building, crew and kit
+with its slot on the Free Towns sheet.
 
 `Art/sounds.py` layers edited recordings in `Art/Field takes.wav` with synthetic
 effects and writes the bank to `Assets/Resources/Field/Sounds` using NumPy and

@@ -23,7 +23,7 @@ namespace Siltline
         AutoResearch, PrioritizeStudy, RemoveStudy, ClearStudies, StudyPage, ShowStudy, ResumeStudies, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
-        TrenchShape, Support, Aid, AidRoute, AidNext, AidSelect, BookAid, LocateAid, RefundOnly,
+        TrenchShape, Support, Aid, AidSelect, BookAid, LocateAid, RefundOnly,
         Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill
     }
 
@@ -2027,14 +2027,14 @@ namespace Siltline
                     if (next<=last) hud.ShowOrders(next,true);
                     break;
                 }
-                case Action.AidRoute: case Action.AidNext: case Action.AidSelect:
-                    if (hud.OpenPanel==Action.Aid) hud.BrowseAid(action,id);
+                case Action.AidSelect:
+                    if (hud.OpenPanel==Action.Aid) hud.BrowseAid(id);
                     break;
                 case Action.LocateAid:
                     if (View.AidPosition is Vector3 arrival)
                     {
                         BeginNavigation();
-                        Rig.Frame(arrival.Ground(),Game.Own.AidInTransit?.Route==AidRoute.Air ? 100 : 24);
+                        Rig.Frame(arrival.Ground(),24);
                     }
                     break;
                 case Action.BookAid:
@@ -2046,12 +2046,13 @@ namespace Siltline
                     break;
                 }
                 case Action.ResearchBranch:
-                    hud.SelectResearch(ResearchNode.For((Tech)id));
+                    if (Game.Own.Offers((Tech)id)) hud.SelectResearch(ResearchNode.For((Tech)id));
                     break;
                 case Action.Study:
                 {
-                    var study=ResearchNode.For((Tech)id);
                     var force=Game.Own;
+                    if (!force.Offers((Tech)id)) break;
+                    var study=ResearchNode.For((Tech)id);
                     if (force.StudyIndex(study)>=0)
                     {
                         hud.ShowStudy(study);
@@ -2063,7 +2064,7 @@ namespace Siltline
                     break;
                 }
                 case Action.ShowStudy:
-                    hud.ShowStudy(ResearchNode.For((Tech)id));
+                    if (Game.Own.Offers((Tech)id)) hud.ShowStudy(ResearchNode.For((Tech)id));
                     break;
                 case Action.StudyPage:
                     hud.PageStudies(id);
@@ -2295,7 +2296,7 @@ namespace Siltline
                     if (First!=null && First.Role==Role.Drone && Game.DronePose(First,1,out var drone))
                     {
                         BeginNavigation();
-                        Rig.Glide(drone.Ground(),hud.SupportSpan(Skirmish.DroneRadius));
+                        Rig.Glide(drone.Ground(),hud.SupportSpan(VehicleLibrary.DroneRadius));
                     }
                     break;
                 case Action.OccupyTrench:

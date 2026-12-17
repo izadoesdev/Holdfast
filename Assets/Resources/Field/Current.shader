@@ -25,14 +25,12 @@ Shader "Siltline/Alder River"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
             float _RiverTime;
             float _Frostmill;
-            float4 _NorthWake, _SouthWake;
             float4 _OuterRipple, _InnerRipple;
 
-            half Wake(float2 xy,float4 boat,half wave)
+            half Ripple(float2 delta,float2 motion,half wave)
             {
-                float speed=length(boat.zw);
-                float2 dir=boat.zw/max(.001,speed);
-                float2 delta=xy-boat.xy;
+                float speed=length(motion);
+                float2 dir=motion/max(.001,speed);
                 float trail=1.64-dot(delta,dir);
                 float across=abs(dot(delta,dir.yx*float2(-1,1)));
                 float edge=across-.18-.31*trail+(wave-.25)*.44;
@@ -116,12 +114,10 @@ Shader "Siltline/Alder River"
                     half shore=1-smoothstep(.01,width,abs(depth-.072+(curl-.29)*.12));
                     water+=half3(.51,.56,.47)*shore*smoothstep(.18,.39,ripples)*nearWater*(.075/width);
                 }
-                float4 boat=xy.y>110 ? _NorthWake : _SouthWake;
-                water+=half3(.58,.72,.72)*Wake(xy,boat,wave);
                 if (xy.y>214 && xy.y<238)
                 {
-                    half ripple=Wake((xy-_OuterRipple.xy)*3.8,float4(0,0,_OuterRipple.zw),wave)
-                               +Wake((xy-_InnerRipple.xy)*3.8,float4(0,0,_InnerRipple.zw),wave);
+                    half ripple=Ripple((xy-_OuterRipple.xy)*3.8,_OuterRipple.zw,wave)
+                               +Ripple((xy-_InnerRipple.xy)*3.8,_InnerRipple.zw,wave);
                     water+=half3(.31,.43,.44)*ripple;
                 }
                 // The mesh supplies the downstream wake of each real crossing

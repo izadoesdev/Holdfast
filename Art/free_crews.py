@@ -22,8 +22,6 @@ CREWS = (
     ("ForestWarden","leaf","web","felt",6,"staff","strap",26,.1,1.84),
     ("SaplingPlanter","smock","bag","felt",10,"tree","hip",-14,-.08,1.7),
     ("PostRunner","dust","leaf","cap",0,"mail","down",-27,.14,1.72),
-    ("FerryDeckhand","radio","pad","knit",1,"line","belt",13,-.11,1.8),
-    ("RiverPilot","shell","radio","peak",9,"lamp","hip",-19,.04,1.77),
     ("RailConductor","radio","radio","peak",7,"flag","belt",31,-.06,1.82),
     ("StationPorter","cloth","web","peak",2,"trunk","down",-15,.1,1.71),
     ("CouncilChair","pad","shell","felt",10,"folio","belt",18,-.04,1.68),
@@ -233,13 +231,6 @@ def models():
         m = Model("Free"+name,UNIFORM)
         portrait(m,look,hat,yaw,coat)
         workwear(m,coat,pants,stride,hat,load,hand)
-        if name in ("FerryDeckhand","RiverPilot"):
-            for s in (-1,1):
-                m.rounded((s*.105,1.252,-.157),(.162,.354,.103),"brass",.033,rotation(0,-s*18))
-                m.block((s*.103,1.364,-.213),(.089,.043,.009),"linen",rot=rotation(0,-s*18))
-                m.tube([(s*.109,1.391,-.154),(s*.11,1.438,0),(s*.11,1.382,.086)],.046,"brass")
-            for y in (1.177,1.248):
-                m.rounded((0,y,-.214),(.311,.029,.018),"web",.006)
         if name in ("GarageHand","DieselFitter","MillHand"):
             m.cloth([(0,.682,.002,.223,.169),(0,.92,0,.212,.162),
                      (0,1.062,0,.197,.151)],"leather",20)

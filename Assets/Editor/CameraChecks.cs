@@ -112,6 +112,7 @@ namespace Siltline.Editor
                         Relief(new FieldCamera(lens,field,side),field,crest);
                 }
                 ZoomTransitions(Rig());
+                ReaperOrbit(Rig());
                 Impact(Rig());
                 Motion(Rig());
                 Response(Rig());
@@ -421,6 +422,29 @@ namespace Siltline.Editor
         static void Require(bool ok,string message)
         {
             if (!ok) throw new InvalidOperationException("Camera: "+message);
+        }
+
+        static void ReaperOrbit(FieldCamera rig)
+        {
+            var lens=rig.Lens;
+            var before=lens.transform.position;
+            var drag=new Vector2(337,-155);
+            var previous=Vector2.zero;
+            for (int i=0;i<=8;i++)
+            {
+                rig.SurveyShot(Middle,68,FieldGame.AirRotation(rig.Bearing,i/8f));
+                var direction=lens.transform.forward.Ground();
+                Require(Vector2.Dot(rig.SoundRight,rig.Right)>.97f &&
+                    (i==0 || Mathf.Abs(Vector2.SignedAngle(previous,direction)+45)<.01f),
+                    "Reaper orbit stalled or turned the map with it");
+                previous=direction;
+                var point=Middle+FieldGame.AirShift(lens,drag)*rig.SoundSpan;
+                var pixel=(Vector2)lens.WorldToScreenPoint(point.World(0));
+                Require(Vector2.Distance(pixel,lens.pixelRect.center+drag)<.05f,"Reaper drag slipped off the ground");
+            }
+            rig.EndSurveyShot();
+            Require(!rig.AirCenter.HasValue && lens.transform.position==before && rig.SoundSpan==rig.Span,
+                "Reaper orbit carried over to the field");
         }
 
         static void Impact(FieldCamera rig)

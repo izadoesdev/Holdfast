@@ -368,7 +368,7 @@ namespace Siltline
 
         void ScoutArea(Vector2 center)
         {
-            var radius=new Vector2(chart.width/Game.Map.Width,chart.height/Game.Map.Height)*Skirmish.DroneRadius;
+            var radius=new Vector2(chart.width/Game.Map.Width,chart.height/Game.Map.Height)*VehicleLibrary.DroneRadius;
             var previous=center+new Vector2(radius.x,0);
             const int segments=48;
             for (int i=1;i<=segments;i++)

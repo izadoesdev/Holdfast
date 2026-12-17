@@ -1050,78 +1050,6 @@ def waypost():
     return m
 
 
-def riverboat(m,workboat):
-    # Keel, flared sides and the sheer of a raised bow. +Z points forward.
-    width=.84 if workboat else .62
-    stations=[(-1.83,.76,.38),(-1.3,.95,.36),(-.33,1,.34),(.68,.93,.37),(1.49,.53,.48),(2,.054,.58)]
-    rings=[]
-    for z,w,y in stations:
-        r=w*width
-        section=[(r,y,z),(r*.68,-.17,z),(0,-.29,z),(-r*.68,-.17,z),(-r,y,z)]
-        if not workboat:
-            section.extend([(-r*.88,y,z),(-r*.72,.095,z),(r*.72,.095,z),(r*.88,y,z)])
-        rings.append(section)
-    deck={4:"decking"} if workboat else {4:"wood",5:"log",6:"decking",7:"log",8:"wood"}
-    m.sweep(rings,"red" if workboat else "rust",side={(i,j):tile for j,tile in deck.items() for i in range(5)})
-    for s in (-1,1):
-        for height,r,tile in ((0,.05,"wood"),(-.096,.041,"cream")):
-            m.tube([(s*w*width,y+height,z) for z,w,y in stations],r,tile,6)
-    if workboat:
-        m.block((0,.78,.29),(1.31,.88,1.48),"cream",.083)
-        for s in (-1,1):
-            m.block((s*.658,.952,.29),(.033,.434,1.196),"glass")
-            m.block((s*.677,.952,.31),(.051,.452,.06),"wood")
-            m.block((s*.289,.958,1.04),(.512,.43,.052),"glass")
-            m.block((s*.668,.713,.29),(.071,.057,1.343),"red")
-            m.block((s*.668,1.172,.29),(.071,.052,1.343),"wood")
-            m.block((s*.67,1.365,.763),(.124,.106,.163),"red" if s<0 else "trim")
-            # Tether each rubber fender to its own cleat on the tapering stern.
-            for z,x in ((-1.4,.769),(-.79,.82)):
-                m.block((s*x,.412,z),(.091,.078,.189),"steel")
-                m.tube([(s*x,.434,z-.07),(s*.834,.459,z),(s*.844,.316,z)],.021,"straw",5)
-                m.pipe((s*.792,.245,z),(s*.882,.245,z),.171,"trim",cap="night",n=10)
-                m.pipe((s*.879,.245,z),(s*.893,.245,z),.083,"rust",n=8)
-        m.block((0,1.262,.269),(1.55,.119,1.72),"roof",.06)
-        m.block((0,.705,1.032),(1.199,.063,.106),"red")
-        m.block((0,1.187,1.072),(1.25,.056,.134),"wood")
-        m.block((0,.951,-.459),(1.095,.39,.047),"glass")
-        m.block((0,.951,-.489),(.06,.416,.029),"wood")
-        m.block((-.28,1.345,.064),(.72,.076,.724),"cream",.044,top="glass")
-        m.block((-.28,1.389,.064),(.044,.026,.711),"wood")
-        # A life ring lies flat beside the skylight.
-        m.tube([(.399+.224*cos(i*pi/8),1.376,.01+.224*sin(i*pi/8))
-                for i in range(17)],.061,"red",6)
-        for i in range(4):
-            x,z=cos(i*pi/2),sin(i*pi/2)
-            m.bar((.399+.224*x-.043*z,1.376,.01+.224*z+.043*x),
-                  (.399+.224*x+.043*z,1.376,.01+.224*z-.043*x),.137,.137,"cream",.032)
-        for s in (-1,1):
-            m.tube([(s*.684,.379,.94),(s*.684,.667,.94),(s*.389,.722,1.57),
-                    (s*.085,.734,1.887),(s*.085,.53,1.887)],.024,"steel",5)
-        m.pipe((.438,.329,-.687),(.438,1.58,-.687),.09,"alloy",cap="night",n=8)
-        m.pipe((.438,1.479,-.687),(.438,1.556,-.687),.112,"rust",n=8)
-        m.pipe((0,1.31,.49),(0,1.77,.49),.034,"steel",n=6)
-        m.bulb((0,1.78,.49),(.076,.083,.076),"lamp",6,4)
-        m.block((-.24,.61,-1.161),(.761,.492,.84),"crate",.047)
-        for x in (-.448,-.032):
-            m.block((x,.86,-1.161),(.059,.036,.876),"web")
-            for z in (-1.582,-.74):
-                m.block((x,.61,z),(.059,.49,.028),"web")
-    else:
-        # Fit the thwarts to the sheer so the oars rest on the seats.
-        for z,w in ((-1.1,1.092),(-.12,1.127),(.81,.977)):
-            m.block((0,.403,z),(w,.09,.239),"plank",.018)
-            for s in (-1,1):
-                m.block((s*(w*.5-.073),.309,z),(.119,.146,.173),"log")
-        for s in (-1,1):
-            m.pipe((s*.17,.469,-1.29),(s*.334,.479,.93),.032,"wood",n=6)
-            m.block((s*.156,.469,-1.456),(.152,.037,.464),"cream",.038)
-            m.pipe((s*.307,.479,.563),(s*.316,.479,.671),.045,"rust",n=6)
-        m.pipe((-.356,.213,-.682),(.356,.213,-.682),.128,"canvas",n=9)
-        for x in (-.23,.19):
-            m.pipe((x,.213,-.682),(x+.057,.213,-.682),.136,"web",n=9)
-
-
 def landing():
     m=Building("Landing")
     for style in ("Open","Boathouse","NetLoft"):
@@ -1139,10 +1067,6 @@ def landing():
                 pier.pipe((x,.594,z),(x,.672,z),.132,"steel",n=8)
                 pier.bar((x,-.38,z),(x*.381,.204,z),.113,.139,"timber")
             pier.block((s*.52,.194,1.32),(.153,.21,3.87),"log")
-            # The skiff bobs separately. Lead the lines down into the water
-            # behind its gunwale instead of leaving a loose end in mid-air.
-            pier.tube([(s*1.53,.617,2.97),(s*1.492,.429,3.277),
-                       (s*1.421,.209,3.434),(s*1.286,-.049,3.717)],.026,"straw",5)
             if covered:
                 pier.block((s*1.397,.194,1.32),(.167,.21,3.872),"log")
         for z in (.23,2.208,2.97):
@@ -1196,8 +1120,6 @@ def landing():
                 pier.pipe((-.975,y,2.56),(-.975,y+.049,2.56),.249,"steel",n=10)
             pier.tube([(.189+.017*i*cos(i*pi/4),.438,2.748+.017*i*sin(i*pi/4))
                        for i in range(17)],.033,"straw",5)
-    riverboat(m.joint("Skiff",ORIGIN),False)
-    riverboat(m.joint("Launch",ORIGIN),True)
     return m
 
 
