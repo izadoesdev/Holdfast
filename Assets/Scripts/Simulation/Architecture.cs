@@ -23,7 +23,7 @@ namespace Siltline
     internal sealed class Masonry
     {
         public string name = null;
-        public float[] intact = null, damaged = null, floors = null, rooms = null, boards = null;
+        public float[] intact = null, damaged = null, floors = null, rooms = null, bags = null, boards = null;
     }
 
     [Serializable]

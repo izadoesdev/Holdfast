@@ -111,6 +111,7 @@ namespace Siltline
             Blocks(b,b.Damaged ? shell.damaged : shell.intact);
             Blocks(b,shell.floors);
             Blocks(b,shell.rooms);
+            if (b.Fortification>0) Blocks(b,shell.bags);
             if (b.Fortification>=Structure.Fortified) Blocks(b,shell.boards);
             if (b.DoorRemains)
             {

@@ -258,7 +258,7 @@ class Building(Model):
         model = {"name": self.name}
         for key, boxes in {**self.shell, "rooms": rooms}.items():
             # Opposite corners in model metres, ordered so Unity can clip directly.
-            model[key] = [round(n, 5) for a,b in boxes for end in (min,max) for n in map(end, a, b)]
+            model[key] = [round(end(axis), 5) for box in boxes for end in (min,max) for axis in zip(*box)]
         models[self.name] = model
         rows = [json.dumps(models[k], separators=(",",":")) for k in sorted(models)]
         data = '{"models":[\n'+',\n'.join(rows)+'\n]}\n'
@@ -447,7 +447,7 @@ class Shell:
         second storey stays in the root shell, so from afar the house is one mesh as before;
         `_Ground` and `_Upper` split it for when the game cuts the upper floor away to show
         the one below, and the upper floor has its own detail, sandbags, boards and wreck."""
-        m.shell = self.survey = {"intact": [], "damaged": [], "floors": [], "boards": []}
+        m.shell = self.survey = {"intact": [], "damaged": [], "floors": [], "bags": [], "boards": []}
         self.survey["floors"].append(((-self.width/2,self.base,-self.depth/2),
                                       (self.width/2,self.floor,self.depth/2)))
         rng = Random(seed)
@@ -638,8 +638,11 @@ class Shell:
             if self.level(low) != storey:
                 continue
             wall, base = self.walls[name], low-.14
+            start = len(m.verts)
             wall.slab(m, s-width/2-.1, s+width/2+.1, self.floor_of(storey), base, -t/2-.35, -t/2-.03, "bag")
             sandbags(m, wall.at(s-width/2-.1, 0, -t/2-.19), wall.at(s+width/2+.1, 0, -t/2-.19), base, 2, rng)
+            # One continuous bank up to the crest of the actual upper course.
+            self.survey["bags"].append(m.verts[start:])
         if storey:
             return
         wall, (a, b, _, _) = self.doorway
