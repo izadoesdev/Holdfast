@@ -905,11 +905,18 @@ namespace Siltline.Editor
                 "A linked road dispatched below the minimum load");
             fob.Target=Skirmish.Load/2;
             var stop=new FieldView.FreightStop();
-            int landings=0;
-            bool received=false;
+            int landings=0, deliveredAt=-1;
+            bool received=false, heard=false;
             for (int i=0;i<90*Production.TicksPerSecond;i++)
             {
                 game.Tick();
+                if (deliveredAt<0 && fob.Ammo>0) deliveredAt=game.Ticks;
+                if (!heard && fob.Reported>0)
+                {
+                    Require(deliveredAt>0 && game.Ticks>deliveredAt && fob.ReportedAt==deliveredAt,
+                        $"Half load delivered at {deliveredAt}, first heard at {game.Ticks} with stamp {fob.ReportedAt}");
+                    heard=true;
+                }
                 var before=stop.Pose;
                 bool transferring=stop.Handling;
                 stop.Sample(game,fob.Run,0);
@@ -918,6 +925,7 @@ namespace Siltline.Editor
                 if (transferring && FieldView.FreightPose.Landed(before.FrontAcross,stop.Pose.FrontAcross)) ++landings;
                 received|=stop.Received && stop.Pose.Weight==0;
             }
+            Require(heard,"Headquarters never heard of the half load");
             Require(landings==2 && received,$"single skid landed {landings} times, received {received}");
             Require(fob.Ammo==fob.Target && fob.Run.Idle && FreightIncome()==SupplyRun.Shipment/2,
                 $"Half load earned {FreightIncome()} supplies, stock {fob.Ammo}, truck {fob.Run.Reason}");

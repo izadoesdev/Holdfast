@@ -87,6 +87,7 @@ namespace Siltline
         // avoid first-use tuple hashing on the tick that plans the first trip.
         readonly List<(SupplyRun run,Site source,Vector2 pad)> pads = new(8);
         readonly List<(int due,Site site,int stock,int at)> stockReports = new();
+        int nextStockReport=int.MaxValue;
         readonly int[] wheelSeen = { -1, -1 }, waited = new int[2];
 
         // The network's first decision comes minutes into a battle, often on a
@@ -432,6 +433,8 @@ namespace Siltline
         // reports in filing order and leave the rest in that same order.
         void DeliverStock(Force f,Person runner=null)
         {
+            if (runner==null && Ticks<nextStockReport) return;
+            nextStockReport=int.MaxValue;
             int kept=0;
             for (int k=0;k<stockReports.Count;++k)
             {
@@ -444,6 +447,8 @@ namespace Siltline
                 // Runners leave after the trucks report. Only a runner who
                 // arrives can supersede a radio report still in flight.
                 if (runner!=null && r.site==runner.PostedAt && r.at==runner.ErrandAt) continue;
+                // Include reports due for the other side on this same tick.
+                nextStockReport=Mathf.Min(nextStockReport,r.due);
                 if (kept!=k) stockReports[kept]=r;
                 ++kept;
             }

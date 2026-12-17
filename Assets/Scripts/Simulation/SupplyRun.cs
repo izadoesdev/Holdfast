@@ -992,8 +992,9 @@ namespace Siltline
 
         void ReportStock(Force f,Site site,int minimum=2)
         {
-            int delay=StockDelay(f,site,minimum);
-            stockReports.Add((Ticks+delay,site,site.Ammo,Ticks));
+            int due=Ticks+StockDelay(f,site,minimum);
+            stockReports.Add((due,site,site.Ammo,Ticks));
+            nextStockReport=Mathf.Min(nextStockReport,due);
         }
 
         void ReleaseStop(SupplyLine line)
