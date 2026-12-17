@@ -2091,6 +2091,12 @@ namespace Siltline
         // Rested groups first, then reported strength, with stable IDs for ties.
         int CompareGroups(Group a,Group b)
         {
+            // A change of approach favours the sections already up the road.
+            if (checkpoint && stopRetries>0)
+            {
+                int distance=(a.Position-objective).sqrMagnitude.CompareTo((b.Position-objective).sqrMagnitude);
+                if (distance!=0) return distance;
+            }
             int recent=lastCommitment.Contains(a.Id).CompareTo(lastCommitment.Contains(b.Id));
             if (recent!=0) return recent;
             int score=Strength(b).CompareTo(Strength(a));
@@ -2472,7 +2478,8 @@ namespace Siltline
                 {
                     if (assault.Count==limit) break;
                     if (assault.Contains(g.Id) || members+g.Present>MemberLimit) continue;
-                    if (pass==0 && (lightDuty.Contains(g.Id) || assault.Count>0 && g.Role==available[0].Role)) continue;
+                    if (pass==0 && (lightDuty.Contains(g.Id) || assault.Count>0 && g.Role==available[0].Role &&
+                        !(checkpoint && stopRetries>0))) continue;
                     assault.Add(g.Id);
                     members+=g.Present;
                     lastCommitment.Add(g.Id);
@@ -2957,7 +2964,8 @@ namespace Siltline
             {
                 if (b.BuiltBy!=0 && b.BuiltBy!=own.Side || b.Collapsed || !Structure.Enterable(b.Model) || Blocked(g,b)) continue;
                 float d = (b.Center-post).sqrMagnitude;
-                if (d >= nearest || Hostile(b,reports,tick) || ArmourCovers(b.Door)) continue;
+                if (d >= nearest || secured==0 && (!AtHome(b.Door) || !AtHome(b.Center)) ||
+                    Hostile(b,reports,tick) || ArmourCovers(b.Door)) continue;
                 nearest = d;
                 best = b;
             }

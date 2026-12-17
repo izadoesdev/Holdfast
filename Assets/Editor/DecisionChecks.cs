@@ -2827,7 +2827,7 @@ namespace Siltline.Editor
             var blocked=ops[0].Objective;
             float span=Vector2.Distance(own.Yard,game.Company.Yard), closest=span;
             int heldAt=-1,retry=-1,reviews=0,guard=0,attempts=0;
-            string abandoned=null;
+            string abandoned=null,departure=null;
             string Positions()
             {
                 var state=$"tick {game.Ticks}, retry {ops[retry].Objective}";
@@ -2877,6 +2877,7 @@ namespace Siltline.Editor
                     else if (!desk.Contacts.ContainsKey(contact))
                         closest=Mathf.Min(closest,Vector2.Distance(s.Position,game.Company.Yard));
                 }
+                departure??=Positions();
                 if (home==0) abandoned??=Positions();
                 guard=reviews==0 ? home : Mathf.Min(guard,home);
                 ++reviews;
@@ -2886,7 +2887,7 @@ namespace Siltline.Editor
                 $"{ai.Secured} stops, {span-closest:F0} m from home toward FOB after contact faded, minimum home groups {guard}";
             result+=$", {attempts} retries, first stop held at tick {heldAt}, failed at {ops[0].End}, base known {desk.KnownBases.ContainsKey(0)}";
             if (abandoned!=null) result+="; empty at "+abandoned;
-            if (ai.Secured==0 && retry>=0) result+="; ended at "+Positions();
+            if (ai.Secured==0 && retry>=0) result+="; left at "+departure+"; ended at "+Positions();
             Debug.Log(result);
             Require(retry>=0 && shift>30 && !ops[retry].Failed && ops[retry].End>=0 && ai.Secured>0 &&
                 reviews>=2 && guard>0 && closest<span*.8f && desk.KnownBases.ContainsKey(0),result);

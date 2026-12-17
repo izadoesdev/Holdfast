@@ -54,7 +54,10 @@ namespace Siltline
                 var town=towns[i];
                 if (!town.SecureFor(own.Side) || now<fortifyAfter[i] || townReports[i].approach.HasValue ||
                     ArmourCovers(town.Center)) continue;
+                // The rear town is already served by headquarters. Establish
+                // the forward queue where it shortens the walk to the front.
                 float distance=(town.Center-home).sqrMagnitude;
+                if (type==Works.ForwardBase && distance<(town.Center-own.Size.Center).sqrMagnitude) continue;
                 if (distance>=nearest) continue;
                 if (type==Works.Outpost)
                 {
